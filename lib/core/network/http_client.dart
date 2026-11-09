@@ -1,8 +1,11 @@
+import 'dart:io';
+import 'package:flutter/foundation.dart';
 import 'package:dio/dio.dart';
+import 'package:dio/io.dart';
 import 'package:cookie_jar/cookie_jar.dart';
 import 'package:dio_cookie_manager/dio_cookie_manager.dart';
 
-/// 移动端网络请求中枢 (统一管理 Header, CookieJar, Timeout)
+/// 移动端网络请求中枢 (统一管理 Header, CookieJar, Timeout, 证书穿透)
 class AppHttpClient {
   static final AppHttpClient instance = AppHttpClient._init();
   late final Dio dio;
@@ -14,14 +17,24 @@ class AppHttpClient {
   AppHttpClient._init() {
     dio = Dio(
       BaseOptions(
-        connectTimeout: const Duration(milliseconds: 6000),
-        receiveTimeout: const Duration(milliseconds: 8000),
+        connectTimeout: const Duration(milliseconds: 10000),
+        receiveTimeout: const Duration(milliseconds: 15000),
         headers: {
           'User-Agent': defaultUa,
           'Accept': '*/*',
         },
       ),
     );
+
+    // 忽略 SSL 证书自签或过期问题 (影视与海阔生态抓取必备)
+    if (dio.httpClientAdapter is IOHttpClientAdapter) {
+      (dio.httpClientAdapter as IOHttpClientAdapter).createHttpClient = () {
+        final client = HttpClient();
+        client.badCertificateCallback = (cert, host, port) => true;
+        return client;
+      };
+    }
+
     dio.interceptors.add(CookieManager(cookieJar));
   }
 
@@ -49,6 +62,7 @@ class AppHttpClient {
       );
       return response.data ?? '';
     } catch (e) {
+      debugPrint('[AppHttpClient] fetchText 异常 ($url): $e');
       return '';
     }
   }

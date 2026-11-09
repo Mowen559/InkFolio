@@ -20,6 +20,7 @@ import 'presentation/pages/comic_reader_page.dart';
 import 'presentation/pages/audio_stage_page.dart';
 import 'domain/models/rule.dart';
 import 'domain/models/rule_item.dart';
+import 'presentation/components/device_simulator_wrapper.dart';
 
 final GlobalKey<NavigatorState> rootNavigatorKey = GlobalKey<NavigatorState>();
 
@@ -92,6 +93,9 @@ class DeepCloudMobileApp extends StatelessWidget {
       theme: AppTheme.lightTheme,
       darkTheme: AppTheme.darkTheme,
       initialRoute: '/',
+      builder: (context, child) => DeviceSimulatorWrapper(
+        child: child ?? const SizedBox.shrink(),
+      ),
       onGenerateRoute: (settings) {
         if (settings.name == '/') {
           return MaterialPageRoute(builder: (_) => const HomePage());
