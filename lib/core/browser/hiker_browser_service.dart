@@ -103,7 +103,7 @@ class HikerBrowserService {
       },
     );
 
-    return completer.isCompleted ? completer.future : false;
+    return completer.isCompleted ? await completer.future : false;
   }
 
   /// 2. 无头静默嗅探音视频直链 (Headless Media Sniffer)

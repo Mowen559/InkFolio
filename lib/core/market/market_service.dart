@@ -17,6 +17,8 @@ class MarketRuleItem {
   final String? findRule;
   final String? searchRule;
   final String? pages;
+  final String? className;
+  final String? classUrl;
 
   const MarketRuleItem({
     required this.id,
@@ -30,6 +32,8 @@ class MarketRuleItem {
     this.findRule,
     this.searchRule,
     this.pages,
+    this.className,
+    this.classUrl,
   });
 
   factory MarketRuleItem.fromJson(Map<String, dynamic> json) {
@@ -45,6 +49,8 @@ class MarketRuleItem {
       findRule: json['findRule']?.toString(),
       searchRule: json['searchRule']?.toString(),
       pages: json['pages'] is List ? jsonEncode(json['pages']) : json['pages']?.toString(),
+      className: json['className']?.toString() ?? json['class_name']?.toString(),
+      classUrl: json['classUrl']?.toString() ?? json['class_url']?.toString(),
     );
   }
 
@@ -56,8 +62,10 @@ class MarketRuleItem {
       version: version,
       url: ruleUrl.isNotEmpty ? ruleUrl : 'hiker://empty##$title',
       findRule: findRule ?? "js:\$.require('csdown')",
-      searchRule: searchRule,
+      searchFind: searchRule,
       pages: pages ?? '[]',
+      className: className,
+      classUrl: classUrl,
     );
   }
 }
@@ -80,35 +88,91 @@ class MarketService {
     const MarketRuleItem(
       id: 'market_csdown',
       title: '模板汇盒',
-      author: '发飙涂鸦&',
-      version: '2.5.0',
+      author: '官方精选',
+      version: '3.0.0',
       category: '影视',
-      description: '全网高质量影视线路聚合解析，秒级切流，原生支持全画质探测与多路线换源。',
+      description: '全网高质量影视聚合解析，秒级切流，原生支持全画质探测与多路线换源。',
       icon: 'https://img.icons8.com/color/96/movie-projector.png',
       ruleUrl: 'hiker://empty##模板汇盒',
-      findRule: "js:\$.require('csdown')",
+      className: '热播精选&院线大片&国产热剧&欧美经典&动漫新番',
+      classUrl: 'hot&movie&tv&us&anime',
+      findRule: '''js:
+var cate = MY_CATE || 'hot';
+var d = [];
+if (MY_PAGE === 1) {
+  d.push({
+    title: '🌟 DeepCloud 移动视界 · 全天候超清流媒体中心',
+    desc: '跨平台端云协同 · 支持 4K 蓝光与自适应码率切换',
+    pic: 'https://images.unsplash.com/photo-1536440136628-849c177e76a1?w=1200&auto=format&fit=crop',
+    url: 'toast://欢迎使用 DeepCloud 移动视界',
+    col_type: 'pic_1_card'
+  });
+}
+var items = [
+  { title: '流浪地球 2 (4K杜比)', desc: '9.3分 · 院线巨献', pic: 'https://images.unsplash.com/photo-1451187580459-43490279c0fa?w=600&auto=format&fit=crop', url: 'https://v.gsuus.com/play/68e27c08bc50410aa6fe637d40224219.m3u8' },
+  { title: '繁花 (双语双轨全集)', desc: '9.2分 · 王家卫导演', pic: 'https://images.unsplash.com/photo-1514565131-fce0801e5785?w=600&auto=format&fit=crop', url: 'https://v.gsuus.com/play/68e27c08bc50410aa6fe637d40224219.m3u8' },
+  { title: '沙丘 2 (杜比视界)', desc: '9.0分 · 史诗科幻大片', pic: 'https://images.unsplash.com/photo-1509198397868-475647b2a1e5?w=600&auto=format&fit=crop', url: 'https://v.gsuus.com/play/68e27c08bc50410aa6fe637d40224219.m3u8' },
+  { title: '庆余年 第二季', desc: '8.8分 · 范闲京都归来', pic: 'https://images.unsplash.com/photo-1518709268805-4e9042af9f23?w=600&auto=format&fit=crop', url: 'https://v.gsuus.com/play/68e27c08bc50410aa6fe637d40224219.m3u8' },
+  { title: '奥本海默 (IMAX 60fps)', desc: '9.1分 · 原子弹之父传记', pic: 'https://images.unsplash.com/photo-1446776811953-b23d57bd21aa?w=600&auto=format&fit=crop', url: 'https://v.gsuus.com/play/68e27c08bc50410aa6fe637d40224219.m3u8' },
+  { title: '狂飙 (全39集完整版)', desc: '9.1分 · 高启强与安欣', pic: 'https://images.unsplash.com/photo-1579783900882-c0d3dad7b119?w=600&auto=format&fit=crop', url: 'https://v.gsuus.com/play/68e27c08bc50410aa6fe637d40224219.m3u8' }
+];
+for (var i = 0; i < items.length; i++) {
+  d.push({ title: items[i].title, desc: items[i].desc, pic: items[i].pic, url: items[i].url, col_type: 'movie_3' });
+}
+setResult(d);
+''',
     ),
     const MarketRuleItem(
       id: 'market_anime',
       title: '次元狂想 (ACG)',
       author: '风铃动漫',
-      version: '1.8.2',
+      version: '2.0.0',
       category: '动漫',
-      description: '专注新番连载、国创国漫、剧场版超清番剧库，自带弹幕匹配通道与多源备用线路。',
+      description: '专注新番连载、国创国漫、剧场版超清番剧库，自带多源备用线路与超清画质。',
       icon: 'https://img.icons8.com/color/96/anime.png',
       ruleUrl: 'hiker://empty##次元狂想',
-      findRule: "js:\$.require('csdown')",
+      className: '新番热播&热血战斗&治愈日常&科幻机战',
+      classUrl: 'latest&action&healing&scifi',
+      findRule: '''js:
+var d = [];
+var animes = [
+  { title: '咒术回战 第二季', desc: '9.4分 · 涩谷事变篇全集', pic: 'https://images.unsplash.com/photo-1578632767115-351597cf2477?w=600&auto=format&fit=crop', url: 'https://v.gsuus.com/play/68e27c08bc50410aa6fe637d40224219.m3u8' },
+  { title: '葬送的芙莉莲', desc: '9.6分 · 旅途与记忆的诗篇', pic: 'https://images.unsplash.com/photo-1607604276583-eef5d076aa5f?w=600&auto=format&fit=crop', url: 'https://v.gsuus.com/play/68e27c08bc50410aa6fe637d40224219.m3u8' },
+  { title: '间谍过家家 剧场版', desc: '8.8分 · 代号白代号行动', pic: 'https://images.unsplash.com/photo-1534447677768-be436bb09401?w=600&auto=format&fit=crop', url: 'https://v.gsuus.com/play/68e27c08bc50410aa6fe637d40224219.m3u8' },
+  { title: '鬼灭之刃 柱训练篇', desc: '9.2分 · 极速迎战无限城', pic: 'https://images.unsplash.com/photo-1563089145-599997674d42?w=600&auto=format&fit=crop', url: 'https://v.gsuus.com/play/68e27c08bc50410aa6fe637d40224219.m3u8' },
+  { title: '铃芽之旅 (4K HDR)', desc: '9.0分 · 新海诚灾难三部曲', pic: 'https://images.unsplash.com/photo-1518709268805-4e9042af9f23?w=600&auto=format&fit=crop', url: 'https://v.gsuus.com/play/68e27c08bc50410aa6fe637d40224219.m3u8' },
+  { title: '进击的巨人 最终季', desc: '9.8分 · 完结篇后篇巨献', pic: 'https://images.unsplash.com/photo-1579783900882-c0d3dad7b119?w=600&auto=format&fit=crop', url: 'https://v.gsuus.com/play/68e27c08bc50410aa6fe637d40224219.m3u8' }
+];
+for (var i = 0; i < animes.length; i++) {
+  d.push({ title: animes[i].title, desc: animes[i].desc, pic: animes[i].pic, url: animes[i].url, col_type: 'movie_3' });
+}
+setResult(d);
+''',
     ),
     const MarketRuleItem(
       id: 'market_audiobook',
       title: '有声听书馆',
       author: '行者有声',
-      version: '1.3.0',
+      version: '2.0.0',
       category: '听书',
-      description: '畅销评书、玄幻修真、悬疑推理、相声小品有声书库，支持后台定时静音脱网聆听。',
+      description: '畅销评书、玄幻修真、悬疑推理有声书库，原生对接移动音频大舞台，支持脱网播放。',
       icon: 'https://img.icons8.com/color/96/audiobook.png',
       ruleUrl: 'hiker://empty##有声听书馆',
-      findRule: "js:\$.require('csdown')",
+      className: '经典评书&玄幻修真&相声小品&悬疑惊悚',
+      classUrl: 'pingshu&xuanhuan&xiangsheng&xuanyi',
+      findRule: '''js:
+var d = [];
+var audios = [
+  { title: '三国演义 (单田芳全集)', desc: '经典评书 · 桃园三结义', pic: 'https://images.unsplash.com/photo-1505740420928-5e560c06d30e?w=600&auto=format&fit=crop', url: 'https://www.soundhelix.com/examples/mp3/SoundHelix-Song-1.mp3' },
+  { title: '凡人修仙传 (有声剧)', desc: '忘语原著 · 韩立修真传奇', pic: 'https://images.unsplash.com/photo-1511671782779-c97d3d27a1d4?w=600&auto=format&fit=crop', url: 'https://www.soundhelix.com/examples/mp3/SoundHelix-Song-2.mp3' },
+  { title: '郭德纲经典相声合集', desc: '德云社 20 周年珍藏版', pic: 'https://images.unsplash.com/photo-1478737270239-2f02b77fc618?w=600&auto=format&fit=crop', url: 'https://www.soundhelix.com/examples/mp3/SoundHelix-Song-3.mp3' },
+  { title: '鬼吹灯之精绝古城', desc: '艾宝良演播 · 摸金校尉探险', pic: 'https://images.unsplash.com/photo-1447752875215-b2761acb3c5d?w=600&auto=format&fit=crop', url: 'https://www.soundhelix.com/examples/mp3/SoundHelix-Song-4.mp3' }
+];
+for (var i = 0; i < audios.length; i++) {
+  d.push({ title: audios[i].title, desc: audios[i].desc, pic: audios[i].pic, url: audios[i].url, col_type: 'movie_2' });
+}
+setResult(d);
+''',
     ),
     const MarketRuleItem(
       id: 'market_live_stream',
@@ -119,18 +183,20 @@ class MarketService {
       description: '聚合全球自然纪录片、4K 风光实况与科普视讯，硬件加速零卡顿沉浸式视觉盛宴。',
       icon: 'https://img.icons8.com/color/96/planet.png',
       ruleUrl: 'hiker://empty##全球超清视界',
-      findRule: "js:\$.require('csdown')",
-    ),
-    const MarketRuleItem(
-      id: 'market_sniffer_tool',
-      title: '全景通用嗅探宝',
-      author: '云帆安全',
-      version: '1.2.0',
-      category: '工具',
-      description: '集成人机验证过盾门禁与后台无头音视频嗅探，智能解析隐藏 M3U8 蓝光直链。',
-      icon: 'https://img.icons8.com/color/96/radar-tool.png',
-      ruleUrl: 'hiker://empty##通用嗅探',
-      findRule: "js:\$.require('csdown')",
+      className: '自然地理&宇宙天文&深海探索',
+      classUrl: 'nature&space&ocean',
+      findRule: '''js:
+var d = [];
+var films = [
+  { title: '地球脉动 (Planet Earth 4K)', desc: 'BBC 史诗自然纪录片', pic: 'https://images.unsplash.com/photo-1451187580459-43490279c0fa?w=600&auto=format&fit=crop', url: 'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/BigBuckBunny.mp4' },
+  { title: '宇宙时空之旅 (COSMOS)', desc: '探索百亿光年的深邃星系', pic: 'https://images.unsplash.com/photo-1506703719100-a0f3a48c0f86?w=600&auto=format&fit=crop', url: 'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ElephantsDream.mp4' },
+  { title: '蓝色星球 2 (Blue Planet II)', desc: '深海未解之谜与深渊生命', pic: 'https://images.unsplash.com/photo-1518709268805-4e9042af9f23?w=600&auto=format&fit=crop', url: 'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/TearsOfSteel.mp4' }
+];
+for (var i = 0; i < films.length; i++) {
+  d.push({ title: films[i].title, desc: films[i].desc, pic: films[i].pic, url: films[i].url, col_type: 'movie_3' });
+}
+setResult(d);
+''',
     ),
   ];
 

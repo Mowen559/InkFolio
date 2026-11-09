@@ -125,7 +125,33 @@ class _FavoritesHistoryPageState extends State<FavoritesHistoryPage>
 
   Widget _buildFavoritesView() {
     if (_favorites.isEmpty) {
-      return const Center(child: Text('暂无收藏内容，在影视详情页点击爱心即可收藏'));
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(32),
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Container(
+                width: 76,
+                height: 76,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: Colors.redAccent.withOpacity(0.08),
+                ),
+                child: const Icon(Icons.favorite_border_rounded, size: 38, color: Colors.redAccent),
+              ),
+              const SizedBox(height: 16),
+              const Text('暂无收藏条目', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+              const SizedBox(height: 6),
+              Text(
+                '在影视详情或阅读器中点击爱心图标，即可随时重温精彩',
+                textAlign: TextAlign.center,
+                style: TextStyle(fontSize: 12, color: Theme.of(context).hintColor),
+              ),
+            ],
+          ),
+        ),
+      );
     }
 
     return GridView.builder(
@@ -213,7 +239,33 @@ class _FavoritesHistoryPageState extends State<FavoritesHistoryPage>
 
   Widget _buildHistoryView() {
     if (_history.isEmpty) {
-      return const Center(child: Text('暂无播放足迹'));
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(32),
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Container(
+                width: 76,
+                height: 76,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: Theme.of(context).colorScheme.primary.withOpacity(0.08),
+                ),
+                child: Icon(Icons.history_toggle_off_rounded, size: 38, color: Theme.of(context).colorScheme.primary),
+              ),
+              const SizedBox(height: 16),
+              const Text('暂无播放足迹', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+              const SizedBox(height: 6),
+              Text(
+                '播放任意视频或听书节目后，系统将自动在此记录断点续播进度',
+                textAlign: TextAlign.center,
+                style: TextStyle(fontSize: 12, color: Theme.of(context).hintColor),
+              ),
+            ],
+          ),
+        ),
+      );
     }
 
     return ListView.separated(

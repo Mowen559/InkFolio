@@ -175,3 +175,6 @@ class _TvFocusableState extends State<TvFocusable> with SingleTickerProviderStat
     );
   }
 }
+
+/// 兼容别名
+typedef TvFocusableCard = TvFocusable;

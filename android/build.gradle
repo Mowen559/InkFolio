@@ -5,6 +5,31 @@ allprojects {
         google()
         mavenCentral()
     }
+    configurations.all {
+        resolutionStrategy {
+            force "org.jetbrains.kotlin:kotlin-stdlib:2.0.20"
+            force "org.jetbrains.kotlin:kotlin-stdlib-jdk8:2.0.20"
+            force "org.jetbrains.kotlin:kotlin-stdlib-jdk7:2.0.20"
+            force "org.jetbrains.kotlin:kotlin-stdlib-common:2.0.20"
+            force "org.jetbrains.kotlin:kotlin-reflect:2.0.20"
+        }
+    }
+}
+
+// 全局为除 :app 之外的第三方子插件注入 Flutter 编译版本元数据 (彻底防御第三方插件找不到 flutter 属性)
+class FlutterExtensionCompat {
+    int compileSdkVersion = 36
+    int minSdkVersion = 21
+    int targetSdkVersion = 34
+    String ndkVersion = "25.1.8937393"
+    int versionCode = 1
+    String versionName = "1.0.0"
+}
+
+subprojects { project ->
+    if (project.name != "app") {
+        project.ext.flutter = new FlutterExtensionCompat()
+    }
 }
 
 rootProject.buildDir = "../build"

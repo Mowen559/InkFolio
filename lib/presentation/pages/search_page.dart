@@ -83,34 +83,132 @@ class _SearchPageState extends State<SearchPage> {
 
     return Scaffold(
       appBar: AppBar(
-        title: TextField(
-          controller: _searchController,
-          autofocus: !isTv,
-          decoration: InputDecoration(
-            hintText: widget.rule != null
-                ? '在「${widget.rule!.title}」中搜索...'
-                : '输入关键词搜索...',
-            border: InputBorder.none,
+        title: Container(
+          height: 44,
+          decoration: BoxDecoration(
+            color: Theme.of(context).colorScheme.surfaceVariant.withOpacity(0.6),
+            borderRadius: BorderRadius.circular(22),
           ),
-          onSubmitted: _performSearch,
+          padding: const EdgeInsets.symmetric(horizontal: 14),
+          child: Row(
+            children: [
+              Icon(Icons.search_rounded, size: 20, color: Theme.of(context).hintColor),
+              const SizedBox(width: 8),
+              Expanded(
+                child: TextField(
+                  controller: _searchController,
+                  autofocus: !isTv,
+                  decoration: InputDecoration(
+                    isDense: true,
+                    contentPadding: EdgeInsets.zero,
+                    hintText: widget.rule != null
+                        ? '在「${widget.rule!.title}」中搜索...'
+                        : '输入影片、小说或关键词...',
+                    border: InputBorder.none,
+                    enabledBorder: InputBorder.none,
+                    focusedBorder: InputBorder.none,
+                    filled: false,
+                  ),
+                  onSubmitted: _performSearch,
+                  onChanged: (v) => setState(() {}),
+                ),
+              ),
+              if (_searchController.text.isNotEmpty)
+                IconButton(
+                  icon: const Icon(Icons.close_rounded, size: 18),
+                  padding: EdgeInsets.zero,
+                  constraints: const BoxConstraints(),
+                  onPressed: () {
+                    _searchController.clear();
+                    setState(() {});
+                  },
+                ),
+            ],
+          ),
         ),
         actions: [
-          IconButton(
-            icon: const Icon(Icons.search),
-            tooltip: '搜索',
-            onPressed: () => _performSearch(_searchController.text),
+          Padding(
+            padding: const EdgeInsets.only(right: 8),
+            child: FilledButton(
+              style: FilledButton.styleFrom(
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+              ),
+              onPressed: () => _performSearch(_searchController.text),
+              child: const Text('搜索'),
+            ),
           ),
         ],
       ),
       body: _isSearching
-          ? const Center(child: CircularProgressIndicator())
+          ? Center(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  CircularProgressIndicator(color: Theme.of(context).colorScheme.primary),
+                  const SizedBox(height: 16),
+                  Text('全网聚合深度检索中...', style: TextStyle(fontSize: 13, color: Theme.of(context).hintColor)),
+                ],
+              ),
+            )
           : _error != null
-              ? Center(child: Text('搜索出错: $_error'))
+              ? Center(
+                  child: Padding(
+                    padding: const EdgeInsets.all(24),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Icon(Icons.search_off_rounded, size: 48, color: Colors.amber),
+                        const SizedBox(height: 12),
+                        Text('搜索未获得结果: $_error', textAlign: TextAlign.center, style: TextStyle(color: Theme.of(context).hintColor)),
+                      ],
+                    ),
+                  ),
+                )
               : _searchResults.isEmpty
                   ? Center(
-                      child: Text(
-                        '在「${widget.rule?.title ?? '当前规则'}」中搜索内容',
-                        style: const TextStyle(color: Colors.grey),
+                      child: SingleChildScrollView(
+                        padding: const EdgeInsets.all(32),
+                        child: Column(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            Container(
+                              width: 72,
+                              height: 72,
+                              decoration: BoxDecoration(
+                                shape: BoxShape.circle,
+                                color: Theme.of(context).colorScheme.primary.withOpacity(0.08),
+                              ),
+                              child: Icon(Icons.saved_search_rounded, size: 36, color: Theme.of(context).colorScheme.primary),
+                            ),
+                            const SizedBox(height: 16),
+                            Text(
+                              '在「${widget.rule?.title ?? '当前视界'}」中搜索',
+                              style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                            ),
+                            const SizedBox(height: 6),
+                            Text(
+                              '支持多源影片、影视剧集、连载小说与海阔视界资源',
+                              style: TextStyle(fontSize: 12, color: Theme.of(context).hintColor),
+                            ),
+                            const SizedBox(height: 24),
+                            Wrap(
+                              spacing: 8,
+                              runSpacing: 8,
+                              alignment: WrapAlignment.center,
+                              children: ['热门电影', '热播电视剧', '玄幻修真', '国创动漫'].map((tag) {
+                                return ActionChip(
+                                  label: Text(tag, style: const TextStyle(fontSize: 12)),
+                                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+                                  onPressed: () {
+                                    _searchController.text = tag;
+                                    _performSearch(tag);
+                                  },
+                                );
+                              }).toList(),
+                            ),
+                          ],
+                        ),
                       ),
                     )
                   : Padding(

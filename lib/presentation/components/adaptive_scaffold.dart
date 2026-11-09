@@ -42,7 +42,7 @@ class AdaptiveScaffold extends StatelessWidget {
     final isCompact = DeviceProfile.isCompact(context);
     final isTv = DeviceProfile.isTv(context);
 
-    // 1. 手机紧凑屏：标准 Material 3 底部导航栏 (带常驻音频条)
+    // 1. 手机紧凑屏：标准 Material 3 底部导航栏 (带常驻音频条与精致顶部微边框)
     if (isCompact && !isTv) {
       return Scaffold(
         appBar: appBar,
@@ -53,16 +53,26 @@ class AdaptiveScaffold extends StatelessWidget {
           mainAxisSize: MainAxisSize.min,
           children: [
             const GlobalAudioBar(),
-            NavigationBar(
-              selectedIndex: currentIndex,
-              onDestinationSelected: onNavigationChanged,
-              destinations: destinations.map((item) {
-                return NavigationDestination(
-                  icon: Icon(item.icon),
-                  selectedIcon: Icon(item.selectedIcon),
-                  label: item.label,
-                );
-              }).toList(),
+            Container(
+              decoration: BoxDecoration(
+                border: Border(
+                  top: BorderSide(
+                    color: Theme.of(context).dividerColor.withOpacity(0.08),
+                    width: 0.8,
+                  ),
+                ),
+              ),
+              child: NavigationBar(
+                selectedIndex: currentIndex,
+                onDestinationSelected: onNavigationChanged,
+                destinations: destinations.map((item) {
+                  return NavigationDestination(
+                    icon: Icon(item.icon),
+                    selectedIcon: Icon(item.selectedIcon),
+                    label: item.label,
+                  );
+                }).toList(),
+              ),
             ),
           ],
         ),

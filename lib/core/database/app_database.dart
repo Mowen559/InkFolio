@@ -1,11 +1,11 @@
-import 'dart:async';
+﻿import 'dart:async';
 import 'dart:io';
 import 'package:path/path.dart';
 import 'package:sqflite/sqflite.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import '../../domain/models/rule.dart';
 
-/// 移动端本地核心 SQLite 数据库中枢 (支持规则、隔离变量、历史记录、收藏夹与全端同步快照)
+/// 绉诲姩绔湰鍦版牳蹇?SQLite 鏁版嵁搴撲腑鏋?(鏀寔瑙勫垯銆侀殧绂诲彉閲忋€佸巻鍙茶褰曘€佹敹钘忓す涓庡叏绔悓姝ュ揩鐓?
 class AppDatabase {
   static final AppDatabase instance = AppDatabase._init();
   static Database? _database;
@@ -19,7 +19,7 @@ class AppDatabase {
   }
 
   Future<Database> _initDB(String filePath) async {
-    // 桌面平台 (Windows / Linux / macOS) 自动装配 FFI 数据库驱动引擎
+    // 妗岄潰骞冲彴 (Windows / Linux / macOS) 鑷姩瑁呴厤 FFI 鏁版嵁搴撻┍鍔ㄥ紩鎿?
     if (Platform.isWindows || Platform.isLinux) {
       sqfliteFfiInit();
       databaseFactory = databaseFactoryFfi;
@@ -30,14 +30,22 @@ class AppDatabase {
 
     return await openDatabase(
       path,
-      version: 4,
+      version: 5,
       onCreate: _createDB,
       onUpgrade: _onUpgrade,
+      onOpen: (db) async {
+        try {
+          await db.execute('ALTER TABLE hk_rules ADD COLUMN class_name TEXT');
+        } catch (_) {}
+        try {
+          await db.execute('ALTER TABLE hk_rules ADD COLUMN class_url TEXT');
+        } catch (_) {}
+      },
     );
   }
 
   Future _createDB(Database db, int version) async {
-    // 1. 小程序规则表 (对齐海阔 ArticleListRule 与 DeepCloud 桌面端)
+    // 1. 灏忕▼搴忚鍒欒〃 (瀵归綈娴烽様 ArticleListRule 涓?DeepCloud 妗岄潰绔?
     await db.execute('''
       CREATE TABLE hk_rules (
         id TEXT PRIMARY KEY,
@@ -46,6 +54,8 @@ class AppDatabase {
         version TEXT,
         url TEXT,
         col_type TEXT,
+        class_name TEXT,
+        class_url TEXT,
         find_rule TEXT,
         search_url TEXT,
         search_find TEXT,
@@ -54,14 +64,14 @@ class AppDatabase {
         preRule TEXT,
         pages TEXT,
         icon TEXT,
-        rule_group TEXT DEFAULT '默认',
+        rule_group TEXT DEFAULT '榛樿',
         ua TEXT,
         source_json TEXT,
         create_time INTEGER
       )
     ''');
 
-    // 2. 规则变量存储表 (移动端 title + "@" + key 强前缀物理隔离)
+    // 2. 瑙勫垯鍙橀噺瀛樺偍琛?(绉诲姩绔?title + "@" + key 寮哄墠缂€鐗╃悊闅旂)
     await db.execute('''
       CREATE TABLE hk_storage (
         storage_key TEXT PRIMARY KEY,
@@ -70,7 +80,7 @@ class AppDatabase {
       )
     ''');
 
-    // 3. 影视播放足迹历史表
+    // 3. 褰辫鎾斁瓒宠抗鍘嗗彶琛?
     await db.execute('''
       CREATE TABLE hk_history (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -86,7 +96,7 @@ class AppDatabase {
       )
     ''');
 
-    // 4. 影视收藏与书签表
+    // 4. 褰辫鏀惰棌涓庝功绛捐〃
     await db.execute('''
       CREATE TABLE hk_favorites (
         id TEXT PRIMARY KEY,
@@ -98,7 +108,7 @@ class AppDatabase {
       )
     ''');
 
-    // 5. 离线缓存下载任务表 (脱机自治)
+    // 5. 绂荤嚎缂撳瓨涓嬭浇浠诲姟琛?(鑴辨満鑷不)
     await db.execute('''
       CREATE TABLE hk_downloads (
         id TEXT PRIMARY KEY,
@@ -113,7 +123,7 @@ class AppDatabase {
       )
     ''');
 
-    // 6. 规则 SWR 零秒首帧高速缓存表
+    // 6. 瑙勫垯 SWR 闆剁棣栧抚楂橀€熺紦瀛樿〃
     await db.execute('''
       CREATE TABLE hk_rule_cache (
         cache_key TEXT PRIMARY KEY,
@@ -162,10 +172,18 @@ class AppDatabase {
         )
       ''');
     }
+    if (oldVersion < 5) {
+      try {
+        await db.execute('ALTER TABLE hk_rules ADD COLUMN class_name TEXT');
+      } catch (_) {}
+      try {
+        await db.execute('ALTER TABLE hk_rules ADD COLUMN class_url TEXT');
+      } catch (_) {}
+    }
   }
 
   // ==========================================
-  // --- 1. 规则 CRUD ---
+  // --- 1. 瑙勫垯 CRUD ---
   // ==========================================
 
   Future<List<HikerRule>> getAllRules() async {
@@ -209,7 +227,7 @@ class AppDatabase {
   }
 
   // ==========================================
-  // --- 2. 变量隔离存储 (移动端规范) ---
+  // --- 2. 鍙橀噺闅旂瀛樺偍 (绉诲姩绔鑼? ---
   // ==========================================
 
   Future<void> putVar(String key, String value) async {
@@ -238,7 +256,7 @@ class AppDatabase {
     return null;
   }
 
-  /// 获取指定前缀的所有变量 (用于 JS 沙箱快速预热缓存)
+  /// 鑾峰彇鎸囧畾鍓嶇紑鐨勬墍鏈夊彉閲?(鐢ㄤ簬 JS 娌欑蹇€熼鐑紦瀛?
   Future<Map<String, String>> getVarsByPrefix(String prefix) async {
     final db = await instance.database;
     final maps = await db.query(
@@ -267,7 +285,7 @@ class AppDatabase {
   }
 
   // ==========================================
-  // --- 3. 影视播放足迹历史 ---
+  // --- 3. 褰辫鎾斁瓒宠抗鍘嗗彶 ---
   // ==========================================
 
   Future<void> recordHistory({
@@ -298,6 +316,27 @@ class AppDatabase {
     );
   }
 
+  /// 兼容别名方法 (小说/漫画/听书历史足迹记录)
+  Future<void> addHistory({
+    required String ruleTitle,
+    required String seriesTitle,
+    required String episodeTitle,
+    required String detailUrl,
+    required String videoUrl,
+    String? picUrl,
+    int progress = 0,
+    int duration = 0,
+  }) => recordHistory(
+    ruleTitle: ruleTitle,
+    seriesTitle: seriesTitle,
+    episodeTitle: episodeTitle,
+    detailUrl: detailUrl,
+    videoUrl: videoUrl,
+    picUrl: picUrl,
+    progress: progress,
+    duration: duration,
+  );
+
   Future<List<Map<String, dynamic>>> getHistoryList({int limit = 50}) async {
     final db = await instance.database;
     return await db.query(
@@ -313,7 +352,7 @@ class AppDatabase {
   }
 
   // ==========================================
-  // --- 4. 影视收藏与书签 ---
+  // --- 4. 褰辫鏀惰棌涓庝功绛?---
   // ==========================================
 
   Future<void> addFavorite({
@@ -363,10 +402,10 @@ class AppDatabase {
   }
 
   // ==========================================
-  // --- 5. 全端数据同步快照 (Export / Import) ---
+  // --- 5. 鍏ㄧ鏁版嵁鍚屾蹇収 (Export / Import) ---
   // ==========================================
 
-  /// 导出全量数据快照 (用于 WebDAV 同步或局域网直连互传)
+  /// 瀵煎嚭鍏ㄩ噺鏁版嵁蹇収 (鐢ㄤ簬 WebDAV 鍚屾鎴栧眬鍩熺綉鐩磋繛浜掍紶)
   Future<Map<String, dynamic>> exportSnapshot() async {
     final db = await instance.database;
     final rules = await db.query('hk_rules');
@@ -384,12 +423,12 @@ class AppDatabase {
     };
   }
 
-  /// 导入数据快照并执行合并
+  /// 瀵煎叆鏁版嵁蹇収骞舵墽琛屽悎骞?
   Future<void> importSnapshot(Map<String, dynamic> snapshot) async {
     final db = await instance.database;
 
     await db.transaction((txn) async {
-      // 1. 合并规则 (replace)
+      // 1. 鍚堝苟瑙勫垯 (replace)
       if (snapshot['rules'] is List) {
         for (final r in snapshot['rules']) {
           if (r is Map) {
@@ -402,7 +441,7 @@ class AppDatabase {
         }
       }
 
-      // 2. 合并存储 (以更新时间较新者优先)
+      // 2. 鍚堝苟瀛樺偍 (浠ユ洿鏂版椂闂磋緝鏂拌€呬紭鍏?
       if (snapshot['storage'] is List) {
         for (final s in snapshot['storage']) {
           if (s is Map && s['storage_key'] != null) {
@@ -415,7 +454,7 @@ class AppDatabase {
         }
       }
 
-      // 3. 合并收藏
+      // 3. 鍚堝苟鏀惰棌
       if (snapshot['favorites'] is List) {
         for (final f in snapshot['favorites']) {
           if (f is Map && f['id'] != null) {
@@ -428,7 +467,7 @@ class AppDatabase {
         }
       }
 
-      // 4. 合并历史
+      // 4. 鍚堝苟鍘嗗彶
       if (snapshot['history'] is List) {
         for (final h in snapshot['history']) {
           if (h is Map) {
@@ -444,10 +483,10 @@ class AppDatabase {
   }
 
   // ==========================================
-  // --- 5. 离线缓存下载 (hk_downloads) ---
+  // --- 5. 绂荤嚎缂撳瓨涓嬭浇 (hk_downloads) ---
   // ==========================================
 
-  /// 新增离线下载任务
+  /// 鏂板绂荤嚎涓嬭浇浠诲姟
   Future<void> insertDownload(Map<String, dynamic> download) async {
     final db = await instance.database;
     await db.insert(
@@ -457,7 +496,7 @@ class AppDatabase {
     );
   }
 
-  /// 更新下载进度与状态
+  /// 鏇存柊涓嬭浇杩涘害涓庣姸鎬?
   Future<void> updateDownloadProgress(
     String id,
     double progress,
@@ -480,7 +519,7 @@ class AppDatabase {
     );
   }
 
-  /// 更新下载状态
+  /// 鏇存柊涓嬭浇鐘舵€?
   Future<void> updateDownloadStatus(String id, String status) async {
     final db = await instance.database;
     await db.update(
@@ -491,7 +530,7 @@ class AppDatabase {
     );
   }
 
-  /// 获取所有下载任务
+  /// 鑾峰彇鎵€鏈変笅杞戒换鍔?
   Future<List<Map<String, dynamic>>> getAllDownloads() async {
     final db = await instance.database;
     return await db.query(
@@ -500,7 +539,7 @@ class AppDatabase {
     );
   }
 
-  /// 根据 ID 获取下载任务
+  /// 鏍规嵁 ID 鑾峰彇涓嬭浇浠诲姟
   Future<Map<String, dynamic>?> getDownloadById(String id) async {
     final db = await instance.database;
     final res = await db.query(
@@ -513,7 +552,7 @@ class AppDatabase {
     return null;
   }
 
-  /// 根据剧集标题查询已加入的任务
+  /// 鏍规嵁鍓ч泦鏍囬鏌ヨ宸插姞鍏ョ殑浠诲姟
   Future<List<Map<String, dynamic>>> getDownloadsBySeries(
     String ruleTitle,
     String seriesTitle,
@@ -527,7 +566,7 @@ class AppDatabase {
     );
   }
 
-  /// 删除单条下载任务
+  /// 鍒犻櫎鍗曟潯涓嬭浇浠诲姟
   Future<void> deleteDownload(String id) async {
     final db = await instance.database;
     await db.delete(
@@ -537,7 +576,7 @@ class AppDatabase {
     );
   }
 
-  /// 清空已完成任务记录
+  /// 娓呯┖宸插畬鎴愪换鍔¤褰?
   Future<void> clearCompletedDownloads() async {
     final db = await instance.database;
     await db.delete(
@@ -548,10 +587,10 @@ class AppDatabase {
   }
 
   // ==========================================
-  // --- 6. 规则 SWR 零秒首帧高速缓存 ---
+  // --- 6. 瑙勫垯 SWR 闆剁棣栧抚楂橀€熺紦瀛?---
   // ==========================================
 
-  /// 保存规则执行结果快照 (用于 SWR 零秒首帧直出)
+  /// 淇濆瓨瑙勫垯鎵ц缁撴灉蹇収 (鐢ㄤ簬 SWR 闆剁棣栧抚鐩村嚭)
   Future<void> saveRuleCache(
     String cacheKey,
     String ruleTitle,
@@ -570,7 +609,7 @@ class AppDatabase {
     );
   }
 
-  /// 获取规则执行结果快照
+  /// 鑾峰彇瑙勫垯鎵ц缁撴灉蹇収
   Future<Map<String, dynamic>?> getRuleCache(String cacheKey) async {
     final db = await instance.database;
     final res = await db.query(
@@ -583,7 +622,7 @@ class AppDatabase {
     return null;
   }
 
-  /// 清除指定规则的快照缓存
+  /// 娓呴櫎鎸囧畾瑙勫垯鐨勫揩鐓х紦瀛?
   Future<void> clearRuleCache(String ruleTitle) async {
     final db = await instance.database;
     await db.delete(

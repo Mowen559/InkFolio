@@ -200,7 +200,7 @@ class DeviceProfile {
 
       case ArticleColType.movie1VerticalPic:
       case ArticleColType.movie1VerticalPicBlur:
-      case ArticleColType.cardPic1:
+      case ArticleColType.pic1Card:
         if (isTvDevice) return 3;
         if (size == WindowSizeClass.expanded) return 2;
         return 1;

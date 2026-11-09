@@ -57,14 +57,34 @@ class FilterBar extends StatelessWidget {
                 ),
                 alignment: Alignment.center,
                 decoration: BoxDecoration(
+                  gradient: isSelected
+                      ? LinearGradient(
+                          colors: [
+                            theme.colorScheme.primary,
+                            theme.colorScheme.primary.withOpacity(0.85),
+                          ],
+                          begin: Alignment.topLeft,
+                          end: Alignment.bottomRight,
+                        )
+                      : null,
                   color: isSelected
-                      ? theme.colorScheme.primary
-                      : theme.colorScheme.surfaceVariant.withOpacity(0.55),
-                  borderRadius: BorderRadius.circular(16),
+                      ? null
+                      : theme.colorScheme.surfaceVariant.withOpacity(0.6),
+                  borderRadius: BorderRadius.circular(20),
+                  boxShadow: isSelected
+                      ? [
+                          BoxShadow(
+                            color: theme.colorScheme.primary.withOpacity(0.25),
+                            blurRadius: 8,
+                            offset: const Offset(0, 2),
+                          )
+                        ]
+                      : null,
                   border: Border.all(
                     color: isSelected
-                        ? theme.colorScheme.primary
-                        : theme.dividerColor.withOpacity(0.12),
+                        ? Colors.transparent
+                        : theme.dividerColor.withOpacity(0.1),
+                    width: 0.8,
                   ),
                 ),
                 child: Text(

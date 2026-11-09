@@ -23,6 +23,10 @@ class M3u8QualityService {
 
   M3u8QualityService._init();
 
+  /// 静态兼容探测接口
+  static Future<List<M3u8Track>> detectAndParseQualities(String masterUrl) =>
+      instance.fetchAndAnalyze(masterUrl);
+
   // 停运、虚假广告与恶意引流切片拦截正则
   static final RegExp _blockedMediaRegex = RegExp(
     r'(?:trgfd\.cn/66\.m3u8|v\.trgfd\.cn/66|(?:/|^)66\.m3u8(?:[?#;@&]|$)|/404\.mp4(?:[?#;@&]|$)|baidu\.com/404|/stop\.mp4(?:[?#;@&]|$)|/error\.mp4(?:[?#;@&]|$)|/block\.mp4(?:[?#;@&]|$)|/403\.mp4(?:[?#;@&]|$)|huohua\.app)',

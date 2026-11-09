@@ -367,7 +367,7 @@ class _DownloadsPageState extends State<DownloadsPage>
     Navigator.of(context).push(
       MaterialPageRoute(
         builder: (_) => PlayerPage(
-          url: playUrl,
+          videoUrl: playUrl,
           title: fullTitle,
         ),
       ),

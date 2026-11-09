@@ -23,11 +23,11 @@ class RuleItem {
   });
 
   factory RuleItem.fromJson(Map<String, dynamic> json) {
-    final rawColType = json['col_type'] as String?;
+    final rawColType = json['col_type']?.toString();
     final colType = ArticleColType.fromString(rawColType);
 
-    // 提取可能的图片字段 (海阔规则可能使用 pic, pic_url, img)
-    final image = json['pic'] ?? json['pic_url'] ?? json['img'];
+    // 提取可能的图片字段 (海阔规则可能使用 pic, pic_url, img, picture, cover)
+    final image = json['pic'] ?? json['pic_url'] ?? json['img'] ?? json['picture'] ?? json['cover'];
 
     return RuleItem(
       title: (json['title'] ?? '').toString(),

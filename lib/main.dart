@@ -5,6 +5,7 @@ import 'core/auth/cloud_auth_service.dart';
 import 'core/device/device_profile.dart';
 import 'core/audio/audio_service.dart';
 import 'core/player/dlna_dmr_service.dart';
+import 'presentation/theme/app_theme.dart';
 import 'presentation/pages/home_page.dart';
 import 'presentation/pages/detail_page.dart';
 import 'presentation/pages/player_page.dart';
@@ -26,30 +27,54 @@ void main() async {
   WidgetsFlutterBinding.ensureInitialized();
 
   // 1. 初始化跨平台多媒体播放器底层内核 (libmpv)
-  MediaKit.ensureInitialized();
+  try {
+    MediaKit.ensureInitialized();
+  } catch (e, stack) {
+    debugPrint('MediaKit.ensureInitialized failed: $e\n$stack');
+  }
 
   // 2. 初始化全端同步管理器与 WebDAV 配置
-  await SyncManager.instance.init();
+  try {
+    await SyncManager.instance.init();
+  } catch (e, stack) {
+    debugPrint('SyncManager.init failed: $e\n$stack');
+  }
 
   // 3. 初始化云端通行证与安全凭据
-  await CloudAuthService.instance.init();
+  try {
+    await CloudAuthService.instance.init();
+  } catch (e, stack) {
+    debugPrint('CloudAuthService.init failed: $e\n$stack');
+  }
 
   // 4. 初始化设备物理形态与响应式断点检测
-  await DeviceProfile.init();
+  try {
+    await DeviceProfile.init();
+  } catch (e, stack) {
+    debugPrint('DeviceProfile.init failed: $e\n$stack');
+  }
 
   // 5. 初始化全局常驻音频与听书播放引擎
-  GlobalAudioService.instance.init();
+  try {
+    GlobalAudioService.instance.init();
+  } catch (e, stack) {
+    debugPrint('GlobalAudioService.init failed: $e\n$stack');
+  }
 
   // 6. 启动客厅大屏 DLNA DMR 接收端服务 (手机可一键投屏至本设备)
-  DlnaDmrService.instance.start(
-    friendlyName: 'DeepCloud 客厅电视',
-    onPlay: (videoUrl, title) {
-      rootNavigatorKey.currentState?.pushNamed('/player', arguments: {
-        'videoUrl': videoUrl,
-        'title': title,
-      });
-    },
-  );
+  try {
+    DlnaDmrService.instance.start(
+      friendlyName: 'DeepCloud 客厅电视',
+      onPlay: (videoUrl, title) {
+        rootNavigatorKey.currentState?.pushNamed('/player', arguments: {
+          'videoUrl': videoUrl,
+          'title': title,
+        });
+      },
+    );
+  } catch (e, stack) {
+    debugPrint('DlnaDmrService.start failed: $e\n$stack');
+  }
 
   runApp(const DeepCloudMobileApp());
 }
@@ -64,23 +89,8 @@ class DeepCloudMobileApp extends StatelessWidget {
       title: '海阔视界 Mobile & TV',
       debugShowCheckedModeBanner: false,
       themeMode: ThemeMode.system,
-      theme: ThemeData(
-        useMaterial3: true,
-        colorSchemeSeed: Colors.indigo,
-        brightness: Brightness.light,
-        appBarTheme: const AppBarTheme(centerTitle: true, elevation: 0),
-      ),
-      darkTheme: ThemeData(
-        useMaterial3: true,
-        colorSchemeSeed: Colors.indigo,
-        brightness: Brightness.dark,
-        scaffoldBackgroundColor: const Color(0xFF121212),
-        appBarTheme: const AppBarTheme(
-          centerTitle: true,
-          elevation: 0,
-          backgroundColor: Color(0xFF1E1E1E),
-        ),
-      ),
+      theme: AppTheme.lightTheme,
+      darkTheme: AppTheme.darkTheme,
       initialRoute: '/',
       onGenerateRoute: (settings) {
         if (settings.name == '/') {

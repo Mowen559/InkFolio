@@ -1,0 +1,296 @@
+import 'package:flutter/material.dart';
+
+/// DeepCloud 移动端与大屏现代化设计系统 (Design System Tokens)
+class AppTheme {
+  // 品牌核心主色系 (现代科技蓝紫 - Indigo/Violet Gradient)
+  static const Color primaryColor = Color(0xFF4F46E5); // Indigo 600
+  static const Color primaryLight = Color(0xFF6366F1); // Indigo 500
+  static const Color primaryDark = Color(0xFF4338CA);  // Indigo 700
+  
+  static const Color secondaryColor = Color(0xFF06B6D4); // Cyan 500
+  static const Color accentColor = Color(0xFF8B5CF6);    // Violet 500
+
+  // 浅色模式背景与表面色阶 (柔和高雅灰白，告别死白板)
+  static const Color lightScaffoldBg = Color(0xFFF8FAFC); // Slate 50
+  static const Color lightSurface = Colors.white;
+  static const Color lightSurfaceVariant = Color(0xFFF1F5F9); // Slate 100
+  static const Color lightCardBg = Colors.white;
+  static const Color lightBorder = Color(0xFFE2E8F0); // Slate 200
+
+  // 深色模式背景与表面色阶 (极夜深蓝灰，深邃护眼)
+  static const Color darkScaffoldBg = Color(0xFF0B0F19); // Deep Slate
+  static const Color darkSurface = Color(0xFF151D2F);
+  static const Color darkSurfaceVariant = Color(0xFF1E293B); // Slate 800
+  static const Color darkCardBg = Color(0xFF151D2F);
+  static const Color darkBorder = Color(0xFF26334D);
+
+  /// 浅色主题
+  static ThemeData get lightTheme {
+    final colorScheme = ColorScheme.fromSeed(
+      seedColor: primaryColor,
+      brightness: Brightness.light,
+      primary: primaryColor,
+      secondary: secondaryColor,
+      surface: lightSurface,
+      surfaceVariant: lightSurfaceVariant,
+      background: lightScaffoldBg,
+      outlineVariant: lightBorder,
+    );
+
+    return ThemeData(
+      useMaterial3: true,
+      brightness: Brightness.light,
+      colorScheme: colorScheme,
+      scaffoldBackgroundColor: lightScaffoldBg,
+      
+      // 顶部导航栏主题
+      appBarTheme: const AppBarTheme(
+        elevation: 0,
+        scrolledUnderElevation: 0.5,
+        centerTitle: true,
+        backgroundColor: lightScaffoldBg,
+        surfaceTintColor: Colors.transparent,
+        titleTextStyle: TextStyle(
+          color: Color(0xFF0F172A),
+          fontSize: 18,
+          fontWeight: FontWeight.w700,
+          letterSpacing: -0.3,
+        ),
+        iconTheme: IconThemeData(color: Color(0xFF334155)),
+      ),
+
+      // 现代化卡片主题 (圆角 16dp + 极轻柔边框)
+      cardTheme: CardTheme(
+        color: lightCardBg,
+        elevation: 0,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(16),
+          side: const BorderSide(color: lightBorder, width: 0.8),
+        ),
+        margin: EdgeInsets.zero,
+      ),
+
+      // 底部导航栏主题
+      navigationBarTheme: NavigationBarThemeData(
+        height: 64,
+        backgroundColor: Colors.white,
+        elevation: 0,
+        surfaceTintColor: Colors.transparent,
+        indicatorColor: const Color(0xFFEEF2FF), // Indigo 50
+        indicatorShape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(16),
+        ),
+        labelTextStyle: MaterialStateProperty.resolveWith((states) {
+          if (states.contains(MaterialState.selected)) {
+            return const TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w700,
+              color: primaryColor,
+            );
+          }
+          return const TextStyle(
+            fontSize: 12,
+            fontWeight: FontWeight.w500,
+            color: Color(0xFF64748B),
+          );
+        }),
+        iconTheme: MaterialStateProperty.resolveWith((states) {
+          if (states.contains(MaterialState.selected)) {
+            return const IconThemeData(color: primaryColor, size: 24);
+          }
+          return const IconThemeData(color: Color(0xFF64748B), size: 24);
+        }),
+      ),
+
+      // 按钮主题
+      filledButtonTheme: FilledButtonThemeData(
+        style: FilledButton.styleFrom(
+          backgroundColor: primaryColor,
+          foregroundColor: Colors.white,
+          elevation: 0,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(14),
+          ),
+          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+          textStyle: const TextStyle(fontWeight: FontWeight.w600, fontSize: 14),
+        ),
+      ),
+      outlinedButtonTheme: OutlinedButtonThemeData(
+        style: OutlinedButton.styleFrom(
+          foregroundColor: primaryColor,
+          side: const BorderSide(color: Color(0xFFCBD5E1), width: 1),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(14),
+          ),
+          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
+          textStyle: const TextStyle(fontWeight: FontWeight.w600, fontSize: 14),
+        ),
+      ),
+
+      // 输入框主题
+      inputDecorationTheme: InputDecorationTheme(
+        filled: true,
+        fillColor: lightSurfaceVariant,
+        contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+        border: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(14),
+          borderSide: BorderSide.none,
+        ),
+        enabledBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(14),
+          borderSide: BorderSide.none,
+        ),
+        focusedBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(14),
+          borderSide: const BorderSide(color: primaryColor, width: 1.5),
+        ),
+        hintStyle: const TextStyle(color: Color(0xFF94A3B8), fontSize: 14),
+      ),
+
+      // 对话框主题
+      dialogTheme: DialogTheme(
+        backgroundColor: Colors.white,
+        elevation: 0,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(20),
+          side: const BorderSide(color: lightBorder, width: 0.8),
+        ),
+      ),
+    );
+  }
+
+  /// 深色主题
+  static ThemeData get darkTheme {
+    final colorScheme = ColorScheme.fromSeed(
+      seedColor: primaryColor,
+      brightness: Brightness.dark,
+      primary: primaryLight,
+      secondary: secondaryColor,
+      surface: darkSurface,
+      surfaceVariant: darkSurfaceVariant,
+      background: darkScaffoldBg,
+      outlineVariant: darkBorder,
+    );
+
+    return ThemeData(
+      useMaterial3: true,
+      brightness: Brightness.dark,
+      colorScheme: colorScheme,
+      scaffoldBackgroundColor: darkScaffoldBg,
+
+      // 顶部导航栏主题
+      appBarTheme: const AppBarTheme(
+        elevation: 0,
+        scrolledUnderElevation: 0.5,
+        centerTitle: true,
+        backgroundColor: darkScaffoldBg,
+        surfaceTintColor: Colors.transparent,
+        titleTextStyle: TextStyle(
+          color: Color(0xFFF1F5F9),
+          fontSize: 18,
+          fontWeight: FontWeight.w700,
+          letterSpacing: -0.3,
+        ),
+        iconTheme: IconThemeData(color: Color(0xFFCBD5E1)),
+      ),
+
+      // 现代化卡片主题
+      cardTheme: CardTheme(
+        color: darkCardBg,
+        elevation: 0,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(16),
+          side: const BorderSide(color: darkBorder, width: 0.8),
+        ),
+        margin: EdgeInsets.zero,
+      ),
+
+      // 底部导航栏主题
+      navigationBarTheme: NavigationBarThemeData(
+        height: 64,
+        backgroundColor: darkSurface,
+        elevation: 0,
+        surfaceTintColor: Colors.transparent,
+        indicatorColor: const Color(0xFF312E81), // Indigo 900
+        indicatorShape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(16),
+        ),
+        labelTextStyle: MaterialStateProperty.resolveWith((states) {
+          if (states.contains(MaterialState.selected)) {
+            return const TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w700,
+              color: Colors.white,
+            );
+          }
+          return const TextStyle(
+            fontSize: 12,
+            fontWeight: FontWeight.w500,
+            color: Color(0xFF94A3B8),
+          );
+        }),
+        iconTheme: MaterialStateProperty.resolveWith((states) {
+          if (states.contains(MaterialState.selected)) {
+            return const IconThemeData(color: Colors.white, size: 24);
+          }
+          return const IconThemeData(color: Color(0xFF94A3B8), size: 24);
+        }),
+      ),
+
+      // 按钮主题
+      filledButtonTheme: FilledButtonThemeData(
+        style: FilledButton.styleFrom(
+          backgroundColor: primaryLight,
+          foregroundColor: Colors.white,
+          elevation: 0,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(14),
+          ),
+          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+          textStyle: const TextStyle(fontWeight: FontWeight.w600, fontSize: 14),
+        ),
+      ),
+      outlinedButtonTheme: OutlinedButtonThemeData(
+        style: OutlinedButton.styleFrom(
+          foregroundColor: primaryLight,
+          side: const BorderSide(color: darkBorder, width: 1),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(14),
+          ),
+          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
+          textStyle: const TextStyle(fontWeight: FontWeight.w600, fontSize: 14),
+        ),
+      ),
+
+      // 输入框主题
+      inputDecorationTheme: InputDecorationTheme(
+        filled: true,
+        fillColor: darkSurfaceVariant,
+        contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+        border: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(14),
+          borderSide: BorderSide.none,
+        ),
+        enabledBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(14),
+          borderSide: BorderSide.none,
+        ),
+        focusedBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(14),
+          borderSide: const BorderSide(color: primaryLight, width: 1.5),
+        ),
+        hintStyle: const TextStyle(color: Color(0xFF64748B), fontSize: 14),
+      ),
+
+      // 对话框主题
+      dialogTheme: DialogTheme(
+        backgroundColor: darkSurface,
+        elevation: 0,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(20),
+          side: const BorderSide(color: darkBorder, width: 0.8),
+        ),
+      ),
+    );
+  }
+}
