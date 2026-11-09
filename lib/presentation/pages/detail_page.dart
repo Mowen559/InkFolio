@@ -1,0 +1,745 @@
+import 'package:flutter/material.dart';
+import 'package:cached_network_image/cached_network_image.dart';
+import '../../domain/models/rule.dart';
+import '../../domain/models/rule_item.dart';
+import '../../domain/models/col_type.dart';
+import '../../core/engine/js_engine.dart';
+import '../../core/router/hiker_action.dart';
+import '../../core/database/app_database.dart';
+import '../../core/download/download_service.dart';
+import '../../core/player/audio_service.dart';
+import '../components/col_type_resolver.dart';
+import '../components/tv_focusable_card.dart';
+import 'downloads_page.dart';
+import 'novel_reader_page.dart';
+import 'comic_reader_page.dart';
+import 'audio_stage_page.dart';
+
+/// 移动端沉浸式影视二级详情页 (选集矩阵 + 收藏夹 + 换线切换)
+class DetailPage extends StatefulWidget {
+  final HikerRule rule;
+  final RuleItem item;
+  final String targetUrl;
+
+  const DetailPage({
+    super.key,
+    required this.rule,
+    required this.item,
+    required this.targetUrl,
+  });
+
+  @override
+  State<DetailPage> createState() => _DetailPageState();
+}
+
+class _DetailPageState extends State<DetailPage> {
+  List<RuleItem> _detailItems = [];
+  List<Map<String, String>> _episodes = [];
+  bool _isLoading = true;
+  bool _isFavorite = false;
+  String? _errorMessage;
+  HikerJsEngine? _jsEngine;
+
+  @override
+  void initState() {
+    super.initState();
+    _checkFavorite();
+    _loadDetail();
+  }
+
+  Future<void> _checkFavorite() async {
+    final fav = await AppDatabase.instance.isFavorite(widget.targetUrl);
+    if (mounted) setState(() => _isFavorite = fav);
+  }
+
+  Future<void> _toggleFavorite() async {
+    if (_isFavorite) {
+      await AppDatabase.instance.removeFavorite(widget.targetUrl);
+      setState(() => _isFavorite = false);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('已从收藏夹移除')),
+        );
+      }
+    } else {
+      await AppDatabase.instance.addFavorite(
+        id: widget.targetUrl,
+        ruleTitle: widget.rule.title,
+        title: widget.item.title,
+        detailUrl: widget.targetUrl,
+        picUrl: widget.item.img,
+      );
+      setState(() => _isFavorite = true);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('❤️ 已成功加入收藏夹')),
+        );
+      }
+    }
+  }
+
+  Future<void> _loadDetail() async {
+    setState(() {
+      _isLoading = true;
+      _errorMessage = null;
+    });
+
+    _jsEngine?.dispose();
+    _jsEngine = HikerJsEngine(rule: widget.rule);
+
+    try {
+      await _jsEngine!.initSandbox(
+        currentUrl: widget.targetUrl,
+        page: 1,
+      );
+
+      String code = widget.rule.detailFindRule ?? '';
+      if (code.isEmpty) {
+        code = "\$.require('auto').autoPage(MY_URL, 'detail')";
+      }
+
+      final items = await _jsEngine!.executeCode(code);
+
+      // 提取选集列表 (flex_button, scroll_button, 或直链)
+      final eps = <Map<String, String>>[];
+      for (final it in items) {
+        if (it.colType == ArticleColType.flexButton ||
+            it.colType == ArticleColType.scrollButton ||
+            (it.url != null && it.url!.isNotEmpty && it.url != 'hiker://empty')) {
+          eps.add({
+            'title': it.title.replaceAll('““””', '').replaceAll('““', '').replaceAll('””', ''),
+            'url': it.url ?? '',
+          });
+        }
+      }
+
+      setState(() {
+        _detailItems = items.isNotEmpty ? items : [widget.item];
+        _episodes = eps;
+        _isLoading = false;
+      });
+    } catch (e) {
+      setState(() {
+        _errorMessage = e.toString();
+        _isLoading = false;
+      });
+    }
+  }
+
+  bool get _isComic {
+    final col = widget.rule.colType.toLowerCase();
+    final title = (widget.rule.title + widget.item.title).toLowerCase();
+    return col.contains('comic') || title.contains('漫画') || title.contains('comic');
+  }
+
+  bool get _isNovel {
+    final col = widget.rule.colType.toLowerCase();
+    final title = (widget.rule.title + widget.item.title).toLowerCase();
+    return col.contains('novel') || col.contains('book') || title.contains('小说') || title.contains('阅读');
+  }
+
+  bool get _isAudio {
+    final col = widget.rule.colType.toLowerCase();
+    final title = (widget.rule.title + widget.item.title).toLowerCase();
+    return col.contains('audio') || col.contains('music') || title.contains('听书') || title.contains('音乐') || title.contains('电台');
+  }
+
+  void _playFirstEpisode() {
+    if (_episodes.isNotEmpty) {
+      _navigateToMedia(
+        url: _episodes.first['url']!,
+        title: '${widget.item.title} - ${_episodes.first['title']}',
+        index: 0,
+      );
+    } else {
+      _navigateToMedia(
+        url: widget.targetUrl,
+        title: widget.item.title,
+        index: 0,
+      );
+    }
+  }
+
+  void _navigateToMedia({required String url, required String title, int index = 0}) {
+    // 1. 小说文本阅读器智能分流
+    if (_isNovel || url.startsWith('read://')) {
+      Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (_) => NovelReaderPage(
+            bookTitle: widget.item.title,
+            chapterTitle: _episodes.isNotEmpty ? _episodes[index]['title']! : title,
+            initialContent: widget.item.desc ?? '正在载入正文...',
+            chapters: _episodes,
+            initialChapterIndex: index,
+            rule: widget.rule,
+            detailUrl: widget.targetUrl,
+          ),
+        ),
+      );
+      return;
+    }
+
+    // 2. 漫画多模阅读器智能分流
+    if (_isComic || url.startsWith('comic://')) {
+      final List<String> imgs = [];
+      for (final it in _detailItems) {
+        if (it.img != null && it.img!.isNotEmpty) imgs.add(it.img!);
+      }
+      Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (_) => ComicReaderPage(
+            comicTitle: widget.item.title,
+            episodeTitle: _episodes.isNotEmpty ? _episodes[index]['title']! : title,
+            images: imgs,
+            episodes: _episodes,
+            initialEpisodeIndex: index,
+            rule: widget.rule,
+            detailUrl: widget.targetUrl,
+          ),
+        ),
+      );
+      return;
+    }
+
+    // 3. 音频流/听书/音乐智能分流
+    if (_isAudio || url.contains('.mp3') || url.contains('.flac') || url.contains('.m4a')) {
+      final track = AudioTrack(
+        id: url,
+        title: _episodes.isNotEmpty ? _episodes[index]['title']! : title,
+        artist: widget.item.title,
+        url: url,
+        coverUrl: widget.item.img,
+        ruleTitle: widget.rule.title,
+        detailUrl: widget.targetUrl,
+      );
+      final playlist = _episodes.map((ep) => AudioTrack(
+        id: ep['url']!,
+        title: ep['title']!,
+        artist: widget.item.title,
+        url: ep['url']!,
+        coverUrl: widget.item.img,
+        ruleTitle: widget.rule.title,
+        detailUrl: widget.targetUrl,
+      )).toList();
+
+      AudioService.instance.playTrack(track, playlist: playlist);
+      Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (_) => const AudioStagePage(),
+          fullscreenDialog: true,
+        ),
+      );
+      return;
+    }
+
+    // 4. 视频播放器 (默认流媒体通道)
+    Navigator.of(context).pushNamed(
+      '/player',
+      arguments: {
+        'videoUrl': url,
+        'title': title,
+        'ruleTitle': widget.rule.title,
+        'detailUrl': widget.targetUrl,
+        'episodes': _episodes,
+        'initialEpisodeIndex': index,
+      },
+    );
+  }
+
+  void _openBatchDownloadSheet() {
+    if (_episodes.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('暂无可缓存的选集资源')),
+      );
+      return;
+    }
+
+    final selectedIndices = <int>{};
+
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Theme.of(context).colorScheme.surface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (ctx) {
+        return StatefulBuilder(
+          builder: (sheetContext, setModalState) {
+            final isAllSelected = selectedIndices.length == _episodes.length;
+
+            return SafeArea(
+              child: Container(
+                constraints: BoxConstraints(
+                  maxHeight: MediaQuery.of(context).size.height * 0.75,
+                ),
+                padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    // 顶栏拖动指示条
+                    Center(
+                      child: Container(
+                        width: 40,
+                        height: 4,
+                        decoration: BoxDecoration(
+                          color: Colors.grey.withOpacity(0.3),
+                          borderRadius: BorderRadius.circular(2),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Text(
+                          '离线缓存选集 (已选 ${selectedIndices.length} 集)',
+                          style: const TextStyle(
+                            fontSize: 17,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                        TextButton(
+                          onPressed: () {
+                            setModalState(() {
+                              if (isAllSelected) {
+                                selectedIndices.clear();
+                              } else {
+                                selectedIndices.addAll(
+                                  List.generate(_episodes.length, (i) => i),
+                                );
+                              }
+                            });
+                          },
+                          child: Text(isAllSelected ? '取消全选' : '全选'),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+                    Expanded(
+                      child: GridView.builder(
+                        itemCount: _episodes.length,
+                        gridDelegate:
+                            const SliverGridDelegateWithFixedCrossAxisCount(
+                          crossAxisCount: 4,
+                          mainAxisSpacing: 10,
+                          crossAxisSpacing: 10,
+                          childAspectRatio: 2.2,
+                        ),
+                        itemBuilder: (gridCtx, idx) {
+                          final ep = _episodes[idx];
+                          final isSelected = selectedIndices.contains(idx);
+
+                          return InkWell(
+                            borderRadius: BorderRadius.circular(10),
+                            onTap: () {
+                              setModalState(() {
+                                if (isSelected) {
+                                  selectedIndices.remove(idx);
+                                } else {
+                                  selectedIndices.add(idx);
+                                }
+                              });
+                            },
+                            child: AnimatedContainer(
+                              duration: const Duration(milliseconds: 180),
+                              alignment: Alignment.center,
+                              decoration: BoxDecoration(
+                                color: isSelected
+                                    ? Theme.of(context).colorScheme.primary
+                                    : Theme.of(context)
+                                        .colorScheme
+                                        .surfaceVariant
+                                        .withOpacity(0.5),
+                                borderRadius: BorderRadius.circular(10),
+                                border: Border.all(
+                                  color: isSelected
+                                      ? Theme.of(context).colorScheme.primary
+                                      : Theme.of(context)
+                                          .dividerColor
+                                          .withOpacity(0.2),
+                                ),
+                              ),
+                              child: Text(
+                                ep['title'] ?? '${idx + 1}',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w600,
+                                  color: isSelected
+                                      ? Colors.white
+                                      : Theme.of(context)
+                                          .textTheme
+                                          .bodyMedium
+                                          ?.color,
+                                ),
+                              ),
+                            ),
+                          );
+                        },
+                      ),
+                    ),
+                    const SizedBox(height: 16),
+                    SizedBox(
+                      width: double.infinity,
+                      child: FilledButton(
+                        style: FilledButton.styleFrom(
+                          padding: const EdgeInsets.symmetric(vertical: 14),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                        ),
+                        onPressed: selectedIndices.isEmpty
+                            ? null
+                            : () async {
+                                final selectedList = selectedIndices.toList()
+                                  ..sort();
+                                Navigator.of(ctx).pop();
+
+                                for (final idx in selectedList) {
+                                  final ep = _episodes[idx];
+                                  final epTitle = ep['title'] ?? '第${idx + 1}集';
+                                  final epUrl = ep['url'] ?? '';
+                                  final taskId =
+                                      '${widget.rule.title}_${widget.item.title}_$epTitle'
+                                          .replaceAll(
+                                              RegExp(r'[\\/:*?"<>| ]'), '_');
+
+                                  await DownloadService.instance.enqueueTask(
+                                    id: taskId,
+                                    ruleTitle: widget.rule.title,
+                                    seriesTitle: widget.item.title,
+                                    episodeTitle: epTitle,
+                                    videoUrl: epUrl,
+                                  );
+                                }
+
+                                if (mounted) {
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    SnackBar(
+                                      content: Text(
+                                        '已将 ${selectedList.length} 个选集添加至离线下载队列',
+                                      ),
+                                      action: SnackBarAction(
+                                        label: '查看队列',
+                                        onPressed: () {
+                                          Navigator.of(context).push(
+                                            MaterialPageRoute(
+                                              builder: (_) =>
+                                                  const DownloadsPage(),
+                                            ),
+                                          );
+                                        },
+                                      ),
+                                    ),
+                                  );
+                                }
+                              },
+                        child: Text(
+                          selectedIndices.isEmpty
+                              ? '请选择需要缓存的剧集'
+                              : '开始下载 (${selectedIndices.length} 集)',
+                          style: const TextStyle(
+                            fontSize: 15,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            );
+          },
+        );
+      },
+    );
+  }
+
+  @override
+  void dispose() {
+    _jsEngine?.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+
+    return Scaffold(
+      appBar: AppBar(
+        title: Text(widget.item.title, maxLines: 1, overflow: TextOverflow.ellipsis),
+        actions: [
+          IconButton(
+            icon: const Icon(Icons.download_for_offline_outlined),
+            tooltip: '离线管理',
+            onPressed: () {
+              Navigator.of(context).push(
+                MaterialPageRoute(builder: (_) => const DownloadsPage()),
+              );
+            },
+          ),
+          IconButton(
+            icon: Icon(
+              _isFavorite ? Icons.favorite : Icons.favorite_border,
+              color: _isFavorite ? Colors.red : null,
+            ),
+            tooltip: _isFavorite ? '取消收藏' : '加入收藏',
+            onPressed: _toggleFavorite,
+          ),
+          IconButton(
+            icon: const Icon(Icons.refresh),
+            tooltip: '刷新',
+            onPressed: _loadDetail,
+          ),
+        ],
+      ),
+      body: _isLoading
+          ? const Center(child: CircularProgressIndicator())
+          : _errorMessage != null
+              ? Center(child: Text('详情加载失败: $_errorMessage'))
+              : ListView(
+                  padding: const EdgeInsets.all(16),
+                  children: [
+                    // 1. 顶部剧集 Hero 海报与操作横幅
+                    _buildHeroHeader(context),
+                    const SizedBox(height: 20),
+
+                    // 2. 选集矩阵 (如果解析出剧集)
+                    if (_episodes.isNotEmpty) ...[
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          Row(
+                            children: [
+                              Icon(
+                                _isNovel
+                                    ? Icons.menu_book
+                                    : (_isComic
+                                        ? Icons.auto_stories
+                                        : (_isAudio
+                                            ? Icons.queue_music
+                                            : Icons.playlist_play)),
+                                color: Colors.indigo,
+                                size: 24,
+                              ),
+                              const SizedBox(width: 8),
+                              Text(
+                                _isNovel
+                                    ? '章节目录 (共 ${_episodes.length} 章)'
+                                    : (_isComic
+                                        ? '选集话数 (共 ${_episodes.length} 话)'
+                                        : (_isAudio
+                                            ? '曲目列表 (共 ${_episodes.length} 首)'
+                                            : '选集播放 (共 ${_episodes.length} 集)')),
+                                style: const TextStyle(
+                                    fontSize: 17, fontWeight: FontWeight.bold),
+                              ),
+                            ],
+                          ),
+                          TextButton.icon(
+                            style: TextButton.styleFrom(
+                              visualDensity: VisualDensity.compact,
+                              padding: const EdgeInsets.symmetric(horizontal: 8),
+                            ),
+                            icon: const Icon(Icons.download_rounded, size: 18),
+                            label: const Text('离线缓存'),
+                            onPressed: _openBatchDownloadSheet,
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 12),
+                      GridView.builder(
+                        shrinkWrap: true,
+                        physics: const NeverScrollableScrollPhysics(),
+                        gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                          crossAxisCount: 4,
+                          mainAxisSpacing: 10,
+                          crossAxisSpacing: 10,
+                          childAspectRatio: 2.2,
+                        ),
+                        itemCount: _episodes.length,
+                        itemBuilder: (ctx, idx) {
+                          final ep = _episodes[idx];
+                          return TvFocusable(
+                            onTap: () => _navigateToMedia(
+                              url: ep['url']!,
+                              title: '${widget.item.title} - ${ep['title']}',
+                              index: idx,
+                            ),
+                            child: Container(
+                              alignment: Alignment.center,
+                              decoration: BoxDecoration(
+                                color: theme.colorScheme.primaryContainer.withOpacity(0.5),
+                                borderRadius: BorderRadius.circular(10),
+                                border: Border.all(
+                                  color: theme.colorScheme.primary.withOpacity(0.2),
+                                ),
+                              ),
+                              child: Text(
+                                ep['title'] ?? '${idx + 1}',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w600,
+                                  color: theme.colorScheme.primary,
+                                ),
+                              ),
+                            ),
+                          );
+                        },
+                      ),
+                      const Divider(height: 36),
+                    ],
+
+                    // 3. 其它相关条目/动态渲染项
+                    ..._detailItems
+                        .where((it) =>
+                            it.colType != ArticleColType.flexButton &&
+                            it.colType != ArticleColType.scrollButton)
+                        .map((it) {
+                      return Padding(
+                        padding: const EdgeInsets.only(bottom: 8),
+                        child: ColTypeResolver.buildItemWidget(
+                          context: context,
+                          item: it,
+                          onTap: () {
+                            HikerActionDispatcher.dispatchClick(
+                              context: context,
+                              item: it,
+                              rule: widget.rule,
+                              onVarChanged: (k, v) => AppDatabase.instance.putVar(k, v),
+                              onRefresh: _loadDetail,
+                              onPlayVideo: (url, title) => _navigateToMedia(url: url, title: title),
+                            );
+                          },
+                        ),
+                      );
+                    }),
+                  ],
+                ),
+    );
+  }
+
+  Widget _buildHeroHeader(BuildContext context) {
+    final theme = Theme.of(context);
+
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: theme.colorScheme.surfaceVariant.withOpacity(0.4),
+        borderRadius: BorderRadius.circular(18),
+      ),
+      child: Column(
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              // 封面图
+              ClipRRect(
+                borderRadius: BorderRadius.circular(12),
+                child: SizedBox(
+                  width: 105,
+                  height: 145,
+                  child: widget.item.img != null && widget.item.img!.isNotEmpty
+                      ? CachedNetworkImage(
+                          imageUrl: widget.item.img!,
+                          fit: BoxFit.cover,
+                          errorWidget: (_, __, ___) => Container(color: Colors.grey.withOpacity(0.2)),
+                        )
+                      : Container(color: Colors.grey.withOpacity(0.2)),
+                ),
+              ),
+              const SizedBox(width: 16),
+              // 标题、来源与简介
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      widget.item.title,
+                      style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    const SizedBox(height: 6),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                      decoration: BoxDecoration(
+                        color: theme.colorScheme.primaryContainer,
+                        borderRadius: BorderRadius.circular(6),
+                      ),
+                      child: Text(
+                        widget.rule.title,
+                        style: TextStyle(fontSize: 11, color: theme.colorScheme.primary),
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    if (widget.item.desc != null && widget.item.desc!.isNotEmpty)
+                      Text(
+                        widget.item.desc!,
+                        style: TextStyle(fontSize: 12, color: theme.hintColor),
+                        maxLines: 4,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 16),
+          // 播放主行动按钮行
+          Row(
+            children: [
+              Expanded(
+                child: TvFocusable(
+                  onTap: _playFirstEpisode,
+                  child: FilledButton.icon(
+                    style: FilledButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(vertical: 12),
+                    ),
+                    icon: Icon(
+                      _isNovel
+                          ? Icons.menu_book
+                          : (_isComic
+                              ? Icons.auto_stories
+                              : (_isAudio ? Icons.headphones : Icons.play_arrow)),
+                    ),
+                    label: Text(
+                      _isNovel
+                          ? (_episodes.isNotEmpty ? '立即阅读 第一章' : '立即开始阅读')
+                          : (_isComic
+                              ? (_episodes.isNotEmpty ? '立即阅览 第一话' : '立即开始阅览')
+                              : (_isAudio
+                                  ? (_episodes.isNotEmpty ? '立即收听 第一集' : '立即开始收听')
+                                  : (_episodes.isNotEmpty ? '立即播放 第一集' : '立即开始播放'))),
+                    ),
+                    onPressed: _playFirstEpisode,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 12),
+              TvFocusable(
+                onTap: _toggleFavorite,
+                child: OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 16),
+                  ),
+                  icon: Icon(
+                    _isFavorite ? Icons.favorite : Icons.favorite_border,
+                    color: _isFavorite ? Colors.red : null,
+                  ),
+                  label: Text(_isFavorite ? '已收藏' : '收藏'),
+                  onPressed: _toggleFavorite,
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}

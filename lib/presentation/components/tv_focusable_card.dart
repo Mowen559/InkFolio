@@ -1,0 +1,177 @@
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import '../../core/device/device_profile.dart';
+
+/// TV 端遥控器空间寻焦与卡片交互包装器 (TvFocusable)
+///
+/// 具备三大特性：
+/// 1. 遥控器 D-Pad 上下左右移动时平滑聚焦、聚焦微缩放 (1.06x) 与外发光边框轮廓；
+/// 2. 捕获遥控器 OK / Select / Enter 键触发点击，捕获 Menu 键触发长按/副菜单；
+/// 3. 在触控设备（手机/平板）上降级为原生水波纹反馈，零负担无缝跨端。
+class TvFocusable extends StatefulWidget {
+  final Widget child;
+  final VoidCallback? onTap;
+  final VoidCallback? onLongPress;
+  final FocusNode? focusNode;
+  final bool autoFocus;
+  final BorderRadius? borderRadius;
+  final double scaleMultiplier;
+  final Color? focusBorderColor;
+
+  const TvFocusable({
+    super.key,
+    required this.child,
+    this.onTap,
+    this.onLongPress,
+    this.focusNode,
+    this.autoFocus = false,
+    this.borderRadius,
+    this.scaleMultiplier = 1.06,
+    this.focusBorderColor,
+  });
+
+  @override
+  State<TvFocusable> createState() => _TvFocusableState();
+}
+
+class _TvFocusableState extends State<TvFocusable> with SingleTickerProviderStateMixin {
+  late FocusNode _effectiveFocusNode;
+  bool _isFocused = false;
+  late AnimationController _animationController;
+  late Animation<double> _scaleAnimation;
+
+  @override
+  void initState() {
+    super.initState();
+    _effectiveFocusNode = widget.focusNode ?? FocusNode();
+    _effectiveFocusNode.addListener(_handleFocusChange);
+
+    _animationController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 180),
+    );
+
+    _scaleAnimation = Tween<double>(
+      begin: 1.0,
+      end: widget.scaleMultiplier,
+    ).animate(
+      CurvedAnimation(
+        parent: _animationController,
+        curve: Curves.easeOutCubic,
+      ),
+    );
+  }
+
+  void _handleFocusChange() {
+    if (mounted) {
+      final focused = _effectiveFocusNode.hasFocus;
+      setState(() => _isFocused = focused);
+
+      if (focused) {
+        _animationController.forward();
+      } else {
+        _animationController.reverse();
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    _effectiveFocusNode.removeListener(_handleFocusChange);
+    if (widget.focusNode == null) {
+      _effectiveFocusNode.dispose();
+    }
+    _animationController.dispose();
+    super.dispose();
+  }
+
+  KeyEventResult _handleKeyEvent(FocusNode node, KeyEvent event) {
+    if (event is! KeyDownEvent) return KeyEventResult.ignored;
+
+    // 1. 遥控器确定键 (Center / Select / Enter / Space)
+    if (event.logicalKey == LogicalKeyboardKey.select ||
+        event.logicalKey == LogicalKeyboardKey.enter ||
+        event.logicalKey == LogicalKeyboardKey.space ||
+        event.logicalKey == LogicalKeyboardKey.numpadEnter) {
+      if (widget.onTap != null) {
+        widget.onTap!();
+        return KeyEventResult.handled;
+      }
+    }
+
+    // 2. 遥控器菜单键 (Menu / ContextMenu)
+    if (event.logicalKey == LogicalKeyboardKey.contextMenu) {
+      if (widget.onLongPress != null) {
+        widget.onLongPress!();
+        return KeyEventResult.handled;
+      }
+    }
+
+    return KeyEventResult.ignored;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final isTv = DeviceProfile.isTv(context);
+    final radius = widget.borderRadius ?? BorderRadius.circular(12);
+    final borderColor = widget.focusBorderColor ?? theme.colorScheme.primary;
+
+    return Focus(
+      focusNode: _effectiveFocusNode,
+      autofocus: widget.autoFocus,
+      onKeyEvent: _handleKeyEvent,
+      child: AnimatedBuilder(
+        animation: _scaleAnimation,
+        builder: (context, child) {
+          return Transform.scale(
+            scale: _scaleAnimation.value,
+            child: Container(
+              decoration: BoxDecoration(
+                borderRadius: radius,
+                boxShadow: _isFocused
+                    ? [
+                        BoxShadow(
+                          color: borderColor.withOpacity(0.45),
+                          blurRadius: isTv ? 16 : 8,
+                          spreadRadius: isTv ? 3 : 1,
+                        ),
+                      ]
+                    : null,
+              ),
+              child: child,
+            ),
+          );
+        },
+        child: Material(
+          color: Colors.transparent,
+          borderRadius: radius,
+          child: InkWell(
+            borderRadius: radius,
+            onTap: widget.onTap,
+            onLongPress: widget.onLongPress,
+            child: Stack(
+              clipBehavior: Clip.none,
+              children: [
+                widget.child,
+                // 聚焦时的高亮呼吸边框轮廓
+                if (_isFocused)
+                  Positioned.fill(
+                    child: Container(
+                      decoration: BoxDecoration(
+                        borderRadius: radius,
+                        border: Border.all(
+                          color: borderColor,
+                          width: isTv ? 2.5 : 1.8,
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}

@@ -1,0 +1,192 @@
+import 'package:flutter/material.dart';
+import 'package:media_kit/media_kit.dart';
+import 'core/sync/sync_manager.dart';
+import 'core/auth/cloud_auth_service.dart';
+import 'core/device/device_profile.dart';
+import 'core/audio/audio_service.dart';
+import 'core/player/dlna_dmr_service.dart';
+import 'presentation/pages/home_page.dart';
+import 'presentation/pages/detail_page.dart';
+import 'presentation/pages/player_page.dart';
+import 'presentation/pages/search_page.dart';
+import 'presentation/pages/rules_manager_page.dart';
+import 'presentation/pages/sync_page.dart';
+import 'presentation/pages/favorites_history_page.dart';
+import 'presentation/pages/downloads_page.dart';
+import 'presentation/pages/market_page.dart';
+import 'presentation/pages/novel_reader_page.dart';
+import 'presentation/pages/comic_reader_page.dart';
+import 'presentation/pages/audio_stage_page.dart';
+import 'domain/models/rule.dart';
+import 'domain/models/rule_item.dart';
+
+final GlobalKey<NavigatorState> rootNavigatorKey = GlobalKey<NavigatorState>();
+
+void main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+
+  // 1. 初始化跨平台多媒体播放器底层内核 (libmpv)
+  MediaKit.ensureInitialized();
+
+  // 2. 初始化全端同步管理器与 WebDAV 配置
+  await SyncManager.instance.init();
+
+  // 3. 初始化云端通行证与安全凭据
+  await CloudAuthService.instance.init();
+
+  // 4. 初始化设备物理形态与响应式断点检测
+  await DeviceProfile.init();
+
+  // 5. 初始化全局常驻音频与听书播放引擎
+  GlobalAudioService.instance.init();
+
+  // 6. 启动客厅大屏 DLNA DMR 接收端服务 (手机可一键投屏至本设备)
+  DlnaDmrService.instance.start(
+    friendlyName: 'DeepCloud 客厅电视',
+    onPlay: (videoUrl, title) {
+      rootNavigatorKey.currentState?.pushNamed('/player', arguments: {
+        'videoUrl': videoUrl,
+        'title': title,
+      });
+    },
+  );
+
+  runApp(const DeepCloudMobileApp());
+}
+
+class DeepCloudMobileApp extends StatelessWidget {
+  const DeepCloudMobileApp({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return MaterialApp(
+      navigatorKey: rootNavigatorKey,
+      title: '海阔视界 Mobile & TV',
+      debugShowCheckedModeBanner: false,
+      themeMode: ThemeMode.system,
+      theme: ThemeData(
+        useMaterial3: true,
+        colorSchemeSeed: Colors.indigo,
+        brightness: Brightness.light,
+        appBarTheme: const AppBarTheme(centerTitle: true, elevation: 0),
+      ),
+      darkTheme: ThemeData(
+        useMaterial3: true,
+        colorSchemeSeed: Colors.indigo,
+        brightness: Brightness.dark,
+        scaffoldBackgroundColor: const Color(0xFF121212),
+        appBarTheme: const AppBarTheme(
+          centerTitle: true,
+          elevation: 0,
+          backgroundColor: Color(0xFF1E1E1E),
+        ),
+      ),
+      initialRoute: '/',
+      onGenerateRoute: (settings) {
+        if (settings.name == '/') {
+          return MaterialPageRoute(builder: (_) => const HomePage());
+        }
+
+        if (settings.name == '/detail') {
+          final args = settings.arguments as Map<String, dynamic>;
+          return MaterialPageRoute(
+            builder: (_) => DetailPage(
+              rule: args['rule'] as HikerRule,
+              item: args['item'] as RuleItem,
+              targetUrl: args['targetUrl'] as String,
+            ),
+          );
+        }
+
+        if (settings.name == '/player') {
+          final args = settings.arguments as Map<String, dynamic>;
+          return MaterialPageRoute(
+            builder: (_) => PlayerPage(
+              videoUrl: args['videoUrl'] as String,
+              title: args['title'] as String,
+              ruleTitle: args['ruleTitle'] as String?,
+              detailUrl: args['detailUrl'] as String?,
+            ),
+          );
+        }
+
+        if (settings.name == '/search') {
+          final args = settings.arguments as Map<String, dynamic>?;
+          return MaterialPageRoute(
+            builder: (_) => SearchPage(
+              rule: args?['rule'] as HikerRule?,
+            ),
+          );
+        }
+
+        if (settings.name == '/rules_manager') {
+          return MaterialPageRoute(builder: (_) => const RulesManagerPage());
+        }
+
+        if (settings.name == '/sync') {
+          return MaterialPageRoute(builder: (_) => const SyncPage());
+        }
+
+        if (settings.name == '/favorites_history') {
+          return MaterialPageRoute(builder: (_) => const FavoritesHistoryPage());
+        }
+
+        if (settings.name == '/downloads') {
+          return MaterialPageRoute(builder: (_) => const DownloadsPage());
+        }
+
+        if (settings.name == '/market') {
+          return MaterialPageRoute(builder: (_) => const MarketPage());
+        }
+
+        if (settings.name == '/novel_reader') {
+          final args = settings.arguments as Map<String, dynamic>;
+          return MaterialPageRoute(
+            builder: (_) => NovelReaderPage(
+              bookTitle: args['bookTitle'] as String? ?? '小说阅读',
+              chapterTitle: args['chapterTitle'] as String? ?? '',
+              initialContent: args['content'] as String? ?? '',
+              chapters: (args['chapters'] as List<dynamic>?)
+                      ?.map((e) => Map<String, dynamic>.from(e as Map))
+                      .toList() ??
+                  const [],
+              initialChapterIndex: args['initialIndex'] as int? ?? 0,
+              rule: args['rule'] as HikerRule?,
+              detailUrl: args['detailUrl'] as String?,
+            ),
+          );
+        }
+
+        if (settings.name == '/comic_reader') {
+          final args = settings.arguments as Map<String, dynamic>;
+          return MaterialPageRoute(
+            builder: (_) => ComicReaderPage(
+              comicTitle: args['comicTitle'] as String? ?? '漫画阅览',
+              episodeTitle: args['episodeTitle'] as String? ?? '',
+              images: (args['images'] as List<dynamic>?)
+                      ?.map((e) => e.toString())
+                      .toList() ??
+                  const [],
+              episodes: (args['episodes'] as List<dynamic>?)
+                      ?.map((e) => Map<String, dynamic>.from(e as Map))
+                      .toList() ??
+                  const [],
+              initialEpisodeIndex: args['initialIndex'] as int? ?? 0,
+              rule: args['rule'] as HikerRule?,
+              detailUrl: args['detailUrl'] as String?,
+            ),
+          );
+        }
+
+        if (settings.name == '/audio_stage') {
+          return MaterialPageRoute(
+            builder: (_) => const AudioStagePage(),
+            fullscreenDialog: true,
+          );
+        }
+
+        return null;
+      },
+    );
+  }
+}
