@@ -72,7 +72,7 @@ class DlnaDmrService {
         InternetAddress.anyIPv4,
         1900,
         reuseAddress: true,
-        reusePort: true,
+        reusePort: !Platform.isWindows,
       );
 
       final multicastGroup = InternetAddress('239.255.255.250');

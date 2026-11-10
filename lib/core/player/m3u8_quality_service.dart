@@ -53,7 +53,13 @@ class M3u8QualityService {
       final content = await AppHttpClient.instance.fetchText(
         masterUrl,
         timeoutMs: 6000,
+        silent: true,
       );
+
+      if (content.isEmpty) {
+        // 请求失败（如 HTTP 404 或网络不可达），返回空，触发备用线路平滑切换
+        return [];
+      }
 
       if (!content.contains('#EXTM3U')) {
         // 非 M3U 格式，返回单一默认轨道
@@ -82,15 +88,8 @@ class M3u8QualityService {
 
       return tracks;
     } catch (_) {
-      // 容错降级回退原始地址
-      return [
-        M3u8Track(
-          label: '默认线路',
-          url: masterUrl,
-          bandwidth: 0,
-          isDefault: true,
-        ),
-      ];
+      // 容错返回空列表触发备用源
+      return [];
     }
   }
 

@@ -6,6 +6,7 @@ import '../../domain/models/rule.dart';
 import '../../domain/models/rule_item.dart';
 import '../../domain/models/col_type.dart';
 import '../../core/engine/js_engine.dart';
+import '../../core/engine/hiker_ui_actions.dart';
 import '../../core/database/app_database.dart';
 import '../../core/device/device_profile.dart';
 import '../../core/router/hiker_action.dart';
@@ -18,10 +19,12 @@ import 'sync_page.dart';
 import 'favorites_history_page.dart';
 import 'downloads_page.dart';
 import 'market_page.dart';
+import '../../core/browser/hiker_browser_service.dart';
 import '../../core/sync/cloud_handoff_service.dart';
 import '../../core/market/market_service.dart';
 import '../../core/market/rule_import_service.dart';
 import '../components/deep_adaptive_grid_view.dart';
+import '../components/hiker_embedded_webview.dart';
 import '../../domain/models/deepcloud_spec.dart';
 
 /// 海阔视界移动端核心主页 (全屏自适应响应式脚手架 + TV 空间寻焦)
@@ -71,10 +74,18 @@ class _HomePageState extends State<HomePage> {
   Future<void> _refreshRulesList() async {
     try {
       final dbRules = await AppDatabase.instance.getAllRules();
+      final activeId = await AppDatabase.instance.getActiveRuleId();
       if (!mounted) return;
       setState(() {
         _rules = dbRules;
-        if (_currentRule == null || !_rules.any((r) => r.id == _currentRule!.id)) {
+        if (activeId != null && _rules.any((r) => r.id == activeId)) {
+          final target = _rules.firstWhere((r) => r.id == activeId);
+          if (_currentRule?.id != target.id) {
+            _currentRule = target;
+            _initCategorySelection();
+            _executeCurrentRule();
+          }
+        } else if (_currentRule == null || !_rules.any((r) => r.id == _currentRule!.id)) {
           if (_rules.isNotEmpty) {
             _currentRule = _rules.first;
             _initCategorySelection();
@@ -119,48 +130,48 @@ if (page === 1) {
 var list = [];
 if (cate === 'anime') {
   list = [
-    { title: '咒术回战 第二季', desc: '9.4分 · 涩谷事变篇全集', pic: 'https://images.unsplash.com/photo-1578632767115-351597cf2477?w=600&auto=format&fit=crop', url: 'https://v.gsuus.com/play/68e27c08bc50410aa6fe637d40224219.m3u8' },
-    { title: '葬送的芙莉莲', desc: '9.6分 · 旅途与记忆的诗篇', pic: 'https://images.unsplash.com/photo-1607604276583-eef5d076aa5f?w=600&auto=format&fit=crop', url: 'https://v.gsuus.com/play/68e27c08bc50410aa6fe637d40224219.m3u8' },
-    { title: '间谍过家家 剧场版', desc: '8.8分 · 代号白代号行动', pic: 'https://images.unsplash.com/photo-1534447677768-be436bb09401?w=600&auto=format&fit=crop', url: 'https://v.gsuus.com/play/68e27c08bc50410aa6fe637d40224219.m3u8' },
-    { title: '鬼灭之刃 柱训练篇', desc: '9.2分 · 极速迎战无限城', pic: 'https://images.unsplash.com/photo-1563089145-599997674d42?w=600&auto=format&fit=crop', url: 'https://v.gsuus.com/play/68e27c08bc50410aa6fe637d40224219.m3u8' },
-    { title: '铃芽之旅 (4K HDR)', desc: '9.0分 · 新海诚灾难三部曲', pic: 'https://images.unsplash.com/photo-1518709268805-4e9042af9f23?w=600&auto=format&fit=crop', url: 'https://v.gsuus.com/play/68e27c08bc50410aa6fe637d40224219.m3u8' },
-    { title: '进击的巨人 最终季', desc: '9.8分 · 完结篇后篇巨献', pic: 'https://images.unsplash.com/photo-1579783900882-c0d3dad7b119?w=600&auto=format&fit=crop', url: 'https://v.gsuus.com/play/68e27c08bc50410aa6fe637d40224219.m3u8' }
+    { title: '咒术回战 第二季', desc: '9.4分 · 涩谷事变篇全集', pic: 'https://images.unsplash.com/photo-1578632767115-351597cf2477?w=600&auto=format&fit=crop', url: 'https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8' },
+    { title: '葬送的芙莉莲', desc: '9.6分 · 旅途与记忆的诗篇', pic: 'https://images.unsplash.com/photo-1607604276583-eef5d076aa5f?w=600&auto=format&fit=crop', url: 'https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8' },
+    { title: '间谍过家家 剧场版', desc: '8.8分 · 代号白代号行动', pic: 'https://images.unsplash.com/photo-1534447677768-be436bb09401?w=600&auto=format&fit=crop', url: 'https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8' },
+    { title: '鬼灭之刃 柱训练篇', desc: '9.2分 · 极速迎战无限城', pic: 'https://images.unsplash.com/photo-1563089145-599997674d42?w=600&auto=format&fit=crop', url: 'https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8' },
+    { title: '铃芽之旅 (4K HDR)', desc: '9.0分 · 新海诚灾难三部曲', pic: 'https://images.unsplash.com/photo-1518709268805-4e9042af9f23?w=600&auto=format&fit=crop', url: 'https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8' },
+    { title: '进击的巨人 最终季', desc: '9.8分 · 完结篇后篇巨献', pic: 'https://images.unsplash.com/photo-1579783900882-c0d3dad7b119?w=600&auto=format&fit=crop', url: 'https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8' }
   ];
 } else if (cate === 'movie') {
   list = [
-    { title: '流浪地球 2 (4K杜比)', desc: '9.3分 · 50岁以上出列', pic: 'https://images.unsplash.com/photo-1451187580459-43490279c0fa?w=600&auto=format&fit=crop', url: 'https://v.gsuus.com/play/68e27c08bc50410aa6fe637d40224219.m3u8' },
-    { title: '奥本海默 (IMAX 60fps)', desc: '9.1分 · 诺兰执导普罗米修斯', pic: 'https://images.unsplash.com/photo-1446776811953-b23d57bd21aa?w=600&auto=format&fit=crop', url: 'https://v.gsuus.com/play/68e27c08bc50410aa6fe637d40224219.m3u8' },
-    { title: '沙丘 2 (杜比全景声)', desc: '9.0分 · 厄拉科斯星之战', pic: 'https://images.unsplash.com/photo-1509198397868-475647b2a1e5?w=600&auto=format&fit=crop', url: 'https://v.gsuus.com/play/68e27c08bc50410aa6fe637d40224219.m3u8' },
-    { title: '周处除三害 (无删减版)', desc: '8.7分 · 阮经天硬派反黑', pic: 'https://images.unsplash.com/photo-1489599849927-2ee91cede3ba?w=600&auto=format&fit=crop', url: 'https://v.gsuus.com/play/68e27c08bc50410aa6fe637d40224219.m3u8' },
-    { title: '星际穿越 (4K重映)', desc: '9.6分 · 爱能跨越维度与光年', pic: 'https://images.unsplash.com/photo-1506703719100-a0f3a48c0f86?w=600&auto=format&fit=crop', url: 'https://v.gsuus.com/play/68e27c08bc50410aa6fe637d40224219.m3u8' },
-    { title: '头号玩家 (HDR高帧)', desc: '8.9分 · 虚拟绿洲冒险', pic: 'https://images.unsplash.com/photo-1538481199705-c710c4e965fc?w=600&auto=format&fit=crop', url: 'https://v.gsuus.com/play/68e27c08bc50410aa6fe637d40224219.m3u8' }
+    { title: '流浪地球 2 (4K杜比)', desc: '9.3分 · 50岁以上出列', pic: 'https://images.unsplash.com/photo-1451187580459-43490279c0fa?w=600&auto=format&fit=crop', url: 'https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8' },
+    { title: '奥本海默 (IMAX 60fps)', desc: '9.1分 · 诺兰执导普罗米修斯', pic: 'https://images.unsplash.com/photo-1446776811953-b23d57bd21aa?w=600&auto=format&fit=crop', url: 'https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8' },
+    { title: '沙丘 2 (杜比全景声)', desc: '9.0分 · 厄拉科斯星之战', pic: 'https://images.unsplash.com/photo-1509198397868-475647b2a1e5?w=600&auto=format&fit=crop', url: 'https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8' },
+    { title: '周处除三害 (无删减版)', desc: '8.7分 · 阮经天硬派反黑', pic: 'https://images.unsplash.com/photo-1489599849927-2ee91cede3ba?w=600&auto=format&fit=crop', url: 'https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8' },
+    { title: '星际穿越 (4K重映)', desc: '9.6分 · 爱能跨越维度与光年', pic: 'https://images.unsplash.com/photo-1506703719100-a0f3a48c0f86?w=600&auto=format&fit=crop', url: 'https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8' },
+    { title: '头号玩家 (HDR高帧)', desc: '8.9分 · 虚拟绿洲冒险', pic: 'https://images.unsplash.com/photo-1538481199705-c710c4e965fc?w=600&auto=format&fit=crop', url: 'https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8' }
   ];
 } else if (cate === 'tv') {
   list = [
-    { title: '繁花 (双语双轨)', desc: '9.2分 · 王家卫执导 黄河路风云', pic: 'https://images.unsplash.com/photo-1514565131-fce0801e5785?w=600&auto=format&fit=crop', url: 'https://v.gsuus.com/play/68e27c08bc50410aa6fe637d40224219.m3u8' },
-    { title: '庆余年 第二季', desc: '8.8分 · 范闲京都朝堂博弈', pic: 'https://images.unsplash.com/photo-1518709268805-4e9042af9f23?w=600&auto=format&fit=crop', url: 'https://v.gsuus.com/play/68e27c08bc50410aa6fe637d40224219.m3u8' },
-    { title: '三体 电视剧版', desc: '8.9分 · 倒计时与古筝行动', pic: 'https://images.unsplash.com/photo-1451187580459-43490279c0fa?w=600&auto=format&fit=crop', url: 'https://v.gsuus.com/play/68e27c08bc50410aa6fe637d40224219.m3u8' },
-    { title: '狂飙 (全39集)', desc: '9.1分 · 安欣与高启强双线交锋', pic: 'https://images.unsplash.com/photo-1579783900882-c0d3dad7b119?w=600&auto=format&fit=crop', url: 'https://v.gsuus.com/play/68e27c08bc50410aa6fe637d40224219.m3u8' },
-    { title: '漫长的季节 (12集全)', desc: '9.4分 · 辛爽导演悬疑神作', pic: 'https://images.unsplash.com/photo-1489599849927-2ee91cede3ba?w=600&auto=format&fit=crop', url: 'https://v.gsuus.com/play/68e27c08bc50410aa6fe637d40224219.m3u8' },
-    { title: '隐秘的角落 (4K重制)', desc: '9.0分 · 一起去爬山吗', pic: 'https://images.unsplash.com/photo-1509198397868-475647b2a1e5?w=600&auto=format&fit=crop', url: 'https://v.gsuus.com/play/68e27c08bc50410aa6fe637d40224219.m3u8' }
+    { title: '繁花 (双语双轨)', desc: '9.2分 · 王家卫执导 黄河路风云', pic: 'https://images.unsplash.com/photo-1514565131-fce0801e5785?w=600&auto=format&fit=crop', url: 'https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8' },
+    { title: '庆余年 第二季', desc: '8.8分 · 范闲京都朝堂博弈', pic: 'https://images.unsplash.com/photo-1518709268805-4e9042af9f23?w=600&auto=format&fit=crop', url: 'https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8' },
+    { title: '三体 电视剧版', desc: '8.9分 · 倒计时与古筝行动', pic: 'https://images.unsplash.com/photo-1451187580459-43490279c0fa?w=600&auto=format&fit=crop', url: 'https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8' },
+    { title: '狂飙 (全39集)', desc: '9.1分 · 安欣与高启强双线交锋', pic: 'https://images.unsplash.com/photo-1579783900882-c0d3dad7b119?w=600&auto=format&fit=crop', url: 'https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8' },
+    { title: '漫长的季节 (12集全)', desc: '9.4分 · 辛爽导演悬疑神作', pic: 'https://images.unsplash.com/photo-1489599849927-2ee91cede3ba?w=600&auto=format&fit=crop', url: 'https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8' },
+    { title: '隐秘的角落 (4K重制)', desc: '9.0分 · 一起去爬山吗', pic: 'https://images.unsplash.com/photo-1509198397868-475647b2a1e5?w=600&auto=format&fit=crop', url: 'https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8' }
   ];
 } else if (cate === 'us') {
   list = [
-    { title: '权力的游戏 (4K重制版)', desc: '9.3分 · 凛冬将至维斯特洛大陆', pic: 'https://images.unsplash.com/photo-1518709268805-4e9042af9f23?w=600&auto=format&fit=crop', url: 'https://v.gsuus.com/play/68e27c08bc50410aa6fe637d40224219.m3u8' },
-    { title: '绝命毒师 (全5季)', desc: '9.7分 · 老白与小粉的制毒传奇', pic: 'https://images.unsplash.com/photo-1509198397868-475647b2a1e5?w=600&auto=format&fit=crop', url: 'https://v.gsuus.com/play/68e27c08bc50410aa6fe637d40224219.m3u8' },
-    { title: '怪奇物语 第四季', desc: '9.2分 · 颠倒世界的魔王逆袭', pic: 'https://images.unsplash.com/photo-1578632767115-351597cf2477?w=600&auto=format&fit=crop', url: 'https://v.gsuus.com/play/68e27c08bc50410aa6fe637d40224219.m3u8' },
-    { title: '黑袍纠察队 (第四季)', desc: '8.9分 · 祖国人与反英雄阵营', pic: 'https://images.unsplash.com/photo-1534447677768-be436bb09401?w=600&auto=format&fit=crop', url: 'https://v.gsuus.com/play/68e27c08bc50410aa6fe637d40224219.m3u8' },
-    { title: '风骚律师 (最终季)', desc: '9.8分 · 索尔·古德曼的落幕', pic: 'https://images.unsplash.com/photo-1489599849927-2ee91cede3ba?w=600&auto=format&fit=crop', url: 'https://v.gsuus.com/play/68e27c08bc50410aa6fe637d40224219.m3u8' },
-    { title: '最后生还者 (第一季)', desc: '9.1分 · 乔尔与艾莉废土生存', pic: 'https://images.unsplash.com/photo-1451187580459-43490279c0fa?w=600&auto=format&fit=crop', url: 'https://v.gsuus.com/play/68e27c08bc50410aa6fe637d40224219.m3u8' }
+    { title: '权力的游戏 (4K重制版)', desc: '9.3分 · 凛冬将至维斯特洛大陆', pic: 'https://images.unsplash.com/photo-1518709268805-4e9042af9f23?w=600&auto=format&fit=crop', url: 'https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8' },
+    { title: '绝命毒师 (全5季)', desc: '9.7分 · 老白与小粉的制毒传奇', pic: 'https://images.unsplash.com/photo-1509198397868-475647b2a1e5?w=600&auto=format&fit=crop', url: 'https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8' },
+    { title: '怪奇物语 第四季', desc: '9.2分 · 颠倒世界的魔王逆袭', pic: 'https://images.unsplash.com/photo-1578632767115-351597cf2477?w=600&auto=format&fit=crop', url: 'https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8' },
+    { title: '黑袍纠察队 (第四季)', desc: '8.9分 · 祖国人与反英雄阵营', pic: 'https://images.unsplash.com/photo-1534447677768-be436bb09401?w=600&auto=format&fit=crop', url: 'https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8' },
+    { title: '风骚律师 (最终季)', desc: '9.8分 · 索尔·古德曼的落幕', pic: 'https://images.unsplash.com/photo-1489599849927-2ee91cede3ba?w=600&auto=format&fit=crop', url: 'https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8' },
+    { title: '最后生还者 (第一季)', desc: '9.1分 · 乔尔与艾莉废土生存', pic: 'https://images.unsplash.com/photo-1451187580459-43490279c0fa?w=600&auto=format&fit=crop', url: 'https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8' }
   ];
 } else {
   list = [
-    { title: '流浪地球 2 (4K杜比)', desc: '9.3分 · 院线科幻巨献', pic: 'https://images.unsplash.com/photo-1451187580459-43490279c0fa?w=600&auto=format&fit=crop', url: 'https://v.gsuus.com/play/68e27c08bc50410aa6fe637d40224219.m3u8' },
-    { title: '繁花 (王家卫导演)', desc: '9.2分 · 沪语版全集', pic: 'https://images.unsplash.com/photo-1514565131-fce0801e5785?w=600&auto=format&fit=crop', url: 'https://v.gsuus.com/play/68e27c08bc50410aa6fe637d40224219.m3u8' },
-    { title: '沙丘 2 (杜比视界)', desc: '9.0分 · 史诗科幻大片', pic: 'https://images.unsplash.com/photo-1509198397868-475647b2a1e5?w=600&auto=format&fit=crop', url: 'https://v.gsuus.com/play/68e27c08bc50410aa6fe637d40224219.m3u8' },
-    { title: '咒术回战 涉谷事变', desc: '9.4分 · 现象级热血动漫', pic: 'https://images.unsplash.com/photo-1578632767115-351597cf2477?w=600&auto=format&fit=crop', url: 'https://v.gsuus.com/play/68e27c08bc50410aa6fe637d40224219.m3u8' },
-    { title: '庆余年 第二季', desc: '8.8分 · 范闲京都归来', pic: 'https://images.unsplash.com/photo-1518709268805-4e9042af9f23?w=600&auto=format&fit=crop', url: 'https://v.gsuus.com/play/68e27c08bc50410aa6fe637d40224219.m3u8' },
-    { title: '奥本海默 (IMAX 60fps)', desc: '9.1分 · 原子弹之父传记', pic: 'https://images.unsplash.com/photo-1446776811953-b23d57bd21aa?w=600&auto=format&fit=crop', url: 'https://v.gsuus.com/play/68e27c08bc50410aa6fe637d40224219.m3u8' }
+    { title: '流浪地球 2 (4K杜比)', desc: '9.3分 · 院线科幻巨献', pic: 'https://images.unsplash.com/photo-1451187580459-43490279c0fa?w=600&auto=format&fit=crop', url: 'https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8' },
+    { title: '繁花 (王家卫导演)', desc: '9.2分 · 沪语版全集', pic: 'https://images.unsplash.com/photo-1514565131-fce0801e5785?w=600&auto=format&fit=crop', url: 'https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8' },
+    { title: '沙丘 2 (杜比视界)', desc: '9.0分 · 史诗科幻大片', pic: 'https://images.unsplash.com/photo-1509198397868-475647b2a1e5?w=600&auto=format&fit=crop', url: 'https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8' },
+    { title: '咒术回战 涉谷事变', desc: '9.4分 · 现象级热血动漫', pic: 'https://images.unsplash.com/photo-1578632767115-351597cf2477?w=600&auto=format&fit=crop', url: 'https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8' },
+    { title: '庆余年 第二季', desc: '8.8分 · 范闲京都归来', pic: 'https://images.unsplash.com/photo-1518709268805-4e9042af9f23?w=600&auto=format&fit=crop', url: 'https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8' },
+    { title: '奥本海默 (IMAX 60fps)', desc: '9.1分 · 原子弹之父传记', pic: 'https://images.unsplash.com/photo-1446776811953-b23d57bd21aa?w=600&auto=format&fit=crop', url: 'https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8' }
   ];
 }
 
@@ -184,17 +195,34 @@ d.push({
 });
 d.push({ title: '在线播放选集 (点击直接播放)', col_type: 'text_1' });
 var sampleStreams = [
-  { name: '第 1 集 (4K蓝光原盘)', url: MY_URL || 'https://v.gsuus.com/play/68e27c08bc50410aa6fe637d40224219.m3u8' },
-  { name: '第 2 集 (1080P超清)', url: MY_URL || 'https://v.gsuus.com/play/68e27c08bc50410aa6fe637d40224219.m3u8' },
+  {
+    name: '第 1 集 (4K蓝光原盘)',
+    url: MY_URL || 'https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8',
+    backups: JSON.stringify([
+      { name: '备用线路1 (Google CDN)', url: 'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/BigBuckBunny.mp4' },
+      { name: '备用线路2 (开源微电影)', url: 'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ElephantsDream.mp4' }
+    ])
+  },
+  {
+    name: '第 2 集 (1080P超清)',
+    url: MY_URL || 'https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8',
+    backups: JSON.stringify([
+      { name: '备用线路1 (Google CDN)', url: 'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/TearsOfSteel.mp4' }
+    ])
+  },
   { name: '第 3 集 (高速备用流)', url: 'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/BigBuckBunny.mp4' },
   { name: '第 4 集 (备用高清流)', url: 'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ElephantsDream.mp4' }
 ];
 for (var i = 0; i < sampleStreams.length; i++) {
-  d.push({
+  var it = {
     title: sampleStreams[i].name,
     url: sampleStreams[i].url,
     col_type: 'flex_button'
-  });
+  };
+  if (sampleStreams[i].backups) {
+    it.backupSources = sampleStreams[i].backups;
+  }
+  d.push(it);
 }
 setResult(d);
 ''',
@@ -238,7 +266,12 @@ setResult(d);
       }
 
       if (_rules.isNotEmpty) {
-        _currentRule = _rules.first;
+        final activeId = await AppDatabase.instance.getActiveRuleId();
+        if (activeId != null && _rules.any((r) => r.id == activeId)) {
+          _currentRule = _rules.firstWhere((r) => r.id == activeId);
+        } else {
+          _currentRule = _rules.first;
+        }
         _initCategorySelection();
         await _executeCurrentRule();
       }
@@ -280,33 +313,35 @@ setResult(d);
     }
   }
 
-  Future<void> _executeCurrentRule({String? filter}) async {
+  Future<void> _executeCurrentRule({String? filter, bool forceRefresh = false}) async {
     if (_currentRule == null) return;
 
     final activeCate = filter ?? _selectedFilterValue;
     final cacheKey = '${_currentRule!.id}_$activeCate';
 
-    // 1. SWR 零秒首帧直出：优先尝试命中本地 L1 快照，瞬间消除空白等待
-    final cachedRecord = await AppDatabase.instance.getRuleCache(cacheKey);
+    // 1. SWR 零秒首帧直出：优先尝试命中本地 L1 快照，瞬间消除空白等待 (forceRefresh 时强行穿透)
     bool hasRenderedFromCache = false;
+    if (!forceRefresh) {
+      final cachedRecord = await AppDatabase.instance.getRuleCache(cacheKey);
 
-    if (cachedRecord != null && cachedRecord['items_json'] != null) {
-      try {
-        final rawList =
-            jsonDecode(cachedRecord['items_json'] as String) as List;
-        final cachedItems = rawList
-            .map((e) => RuleItem.fromJson(Map<String, dynamic>.from(e)))
-            .toList();
+      if (cachedRecord != null && cachedRecord['items_json'] != null) {
+        try {
+          final rawList =
+              jsonDecode(cachedRecord['items_json'] as String) as List;
+          final cachedItems = rawList
+              .map((e) => RuleItem.fromJson(Map<String, dynamic>.from(e)))
+              .toList();
 
-        if (cachedItems.isNotEmpty && mounted) {
-          setState(() {
-            _items = cachedItems;
-            _isLoading = false; // 0ms 秒开直出！
-            _errorMessage = null;
-          });
-          hasRenderedFromCache = true;
-        }
-      } catch (_) {}
+          if (cachedItems.isNotEmpty && mounted) {
+            setState(() {
+              _items = cachedItems;
+              _isLoading = false; // 0ms 秒开直出！
+              _errorMessage = null;
+            });
+            hasRenderedFromCache = true;
+          }
+        } catch (_) {}
+      }
     }
 
     if (!hasRenderedFromCache) {
@@ -318,6 +353,20 @@ setResult(d);
 
     _jsEngine?.dispose();
     _jsEngine = HikerJsEngine(rule: _currentRule!);
+
+    // 挂载动态 UI 操作与页面刷新回调
+    _jsEngine!.onUiAction = (action) {
+      if (mounted) {
+        setState(() {
+          _items = HikerUiActions.applyActions(_items, [action]);
+        });
+      }
+    };
+    _jsEngine!.onRefresh = () {
+      if (mounted) {
+        _executeCurrentRule(filter: _selectedFilterValue, forceRefresh: true);
+      }
+    };
 
     // 2. 后台静默 Revalidate：异步发起规则沙箱解析与网络拉取
     try {
@@ -371,6 +420,7 @@ setResult(d);
 
   void _switchRule(HikerRule rule) {
     if (_currentRule?.id == rule.id) return;
+    AppDatabase.instance.setActiveRuleId(rule.id);
     setState(() {
       _currentRule = rule;
       _initCategorySelection();
@@ -478,6 +528,11 @@ setResult(d);
                   tooltip: '刷新',
                   onPressed: _executeCurrentRule,
                 ),
+                IconButton(
+                  icon: const Icon(Icons.security_rounded),
+                  tooltip: '网页过盾验证',
+                  onPressed: _openCaptchaModal,
+                ),
                 PopupMenuButton<String>(
                   icon: const Icon(Icons.more_vert_rounded),
                   shape: RoundedRectangleBorder(
@@ -494,9 +549,21 @@ setResult(d);
                       );
                     } else if (val == 'device_mode') {
                       _showDeviceModeDialog();
+                    } else if (val == 'captcha') {
+                      _openCaptchaModal();
                     }
                   },
                   itemBuilder: (ctx) => [
+                    const PopupMenuItem(
+                      value: 'captcha',
+                      child: Row(
+                        children: [
+                          Icon(Icons.security_rounded, size: 20),
+                          SizedBox(width: 10),
+                          Text('网页过盾'),
+                        ],
+                      ),
+                    ),
                     const PopupMenuItem(
                       value: 'market',
                       child: Row(
@@ -869,6 +936,22 @@ setResult(d);
       return _buildEmptyPortalState();
     }
 
+    // 海阔视界小程序 / 网页型应用生态深度对齐：
+    // 若页面返回单条 x5_webview_single 或声明 100%&&float，直接以沉浸式内嵌容器渲染，零点击秒开！
+    final isSingleWebview = _items.length == 1 && _items.first.colType == ArticleColType.x5WebviewSingle;
+    final isFloatWebview = _items.any((it) => it.colType == ArticleColType.x5WebviewSingle && (it.desc?.contains('float') ?? false));
+    if ((isSingleWebview || isFloatWebview) && (_items.first.url ?? '').trim().startsWith('http')) {
+      final webItem = isSingleWebview ? _items.first : _items.firstWhere((it) => it.colType == ArticleColType.x5WebviewSingle);
+      return HikerEmbeddedWebview(
+        url: (webItem.url ?? '').trim(),
+        ruleTitle: _currentRule?.title ?? webItem.title,
+        extra: webItem.extra,
+        onMediaDetected: (streamUrl) {
+          _handlePlayMedia(streamUrl, _currentRule?.title ?? webItem.title);
+        },
+      );
+    }
+
     final isExpanded = DeviceProfile.isExpanded(context);
     final isTv = DeviceProfile.isTv(context);
 
@@ -889,56 +972,51 @@ setResult(d);
           ),
         Expanded(
           child: RefreshIndicator(
-            onRefresh: () => _executeCurrentRule(filter: _selectedFilterValue),
-            child: _items.any((it) => it.colType == ArticleColType.input || it.colType == ArticleColType.x5WebviewSingle)
-                ? SingleChildScrollView(
-                    physics: const AlwaysScrollableScrollPhysics(),
-                    padding: EdgeInsets.symmetric(
-                        horizontal: isTv ? 24 : 12, vertical: 8),
-                    child: StaggeredGrid.count(
-                      crossAxisCount: isTv ? 120 : (isExpanded ? 80 : 60),
-                      mainAxisSpacing: isTv ? 16 : 10,
-                      crossAxisSpacing: isTv ? 16 : 10,
-                      children: _items.map((item) {
-                        int span = item.colType.spanCount;
-                        if (isTv) {
-                          span = (span * 2).clamp(20, 120);
-                        } else if (isExpanded) {
-                          span = ((span * 80) ~/ 60).clamp(20, 80);
-                        }
-                        return StaggeredGridTile.fit(
-                          crossAxisCellCount: span,
-                          child: ColTypeResolver.buildItemWidget(
-                            context: context,
-                            item: item,
-                            onTap: () => _handleItemTap(item),
-                          ),
-                        );
-                      }).toList(),
-                    ),
-                  )
-                : DeepAdaptiveGridView.fromRuleItems(
-                    ruleItems: _items,
-                    padding: EdgeInsets.symmetric(
-                      horizontal: isTv ? 24 : (isExpanded ? 20 : 12),
-                      vertical: 10,
-                    ),
-                    onItemTap: (deepItem) {
-                      final original = _items.firstWhere(
-                        (it) => (it.url ?? it.title) == deepItem.id,
-                        orElse: () => RuleItem(
-                          title: deepItem.title,
-                          url: deepItem.action.target,
-                          desc: deepItem.badge,
-                          img: deepItem.cover,
+            onRefresh: () => _executeCurrentRule(filter: _selectedFilterValue, forceRefresh: true),
+            child: SingleChildScrollView(
+              physics: const AlwaysScrollableScrollPhysics(),
+              padding: EdgeInsets.symmetric(
+                horizontal: isTv ? 24 : (isExpanded ? 24 : 12),
+                vertical: 8,
+              ),
+              child: Center(
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(
+                    maxWidth: isTv ? 1400 : (isExpanded ? 1100 : double.infinity),
+                  ),
+                  child: StaggeredGrid.count(
+                    crossAxisCount: 60,
+                    mainAxisSpacing: isTv ? 16 : 10,
+                    crossAxisSpacing: isTv ? 16 : 10,
+                    children: _items.map((item) {
+                      return StaggeredGridTile.fit(
+                        crossAxisCellCount: item.colType.spanCount,
+                        child: ColTypeResolver.buildItemWidget(
+                          context: context,
+                          item: item,
+                          onTap: () => _handleItemTap(item),
+                          onPlayMedia: (streamUrl) => _handlePlayMedia(streamUrl, item.title),
                         ),
                       );
-                      _handleItemTap(original);
-                    },
+                    }).toList(),
                   ),
+                ),
+              ),
+            ),
           ),
         ),
       ],
+    );
+  }
+
+  void _handlePlayMedia(String streamUrl, String title) {
+    Navigator.of(context).pushNamed(
+      '/player',
+      arguments: {
+        'videoUrl': streamUrl,
+        'title': title,
+        'ruleTitle': _currentRule?.title,
+      },
     );
   }
 
@@ -948,7 +1026,21 @@ setResult(d);
       item: item,
       rule: _currentRule!,
       onVarChanged: (k, v) => AppDatabase.instance.putVar(k, v),
-      onRefresh: () => _executeCurrentRule(filter: _selectedFilterValue),
+      onRefresh: () => _executeCurrentRule(filter: _selectedFilterValue, forceRefresh: true),
+      onUpdateItems: (items) {
+        if (mounted) {
+          setState(() {
+            _items = items;
+          });
+        }
+      },
+      onUiAction: (action) {
+        if (mounted) {
+          setState(() {
+            _items = HikerUiActions.applyActions(_items, [action]);
+          });
+        }
+      },
       onPlayVideo: (url, title) {
         Navigator.of(context).pushNamed(
           '/player',
@@ -959,6 +1051,38 @@ setResult(d);
             'detailUrl': item.url,
           },
         );
+      },
+      currentHtml: _jsEngine?.preloadedHtml,
+    );
+  }
+
+  void _openCaptchaModal() {
+    if (_currentRule == null) return;
+    String targetUrl = _currentRule!.url.trim();
+    if (targetUrl.startsWith('js:') || targetUrl.isEmpty) {
+      final reg = RegExp(r'https?://[^\s/$.?#].[^\s]*');
+      final match = reg.firstMatch(_currentRule!.sourceJson ?? '') ??
+          reg.firstMatch(_currentRule!.classUrl ?? '') ??
+          reg.firstMatch(_currentRule!.findRule ?? '');
+      if (match != null) {
+        targetUrl = match.group(0)!;
+      }
+    }
+    if (!targetUrl.startsWith('http')) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('当前规则未配置有效 HTTP 地址，无需过盾')),
+      );
+      return;
+    }
+    HikerBrowserService.instance.openCaptchaModal(
+      context,
+      url: targetUrl,
+      ruleTitle: _currentRule!.title,
+      onVerified: () {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('过盾成功，已更新 Cookie 并刷新页面')),
+        );
+        _executeCurrentRule();
       },
     );
   }
@@ -993,7 +1117,10 @@ setResult(d);
                     leading: const Icon(Icons.extension_rounded),
                     title: Text(rule.title),
                     subtitle: Text(rule.author.isNotEmpty ? rule.author : 'v${rule.version}'),
-                    onTap: () => _switchRule(rule),
+                    onTap: () {
+                      Navigator.of(context).pop();
+                      _switchRule(rule);
+                    },
                   );
                 },
               ),

@@ -37,14 +37,19 @@ class DanmakuItem {
 /// 遵循规范 6.3：
 /// 1. Weeblify 免鉴权镜像优先 + 官方通道热备；
 /// 2. 遭遇 HTTP 429 限流时，自动触发 60 秒熔断全量由镜像接管；
-/// 3. 脱机自治：静默容错，无网络或匹配失败时不弹任何中断性报错。
+/// 弹弹play (DDP) 弹幕双擎网关与免鉴权镜像调度中枢
+///
+/// 遵循规范 6.3：
+/// 1. Weeblify 免鉴权镜像优先 + 官方通道热备 (https://api.danmaku.weeblify.app/ddp/v1)；
+/// 2. 遭遇 HTTP 429 限流时，自动触发 60 秒熔断全量由镜像接管；
+/// 3. 脱机自治：静默容错，无网络或匹配失败时静默降级，不抛出任何中断性报错或污染日志。
 class DanmakuService {
   static final DanmakuService instance = DanmakuService._init();
 
   DanmakuService._init();
 
-  // 镜像源与官方源
-  static const String _weeblifyMirrorHost = 'https://dandanplay-mirror.weeblify.xyz/api/v2';
+  // 镜像源网关与官方直连源
+  static const String _weeblifyGatewayOrigin = 'https://api.danmaku.weeblify.app';
   static const String _officialHost = 'https://api.dandanplay.net/api/v2';
 
   // 429 熔断截止时间戳
@@ -56,12 +61,21 @@ class DanmakuService {
   /// 清洗片名用于弹幕智能匹配
   String cleanSearchTitle(String title) {
     if (title.isEmpty) return '';
-    return title
+    var s = title
         .replaceAll(RegExp(r'\.(mp4|mkv|m3u8|flv|avi|ts|mov|webm)$', caseSensitive: false), '')
-        .replaceAll(RegExp(r'[_\-\s]+(4k|1080p|720p|hdr|hevc|x264|x265|aac)[_\-\s]*', caseSensitive: false), ' ')
         .replaceAll(RegExp(r'[\[\(【].*?[\]\)】]'), ' ')
-        .replaceAll(RegExp(r'^[\s🎬▶️🍿🎞️📺🔹🔸\-_]+'), '')
-        .trim();
+        .replaceAll(RegExp(r'[\._\-\s]+(19\d{2}|20\d{2})[\._\-\s]*'), ' ');
+
+    // 循环剥离所有音视频编码与分辨率标签
+    final tagRegex = RegExp(
+      r'[\._\-\s]+(4k|2160p|1080p|720p|540p|hdr|hevc|x264|x265|aac|h264|h265|remux|bluray|bdrip|hdrip|web-dl|webrip)[\._\-\s]*',
+      caseSensitive: false,
+    );
+    while (tagRegex.hasMatch(s)) {
+      s = s.replaceAll(tagRegex, ' ');
+    }
+
+    return s.replaceAll(RegExp(r'^[\s🎬▶️🍿🎞️📺🔹🔸\-_]+'), '').trim();
   }
 
   /// 提取集数序号
@@ -104,19 +118,49 @@ class DanmakuService {
     }
   }
 
+  /// 构建双擎请求 URL (同构对接 Weeblify 公共镜像网关)
+  String _buildRequestUrl({
+    required bool isWeeblify,
+    required String apiPath,
+    required Map<String, String> query,
+  }) {
+    final searchParams = query.entries
+        .where((e) => e.value.isNotEmpty)
+        .map((e) => '${Uri.encodeQueryComponent(e.key)}=${Uri.encodeQueryComponent(e.value)}')
+        .join('&');
+    final normalizedPath = apiPath.startsWith('/') ? apiPath : '/$apiPath';
+    final fullTargetPath = searchParams.isNotEmpty ? '$normalizedPath?$searchParams' : normalizedPath;
+
+    if (isWeeblify) {
+      // 通过公共镜像网关免签代理：https://api.danmaku.weeblify.app/ddp/v1?path=...
+      final ddpPath = '/api/v2$fullTargetPath';
+      return '$_weeblifyGatewayOrigin/ddp/v1?path=${Uri.encodeComponent(ddpPath)}';
+    } else {
+      // 官方通道热备
+      return '$_officialHost$fullTargetPath';
+    }
+  }
+
   /// 双擎搜索匹配 episodeId
   Future<int?> _matchEpisodeId(String title, String epTitle) async {
     final epIndex = extractEpisodeIndex(epTitle) ?? 1;
 
-    // 优先尝试 Weeblify 免鉴权镜像，熔断期间禁止调用官方
-    final hosts = isCircuitBreakerActive
-        ? [_weeblifyMirrorHost]
-        : [_weeblifyMirrorHost, _officialHost];
+    // 优先尝试 Weeblify 免鉴权镜像，熔断期间禁止调用官方直连
+    final modes = isCircuitBreakerActive ? [true] : [true, false];
 
-    for (final host in hosts) {
+    for (final isWeeblify in modes) {
       try {
-        final url = '$host/search/episodes?anime=$title';
-        final jsonText = await AppHttpClient.instance.fetchText(url, timeoutMs: 4000);
+        final url = _buildRequestUrl(
+          isWeeblify: isWeeblify,
+          apiPath: '/search/episodes',
+          query: {'anime': title},
+        );
+
+        final jsonText = await AppHttpClient.instance.fetchText(
+          url,
+          timeoutMs: 4000,
+          silent: true,
+        );
         if (jsonText.isEmpty) continue;
 
         final dynamic data = jsonDecode(jsonText);
@@ -151,14 +195,21 @@ class DanmakuService {
 
   /// 双擎拉取弹幕评论数据
   Future<List<DanmakuItem>> _fetchComments(int episodeId) async {
-    final hosts = isCircuitBreakerActive
-        ? [_weeblifyMirrorHost]
-        : [_weeblifyMirrorHost, _officialHost];
+    final modes = isCircuitBreakerActive ? [true] : [true, false];
 
-    for (final host in hosts) {
+    for (final isWeeblify in modes) {
       try {
-        final url = '$host/comment/$episodeId?withRelated=true';
-        final jsonText = await AppHttpClient.instance.fetchText(url, timeoutMs: 5000);
+        final url = _buildRequestUrl(
+          isWeeblify: isWeeblify,
+          apiPath: '/comment/$episodeId',
+          query: {'withRelated': 'true'},
+        );
+
+        final jsonText = await AppHttpClient.instance.fetchText(
+          url,
+          timeoutMs: 5000,
+          silent: true,
+        );
         if (jsonText.isEmpty) continue;
 
         final dynamic data = jsonDecode(jsonText);

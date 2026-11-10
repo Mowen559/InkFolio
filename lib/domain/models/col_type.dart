@@ -31,6 +31,8 @@ enum ArticleColType {
   input('input', 60),
   video('video', 60),
   x5WebviewSingle('x5_webview_single', 60),
+  richText('rich_text', 60),
+  longText('long_text', 60),
   line('line', 60),
   lineBlank('line_blank', 60),
   blankBlock('blank_block', 60);
@@ -42,11 +44,57 @@ enum ArticleColType {
 
   static ArticleColType fromString(String? typeStr) {
     if (typeStr == null || typeStr.isEmpty) return ArticleColType.movie3;
+    final normalized = typeStr.trim().toLowerCase().replaceAll('-', '_');
+
+    // 1. 精确匹配标准枚举编码
     for (final type in ArticleColType.values) {
-      if (type.code.toLowerCase() == typeStr.toLowerCase()) {
+      if (type.code == normalized) {
         return type;
       }
     }
+
+    // 2. 常见海阔视界别名与历史变体归一化
+    if (normalized == 'card_pic_1' ||
+        normalized == 'pic_1_card' ||
+        normalized == 'banner' ||
+        normalized == 'banner_carousel') {
+      return ArticleColType.pic1Card;
+    }
+    if (normalized == 'card_pic_2') {
+      return ArticleColType.pic2;
+    }
+    if (normalized == 'card_pic_3') {
+      return ArticleColType.pic3;
+    }
+    if (normalized == 'header' ||
+        normalized == 'title' ||
+        normalized == 'title_1' ||
+        normalized == 'head') {
+      return ArticleColType.text1;
+    }
+    if (normalized == 'text_center' || normalized == 'center_text') {
+      return ArticleColType.textCenter1;
+    }
+    if (normalized == 'icon_3' ||
+        normalized == 'icon_small_3' ||
+        normalized == 'icon_round_3' ||
+        normalized == 'avatar' ||
+        normalized == 'avatar_round') {
+      return ArticleColType.icon3RoundFill;
+    }
+    if (normalized == 'button' ||
+        normalized == 'buttons' ||
+        normalized == 'tag' ||
+        normalized == 'tags') {
+      return ArticleColType.flexButton;
+    }
+    if (normalized == 'hr' || normalized == 'divider') {
+      return ArticleColType.line;
+    }
+    if (normalized == 'space' || normalized == 'blank') {
+      return ArticleColType.lineBlank;
+    }
+
     return ArticleColType.movie3;
   }
 }

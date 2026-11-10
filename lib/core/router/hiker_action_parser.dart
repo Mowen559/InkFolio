@@ -45,6 +45,9 @@ enum HikerNavKind {
   txt,
   comic,
   toast,
+  copy,
+  share,
+  pics,
   unknown,
 }
 
@@ -61,6 +64,7 @@ class HikerNavigation {
   final Map<String, dynamic>? payload;
   final String? token;
   final String? rawUrl;
+  final List<String>? picUrls;
 
   HikerNavigation({
     required this.kind,
@@ -74,6 +78,7 @@ class HikerNavigation {
     this.payload,
     this.token,
     this.rawUrl,
+    this.picUrls,
   });
 
   @override
@@ -90,6 +95,66 @@ class HikerActionParser {
     } catch (_) {
       return str;
     }
+  }
+
+  /// 智能拆解海阔多动作链 (以分号 ; 连接的多个动作序列，如 toast://xxx;copy://yyy 或 toast://xxx;@lazyRule=.js:...)
+  /// 严格保护 @lazyRule=.js: 内部的 JS 语句分号不被误切
+  static List<String> splitActionPipeline(String rawUrl) {
+    final url = rawUrl.trim();
+    if (url.isEmpty) return [];
+
+    // 不包含分号直接作为单动作返回
+    if (!url.contains(';')) {
+      return [url];
+    }
+
+    // 探测 @lazyRule, @rule, @webLazyRule 或无 @ 标记的起始位置
+    int scriptMarkerIndex = -1;
+    for (final marker in ['@lazyRule=', '@rule=', '@webLazyRule=', 'lazyRule=', 'rule=', 'webLazyRule=']) {
+      final idx = url.indexOf(marker);
+      if (idx != -1) {
+        if (scriptMarkerIndex == -1 || idx < scriptMarkerIndex) {
+          scriptMarkerIndex = idx;
+        }
+      }
+    }
+
+    // 若包含 @lazyRule，仅切分脚本标记之前的分号，脚本内部完整保留
+    if (scriptMarkerIndex != -1) {
+      final prefix = url.substring(0, scriptMarkerIndex);
+      final scriptPart = url.substring(scriptMarkerIndex);
+
+      final prefixActions = prefix
+          .split(';')
+          .map((s) => s.trim())
+          .where((s) => s.isNotEmpty)
+          .toList();
+
+      if (prefixActions.isEmpty) {
+        return [scriptPart];
+      } else {
+        final lastPrefix = prefixActions.last;
+        final isProtocolAction = lastPrefix.contains('://');
+        if (!isProtocolAction &&
+            (lastPrefix.startsWith('http://') ||
+                lastPrefix.startsWith('https://') ||
+                lastPrefix.startsWith('hiker://') ||
+                lastPrefix.startsWith('#'))) {
+          prefixActions.removeLast();
+          prefixActions.add('$lastPrefix$scriptPart');
+        } else {
+          prefixActions.add(scriptPart);
+        }
+        return prefixActions;
+      }
+    }
+
+    // 纯非脚本多动作链切分
+    return url
+        .split(';')
+        .map((s) => s.trim())
+        .where((s) => s.isNotEmpty)
+        .toList();
   }
 
   /// 解析脚本动作 (优先匹配 input/select/confirm 与 @lazyRule=@rule)
@@ -199,6 +264,33 @@ class HikerActionParser {
       return HikerNavigation(
         kind: HikerNavKind.toast,
         url: decoded(url.substring('toast://'.length)),
+      );
+    }
+
+    // 1.1 复制到剪贴板协议 copy://
+    if (url.startsWith('copy://')) {
+      return HikerNavigation(
+        kind: HikerNavKind.copy,
+        url: decoded(url.substring('copy://'.length)),
+      );
+    }
+
+    // 1.2 分享协议 share://
+    if (url.startsWith('share://')) {
+      return HikerNavigation(
+        kind: HikerNavKind.share,
+        url: decoded(url.substring('share://'.length)),
+      );
+    }
+
+    // 1.3 漫画/图集直开协议 pics:// (支持 && 切割多图)
+    if (url.startsWith('pics://')) {
+      final raw = url.substring('pics://'.length).trim();
+      final list = raw.split('&&').map((s) => s.trim()).where((s) => s.isNotEmpty).toList();
+      return HikerNavigation(
+        kind: HikerNavKind.pics,
+        url: url,
+        picUrls: list,
       );
     }
 

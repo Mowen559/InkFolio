@@ -38,13 +38,14 @@ class AppHttpClient {
     dio.interceptors.add(CookieManager(cookieJar));
   }
 
-  /// 执行通用 GET/POST 文本抓取 (海阔 fetch / request 底层支撑)
+  /// 执行通用 GET/POST 文本抓取 (海阔 fetch / request 底层支撑，支持 silent 静默降级)
   Future<String> fetchText(
     String url, {
     String method = 'GET',
     Map<String, dynamic>? headers,
     dynamic data,
     int? timeoutMs,
+    bool silent = false,
   }) async {
     try {
       final options = Options(
@@ -53,6 +54,7 @@ class AppHttpClient {
         headers: headers,
         sendTimeout: timeoutMs != null ? Duration(milliseconds: timeoutMs) : null,
         receiveTimeout: timeoutMs != null ? Duration(milliseconds: timeoutMs) : null,
+        validateStatus: (status) => status != null && status >= 200 && status < 400,
       );
 
       final response = await dio.request<String>(
@@ -62,7 +64,9 @@ class AppHttpClient {
       );
       return response.data ?? '';
     } catch (e) {
-      debugPrint('[AppHttpClient] fetchText 异常 ($url): $e');
+      if (!silent) {
+        debugPrint('[AppHttpClient] fetchText 异常 ($url): $e');
+      }
       return '';
     }
   }

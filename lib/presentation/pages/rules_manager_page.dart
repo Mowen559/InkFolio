@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import '../../domain/models/rule.dart';
 import '../../core/database/app_database.dart';
+import '../../core/market/rule_import_service.dart';
 import '../components/tv_focusable_card.dart';
 import 'market_page.dart';
 
@@ -16,19 +17,34 @@ class RulesManagerPage extends StatefulWidget {
 
 class _RulesManagerPageState extends State<RulesManagerPage> {
   List<HikerRule> _rules = [];
+  String? _activeRuleId;
   bool _isLoading = true;
 
   @override
   void initState() {
     super.initState();
     _loadRules();
+    RuleImportService.changeNotifier.addListener(_onRulesChanged);
+  }
+
+  @override
+  void dispose() {
+    RuleImportService.changeNotifier.removeListener(_onRulesChanged);
+    super.dispose();
+  }
+
+  void _onRulesChanged() {
+    if (mounted) _loadRules();
   }
 
   Future<void> _loadRules() async {
     setState(() => _isLoading = true);
     final rules = await AppDatabase.instance.getAllRules();
+    final activeId = await AppDatabase.instance.getActiveRuleId();
+    if (!mounted) return;
     setState(() {
       _rules = rules;
+      _activeRuleId = activeId ?? (rules.isNotEmpty ? rules.first.id : null);
       _isLoading = false;
     });
   }
@@ -62,7 +78,7 @@ class _RulesManagerPageState extends State<RulesManagerPage> {
                 controller: controller,
                 maxLines: 5,
                 decoration: const InputDecoration(
-                  hintText: '粘贴海阔视界口令 (rule://...) 或 JSON 规则...',
+                  hintText: '粘贴海阔云口令 (云60000le...)、￥口令、base64:// 或 JSON 规则...',
                 ),
               ),
               const SizedBox(height: 8),
@@ -102,29 +118,55 @@ class _RulesManagerPageState extends State<RulesManagerPage> {
   }
 
   Future<void> _importRuleFromText(String rawText) async {
-    try {
-      String jsonStr = rawText;
-      if (rawText.startsWith('rule://')) {
-        jsonStr = utf8.decode(base64Decode(rawText.substring(7)));
-      }
+    final messenger = ScaffoldMessenger.of(context);
+    messenger.showSnackBar(
+      const SnackBar(
+        content: Row(
+          children: [
+            SizedBox(
+              width: 16,
+              height: 16,
+              child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+            ),
+            SizedBox(width: 12),
+            Text('正在解析并下载口令规则，请稍候...'),
+          ],
+        ),
+        duration: Duration(seconds: 15),
+      ),
+    );
 
-      final dynamic data = jsonDecode(jsonStr);
-      if (data is Map<String, dynamic>) {
-        final rule = HikerRule.fromJson(data);
-        await AppDatabase.instance.insertOrUpdateRule(rule);
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text('✅ 成功导入小程序: ${rule.title}')),
-          );
-        }
+    try {
+      final result = await RuleImportService.instance.parseAndImport(rawText);
+      messenger.hideCurrentSnackBar();
+      if (!mounted) return;
+
+      if (result.success) {
+        messenger.showSnackBar(
+          SnackBar(
+            backgroundColor: Colors.green.shade700,
+            content: Text('✅ ' + result.message),
+          ),
+        );
         _loadRules();
-      }
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('⚠️ 规则导入失败: $e')),
+        RuleImportService.changeNotifier.notifyRuleChanged();
+      } else {
+        messenger.showSnackBar(
+          SnackBar(
+            backgroundColor: Colors.red.shade700,
+            content: Text('⚠️ ' + result.message),
+          ),
         );
       }
+    } catch (e) {
+      messenger.hideCurrentSnackBar();
+      if (!mounted) return;
+      messenger.showSnackBar(
+        SnackBar(
+          backgroundColor: Colors.red.shade700,
+          content: Text('⚠️ 规则导入失败: $e'),
+        ),
+      );
     }
   }
 
@@ -148,7 +190,25 @@ class _RulesManagerPageState extends State<RulesManagerPage> {
     if (confirm == true) {
       await AppDatabase.instance.deleteRule(rule.id);
       _loadRules();
+      RuleImportService.changeNotifier.notifyRuleChanged();
     }
+  }
+
+  Future<void> _selectAndApplyRule(HikerRule rule) async {
+    await AppDatabase.instance.setActiveRuleId(rule.id);
+    setState(() {
+      _activeRuleId = rule.id;
+    });
+    RuleImportService.changeNotifier.notifyRuleChanged();
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).hideCurrentSnackBar();
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        backgroundColor: Theme.of(context).colorScheme.primary,
+        content: Text('已成功切换为小程序「${rule.title}」'),
+        duration: const Duration(seconds: 2),
+      ),
+    );
   }
 
   @override
@@ -165,6 +225,7 @@ class _RulesManagerPageState extends State<RulesManagerPage> {
                 MaterialPageRoute(builder: (_) => const MarketPage()),
               );
               _loadRules();
+              RuleImportService.changeNotifier.notifyRuleChanged();
             },
           ),
           IconButton(
@@ -212,12 +273,25 @@ class _RulesManagerPageState extends State<RulesManagerPage> {
                   separatorBuilder: (ctx, idx) => const SizedBox(height: 10),
                   itemBuilder: (ctx, index) {
                     final rule = _rules[index];
+                    final isActive = rule.id == _activeRuleId;
                     return TvFocusable(
-                      onTap: () {},
+                      onTap: () => _selectAndApplyRule(rule),
                       borderRadius: BorderRadius.circular(16),
                       scaleMultiplier: 1.02,
                       child: Card(
                         margin: EdgeInsets.zero,
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(16),
+                          side: BorderSide(
+                            color: isActive
+                                ? Theme.of(context).colorScheme.primary
+                                : Theme.of(context).dividerColor.withOpacity(0.08),
+                            width: isActive ? 1.5 : 0.8,
+                          ),
+                        ),
+                        color: isActive
+                            ? Theme.of(context).colorScheme.primary.withOpacity(0.06)
+                            : null,
                         child: Padding(
                           padding: const EdgeInsets.all(14),
                           child: Row(
@@ -226,19 +300,51 @@ class _RulesManagerPageState extends State<RulesManagerPage> {
                                 width: 44,
                                 height: 44,
                                 decoration: BoxDecoration(
-                                  color: Theme.of(context).colorScheme.primary.withOpacity(0.1),
+                                  color: isActive
+                                      ? Theme.of(context).colorScheme.primary
+                                      : Theme.of(context).colorScheme.primary.withOpacity(0.1),
                                   borderRadius: BorderRadius.circular(12),
                                 ),
-                                child: Icon(Icons.extension_rounded, color: Theme.of(context).colorScheme.primary),
+                                child: Icon(
+                                  Icons.extension_rounded,
+                                  color: isActive ? Colors.white : Theme.of(context).colorScheme.primary,
+                                ),
                               ),
                               const SizedBox(width: 12),
                               Expanded(
                                 child: Column(
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
-                                    Text(
-                                      rule.title,
-                                      style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
+                                    Row(
+                                      children: [
+                                        Flexible(
+                                          child: Text(
+                                            rule.title,
+                                            style: TextStyle(
+                                              fontWeight: FontWeight.bold,
+                                              fontSize: 15,
+                                              color: isActive
+                                                  ? Theme.of(context).colorScheme.primary
+                                                  : null,
+                                            ),
+                                            overflow: TextOverflow.ellipsis,
+                                          ),
+                                        ),
+                                        if (isActive) ...[
+                                          const SizedBox(width: 8),
+                                          Container(
+                                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                            decoration: BoxDecoration(
+                                              color: Theme.of(context).colorScheme.primary,
+                                              borderRadius: BorderRadius.circular(4),
+                                            ),
+                                            child: const Text(
+                                              '使用中',
+                                              style: TextStyle(fontSize: 10, color: Colors.white, fontWeight: FontWeight.bold),
+                                            ),
+                                          ),
+                                        ],
+                                      ],
                                     ),
                                     const SizedBox(height: 4),
                                     Row(

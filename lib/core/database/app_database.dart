@@ -1,4 +1,4 @@
-﻿import 'dart:async';
+import 'dart:async';
 import 'dart:io';
 import 'package:path/path.dart';
 import 'package:sqflite/sqflite.dart';
@@ -13,16 +13,18 @@ class AppDatabase {
   AppDatabase._init();
 
   Future<Database> get database async {
-    if (_database != null) return _database!;
+    if (_database != null && _database!.isOpen) return _database!;
     _database = await _initDB('deepcloud_mobile.db');
     return _database!;
   }
 
   Future<Database> _initDB(String filePath) async {
-    // 妗岄潰骞冲彴 (Windows / Linux / macOS) 鑷姩瑁呴厤 FFI 鏁版嵁搴撻┍鍔ㄥ紩鎿?
+    // 桌面平台 (Windows / Linux / macOS) 自动装配 FFI 数据库驱动引擎 (仅在未初始化时装配一次，严防二次覆盖触发底层 FFI 崩溃)
     if (Platform.isWindows || Platform.isLinux) {
-      sqfliteFfiInit();
-      databaseFactory = databaseFactoryFfi;
+      if (databaseFactory != databaseFactoryFfi) {
+        sqfliteFfiInit();
+        databaseFactory = databaseFactoryFfi;
+      }
     }
 
     final dbPath = await getDatabasesPath();
@@ -252,6 +254,16 @@ class AppDatabase {
     );
   }
 
+  /// 持久化记录用户当前活跃选中的小程序规则 ID
+  Future<void> setActiveRuleId(String ruleId) async {
+    await putVar('__system_active_rule_id__', ruleId);
+  }
+
+  /// 获取当前活跃选中的小程序规则 ID
+  Future<String?> getActiveRuleId() async {
+    return await getVar('__system_active_rule_id__');
+  }
+
   // ==========================================
   // --- 2. 鍙橀噺闅旂瀛樺偍 (绉诲姩绔鑼? ---
   // ==========================================
@@ -284,7 +296,7 @@ class AppDatabase {
 
   /// 鑾峰彇鎸囧畾鍓嶇紑鐨勬墍鏈夊彉閲?(鐢ㄤ簬 JS 娌欑蹇€熼鐑紦瀛?
   Future<Map<String, String>> getVarsByPrefix(String prefix) async {
-    final db = await instance.database;
+    final db = await database;
     final maps = await db.query(
       'hk_storage',
       where: 'storage_key LIKE ?',

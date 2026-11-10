@@ -1,4 +1,4 @@
-import 'dart:async';
+﻿import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:media_kit/media_kit.dart';
 import '../database/app_database.dart';
@@ -81,6 +81,10 @@ class AudioService extends ChangeNotifier {
   AudioLoopMode get loopMode => _loopMode;
   double get playbackRate => _playbackRate;
   int get sleepMinutesRemaining => _sleepMinutesRemaining;
+  int get sleepTimerMinutes => _sleepMinutesRemaining;
+
+  /// 兼容旧版调用别名
+  Future<void> togglePlay() => togglePlayPause();
 
   /// 初始化底层 media_kit 独立音频播放引擎
   void init() {
@@ -159,6 +163,13 @@ class AudioService extends ChangeNotifier {
   }
 
   /// 暂停播放
+  /// 停止音频播放并清空当前轨道
+  Future<void> stop() async {
+    await pause();
+    _currentTrack = null;
+    notifyListeners();
+  }
+
   Future<void> pause() async {
     if (_player != null) {
       await _player!.pause();

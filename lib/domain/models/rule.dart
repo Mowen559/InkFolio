@@ -98,6 +98,30 @@ class HikerRule {
     };
   }
 
+  /// 智能研判当前规则是否拥有二级详情规则链 (支持 detail_find_rule 与 pages 模块化二级)
+  bool get hasDetailRule {
+    if (detailFindRule != null && detailFindRule!.trim().isNotEmpty) return true;
+    if (sdetailFindRule != null && sdetailFindRule!.trim().isNotEmpty) return true;
+    if (pages != null && pages!.isNotEmpty) {
+      try {
+        final decoded = jsonDecode(pages!);
+        if (decoded is List) {
+          for (final p in decoded) {
+            if (p is Map) {
+              final path = p['path']?.toString().toLowerCase() ?? '';
+              final name = p['name']?.toString() ?? '';
+              if (path == 'erji' || path == 'detail' || name.contains('二级') || name.contains('详情')) {
+                final r = p['rule']?.toString() ?? '';
+                if (r.isNotEmpty) return true;
+              }
+            }
+          }
+        }
+      } catch (_) {}
+    }
+    return false;
+  }
+
   factory HikerRule.fromMap(Map<String, dynamic> map) {
     String? clsName = map['class_name']?.toString();
     String? clsUrl = map['class_url']?.toString();

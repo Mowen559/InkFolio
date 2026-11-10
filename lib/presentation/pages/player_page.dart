@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -13,6 +14,9 @@ import '../components/tv_focusable_card.dart';
 import '../components/danmaku_view.dart';
 import '../components/danmaku_heatmap.dart';
 import '../components/cast_control_sheet.dart';
+import '../../domain/models/rule.dart';
+import '../../core/engine/js_engine.dart';
+import '../../core/router/hiker_action_parser.dart';
 
 /// 移动端与电视端全功能流媒体大舞台 (遵循规范 6.3 码率置顶与弹幕双擎网关)
 class PlayerPage extends StatefulWidget {
@@ -72,6 +76,7 @@ class _PlayerPageState extends State<PlayerPage> {
 
   // 剧集选集
   late int _currentEpIndex;
+  int _currentBackupIndex = 0;
   bool _showEpisodeDrawer = false;
   bool _dismissAutoNext = false;
 
@@ -116,14 +121,50 @@ class _PlayerPageState extends State<PlayerPage> {
       if (mounted) setState(() => _duration = dur);
     });
 
+    _player.stream.error.listen((err) {
+      debugPrint('[PlayerPage] 播放流异常: ');
+      _tryFailoverToBackup();
+    });
+
     _player.stream.playing.listen((playing) {
       if (mounted) setState(() => _isPlaying = playing);
     });
 
     // 1. 规范 6.3：自动探查 M3U8 Master 物理码率，最高画质置顶作为第一顺位
-    String playUrl = targetUrl;
-    if (M3u8QualityService.instance.isM3u8(targetUrl)) {
-      final tracks = await M3u8QualityService.instance.fetchAndAnalyze(targetUrl);
+    String playUrl = targetUrl.trim();
+
+    final scriptAction = HikerActionParser.parseScriptAction(playUrl);
+    if (scriptAction != null && widget.ruleTitle != null) {
+      try {
+        final rule = await AppDatabase.instance.getRuleByTitle(widget.ruleTitle!);
+        if (rule != null) {
+          final engine = HikerJsEngine(rule: rule);
+          await engine.initSandbox(
+            currentUrl: widget.detailUrl ?? rule.url,
+            page: 1,
+            input: scriptAction.baseUrl != 'hiker://empty' ? scriptAction.baseUrl : '',
+          );
+          final items = await engine.executeCode('js:' + scriptAction.code);
+          engine.dispose();
+          if (items.isNotEmpty && items.first.url != null && items.first.url!.isNotEmpty) {
+            playUrl = items.first.url!;
+          }
+        }
+      } catch (e) {
+        debugPrint('[PlayerPage] lazyRule 解析异常: ');
+      }
+    }
+
+    if (playUrl.startsWith('video://')) {
+      playUrl = playUrl.substring('video://'.length);
+    }
+    if (playUrl.startsWith('hiker://video')) {
+      final u = Uri.tryParse(playUrl.startsWith('http') ? playUrl : 'http://mock' + playUrl);
+      playUrl = u?.queryParameters['url'] ?? playUrl.substring('hiker://video'.length);
+    }
+    playUrl = playUrl.replaceAll('#isVideo=true#', '').trim();
+    if (M3u8QualityService.instance.isM3u8(playUrl)) {
+      final tracks = await M3u8QualityService.instance.fetchAndAnalyze(playUrl);
       if (tracks.isNotEmpty) {
         _m3u8Tracks = tracks;
         _currentTrack = tracks.firstWhere((t) => t.isDefault, orElse: () => tracks.first);
@@ -297,7 +338,28 @@ class _PlayerPageState extends State<PlayerPage> {
     }
   }
 
+  void _tryFailoverToBackup() {
+    if (widget.episodes == null || _currentEpIndex < 0 || _currentEpIndex >= widget.episodes!.length) return;
+    final ep = widget.episodes![_currentEpIndex];
+    if (ep['backupSources'] != null) {
+      try {
+        final backups = jsonDecode(ep['backupSources']!) as List;
+        if (_currentBackupIndex < backups.length) {
+          final nextSource = backups[_currentBackupIndex];
+          final nextUrl = nextSource['url']?.toString() ?? '';
+          if (nextUrl.isNotEmpty) {
+            _currentBackupIndex++;
+            _showOsd(text: '⚡ 主源受阻，已自动平滑切换至备用线路 ', icon: Icons.shuffle);
+            _initPlayer(nextUrl);
+            return;
+          }
+        }
+      } catch (_) {}
+    }
+  }
+
   void _switchEpisode(int index) {
+    _currentBackupIndex = 0;
     if (widget.episodes == null || index < 0 || index >= widget.episodes!.length) return;
     final ep = widget.episodes![index];
     final newUrl = ep['url'] ?? '';

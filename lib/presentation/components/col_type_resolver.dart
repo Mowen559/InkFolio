@@ -4,6 +4,7 @@ import '../../domain/models/rule_item.dart';
 import '../../domain/models/col_type.dart';
 import 'tv_focusable_card.dart';
 import 'hiker_rich_text.dart';
+import 'hiker_embedded_webview.dart';
 
 /// 动态 60 栅格条目组件解析与构建器 (全面接入 TV 空间寻焦与响应式交互)
 class ColTypeResolver {
@@ -11,6 +12,7 @@ class ColTypeResolver {
     required BuildContext context,
     required RuleItem item,
     required VoidCallback onTap,
+    Function(String streamUrl)? onPlayMedia,
   }) {
     switch (item.colType) {
       case ArticleColType.movie3:
@@ -53,6 +55,7 @@ class ColTypeResolver {
       case ArticleColType.blankBlock:
         return _buildBlankItem();
       case ArticleColType.x5WebviewSingle:
+        return _buildEmbeddedWebviewItem(context, item, onPlayMedia);
       case ArticleColType.video:
         return _buildMediaBannerPlaceholder(context, item, onTap);
       default:
@@ -785,6 +788,42 @@ class ColTypeResolver {
             ),
           ],
         ),
+      ),
+    );
+  }
+
+  /// 真实内嵌 Web 容器 (x5_webview_single)
+  static Widget _buildEmbeddedWebviewItem(
+    BuildContext context,
+    RuleItem item,
+    Function(String streamUrl)? onPlayMedia,
+  ) {
+    double itemHeight = 320;
+    if (item.desc != null && item.desc!.isNotEmpty) {
+      final parts = item.desc!.split('&&');
+      for (final part in parts) {
+        final p = part.trim();
+        final parsed = double.tryParse(p);
+        if (parsed != null && parsed > 50) {
+          itemHeight = parsed;
+          break;
+        }
+      }
+    }
+
+    final rawUrl = (item.url ?? '').trim();
+    if (!rawUrl.startsWith('http')) {
+      return _buildMediaBannerPlaceholder(context, item, () {});
+    }
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      child: HikerEmbeddedWebview(
+        url: rawUrl,
+        height: itemHeight,
+        ruleTitle: item.title,
+        extra: item.extra,
+        onMediaDetected: onPlayMedia,
       ),
     );
   }

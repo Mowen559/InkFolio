@@ -3,6 +3,7 @@ import 'package:cached_network_image/cached_network_image.dart';
 import '../../domain/models/deepcloud_spec.dart';
 import '../../core/device/device_profile.dart';
 import 'tv_focusable_card.dart';
+import 'hiker_rich_text.dart';
 
 /// DeepCloud 2.0 跨端自适应媒体卡片
 ///
@@ -184,8 +185,8 @@ class _DeepMediaCardState extends State<DeepMediaCard> {
               crossAxisAlignment: CrossAxisAlignment.start,
               mainAxisSize: MainAxisSize.min,
               children: [
-                Text(
-                  widget.item.title,
+                HikerRichText(
+                  text: widget.item.title,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
@@ -198,8 +199,8 @@ class _DeepMediaCardState extends State<DeepMediaCard> {
                 ),
                 if (widget.item.description != null && widget.item.description!.isNotEmpty) ...[
                   const SizedBox(height: 2),
-                  Text(
-                    widget.item.description!,
+                  HikerRichText(
+                    text: widget.item.description!,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(

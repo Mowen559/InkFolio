@@ -128,7 +128,29 @@ class _DetailPageState extends State<DetailPage> {
       if (code.isEmpty) {
         code = widget.rule.detailFindRule ?? '';
       }
+      // 海阔视界 Next 模块化子页面二级规则查找链 (erji / 二级 / 详情)
       if (code.isEmpty) {
+        code = _jsEngine!.getSubPageRule('erji') ??
+               _jsEngine!.getSubPageRule('二级') ??
+               _jsEngine!.getSubPageRule('detail') ??
+               '';
+      }
+      if (code.isEmpty && widget.rule.pages != null) {
+        try {
+          final pagesList = jsonDecode(widget.rule.pages!);
+          if (pagesList is List) {
+            for (final p in pagesList) {
+              if (p is Map) {
+                final pName = p['name']?.toString() ?? '';
+                final pPath = p['path']?.toString() ?? '';
+                if (pName.contains('二级') || pName.contains('详情') || pPath == 'erji' || pPath == 'detail') {
+                  code = p['rule']?.toString() ?? '';
+                  if (code.isNotEmpty) break;
+                }
+              }
+            }
+          }
+        } catch (_) {}
       }
 
       List<RuleItem> items = [];
@@ -210,7 +232,36 @@ class _DetailPageState extends State<DetailPage> {
   }
 
   void _navigateToMedia({required String url, required String title, int index = 0}) {
-    // 0. Txt 文本阅读器智能分流
+    // 0. 指令与交互协议智能分流 (如选集内嵌 select://切换画质、toast://提示、copy://复制)
+    if (url.startsWith('toast://') ||
+        url.startsWith('copy://') ||
+        url.startsWith('share://') ||
+        url.startsWith('input://') ||
+        url.startsWith('select://') ||
+        url.startsWith('confirm://') ||
+        (url.startsWith('hiker://') && !url.startsWith('hiker://video'))) {
+      HikerActionDispatcher.dispatchClick(
+        context: context,
+        item: RuleItem(title: title, url: url),
+        rule: widget.rule,
+        onVarChanged: (k, v) => AppDatabase.instance.putVar(k, v),
+        onRefresh: _loadDetail,
+        onUpdateItems: (items) {
+          if (mounted) setState(() => _detailItems = items);
+        },
+        onUiAction: (action) {
+          if (mounted) {
+            setState(() {
+              _detailItems = HikerUiActions.applyActions(_detailItems, [action]);
+            });
+          }
+        },
+        onPlayVideo: (playUrl, playTitle) => _navigateToMedia(url: playUrl, title: playTitle, index: index),
+      );
+      return;
+    }
+
+    // 1. Txt 文本阅读器智能分流
     if (url.startsWith('txt://') || url.toLowerCase().split('?')[0].endsWith('.txt')) {
       Navigator.of(context).push(
         MaterialPageRoute(
@@ -707,6 +758,20 @@ class _DetailPageState extends State<DetailPage> {
                               rule: widget.rule,
                               onVarChanged: (k, v) => AppDatabase.instance.putVar(k, v),
                               onRefresh: _loadDetail,
+                              onUpdateItems: (items) {
+                                if (mounted) {
+                                  setState(() {
+                                    _detailItems = items;
+                                  });
+                                }
+                              },
+                              onUiAction: (action) {
+                                if (mounted) {
+                                  setState(() {
+                                    _detailItems = HikerUiActions.applyActions(_detailItems, [action]);
+                                  });
+                                }
+                              },
                               onPlayVideo: (url, title) => _navigateToMedia(url: url, title: title),
                             );
                           },

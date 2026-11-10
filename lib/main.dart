@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:media_kit/media_kit.dart';
+import 'core/database/app_database.dart';
 import 'core/sync/sync_manager.dart';
 import 'core/auth/cloud_auth_service.dart';
 import 'core/device/device_profile.dart';
@@ -42,6 +43,13 @@ void main() async {
 }
 
 void _initServicesAsync() async {
+  // 1.5 预热本地核心 SQLite 数据库驱动与单例 (杜绝与 JS 引擎 FFI 并发冲突)
+  try {
+    await AppDatabase.instance.database;
+  } catch (e, stack) {
+    debugPrint('AppDatabase.init failed: $e\n$stack');
+  }
+
   // 2. 初始化全端同步管理器与 WebDAV 配置
   try {
     await SyncManager.instance.init();

@@ -1,14 +1,16 @@
-import '../../presentation/pages/subpage_page.dart';
-import '../../domain/models/deepcloud_spec.dart';
-import '../../domain/models/col_type.dart';
 import 'dart:convert';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import '../../domain/models/deepcloud_spec.dart';
+import '../../domain/models/col_type.dart';
 import '../../domain/models/rule_item.dart';
 import '../../domain/models/rule.dart';
 import '../browser/hiker_browser_service.dart';
 import '../player/audio_service.dart';
 import '../engine/js_engine.dart';
+import '../engine/hiker_ui_actions.dart';
 import 'hiker_action_parser.dart';
+import '../../presentation/pages/subpage_page.dart';
 import '../../presentation/pages/novel_reader_page.dart';
 import '../../presentation/pages/txt_reader_page.dart';
 import '../../presentation/pages/comic_reader_page.dart';
@@ -16,10 +18,11 @@ import '../../presentation/pages/audio_stage_page.dart';
 
 /// 海阔视界自定义协议与用户交互分发总枢 (HikerActionDispatcher)
 /// 完整复刻 PC 端同构路由协议：
-/// 1. 脚本协议 (@lazyRule, @rule, lazyRule=.js:) 安全沙箱求值与递归分流
-/// 2. 交互式原生协议 (input://, select://, confirm://) 弹窗与回调闭环
-/// 3. 二级子页面协议 (hiker://page/{path}) 独立路由与参数继承
-/// 4. 影视流媒体、有声听书、小说阅读与 Txt 大文本容器智能分发
+/// 1. 多动作流水线 (Action Pipeline: toast://xxx;@lazyRule=...) 管道拆分与连续执行
+/// 2. 脚本协议 (@lazyRule, @rule, lazyRule=.js:) 安全沙箱求值、UI Actions 动态派发与递归分流
+/// 3. 交互式原生协议 (input://, select://, confirm://) 弹窗与回调闭环
+/// 4. 二级子页面协议 (hiker://page/{path}) 独立路由与参数继承
+/// 5. 影视流媒体、有声听书、漫画图集、小说阅读与 Txt 大文本容器智能分发
 class HikerActionDispatcher {
   /// 条目点击总入口
   static Future<void> dispatchClick({
@@ -29,7 +32,63 @@ class HikerActionDispatcher {
     required Function(String key, String value) onVarChanged,
     required VoidCallback onRefresh,
     required Function(String videoUrl, String title) onPlayVideo,
+    Function(List<RuleItem> items)? onUpdateItems,
+    Function(HikerUiAction action)? onUiAction,
     String? currentUrl,
+    String? currentHtml,
+  }) async {
+    final rawUrl = (item.url ?? '').trim();
+    if (rawUrl.isEmpty || rawUrl == 'hiker://empty') return;
+
+    // 0. 多动作流水线管道切分 (如 "toast://解析中...;@lazyRule=.js:code" 或 "copy://xxx;toast://成功")
+    final pipeline = HikerActionParser.splitActionPipeline(rawUrl);
+    if (pipeline.length > 1) {
+      for (final singleAction in pipeline) {
+        if (!context.mounted) break;
+        final subItem = item.copyWith(url: singleAction);
+        await _dispatchSingleAction(
+          context: context,
+          item: subItem,
+          rule: rule,
+          onVarChanged: onVarChanged,
+          onRefresh: onRefresh,
+          onPlayVideo: onPlayVideo,
+          onUpdateItems: onUpdateItems,
+          onUiAction: onUiAction,
+          currentUrl: currentUrl,
+          currentHtml: currentHtml,
+        );
+      }
+      return;
+    }
+
+    // 单动作调度
+    await _dispatchSingleAction(
+      context: context,
+      item: item,
+      rule: rule,
+      onVarChanged: onVarChanged,
+      onRefresh: onRefresh,
+      onPlayVideo: onPlayVideo,
+      onUpdateItems: onUpdateItems,
+      onUiAction: onUiAction,
+      currentUrl: currentUrl,
+      currentHtml: currentHtml,
+    );
+  }
+
+  /// 执行单一动作
+  static Future<void> _dispatchSingleAction({
+    required BuildContext context,
+    required RuleItem item,
+    required HikerRule rule,
+    required Function(String key, String value) onVarChanged,
+    required VoidCallback onRefresh,
+    required Function(String videoUrl, String title) onPlayVideo,
+    Function(List<RuleItem> items)? onUpdateItems,
+    Function(HikerUiAction action)? onUiAction,
+    String? currentUrl,
+    String? currentHtml,
   }) async {
     final rawUrl = (item.url ?? '').trim();
     if (rawUrl.isEmpty || rawUrl == 'hiker://empty') return;
@@ -45,12 +104,14 @@ class HikerActionDispatcher {
         onVarChanged: onVarChanged,
         onRefresh: onRefresh,
         onPlayVideo: onPlayVideo,
+        onUpdateItems: onUpdateItems,
+        onUiAction: onUiAction,
         currentUrl: currentUrl ?? rule.url,
       );
       return;
     }
 
-    // B. 解析为标准导航动作
+    // B. 解析为标准导航动作 (如 toast://, copy://, share://, pics://, hiker://page, video:// 等)
     final nav = HikerActionParser.parseNavigation(rawUrl);
     await _handleNavigationAction(
       context: context,
@@ -60,6 +121,9 @@ class HikerActionDispatcher {
       onVarChanged: onVarChanged,
       onRefresh: onRefresh,
       onPlayVideo: onPlayVideo,
+      onUpdateItems: onUpdateItems,
+      onUiAction: onUiAction,
+      currentHtml: currentHtml,
     );
   }
 
@@ -72,6 +136,8 @@ class HikerActionDispatcher {
     required Function(String key, String value) onVarChanged,
     required VoidCallback onRefresh,
     required Function(String videoUrl, String title) onPlayVideo,
+    Function(List<RuleItem> items)? onUpdateItems,
+    Function(HikerUiAction action)? onUiAction,
     required String currentUrl,
   }) async {
     // 1. input:// 交互协议
@@ -90,6 +156,8 @@ class HikerActionDispatcher {
           onVarChanged: onVarChanged,
           onRefresh: onRefresh,
           onPlayVideo: onPlayVideo,
+          onUpdateItems: onUpdateItems,
+          onUiAction: onUiAction,
         );
       }
       return;
@@ -112,6 +180,8 @@ class HikerActionDispatcher {
             onVarChanged: onVarChanged,
             onRefresh: onRefresh,
             onPlayVideo: onPlayVideo,
+            onUpdateItems: onUpdateItems,
+            onUiAction: onUiAction,
           );
         }
       }
@@ -133,6 +203,8 @@ class HikerActionDispatcher {
           onVarChanged: onVarChanged,
           onRefresh: onRefresh,
           onPlayVideo: onPlayVideo,
+          onUpdateItems: onUpdateItems,
+          onUiAction: onUiAction,
         );
       }
       return;
@@ -149,6 +221,8 @@ class HikerActionDispatcher {
       onVarChanged: onVarChanged,
       onRefresh: onRefresh,
       onPlayVideo: onPlayVideo,
+      onUpdateItems: onUpdateItems,
+      onUiAction: onUiAction,
     );
   }
 
@@ -163,6 +237,8 @@ class HikerActionDispatcher {
     required Function(String key, String value) onVarChanged,
     required VoidCallback onRefresh,
     required Function(String videoUrl, String title) onPlayVideo,
+    Function(List<RuleItem> items)? onUpdateItems,
+    Function(HikerUiAction action)? onUiAction,
   }) async {
     // 弹出轻量 Loading 状态指示 (如果带有 #noLoading# 则静默执行)
     final showLoading = !item.url.toString().contains('#noLoading#');
@@ -188,6 +264,9 @@ class HikerActionDispatcher {
 
     final engine = HikerJsEngine(rule: rule);
     engine.onRefresh = onRefresh;
+    engine.onVarChanged = onVarChanged;
+    engine.onUiAction = onUiAction; // 核心对齐：挂载 UI Action 回调！
+
     try {
       await engine.initSandbox(
         currentUrl: currentUrl,
@@ -202,40 +281,101 @@ class HikerActionDispatcher {
         Navigator.of(dialogCtx!).pop();
       }
 
-      // 如果返回了非空条目列表
+      // 如果返回了结果条目列表
       if (jsResult.isNotEmpty) {
-        final firstItem = jsResult.first;
-        // 如果返回的是单个指示性 URL (如 setResult("http://..."))
-        if (firstItem.url != null && firstItem.url!.isNotEmpty && firstItem.url != 'hiker://empty') {
-          if (context.mounted) {
-            await dispatchClick(
-              context: context,
-              item: firstItem,
-              rule: rule,
-              onVarChanged: onVarChanged,
-              onRefresh: onRefresh,
-              onPlayVideo: onPlayVideo,
-              currentUrl: currentUrl,
-            );
+        // 场景 1：如果返回单项且为指示性或动作 URL
+        if (jsResult.length == 1) {
+          final firstItem = jsResult.first;
+          final targetUrl = (firstItem.url ?? '').trim();
+          final targetTitle = firstItem.title.trim();
+
+          // 1.1 Toast 提示
+          if (targetTitle.startsWith('toast://') || targetUrl.startsWith('toast://') || targetTitle.startsWith('⚠️')) {
+            final toastMsg = targetTitle.startsWith('toast://')
+                ? targetTitle.replaceFirst('toast://', '')
+                : (targetUrl.startsWith('toast://') ? targetUrl.replaceFirst('toast://', '') : targetTitle);
+            if (context.mounted) {
+              ScaffoldMessenger.of(context).showSnackBar(
+                SnackBar(content: Text(toastMsg)),
+              );
+            }
+            if (targetUrl.isNotEmpty && targetUrl != 'hiker://empty' && !targetUrl.startsWith('toast://')) {
+              await dispatchClick(
+                context: context,
+                item: firstItem,
+                rule: rule,
+                onVarChanged: onVarChanged,
+                onRefresh: onRefresh,
+                onPlayVideo: onPlayVideo,
+                onUpdateItems: onUpdateItems,
+                onUiAction: onUiAction,
+                currentUrl: currentUrl,
+              );
+            }
+            return;
           }
-          return;
+
+          // 1.2 复制指令 copy://
+          if (targetUrl.startsWith('copy://')) {
+            final textToCopy = targetUrl.replaceFirst(RegExp(r'^copy:\/\/'), '');
+            await Clipboard.setData(ClipboardData(text: textToCopy));
+            if (context.mounted) {
+              ScaffoldMessenger.of(context).showSnackBar(
+                const SnackBar(content: Text('已复制到剪贴板'), duration: Duration(seconds: 2)),
+              );
+            }
+            return;
+          }
+
+          // 1.3 视频播放直链
+          final isVideo = targetUrl.contains('#isVideo=true#') ||
+              targetUrl.endsWith('.m3u8') ||
+              targetUrl.endsWith('.mp4') ||
+              targetUrl.startsWith('video://') ||
+              targetUrl.startsWith('hiker://video');
+          if (isVideo) {
+            String play = targetUrl.replaceFirst('video://', '').replaceAll('#isVideo=true#', '').trim();
+            if (play.startsWith('hiker://video')) {
+              final u = Uri.tryParse(play.startsWith('http') ? play : 'http://mock$play');
+              play = u?.queryParameters['url'] ?? play.replaceFirst('hiker://video', '');
+            }
+            onPlayVideo(play, firstItem.title.isNotEmpty ? firstItem.title : item.title);
+            return;
+          }
+
+          // 1.4 常规有效 URL 指令
+          if (targetUrl.isNotEmpty && targetUrl != 'hiker://empty') {
+            if (context.mounted) {
+              await dispatchClick(
+                context: context,
+                item: firstItem,
+                rule: rule,
+                onVarChanged: onVarChanged,
+                onRefresh: onRefresh,
+                onPlayVideo: onPlayVideo,
+                onUpdateItems: onUpdateItems,
+                onUiAction: onUiAction,
+                currentUrl: currentUrl,
+              );
+            }
+            return;
+          }
         }
 
-        // 如果包含特定提示或操作 (如云盘君返回 toast://感谢您的理解，提示后必须刷新页面进入新内容)
-        if (firstItem.title.startsWith('toast://') || firstItem.title.startsWith('⚠️')) {
-          if (context.mounted) {
-            ScaffoldMessenger.of(context).showSnackBar(
-              SnackBar(content: Text(firstItem.title.replaceFirst('toast://', ''))),
-            );
-          }
-          await Future.delayed(const Duration(milliseconds: 80));
-          onRefresh();
+        // 场景 2：返回了多项数据或普通条目列表 (如分类筛选计算结果 setResult(items))
+        if (onUpdateItems != null) {
+          onUpdateItems(jsResult);
           return;
         }
       }
 
+      // 若脚本产生并派发了 UI Action (如通过 addItemBefore/updateItem 增量修改)，且无全量替换要求，则不触发破坏性的 onRefresh
+      if (engine.collectedUiActions.isNotEmpty) {
+        return;
+      }
+
       await Future.delayed(const Duration(milliseconds: 80));
-      // 执行完毕后刷新当前页面视图
+      // 兜底刷新当前页面视图
       onRefresh();
     } catch (e) {
       if (dialogCtx != null && dialogCtx!.mounted) {
@@ -260,11 +400,54 @@ class HikerActionDispatcher {
     required Function(String key, String value) onVarChanged,
     required VoidCallback onRefresh,
     required Function(String videoUrl, String title) onPlayVideo,
+    Function(List<RuleItem> items)? onUpdateItems,
+    Function(HikerUiAction action)? onUiAction,
+    String? currentHtml,
   }) async {
     switch (nav.kind) {
       case HikerNavKind.toast:
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text(nav.url), duration: const Duration(seconds: 2)),
+        );
+        break;
+
+      case HikerNavKind.copy:
+        final textToCopy = nav.url.replaceFirst(RegExp(r'^copy:\/\/'), '');
+        await Clipboard.setData(ClipboardData(text: textToCopy));
+        if (context.mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('已复制到剪贴板'), duration: Duration(seconds: 2)),
+          );
+        }
+        break;
+
+      case HikerNavKind.share:
+        final textToShare = nav.url.replaceFirst(RegExp(r'^share:\/\/'), '');
+        await Clipboard.setData(ClipboardData(text: textToShare));
+        if (context.mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('已复制分享内容: $textToShare'), duration: const Duration(seconds: 2)),
+          );
+        }
+        break;
+
+      case HikerNavKind.pics:
+        final picList = nav.picUrls ??
+            nav.url
+                .replaceFirst(RegExp(r'^pics:\/\/'), '')
+                .split('&&')
+                .where((s) => s.trim().isNotEmpty)
+                .toList();
+        Navigator.of(context).push(
+          MaterialPageRoute(
+            builder: (_) => ComicReaderPage(
+              comicTitle: item.title.isNotEmpty ? item.title : '图集阅览',
+              episodeTitle: '多图浏览',
+              images: picList,
+              rule: rule,
+              detailUrl: nav.url,
+            ),
+          ),
         );
         break;
 
@@ -372,6 +555,7 @@ class HikerActionDispatcher {
               initialTitle: item.title.isNotEmpty ? item.title : null,
               targetUrl: nav.url,
               parentItem: item,
+              parentHtml: currentHtml,
             ),
           ),
         );
@@ -381,9 +565,9 @@ class HikerActionDispatcher {
       default:
         final isWebpageCol = item.colType == ArticleColType.x5WebviewSingle;
         final isHttpUrl = nav.url.startsWith('http://') || nav.url.startsWith('https://');
-        final hasDetailRule = rule.detailFindRule != null && rule.detailFindRule!.trim().isNotEmpty;
+        final hasDetailRule = rule.hasDetailRule || (item.url?.contains('##') ?? false);
 
-        // A. 网页型小程序或非影视纯网页：启动内置多功能浏览器容器，杜绝生硬套用影视详情壳
+        // A. 明确属于网页型小程序或非影视纯网页：启动内置多功能浏览器容器，杜绝生硬套用影视详情壳
         if (isWebpageCol || (isHttpUrl && !hasDetailRule)) {
           HikerBrowserService.instance.openInAppBrowser(
             context,

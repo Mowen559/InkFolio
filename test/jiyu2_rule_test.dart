@@ -27,6 +27,8 @@ void main() {
     expect(rows.isNotEmpty, isTrue, reason: '数据库中必须存在鸡语2真实规则');
     final row = rows.first;
     final rule = HikerRule.fromMap(row);
+    print('RULE findRule: ${rule.findRule}');
+    print('RULE pages: ${rule.pages}');
     final engine = HikerJsEngine(rule: rule);
 
     await engine.initSandbox(currentUrl: rule.url);

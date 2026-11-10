@@ -53,4 +53,26 @@ class RuleItem {
       if (input != null) 'input': input,
     };
   }
+
+  RuleItem copyWith({
+    String? title,
+    String? desc,
+    String? img,
+    String? url,
+    ArticleColType? colType,
+    String? content,
+    Map<String, dynamic>? extra,
+    String? input,
+  }) {
+    return RuleItem(
+      title: title ?? this.title,
+      desc: desc ?? this.desc,
+      img: img ?? this.img,
+      url: url ?? this.url,
+      colType: colType ?? this.colType,
+      content: content ?? this.content,
+      extra: extra ?? this.extra,
+      input: input ?? this.input,
+    );
+  }
 }

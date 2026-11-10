@@ -6,9 +6,11 @@ import '../../domain/models/rule_item.dart';
 import '../../domain/models/col_type.dart';
 import '../../core/engine/js_engine.dart';
 import '../../core/engine/hiker_ui_actions.dart';
+import '../../core/database/app_database.dart';
 import '../../core/router/hiker_action.dart';
 import '../../core/device/device_profile.dart';
 import '../components/col_type_resolver.dart';
+import '../components/hiker_embedded_webview.dart';
 import 'player_page.dart';
 
 /// 海阔视界原生多端自适应子页面容器 (SubpagePage)
@@ -24,6 +26,7 @@ class SubpagePage extends StatefulWidget {
   final String? initialTitle;
   final String? targetUrl;
   final RuleItem? parentItem;
+  final String? parentHtml;
 
   const SubpagePage({
     super.key,
@@ -32,6 +35,7 @@ class SubpagePage extends StatefulWidget {
     this.initialTitle,
     this.targetUrl,
     this.parentItem,
+    this.parentHtml,
   });
 
   @override
@@ -45,11 +49,13 @@ class _SubpagePageState extends State<SubpagePage> {
   String? _errorMessage;
   String _pageTitle = '';
   String? _subpageColType;
+  late String _activeUrl;
 
   @override
   void initState() {
     super.initState();
     _pageTitle = widget.initialTitle ?? widget.subpagePath;
+    _activeUrl = widget.targetUrl ?? 'hiker://page/${widget.subpagePath}';
     _initSubpage();
   }
 
@@ -88,12 +94,13 @@ class _SubpagePageState extends State<SubpagePage> {
 
   Future<void> _executeSubpageRule() async {
     try {
-      final currentUrl = widget.targetUrl ?? 'hiker://page/${widget.subpagePath}';
+      final currentUrl = _activeUrl;
 
       await _jsEngine!.initSandbox(
         currentUrl: currentUrl,
         page: 1,
         input: currentUrl,
+        initialHtml: widget.parentHtml,
       );
 
       // 1. 查找子页面配置
@@ -217,6 +224,29 @@ class _SubpagePageState extends State<SubpagePage> {
       );
     }
 
+    // 网页型子页面/小程序对齐：若返回单条 x5_webview_single 或声明 float，直接以沉浸式内嵌容器渲染
+    final isSingleWebview = _items.length == 1 && _items.first.colType == ArticleColType.x5WebviewSingle;
+    final isFloatWebview = _items.any((it) => it.colType == ArticleColType.x5WebviewSingle && (it.desc?.contains('float') ?? false));
+    if ((isSingleWebview || isFloatWebview) && (_items.first.url ?? '').trim().startsWith('http')) {
+      final webItem = isSingleWebview ? _items.first : _items.firstWhere((it) => it.colType == ArticleColType.x5WebviewSingle);
+      return HikerEmbeddedWebview(
+        url: (webItem.url ?? '').trim(),
+        ruleTitle: _pageTitle,
+        extra: webItem.extra,
+        onMediaDetected: (streamUrl) {
+          Navigator.of(context).push(
+            MaterialPageRoute(
+              builder: (_) => PlayerPage(
+                videoUrl: streamUrl,
+                title: _pageTitle,
+                ruleTitle: widget.rule.title,
+              ),
+            ),
+          );
+        },
+      );
+    }
+
     final isExpanded = DeviceProfile.isExpanded(context);
     final isTv = DeviceProfile.isTv(context);
 
@@ -244,13 +274,48 @@ class _SubpagePageState extends State<SubpagePage> {
                   child: ColTypeResolver.buildItemWidget(
                     context: context,
                     item: item,
+                    onPlayMedia: (streamUrl) {
+                      Navigator.of(context).push(
+                        MaterialPageRoute(
+                          builder: (_) => PlayerPage(
+                            videoUrl: streamUrl,
+                            title: item.title,
+                            ruleTitle: widget.rule.title,
+                          ),
+                        ),
+                      );
+                    },
                     onTap: () {
+                      final targetUrl = (item.url ?? '').trim();
+                      // 核心对齐：如果是针对当前子页面的分类切换或参数过滤，就地刷新，杜绝无限制压栈
+                      if (targetUrl.startsWith('hiker://page/${widget.subpagePath}')) {
+                        setState(() {
+                          _activeUrl = targetUrl;
+                        });
+                        _executeSubpageRule();
+                        return;
+                      }
+
                       HikerActionDispatcher.dispatchClick(
                         context: context,
                         item: item,
                         rule: widget.rule,
-                        onVarChanged: (k, v) {},
+                        onVarChanged: (k, v) => AppDatabase.instance.putVar(k, v),
                         onRefresh: _executeSubpageRule,
+                        onUpdateItems: (items) {
+                          if (mounted) {
+                            setState(() {
+                              _items = items;
+                            });
+                          }
+                        },
+                        onUiAction: (action) {
+                          if (mounted) {
+                            setState(() {
+                              _items = HikerUiActions.applyActions(_items, [action]);
+                            });
+                          }
+                        },
                         onPlayVideo: (videoUrl, title) {
                           Navigator.of(context).push(
                             MaterialPageRoute(
@@ -262,6 +327,7 @@ class _SubpagePageState extends State<SubpagePage> {
                             ),
                           );
                         },
+                        currentHtml: _jsEngine?.preloadedHtml ?? widget.parentHtml,
                       );
                     },
                   ),

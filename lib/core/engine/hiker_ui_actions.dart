@@ -1,4 +1,5 @@
 import '../../domain/models/rule_item.dart';
+import '../../domain/models/col_type.dart';
 
 /// 海阔视界 UI Action 模型
 class HikerUiAction {
@@ -61,13 +62,40 @@ class HikerUiActions {
         continue;
       }
 
-      // 3. updateItem
+      // 3. updateItem (增量合并更新并继承原 item 的 extra 与 ID)
       if (act.action == 'updateItem' && act.payload is Map) {
-        final updatedItem = RuleItem.fromJson(Map<String, dynamic>.from(act.payload));
-        final id = targetId ?? getItemId(updatedItem);
-        final idx = next.indexWhere((it) => getItemId(it) == id);
+        final payloadMap = Map<String, dynamic>.from(act.payload);
+        final target = targetId ?? payloadMap['id']?.toString() ?? payloadMap['extra']?['id']?.toString();
+        final idx = next.indexWhere((it) => target != null && getItemId(it) == target);
         if (idx >= 0) {
-          next[idx] = updatedItem;
+          final old = next[idx];
+          final mergedExtra = Map<String, dynamic>.from(old.extra);
+          if (payloadMap['extra'] is Map) {
+            mergedExtra.addAll(Map<String, dynamic>.from(payloadMap['extra']));
+          }
+          if (target != null && !mergedExtra.containsKey('id')) {
+            mergedExtra['id'] = target;
+          }
+          next[idx] = RuleItem(
+            title: payloadMap['title']?.toString() ?? old.title,
+            desc: payloadMap.containsKey('desc') ? payloadMap['desc']?.toString() : old.desc,
+            img: payloadMap['img']?.toString() ?? payloadMap['pic']?.toString() ?? old.img,
+            url: payloadMap.containsKey('url') ? payloadMap['url']?.toString() : old.url,
+            colType: payloadMap.containsKey('col_type')
+                ? ArticleColType.fromString(payloadMap['col_type']?.toString())
+                : old.colType,
+            content: payloadMap.containsKey('content') ? payloadMap['content']?.toString() : old.content,
+            extra: mergedExtra,
+            input: payloadMap.containsKey('input') ? payloadMap['input']?.toString() : old.input,
+          );
+        } else {
+          // 若原有列表中未找到，则尝试通过普通 ID 匹配或作为新 item
+          final updatedItem = RuleItem.fromJson(payloadMap);
+          final fallbackId = target ?? getItemId(updatedItem);
+          final fIdx = next.indexWhere((it) => getItemId(it) == fallbackId);
+          if (fIdx >= 0) {
+            next[fIdx] = updatedItem;
+          }
         }
         continue;
       }
