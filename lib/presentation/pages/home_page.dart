@@ -4,6 +4,7 @@ import 'package:flutter_staggered_grid_view/flutter_staggered_grid_view.dart';
 import 'package:flutter_spinkit/flutter_spinkit.dart';
 import '../../domain/models/rule.dart';
 import '../../domain/models/rule_item.dart';
+import '../../domain/models/col_type.dart';
 import '../../core/engine/js_engine.dart';
 import '../../core/database/app_database.dart';
 import '../../core/device/device_profile.dart';
@@ -19,6 +20,9 @@ import 'downloads_page.dart';
 import 'market_page.dart';
 import '../../core/sync/cloud_handoff_service.dart';
 import '../../core/market/market_service.dart';
+import '../../core/market/rule_import_service.dart';
+import '../components/deep_adaptive_grid_view.dart';
+import '../../domain/models/deepcloud_spec.dart';
 
 /// 海阔视界移动端核心主页 (全屏自适应响应式脚手架 + TV 空间寻焦)
 class HomePage extends StatefulWidget {
@@ -45,10 +49,12 @@ class _HomePageState extends State<HomePage> {
     _loadRulesAndInit();
     CloudHandoffService.instance.addListener(_onHandoffUpdate);
     CloudHandoffService.instance.checkLatestHandoff();
+    RuleImportService.changeNotifier.addListener(_onRuleListChanged);
   }
 
   @override
   void dispose() {
+    RuleImportService.changeNotifier.removeListener(_onRuleListChanged);
     CloudHandoffService.instance.removeListener(_onHandoffUpdate);
     _jsEngine?.dispose();
     super.dispose();
@@ -56,6 +62,29 @@ class _HomePageState extends State<HomePage> {
 
   void _onHandoffUpdate() {
     if (mounted) setState(() {});
+  }
+
+  void _onRuleListChanged() {
+    _refreshRulesList();
+  }
+
+  Future<void> _refreshRulesList() async {
+    try {
+      final dbRules = await AppDatabase.instance.getAllRules();
+      if (!mounted) return;
+      setState(() {
+        _rules = dbRules;
+        if (_currentRule == null || !_rules.any((r) => r.id == _currentRule!.id)) {
+          if (_rules.isNotEmpty) {
+            _currentRule = _rules.first;
+            _initCategorySelection();
+            _executeCurrentRule();
+          }
+        }
+      });
+    } catch (e) {
+      debugPrint('[HomePage] _refreshRulesList error: $e');
+    }
   }
 
   Future<void> _loadRulesAndInit() async {
@@ -346,7 +375,7 @@ setResult(d);
       _currentRule = rule;
       _initCategorySelection();
     });
-    Navigator.of(context).maybePop(); // 关闭侧边栏
+
     _executeCurrentRule();
   }
 
@@ -404,8 +433,8 @@ setResult(d);
       currentIndex: _currentNavIndex,
       onNavigationChanged: (idx) {
         setState(() => _currentNavIndex = idx);
-        if (idx == 0 && _rules.isEmpty) {
-          _loadRulesAndInit();
+        if (idx == 0) {
+          _refreshRulesList();
         }
       },
       destinations: destinations,
@@ -508,7 +537,9 @@ setResult(d);
     );
   }
 
-  void _showRulePickerSheet() {
+  void _showRulePickerSheet() async {
+    await _refreshRulesList();
+    if (!mounted) return;
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
@@ -859,58 +890,76 @@ setResult(d);
         Expanded(
           child: RefreshIndicator(
             onRefresh: () => _executeCurrentRule(filter: _selectedFilterValue),
-            child: SingleChildScrollView(
-              physics: const AlwaysScrollableScrollPhysics(),
-              padding: EdgeInsets.symmetric(
-                  horizontal: isTv ? 24 : 12, vertical: 8),
-              child: StaggeredGrid.count(
-                crossAxisCount: isTv ? 120 : (isExpanded ? 80 : 60),
-                mainAxisSpacing: isTv ? 16 : 10,
-                crossAxisSpacing: isTv ? 16 : 10,
-                children: _items.map((item) {
-                  // 大屏下自动等比换算 spanCount，避免卡片巨型化
-                  int span = item.colType.spanCount;
-                  if (isTv) {
-                    span = (span * 2).clamp(20, 120);
-                  } else if (isExpanded) {
-                    span = ((span * 80) ~/ 60).clamp(20, 80);
-                  }
-
-                  return StaggeredGridTile.fit(
-                    crossAxisCellCount: span,
-                    child: ColTypeResolver.buildItemWidget(
-                      context: context,
-                      item: item,
-                      onTap: () {
-                        HikerActionDispatcher.dispatchClick(
-                          context: context,
-                          item: item,
-                          rule: _currentRule!,
-                          onVarChanged: (k, v) =>
-                              AppDatabase.instance.putVar(k, v),
-                          onRefresh: () =>
-                              _executeCurrentRule(filter: _selectedFilterValue),
-                          onPlayVideo: (url, title) {
-                            Navigator.of(context).pushNamed(
-                              '/player',
-                              arguments: {
-                                'videoUrl': url,
-                                'title': title,
-                                'ruleTitle': _currentRule?.title,
-                                'detailUrl': item.url,
-                              },
-                            );
-                          },
+            child: _items.any((it) => it.colType == ArticleColType.input || it.colType == ArticleColType.x5WebviewSingle)
+                ? SingleChildScrollView(
+                    physics: const AlwaysScrollableScrollPhysics(),
+                    padding: EdgeInsets.symmetric(
+                        horizontal: isTv ? 24 : 12, vertical: 8),
+                    child: StaggeredGrid.count(
+                      crossAxisCount: isTv ? 120 : (isExpanded ? 80 : 60),
+                      mainAxisSpacing: isTv ? 16 : 10,
+                      crossAxisSpacing: isTv ? 16 : 10,
+                      children: _items.map((item) {
+                        int span = item.colType.spanCount;
+                        if (isTv) {
+                          span = (span * 2).clamp(20, 120);
+                        } else if (isExpanded) {
+                          span = ((span * 80) ~/ 60).clamp(20, 80);
+                        }
+                        return StaggeredGridTile.fit(
+                          crossAxisCellCount: span,
+                          child: ColTypeResolver.buildItemWidget(
+                            context: context,
+                            item: item,
+                            onTap: () => _handleItemTap(item),
+                          ),
                         );
-                      },
+                      }).toList(),
                     ),
-                  );
-                }).toList(),
-              ),
-            ),
+                  )
+                : DeepAdaptiveGridView.fromRuleItems(
+                    ruleItems: _items,
+                    padding: EdgeInsets.symmetric(
+                      horizontal: isTv ? 24 : (isExpanded ? 20 : 12),
+                      vertical: 10,
+                    ),
+                    onItemTap: (deepItem) {
+                      final original = _items.firstWhere(
+                        (it) => (it.url ?? it.title) == deepItem.id,
+                        orElse: () => RuleItem(
+                          title: deepItem.title,
+                          url: deepItem.action.target,
+                          desc: deepItem.badge,
+                          img: deepItem.cover,
+                        ),
+                      );
+                      _handleItemTap(original);
+                    },
+                  ),
           ),
         ),
       ],
+    );
+  }
+
+  void _handleItemTap(RuleItem item) {
+    HikerActionDispatcher.dispatchClick(
+      context: context,
+      item: item,
+      rule: _currentRule!,
+      onVarChanged: (k, v) => AppDatabase.instance.putVar(k, v),
+      onRefresh: () => _executeCurrentRule(filter: _selectedFilterValue),
+      onPlayVideo: (url, title) {
+        Navigator.of(context).pushNamed(
+          '/player',
+          arguments: {
+            'videoUrl': url,
+            'title': title,
+            'ruleTitle': _currentRule?.title,
+            'detailUrl': item.url,
+          },
+        );
+      },
     );
   }
 
