@@ -8,6 +8,7 @@ class HikerRule {
   final String version;
   final String url;
   final String colType;
+  final String? type;
   final String? className;
   final String? classUrl;
   final String? findRule;
@@ -29,6 +30,7 @@ class HikerRule {
     this.version = '1.0.0',
     required this.url,
     this.colType = 'movie_3',
+    this.type,
     this.className,
     this.classUrl,
     this.findRule,
@@ -47,22 +49,23 @@ class HikerRule {
   factory HikerRule.fromJson(Map<String, dynamic> json) {
     return HikerRule(
       id: json['id']?.toString() ?? json['rule_id']?.toString() ?? DateTime.now().millisecondsSinceEpoch.toString(),
-      title: json['title']?.toString() ?? '未命名规则',
-      author: json['author']?.toString() ?? '',
+      title: json['title']?.toString() ?? json['rule_name']?.toString() ?? json['name']?.toString() ?? '未命名规则',
+      author: json['author']?.toString() ?? json['author_name']?.toString() ?? '',
       version: json['version']?.toString() ?? '1.0.0',
       url: json['url']?.toString() ?? 'hiker://empty',
-      colType: json['col_type']?.toString() ?? 'movie_3',
-      className: json['class_name']?.toString(),
-      classUrl: json['class_url']?.toString(),
-      findRule: json['find_rule']?.toString(),
-      searchUrl: json['search_url']?.toString(),
-      searchFind: json['search_find']?.toString(),
-      detailFindRule: json['detail_find_rule']?.toString(),
-      sdetailFindRule: json['sdetail_find_rule']?.toString(),
-      preRule: json['preRule']?.toString(),
+      colType: json['col_type']?.toString() ?? json['colType']?.toString() ?? 'movie_3',
+      type: json['type']?.toString(),
+      className: json['class_name']?.toString() ?? json['className']?.toString(),
+      classUrl: json['class_url']?.toString() ?? json['classUrl']?.toString(),
+      findRule: json['find_rule']?.toString() ?? json['findRule']?.toString(),
+      searchUrl: json['search_url']?.toString() ?? json['searchUrl']?.toString(),
+      searchFind: json['search_find']?.toString() ?? json['searchFind']?.toString(),
+      detailFindRule: json['detail_find_rule']?.toString() ?? json['detailFindRule']?.toString(),
+      sdetailFindRule: json['sdetail_find_rule']?.toString() ?? json['sdetailFindRule']?.toString(),
+      preRule: json['preRule']?.toString() ?? json['prerule']?.toString() ?? json['pre_rule']?.toString(),
       pages: json['pages'] is String ? json['pages'] : (json['pages'] != null ? jsonEncode(json['pages']) : null),
       icon: json['icon']?.toString(),
-      group: json['group']?.toString() ?? '默认',
+      group: json['group']?.toString() ?? json['rule_group']?.toString() ?? '默认',
       ua: json['ua']?.toString(),
       sourceJson: json['source_json']?.toString() ?? jsonEncode(json),
     );
@@ -76,6 +79,7 @@ class HikerRule {
       'version': version,
       'url': url,
       'col_type': colType,
+      'type': type,
       'class_name': className,
       'class_url': classUrl,
       'find_rule': findRule,
@@ -84,6 +88,8 @@ class HikerRule {
       'detail_find_rule': detailFindRule,
       'sdetail_find_rule': sdetailFindRule,
       'preRule': preRule,
+      'prerule': preRule,
+      'pre_rule': preRule,
       'pages': pages,
       'icon': icon,
       'rule_group': group,
@@ -112,6 +118,7 @@ class HikerRule {
       version: map['version']?.toString() ?? '1.0.0',
       url: map['url']?.toString() ?? 'hiker://empty',
       colType: map['col_type']?.toString() ?? 'movie_3',
+      type: map['type']?.toString(),
       className: clsName,
       classUrl: clsUrl,
       findRule: map['find_rule']?.toString(),
@@ -119,7 +126,7 @@ class HikerRule {
       searchFind: map['search_find']?.toString(),
       detailFindRule: map['detail_find_rule']?.toString(),
       sdetailFindRule: map['sdetail_find_rule']?.toString(),
-      preRule: map['preRule']?.toString(),
+      preRule: map['preRule']?.toString() ?? map['prerule']?.toString() ?? map['pre_rule']?.toString(),
       pages: map['pages']?.toString(),
       icon: map['icon']?.toString(),
       group: map['rule_group']?.toString() ?? '默认',

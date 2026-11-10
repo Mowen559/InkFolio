@@ -42,7 +42,7 @@ class _DeepMediaCardState extends State<DeepMediaCard> {
       duration: const Duration(milliseconds: 200),
       curve: Curves.easeOutCubic,
       transform: _isHovered && !isTv
-          ? (Matrix4.identity()..translate(0, -4, 0))
+          ? Matrix4.translationValues(0.0, -4.0, 0.0)
           : Matrix4.identity(),
       decoration: BoxDecoration(
         color: theme.cardColor,

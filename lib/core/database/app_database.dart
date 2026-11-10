@@ -30,7 +30,7 @@ class AppDatabase {
 
     return await openDatabase(
       path,
-      version: 5,
+      version: 6,
       onCreate: _createDB,
       onUpgrade: _onUpgrade,
       onOpen: (db) async {
@@ -39,6 +39,9 @@ class AppDatabase {
         } catch (_) {}
         try {
           await db.execute('ALTER TABLE hk_rules ADD COLUMN class_url TEXT');
+        } catch (_) {}
+        try {
+          await db.execute('ALTER TABLE hk_rules ADD COLUMN type TEXT');
         } catch (_) {}
       },
     );
@@ -54,6 +57,7 @@ class AppDatabase {
         version TEXT,
         url TEXT,
         col_type TEXT,
+        type TEXT,
         class_name TEXT,
         class_url TEXT,
         find_rule TEXT,
@@ -180,6 +184,11 @@ class AppDatabase {
         await db.execute('ALTER TABLE hk_rules ADD COLUMN class_url TEXT');
       } catch (_) {}
     }
+    if (oldVersion < 6) {
+      try {
+        await db.execute('ALTER TABLE hk_rules ADD COLUMN type TEXT');
+      } catch (_) {}
+    }
   }
 
   // ==========================================
@@ -210,11 +219,28 @@ class AppDatabase {
     final map = rule.toMap();
     map['create_time'] = DateTime.now().millisecondsSinceEpoch;
 
-    return await db.insert(
-      'hk_rules',
-      map,
-      conflictAlgorithm: ConflictAlgorithm.replace,
-    );
+    try {
+      return await db.insert(
+        'hk_rules',
+        map,
+        conflictAlgorithm: ConflictAlgorithm.replace,
+      );
+    } catch (e) {
+      final errStr = e.toString();
+      final match = RegExp(r'table hk_rules has no column named (\w+)').firstMatch(errStr);
+      if (match != null) {
+        final missingCol = match.group(1);
+        try {
+          await db.execute('ALTER TABLE hk_rules ADD COLUMN ' + missingCol! + ' TEXT');
+          return await db.insert(
+            'hk_rules',
+            map,
+            conflictAlgorithm: ConflictAlgorithm.replace,
+          );
+        } catch (_) {}
+      }
+      rethrow;
+    }
   }
 
   Future<int> deleteRule(String id) async {
