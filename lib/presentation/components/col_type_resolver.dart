@@ -3,6 +3,7 @@ import 'package:cached_network_image/cached_network_image.dart';
 import '../../domain/models/rule_item.dart';
 import '../../domain/models/col_type.dart';
 import 'tv_focusable_card.dart';
+import 'hiker_rich_text.dart';
 
 /// 动态 60 栅格条目组件解析与构建器 (全面接入 TV 空间寻焦与响应式交互)
 class ColTypeResolver {
@@ -25,6 +26,11 @@ class ColTypeResolver {
       case ArticleColType.movie1VerticalPicBlur:
       case ArticleColType.movie1LeftPic:
         return _buildMovieBannerCard(context, item, onTap);
+      case ArticleColType.icon2:
+      case ArticleColType.icon3RoundFill:
+      case ArticleColType.icon4:
+      case ArticleColType.icon5:
+        return _buildIconCard(context, item, onTap);
       case ArticleColType.textCenter1:
         return _buildTextCenter(context, item, onTap);
       case ArticleColType.scrollButton:
@@ -38,6 +44,17 @@ class ColTypeResolver {
       case ArticleColType.text4:
       case ArticleColType.text5:
         return _buildTextItem(context, item, onTap);
+      case ArticleColType.richText:
+      case ArticleColType.longText:
+        return _buildRichTextItem(context, item, onTap);
+      case ArticleColType.line:
+        return _buildLineItem(context);
+      case ArticleColType.lineBlank:
+      case ArticleColType.blankBlock:
+        return _buildBlankItem();
+      case ArticleColType.x5WebviewSingle:
+      case ArticleColType.video:
+        return _buildMediaBannerPlaceholder(context, item, onTap);
       default:
         return _buildMovieCard(context, item, onTap);
     }
@@ -131,7 +148,7 @@ class ColTypeResolver {
                           borderRadius: BorderRadius.circular(4),
                         ),
                         child: Text(
-                          item.extra['remarks'].toString(),
+                          HikerRichText.getPlainText(item.extra['remarks'].toString()),
                           style: const TextStyle(
                             color: Colors.white,
                             fontSize: 9.5,
@@ -143,15 +160,15 @@ class ColTypeResolver {
                 ],
               ),
             ),
-            // 标题与副标题区
+            // 标题与副标题区 (统一接入 HikerRichText，清洗 HTML 标签与引号)
             Padding(
               padding: const EdgeInsets.fromLTRB(8, 8, 8, 8),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Text(
-                    item.title,
+                  HikerRichText(
+                    text: item.title,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: const TextStyle(
@@ -162,8 +179,8 @@ class ColTypeResolver {
                   ),
                   if (item.desc != null && item.desc!.isNotEmpty) ...[
                     const SizedBox(height: 3),
-                    Text(
-                      item.desc!,
+                    HikerRichText(
+                      text: item.desc!,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
@@ -240,7 +257,7 @@ class ColTypeResolver {
                   ),
                 ),
               ),
-              // 文字内容
+              // 文字内容 (统一接入 HikerRichText)
               Positioned(
                 left: 16,
                 right: 16,
@@ -249,8 +266,8 @@ class ColTypeResolver {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Text(
-                      item.title,
+                    HikerRichText(
+                      text: item.title,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: const TextStyle(
@@ -262,8 +279,8 @@ class ColTypeResolver {
                     ),
                     if (item.desc != null && item.desc!.isNotEmpty) ...[
                       const SizedBox(height: 3),
-                      Text(
-                        item.desc!,
+                      HikerRichText(
+                        text: item.desc!,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
@@ -327,22 +344,61 @@ class ColTypeResolver {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Text(
-                    item.title,
+                  HikerRichText(
+                    text: item.title,
                     style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
                   ),
                   const SizedBox(height: 6),
-                  if (item.desc != null)
-                    Text(
-                      item.desc!,
+                  if (item.desc != null && item.desc!.isNotEmpty)
+                    HikerRichText(
+                      text: item.desc!,
                       style: TextStyle(fontSize: 12, color: theme.hintColor),
                       maxLines: 4,
                       overflow: TextOverflow.ellipsis,
                     ),
                 ],
               ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// 圆形/方头图标网格卡片 (icon_2, icon_3_round_fill, icon_4, icon_5)
+  static Widget _buildIconCard(BuildContext context, RuleItem item, VoidCallback onTap) {
+    final theme = Theme.of(context);
+    return TvFocusable(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(12),
+      scaleMultiplier: 1.06,
+      child: Container(
+        padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 4),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ClipRRect(
+              borderRadius: BorderRadius.circular(20),
+              child: SizedBox(
+                width: 44,
+                height: 44,
+                child: item.img != null && item.img!.isNotEmpty
+                    ? CachedNetworkImage(imageUrl: item.img!, fit: BoxFit.cover)
+                    : Container(
+                        color: theme.colorScheme.primary.withOpacity(0.12),
+                        child: Icon(Icons.apps_rounded, color: theme.colorScheme.primary, size: 24),
+                      ),
+              ),
+            ),
+            const SizedBox(height: 5),
+            HikerRichText(
+              text: item.title,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              textAlign: TextAlign.center,
+              style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w500),
             ),
           ],
         ),
@@ -364,8 +420,8 @@ class ColTypeResolver {
           color: theme.colorScheme.surfaceVariant.withOpacity(0.3),
           borderRadius: BorderRadius.circular(12),
         ),
-        child: Text(
-          item.title,
+        child: HikerRichText(
+          text: item.title,
           textAlign: TextAlign.center,
           style: TextStyle(
             fontSize: 13,
@@ -394,8 +450,8 @@ class ColTypeResolver {
             color: theme.colorScheme.primary.withOpacity(0.2),
           ),
         ),
-        child: Text(
-          item.title.replaceAll('““””', '').replaceAll('““', '').replaceAll('””', ''),
+        child: HikerRichText(
+          text: item.title,
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
           style: TextStyle(
@@ -408,17 +464,140 @@ class ColTypeResolver {
     );
   }
 
-  /// 文本条目 (text_1, text_2)
+  /// 文本条目 (text_1, text_2, text_3, text_4, text_5)
   static Widget _buildTextItem(BuildContext context, RuleItem item, VoidCallback onTap) {
     final theme = Theme.of(context);
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 4),
-      child: Text(
-        item.title,
+    final hasAction = (item.url != null && item.url!.isNotEmpty && item.url != 'hiker://empty');
+    final isSelected = HikerRichText.isHighlighted(item.title);
+    final isMultiCol = item.colType != ArticleColType.text1;
+
+    final contentWidget = Container(
+      alignment: isMultiCol ? Alignment.center : Alignment.centerLeft,
+      padding: EdgeInsets.symmetric(
+        vertical: isSelected ? 8 : 8,
+        horizontal: isSelected ? 12 : 8,
+      ),
+      decoration: isSelected
+          ? BoxDecoration(
+              color: theme.colorScheme.primary.withOpacity(0.14),
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(
+                color: theme.colorScheme.primary.withOpacity(0.4),
+                width: 1.2,
+              ),
+            )
+          : (hasAction
+              ? BoxDecoration(
+                  color: theme.colorScheme.surfaceVariant.withOpacity(0.35),
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(
+                    color: theme.dividerColor.withOpacity(0.08),
+                    width: 0.8,
+                  ),
+                )
+              : null),
+      child: HikerRichText(
+        text: item.title,
+        textAlign: isMultiCol ? TextAlign.center : TextAlign.start,
         style: TextStyle(
           fontSize: 14,
-          fontWeight: FontWeight.w700,
-          color: theme.textTheme.titleMedium?.color,
+          fontWeight: isSelected ? FontWeight.bold : FontWeight.w600,
+          color: isSelected
+              ? theme.colorScheme.primary
+              : theme.textTheme.titleMedium?.color,
+        ),
+      ),
+    );
+
+    if (hasAction) {
+      return TvFocusable(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(8),
+        scaleMultiplier: 1.05,
+        child: contentWidget,
+      );
+    }
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 2, horizontal: 2),
+      child: contentWidget,
+    );
+  }
+
+  /// 正文富文本排版组件 (rich_text, long_text - 小说正文/长文章专用)
+  static Widget _buildRichTextItem(BuildContext context, RuleItem item, VoidCallback onTap) {
+    final theme = Theme.of(context);
+    final hasAction = (item.url != null && item.url!.isNotEmpty && item.url != 'hiker://empty');
+
+    final contentWidget = Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 8),
+      child: HikerRichText(
+        text: item.title,
+        style: TextStyle(
+          fontSize: 16,
+          height: 1.75,
+          letterSpacing: 0.3,
+          color: theme.textTheme.bodyLarge?.color?.withOpacity(0.9),
+        ),
+      ),
+    );
+
+    if (hasAction) {
+      return TvFocusable(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(6),
+        scaleMultiplier: 1.02,
+        child: contentWidget,
+      );
+    }
+    return contentWidget;
+  }
+
+  /// 水平分割线 (line)
+  static Widget _buildLineItem(BuildContext context) {
+    return const Padding(
+      padding: EdgeInsets.symmetric(vertical: 8),
+      child: Divider(height: 1, thickness: 0.8),
+    );
+  }
+
+  /// 占位空白 (line_blank, blank_block)
+  static Widget _buildBlankItem() {
+    return const SizedBox(height: 14);
+  }
+
+  /// 媒体卡片占位/WebView 嵌入占位 (video, x5_webview_single)
+  static Widget _buildMediaBannerPlaceholder(BuildContext context, RuleItem item, VoidCallback onTap) {
+    final theme = Theme.of(context);
+    final isWebview = item.colType == ArticleColType.x5WebviewSingle;
+    final iconData = isWebview ? Icons.language : Icons.play_circle_outline;
+    final defaultTitle = isWebview
+        ? (item.url != null && item.url!.isNotEmpty ? '点击打开网页 (${item.url})' : '点击浏览网页应用')
+        : '点击播放媒体';
+
+    return TvFocusable(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(12),
+      child: Container(
+        margin: const EdgeInsets.symmetric(vertical: 4),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+        decoration: BoxDecoration(
+          color: theme.colorScheme.surfaceVariant.withOpacity(0.2),
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: theme.dividerColor.withOpacity(0.1)),
+        ),
+        child: Row(
+          children: [
+            Icon(iconData, color: theme.colorScheme.primary, size: 24),
+            const SizedBox(width: 10),
+            Expanded(
+              child: HikerRichText(
+                text: item.title.isNotEmpty ? item.title : defaultTitle,
+                style: const TextStyle(fontSize: 14, fontWeight: FontWeight.bold),
+              ),
+            ),
+          ],
         ),
       ),
     );
