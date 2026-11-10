@@ -1,0 +1,276 @@
+import 'dart:convert';
+import 'package:flutter/material.dart';
+import 'package:flutter_staggered_grid_view/flutter_staggered_grid_view.dart';
+import '../../domain/models/rule.dart';
+import '../../domain/models/rule_item.dart';
+import '../../domain/models/col_type.dart';
+import '../../core/engine/js_engine.dart';
+import '../../core/engine/hiker_ui_actions.dart';
+import '../../core/router/hiker_action.dart';
+import '../../core/device/device_profile.dart';
+import '../components/col_type_resolver.dart';
+import 'player_page.dart';
+
+/// 海阔视界原生多端自适应子页面容器 (SubpagePage)
+///
+/// 针对海阔视界规则的 `pages` 数组生态（如动态分类 dtfl、书架 bookshelf、人机验证等）：
+/// 1. 脱离生硬的影视详情页套用，原生执行子页面独立 rule 脚本；
+/// 2. 自动提取子页面声明的 col_type，采用 60 栅格排版体系与现代流式网格原生渲染；
+/// 3. 支持就地分类切换、变量存储、动态 UI 更新 (setResult / updateItem / toast)；
+/// 4. 全端自适应适配 PC 宽屏流式排版、平板双栏与 TV 遥控器空间寻焦。
+class SubpagePage extends StatefulWidget {
+  final HikerRule rule;
+  final String subpagePath;
+  final String? initialTitle;
+  final String? targetUrl;
+  final RuleItem? parentItem;
+
+  const SubpagePage({
+    super.key,
+    required this.rule,
+    required this.subpagePath,
+    this.initialTitle,
+    this.targetUrl,
+    this.parentItem,
+  });
+
+  @override
+  State<SubpagePage> createState() => _SubpagePageState();
+}
+
+class _SubpagePageState extends State<SubpagePage> {
+  HikerJsEngine? _jsEngine;
+  List<RuleItem> _items = [];
+  bool _isLoading = true;
+  String? _errorMessage;
+  String _pageTitle = '';
+  String? _subpageColType;
+
+  @override
+  void initState() {
+    super.initState();
+    _pageTitle = widget.initialTitle ?? widget.subpagePath;
+    _initSubpage();
+  }
+
+  @override
+  void dispose() {
+    _jsEngine?.dispose();
+    super.dispose();
+  }
+
+  /// 提取并执行子页面脚本
+  Future<void> _initSubpage() async {
+    setState(() {
+      _isLoading = true;
+      _errorMessage = null;
+    });
+
+    _jsEngine?.dispose();
+    _jsEngine = HikerJsEngine(rule: widget.rule);
+
+    // 挂载动态 UI 动作与页面刷新回调
+    _jsEngine!.onUiAction = (action) {
+      if (mounted) {
+        setState(() {
+          _items = HikerUiActions.applyActions(_items, [action]);
+        });
+      }
+    };
+    _jsEngine!.onRefresh = () {
+      if (mounted) {
+        _executeSubpageRule();
+      }
+    };
+
+    await _executeSubpageRule();
+  }
+
+  Future<void> _executeSubpageRule() async {
+    try {
+      final currentUrl = widget.targetUrl ?? 'hiker://page/${widget.subpagePath}';
+
+      await _jsEngine!.initSandbox(
+        currentUrl: currentUrl,
+        page: 1,
+        input: currentUrl,
+      );
+
+      // 1. 查找子页面配置
+      final subPageInfo = _jsEngine!.getSubPage(widget.subpagePath);
+      String code = '';
+
+      if (subPageInfo != null) {
+        if (subPageInfo['name'] != null && subPageInfo['name'].toString().isNotEmpty) {
+          _pageTitle = subPageInfo['name'].toString();
+        }
+        _subpageColType = subPageInfo['col_type']?.toString();
+        code = subPageInfo['rule']?.toString() ?? '';
+      }
+
+      if (code.isEmpty) {
+        code = _jsEngine!.getSubPageRule(widget.subpagePath) ?? '';
+      }
+
+      // 如果依然为空，尝试匹配模糊路径
+      if (code.isEmpty && widget.rule.pages != null) {
+        try {
+          final pagesList = jsonDecode(widget.rule.pages!);
+          if (pagesList is List) {
+            for (final p in pagesList) {
+              if (p is Map && (p['path'] == widget.subpagePath || p['name'] == widget.subpagePath)) {
+                code = p['rule']?.toString() ?? '';
+                _pageTitle = p['name']?.toString() ?? _pageTitle;
+                _subpageColType = p['col_type']?.toString() ?? _subpageColType;
+                break;
+              }
+            }
+          }
+        } catch (_) {}
+      }
+
+      if (code.isEmpty) {
+        throw Exception('未找到子页面 [${widget.subpagePath}] 的执行规则 (rule 为空)');
+      }
+
+      // 2. 在沙箱中执行该子页面专属代码
+      final resultItems = await _jsEngine!.executeCode(code);
+
+      if (mounted) {
+        setState(() {
+          _items = resultItems;
+          _isLoading = false;
+        });
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _errorMessage = e.toString();
+          _isLoading = false;
+        });
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(
+        title: Text(
+          _pageTitle,
+          style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 18),
+        ),
+        actions: [
+          IconButton(
+            icon: const Icon(Icons.refresh_rounded),
+            tooltip: '刷新子页面',
+            onPressed: _executeSubpageRule,
+          ),
+        ],
+      ),
+      body: _buildBody(context),
+    );
+  }
+
+  Widget _buildBody(BuildContext context) {
+    if (_isLoading) {
+      return const Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            CircularProgressIndicator(),
+            SizedBox(height: 16),
+            Text('正在载入子页面...', style: TextStyle(color: Colors.grey)),
+          ],
+        ),
+      );
+    }
+
+    if (_errorMessage != null) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24.0),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Icon(Icons.warning_amber_rounded, color: Colors.amber, size: 48),
+              const SizedBox(height: 12),
+              Text(
+                '子页面执行异常: $_errorMessage',
+                textAlign: TextAlign.center,
+                style: const TextStyle(color: Colors.amber, fontWeight: FontWeight.bold),
+              ),
+              const SizedBox(height: 20),
+              FilledButton.tonal(
+                onPressed: _executeSubpageRule,
+                child: const Text('重试'),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    if (_items.isEmpty) {
+      return const Center(
+        child: Text('暂无数据', style: TextStyle(color: Colors.grey)),
+      );
+    }
+
+    final isExpanded = DeviceProfile.isExpanded(context);
+    final isTv = DeviceProfile.isTv(context);
+
+    // 采用与主页同构的 60 栅格排版体系，全端自适应宽屏与 TV 空间寻焦
+    return RefreshIndicator(
+      onRefresh: _executeSubpageRule,
+      child: SingleChildScrollView(
+        physics: const AlwaysScrollableScrollPhysics(),
+        padding: EdgeInsets.symmetric(
+          horizontal: isTv ? 24 : (isExpanded ? 24 : 12),
+          vertical: 8,
+        ),
+        child: Center(
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+              maxWidth: isTv ? 1400 : (isExpanded ? 1100 : double.infinity),
+            ),
+            child: StaggeredGrid.count(
+              crossAxisCount: 60,
+              mainAxisSpacing: 8,
+              crossAxisSpacing: 8,
+              children: _items.map((item) {
+                return StaggeredGridTile.fit(
+                  crossAxisCellCount: item.colType.spanCount,
+                  child: ColTypeResolver.buildItemWidget(
+                    context: context,
+                    item: item,
+                    onTap: () {
+                      HikerActionDispatcher.dispatchClick(
+                        context: context,
+                        item: item,
+                        rule: widget.rule,
+                        onVarChanged: (k, v) {},
+                        onRefresh: _executeSubpageRule,
+                        onPlayVideo: (videoUrl, title) {
+                          Navigator.of(context).push(
+                            MaterialPageRoute(
+                              builder: (_) => PlayerPage(
+                                videoUrl: videoUrl,
+                                title: title,
+                                ruleTitle: widget.rule.title,
+                              ),
+                            ),
+                          );
+                        },
+                      );
+                    },
+                  ),
+                );
+              }).toList(),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}

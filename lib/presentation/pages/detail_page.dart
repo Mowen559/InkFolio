@@ -4,16 +4,23 @@ import '../../domain/models/rule.dart';
 import '../../domain/models/rule_item.dart';
 import '../../domain/models/col_type.dart';
 import '../../core/engine/js_engine.dart';
+import '../../core/engine/hiker_ui_actions.dart';
 import '../../core/router/hiker_action.dart';
 import '../../core/database/app_database.dart';
 import '../../core/download/download_service.dart';
 import '../../core/player/audio_service.dart';
 import '../components/col_type_resolver.dart';
+import '../components/hiker_rich_text.dart';
+import '../../core/browser/hiker_browser_service.dart';
 import '../components/tv_focusable_card.dart';
 import 'downloads_page.dart';
 import 'novel_reader_page.dart';
 import 'comic_reader_page.dart';
 import 'audio_stage_page.dart';
+import 'dart:convert';
+import 'txt_reader_page.dart';
+import '../../core/engine/series_analyzer.dart';
+import '../../core/engine/episode_cluster.dart';
 
 /// 移动端沉浸式影视二级详情页 (选集矩阵 + 收藏夹 + 换线切换)
 class DetailPage extends StatefulWidget {
@@ -87,6 +94,13 @@ class _DetailPageState extends State<DetailPage> {
 
     _jsEngine?.dispose();
     _jsEngine = HikerJsEngine(rule: widget.rule);
+      _jsEngine!.onUiAction = (action) {
+        if (mounted) {
+          setState(() {
+            _detailItems = HikerUiActions.applyActions(_detailItems, [action]);
+          });
+        }
+      };
 
     try {
       await _jsEngine!.initSandbox(
@@ -115,10 +129,12 @@ class _DetailPageState extends State<DetailPage> {
         code = widget.rule.detailFindRule ?? '';
       }
       if (code.isEmpty) {
-        code = "\$.require('auto').autoPage(MY_URL, 'detail')";
       }
 
-      final items = await _jsEngine!.executeCode(code);
+      List<RuleItem> items = [];
+      if (code.isNotEmpty) {
+        items = await _jsEngine!.executeCode(code);
+      }
 
       // 提取选集列表 (flex_button, scroll_button, 或直链)
       final eps = <Map<String, String>>[];
@@ -127,10 +143,19 @@ class _DetailPageState extends State<DetailPage> {
             it.colType == ArticleColType.scrollButton ||
             (it.url != null && it.url!.isNotEmpty && it.url != 'hiker://empty')) {
           eps.add({
-            'title': it.title.replaceAll('““””', '').replaceAll('““', '').replaceAll('””', ''),
+            'title': HikerRichText.getPlainText(it.title).trim(),
             'url': it.url ?? '',
           });
         }
+      }
+
+      if (eps.isEmpty && widget.item.url != null && widget.item.url!.isNotEmpty && widget.item.url != 'hiker://empty') {
+        eps.add({
+          'title': HikerRichText.getPlainText(widget.item.title).trim().isNotEmpty
+              ? HikerRichText.getPlainText(widget.item.title).trim()
+              : '立即播放',
+          'url': widget.item.url!,
+        });
       }
 
       setState(() {
@@ -157,8 +182,9 @@ class _DetailPageState extends State<DetailPage> {
 
   bool get _isNovel {
     final col = widget.rule.colType.toLowerCase();
+    final ruleType = (widget.rule.type ?? '').toLowerCase();
     final title = (widget.rule.title + widget.item.title).toLowerCase();
-    return col.contains('novel') || col.contains('book') || title.contains('小说') || title.contains('阅读');
+    return ruleType == 'read' || col.contains('novel') || col.contains('book') || title.contains('小说') || title.contains('阅读');
   }
 
   bool get _isAudio {
@@ -184,6 +210,21 @@ class _DetailPageState extends State<DetailPage> {
   }
 
   void _navigateToMedia({required String url, required String title, int index = 0}) {
+    // 0. Txt 文本阅读器智能分流
+    if (url.startsWith('txt://') || url.toLowerCase().split('?')[0].endsWith('.txt')) {
+      Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (_) => TxtReaderPage(
+            title: widget.item.title,
+            url: url.startsWith('http') ? url : null,
+            filePath: !url.startsWith('http') ? url : null,
+            initialText: widget.item.desc,
+          ),
+        ),
+      );
+      return;
+    }
+
     // 1. 小说文本阅读器智能分流
     if (_isNovel || url.startsWith('read://')) {
       Navigator.of(context).push(
@@ -511,6 +552,36 @@ class _DetailPageState extends State<DetailPage> {
             ),
             tooltip: _isFavorite ? '取消收藏' : '加入收藏',
             onPressed: _toggleFavorite,
+          ),
+          IconButton(
+            icon: const Icon(Icons.security_outlined),
+            tooltip: '网页过盾验证',
+            onPressed: () {
+              String target = widget.targetUrl.startsWith('http')
+                  ? widget.targetUrl
+                  : (widget.rule.url.startsWith('http') ? widget.rule.url : '');
+              if (target.contains('##')) {
+                final parts = target.split('##');
+                for (final p in parts) {
+                  if (p.startsWith('http://') || p.startsWith('https://')) {
+                    target = p;
+                    break;
+                  }
+                }
+              }
+              if (!target.startsWith('http')) {
+                final m = RegExp(r'https?://[a-zA-Z0-9.\-_]+').firstMatch(widget.rule.findRule ?? '');
+                if (m != null) target = m.group(0)!;
+              }
+              if (target.startsWith('http')) {
+                HikerBrowserService.instance.openCaptchaModal(
+                  context,
+                  url: target,
+                  ruleTitle: widget.rule.title,
+                  onVerified: _loadDetail,
+                );
+              }
+            },
           ),
           IconButton(
             icon: const Icon(Icons.refresh),

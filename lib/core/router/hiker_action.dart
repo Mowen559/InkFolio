@@ -1,15 +1,27 @@
+import '../../presentation/pages/subpage_page.dart';
+import '../../domain/models/deepcloud_spec.dart';
+import '../../domain/models/col_type.dart';
+import 'dart:convert';
 import 'package:flutter/material.dart';
 import '../../domain/models/rule_item.dart';
 import '../../domain/models/rule.dart';
 import '../browser/hiker_browser_service.dart';
 import '../player/audio_service.dart';
+import '../engine/js_engine.dart';
+import 'hiker_action_parser.dart';
 import '../../presentation/pages/novel_reader_page.dart';
+import '../../presentation/pages/txt_reader_page.dart';
 import '../../presentation/pages/comic_reader_page.dart';
 import '../../presentation/pages/audio_stage_page.dart';
 
-/// 海阔视界自定义协议与用户点击分发中枢
+/// 海阔视界自定义协议与用户交互分发总枢 (HikerActionDispatcher)
+/// 完整复刻 PC 端同构路由协议：
+/// 1. 脚本协议 (@lazyRule, @rule, lazyRule=.js:) 安全沙箱求值与递归分流
+/// 2. 交互式原生协议 (input://, select://, confirm://) 弹窗与回调闭环
+/// 3. 二级子页面协议 (hiker://page/{path}) 独立路由与参数继承
+/// 4. 影视流媒体、有声听书、小说阅读与 Txt 大文本容器智能分发
 class HikerActionDispatcher {
-  /// 处理条目点击总入口
+  /// 条目点击总入口
   static Future<void> dispatchClick({
     required BuildContext context,
     required RuleItem item,
@@ -17,222 +29,537 @@ class HikerActionDispatcher {
     required Function(String key, String value) onVarChanged,
     required VoidCallback onRefresh,
     required Function(String videoUrl, String title) onPlayVideo,
+    String? currentUrl,
   }) async {
     final rawUrl = (item.url ?? '').trim();
     if (rawUrl.isEmpty || rawUrl == 'hiker://empty') return;
 
-    // 1. Toast 协议
-    if (rawUrl.startsWith('toast://')) {
-      final msg = Uri.decodeComponent(rawUrl.replaceFirst('toast://', ''));
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(msg), duration: const Duration(seconds: 2)),
-      );
-      return;
-    }
-
-    // 2. Select 选择器协议 (select://标题?选项1,选项2@lazyRule=...)
-    if (rawUrl.startsWith('select://')) {
-      await _handleSelectProtocol(
+    // A. 优先尝试解析为脚本动作 (例如 @lazyRule, @rule, input://, select://, confirm://)
+    final scriptAction = HikerActionParser.parseScriptAction(rawUrl);
+    if (scriptAction != null) {
+      await _handleScriptAction(
         context: context,
-        url: rawUrl,
+        action: scriptAction,
         item: item,
         rule: rule,
+        onVarChanged: onVarChanged,
         onRefresh: onRefresh,
+        onPlayVideo: onPlayVideo,
+        currentUrl: currentUrl ?? rule.url,
       );
       return;
     }
 
-    // 3. 小说阅读协议 (read:// 或 hiker://read)
-    if (rawUrl.startsWith('read://') || rawUrl.startsWith('hiker://read')) {
-      final cleanUrl = rawUrl.replaceFirst('read://', '').replaceFirst('hiker://read?', '').replaceFirst('hiker://read', '');
-      Navigator.of(context).push(
-        MaterialPageRoute(
-          builder: (_) => NovelReaderPage(
-            bookTitle: item.title,
-            chapterTitle: '正文阅读',
-            initialContent: item.desc ?? '正在载入内容...',
-            rule: rule,
-            detailUrl: cleanUrl,
-          ),
-        ),
-      );
-      return;
-    }
-
-    // 4. 漫画阅读协议 (comic:// 或 hiker://comic)
-    if (rawUrl.startsWith('comic://') || rawUrl.startsWith('hiker://comic')) {
-      final cleanUrl = rawUrl.replaceFirst('comic://', '').replaceFirst('hiker://comic?', '').replaceFirst('hiker://comic', '');
-      Navigator.of(context).push(
-        MaterialPageRoute(
-          builder: (_) => ComicReaderPage(
-            comicTitle: item.title,
-            episodeTitle: '图集阅览',
-            images: item.img != null ? [item.img!] : [],
-            rule: rule,
-            detailUrl: cleanUrl,
-          ),
-        ),
-      );
-      return;
-    }
-
-    // 5. 音频直链与有声书协议 (.mp3, .m4a, .flac, 或 hiker://audio)
-    if (_isAudioStream(rawUrl)) {
-      AudioService.instance.playTrack(
-        AudioTrack(
-          id: rawUrl,
-          title: item.title,
-          artist: rule.title,
-          url: rawUrl,
-          coverUrl: item.img,
-          ruleTitle: rule.title,
-        ),
-      );
-      Navigator.of(context).push(
-        MaterialPageRoute(
-          builder: (_) => const AudioStagePage(),
-          fullscreenDialog: true,
-        ),
-      );
-      return;
-    }
-
-    // 6. 原生视频流直链判定 (.m3u8, .mp4, .flv, 或明确标注 isVideo)
-    if (_isPlayableStream(rawUrl)) {
-      onPlayVideo(rawUrl, item.title);
-      return;
-    }
-
-    // 4. 网页浏览模式 (hiker://web, web://, 或明确标注 #isWeb=true#)
-    if (rawUrl.startsWith('hiker://web') ||
-        rawUrl.startsWith('web://') ||
-        rawUrl.contains('#isWeb=true#')) {
-      final cleanUrl = rawUrl
-          .replaceFirst('hiker://web?', '')
-          .replaceFirst('hiker://web', '')
-          .replaceFirst('web://', '')
-          .replaceAll('#isWeb=true#', '')
-          .trim();
-      HikerBrowserService.instance.openInAppBrowser(
-        context,
-        url: cleanUrl,
-        title: item.title,
-        onMediaDetected: (stream) => onPlayVideo(stream, item.title),
-      );
-      return;
-    }
-
-    // 5. 普通网页或二级详情页 (导航进入详情页)
-    Navigator.of(context).pushNamed(
-      '/detail',
-      arguments: {
-        'rule': rule,
-        'item': item,
-        'targetUrl': rawUrl,
-      },
+    // B. 解析为标准导航动作
+    final nav = HikerActionParser.parseNavigation(rawUrl);
+    await _handleNavigationAction(
+      context: context,
+      nav: nav,
+      item: item,
+      rule: rule,
+      onVarChanged: onVarChanged,
+      onRefresh: onRefresh,
+      onPlayVideo: onPlayVideo,
     );
   }
 
-  /// 判定是否为直接播放的音视频直链
-  static bool _isAudioStream(String url) {
-    final lower = url.toLowerCase().split('?')[0];
-    return lower.endsWith('.mp3') ||
-        lower.endsWith('.m4a') ||
-        lower.endsWith('.flac') ||
-        lower.endsWith('.aac') ||
-        url.startsWith('hiker://audio');
-  }
-
-  static bool _isPlayableStream(String url) {
-    final lower = url.toLowerCase().split('?')[0];
-    return lower.endsWith('.m3u8') ||
-        lower.endsWith('.mp4') ||
-        lower.endsWith('.flv') ||
-        url.contains('#isVideo=true#') ||
-        url.startsWith('hiker://video');
-  }
-
-  /// 解析并弹出原生 BottomSheet 选择框
-  static Future<void> _handleSelectProtocol({
+  /// 处理脚本求值与交互协议
+  static Future<void> _handleScriptAction({
     required BuildContext context,
-    required String url,
+    required HikerScriptAction action,
     required RuleItem item,
     required HikerRule rule,
+    required Function(String key, String value) onVarChanged,
     required VoidCallback onRefresh,
+    required Function(String videoUrl, String title) onPlayVideo,
+    required String currentUrl,
   }) async {
-    try {
-      final uriParts = url.split('@lazyRule=')[0].replaceFirst('select://', '');
-      final queryIndex = uriParts.indexOf('?');
-      String title = '请选择';
-      List<String> options = [];
-
-      if (queryIndex != -1) {
-        title = Uri.decodeComponent(uriParts.substring(0, queryIndex));
-        final optionsStr = uriParts.substring(queryIndex + 1);
-        options = optionsStr.split(',').where((s) => s.isNotEmpty).toList();
+    // 1. input:// 交互协议
+    if (action.marker == 'input') {
+      final prompt = _extractInteractionPrompt(action.baseUrl, defaultPrompt: '请输入内容');
+      final defVal = _extractInteractionDefaultValue(action.baseUrl);
+      final userInput = await _showInputDialog(context, title: prompt, initialValue: defVal);
+      if (userInput != null) {
+        await _executeScriptAndDispatch(
+          context: context,
+          code: action.code,
+          inputVal: userInput,
+          rule: rule,
+          item: item,
+          currentUrl: currentUrl,
+          onVarChanged: onVarChanged,
+          onRefresh: onRefresh,
+          onPlayVideo: onPlayVideo,
+        );
       }
+      return;
+    }
 
-      if (options.isEmpty) return;
+    // 2. select:// 交互协议
+    if (action.marker == 'select') {
+      final prompt = _extractInteractionPrompt(action.baseUrl, defaultPrompt: '请选择');
+      final options = _extractSelectOptions(action.baseUrl);
+      if (options.isNotEmpty) {
+        final selectedOption = await _showSelectBottomSheet(context, title: prompt, options: options);
+        if (selectedOption != null) {
+          await _executeScriptAndDispatch(
+            context: context,
+            code: action.code,
+            inputVal: selectedOption,
+            rule: rule,
+            item: item,
+            currentUrl: currentUrl,
+            onVarChanged: onVarChanged,
+            onRefresh: onRefresh,
+            onPlayVideo: onPlayVideo,
+          );
+        }
+      }
+      return;
+    }
 
-      final selected = await showModalBottomSheet<String>(
+    // 3. confirm:// 交互协议
+    if (action.marker == 'confirm') {
+      final prompt = _extractInteractionPrompt(action.baseUrl, defaultPrompt: '是否确认执行该操作？');
+      final confirmed = await _showConfirmDialog(context, message: prompt);
+      if (confirmed == true) {
+        await _executeScriptAndDispatch(
+          context: context,
+          code: action.code,
+          inputVal: 'ok',
+          rule: rule,
+          item: item,
+          currentUrl: currentUrl,
+          onVarChanged: onVarChanged,
+          onRefresh: onRefresh,
+          onPlayVideo: onPlayVideo,
+        );
+      }
+      return;
+    }
+
+    // 4. 标准 @lazyRule= 或 @rule= 异步求值
+    await _executeScriptAndDispatch(
+      context: context,
+      code: action.code,
+      inputVal: action.baseUrl != 'hiker://empty' ? action.baseUrl : '',
+      rule: rule,
+      item: item,
+      currentUrl: currentUrl,
+      onVarChanged: onVarChanged,
+      onRefresh: onRefresh,
+      onPlayVideo: onPlayVideo,
+    );
+  }
+
+  /// 在 HikerJsEngine 隔离沙箱中执行 JS 代码段，并根据产出结果递归路由
+  static Future<void> _executeScriptAndDispatch({
+    required BuildContext context,
+    required String code,
+    required String inputVal,
+    required HikerRule rule,
+    required RuleItem item,
+    required String currentUrl,
+    required Function(String key, String value) onVarChanged,
+    required VoidCallback onRefresh,
+    required Function(String videoUrl, String title) onPlayVideo,
+  }) async {
+    // 弹出轻量 Loading 状态指示 (如果带有 #noLoading# 则静默执行)
+    final showLoading = !item.url.toString().contains('#noLoading#');
+    BuildContext? dialogCtx;
+
+    if (showLoading && context.mounted) {
+      showDialog(
         context: context,
-        isScrollControlled: true,
-        shape: const RoundedRectangleBorder(
-          borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-        ),
+        barrierDismissible: false,
+        barrierColor: Colors.black26,
         builder: (ctx) {
-          return SafeArea(
-            child: Container(
-              padding: const EdgeInsets.symmetric(vertical: 16),
-              constraints: BoxConstraints(
-                maxHeight: MediaQuery.of(ctx).size.height * 0.7,
-              ),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-                    child: Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        Text(
-                          title,
-                          style: const TextStyle(
-                            fontSize: 18,
-                            fontWeight: FontWeight.bold,
-                          ),
-                        ),
-                        IconButton(
-                          icon: const Icon(Icons.close),
-                          onPressed: () => Navigator.of(ctx).pop(),
-                        ),
-                      ],
-                    ),
-                  ),
-                  const Divider(),
-                  Expanded(
-                    child: ListView.builder(
-                      itemCount: options.length,
-                      itemBuilder: (ctx, index) {
-                        final opt = options[index];
-                        return ListTile(
-                          title: Text(opt),
-                          onTap: () => Navigator.of(ctx).pop(opt),
-                        );
-                      },
-                    ),
-                  ),
-                ],
-              ),
+          dialogCtx = ctx;
+          return const Center(
+            child: SizedBox(
+              width: 48,
+              height: 48,
+              child: CircularProgressIndicator(strokeWidth: 3),
             ),
           );
         },
       );
+    }
 
-      if (selected != null) {
-        // 用户选定后触发换源并刷新界面
-        onRefresh();
+    final engine = HikerJsEngine(rule: rule);
+    engine.onRefresh = onRefresh;
+    try {
+      await engine.initSandbox(
+        currentUrl: currentUrl,
+        page: 1,
+        input: inputVal,
+      );
+
+      final jsResult = await engine.executeCode('js:$code');
+
+      // 关闭 Loading 浮层
+      if (dialogCtx != null && dialogCtx!.mounted) {
+        Navigator.of(dialogCtx!).pop();
       }
-    } catch (_) {}
+
+      // 如果返回了非空条目列表
+      if (jsResult.isNotEmpty) {
+        final firstItem = jsResult.first;
+        // 如果返回的是单个指示性 URL (如 setResult("http://..."))
+        if (firstItem.url != null && firstItem.url!.isNotEmpty && firstItem.url != 'hiker://empty') {
+          if (context.mounted) {
+            await dispatchClick(
+              context: context,
+              item: firstItem,
+              rule: rule,
+              onVarChanged: onVarChanged,
+              onRefresh: onRefresh,
+              onPlayVideo: onPlayVideo,
+              currentUrl: currentUrl,
+            );
+          }
+          return;
+        }
+
+        // 如果包含特定提示或操作 (如云盘君返回 toast://感谢您的理解，提示后必须刷新页面进入新内容)
+        if (firstItem.title.startsWith('toast://') || firstItem.title.startsWith('⚠️')) {
+          if (context.mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(content: Text(firstItem.title.replaceFirst('toast://', ''))),
+            );
+          }
+          await Future.delayed(const Duration(milliseconds: 80));
+          onRefresh();
+          return;
+        }
+      }
+
+      await Future.delayed(const Duration(milliseconds: 80));
+      // 执行完毕后刷新当前页面视图
+      onRefresh();
+    } catch (e) {
+      if (dialogCtx != null && dialogCtx!.mounted) {
+        Navigator.of(dialogCtx!).pop();
+      }
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('脚本执行异常: $e')),
+        );
+      }
+    } finally {
+      engine.dispose();
+    }
+  }
+
+  /// 处理非脚本的标准导航动作
+  static Future<void> _handleNavigationAction({
+    required BuildContext context,
+    required HikerNavigation nav,
+    required RuleItem item,
+    required HikerRule rule,
+    required Function(String key, String value) onVarChanged,
+    required VoidCallback onRefresh,
+    required Function(String videoUrl, String title) onPlayVideo,
+  }) async {
+    switch (nav.kind) {
+      case HikerNavKind.toast:
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(nav.url), duration: const Duration(seconds: 2)),
+        );
+        break;
+
+      case HikerNavKind.video:
+        onPlayVideo(nav.url, item.title);
+        break;
+
+      case HikerNavKind.audio:
+        AudioService.instance.playTrack(
+          AudioTrack(
+            id: nav.url,
+            title: item.title,
+            artist: rule.title,
+            url: nav.url,
+            coverUrl: item.img,
+            ruleTitle: rule.title,
+          ),
+        );
+        Navigator.of(context).push(
+          MaterialPageRoute(
+            builder: (_) => const AudioStagePage(),
+            fullscreenDialog: true,
+          ),
+        );
+        break;
+
+      case HikerNavKind.novel:
+        Navigator.of(context).push(
+          MaterialPageRoute(
+            builder: (_) => NovelReaderPage(
+              bookTitle: item.title,
+              chapterTitle: '正文阅读',
+              initialContent: item.desc ?? '正在载入内容...',
+              rule: rule,
+              detailUrl: nav.url,
+            ),
+          ),
+        );
+        break;
+
+      case HikerNavKind.txt:
+        Navigator.of(context).push(
+          MaterialPageRoute(
+            builder: (_) => TxtReaderPage(
+              title: item.title,
+              url: nav.url.startsWith('http') ? nav.url : null,
+              filePath: !nav.url.startsWith('http') ? nav.url : null,
+              initialText: item.desc,
+            ),
+          ),
+        );
+        break;
+
+      case HikerNavKind.comic:
+        Navigator.of(context).push(
+          MaterialPageRoute(
+            builder: (_) => ComicReaderPage(
+              comicTitle: item.title,
+              episodeTitle: '图集阅览',
+              images: item.img != null ? [item.img!] : [],
+              rule: rule,
+              detailUrl: nav.url,
+            ),
+          ),
+        );
+        break;
+
+      case HikerNavKind.webview:
+      case HikerNavKind.browser:
+        HikerBrowserService.instance.openInAppBrowser(
+          context,
+          url: nav.url,
+          title: item.title.isNotEmpty ? item.title : '网页浏览',
+          onMediaDetected: (stream) => onPlayVideo(stream, item.title),
+        );
+        break;
+
+      case HikerNavKind.page:
+        // 1. 核心支持：hiker://page/fypage 当前主页就地状态更新与分类切换
+        if (nav.url.startsWith('hiker://page/fypage')) {
+          try {
+            final uri = Uri.parse(nav.url.replaceFirst('hiker://page/fypage', 'http://dummy'));
+            if (uri.queryParameters.containsKey('tab')) {
+              onVarChanged('navtitle', uri.queryParameters['tab']!);
+            }
+            if (uri.queryParameters.containsKey('c')) {
+              onVarChanged('homeCat', uri.queryParameters['c']!);
+            }
+          } catch (_) {}
+          onRefresh();
+          return;
+        }
+
+        // 2. 原生子页面体系：hiker://page/{path} 提取对应子页面并进入专用的 SubpagePage
+        final path = nav.url
+            .replaceFirst('hiker://page/', '')
+            .split('?')[0]
+            .split('##')[0]
+            .trim();
+        Navigator.of(context).push(
+          MaterialPageRoute(
+            builder: (_) => SubpagePage(
+              rule: rule,
+              subpagePath: path,
+              initialTitle: item.title.isNotEmpty ? item.title : null,
+              targetUrl: nav.url,
+              parentItem: item,
+            ),
+          ),
+        );
+        break;
+
+      case HikerNavKind.unknown:
+      default:
+        final isWebpageCol = item.colType == ArticleColType.x5WebviewSingle;
+        final isHttpUrl = nav.url.startsWith('http://') || nav.url.startsWith('https://');
+        final hasDetailRule = rule.detailFindRule != null && rule.detailFindRule!.trim().isNotEmpty;
+
+        // A. 网页型小程序或非影视纯网页：启动内置多功能浏览器容器，杜绝生硬套用影视详情壳
+        if (isWebpageCol || (isHttpUrl && !hasDetailRule)) {
+          HikerBrowserService.instance.openInAppBrowser(
+            context,
+            url: nav.url,
+            title: item.title.isNotEmpty ? item.title : '网页应用',
+            onMediaDetected: (stream) => onPlayVideo(stream, item.title),
+          );
+          return;
+        }
+
+        // B. 真正的影视二级详情页
+        Navigator.of(context).pushNamed(
+          '/detail',
+          arguments: {
+            'rule': rule,
+            'item': item,
+            'targetUrl': nav.url,
+          },
+        );
+        break;
+    }
+  }
+
+  // =========================================================================
+  // --- 交互式弹窗辅助实现 (Dialogs & BottomSheets) ---
+  // =========================================================================
+
+  static String _extractInteractionPrompt(String baseUrl, {required String defaultPrompt}) {
+    try {
+      final clean = baseUrl.replaceFirst(RegExp(r'^(?:input|select|confirm):\/\/'), '');
+      final queryIdx = clean.indexOf('?');
+      final promptPart = queryIdx != -1 ? clean.substring(0, queryIdx) : clean;
+      final dec = Uri.decodeComponent(promptPart).trim();
+      return dec.isNotEmpty ? dec : defaultPrompt;
+    } catch (_) {
+      return defaultPrompt;
+    }
+  }
+
+  static String _extractInteractionDefaultValue(String baseUrl) {
+    try {
+      final queryIdx = baseUrl.indexOf('?');
+      if (queryIdx == -1) return '';
+      final valPart = baseUrl.substring(queryIdx + 1);
+      return Uri.decodeComponent(valPart).trim();
+    } catch (_) {
+      return '';
+    }
+  }
+
+  static List<String> _extractSelectOptions(String baseUrl) {
+    try {
+      final queryIdx = baseUrl.indexOf('?');
+      if (queryIdx == -1) return [];
+      final optsPart = baseUrl.substring(queryIdx + 1);
+      final decodedOpts = Uri.decodeComponent(optsPart);
+      return decodedOpts.split(',').where((s) => s.trim().isNotEmpty).toList();
+    } catch (_) {
+      return [];
+    }
+  }
+
+  static Future<String?> _showInputDialog(
+    BuildContext context, {
+    required String title,
+    String initialValue = '',
+  }) async {
+    final textController = TextEditingController(text: initialValue);
+    return await showDialog<String>(
+      context: context,
+      builder: (ctx) {
+        return AlertDialog(
+          title: Text(title, style: const TextStyle(fontSize: 17, fontWeight: FontWeight.bold)),
+          content: TextField(
+            controller: textController,
+            autofocus: true,
+            decoration: const InputDecoration(
+              border: OutlineInputBorder(),
+              hintText: '请输入...',
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(null),
+              child: const Text('取消'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(ctx).pop(textController.text.trim()),
+              child: const Text('确定'),
+            ),
+          ],
+        );
+      },
+    );
+  }
+
+  static Future<String?> _showSelectBottomSheet(
+    BuildContext context, {
+    required String title,
+    required List<String> options,
+  }) async {
+    return await showModalBottomSheet<String>(
+      context: context,
+      isScrollControlled: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (ctx) {
+        return SafeArea(
+          child: Container(
+            constraints: BoxConstraints(
+              maxHeight: MediaQuery.of(ctx).size.height * 0.65,
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Text(
+                        title,
+                        style: const TextStyle(fontSize: 17, fontWeight: FontWeight.bold),
+                      ),
+                      IconButton(
+                        icon: const Icon(Icons.close),
+                        onPressed: () => Navigator.of(ctx).pop(null),
+                      ),
+                    ],
+                  ),
+                ),
+                const Divider(height: 1),
+                Expanded(
+                  child: ListView.separated(
+                    itemCount: options.length,
+                    separatorBuilder: (_, __) => const Divider(height: 1),
+                    itemBuilder: (_, index) {
+                      final opt = options[index];
+                      return ListTile(
+                        title: Text(opt),
+                        onTap: () => Navigator.of(ctx).pop(opt),
+                      );
+                    },
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  static Future<bool?> _showConfirmDialog(
+    BuildContext context, {
+    required String message,
+  }) async {
+    return await showDialog<bool>(
+      context: context,
+      builder: (ctx) {
+        return AlertDialog(
+          title: const Text('提示', style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold)),
+          content: Text(message),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(false),
+              child: const Text('取消'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(ctx).pop(true),
+              child: const Text('确认'),
+            ),
+          ],
+        );
+      },
+    );
   }
 }

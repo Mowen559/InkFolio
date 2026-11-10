@@ -56,6 +56,9 @@ class ColTypeResolver {
       case ArticleColType.video:
         return _buildMediaBannerPlaceholder(context, item, onTap);
       default:
+        if (item.img == null || item.img!.isEmpty) {
+          return _buildTextItem(context, item, onTap);
+        }
         return _buildMovieCard(context, item, onTap);
     }
   }
@@ -406,28 +409,52 @@ class ColTypeResolver {
     );
   }
 
-  /// 居中提示卡片 (text_center_1)
+  /// 居中提示卡片 (text_center_1，例如书单加载提示或重试按钮)
   static Widget _buildTextCenter(BuildContext context, RuleItem item, VoidCallback onTap) {
     final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+
     return TvFocusable(
       onTap: onTap,
-      borderRadius: BorderRadius.circular(12),
-      scaleMultiplier: 1.03,
+      borderRadius: BorderRadius.circular(14),
+      scaleMultiplier: 1.02,
       child: Container(
-        padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 14),
+        margin: const EdgeInsets.symmetric(vertical: 6, horizontal: 4),
+        padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 16),
         alignment: Alignment.center,
         decoration: BoxDecoration(
-          color: theme.colorScheme.surfaceVariant.withOpacity(0.3),
-          borderRadius: BorderRadius.circular(12),
-        ),
-        child: HikerRichText(
-          text: item.title,
-          textAlign: TextAlign.center,
-          style: TextStyle(
-            fontSize: 13,
-            fontWeight: FontWeight.bold,
-            color: theme.colorScheme.primary,
+          color: theme.colorScheme.primary.withOpacity(0.08),
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(
+            color: theme.colorScheme.primary.withOpacity(0.25),
+            width: 1.0,
           ),
+          boxShadow: [
+            BoxShadow(
+              color: Colors.black.withOpacity(isDark ? 0.15 : 0.03),
+              blurRadius: 8,
+              offset: const Offset(0, 3),
+            ),
+          ],
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(Icons.refresh_rounded, size: 18, color: theme.colorScheme.primary),
+            const SizedBox(width: 8),
+            Flexible(
+              child: HikerRichText(
+                text: item.title,
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontSize: 13.5,
+                  fontWeight: FontWeight.bold,
+                  color: theme.colorScheme.primary,
+                ),
+              ),
+            ),
+          ],
         ),
       ),
     );
@@ -467,60 +494,109 @@ class ColTypeResolver {
   /// 文本条目 (text_1, text_2, text_3, text_4, text_5)
   static Widget _buildTextItem(BuildContext context, RuleItem item, VoidCallback onTap) {
     final theme = Theme.of(context);
-    final hasAction = (item.url != null && item.url!.isNotEmpty && item.url != 'hiker://empty');
+    final isDark = theme.brightness == Brightness.dark;
     final isSelected = HikerRichText.isHighlighted(item.title);
     final isMultiCol = item.colType != ArticleColType.text1;
 
-    final contentWidget = Container(
-      alignment: isMultiCol ? Alignment.center : Alignment.centerLeft,
-      padding: EdgeInsets.symmetric(
-        vertical: isSelected ? 8 : 8,
-        horizontal: isSelected ? 12 : 8,
-      ),
-      decoration: isSelected
-          ? BoxDecoration(
-              color: theme.colorScheme.primary.withOpacity(0.14),
-              borderRadius: BorderRadius.circular(10),
-              border: Border.all(
-                color: theme.colorScheme.primary.withOpacity(0.4),
-                width: 1.2,
-              ),
-            )
-          : (hasAction
-              ? BoxDecoration(
-                  color: theme.colorScheme.surfaceVariant.withOpacity(0.35),
-                  borderRadius: BorderRadius.circular(10),
-                  border: Border.all(
-                    color: theme.dividerColor.withOpacity(0.08),
-                    width: 0.8,
-                  ),
-                )
-              : null),
-      child: HikerRichText(
-        text: item.title,
-        textAlign: isMultiCol ? TextAlign.center : TextAlign.start,
-        style: TextStyle(
-          fontSize: 14,
-          fontWeight: isSelected ? FontWeight.bold : FontWeight.w600,
-          color: isSelected
-              ? theme.colorScheme.primary
-              : theme.textTheme.titleMedium?.color,
-        ),
-      ),
-    );
-
-    if (hasAction) {
+    // 单列大标题与多列选项胶囊分流处理
+    if (!isMultiCol) {
+      // 经典满宽标题栏/正文行 (text_1)
       return TvFocusable(
         onTap: onTap,
-        borderRadius: BorderRadius.circular(8),
-        scaleMultiplier: 1.05,
-        child: contentWidget,
+        borderRadius: BorderRadius.circular(10),
+        scaleMultiplier: 1.02,
+        child: Container(
+          width: double.infinity,
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+          alignment: Alignment.centerLeft,
+          decoration: BoxDecoration(
+            color: isSelected
+                ? theme.colorScheme.primary.withOpacity(0.12)
+                : Colors.transparent,
+            borderRadius: BorderRadius.circular(10),
+            border: isSelected
+                ? Border.all(color: theme.colorScheme.primary.withOpacity(0.3), width: 1.2)
+                : null,
+          ),
+          child: Row(
+            children: [
+              if (isSelected) ...[
+                Container(
+                  width: 3.5,
+                  height: 14,
+                  margin: const EdgeInsets.only(right: 8),
+                  decoration: BoxDecoration(
+                    color: theme.colorScheme.primary,
+                    borderRadius: BorderRadius.circular(2),
+                  ),
+                ),
+              ],
+              Expanded(
+                child: HikerRichText(
+                  text: item.title,
+                  style: TextStyle(
+                    fontSize: 14.5,
+                    fontWeight: isSelected ? FontWeight.bold : FontWeight.w600,
+                    color: isSelected
+                        ? theme.colorScheme.primary
+                        : theme.textTheme.titleMedium?.color,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
       );
     }
 
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 2, horizontal: 2),
-      child: contentWidget,
+    // 多列标签网格胶囊 (text_2, text_3, text_4, text_5 - 经典分类/排行榜/书单标签)
+    return TvFocusable(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(12),
+      scaleMultiplier: 1.05,
+      child: Container(
+        height: 40,
+        alignment: Alignment.center,
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+        decoration: BoxDecoration(
+          color: isSelected
+              ? theme.colorScheme.primary.withOpacity(0.12)
+              : (isDark
+                  ? theme.colorScheme.surfaceVariant.withOpacity(0.28)
+                  : theme.cardColor),
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(
+            color: isSelected
+                ? theme.colorScheme.primary
+                : (isDark
+                    ? Colors.white.withOpacity(0.08)
+                    : Colors.black.withOpacity(0.06)),
+            width: isSelected ? 1.5 : 0.8,
+          ),
+          boxShadow: [
+            BoxShadow(
+              color: Colors.black.withOpacity(
+                isSelected ? 0.08 : (isDark ? 0.15 : 0.03),
+              ),
+              blurRadius: 6,
+              offset: const Offset(0, 2),
+            ),
+          ],
+        ),
+        child: HikerRichText(
+          text: item.title,
+          textAlign: TextAlign.center,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(
+            fontSize: 13,
+            fontWeight: isSelected ? FontWeight.bold : FontWeight.w600,
+            color: isSelected
+                ? theme.colorScheme.primary
+                : theme.textTheme.titleMedium?.color?.withOpacity(0.9),
+          ),
+        ),
+      ),
     );
   }
 
@@ -567,34 +643,114 @@ class ColTypeResolver {
     return const SizedBox(height: 14);
   }
 
-  /// 媒体卡片占位/WebView 嵌入占位 (video, x5_webview_single)
+  /// 媒体卡片占位/WebView 嵌入应用卡片 (video, x5_webview_single)
   static Widget _buildMediaBannerPlaceholder(BuildContext context, RuleItem item, VoidCallback onTap) {
     final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
     final isWebview = item.colType == ArticleColType.x5WebviewSingle;
-    final iconData = isWebview ? Icons.language : Icons.play_circle_outline;
-    final defaultTitle = isWebview
-        ? (item.url != null && item.url!.isNotEmpty ? '点击打开网页 (${item.url})' : '点击浏览网页应用')
-        : '点击播放媒体';
+    final iconData = isWebview ? Icons.travel_explore_rounded : Icons.play_circle_fill_rounded;
+
+    final displayTitle = item.title.isNotEmpty
+        ? item.title
+        : (isWebview ? '进入网页应用' : '开始播放媒体');
+
+    final displaySub = item.url != null && item.url!.isNotEmpty
+        ? item.url!
+        : (item.desc ?? (isWebview ? '支持智能视频嗅探与广告拦截' : '原生流媒体极速起播'));
 
     return TvFocusable(
       onTap: onTap,
-      borderRadius: BorderRadius.circular(12),
+      borderRadius: BorderRadius.circular(16),
+      scaleMultiplier: 1.02,
       child: Container(
-        margin: const EdgeInsets.symmetric(vertical: 4),
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+        margin: const EdgeInsets.symmetric(vertical: 6),
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
         decoration: BoxDecoration(
-          color: theme.colorScheme.surfaceVariant.withOpacity(0.2),
-          borderRadius: BorderRadius.circular(12),
-          border: Border.all(color: theme.dividerColor.withOpacity(0.1)),
+          gradient: LinearGradient(
+            colors: isDark
+                ? [
+                    theme.colorScheme.surfaceVariant.withOpacity(0.4),
+                    theme.colorScheme.surface.withOpacity(0.6),
+                  ]
+                : [
+                    theme.colorScheme.primaryContainer.withOpacity(0.25),
+                    theme.colorScheme.surface,
+                  ],
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+          ),
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(
+            color: theme.colorScheme.primary.withOpacity(0.18),
+            width: 1,
+          ),
+          boxShadow: [
+            BoxShadow(
+              color: Colors.black.withOpacity(0.03),
+              blurRadius: 8,
+              offset: const Offset(0, 3),
+            ),
+          ],
         ),
         child: Row(
           children: [
-            Icon(iconData, color: theme.colorScheme.primary, size: 24),
-            const SizedBox(width: 10),
+            Container(
+              width: 44,
+              height: 44,
+              decoration: BoxDecoration(
+                color: theme.colorScheme.primary.withOpacity(0.12),
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Icon(iconData, color: theme.colorScheme.primary, size: 24),
+            ),
+            const SizedBox(width: 14),
             Expanded(
-              child: HikerRichText(
-                text: item.title.isNotEmpty ? item.title : defaultTitle,
-                style: const TextStyle(fontSize: 14, fontWeight: FontWeight.bold),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  HikerRichText(
+                    text: displayTitle,
+                    style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
+                  ),
+                  const SizedBox(height: 3),
+                  Text(
+                    displaySub,
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: theme.colorScheme.onSurfaceVariant.withOpacity(0.8),
+                    ),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 10),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+              decoration: BoxDecoration(
+                color: theme.colorScheme.primary,
+                borderRadius: BorderRadius.circular(20),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    isWebview ? '打开应用' : '播放',
+                    style: TextStyle(
+                      color: theme.colorScheme.onPrimary,
+                      fontSize: 12,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                  const SizedBox(width: 2),
+                  Icon(
+                    Icons.arrow_forward_ios_rounded,
+                    color: theme.colorScheme.onPrimary,
+                    size: 10,
+                  ),
+                ],
               ),
             ),
           ],
