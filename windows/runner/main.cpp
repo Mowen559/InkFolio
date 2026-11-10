@@ -17,7 +17,14 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
   // plugins.
   ::CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
 
-  flutter::DartProject project(L"data");
+  // Dynamically resolve exe directory to guarantee correct data path
+  wchar_t exe_buf[MAX_PATH];
+  ::GetModuleFileNameW(nullptr, exe_buf, MAX_PATH);
+  std::wstring exe_full(exe_buf);
+  std::wstring exe_dir = exe_full.substr(0, exe_full.find_last_of(L"\\/"));
+  ::SetCurrentDirectoryW(exe_dir.c_str());
+
+  flutter::DartProject project(exe_dir + L"\\data");
 
   std::vector<std::string> command_line_arguments =
       GetCommandLineArguments();
@@ -31,6 +38,11 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
     return EXIT_FAILURE;
   }
   window.SetQuitOnClose(true);
+  window.Show();
+  if (window.GetHandle() != nullptr) {
+    ::SetForegroundWindow(window.GetHandle());
+    ::BringWindowToTop(window.GetHandle());
+  }
 
   ::MSG msg;
   while (::GetMessage(&msg, nullptr, 0, 0)) {

@@ -34,6 +34,14 @@ void main() async {
     debugPrint('MediaKit.ensureInitialized failed: $e\n$stack');
   }
 
+  // 零等待瞬间拉起 UI 首帧，确保窗口瞬间在屏幕上呈现
+  runApp(const DeepCloudMobileApp());
+
+  // 后台并发预热核心服务，绝不阻塞 UI 渲染视窗
+  _initServicesAsync();
+}
+
+void _initServicesAsync() async {
   // 2. 初始化全端同步管理器与 WebDAV 配置
   try {
     await SyncManager.instance.init();
@@ -76,8 +84,6 @@ void main() async {
   } catch (e, stack) {
     debugPrint('DlnaDmrService.start failed: $e\n$stack');
   }
-
-  runApp(const DeepCloudMobileApp());
 }
 
 class DeepCloudMobileApp extends StatelessWidget {

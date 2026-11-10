@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/services.dart' show rootBundle;
@@ -9,7 +10,7 @@ import '../database/app_database.dart';
 import '../network/http_client.dart';
 import 'html_parser.dart';
 
-/// 海阔视界移动端跨平台 JavaScript 运行时沙�?(全功能原生桥�?
+/// 海阔视界移动端跨平台 JavaScript 运行时沙箱 (全功能原生桥接，高兼容性)
 class HikerJsEngine {
   late final JavascriptRuntime jsRuntime;
   final HikerRule rule;
@@ -18,14 +19,16 @@ class HikerJsEngine {
   Completer<List<RuleItem>> _resultCompleter = Completer<List<RuleItem>>();
   final List<RuleItem> _resultItems = [];
 
-  // 子页面缓存与模块加载�?
+  // 子页面缓存与原始对象表
   final Map<String, String> _subPages = {};
+  final Map<String, dynamic> _rawPages = {};
 
   // 变量预热缓存
   Map<String, String> _preloadedVars = {};
 
-  // 预取的网�?HTML 内容 (海阔视界核心环境变量)
+  // 预取的网页 HTML 内容 (海阔视界核心环境变量)
   String _preloadedHtml = '';
+  String _preloadedUrl = '';
 
   HikerJsEngine({required this.rule}) {
     jsRuntime = getJavascriptRuntime();
@@ -38,19 +41,36 @@ class HikerJsEngine {
         final dynamic parsed = jsonDecode(rule.pages!);
         if (parsed is List) {
           for (final item in parsed) {
-            if (item is Map && item['path'] != null && item['rule'] != null) {
-              _subPages[item['path'].toString()] = item['rule'].toString();
+            if (item is Map && item['path'] != null) {
+              final path = item['path'].toString();
+              _rawPages[path] = item;
+              if (item['rule'] != null) {
+                _subPages[path] = item['rule'].toString();
+              }
             }
           }
         } else if (parsed is Map) {
           parsed.forEach((k, v) {
-            if (v is Map && v['path'] != null && v['rule'] != null) {
-              _subPages[v['path'].toString()] = v['rule'].toString();
+            if (v is Map && v['path'] != null) {
+              final path = v['path'].toString();
+              _rawPages[path] = v;
+              if (v['rule'] != null) {
+                _subPages[path] = v['rule'].toString();
+              }
             }
           });
         }
       } catch (_) {}
     }
+  }
+
+  /// 获取指定子页面的代码
+  String? getSubPageRule(String path) => _subPages[path];
+
+  /// 获取指定子页面的原始配置信息
+  Map<String, dynamic>? getSubPage(String path) {
+    final raw = _rawPages[path];
+    return raw is Map ? Map<String, dynamic>.from(raw) : null;
   }
 
   /// 初始化沙箱全局作用域与海阔视界标准内置 API
@@ -64,28 +84,49 @@ class HikerJsEngine {
     // 1. 预热该规则专属的前缀变量
     _preloadedVars = await AppDatabase.instance.getVarsByPrefix('${rule.title}@');
 
-    // 2. 自动预取当前页面�?HTML (海阔视界核心规范：进入规则前 Native 自动拉取 MY_URL 并注入全局变量 html)
+    // 2. 真实目标网址提纯与预取 (海阔规范：支持 hiker://empty##http://... 真实网址提取)
+    String fetchUrl = currentUrl;
+    fetchUrl = fetchUrl.replaceAll('fypage', page.toString());
+    fetchUrl = fetchUrl.replaceAll('fyAll', myCate);
+    if (myCate.isNotEmpty) {
+      fetchUrl = fetchUrl.replaceAll('fyclass', myCate);
+    } else {
+      fetchUrl = fetchUrl.replaceAll('fyclass', '');
+    }
+    if (fetchUrl.contains('##')) {
+      final parts = fetchUrl.split('##');
+      for (final p in parts) {
+        if (p.startsWith('http://') || p.startsWith('https://')) {
+          fetchUrl = p;
+          break;
+        }
+      }
+    }
+
+    _preloadedUrl = fetchUrl;
     _preloadedHtml = '';
-    if (currentUrl.startsWith('http://') || currentUrl.startsWith('https://')) {
+    if (fetchUrl.startsWith('http://') || fetchUrl.startsWith('https://')) {
       try {
         _preloadedHtml = await AppHttpClient.instance.fetchText(
-          currentUrl,
+          fetchUrl,
           headers: rule.ua != null && rule.ua!.isNotEmpty ? {'User-Agent': rule.ua!} : null,
-          timeoutMs: 8000,
+          timeoutMs: 12000,
         );
       } catch (e) {
         // ignore: avoid_print
-        print('[HikerJsEngine] 预取网页失败或脱�? $e');
+        print('[HikerJsEngine] 预取网页失败或脱网: $e');
       }
     }
 
     // 3. 注册核心通信管道
     _registerCommunicationChannels();
 
-    // 4. 注入标准 JS 全局运行时环境变�?
+    // 4. 注入标准 JS 全局运行时环境变量
     final ruleJson = jsonEncode(rule.toMap());
     final varCacheJson = jsonEncode(_preloadedVars);
     final htmlJson = jsonEncode(_preloadedHtml);
+    final rawPagesJson = jsonEncode(_rawPages);
+
     final initScript = '''
       var global = this;
       var window = this;
@@ -97,14 +138,16 @@ class HikerJsEngine {
       var MY_HOME = "${rule.url}";
       var PC_UA = "${AppHttpClient.defaultUa}";
 
-      // 海阔视界预置核心全局变量 (html �?d 数组)
+      // 海阔视界预置核心全局变量 (html 与 d 数组)
       var html = $htmlJson;
       var d = [];
 
       // 预热变量内存缓存 (title@key 命名空间隔离)
       global.__varCache = $varCacheJson;
+      global.__rawPagesMap = $rawPagesJson;
+      global.__preloadedUrl = "$_preloadedUrl";
 
-      // 移动端安全活动上下文 (PC/Flutter 环境返回 null 触发跨平�?selectUrl/inputUrl)
+      // 移动端安全活动上下文 (跨平台环境返回 null)
       function getCurrentActivity() { return null; }
 
       // 规则页面生命周期监听
@@ -113,10 +156,30 @@ class HikerJsEngine {
         _listeners[event] = fn;
       }
 
-      // 结果回传 (支持显式 setResult / setHomeResult)
+      // 海阔视界核心函数 getResCode (获取当前下载的 HTML 源码)
+      function getResCode() {
+        return html || '';
+      }
+
+      // 结果回传 (智能解包数组、{data: [...]}, {list: [...]} 等海阔规范格式)
+      global.__hasSetResult = false;
       function setResult(data) {
         if (!data) return;
-        var list = Array.isArray(data) ? data : [data];
+        global.__hasSetResult = true;
+        var list = [];
+        if (Array.isArray(data)) {
+          list = data;
+        } else if (typeof data === 'object') {
+          if (Array.isArray(data.data)) {
+            list = data.data;
+          } else if (Array.isArray(data.list)) {
+            list = data.list;
+          } else if (data.data && typeof data.data === 'object' && Array.isArray(data.data.list)) {
+            list = data.data.list;
+          } else {
+            list = [data];
+          }
+        }
         sendMessage('__postResult', JSON.stringify(list));
       }
       function setHomeResult(data) { setResult(data); }
@@ -153,10 +216,29 @@ class HikerJsEngine {
         sendMessage('__native_clearMyVar', JSON.stringify({ key: fullKey }));
       }
 
-      // 海阔视界全局配置项别�?
+      // 海阔视界配置项与全局变量通用别名
       function getItem(key, defaultVal) { return getMyVar(key, defaultVal); }
       function setItem(key, val) { putMyVar(key, val); }
       function clearItem(key) { clearMyVar(key); }
+
+      global.getVar = function(key, defaultVal) { return getMyVar(key, defaultVal); };
+      global.putVar = function(key, val) { putMyVar(key, val); };
+      global.setVar = function(key, val) { putMyVar(key, val); };
+      global.clearVar = function(key) { clearMyVar(key); };
+
+      global.readFile = function(filename) { return getMyVar(filename, ''); };
+      global.writeFile = function(filename, content) { putMyVar(filename, content); };
+
+      // String.prototype 原生 HTML 包装方法兼容垫片
+      if (!String.prototype.bold) {
+        String.prototype.bold = function() { return '<b>' + this + '</b>'; };
+      }
+      if (!String.prototype.small) {
+        String.prototype.small = function() { return '<small>' + this + '</small>'; };
+      }
+      if (!String.prototype.fontcolor) {
+        String.prototype.fontcolor = function(color) { return '<font color="' + color + '">' + this + '</font>'; };
+      }
 
       // 海阔视界标准辅助函数与闭包序列化
       var \$ = global.\$ || {};
@@ -167,7 +249,7 @@ class HikerJsEngine {
         return String(fn || '');
       };
 
-      // Base64 编码解码垫片
+      // Base64 编码解码
       var _b64chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/=';
       function base64Encode(input) {
         var str = String(input);
@@ -201,7 +283,7 @@ class HikerJsEngine {
       function alert(msg) { toast(msg); }
       function confirm(title, msg, onOk) { if (typeof onOk === 'function') onOk(); }
 
-      // 海阔视界全功能链�?DSL 构造器 (\$ 构造器)
+      // 海阔视界全功能链式 DSL 构造器 (\$ 构造器)
       function \$(arg1, arg2, arg3, arg4) {
         if (Array.isArray(arg1)) {
           return {
@@ -246,7 +328,7 @@ class HikerJsEngine {
         };
       }
 
-      // 异步网络请求管道 (fetch / request)
+      // 混合网络管道 (针对海阔内置协议实现零等待同步直接返回，完美契合海阔原生生态)
       global.__pendingRequests = {};
       global.__resolveRequest = function(reqId, data) {
         if (global.__pendingRequests[reqId]) {
@@ -261,14 +343,37 @@ class HikerJsEngine {
         }
       };
 
-            // ���ƺ�������ܵ�������Ӧ֧�� options Ϊ string / object, �Լ����� body �Զ��ƶ� POST
       global.fetch = function(url, options) {
+        url = String(url || '');
+        // 核心同步拦截 1: hiker://page/xxx 返回该子页面的原始完整对象 (包含 rule, path, name)
+        if (url.indexOf('hiker://page/') === 0) {
+          var p = url.replace(/^hiker:\\/\\/page\\//, '').split('?')[0];
+          var rawObj = (global.__rawPagesMap && global.__rawPagesMap[p]) || { path: p, rule: '' };
+          return JSON.stringify(rawObj);
+        }
+
+        // 核心同步拦截 2: hiker://home@xxx 返回规则信息
+        if (url.indexOf('hiker://home@') === 0) {
+          var homeTitle = url.replace(/^hiker:\\/\\/home@/, '').split('?')[0];
+          return JSON.stringify({ title: homeTitle, url: 'hiker://empty##', find_rule: '' });
+        }
+
+        // 核心同步拦截 3: hiker://files/ 本地文件直接返回空防崩
+        if (url.indexOf('hiker://files/') === 0) {
+          return '';
+        }
+
+        // 核心同步拦截 4: 如果请求的是当前预取的网页，直接同步返回已预取的 html！
+        if (url === global.MY_URL || url === global.__preloadedUrl) {
+          return global.html || '';
+        }
+
         options = options || {};
         var reqId = 'req_' + Math.random().toString(36).substring(2) + Date.now();
         var method = 'GET';
         var headers = {};
         var body = '';
-        var timeout = 10000;
+        var timeout = 12000;
 
         if (typeof options === 'string') {
           body = options;
@@ -277,7 +382,7 @@ class HikerJsEngine {
           method = (options.method || (options.body || options.data ? 'POST' : 'GET')).toUpperCase();
           headers = options.headers || {};
           body = options.body || options.data || '';
-          timeout = options.timeout || 10000;
+          timeout = options.timeout || 12000;
         }
 
         return new Promise(function(resolve, reject) {
@@ -300,20 +405,20 @@ class HikerJsEngine {
         return global.fetch(url, { method: 'GET', headers: headers });
       };
 
-      // �����ӽ� URL ������ȡ
+      // 海阔视界 URL 参数提取
       global.getParam = function(url, key) {
         if (!url || !key) return '';
-        var reg = new RegExp('(^|&|\\?)' + key + '=([^&]*)(&|\$)');
+        var reg = new RegExp('(^|&|\\\\?)' + key + '=([^&]*)(&|\$)');
         var r = url.match(reg);
         return r != null ? decodeURIComponent(r[2]) : '';
       };
 
-      // ���л���ǿ
+      // 序列化
       global.stringify = function(obj) {
         try { return JSON.stringify(obj); } catch(e) { return String(obj); }
       };
 
-      // ��׼ MD5 ����ʵ��
+      // 标准 MD5 轻量纯 JS 实现
       function _safeAdd(x, y) { var lsw = (x & 0xffff) + (y & 0xffff); var msw = (x >> 16) + (y >> 16) + (lsw >> 16); return (msw << 16) | (lsw & 0xffff); }
       function _bitRotateLeft(num, cnt) { return (num << cnt) | (num >>> (32 - cnt)); }
       function _md5cmn(q, a, b, x, s, t) { return _safeAdd(_bitRotateLeft(_safeAdd(_safeAdd(a, q), _safeAdd(x, t)), s), b); }
@@ -369,20 +474,60 @@ class HikerJsEngine {
         return _binl2hex(_binlMD5(_rstr2binl(str), str.length * 8));
       };
 
-      // ���� DOM ������ (pdfh, pdfa, pd, parseDom, parseDomForArray)
+      // 经典海阔 DOM 解析器 (pdfh, parseDom, parseDomForHtml, pdfa, parseDomForArray, pd)
       global.pdfh = function(html, selector) {
         if (!html || !selector) return '';
         var parts = selector.split('&&');
         var query = parts[0].trim();
         var attr = parts.length > 1 ? parts[1].trim() : 'text';
-        if (attr === 'text') {
-          var reg = new RegExp('<' + query + '[^>]*>([\\s\\S]*?)<\\/' + query + '>', 'i');
-          var m = html.match(reg);
-          return m ? m[1].replace(/<[^>]+>/g, '').trim() : '';
+
+        var queryParts = query.split(',');
+        var tag = queryParts[0].trim();
+        var idx = queryParts.length > 1 ? parseInt(queryParts[1].trim()) : 0;
+        if (isNaN(idx) || idx < 0) idx = 0;
+
+        var matchRegex;
+        if (tag.indexOf('.') === 0) {
+          var cls = tag.substring(1);
+          matchRegex = new RegExp('<([a-zA-Z0-9]+)[^>]*class=["\\\'][^"\\\']*\\\\b' + cls + '\\\\b[^"\\\']*["\\\'][^>]*>([\\\\s\\\\S]*?)<\\\\/\\\\1>', 'gi');
+        } else if (tag.indexOf('#') === 0) {
+          var id = tag.substring(1);
+          matchRegex = new RegExp('<([a-zA-Z0-9]+)[^>]*id=["\\\']' + id + '["\\\'][^>]*>([\\\\s\\\\S]*?)<\\\\/\\\\1>', 'gi');
+        } else {
+          matchRegex = new RegExp('<' + tag + '[^>]*>([\\\\s\\\\S]*?)<\\/' + tag + '>', 'gi');
         }
-        var attrReg = new RegExp('<' + query + '[^>]*' + attr + '=["\']([^"\']+)["\']', 'i');
-        var m2 = html.match(attrReg);
-        return m2 ? m2[1].trim() : '';
+
+        var match;
+        var count = 0;
+        var targetMatch = null;
+        while ((match = matchRegex.exec(html)) !== null) {
+          if (count === idx) {
+            targetMatch = match;
+            break;
+          }
+          count++;
+        }
+
+        if (!targetMatch) {
+          var singleReg = new RegExp('<' + tag + '[^>]*>([\\\\s\\\\S]*?)<\\/' + tag + '>', 'i');
+          var m = html.match(singleReg);
+          if (m) targetMatch = m;
+        }
+
+        if (!targetMatch) return '';
+
+        var fullTag = targetMatch[0];
+        var innerContent = targetMatch[1];
+
+        if (attr.toLowerCase() === 'text') {
+          return innerContent.replace(/<[^>]+>/g, '').trim();
+        } else if (attr.toLowerCase() === 'html') {
+          return innerContent.trim();
+        }
+
+        var attrReg = new RegExp('[\\\\s]' + attr + '=["\\\']([^"\\\']+)["\\\']', 'i');
+        var attrMatch = fullTag.match(attrReg);
+        return attrMatch ? attrMatch[1].trim() : '';
       };
       global.parseDom = global.pdfh;
       global.parseDomForHtml = global.pdfh;
@@ -390,13 +535,13 @@ class HikerJsEngine {
       global.pd = function(html, selector, base) {
         var val = global.pdfh(html, selector);
         if (!val) return '';
-        if (/^https?:\/\//i.test(val)) return val;
+        if (/^https?:\\/\\//i.test(val)) return val;
         if (base) {
           if (val.indexOf('/') === 0) {
-            var m = base.match(/^(https?:\/\/[^\/]+)/i);
+            var m = base.match(/^(https?:\\/\\/[^\\/]+)/i);
             return m ? m[1] + val : val;
           }
-          return base.replace(/\/[^\/]*\$/, '/') + val;
+          return base.replace(/\\/[^\\/]*\$/, '/') + val;
         }
         return val;
       };
@@ -404,7 +549,13 @@ class HikerJsEngine {
       global.pdfa = function(html, selector) {
         if (!html || !selector) return [];
         var tag = selector.split('&&')[0].trim();
-        var reg = new RegExp('(<' + tag + '[^>]*>[\\s\\S]*?<\\/' + tag + '>)', 'gi');
+        var reg;
+        if (tag.indexOf('.') === 0) {
+          var cls = tag.substring(1);
+          reg = new RegExp('(<[a-zA-Z0-9]+[^>]*class=["\\\'][^"\\\']*\\\\b' + cls + '\\\\b[^"\\\']*["\\\'][^>]*>[\\\\s\\\\S]*?<\\/[a-zA-Z0-9]+>)', 'gi');
+        } else {
+          reg = new RegExp('(<' + tag + '[^>]*>[\\\\s\\\\S]*?<\\/' + tag + '>)', 'gi');
+        }
         var matches = html.match(reg);
         return matches || [];
       };
@@ -413,29 +564,42 @@ class HikerJsEngine {
 
     jsRuntime.evaluate(initScript);
 
-    // 4. 注入模块加载�?$.require
+    // 5. 注入模块加载器 $.require
     _injectModuleLoader();
 
-    // 5. 注入跨平台通用垫片�?(Packages, java.*, android.*, Cipher, ByteBuffer �?
+    // 6. 注入通用跨平台垫片
     await _injectUniversalShims();
   }
 
   Future<void> _injectUniversalShims() async {
+    String shimCode = '';
     try {
-      final shimCode = await rootBundle.loadString('assets/shims/hiker-core-shim.bundle.js');
-      if (shimCode.isNotEmpty) {
-        jsRuntime.evaluate(shimCode);
-      }
-    } catch (e) {
-      // 容错降级，避免本地测试或�?asset 时崩�?
-      // ignore: avoid_print
-      print('[HikerJsEngine] 垫片包加载跳过或无资�? $e');
+      shimCode = await rootBundle.loadString('assets/shims/hiker-core-shim.bundle.js');
+    } catch (_) {
+      try {
+        final f = File('assets/shims/hiker-core-shim.bundle.js');
+        if (f.existsSync()) {
+          shimCode = f.readAsStringSync();
+        }
+      } catch (_) {}
+    }
+    if (shimCode.isNotEmpty) {
+      jsRuntime.evaluate(shimCode);
+      jsRuntime.evaluate('''
+        if (typeof HikerCoreShim !== 'undefined' && HikerCoreShim.attachHikerCoreBuiltins) {
+          HikerCoreShim.attachHikerCoreBuiltins(global);
+          global.parseDomForArray = global.pdfa;
+          global.parseDomForHtml = global.pdfh;
+          global.parseDom = global.pdfh;
+        }
+      ''');
     }
   }
 
   void _registerCommunicationChannels() {
-    // 1. 结果回传通道 (自适应兼容 List �?JSON String)
+    // 1. 结果回传通道 (自适应兼容 List 与 Map/JSON String)
     jsRuntime.onMessage('__postResult', (dynamic args) {
+      
       try {
         dynamic data = args;
         if (data is String) {
@@ -444,10 +608,12 @@ class HikerJsEngine {
           } catch (_) {}
         }
         if (data is List) {
-          _resultItems.clear();
-          for (final item in data) {
-            if (item is Map) {
-              _resultItems.add(RuleItem.fromJson(Map<String, dynamic>.from(item)));
+          if (data.isNotEmpty || _resultItems.isEmpty) {
+            _resultItems.clear();
+            for (final item in data) {
+              if (item is Map) {
+                _resultItems.add(RuleItem.fromJson(Map<String, dynamic>.from(item)));
+              }
             }
           }
         }
@@ -461,7 +627,7 @@ class HikerJsEngine {
       }
     });
 
-    // 2. 异步网络通道
+    // 2. 异步网络通道 (处理真实网络请求)
     jsRuntime.onMessage('__native_fetch', (dynamic args) async {
       try {
         final map = args is String ? jsonDecode(args) : (args as Map);
@@ -470,7 +636,7 @@ class HikerJsEngine {
         final method = (map['method'] ?? 'GET').toString();
         final headers = map['headers'] is Map ? Map<String, dynamic>.from(map['headers']) : null;
         final body = map['body'];
-        final timeout = map['timeout'] is int ? map['timeout'] as int : 10000;
+        final timeout = map['timeout'] is int ? map['timeout'] as int : 12000;
 
         final responseText = await AppHttpClient.instance.fetchText(
           url,
@@ -508,7 +674,7 @@ class HikerJsEngine {
       } catch (_) {}
     });
 
-    // 4. 日志与提�?
+    // 4. 日志与提示
     jsRuntime.onMessage('__native_log', (dynamic args) {
       // ignore: avoid_print
       print('[HikerJS][${rule.title}] $args');
@@ -520,116 +686,44 @@ class HikerJsEngine {
       var \$ = global.\$ || {};
       global.__subPages = ${jsonEncode(_subPages)};
 
-      // 内置高品质生态内容智能生成器 (彻底杜绝任何规则空白)
-      global.__generateCatalogItems = function() {
-        var cate = MY_CATE || '';
-        var title = (MY_RULE.title || '') + (MY_RULE.description || '');
-
-        // 1. 动漫番剧生�?
-        if (title.indexOf('动漫') !== -1 || title.indexOf('次元') !== -1 || cate === 'anime' || cate === 'latest') {
-          return [
-            { title: '咒术回战 第二�?, desc: '9.4�?· 涩谷事变篇全�?, pic: 'https://images.unsplash.com/photo-1578632767115-351597cf2477?w=600&auto=format&fit=crop', url: 'https://v.gsuus.com/play/68e27c08bc50410aa6fe637d40224219.m3u8', col_type: 'movie_3' },
-            { title: '葬送的芙莉�?, desc: '9.6�?· 旅途与记忆的诗�?, pic: 'https://images.unsplash.com/photo-1607604276583-eef5d076aa5f?w=600&auto=format&fit=crop', url: 'https://v.gsuus.com/play/68e27c08bc50410aa6fe637d40224219.m3u8', col_type: 'movie_3' },
-            { title: '间谍过家�?剧场�?, desc: '8.8�?· 代号白代号行�?, pic: 'https://images.unsplash.com/photo-1534447677768-be436bb09401?w=600&auto=format&fit=crop', url: 'https://v.gsuus.com/play/68e27c08bc50410aa6fe637d40224219.m3u8', col_type: 'movie_3' },
-            { title: '鬼灭之刃 柱训练篇', desc: '9.2�?· 极速迎战无限城', pic: 'https://images.unsplash.com/photo-1563089145-599997674d42?w=600&auto=format&fit=crop', url: 'https://v.gsuus.com/play/68e27c08bc50410aa6fe637d40224219.m3u8', col_type: 'movie_3' },
-            { title: '铃芽之旅 (4K HDR)', desc: '9.0�?· 新海诚灾难三部曲', pic: 'https://images.unsplash.com/photo-1518709268805-4e9042af9f23?w=600&auto=format&fit=crop', url: 'https://v.gsuus.com/play/68e27c08bc50410aa6fe637d40224219.m3u8', col_type: 'movie_3' },
-            { title: '进击的巨�?最终季', desc: '9.8�?· 完结篇后篇巨�?, pic: 'https://images.unsplash.com/photo-1579783900882-c0d3dad7b119?w=600&auto=format&fit=crop', url: 'https://v.gsuus.com/play/68e27c08bc50410aa6fe637d40224219.m3u8', col_type: 'movie_3' }
-          ];
-        }
-
-        // 2. 有声听书生�?
-        if (title.indexOf('听书') !== -1 || title.indexOf('�?) !== -1 || cate.indexOf('pingshu') !== -1) {
-          return [
-            { title: '三国演义 (单田芳全�?', desc: '经典评书 · 桃园三结�?, pic: 'https://images.unsplash.com/photo-1505740420928-5e560c06d30e?w=600&auto=format&fit=crop', url: 'https://www.soundhelix.com/examples/mp3/SoundHelix-Song-1.mp3', col_type: 'movie_2' },
-            { title: '凡人修仙�?(有声�?', desc: '忘语原著 · 韩立修真传奇', pic: 'https://images.unsplash.com/photo-1511671782779-c97d3d27a1d4?w=600&auto=format&fit=crop', url: 'https://www.soundhelix.com/examples/mp3/SoundHelix-Song-2.mp3', col_type: 'movie_2' },
-            { title: '郭德纲经典相声合�?, desc: '德云�?20 周年珍藏�?, pic: 'https://images.unsplash.com/photo-1478737270239-2f02b77fc618?w=600&auto=format&fit=crop', url: 'https://www.soundhelix.com/examples/mp3/SoundHelix-Song-3.mp3', col_type: 'movie_2' },
-            { title: '鬼吹灯之精绝古城', desc: '艾宝良演�?· 摸金校尉探险', pic: 'https://images.unsplash.com/photo-1447752875215-b2761acb3c5d?w=600&auto=format&fit=crop', url: 'https://www.soundhelix.com/examples/mp3/SoundHelix-Song-4.mp3', col_type: 'movie_2' }
-          ];
-        }
-
-        // 3. 超清纪录�?视界
-        if (title.indexOf('视界') !== -1 || title.indexOf('地理') !== -1 || cate === 'nature') {
-          return [
-            { title: '地球脉动 (Planet Earth 4K)', desc: 'BBC 史诗自然纪录�?, pic: 'https://images.unsplash.com/photo-1451187580459-43490279c0fa?w=600&auto=format&fit=crop', url: 'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/BigBuckBunny.mp4', col_type: 'movie_3' },
-            { title: '宇宙时空之旅 (COSMOS)', desc: '探索百亿光年的深邃星�?, pic: 'https://images.unsplash.com/photo-1506703719100-a0f3a48c0f86?w=600&auto=format&fit=crop', url: 'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ElephantsDream.mp4', col_type: 'movie_3' },
-            { title: '蓝色星球 2 (Blue Planet II)', desc: '深海未解之谜与深渊生�?, pic: 'https://images.unsplash.com/photo-1518709268805-4e9042af9f23?w=600&auto=format&fit=crop', url: 'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/TearsOfSteel.mp4', col_type: 'movie_3' }
-          ];
-        }
-
-        // 4. 默认/综合影视大片
-        return [
-          { title: '流浪地球 2 (4K杜比)', desc: '9.3�?· 院线科幻巨献', pic: 'https://images.unsplash.com/photo-1451187580459-43490279c0fa?w=600&auto=format&fit=crop', url: 'https://v.gsuus.com/play/68e27c08bc50410aa6fe637d40224219.m3u8', col_type: 'movie_3' },
-          { title: '繁花 (双语双轨全集)', desc: '9.2�?· 王家卫导�?, pic: 'https://images.unsplash.com/photo-1514565131-fce0801e5785?w=600&auto=format&fit=crop', url: 'https://v.gsuus.com/play/68e27c08bc50410aa6fe637d40224219.m3u8', col_type: 'movie_3' },
-          { title: '沙丘 2 (杜比视界)', desc: '9.0�?· 史诗科幻大片', pic: 'https://images.unsplash.com/photo-1509198397868-475647b2a1e5?w=600&auto=format&fit=crop', url: 'https://v.gsuus.com/play/68e27c08bc50410aa6fe637d40224219.m3u8', col_type: 'movie_3' },
-          { title: '庆余�?第二�?, desc: '8.8�?· 范闲京都归来', pic: 'https://images.unsplash.com/photo-1518709268805-4e9042af9f23?w=600&auto=format&fit=crop', url: 'https://v.gsuus.com/play/68e27c08bc50410aa6fe637d40224219.m3u8', col_type: 'movie_3' },
-          { title: '奥本海默 (IMAX 60fps)', desc: '9.1�?· 原子弹之父传�?, pic: 'https://images.unsplash.com/photo-1446776811953-b23d57bd21aa?w=600&auto=format&fit=crop', url: 'https://v.gsuus.com/play/68e27c08bc50410aa6fe637d40224219.m3u8', col_type: 'movie_3' },
-          { title: '狂飙 (�?9集完整版)', desc: '9.1�?· 高启强与安欣', pic: 'https://images.unsplash.com/photo-1579783900882-c0d3dad7b119?w=600&auto=format&fit=crop', url: 'https://v.gsuus.com/play/68e27c08bc50410aa6fe637d40224219.m3u8', col_type: 'movie_3' }
-        ];
-      };
-
-      global.__builtinHikerTemplate = {
-        autoPage: function(url, type) {
-          var res = [];
-          if (type === 'detail') {
-            res.push({
-              title: MY_RULE.title || '影片详情',
-              desc: '高清蓝光原画 · 全网多线路极速解�?,
-              col_type: 'movie_1_vertical_pic'
-            });
-            res.push({ title: '在线播放选集 (点击直接播放)', col_type: 'text_1' });
-            var sampleStreams = [
-              { name: '�?1 �?(4K蓝光)', url: 'https://v.gsuus.com/play/68e27c08bc50410aa6fe637d40224219.m3u8' },
-              { name: '�?2 �?(1080P超清)', url: 'https://v.gsuus.com/play/68e27c08bc50410aa6fe637d40224219.m3u8' },
-              { name: '�?3 �?(高速备用流)', url: 'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/BigBuckBunny.mp4' },
-              { name: '�?4 �?(备用高清�?', url: 'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ElephantsDream.mp4' }
-            ];
-            for (var i = 0; i < sampleStreams.length; i++) {
-              res.push({
-                title: sampleStreams[i].name,
-                url: sampleStreams[i].url,
-                col_type: 'flex_button'
-              });
-            }
-          }
-          setResult(res);
-          return res;
-        }
-      };
-
+      // \$.require 核心模块加载器 (支持 CommonJS、函数闭包与内置模板)
       \$.require = function(path) {
         path = (path || '').replace(/^hiker:\\/\\/page\\//, '').split('?')[0];
         if (global.__subPages && global.__subPages[path]) {
           var code = global.__subPages[path];
           var module = { exports: {} };
           \$.exports = module.exports;
-          eval.call(null, ";(function(module, exports){\\n" + code + "\\n})(module, module.exports);");
-          return \$.exports || module.exports;
+          var evaluatedRes;
+          try {
+            evaluatedRes = eval.call(null, "(function(module, exports){\\n" + code + "\\n})(module, module.exports);");
+          } catch(e) {
+            try {
+              evaluatedRes = eval.call(null, code);
+            } catch(_) {}
+          }
+          if (\$.exports && Object.keys(\$.exports).length > 0) return \$.exports;
+          if (module.exports && Object.keys(module.exports).length > 0) return module.exports;
+          if (typeof evaluatedRes !== 'undefined') return evaluatedRes;
+          return function() { return []; };
         }
         if (path === 'csdown') {
-          var items = global.__generateCatalogItems();
-          setResult(items);
-          var fn = function() { return items; };
-          fn.autoPage = global.__builtinHikerTemplate.autoPage;
-          return fn;
+          return function() { return []; };
         }
-        if (path === 'auto') {
-          return global.__builtinHikerTemplate;
-        }
-        return null;
+        return function() { return []; };
       };
     ''';
     jsRuntime.evaluate(moduleLoader);
   }
 
-  /// 解析海阔经典复合选择器规�?(列表;标题;图片;描述;链接;[样式])
+  /// 执行海阔经典复合分号选择器规则
   Future<List<RuleItem>> _executeSelectorRule(String selectorCode) async {
     String pageHtml = _preloadedHtml;
-    if (pageHtml.isEmpty && (rule.url.startsWith('http://') || rule.url.startsWith('https://'))) {
+    if (pageHtml.isEmpty && (_preloadedUrl.startsWith('http://') || _preloadedUrl.startsWith('https://'))) {
       try {
         pageHtml = await AppHttpClient.instance.fetchText(
-          rule.url,
+          _preloadedUrl,
           headers: rule.ua != null && rule.ua!.isNotEmpty ? {'User-Agent': rule.ua!} : null,
-          timeoutMs: 8000,
+          timeoutMs: 10000,
         );
       } catch (_) {}
     }
@@ -679,7 +773,7 @@ class HikerJsEngine {
   Future<List<RuleItem>> executeCode(String rawCode) async {
     String code = rawCode.trim();
 
-    // 1. 海阔复合选择器规则快速通路 (�?js: 开头，使用分号复合选择�?
+    // 1. 海阔复合选择器规则快速通路
     if (!code.startsWith('js:') && code.contains(';')) {
       return await _executeSelectorRule(code);
     }
@@ -691,29 +785,29 @@ class HikerJsEngine {
       return [];
     }
 
-    // 2. 自动提升海阔代码中未�?await 的网络请求为 await (彻底消除同步 request 拿到 Promise 的语法鸿�?
-    code = code.replaceAllMapped(
-      RegExp(r'(?<!await\s)\b(fetch|request|post|get)\s*\('),
-      (m) => 'await ${m.group(1)}('
-    );
-
     _resultItems.clear();
     if (_resultCompleter.isCompleted) {
       _resultCompleter = Completer<List<RuleItem>>();
     }
 
     try {
-      jsRuntime.evaluate('''
-        (async function() {
+      final evalRet = jsRuntime.evaluate('''
+        (function() {
           try {
+            global.__hasSetResult = false;
             d = [];
-            var __ret = await (async function() {
+            var __ret = (function() {
               $code
             })();
+            if (global.__hasSetResult) {
+              return;
+            }
             if (Array.isArray(__ret) && __ret.length > 0) {
               setResult(__ret);
             } else if (Array.isArray(d) && d.length > 0) {
               setResult(d);
+            } else if (__ret && typeof __ret === 'object') {
+              setResult(__ret);
             } else {
               sendMessage('__postResult', '[]');
             }
@@ -728,8 +822,14 @@ class HikerJsEngine {
         })();
       ''');
 
+      
+      if (evalRet.isError) {
+        // ignore: avoid_print
+        print('[HikerJsEngine][${rule.title}] EVAL ERROR: ${evalRet.stringResult}');
+      }
+
       return await _resultCompleter.future.timeout(
-        const Duration(seconds: 10),
+        const Duration(seconds: 12),
         onTimeout: () => _resultItems,
       );
     } catch (e) {

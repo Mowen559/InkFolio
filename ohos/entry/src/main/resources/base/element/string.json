@@ -1,0 +1,28 @@
+{
+  "string": [
+    {
+      "name": "module_desc",
+      "value": "DeepCloud 跨平台移动与TV多端模块"
+    },
+    {
+      "name": "EntryAbility_desc",
+      "value": "DeepCloud 主入口应用能力"
+    },
+    {
+      "name": "EntryAbility_label",
+      "value": "DeepCloud"
+    },
+    {
+      "name": "permission_internet_reason",
+      "value": "用于海阔视界规则解析、媒体流播放与云端同步"
+    },
+    {
+      "name": "permission_network_info_reason",
+      "value": "用于判断当前网络连接状态（WIFI/蜂窝数据）以优化媒体加载策略"
+    },
+    {
+      "name": "permission_background_running_reason",
+      "value": "用于音频大舞台与长视频后台持续播放"
+    }
+  ]
+}

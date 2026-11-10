@@ -28,7 +28,7 @@ class HikerHtmlParser {
       targetElement = elementOrHtml;
     } else if (elementOrHtml is String) {
       final doc = html_parser.parse(elementOrHtml);
-      targetElement = doc.body;
+      targetElement = doc.documentElement ?? doc.body;
     }
 
     if (targetElement == null) return '';
@@ -40,6 +40,9 @@ class HikerHtmlParser {
     for (int i = 0; i < parts.length - 1; i++) {
       final query = parts[i].trim();
       if (query.isNotEmpty) {
+        if (query.toLowerCase() == 'body' && current?.localName?.toLowerCase() == 'body') {
+          continue;
+        }
         current = current?.querySelector(query);
         if (current == null) return '';
       }
@@ -68,7 +71,7 @@ class HikerHtmlParser {
       targetElement = elementOrHtml;
     } else if (elementOrHtml is String) {
       final doc = html_parser.parse(elementOrHtml);
-      targetElement = doc.body;
+      targetElement = doc.documentElement ?? doc.body;
     }
 
     if (targetElement == null) return [];
@@ -79,6 +82,9 @@ class HikerHtmlParser {
     for (int i = 0; i < parts.length - 1; i++) {
       final query = parts[i].trim();
       if (query.isNotEmpty) {
+        if (query.toLowerCase() == 'body' && current?.localName?.toLowerCase() == 'body') {
+          continue;
+        }
         current = current?.querySelector(query);
         if (current == null) return [];
       }

@@ -35,6 +35,7 @@ class DetailPage extends StatefulWidget {
 class _DetailPageState extends State<DetailPage> {
   List<RuleItem> _detailItems = [];
   List<Map<String, String>> _episodes = [];
+  String? _pageTitle;
   bool _isLoading = true;
   bool _isFavorite = false;
   String? _errorMessage;
@@ -93,7 +94,26 @@ class _DetailPageState extends State<DetailPage> {
         page: 1,
       );
 
-      String code = widget.rule.detailFindRule ?? '';
+      String code = '';
+      String? dynamicTitle;
+
+      // 海阔视界多页面处理核心：如果当前 URL 是 hiker://page/xxx 子页面，直接提取对应子页面的专属 rule 脚本
+      if (widget.targetUrl.startsWith('hiker://page/')) {
+        final path = widget.targetUrl
+            .replaceFirst('hiker://page/', '')
+            .split('?')[0]
+            .split('##')[0]
+            .trim();
+        code = _jsEngine!.getSubPageRule(path) ?? '';
+        final subPageInfo = _jsEngine!.getSubPage(path);
+        if (subPageInfo != null && subPageInfo['name'] != null) {
+          dynamicTitle = subPageInfo['name'].toString();
+        }
+      }
+
+      if (code.isEmpty) {
+        code = widget.rule.detailFindRule ?? '';
+      }
       if (code.isEmpty) {
         code = "\$.require('auto').autoPage(MY_URL, 'detail')";
       }
@@ -114,6 +134,9 @@ class _DetailPageState extends State<DetailPage> {
       }
 
       setState(() {
+        if (dynamicTitle != null && dynamicTitle.isNotEmpty) {
+          _pageTitle = dynamicTitle;
+        }
         _detailItems = items.isNotEmpty ? items : [widget.item];
         _episodes = eps;
         _isLoading = false;
@@ -470,7 +493,7 @@ class _DetailPageState extends State<DetailPage> {
 
     return Scaffold(
       appBar: AppBar(
-        title: Text(widget.item.title, maxLines: 1, overflow: TextOverflow.ellipsis),
+        title: Text(_pageTitle ?? widget.item.title, maxLines: 1, overflow: TextOverflow.ellipsis),
         actions: [
           IconButton(
             icon: const Icon(Icons.download_for_offline_outlined),

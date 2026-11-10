@@ -1,0 +1,15 @@
+{
+  "name": "deepcloud_mobile",
+  "version": "1.0.0",
+  "description": "DeepCloud Mobile & TV Universal Client (HarmonyOS NEXT)",
+  "main": "",
+  "author": "DeepCloud Team",
+  "license": "Apache-2.0",
+  "dependencies": {
+    "@ohos/hypium": "1.0.16",
+    "@ohos/flutter_ohos": "file:./har/flutter.har"
+  },
+  "devDependencies": {
+    "@ohos/hvigor-ohos-plugin": "5.0.0"
+  }
+}
