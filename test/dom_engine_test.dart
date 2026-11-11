@@ -3,6 +3,7 @@ import 'package:deepcloud_mobile/domain/models/rule.dart';
 import 'package:deepcloud_mobile/core/engine/js_engine.dart';
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
   test('测试 pdfa, pdfh, pd 是否在沙箱中恒定可用', () async {
     final rule = HikerRule(id: '1', title: '测试规则', url: 'hiker://empty');
     final engine = HikerJsEngine(rule: rule);

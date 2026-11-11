@@ -54,5 +54,50 @@ void main() {
       final span = HikerRichText.parseSpans(raw, baseStyle) as TextSpan;
       expect(span.children?.length, 2);
     });
+
+    test('支持 br 换行、big 放大与 a 标签超链接', () {
+      const raw = '<big>使用前须知</big><br>1. 第一条<br>请<a href="hiker://page/Donate">支持一下</a>';
+      const baseStyle = TextStyle(fontSize: 14, color: Colors.black);
+
+      String? clickedUrl;
+      final span = HikerRichText.parseSpans(
+        raw,
+        baseStyle,
+        onLinkTap: (url) => clickedUrl = url,
+      ) as TextSpan;
+
+      expect(span.children != null, true);
+      final textContent = span.children!.map((e) => (e as TextSpan).text).join('');
+      expect(textContent, contains('使用前须知\n1. 第一条\n请支持一下'));
+
+      // 验证链接 span
+      final linkSpan = span.children!.firstWhere((e) => (e as TextSpan).text == '支持一下') as TextSpan;
+      expect(linkSpan.recognizer != null, true);
+      expect(linkSpan.style?.decoration, TextDecoration.underline);
+    });
+
+    test('完美剥离嵌套在 big 与 strong 内部的无语义空引号 ““””<strong>使用前须知</strong>', () {
+      const raw = '<big>““””<strong>使用前须知</strong></big>';
+      const baseStyle = TextStyle(fontSize: 14, color: Colors.black);
+
+      expect(HikerRichText.getPlainText(raw), '使用前须知');
+
+      final span = HikerRichText.parseSpans(raw, baseStyle) as TextSpan;
+      final textContent = span.children!.map((e) => (e as TextSpan).text).join('');
+      expect(textContent, '使用前须知');
+      expect(textContent.contains('“'), false);
+      expect(textContent.contains('”'), false);
+    });
+
+    test('完美剥离双引号高亮按钮 ““我同意以上要求””', () {
+      const raw = '““我同意以上要求””';
+      const baseStyle = TextStyle(fontSize: 14, color: Colors.black);
+
+      expect(HikerRichText.isHighlighted(raw), true);
+      expect(HikerRichText.getPlainText(raw), '我同意以上要求');
+
+      final span = HikerRichText.parseSpans(raw, baseStyle) as TextSpan;
+      expect(span.text, '我同意以上要求');
+    });
   });
 }

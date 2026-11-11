@@ -28,6 +28,23 @@ final GlobalKey<NavigatorState> rootNavigatorKey = GlobalKey<NavigatorState>();
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
 
+  // 0. 全局异常过滤器 (彻底防御 QuickJS 引擎后台析构微任务中 JSValue released 引起的非阻断性抖动)
+  FlutterError.onError = (FlutterErrorDetails details) {
+    if (details.exceptionAsString().contains('JSValue released')) {
+      return;
+    }
+    FlutterError.presentError(details);
+  };
+  WidgetsBinding.instance.platformDispatcher.onError = (error, stack) {
+    if (error.toString().contains('JSValue released')) {
+      return true; // 拦截并吞没已释放 JS 上下文的跨线程微任务回调，杜绝 Unhandled Exception
+    }
+    return false;
+  };
+
+  // 0.5 桌面平台同步装配 SQLite FFI 数据库驱动 (确保首帧前 databaseFactory 恒定初始化)
+  AppDatabase.ensureFfiInitialized();
+
   // 1. 初始化跨平台多媒体播放器底层内核 (libmpv)
   try {
     MediaKit.ensureInitialized();
@@ -134,6 +151,8 @@ class DeepCloudMobileApp extends StatelessWidget {
               title: args['title'] as String,
               ruleTitle: args['ruleTitle'] as String?,
               detailUrl: args['detailUrl'] as String?,
+              episodes: (args['episodes'] as List?)?.cast<Map<String, String>>(),
+              initialEpisodeIndex: (args['initialEpisodeIndex'] as int?) ?? 0,
             ),
           );
         }

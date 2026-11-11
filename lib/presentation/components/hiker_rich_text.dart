@@ -1,17 +1,20 @@
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 
 /// 海阔视界富文本与高亮标记渲染组件 (HikerRichText)
 ///
 /// 核心职责：
 /// 1. 自动剥离海阔专有的三引号/四引号（““””、””、""""、""、'' 等）选中标记；
-/// 2. 深度解析内嵌的 HTML 标签（`<b>`、`<strong>`、`<font color=...>`、`<small>`、`<i>`、`<em>` 等）；
-/// 3. 提供纯文本提取与高亮判断 API，确保 100% 不向界面泄露任何原始 HTML 源代码或双引号。
+/// 2. 深度解析内嵌的 HTML 标签（`<b>`、`<strong>`、`<font color=...>`、`<small>`、`<big>`、`<a>`、`<br>`、`<u>`、`<strike>`、`<i>` 等）；
+/// 3. 支持超链接交互点击回调（`onLinkTap`），自动唤起对应海阔路由动作；
+/// 4. 提供纯文本提取与高亮判断 API，确保 100% 不向界面泄露任何原始 HTML 源代码或双引号。
 class HikerRichText extends StatelessWidget {
   final String text;
   final TextStyle? style;
   final TextAlign textAlign;
   final int? maxLines;
   final TextOverflow overflow;
+  final void Function(String url)? onLinkTap;
 
   const HikerRichText({
     super.key,
@@ -20,33 +23,62 @@ class HikerRichText extends StatelessWidget {
     this.textAlign = TextAlign.start,
     this.maxLines,
     this.overflow = TextOverflow.clip,
+    this.onLinkTap,
   });
 
-  /// 前导与尾随古怪引号与空白字符正则表达式
-  static final RegExp _leadingQuotesRegex = RegExp(
-    r"""^[\s\u201c\u201d\u2018\u2019"'`“”‘’«»„\u3000\uFEFF\u200B\\]+""",
-  );
-  static final RegExp _trailingQuotesRegex = RegExp(
-    r"""[\s\u201c\u201d\u2018\u2019"'`“”‘’«»„\u3000\uFEFF\u200B\\]+$""",
-  );
+  /// 安全清洗文本片段中残存的无语义空引号对与乱象字符（对齐 PC 端 hiker-media-title.ts）
+  static String cleanEmptyQuotesPart(String t) {
+    if (t.isEmpty) return t;
+    var res = t.replaceAll(
+      RegExp(
+        r'''(?:[\u2018\u2019'`][\s\u00A0\u3000]*[\u2018\u2019'`]|[\u201C\u201D"][\s\u00A0\u3000]*[\u201C\u201D"]|[“”‘’"']{2,})''',
+      ),
+      '',
+    );
+    res = res.replaceAll(RegExp(r'''^[“”‘’"'\s\u3000\uFEFF\u200B\\]+'''), '');
+    res = res.replaceAll(RegExp(r'''[“”‘’"'\s\u3000\uFEFF\u200B\\]+$'''), '');
+    return res;
+  }
 
-  /// 剥离首尾引号（含海阔多重直引号、弯引号、全角空白与转义斜杠）
+  /// 剥离文本与 HTML 内部文本片段中残存的无语义引号（含““””、””、""""、''），完美保护 HTML 标签结构
   static String stripQuotes(String s) {
     if (s.isEmpty) return s;
-    var clean = s.trim();
-    bool changed = true;
-    while (changed && clean.isNotEmpty) {
-      final prev = clean;
-      clean = clean.replaceFirst(_leadingQuotesRegex, '').replaceFirst(_trailingQuotesRegex, '').trim();
-      changed = prev != clean;
+    var value = s.trim();
+
+    // 检查是否包含 HTML 标签
+    final hasHtmlTag = RegExp(r'<[a-zA-Z0-9]+[^>]*>').hasMatch(value);
+    if (hasHtmlTag) {
+      final tagSplitRegex = RegExp(r'(<[^>]+>)');
+      final matches = tagSplitRegex.allMatches(value);
+      final List<String> resultTokens = [];
+      int cursor = 0;
+      for (final m in matches) {
+        if (m.start > cursor) {
+          final plain = value.substring(cursor, m.start);
+          resultTokens.add(cleanEmptyQuotesPart(plain.replaceAll('&nbsp;', ' ')));
+        }
+        resultTokens.add(m.group(0)!);
+        cursor = m.end;
+      }
+      if (cursor < value.length) {
+        final plain = value.substring(cursor);
+        resultTokens.add(cleanEmptyQuotesPart(plain.replaceAll('&nbsp;', ' ')));
+      }
+      return resultTokens.join('').trim();
     }
-    return clean;
+
+    return cleanEmptyQuotesPart(value).trim();
   }
 
   /// 提取纯净文本 (剥离所有引号与 HTML 标签)
   static String getPlainText(String rawText) {
     var clean = stripQuotes(rawText);
+    clean = clean.replaceAll(RegExp(r'<br\s*/?>', caseSensitive: false), '\n');
     clean = clean.replaceAll(RegExp(r'<[^>]*>'), '');
+    clean = clean.replaceAll('&nbsp;', ' ');
+    clean = clean.replaceAll('&amp;', '&');
+    clean = clean.replaceAll('&lt;', '<');
+    clean = clean.replaceAll('&gt;', '>');
     return clean.trim();
   }
 
@@ -66,7 +98,12 @@ class HikerRichText extends StatelessWidget {
   }
 
   /// 将带 HTML 标签的海阔文本解析为 List<InlineSpan>
-  static InlineSpan parseSpans(String rawText, TextStyle baseStyle) {
+  static InlineSpan parseSpans(
+    String rawText,
+    TextStyle baseStyle, {
+    void Function(String url)? onLinkTap,
+    Color? linkColor,
+  }) {
     final clean = stripQuotes(rawText);
 
     // 如果不含任何 HTML 标签，直接返回纯文本 Span
@@ -74,7 +111,7 @@ class HikerRichText extends StatelessWidget {
       return TextSpan(text: clean, style: baseStyle);
     }
 
-    final List<TextSpan> spans = [];
+    final List<InlineSpan> spans = [];
     final tagRegex = RegExp(
       r'<(/)?([a-zA-Z0-9]+)([^>]*)>',
       caseSensitive: false,
@@ -84,19 +121,94 @@ class HikerRichText extends StatelessWidget {
     bool isBold = false;
     bool isItalic = false;
     bool isSmall = false;
+    bool isBig = false;
+    bool isUnderline = false;
+    bool isStrike = false;
     Color? activeColor;
+    Color? activeBackgroundColor;
+    String? currentHref;
+
+    InlineSpan buildSpan(String textSeg, TextStyle s) {
+      if (activeBackgroundColor != null) {
+        Widget badge = Container(
+          margin: const EdgeInsets.symmetric(horizontal: 2.5, vertical: 1),
+          padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1.5),
+          decoration: BoxDecoration(
+            color: activeBackgroundColor,
+            borderRadius: BorderRadius.circular(4),
+          ),
+          child: Text(
+            textSeg,
+            style: TextStyle(
+              color: activeColor ?? Colors.white,
+              fontSize: (s.fontSize ?? 14) * 0.82,
+              fontWeight: FontWeight.w600,
+              height: 1.15,
+            ),
+          ),
+        );
+
+        if (currentHref != null && onLinkTap != null) {
+          final href = currentHref!;
+          badge = GestureDetector(
+            onTap: () => onLinkTap(href),
+            child: badge,
+          );
+        }
+
+        return WidgetSpan(
+          alignment: PlaceholderAlignment.middle,
+          child: badge,
+        );
+      }
+
+      if (currentHref != null && onLinkTap != null) {
+        final href = currentHref!;
+        return TextSpan(
+          text: textSeg,
+          style: s,
+          recognizer: TapGestureRecognizer()
+            ..onTap = () {
+              onLinkTap(href);
+            },
+        );
+      }
+
+      return TextSpan(text: textSeg, style: s);
+    }
 
     for (final match in tagRegex.allMatches(clean)) {
       if (match.start > lastIndex) {
-        final textSegment = clean.substring(lastIndex, match.start);
+        var textSegment = clean.substring(lastIndex, match.start);
+        textSegment = cleanEmptyQuotesPart(textSegment)
+            .replaceAll('&nbsp;', ' ')
+            .replaceAll('&amp;', '&')
+            .replaceAll('&lt;', '<')
+            .replaceAll('&gt;', '>');
         if (textSegment.isNotEmpty) {
           var s = baseStyle;
           if (isBold) s = s.copyWith(fontWeight: FontWeight.bold);
           if (isItalic) s = s.copyWith(fontStyle: FontStyle.italic);
           if (isSmall) s = s.copyWith(fontSize: (s.fontSize ?? 14) * 0.85);
-          if (activeColor != null) s = s.copyWith(color: activeColor);
+          if (isBig) s = s.copyWith(fontSize: (s.fontSize ?? 14) * 1.2, fontWeight: FontWeight.bold);
+          if (isUnderline || currentHref != null) {
+            s = s.copyWith(
+              decoration: TextDecoration.underline,
+              decorationColor: currentHref != null ? (linkColor ?? Colors.blue) : null,
+            );
+          }
+          if (isStrike) s = s.copyWith(decoration: TextDecoration.lineThrough);
 
-          spans.add(TextSpan(text: textSegment, style: s));
+          if (currentHref != null) {
+            s = s.copyWith(
+              color: linkColor ?? Colors.blue,
+              fontWeight: FontWeight.w600,
+            );
+          } else if (activeColor != null) {
+            s = s.copyWith(color: activeColor);
+          }
+
+          spans.add(buildSpan(textSegment, s));
         }
       }
 
@@ -104,31 +216,70 @@ class HikerRichText extends StatelessWidget {
       final tagName = match.group(2)?.toLowerCase() ?? '';
       final rawAttrs = match.group(3) ?? '';
 
-      if (tagName == 'b' || tagName == 'strong') {
+      if (tagName == 'br') {
+        spans.add(const TextSpan(text: '\n'));
+      } else if (tagName == 'b' || tagName == 'strong') {
         isBold = !isClosing;
       } else if (tagName == 'i' || tagName == 'em') {
         isItalic = !isClosing;
       } else if (tagName == 'small') {
         isSmall = !isClosing;
+      } else if (tagName == 'big') {
+        isBig = !isClosing;
+      } else if (tagName == 'u') {
+        isUnderline = !isClosing;
+      } else if (tagName == 'strike' || tagName == 's') {
+        isStrike = !isClosing;
+      } else if (tagName == 'a') {
+        if (isClosing) {
+          currentHref = null;
+        } else {
+          final hrefMatch = RegExp(
+            r'href\s*=\s*["\x27]?([^"\x27\s>]+)["\x27]?',
+            caseSensitive: false,
+          ).firstMatch(rawAttrs);
+          if (hrefMatch != null) {
+            currentHref = hrefMatch.group(1);
+          }
+        }
       } else if (tagName == 'font' || tagName == 'span') {
         if (isClosing) {
           activeColor = null;
+          activeBackgroundColor = null;
         } else {
-          // 提取 color 属性：支持 color="#9F5F9F"、color='#9F5F9F'、color=#9F5F9F 或 style="color:..."
+          // 1. 文字颜色
           final colorMatch = RegExp(
-            r'color\s*=\s*["\x27]?([#a-zA-Z0-9]+)["\x27]?',
+            r'color\s*=\s*["\x27]?([^"\x27\s>]+)["\x27]?',
             caseSensitive: false,
           ).firstMatch(rawAttrs);
 
           if (colorMatch != null) {
             activeColor = _parseColor(colorMatch.group(1)!);
           } else {
-            final styleMatch = RegExp(
-              r'style\s*=\s*["\x27][^"\x27]*color\s*:\s*([#a-zA-Z0-9]+)[^"\x27]*["\x27]',
+            final styleColorMatch = RegExp(
+              r'color\s*:\s*([^;"\x27\s>]+)',
               caseSensitive: false,
             ).firstMatch(rawAttrs);
-            if (styleMatch != null) {
-              activeColor = _parseColor(styleMatch.group(1)!);
+            if (styleColorMatch != null) {
+              activeColor = _parseColor(styleColorMatch.group(1)!);
+            }
+          }
+
+          // 2. 背景胶囊颜色
+          final bgMatch = RegExp(
+            r'background(?:-color)?\s*=\s*["\x27]?([^"\x27\s>]+)["\x27]?',
+            caseSensitive: false,
+          ).firstMatch(rawAttrs);
+
+          if (bgMatch != null) {
+            activeBackgroundColor = _parseColor(bgMatch.group(1)!);
+          } else {
+            final styleBgMatch = RegExp(
+              r'background(?:-color)?\s*:\s*([^;"\x27\s>]+)',
+              caseSensitive: false,
+            ).firstMatch(rawAttrs);
+            if (styleBgMatch != null) {
+              activeBackgroundColor = _parseColor(styleBgMatch.group(1)!);
             }
           }
         }
@@ -138,15 +289,36 @@ class HikerRichText extends StatelessWidget {
     }
 
     if (lastIndex < clean.length) {
-      final tail = clean.substring(lastIndex);
+      var tail = clean.substring(lastIndex);
+      tail = cleanEmptyQuotesPart(tail)
+          .replaceAll('&nbsp;', ' ')
+          .replaceAll('&amp;', '&')
+          .replaceAll('&lt;', '<')
+          .replaceAll('&gt;', '>');
       if (tail.isNotEmpty) {
         var s = baseStyle;
         if (isBold) s = s.copyWith(fontWeight: FontWeight.bold);
         if (isItalic) s = s.copyWith(fontStyle: FontStyle.italic);
         if (isSmall) s = s.copyWith(fontSize: (s.fontSize ?? 14) * 0.85);
-        if (activeColor != null) s = s.copyWith(color: activeColor);
+        if (isBig) s = s.copyWith(fontSize: (s.fontSize ?? 14) * 1.2, fontWeight: FontWeight.bold);
+        if (isUnderline || currentHref != null) {
+          s = s.copyWith(
+            decoration: TextDecoration.underline,
+            decorationColor: currentHref != null ? (linkColor ?? Colors.blue) : null,
+          );
+        }
+        if (isStrike) s = s.copyWith(decoration: TextDecoration.lineThrough);
 
-        spans.add(TextSpan(text: tail, style: s));
+        if (currentHref != null) {
+          s = s.copyWith(
+            color: linkColor ?? Colors.blue,
+            fontWeight: FontWeight.w600,
+          );
+        } else if (activeColor != null) {
+          s = s.copyWith(color: activeColor);
+        }
+
+        spans.add(buildSpan(tail, s));
       }
     }
 
@@ -157,7 +329,7 @@ class HikerRichText extends StatelessWidget {
     return TextSpan(children: spans);
   }
 
-  /// 解析颜色值 (支持 #RRGGBB, #RGB, 常见英文颜色名)
+  /// 解析颜色值 (支持 #AARRGGBB, #RRGGBB, #RGB, rgba(...), rgb(...), 常见英文颜色名)
   static Color? _parseColor(String colorStr) {
     var c = colorStr.trim().replaceAll('"', '').replaceAll("'", '');
     if (c.startsWith('#')) {
@@ -168,8 +340,36 @@ class HikerRichText extends StatelessWidget {
       if (c.length == 6) {
         c = 'FF$c';
       }
+      if (c.length == 8) {
+        final val = int.tryParse(c, radix: 16);
+        if (val != null) return Color(val);
+      }
       final val = int.tryParse(c, radix: 16);
       if (val != null) return Color(val);
+    }
+
+    if (c.startsWith('rgba(') && c.endsWith(')')) {
+      final parts = c.substring(5, c.length - 1).split(',');
+      if (parts.length == 4) {
+        final r = int.tryParse(parts[0].trim());
+        final g = int.tryParse(parts[1].trim());
+        final b = int.tryParse(parts[2].trim());
+        final a = double.tryParse(parts[3].trim());
+        if (r != null && g != null && b != null && a != null) {
+          final alphaInt = (a * 255).round().clamp(0, 255);
+          return Color.fromARGB(alphaInt, r, g, b);
+        }
+      }
+    } else if (c.startsWith('rgb(') && c.endsWith(')')) {
+      final parts = c.substring(4, c.length - 1).split(',');
+      if (parts.length >= 3) {
+        final r = int.tryParse(parts[0].trim());
+        final g = int.tryParse(parts[1].trim());
+        final b = int.tryParse(parts[2].trim());
+        if (r != null && g != null && b != null) {
+          return Color.fromARGB(255, r, g, b);
+        }
+      }
     }
 
     switch (c.toLowerCase()) {
@@ -192,6 +392,16 @@ class HikerRichText extends StatelessWidget {
         return Colors.pink;
       case 'cyan':
         return Colors.cyan;
+      case 'white':
+        return Colors.white;
+      case 'black':
+        return Colors.black;
+      case 'amber':
+        return Colors.amber;
+      case 'teal':
+        return Colors.teal;
+      case 'transparent':
+        return Colors.transparent;
     }
 
     return null;
@@ -199,6 +409,7 @@ class HikerRichText extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
     final defaultStyle = DefaultTextStyle.of(context).style;
     final effectiveStyle = style != null ? defaultStyle.merge(style) : defaultStyle;
 
@@ -214,7 +425,12 @@ class HikerRichText extends StatelessWidget {
     }
 
     return Text.rich(
-      parseSpans(clean, effectiveStyle),
+      parseSpans(
+        clean,
+        effectiveStyle,
+        onLinkTap: onLinkTap,
+        linkColor: theme.colorScheme.primary,
+      ),
       textAlign: textAlign,
       maxLines: maxLines,
       overflow: overflow,

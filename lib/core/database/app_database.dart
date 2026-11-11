@@ -250,14 +250,24 @@ class AppDatabase {
   // ==========================================
   // --- 1. 规则 CRUD ---
   // ==========================================
+  static final Map<String, HikerRule> _titleRuleCache = {};
+
+  static HikerRule? getCachedRuleByTitle(String title) => _titleRuleCache[title];
 
   Future<List<HikerRule>> getAllRules() async {
     final db = await instance.database;
     final result = await db.query('hk_rules', orderBy: 'create_time DESC');
-    return result.map((json) => HikerRule.fromMap(json)).toList();
+    final list = result.map((json) => HikerRule.fromMap(json)).toList();
+    for (final r in list) {
+      _titleRuleCache[r.title] = r;
+    }
+    return list;
   }
 
   Future<HikerRule?> getRuleByTitle(String title) async {
+    if (_titleRuleCache.containsKey(title)) {
+      return _titleRuleCache[title];
+    }
     final db = await instance.database;
     final maps = await db.query(
       'hk_rules',
@@ -265,12 +275,15 @@ class AppDatabase {
       whereArgs: [title],
     );
     if (maps.isNotEmpty) {
-      return HikerRule.fromMap(maps.first);
+      final rule = HikerRule.fromMap(maps.first);
+      _titleRuleCache[title] = rule;
+      return rule;
     }
     return null;
   }
 
   Future<int> insertOrUpdateRule(HikerRule rule) async {
+    _titleRuleCache[rule.title] = rule;
     final db = await instance.database;
     // 写入前主动进行字段健康检测与自愈，杜绝字段缺失异常
     await _ensureTableColumns(db);

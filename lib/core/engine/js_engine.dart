@@ -690,7 +690,17 @@ class HikerJsEngine {
         return "http://127.0.0.1:18000/proxy";
       };
       global.downloadFile = function(url, path, headers) { return ''; };
-      global.getPath = function(path) { return String(path || ''); };
+      global.getPath = function(path) {
+        var p = String(path || '');
+        if (!p) return '';
+        if (p.indexOf('hiker://files/') === 0 || p.indexOf('file://') !== 0) {
+          try {
+            var resolved = sendMessage('__native_getPath', p);
+            if (typeof resolved === 'string' && resolved.length > 0) return resolved;
+          } catch(_) {}
+        }
+        return p;
+      };
 
       function showLoading(text) {
         sendMessage('__native_showLoading', String(text || '正在加载...'));
@@ -926,18 +936,66 @@ class HikerJsEngine {
       global.setVar = function(key, val) { putMyVar(key, val); };
       global.clearVar = function(key) { clearMyVar(key); };
 
-      global.readFile = function(filename) { return getMyVar(filename, ''); };
-      global.writeFile = function(filename, content) { putMyVar(filename, content); };
-      global.saveFile = function(filename, content) { putMyVar(filename, content); };
-      global.deleteFile = function(filename) { clearMyVar(filename); };
+      global.readFile = function(filename) {
+        if (!filename) return '';
+        var fullKey = MY_RULE.title + "@" + filename;
+        var rawVal = '';
+        if (global.__varCache) {
+          if (global.__varCache.hasOwnProperty(fullKey)) rawVal = global.__varCache[fullKey];
+          else if (global.__varCache.hasOwnProperty(filename)) rawVal = global.__varCache[filename];
+        }
+        if ((rawVal === null || rawVal === undefined || rawVal === '') && (String(filename).indexOf('hiker://files/') === 0 || String(filename).indexOf('file://') === 0)) {
+          try {
+            var diskVal = sendMessage('__native_readFile', String(filename));
+            if (typeof diskVal === 'string' && diskVal.length > 0) return diskVal;
+          } catch(_) {}
+        }
+        if (rawVal === null || rawVal === undefined) return '';
+        if (typeof rawVal === 'object') {
+          try { return JSON.stringify(rawVal); } catch(_) { return ''; }
+        }
+        var strVal = String(rawVal);
+        // 自动防御被 [object Object] 污染的损坏缓存
+        if (strVal.indexOf('[object Object]') !== -1) {
+          return '';
+        }
+        return strVal;
+      };
+      global.fileToString = global.readFile;
+      global.writeFile = function(filename, content) {
+        putMyVar(filename, content);
+        if (filename) {
+          try {
+            var text = (content === null || content === undefined)
+              ? ''
+              : (typeof content === 'object' ? JSON.stringify(content) : String(content));
+            sendMessage('__native_writeFile', JSON.stringify({ path: String(filename), content: text }));
+          } catch(_) {}
+        }
+      };
+      global.saveFile = global.writeFile;
+      global.deleteFile = function(filename) {
+        clearMyVar(filename);
+        if (filename) {
+          try { sendMessage('__native_deleteFile', String(filename)); } catch(_) {}
+        }
+      };
 
       // 海阔视界文件探测与存在性检查
       global.fileExist = function(p) {
         if (!p) return false;
         var fullKey = MY_RULE.title + "@" + p;
-        if (global.__varCache && (global.__varCache.hasOwnProperty(p) || global.__varCache.hasOwnProperty(fullKey))) {
-          return true;
+        if (global.__varCache) {
+          var val = global.__varCache.hasOwnProperty(fullKey) ? global.__varCache[fullKey] : (global.__varCache.hasOwnProperty(p) ? global.__varCache[p] : undefined);
+          if (val !== undefined && val !== null && val !== '') {
+            if (typeof val === 'string' && val.indexOf('[object Object]') !== -1) return false;
+            return true;
+          }
         }
+        try {
+          var existsOnDisk = sendMessage('__native_fileExist', String(p));
+          if (existsOnDisk === true || existsOnDisk === 'true') return true;
+        } catch(_) {}
         return false;
       };
       global.exist = global.fileExist;
@@ -1029,6 +1087,7 @@ class HikerJsEngine {
         String.prototype.strike = function() { return '<strike>' + this + '</strike>'; };
       }
 
+      var _existingDollar = global.\$;
       // 海阔视界全功能链式 DSL 构造器 (\$ 构造器)
       function \$(arg1, arg2, arg3, arg4) {
         if (Array.isArray(arg1)) {
@@ -1085,6 +1144,13 @@ class HikerJsEngine {
           }
         };
       }
+      if (_existingDollar && typeof _existingDollar === 'object') {
+        for (var key in _existingDollar) {
+          if (Object.prototype.hasOwnProperty.call(_existingDollar, key)) {
+            \$[key] = _existingDollar[key];
+          }
+        }
+      }
       \$.toString = function() {
         var args = Array.prototype.slice.call(arguments);
         var fn = args[0];
@@ -1096,7 +1162,7 @@ class HikerJsEngine {
         }
         return String(fn || '');
       };
-      \$.exports = {};
+      \$.exports = \$.exports || {};
       \$.hiker = \$.hiker || { window: global.window || global };
       var _safeBeautify = function(code) { return String(code || ''); };
       if (!global.js_beautify) global.js_beautify = _safeBeautify;
@@ -1192,10 +1258,17 @@ class HikerJsEngine {
           return JSON.stringify(rawObj);
         }
 
-        // 核心同步拦截 2: hiker://home@xxx 返回规则信息
+        // 核心同步拦截 2: hiker://home@xxx 返回规则信息 (对齐海阔生态: 真实探测已安装规则，未安装则返回空字符串防假阳性)
         if (url.indexOf('hiker://home@') === 0) {
           var homeTitle = url.replace(/^hiker:\\/\\/home@/, '').split('?')[0];
-          return JSON.stringify({ title: homeTitle, url: 'hiker://empty##', find_rule: '' });
+          if (homeTitle === MY_RULE.title) {
+            return JSON.stringify(MY_RULE);
+          }
+          var ruleInfo = '';
+          try {
+            ruleInfo = sendMessage('__native_getRuleByTitle', homeTitle);
+          } catch(e) {}
+          return (typeof ruleInfo === 'string' && ruleInfo.length > 0) ? ruleInfo : '';
         }
 
         // 核心同步拦截 3: hiker://files/ 本地文件直接返回空防崩
@@ -1543,6 +1616,15 @@ class HikerJsEngine {
           hikerDollar.exports = (global['\$'] && global['\$'].exports) || {};
           hikerDollar.hiker = (global['\$'] && global['\$'].hiker) || { window: global.window || global };
 
+          var _oldDollarObj = global['\$'];
+          if (_oldDollarObj && typeof _oldDollarObj === 'object' || typeof _oldDollarObj === 'function') {
+            for (var k in _oldDollarObj) {
+              if (Object.prototype.hasOwnProperty.call(_oldDollarObj, k)) {
+                hikerDollar[k] = _oldDollarObj[k];
+              }
+            }
+          }
+
           global['\$'] = hikerDollar;
           global['\$\$\$'] = hikerDollar;
           window['\$'] = hikerDollar;
@@ -1702,6 +1784,93 @@ class HikerJsEngine {
       return null;
     });
 
+    // 0.8 获取已安装规则元数据通道 (fetch('hiker://home@xxx') 规则生态对齐)
+    jsRuntime.onMessage('__native_getRuleByTitle', (dynamic args) {
+      try {
+        if (_isDisposed) return '';
+        final queryTitle = args?.toString().trim() ?? '';
+        if (queryTitle.isEmpty) return '';
+        if (queryTitle == rule.title) {
+          return jsonEncode({
+            'title': rule.title,
+            'url': rule.url,
+            'find_rule': rule.findRule ?? '',
+          });
+        }
+        final cached = AppDatabase.getCachedRuleByTitle(queryTitle);
+        if (cached != null) {
+          return jsonEncode({
+            'title': cached.title,
+            'url': cached.url,
+            'find_rule': cached.findRule ?? '',
+          });
+        }
+      } catch (_) {}
+      return '';
+    });
+
+    // 0.9 本地虚拟文件系统映射 (hiker://files/ -> 沙箱本地缓存目录，支持去广告重写 m3u8 播放)
+    jsRuntime.onMessage('__native_getPath', (dynamic args) {
+      try {
+        if (_isDisposed) return '';
+        final target = _resolveHikerFile(args?.toString() ?? '');
+        if (target == null) return '';
+        return Uri.file(target.path).toString();
+      } catch (_) {
+        return '';
+      }
+    });
+
+    jsRuntime.onMessage('__native_writeFile', (dynamic args) {
+      try {
+        if (_isDisposed) return false;
+        final map = args is Map ? args : jsonDecode(args.toString());
+        final filePath = map['path']?.toString() ?? '';
+        final content = map['content']?.toString() ?? '';
+        final target = _resolveHikerFile(filePath);
+        if (target == null) return false;
+        target.parent.createSync(recursive: true);
+        target.writeAsStringSync(content);
+        return true;
+      } catch (_) {
+        return false;
+      }
+    });
+
+    jsRuntime.onMessage('__native_readFile', (dynamic args) {
+      try {
+        if (_isDisposed) return '';
+        final target = _resolveHikerFile(args?.toString() ?? '');
+        if (target != null && target.existsSync()) {
+          return target.readAsStringSync();
+        }
+      } catch (_) {}
+      return '';
+    });
+
+    jsRuntime.onMessage('__native_fileExist', (dynamic args) {
+      try {
+        if (_isDisposed) return false;
+        final target = _resolveHikerFile(args?.toString() ?? '');
+        return target != null && target.existsSync();
+      } catch (_) {
+        return false;
+      }
+    });
+
+    jsRuntime.onMessage('__native_deleteFile', (dynamic args) {
+      try {
+        if (_isDisposed) return false;
+        final target = _resolveHikerFile(args?.toString() ?? '');
+        if (target != null && target.existsSync()) {
+          target.deleteSync();
+        }
+        return true;
+      } catch (_) {
+        return false;
+      }
+    });
+
     // 1. 结果回传通道 (自适应兼容 List 与 Map/JSON String)
     jsRuntime.onMessage('__postResult', (dynamic args) {
       try {
@@ -1752,7 +1921,7 @@ class HikerJsEngine {
           final timeoutMs = (map['timeout'] is num) ? (map['timeout'] as num).toInt() : 15000;
           final maxSec = (timeoutMs / 1000).ceil().clamp(8, 30);
           final connSec = (maxSec / 2).ceil().clamp(4, 10);
-          final List<String> curlArgs = ['-s', '-L', '--compressed', '--max-time', '$maxSec', '--connect-timeout', '$connSec'];
+          final List<String> curlArgs = ['-s', '-L', '--compressed', '--noproxy', '*', '--max-time', '$maxSec', '--connect-timeout', '$connSec'];
 
           bool hasUa = false;
           bool hasCookie = false;
@@ -2179,9 +2348,8 @@ class HikerJsEngine {
       ''');
     } catch (_) {}
 
-    // 智能识别海阔规则求值模式 (对齐 PC 端海阔沙箱执行协议，杜绝破坏性行替换)
-    final bool hasTopReturn = code.contains('return ') ||
-        RegExp(r'^\s*\(?\s*(?:async\s+function|function|\([^)]*\)\s*=>|[A-Za-z_$][\w$]*\s*=>)').hasMatch(code);
+    // 智能识别海阔规则求值模式 (仅当存在顶层 return 语句时包裹 IIFE，避免吞掉 (function(){...})() 等表达式返回值)
+    final bool hasTopReturn = _hasTopLevelReturn(code);
 
     final String evalExpr;
     if (hasTopReturn) {
@@ -2225,7 +2393,7 @@ class HikerJsEngine {
               setResult(global.d);
             } else if (__ret && typeof __ret === 'object' && (Array.isArray(__ret.data) || Array.isArray(__ret.list) || __ret.title || __ret.url)) {
               setResult(__ret);
-            } else if (typeof __ret === 'string' && __ret.length > 0) {
+            } else if (typeof __ret === 'string' && __ret.length > 0 && __ret.trim() !== 'hiker://empty') {
               setResult([{ title: __ret, url: __ret, col_type: 'text_1' }]);
             } else {
               sendMessage('__postResult', '[]');
@@ -2277,6 +2445,146 @@ class HikerJsEngine {
   /// 执行规则主页/分类入口 (find_rule)
   Future<List<RuleItem>> executeHome() async {
     return await executeCode(rule.findRule ?? '');
+  }
+
+  /// 解析海阔虚拟文件路径 (hiker://files/... -> 本地沙箱缓存目录)
+  File? _resolveHikerFile(String rawPath) {
+    var rel = rawPath.trim();
+    if (rel.isEmpty) return null;
+    if (rel.startsWith('hiker://files/')) {
+      rel = rel.substring('hiker://files/'.length);
+    } else if (rel.startsWith('file://')) {
+      try {
+        final uri = Uri.parse(rel);
+        if (uri.scheme == 'file') {
+          return File(uri.toFilePath(windows: Platform.isWindows));
+        }
+      } catch (_) {}
+      rel = rel.replaceFirst(RegExp(r'^file://+'), '');
+    }
+    rel = rel.replaceAll('\\', '/').replaceFirst(RegExp(r'^/+'), '');
+    final segments = rel.split('/').where((s) => s.isNotEmpty && s != '.' && s != '..').toList();
+    if (segments.isEmpty) return null;
+    final rootDir = Directory('${Directory.systemTemp.path}${Platform.pathSeparator}deepcloud_hiker_files');
+    return File('${rootDir.path}${Platform.pathSeparator}${segments.join(Platform.pathSeparator)}');
+  }
+
+  /// 词法级判定脚本是否存在顶层 return 语句 (忽略函数体/箭头函数/字符串/注释内的 return)
+  static bool _hasTopLevelReturn(String code) {
+    if (!code.contains('return')) return false;
+    final len = code.length;
+    int funcDepth = 0;
+    bool pendingFnBody = false;
+    bool pendingArrowBrace = false;
+    final List<bool> braceScopes = [];
+    String prevToken = '';
+    int i = 0;
+
+    bool isIdentStart(int c) =>
+        (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 95 || c == 36;
+    bool isIdentPart(int c) => isIdentStart(c) || (c >= 48 && c <= 57);
+
+    while (i < len) {
+      final ch = code[i];
+
+      // 跳过空白
+      if (ch == ' ' || ch == '\t' || ch == '\n' || ch == '\r') {
+        i++;
+        continue;
+      }
+
+      // 跳过行注释
+      if (ch == '/' && i + 1 < len && code[i + 1] == '/') {
+        i += 2;
+        while (i < len && code[i] != '\n') {
+          i++;
+        }
+        continue;
+      }
+
+      // 跳过块注释
+      if (ch == '/' && i + 1 < len && code[i + 1] == '*') {
+        i += 2;
+        while (i + 1 < len && !(code[i] == '*' && code[i + 1] == '/')) {
+          i++;
+        }
+        i += 2;
+        continue;
+      }
+
+      // 跳过单双引号字符串与模板字面量
+      if (ch == "'" || ch == '"' || ch == '`') {
+        final quote = ch;
+        i++;
+        while (i < len) {
+          if (code[i] == '\\') {
+            i += 2;
+            continue;
+          }
+          if (code[i] == quote) {
+            i++;
+            break;
+          }
+          i++;
+        }
+        pendingArrowBrace = false;
+        prevToken = 'str';
+        continue;
+      }
+
+      // 识别箭头 =>
+      if (ch == '=' && i + 1 < len && code[i + 1] == '>') {
+        pendingArrowBrace = true;
+        i += 2;
+        prevToken = '=>';
+        continue;
+      }
+
+      if (ch == '{') {
+        final isFnScope = pendingFnBody || pendingArrowBrace;
+        braceScopes.add(isFnScope);
+        if (isFnScope) funcDepth++;
+        pendingFnBody = false;
+        pendingArrowBrace = false;
+        i++;
+        prevToken = '{';
+        continue;
+      }
+
+      pendingArrowBrace = false;
+
+      if (ch == '}') {
+        if (braceScopes.isNotEmpty) {
+          if (braceScopes.removeLast()) funcDepth--;
+        }
+        i++;
+        prevToken = '}';
+        continue;
+      }
+
+      final codeUnit = code.codeUnitAt(i);
+      if (isIdentStart(codeUnit)) {
+        final start = i;
+        i++;
+        while (i < len && isIdentPart(code.codeUnitAt(i))) {
+          i++;
+        }
+        final word = code.substring(start, i);
+        if (prevToken != '.') {
+          if (word == 'function') {
+            pendingFnBody = true;
+          } else if (word == 'return' && funcDepth == 0) {
+            return true;
+          }
+        }
+        prevToken = word;
+        continue;
+      }
+
+      prevToken = ch;
+      i++;
+    }
+    return false;
   }
 
   /// 释放引擎资源

@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:async';
+import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:media_kit/media_kit.dart';
@@ -14,7 +15,6 @@ import '../components/tv_focusable_card.dart';
 import '../components/danmaku_view.dart';
 import '../components/danmaku_heatmap.dart';
 import '../components/cast_control_sheet.dart';
-import '../../domain/models/rule.dart';
 import '../../core/engine/js_engine.dart';
 import '../../core/router/hiker_action_parser.dart';
 
@@ -83,12 +83,14 @@ class _PlayerPageState extends State<PlayerPage> {
   // M3U8 Master 码率感知与画质列表 (规范 6.3)
   List<M3u8Track> _m3u8Tracks = [];
   M3u8Track? _currentTrack;
+  Map<String, String> _currentHeaders = {};
+  bool _listenersAttached = false;
 
   // 弹弹play 弹幕双擎 (规范 6.3)
   List<DanmakuItem> _danmakuList = [];
   bool _danmakuEnabled = true;
-  final double _danmakuOpacity = 0.85;
-  final double _danmakuFontSize = 15.0;
+  double _danmakuOpacity = 0.85;
+  double _danmakuFontSize = 15.0;
 
   final FocusNode _keyboardFocusNode = FocusNode();
 
@@ -112,23 +114,39 @@ class _PlayerPageState extends State<PlayerPage> {
   }
 
   Future<void> _initPlayer(String targetUrl) async {
-    // 监听播放状态、进度与总时长
-    _player.stream.position.listen((pos) {
-      if (mounted) setState(() => _position = pos);
-    });
+    // 监听播放状态、进度与总时长 (仅挂载一次，防止切换剧集重复监听)
+    if (!_listenersAttached) {
+      _listenersAttached = true;
+      int lastSavedSec = 0;
+      _player.stream.position.listen((pos) {
+        if (mounted) {
+          setState(() => _position = pos);
+          if ((pos.inSeconds - lastSavedSec).abs() >= 5 && _duration.inSeconds > 0) {
+            lastSavedSec = pos.inSeconds;
+            _recordHistoryQuietly();
+          }
+        }
+      });
 
-    _player.stream.duration.listen((dur) {
-      if (mounted) setState(() => _duration = dur);
-    });
+      _player.stream.duration.listen((dur) {
+        if (mounted) setState(() => _duration = dur);
+      });
 
-    _player.stream.error.listen((err) {
-      debugPrint('[PlayerPage] 播放流异常: ');
-      _tryFailoverToBackup();
-    });
+      _player.stream.completed.listen((completed) {
+        if (completed && mounted && !_dismissAutoNext) {
+          _handleAutoPlayNext();
+        }
+      });
 
-    _player.stream.playing.listen((playing) {
-      if (mounted) setState(() => _isPlaying = playing);
-    });
+      _player.stream.error.listen((err) {
+        debugPrint('[PlayerPage] 播放流异常: $err');
+        _tryFailoverToBackup();
+      });
+
+      _player.stream.playing.listen((playing) {
+        if (mounted) setState(() => _isPlaying = playing);
+      });
+    }
 
     // 1. 规范 6.3：自动探查 M3U8 Master 物理码率，最高画质置顶作为第一顺位
     String playUrl = targetUrl.trim();
@@ -144,14 +162,14 @@ class _PlayerPageState extends State<PlayerPage> {
             page: 1,
             input: scriptAction.baseUrl != 'hiker://empty' ? scriptAction.baseUrl : '',
           );
-          final items = await engine.executeCode('js:' + scriptAction.code);
+          final items = await engine.executeCode('js:${scriptAction.code}');
           engine.dispose();
           if (items.isNotEmpty && items.first.url != null && items.first.url!.isNotEmpty) {
             playUrl = items.first.url!;
           }
         }
       } catch (e) {
-        debugPrint('[PlayerPage] lazyRule 解析异常: ');
+        debugPrint('[PlayerPage] lazyRule 解析异常: $e');
       }
     }
 
@@ -159,21 +177,65 @@ class _PlayerPageState extends State<PlayerPage> {
       playUrl = playUrl.substring('video://'.length);
     }
     if (playUrl.startsWith('hiker://video')) {
-      final u = Uri.tryParse(playUrl.startsWith('http') ? playUrl : 'http://mock' + playUrl);
+      final u = Uri.tryParse(playUrl.startsWith('http') ? playUrl : 'http://mock$playUrl');
       playUrl = u?.queryParameters['url'] ?? playUrl.substring('hiker://video'.length);
     }
-    playUrl = playUrl.replaceAll('#isVideo=true#', '').trim();
-    if (M3u8QualityService.instance.isM3u8(playUrl)) {
-      final tracks = await M3u8QualityService.instance.fetchAndAnalyze(playUrl);
+
+    // 剥离海阔自定义请求头 (;{Referer@...&&Origin@...})，避免直接传给 media_kit 导致 404
+    final extracted = HikerActionParser.extractUrlAndHeaders(playUrl);
+    String cleanUrl = extracted.url;
+    _currentHeaders = extracted.headers;
+
+    if (M3u8QualityService.instance.isM3u8(cleanUrl)) {
+      final tracks = await M3u8QualityService.instance.fetchAndAnalyze(
+        cleanUrl,
+        headers: _currentHeaders,
+      );
       if (tracks.isNotEmpty) {
         _m3u8Tracks = tracks;
         _currentTrack = tracks.firstWhere((t) => t.isDefault, orElse: () => tracks.first);
-        playUrl = _currentTrack!.url;
+        cleanUrl = _currentTrack!.url;
       }
     }
 
-    await _player.open(Media(playUrl));
+    // 本地 file:// 路径标准化，兼容 Windows/Android libmpv 直接打开
+    String openTarget = cleanUrl;
+    if (openTarget.startsWith('file://')) {
+      try {
+        final uri = Uri.parse(openTarget);
+        if (uri.scheme == 'file' && uri.authority.isEmpty) {
+          openTarget = uri.toFilePath(windows: Platform.isWindows);
+        } else {
+          openTarget = openTarget.replaceFirst(RegExp(r'^file://+'), '');
+        }
+      } catch (_) {
+        openTarget = openTarget.replaceFirst(RegExp(r'^file://+'), '');
+      }
+    }
+
+    await _player.open(
+      Media(
+        openTarget,
+        httpHeaders: _currentHeaders.isNotEmpty ? _currentHeaders : null,
+      ),
+    );
     await _player.setRate(_playbackRate);
+
+    // 自动恢复历史断点续播 (规范 6.3)
+    try {
+      final savedProgress = await AppDatabase.instance.getPlaybackProgress(widget.videoUrl);
+      if (savedProgress != null && savedProgress > 3) {
+        await _player.seek(Duration(seconds: savedProgress));
+        if (mounted) {
+          _showOsd(
+            text: '已自动恢复到上次播放位置 ${_formatDuration(Duration(seconds: savedProgress))}',
+            icon: Icons.history_rounded,
+          );
+        }
+      }
+    } catch (e) {
+      debugPrint('[PlayerPage] 恢复播放进度失败: ' + e.toString());
+    }
 
     if (mounted) {
       setState(() => _isInitialized = true);
@@ -207,7 +269,16 @@ class _PlayerPageState extends State<PlayerPage> {
     });
 
     _showOsd(text: '切换至: ${track.label}', icon: Icons.high_quality);
-    await _player.open(Media(track.url));
+    final extracted = HikerActionParser.extractUrlAndHeaders(
+      track.url,
+      initialHeaders: _currentHeaders,
+    );
+    await _player.open(
+      Media(
+        extracted.url,
+        httpHeaders: extracted.headers.isNotEmpty ? extracted.headers : null,
+      ),
+    );
     if (curPos > Duration.zero) {
       await _player.seek(curPos);
     }
@@ -247,6 +318,140 @@ class _PlayerPageState extends State<PlayerPage> {
         });
       }
     });
+  }
+
+  /// 视频播放完毕自动无缝连播下一集
+  void _handleAutoPlayNext() {
+    if (widget.episodes != null && _currentEpIndex + 1 < widget.episodes!.length) {
+      final nextIdx = _currentEpIndex + 1;
+      final nextEp = widget.episodes![nextIdx];
+      _showOsd(
+        text: '即将自动连播: ' + (nextEp['title'] ?? '第${nextIdx + 1}集'),
+        icon: Icons.skip_next_rounded,
+      );
+      _switchEpisode(nextIdx);
+    } else {
+      _showOsd(text: '已播放完毕全部剧集', icon: Icons.done_all_rounded);
+    }
+  }
+
+  /// 静默增量记录断点历史
+  void _recordHistoryQuietly() {
+    if (_position.inSeconds > 3 && widget.detailUrl != null) {
+      final epTitle = widget.episodes != null && _currentEpIndex < widget.episodes!.length
+          ? widget.episodes![_currentEpIndex]['title'] ?? widget.title
+          : widget.title;
+
+      AppDatabase.instance.recordHistory(
+        ruleTitle: widget.ruleTitle ?? '未知规则',
+        seriesTitle: widget.title,
+        episodeTitle: epTitle,
+        detailUrl: widget.detailUrl!,
+        videoUrl: _currentTrack?.url ?? widget.videoUrl,
+        progress: _position.inSeconds,
+        duration: _duration.inSeconds,
+      );
+    }
+  }
+
+  /// 弹幕设置浮层 (字号、透明度、开关)
+  void _showDanmakuSettingsSheet() {
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) {
+        return StatefulBuilder(
+          builder: (context, setSheetState) {
+            final theme = Theme.of(context);
+            return Container(
+              decoration: BoxDecoration(
+                color: theme.cardColor,
+                borderRadius: const BorderRadius.vertical(top: Radius.circular(20)),
+              ),
+              padding: const EdgeInsets.fromLTRB(20, 16, 20, 24),
+              child: SafeArea(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Center(
+                      child: Container(
+                        width: 36,
+                        height: 4,
+                        margin: const EdgeInsets.only(bottom: 16),
+                        decoration: BoxDecoration(
+                          color: Colors.grey.withOpacity(0.3),
+                          borderRadius: BorderRadius.circular(2),
+                        ),
+                      ),
+                    ),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        const Text(
+                          '弹幕偏好设置',
+                          style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                        ),
+                        Switch(
+                          value: _danmakuEnabled,
+                          onChanged: (val) {
+                            setState(() => _danmakuEnabled = val);
+                            setSheetState(() {});
+                          },
+                        ),
+                      ],
+                    ),
+                    const Divider(height: 20),
+                    Row(
+                      children: [
+                        const Text('字号大小', style: TextStyle(fontSize: 13)),
+                        Expanded(
+                          child: Slider(
+                            value: _danmakuFontSize,
+                            min: 11.0,
+                            max: 24.0,
+                            divisions: 13,
+                            label: '${_danmakuFontSize.toInt()}px',
+                            onChanged: _danmakuEnabled
+                                ? (val) {
+                                    setState(() => _danmakuFontSize = val);
+                                    setSheetState(() {});
+                                  }
+                                : null,
+                          ),
+                        ),
+                        Text('${_danmakuFontSize.toInt()}px', style: const TextStyle(fontSize: 12)),
+                      ],
+                    ),
+                    Row(
+                      children: [
+                        const Text('不透明度', style: TextStyle(fontSize: 13)),
+                        Expanded(
+                          child: Slider(
+                            value: _danmakuOpacity,
+                            min: 0.2,
+                            max: 1.0,
+                            divisions: 8,
+                            label: '${(_danmakuOpacity * 100).toInt()}%',
+                            onChanged: _danmakuEnabled
+                                ? (val) {
+                                    setState(() => _danmakuOpacity = val);
+                                    setSheetState(() {});
+                                  }
+                                : null,
+                          ),
+                        ),
+                        Text('${(_danmakuOpacity * 100).toInt()}%', style: const TextStyle(fontSize: 12)),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            );
+          },
+        );
+      },
+    );
   }
 
   // --- 手势交互处理 ---
@@ -433,9 +638,36 @@ class _PlayerPageState extends State<PlayerPage> {
 
     return Scaffold(
       backgroundColor: Colors.black,
-      body: Focus(
+      body: KeyboardListener(
         focusNode: _keyboardFocusNode,
         autofocus: true,
+        onKeyEvent: (KeyEvent event) {
+          if (event is! KeyDownEvent) return;
+          final key = event.logicalKey;
+          if (key == LogicalKeyboardKey.space) {
+            _handleDoubleTap();
+          } else if (key == LogicalKeyboardKey.arrowLeft) {
+            final target = _position - const Duration(seconds: 10);
+            _player.seek(target < Duration.zero ? Duration.zero : target);
+            _showOsd(text: '快退 10 秒', icon: Icons.fast_rewind);
+          } else if (key == LogicalKeyboardKey.arrowRight) {
+            final target = _position + const Duration(seconds: 10);
+            _player.seek(target > _duration ? _duration : target);
+            _showOsd(text: '快进 10 秒', icon: Icons.fast_forward);
+          } else if (key == LogicalKeyboardKey.arrowUp) {
+            final newVol = (_volume + 10.0).clamp(0.0, 100.0);
+            setState(() => _volume = newVol);
+            _player.setVolume(newVol);
+            _showOsd(text: '音量 ' + newVol.toInt().toString() + '%', icon: Icons.volume_up);
+          } else if (key == LogicalKeyboardKey.arrowDown) {
+            final newVol = (_volume - 10.0).clamp(0.0, 100.0);
+            setState(() => _volume = newVol);
+            _player.setVolume(newVol);
+            _showOsd(text: '音量 ' + newVol.toInt().toString() + '%', icon: newVol == 0 ? Icons.volume_off : Icons.volume_down);
+          } else if (key == LogicalKeyboardKey.escape) {
+            Navigator.maybePop(context);
+          }
+        },
         child: GestureDetector(
           behavior: HitTestBehavior.opaque,
           onTap: _toggleControls,
@@ -610,7 +842,7 @@ class _PlayerPageState extends State<PlayerPage> {
                               );
                             },
                           ),
-                          // 弹幕开关
+                          // 弹幕开关与偏好设置
                           IconButton(
                             icon: Icon(
                               _danmakuEnabled ? Icons.comment : Icons.comments_disabled_outlined,
@@ -624,6 +856,11 @@ class _PlayerPageState extends State<PlayerPage> {
                                 icon: _danmakuEnabled ? Icons.comment : Icons.comments_disabled,
                               );
                             },
+                          ),
+                          IconButton(
+                            icon: const Icon(Icons.tune_rounded, color: Colors.white, size: 20),
+                            tooltip: '弹幕设置',
+                            onPressed: _showDanmakuSettingsSheet,
                           ),
                           // M3U8 Master 码率感知与画质切换 (规范 6.3)
                           if (_m3u8Tracks.isNotEmpty)

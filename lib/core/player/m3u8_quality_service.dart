@@ -1,4 +1,5 @@
 import '../network/http_client.dart';
+import '../router/hiker_action_parser.dart';
 
 /// M3U8 码率与画质分级轨道模型
 class M3u8Track {
@@ -39,19 +40,41 @@ class M3u8QualityService {
     return _blockedMediaRegex.hasMatch(url.trim());
   }
 
-  /// 检查链接是否可能为 M3U8 索引
+  /// 检查链接是否可能为 M3U8 索引 (兼容海阔 ; {Referer@...} 后缀)
   bool isM3u8(String url) {
-    final lower = url.toLowerCase().split('?')[0];
-    return lower.endsWith('.m3u8') || url.contains('.m3u8#') || url.contains('/hls/');
+    final clean = HikerActionParser.extractUrlAndHeaders(url).url;
+    final lower = clean.toLowerCase().split('?')[0];
+    return lower.endsWith('.m3u8') || clean.contains('.m3u8#') || clean.contains('/hls/');
   }
 
   /// 异步探测并解析 Master 聚合播放列表，按最高物理码率置顶排序
-  Future<List<M3u8Track>> fetchAndAnalyze(String masterUrl) async {
-    if (isBlockedOrDecommissioned(masterUrl)) return [];
+  Future<List<M3u8Track>> fetchAndAnalyze(
+    String masterUrl, {
+    Map<String, String>? headers,
+  }) async {
+    final extracted = HikerActionParser.extractUrlAndHeaders(
+      masterUrl,
+      initialHeaders: headers,
+    );
+    final cleanUrl = extracted.url;
+    if (cleanUrl.isEmpty || isBlockedOrDecommissioned(cleanUrl)) return [];
+
+    // 本地去广告缓存文件直接作为原画直出，不发起 HTTP 探测
+    if (!cleanUrl.startsWith('http://') && !cleanUrl.startsWith('https://')) {
+      return [
+        M3u8Track(
+          label: '原画直链',
+          url: cleanUrl,
+          bandwidth: 0,
+          isDefault: true,
+        ),
+      ];
+    }
 
     try {
       final content = await AppHttpClient.instance.fetchText(
-        masterUrl,
+        cleanUrl,
+        headers: extracted.headers.isNotEmpty ? extracted.headers : null,
         timeoutMs: 6000,
         silent: true,
       );
@@ -66,20 +89,20 @@ class M3u8QualityService {
         return [
           M3u8Track(
             label: '原画直链',
-            url: masterUrl,
+            url: cleanUrl,
             bandwidth: 0,
             isDefault: true,
           ),
         ];
       }
 
-      final tracks = parseMasterPlaylist(content, masterUrl);
+      final tracks = parseMasterPlaylist(content, cleanUrl);
       if (tracks.isEmpty) {
         // 单一切片流，无子轨道
         return [
           M3u8Track(
             label: '默认线路',
-            url: masterUrl,
+            url: cleanUrl,
             bandwidth: 0,
             isDefault: true,
           ),

@@ -1,5 +1,16 @@
 import 'dart:convert';
 
+/// 剥离海阔自定义 Header 后缀后的纯净 URL 与请求头集合
+class HikerUrlWithHeaders {
+  final String url;
+  final Map<String, String> headers;
+
+  const HikerUrlWithHeaders({
+    required this.url,
+    required this.headers,
+  });
+}
+
 /// 动作协议解析结果类型
 enum HikerActionKind {
   script,
@@ -21,7 +32,7 @@ class HikerScriptAction {
   });
 
   @override
-  String toString() => 'HikerScriptAction(marker: $marker, baseUrl: $baseUrl, code: ${code.length > 40 ? code.substring(0, 40) + "..." : code})';
+  String toString() => 'HikerScriptAction(marker: $marker, baseUrl: $baseUrl, code: ${code.length > 40 ? '${code.substring(0, 40)}...' : code})';
 }
 
 /// 导航动作种类
@@ -48,6 +59,7 @@ enum HikerNavKind {
   copy,
   share,
   pics,
+  back,
   unknown,
 }
 
@@ -98,7 +110,7 @@ class HikerActionParser {
   }
 
   /// 智能拆解海阔多动作链 (以分号 ; 连接的多个动作序列，如 toast://xxx;copy://yyy 或 toast://xxx;@lazyRule=.js:...)
-  /// 严格保护 @lazyRule=.js: 内部的 JS 语句分号不被误切
+  /// 严格保护脚本内部（引号、闭包自执行函数、对象字面量、括号平衡）的分号不被误切
   static List<String> splitActionPipeline(String rawUrl) {
     final url = rawUrl.trim();
     if (url.isEmpty) return [];
@@ -108,53 +120,157 @@ class HikerActionParser {
       return [url];
     }
 
-    // 探测 @lazyRule, @rule, @webLazyRule 或无 @ 标记的起始位置
-    int scriptMarkerIndex = -1;
-    for (final marker in ['@lazyRule=', '@rule=', '@webLazyRule=', 'lazyRule=', 'rule=', 'webLazyRule=']) {
-      final idx = url.indexOf(marker);
-      if (idx != -1) {
-        if (scriptMarkerIndex == -1 || idx < scriptMarkerIndex) {
-          scriptMarkerIndex = idx;
-        }
-      }
+    final cleanHead = url.replaceFirst(RegExp(r'^(?:#[^#]+#)+'), '').trim();
+    if (cleanHead.startsWith('js:') ||
+        cleanHead.startsWith('.js:') ||
+        cleanHead.startsWith('javascript:')) {
+      return [url];
     }
 
-    // 若包含 @lazyRule，仅切分脚本标记之前的分号，脚本内部完整保留
-    if (scriptMarkerIndex != -1) {
-      final prefix = url.substring(0, scriptMarkerIndex);
-      final scriptPart = url.substring(scriptMarkerIndex);
+    // JSON 交互协议结构直接保护
+    if (RegExp(r'^(?:input|select|confirm):\/\/\{[\s\S]*\}$').hasMatch(url)) {
+      return [url];
+    }
 
-      final prefixActions = prefix
-          .split(';')
-          .map((s) => s.trim())
-          .where((s) => s.isNotEmpty)
-          .toList();
+    final results = <String>[];
+    final buffer = StringBuffer();
+    bool inSingleQuote = false;
+    bool inDoubleQuote = false;
+    bool inBacktick = false;
+    bool isEscaped = false;
+    int parenDepth = 0;
+    int braceDepth = 0;
+    int bracketDepth = 0;
 
-      if (prefixActions.isEmpty) {
-        return [scriptPart];
+    int i = 0;
+    while (i < url.length) {
+      // 检查当前位置是否遇到了脚本标记 @lazyRule= / @rule= / @webLazyRule=
+      if (!inSingleQuote &&
+          !inDoubleQuote &&
+          !inBacktick &&
+          parenDepth == 0 &&
+          braceDepth == 0 &&
+          bracketDepth == 0) {
+        bool matchedMarker = false;
+        for (final marker in const [
+          '@lazyRule=',
+          '@lazy=',
+          '@rule=',
+          '@webLazyRule=',
+          'lazyRule=',
+          'lazy=',
+          'rule=',
+          'webLazyRule=',
+          'js:',
+          '.js:',
+          'javascript:',
+        ]) {
+          if (url.startsWith(marker, i)) {
+            // 将后续所有内容（包括全部分号与闭包）一并写入当前 buffer 并结束
+            buffer.write(url.substring(i));
+            matchedMarker = true;
+            i = url.length;
+            break;
+          }
+        }
+        if (matchedMarker) break;
+      }
+
+      final char = url[i];
+
+      if (isEscaped) {
+        buffer.write(char);
+        isEscaped = false;
+        i++;
+        continue;
+      }
+
+      if (char == '\\') {
+        buffer.write(char);
+        isEscaped = true;
+        i++;
+        continue;
+      }
+
+      if (char == "'" && !inDoubleQuote && !inBacktick) {
+        inSingleQuote = !inSingleQuote;
+        buffer.write(char);
+        i++;
+        continue;
+      }
+
+      if (char == '"' && !inSingleQuote && !inBacktick) {
+        inDoubleQuote = !inDoubleQuote;
+        buffer.write(char);
+        i++;
+        continue;
+      }
+
+      if (char == '`' && !inSingleQuote && !inDoubleQuote) {
+        inBacktick = !inBacktick;
+        buffer.write(char);
+        i++;
+        continue;
+      }
+
+      if (!inSingleQuote && !inDoubleQuote && !inBacktick) {
+        if (char == '(') {
+          parenDepth++;
+        } else if (char == ')' && parenDepth > 0) {
+          parenDepth--;
+        } else if (char == '{') {
+          braceDepth++;
+        } else if (char == '}' && braceDepth > 0) {
+          braceDepth--;
+        } else if (char == '[') {
+          bracketDepth++;
+        } else if (char == ']' && bracketDepth > 0) {
+          bracketDepth--;
+        } else if (char == ';' &&
+            parenDepth == 0 &&
+            braceDepth == 0 &&
+            bracketDepth == 0) {
+          // 保护海阔自定义请求头后缀 (;{Referer@...&&Origin@...} / ;%7B...) 不被当成动作分割
+          final rest = url.substring(i + 1).trimLeft();
+          if (rest.startsWith('{') || rest.toLowerCase().startsWith('%7b')) {
+            buffer.write(char);
+            i++;
+            continue;
+          }
+          final part = buffer.toString().trim();
+          if (part.isNotEmpty) {
+            results.add(part);
+          }
+          buffer.clear();
+          i++;
+          continue;
+        }
+      }
+
+      buffer.write(char);
+      i++;
+    }
+
+    final tail = buffer.toString().trim();
+    if (tail.isNotEmpty) {
+      results.add(tail);
+    }
+
+    if (results.isEmpty) return [url];
+
+    // 后处理：如果前面的段是非协议 URL 且下一段以 @ 开头，自动拼接
+    final processed = <String>[];
+    for (int k = 0; k < results.length; k++) {
+      final cur = results[k];
+      if (cur.startsWith('@') &&
+          processed.isNotEmpty &&
+          !processed.last.contains('://')) {
+        processed[processed.length - 1] = '${processed.last}$cur';
       } else {
-        final lastPrefix = prefixActions.last;
-        final isProtocolAction = lastPrefix.contains('://');
-        if (!isProtocolAction &&
-            (lastPrefix.startsWith('http://') ||
-                lastPrefix.startsWith('https://') ||
-                lastPrefix.startsWith('hiker://') ||
-                lastPrefix.startsWith('#'))) {
-          prefixActions.removeLast();
-          prefixActions.add('$lastPrefix$scriptPart');
-        } else {
-          prefixActions.add(scriptPart);
-        }
-        return prefixActions;
+        processed.add(cur);
       }
     }
-
-    // 纯非脚本多动作链切分
-    return url
-        .split(';')
-        .map((s) => s.trim())
-        .where((s) => s.isNotEmpty)
-        .toList();
+    return processed;
   }
 
   /// 解析脚本动作 (优先匹配 input/select/confirm 与 @lazyRule=@rule)
@@ -190,23 +306,8 @@ class HikerActionParser {
       );
     }
 
-    // 3. 规避纯 JS 代码段
-    final cleanHead = url.replaceFirst(RegExp(r'^(?:#[^#]+#)+'), '').trim();
-    final startsAsJsCode = cleanHead.startsWith('.js:') ||
-        cleanHead.startsWith('js:') ||
-        cleanHead.startsWith('(') ||
-        cleanHead.startsWith('{') ||
-        cleanHead.startsWith('[') ||
-        cleanHead.startsWith('"') ||
-        cleanHead.startsWith("'") ||
-        cleanHead.startsWith('`') ||
-        RegExp(r'^(?:async\s+function|function|var|let|const|return|if|for|while|try|switch|\$\s*\(|\$\.)\b')
-            .hasMatch(cleanHead) ||
-        RegExp(r'^(?:async\s+)?(?:\([^)]*\)|[A-Za-z_$][\w$]*)\s*=>').hasMatch(cleanHead);
-    if (startsAsJsCode) return null;
-
-    // 4. 标准 @lazyRule=, @rule=, @webLazyRule=
-    for (final marker in ['lazyRule', 'rule', 'webLazyRule']) {
+    // 3. 标准 @lazyRule=, @lazy=, @rule=, @webLazyRule=
+    for (final marker in ['lazyRule', 'lazy', 'rule', 'webLazyRule']) {
       final token = '@$marker=';
       final index = url.indexOf(token);
       if (index < 0) continue;
@@ -235,8 +336,8 @@ class HikerActionParser {
       );
     }
 
-    // 5. 无包装开头的 lazyRule=.js:...
-    for (final marker in ['lazyRule', 'rule', 'webLazyRule']) {
+    // 4. 无包装开头的 lazyRule=.js:... / lazy=.js:...
+    for (final marker in ['lazyRule', 'lazy', 'rule', 'webLazyRule']) {
       if (url.startsWith('$marker=')) {
         String code = url.substring(marker.length + 1);
         if (code.startsWith('.js:')) {
@@ -250,6 +351,29 @@ class HikerActionParser {
           marker: marker,
         );
       }
+    }
+
+    // 5. 纯 JS 代码段识别 (支持 .js:、js:、闭包自执行 (() => {})()、function 以及纯 JS 语句)
+    final cleanHead = url.replaceFirst(RegExp(r'^(?:#[^#]+#)+'), '').trim();
+    final isExplicitJs = cleanHead.startsWith('.js:') || cleanHead.startsWith('js:');
+    final isJsClosure = cleanHead.startsWith('(') || cleanHead.startsWith('{');
+    final isJsSyntax = RegExp(
+          r'^(?:async\s+function|function|var|let|const|return|if|for|while|try|switch|\$\s*\(|\$\.|putMyVar|clearMyVar|refreshPage|setItem|deleteItem)\b',
+        ).hasMatch(cleanHead) ||
+        RegExp(r'^(?:async\s+)?(?:\([^)]*\)|[A-Za-z_$][\w$]*)\s*=>').hasMatch(cleanHead);
+
+    if (isExplicitJs || isJsClosure || isJsSyntax) {
+      String code = cleanHead;
+      if (code.startsWith('.js:')) {
+        code = code.substring(4).trim();
+      } else if (code.startsWith('js:')) {
+        code = code.substring(3).trim();
+      }
+      return HikerScriptAction(
+        baseUrl: 'hiker://empty',
+        code: code,
+        marker: 'eval',
+      );
     }
 
     return null;
@@ -291,6 +415,14 @@ class HikerActionParser {
         kind: HikerNavKind.pics,
         url: url,
         picUrls: list,
+      );
+    }
+
+    // 1.4 回退上一级协议 back:// 或 back://true
+    if (url.startsWith('back://') || url == 'back') {
+      return HikerNavigation(
+        kind: HikerNavKind.back,
+        url: url,
       );
     }
 
@@ -424,10 +556,14 @@ class HikerActionParser {
           token: rawText,
         );
       }
+      final parts = rawText.split('@');
+      final ruleName = parts[0].trim();
+      final category = parts.length > 1 ? parts[1].trim() : null;
       return HikerNavigation(
         kind: HikerNavKind.rule,
         url: url,
-        ruleTitle: rawText,
+        ruleTitle: ruleName,
+        filterValue: category,
       );
     }
     if (url.startsWith('hiker://home@')) {
@@ -512,8 +648,9 @@ class HikerActionParser {
       );
     }
 
-    // 15. 音频协议与音频直链扩展名
-    final lower = url.toLowerCase().split('?')[0];
+    // 15. 音频协议与音频直链扩展名 (剥离 ; {Referer@...} 后再识别扩展名)
+    final extractedMedia = extractUrlAndHeaders(url);
+    final lower = extractedMedia.url.toLowerCase().split('?')[0];
     if (url.startsWith('hiker://audio') ||
         lower.endsWith('.mp3') ||
         lower.endsWith('.m4a') ||
@@ -527,7 +664,7 @@ class HikerActionParser {
       );
     }
 
-    // 16. 视频流媒体直接扩展名
+    // 16. 视频流媒体直接扩展名 (保留请求头后缀交由播放器提取)
     if (lower.endsWith('.m3u8') ||
         lower.endsWith('.mp4') ||
         lower.endsWith('.flv') ||
@@ -544,5 +681,81 @@ class HikerActionParser {
       kind: HikerNavKind.unknown,
       url: url,
     );
+  }
+
+  /// 剥离海阔修饰符及请求头后缀 (;{Referer@...&&Origin@...} / ;{"User-Agent":...})，返回纯净播放地址与 HTTP Header 映射
+  static HikerUrlWithHeaders extractUrlAndHeaders(
+    String rawUrl, {
+    Map<String, String>? initialHeaders,
+  }) {
+    final headers = <String, String>{...?initialHeaders};
+    var cleanUrl = rawUrl
+        .trim()
+        .replaceAll(
+          RegExp(r'#(?:noLoading|noHistory|noRecordHistory|isVideo=true|isVideo|immersiveTheme)#', caseSensitive: false),
+          '',
+        )
+        .trim();
+
+    if (cleanUrl.isEmpty) {
+      return HikerUrlWithHeaders(url: '', headers: headers);
+    }
+
+    final headerMatch = RegExp(
+      r'''(?:[;@]\s*(?:%7B|\{)\s*["']?([a-zA-Z0-9_-]+)["']?\s*[@=:]|[;@]\s*(User-Agent|Referer|Origin|Cookie|Authorization|Accept)\s*[@=])''',
+      caseSensitive: false,
+    ).firstMatch(cleanUrl);
+
+    if (headerMatch != null) {
+      final rawHeaderPart = cleanUrl.substring(headerMatch.start);
+      cleanUrl = cleanUrl.substring(0, headerMatch.start).trim();
+
+      final innerContent = rawHeaderPart
+          .replaceFirst(RegExp(r'^[;@]\s*(?:%7B|\{)?', caseSensitive: false), '')
+          .replaceFirst(RegExp(r'(?:%7D|\})+\s*$', caseSensitive: false), '')
+          .trim();
+
+      Map<String, dynamic>? parsedJson;
+      try {
+        final jsonCandidate = innerContent.startsWith('{') ? innerContent : '{$innerContent}';
+        final decoded = jsonDecode(jsonCandidate);
+        if (decoded is Map<String, dynamic>) {
+          parsedJson = decoded;
+        }
+      } catch (_) {}
+
+      if (parsedJson != null) {
+        parsedJson.forEach((k, v) {
+          if (v != null && k.trim().isNotEmpty) {
+            headers[k.trim()] = v.toString().trim();
+          }
+        });
+      } else {
+        final delimiter = innerContent.contains('&&')
+            ? RegExp(r'(?:&&|\r?\n)')
+            : RegExp(r'(?:&|\r?\n)');
+        for (final pair in innerContent.split(delimiter)) {
+          final trimmedPair = pair.trim();
+          if (trimmedPair.isEmpty) continue;
+          final pMatch = RegExp(
+            r'''^["']?([a-zA-Z0-9_-]+)["']?\s*[@=:]\s*["']?([\s\S]*?)["']?$''',
+          ).firstMatch(trimmedPair);
+          if (pMatch != null) {
+            final key = pMatch.group(1)!.trim();
+            final val = pMatch.group(2)!.trim();
+            if (key.isNotEmpty && val.isNotEmpty) {
+              headers[key] = val;
+            }
+          }
+        }
+      }
+    } else {
+      final fallbackMatch = RegExp(r'[;@]\s*(?:%7B|\{)[\s\S]*$', caseSensitive: false).firstMatch(cleanUrl);
+      if (fallbackMatch != null) {
+        cleanUrl = cleanUrl.substring(0, fallbackMatch.start).trim();
+      }
+    }
+
+    return HikerUrlWithHeaders(url: cleanUrl, headers: headers);
   }
 }

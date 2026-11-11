@@ -76,10 +76,28 @@ class _SubpagePageState extends State<SubpagePage> {
     _jsEngine = HikerJsEngine(rule: widget.rule);
 
     // 挂载动态 UI 动作与页面刷新回调
+    bool hasReceivedUiAction = false;
+    _jsEngine!.onInitialResult = (initialItems) {
+      if (mounted) {
+        setState(() {
+          _items = initialItems;
+          _isLoading = false;
+        });
+      }
+    };
+    _jsEngine!.onPageTitleChanged = (title) {
+      if (mounted && title.trim().isNotEmpty) {
+        setState(() {
+          _pageTitle = title.trim();
+        });
+      }
+    };
     _jsEngine!.onUiAction = (action) {
+      hasReceivedUiAction = true;
       if (mounted) {
         setState(() {
           _items = HikerUiActions.applyActions(_items, [action]);
+          _isLoading = false;
         });
       }
     };
@@ -89,10 +107,10 @@ class _SubpagePageState extends State<SubpagePage> {
       }
     };
 
-    await _executeSubpageRule();
+    await _executeSubpageRule(hasReceivedUiActionChecker: () => hasReceivedUiAction);
   }
 
-  Future<void> _executeSubpageRule() async {
+  Future<void> _executeSubpageRule({bool Function()? hasReceivedUiActionChecker}) async {
     try {
       final currentUrl = _activeUrl;
 
@@ -101,6 +119,7 @@ class _SubpagePageState extends State<SubpagePage> {
         page: 1,
         input: currentUrl,
         initialHtml: widget.parentHtml,
+        initialPageParams: _jsEngine!.pageParams,
       );
 
       // 1. 查找子页面配置
@@ -145,7 +164,10 @@ class _SubpagePageState extends State<SubpagePage> {
 
       if (mounted) {
         setState(() {
-          _items = resultItems;
+          final hasAct = hasReceivedUiActionChecker?.call() ?? false;
+          if (!hasAct || _items.isEmpty) {
+            _items = resultItems;
+          }
           _isLoading = false;
         });
       }
@@ -268,75 +290,73 @@ class _SubpagePageState extends State<SubpagePage> {
               crossAxisCount: 60,
               mainAxisSpacing: 8,
               crossAxisSpacing: 8,
-              children: _items.map((item) {
-                return StaggeredGridTile.fit(
-                  crossAxisCellCount: item.colType.spanCount,
-                  child: ColTypeResolver.buildItemWidget(
-                    context: context,
-                    item: item,
-                    onPlayMedia: (streamUrl) {
-                      Navigator.of(context).push(
-                        MaterialPageRoute(
-                          builder: (_) => PlayerPage(
-                            videoUrl: streamUrl,
-                            title: item.title,
-                            ruleTitle: widget.rule.title,
-                          ),
-                        ),
-                      );
-                    },
-                    onTap: () {
-                      final targetUrl = (item.url ?? '').trim();
-                      // 核心对齐：如果是针对当前子页面的分类切换或参数过滤，就地刷新，杜绝无限制压栈
-                      if (targetUrl.startsWith('hiker://page/${widget.subpagePath}')) {
-                        setState(() {
-                          _activeUrl = targetUrl;
-                        });
-                        _executeSubpageRule();
-                        return;
-                      }
-
-                      HikerActionDispatcher.dispatchClick(
-                        context: context,
-                        item: item,
-                        rule: widget.rule,
-                        onVarChanged: (k, v) => AppDatabase.instance.putVar(k, v),
-                        onRefresh: _executeSubpageRule,
-                        onUpdateItems: (items) {
-                          if (mounted) {
-                            setState(() {
-                              _items = items;
-                            });
-                          }
-                        },
-                        onUiAction: (action) {
-                          if (mounted) {
-                            setState(() {
-                              _items = HikerUiActions.applyActions(_items, [action]);
-                            });
-                          }
-                        },
-                        onPlayVideo: (videoUrl, title) {
-                          Navigator.of(context).push(
-                            MaterialPageRoute(
-                              builder: (_) => PlayerPage(
-                                videoUrl: videoUrl,
-                                title: title,
-                                ruleTitle: widget.rule.title,
-                              ),
-                            ),
-                          );
-                        },
-                        currentHtml: _jsEngine?.preloadedHtml ?? widget.parentHtml,
-                      );
-                    },
-                  ),
-                );
-              }).toList(),
+              children: ColTypeResolver.buildFlowTiles(
+                context: context,
+                items: _items,
+                onItemTap: _handleSubpageItemTap,
+                onPlayMedia: (streamUrl) {
+                  Navigator.of(context).push(
+                    MaterialPageRoute(
+                      builder: (_) => PlayerPage(
+                        videoUrl: streamUrl,
+                        title: _pageTitle,
+                        ruleTitle: widget.rule.title,
+                      ),
+                    ),
+                  );
+                },
+              ),
             ),
           ),
         ),
       ),
+    );
+  }
+
+  void _handleSubpageItemTap(RuleItem item) {
+    final targetUrl = (item.url ?? '').trim();
+    // 核心对齐：如果是针对当前子页面的分类切换或参数过滤，就地刷新，杜绝无限制压栈
+    if (targetUrl.startsWith('hiker://page/${widget.subpagePath}')) {
+      setState(() {
+        _activeUrl = targetUrl;
+      });
+      _executeSubpageRule();
+      return;
+    }
+
+    HikerActionDispatcher.dispatchClick(
+      context: context,
+      item: item,
+      rule: widget.rule,
+      onVarChanged: (k, v) => AppDatabase.instance.putVar(k, v),
+      onRefresh: _executeSubpageRule,
+      onUpdateItems: (items) {
+        if (mounted) {
+          setState(() {
+            _items = items;
+          });
+        }
+      },
+      onUiAction: (action) {
+        if (mounted) {
+          setState(() {
+            _items = HikerUiActions.applyActions(_items, [action]);
+          });
+        }
+      },
+      onPlayVideo: (videoUrl, title) {
+        Navigator.of(context).push(
+          MaterialPageRoute(
+            builder: (_) => PlayerPage(
+              videoUrl: videoUrl,
+              title: title,
+              ruleTitle: widget.rule.title,
+            ),
+          ),
+        );
+      },
+      currentUrl: _activeUrl,
+      currentHtml: _jsEngine?.preloadedHtml ?? widget.parentHtml,
     );
   }
 }

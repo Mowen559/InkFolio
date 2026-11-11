@@ -118,6 +118,45 @@ class FilterDimension {
     required this.label,
     required this.options,
   });
+
+  /// 解析海阔 @@ 多维度分类规范
+  /// 例如:
+  /// names: "全部&电影&电视剧@@全部&内地&欧美@@全部&2024&2023"
+  /// urls:  "&movie&tv@@&mainland&us@@&2024&2023"
+  static List<FilterDimension> parseHikerDimensions(String? rawNames, String? rawUrls) {
+    if (rawNames == null || rawUrls == null) return [];
+    final n = rawNames.trim();
+    final u = rawUrls.trim();
+    if (n.isEmpty || u.isEmpty) return [];
+
+    final nameDims = n.split('@@');
+    final urlDims = u.split('@@');
+    final dimCount = nameDims.length < urlDims.length ? nameDims.length : urlDims.length;
+    if (dimCount == 0) return [];
+
+    final List<FilterDimension> result = [];
+    for (int d = 0; d < dimCount; d++) {
+      final names = nameDims[d].split('&');
+      final urls = urlDims[d].split('&');
+      final optCount = names.length < urls.length ? names.length : urls.length;
+      if (optCount == 0) continue;
+
+      final List<FilterOption> options = [];
+      for (int i = 0; i < optCount; i++) {
+        options.add(FilterOption(
+          label: names[i].trim(),
+          value: urls[i].trim(),
+        ));
+      }
+
+      result.add(FilterDimension(
+        key: 'dim_$d',
+        label: '',
+        options: options,
+      ));
+    }
+    return result;
+  }
 }
 
 /// 复合多层分类筛选组件
@@ -139,11 +178,22 @@ class DynamicFilterBar extends StatefulWidget {
 
 class _DynamicFilterBarState extends State<DynamicFilterBar> {
   late Map<String, String> _selected;
+  bool _isExpanded = false;
 
   @override
   void initState() {
     super.initState();
     _selected = Map.from(widget.initialValues);
+    for (final dim in widget.dimensions) {
+      if (!_selected.containsKey(dim.key) && dim.options.isNotEmpty) {
+        _selected[dim.key] = dim.options.first.value;
+      }
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant DynamicFilterBar oldWidget) {
+    super.didUpdateWidget(oldWidget);
     for (final dim in widget.dimensions) {
       if (!_selected.containsKey(dim.key) && dim.options.isNotEmpty) {
         _selected[dim.key] = dim.options.first.value;
@@ -164,73 +214,140 @@ class _DynamicFilterBarState extends State<DynamicFilterBar> {
     if (widget.dimensions.isEmpty) return const SizedBox.shrink();
 
     final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+
+    // 当有多于 1 个维度时，支持折叠仅展示第 1 行
+    final visibleDimensions = _isExpanded || widget.dimensions.length <= 1
+        ? widget.dimensions
+        : [widget.dimensions.first];
 
     return Container(
       decoration: BoxDecoration(
-        color: theme.colorScheme.surfaceVariant.withOpacity(0.2),
+        color: isDark
+            ? theme.colorScheme.surfaceVariant.withOpacity(0.18)
+            : theme.colorScheme.surfaceVariant.withOpacity(0.4),
         borderRadius: BorderRadius.circular(14),
+        border: Border.all(
+          color: isDark ? Colors.white.withOpacity(0.06) : Colors.black.withOpacity(0.04),
+        ),
       ),
-      margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-      padding: const EdgeInsets.symmetric(vertical: 8),
+      margin: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+      padding: const EdgeInsets.symmetric(vertical: 6),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
-        children: widget.dimensions.map((dim) {
-          final currentVal = _selected[dim.key] ??
-              (dim.options.isNotEmpty ? dim.options.first.value : '');
+        children: [
+          ...visibleDimensions.map((dim) {
+            final currentVal = _selected[dim.key] ??
+                (dim.options.isNotEmpty ? dim.options.first.value : '');
 
-          return SizedBox(
-            height: 38,
-            child: ListView.separated(
-              padding: const EdgeInsets.symmetric(horizontal: 10),
-              scrollDirection: Axis.horizontal,
-              itemCount: dim.options.length,
-              separatorBuilder: (_, __) => const SizedBox(width: 6),
-              itemBuilder: (ctx, idx) {
-                final opt = dim.options[idx];
-                final isSelected = opt.value == currentVal;
-
-                return TvFocusable(
-                  onTap: () => _onOptionSelected(dim.key, opt.value),
-                  scaleMultiplier: 1.05,
-                  child: InkWell(
-                    borderRadius: BorderRadius.circular(16),
-                    onTap: () => _onOptionSelected(dim.key, opt.value),
-                    child: AnimatedContainer(
-                      duration: const Duration(milliseconds: 160),
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 12,
-                        vertical: 6,
-                      ),
-                      alignment: Alignment.center,
-                      decoration: BoxDecoration(
-                        color: isSelected
-                            ? theme.colorScheme.primary
-                            : theme.colorScheme.surfaceVariant.withOpacity(0.5),
-                        borderRadius: BorderRadius.circular(16),
-                        border: Border.all(
-                          color: isSelected
-                              ? theme.colorScheme.primary
-                              : Colors.transparent,
+            return Padding(
+              padding: const EdgeInsets.symmetric(vertical: 2),
+              child: SizedBox(
+                height: 36,
+                child: Row(
+                  children: [
+                    if (dim.label.isNotEmpty)
+                      Padding(
+                        padding: const EdgeInsets.only(left: 10, right: 4),
+                        child: Text(
+                          dim.label,
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.bold,
+                            color: theme.colorScheme.primary,
+                          ),
                         ),
                       ),
-                      child: Text(
-                        opt.label,
-                        style: TextStyle(
-                          fontSize: 12,
-                          fontWeight:
-                              isSelected ? FontWeight.bold : FontWeight.normal,
-                          color: isSelected
-                              ? Colors.white
-                              : theme.textTheme.bodyMedium?.color,
-                        ),
+                    Expanded(
+                      child: ListView.separated(
+                        padding: const EdgeInsets.symmetric(horizontal: 6),
+                        scrollDirection: Axis.horizontal,
+                        itemCount: dim.options.length,
+                        separatorBuilder: (_, __) => const SizedBox(width: 6),
+                        itemBuilder: (ctx, idx) {
+                          final opt = dim.options[idx];
+                          final isSelected = opt.value == currentVal;
+
+                          return TvFocusable(
+                            onTap: () => _onOptionSelected(dim.key, opt.value),
+                            scaleMultiplier: 1.05,
+                            child: InkWell(
+                              borderRadius: BorderRadius.circular(16),
+                              onTap: () => _onOptionSelected(dim.key, opt.value),
+                              child: AnimatedContainer(
+                                duration: const Duration(milliseconds: 160),
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 11,
+                                  vertical: 4,
+                                ),
+                                alignment: Alignment.center,
+                                decoration: BoxDecoration(
+                                  color: isSelected
+                                      ? theme.colorScheme.primary
+                                      : (isDark
+                                          ? theme.colorScheme.surfaceVariant.withOpacity(0.4)
+                                          : theme.cardColor),
+                                  borderRadius: BorderRadius.circular(16),
+                                  border: Border.all(
+                                    color: isSelected
+                                        ? theme.colorScheme.primary
+                                        : (isDark ? Colors.white.withOpacity(0.06) : Colors.black.withOpacity(0.05)),
+                                    width: isSelected ? 1.2 : 0.8,
+                                  ),
+                                  boxShadow: isSelected
+                                      ? [
+                                          BoxShadow(
+                                            color: theme.colorScheme.primary.withOpacity(0.25),
+                                            blurRadius: 6,
+                                            offset: const Offset(0, 1.5),
+                                          )
+                                        ]
+                                      : null,
+                                ),
+                                child: Text(
+                                  opt.label,
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: isSelected ? FontWeight.bold : FontWeight.w500,
+                                    color: isSelected
+                                        ? Colors.white
+                                        : theme.textTheme.bodyMedium?.color?.withOpacity(0.85),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          );
+                        },
                       ),
                     ),
-                  ),
-                );
-              },
+                  ],
+                ),
+              ),
+            );
+          }),
+          if (widget.dimensions.length > 1)
+            InkWell(
+              onTap: () => setState(() => _isExpanded = !_isExpanded),
+              borderRadius: BorderRadius.circular(10),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Text(
+                      _isExpanded ? '收起更多筛选' : '展开多级筛选 (${widget.dimensions.length}个维度)',
+                      style: TextStyle(fontSize: 11, color: theme.hintColor),
+                    ),
+                    Icon(
+                      _isExpanded ? Icons.keyboard_arrow_up_rounded : Icons.keyboard_arrow_down_rounded,
+                      size: 16,
+                      color: theme.hintColor,
+                    ),
+                  ],
+                ),
+              ),
             ),
-          );
-        }).toList(),
+        ],
       ),
     );
   }

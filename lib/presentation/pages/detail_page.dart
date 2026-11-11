@@ -6,6 +6,7 @@ import '../../domain/models/rule_item.dart';
 import '../../domain/models/col_type.dart';
 import '../../core/engine/js_engine.dart';
 import '../../core/engine/hiker_ui_actions.dart';
+import '../../core/engine/episode_cluster.dart';
 import '../../core/router/hiker_action.dart';
 import '../../core/database/app_database.dart';
 import '../../core/download/download_service.dart';
@@ -169,10 +170,10 @@ class _DetailPageState extends State<DetailPage> {
         items = await _jsEngine!.executeCode(code);
       }
 
-      // 智能提取选集列表 (仅当符合选集控件或显式媒体流时才提取，杜绝将搜索输入框、设置项等误识别为剧集)
-      final eps = <Map<String, String>>[];
+      // 智能提取选集列表 (使用 EpisodeCluster 局域聚集与多线路聚合)
+      final List<RuleItem> rawEpItems = [];
       for (final it in items) {
-        if (it.colType == ArticleColType.flexButton || it.colType == ArticleColType.scrollButton) {
+        if (EpisodeCluster.isPlayableEpisode(it)) {
           final t = HikerRichText.getPlainText(it.title).trim();
           if (t.isNotEmpty &&
               t != '搜索' &&
@@ -182,12 +183,21 @@ class _DetailPageState extends State<DetailPage> {
               t != '清空' &&
               t != '刷新' &&
               t != '设置') {
-            eps.add({
-              'title': t,
-              'url': it.url ?? '',
-            });
+            rawEpItems.add(it);
           }
         }
+      }
+
+      final clustered = EpisodeCluster.aggregateAndCollapseEpisodes(rawEpItems);
+      final eps = <Map<String, String>>[];
+      for (final c in clustered) {
+        eps.add({
+          'title': c.displayTitle,
+          'url': c.primaryUrl,
+          'backupSources': jsonEncode(
+            c.backupSources.map((b) => {'title': b.title, 'url': b.url ?? ''}).toList(),
+          ),
+        });
       }
 
       // 仅当父条目明确为流媒体直链且具有影视卡片特征时，才兜底单集
@@ -314,6 +324,7 @@ class _DetailPageState extends State<DetailPage> {
           }
         },
         onPlayVideo: (playUrl, playTitle) => _navigateToMedia(url: playUrl, title: playTitle, index: index),
+        currentUrl: widget.targetUrl,
       );
       return;
     }
@@ -638,8 +649,6 @@ class _DetailPageState extends State<DetailPage> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-
     return Scaffold(
       appBar: AppBar(
         title: Text(_pageTitle ?? widget.item.title, maxLines: 1, overflow: TextOverflow.ellipsis),
@@ -843,44 +852,53 @@ class _DetailPageState extends State<DetailPage> {
             const Divider(height: 36),
           ],
 
-          // 3. 其它相关条目/动态渲染项
-          ..._detailItems
-              .where((it) =>
-                  it.colType != ArticleColType.flexButton &&
-                  it.colType != ArticleColType.scrollButton)
-              .map((it) {
-            return Padding(
-              padding: const EdgeInsets.only(bottom: 8),
-              child: ColTypeResolver.buildItemWidget(
-                context: context,
-                item: it,
-                onTap: () {
-                  HikerActionDispatcher.dispatchClick(
-                    context: context,
-                    item: it,
-                    rule: widget.rule,
-                    onVarChanged: (k, v) => AppDatabase.instance.putVar(k, v),
-                    onRefresh: _loadDetail,
-                    onUpdateItems: (items) {
-                      if (mounted) {
-                        setState(() {
-                          _detailItems = items;
-                        });
-                      }
-                    },
-                    onUiAction: (action) {
-                      if (mounted) {
-                        setState(() {
-                          _detailItems = HikerUiActions.applyActions(_detailItems, [action]);
-                        });
-                      }
-                    },
-                    onPlayVideo: (url, title) => _navigateToMedia(url: url, title: title),
-                  );
-                },
-              ),
-            );
-          }),
+          // 3. 其它相关推荐与动态项 (严格遵循 60 栅格流体排版，杜绝单列粗暴拉伸)
+          Builder(
+            builder: (ctx) {
+              final remainingItems = _detailItems
+                  .where((it) =>
+                      it.colType != ArticleColType.flexButton &&
+                      it.colType != ArticleColType.scrollButton)
+                  .toList();
+              if (remainingItems.isEmpty) return const SizedBox.shrink();
+
+              return StaggeredGrid.count(
+                crossAxisCount: 60,
+                mainAxisSpacing: 8,
+                crossAxisSpacing: 8,
+                children: ColTypeResolver.buildFlowTiles(
+                  context: context,
+                  items: remainingItems,
+                  onItemTap: (it) {
+                    HikerActionDispatcher.dispatchClick(
+                      context: context,
+                      item: it,
+                      rule: widget.rule,
+                      onVarChanged: (k, v) => AppDatabase.instance.putVar(k, v),
+                      onRefresh: _loadDetail,
+                      onUpdateItems: (items) {
+                        if (mounted) {
+                          setState(() {
+                            _detailItems = items;
+                          });
+                        }
+                      },
+                      onUiAction: (action) {
+                        if (mounted) {
+                          setState(() {
+                            _detailItems = HikerUiActions.applyActions(_detailItems, [action]);
+                          });
+                        }
+                      },
+                      onPlayVideo: (url, title) => _navigateToMedia(url: url, title: title),
+                      currentUrl: widget.targetUrl,
+                    );
+                  },
+                  onPlayMedia: (streamUrl) => _navigateToMedia(url: streamUrl, title: widget.item.title),
+                ),
+              );
+            },
+          ),
         ],
       );
     }
@@ -915,6 +933,7 @@ class _DetailPageState extends State<DetailPage> {
                   }
                 },
                 onPlayVideo: (url, title) => _navigateToMedia(url: url, title: title),
+                currentUrl: widget.targetUrl,
               );
             },
             onPlayMedia: (streamUrl) => _navigateToMedia(url: streamUrl, title: widget.item.title),

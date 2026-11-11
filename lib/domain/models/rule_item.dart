@@ -10,6 +10,13 @@ class RuleItem {
   final String? content;
   final Map<String, dynamic> extra;
   final String? input;
+  final double? customHeight;
+  final double? customAspectRatio;
+  final bool isBlur;
+
+  /// 向后兼容海阔多别名字段
+  String? get picUrl => img;
+  String? get pic => img;
 
   RuleItem({
     required this.title,
@@ -20,24 +27,115 @@ class RuleItem {
     this.content,
     this.extra = const {},
     this.input,
+    this.customHeight,
+    this.customAspectRatio,
+    this.isBlur = false,
   });
 
   factory RuleItem.fromJson(Map<String, dynamic> json) {
     final rawColType = json['col_type']?.toString();
     final colType = ArticleColType.fromString(rawColType);
 
+    // 解析海阔复合尺寸与视觉修饰属性 (例如 movie_3{height: 120}、pic_1{16:9}、movie_3{0.5})
+    double? customHeight;
+    double? customAspectRatio;
+    bool isBlur = false;
+
+    if (rawColType != null && rawColType.isNotEmpty) {
+      final lower = rawColType.toLowerCase();
+      if (lower.contains('blur')) {
+        isBlur = true;
+      }
+
+      final heightMatch = RegExp(r'height\s*:\s*([0-9.]+)').firstMatch(lower);
+      if (heightMatch != null) {
+        customHeight = double.tryParse(heightMatch.group(1)!);
+      }
+
+      final ratioColonMatch = RegExp(r'\{([0-9.]+)\s*:\s*([0-9.]+)\}').firstMatch(lower);
+      if (ratioColonMatch != null) {
+        final w = double.tryParse(ratioColonMatch.group(1)!);
+        final h = double.tryParse(ratioColonMatch.group(2)!);
+        if (w != null && h != null && h > 0) {
+          customAspectRatio = w / h;
+        }
+      } else {
+        final singleRatioMatch = RegExp(r'\{([0-9.]+)\}').firstMatch(lower);
+        if (singleRatioMatch != null) {
+          customAspectRatio = double.tryParse(singleRatioMatch.group(1)!);
+        }
+      }
+    }
+
+    if (json['extra'] is Map) {
+      final extraMap = json['extra'] as Map;
+      if (extraMap['isBlur'] == true || extraMap['blur'] == true) {
+        isBlur = true;
+      }
+      if (extraMap['height'] != null && customHeight == null) {
+        customHeight = double.tryParse(extraMap['height'].toString());
+      }
+      if (extraMap['aspectRatio'] != null && customAspectRatio == null) {
+        customAspectRatio = double.tryParse(extraMap['aspectRatio'].toString());
+      }
+    }
+
     // 提取可能的图片字段 (海阔规则可能使用 pic, pic_url, img, picture, cover)
     final image = json['pic'] ?? json['pic_url'] ?? json['img'] ?? json['picture'] ?? json['cover'];
+
+    // 刚性防御：反解未序列化的 HikerUrlBuilder 或 Map 结构
+    String? finalUrl;
+    final rawUrl = json['url'];
+    if (rawUrl is Map) {
+      final base = rawUrl['url']?.toString() ?? '';
+      final actions = rawUrl['actions'] as List?;
+      if (actions != null && actions.isNotEmpty) {
+        final sb = StringBuffer(base);
+        for (final act in actions) {
+          if (act is List && act.length >= 2) {
+            final type = act[0]?.toString();
+            final code = act[1]?.toString();
+            if (type == 'lazyRule') {
+              sb.write('@lazyRule=$code');
+            } else if (type == 'rule') {
+              sb.write('@rule=$code');
+            } else if (type != null && code != null) {
+              sb.write('@$type=$code');
+            }
+          }
+        }
+        finalUrl = sb.toString();
+      } else {
+        finalUrl = base.isNotEmpty ? base : null;
+      }
+    } else if (rawUrl is String) {
+      final trimmed = rawUrl.trim();
+      if (trimmed.startsWith('{__hikerUrl:') || trimmed.startsWith('{"__hikerUrl":')) {
+        final lazyMatch = RegExp(r'\[(?:lazyRule|rule),\s*([^\]]+)\]').firstMatch(trimmed);
+        final baseMatch = RegExp(r'url:\s*([^,\s}]+)').firstMatch(trimmed);
+        final base = baseMatch?.group(1) ?? '';
+        if (lazyMatch != null) {
+          finalUrl = '$base@lazyRule=${lazyMatch.group(1)}';
+        } else {
+          finalUrl = base.isNotEmpty ? base : null;
+        }
+      } else {
+        finalUrl = trimmed.isNotEmpty ? trimmed : null;
+      }
+    }
 
     return RuleItem(
       title: (json['title'] ?? '').toString(),
       desc: json['desc']?.toString(),
       img: image?.toString(),
-      url: json['url']?.toString(),
+      url: finalUrl,
       colType: colType,
       content: json['content']?.toString(),
       extra: json['extra'] is Map ? Map<String, dynamic>.from(json['extra']) : {},
       input: json['input']?.toString(),
+      customHeight: customHeight,
+      customAspectRatio: customAspectRatio,
+      isBlur: isBlur,
     );
   }
 
@@ -51,6 +149,9 @@ class RuleItem {
       if (content != null) 'content': content,
       if (extra.isNotEmpty) 'extra': extra,
       if (input != null) 'input': input,
+      if (customHeight != null) 'custom_height': customHeight,
+      if (customAspectRatio != null) 'custom_aspect_ratio': customAspectRatio,
+      if (isBlur) 'is_blur': isBlur,
     };
   }
 
@@ -63,6 +164,9 @@ class RuleItem {
     String? content,
     Map<String, dynamic>? extra,
     String? input,
+    double? customHeight,
+    double? customAspectRatio,
+    bool? isBlur,
   }) {
     return RuleItem(
       title: title ?? this.title,
@@ -73,6 +177,9 @@ class RuleItem {
       content: content ?? this.content,
       extra: extra ?? this.extra,
       input: input ?? this.input,
+      customHeight: customHeight ?? this.customHeight,
+      customAspectRatio: customAspectRatio ?? this.customAspectRatio,
+      isBlur: isBlur ?? this.isBlur,
     );
   }
 }

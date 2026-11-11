@@ -30,8 +30,8 @@ class HikerUiAction {
 class HikerUiActions {
   /// 获取条目的唯一标识 ID (优先 extra.id，其次 url，其次 title)
   static String getItemId(RuleItem item) {
-    if (item.extra != null && item.extra!['id'] != null) {
-      return item.extra!['id'].toString();
+    if (item.extra['id'] != null) {
+      return item.extra['id'].toString();
     }
     if (item.url != null && item.url!.isNotEmpty && item.url != 'hiker://empty') {
       return item.url!;
@@ -56,7 +56,7 @@ class HikerUiActions {
       if (act.action == 'deleteItemByCls' && act.cls != null) {
         final targetCls = act.cls!;
         next.removeWhere((it) {
-          final itemCls = it.extra?['cls']?.toString() ?? '';
+          final itemCls = it.extra['cls']?.toString() ?? '';
           return itemCls == targetCls || itemCls.split(' ').contains(targetCls);
         });
         continue;

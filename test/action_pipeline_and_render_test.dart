@@ -169,4 +169,85 @@ void main() {
       engine.dispose();
     });
   });
+
+  group('海阔输入框 (ArticleColType.input) 与纯 JS 脚本协议执行测试', () {
+    test(r'纯 JS 闭包代码与 $.toString 生成的自执行函数能被正确解析为 eval 脚本动作', () {
+      const closureScript = r'''(() => {
+        input = input.trim();
+        if ($.require("alitest").test(input)) {
+            clearMyVar("s");
+            return "hiker://page/aliyun?page=fypage&realurl=" + encodeURIComponent(input) + "&sharePwd=";
+        }
+        putMyVar("s", input);
+        refreshPage();
+        return "hiker://empty";
+      })()''';
+
+      final scriptAct = HikerActionParser.parseScriptAction(closureScript);
+      expect(scriptAct, isNotNull);
+      expect(scriptAct!.marker, equals('eval'));
+      expect(scriptAct.code, contains('putMyVar("s", input)'));
+      expect(scriptAct.baseUrl, equals('hiker://empty'));
+    });
+
+    test('以 js: 或 JS 语法关键字开头的独立代码片段均被识别为 eval 脚本', () {
+      const code1 = 'js:putMyVar("test", 123); refreshPage(); return "hiker://empty";';
+      final act1 = HikerActionParser.parseScriptAction(code1);
+      expect(act1, isNotNull);
+      expect(act1!.marker, equals('eval'));
+      expect(act1.code, equals('putMyVar("test", 123); refreshPage(); return "hiker://empty";'));
+
+      const code2 = 'var a = 1; let b = 2; refreshPage();';
+      final act2 = HikerActionParser.parseScriptAction(code2);
+      expect(act2, isNotNull);
+      expect(act2!.marker, equals('eval'));
+      expect(act2.code, equals(code2));
+    });
+
+    test('沙箱执行纯 eval 闭包脚本并正确透传 input 变量', () async {
+      final rule = HikerRule(
+        id: 'test_rule_search',
+        title: '云盘君.简测试',
+        url: 'hiker://empty##fypage',
+        findRule: 'js:[]',
+      );
+      final engine = HikerJsEngine(rule: rule);
+
+      bool refreshCalled = false;
+      engine.onRefresh = () {
+        refreshCalled = true;
+      };
+
+      String savedKey = '';
+      String savedVal = '';
+      engine.onVarChanged = (k, v) {
+        savedKey = k;
+        savedVal = v;
+      };
+
+      // 模拟用户在输入框输入 "凡人修仙传"
+      const userInput = '  凡人修仙传  ';
+      await engine.initSandbox(
+        currentUrl: 'hiker://empty',
+        page: 1,
+        input: userInput,
+      );
+
+      const searchScript = '''(() => {
+        input = input.trim();
+        putMyVar("s", input);
+        refreshPage();
+        return "hiker://empty";
+      })()''';
+
+      final res = await engine.executeCode('js:$searchScript');
+
+      expect(refreshCalled, isTrue);
+      expect(savedKey, equals('云盘君.简测试@s'));
+      expect(savedVal, equals('凡人修仙传'));
+      expect(res.isEmpty, isTrue);
+
+      engine.dispose();
+    });
+  });
 }
