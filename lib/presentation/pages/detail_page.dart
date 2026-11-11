@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:cached_network_image/cached_network_image.dart';
+import 'package:flutter_staggered_grid_view/flutter_staggered_grid_view.dart';
 import '../../domain/models/rule.dart';
 import '../../domain/models/rule_item.dart';
 import '../../domain/models/col_type.dart';
@@ -11,6 +12,7 @@ import '../../core/download/download_service.dart';
 import '../../core/player/audio_service.dart';
 import '../components/col_type_resolver.dart';
 import '../components/hiker_rich_text.dart';
+import '../components/hiker_embedded_webview.dart';
 import '../../core/browser/hiker_browser_service.dart';
 import '../components/tv_focusable_card.dart';
 import 'downloads_page.dart';
@@ -19,8 +21,6 @@ import 'comic_reader_page.dart';
 import 'audio_stage_page.dart';
 import 'dart:convert';
 import 'txt_reader_page.dart';
-import '../../core/engine/series_analyzer.dart';
-import '../../core/engine/episode_cluster.dart';
 
 /// 移动端沉浸式影视二级详情页 (选集矩阵 + 收藏夹 + 换线切换)
 class DetailPage extends StatefulWidget {
@@ -92,15 +92,26 @@ class _DetailPageState extends State<DetailPage> {
       _errorMessage = null;
     });
 
+    bool hasReceivedUiAction = false;
     _jsEngine?.dispose();
     _jsEngine = HikerJsEngine(rule: widget.rule);
-      _jsEngine!.onUiAction = (action) {
-        if (mounted) {
-          setState(() {
-            _detailItems = HikerUiActions.applyActions(_detailItems, [action]);
-          });
-        }
-      };
+    _jsEngine!.onInitialResult = (initialItems) {
+      if (mounted) {
+        setState(() {
+          _detailItems = initialItems;
+          _isLoading = false;
+        });
+      }
+    };
+    _jsEngine!.onUiAction = (action) {
+      hasReceivedUiAction = true;
+      if (mounted) {
+        setState(() {
+          _detailItems = HikerUiActions.applyActions(_detailItems, [action]);
+          _isLoading = false;
+        });
+      }
+    };
 
     try {
       await _jsEngine!.initSandbox(
@@ -158,20 +169,34 @@ class _DetailPageState extends State<DetailPage> {
         items = await _jsEngine!.executeCode(code);
       }
 
-      // 提取选集列表 (flex_button, scroll_button, 或直链)
+      // 智能提取选集列表 (仅当符合选集控件或显式媒体流时才提取，杜绝将搜索输入框、设置项等误识别为剧集)
       final eps = <Map<String, String>>[];
       for (final it in items) {
-        if (it.colType == ArticleColType.flexButton ||
-            it.colType == ArticleColType.scrollButton ||
-            (it.url != null && it.url!.isNotEmpty && it.url != 'hiker://empty')) {
-          eps.add({
-            'title': HikerRichText.getPlainText(it.title).trim(),
-            'url': it.url ?? '',
-          });
+        if (it.colType == ArticleColType.flexButton || it.colType == ArticleColType.scrollButton) {
+          final t = HikerRichText.getPlainText(it.title).trim();
+          if (t.isNotEmpty &&
+              t != '搜索' &&
+              t != '确定' &&
+              t != '提交' &&
+              t != '重置' &&
+              t != '清空' &&
+              t != '刷新' &&
+              t != '设置') {
+            eps.add({
+              'title': t,
+              'url': it.url ?? '',
+            });
+          }
         }
       }
 
-      if (eps.isEmpty && widget.item.url != null && widget.item.url!.isNotEmpty && widget.item.url != 'hiker://empty') {
+      // 仅当父条目明确为流媒体直链且具有影视卡片特征时，才兜底单集
+      final hasDirectMedia = widget.item.url != null &&
+          (widget.item.url!.contains('.m3u8') ||
+           widget.item.url!.contains('.mp4') ||
+           widget.item.url!.contains('#isVideo=true#') ||
+           widget.item.url!.startsWith('video://'));
+      if (eps.isEmpty && hasDirectMedia) {
         eps.add({
           'title': HikerRichText.getPlainText(widget.item.title).trim().isNotEmpty
               ? HikerRichText.getPlainText(widget.item.title).trim()
@@ -184,7 +209,9 @@ class _DetailPageState extends State<DetailPage> {
         if (dynamicTitle != null && dynamicTitle.isNotEmpty) {
           _pageTitle = dynamicTitle;
         }
-        _detailItems = items.isNotEmpty ? items : [widget.item];
+        if (!hasReceivedUiAction || _detailItems.isEmpty) {
+          _detailItems = items.isNotEmpty ? items : [widget.item];
+        }
         _episodes = eps;
         _isLoading = false;
       });
@@ -194,6 +221,36 @@ class _DetailPageState extends State<DetailPage> {
         _isLoading = false;
       });
     }
+  }
+
+  bool get _isSeriesDetailMode {
+    // 1. 如果包含输入框组件，绝对不是影视详情选集页
+    if (_detailItems.any((it) => it.colType == ArticleColType.input)) {
+      return false;
+    }
+
+    final rawTitle = HikerRichText.getPlainText(_pageTitle ?? widget.item.title).trim();
+    // 2. 如果页面标题为明显非影视功能页
+    if (rawTitle == '搜索' || rawTitle.contains('设置') || rawTitle.contains('管理') || rawTitle == '我的') {
+      return false;
+    }
+
+    // 3. 统计选集：必须有选集
+    if (_episodes.isEmpty) return false;
+
+    // 4. 如果只有 1 个 episode，但它的标题叫"搜索"、"确定"、"提交"、"设置"或"立即播放"，且无封面图，绝不是剧集
+    if (_episodes.length == 1) {
+      final epTitle = _episodes.first['title'] ?? '';
+      if (epTitle == '搜索' || epTitle == '立即播放' || epTitle == '提交' || epTitle == '确定') {
+        return false;
+      }
+      final hasCover = widget.item.img != null &&
+          widget.item.img!.isNotEmpty &&
+          !widget.item.img!.startsWith('hiker://');
+      return hasCover;
+    }
+
+    return true;
   }
 
   bool get _isComic {
@@ -477,7 +534,7 @@ class _DetailPageState extends State<DetailPage> {
                                 ),
                               ),
                               child: Text(
-                                ep['title'] ?? '${idx + 1}',
+                                HikerRichText.getPlainText(ep['title'] ?? '${idx + 1}'),
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                                 style: TextStyle(
@@ -645,141 +702,230 @@ class _DetailPageState extends State<DetailPage> {
           ? const Center(child: CircularProgressIndicator())
           : _errorMessage != null
               ? Center(child: Text('详情加载失败: $_errorMessage'))
-              : ListView(
-                  padding: const EdgeInsets.all(16),
+              : _buildDetailContent(context),
+    );
+  }
+
+  Widget _buildDetailContent(BuildContext context) {
+    final theme = Theme.of(context);
+
+    // 网页型子页面/二级页面对齐：若返回单条 x5_webview_single 或声明 float，直接以沉浸式内嵌容器渲染
+    final isSingleWebview = _detailItems.length == 1 &&
+        _detailItems.first.colType == ArticleColType.x5WebviewSingle;
+    final isFloatWebview = _detailItems.any((it) =>
+        it.colType == ArticleColType.x5WebviewSingle &&
+        (it.desc?.contains('float') ?? false));
+    final isItemWebview =
+        widget.item.colType == ArticleColType.x5WebviewSingle;
+
+    if (isSingleWebview || isFloatWebview || isItemWebview) {
+      final webItem = isSingleWebview
+          ? _detailItems.first
+          : (_detailItems.firstWhere(
+              (it) => it.colType == ArticleColType.x5WebviewSingle,
+              orElse: () => widget.item,
+            ));
+      final targetWebUrl = (webItem.url ?? widget.targetUrl).trim();
+      if (targetWebUrl.startsWith('http://') ||
+          targetWebUrl.startsWith('https://')) {
+        return HikerEmbeddedWebview(
+          url: targetWebUrl,
+          ruleTitle: _pageTitle ?? widget.item.title,
+          extra: webItem.extra,
+          onMediaDetected: (streamUrl) => _navigateToMedia(
+            url: streamUrl,
+            title: _pageTitle ?? widget.item.title,
+          ),
+        );
+      }
+    }
+
+    if (_isSeriesDetailMode) {
+      return ListView(
+        padding: const EdgeInsets.all(16),
+        children: [
+          // 1. 顶部剧集 Hero 海报与操作横幅
+          _buildHeroHeader(context),
+          const SizedBox(height: 20),
+
+          // 2. 选集矩阵 (如果解析出剧集)
+          if (_episodes.isNotEmpty) ...[
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Row(
                   children: [
-                    // 1. 顶部剧集 Hero 海报与操作横幅
-                    _buildHeroHeader(context),
-                    const SizedBox(height: 20),
-
-                    // 2. 选集矩阵 (如果解析出剧集)
-                    if (_episodes.isNotEmpty) ...[
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          Row(
-                            children: [
-                              Icon(
-                                _isNovel
-                                    ? Icons.menu_book
-                                    : (_isComic
-                                        ? Icons.auto_stories
-                                        : (_isAudio
-                                            ? Icons.queue_music
-                                            : Icons.playlist_play)),
-                                color: Colors.indigo,
-                                size: 24,
-                              ),
-                              const SizedBox(width: 8),
-                              Text(
-                                _isNovel
-                                    ? '章节目录 (共 ${_episodes.length} 章)'
-                                    : (_isComic
-                                        ? '选集话数 (共 ${_episodes.length} 话)'
-                                        : (_isAudio
-                                            ? '曲目列表 (共 ${_episodes.length} 首)'
-                                            : '选集播放 (共 ${_episodes.length} 集)')),
-                                style: const TextStyle(
-                                    fontSize: 17, fontWeight: FontWeight.bold),
-                              ),
-                            ],
-                          ),
-                          TextButton.icon(
-                            style: TextButton.styleFrom(
-                              visualDensity: VisualDensity.compact,
-                              padding: const EdgeInsets.symmetric(horizontal: 8),
-                            ),
-                            icon: const Icon(Icons.download_rounded, size: 18),
-                            label: const Text('离线缓存'),
-                            onPressed: _openBatchDownloadSheet,
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 12),
-                      GridView.builder(
-                        shrinkWrap: true,
-                        physics: const NeverScrollableScrollPhysics(),
-                        gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                          crossAxisCount: 4,
-                          mainAxisSpacing: 10,
-                          crossAxisSpacing: 10,
-                          childAspectRatio: 2.2,
-                        ),
-                        itemCount: _episodes.length,
-                        itemBuilder: (ctx, idx) {
-                          final ep = _episodes[idx];
-                          return TvFocusable(
-                            onTap: () => _navigateToMedia(
-                              url: ep['url']!,
-                              title: '${widget.item.title} - ${ep['title']}',
-                              index: idx,
-                            ),
-                            child: Container(
-                              alignment: Alignment.center,
-                              decoration: BoxDecoration(
-                                color: theme.colorScheme.primaryContainer.withOpacity(0.5),
-                                borderRadius: BorderRadius.circular(10),
-                                border: Border.all(
-                                  color: theme.colorScheme.primary.withOpacity(0.2),
-                                ),
-                              ),
-                              child: Text(
-                                ep['title'] ?? '${idx + 1}',
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  fontSize: 13,
-                                  fontWeight: FontWeight.w600,
-                                  color: theme.colorScheme.primary,
-                                ),
-                              ),
-                            ),
-                          );
-                        },
-                      ),
-                      const Divider(height: 36),
-                    ],
-
-                    // 3. 其它相关条目/动态渲染项
-                    ..._detailItems
-                        .where((it) =>
-                            it.colType != ArticleColType.flexButton &&
-                            it.colType != ArticleColType.scrollButton)
-                        .map((it) {
-                      return Padding(
-                        padding: const EdgeInsets.only(bottom: 8),
-                        child: ColTypeResolver.buildItemWidget(
-                          context: context,
-                          item: it,
-                          onTap: () {
-                            HikerActionDispatcher.dispatchClick(
-                              context: context,
-                              item: it,
-                              rule: widget.rule,
-                              onVarChanged: (k, v) => AppDatabase.instance.putVar(k, v),
-                              onRefresh: _loadDetail,
-                              onUpdateItems: (items) {
-                                if (mounted) {
-                                  setState(() {
-                                    _detailItems = items;
-                                  });
-                                }
-                              },
-                              onUiAction: (action) {
-                                if (mounted) {
-                                  setState(() {
-                                    _detailItems = HikerUiActions.applyActions(_detailItems, [action]);
-                                  });
-                                }
-                              },
-                              onPlayVideo: (url, title) => _navigateToMedia(url: url, title: title),
-                            );
-                          },
-                        ),
-                      );
-                    }),
+                    Icon(
+                      _isNovel
+                          ? Icons.menu_book
+                          : (_isComic
+                              ? Icons.auto_stories
+                              : (_isAudio
+                                  ? Icons.queue_music
+                                  : Icons.playlist_play)),
+                      color: Colors.indigo,
+                      size: 24,
+                    ),
+                    const SizedBox(width: 8),
+                    Text(
+                      _isNovel
+                          ? '章节目录 (共 ${_episodes.length} 章)'
+                          : (_isComic
+                              ? '选集话数 (共 ${_episodes.length} 话)'
+                              : (_isAudio
+                                  ? '曲目列表 (共 ${_episodes.length} 首)'
+                                  : '选集播放 (共 ${_episodes.length} 集)')),
+                      style: const TextStyle(
+                          fontSize: 17, fontWeight: FontWeight.bold),
+                    ),
                   ],
                 ),
+                TextButton.icon(
+                  style: TextButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                    padding: const EdgeInsets.symmetric(horizontal: 8),
+                  ),
+                  icon: const Icon(Icons.download_rounded, size: 18),
+                  label: const Text('离线缓存'),
+                  onPressed: _openBatchDownloadSheet,
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            GridView.builder(
+              shrinkWrap: true,
+              physics: const NeverScrollableScrollPhysics(),
+              gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                crossAxisCount: 4,
+                mainAxisSpacing: 10,
+                crossAxisSpacing: 10,
+                childAspectRatio: 2.2,
+              ),
+              itemCount: _episodes.length,
+              itemBuilder: (ctx, idx) {
+                final ep = _episodes[idx];
+                final epTitle = ep['title'] ?? '${idx + 1}';
+                final cleanTitle = HikerRichText.getPlainText(epTitle);
+                final isHighlighted = HikerRichText.isHighlighted(epTitle);
+                return TvFocusable(
+                  onTap: () => _navigateToMedia(
+                    url: ep['url']!,
+                    title: '${widget.item.title} - $cleanTitle',
+                    index: idx,
+                  ),
+                  child: Container(
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(
+                      color: isHighlighted
+                          ? theme.colorScheme.primary
+                          : theme.colorScheme.primaryContainer.withOpacity(0.5),
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(
+                        color: isHighlighted
+                            ? theme.colorScheme.primary
+                            : theme.colorScheme.primary.withOpacity(0.2),
+                      ),
+                    ),
+                    child: Text(
+                      cleanTitle,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                        color: isHighlighted ? Colors.white : theme.colorScheme.primary,
+                      ),
+                    ),
+                  ),
+                );
+              },
+            ),
+            const Divider(height: 36),
+          ],
+
+          // 3. 其它相关条目/动态渲染项
+          ..._detailItems
+              .where((it) =>
+                  it.colType != ArticleColType.flexButton &&
+                  it.colType != ArticleColType.scrollButton)
+              .map((it) {
+            return Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: ColTypeResolver.buildItemWidget(
+                context: context,
+                item: it,
+                onTap: () {
+                  HikerActionDispatcher.dispatchClick(
+                    context: context,
+                    item: it,
+                    rule: widget.rule,
+                    onVarChanged: (k, v) => AppDatabase.instance.putVar(k, v),
+                    onRefresh: _loadDetail,
+                    onUpdateItems: (items) {
+                      if (mounted) {
+                        setState(() {
+                          _detailItems = items;
+                        });
+                      }
+                    },
+                    onUiAction: (action) {
+                      if (mounted) {
+                        setState(() {
+                          _detailItems = HikerUiActions.applyActions(_detailItems, [action]);
+                        });
+                      }
+                    },
+                    onPlayVideo: (url, title) => _navigateToMedia(url: url, title: title),
+                  );
+                },
+              ),
+            );
+          }),
+        ],
+      );
+    }
+
+    return RefreshIndicator(
+      onRefresh: _loadDetail,
+      child: SingleChildScrollView(
+        physics: const AlwaysScrollableScrollPhysics(),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+        child: StaggeredGrid.count(
+          crossAxisCount: 60,
+          mainAxisSpacing: 8,
+          crossAxisSpacing: 8,
+          children: ColTypeResolver.buildFlowTiles(
+            context: context,
+            items: _detailItems,
+            onItemTap: (it) {
+              HikerActionDispatcher.dispatchClick(
+                context: context,
+                item: it,
+                rule: widget.rule,
+                onVarChanged: (k, v) => AppDatabase.instance.putVar(k, v),
+                onRefresh: _loadDetail,
+                onUpdateItems: (items) {
+                  if (mounted) setState(() => _detailItems = items);
+                },
+                onUiAction: (action) {
+                  if (mounted) {
+                    setState(() {
+                      _detailItems = HikerUiActions.applyActions(_detailItems, [action]);
+                    });
+                  }
+                },
+                onPlayVideo: (url, title) => _navigateToMedia(url: url, title: title),
+              );
+            },
+            onPlayMedia: (streamUrl) => _navigateToMedia(url: streamUrl, title: widget.item.title),
+          ),
+        ),
+      ),
+    );
+                          ),
+                        ),
+                      ),
+                    ),
     );
   }
 

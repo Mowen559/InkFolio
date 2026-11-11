@@ -9,8 +9,22 @@ import '../../domain/models/rule.dart';
 class AppDatabase {
   static final AppDatabase instance = AppDatabase._init();
   static Database? _database;
+  static bool _ffiInitialized = false;
 
   AppDatabase._init();
+
+  /// 桌面平台 (Windows / Linux / macOS) 确保装配 FFI 数据库驱动引擎
+  static void ensureFfiInitialized() {
+    if (Platform.isWindows || Platform.isLinux) {
+      if (!_ffiInitialized) {
+        try {
+          sqfliteFfiInit();
+          databaseFactory = databaseFactoryFfi;
+          _ffiInitialized = true;
+        } catch (_) {}
+      }
+    }
+  }
 
   Future<Database> get database async {
     if (_database != null && _database!.isOpen) return _database!;
@@ -19,34 +33,71 @@ class AppDatabase {
   }
 
   Future<Database> _initDB(String filePath) async {
-    // 桌面平台 (Windows / Linux / macOS) 自动装配 FFI 数据库驱动引擎 (仅在未初始化时装配一次，严防二次覆盖触发底层 FFI 崩溃)
-    if (Platform.isWindows || Platform.isLinux) {
-      if (databaseFactory != databaseFactoryFfi) {
-        sqfliteFfiInit();
-        databaseFactory = databaseFactoryFfi;
-      }
-    }
+    // 确保 FFI 引擎就绪
+    ensureFfiInitialized();
 
     final dbPath = await getDatabasesPath();
     final path = join(dbPath, filePath);
 
     return await openDatabase(
       path,
-      version: 6,
+      version: 7,
       onCreate: _createDB,
       onUpgrade: _onUpgrade,
       onOpen: (db) async {
+        await _ensureTableColumns(db);
         try {
-          await db.execute('ALTER TABLE hk_rules ADD COLUMN class_name TEXT');
-        } catch (_) {}
-        try {
-          await db.execute('ALTER TABLE hk_rules ADD COLUMN class_url TEXT');
-        } catch (_) {}
-        try {
-          await db.execute('ALTER TABLE hk_rules ADD COLUMN type TEXT');
+          await db.execute('''
+            CREATE TABLE IF NOT EXISTS hk_search_history (
+              keyword TEXT PRIMARY KEY,
+              search_time INTEGER
+            )
+          ''');
         } catch (_) {}
       },
     );
+  }
+
+  /// 自动对齐与自愈数据库表结构，确保任何缺失字段（如 type、class_name 等）无损补全
+  static Future<void> _ensureTableColumns(Database db) async {
+    try {
+      final List<Map<String, dynamic>> columns =
+          await db.rawQuery("PRAGMA table_info('hk_rules')");
+      final existingCols =
+          columns.map((c) => c['name']?.toString().toLowerCase()).toSet();
+
+      const expectedCols = {
+        'id': 'TEXT',
+        'title': 'TEXT',
+        'author': 'TEXT',
+        'version': 'TEXT',
+        'url': 'TEXT',
+        'col_type': 'TEXT',
+        'type': 'TEXT',
+        'class_name': 'TEXT',
+        'class_url': 'TEXT',
+        'find_rule': 'TEXT',
+        'search_url': 'TEXT',
+        'search_find': 'TEXT',
+        'detail_find_rule': 'TEXT',
+        'sdetail_find_rule': 'TEXT',
+        'preRule': 'TEXT',
+        'pages': 'TEXT',
+        'icon': 'TEXT',
+        'rule_group': "TEXT DEFAULT '默认'",
+        'ua': 'TEXT',
+        'source_json': 'TEXT',
+        'create_time': 'INTEGER',
+      };
+
+      for (final entry in expectedCols.entries) {
+        if (!existingCols.contains(entry.key.toLowerCase())) {
+          try {
+            await db.execute('ALTER TABLE hk_rules ADD COLUMN "${entry.key}" ${entry.value}');
+          } catch (_) {}
+        }
+      }
+    } catch (_) {}
   }
 
   Future _createDB(Database db, int version) async {
@@ -191,10 +242,13 @@ class AppDatabase {
         await db.execute('ALTER TABLE hk_rules ADD COLUMN type TEXT');
       } catch (_) {}
     }
+    if (oldVersion < 7) {
+      await _ensureTableColumns(db);
+    }
   }
 
   // ==========================================
-  // --- 1. 瑙勫垯 CRUD ---
+  // --- 1. 规则 CRUD ---
   // ==========================================
 
   Future<List<HikerRule>> getAllRules() async {
@@ -218,6 +272,9 @@ class AppDatabase {
 
   Future<int> insertOrUpdateRule(HikerRule rule) async {
     final db = await instance.database;
+    // 写入前主动进行字段健康检测与自愈，杜绝字段缺失异常
+    await _ensureTableColumns(db);
+
     final map = rule.toMap();
     map['create_time'] = DateTime.now().millisecondsSinceEpoch;
 
@@ -233,7 +290,7 @@ class AppDatabase {
       if (match != null) {
         final missingCol = match.group(1);
         try {
-          await db.execute('ALTER TABLE hk_rules ADD COLUMN ' + missingCol! + ' TEXT');
+          await db.execute('ALTER TABLE hk_rules ADD COLUMN "' + missingCol! + '" TEXT');
           return await db.insert(
             'hk_rules',
             map,
@@ -660,7 +717,7 @@ class AppDatabase {
     return null;
   }
 
-  /// 娓呴櫎鎸囧畾瑙勫垯鐨勫揩鐓х紦瀛?
+  /// 清除指定规则的快照缓存
   Future<void> clearRuleCache(String ruleTitle) async {
     final db = await instance.database;
     await db.delete(
@@ -668,5 +725,69 @@ class AppDatabase {
       where: 'rule_title = ?',
       whereArgs: [ruleTitle],
     );
+  }
+
+  // ==========================================
+  // --- 7. 搜索历史足迹持久化 ---
+  // ==========================================
+
+  Future<void> addSearchHistory(String keyword) async {
+    final clean = keyword.trim();
+    if (clean.isEmpty) return;
+    final db = await instance.database;
+    await db.insert(
+      'hk_search_history',
+      {
+        'keyword': clean,
+        'search_time': DateTime.now().millisecondsSinceEpoch,
+      },
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
+  }
+
+  Future<List<String>> getSearchHistory({int limit = 25}) async {
+    final db = await instance.database;
+    final res = await db.query(
+      'hk_search_history',
+      orderBy: 'search_time DESC',
+      limit: limit,
+    );
+    return res.map((e) => e['keyword'] as String).toList();
+  }
+
+  Future<void> clearSearchHistory() async {
+    final db = await instance.database;
+    await db.delete('hk_search_history');
+  }
+
+  Future<void> removeSearchHistory(String keyword) async {
+    final db = await instance.database;
+    await db.delete(
+      'hk_search_history',
+      where: 'keyword = ?',
+      whereArgs: [keyword],
+    );
+  }
+
+  // ==========================================
+  // --- 8. 视频断点续播查询 ---
+  // ==========================================
+
+  Future<int?> getPlaybackProgress(String videoUrl) async {
+    if (videoUrl.isEmpty) return null;
+    final db = await instance.database;
+    final res = await db.query(
+      'hk_history',
+      columns: ['progress', 'duration'],
+      where: 'video_url = ?',
+      whereArgs: [videoUrl],
+      orderBy: 'update_time DESC',
+      limit: 1,
+    );
+    if (res.isNotEmpty) {
+      final p = res.first['progress'] as int?;
+      if (p != null && p > 3) return p;
+    }
+    return null;
   }
 }
