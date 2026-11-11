@@ -922,11 +922,6 @@ class _DetailPageState extends State<DetailPage> {
         ),
       ),
     );
-                          ),
-                        ),
-                      ),
-                    ),
-    );
   }
 
   Widget _buildHeroHeader(BuildContext context) {
