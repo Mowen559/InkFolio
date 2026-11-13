@@ -203,6 +203,35 @@ class HikerActionDispatcher {
     required String currentUrl,
     String? currentHtml,
   }) async {
+    // 0. @rule= 动态二级子页面协议 (海阔规范核心：创建并导航进入独立二级子页面)
+    if (action.marker == 'rule') {
+      final targetTitle = item.title.isNotEmpty ? item.title : '动态页面';
+      final dynamicUrl = item.url ?? action.baseUrl;
+      if (onForwardSubpage != null) {
+        onForwardSubpage(item, targetTitle, dynamicUrl);
+        return;
+      }
+      final navFuture = Navigator.of(context).push<bool>(
+        MaterialPageRoute(
+          builder: (_) => SubpagePage(
+            rule: rule,
+            subpagePath: targetTitle,
+            initialTitle: targetTitle,
+            targetUrl: dynamicUrl,
+            inlineRule: action.code,
+            parentItem: item,
+            parentHtml: currentHtml,
+          ),
+        ),
+      );
+      navFuture.then((didRefresh) {
+        if (didRefresh == true) {
+          onRefresh();
+        }
+      });
+      return;
+    }
+
     // 1. input:// 交互协议
     if (action.marker == 'input') {
       final prompt = _extractInteractionPrompt(action.baseUrl, defaultPrompt: '请输入内容');

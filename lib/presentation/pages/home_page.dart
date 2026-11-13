@@ -1589,7 +1589,8 @@ setResult(d);
   Widget _buildErrorState() {
     final theme = Theme.of(context);
     return Center(
-      child: Padding(
+      child: SingleChildScrollView(
+        physics: const BouncingScrollPhysics(),
         padding: const EdgeInsets.all(28),
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -1616,15 +1617,16 @@ setResult(d);
               style: TextStyle(fontSize: 12, color: theme.hintColor),
             ),
             const SizedBox(height: 20),
-            Row(
-              mainAxisSize: MainAxisSize.min,
+            Wrap(
+              spacing: 12,
+              runSpacing: 8,
+              alignment: WrapAlignment.center,
               children: [
                 FilledButton.icon(
                   onPressed: () => _executeCurrentRule(forceRefresh: true),
                   icon: const Icon(Icons.refresh_rounded, size: 18),
                   label: const Text('重试'),
                 ),
-                const SizedBox(width: 12),
                 OutlinedButton(
                   onPressed: _showRulePickerSheet,
                   child: const Text('切换规则'),

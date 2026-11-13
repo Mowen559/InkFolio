@@ -125,9 +125,14 @@ class ColTypeResolver {
       case ArticleColType.pic1Card:
       case ArticleColType.cardPic1:
       case ArticleColType.pic1:
-      case ArticleColType.pic1Full:
-      case ArticleColType.pic1Center:
         return _buildBannerCard(context, item, onTap, onLongPress);
+
+      // --- 纯净单张全宽/居中图片 (pic_1_full, pic_1_center) ---
+      // 严格对齐海阔视界官方规范：纯粹渲染完整图片 (如验证码、规则海报)，杜绝强加影视推荐蒙层
+      case ArticleColType.pic1Full:
+        return _buildPic1Full(context, item, onTap, onLongPress: onLongPress, isCenter: false);
+      case ArticleColType.pic1Center:
+        return _buildPic1Full(context, item, onTap, onLongPress: onLongPress, isCenter: true);
 
       // --- 双列方卡 ---
       case ArticleColType.pic2Card:
@@ -744,6 +749,70 @@ class ColTypeResolver {
           ),
         ),
       ],
+    );
+  }
+
+  // =========================================================================
+  // --- 5.5 纯净单张全宽/居中图片 (pic_1_full, pic_1_center) ---
+  // =========================================================================
+  static Widget _buildPic1Full(
+    BuildContext context,
+    RuleItem item,
+    VoidCallback onTap, {
+    void Function(RuleItem)? onLongPress,
+    bool isCenter = false,
+  }) {
+    final imgUrl = item.img ?? '';
+    final hasTitle = item.title.trim().isNotEmpty;
+
+    Widget imageWidget = (imgUrl.isNotEmpty && !imgUrl.startsWith('hiker://'))
+        ? HikerImage(
+            imageUrl: imgUrl,
+            fit: isCenter ? BoxFit.contain : BoxFit.fitWidth,
+          )
+        : const SizedBox.shrink();
+
+    if (item.customHeight != null && item.customHeight! > 0) {
+      imageWidget = SizedBox(
+        height: item.customHeight,
+        width: double.infinity,
+        child: imageWidget,
+      );
+    } else if (item.customAspectRatio != null && item.customAspectRatio! > 0) {
+      imageWidget = AspectRatio(
+        aspectRatio: item.customAspectRatio!,
+        child: imageWidget,
+      );
+    }
+
+    return TvFocusable(
+      onTap: onTap,
+      onLongPress: onLongPress != null ? () => onLongPress(item) : null,
+      borderRadius: BorderRadius.circular(12),
+      scaleMultiplier: 1.01,
+      child: Container(
+        margin: const EdgeInsets.symmetric(vertical: 4),
+        alignment: isCenter ? Alignment.center : Alignment.centerLeft,
+        clipBehavior: Clip.antiAlias,
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(12),
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: isCenter ? CrossAxisAlignment.center : CrossAxisAlignment.start,
+          children: [
+            imageWidget,
+            if (hasTitle)
+              Padding(
+                padding: const EdgeInsets.only(top: 6, left: 4, right: 4),
+                child: HikerRichText(
+                  text: item.title,
+                  style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+                ),
+              ),
+          ],
+        ),
+      ),
     );
   }
 
@@ -1392,6 +1461,8 @@ class ColTypeResolver {
                   child: HikerRichText(
                     text: displayTitle,
                     textAlign: TextAlign.center,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
                     style: TextStyle(
                       fontSize: 14.5,
                       fontWeight: FontWeight.bold,
@@ -1840,11 +1911,17 @@ class _InteractiveInputWidgetState extends State<_InteractiveInputWidget> {
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
 
+    final bool isExplicitSearch = widget.item.title == '搜索' || (widget.item.desc?.contains('搜') == true);
+    final String defaultHint = isExplicitSearch ? '输入关键词搜索全网资源...' : '请输入内容...';
     final hintText = widget.item.desc?.isNotEmpty == true
         ? widget.item.desc!
         : (widget.item.title.isNotEmpty && widget.item.title != '搜索'
             ? widget.item.title
-            : '输入关键词搜索全网资源...');
+            : defaultHint);
+
+    final String actionText = widget.item.title.isNotEmpty && widget.item.title != '搜索'
+        ? widget.item.title
+        : (isExplicitSearch ? '搜索' : '确认');
 
     return Container(
       margin: const EdgeInsets.symmetric(vertical: 6, horizontal: 2),
@@ -1868,7 +1945,11 @@ class _InteractiveInputWidgetState extends State<_InteractiveInputWidget> {
       child: Row(
         children: [
           const SizedBox(width: 14),
-          Icon(Icons.search_rounded, size: 22, color: theme.colorScheme.primary),
+          Icon(
+            isExplicitSearch ? Icons.search_rounded : Icons.edit_note_rounded,
+            size: 22,
+            color: theme.colorScheme.primary,
+          ),
           const SizedBox(width: 10),
           Expanded(
             child: TextField(
@@ -1909,9 +1990,9 @@ class _InteractiveInputWidgetState extends State<_InteractiveInputWidget> {
                   borderRadius: BorderRadius.circular(12),
                 ),
               ),
-              child: const Text(
-                '搜索',
-                style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold),
+              child: Text(
+                actionText,
+                style: const TextStyle(fontSize: 13, fontWeight: FontWeight.bold),
               ),
             ),
           ),

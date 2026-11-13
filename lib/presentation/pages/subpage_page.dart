@@ -27,6 +27,7 @@ class SubpagePage extends StatefulWidget {
   final String? targetUrl;
   final RuleItem? parentItem;
   final String? parentHtml;
+  final String? inlineRule;
 
   const SubpagePage({
     super.key,
@@ -36,6 +37,7 @@ class SubpagePage extends StatefulWidget {
     this.targetUrl,
     this.parentItem,
     this.parentHtml,
+    this.inlineRule,
   });
 
   @override
@@ -106,6 +108,14 @@ class _SubpagePageState extends State<SubpagePage> {
         _executeSubpageRule();
       }
     };
+    _jsEngine!.onBack = (bool refresh) {
+      if (mounted) {
+        Navigator.of(context).pop(refresh);
+      }
+    };
+    _jsEngine!.onVarChanged = (k, v) {
+      AppDatabase.instance.putVar(k, v);
+    };
 
     await _executeSubpageRule(hasReceivedUiActionChecker: () => hasReceivedUiAction);
   }
@@ -122,9 +132,13 @@ class _SubpagePageState extends State<SubpagePage> {
         initialPageParams: _jsEngine!.pageParams,
       );
 
-      // 1. 查找子页面配置
-      final subPageInfo = _jsEngine!.getSubPage(widget.subpagePath);
+      // 1. 查找子页面配置 (优先支持动态内联代码 inlineRule)
       String code = '';
+      if (widget.inlineRule != null && widget.inlineRule!.trim().isNotEmpty) {
+        code = widget.inlineRule!.trim();
+      }
+
+      final subPageInfo = code.isEmpty ? _jsEngine!.getSubPage(widget.subpagePath) : null;
 
       if (subPageInfo != null) {
         if (subPageInfo['name'] != null && subPageInfo['name'].toString().isNotEmpty) {

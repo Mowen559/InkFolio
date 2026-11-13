@@ -1,0 +1,330 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+import 'package:flutter/foundation.dart';
+
+/// 海阔视界脱机自治本地媒体流防盗链代理服务器
+/// 核心解决：
+/// 1. 移动端/TV端本地播放器加载防盗链直链报 403 Forbidden 问题
+/// 2. DLNA 投屏智能电视无法携带自定义 Header（Referer/Cookie/UA）导致投屏黑屏问题
+/// 3. M3U8 播放列表内相对/绝对 TS 分片 URL 动态重写与 Header 递归继承
+class LocalMediaProxyService {
+  static final LocalMediaProxyService instance = LocalMediaProxyService._internal();
+  factory LocalMediaProxyService() => instance;
+  LocalMediaProxyService._internal();
+
+  HttpServer? _server;
+  int _port = 0;
+  bool _isStarting = false;
+
+  bool get isRunning => _server != null;
+  int get port => _port;
+
+  /// 启动本地流媒体代理服务器 (支持端口自适应与防占抢锁)
+  Future<int> start({int preferredPort = 19896}) async {
+    if (_server != null) return _port;
+    if (_isStarting) {
+      while (_isStarting) {
+        await Future.delayed(const Duration(milliseconds: 50));
+      }
+      return _port;
+    }
+
+    _isStarting = true;
+    try {
+      // 尝试绑定指定端口，若占用则动态分配任意可用端口
+      try {
+        _server = await HttpServer.bind(InternetAddress.anyIPv4, preferredPort);
+      } catch (_) {
+        _server = await HttpServer.bind(InternetAddress.anyIPv4, 0);
+      }
+
+      _port = _server!.port;
+      _server!.listen(_handleRequest, onError: (e) {
+        debugPrint('[LocalMediaProxy] 代理服务错误: $e');
+      });
+      debugPrint('[LocalMediaProxy] 本地防盗链流媒体代理服务就绪: 0.0.0.0:$_port');
+      return _port;
+    } finally {
+      _isStarting = false;
+    }
+  }
+
+  /// 停止代理服务
+  Future<void> stop() async {
+    if (_server != null) {
+      await _server!.close(force: true);
+      _server = null;
+      _port = 0;
+      debugPrint('[LocalMediaProxy] 代理服务已停止');
+    }
+  }
+
+  /// 获取本机非虚拟局域网 IPv4 地址 (用于 DLNA 大屏电视跨设备访问)
+  Future<String> getLanIp() async {
+    try {
+      final interfaces = await NetworkInterface.list(
+        includeLoopback: false,
+        type: InternetAddressType.IPv4,
+      );
+      for (final iface in interfaces) {
+        final name = iface.name.toLowerCase();
+        if (!name.contains('wsl') &&
+            !name.contains('docker') &&
+            !name.contains('vmware') &&
+            !name.contains('vbox') &&
+            !name.contains('virtual') &&
+            !name.contains('tap')) {
+          if (iface.addresses.isNotEmpty) {
+            return iface.addresses.first.address;
+          }
+        }
+      }
+      if (interfaces.isNotEmpty && interfaces.first.addresses.isNotEmpty) {
+        return interfaces.first.addresses.first.address;
+      }
+    } catch (_) {}
+    return '127.0.0.1';
+  }
+
+  /// 解析海阔 URL DSL 格式 (提取目标直链与防盗链 Headers)
+  /// 支持格式：
+  /// 1. url;{Referer@http://...&&User-Agent@...}
+  /// 2. url;{"Referer":"...","User-Agent":"..."}
+  /// 3. url@Referer=...&User-Agent=...
+  MapEntry<String, Map<String, String>> parseHikerUrl(String rawUrl) {
+    String cleanUrl = rawUrl.trim();
+    final Map<String, String> headers = {};
+
+    if (cleanUrl.contains(';{') && cleanUrl.endsWith('}')) {
+      final splitIdx = cleanUrl.indexOf(';{');
+      final target = cleanUrl.substring(0, splitIdx).trim();
+      final headerStr = cleanUrl.substring(splitIdx + 2, cleanUrl.length - 1).trim();
+
+      if (headerStr.contains('@')) {
+        // 海阔标准 Key@Value&&Key2@Value2 格式
+        final parts = headerStr.split('&&');
+        for (final p in parts) {
+          final atIdx = p.indexOf('@');
+          if (atIdx > 0) {
+            final k = p.substring(0, atIdx).trim();
+            final v = p.substring(atIdx + 1).trim();
+            headers[k] = v;
+          }
+        }
+      } else {
+        // 标准 JSON 格式
+        try {
+          final Map<String, dynamic> parsed = jsonDecode('{$headerStr}');
+          parsed.forEach((k, v) => headers[k] = v.toString());
+        } catch (_) {}
+      }
+      return MapEntry(target, headers);
+    }
+
+    if (cleanUrl.contains(';') && !cleanUrl.contains('://')) {
+      return MapEntry(cleanUrl, headers);
+    }
+
+    return MapEntry(cleanUrl, headers);
+  }
+
+  /// 构建防盗链代理 URL
+  /// [forLan]: true 时使用局域网 IP（供 DLNA 智能电视播放），false 时使用 127.0.0.1（本地播放器播放）
+  Future<String> buildProxyUrl(
+    String rawUrl, {
+    Map<String, String>? extraHeaders,
+    bool forLan = false,
+  }) async {
+    if (!isRunning) {
+      await start();
+    }
+
+    final parsed = parseHikerUrl(rawUrl);
+    final targetUrl = parsed.key;
+    final mergedHeaders = Map<String, String>.from(parsed.value);
+    if (extraHeaders != null) {
+      mergedHeaders.addAll(extraHeaders);
+    }
+
+    final host = forLan ? await getLanIp() : '127.0.0.1';
+    final queryParams = <String, String>{
+      'url': targetUrl,
+    };
+
+    if (mergedHeaders.isNotEmpty) {
+      queryParams['headers'] = jsonEncode(mergedHeaders);
+    }
+
+    final uri = Uri(
+      scheme: 'http',
+      host: host,
+      port: _port,
+      path: '/proxy',
+      queryParameters: queryParams,
+    );
+
+    return uri.toString();
+  }
+
+  /// 内部请求调度器
+  Future<void> _handleRequest(HttpRequest request) async {
+    try {
+      final path = request.uri.path;
+      if (path != '/proxy') {
+        request.response.statusCode = HttpStatus.notFound;
+        await request.response.close();
+        return;
+      }
+
+      final targetUrl = request.uri.queryParameters['url'];
+      if (targetUrl == null || targetUrl.isEmpty) {
+        request.response.statusCode = HttpStatus.badRequest;
+        request.response.write('Missing target url');
+        await request.response.close();
+        return;
+      }
+
+      // 提取待注入的自定义请求头
+      final Map<String, String> requestHeaders = {};
+      final rawHeaders = request.uri.queryParameters['headers'];
+      if (rawHeaders != null && rawHeaders.isNotEmpty) {
+        try {
+          final Map<String, dynamic> parsed = jsonDecode(rawHeaders);
+          parsed.forEach((k, v) => requestHeaders[k] = v.toString());
+        } catch (_) {}
+      }
+
+      final client = HttpClient();
+      // 允许自签名或有证书异常的媒体源
+      client.badCertificateCallback = (cert, host, port) => true;
+
+      final remoteReq = await client.getUrl(Uri.parse(targetUrl));
+
+      // 1. 注入防盗链 Headers
+      requestHeaders.forEach((k, v) {
+        remoteReq.headers.set(k, v);
+      });
+
+      // 默认 User-Agent 补齐
+      if (!requestHeaders.keys.any((k) => k.toLowerCase() == 'user-agent')) {
+        remoteReq.headers.set(
+          HttpHeaders.userAgentHeader,
+          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
+        );
+      }
+
+      // 2. 透传客户端的 Range 头 (支持视频秒拖、切片拉取与断点续传)
+      final clientRange = request.headers.value(HttpHeaders.rangeHeader);
+      if (clientRange != null) {
+        remoteReq.headers.set(HttpHeaders.rangeHeader, clientRange);
+      }
+
+      final remoteRes = await remoteReq.close();
+      final contentType = remoteRes.headers.contentType?.toString().toLowerCase() ?? '';
+      final isM3u8 = targetUrl.toLowerCase().contains('.m3u8') ||
+          contentType.contains('mpegurl') ||
+          contentType.contains('application/x-mpegurl');
+
+      if (isM3u8 && remoteRes.statusCode == HttpStatus.ok) {
+        // M3U8 播放列表深度解析与重写
+        final rawBody = await remoteRes.transform(utf8.decoder).join();
+        final rewrittenM3u8 = _rewriteM3u8(
+          m3u8Content: rawBody,
+          baseUrl: targetUrl,
+          proxyHost: request.headers.host ?? '127.0.0.1:$_port',
+          headersJson: rawHeaders,
+        );
+
+        request.response.statusCode = HttpStatus.ok;
+        request.response.headers.set(HttpHeaders.contentTypeHeader, 'application/vnd.apple.mpegurl; charset=utf-8');
+        request.response.headers.set(HttpHeaders.contentLengthHeader, utf8.encode(rewrittenM3u8).length.toString());
+        request.response.headers.set('Access-Control-Allow-Origin', '*');
+        request.response.headers.set('Access-Control-Allow-Headers', '*');
+        request.response.write(rewrittenM3u8);
+        await request.response.close();
+      } else {
+        // 普通媒体流 (TS / MP4 / 音频) 透明管道转发
+        request.response.statusCode = remoteRes.statusCode;
+
+        remoteRes.headers.forEach((name, values) {
+          final lowerName = name.toLowerCase();
+          // 跳过传输控制相关头部
+          if (lowerName != 'transfer-encoding' && lowerName != 'content-encoding') {
+            for (final v in values) {
+              request.response.headers.add(name, v);
+            }
+          }
+        });
+        request.response.headers.set('Access-Control-Allow-Origin', '*');
+        request.response.headers.set('Access-Control-Allow-Headers', '*');
+
+        await remoteRes.pipe(request.response);
+      }
+    } catch (e) {
+      try {
+        request.response.statusCode = HttpStatus.internalServerError;
+        request.response.write('Proxy error: $e');
+        await request.response.close();
+      } catch (_) {}
+    }
+  }
+
+  /// 动态重写 M3U8 内容中的所有分片与密钥 URI
+  String _rewriteM3u8({
+    required String m3u8Content,
+    required String baseUrl,
+    required String proxyHost,
+    String? headersJson,
+  }) {
+    final baseUri = Uri.parse(baseUrl);
+    final lines = m3u8Content.split('\n');
+    final sb = StringBuffer();
+
+    for (int i = 0; i < lines.length; i++) {
+      String line = lines[i].trim();
+      if (line.isEmpty) {
+        sb.write('\n');
+        continue;
+      }
+
+      if (line.startsWith('#EXT-X-KEY')) {
+        // 重写加密密钥 URI: #EXT-X-KEY:METHOD=AES-128,URI="key.php"
+        final uriMatch = RegExp(r'URI="([^"]+)"').firstMatch(line);
+        if (uriMatch != null) {
+          final rawKeyUri = uriMatch.group(1)!;
+          final resolvedKeyUri = baseUri.resolve(rawKeyUri).toString();
+          final proxyKeyUri = _buildSegmentProxyUrl(proxyHost, resolvedKeyUri, headersJson);
+          line = line.replaceFirst('URI="$rawKeyUri"', 'URI="$proxyKeyUri"');
+        }
+        sb.writeln(line);
+      } else if (!line.startsWith('#')) {
+        // 切片数据行 (TS / M4S / 绝对/相对 URL)
+        final resolvedTsUri = baseUri.resolve(line).toString();
+        final proxyTsUri = _buildSegmentProxyUrl(proxyHost, resolvedTsUri, headersJson);
+        sb.writeln(proxyTsUri);
+      } else {
+        sb.writeln(line);
+      }
+    }
+
+    return sb.toString();
+  }
+
+  /// 构建分片本地代理 URL
+  String _buildSegmentProxyUrl(String proxyHost, String segmentUrl, String? headersJson) {
+    final params = <String, String>{
+      'url': segmentUrl,
+    };
+    if (headersJson != null && headersJson.isNotEmpty) {
+      params['headers'] = headersJson;
+    }
+    return Uri(
+      scheme: 'http',
+      host: proxyHost.contains(':') ? proxyHost.split(':')[0] : proxyHost,
+      port: proxyHost.contains(':') ? int.tryParse(proxyHost.split(':')[1]) ?? _port : _port,
+      path: '/proxy',
+      queryParameters: params,
+    ).toString();
+  }
+}

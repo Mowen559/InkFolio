@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
+import 'local_media_proxy_service.dart';
 
 /// DLNA 渲染设备模型 (UPnP MediaRenderer)
 class DlnaDevice {
@@ -39,8 +40,6 @@ class DlnaService extends ChangeNotifier {
   String _currentTitle = '';
 
   Timer? _pollingTimer;
-  HttpServer? _proxyServer;
-  static const int _proxyPort = 19895;
 
   List<DlnaDevice> get devices => _devices;
   bool get isScanning => _isScanning;
@@ -53,88 +52,7 @@ class DlnaService extends ChangeNotifier {
 
   /// 初始化本地防盗链代理服务器
   Future<void> initProxy() async {
-    if (_proxyServer != null) return;
-    try {
-      _proxyServer = await HttpServer.bind(InternetAddress.anyIPv4, _proxyPort);
-      _proxyServer!.listen(_handleProxyRequest);
-      debugPrint('[DLNA] 本地投屏代理服务启动: 0.0.0.0:$_proxyPort');
-    } catch (e) {
-      debugPrint('[DLNA] 代理服务启动异常或端口占用: $e');
-    }
-  }
-
-  /// 获取本机非虚拟局域网 IP
-  Future<String> _getLocalIp() async {
-    try {
-      final interfaces = await NetworkInterface.list(
-        includeLoopback: false,
-        type: InternetAddressType.IPv4,
-      );
-      for (final iface in interfaces) {
-        final name = iface.name.toLowerCase();
-        if (!name.contains('wsl') &&
-            !name.contains('docker') &&
-            !name.contains('vmware') &&
-            !name.contains('vbox')) {
-          if (iface.addresses.isNotEmpty) {
-            return iface.addresses.first.address;
-          }
-        }
-      }
-      if (interfaces.isNotEmpty && interfaces.first.addresses.isNotEmpty) {
-        return interfaces.first.addresses.first.address;
-      }
-    } catch (_) {}
-    return '127.0.0.1';
-  }
-
-  /// 处理代理流媒体转发 (注入 Referer / UA，攻克 403 黑屏)
-  void _handleProxyRequest(HttpRequest request) async {
-    try {
-      final targetUrl = request.uri.queryParameters['url'];
-      if (targetUrl == null || targetUrl.isEmpty) {
-        request.response.statusCode = HttpStatus.badRequest;
-        request.response.close();
-        return;
-      }
-
-      final client = HttpClient();
-      final remoteReq = await client.getUrl(Uri.parse(targetUrl));
-
-      // 提取并注入 Headers
-      final rawHeaders = request.uri.queryParameters['headers'];
-      if (rawHeaders != null && rawHeaders.isNotEmpty) {
-        try {
-          final Map<String, dynamic> headersMap = jsonDecode(rawHeaders);
-          headersMap.forEach((k, v) {
-            remoteReq.headers.set(k, v.toString());
-          });
-        } catch (_) {}
-      }
-
-      // 透传 Range 请求头 (电视断点/切片拉流支持)
-      final range = request.headers.value(HttpHeaders.rangeHeader);
-      if (range != null) {
-        remoteReq.headers.set(HttpHeaders.rangeHeader, range);
-      }
-
-      final remoteRes = await remoteReq.close();
-      request.response.statusCode = remoteRes.statusCode;
-
-      remoteRes.headers.forEach((name, values) {
-        for (var v in values) {
-          request.response.headers.add(name, v);
-        }
-      });
-      request.response.headers.set('Access-Control-Allow-Origin', '*');
-
-      await remoteRes.pipe(request.response);
-    } catch (e) {
-      try {
-        request.response.statusCode = HttpStatus.internalServerError;
-        request.response.close();
-      } catch (_) {}
-    }
+    await LocalMediaProxyService.instance.start();
   }
 
   /// 扫描局域网 UPnP / DLNA 渲染设备 (SSDP 组播发现)
@@ -253,28 +171,18 @@ class DlnaService extends ChangeNotifier {
     _activeDevice = device;
     _currentTitle = title;
 
-    // 处理防盗链代理转换
+    // 处理防盗链代理转换 (大屏电视无自定义 Header 支持，统一转为局域网代理流)
     String playUrl = videoUrl;
-    Map<String, String> finalHeaders = headers ?? {};
+    final hasHeaders = (headers != null && headers.isNotEmpty) ||
+        videoUrl.contains('@') ||
+        videoUrl.contains(';{');
 
-    if (videoUrl.contains('@')) {
-      final parts = videoUrl.split('@');
-      playUrl = parts[0];
-      for (final seg in parts.slice(1)) {
-        final eq = seg.indexOf('=');
-        if (eq != -1) {
-          finalHeaders[seg.substring(0, eq).trim()] =
-              seg.substring(eq + 1).trim();
-        }
-      }
-    }
-
-    if (finalHeaders.isNotEmpty) {
-      final localIp = await _getLocalIp();
-      final encUrl = Uri.encodeComponent(playUrl);
-      final encHeaders = Uri.encodeComponent(jsonEncode(finalHeaders));
-      playUrl =
-          'http://$localIp:$_proxyPort/cast/stream?url=$encUrl&headers=$encHeaders';
+    if (hasHeaders) {
+      playUrl = await LocalMediaProxyService.instance.buildProxyUrl(
+        videoUrl,
+        extraHeaders: headers,
+        forLan: true,
+      );
     }
 
     // 1. 发送 SetAVTransportURI
@@ -502,14 +410,6 @@ class DlnaService extends ChangeNotifier {
   @override
   void dispose() {
     _stopStatusPolling();
-    _proxyServer?.close(force: true);
     super.dispose();
-  }
-}
-
-extension _ListSlice<T> on List<T> {
-  List<T> slice(int start, [int? end]) {
-    final actualEnd = end ?? length;
-    return sublist(start, actualEnd);
   }
 }

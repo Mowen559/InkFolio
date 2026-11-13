@@ -23,6 +23,15 @@ class HikerUiAction {
       payload: json['payload'] ?? json['args']?['item'],
     );
   }
+
+  Map<String, dynamic> toJson() {
+    return {
+      'action': action,
+      'targetId': targetId,
+      'cls': cls,
+      'payload': payload,
+    };
+  }
 }
 
 /// 海阔视界动态 UI Actions 响应式状态机
