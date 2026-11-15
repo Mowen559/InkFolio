@@ -30,6 +30,7 @@ class FilterBar extends StatelessWidget {
     if (options.isEmpty) return const SizedBox.shrink();
 
     final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
 
     return Container(
       height: 44,
@@ -69,7 +70,9 @@ class FilterBar extends StatelessWidget {
                       : null,
                   color: isSelected
                       ? null
-                      : theme.colorScheme.surfaceVariant.withOpacity(0.6),
+                      : (isDark
+                          ? const Color(0xFF1E293B)
+                          : const Color(0xFFF1F5F9)),
                   borderRadius: BorderRadius.circular(20),
                   boxShadow: isSelected
                       ? [
@@ -83,7 +86,9 @@ class FilterBar extends StatelessWidget {
                   border: Border.all(
                     color: isSelected
                         ? Colors.transparent
-                        : theme.dividerColor.withOpacity(0.1),
+                        : (isDark
+                            ? const Color(0xFF334155)
+                            : const Color(0xFFE2E8F0)),
                     width: 0.8,
                   ),
                 ),
@@ -95,7 +100,9 @@ class FilterBar extends StatelessWidget {
                         isSelected ? FontWeight.bold : FontWeight.w500,
                     color: isSelected
                         ? Colors.white
-                        : theme.textTheme.bodyMedium?.color,
+                        : (isDark
+                            ? const Color(0xFFCBD5E1)
+                            : const Color(0xFF334155)),
                   ),
                 ),
               ),
@@ -285,13 +292,15 @@ class _DynamicFilterBarState extends State<DynamicFilterBar> {
                                   color: isSelected
                                       ? theme.colorScheme.primary
                                       : (isDark
-                                          ? theme.colorScheme.surfaceVariant.withOpacity(0.4)
-                                          : theme.cardColor),
+                                          ? const Color(0xFF1E293B)
+                                          : const Color(0xFFF1F5F9)),
                                   borderRadius: BorderRadius.circular(16),
                                   border: Border.all(
                                     color: isSelected
                                         ? theme.colorScheme.primary
-                                        : (isDark ? Colors.white.withOpacity(0.06) : Colors.black.withOpacity(0.05)),
+                                        : (isDark
+                                            ? const Color(0xFF334155)
+                                            : const Color(0xFFE2E8F0)),
                                     width: isSelected ? 1.2 : 0.8,
                                   ),
                                   boxShadow: isSelected
@@ -311,7 +320,9 @@ class _DynamicFilterBarState extends State<DynamicFilterBar> {
                                     fontWeight: isSelected ? FontWeight.bold : FontWeight.w500,
                                     color: isSelected
                                         ? Colors.white
-                                        : theme.textTheme.bodyMedium?.color?.withOpacity(0.85),
+                                        : (isDark
+                                            ? const Color(0xFFCBD5E1)
+                                            : const Color(0xFF334155)),
                                   ),
                                 ),
                               ),

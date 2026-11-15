@@ -90,12 +90,12 @@ BEGIN
         BLOCK "040904e4"
         BEGIN
             VALUE "CompanyName", "com.deepcloud.app" "\0"
-            VALUE "FileDescription", "deepcloud_mobile" "\0"
+            VALUE "FileDescription", "DeepCloud" "\0"
             VALUE "FileVersion", VERSION_AS_STRING "\0"
             VALUE "InternalName", "deepcloud_mobile" "\0"
             VALUE "LegalCopyright", "Copyright (C) 2026 com.deepcloud.app. All rights reserved." "\0"
             VALUE "OriginalFilename", "deepcloud_mobile.exe" "\0"
-            VALUE "ProductName", "deepcloud_mobile" "\0"
+            VALUE "ProductName", "DeepCloud" "\0"
             VALUE "ProductVersion", VERSION_AS_STRING "\0"
         END
     END

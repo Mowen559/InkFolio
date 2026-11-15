@@ -98,6 +98,52 @@ class HikerRule {
     };
   }
 
+  HikerRule copyWith({
+    String? id,
+    String? title,
+    String? author,
+    String? version,
+    String? url,
+    String? colType,
+    String? type,
+    String? className,
+    String? classUrl,
+    String? findRule,
+    String? searchUrl,
+    String? searchFind,
+    String? detailFindRule,
+    String? sdetailFindRule,
+    String? preRule,
+    String? pages,
+    String? icon,
+    String? group,
+    String? ua,
+    String? sourceJson,
+  }) {
+    return HikerRule(
+      id: id ?? this.id,
+      title: title ?? this.title,
+      author: author ?? this.author,
+      version: version ?? this.version,
+      url: url ?? this.url,
+      colType: colType ?? this.colType,
+      type: type ?? this.type,
+      className: className ?? this.className,
+      classUrl: classUrl ?? this.classUrl,
+      findRule: findRule ?? this.findRule,
+      searchUrl: searchUrl ?? this.searchUrl,
+      searchFind: searchFind ?? this.searchFind,
+      detailFindRule: detailFindRule ?? this.detailFindRule,
+      sdetailFindRule: sdetailFindRule ?? this.sdetailFindRule,
+      preRule: preRule ?? this.preRule,
+      pages: pages ?? this.pages,
+      icon: icon ?? this.icon,
+      group: group ?? this.group,
+      ua: ua ?? this.ua,
+      sourceJson: sourceJson ?? this.sourceJson,
+    );
+  }
+
   /// 智能研判当前规则是否拥有二级详情规则链 (支持 detail_find_rule 与 pages 模块化二级)
   bool get hasDetailRule {
     if (detailFindRule != null && detailFindRule!.trim().isNotEmpty) return true;

@@ -7,7 +7,9 @@ void main() {
   test('查看 Debug 数据库中的所有规则', () async {
     sqfliteFfiInit();
     databaseFactory = databaseFactoryFfi;
-    const dbPath = r'D:\deepcloud\deepcloud-mobile\build\windows\x64\runner\Debug\.dart_tool\sqflite_common_ffi\databases\deepcloud_mobile.db';
+    final dbPath = File(r'D:\deepcloud\deepcloud\deepcloud-mobile\.dart_tool\sqflite_common_ffi\databases\deepcloud_mobile.db').existsSync()
+        ? r'D:\deepcloud\deepcloud\deepcloud-mobile\.dart_tool\sqflite_common_ffi\databases\deepcloud_mobile.db'
+        : r'D:\deepcloud\deepcloud-mobile\build\windows\x64\runner\Debug\.dart_tool\sqflite_common_ffi\databases\deepcloud_mobile.db';
     if (!File(dbPath).existsSync()) {
       print('DB not found: $dbPath');
       return;

@@ -144,7 +144,29 @@ bool Win32Window::Create(const std::wstring& title,
     return false;
   }
 
+  HINSTANCE instance = GetModuleHandle(nullptr);
+  HANDLE small_icon = LoadImage(
+      instance, MAKEINTRESOURCE(IDI_APP_ICON), IMAGE_ICON,
+      GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), 0);
+  if (small_icon) {
+    SendMessage(window, WM_SETICON, ICON_SMALL,
+                reinterpret_cast<LPARAM>(small_icon));
+  }
+  HANDLE big_icon = LoadImage(
+      instance, MAKEINTRESOURCE(IDI_APP_ICON), IMAGE_ICON,
+      GetSystemMetrics(SM_CXICON), GetSystemMetrics(SM_CYICON), 0);
+  if (big_icon) {
+    SendMessage(window, WM_SETICON, ICON_BIG,
+                reinterpret_cast<LPARAM>(big_icon));
+  }
+
   UpdateTheme(window);
+
+  // Extend DWM frame into client area to remove default white titlebar and provide immersive borderless window with smooth shadows
+  MARGINS margins = {0, 0, 1, 0};
+  DwmExtendFrameIntoClientArea(window, &margins);
+  SetWindowPos(window, nullptr, 0, 0, 0, 0,
+               SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED);
 
   return OnCreate();
 }
@@ -179,6 +201,25 @@ Win32Window::MessageHandler(HWND hwnd,
                             WPARAM const wparam,
                             LPARAM const lparam) noexcept {
   switch (message) {
+    case WM_NCCALCSIZE: {
+      if (wparam == TRUE) {
+        // Remove native titlebar and buttons; Flutter renders the custom top bar
+        if (IsZoomed(hwnd)) {
+          // Fit work area perfectly when maximized to prevent 8px overflow
+          auto params = reinterpret_cast<NCCALCSIZE_PARAMS*>(lparam);
+          HMONITOR monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+          if (monitor) {
+            MONITORINFO mi = {sizeof(mi)};
+            if (GetMonitorInfo(monitor, &mi)) {
+              params->rgrc[0] = mi.rcWork;
+            }
+          }
+        }
+        return 0;
+      }
+      break;
+    }
+
     case WM_DESTROY:
       window_handle_ = nullptr;
       Destroy();

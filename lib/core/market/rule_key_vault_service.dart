@@ -1,0 +1,164 @@
+import 'dart:convert';
+import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart';
+
+/// 密钥库服务实例实体
+class ServiceSecret {
+  final String name;
+  final String? author;
+  final String? category;
+  final String? description;
+  final String? algorithm;
+  final Map<String, dynamic> credentials;
+  final List<String> apiPool;
+  final Map<String, dynamic> extra;
+
+  ServiceSecret({
+    required this.name,
+    this.author,
+    this.category,
+    this.description,
+    this.algorithm,
+    this.credentials = const {},
+    this.apiPool = const [],
+    this.extra = const {},
+  });
+
+  factory ServiceSecret.fromJson(Map<String, dynamic> json) {
+    final creds = json['credentials'] is Map ? Map<String, dynamic>.from(json['credentials']) : <String, dynamic>{};
+    final apis = json['apiPool'] is List
+        ? (json['apiPool'] as List).map((e) => e.toString()).toList()
+        : (json['gateways'] is Map && json['gateways']['apiHost'] != null ? [json['gateways']['apiHost'].toString()] : <String>[]);
+    
+    return ServiceSecret(
+      name: json['name']?.toString() ?? '未知服务',
+      author: json['author']?.toString(),
+      category: json['category']?.toString(),
+      description: json['description']?.toString(),
+      algorithm: json['algorithm']?.toString(),
+      credentials: creds,
+      apiPool: apis,
+      extra: Map<String, dynamic>.from(json),
+    );
+  }
+
+  String? getCredential(String key) => credentials[key]?.toString();
+}
+
+/// 集中密钥库与凭据管理中枢 (RuleKeyVaultService)
+///
+/// 从 Mowen559/deepcloud-rules 的 keys-index.json / keys/vault.json 动态同步凭据，
+/// 支持 evalPrivateJS 动态密钥池自动追加与多源服务密钥动态下发。
+class RuleKeyVaultService {
+  static final RuleKeyVaultService instance = RuleKeyVaultService._internal();
+  factory RuleKeyVaultService() => instance;
+  RuleKeyVaultService._internal();
+
+  /// 与 PC 端、MarketService 一致的多路镜像加速源
+  static const List<String> keyVaultSources = [
+    'https://fastly.jsdelivr.net/gh/Mowen559/deepcloud-rules@main/keys-index.json',
+    'https://ghproxy.net/https://raw.githubusercontent.com/Mowen559/deepcloud-rules/main/keys-index.json',
+    'https://testingcf.jsdelivr.net/gh/Mowen559/deepcloud-rules@main/keys-index.json',
+    'https://cdn.jsdelivr.net/gh/Mowen559/deepcloud-rules@main/keys-index.json',
+    'https://raw.githubusercontent.com/Mowen559/deepcloud-rules/main/keys-index.json',
+  ];
+
+  final Dio _dio = Dio(
+    BaseOptions(
+      connectTimeout: const Duration(seconds: 6),
+      receiveTimeout: const Duration(seconds: 10),
+      responseType: ResponseType.plain,
+    ),
+  );
+
+  /// 内存缓存密钥
+  final List<String> _evalPrivateKeys = [
+    'hk6666666109',
+    '1234567890kkkk',
+    'Juyue',
+    'SrcJu',
+    'Juying2',
+    'Jujiexi',
+    'Jujiexi2',
+    'findItems',
+    'expandSearch',
+    '1234567890123456',
+    'fysys',
+    'hikerview',
+    'HikerView',
+    'daozhang',
+    'DaoZhang',
+    'haijiao',
+    'yfree',
+    'dy2020',
+    'hdy',
+    'hiker',
+    'hiker666',
+    'hiker888',
+    'csdown',
+    '1234567890',
+    '123456',
+    '88888888',
+    '66666666',
+    '0000000000000000',
+  ];
+
+  final Map<String, ServiceSecret> _services = {};
+  bool _isSynced = false;
+
+  List<String> get evalPrivateKeys => List.unmodifiable(_evalPrivateKeys);
+
+  ServiceSecret? getService(String serviceKey) => _services[serviceKey];
+
+  Map<String, dynamic>? getServiceCredentials(String serviceKey) {
+    final s = _services[serviceKey];
+    if (s == null) return null;
+    return Map<String, dynamic>.from(s.credentials);
+  }
+
+  /// 异步从远端密钥库增量拉取并注入本地引擎
+  Future<bool> syncVault({bool force = false}) async {
+    if (_isSynced && !force) return true;
+
+    final ts = DateTime.now().millisecondsSinceEpoch;
+    for (final base in keyVaultSources) {
+      final sep = base.contains('?') ? '&' : '?';
+      final url = '$base${sep}_t=$ts';
+      try {
+        final resp = await _dio.get<String>(url);
+        if (resp.statusCode != null && resp.statusCode! >= 200 && resp.statusCode! < 300 && resp.data != null) {
+          final data = jsonDecode(resp.data!);
+          if (data is Map) {
+            // 1. 同步 evalPrivateJS 密钥
+            if (data['evalPrivateJS'] is Map && data['evalPrivateJS']['keys'] is List) {
+              final newKeys = (data['evalPrivateJS']['keys'] as List).map((e) => e.toString()).toList();
+              for (final k in newKeys) {
+                if (k.trim().isNotEmpty && !_evalPrivateKeys.contains(k.trim())) {
+                  _evalPrivateKeys.add(k.trim());
+                }
+              }
+            }
+
+            // 2. 同步 services 凭据
+            if (data['services'] is Map) {
+              final sMap = data['services'] as Map;
+              sMap.forEach((k, v) {
+                if (v is Map) {
+                  _services[k.toString()] = ServiceSecret.fromJson(Map<String, dynamic>.from(v));
+                }
+              });
+            }
+
+            _isSynced = true;
+            debugPrint('[RuleKeyVaultService] 成功从远端密钥库同步最新凭据 (${_services.keys.join(", ")})');
+            return true;
+          }
+        }
+      } catch (e) {
+        // 多镜像并发/轮询重试期间静默忽略单点网络抖动，避免控制台产生大量超时报警噪音
+      }
+    }
+    debugPrint('[RuleKeyVaultService] 远端密钥库所有镜像源均不可达，保留本地默认密钥池');
+    return false;
+  }
+}

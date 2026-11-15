@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
-import 'package:cached_network_image/cached_network_image.dart';
 import '../../domain/models/deepcloud_spec.dart';
 import '../../core/device/device_profile.dart';
+import 'hiker_image.dart';
 import 'tv_focusable_card.dart';
 import 'hiker_rich_text.dart';
 
@@ -77,16 +77,16 @@ class _DeepMediaCardState extends State<DeepMediaCard> {
               children: [
                 // 1. 海报主图
                 widget.item.cover != null && widget.item.cover!.isNotEmpty
-                    ? CachedNetworkImage(
+                    ? HikerImage(
                         imageUrl: widget.item.cover!,
                         fit: BoxFit.cover,
-                        placeholder: (ctx, url) => Container(
+                        placeholder: Container(
                           color: theme.colorScheme.surfaceVariant.withOpacity(0.25),
                           child: const Center(
                             child: Icon(Icons.movie_outlined, size: 28, color: Colors.grey),
                           ),
                         ),
-                        errorWidget: (ctx, url, error) => Container(
+                        errorWidget: Container(
                           color: theme.colorScheme.surfaceVariant.withOpacity(0.25),
                           child: const Center(
                             child: Icon(Icons.broken_image_outlined, size: 28, color: Colors.grey),

@@ -1,4 +1,5 @@
 import 'dart:convert';
+import '../engine/js_engine.dart';
 
 /// 剥离海阔自定义 Header 后缀后的纯净 URL 与请求头集合
 class HikerUrlWithHeaders {
@@ -8,6 +9,19 @@ class HikerUrlWithHeaders {
   const HikerUrlWithHeaders({
     required this.url,
     required this.headers,
+  });
+}
+
+/// 海阔多线路/多画质播放载荷条目 (支持 {"urls":[...],"names":[...],"headers":[...]} 等格式)
+class HikerPlaybackEntry {
+  final String url;
+  final String label;
+  final Map<String, String> headers;
+
+  const HikerPlaybackEntry({
+    required this.url,
+    required this.label,
+    this.headers = const {},
   });
 }
 
@@ -35,6 +49,20 @@ class HikerScriptAction {
   String toString() => 'HikerScriptAction(marker: $marker, baseUrl: $baseUrl, code: ${code.length > 40 ? '${code.substring(0, 40)}...' : code})';
 }
 
+/// 二级页面内联规则模型 (@rule=)
+class HikerRuleNavAction {
+  final String targetUrl;
+  final String inlineRule;
+
+  const HikerRuleNavAction({
+    required this.targetUrl,
+    required this.inlineRule,
+  });
+
+  @override
+  String toString() => 'HikerRuleNavAction(targetUrl: $targetUrl, inlineRule: ${inlineRule.length > 30 ? inlineRule.substring(0, 30) : inlineRule})';
+}
+
 /// 导航动作种类
 enum HikerNavKind {
   search,
@@ -44,6 +72,7 @@ enum HikerNavKind {
   magnet,
   webview,
   browser,
+  captcha,
   page,
   rule,
   rulePayload,
@@ -306,8 +335,8 @@ class HikerActionParser {
       );
     }
 
-    // 3. 标准 @lazyRule=, @lazy=, @rule=, @webLazyRule=
-    for (final marker in ['lazyRule', 'lazy', 'rule', 'webLazyRule']) {
+    // 3. 标准 @lazyRule=, @lazy=, @webLazyRule=
+    for (final marker in ['lazyRule', 'lazy', 'webLazyRule']) {
       final token = '@$marker=';
       final index = url.indexOf(token);
       if (index < 0) continue;
@@ -324,11 +353,7 @@ class HikerActionParser {
       }
 
       String code = url.substring(index + token.length);
-      if (code.startsWith('.js:')) {
-        code = code.substring(4);
-      } else if (code.startsWith('js:')) {
-        code = code.substring(3);
-      }
+      code = HikerJsEngine.cleanJsCodePrefix(code);
       return HikerScriptAction(
         baseUrl: prefix,
         code: code,
@@ -337,14 +362,10 @@ class HikerActionParser {
     }
 
     // 4. 无包装开头的 lazyRule=.js:... / lazy=.js:...
-    for (final marker in ['lazyRule', 'lazy', 'rule', 'webLazyRule']) {
+    for (final marker in ['lazyRule', 'lazy', 'webLazyRule']) {
       if (url.startsWith('$marker=')) {
         String code = url.substring(marker.length + 1);
-        if (code.startsWith('.js:')) {
-          code = code.substring(4);
-        } else if (code.startsWith('js:')) {
-          code = code.substring(3);
-        }
+        code = HikerJsEngine.cleanJsCodePrefix(code);
         return HikerScriptAction(
           baseUrl: 'hiker://empty',
           code: code,
@@ -353,9 +374,20 @@ class HikerActionParser {
       }
     }
 
-    // 5. 纯 JS 代码段识别 (支持 .js:、js:、闭包自执行 (() => {})()、function 以及纯 JS 语句)
+    // 5. 纯 JS 代码段识别 (支持 .js:、js:、*js:、#js:、闭包自执行 (() => {})()、function 以及纯 JS 语句)
     final cleanHead = url.replaceFirst(RegExp(r'^(?:#[^#]+#)+'), '').trim();
-    final isExplicitJs = cleanHead.startsWith('.js:') || cleanHead.startsWith('js:');
+    // 若本身已是合法 JSON 对象/数组（如 {"urls":[...],"names":[...]} 播放载荷），绝不可误判为 JS 代码块送入 eval
+    if (!cleanHead.startsWith('.js:') &&
+        !cleanHead.startsWith('js:') &&
+        !cleanHead.startsWith('*js:') &&
+        !cleanHead.startsWith('#js:') &&
+        _isJsonPayload(cleanHead)) {
+      return null;
+    }
+    final isExplicitJs = cleanHead.startsWith('.js:') ||
+        cleanHead.startsWith('js:') ||
+        cleanHead.startsWith('*js:') ||
+        cleanHead.startsWith('#js:');
     final isJsClosure = cleanHead.startsWith('(') || cleanHead.startsWith('{');
     final isJsSyntax = RegExp(
           r'^(?:async\s+function|function|var|let|const|return|if|for|while|try|switch|\$\s*\(|\$\.|putMyVar|clearMyVar|refreshPage|setItem|deleteItem)\b',
@@ -363,16 +395,44 @@ class HikerActionParser {
         RegExp(r'^(?:async\s+)?(?:\([^)]*\)|[A-Za-z_$][\w$]*)\s*=>').hasMatch(cleanHead);
 
     if (isExplicitJs || isJsClosure || isJsSyntax) {
-      String code = cleanHead;
-      if (code.startsWith('.js:')) {
-        code = code.substring(4).trim();
-      } else if (code.startsWith('js:')) {
-        code = code.substring(3).trim();
-      }
+      final code = HikerJsEngine.cleanJsCodePrefix(cleanHead);
       return HikerScriptAction(
         baseUrl: 'hiker://empty',
         code: code,
         marker: 'eval',
+      );
+    }
+
+    return null;
+  }
+
+  /// 解析带有内联规则的二级页面导航 (@rule= 或 rule=)
+  /// 严格对齐 Android 原生海阔视界规范：@rule= 为二级详情/子页面规则注入，绝非就地执行脚本
+  static HikerRuleNavAction? parseRuleAction(String rawUrl) {
+    final url = rawUrl.trim();
+    if (url.isEmpty) return null;
+
+    final token = '@rule=';
+    final index = url.indexOf(token);
+    if (index >= 0) {
+      final prefix = url.substring(0, index);
+      if (!prefix.contains('\n') &&
+          !prefix.contains('\r') &&
+          !prefix.contains('"') &&
+          !prefix.contains("'")) {
+        String code = url.substring(index + token.length).trim();
+        return HikerRuleNavAction(
+          targetUrl: prefix.trim(),
+          inlineRule: code,
+        );
+      }
+    }
+
+    if (url.startsWith('rule=')) {
+      String code = url.substring(5).trim();
+      return HikerRuleNavAction(
+        targetUrl: 'hiker://empty',
+        inlineRule: code,
       );
     }
 
@@ -523,6 +583,18 @@ class HikerActionParser {
       );
     }
 
+    // 6.1 验证码与人机过盾质询协议: captcha://, challenge://
+    if (url.startsWith('captcha://') || url.startsWith('challenge://')) {
+      final target = url.startsWith('captcha://')
+          ? url.substring('captcha://'.length)
+          : url.substring('challenge://'.length);
+      return HikerNavigation(
+        kind: HikerNavKind.captcha,
+        url: decoded(target.trim()),
+        rawUrl: url,
+      );
+    }
+
     // 7. 子页面协议 hiker://page/{path}
     if (url.startsWith('hiker://page/')) {
       return HikerNavigation(
@@ -648,29 +720,45 @@ class HikerActionParser {
       );
     }
 
-    // 15. 音频协议与音频直链扩展名 (剥离 ; {Referer@...} 后再识别扩展名)
+    // 15. 音频协议与音频直链扩展名 (剥离 ; {Referer@...} 后再识别扩展名，显式支持海阔 #isMusic=true# / #isAudio=true# 修饰符)
     final extractedMedia = extractUrlAndHeaders(url);
     final lower = extractedMedia.url.toLowerCase().split('?')[0];
-    if (url.startsWith('hiker://audio') ||
+    final bool isExplicitAudio = url.contains('#isMusic=true#') ||
+        url.contains('#isMusic#') ||
+        url.contains('#isAudio=true#') ||
+        url.contains('#isAudio#') ||
+        url.startsWith('hiker://audio') ||
+        url.startsWith('music://') ||
+        url.startsWith('audio://');
+
+    if (isExplicitAudio ||
         lower.endsWith('.mp3') ||
         lower.endsWith('.m4a') ||
         lower.endsWith('.flac') ||
         lower.endsWith('.aac') ||
         lower.endsWith('.wav') ||
         lower.endsWith('.ogg')) {
+      final cleanAudioUrl = url
+          .replaceAll('#isMusic=true#', '')
+          .replaceAll('#isMusic#', '')
+          .replaceAll('#isAudio=true#', '')
+          .replaceAll('#isAudio#', '')
+          .replaceFirst('hiker://audio?', '')
+          .replaceFirst('hiker://audio', '');
       return HikerNavigation(
         kind: HikerNavKind.audio,
-        url: url.replaceFirst('hiker://audio?', '').replaceFirst('hiker://audio', ''),
+        url: cleanAudioUrl,
       );
     }
 
-    // 16. 视频流媒体直接扩展名 (保留请求头后缀交由播放器提取)
+    // 16. 视频流媒体直接扩展名及海阔多画质 JSON 播放载荷 (保留结构交由播放器解包)
     if (lower.endsWith('.m3u8') ||
         lower.endsWith('.mp4') ||
         lower.endsWith('.flv') ||
         lower.endsWith('.mkv') ||
         lower.endsWith('.webm') ||
-        url.contains('#isVideo=true#')) {
+        url.contains('#isVideo=true#') ||
+        ((url.startsWith('{') || url.startsWith('[')) && parsePlaybackPayload(url).isNotEmpty)) {
       return HikerNavigation(
         kind: HikerNavKind.video,
         url: url.replaceAll('#isVideo=true#', ''),
@@ -681,6 +769,180 @@ class HikerActionParser {
       kind: HikerNavKind.unknown,
       url: url,
     );
+  }
+
+  static bool _isJsonPayload(String text) {
+    if (!text.startsWith('{') && !text.startsWith('[')) return false;
+    try {
+      final decoded = jsonDecode(text);
+      return decoded is Map || decoded is List;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static Map<String, String> _asHeadersMap(dynamic value) {
+    if (value == null) return {};
+    if (value is String) {
+      final trimmed = value.trim();
+      if (trimmed.isEmpty) return {};
+      try {
+        return _asHeadersMap(jsonDecode(trimmed));
+      } catch (_) {
+        return {};
+      }
+    }
+    if (value is Map) {
+      final out = <String, String>{};
+      value.forEach((k, v) {
+        final key = k?.toString().trim() ?? '';
+        final val = v?.toString().trim() ?? '';
+        if (key.isNotEmpty && val.isNotEmpty) {
+          out[key] = val;
+        }
+      });
+      return out;
+    }
+    return {};
+  }
+
+  /// 解析海阔多线路 / 多清晰度播放载荷 (兼容 {"urls":[...],"names":[...],"headers":[...]}、{"url":...} 及嵌套 data/result)
+  static List<HikerPlaybackEntry> parsePlaybackPayload(
+    String rawPayload, {
+    String fallbackTitle = '默认线路',
+  }) {
+    final trimmed = rawPayload.trim();
+    if (!trimmed.startsWith('{') && !trimmed.startsWith('[')) {
+      return const [];
+    }
+    dynamic decoded;
+    try {
+      decoded = jsonDecode(trimmed);
+    } catch (_) {
+      return const [];
+    }
+    return _extractPlaybackEntries(decoded, fallbackTitle: fallbackTitle);
+  }
+
+  static List<HikerPlaybackEntry> _extractPlaybackEntries(
+    dynamic value, {
+    required String fallbackTitle,
+  }) {
+    if (value is List) {
+      final out = <HikerPlaybackEntry>[];
+      for (final item in value) {
+        out.addAll(_extractPlaybackEntries(item, fallbackTitle: fallbackTitle));
+      }
+      return out;
+    }
+    if (value is! Map) return const [];
+
+    final record = Map<String, dynamic>.from(value);
+    for (final nestedKey in const ['data', 'result', 'play_info', 'playInfo']) {
+      final nestedVal = record[nestedKey];
+      if (nestedVal is Map || nestedVal is List) {
+        final nested = _extractPlaybackEntries(nestedVal, fallbackTitle: fallbackTitle);
+        if (nested.isNotEmpty) return nested;
+      }
+    }
+
+    final rawUrlValue = record['urls'] ?? record['url'] ?? record['play_url'] ?? record['playUrl'];
+    if (rawUrlValue == null) return const [];
+
+    final names = record['names'] is List ? (record['names'] as List) : const [];
+    final rawHeaders = record['headers'];
+    List<dynamic> headersList;
+    if (rawHeaders is String) {
+      try {
+        final hDec = jsonDecode(rawHeaders);
+        headersList = hDec is List ? hDec : [hDec];
+      } catch (_) {
+        headersList = [rawHeaders];
+      }
+    } else if (rawHeaders is List) {
+      headersList = rawHeaders;
+    } else if (rawHeaders != null) {
+      headersList = [rawHeaders];
+    } else {
+      headersList = const [];
+    }
+
+    final urls = <String>[];
+    final labels = <String>[];
+    final entryHeaders = <Map<String, String>>[];
+
+    final isPairedArray = rawUrlValue is List &&
+        rawUrlValue.length >= 2 &&
+        rawUrlValue.length % 2 == 0 &&
+        rawUrlValue[1] is String &&
+        RegExp(r'^https?://', caseSensitive: false).hasMatch(rawUrlValue[1].toString().trim()) &&
+        rawUrlValue[0] is String &&
+        !RegExp(r'^https?://', caseSensitive: false).hasMatch(rawUrlValue[0].toString().trim());
+
+    if (isPairedArray) {
+      for (int i = 0; i < rawUrlValue.length; i += 2) {
+        final qTitle = rawUrlValue[i]?.toString().trim() ?? '';
+        final qUrl = rawUrlValue[i + 1]?.toString().trim() ?? '';
+        if (qUrl.isEmpty) continue;
+        final hRaw = (i + 1 < headersList.length)
+            ? headersList[i + 1]
+            : (i < headersList.length
+                ? headersList[i]
+                : (headersList.isNotEmpty ? headersList[0] : null));
+        urls.add(qUrl);
+        labels.add(qTitle.isNotEmpty ? qTitle : fallbackTitle);
+        entryHeaders.add(_asHeadersMap(hRaw));
+      }
+    } else if (rawUrlValue is List) {
+      for (int i = 0; i < rawUrlValue.length; i++) {
+        final elem = rawUrlValue[i];
+        if (elem is Map) {
+          final obj = Map<String, dynamic>.from(elem);
+          final itemUrl = (obj['url'] ?? obj['play_url'] ?? obj['playUrl'] ?? obj['src'] ?? '').toString().trim();
+          final itemTitle = (obj['title'] ?? obj['name'] ?? obj['quality'] ?? obj['label'] ?? '').toString().trim();
+          final hMap = _asHeadersMap(obj['headers'] ?? (i < headersList.length ? headersList[i] : (headersList.isNotEmpty ? headersList[0] : null)));
+          if (itemUrl.isNotEmpty) {
+            urls.add(itemUrl);
+            labels.add(itemTitle.isNotEmpty ? itemTitle : (i < names.length ? names[i].toString().trim() : '线路${i + 1}'));
+            entryHeaders.add(hMap);
+          }
+        } else {
+          final itemUrl = elem?.toString().trim() ?? '';
+          if (itemUrl.isEmpty) continue;
+          final rawName = i < names.length ? names[i]?.toString().trim() ?? '' : '';
+          final hRaw = i < headersList.length ? headersList[i] : (headersList.isNotEmpty ? headersList[0] : null);
+          urls.add(itemUrl);
+          labels.add(rawName.isNotEmpty ? rawName : (rawUrlValue.length > 1 ? '线路${i + 1}' : fallbackTitle));
+          entryHeaders.add(_asHeadersMap(hRaw));
+        }
+      }
+    } else {
+      final singleUrl = rawUrlValue.toString().trim();
+      if (singleUrl.isNotEmpty) {
+        final rawName = names.isNotEmpty ? names.first?.toString().trim() ?? '' : '';
+        final hRaw = headersList.isNotEmpty ? headersList.first : null;
+        urls.add(singleUrl);
+        labels.add(rawName.isNotEmpty ? rawName : fallbackTitle);
+        entryHeaders.add(_asHeadersMap(hRaw));
+      }
+    }
+
+    final seen = <String>{};
+    final result = <HikerPlaybackEntry>[];
+    for (int i = 0; i < urls.length; i++) {
+      final extracted = extractUrlAndHeaders(urls[i], initialHeaders: entryHeaders[i]);
+      final clean = extracted.url.trim();
+      if (clean.isEmpty || clean.startsWith('{') || clean.startsWith('[') || seen.contains(clean)) {
+        continue;
+      }
+      seen.add(clean);
+      result.add(HikerPlaybackEntry(
+        url: clean,
+        label: labels[i],
+        headers: extracted.headers,
+      ));
+    }
+    return result;
   }
 
   /// 剥离海阔修饰符及请求头后缀 (;{Referer@...&&Origin@...} / ;{"User-Agent":...})，返回纯净播放地址与 HTTP Header 映射

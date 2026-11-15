@@ -1,15 +1,16 @@
 import 'package:flutter/services.dart';
-import 'dart:convert';
 import 'package:flutter/material.dart';
 import '../../domain/models/rule.dart';
 import '../../core/database/app_database.dart';
 import '../../core/market/rule_import_service.dart';
+import '../../core/market/rule_share_service.dart';
 import '../components/tv_focusable_card.dart';
 import 'market_page.dart';
 
-/// 小程序规则管理与海阔口令导入导出 (TV 遥控器与触控双向支持)
+/// 小程序规则管理与海阔口令导入导出 (支持硬性标准分组、原有分组保留、调整分组、新建与删除分组)
 class RulesManagerPage extends StatefulWidget {
-  const RulesManagerPage({super.key});
+  final ValueChanged<HikerRule>? onRuleSelected;
+  const RulesManagerPage({super.key, this.onRuleSelected});
 
   @override
   State<RulesManagerPage> createState() => _RulesManagerPageState();
@@ -19,6 +20,9 @@ class _RulesManagerPageState extends State<RulesManagerPage> {
   List<HikerRule> _rules = [];
   String? _activeRuleId;
   bool _isLoading = true;
+  String? _copyingRuleId;
+  List<String> _availableGroups = [];
+  String _selectedGroup = '全部';
 
   @override
   void initState() {
@@ -41,12 +45,33 @@ class _RulesManagerPageState extends State<RulesManagerPage> {
     setState(() => _isLoading = true);
     final rules = await AppDatabase.instance.getAllRules();
     final activeId = await AppDatabase.instance.getActiveRuleId();
+    final groups = await AppDatabase.instance.getAllRuleGroups();
     if (!mounted) return;
     setState(() {
       _rules = rules;
       _activeRuleId = activeId ?? (rules.isNotEmpty ? rules.first.id : null);
+      _availableGroups = groups;
+      if (_selectedGroup != '全部' && !groups.contains(_selectedGroup)) {
+        _selectedGroup = '全部';
+      }
       _isLoading = false;
     });
+  }
+
+  int _countRulesInGroup(String group) {
+    if (group == '全部') return _rules.length;
+    return _rules.where((r) {
+      final g = (r.group ?? '').trim();
+      return (g.isEmpty ? '默认' : g) == group;
+    }).length;
+  }
+
+  List<HikerRule> get _filteredRules {
+    if (_selectedGroup == '全部') return _rules;
+    return _rules.where((r) {
+      final g = (r.group ?? '').trim();
+      return (g.isEmpty ? '默认' : g) == _selectedGroup;
+    }).toList();
   }
 
   void _showImportDialog() {
@@ -70,32 +95,34 @@ class _RulesManagerPageState extends State<RulesManagerPage> {
               const Text('导入小程序口令', style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold)),
             ],
           ),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              TextField(
-                controller: controller,
-                maxLines: 5,
-                decoration: const InputDecoration(
-                  hintText: '粘贴海阔云口令 (云60000le...)、￥口令、base64:// 或 JSON 规则...',
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                TextField(
+                  controller: controller,
+                  maxLines: 4,
+                  decoration: const InputDecoration(
+                    hintText: '粘贴海阔云口令 (云60000le...)、￥口令、base64:// 或 JSON 规则...',
+                  ),
                 ),
-              ),
-              const SizedBox(height: 8),
-              Align(
-                alignment: Alignment.centerRight,
-                child: TextButton.icon(
-                  onPressed: () async {
-                    final data = await Clipboard.getData(Clipboard.kTextPlain);
-                    if (data?.text != null && data!.text!.isNotEmpty) {
-                      controller.text = data.text!;
-                    }
-                  },
-                  icon: const Icon(Icons.content_paste_rounded, size: 16),
-                  label: const Text('粘贴剪贴板'),
+                const SizedBox(height: 8),
+                Align(
+                  alignment: Alignment.centerRight,
+                  child: TextButton.icon(
+                    onPressed: () async {
+                      final data = await Clipboard.getData(Clipboard.kTextPlain);
+                      if (data?.text != null && data!.text!.isNotEmpty) {
+                        controller.text = data.text!;
+                      }
+                    },
+                    icon: const Icon(Icons.content_paste_rounded, size: 16),
+                    label: const Text('粘贴剪贴板'),
+                  ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
           actions: [
             TextButton(
@@ -129,7 +156,13 @@ class _RulesManagerPageState extends State<RulesManagerPage> {
               child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
             ),
             SizedBox(width: 12),
-            Text('正在解析并下载口令规则，请稍候...'),
+            Expanded(
+              child: Text(
+                '正在解析并下载口令规则，请稍候...',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
           ],
         ),
         duration: Duration(seconds: 15),
@@ -145,7 +178,7 @@ class _RulesManagerPageState extends State<RulesManagerPage> {
         messenger.showSnackBar(
           SnackBar(
             backgroundColor: Colors.green.shade700,
-            content: Text('✅ ' + result.message),
+            content: Text('✅ ${result.message}'),
           ),
         );
         _loadRules();
@@ -154,7 +187,7 @@ class _RulesManagerPageState extends State<RulesManagerPage> {
         messenger.showSnackBar(
           SnackBar(
             backgroundColor: Colors.red.shade700,
-            content: Text('⚠️ ' + result.message),
+            content: Text('⚠️ ${result.message}'),
           ),
         );
       }
@@ -170,6 +203,24 @@ class _RulesManagerPageState extends State<RulesManagerPage> {
     }
   }
 
+  Future<void> _copyRuleShortCommand(HikerRule rule) async {
+    if (_copyingRuleId == rule.id) return;
+    setState(() => _copyingRuleId = rule.id);
+    try {
+      final result = await RuleShareService.instance.generateShortCommand(rule);
+      await Clipboard.setData(ClipboardData(text: result.command));
+      if (!mounted) return;
+      final tip = result.isCloudShort
+          ? '已复制标准短口令: ${rule.title}'
+          : '云剪贴板暂不可用，已复制离线标准口令: ${rule.title}';
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(tip)));
+    } finally {
+      if (mounted) {
+        setState(() => _copyingRuleId = null);
+      }
+    }
+  }
+
   Future<void> _deleteRule(HikerRule rule) async {
     final confirm = await showDialog<bool>(
       context: context,
@@ -178,8 +229,8 @@ class _RulesManagerPageState extends State<RulesManagerPage> {
         content: Text('确定要删除小程序「${rule.title}」吗？'),
         actions: [
           TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: const Text('取消')),
-          ElevatedButton(
-            style: ElevatedButton.styleFrom(backgroundColor: Colors.red),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: Colors.red),
             onPressed: () => Navigator.of(ctx).pop(true),
             child: const Text('删除', style: TextStyle(color: Colors.white)),
           ),
@@ -209,6 +260,383 @@ class _RulesManagerPageState extends State<RulesManagerPage> {
         duration: const Duration(seconds: 2),
       ),
     );
+    widget.onRuleSelected?.call(rule);
+  }
+
+  Future<void> _openRuleRepo() async {
+    final result = await Navigator.of(context).push<HikerRule?>(
+      MaterialPageRoute(builder: (_) => const MarketPage()),
+    );
+    await _loadRules();
+    RuleImportService.changeNotifier.notifyRuleChanged();
+    if (result != null && mounted) {
+      widget.onRuleSelected?.call(result);
+    }
+  }
+
+  /// 调整小程序分组对话框
+  Future<void> _showChangeGroupDialog(HikerRule rule) async {
+    final currentGroup = (rule.group ?? '').trim().isEmpty ? '默认' : rule.group!.trim();
+    final allGroups = await AppDatabase.instance.getAllRuleGroups();
+
+    if (!mounted) return;
+    await showModalBottomSheet(
+      context: context,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (ctx) {
+        return SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(18, 16, 18, 20),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.all(8),
+                      decoration: BoxDecoration(
+                        color: Theme.of(context).colorScheme.primary.withOpacity(0.1),
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: Icon(Icons.drive_file_move_rounded, color: Theme.of(context).colorScheme.primary),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Text(
+                            '调整小程序分组',
+                            style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            rule.title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(fontSize: 12, color: Theme.of(context).hintColor),
+                          ),
+                        ],
+                      ),
+                    ),
+                    TextButton.icon(
+                      onPressed: () async {
+                        Navigator.of(ctx).pop();
+                        await _showCreateGroupDialog(initialRuleToMove: rule);
+                      },
+                      icon: const Icon(Icons.add_rounded, size: 16),
+                      label: const Text('新建分组'),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 16),
+                Text(
+                  '选择目标分组：',
+                  style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: Theme.of(context).hintColor),
+                ),
+                const SizedBox(height: 10),
+                Wrap(
+                  spacing: 10,
+                  runSpacing: 10,
+                  children: allGroups.map((g) {
+                    final isCurrent = g == currentGroup;
+                    return ChoiceChip(
+                      avatar: isCurrent ? const Icon(Icons.check, size: 16) : null,
+                      label: Text(g),
+                      selected: isCurrent,
+                      onSelected: (selected) async {
+                        if (selected && !isCurrent) {
+                          Navigator.of(ctx).pop();
+                          await _updateRuleGroup(rule, g);
+                        }
+                      },
+                    );
+                  }).toList(),
+                ),
+                const SizedBox(height: 12),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  Future<void> _updateRuleGroup(HikerRule rule, String newGroup) async {
+    await AppDatabase.instance.updateRuleGroup(rule.id, newGroup);
+    await _loadRules();
+    RuleImportService.changeNotifier.notifyRuleChanged();
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text('已将「${rule.title}」移动到分组「$newGroup」'),
+        duration: const Duration(seconds: 2),
+      ),
+    );
+  }
+
+  /// 新建小程序分组对话框
+  Future<void> _showCreateGroupDialog({HikerRule? initialRuleToMove}) async {
+    final controller = TextEditingController();
+    final formKey = GlobalKey<FormState>();
+
+    await showDialog(
+      context: context,
+      builder: (ctx) {
+        return AlertDialog(
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+          title: Row(
+            children: [
+              Container(
+                padding: const EdgeInsets.all(8),
+                decoration: BoxDecoration(
+                  color: Theme.of(context).colorScheme.primary.withOpacity(0.1),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Icon(Icons.create_new_folder_outlined, color: Theme.of(context).colorScheme.primary),
+              ),
+              const SizedBox(width: 12),
+              const Text('新建小程序分组', style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold)),
+            ],
+          ),
+          content: Form(
+            key: formKey,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                TextFormField(
+                  controller: controller,
+                  autofocus: true,
+                  decoration: const InputDecoration(
+                    labelText: '分组名称',
+                    hintText: '如：精选、学习、备用影视等',
+                  ),
+                  validator: (val) {
+                    final text = val?.trim() ?? '';
+                    if (text.isEmpty) return '分组名称不能为空';
+                    if (text == '全部') return '「全部」为系统保留名称';
+                    if (AppDatabase.builtinStandardGroups.contains(text)) {
+                      return '与内置标准分组重名';
+                    }
+                    if (_availableGroups.contains(text)) {
+                      return '该分组已存在';
+                    }
+                    return null;
+                  },
+                ),
+                if (initialRuleToMove != null) ...[
+                  const SizedBox(height: 12),
+                  Text(
+                    '新建后将自动把「${initialRuleToMove.title}」移动至该分组',
+                    style: TextStyle(fontSize: 12, color: Theme.of(context).hintColor),
+                  ),
+                ],
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(),
+              child: const Text('取消'),
+            ),
+            FilledButton(
+              onPressed: () async {
+                if (formKey.currentState?.validate() != true) return;
+                final groupName = controller.text.trim();
+                Navigator.of(ctx).pop();
+
+                final success = await AppDatabase.instance.addCustomRuleGroup(groupName);
+                if (success) {
+                  if (initialRuleToMove != null) {
+                    await AppDatabase.instance.updateRuleGroup(initialRuleToMove.id, groupName);
+                  }
+                  await _loadRules();
+                  if (mounted) {
+                    setState(() {
+                      _selectedGroup = groupName;
+                    });
+                  }
+                  RuleImportService.changeNotifier.notifyRuleChanged();
+                  if (!mounted) return;
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(
+                      content: Text(
+                        initialRuleToMove != null
+                            ? '已新建分组「$groupName」并移动「${initialRuleToMove.title}」'
+                            : '已新建分组「$groupName」',
+                      ),
+                    ),
+                  );
+                }
+              },
+              child: const Text('创建'),
+            ),
+          ],
+        );
+      },
+    );
+  }
+
+  /// 管理小程序分组面板 (查看各分组计数、不可删除内置硬性标准分组、删除自定义分组)
+  Future<void> _showGroupManagementDialog() async {
+    await showDialog(
+      context: context,
+      builder: (ctx) {
+        return StatefulBuilder(
+          builder: (ctx, setDialogState) {
+            return AlertDialog(
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+              title: Row(
+                children: [
+                  Container(
+                    padding: const EdgeInsets.all(8),
+                    decoration: BoxDecoration(
+                      color: Theme.of(context).colorScheme.primary.withOpacity(0.1),
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: Icon(Icons.tune_rounded, color: Theme.of(context).colorScheme.primary),
+                  ),
+                  const SizedBox(width: 12),
+                  const Text('管理小程序分组', style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold)),
+                ],
+              ),
+              content: SizedBox(
+                width: 440,
+                child: SingleChildScrollView(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Container(
+                        padding: const EdgeInsets.all(10),
+                        decoration: BoxDecoration(
+                          color: Theme.of(context).colorScheme.primary.withOpacity(0.06),
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        child: Text(
+                          '内置硬性标准分组（影视、小说、漫画、听书、工具、默认）受保护不可删除；删除自定义分组时，其关联小程序会自动迁移至「默认」分组，绝不丢失数据。',
+                          style: TextStyle(fontSize: 12, color: Theme.of(context).hintColor, height: 1.4),
+                        ),
+                      ),
+                      const SizedBox(height: 14),
+                      ..._availableGroups.map((group) {
+                        final isBuiltin = AppDatabase.builtinStandardGroups.contains(group);
+                        final count = _countRulesInGroup(group);
+
+                        return Container(
+                          margin: const EdgeInsets.only(bottom: 8),
+                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                          decoration: BoxDecoration(
+                            color: Theme.of(context).colorScheme.surfaceVariant.withOpacity(0.35),
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                          child: Row(
+                            children: [
+                              Icon(
+                                isBuiltin ? Icons.lock_outline_rounded : Icons.folder_outlined,
+                                size: 18,
+                                color: isBuiltin ? Theme.of(context).hintColor : Theme.of(context).colorScheme.primary,
+                              ),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: Text(
+                                  group,
+                                  style: TextStyle(
+                                    fontWeight: isBuiltin ? FontWeight.bold : FontWeight.w500,
+                                    fontSize: 14,
+                                  ),
+                                ),
+                              ),
+                              Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                decoration: BoxDecoration(
+                                  color: Theme.of(context).dividerColor.withOpacity(0.1),
+                                  borderRadius: BorderRadius.circular(6),
+                                ),
+                                child: Text(
+                                  '$count 个小程序',
+                                  style: TextStyle(fontSize: 11, color: Theme.of(context).hintColor),
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              if (isBuiltin)
+                                Tooltip(
+                                  message: '内置标准分组不可删除',
+                                  child: Icon(Icons.shield_outlined, size: 16, color: Theme.of(context).hintColor.withOpacity(0.5)),
+                                )
+                              else
+                                IconButton(
+                                  icon: const Icon(Icons.delete_outline_rounded, color: Colors.redAccent, size: 18),
+                                  tooltip: '删除此自定义分组',
+                                  visualDensity: VisualDensity.compact,
+                                  padding: EdgeInsets.zero,
+                                  constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+                                  onPressed: () async {
+                                    final confirm = await showDialog<bool>(
+                                      context: context,
+                                      builder: (subCtx) => AlertDialog(
+                                        title: const Text('删除分组确认'),
+                                        content: Text(
+                                          '确定要删除分组「$group」吗？\n该分组下的 $count 个小程序将自动转移到「默认」分组，小程序数据不会被删除。',
+                                        ),
+                                        actions: [
+                                          TextButton(
+                                            onPressed: () => Navigator.of(subCtx).pop(false),
+                                            child: const Text('取消'),
+                                          ),
+                                          FilledButton(
+                                            style: FilledButton.styleFrom(backgroundColor: Colors.red),
+                                            onPressed: () => Navigator.of(subCtx).pop(true),
+                                            child: const Text('确认删除', style: TextStyle(color: Colors.white)),
+                                          ),
+                                        ],
+                                      ),
+                                    );
+                                    if (confirm == true) {
+                                      await AppDatabase.instance.deleteCustomRuleGroup(group);
+                                      await _loadRules();
+                                      RuleImportService.changeNotifier.notifyRuleChanged();
+                                      setDialogState(() {});
+                                      if (mounted) {
+                                        ScaffoldMessenger.of(context).showSnackBar(
+                                          SnackBar(content: Text('已删除分组「$group」，关联小程序已安全移至「默认」')),
+                                        );
+                                      }
+                                    }
+                                  },
+                                ),
+                            ],
+                          ),
+                        );
+                      }),
+                      const SizedBox(height: 8),
+                      OutlinedButton.icon(
+                        onPressed: () async {
+                          Navigator.of(ctx).pop();
+                          await _showCreateGroupDialog();
+                        },
+                        icon: const Icon(Icons.add_rounded, size: 18),
+                        label: const Text('新建自定义分组'),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.of(ctx).pop(),
+                  child: const Text('完成'),
+                ),
+              ],
+            );
+          },
+        );
+      },
+    );
   }
 
   @override
@@ -218,15 +646,14 @@ class _RulesManagerPageState extends State<RulesManagerPage> {
         title: const Text('小程序与规则管理'),
         actions: [
           IconButton(
-            icon: const Icon(Icons.storefront_outlined),
-            tooltip: '生态市场',
-            onPressed: () async {
-              await Navigator.of(context).push(
-                MaterialPageRoute(builder: (_) => const MarketPage()),
-              );
-              _loadRules();
-              RuleImportService.changeNotifier.notifyRuleChanged();
-            },
+            icon: const Icon(Icons.tune_rounded),
+            tooltip: '管理分组',
+            onPressed: _showGroupManagementDialog,
+          ),
+          TextButton.icon(
+            onPressed: _openRuleRepo,
+            icon: const Icon(Icons.cloud_download_outlined, size: 18),
+            label: const Text('规则仓库'),
           ),
           IconButton(
             icon: const Icon(Icons.add),
@@ -256,140 +683,287 @@ class _RulesManagerPageState extends State<RulesManagerPage> {
                         const SizedBox(height: 16),
                         const Text('暂无小程序规则', style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold)),
                         const SizedBox(height: 8),
-                        Text('您可以从生态市场一键安装，或导入海阔规则口令', textAlign: TextAlign.center, style: TextStyle(fontSize: 13, color: Theme.of(context).hintColor)),
+                        Text('您可以从规则仓库一键导入，或粘贴海阔规则口令', textAlign: TextAlign.center, style: TextStyle(fontSize: 13, color: Theme.of(context).hintColor)),
                         const SizedBox(height: 20),
-                        FilledButton.icon(
-                          onPressed: _showImportDialog,
-                          icon: const Icon(Icons.add_rounded, size: 18),
-                          label: const Text('导入口令'),
+                        Wrap(
+                          spacing: 12,
+                          runSpacing: 8,
+                          alignment: WrapAlignment.center,
+                          children: [
+                            FilledButton.icon(
+                              onPressed: _openRuleRepo,
+                              icon: const Icon(Icons.cloud_download_outlined, size: 18),
+                              label: const Text('规则仓库一键导入'),
+                            ),
+                            OutlinedButton.icon(
+                              onPressed: _showImportDialog,
+                              icon: const Icon(Icons.add_rounded, size: 18),
+                              label: const Text('导入口令'),
+                            ),
+                          ],
                         ),
                       ],
                     ),
                   ),
                 )
-              : ListView.separated(
-                  itemCount: _rules.length,
-                  padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 14),
-                  separatorBuilder: (ctx, idx) => const SizedBox(height: 10),
-                  itemBuilder: (ctx, index) {
-                    final rule = _rules[index];
-                    final isActive = rule.id == _activeRuleId;
-                    return TvFocusable(
-                      onTap: () => _selectAndApplyRule(rule),
-                      borderRadius: BorderRadius.circular(16),
-                      scaleMultiplier: 1.02,
-                      child: Card(
-                        margin: EdgeInsets.zero,
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(16),
-                          side: BorderSide(
-                            color: isActive
-                                ? Theme.of(context).colorScheme.primary
-                                : Theme.of(context).dividerColor.withOpacity(0.08),
-                            width: isActive ? 1.5 : 0.8,
+              : Column(
+                  children: [
+                    // 1. 顶部分组筛选胶囊条 (支持硬性标准分组与自定义分组切换)
+                    Container(
+                      height: 48,
+                      padding: const EdgeInsets.symmetric(vertical: 4),
+                      child: ListView(
+                        scrollDirection: Axis.horizontal,
+                        padding: const EdgeInsets.symmetric(horizontal: 14),
+                        children: [
+                          ChoiceChip(
+                            label: Text('全部 (${_rules.length})'),
+                            selected: _selectedGroup == '全部',
+                            onSelected: (selected) {
+                              if (selected) setState(() => _selectedGroup = '全部');
+                            },
                           ),
-                        ),
-                        color: isActive
-                            ? Theme.of(context).colorScheme.primary.withOpacity(0.06)
-                            : null,
-                        child: Padding(
-                          padding: const EdgeInsets.all(14),
-                          child: Row(
-                            children: [
-                              Container(
-                                width: 44,
-                                height: 44,
-                                decoration: BoxDecoration(
-                                  color: isActive
-                                      ? Theme.of(context).colorScheme.primary
-                                      : Theme.of(context).colorScheme.primary.withOpacity(0.1),
-                                  borderRadius: BorderRadius.circular(12),
-                                ),
-                                child: Icon(
-                                  Icons.extension_rounded,
-                                  color: isActive ? Colors.white : Theme.of(context).colorScheme.primary,
-                                ),
-                              ),
-                              const SizedBox(width: 12),
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Row(
-                                      children: [
-                                        Flexible(
-                                          child: Text(
-                                            rule.title,
-                                            style: TextStyle(
-                                              fontWeight: FontWeight.bold,
-                                              fontSize: 15,
-                                              color: isActive
-                                                  ? Theme.of(context).colorScheme.primary
-                                                  : null,
-                                            ),
-                                            overflow: TextOverflow.ellipsis,
-                                          ),
-                                        ),
-                                        if (isActive) ...[
-                                          const SizedBox(width: 8),
-                                          Container(
-                                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                                            decoration: BoxDecoration(
-                                              color: Theme.of(context).colorScheme.primary,
-                                              borderRadius: BorderRadius.circular(4),
-                                            ),
-                                            child: const Text(
-                                              '使用中',
-                                              style: TextStyle(fontSize: 10, color: Colors.white, fontWeight: FontWeight.bold),
-                                            ),
-                                          ),
-                                        ],
-                                      ],
-                                    ),
-                                    const SizedBox(height: 4),
-                                    Row(
-                                      children: [
-                                        Container(
-                                          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                                          decoration: BoxDecoration(
-                                            color: Theme.of(context).colorScheme.surfaceVariant,
-                                            borderRadius: BorderRadius.circular(6),
-                                          ),
-                                          child: Text(
-                                            rule.author.isNotEmpty ? rule.author : '官方内置',
-                                            style: TextStyle(fontSize: 11, color: Theme.of(context).hintColor),
-                                          ),
-                                        ),
-                                        const SizedBox(width: 6),
-                                        Text('v${rule.version}', style: TextStyle(fontSize: 11, color: Theme.of(context).hintColor)),
-                                      ],
-                                    ),
-                                  ],
-                                ),
-                              ),
-                              IconButton(
-                                icon: const Icon(Icons.copy_rounded, size: 18),
-                                tooltip: '复制规则口令',
-                                onPressed: () {
-                                  final raw = jsonEncode(rule.toMap());
-                                  final b64 = 'rule://${base64Encode(utf8.encode(raw))}';
-                                  Clipboard.setData(ClipboardData(text: b64));
-                                  ScaffoldMessenger.of(context).showSnackBar(
-                                    SnackBar(content: Text('已复制口令: ${rule.title}')),
-                                  );
+                          const SizedBox(width: 8),
+                          ..._availableGroups.map((g) {
+                            final count = _countRulesInGroup(g);
+                            final isSelected = _selectedGroup == g;
+                            return Padding(
+                              padding: const EdgeInsets.only(right: 8),
+                              child: ChoiceChip(
+                                label: Text('$g ($count)'),
+                                selected: isSelected,
+                                onSelected: (selected) {
+                                  if (selected) setState(() => _selectedGroup = g);
                                 },
                               ),
-                              IconButton(
-                                icon: const Icon(Icons.delete_outline_rounded, color: Colors.redAccent, size: 20),
-                                tooltip: '删除规则',
-                                onPressed: () => _deleteRule(rule),
-                              ),
-                            ],
+                            );
+                          }),
+                          ActionChip(
+                            avatar: const Icon(Icons.add_rounded, size: 16),
+                            label: const Text('新建分组'),
+                            onPressed: () => _showCreateGroupDialog(),
                           ),
-                        ),
+                        ],
                       ),
-                    );
-                  },
+                    ),
+                    const Divider(height: 1, thickness: 0.5),
+
+                    // 2. 规则列表主体
+                    Expanded(
+                      child: _filteredRules.isEmpty
+                          ? Center(
+                              child: Column(
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                children: [
+                                  Icon(
+                                    Icons.folder_open_outlined,
+                                    size: 56,
+                                    color: Theme.of(context).hintColor.withOpacity(0.4),
+                                  ),
+                                  const SizedBox(height: 12),
+                                  Text(
+                                    '分组「$_selectedGroup」下暂无小程序',
+                                    style: TextStyle(fontSize: 15, color: Theme.of(context).hintColor),
+                                  ),
+                                  const SizedBox(height: 16),
+                                  OutlinedButton.icon(
+                                    onPressed: () => setState(() => _selectedGroup = '全部'),
+                                    icon: const Icon(Icons.arrow_back_rounded, size: 16),
+                                    label: const Text('查看全部小程序'),
+                                  ),
+                                ],
+                              ),
+                            )
+                          : Center(
+                              child: ConstrainedBox(
+                                constraints: const BoxConstraints(maxWidth: 920),
+                                child: ListView.separated(
+                                  itemCount: _filteredRules.length,
+                                  padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 14),
+                                  separatorBuilder: (ctx, idx) => const SizedBox(height: 10),
+                                  itemBuilder: (ctx, index) {
+                                    final rule = _filteredRules[index];
+                                    final isActive = rule.id == _activeRuleId;
+                                    final groupLabel = (rule.group != null && rule.group!.trim().isNotEmpty)
+                                        ? rule.group!.trim()
+                                        : '默认';
+
+                                    return TvFocusable(
+                                      onTap: () => _selectAndApplyRule(rule),
+                                      borderRadius: BorderRadius.circular(16),
+                                      scaleMultiplier: 1.02,
+                                      child: Card(
+                                        margin: EdgeInsets.zero,
+                                        shape: RoundedRectangleBorder(
+                                          borderRadius: BorderRadius.circular(16),
+                                          side: BorderSide(
+                                            color: isActive
+                                                ? Theme.of(context).colorScheme.primary
+                                                : Theme.of(context).dividerColor.withOpacity(0.08),
+                                            width: isActive ? 1.5 : 0.8,
+                                          ),
+                                        ),
+                                        color: isActive
+                                            ? Theme.of(context).colorScheme.primary.withOpacity(0.06)
+                                            : null,
+                                        child: Padding(
+                                          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                                          child: Row(
+                                            children: [
+                                              Container(
+                                                width: 42,
+                                                height: 42,
+                                                decoration: BoxDecoration(
+                                                  color: isActive
+                                                      ? Theme.of(context).colorScheme.primary
+                                                      : Theme.of(context).colorScheme.primary.withOpacity(0.1),
+                                                  borderRadius: BorderRadius.circular(12),
+                                                ),
+                                                child: Icon(
+                                                  Icons.extension_rounded,
+                                                  size: 21,
+                                                  color: isActive ? Colors.white : Theme.of(context).colorScheme.primary,
+                                                ),
+                                              ),
+                                              const SizedBox(width: 12),
+                                              Expanded(
+                                                child: Column(
+                                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                                  children: [
+                                                    Row(
+                                                      children: [
+                                                        Flexible(
+                                                          child: Text(
+                                                            rule.title,
+                                                            style: TextStyle(
+                                                              fontWeight: FontWeight.bold,
+                                                              fontSize: 15,
+                                                              color: isActive
+                                                                  ? Theme.of(context).colorScheme.primary
+                                                                  : null,
+                                                            ),
+                                                            overflow: TextOverflow.ellipsis,
+                                                          ),
+                                                        ),
+                                                        if (isActive) ...[
+                                                          const SizedBox(width: 6),
+                                                          Container(
+                                                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                                            decoration: BoxDecoration(
+                                                              color: Theme.of(context).colorScheme.primary,
+                                                              borderRadius: BorderRadius.circular(4),
+                                                            ),
+                                                            child: const Text(
+                                                              '使用中',
+                                                              style: TextStyle(fontSize: 10, color: Colors.white, fontWeight: FontWeight.bold),
+                                                            ),
+                                                          ),
+                                                        ],
+                                                      ],
+                                                    ),
+                                                    const SizedBox(height: 4),
+                                                    Row(
+                                                      children: [
+                                                        // 分组微标 (点击可快速调整分组)
+                                                        InkWell(
+                                                          onTap: () => _showChangeGroupDialog(rule),
+                                                          borderRadius: BorderRadius.circular(6),
+                                                          child: Container(
+                                                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                                            decoration: BoxDecoration(
+                                                              color: Theme.of(context).colorScheme.primary.withOpacity(0.08),
+                                                              borderRadius: BorderRadius.circular(6),
+                                                            ),
+                                                            child: Row(
+                                                              mainAxisSize: MainAxisSize.min,
+                                                              children: [
+                                                                Icon(
+                                                                  Icons.folder_outlined,
+                                                                  size: 11,
+                                                                  color: Theme.of(context).colorScheme.primary,
+                                                                ),
+                                                                const SizedBox(width: 3),
+                                                                Text(
+                                                                  groupLabel,
+                                                                  style: TextStyle(
+                                                                    fontSize: 11,
+                                                                    fontWeight: FontWeight.w600,
+                                                                    color: Theme.of(context).colorScheme.primary,
+                                                                  ),
+                                                                ),
+                                                              ],
+                                                            ),
+                                                          ),
+                                                        ),
+                                                        const SizedBox(width: 6),
+                                                        Flexible(
+                                                          child: Container(
+                                                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                                            decoration: BoxDecoration(
+                                                              color: Theme.of(context).colorScheme.surfaceVariant,
+                                                              borderRadius: BorderRadius.circular(6),
+                                                            ),
+                                                            child: Text(
+                                                              rule.author.isNotEmpty ? rule.author : '官方内置',
+                                                              style: TextStyle(fontSize: 11, color: Theme.of(context).hintColor),
+                                                              overflow: TextOverflow.ellipsis,
+                                                              maxLines: 1,
+                                                            ),
+                                                          ),
+                                                        ),
+                                                        const SizedBox(width: 6),
+                                                        Text('v${rule.version}', style: TextStyle(fontSize: 11, color: Theme.of(context).hintColor)),
+                                                      ],
+                                                    ),
+                                                  ],
+                                                ),
+                                              ),
+                                              // 调整分组按钮
+                                              IconButton(
+                                                icon: const Icon(Icons.drive_file_move_outlined, size: 19),
+                                                tooltip: '调整分组',
+                                                visualDensity: VisualDensity.compact,
+                                                constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
+                                                padding: EdgeInsets.zero,
+                                                onPressed: () => _showChangeGroupDialog(rule),
+                                              ),
+                                              // 复制短口令按钮
+                                              IconButton(
+                                                icon: _copyingRuleId == rule.id
+                                                    ? const SizedBox(
+                                                        width: 16,
+                                                        height: 16,
+                                                        child: CircularProgressIndicator(strokeWidth: 2),
+                                                      )
+                                                    : const Icon(Icons.copy_rounded, size: 18),
+                                                tooltip: '复制短口令',
+                                                visualDensity: VisualDensity.compact,
+                                                constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
+                                                padding: EdgeInsets.zero,
+                                                onPressed: _copyingRuleId == rule.id
+                                                    ? null
+                                                    : () => _copyRuleShortCommand(rule),
+                                              ),
+                                              // 删除规则按钮
+                                              IconButton(
+                                                icon: const Icon(Icons.delete_outline_rounded, color: Colors.redAccent, size: 19),
+                                                tooltip: '删除规则',
+                                                visualDensity: VisualDensity.compact,
+                                                constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
+                                                padding: EdgeInsets.zero,
+                                                onPressed: () => _deleteRule(rule),
+                                              ),
+                                            ],
+                                          ),
+                                        ),
+                                      ),
+                                    );
+                                  },
+                                ),
+                              ),
+                            ),
+                    ),
+                  ],
                 ),
     );
   }

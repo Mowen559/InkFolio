@@ -86,9 +86,17 @@ class CloudHandoffService extends ChangeNotifier {
 
   HandoffPointer? _activePointer;
   bool _isChecking = false;
+  final Set<String> _dismissedSignatures = {};
 
   HandoffPointer? get activePointer => _activePointer;
   bool get isChecking => _isChecking;
+
+  String _pointerSignature(HandoffPointer p) => '${p.videoUrl}_${p.updatedAt}';
+
+  /// 清除已忽略指针记录 (供测试或重置状态使用)
+  void clearDismissedSignatures() {
+    _dismissedSignatures.clear();
+  }
 
   /// 上报当前设备播放活动指针至云端
   Future<void> reportPlaybackPointer({
@@ -161,6 +169,11 @@ class CloudHandoffService extends ChangeNotifier {
           // 仅在 48 小时内的有效接力有效
           final now = DateTime.now().millisecondsSinceEpoch;
           if (now - pointer.updatedAt < 48 * 3600 * 1000) {
+            // 已忽略或已消费的同一播放指针不再重复弹出
+            if (_dismissedSignatures.contains(_pointerSignature(pointer))) {
+              _isChecking = false;
+              return null;
+            }
             _activePointer = pointer;
             notifyListeners();
             _isChecking = false;
@@ -179,10 +192,12 @@ class CloudHandoffService extends ChangeNotifier {
       try {
         final pointer =
             HandoffPointer.fromJson(jsonDecode(localJson) as Map<String, dynamic>);
-        _activePointer = pointer;
-        notifyListeners();
-        _isChecking = false;
-        return pointer;
+        if (!_dismissedSignatures.contains(_pointerSignature(pointer))) {
+          _activePointer = pointer;
+          notifyListeners();
+          _isChecking = false;
+          return pointer;
+        }
       } catch (_) {}
     }
 
@@ -192,8 +207,11 @@ class CloudHandoffService extends ChangeNotifier {
     return null;
   }
 
-  /// 忽略或关闭当前接力条
+  /// 忽略或关闭当前接力条 (记录签名，杜绝同会话重复骚扰)
   void dismissPointer() {
+    if (_activePointer != null) {
+      _dismissedSignatures.add(_pointerSignature(_activePointer!));
+    }
     _activePointer = null;
     notifyListeners();
   }

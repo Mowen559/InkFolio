@@ -3,6 +3,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 import '../database/app_database.dart';
 import '../../domain/models/rule.dart';
+import 'rule_import_service.dart';
 
 /// 市场规则条目实体
 class MarketRuleItem {
@@ -11,9 +12,11 @@ class MarketRuleItem {
   final String author;
   final String version;
   final String category;
+  final String rawCategory;
   final String description;
   final String icon;
   final String ruleUrl;
+  final String? updatedAt;
   final String? findRule;
   final String? searchRule;
   final String? pages;
@@ -26,9 +29,11 @@ class MarketRuleItem {
     required this.author,
     required this.version,
     required this.category,
+    this.rawCategory = '',
     required this.description,
     required this.icon,
     required this.ruleUrl,
+    this.updatedAt,
     this.findRule,
     this.searchRule,
     this.pages,
@@ -36,193 +41,196 @@ class MarketRuleItem {
     this.classUrl,
   });
 
+  static String normalizeCategory(String raw) {
+    switch (raw.trim().toLowerCase()) {
+      case 'video':
+        return '影视';
+      case 'audio':
+        return '音频';
+      case 'comic':
+        return '漫画';
+      case 'crawler':
+        return '采集';
+      case 'tool':
+        return '工具';
+      default:
+        return raw.trim().isNotEmpty ? raw.trim() : '综合';
+    }
+  }
+
   factory MarketRuleItem.fromJson(Map<String, dynamic> json) {
+    final rawCat = json['category']?.toString() ?? '综合';
     return MarketRuleItem(
       id: json['id']?.toString() ?? '',
-      title: json['title']?.toString() ?? '未知规则',
+      title: json['title']?.toString() ?? json['name']?.toString() ?? '未知规则',
       author: json['author']?.toString() ?? '社区开源',
       version: json['version']?.toString() ?? '1.0.0',
-      category: json['category']?.toString() ?? '综合',
+      category: normalizeCategory(rawCat),
+      rawCategory: rawCat,
       description: json['description']?.toString() ?? '海阔视界精选生态规则',
       icon: json['icon']?.toString() ?? '',
       ruleUrl: json['ruleUrl']?.toString() ?? '',
-      findRule: json['findRule']?.toString(),
-      searchRule: json['searchRule']?.toString(),
+      updatedAt: json['updatedAt']?.toString(),
+      findRule: json['findRule']?.toString() ?? json['find_rule']?.toString(),
+      searchRule: json['searchRule']?.toString() ?? json['search_find']?.toString(),
       pages: json['pages'] is List ? jsonEncode(json['pages']) : json['pages']?.toString(),
       className: json['className']?.toString() ?? json['class_name']?.toString(),
       classUrl: json['classUrl']?.toString() ?? json['class_url']?.toString(),
     );
   }
 
-  HikerRule toHikerRule() {
+  HikerRule toHikerRule({String? existingId}) {
     return HikerRule(
-      id: id.isNotEmpty ? id : DateTime.now().millisecondsSinceEpoch.toString(),
+      id: (existingId != null && existingId.isNotEmpty)
+          ? existingId
+          : (id.isNotEmpty ? id : DateTime.now().millisecondsSinceEpoch.toString()),
       title: title,
       author: author,
       version: version,
       url: ruleUrl.isNotEmpty ? ruleUrl : 'hiker://empty##$title',
+      type: rawCategory.isNotEmpty ? rawCategory : null,
       findRule: findRule ?? "js:\$.require('csdown')",
       searchFind: searchRule,
       pages: pages ?? '[]',
       className: className,
       classUrl: classUrl,
+      icon: icon.isNotEmpty ? icon : null,
     );
   }
 }
 
 /// 规则生态市场与订阅中枢服务 (MarketService)
+///
+/// 对齐 PC 端 `community-market.ts`，接入 `Mowen559/deepcloud-rules`
+/// 官方规则仓库与多路 CDN 镜像容错拉取，支持一键下载完整 `rule.json` 并入库。
 class MarketService {
   static final MarketService instance = MarketService._internal();
   factory MarketService() => instance;
   MarketService._internal();
 
+  /// 与 PC 端一致的默认公共规则仓库源与镜像加速节点列表
+  static const List<String> communityIndexSources = [
+    'https://fastly.jsdelivr.net/gh/Mowen559/deepcloud-rules@main/rules-index.json',
+    'https://ghproxy.net/https://raw.githubusercontent.com/Mowen559/deepcloud-rules/main/rules-index.json',
+    'https://testingcf.jsdelivr.net/gh/Mowen559/deepcloud-rules@main/rules-index.json',
+    'https://cdn.jsdelivr.net/gh/Mowen559/deepcloud-rules@main/rules-index.json',
+    'https://raw.githubusercontent.com/Mowen559/deepcloud-rules/main/rules-index.json',
+  ];
+
   final Dio _dio = Dio(
     BaseOptions(
-      connectTimeout: const Duration(seconds: 10),
-      receiveTimeout: const Duration(seconds: 15),
+      connectTimeout: const Duration(seconds: 7),
+      receiveTimeout: const Duration(seconds: 12),
+      responseType: ResponseType.plain,
     ),
   );
 
-  /// 预置高品质生态规则精选集
-  static final List<MarketRuleItem> defaultPresetRules = [
-    const MarketRuleItem(
-      id: 'market_csdown',
-      title: '模板汇盒',
-      author: '官方精选',
-      version: '3.0.0',
-      category: '影视',
-      description: '全网高质量影视聚合解析，秒级切流，原生支持全画质探测与多路线换源。',
-      icon: 'https://img.icons8.com/color/96/movie-projector.png',
-      ruleUrl: 'hiker://empty##模板汇盒',
-      className: '热播精选&院线大片&国产热剧&欧美经典&动漫新番',
-      classUrl: 'hot&movie&tv&us&anime',
-      findRule: '''js:
-var cate = MY_CATE || 'hot';
-var d = [];
-if (MY_PAGE === 1) {
-  d.push({
-    title: '🌟 DeepCloud 移动视界 · 全天候超清流媒体中心',
-    desc: '跨平台端云协同 · 支持 4K 蓝光与自适应码率切换',
-    pic: 'https://images.unsplash.com/photo-1536440136628-849c177e76a1?w=1200&auto=format&fit=crop',
-    url: 'toast://欢迎使用 DeepCloud 移动视界',
-    col_type: 'pic_1_card'
-  });
-}
-var items = [
-  { title: '流浪地球 2 (4K杜比)', desc: '9.3分 · 院线巨献', pic: 'https://images.unsplash.com/photo-1451187580459-43490279c0fa?w=600&auto=format&fit=crop', url: 'https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8' },
-  { title: '繁花 (双语双轨全集)', desc: '9.2分 · 王家卫导演', pic: 'https://images.unsplash.com/photo-1514565131-fce0801e5785?w=600&auto=format&fit=crop', url: 'https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8' },
-  { title: '沙丘 2 (杜比视界)', desc: '9.0分 · 史诗科幻大片', pic: 'https://images.unsplash.com/photo-1509198397868-475647b2a1e5?w=600&auto=format&fit=crop', url: 'https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8' },
-  { title: '庆余年 第二季', desc: '8.8分 · 范闲京都归来', pic: 'https://images.unsplash.com/photo-1518709268805-4e9042af9f23?w=600&auto=format&fit=crop', url: 'https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8' },
-  { title: '奥本海默 (IMAX 60fps)', desc: '9.1分 · 原子弹之父传记', pic: 'https://images.unsplash.com/photo-1446776811953-b23d57bd21aa?w=600&auto=format&fit=crop', url: 'https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8' },
-  { title: '狂飙 (全39集完整版)', desc: '9.1分 · 高启强与安欣', pic: 'https://images.unsplash.com/photo-1579783900882-c0d3dad7b119?w=600&auto=format&fit=crop', url: 'https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8' }
-];
-for (var i = 0; i < items.length; i++) {
-  d.push({ title: items[i].title, desc: items[i].desc, pic: items[i].pic, url: items[i].url, col_type: 'movie_3' });
-}
-setResult(d);
-''',
-    ),
-    const MarketRuleItem(
-      id: 'market_anime',
-      title: '次元狂想 (ACG)',
-      author: '风铃动漫',
-      version: '2.0.0',
-      category: '动漫',
-      description: '专注新番连载、国创国漫、剧场版超清番剧库，自带多源备用线路与超清画质。',
-      icon: 'https://img.icons8.com/color/96/anime.png',
-      ruleUrl: 'hiker://empty##次元狂想',
-      className: '新番热播&热血战斗&治愈日常&科幻机战',
-      classUrl: 'latest&action&healing&scifi',
-      findRule: '''js:
-var d = [];
-var animes = [
-  { title: '咒术回战 第二季', desc: '9.4分 · 涩谷事变篇全集', pic: 'https://images.unsplash.com/photo-1578632767115-351597cf2477?w=600&auto=format&fit=crop', url: 'https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8' },
-  { title: '葬送的芙莉莲', desc: '9.6分 · 旅途与记忆的诗篇', pic: 'https://images.unsplash.com/photo-1607604276583-eef5d076aa5f?w=600&auto=format&fit=crop', url: 'https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8' },
-  { title: '间谍过家家 剧场版', desc: '8.8分 · 代号白代号行动', pic: 'https://images.unsplash.com/photo-1534447677768-be436bb09401?w=600&auto=format&fit=crop', url: 'https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8' },
-  { title: '鬼灭之刃 柱训练篇', desc: '9.2分 · 极速迎战无限城', pic: 'https://images.unsplash.com/photo-1563089145-599997674d42?w=600&auto=format&fit=crop', url: 'https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8' },
-  { title: '铃芽之旅 (4K HDR)', desc: '9.0分 · 新海诚灾难三部曲', pic: 'https://images.unsplash.com/photo-1518709268805-4e9042af9f23?w=600&auto=format&fit=crop', url: 'https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8' },
-  { title: '进击的巨人 最终季', desc: '9.8分 · 完结篇后篇巨献', pic: 'https://images.unsplash.com/photo-1579783900882-c0d3dad7b119?w=600&auto=format&fit=crop', url: 'https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8' }
-];
-for (var i = 0; i < animes.length; i++) {
-  d.push({ title: animes[i].title, desc: animes[i].desc, pic: animes[i].pic, url: animes[i].url, col_type: 'movie_3' });
-}
-setResult(d);
-''',
-    ),
-    const MarketRuleItem(
-      id: 'market_audiobook',
-      title: '有声听书馆',
-      author: '行者有声',
-      version: '2.0.0',
-      category: '听书',
-      description: '畅销评书、玄幻修真、悬疑推理有声书库，原生对接移动音频大舞台，支持脱网播放。',
-      icon: 'https://img.icons8.com/color/96/audiobook.png',
-      ruleUrl: 'hiker://empty##有声听书馆',
-      className: '经典评书&玄幻修真&相声小品&悬疑惊悚',
-      classUrl: 'pingshu&xuanhuan&xiangsheng&xuanyi',
-      findRule: '''js:
-var d = [];
-var audios = [
-  { title: '三国演义 (单田芳全集)', desc: '经典评书 · 桃园三结义', pic: 'https://images.unsplash.com/photo-1505740420928-5e560c06d30e?w=600&auto=format&fit=crop', url: 'https://www.soundhelix.com/examples/mp3/SoundHelix-Song-1.mp3' },
-  { title: '凡人修仙传 (有声剧)', desc: '忘语原著 · 韩立修真传奇', pic: 'https://images.unsplash.com/photo-1511671782779-c97d3d27a1d4?w=600&auto=format&fit=crop', url: 'https://www.soundhelix.com/examples/mp3/SoundHelix-Song-2.mp3' },
-  { title: '郭德纲经典相声合集', desc: '德云社 20 周年珍藏版', pic: 'https://images.unsplash.com/photo-1478737270239-2f02b77fc618?w=600&auto=format&fit=crop', url: 'https://www.soundhelix.com/examples/mp3/SoundHelix-Song-3.mp3' },
-  { title: '鬼吹灯之精绝古城', desc: '艾宝良演播 · 摸金校尉探险', pic: 'https://images.unsplash.com/photo-1447752875215-b2761acb3c5d?w=600&auto=format&fit=crop', url: 'https://www.soundhelix.com/examples/mp3/SoundHelix-Song-4.mp3' }
-];
-for (var i = 0; i < audios.length; i++) {
-  d.push({ title: audios[i].title, desc: audios[i].desc, pic: audios[i].pic, url: audios[i].url, col_type: 'movie_2' });
-}
-setResult(d);
-''',
-    ),
-    const MarketRuleItem(
-      id: 'market_live_stream',
-      title: '全球超清视界',
-      author: '极客视讯',
-      version: '3.1.0',
-      category: '综合',
-      description: '聚合全球自然纪录片、4K 风光实况与科普视讯，硬件加速零卡顿沉浸式视觉盛宴。',
-      icon: 'https://img.icons8.com/color/96/planet.png',
-      ruleUrl: 'hiker://empty##全球超清视界',
-      className: '自然地理&宇宙天文&深海探索',
-      classUrl: 'nature&space&ocean',
-      findRule: '''js:
-var d = [];
-var films = [
-  { title: '地球脉动 (Planet Earth 4K)', desc: 'BBC 史诗自然纪录片', pic: 'https://images.unsplash.com/photo-1451187580459-43490279c0fa?w=600&auto=format&fit=crop', url: 'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/BigBuckBunny.mp4' },
-  { title: '宇宙时空之旅 (COSMOS)', desc: '探索百亿光年的深邃星系', pic: 'https://images.unsplash.com/photo-1506703719100-a0f3a48c0f86?w=600&auto=format&fit=crop', url: 'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ElephantsDream.mp4' },
-  { title: '蓝色星球 2 (Blue Planet II)', desc: '深海未解之谜与深渊生命', pic: 'https://images.unsplash.com/photo-1518709268805-4e9042af9f23?w=600&auto=format&fit=crop', url: 'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/TearsOfSteel.mp4' }
-];
-for (var i = 0; i < films.length; i++) {
-  d.push({ title: films[i].title, desc: films[i].desc, pic: films[i].pic, url: films[i].url, col_type: 'movie_3' });
-}
-setResult(d);
-''',
-    ),
-  ];
+  /// 内存缓存最近一次拉取的仓库规则列表
+  List<MarketRuleItem>? _cachedRemoteRules;
 
-  /// 获取市场规则列表 (支持在线源与本地预置混合)
-  Future<List<MarketRuleItem>> fetchMarketRules({String? subscriptionUrl}) async {
-    final List<MarketRuleItem> result = List.from(defaultPresetRules);
+  /// 语义版本 / 数字版本对比（返回 >0 表示 v1 > v2）
+  static int compareVersions(String v1, String v2) {
+    final p1 = v1.replaceAll(RegExp(r'^v', caseSensitive: false), '').trim().split('.');
+    final p2 = v2.replaceAll(RegExp(r'^v', caseSensitive: false), '').trim().split('.');
+    final maxLen = p1.length > p2.length ? p1.length : p2.length;
+    for (int i = 0; i < maxLen; i++) {
+      final n1 = i < p1.length ? (int.tryParse(p1[i].replaceAll(RegExp(r'[^0-9]'), '')) ?? 0) : 0;
+      final n2 = i < p2.length ? (int.tryParse(p2[i].replaceAll(RegExp(r'[^0-9]'), '')) ?? 0) : 0;
+      if (n1 > n2) return 1;
+      if (n1 < n2) return -1;
+    }
+    return 0;
+  }
 
-    if (subscriptionUrl != null && subscriptionUrl.trim().isNotEmpty) {
-      try {
-        final response = await _dio.get(subscriptionUrl);
-        if (response.data != null) {
-          final data = response.data is String ? jsonDecode(response.data) : response.data;
-          if (data is List) {
-            for (final item in data) {
-              if (item is Map) {
-                result.add(MarketRuleItem.fromJson(Map<String, dynamic>.from(item)));
-              }
-            }
-          }
-        }
-      } catch (e) {
-        debugPrint('[MarketService] 拉取远端市场订阅源异常: $e');
+  /// 为 GitHub / jsDelivr 规则直链构造多路镜像备选列表
+  List<String> _buildMirrorUrls(String rawUrl) {
+    final urls = <String>[rawUrl];
+    const jsDelivrPrefix = 'https://fastly.jsdelivr.net/gh/Mowen559/deepcloud-rules@main/';
+    const rawPrefix = 'https://raw.githubusercontent.com/Mowen559/deepcloud-rules/main/';
+
+    String? relativePath;
+    if (rawUrl.startsWith(jsDelivrPrefix)) {
+      relativePath = rawUrl.substring(jsDelivrPrefix.length);
+    } else if (rawUrl.startsWith(rawPrefix)) {
+      relativePath = rawUrl.substring(rawPrefix.length);
+    } else {
+      final m = RegExp(r'Mowen559/deepcloud-rules(?:@main|/main)/(.+)$').firstMatch(rawUrl);
+      if (m != null) {
+        relativePath = m.group(1);
       }
     }
 
-    return result;
+    if (relativePath != null && relativePath.isNotEmpty) {
+      final candidates = [
+        'https://fastly.jsdelivr.net/gh/Mowen559/deepcloud-rules@main/$relativePath',
+        'https://ghproxy.net/https://raw.githubusercontent.com/Mowen559/deepcloud-rules/main/$relativePath',
+        'https://testingcf.jsdelivr.net/gh/Mowen559/deepcloud-rules@main/$relativePath',
+        'https://cdn.jsdelivr.net/gh/Mowen559/deepcloud-rules@main/$relativePath',
+        'https://raw.githubusercontent.com/Mowen559/deepcloud-rules/main/$relativePath',
+      ];
+      for (final c in candidates) {
+        if (!urls.contains(c)) urls.add(c);
+      }
+    }
+    return urls;
+  }
+
+  Future<dynamic> _fetchJsonWithFallback(List<String> urls) async {
+    final ts = DateTime.now().millisecondsSinceEpoch;
+    for (final base in urls) {
+      final sep = base.contains('?') ? '&' : '?';
+      final url = '$base${sep}_t=$ts';
+      try {
+        final resp = await _dio.get<String>(url);
+        if (resp.statusCode != null && resp.statusCode! >= 200 && resp.statusCode! < 300 && resp.data != null) {
+          final parsed = jsonDecode(resp.data!);
+          if (parsed != null) return parsed;
+        }
+      } catch (e) {
+        debugPrint('[MarketService] 镜像节点请求失败 ($base): $e');
+      }
+    }
+    return null;
+  }
+
+  /// 预置高品质生态规则精选集（离线兜底，纯净空列表，遵循用户设置零内置原则）
+  static const List<MarketRuleItem> defaultPresetRules = <MarketRuleItem>[];
+
+  /// 获取市场规则列表（优先实时同步 Mowen559/deepcloud-rules 规则仓库）
+  Future<List<MarketRuleItem>> fetchMarketRules({
+    String? subscriptionUrl,
+    bool forceRefresh = false,
+  }) async {
+    if (!forceRefresh && _cachedRemoteRules != null && subscriptionUrl == null) {
+      return List.from(_cachedRemoteRules!);
+    }
+
+    final List<MarketRuleItem> remoteRules = [];
+    final sources = (subscriptionUrl != null && subscriptionUrl.trim().isNotEmpty)
+        ? [subscriptionUrl.trim()]
+        : communityIndexSources;
+
+    final data = await _fetchJsonWithFallback(sources);
+    if (data is Map && data['rules'] is List) {
+      for (final item in data['rules']) {
+        if (item is Map) {
+          remoteRules.add(MarketRuleItem.fromJson(Map<String, dynamic>.from(item)));
+        }
+      }
+    } else if (data is List) {
+      for (final item in data) {
+        if (item is Map) {
+          remoteRules.add(MarketRuleItem.fromJson(Map<String, dynamic>.from(item)));
+        }
+      }
+    }
+
+    if (remoteRules.isNotEmpty) {
+      _cachedRemoteRules = List.from(remoteRules);
+      return remoteRules;
+    }
+
+    return List.from(defaultPresetRules);
   }
 
   /// 检查规则是否已经安装在本地 SQLite
@@ -235,9 +243,73 @@ setResult(d);
     return map;
   }
 
-  /// 安装或升级规则至本地 SQLite
-  Future<void> installOrUpdateRule(MarketRuleItem item) async {
-    final rule = item.toHikerRule();
-    await AppDatabase.instance.insertOrUpdateRule(rule);
+  /// 一键下载并安装/升级规则至本地 SQLite
+  Future<HikerRule> installOrUpdateRule(
+    MarketRuleItem item, {
+    bool setActive = false,
+  }) async {
+    // 查找本地同名规则，避免重复插入产生多条记录
+    final installedMap = await getInstalledRuleMap();
+    final existing = installedMap[item.title];
+
+    HikerRule finalRule;
+
+    // 如果是远程 ruleUrl（如 rules-index.json 指向的 rule.json），下载完整规则包
+    if (item.ruleUrl.startsWith('http://') || item.ruleUrl.startsWith('https://')) {
+      final mirrorUrls = _buildMirrorUrls(item.ruleUrl);
+      final rawData = await _fetchJsonWithFallback(mirrorUrls);
+      if (rawData is! Map) {
+        throw Exception('无法下载规则文件，请检查网络或镜像节点');
+      }
+
+      final jsonMap = Map<String, dynamic>.from(rawData);
+      // 补全/对齐元信息
+      jsonMap['title'] ??= item.title;
+      jsonMap['author'] ??= item.author;
+      jsonMap['version'] ??= item.version;
+      if ((jsonMap['type'] == null || jsonMap['type'].toString().isEmpty) &&
+          item.rawCategory.isNotEmpty) {
+        jsonMap['type'] = item.rawCategory;
+      }
+      if ((jsonMap['icon'] == null || jsonMap['icon'].toString().isEmpty) &&
+          item.icon.isNotEmpty) {
+        jsonMap['icon'] = item.icon;
+      }
+      jsonMap['source_json'] = jsonEncode(rawData);
+
+      final parsed = HikerRule.fromJson(jsonMap);
+      final targetId = existing?.id ?? (item.id.isNotEmpty ? item.id : parsed.id);
+      finalRule = HikerRule(
+        id: targetId,
+        title: parsed.title,
+        author: parsed.author,
+        version: parsed.version,
+        url: parsed.url,
+        colType: parsed.colType,
+        type: parsed.type ?? (item.rawCategory.isNotEmpty ? item.rawCategory : null),
+        className: parsed.className,
+        classUrl: parsed.classUrl,
+        findRule: parsed.findRule,
+        searchUrl: parsed.searchUrl,
+        searchFind: parsed.searchFind,
+        detailFindRule: parsed.detailFindRule,
+        sdetailFindRule: parsed.sdetailFindRule,
+        preRule: parsed.preRule,
+        pages: parsed.pages,
+        icon: parsed.icon,
+        group: parsed.group,
+        ua: parsed.ua,
+        sourceJson: parsed.sourceJson,
+      );
+    } else {
+      finalRule = item.toHikerRule(existingId: existing?.id);
+    }
+
+    await AppDatabase.instance.insertOrUpdateRule(finalRule);
+    if (setActive) {
+      await AppDatabase.instance.setActiveRuleId(finalRule.id);
+    }
+    RuleImportService.changeNotifier.notifyRuleChanged();
+    return finalRule;
   }
 }

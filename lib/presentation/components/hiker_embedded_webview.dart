@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
@@ -41,11 +42,95 @@ class _HikerEmbeddedWebviewState extends State<HikerEmbeddedWebview> {
   String _pageTitle = '';
   bool _hasError = false;
   String _errorMessage = '';
+  bool _isDesktopUa = false;
+  String? _customUa;
+  Timer? _cookieSyncTimer;
 
   @override
   void initState() {
     super.initState();
     _pageTitle = widget.ruleTitle ?? '网页应用';
+    _initUserAgent();
+
+    // 启动原生 Cookie 定时同频感知看门狗，确保异步/AJAX/扫码登录凭据及时落库
+    _cookieSyncTimer = Timer.periodic(const Duration(milliseconds: 2000), (_) {
+      _syncNativeCookies();
+    });
+  }
+
+  @override
+  void dispose() {
+    _cookieSyncTimer?.cancel();
+    super.dispose();
+  }
+
+  void _initUserAgent() {
+    final rawUa = widget.extra?['ua']?.toString() ??
+        widget.extra?['UA']?.toString() ??
+        widget.extra?['User-Agent']?.toString() ??
+        widget.extra?['user-agent']?.toString();
+
+    if (rawUa != null && rawUa.trim().isNotEmpty) {
+      final trimmed = rawUa.trim();
+      final lower = trimmed.toLowerCase();
+      if (lower == 'pc' || lower == 'pc_ua' || lower == 'desktop') {
+        _isDesktopUa = true;
+        _customUa = null;
+      } else if (lower == 'mobile' || lower == 'phone' || lower == 'mobile_ua') {
+        _isDesktopUa = false;
+        _customUa = null;
+      } else {
+        _customUa = trimmed;
+        _isDesktopUa = trimmed.contains('Windows') ||
+            trimmed.contains('Macintosh') ||
+            trimmed.contains('x86_64') ||
+            trimmed.contains('WOW64');
+      }
+    } else {
+      // 平台自适应：PC 桌面端（Windows / macOS / Linux）默认采用 Chrome 桌面端 UA，移动端默认采用 Android UA
+      _isDesktopUa = Platform.isWindows || Platform.isMacOS || Platform.isLinux;
+      _customUa = null;
+    }
+  }
+
+  String _resolveEffectiveUa() {
+    if (_customUa != null && _customUa!.isNotEmpty) return _customUa!;
+    return _isDesktopUa ? AppHttpClient.defaultDesktopUa : AppHttpClient.defaultUa;
+  }
+
+  Future<void> _toggleUaMode() async {
+    setState(() {
+      _isDesktopUa = !_isDesktopUa;
+      _customUa = null;
+    });
+    if (_webViewController != null) {
+      final newUa = _resolveEffectiveUa();
+      await _webViewController!.setSettings(
+        settings: InAppWebViewSettings(userAgent: newUa),
+      );
+      _webViewController!.reload();
+    }
+  }
+
+  Future<void> _syncNativeCookies([WebUri? uri]) async {
+    if (_webViewController == null) return;
+    try {
+      final targetUri = uri ?? await _webViewController!.getUrl();
+      if (targetUri != null) {
+        final cookies = await CookieManager.instance().getCookies(url: targetUri);
+        final cookieStr = cookies.map((c) => '${c.name}=${c.value}').join('; ');
+        if (cookieStr.isNotEmpty) {
+          final title = widget.ruleTitle?.trim();
+          if (title != null && title.isNotEmpty) {
+            await AppDatabase.instance.putVar('$title@cookie', cookieStr);
+          }
+          await AppDatabase.instance.putVar('cookie', cookieStr);
+          if (targetUri.host.isNotEmpty) {
+            await AppDatabase.instance.putVar('${targetUri.host}@cookie', cookieStr);
+          }
+        }
+      }
+    } catch (_) {}
   }
 
   bool _isMediaStream(String url) {
@@ -71,9 +156,52 @@ class _HikerEmbeddedWebviewState extends State<HikerEmbeddedWebview> {
     }
   }
 
+  Future<void> _injectBridge(InAppWebViewController controller) async {
+    const bridgeScript = '''
+    (function() {
+      if (window.fy_bridge_app && window.fy_bridge_app.__initialized) return;
+      var bridge = {
+        __initialized: true,
+        writeFile: function(path, content) {
+          try {
+            var str = (content === null || content === undefined) ? '' : ((typeof content === 'object') ? JSON.stringify(content) : String(content));
+            window.flutter_inappwebview.callHandler('hikerBridgeWriteFile', String(path || ''), str);
+          } catch(_) {}
+        },
+        toast: function(msg) {
+          try { window.flutter_inappwebview.callHandler('hikerBridgeToast', String(msg || '')); } catch(_) {}
+        },
+        back: function(refresh) {
+          try { window.flutter_inappwebview.callHandler('hikerBridgeBack', refresh !== false); } catch(_) {}
+        },
+        refreshPage: function() {
+          try { window.flutter_inappwebview.callHandler('hikerBridgeBack', true); } catch(_) {}
+        },
+        putVar: function(k, v) {
+          try { window.flutter_inappwebview.callHandler('hikerBridgePutVar', String(k || ''), String(v ?? '')); } catch(_) {}
+        },
+        getVar: function(k, def) {
+          try { return window.flutter_inappwebview.callHandler('hikerBridgeGetVar', String(k || ''), String(def || '')); } catch(_) { return def || ''; }
+        },
+        getCookie: function() {
+          return document.cookie || '';
+        }
+      };
+      window.fy_bridge_app = bridge;
+      window.fba = bridge;
+      if (!window.back) window.back = bridge.back;
+      if (!window.refreshPage) window.refreshPage = bridge.refreshPage;
+    })();
+    ''';
+    try {
+      await controller.evaluateJavascript(source: bridgeScript);
+    } catch (_) {}
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final effectiveUa = _resolveEffectiveUa();
 
     Widget webContent = Stack(
       children: [
@@ -81,7 +209,7 @@ class _HikerEmbeddedWebviewState extends State<HikerEmbeddedWebview> {
         InAppWebView(
           initialUrlRequest: URLRequest(url: WebUri(widget.url)),
           initialSettings: InAppWebViewSettings(
-            userAgent: AppHttpClient.defaultUa,
+            userAgent: effectiveUa,
             javaScriptEnabled: true,
             mixedContentMode: MixedContentMode.MIXED_CONTENT_ALWAYS_ALLOW,
             isInspectable: kDebugMode,
@@ -91,6 +219,110 @@ class _HikerEmbeddedWebviewState extends State<HikerEmbeddedWebview> {
           ),
           onWebViewCreated: (controller) {
             _webViewController = controller;
+
+            // 注册海阔视界 fy_bridge_app 原生桥接能力
+            controller.addJavaScriptHandler(
+              handlerName: 'hikerBridgeWriteFile',
+              callback: (args) async {
+                final path = args.isNotEmpty ? args[0].toString() : '';
+                final content = args.length > 1 ? args[1].toString() : '';
+                debugPrint('[fy_bridge_app] writeFile: $path, len=${content.length}');
+                if (path.isNotEmpty) {
+                  if (widget.ruleTitle != null) {
+                    await AppDatabase.instance.putVar('${widget.ruleTitle}@$path', content);
+                  }
+                  await AppDatabase.instance.putVar(path, content);
+                  try {
+                    var rel = path.trim();
+                    if (rel.startsWith('hiker://files/')) {
+                      rel = rel.substring('hiker://files/'.length);
+                    } else if (rel.startsWith('file://')) {
+                      rel = rel.replaceFirst(RegExp(r'^file://+'), '');
+                    }
+                    rel = rel.replaceAll('\\', '/').replaceFirst(RegExp(r'^/+'), '');
+                    final segments = rel.split('/').where((s) => s.isNotEmpty && s != '.' && s != '..').toList();
+                    if (segments.isNotEmpty) {
+                      final rootDir = Directory('${Directory.systemTemp.path}${Platform.pathSeparator}deepcloud_hiker_files');
+                      final targetFile = File('${rootDir.path}${Platform.pathSeparator}${segments.join(Platform.pathSeparator)}');
+                      targetFile.parent.createSync(recursive: true);
+                      targetFile.writeAsStringSync(content);
+                    }
+                  } catch (e) {
+                    debugPrint('[fy_bridge_app] disk write error: $e');
+                  }
+                }
+                return {'success': true};
+              },
+            );
+
+            controller.addJavaScriptHandler(
+              handlerName: 'hikerBridgeToast',
+              callback: (args) {
+                final msg = args.isNotEmpty ? args[0].toString() : '';
+                if (msg.isNotEmpty && mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(content: Text(msg), duration: const Duration(seconds: 2)),
+                  );
+                }
+              },
+            );
+
+            controller.addJavaScriptHandler(
+              handlerName: 'hikerBridgeBack',
+              callback: (args) {
+                if (mounted) {
+                  Navigator.of(context).maybePop();
+                }
+              },
+            );
+
+            // 升级：键名存取健壮性对齐，杜绝重复前缀与读取落空
+            controller.addJavaScriptHandler(
+              handlerName: 'hikerBridgePutVar',
+              callback: (args) async {
+                final k = args.isNotEmpty ? args[0].toString().trim() : '';
+                final v = args.length > 1 ? args[1].toString() : '';
+                if (k.isNotEmpty) {
+                  final pureKey = k.contains('@') ? k.split('@').last.trim() : k;
+                  final title = widget.ruleTitle?.trim();
+
+                  // 1. 原键直接入库
+                  await AppDatabase.instance.putVar(k, v);
+
+                  // 2. 规则前缀键: ruleTitle@pureKey
+                  if (title != null && title.isNotEmpty) {
+                    await AppDatabase.instance.putVar('$title@$pureKey', v);
+                  }
+
+                  // 3. 剥离前缀的全局纯键: pureKey (确保 getMyVar 无论是带前缀还是纯 key 都能命中)
+                  if (pureKey.isNotEmpty && pureKey != k) {
+                    await AppDatabase.instance.putVar(pureKey, v);
+                  }
+                }
+              },
+            );
+
+            controller.addJavaScriptHandler(
+              handlerName: 'hikerBridgeGetVar',
+              callback: (args) async {
+                final k = args.isNotEmpty ? args[0].toString().trim() : '';
+                final def = args.length > 1 ? args[1].toString() : '';
+                if (k.isNotEmpty) {
+                  final pureKey = k.contains('@') ? k.split('@').last.trim() : k;
+                  final title = widget.ruleTitle?.trim();
+
+                  if (title != null && title.isNotEmpty) {
+                    final res = await AppDatabase.instance.getVar('$title@$pureKey');
+                    if (res != null && res.isNotEmpty) return res;
+                  }
+                  final resExact = await AppDatabase.instance.getVar(k);
+                  if (resExact != null && resExact.isNotEmpty) return resExact;
+                  final resPure = await AppDatabase.instance.getVar(pureKey);
+                  if (resPure != null && resPure.isNotEmpty) return resPure;
+                }
+                return def;
+              },
+            );
           },
           onLoadStart: (controller, uri) {
             if (mounted) {
@@ -99,6 +331,7 @@ class _HikerEmbeddedWebviewState extends State<HikerEmbeddedWebview> {
                 _hasError = false;
               });
             }
+            _injectBridge(controller);
           },
           onProgressChanged: (controller, progress) {
             if (mounted) {
@@ -124,15 +357,31 @@ class _HikerEmbeddedWebviewState extends State<HikerEmbeddedWebview> {
               _canGoForward = canForward;
             });
 
-            // 自动同步 Cookie
-            if (uri != null && widget.ruleTitle != null) {
+            // 1. 确保 fy_bridge_app 桥接已完全就绪
+            await _injectBridge(controller);
+
+            // 2. 自动注入并执行规则声明的 extra['js'] 脚本 (如阿里云盘 token 提取轮询等)
+            final extraJs = widget.extra?['js']?.toString();
+            if (extraJs != null && extraJs.isNotEmpty) {
               try {
-                final cookies = await CookieManager.instance().getCookies(url: uri);
-                final cookieStr = cookies.map((c) => '${c.name}=${c.value}').join('; ');
-                if (cookieStr.isNotEmpty) {
-                  await AppDatabase.instance.putVar('${widget.ruleTitle}@cookie', cookieStr);
-                }
-              } catch (_) {}
+                final runnerSource = '''
+                (function() {
+                  try {
+                    $extraJs
+                  } catch(e) {
+                    console.error('[HikerExtraJs] 执行异常: ' + e);
+                  }
+                })();
+                ''';
+                await controller.evaluateJavascript(source: runnerSource);
+              } catch (e) {
+                debugPrint('[HikerEmbeddedWebview] extra.js 注入执行异常: $e');
+              }
+            }
+
+            // 3. 自动同步并持久化 Cookie
+            if (uri != null) {
+              await _syncNativeCookies(uri);
             }
           },
           onReceivedError: (controller, request, error) {
@@ -315,6 +564,18 @@ class _HikerEmbeddedWebviewState extends State<HikerEmbeddedWebview> {
             ),
           ),
           const SizedBox(width: 8),
+          IconButton(
+            icon: Icon(
+              _isDesktopUa ? Icons.desktop_windows_rounded : Icons.phone_android_rounded,
+              size: 16,
+              color: _isDesktopUa ? theme.colorScheme.primary : theme.hintColor,
+            ),
+            tooltip: _isDesktopUa ? '当前为电脑版 UA (点击切换为手机版)' : '当前为手机版 UA (点击切换为电脑版)',
+            padding: EdgeInsets.zero,
+            constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+            onPressed: _toggleUaMode,
+          ),
+          const SizedBox(width: 6),
           Text(
             widget.url,
             style: TextStyle(fontSize: 11, color: theme.hintColor),

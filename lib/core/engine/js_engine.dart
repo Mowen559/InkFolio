@@ -1,10 +1,12 @@
-import 'dart:io';
+﻿import 'dart:io';
 
 import 'dart:async';
 
 import 'dart:convert';
 
 import 'dart:typed_data';
+
+import 'package:path/path.dart' as p;
 
 import 'package:flutter/services.dart' show rootBundle;
 
@@ -31,12 +33,70 @@ import 'hiker_ui_actions.dart';
 
 import '../market/rule_key_vault_service.dart';
 
+import '../util/hiker_url_resolver.dart';
+
+import 'builtin_meta_templates.dart';
+import 'hiker_js_shims.dart';
+import 'hiker_network_bridge.dart';
+
 /// 海阔视界移动端跨平台 JavaScript 运行时沙箱 (全功能原生桥接，高兼容性)
 
 class HikerJsEngine {
 
-  /// 同步网络调用主机级智能熔断器 (记录失效或超时的 Host 与解封时间戳，彻底防御主线程反复卡死)
-  static final Map<String, int> _circuitBreakerHosts = {};
+  /// 全局常驻变量内存缓存 (对齐 PC 端 HostAdapter 内存变量单例，消除 SQLite 异步写竞态，实现 0ms 跨沙箱即时继承)
+  static final Map<String, String> _globalVarCache = {};
+
+  /// 规则抓取过程中感知到的站点安全验证/人机过盾目标 URL
+  String? _detectedCaptchaUrl;
+  /// 规则抓取过程中感知到的站点安全验证/人机过盾目标 Host
+  String? _detectedCaptchaHost;
+
+  /// 对外暴露检测到的安全验证过盾地址
+  String? get detectedCaptchaUrl => _detectedCaptchaUrl;
+  String? get detectedCaptchaHost => _detectedCaptchaHost;
+
+
+
+  /// 检测响应体是否命中站点安全验证 (MacCMS / Cloudflare / WAF 验证码拦截盾)
+  static bool _isCaptchaOrWafResponse(String body) {
+    if (body.isEmpty) return false;
+    final lower = body.toLowerCase();
+    return lower.contains('系统安全验证') ||
+        lower.contains('mac_verify') ||
+        lower.contains('请输入5位验证码') ||
+        lower.contains('请先验证是真人') ||
+        lower.contains('captcha.php?type=') ||
+        lower.contains('cf-browser-verification') ||
+        lower.contains('cf_clearance') ||
+        lower.contains('challenge-form') ||
+        lower.contains('turnstile') ||
+        lower.contains('ddos-guard') ||
+        lower.contains('just a moment...') ||
+        lower.contains('attention required! | cloudflare') ||
+        lower.contains('5秒盾') ||
+        lower.contains('安全身份防爬验证');
+  }
+
+  /// 清除海阔 JS 规则前缀标识 (.js:, js:, rule= 等)
+  static String cleanJsCodePrefix(String raw) {
+    String s = raw.trim();
+    bool changed = true;
+    while (changed && s.isNotEmpty) {
+      changed = false;
+      s = s.trim();
+      if (s.startsWith('@lazyRule=')) { s = s.substring(10).trim(); changed = true; continue; }
+      if (s.startsWith('@rule=')) { s = s.substring(6).trim(); changed = true; continue; }
+      if (s.startsWith('lazyRule=')) { s = s.substring(9).trim(); changed = true; continue; }
+      if (s.startsWith('rule=')) { s = s.substring(5).trim(); changed = true; continue; }
+      if (s.startsWith('@webLazyRule=')) { s = s.substring(13).trim(); changed = true; continue; }
+      if (s.startsWith('webLazyRule=')) { s = s.substring(12).trim(); changed = true; continue; }
+      if (s.startsWith('.js:')) { s = s.substring(4).trim(); changed = true; continue; }
+      if (s.startsWith('*js:')) { s = s.substring(4).trim(); changed = true; continue; }
+      if (s.startsWith('#js:')) { s = s.substring(4).trim(); changed = true; continue; }
+      if (s.startsWith('js:')) { s = s.substring(3).trim(); changed = true; continue; }
+    }
+    return s;
+  }
 
   late final JavascriptRuntime jsRuntime;
 
@@ -72,6 +132,8 @@ class HikerJsEngine {
 
   final Map<String, dynamic> _rawPages = {};
 
+  final List<Map<String, dynamic>> _parsedPageList = [];
+
   // 变量预热缓存
 
   Map<String, String> _preloadedVars = {};
@@ -83,6 +145,8 @@ class HikerJsEngine {
   String _preloadedUrl = '';
 
   String get preloadedHtml => _preloadedHtml;
+
+  String get preloadedUrl => _preloadedUrl;
 
   bool _isDisposed = false;
 
@@ -140,16 +204,34 @@ class HikerJsEngine {
       code = code.replaceAll('item.show[2]', '((item.show && item.show[2]) || "")');
     }
 
+    // 4. 针对通用公共库 (如 hs 页面)：自动自愈消除历史重复粘连导致的顶层孤立 return out 致命语法错误
+    if (code.contains('marks.length') && code.contains('return out;')) {
+      final duplicateBlockPattern = RegExp(
+        r'return\s+out;\s*\}\s*for\s*\(\s*var\s+i\s*=\s*0;\s*i\s*<\s*marks\.length[\s\S]*?return\s+out;\s*\}',
+      );
+      if (duplicateBlockPattern.hasMatch(code)) {
+        code = code.replaceFirstMapped(duplicateBlockPattern, (_) => 'return out;\n}');
+      }
+    }
+
     return code;
   }
 
   void _initSubPages() {
+    _parsedPageList.clear();
     if (rule.pages != null && rule.pages!.isNotEmpty) {
       try {
         final dynamic parsed = jsonDecode(rule.pages!);
         if (parsed is List) {
           for (final item in parsed) {
             if (item is Map) {
+              _parsedPageList.add({
+                'name': item['name']?.toString() ?? '',
+                'path': item['path']?.toString() ?? '',
+                'url': item['url']?.toString() ?? '',
+                'col_type': item['col_type']?.toString() ?? '',
+                'rule': item['rule']?.toString() ?? '',
+              });
               final path = item['path']?.toString();
               final name = item['name']?.toString();
               final ruleCode = item['rule']?.toString();
@@ -172,6 +254,13 @@ class HikerJsEngine {
         } else if (parsed is Map) {
           parsed.forEach((k, v) {
             if (v is Map) {
+              _parsedPageList.add({
+                'name': v['name']?.toString() ?? k.toString(),
+                'path': v['path']?.toString() ?? k.toString(),
+                'url': v['url']?.toString() ?? '',
+                'col_type': v['col_type']?.toString() ?? '',
+                'rule': v['rule']?.toString() ?? '',
+              });
               final path = v['path']?.toString() ?? k.toString();
               final name = v['name']?.toString();
               final ruleCode = v['rule']?.toString();
@@ -246,21 +335,45 @@ class HikerJsEngine {
 
     Map<String, dynamic>? initialPageParams,
 
+    String myType = 'home',
+
   }) async {
 
     // 0. 异步触发远端密钥库增量同步（不阻塞沙箱初始化与首屏执行）
     unawaited(RuleKeyVaultService.instance.syncVault());
 
-    // 1. 预热该规则专属的前缀变量
+    // 0.1 确保内置元模板库（如《模板·Q》等）注册表就绪，为跨规则 require 提供 0ms 底层支撑
+    await BuiltinMetaTemplateRegistry.instance.ensureInitialized();
 
+    // 1. 预热该规则专属的前缀变量 (内存单例 _globalVarCache 优先 + 数据库持久化兜底)
     try {
-
-      _preloadedVars = await AppDatabase.instance.getVarsByPrefix('${rule.title}@');
-
+      final allStorage = await AppDatabase.instance.getAllVars();
+      for (final entry in allStorage.entries) {
+        if (!_globalVarCache.containsKey(entry.key)) {
+          _globalVarCache[entry.key] = entry.value;
+        }
+      }
+      _preloadedVars = Map<String, String>.from(_globalVarCache);
+      final prefix = '${rule.title}@';
+      for (final entry in _globalVarCache.entries) {
+        final k = entry.key;
+        final v = entry.value;
+        if (k.startsWith(prefix)) {
+          _preloadedVars[k] = v;
+          final pureKey = k.substring(prefix.length);
+          if (pureKey.isNotEmpty && !_preloadedVars.containsKey(pureKey)) {
+            _preloadedVars[pureKey] = v;
+          }
+        } else if (!k.contains('@')) {
+          _preloadedVars[k] = v;
+          final prefixedKey = '$prefix$k';
+          if (!_preloadedVars.containsKey(prefixedKey)) {
+            _preloadedVars[prefixedKey] = v;
+          }
+        }
+      }
     } catch (_) {
-
-      _preloadedVars = {};
-
+      _preloadedVars = Map<String, String>.from(_globalVarCache);
     }
 
     if (initialPageParams != null && initialPageParams.isNotEmpty) {
@@ -269,39 +382,21 @@ class HikerJsEngine {
 
     }
 
-    String fetchUrl = currentUrl;
-
-    fetchUrl = fetchUrl.replaceAll('fypage', page.toString());
-
-    fetchUrl = fetchUrl.replaceAll('fyAll', myCate);
-
-    if (myCate.isNotEmpty) {
-
-      fetchUrl = fetchUrl.replaceAll('fyclass', myCate);
-
-    } else {
-
-      fetchUrl = fetchUrl.replaceAll('fyclass', '');
-
-    }
-
-    if (fetchUrl.contains('##')) {
-
-      final parts = fetchUrl.split('##');
-
-      for (final p in parts) {
-
-        if (p.startsWith('http://') || p.startsWith('https://')) {
-
-          fetchUrl = p;
-
-          break;
-
-        }
-
+    String defaultCate = '';
+    if (rule.classUrl != null && rule.classUrl!.isNotEmpty) {
+      final parts = rule.classUrl!.split('@@')[0].split('&');
+      if (parts.isNotEmpty) {
+        defaultCate = parts[0].trim();
       }
-
     }
+    final effectiveCategory = myCate.isNotEmpty ? myCate : defaultCate;
+
+    String fetchUrl = HikerUrlResolver.resolveHikerUrl(
+      currentUrl,
+      page: page,
+      category: effectiveCategory,
+      defaultCategory: defaultCate,
+    );
 
     // 核心对齐：如果当前 URL 是 hiker://page/xxx 子页面，自动从子页面定义或主规则继承真实 HTTP 地址预取网页 HTML
 
@@ -432,6 +527,28 @@ class HikerJsEngine {
       global.getCryptoJS = global.getCryptoJS || function() { return "/* ready */"; };
 
       window.getCryptoJS = global.getCryptoJS;
+
+      // 全局 JSON.parse 鲁棒性加固 (防空字符串、null/undefined 引发 SyntaxError: unexpected end of input)
+      var NativeJSONParse = global.JSON.parse;
+      global.JSON.parse = function(text, reviver) {
+        if (text === null || text === undefined) return {};
+        if (typeof text === 'object') return text;
+        if (typeof text === 'string') {
+          var cleaned = text.replace(/^[\uFEFF\u200B-\u200D]+/, '').trim();
+          if (cleaned === '' || cleaned === 'null' || cleaned === 'undefined') return {};
+          try {
+            return NativeJSONParse.call(global.JSON, cleaned, reviver);
+          } catch (err) {
+            if (cleaned.charAt(0) === '[') return [];
+            return {};
+          }
+        }
+        try {
+          return NativeJSONParse.call(global.JSON, text, reviver);
+        } catch (_) {
+          return {};
+        }
+      };
 
       // 100% 对齐 PC 端 Function 构造器兼容性 (海阔视界 ES6 对象方法简写与形参重复声明自愈)
 
@@ -796,26 +913,41 @@ class HikerJsEngine {
 
     // 裁剪超大冗余 pages 与 source_json，避免向 QuickJS evaluate 注入过大 AST 导致堆栈溢出 (Stack Overflow)
 
+    if (_parsedPageList.isEmpty && rule.pages != null && rule.pages!.isNotEmpty) {
+      try {
+        final decoded = jsonDecode(rule.pages!);
+        if (decoded is List) {
+          for (final it in decoded) {
+            if (it is Map) {
+              _parsedPageList.add({
+                'name': it['name']?.toString() ?? '',
+                'path': it['path']?.toString() ?? '',
+                'url': it['url']?.toString() ?? '',
+                'col_type': it['col_type']?.toString() ?? '',
+                'rule': it['rule']?.toString() ?? '',
+              });
+            }
+          }
+        }
+      } catch (_) {}
+    }
+    final pageListJson = _sanitizeJsonForJs(jsonEncode(jsonEncode(_parsedPageList)));
+
     final safeRuleMap = {
-
       'id': rule.id,
-
       'title': rule.title,
-
       'author': rule.author,
-
       'version': rule.version,
-
       'url': rule.url,
-
       'col_type': rule.colType,
-
       'type': rule.type,
-
+      'group': rule.group,
       'class_name': rule.className,
-
       'class_url': rule.classUrl,
-
+      'find_rule': rule.findRule,
+      'detail_find_rule': rule.detailFindRule,
+      'search_url': rule.searchUrl,
+      'search_find': rule.searchFind,
     };
 
     final ruleJson = _sanitizeJsonForJs(jsonEncode(safeRuleMap));
@@ -829,6 +961,12 @@ class HikerJsEngine {
     final myCateJson = _sanitizeJsonForJs(jsonEncode(myCate));
 
     final inputJson = _sanitizeJsonForJs(jsonEncode(input));
+
+    final effectiveMyType = (myType.trim().isNotEmpty)
+        ? myType.trim()
+        : (currentUrl.contains('search') ? 'search' : 'home');
+
+    final myTypeJson = _sanitizeJsonForJs(jsonEncode(effectiveMyType));
 
     final ruleUrlJson = _sanitizeJsonForJs(jsonEncode(rule.url));
 
@@ -855,6 +993,18 @@ class HikerJsEngine {
       };
 
       global.require = require;
+
+      var fetch = function(url, options) {
+        if (global.fetch && global.fetch !== fetch) return global.fetch(url, options);
+        return '';
+      };
+
+      var request = fetch;
+
+      global.fetch = fetch;
+      global.request = fetch;
+      window.fetch = fetch;
+      window.request = fetch;
 
       var _nativeSendMessage = (typeof sendMessage !== 'undefined') ? sendMessage : function() {};
 
@@ -895,6 +1045,13 @@ class HikerJsEngine {
       global.sendMessage = safeSendMessage;
 
       var MY_RULE = $ruleJson;
+      try {
+        MY_RULE.pageList = JSON.parse($pageListJson);
+      } catch (ePageList) {
+        MY_RULE.pageList = [];
+      }
+      MY_RULE.pages = MY_RULE.pageList;
+      global.MY_RULE = MY_RULE;
 
       var MY_URL = $currentUrlJson;
 
@@ -904,15 +1061,50 @@ class HikerJsEngine {
 
       var input = $inputJson;
 
+      var KEY = $inputJson;
+
+      var MY_TYPE = $myTypeJson;
+
       var MY_INDEX = ${myIndex ?? 'undefined'};
 
       var MY_HOME = $ruleUrlJson;
 
       var PC_UA = $defaultUaJson;
 
+      var MOBILE_UA = $defaultUaJson;
+
+      var UA = $defaultUaJson;
+
       var MY_PARAMS = $myParamsJson;
 
       var params = MY_PARAMS;
+
+      global.MY_TYPE = MY_TYPE;
+      window.MY_TYPE = MY_TYPE;
+      global.MY_URL = MY_URL;
+      window.MY_URL = MY_URL;
+      global.MY_PAGE = MY_PAGE;
+      window.MY_PAGE = MY_PAGE;
+      global.MY_CATE = MY_CATE;
+      window.MY_CATE = MY_CATE;
+      global.MY_INDEX = MY_INDEX;
+      window.MY_INDEX = MY_INDEX;
+      global.MY_HOME = MY_HOME;
+      window.MY_HOME = MY_HOME;
+      global.PC_UA = PC_UA;
+      window.PC_UA = PC_UA;
+      global.MOBILE_UA = MOBILE_UA;
+      window.MOBILE_UA = MOBILE_UA;
+      global.UA = UA;
+      window.UA = UA;
+      global.input = input;
+      window.input = input;
+      global.KEY = KEY;
+      window.KEY = KEY;
+      global.params = params;
+      window.params = params;
+      global.MY_PARAMS = MY_PARAMS;
+      window.MY_PARAMS = MY_PARAMS;
 
       global.__pageParams = Object.assign({}, MY_PARAMS, global.__pageParams || {});
 
@@ -2445,6 +2637,103 @@ class HikerJsEngine {
 
       \$.exports = \$.exports || {};
 
+      var hikerExtend = function() {
+        var target = arguments[0] || {};
+        var deep = false;
+        var i = 1;
+        if (typeof target === 'boolean') {
+          deep = target;
+          target = arguments[1] || {};
+          i = 2;
+        }
+        if (i === arguments.length) {
+          target = (typeof global !== 'undefined' && global['\$']) ? global['\$'] : (this || {});
+          i--;
+        }
+        var isObject = function(item) {
+          return item && typeof item === 'object' && !Array.isArray(item);
+        };
+        for (; i < arguments.length; i++) {
+          var source = arguments[i];
+          if (!source) continue;
+          for (var key in source) {
+            if (Object.prototype.hasOwnProperty.call(source, key)) {
+              if (deep && isObject(source[key])) {
+                if (!target[key] || typeof target[key] !== 'object') {
+                  target[key] = Array.isArray(source[key]) ? [] : {};
+                }
+                hikerExtend(true, target[key], source[key]);
+              } else if (source[key] !== undefined) {
+                target[key] = source[key];
+              }
+            }
+          }
+        }
+        return target;
+      };
+
+      var hikerType = function(obj) {
+        if (obj === null) return 'null';
+        if (obj === undefined) return 'undefined';
+        if (Array.isArray(obj)) return 'array';
+        var t = typeof obj;
+        if (t === 'object') {
+          if (obj instanceof Date) return 'date';
+          if (obj instanceof RegExp) return 'regexp';
+          if (obj instanceof Error) return 'error';
+        }
+        return t;
+      };
+
+      var hikerDateFormat = function(value, pattern) {
+        if (!pattern || typeof pattern !== 'string') pattern = 'yyyy-MM-dd HH:mm:ss';
+        if (!value) return '';
+        var date = (value instanceof Date) ? value : new Date(value);
+        if (isNaN(date.getTime())) {
+          var num = Number(value);
+          if (!isNaN(num) && num > 0) {
+            date = new Date(num < 1e11 ? num * 1000 : num);
+          }
+        }
+        if (isNaN(date.getTime())) return '';
+        var pad = function(n, w) {
+          w = w || 2;
+          var s = String(n);
+          while (s.length < w) s = '0' + s;
+          return s;
+        };
+        var weekdays = ['日', '一', '二', '三', '四', '五', '六'];
+        var tokens = {
+          yyyy: pad(date.getFullYear(), 4),
+          yy: pad(date.getFullYear() % 100, 2),
+          MM: pad(date.getMonth() + 1, 2),
+          M: String(date.getMonth() + 1),
+          dd: pad(date.getDate(), 2),
+          d: String(date.getDate()),
+          HH: pad(date.getHours(), 2),
+          H: String(date.getHours()),
+          hh: pad((date.getHours() % 12) || 12, 2),
+          h: String((date.getHours() % 12) || 12),
+          mm: pad(date.getMinutes(), 2),
+          m: String(date.getMinutes()),
+          ss: pad(date.getSeconds(), 2),
+          s: String(date.getSeconds()),
+          SSS: pad(date.getMilliseconds(), 3),
+          S: String(date.getMilliseconds()),
+          q: String(Math.floor(date.getMonth() / 3) + 1),
+          E: weekdays[date.getDay()]
+        };
+        return pattern.replace(/yyyy|SSS|yy|MM|dd|HH|hh|mm|ss|M|d|H|h|m|s|S|q|E/g, function(t) {
+          return tokens[t] !== undefined ? tokens[t] : t;
+        });
+      };
+
+      \$.extend = hikerExtend;
+      \$.type = hikerType;
+      \$.dateFormat = hikerDateFormat;
+      \$.formatDate = hikerDateFormat;
+      global.dateFormat = hikerDateFormat;
+
       \$.hiker = \$.hiker || { window: global.window || global };
 
       var _safeBeautify = function(code) { return String(code || ''); };
@@ -2604,175 +2893,7 @@ class HikerJsEngine {
 
       };
 
-      global.fetch = function(url, options) {
-
-        url = String(url || '');
-
-        // 核心同步拦截 1: hiker://page/xxx 返回该子页面的原始完整对象 (包含 rule, path, name)
-
-        if (url.indexOf('hiker://page/') === 0) {
-
-          var p = url.replace(/^hiker:\\/\\/page\\//, '').split('?')[0];
-
-          var rawObj = (global.__rawPagesMap && global.__rawPagesMap[p]) || { path: p, rule: '' };
-
-          return JSON.stringify(rawObj);
-
-        }
-
-        // 核心同步拦截 2: hiker://home@xxx 返回规则信息 (对齐海阔生态: 真实探测已安装规则，未安装则返回空字符串防假阳性)
-
-        if (url.indexOf('hiker://home@') === 0) {
-
-          var homeTitle = url.replace(/^hiker:\\/\\/home@/, '').split('?')[0];
-
-          if (homeTitle === MY_RULE.title) {
-
-            return JSON.stringify(MY_RULE);
-
-          }
-
-          var ruleInfo = '';
-
-          try {
-
-            ruleInfo = sendMessage('__native_getRuleByTitle', homeTitle);
-
-          } catch(e) {}
-
-          return (typeof ruleInfo === 'string' && ruleInfo.length > 0) ? ruleInfo : '';
-
-        }
-
-        // 核心同步拦截 3: hiker://files/ 本地文件直接返回空防崩
-
-        if (url.indexOf('hiker://files/') === 0) {
-
-          return '';
-
-        }
-
-        // 核心同步拦截 3.5: hiker://assets/beautify.js 等脚本垫片
-
-        if (url.indexOf('beautify.js') !== -1) {
-
-          return 'window.js_beautify = function(code) { return String(code || ""); };';
-
-        }
-
-        // 核心同步拦截 4: 如果请求的是当前预取的网页且已成功预取，直接同步返回；若未预取成功则放行真实网络请求
-
-        if ((url === global.MY_URL || url === global.__preloadedUrl) && global.html && String(global.html).length > 0) {
-
-          return global.html;
-
-        }
-
-        options = options || {};
-
-        var method = 'GET';
-
-        var headers = {};
-
-        var body = '';
-
-        var timeout = 12000;
-
-        if (typeof options === 'string') {
-
-          body = options;
-
-          method = 'POST';
-
-        } else if (typeof options === 'object') {
-
-          method = (options.method || (options.body || options.data ? 'POST' : 'GET')).toUpperCase();
-
-          headers = options.headers || {};
-
-          body = options.body || options.data || '';
-
-          timeout = options.timeout || 12000;
-
-        }
-
-        // 原生同步通道获取网络数据 (海阔标准同步生态，杜绝 Promise 对象污染同步 JSON.parse)
-
-        var syncRet = '';
-
-        try {
-
-          syncRet = sendMessage('__native_fetch_sync', JSON.stringify({
-
-            url: url,
-
-            method: method,
-
-            headers: headers,
-
-            body: body,
-
-            timeout: timeout
-
-          }));
-
-        } catch(e0) {
-
-          syncRet = '';
-
-        }
-
-        var safeRet = (syncRet !== undefined && syncRet !== null && typeof syncRet === 'string') ? syncRet : '';
-
-        var retStr = new String(safeRet);
-
-        retStr.then = function(onResolve) {
-
-          if (typeof onResolve === 'function') return onResolve(safeRet);
-
-          return retStr;
-
-        };
-
-        retStr.catch = function() { return retStr; };
-
-        retStr.body = safeRet;
-
-        return retStr;
-
-      };
-
-      global.request = global.fetch;
-
-      global.post = function(url, dataOrOptions, headers) {
-
-        var opt = { method: 'POST' };
-
-        if (dataOrOptions && typeof dataOrOptions === 'object' && (dataOrOptions.body || dataOrOptions.headers || dataOrOptions.data)) {
-
-          opt.body = dataOrOptions.body || dataOrOptions.data || '';
-
-          opt.headers = dataOrOptions.headers || {};
-
-          if (dataOrOptions.timeout) opt.timeout = dataOrOptions.timeout;
-
-        } else {
-
-          opt.body = dataOrOptions;
-
-          opt.headers = headers;
-
-        }
-
-        return global.fetch(url, opt);
-
-      };
-
-      global.get = function(url, headers) {
-
-        return global.fetch(url, { method: 'GET', headers: headers });
-
-      };
+      ${HikerJsShims.getCookieAndFetchEnvelopeShim()}
 
       // 海阔视界 URL 参数提取 (对齐 PC 与 Android 原生签名: getParam(key, defaultValue, targetUrl))
 
@@ -2938,7 +3059,8 @@ class HikerJsEngine {
 
           try {
 
-            sendMessage('__native_log', 'preRule 执行异常: ' + (e.message || e));
+            var errMsg = (e && (e.stack || e.message)) ? (e.stack || e.message) : String(e);
+            sendMessage('__native_log', 'preRule 执行异常: ' + errMsg);
 
           } catch(_) {}
 
@@ -3213,9 +3335,16 @@ class HikerJsEngine {
           if (savedUrlDecode) {
 
             global.urlDecode = savedUrlDecode;
-
             window.urlDecode = savedUrlDecode;
+          }
 
+          if (typeof MY_RULE !== 'undefined' && MY_RULE) {
+            if (!MY_RULE.pageList) {
+              MY_RULE.pageList = Array.isArray(MY_RULE.pages) ? MY_RULE.pages : [];
+            }
+            if (!MY_RULE.pages) {
+              MY_RULE.pages = MY_RULE.pageList;
+            }
           }
 
           // 构建全功能海阔原生 URL DSL 链式构造器 (URLBuilder / lazyRule / rule / toString / require)
@@ -3379,6 +3508,11 @@ class HikerJsEngine {
           hikerDollar.exports = (global['\$'] && global['\$'].exports) || {};
 
           hikerDollar.hiker = (global['\$'] && global['\$'].hiker) || { window: global.window || global };
+
+          hikerDollar.extend = (global['\$'] && global['\$'].extend) || hikerExtend;
+          hikerDollar.type = (global['\$'] && global['\$'].type) || hikerType;
+          hikerDollar.dateFormat = (global['\$'] && global['\$'].dateFormat) || hikerDateFormat;
+          hikerDollar.formatDate = (global['\$'] && global['\$'].formatDate) || hikerDateFormat;
 
           var _oldDollarObj = global['\$'];
 
@@ -3657,11 +3791,50 @@ class HikerJsEngine {
         global.importPackage = global.importPackage || function() {};
         global.JavaImporter = global.JavaImporter || function() { return {}; };
 
+        // 关键增强：为 pdfa / pdfh / pd / parseDom* 挂载海阔局部子片段选择器智能自愈包装
+        // 契约容错：海阔规则作者常用 body&&li 或 body&&.class 提取局部 HTML 片段 (如 blocks[i] 选集列表)
+        // 在无独立 <body> 标签的容器节点中，原生 find('body') 会判定为空集。自动去除多余的 body&& 重试，实现 100% 提取
+        function _wrapDomMethod(originalFn) {
+          if (!originalFn) return originalFn;
+          return function(htmlOrElement, selector, extra) {
+            var res = originalFn(htmlOrElement, selector, extra);
+            if ((!res || (Array.isArray(res) && res.length === 0)) && typeof selector === 'string') {
+              if (/^body\\s*&&\\s*/i.test(selector)) {
+                var cleanSelector = selector.replace(/^body\\s*&&\\s*/i, '');
+                var retryRes = originalFn(htmlOrElement, cleanSelector, extra);
+                if (retryRes && (!Array.isArray(retryRes) || retryRes.length > 0)) {
+                  return retryRes;
+                }
+              }
+            }
+            return res;
+          };
+        }
+
+        global.pdfa = _wrapDomMethod(global.pdfa);
+        global.pdfh = _wrapDomMethod(global.pdfh);
+        global.pd = _wrapDomMethod(global.pd);
+        global.parseDomForArray = global.pdfa;
+        global.parseDomForHtml = global.pdfh;
+        global.parseDom = global.pdfh;
+        if (typeof window !== 'undefined') {
+          window.pdfa = global.pdfa;
+          window.pdfh = global.pdfh;
+          window.pd = global.pd;
+          window.parseDomForArray = global.pdfa;
+          window.parseDomForHtml = global.pdfh;
+          window.parseDom = global.pdfh;
+        }
+
       ''');
 
       // ignore: avoid_print
 
       print('[_injectUniversalShims] post-shim evaluated, isError: ${res2.isError}, result: ${res2.stringResult}');
+      final resCookieShim = jsRuntime.evaluate(HikerJsShims.getCookieAndFetchEnvelopeShim());
+      if (resCookieShim.isError) {
+        debugPrint('[HikerJsEngine] Cookie & FetchEnvelope Shim 挂载异常: ${resCookieShim.stringResult}');
+      }
 
     }
 
@@ -3866,10 +4039,129 @@ class HikerJsEngine {
 
         }
 
+        final builtin = BuiltinMetaTemplateRegistry.instance.findTemplate(queryTitle);
+        if (builtin != null) {
+          return jsonEncode({
+            'title': builtin.title,
+            'url': builtin.url,
+            'find_rule': builtin.findRule ?? '',
+          });
+        }
+
       } catch (_) {}
 
       return '';
 
+    });
+
+    // 0.85 跨规则/内置元模板页面代码通道 (支持 $.require("hiker://page/auto?rule=模板·Q") 0ms 秒开)
+    jsRuntime.onMessage('__native_getPageByRuleAndPath', (dynamic args) {
+      try {
+        if (_isDisposed) return '';
+        Map<String, dynamic>? map;
+        if (args is Map) {
+          map = Map<String, dynamic>.from(args);
+        } else if (args is String && args.isNotEmpty) {
+          try {
+            final decoded = jsonDecode(args);
+            if (decoded is Map) {
+              map = Map<String, dynamic>.from(decoded);
+            }
+          } catch (_) {}
+        }
+        if (map == null) return '';
+
+        final ruleTitle = map['rule']?.toString().trim() ?? '';
+        final pagePath = map['path']?.toString().trim() ?? '';
+        if (pagePath.isEmpty) return '';
+
+        // 1. 如果请求的是当前规则的页面
+        if (ruleTitle.isEmpty || ruleTitle == rule.title) {
+          if (rule.pages != null && rule.pages!.isNotEmpty) {
+            try {
+              final pagesList = jsonDecode(rule.pages!);
+              if (pagesList is List) {
+                for (final p in pagesList) {
+                  if (p is Map) {
+                    if (p['path'] == pagePath || p['name'] == pagePath || p['title'] == pagePath) {
+                      return p['rule']?.toString() ?? '';
+                    }
+                  }
+                }
+              }
+            } catch (_) {}
+          }
+        }
+
+        // 2. 尝试从本地已安装规则缓存查找
+        if (ruleTitle.isNotEmpty && ruleTitle != rule.title) {
+          final cachedRule = AppDatabase.getCachedRuleByTitle(ruleTitle);
+          if (cachedRule != null && cachedRule.pages != null && cachedRule.pages!.isNotEmpty) {
+            try {
+              final pagesList = jsonDecode(cachedRule.pages!);
+              if (pagesList is List) {
+                for (final p in pagesList) {
+                  if (p is Map) {
+                    if (p['path'] == pagePath || p['name'] == pagePath || p['title'] == pagePath) {
+                      return p['rule']?.toString() ?? '';
+                    }
+                  }
+                }
+              }
+            } catch (_) {}
+          }
+        }
+
+        // 3. 核心降级自愈：从内置元模板注册表读取 (支持未安装的 模板·Q 壳规则原生秒开)
+        final effectiveRuleTitle = ruleTitle.isNotEmpty ? ruleTitle : '模板·Q';
+        final builtinCode = BuiltinMetaTemplateRegistry.instance.findPageCode(effectiveRuleTitle, pagePath);
+        if (builtinCode != null && builtinCode.isNotEmpty) {
+          return builtinCode;
+        }
+
+        // 4. 容错检索：尝试在 模板·Q 中回落检索
+        if (effectiveRuleTitle != '模板·Q') {
+          final fallbackCode = BuiltinMetaTemplateRegistry.instance.findPageCode('模板·Q', pagePath);
+          if (fallbackCode != null && fallbackCode.isNotEmpty) {
+            return fallbackCode;
+          }
+        }
+      } catch (e) {
+        debugPrint('[__native_getPageByRuleAndPath] error: $e');
+      }
+      return '';
+    });
+
+    // 0.86 跨规则/内置元模板页面完整对象通道 (支持 fetch("hiker://page/xxx?rule=模板·Q"))
+    jsRuntime.onMessage('__native_getPageObjectByRuleAndPath', (dynamic args) {
+      try {
+        if (_isDisposed) return '';
+        Map<String, dynamic>? map;
+        if (args is Map) {
+          map = Map<String, dynamic>.from(args);
+        } else if (args is String && args.isNotEmpty) {
+          try {
+            final decoded = jsonDecode(args);
+            if (decoded is Map) {
+              map = Map<String, dynamic>.from(decoded);
+            }
+          } catch (_) {}
+        }
+        if (map == null) return '';
+
+        final ruleTitle = map['rule']?.toString().trim() ?? '';
+        final pagePath = map['path']?.toString().trim() ?? '';
+        if (pagePath.isEmpty) return '';
+
+        final effectiveRuleTitle = ruleTitle.isNotEmpty ? ruleTitle : '模板·Q';
+        final pageObj = BuiltinMetaTemplateRegistry.instance.findPageObject(effectiveRuleTitle, pagePath);
+        if (pageObj != null) {
+          return jsonEncode(pageObj);
+        }
+      } catch (e) {
+        debugPrint('[__native_getPageObjectByRuleAndPath] error: $e');
+      }
+      return '';
     });
 
     // 0.9 本地虚拟文件系统映射 (hiker://files/ -> 沙箱本地缓存目录，支持去广告重写 m3u8 播放)
@@ -4022,6 +4314,39 @@ class HikerJsEngine {
 
           }
 
+          // 智能感知与过盾自愈守护：若抓取时检测到目标站触发人机验证/MacCMS验证盾，且条目中未包含有效影视列表或盾条目
+          if (_detectedCaptchaUrl != null) {
+            final hasShieldItem = _resultItems.any((it) =>
+                RegExp(r'(?:盾|Cookie失效|安全验证|重新验证|首次使用.*验证|拖动滑块|人机验证)', caseSensitive: false)
+                    .hasMatch(it.title));
+            final hasMediaItems = _resultItems.any((it) =>
+                it.colType != ArticleColType.input &&
+                it.colType != ArticleColType.blankBlock &&
+                it.colType != ArticleColType.line &&
+                it.colType != ArticleColType.lineBlank);
+
+            if (!hasShieldItem && !hasMediaItems) {
+              final shieldItem = RuleItem(
+                title: '⚠️ 目标站点触发安全验证（点击过盾）',
+                desc: '目标站点开启了安全验证，点击前往内置浏览器完成验证后将自动加载影视内容',
+                url: _detectedCaptchaUrl!,
+                colType: ArticleColType.richText,
+                extra: {
+                  'isCaptchaShield': true,
+                  'captchaUrl': _detectedCaptchaUrl!,
+                  'ruleTitle': rule.title,
+                },
+              );
+              if (_resultItems.isNotEmpty && _resultItems.first.colType == ArticleColType.input) {
+                _resultItems.insert(1, shieldItem);
+              } else {
+                _resultItems.insert(0, shieldItem);
+              }
+              // ignore: avoid_print
+              print('[HikerJsEngine] 已智能注入安全验证过盾卡片: ${rule.title} -> $_detectedCaptchaUrl');
+            }
+          }
+
           if (_resultItems.isNotEmpty) {
 
             onInitialResult?.call(List<RuleItem>.from(_resultItems));
@@ -4053,284 +4378,36 @@ class HikerJsEngine {
     // 1.5 原生同步网络通道 (海阔规则同步阻塞请求底层支撑)
 
     jsRuntime.onMessage('__native_fetch_sync', (dynamic args) {
-
       try {
-
         final map = _safeMap(args);
-
         if (map == null) return '';
+        final rawUrl = map['url']?.toString() ?? '';
+        if (rawUrl.isEmpty) return '';
 
-        final url = map['url']?.toString() ?? '';
+        final resp = HikerNetworkBridge.executeFetchSync(
+          rawUrl: rawUrl,
+          method: map['method']?.toString(),
+          headers: map['headers'] is Map ? Map<String, dynamic>.from(map['headers']) : null,
+          body: map['body'],
+          timeoutMs: (map['timeout'] is num) ? (map['timeout'] as num).toInt() : null,
+          withHeaders: map['withHeaders'] == true,
+          fallbackUa: rule.ua != null && rule.ua!.isNotEmpty ? rule.ua! : AppHttpClient.defaultUa,
+          ruleTitle: rule.title,
+          preloadedCookie: _preloadedVars['${rule.title}@cookie'] ?? _preloadedVars['cookie'],
+        );
 
-        if (url.isEmpty) return '';
-
-        // 域名级智能熔断防护：若该 Host 刚刚超时或无法连接，30 秒内秒级熔断返回空串，拯救 Flutter 主线程 UI 渲染
-        final uri = Uri.tryParse(url);
-        final host = uri?.host.toLowerCase() ?? '';
-        if (host.isNotEmpty) {
-          final blockedUntil = _circuitBreakerHosts[host];
-          if (blockedUntil != null && DateTime.now().millisecondsSinceEpoch < blockedUntil) {
-            // ignore: avoid_print
-            print('[HikerJsEngine] 域名处于超时熔断保护期，秒级放行防卡死: $host');
-            return '';
-          }
+        if (_isCaptchaOrWafResponse(resp)) {
+          final uri = Uri.tryParse(rawUrl);
+          _detectedCaptchaHost = uri?.host.toLowerCase();
+          _detectedCaptchaUrl = rawUrl;
+          debugPrint('[HikerJsEngine] 目标源站触发安全验证拦截 (MacCMS / WAF): $_detectedCaptchaHost, URL: $rawUrl');
         }
 
-        // ignore: avoid_print
-
-        print('[HikerJsEngine] __native_fetch_sync URL: $url');
-
-        final method = (map['method'] ?? 'GET').toString().toUpperCase();
-
-        final headers = map['headers'] is Map ? Map<String, dynamic>.from(map['headers']) : <String, dynamic>{};
-
-        final body = map['body'];
-
-        if (Platform.isWindows || Platform.isLinux || Platform.isMacOS) {
-
-          final timeoutMs = (map['timeout'] is num) ? (map['timeout'] as num).toInt() : 3000;
-
-          // 桌面端同步阻塞调用严禁长时间冻结 UI 线程：
-          // 1. 连接超时硬性限制在 1 秒内（超时直接熔断）
-          // 2. 总传输超时压减至 1~2 秒，彻底防御主线程卡死
-          final maxSec = (timeoutMs / 1000).ceil().clamp(1, 2);
-
-          const connSec = 1;
-
-          final List<String> baseCurlArgs = ['-s', '-L', '--compressed', '--max-time', '$maxSec', '--connect-timeout', '$connSec'];
-
-          bool hasUa = false;
-
-          bool hasCookie = false;
-
-          headers.forEach((k, v) {
-
-            if (k.toLowerCase() == 'user-agent') hasUa = true;
-
-            if (k.toLowerCase() == 'cookie') hasCookie = true;
-
-            baseCurlArgs.addAll(['-H', '$k: $v']);
-
-          });
-
-          if (!hasUa) {
-
-            final defaultUa = rule.ua != null && rule.ua!.isNotEmpty ? rule.ua! : AppHttpClient.defaultUa;
-
-            baseCurlArgs.addAll(['-H', 'User-Agent: $defaultUa']);
-
-          }
-
-          if (!hasCookie) {
-
-            final savedCookie = _preloadedVars['${rule.title}@cookie'];
-
-            if (savedCookie != null && savedCookie.isNotEmpty) {
-
-              baseCurlArgs.addAll(['-H', 'Cookie: $savedCookie']);
-
-            }
-
-          }
-
-          if (!headers.containsKey('Accept') && !headers.containsKey('accept')) {
-
-            baseCurlArgs.addAll(['-H', 'Accept: text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8']);
-
-          }
-
-          if (!headers.containsKey('Accept-Language') && !headers.containsKey('accept-language')) {
-
-            baseCurlArgs.addAll(['-H', 'Accept-Language: zh-CN,zh;q=0.9,en;q=0.8']);
-
-          }
-
-          if (method == 'POST') {
-
-            baseCurlArgs.addAll(['-X', 'POST']);
-
-            if (body != null) {
-
-              baseCurlArgs.addAll(['--data-raw', body.toString()]);
-
-            }
-
-          }
-
-          final executable = Platform.isWindows ? 'curl.exe' : 'curl';
-
-          // 构建高可用镜像梯队 (对齐海阔官方加速规范，raw.githubusercontent.com 智能降级)
-          final isGithub = url.contains('raw.githubusercontent.com') ||
-              url.contains('github.com') ||
-              url.contains('gist.githubusercontent.com');
-
-          final List<String> candidateUrls = [];
-          if (isGithub) {
-            String rawTargetUrl = url;
-            for (final prefix in [
-              'https://ghproxy.net/',
-              'https://mirror.ghproxy.com/',
-              'https://gh-proxy.com/',
-              'https://ghproxy.cn/',
-            ]) {
-              if (rawTargetUrl.startsWith(prefix)) {
-                rawTargetUrl = rawTargetUrl.substring(prefix.length);
-                break;
-              }
-            }
-
-            // 1. 优先当前最稳定的公共镜像代理
-            candidateUrls.add('https://ghproxy.net/$rawTargetUrl');
-            candidateUrls.add('https://mirror.ghproxy.com/$rawTargetUrl');
-            candidateUrls.add('https://gh-proxy.com/$rawTargetUrl');
-            candidateUrls.add('https://ghproxy.cn/$rawTargetUrl');
-
-            // 2. raw.githubusercontent.com 备用源
-            if (rawTargetUrl.contains('raw.githubusercontent.com/')) {
-              final subPath = rawTargetUrl.substring(rawTargetUrl.indexOf('raw.githubusercontent.com/') + 24);
-              candidateUrls.add('https://raw.gitmirror.com/$subPath');
-            }
-
-            // 3. 原生直连兜底
-            candidateUrls.add(rawTargetUrl);
-          } else {
-            candidateUrls.add(url);
-          }
-
-          ProcessResult? result;
-
-          for (final candidate in candidateUrls) {
-            final curlArgs = List<String>.from(baseCurlArgs)..add(candidate);
-            // 首次尝试允许系统代理正常穿透 (对齐用户本地代理工具)
-            var res = Process.runSync(
-              executable,
-              curlArgs,
-              runInShell: false,
-              stdoutEncoding: const Utf8Codec(allowMalformed: true),
-            );
-
-            // 遇到超时(exitCode 28)或DNS解析失败(exitCode 6)，立即将域名加入熔断器，禁止进行二次无意义重试与主线程冻结
-            if (res.exitCode == 28 || res.exitCode == 6) {
-              if (host.isNotEmpty) {
-                _circuitBreakerHosts[host] = DateTime.now().millisecondsSinceEpoch + 30000;
-                // ignore: avoid_print
-                print('[HikerJsEngine] 域名请求超时/解析失败(${res.exitCode})，加入30秒熔断断路器: $host');
-              }
-            } else if (res.exitCode != 0 || res.stdout.toString().trim().isEmpty) {
-              // 仅当非超时且疑似代理阻断时，才尝试 --noproxy 直连
-              final noProxyArgs = ['--noproxy', '*', ...curlArgs];
-              final directRes = Process.runSync(
-                executable,
-                noProxyArgs,
-                runInShell: false,
-                stdoutEncoding: const Utf8Codec(allowMalformed: true),
-              );
-              if (directRes.exitCode == 28 || directRes.exitCode == 6) {
-                if (host.isNotEmpty) {
-                  _circuitBreakerHosts[host] = DateTime.now().millisecondsSinceEpoch + 30000;
-                  // ignore: avoid_print
-                  print('[HikerJsEngine] --noproxy直连超时(${directRes.exitCode})，加入30秒熔断断路器: $host');
-                }
-              } else if (directRes.exitCode == 0 && directRes.stdout.toString().trim().isNotEmpty) {
-                res = directRes;
-              }
-            }
-
-            final bodyStr = res.stdout.toString();
-            final isHtmlError = candidate.contains('.js') &&
-                (bodyStr.trimLeft().startsWith('<!DOCTYPE') ||
-                 bodyStr.trimLeft().startsWith('<html') ||
-                 bodyStr.contains('<title>404: Not Found</title>') ||
-                 bodyStr.contains('403 Forbidden'));
-
-            if (res.exitCode == 0 && bodyStr.trim().isNotEmpty && !isHtmlError) {
-              result = res;
-              break;
-            } else {
-              result = res;
-            }
-          }
-
-          if (result != null && result.exitCode == 0) {
-
-            String respBody = result.stdout.toString();
-
-            // 针对百度热搜榜 API (top.baidu.com/api/board) 进行缺失 show 属性容错自愈
-
-            // 杜绝海阔规则内部硬编码 item.show[2] 抛出 TypeError: cannot read property '2' of undefined
-
-            if (url.contains('top.baidu.com/api/board') && respBody.isNotEmpty) {
-
-              try {
-
-                final json = jsonDecode(respBody);
-
-                if (json is Map && json['data'] is Map && json['data']['cards'] is List) {
-
-                  final cards = json['data']['cards'] as List;
-
-                  for (final card in cards) {
-
-                    if (card is Map && card['content'] is List) {
-
-                      for (final item in card['content']) {
-
-                        if (item is Map) {
-
-                          final show = item['show'];
-
-                          if (show == null || show is! List) {
-
-                            item['show'] = ['', '', ''];
-
-                          } else {
-
-                            while (item['show'].length < 3) {
-
-                              item['show'].add('');
-
-                            }
-
-                          }
-
-                        }
-
-                      }
-
-                    }
-
-                  }
-
-                  respBody = jsonEncode(json);
-
-                }
-
-              } catch (_) {}
-
-            }
-
-            return respBody;
-
-          } else {
-
-            // ignore: avoid_print
-
-            print('[HikerJsEngine] curl 退出码: ${result?.exitCode}, url: $url, stderr: ${result?.stderr}');
-
-          }
-
-        }
-
+        return resp;
       } catch (e) {
-
-        // ignore: avoid_print
-
-        print('[HikerJsEngine] __native_fetch_sync 异常: $e');
-
+        debugPrint('[HikerJsEngine] __native_fetch_sync 异常: $e');
+        return '';
       }
-
-      return '';
-
     });
 
     // 2. 异步网络通道 (处理真实网络请求，内部异步执行，对外返回 null 杜绝 Future 句柄被 quickjs 析构触发 JSValue released)
@@ -4418,11 +4495,18 @@ class HikerJsEngine {
           final v = map['value']?.toString();
 
           if (k != null && v != null) {
-
+            _globalVarCache[k] = v;
+            final prefix = '${rule.title}@';
+            if (k.startsWith(prefix)) {
+              final pureKey = k.substring(prefix.length);
+              if (pureKey.isNotEmpty) {
+                _globalVarCache[pureKey] = v;
+              }
+            } else if (!k.contains('@')) {
+              _globalVarCache['$prefix$k'] = v;
+            }
             onVarChanged?.call(k, v);
-
             unawaited(AppDatabase.instance.putVar(k, v));
-
           }
 
         }
@@ -4468,11 +4552,18 @@ class HikerJsEngine {
               if (buf.every((c) => c != null)) {
 
                 final fullVal = buf.cast<String>().join('');
-
                 chunkBuffers.remove(k);
-
+                _globalVarCache[k] = fullVal;
+                final prefix = '${rule.title}@';
+                if (k.startsWith(prefix)) {
+                  final pureKey = k.substring(prefix.length);
+                  if (pureKey.isNotEmpty) {
+                    _globalVarCache[pureKey] = fullVal;
+                  }
+                } else if (!k.contains('@')) {
+                  _globalVarCache['$prefix$k'] = fullVal;
+                }
                 await AppDatabase.instance.putVar(k, fullVal);
-
                 onVarChanged?.call(k, fullVal);
 
               }
@@ -4504,9 +4595,14 @@ class HikerJsEngine {
           final k = map['key']?.toString();
 
           if (k != null) {
-
+            _globalVarCache.remove(k);
+            final prefix = '${rule.title}@';
+            if (k.startsWith(prefix)) {
+              _globalVarCache.remove(k.substring(prefix.length));
+            } else if (!k.contains('@')) {
+              _globalVarCache.remove('$prefix$k');
+            }
             await AppDatabase.instance.clearVar(k);
-
           }
 
         } catch (_) {}
@@ -4520,6 +4616,11 @@ class HikerJsEngine {
     // 4. 日志与提示 (必须显式注册所有通知通道，且严格返回 null，严防 flutter_js 内部对未注册通道执行重入 jsEval 破坏 VM 栈)
 
     jsRuntime.onMessage('__native_log', (dynamic args) {
+
+      final msg = args?.toString() ?? '';
+      try {
+        File('D:/mowen/deepcloud/deep_trace.log').writeAsStringSync('$msg\n', mode: FileMode.append);
+      } catch (_) {}
 
       // ignore: avoid_print
 
@@ -4915,7 +5016,7 @@ class HikerJsEngine {
 
       global.__rawPagesMap = $rawPagesJson;
 
-      global.__moduleCache = global.__moduleCache || {};
+      global.__moduleCache = {};
 
       // \$.require 与全局 require 模块加载器 (支持 CommonJS、函数闭包、网络动态加载与依赖缓存)
 
@@ -4925,14 +5026,51 @@ class HikerJsEngine {
 
         if (!path) return function() { return []; };
 
-        var pathStr = String(path);
+        var pathStr = String(path || '');
+        var cleanPath = pathStr;
+        var targetRuleTitle = '';
+        var urlParams = {};
 
-        var cleanPath = (pathStr.indexOf('hiker://page/') === 0 ? pathStr.substring(13) : pathStr).split('?')[0];
+        if (pathStr.indexOf('hiker://page/') === 0) {
+          var pagePart = pathStr.substring(13);
+          var qIdx = pagePart.indexOf('?');
+          if (qIdx !== -1) {
+            cleanPath = pagePart.substring(0, qIdx);
+            var qStr = pagePart.substring(qIdx + 1);
+            var pairs = qStr.split('&');
+            for (var pi = 0; pi < pairs.length; pi++) {
+              var pair = pairs[pi].split('=');
+              if (pair.length >= 2) {
+                try {
+                  var k = decodeURIComponent(pair[0]);
+                  var v = decodeURIComponent(pair.slice(1).join('='));
+                  urlParams[k] = v;
+                  if (k === 'rule') {
+                    targetRuleTitle = v;
+                  }
+                } catch(_) {}
+              }
+            }
+          } else {
+            cleanPath = pagePart;
+          }
+        } else {
+          var normalQIdx = pathStr.indexOf('?');
+          if (normalQIdx !== -1) {
+            cleanPath = pathStr.substring(0, normalQIdx);
+          }
+        }
 
-        if (global.__moduleCache[cleanPath]) {
+        var cacheKey = targetRuleTitle ? (targetRuleTitle + '@' + cleanPath) : cleanPath;
 
-          return global.__moduleCache[cleanPath];
-
+        if (global.__moduleCache[cacheKey]) {
+          var _cached = global.__moduleCache[cacheKey];
+          if (_cached && typeof _cached === 'object') {
+            if (Object.keys(_cached).length === 0 && typeof _cached.home !== 'function') {
+              return _createDummyModule();
+            }
+          }
+          return _cached;
         }
 
         if (_requireDepth > 35) {
@@ -4960,12 +5098,19 @@ class HikerJsEngine {
           dummy.update = function() { return []; };
           dummy.rule = function() { return ''; };
           dummy.lazyRule = function() { return ''; };
+          dummy.detail = function() { return []; };
+          dummy.recommend = function() { return []; };
+          dummy.videoerji = function() { return []; };
+          dummy.isauthor = function() { return true; };
           if (typeof Proxy !== 'undefined') {
             try {
               return new Proxy(dummy, {
                 get: function(target, prop) {
                   if (prop in target) return target[prop];
                   return function() { return []; };
+                },
+                apply: function(target, thisArg, argArray) {
+                  return [];
                 }
               });
             } catch (_) {}
@@ -4980,8 +5125,8 @@ class HikerJsEngine {
           }
           var initialExports = {};
           var module = { exports: initialExports };
-          // 核心加固：提前占位缓存，彻底阻断循环依赖自递归打爆 C 堆栈
-          global.__moduleCache[cacheKey] = initialExports;
+          // 核心加固：提前占位防御性 Dummy 缓存，彻底阻断循环依赖自递归打爆 C 堆栈
+          global.__moduleCache[cacheKey] = _createDummyModule();
           var prevExports = \$.exports;
           \$.exports = module.exports;
           var prevImportParam = \$.importParam;
@@ -5021,30 +5166,100 @@ class HikerJsEngine {
             res = module.exports;
           } else if (typeof \$.exports === 'function') {
             res = \$.exports;
-          } else if (module.exports && (module.exports !== initialExports || Object.keys(module.exports).length > 0)) {
+          } else if (module.exports && typeof module.exports === 'object' && Object.keys(module.exports).length > 0) {
             res = module.exports;
-          } else if (\$.exports && (\$.exports !== initialExports || Object.keys(\$.exports).length > 0)) {
+          } else if (\$.exports && typeof \$.exports === 'object' && Object.keys(\$.exports).length > 0) {
             res = \$.exports;
-          } else if (evaluatedRes !== undefined && evaluatedRes !== null) {
+          } else if (evaluatedRes !== undefined && evaluatedRes !== null && evaluatedRes !== '') {
             res = evaluatedRes;
           } else {
-            res = module.exports || \$.exports || {};
+            res = _createDummyModule();
           }
 
           if (!res || (typeof res === 'object' && Object.keys(res).length === 0)) {
             res = _createDummyModule();
-          } else if (typeof Proxy !== 'undefined' && typeof res === 'object' && res !== null) {
+          } else if (typeof Proxy !== 'undefined') {
             try {
               var dummyFallback = _createDummyModule();
-              res = new Proxy(res, {
+              var targetObj = (typeof res === 'function' || (typeof res === 'object' && res !== null)) ? res : dummyFallback;
+              // 针对具备 post 与 host_url 的海阔网络规则模块，进行底层请求与初始化自愈加固
+              if (targetObj && typeof targetObj === 'object') {
+                if (typeof targetObj.post === 'function' && !targetObj.__postGuarded) {
+                  var rawPost = targetObj.post;
+                  targetObj.__postGuarded = true;
+                  targetObj.post = function(url, request_key) {
+                    try {
+                      var postRes = rawPost.apply(this, arguments);
+                      if (postRes !== undefined && postRes !== null) {
+                        return postRes;
+                      }
+                    } catch (postErr) {
+                      log('[Module Guard] post error on ' + url + ': ' + postErr);
+                    }
+                    var safeFallback = Object.assign([], { token: '', app_user_id: '', list: [], names: [], urls: [] });
+                    return safeFallback;
+                  };
+                }
+              }
+              var isCallable = typeof targetObj === 'function';
+              var proxyHandler = {
                 get: function(target, prop) {
-                  if (prop in target) return target[prop];
-                  if (typeof prop === 'string' && (prop === 'home' || prop === 'search' || prop === 'latestvideo' || prop === 'findvideo' || prop === 'cate' || prop === 'microvod' || prop === 'music' || prop === 'live' || prop === 'update' || prop === 'novelerji' || prop === 'rule' || prop === 'lazyRule' || prop === 'isauthor')) {
+                  var original = target[prop];
+                  if (typeof original === 'function') {
+                    return function() {
+                      // 严格防重入与单次熔断自愈：仅在调用业务方法且未初始化 host 时前置自愈一次，绝不在 post 底层死循环递归
+                      if (prop !== 'host_url' && prop !== 'post' && !target.__isAutoHealing && !target.__autoHealed && typeof target.host_url === 'function' && !global.getItem('host', '')) {
+                        try {
+                          target.__isAutoHealing = true;
+                          target.__autoHealed = true;
+                          target.host_url();
+                        } catch (hErr) {
+                          log('[Module AutoHeal] method host_url error: ' + hErr);
+                        } finally {
+                          target.__isAutoHealing = false;
+                        }
+                      }
+                      if (target.d && Array.isArray(target.d) && (global.MY_PAGE === 1 || global.MY_PAGE === '1')) {
+                        target.d.length = 0;
+                      }
+                      if (target.d_ && Array.isArray(target.d_) && (global.MY_PAGE === 1 || global.MY_PAGE === '1')) {
+                        target.d_.length = 0;
+                      }
+                      try {
+                        return original.apply(target, arguments);
+                      } catch (execErr) {
+                        var errStr = String(execErr && execErr.message ? execErr.message : execErr);
+                        log('[Module Guard] Method ' + String(prop) + ' execution exception: ' + errStr);
+                        if (typeof global.deleteItem === 'function') {
+                          try { global.deleteItem('loading_'); } catch (_) {}
+                        }
+                        var fallbackItems = (target.d && Array.isArray(target.d)) ? target.d : [];
+                        if (typeof global.setResult === 'function') {
+                          try { global.setResult(fallbackItems); } catch (_) {}
+                        }
+                        return fallbackItems;
+                      }
+                    };
+                  }
+                  if (prop in target) return original;
+                  if (typeof prop === 'string' && (prop === 'home' || prop === 'search' || prop === 'latestvideo' || prop === 'findvideo' || prop === 'cate' || prop === 'microvod' || prop === 'music' || prop === 'live' || prop === 'update' || prop === 'novelerji' || prop === 'rule' || prop === 'lazyRule' || prop === 'isauthor' || prop === 'detail' || prop === 'recommend' || prop === 'videoerji')) {
                     return dummyFallback[prop] || function() { return []; };
                   }
                   return target[prop];
                 }
-              });
+              };
+              if (isCallable) {
+                proxyHandler.apply = function(target, thisArg, argArray) {
+                  if (typeof target === 'function') {
+                    return Reflect.apply(target, thisArg, argArray);
+                  }
+                  if (target && typeof target.home === 'function') {
+                    return target.home.apply(target, argArray);
+                  }
+                  return [];
+                };
+              }
+              res = new Proxy(targetObj, proxyHandler);
             } catch (_) {}
           }
 
@@ -5066,9 +5281,24 @@ class HikerJsEngine {
           return res;
         }
 
-        // 1. 如果在 subPages 中定义
-        if (global.__subPages && global.__subPages[cleanPath]) {
-          return _evalModuleSource(global.__subPages[cleanPath], cleanPath, options, 'subPage');
+        var mergedOptions = Object.assign({}, urlParams, (options && typeof options === "object") ? options : {});
+
+        // 1. 优先在当前规则的 subPages 中查找 (无 targetRule 或指定当前规则)
+        if ((!targetRuleTitle || targetRuleTitle === MY_RULE.title) && global.__subPages && global.__subPages[cleanPath]) {
+          return _evalModuleSource(global.__subPages[cleanPath], cacheKey, mergedOptions, 'subPage');
+        }
+
+        // 1.5 跨规则页面与内置元模板页面加载 (核心解决 模板·Q 壳规则原生秒开)
+        try {
+          var crossCode = sendMessage('__native_getPageByRuleAndPath', JSON.stringify({
+            rule: targetRuleTitle || '',
+            path: cleanPath
+          }));
+          if (crossCode && typeof crossCode === 'string' && crossCode.trim().length > 0) {
+            return _evalModuleSource(crossCode, cacheKey, mergedOptions, 'crossRuleOrBuiltin');
+          }
+        } catch (crossErr) {
+          log('跨规则/内置元模板加载异常 [' + (targetRuleTitle || 'default') + '@' + cleanPath + ']: ' + crossErr);
         }
 
         // 2. 如果是本地沙箱文件 (hiker://files/... 或 file://...)
@@ -5150,6 +5380,53 @@ class HikerJsEngine {
 
       global.\$.require = global.require;
 
+      var _extFn = (global.\$ && global.\$.extend) || global.extend || (typeof hikerExtend !== 'undefined' ? hikerExtend : undefined);
+      if (!_extFn) {
+        _extFn = function() {
+          var target = arguments[0] || {};
+          var deep = false;
+          var i = 1;
+          if (typeof target === 'boolean') {
+            deep = target;
+            target = arguments[1] || {};
+            i = 2;
+          }
+          if (i === arguments.length) {
+            target = (typeof global !== 'undefined' && global['\$']) ? global['\$'] : (this || {});
+            i--;
+          }
+          var isObject = function(item) {
+            return item && typeof item === 'object' && !Array.isArray(item);
+          };
+          for (; i < arguments.length; i++) {
+            var source = arguments[i];
+            if (!source) continue;
+            for (var key in source) {
+              if (Object.prototype.hasOwnProperty.call(source, key)) {
+                if (deep && isObject(source[key])) {
+                  if (!target[key] || typeof target[key] !== 'object') {
+                    target[key] = Array.isArray(source[key]) ? [] : {};
+                  }
+                  _extFn(true, target[key], source[key]);
+                } else if (source[key] !== undefined) {
+                  target[key] = source[key];
+                }
+              }
+            }
+          }
+          return target;
+        };
+      }
+      \$.extend = _extFn;
+      global.\$.extend = _extFn;
+
+      if (global.\$ && global.\$.type) \$.type = global.\$.type;
+      if (global.\$ && global.\$.dateFormat) {
+        \$.dateFormat = global.\$.dateFormat;
+        \$.formatDate = global.\$.dateFormat;
+        global.dateFormat = global.\$.dateFormat;
+      }
+
       global.\$\$\$ = global.\$;
 
       window.\$ = global.\$;
@@ -5168,160 +5445,429 @@ class HikerJsEngine {
 
   }
 
+  /// 执行海阔复合选择器规则 (列表;标题;图片;描述;链接[;展现样式])
   Future<List<RuleItem>> _executeSelectorRule(String selectorCode) async {
-
     String pageHtml = _preloadedHtml;
+    final cleanedReq = AppHttpClient.parseHikerUrl(_preloadedUrl);
 
-    if (pageHtml.isEmpty && (_preloadedUrl.startsWith('http://') || _preloadedUrl.startsWith('https://'))) {
+    debugPrint('[_executeSelectorRule][${rule.title}] _preloadedUrl: "$_preloadedUrl", initial pageHtml len: ${pageHtml.length}');
 
+    if (pageHtml.isEmpty && (cleanedReq.url.startsWith('http://') || cleanedReq.url.startsWith('https://'))) {
       try {
+        final reqHeaders = <String, dynamic>{};
+        if (rule.ua != null && rule.ua!.isNotEmpty) {
+          reqHeaders['User-Agent'] = rule.ua!;
+        }
+        reqHeaders.addAll(cleanedReq.headers);
 
         pageHtml = await AppHttpClient.instance.fetchText(
-
-          _preloadedUrl,
-
-          headers: rule.ua != null && rule.ua!.isNotEmpty ? {'User-Agent': rule.ua!} : null,
-
-          timeoutMs: 10000,
-
+          cleanedReq.url,
+          method: cleanedReq.method,
+          headers: reqHeaders.isNotEmpty ? reqHeaders : null,
+          timeoutMs: 12000,
         );
-
-      } catch (_) {}
-
+        debugPrint('[_executeSelectorRule][${rule.title}] secondary fetchText len: ${pageHtml.length}');
+      } catch (e) {
+        debugPrint('[_executeSelectorRule][${rule.title}] secondary fetchText error: $e');
+      }
     }
 
-    if (pageHtml.isEmpty) return [];
+    // 智能自愈：若抓取因宏占位符未传或路径异常返回空，自动通过默认分类进行容错补救抓取
+    if (pageHtml.isEmpty) {
+      String defaultCate = '';
+      if (rule.classUrl != null && rule.classUrl!.isNotEmpty) {
+        final parts = rule.classUrl!.split('@@')[0].split('&');
+        if (parts.isNotEmpty) {
+          defaultCate = parts[0].trim();
+        }
+      }
 
-    final parts = selectorCode.split(';');
+      final fallbackUrl = HikerUrlResolver.resolveHikerUrl(
+        rule.url,
+        page: 1,
+        category: defaultCate,
+        defaultCategory: defaultCate,
+      );
+      final cleanFallback = AppHttpClient.parseHikerUrl(fallbackUrl);
+      if (cleanFallback.url != cleanedReq.url &&
+          (cleanFallback.url.startsWith('http://') || cleanFallback.url.startsWith('https://'))) {
+        try {
+          final reqHeaders = <String, dynamic>{};
+          if (rule.ua != null && rule.ua!.isNotEmpty) {
+            reqHeaders['User-Agent'] = rule.ua!;
+          }
+          reqHeaders.addAll(cleanFallback.headers);
 
+          pageHtml = await AppHttpClient.instance.fetchText(
+            cleanFallback.url,
+            method: cleanFallback.method,
+            headers: reqHeaders.isNotEmpty ? reqHeaders : null,
+            timeoutMs: 12000,
+          );
+          debugPrint('[_executeSelectorRule][${rule.title}] fallback fetchText len: ${pageHtml.length}');
+        } catch (_) {}
+      }
+    }
+
+    if (pageHtml.isEmpty) {
+      debugPrint('[_executeSelectorRule][${rule.title}] pageHtml is empty, returning []');
+      return [];
+    }
+
+    final parts = _splitSelectorParts(selectorCode);
     if (parts.length < 2) return [];
 
     final listSelector = parts[0].trim();
-
     final titleSelector = parts.length > 1 ? parts[1].trim() : '';
-
     final imgSelector = parts.length > 2 ? parts[2].trim() : '';
-
     final descSelector = parts.length > 3 ? parts[3].trim() : '';
-
     final urlSelector = parts.length > 4 ? parts[4].trim() : '';
-
     final colTypeStr = parts.length > 5 ? parts[5].trim() : 'movie_3';
 
-    final elements = HikerHtmlParser.pdfa(pageHtml, listSelector);
+    var elements = HikerHtmlParser.pdfa(pageHtml, listSelector);
+    debugPrint('[_executeSelectorRule][${rule.title}] listSelector: "$listSelector", found elements: ${elements.length}');
 
+    // 核心兜底自愈：若当前页面未匹配到任何元素，且规则定义了分类 (classUrl)，说明可能由于首次进入时未带分类参数加载了无列表的空页 (如 /radiopage/1)
+    if (elements.isEmpty && rule.classUrl != null && rule.classUrl!.isNotEmpty) {
+      String defaultCate = '';
+      final parts = rule.classUrl!.split('@@')[0].split('&');
+      if (parts.isNotEmpty) {
+        defaultCate = parts[0].trim();
+      }
+      if (defaultCate.isNotEmpty) {
+        final fallbackUrl = HikerUrlResolver.resolveHikerUrl(
+          rule.url,
+          page: 1,
+          category: defaultCate,
+          defaultCategory: defaultCate,
+        );
+        final cleanFallback = AppHttpClient.parseHikerUrl(fallbackUrl);
+        if (cleanFallback.url != cleanedReq.url &&
+            (cleanFallback.url.startsWith('http://') || cleanFallback.url.startsWith('https://'))) {
+          try {
+            final reqHeaders = <String, dynamic>{};
+            if (rule.ua != null && rule.ua!.isNotEmpty) {
+              reqHeaders['User-Agent'] = rule.ua!;
+            }
+            reqHeaders.addAll(cleanFallback.headers);
+
+            final retryHtml = await AppHttpClient.instance.fetchText(
+              cleanFallback.url,
+              method: cleanFallback.method,
+              headers: reqHeaders.isNotEmpty ? reqHeaders : null,
+              timeoutMs: 12000,
+            );
+            if (retryHtml.isNotEmpty) {
+              final retryElements = HikerHtmlParser.pdfa(retryHtml, listSelector);
+              if (retryElements.isNotEmpty) {
+                elements = retryElements;
+                pageHtml = retryHtml;
+                debugPrint('[_executeSelectorRule][${rule.title}] 默认分类自愈成功，匹配到 ${elements.length} 个元素');
+              }
+            }
+          } catch (_) {}
+        }
+      }
+    }
     final List<RuleItem> items = [];
+    final effectiveBaseUrl = cleanedReq.url.isNotEmpty ? cleanedReq.url : rule.url;
 
     for (final el in elements) {
-
-      final title = titleSelector.isNotEmpty && titleSelector != '*'
-
-          ? HikerHtmlParser.pdfh(el, titleSelector)
-
-          : '';
-
-      final img = imgSelector.isNotEmpty && imgSelector != '*'
-
-          ? HikerHtmlParser.pd(el, imgSelector, rule.url)
-
-          : '';
-
-      final desc = descSelector.isNotEmpty && descSelector != '*'
-
-          ? HikerHtmlParser.pdfh(el, descSelector)
-
-          : '';
-
-      final url = urlSelector.isNotEmpty && urlSelector != '*'
-
-          ? HikerHtmlParser.pd(el, urlSelector, rule.url)
-
-          : '';
+      final title = await _extractAndTransformField(el, titleSelector, isUrl: false, baseUrl: effectiveBaseUrl);
+      final img = await _extractAndTransformField(el, imgSelector, isUrl: true, baseUrl: effectiveBaseUrl);
+      final desc = await _extractAndTransformField(el, descSelector, isUrl: false, baseUrl: effectiveBaseUrl);
+      final url = await _extractAndTransformField(el, urlSelector, isUrl: true, baseUrl: effectiveBaseUrl);
 
       if (title.isNotEmpty || img.isNotEmpty) {
-
         items.add(RuleItem(
-
           title: title.isNotEmpty ? title : '未知标题',
-
           img: img.isNotEmpty ? img : null,
-
           desc: desc.isNotEmpty ? desc : null,
-
           url: url.isNotEmpty ? url : null,
-
           colType: ArticleColType.fromString(colTypeStr),
-
         ));
-
       }
-
     }
 
     return items;
-
   }
 
-  /// 判断是否为海阔复合 CSS 选择器规则 (如: "body&&.item;a&&Text;img&&src")
+  /// 智能切分海阔复合选择器规则的分号段 (防止链接选择器等包含 .js: 的脚本内部存在分号导致段被破坏)
+  List<String> _splitSelectorParts(String selectorCode) {
+    final rawParts = selectorCode.split(';');
+    final List<String> result = [];
+    String buffer = '';
+    bool inInlineJs = false;
+
+    for (int i = 0; i < rawParts.length; i++) {
+      final p = rawParts[i];
+      if (inInlineJs) {
+        // 如果前面段已经进入 .js: 代码块，检查当前段是否是合法的 colType (如 movie_3, text_1 等)
+        if (i == rawParts.length - 1 && ArticleColType.values.any((c) => c.name.toLowerCase() == p.trim().toLowerCase())) {
+          result.add(buffer.trim());
+          result.add(p.trim());
+          buffer = '';
+          inInlineJs = false;
+        } else {
+          buffer += ';$p';
+        }
+      } else {
+        if (p.contains('.js:')) {
+          buffer = p;
+          inInlineJs = true;
+        } else {
+          result.add(p.trim());
+        }
+      }
+    }
+    if (buffer.isNotEmpty) {
+      result.add(buffer.trim());
+    }
+    return result;
+  }
+
+  /// 提取并处理字段选择器 (支持 DOM 规则、!排除词 以及 .js:行内转换)
+  Future<String> _extractAndTransformField(
+    dynamic element,
+    String fieldRule, {
+    bool isUrl = false,
+    String baseUrl = '',
+  }) async {
+    var r = fieldRule.trim();
+    if (r.isEmpty || r == '*') return '';
+
+    String domRule = r;
+    String? inlineJs;
+
+    final jsIdx = r.indexOf('.js:');
+    if (jsIdx != -1) {
+      domRule = r.substring(0, jsIdx).trim();
+      inlineJs = r.substring(jsIdx + 4).trim();
+    }
+
+    final excludeWords = <String>[];
+    if (domRule.contains('!')) {
+      final exParts = domRule.split('!');
+      domRule = exParts[0].trim();
+      for (int i = 1; i < exParts.length; i++) {
+        final w = exParts[i].trim();
+        if (w.isNotEmpty) {
+          excludeWords.add(w);
+        }
+      }
+    }
+
+    String val = '';
+    if (domRule.isNotEmpty) {
+      // 提取属性/文本原始值（不提前污染 baseUrl，留待 .js: 求值后再统一做智能补全）
+      val = HikerHtmlParser.pdfh(element, domRule);
+    }
+
+    for (final ex in excludeWords) {
+      val = val.replaceAll(ex, '').trim();
+    }
+
+    if (inlineJs != null && inlineJs.isNotEmpty) {
+      val = await _evaluateInlineJs(inlineJs, val);
+    }
+
+    // 若当前为 URL/图片字段，且转换后的结果为相对路径，再执行 baseUrl 自动补全
+    if (isUrl && val.isNotEmpty) {
+      if (val.startsWith('//')) {
+        val = 'https:$val';
+      } else if (!val.startsWith('http://') &&
+          !val.startsWith('https://') &&
+          !val.startsWith('hiker://') &&
+          !val.startsWith('file://') &&
+          !val.startsWith('toast://') &&
+          baseUrl.isNotEmpty) {
+        final cleanBase = baseUrl.split(';')[0].trim();
+        final uri = Uri.tryParse(cleanBase);
+        if (uri != null) {
+          val = uri.resolve(val).toString();
+        }
+      }
+    }
+
+    return val;
+  }
+
+  /// 在沙箱中执行行内字段 JS 转换 (输入为 input，输出转换后的字符串)
+  Future<String> _evaluateInlineJs(String inlineJs, String inputVal) async {
+    try {
+      final inputJson = jsonEncode(inputVal);
+      final inlineJsJson = jsonEncode(inlineJs);
+      final evalScript = '''
+        (function() {
+          var input = $inputJson;
+          try {
+            return (function(input) {
+              return ($inlineJs);
+            })(input);
+          } catch(e) {
+            try {
+              var __res = eval($inlineJsJson);
+              return __res !== undefined && __res !== null ? String(__res) : input;
+            } catch(e2) {
+              return input;
+            }
+          }
+        })()
+      ''';
+      final res = jsRuntime.evaluate(evalScript);
+      if (!res.isError && res.stringResult != 'null' && res.stringResult != 'undefined') {
+        return res.stringResult;
+      }
+    } catch (_) {}
+    return inputVal;
+  }
+
+  /// 判断是否为海阔复合 CSS 选择器规则 (如: ".contentSec&&.radio;span&&Text;img&&src;.descRadio&&Text!正在直播：;a&&href.js:...")
   bool _isSelectorRule(String code) {
-    if (code.isEmpty || code.startsWith('js:') || !code.contains(';')) {
+    var c = code.trim();
+    if (c.isEmpty ||
+        c.startsWith('js:') ||
+        c.startsWith('.js:') ||
+        c.startsWith('*js:') ||
+        c.startsWith('#js:') ||
+        !c.contains(';')) {
       return false;
     }
-    // 快速排除 JavaScript 语法特征
-    if (code.contains('\n') ||
-        code.contains('{') ||
-        code.contains('}') ||
-        code.contains('(') ||
-        code.contains(')') ||
-        code.contains('=') ||
-        code.contains('"') ||
-        code.contains("'") ||
-        code.contains('`') ||
-        code.contains('//') ||
-        code.contains('/*')) {
+
+    // 智能提取第一段（列表选择器）
+    final firstSemicolonIdx = c.indexOf(';');
+    final firstPart = c.substring(0, firstSemicolonIdx).trim();
+
+    // 检查第一段是否为纯 JS 关键字或语句声明 (精准排除无 js: 前缀的 JavaScript 代码块，例如: var dd = []; ...)
+    if (_hasJsStatementFeatures(firstPart)) {
       return false;
     }
-    final lower = code.toLowerCase();
-    if (lower.contains('var ') ||
-        lower.contains('let ') ||
-        lower.contains('const ') ||
-        lower.contains('function') ||
-        lower.contains('return') ||
-        lower.contains('setresult') ||
-        lower.contains('putmyvar') ||
-        lower.contains('getmyvar') ||
-        lower.contains('d.push')) {
+
+    // 第一段必须具有选择器的特征 (以 .、#、*、常见 HTML 标签名开头，或包含 && 层级选择符)
+    if (!_isValidListSelector(firstPart)) {
       return false;
     }
-    final parts = code.split(';');
-    return parts.length >= 2 && parts.length <= 7;
+
+    // 提取第二段（标题提取选择器）做二次校验
+    final remaining = c.substring(firstSemicolonIdx + 1).trim();
+    final secondSemicolonIdx = remaining.indexOf(';');
+    final secondPart = (secondSemicolonIdx != -1 ? remaining.substring(0, secondSemicolonIdx) : remaining).trim();
+
+    // 第二段不能是明显的 JS 声明语句
+    if (_hasJsStatementFeatures(secondPart)) {
+      return false;
+    }
+
+    return true;
+  }
+
+  /// 判定代码片段是否包含明显的 JavaScript 语句特征 (变量声明、控制流、函数定义、赋值等)
+  bool _hasJsStatementFeatures(String snippet) {
+    var s = snippet.trim();
+    if (s.isEmpty) return false;
+    final lower = s.toLowerCase();
+
+    // 关键字与控制流语句匹配
+    final jsKeywords = [
+      'var ',
+      'let ',
+      'const ',
+      'function',
+      'return ',
+      'if (',
+      'if(',
+      'for (',
+      'for(',
+      'while (',
+      'while(',
+      'switch (',
+      'switch(',
+      'try {',
+      'try{',
+      'catch (',
+      'catch(',
+      'throw ',
+      'd.push',
+      'dd.push',
+      'list.push',
+      'items.push',
+      'setresult',
+      'sethomeresult',
+      'setsearchresult',
+      'putmyvar',
+      'getmyvar',
+      'getitem',
+      'setitem',
+      'eval(',
+      '=>',
+    ];
+
+    for (final kw in jsKeywords) {
+      if (lower.contains(kw)) {
+        return true;
+      }
+    }
+
+    // 含有赋值语句 (例如 "x = 1"，但排除 CSS 属性选择器如 "[attr=value]")
+    if (s.contains('=') && !RegExp(r'\[[^\]]*=[^\]]*\]').hasMatch(s)) {
+      return true;
+    }
+
+    return false;
+  }
+
+  /// 判定第一段是否符合海阔列表选择器形态
+  bool _isValidListSelector(String selector) {
+    var s = selector.trim();
+    if (s.isEmpty) return false;
+
+    // 含有海阔层级或属性连接符 &&
+    if (s.contains('&&')) return true;
+
+    // 以标准 CSS 选择器前缀开头: . (类), # (id), * (通配)
+    if (s.startsWith('.') || s.startsWith('#') || s.startsWith('*')) {
+      return true;
+    }
+
+    // 常见 HTML 标签开头 (如 body, div, ul, li, article, section, main, table, tr 等)
+    final tagMatch = RegExp(
+      r'^(body|div|ul|ol|li|article|section|main|table|tr|td|p|span|a|dl|dd|dt|header|footer|nav|form)\b',
+      caseSensitive: false,
+    );
+    if (tagMatch.hasMatch(s)) {
+      return true;
+    }
+
+    return false;
+  }
+
+  /// 暴露轻量级 JavaScript 原生求值通道 (返回原始字符串/对象，用于底层模块断言与单元测试)
+  Future<String?> evaluateRaw(String rawCode) async {
+    String code = rawCode.trim();
+    if (code.startsWith('js:')) {
+      code = code.substring(3).trim();
+    }
+    final evalRes = jsRuntime.evaluate(code);
+    return evalRes.stringResult;
   }
 
   /// 执行通用代码块并等待结果回传
-
   Future<List<RuleItem>> executeCode(String rawCode) async {
-
     if (!_preRuleExecuted) {
-
       await executePreRule();
-
     }
 
     String code = rawCode.trim();
 
     // 1. 海阔复合选择器规则快速通路 (仅对纯 CSS 选择器生效，严禁误判 JavaScript 代码)
-
     if (_isSelectorRule(code)) {
-
       return await _executeSelectorRule(code);
-
     }
 
-    if (code.startsWith('js:')) {
+    code = cleanJsCodePrefix(code);
 
-      code = code.substring(3).trim();
-
-    }
+    // ignore: avoid_print
+    print('[HikerJsEngine][${rule.title}] executeCode (len: ${code.length}): ${code.length > 200 ? '${code.substring(0, 200)}...' : code}');
 
     if (code.isEmpty) {
 
@@ -5399,6 +5945,8 @@ class HikerJsEngine {
 
     }
 
+    final fallbackPageListJson = _sanitizeJsonForJs(jsonEncode(jsonEncode(_parsedPageList)));
+
     try {
 
       final evalRet = jsRuntime.evaluate('''
@@ -5430,11 +5978,51 @@ class HikerJsEngine {
 
           try {
 
+            // 核心守护：确保运行时 MY_RULE 及全局 global.MY_RULE 绝对包含合法 pageList 与 pages 数组
+            var g = (typeof globalThis !== 'undefined') ? globalThis : (typeof global !== 'undefined' ? global : this);
+            if (!g.MY_RULE || typeof g.MY_RULE !== 'object') {
+              g.MY_RULE = {};
+            }
+            if (!Array.isArray(g.MY_RULE.pageList) || g.MY_RULE.pageList.length === 0) {
+              try {
+                var __fbList = JSON.parse($fallbackPageListJson);
+                if (Array.isArray(__fbList) && __fbList.length > 0) {
+                  g.MY_RULE.pageList = __fbList;
+                } else if (!Array.isArray(g.MY_RULE.pageList)) {
+                  g.MY_RULE.pageList = [];
+                }
+              } catch (_) {
+                if (!Array.isArray(g.MY_RULE.pageList)) g.MY_RULE.pageList = [];
+              }
+            }
+            if (!Array.isArray(g.MY_RULE.pages)) {
+              g.MY_RULE.pages = g.MY_RULE.pageList;
+            }
+            global.MY_RULE = g.MY_RULE;
+
+            // 核心守护：确保运行时 MY_TYPE 及环境关键变量在作用域链绝对存在
+            if (!g.MY_TYPE) {
+              g.MY_TYPE = 'home';
+            }
+            var MY_TYPE = g.MY_TYPE;
+            var KEY = (typeof g.KEY !== 'undefined') ? g.KEY : (typeof g.input !== 'undefined' ? g.input : '');
+            var MY_URL = (typeof g.MY_URL !== 'undefined') ? g.MY_URL : '';
+            var MY_PAGE = (typeof g.MY_PAGE !== 'undefined') ? g.MY_PAGE : 1;
+            var MY_HOME = (typeof g.MY_HOME !== 'undefined') ? g.MY_HOME : '';
+            var input = (typeof g.input !== 'undefined') ? g.input : '';
+            var params = (typeof g.MY_PARAMS !== 'undefined') ? g.MY_PARAMS : {};
+
             global.__hasSetResult = false;
 
             d = [];
 
             var __ret = $evalExpr;
+
+            if (typeof __ret === 'function') {
+              try {
+                __ret = __ret();
+              } catch (_) {}
+            }
 
             if (global.__hasSetResult) {
 
@@ -5488,7 +6076,9 @@ class HikerJsEngine {
 
             var errLine = (e && e.lineNumber) ? (' at line: ' + e.lineNumber) : '';
 
-            sendMessage('__native_log', '执行报错: ' + errMsg + errStack + errLine);
+            var codePreview = (typeof safeCode === 'string') ? (safeCode.length > 200 ? safeCode.substring(0, 200) + '...' : safeCode) : '';
+
+            sendMessage('__native_log', '执行报错: ' + errMsg + errStack + errLine + (codePreview ? (' [代码]: ' + codePreview) : ''));
 
             var errDesc = (e && e.lineNumber) ? ('位置: 第 ' + e.lineNumber + ' 行') : '请检查网络连接或规则脚本';
 
@@ -5900,16 +6490,4 @@ class HikerJsEngine {
       } catch (_) {}
     });
   }
-
-
-
-
-
-
-
-
-
-
-
 }
-

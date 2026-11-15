@@ -1,0 +1,455 @@
+import 'dart:convert';
+import 'dart:io';
+import 'package:path/path.dart' as p;
+import '../util/hiker_url_resolver.dart';
+
+/// 海阔视界网络请求提纯实体
+class HikerCleanedRequest {
+  final String cleanUrl;
+  final String method;
+  final Map<String, dynamic> headers;
+
+  const HikerCleanedRequest({
+    required this.cleanUrl,
+    required this.method,
+    required this.headers,
+  });
+}
+
+/// 海阔视界原生同步网络桥接中枢 (HikerNetworkBridge)
+///
+/// 专职负责：
+/// 1. 提纯与解构海阔复杂 URL 语法（剥离客户端修饰符与 ;get;UTF-8;{headers}）；
+/// 2. 跨进程执行同步阻塞请求（curl），支持 HTTP 响应头解析与状态码提取；
+/// 3. 全局会话 Cookie 容器自动同步注入与 Set-Cookie 捕获，彻底解决验证码等 Session 丢失缺陷；
+/// 4. 支撑 withHeaders: true 官方信封标准打包；
+/// 5. 域名级智能熔断保护与 GitHub 镜像智能降级。
+class HikerNetworkBridge {
+  static final Map<String, int> _circuitBreakerHosts = {};
+  static final Map<String, int> _hostFailureCounts = {};
+  static final Map<String, String> _domainCookies = {};
+
+  /// 获取指定域名的 Cookie 镜像
+  static String getCookieForDomain(String domain) {
+    return _domainCookies[domain.toLowerCase()] ?? '';
+  }
+
+  /// 设置指定域名的 Cookie 镜像
+  static void setCookieForDomain(String domain, String cookie) {
+    if (domain.isEmpty || cookie.isEmpty) return;
+    final d = domain.toLowerCase();
+    final cur = _domainCookies[d] ?? '';
+    _domainCookies[d] = _mergeCookies(cur, cookie);
+  }
+
+  /// 合并 Cookie 键值对
+  static String _mergeCookies(String oldCk, String newCk) {
+    final Map<String, String> map = {};
+    void parse(String s) {
+      if (s.isEmpty) return;
+      for (final seg in s.split(';')) {
+        final trimmed = seg.trim();
+        if (trimmed.isEmpty) continue;
+        final eq = trimmed.indexOf('=');
+        if (eq > 0) {
+          final k = trimmed.substring(0, eq).trim();
+          final v = trimmed.substring(eq + 1).trim();
+          final kLower = k.toLowerCase();
+          if (kLower != 'path' && kLower != 'domain' && kLower != 'expires' &&
+              kLower != 'max-age' && kLower != 'samesite' && kLower != 'secure' && kLower != 'httponly') {
+            map[k] = v;
+          }
+        }
+      }
+    }
+    parse(oldCk);
+    parse(newCk);
+    return map.entries.map((e) => '${e.key}=${e.value}').join('; ');
+  }
+
+  /// 提纯海阔视界复杂网络请求 URL (剥离客户端修饰符，解构 ;get;UTF-8;{headers} 扩展分段)
+  static HikerCleanedRequest cleanHikerFetchRequest(
+    String rawUrl, {
+    String? explicitMethod,
+    Map<String, dynamic>? explicitHeaders,
+  }) {
+    String cleanUrl = rawUrl.trim();
+    // 1. 剥离所有客户端修饰符 (#autoCache#, #noHistory#, #fypage# 等)
+    cleanUrl = cleanUrl
+        .replaceAll(
+          RegExp(r'#(?:autoCache|noHistory|noRecordHistory|immersiveTheme|noLoading|isVideo=true|isVideo|fypage)#[^#]*$|#[^#]*#', caseSensitive: false),
+          '',
+        )
+        .trim();
+    if (cleanUrl.contains('#') && !cleanUrl.contains('#/')) {
+      cleanUrl = cleanUrl.split('#')[0].trim();
+    }
+
+    String method = (explicitMethod ?? 'GET').trim().toUpperCase();
+    final headers = Map<String, dynamic>.from(explicitHeaders ?? {});
+
+    // 2. 解析海阔分号扩展语法 (;get;UTF-8;{headers})
+    if (cleanUrl.contains(';')) {
+      final parts = cleanUrl.split(';');
+      cleanUrl = parts[0].trim();
+
+      for (int i = 1; i < parts.length; i++) {
+        final part = parts[i].trim();
+        if (part.isEmpty) continue;
+        final partLower = part.toLowerCase();
+
+        // 识别方法段
+        if (partLower == 'get') {
+          method = 'GET';
+        } else if (partLower == 'post') {
+          method = 'POST';
+        } else if (partLower == 'put') {
+          method = 'PUT';
+        } else if (partLower == 'delete') {
+          method = 'DELETE';
+        }
+
+        // 识别请求头段: 形如 {referer@https://...} 或 {User-Agent@...&&Referer@...}
+        if (part.startsWith('{') || part.contains('@') || partLower.startsWith('referer@') || partLower.startsWith('user-agent@')) {
+          final content = part.replaceFirst(RegExp(r'^\{'), '').replaceFirst(RegExp(r'\}$'), '').trim();
+          final delimiter = content.contains('&&') ? RegExp(r'&&') : RegExp(r'&');
+          for (final pair in content.split(delimiter)) {
+            final p = pair.trim();
+            if (p.isEmpty) continue;
+            final match = RegExp(r'''^["']?([a-zA-Z0-9_-]+)["']?\s*[@=:]\s*["']?([\s\S]*?)["']?$''').firstMatch(p);
+            if (match != null) {
+              final k = match.group(1)!.trim();
+              final v = match.group(2)!.trim();
+              if (k.isNotEmpty && v.isNotEmpty) {
+                String normKey = k;
+                if (k.toLowerCase() == 'referer') {
+                  normKey = 'Referer';
+                } else if (k.toLowerCase() == 'user-agent') {
+                  normKey = 'User-Agent';
+                } else if (k.toLowerCase() == 'cookie') {
+                  normKey = 'Cookie';
+                } else if (k.toLowerCase() == 'origin') {
+                  normKey = 'Origin';
+                }
+                headers[normKey] = v;
+              }
+            }
+          }
+        }
+      }
+    }
+
+    // 3. 终极宏清洗：安全剥离未替换的海阔占位符 (fyarea, fysort, fyyear 等)
+    cleanUrl = HikerUrlResolver.cleanRemainingMacros(cleanUrl);
+
+    return HikerCleanedRequest(
+      cleanUrl: cleanUrl,
+      method: method,
+      headers: headers,
+    );
+  }
+
+  /// 同步阻塞执行网络请求并自动打通信封与会话 Cookie
+  static String executeFetchSync({
+    required String rawUrl,
+    String? method,
+    Map<String, dynamic>? headers,
+    dynamic body,
+    int? timeoutMs,
+    bool withHeaders = false,
+    String? fallbackUa,
+    String? ruleTitle,
+    String? preloadedCookie,
+  }) {
+    final cleanedReq = cleanHikerFetchRequest(
+      rawUrl,
+      explicitMethod: method,
+      explicitHeaders: headers,
+    );
+    final cleanUrl = cleanedReq.cleanUrl;
+    final reqMethod = cleanedReq.method;
+    final reqHeaders = cleanedReq.headers;
+
+    final isGithub = cleanUrl.contains('raw.githubusercontent.com') ||
+        cleanUrl.contains('github.com') ||
+        cleanUrl.contains('gist.githubusercontent.com');
+
+    final uri = Uri.tryParse(cleanUrl);
+    final host = uri?.host.toLowerCase() ?? '';
+    if (!isGithub && host.isNotEmpty) {
+      final blockedUntil = _circuitBreakerHosts[host];
+      if (blockedUntil != null && DateTime.now().millisecondsSinceEpoch < blockedUntil) {
+        return withHeaders
+            ? jsonEncode({'statusCode': 500, 'code': 500, 'headers': {}, 'body': '', 'url': cleanUrl})
+            : '';
+      }
+    }
+
+    if (Platform.isWindows || Platform.isLinux || Platform.isMacOS) {
+      final maxSec = isGithub
+          ? ((timeoutMs ?? 3000) / 1000).ceil().clamp(6, 10)
+          : ((timeoutMs ?? 3000) / 1000).ceil().clamp(3, 7);
+      final connSec = isGithub ? 4 : 3;
+
+      final List<String> baseCurlArgs = [
+        '-s',
+        '-k',
+        '-L',
+        '-i', // 核心增强：输出 HTTP 响应头以便提取 Set-Cookie 与状态码
+        '--compressed',
+        '--max-time',
+        '$maxSec',
+        '--connect-timeout',
+        '$connSec',
+      ];
+      if (Platform.isWindows) {
+        baseCurlArgs.add('--ssl-no-revoke');
+      }
+
+      bool hasUa = false;
+      bool hasCookie = false;
+
+      reqHeaders.forEach((k, v) {
+        if (k.toLowerCase() == 'user-agent') hasUa = true;
+        if (k.toLowerCase() == 'cookie') hasCookie = true;
+        baseCurlArgs.addAll(['-H', '$k: $v']);
+      });
+
+      if (!hasUa) {
+        final effectiveUa = fallbackUa ??
+            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36';
+        baseCurlArgs.addAll(['-H', 'User-Agent: $effectiveUa']);
+      }
+
+      // 核心过盾持久化与原生 CookieJar 挂载：优先挂载本地 Netscape CookieJar 文件
+      if (ruleTitle != null && ruleTitle.isNotEmpty) {
+        final safeTitle = ruleTitle.replaceAll(RegExp(r'[\\/:*?"<>|]'), '_');
+        final cookieFile = File(p.join(Directory.systemTemp.path, 'deepcloud_cookie_$safeTitle.txt'));
+        if (cookieFile.existsSync()) {
+          baseCurlArgs.addAll(['-b', cookieFile.path, '-c', cookieFile.path]);
+        }
+      }
+
+      // 核心会话保持：自动按 Host 注入已留存的 Session Cookie
+      if (!hasCookie && host.isNotEmpty) {
+        final activeCookie = _domainCookies[host] ?? preloadedCookie;
+        if (activeCookie != null && activeCookie.isNotEmpty) {
+          baseCurlArgs.addAll(['-H', 'Cookie: $activeCookie']);
+        }
+      }
+
+      if (!reqHeaders.containsKey('Accept') && !reqHeaders.containsKey('accept')) {
+        baseCurlArgs.addAll(['-H', 'Accept: text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8']);
+      }
+      if (!reqHeaders.containsKey('Accept-Language') && !reqHeaders.containsKey('accept-language')) {
+        baseCurlArgs.addAll(['-H', 'Accept-Language: zh-CN,zh;q=0.9,en;q=0.8']);
+      }
+
+      if (reqMethod == 'POST') {
+        baseCurlArgs.addAll(['-X', 'POST']);
+        if (body != null) {
+          baseCurlArgs.addAll(['--data-raw', body.toString()]);
+        }
+      }
+
+      final executable = Platform.isWindows ? 'curl.exe' : 'curl';
+
+      final List<String> candidateUrls = [];
+      if (isGithub) {
+        String rawTargetUrl = cleanUrl;
+        for (final prefix in [
+          'https://ghproxy.net/',
+          'https://mirror.ghproxy.com/',
+          'https://gh-proxy.com/',
+          'https://ghproxy.cn/',
+        ]) {
+          if (rawTargetUrl.startsWith(prefix)) {
+            rawTargetUrl = rawTargetUrl.substring(prefix.length);
+            break;
+          }
+        }
+        candidateUrls.add('https://ghproxy.net/$rawTargetUrl');
+        candidateUrls.add('https://mirror.ghproxy.com/$rawTargetUrl');
+        candidateUrls.add('https://gh-proxy.com/$rawTargetUrl');
+        candidateUrls.add('https://ghproxy.cn/$rawTargetUrl');
+        if (rawTargetUrl.contains('raw.githubusercontent.com/')) {
+          final subPath = rawTargetUrl.substring(rawTargetUrl.indexOf('raw.githubusercontent.com/') + 24);
+          candidateUrls.add('https://raw.gitmirror.com/$subPath');
+        }
+        candidateUrls.add(rawTargetUrl);
+      } else {
+        candidateUrls.add(cleanUrl);
+      }
+
+      ProcessResult? result;
+
+      for (final candidate in candidateUrls) {
+        final curlArgs = List<String>.from(baseCurlArgs)..add(candidate);
+        var res = Process.runSync(
+          executable,
+          curlArgs,
+          runInShell: false,
+          stdoutEncoding: const Utf8Codec(allowMalformed: true),
+        );
+
+        if (res.exitCode != 0 || res.stdout.toString().trim().isEmpty) {
+          final noProxyArgs = ['--noproxy', '*', ...curlArgs];
+          final directRes = Process.runSync(
+            executable,
+            noProxyArgs,
+            runInShell: false,
+            stdoutEncoding: const Utf8Codec(allowMalformed: true),
+          );
+          if (directRes.exitCode == 0 && directRes.stdout.toString().trim().isNotEmpty) {
+            res = directRes;
+            if (!isGithub && host.isNotEmpty) {
+              _hostFailureCounts[host] = 0;
+            }
+          } else {
+            final failCode = directRes.exitCode != 0 ? directRes.exitCode : res.exitCode;
+            if ((failCode == 28 || failCode == 6) && !isGithub && host.isNotEmpty) {
+              final curFail = (_hostFailureCounts[host] ?? 0) + 1;
+              _hostFailureCounts[host] = curFail;
+              if (curFail >= 2) {
+                _circuitBreakerHosts[host] = DateTime.now().millisecondsSinceEpoch + 15000;
+              }
+            }
+          }
+        } else {
+          if (!isGithub && host.isNotEmpty) {
+            _hostFailureCounts[host] = 0;
+          }
+        }
+
+        final bodyStr = res.stdout.toString();
+        final isHtmlError = candidate.contains('.js') &&
+            (bodyStr.trimLeft().startsWith('<!DOCTYPE') ||
+             bodyStr.trimLeft().startsWith('<html') ||
+             bodyStr.contains('<title>404: Not Found</title>') ||
+             bodyStr.contains('403 Forbidden'));
+
+        if (res.exitCode == 0 && bodyStr.trim().isNotEmpty && !isHtmlError) {
+          result = res;
+          break;
+        } else {
+          result = res;
+        }
+      }
+
+      if (result != null && result.exitCode == 0) {
+        final rawOutput = result.stdout.toString();
+        final parsed = _parseCurlHttpResponse(rawOutput);
+
+        // 核心同步：从 Response Headers 提纯 Set-Cookie 并归集到 Host 容器
+        if (host.isNotEmpty && parsed.headers.containsKey('set-cookie')) {
+          setCookieForDomain(host, parsed.headers['set-cookie']!);
+        }
+
+        // 针对百度热搜榜 API show 数组容错自愈
+        var finalBody = parsed.body;
+        if (cleanUrl.contains('top.baidu.com/api/board') && finalBody.isNotEmpty) {
+          try {
+            final json = jsonDecode(finalBody);
+            if (json is Map && json['data'] is Map && json['data']['cards'] is List) {
+              final cards = json['data']['cards'] as List;
+              for (final card in cards) {
+                if (card is Map && card['content'] is List) {
+                  for (final item in card['content']) {
+                    if (item is Map) {
+                      final show = item['show'];
+                      if (show == null || show is! List) {
+                        item['show'] = ['', '', ''];
+                      } else {
+                        while (item['show'].length < 3) {
+                          item['show'].add('');
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+              finalBody = jsonEncode(json);
+            }
+          } catch (_) {}
+        }
+
+        if (withHeaders) {
+          return jsonEncode({
+            'statusCode': parsed.statusCode,
+            'code': parsed.statusCode,
+            'headers': parsed.headers,
+            'body': finalBody,
+            'url': cleanUrl,
+          });
+        }
+
+        return finalBody;
+      }
+    }
+
+    return withHeaders
+        ? jsonEncode({'statusCode': 500, 'code': 500, 'headers': {}, 'body': '', 'url': cleanUrl})
+        : '';
+  }
+
+  /// 解析包含 HTTP Headers 与 Body 的 curl -i 复合输出
+  static ({int statusCode, Map<String, String> headers, String body}) _parseCurlHttpResponse(String raw) {
+    if (raw.isEmpty) {
+      return (statusCode: 200, headers: <String, String>{}, body: '');
+    }
+
+    int statusCode = 200;
+    final Map<String, String> headers = {};
+    String body = raw;
+
+    // HTTP 报文以 \r\n\r\n 或 \n\n 切分响应头与正文；若有重定向则可能有多个 HTTP/ 头部，取最后一个
+    final headerDelimiter = RegExp(r'\r?\n\r?\n');
+    final matches = headerDelimiter.allMatches(raw).toList();
+
+    if (matches.isNotEmpty) {
+      int lastHeaderEnd = -1;
+      int searchStart = 0;
+
+      while (true) {
+        final httpIdx = raw.indexOf(RegExp(r'HTTP\/\d(?:\.\d)?\s+(\d+)', caseSensitive: false), searchStart);
+        if (httpIdx == -1) break;
+
+        // 提取该段的状态码
+        final statusMatch = RegExp(r'HTTP\/\d(?:\.\d)?\s+(\d+)', caseSensitive: false).matchAsPrefix(raw, httpIdx);
+        if (statusMatch != null) {
+          statusCode = int.tryParse(statusMatch.group(1)!) ?? 200;
+        }
+
+        // 寻找紧接该头部后的第一个空行
+        for (final m in matches) {
+          if (m.start > httpIdx) {
+            lastHeaderEnd = m.end;
+            final headerText = raw.substring(httpIdx, m.start);
+            final lines = headerText.split(RegExp(r'\r?\n'));
+            for (final line in lines) {
+              final colonIdx = line.indexOf(':');
+              if (colonIdx > 0) {
+                final k = line.substring(0, colonIdx).trim().toLowerCase();
+                final v = line.substring(colonIdx + 1).trim();
+                if (k == 'set-cookie') {
+                  final cur = headers[k];
+                  headers[k] = cur != null ? '$cur; $v' : v;
+                } else {
+                  headers[k] = v;
+                }
+              }
+            }
+            break;
+          }
+        }
+        searchStart = (lastHeaderEnd > httpIdx) ? lastHeaderEnd : httpIdx + 1;
+      }
+
+      if (lastHeaderEnd != -1 && lastHeaderEnd <= raw.length) {
+        body = raw.substring(lastHeaderEnd);
+      }
+    }
+
+    return (statusCode: statusCode, headers: headers, body: body);
+  }
+}

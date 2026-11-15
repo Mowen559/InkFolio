@@ -1,7 +1,7 @@
+import 'dart:math' as math;
 import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
-import 'package:cached_network_image/cached_network_image.dart';
+import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:flutter_staggered_grid_view/flutter_staggered_grid_view.dart';
 import '../../domain/models/rule_item.dart';
 import '../../domain/models/col_type.dart';
@@ -9,6 +9,9 @@ import 'tv_focusable_card.dart';
 import 'hiker_rich_text.dart';
 import 'hiker_embedded_webview.dart';
 import 'hiker_image.dart';
+import 'hiker_banner_carousel.dart';
+import 'hiker_hero_banner_card.dart';
+import '../../core/database/app_database.dart';
 
 /// 动态 60 栅格条目组件解析与流体聚合排版构建器 (ColTypeResolver)
 ///
@@ -19,6 +22,51 @@ import 'hiker_image.dart';
 /// 4. 海阔内置图标智能映射 (HikerIconResolver)：智能解析 `hiker://images/` 虚拟图标，呈现质感矢量图标，杜绝破图灰框；
 /// 5. 全面接入 TV 空间寻焦、桌面端鼠标交互与触控平滑滑动。
 class ColTypeResolver {
+  /// 统一高精度栅格总列数 (60 * 42 = 2520，完美整除 2~10/12/15/20/30/60 列)
+  static const int gridCrossAxisCount = 2520;
+
+  /// 根据容器宽度自适应调整高精度栅格跨度 (大屏自动增加列数、缩小单卡尺寸以提升信息密度，小屏保持海阔原生列数)
+  static int _resolveResponsiveSpan(ArticleColType colType, double? availableWidth) {
+    const int scale = 42;
+    final baseSpan = colType.spanCount;
+    if (baseSpan >= 60) {
+      return gridCrossAxisCount;
+    }
+    if (availableWidth == null || availableWidth < 600) {
+      return baseSpan * scale;
+    }
+
+    if (baseSpan == 20) {
+      if (availableWidth >= 1300) return gridCrossAxisCount ~/ 8;  // 8列
+      if (availableWidth >= 1000) return gridCrossAxisCount ~/ 6;  // 6列
+      if (availableWidth >= 700) return gridCrossAxisCount ~/ 5;   // 5列
+      if (availableWidth >= 480) return gridCrossAxisCount ~/ 4;   // 4列
+      return gridCrossAxisCount ~/ 3; // 3列
+    }
+    if (baseSpan == 30) {
+      if (availableWidth >= 1200) return gridCrossAxisCount ~/ 6;  // 6列
+      if (availableWidth >= 900) return gridCrossAxisCount ~/ 5;   // 5列
+      if (availableWidth >= 650) return gridCrossAxisCount ~/ 4;   // 4列
+      if (availableWidth >= 450) return gridCrossAxisCount ~/ 3;   // 3列
+      return gridCrossAxisCount ~/ 2; // 2列
+    }
+    if (baseSpan == 15) {
+      // 影视剧集黄金比例选集矩阵 (text_4): 宽屏排 8~10 列，杜绝 4:1 扁平拉伸长条
+      if (availableWidth >= 1200) return gridCrossAxisCount ~/ 10; // 10列
+      if (availableWidth >= 900) return gridCrossAxisCount ~/ 8;   // 8列
+      if (availableWidth >= 650) return gridCrossAxisCount ~/ 6;   // 6列
+      if (availableWidth >= 480) return gridCrossAxisCount ~/ 5;   // 5列
+      return gridCrossAxisCount ~/ 4; // 4列 (紧凑手机屏标准 4 列)
+    }
+    if (baseSpan == 12) {
+      if (availableWidth >= 1400) return gridCrossAxisCount ~/ 10; // 10列
+      if (availableWidth >= 1050) return gridCrossAxisCount ~/ 8;  // 8列
+      if (availableWidth >= 750) return gridCrossAxisCount ~/ 6;   // 6列
+      return gridCrossAxisCount ~/ 5; // 5列
+    }
+    return baseSpan * scale;
+  }
+
   /// 将扁平 RuleItem 列表智能转换为流体聚类排版的 StaggeredGridTile 集合
   static List<Widget> buildFlowTiles({
     required BuildContext context,
@@ -26,6 +74,7 @@ class ColTypeResolver {
     required void Function(RuleItem item) onItemTap,
     Function(String streamUrl)? onPlayMedia,
     void Function(RuleItem item)? onLongPress,
+    double? availableWidth,
   }) {
     final List<Widget> tiles = [];
     final List<RuleItem> scrollButtonBuffer = [];
@@ -37,7 +86,7 @@ class ColTypeResolver {
         scrollButtonBuffer.clear();
         tiles.add(
           StaggeredGridTile.fit(
-            crossAxisCellCount: 60,
+            crossAxisCellCount: gridCrossAxisCount,
             child: _buildScrollButtonGroup(context, group, onItemTap),
           ),
         );
@@ -50,25 +99,35 @@ class ColTypeResolver {
         flexButtonBuffer.clear();
         tiles.add(
           StaggeredGridTile.fit(
-            crossAxisCellCount: 60,
+            crossAxisCellCount: gridCrossAxisCount,
             child: _buildFlexButtonGroup(context, group, onItemTap),
           ),
         );
       }
     }
 
-    for (int i = 0; i < items.length; i++) {
+    bool isSingleBannerType(ArticleColType t) =>
+        t == ArticleColType.pic1 ||
+        t == ArticleColType.pic1Full ||
+        t == ArticleColType.pic1Card ||
+        t == ArticleColType.cardPic1 ||
+        t == ArticleColType.bannerCarousel;
+
+    int i = 0;
+    while (i < items.length) {
       final item = items[i];
 
       if (item.colType == ArticleColType.scrollButton) {
         flushFlexButtons();
         scrollButtonBuffer.add(item);
+        i++;
         continue;
       }
 
       if (item.colType == ArticleColType.flexButton) {
         flushScrollButtons();
         flexButtonBuffer.add(item);
+        i++;
         continue;
       }
 
@@ -76,9 +135,41 @@ class ColTypeResolver {
       flushScrollButtons();
       flushFlexButtons();
 
+      // 🌟 智能连续推荐海报聚合 (Smart Multi-Poster Carousel Fusion)
+      // 若连续出现 2~8 个单列焦点大图，将其智能融合成流媒体 Hero 级 BannerCarousel
+      if (isSingleBannerType(item.colType) && (item.img?.isNotEmpty ?? false)) {
+        int j = i + 1;
+        final bannerGroup = <RuleItem>[item];
+        while (j < items.length && j < i + 8) {
+          final next = items[j];
+          if (isSingleBannerType(next.colType) && (next.img?.isNotEmpty ?? false)) {
+            bannerGroup.add(next);
+            j++;
+          } else {
+            break;
+          }
+        }
+
+        if (bannerGroup.length >= 2) {
+          tiles.add(
+            StaggeredGridTile.fit(
+              crossAxisCellCount: gridCrossAxisCount,
+              child: HikerBannerCarousel(
+                item: bannerGroup.first,
+                customSlides: bannerGroup,
+                onItemClick: onItemTap,
+                onPlayMedia: onPlayMedia,
+              ),
+            ),
+          );
+          i = j;
+          continue;
+        }
+      }
+
       tiles.add(
         StaggeredGridTile.fit(
-          crossAxisCellCount: item.colType.spanCount,
+          crossAxisCellCount: _resolveResponsiveSpan(item.colType, availableWidth),
           child: buildItemWidget(
             context: context,
             item: item,
@@ -89,6 +180,7 @@ class ColTypeResolver {
           ),
         ),
       );
+      i++;
     }
 
     // 尾部收尾清空
@@ -117,18 +209,28 @@ class ColTypeResolver {
       case ArticleColType.pic3Square:
         return _buildMovieCard(context, item, onTap, onLongPress);
 
-      // --- 全宽单行大图 ---
-      case ArticleColType.movie1:
-        return _buildMovieOneCard(context, item, onTap, onLongPress);
+      // --- 电影级 Hero 轮播组件 (Banner Carousel) ---
+      case ArticleColType.bannerCarousel:
+        return HikerBannerCarousel(
+          item: item,
+          onItemClick: onItemTapWithParam ?? (it) => onTap(),
+          onPlayMedia: onPlayMedia,
+        );
 
-      // --- 全宽横幅图片 ---
+      // --- 全宽单行大图 / 电影级 Hero 海报 (Hero Banner) ---
+      case ArticleColType.movie1:
       case ArticleColType.pic1Card:
       case ArticleColType.cardPic1:
       case ArticleColType.pic1:
-        return _buildBannerCard(context, item, onTap, onLongPress);
+        return HikerHeroBannerCard(
+          item: item,
+          onTap: onTap,
+          onPlayMedia: onPlayMedia,
+          onLongPress: onLongPress != null ? () => onLongPress(item) : null,
+        );
 
       // --- 纯净单张全宽/居中图片 (pic_1_full, pic_1_center) ---
-      // 严格对齐海阔视界官方规范：纯粹渲染完整图片 (如验证码、规则海报)，杜绝强加影视推荐蒙层
+      // 严格对齐海阔视界官方规范：纯粹渲染完整图片 (如验证码、活动长图)，绝不强加影视焦点推荐蒙层与详情按钮
       case ArticleColType.pic1Full:
         return _buildPic1Full(context, item, onTap, onLongPress: onLongPress, isCenter: false);
       case ArticleColType.pic1Center:
@@ -200,15 +302,18 @@ class ColTypeResolver {
 
       // --- 富文本 ---
       case ArticleColType.richText:
-      case ArticleColType.longText:
         return _buildRichTextItem(context, item, onTap, onItemTapWithParam);
+
+      // --- 代码与长文本高亮排版 ---
+      case ArticleColType.longText:
+        return _buildLongTextCodeItem(context, item, onTap);
 
       // --- 分割线与空白 ---
       case ArticleColType.line:
         return _buildLineItem(context);
       case ArticleColType.lineBlank:
       case ArticleColType.blankBlock:
-        return const SizedBox(height: 8);
+        return _buildBlankItem();
       case ArticleColType.bigBlankBlock:
         return const SizedBox(height: 20);
       case ArticleColType.bigBigBlankBlock:
@@ -226,12 +331,24 @@ class ColTypeResolver {
       // --- 视频占位 ---
       case ArticleColType.video:
         return _buildMediaBannerPlaceholder(context, item, onTap);
+    }
+  }
 
-      default:
-        if (item.img == null || item.img!.isEmpty) {
-          return _buildTextItem(context, item, onTap, onLongPress);
-        }
-        return _buildMovieCard(context, item, onTap, onLongPress);
+  // =========================================================================
+  // --- 0. 智能对比度与色彩决策辅助 (WCAG 2.1 规范) ---
+  // =========================================================================
+  static Color _getContrastingTextColor({
+    required Color backgroundColor,
+    required bool isDark,
+    Color? preferredDarkText,
+    Color? preferredLightText,
+  }) {
+    final double luminance = backgroundColor.computeLuminance();
+    // 亮度阈值：> 0.45 视为浅色背景，采用深色高可读性文本；<= 0.45 视为深色背景，采用纯白文本
+    if (luminance > 0.45) {
+      return preferredDarkText ?? (isDark ? const Color(0xFF0F172A) : const Color(0xFF1E293B));
+    } else {
+      return preferredLightText ?? Colors.white;
     }
   }
 
@@ -259,46 +376,127 @@ class ColTypeResolver {
         itemBuilder: (ctx, idx) {
           final it = group[idx];
           final rawTitle = HikerRichText.getPlainText(it.title).trim();
-          final isSelected = HikerRichText.isHighlighted(it.title) || it.title.contains('✓') || it.title.contains('✔');
+          final bool hasOriginalCheck = it.title.contains('✓') || it.title.contains('✔');
+          final bool isTagOnly = (rawTitle == '线路' || rawTitle == '选集') && (it.url == null || it.url == 'hiker://empty');
+
+          // 1. 优先解析规则自定义背景色与前景色
+          final customBg = HikerRichText.parseColor(
+            (it.extra['backgroundColor'] ?? it.extra['bgColor'])?.toString(),
+          );
+          final customTextColor = HikerRichText.parseColor(
+            (it.extra['textColor'] ?? it.extra['color'])?.toString(),
+          );
+
+          // 2. 状态判定：海阔规范中，#4CAF50 / #22D59C 等绿意代表激活/当前选中项；#E91E63 等代表未选中项
+          final int? bgArgb = customBg?.toARGB32();
+          final bool isGreenActive = bgArgb != null &&
+              (bgArgb == 0xFF4CAF50 ||
+                  bgArgb == 0xFF22D59C ||
+                  bgArgb == 0xFF00C853 ||
+                  bgArgb == 0xFF43A047 ||
+                  (customBg!.green > 140 && customBg.red < 110 && customBg.blue < 130));
+
+          final bool isSelected = !isTagOnly && (it.extra['isSelected'] == true ||
+              hasOriginalCheck ||
+              isGreenActive ||
+              (customBg == null && HikerRichText.isHighlighted(it.title)));
+
+          // 3. 颜色映射计算
+          final Color btnBgColor;
+          final Color borderColor;
+          final Color textColor;
+          List<BoxShadow>? shadows;
+
+          if (isTagOnly) {
+            // 纯前缀分组标签（如“线路”、“选集”）：精致弱化徽章，不抢占焦点
+            btnBgColor = theme.colorScheme.primary.withOpacity(isDark ? 0.20 : 0.10);
+            borderColor = theme.colorScheme.primary.withOpacity(isDark ? 0.40 : 0.25);
+            textColor = theme.colorScheme.primary;
+          } else if (isSelected) {
+            btnBgColor = (customBg != null && bgArgb != 0xFFE91E63)
+                ? customBg
+                : theme.colorScheme.primary;
+            borderColor = btnBgColor;
+            // 选中态文字颜色：优先遵循显式声明，否则基于背景明度智能反色，彻底杜绝浅底白字！
+            textColor = customTextColor ?? _getContrastingTextColor(
+              backgroundColor: btnBgColor,
+              isDark: isDark,
+              preferredDarkText: const Color(0xFF0F172A),
+              preferredLightText: Colors.white,
+            );
+            shadows = [
+              BoxShadow(
+                color: btnBgColor.withOpacity(isDark ? 0.40 : 0.28),
+                blurRadius: 8,
+                offset: const Offset(0, 2),
+              ),
+            ];
+          } else {
+            // 未选中项处理：
+            // 判断规则自定义背景色是否偏浅无边界（如 #ffffff、#fafafa、#f5f5f5 等）
+            final bool isCustomBgTooLight = customBg != null && customBg.computeLuminance() > 0.85;
+
+            if (customBg != null && !isCustomBgTooLight) {
+              // 规则显式指定了具有特征色的非极浅背景（如柔和蓝/粉/深灰等）
+              btnBgColor = customBg.withOpacity(isDark ? 0.22 : 0.12);
+              borderColor = customBg.withOpacity(isDark ? 0.45 : 0.35);
+              textColor = customTextColor ?? (isDark
+                  ? Colors.white.withOpacity(0.9)
+                  : (customBg.computeLuminance() < 0.4 ? customBg : const Color(0xFF334155)));
+            } else {
+              // 默认未选中胶囊状态：高阶物理质感胶囊，具备清晰边界与对比度，杜绝融入白底
+              btnBgColor = isDark
+                  ? const Color(0xFF1E293B) // Slate 800
+                  : const Color(0xFFF1F5F9); // Slate 100
+              borderColor = isDark
+                  ? const Color(0xFF334155) // Slate 700
+                  : const Color(0xFFE2E8F0); // Slate 200
+              textColor = customTextColor ?? (isDark
+                  ? const Color(0xFFCBD5E1) // Slate 300
+                  : const Color(0xFF334155)); // Slate 700 (高对比度深色，对比白底 > 7:1)
+            }
+          }
+
+          final bool isSortBtn = rawTitle.contains('正序') || rawTitle.contains('倒序');
 
           return TvFocusable(
-            onTap: () => onItemTap(it),
+            onTap: isTagOnly ? () {} : () => onItemTap(it),
             borderRadius: BorderRadius.circular(20),
-            scaleMultiplier: 1.05,
+            scaleMultiplier: isTagOnly ? 1.0 : 1.05,
             child: Container(
               padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
               alignment: Alignment.center,
               decoration: BoxDecoration(
-                color: isSelected
-                    ? theme.colorScheme.primary
-                    : (isDark
-                        ? theme.colorScheme.surfaceVariant.withOpacity(0.35)
-                        : theme.colorScheme.surfaceVariant.withOpacity(0.6)),
+                color: btnBgColor,
                 borderRadius: BorderRadius.circular(20),
                 border: Border.all(
-                  color: isSelected
-                      ? theme.colorScheme.primary
-                      : (isDark ? Colors.white.withOpacity(0.08) : Colors.black.withOpacity(0.06)),
+                  color: borderColor,
                   width: isSelected ? 1.5 : 0.8,
                 ),
-                boxShadow: isSelected
-                    ? [
-                        BoxShadow(
-                          color: theme.colorScheme.primary.withOpacity(0.35),
-                          blurRadius: 6,
-                          offset: const Offset(0, 2),
-                        ),
-                      ]
-                    : null,
+                boxShadow: shadows,
               ),
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  if (isSelected) ...[
+                  if (isTagOnly) ...[
+                    Icon(
+                      rawTitle == '线路' ? Icons.alt_route_rounded : Icons.view_list_rounded,
+                      size: 14,
+                      color: textColor,
+                    ),
+                    const SizedBox(width: 4),
+                  ] else if (isSortBtn) ...[
+                    Icon(
+                      Icons.sort_rounded,
+                      size: 14,
+                      color: textColor,
+                    ),
+                    const SizedBox(width: 4),
+                  ] else if (hasOriginalCheck) ...[
                     Icon(
                       Icons.check_rounded,
-                      size: 15,
-                      color: isDark ? Colors.black87 : Colors.white,
+                      size: 14,
+                      color: textColor,
                     ),
                     const SizedBox(width: 4),
                   ],
@@ -308,10 +506,8 @@ class ColTypeResolver {
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
                       fontSize: 12.5,
-                      fontWeight: isSelected ? FontWeight.bold : FontWeight.w500,
-                      color: isSelected
-                          ? (isDark ? Colors.black87 : Colors.white)
-                          : theme.textTheme.bodyMedium?.color?.withOpacity(0.85),
+                      fontWeight: (isSelected || isTagOnly) ? FontWeight.bold : FontWeight.w500,
+                      color: textColor,
                     ),
                   ),
                 ],
@@ -344,6 +540,16 @@ class ColTypeResolver {
         children: group.map((it) {
           final isSelected = HikerRichText.isHighlighted(it.title);
 
+          final Color btnBgColor = isSelected
+              ? theme.colorScheme.primary.withOpacity(0.14)
+              : (isDark ? const Color(0xFF1E293B) : const Color(0xFFF1F5F9));
+          final Color borderColor = isSelected
+              ? theme.colorScheme.primary
+              : (isDark ? const Color(0xFF334155) : const Color(0xFFE2E8F0));
+          final Color textColor = isSelected
+              ? theme.colorScheme.primary
+              : (isDark ? const Color(0xFFCBD5E1) : const Color(0xFF334155));
+
           return TvFocusable(
             onTap: () => onItemTap(it),
             borderRadius: BorderRadius.circular(12),
@@ -351,16 +557,10 @@ class ColTypeResolver {
             child: Container(
               padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
               decoration: BoxDecoration(
-                color: isSelected
-                    ? theme.colorScheme.primary.withOpacity(0.14)
-                    : (isDark
-                        ? theme.colorScheme.surfaceVariant.withOpacity(0.3)
-                        : theme.colorScheme.surfaceVariant.withOpacity(0.5)),
+                color: btnBgColor,
                 borderRadius: BorderRadius.circular(12),
                 border: Border.all(
-                  color: isSelected
-                      ? theme.colorScheme.primary
-                      : (isDark ? Colors.white.withOpacity(0.08) : Colors.black.withOpacity(0.06)),
+                  color: borderColor,
                   width: isSelected ? 1.4 : 0.8,
                 ),
               ),
@@ -371,9 +571,7 @@ class ColTypeResolver {
                 style: TextStyle(
                   fontSize: 12.5,
                   fontWeight: isSelected ? FontWeight.bold : FontWeight.w500,
-                  color: isSelected
-                      ? theme.colorScheme.primary
-                      : theme.textTheme.bodyMedium?.color?.withOpacity(0.9),
+                  color: textColor,
                 ),
               ),
             ),
@@ -411,25 +609,24 @@ class ColTypeResolver {
         : HikerRichText.getPlainText(rawDesc).trim();
     final hasStatus = cleanStatus.isNotEmpty && cleanStatus.length <= 20;
 
-    return GestureDetector(
+    return TvFocusable(
+      onTap: onTap,
       onLongPress: onLongPress != null ? () => onLongPress(item) : null,
-      child: TvFocusable(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(10),
-        scaleMultiplier: 1.04,
-        child: Container(
+      borderRadius: BorderRadius.circular(12),
+      scaleMultiplier: 1.04,
+      child: Container(
           decoration: BoxDecoration(
             color: theme.cardColor,
-            borderRadius: BorderRadius.circular(10),
+            borderRadius: BorderRadius.circular(12),
             border: Border.all(
-              color: isDark ? Colors.white.withOpacity(0.06) : Colors.black.withOpacity(0.05),
+              color: isDark ? Colors.white.withOpacity(0.08) : Colors.black.withOpacity(0.06),
               width: 0.8,
             ),
             boxShadow: [
               BoxShadow(
-                color: Colors.black.withOpacity(isDark ? 0.2 : 0.04),
-                blurRadius: 5,
-                offset: const Offset(0, 1.5),
+                color: Colors.black.withOpacity(isDark ? 0.28 : 0.06),
+                blurRadius: 8,
+                offset: const Offset(0, 2.5),
               ),
             ],
           ),
@@ -446,7 +643,7 @@ class ColTypeResolver {
                         fit: StackFit.expand,
                         children: [
                           HikerImage(
-                            imageUrl: item.img,
+                            imageUrl: HikerImageUrl.promoteToUltraHd(item.img ?? ''),
                             fit: BoxFit.cover,
                           ),
                           // 100% 对齐 PC 端海报底部渐变蒙层与居中状态文字 (全30集 / 更新至16集)
@@ -492,7 +689,7 @@ class ColTypeResolver {
                         fit: StackFit.expand,
                         children: [
                           HikerImage(
-                            imageUrl: item.img,
+                            imageUrl: HikerImageUrl.promoteToUltraHd(item.img ?? ''),
                             fit: BoxFit.cover,
                           ),
                           // 100% 对齐 PC 端海报底部渐变蒙层与居中状态文字 (全30集 / 更新至16集)
@@ -532,9 +729,11 @@ class ColTypeResolver {
                         ],
                       ),
                     ),
-              // 卡片下方居中展示影片标题
-              Padding(
+              // 卡片下方居中展示影片标题 (统一最小高度，避免同行卡片参差不齐)
+              Container(
+                constraints: const BoxConstraints(minHeight: 46),
                 padding: const EdgeInsets.fromLTRB(6, 6, 6, 6),
+                alignment: Alignment.center,
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.center,
                   mainAxisSize: MainAxisSize.min,
@@ -567,7 +766,6 @@ class ColTypeResolver {
             ],
           ),
         ),
-      ),
     );
   }
 
@@ -645,7 +843,76 @@ class ColTypeResolver {
   }
 
   // =========================================================================
-  // --- 5. 宽屏横幅大卡片 (pic_1_card, pic_1, pic_1_center, pic_1_full) ---
+  // --- 4.5 纯净全宽/居中大图 (pic_1_full, pic_1_center) ---
+  // =========================================================================
+  /// 纯净单张全宽/居中图片组件 (pic_1_full, pic_1_center)
+  /// 
+  /// 严格对齐海阔视界官方规范 (ItemType: 19)：
+  /// 纯粹渲染图片本身 (例如验证码、规则海报、横幅宣传图等)，
+  /// 绝不强加「焦点推荐」、「查看详情」等影视专有业务蒙层与遮罩按钮。
+  static Widget _buildPic1Full(
+    BuildContext context,
+    RuleItem item,
+    VoidCallback onTap, {
+    void Function(RuleItem)? onLongPress,
+    bool isCenter = false,
+  }) {
+    final imgUrl = item.img ?? '';
+    final hasTitle = item.title.trim().isNotEmpty;
+
+    Widget imageWidget = (imgUrl.isNotEmpty && !imgUrl.startsWith('hiker://'))
+        ? HikerImage(
+            imageUrl: imgUrl,
+            fit: isCenter ? BoxFit.contain : BoxFit.fitWidth,
+          )
+        : const SizedBox.shrink();
+
+    if (item.customHeight != null && item.customHeight! > 0) {
+      imageWidget = SizedBox(
+        height: item.customHeight,
+        width: double.infinity,
+        child: imageWidget,
+      );
+    } else if (item.customAspectRatio != null && item.customAspectRatio! > 0) {
+      imageWidget = AspectRatio(
+        aspectRatio: item.customAspectRatio!,
+        child: imageWidget,
+      );
+    }
+
+    return TvFocusable(
+      onTap: onTap,
+      onLongPress: onLongPress != null ? () => onLongPress(item) : null,
+      borderRadius: BorderRadius.circular(12),
+      scaleMultiplier: 1.01,
+      child: Container(
+        margin: const EdgeInsets.symmetric(vertical: 4),
+        alignment: isCenter ? Alignment.center : Alignment.centerLeft,
+        clipBehavior: Clip.antiAlias,
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(12),
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: isCenter ? CrossAxisAlignment.center : CrossAxisAlignment.start,
+          children: [
+            imageWidget,
+            if (hasTitle)
+              Padding(
+                padding: const EdgeInsets.only(top: 6, left: 4, right: 4),
+                child: HikerRichText(
+                  text: item.title,
+                  style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  // =========================================================================
+  // --- 5. 宽屏横幅大卡片 (pic_1_card, pic_1) ---
   // =========================================================================
   static Widget _buildBannerCard(BuildContext context, RuleItem item, VoidCallback onTap, [void Function(RuleItem)? onLongPress]) {
     final theme = Theme.of(context);
@@ -653,6 +920,7 @@ class ColTypeResolver {
 
     return TvFocusable(
       onTap: onTap,
+      onLongPress: onLongPress != null ? () => onLongPress(item) : null,
       borderRadius: BorderRadius.circular(16),
       scaleMultiplier: 1.02,
       child: Container(
@@ -749,70 +1017,6 @@ class ColTypeResolver {
           ),
         ),
       ],
-    );
-  }
-
-  // =========================================================================
-  // --- 5.5 纯净单张全宽/居中图片 (pic_1_full, pic_1_center) ---
-  // =========================================================================
-  static Widget _buildPic1Full(
-    BuildContext context,
-    RuleItem item,
-    VoidCallback onTap, {
-    void Function(RuleItem)? onLongPress,
-    bool isCenter = false,
-  }) {
-    final imgUrl = item.img ?? '';
-    final hasTitle = item.title.trim().isNotEmpty;
-
-    Widget imageWidget = (imgUrl.isNotEmpty && !imgUrl.startsWith('hiker://'))
-        ? HikerImage(
-            imageUrl: imgUrl,
-            fit: isCenter ? BoxFit.contain : BoxFit.fitWidth,
-          )
-        : const SizedBox.shrink();
-
-    if (item.customHeight != null && item.customHeight! > 0) {
-      imageWidget = SizedBox(
-        height: item.customHeight,
-        width: double.infinity,
-        child: imageWidget,
-      );
-    } else if (item.customAspectRatio != null && item.customAspectRatio! > 0) {
-      imageWidget = AspectRatio(
-        aspectRatio: item.customAspectRatio!,
-        child: imageWidget,
-      );
-    }
-
-    return TvFocusable(
-      onTap: onTap,
-      onLongPress: onLongPress != null ? () => onLongPress(item) : null,
-      borderRadius: BorderRadius.circular(12),
-      scaleMultiplier: 1.01,
-      child: Container(
-        margin: const EdgeInsets.symmetric(vertical: 4),
-        alignment: isCenter ? Alignment.center : Alignment.centerLeft,
-        clipBehavior: Clip.antiAlias,
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(12),
-        ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: isCenter ? CrossAxisAlignment.center : CrossAxisAlignment.start,
-          children: [
-            imageWidget,
-            if (hasTitle)
-              Padding(
-                padding: const EdgeInsets.only(top: 6, left: 4, right: 4),
-                child: HikerRichText(
-                  text: item.title,
-                  style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
-                ),
-              ),
-          ],
-        ),
-      ),
     );
   }
 
@@ -947,6 +1151,77 @@ class ColTypeResolver {
       );
     }
 
+    final bool isIconLeftPic = item.colType == ArticleColType.icon1LeftPic;
+    if (isIconLeftPic) {
+      final rawImg = item.img ?? '';
+      final hasValidHttpImg = rawImg.startsWith('http://') || rawImg.startsWith('https://');
+      final semanticInfo = _resolveSemanticIcon(item);
+
+      return TvFocusable(
+        onTap: onTap,
+        onLongPress: onLongPress != null ? () => onLongPress(item) : null,
+        borderRadius: BorderRadius.circular(14),
+        scaleMultiplier: 1.02,
+        child: Container(
+          margin: const EdgeInsets.symmetric(vertical: 3),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+          decoration: BoxDecoration(
+            color: theme.cardColor,
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(
+              color: isDark ? Colors.white.withOpacity(0.06) : Colors.black.withOpacity(0.05),
+            ),
+          ),
+          child: Row(
+            children: [
+              ClipRRect(
+                borderRadius: BorderRadius.circular(12),
+                child: SizedBox(
+                  width: 48,
+                  height: 48,
+                  child: hasValidHttpImg
+                      ? HikerImage(imageUrl: rawImg, fit: BoxFit.cover)
+                      : Container(
+                          color: semanticInfo.gradientColors.first.withOpacity(0.12),
+                          child: Icon(
+                            semanticInfo.icon,
+                            color: semanticInfo.gradientColors.first,
+                            size: 24,
+                          ),
+                        ),
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    HikerRichText(
+                      text: item.title,
+                      style: const TextStyle(fontSize: 14.5, fontWeight: FontWeight.w600),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    if (item.desc != null && item.desc!.isNotEmpty) ...[
+                      const SizedBox(height: 3),
+                      HikerRichText(
+                        text: item.desc!,
+                        style: TextStyle(fontSize: 12, color: theme.hintColor),
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+              Icon(Icons.chevron_right_rounded, size: 18, color: theme.hintColor),
+            ],
+          ),
+        ),
+      );
+    }
+
     return GestureDetector(
       onLongPress: onLongPress != null ? () => onLongPress(item) : null,
       child: TvFocusable(
@@ -1021,13 +1296,12 @@ class ColTypeResolver {
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
 
-    return GestureDetector(
+    return TvFocusable(
+      onTap: onTap,
       onLongPress: onLongPress != null ? () => onLongPress(item) : null,
-      child: TvFocusable(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(10),
-        scaleMultiplier: 1.04,
-        child: Container(
+      borderRadius: BorderRadius.circular(10),
+      scaleMultiplier: 1.04,
+      child: Container(
           decoration: BoxDecoration(
             color: theme.cardColor,
             borderRadius: BorderRadius.circular(10),
@@ -1081,7 +1355,6 @@ class ColTypeResolver {
             ],
           ),
         ),
-      ),
     );
   }
 
@@ -1238,7 +1511,7 @@ class ColTypeResolver {
               ),
               child: ClipOval(
                 child: hasValidImg
-                    ? CachedNetworkImage(imageUrl: rawImg, fit: BoxFit.cover)
+                    ? HikerImage(imageUrl: rawImg, fit: BoxFit.cover)
                     : Icon(Icons.search_rounded, size: 20, color: theme.colorScheme.primary),
               ),
             ),
@@ -1273,24 +1546,24 @@ class ColTypeResolver {
         borderRadius: BorderRadius.circular(14),
         scaleMultiplier: 1.05,
         child: Container(
-          padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 6),
+          padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 4),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
               Container(
-                width: 60,
-                height: 60,
+                width: 48,
+                height: 48,
                 decoration: BoxDecoration(
                   shape: BoxShape.circle,
                   color: theme.colorScheme.surfaceVariant.withOpacity(0.5),
                 ),
                 child: ClipOval(
                   child: hasValidImg
-                      ? CachedNetworkImage(imageUrl: rawImg, fit: BoxFit.cover)
-                      : Icon(Icons.person_outline_rounded, size: 30, color: theme.colorScheme.primary),
+                      ? HikerImage(imageUrl: rawImg, fit: BoxFit.cover)
+                      : Icon(Icons.person_outline_rounded, size: 26, color: theme.colorScheme.primary),
                 ),
               ),
-              const SizedBox(height: 6),
+              const SizedBox(height: 4),
               HikerRichText(
                 text: item.title,
                 maxLines: 1,
@@ -1360,6 +1633,48 @@ class ColTypeResolver {
       return const _SemanticIconInfo(
         Icons.person_outline_rounded,
         [Color(0xFFAB47BC), Color(0xFF6A1B9A)],
+      );
+    }
+    if (text.contains('movie') || text.contains('film') || text.contains('video') || text.contains('影视') || text.contains('电影') || text.contains('剧') || text.contains('播放')) {
+      return const _SemanticIconInfo(
+        Icons.movie_filter_rounded,
+        [Color(0xFF4F46E5), Color(0xFF4338CA)],
+      );
+    }
+    if (text.contains('book') || text.contains('novel') || text.contains('read') || text.contains('小说') || text.contains('书') || text.contains('漫画')) {
+      return const _SemanticIconInfo(
+        Icons.menu_book_rounded,
+        [Color(0xFF0EA5E9), Color(0xFF0284C7)],
+      );
+    }
+    if (text.contains('music') || text.contains('audio') || text.contains('音乐') || text.contains('听书') || text.contains('歌')) {
+      return const _SemanticIconInfo(
+        Icons.headphones_rounded,
+        [Color(0xFFEC4899), Color(0xFFBE185D)],
+      );
+    }
+    if (text.contains('star') || text.contains('fav') || text.contains('收藏') || text.contains('喜欢')) {
+      return const _SemanticIconInfo(
+        Icons.star_rounded,
+        [Color(0xFFF59E0B), Color(0xFFD97706)],
+      );
+    }
+    if (text.contains('download') || text.contains('缓存') || text.contains('下载')) {
+      return const _SemanticIconInfo(
+        Icons.download_rounded,
+        [Color(0xFF10B981), Color(0xFF059669)],
+      );
+    }
+    if (text.contains('refresh') || text.contains('刷新') || text.contains('更新')) {
+      return const _SemanticIconInfo(
+        Icons.refresh_rounded,
+        [Color(0xFF06B6D4), Color(0xFF0891B2)],
+      );
+    }
+    if (text.contains('home') || text.contains('首页') || text.contains('主页')) {
+      return const _SemanticIconInfo(
+        Icons.home_rounded,
+        [Color(0xFF6366F1), Color(0xFF4F46E5)],
       );
     }
 
@@ -1535,112 +1850,173 @@ class ColTypeResolver {
     if (!isMultiCol) {
       final rawText = HikerRichText.getPlainText(item.title).trim();
       final hasSectionSymbol = RegExp(r'^[▐▌▍▎█■◆▲►▶]').hasMatch(rawText);
-      final isSectionHeader = hasSectionSymbol || (rawText.length <= 15 && (rawText.contains('推荐') || rawText.contains('榜') || rawText.contains('热') || rawText.contains('精选') || rawText.contains('分类')));
+      final isSectionHeader = hasSectionSymbol || (rawText.length <= 20 && (
+        rawText.contains('推荐') ||
+        rawText.contains('榜') ||
+        rawText.contains('热') ||
+        rawText.contains('精选') ||
+        rawText.contains('分类') ||
+        rawText.contains('更新') ||
+        rawText.contains('最新') ||
+        rawText.contains('热播') ||
+        rawText.contains('上映') ||
+        rawText.contains('专题') ||
+        rawText.contains('排行')
+      ));
       final displayTitle = rawText.replaceAll(RegExp(r'^[▐▌▍▎█■◆▲►▶]\s*'), '').replaceAll(RegExp(r'^[“"”\s]+|[“"”\s]+$'), '');
+      final cleanUrl = (item.url ?? '').trim();
+      final strippedUrl = cleanUrl.replaceAll(RegExp(r'#[a-zA-Z0-9_-]+#'), '');
+      final isActionable = cleanUrl.isNotEmpty && strippedUrl != 'hiker://empty';
 
-      return GestureDetector(
+      return TvFocusable(
+        onTap: onTap,
         onLongPress: onLongPress != null ? () => onLongPress(item) : null,
-        child: TvFocusable(
-          onTap: onTap,
-          borderRadius: BorderRadius.circular(10),
-          scaleMultiplier: 1.02,
-          child: Container(
-            width: double.infinity,
-            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
-            alignment: Alignment.centerLeft,
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.center,
-              children: [
-                // 100% 对齐 PC 端 SectionHeaderCard 的主题色 Accent Bar 竖条
-                if (isSectionHeader || isSelected)
-                  Container(
-                    width: 3.5,
-                    height: 16,
-                    margin: const EdgeInsets.only(right: 8),
-                    decoration: BoxDecoration(
-                      color: theme.colorScheme.primary,
-                      borderRadius: BorderRadius.circular(2),
-                      boxShadow: [
-                        BoxShadow(
-                          color: theme.colorScheme.primary.withOpacity(0.4),
-                          blurRadius: 4,
-                          offset: const Offset(0, 1),
-                        ),
-                      ],
-                    ),
+        borderRadius: BorderRadius.circular(10),
+        scaleMultiplier: 1.01,
+        child: Container(
+          width: double.infinity,
+          padding: EdgeInsets.symmetric(
+            horizontal: isSectionHeader ? 4 : 10,
+            vertical: isSectionHeader ? 8 : 10,
+          ),
+          decoration: (!isSectionHeader && isActionable)
+              ? BoxDecoration(
+                  color: theme.cardColor.withOpacity(isDark ? 0.7 : 0.9),
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(
+                    color: isDark ? Colors.white.withOpacity(0.05) : Colors.black.withOpacity(0.04),
+                    width: 0.8,
                   ),
-                Expanded(
-                  child: Text(
-                    displayTitle.isNotEmpty ? displayTitle : rawText,
-                    style: TextStyle(
-                      fontSize: isSectionHeader ? 15.5 : 14.5,
-                      fontWeight: (isSectionHeader || isSelected) ? FontWeight.bold : FontWeight.w600,
-                      letterSpacing: -0.2,
-                      color: theme.textTheme.titleMedium?.color,
-                    ),
+                )
+              : null,
+          alignment: Alignment.centerLeft,
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: [
+              // 100% 对齐 PC 端 SectionHeaderCard 的主题色 Accent Bar 竖条
+              if (isSectionHeader || isSelected)
+                Container(
+                  width: 3.5,
+                  height: 16,
+                  margin: const EdgeInsets.only(right: 8),
+                  decoration: BoxDecoration(
+                    color: theme.colorScheme.primary,
+                    borderRadius: BorderRadius.circular(2),
+                    boxShadow: [
+                      BoxShadow(
+                        color: theme.colorScheme.primary.withOpacity(0.4),
+                        blurRadius: 4,
+                        offset: const Offset(0, 1),
+                      ),
+                    ],
                   ),
                 ),
-                if (item.desc != null && item.desc!.isNotEmpty)
-                  Text(
-                    HikerRichText.getPlainText(item.desc!),
-                    style: TextStyle(fontSize: 11.5, color: theme.hintColor),
-                  ),
+              Expanded(
+                child: isSectionHeader
+                    ? Text(
+                        displayTitle.isNotEmpty ? displayTitle : rawText,
+                        style: TextStyle(
+                          fontSize: 15.5,
+                          fontWeight: FontWeight.bold,
+                          letterSpacing: -0.2,
+                          color: theme.textTheme.titleMedium?.color,
+                        ),
+                      )
+                    : HikerRichText(
+                        text: item.title,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 14,
+                          fontWeight: isSelected ? FontWeight.bold : FontWeight.w600,
+                          letterSpacing: -0.1,
+                          color: theme.textTheme.titleMedium?.color,
+                        ),
+                      ),
+              ),
+              if (item.desc != null && item.desc!.isNotEmpty) ...[
+                const SizedBox(width: 8),
+                Text(
+                  HikerRichText.getPlainText(item.desc!),
+                  style: TextStyle(fontSize: 11.5, color: theme.hintColor),
+                ),
               ],
-            ),
+              if (!isSectionHeader && isActionable) ...[
+                const SizedBox(width: 4),
+                Icon(Icons.chevron_right_rounded, size: 17, color: theme.hintColor.withOpacity(0.7)),
+              ],
+            ],
           ),
         ),
       );
     }
 
-    return GestureDetector(
+    final cleanPlain = HikerRichText.getPlainText(item.title).trim();
+    // 智能识别剧集纯文本：对“第1集”、“第27集”、“01”等短剧集标题剔除规则内置的 <small><small> 恶性缩小，保证 14px 饱满清晰
+    final bool isShortEpisode = cleanPlain.length <= 10 &&
+        RegExp(r'^\d+$|^第\s*\d+\s*[集话期]$|^EP\s*\d+$|^[A-Za-z]?\d+[\s\-]*$', caseSensitive: false).hasMatch(cleanPlain);
+
+    final customBg = HikerRichText.parseColor(item.extra['backgroundColor']?.toString());
+    final int? bgArgb = customBg?.toARGB32();
+    final bool isItemActive = isSelected || (bgArgb != null && (bgArgb == 0xFF4CAF50 || bgArgb == 0xFF22D59C));
+
+    return TvFocusable(
+      onTap: onTap,
       onLongPress: onLongPress != null ? () => onLongPress(item) : null,
-      child: TvFocusable(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(12),
-        scaleMultiplier: 1.05,
-        child: Container(
-          height: 40,
-          alignment: Alignment.center,
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-          decoration: BoxDecoration(
-            color: isSelected
-                ? theme.colorScheme.primary.withOpacity(0.12)
-                : (isDark
-                    ? theme.colorScheme.surfaceVariant.withOpacity(0.28)
-                    : theme.cardColor),
-            borderRadius: BorderRadius.circular(12),
-            border: Border.all(
-              color: isSelected
-                  ? theme.colorScheme.primary
-                  : (isDark ? Colors.white.withOpacity(0.08) : Colors.black.withOpacity(0.06)),
-              width: isSelected ? 1.5 : 0.8,
-            ),
-            boxShadow: [
-              BoxShadow(
-                color: Colors.black.withOpacity(isSelected ? 0.08 : (isDark ? 0.15 : 0.03)),
-                blurRadius: 6,
-                offset: const Offset(0, 2),
-              ),
-            ],
+      borderRadius: BorderRadius.circular(10),
+      scaleMultiplier: 1.05,
+      child: Container(
+        height: 44,
+        alignment: Alignment.center,
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+        decoration: BoxDecoration(
+          color: isItemActive
+              ? theme.colorScheme.primary.withOpacity(0.14)
+              : (isDark
+                  ? theme.colorScheme.surfaceVariant.withOpacity(0.28)
+                  : theme.colorScheme.surfaceVariant.withOpacity(0.50)),
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(
+            color: isItemActive
+                ? theme.colorScheme.primary
+                : (isDark ? Colors.white.withOpacity(0.08) : Colors.black.withOpacity(0.06)),
+            width: isItemActive ? 1.5 : 0.8,
           ),
-          child: FittedBox(
-            fit: BoxFit.scaleDown,
-            alignment: Alignment.center,
-            child: HikerRichText(
-              text: item.title,
-              textAlign: TextAlign.center,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                fontSize: 13,
-                fontWeight: isSelected ? FontWeight.bold : FontWeight.w600,
-                color: isSelected
-                    ? theme.colorScheme.primary
-                    : theme.textTheme.titleMedium?.color?.withOpacity(0.9),
-              ),
+          boxShadow: [
+            BoxShadow(
+              color: Colors.black.withOpacity(isItemActive ? 0.08 : (isDark ? 0.12 : 0.03)),
+              blurRadius: 6,
+              offset: const Offset(0, 2),
             ),
-          ),
+          ],
         ),
+        child: isShortEpisode
+            ? Text(
+                cleanPlain,
+                textAlign: TextAlign.center,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 14.0,
+                  fontWeight: isItemActive ? FontWeight.bold : FontWeight.w600,
+                  color: isItemActive
+                      ? theme.colorScheme.primary
+                      : theme.textTheme.titleMedium?.color?.withOpacity(0.92),
+                ),
+              )
+            : HikerRichText(
+                text: item.title,
+                textAlign: TextAlign.center,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 13.5,
+                  fontWeight: isItemActive ? FontWeight.bold : FontWeight.w600,
+                  color: isItemActive
+                      ? theme.colorScheme.primary
+                      : theme.textTheme.titleMedium?.color?.withOpacity(0.9),
+                ),
+              ),
       ),
     );
   }
@@ -1684,7 +2060,7 @@ class ColTypeResolver {
         ),
         onLinkTap: (url) {
           if (onItemTapWithParam != null) {
-            onItemTapWithParam(RuleItem(title: '', url: url));
+            onItemTapWithParam(item.copyWith(url: url));
           } else {
             onTap();
           }
@@ -1701,6 +2077,145 @@ class ColTypeResolver {
       );
     }
     return contentWidget;
+  }
+
+  /// 源码与长代码专有渲染容器 (long_text)
+  static Widget _buildLongTextCodeItem(
+    BuildContext context,
+    RuleItem item,
+    VoidCallback onTap,
+  ) {
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    final code = item.title;
+
+    return Container(
+      width: double.infinity,
+      margin: const EdgeInsets.symmetric(vertical: 8, horizontal: 4),
+      decoration: BoxDecoration(
+        color: isDark ? const Color(0xFF1E1E1E) : const Color(0xFFF8F9FA),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(
+          color: isDark ? Colors.white.withOpacity(0.08) : Colors.black.withOpacity(0.08),
+          width: 1,
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          // 顶部工具栏：包含小标签与复制代码按钮
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+            decoration: BoxDecoration(
+              color: isDark ? Colors.white.withOpacity(0.03) : Colors.black.withOpacity(0.02),
+              borderRadius: const BorderRadius.vertical(top: Radius.circular(15)),
+              border: Border(
+                bottom: BorderSide(
+                  color: isDark ? Colors.white.withOpacity(0.06) : Colors.black.withOpacity(0.05),
+                ),
+              ),
+            ),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Container(
+                      width: 10,
+                      height: 10,
+                      decoration: const BoxDecoration(
+                        color: Color(0xFFFF5F56),
+                        shape: BoxShape.circle,
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    Container(
+                      width: 10,
+                      height: 10,
+                      decoration: const BoxDecoration(
+                        color: Color(0xFFFFBD2E),
+                        shape: BoxShape.circle,
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    Container(
+                      width: 10,
+                      height: 10,
+                      decoration: const BoxDecoration(
+                        color: Color(0xFF27C93F),
+                        shape: BoxShape.circle,
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Text(
+                      'JavaScript 源代码 (${code.length} 字符)',
+                      style: TextStyle(
+                        fontSize: 11,
+                        fontFamily: 'monospace',
+                        color: theme.hintColor,
+                        fontWeight: FontWeight.w500,
+                      ),
+                    ),
+                  ],
+                ),
+                InkWell(
+                  onTap: () async {
+                    await Clipboard.setData(ClipboardData(text: code));
+                    if (context.mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(
+                          content: Text('代码已复制到剪贴板'),
+                          duration: Duration(seconds: 2),
+                          behavior: SnackBarBehavior.floating,
+                        ),
+                      );
+                    }
+                  },
+                  borderRadius: BorderRadius.circular(8),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          Icons.copy_rounded,
+                          size: 13,
+                          color: theme.colorScheme.primary,
+                        ),
+                        const SizedBox(width: 4),
+                        Text(
+                          '复制代码',
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                            color: theme.colorScheme.primary,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          // 代码正文区域
+          Padding(
+            padding: const EdgeInsets.all(16),
+            child: SelectableText(
+              code,
+              style: TextStyle(
+                fontFamily: 'monospace',
+                fontSize: 12.5,
+                height: 1.6,
+                letterSpacing: 0.1,
+                color: isDark ? const Color(0xFFD4D4D4) : const Color(0xFF24292E),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
   }
 
   // =========================================================================
@@ -1815,23 +2330,77 @@ class ColTypeResolver {
     );
   }
 
+  /// 解析海阔视界内嵌网页 (x5_webview_single) 的动态自适应高度
+  /// 支持 screen, screen-xxx (如 screen-150), 100%, float, 以及显式数字高度与 extra.height
+  static double resolveWebviewItemHeight(BuildContext context, RuleItem item) {
+    final screenHeight = MediaQuery.of(context).size.height;
+    final isDesktopOrLarge = screenHeight >= 700;
+
+    // 1. 优先检查 extra.height
+    if (item.extra != null && item.extra!['height'] != null) {
+      final eh = double.tryParse(item.extra!['height'].toString());
+      if (eh != null && eh > 40) {
+        return math.min(eh, 1600.0);
+      }
+    }
+
+    // 2. 解析 desc 表达式
+    if (item.desc != null && item.desc!.isNotEmpty) {
+      final parts = item.desc!.split('&&');
+
+      // 2.1 优先解析 screen / screen-xxx 视口表达式
+      final screenRegex = RegExp(r'^screen(?:-(\d+))?$', caseSensitive: false);
+      for (final part in parts) {
+        final p = part.trim();
+        final match = screenRegex.firstMatch(p);
+        if (match != null) {
+          final offsetStr = match.group(1);
+          final offset = offsetStr != null ? double.tryParse(offsetStr) ?? 0.0 : 0.0;
+          // 海阔规范中 offset (如 screen-150) 已包含顶部预留高度，仅保留 24px 页面安全底边距，避免重复过度扣减
+          final deduction = offset > 0 ? offset : (isDesktopOrLarge ? 90.0 : 60.0);
+          final computed = screenHeight - deduction - 24.0;
+          final minBound = isDesktopOrLarge
+              ? math.min(680.0, screenHeight - 60.0)
+              : math.min(480.0, screenHeight - 40.0);
+          return math.max(computed, minBound);
+        }
+      }
+
+      // 2.2 显式全屏/弹性关键字 (100%, float, full, flex, -1, fill)
+      for (final part in parts) {
+        final p = part.trim().toLowerCase();
+        if (p == '100%' || p == 'float' || p == 'full' || p == 'flex' || p == '-1' || p == 'fill') {
+          final deduction = isDesktopOrLarge ? 90.0 : 60.0;
+          final computed = screenHeight - deduction - 20.0;
+          final minBound = isDesktopOrLarge
+              ? math.min(680.0, screenHeight - 60.0)
+              : math.min(500.0, screenHeight - 40.0);
+          return math.max(computed, minBound);
+        }
+      }
+
+      // 2.3 desc 中的纯数字高度 (如 500)
+      for (final part in parts) {
+        final p = part.trim();
+        final parsed = double.tryParse(p);
+        if (parsed != null && parsed >= 50 && parsed <= 1600) {
+          return parsed;
+        }
+      }
+    }
+
+    // 3. 兜底安全保护：桌面大屏保底 680px，移动端保底 480px，彻底废除矮小截断
+    return isDesktopOrLarge
+        ? math.min(680.0, screenHeight - 60.0)
+        : math.min(480.0, screenHeight - 40.0);
+  }
+
   static Widget _buildEmbeddedWebviewItem(
     BuildContext context,
     RuleItem item,
     Function(String streamUrl)? onPlayMedia,
   ) {
-    double itemHeight = 320;
-    if (item.desc != null && item.desc!.isNotEmpty) {
-      final parts = item.desc!.split('&&');
-      for (final part in parts) {
-        final p = part.trim();
-        final parsed = double.tryParse(p);
-        if (parsed != null && parsed > 50) {
-          itemHeight = parsed;
-          break;
-        }
-      }
-    }
+    final itemHeight = resolveWebviewItemHeight(context, item);
 
     final rawUrl = (item.url ?? '').trim();
     if (!rawUrl.startsWith('http')) {
@@ -1900,8 +2469,21 @@ class _InteractiveInputWidgetState extends State<_InteractiveInputWidget> {
     super.dispose();
   }
 
+  void _handleOnChange(String val) {
+    final onChange = widget.item.extra['onChange']?.toString();
+    if (onChange != null && onChange.trim().isNotEmpty) {
+      final code = onChange.trim();
+      final m = RegExp(r"""putMyVar\(['"]([^'"]+)['"]\s*,\s*input\)""").firstMatch(code);
+      if (m != null) {
+        final key = m.group(1)!;
+        AppDatabase.instance.putVar(key, val);
+      }
+    }
+  }
+
   void _triggerSubmit() {
     final query = _controller.text.trim();
+    _handleOnChange(query);
     final updatedItem = widget.item.copyWith(input: query);
     widget.onSubmit(updatedItem);
   }
@@ -1961,10 +2543,17 @@ class _InteractiveInputWidgetState extends State<_InteractiveInputWidget> {
                   color: theme.hintColor.withOpacity(0.6),
                   fontSize: 13.5,
                 ),
+                filled: false,
                 border: InputBorder.none,
+                enabledBorder: InputBorder.none,
+                focusedBorder: InputBorder.none,
                 isDense: true,
                 contentPadding: const EdgeInsets.symmetric(vertical: 12),
               ),
+              onChanged: (val) {
+                _handleOnChange(val);
+                setState(() {});
+              },
               onSubmitted: (_) => _triggerSubmit(),
             ),
           ),

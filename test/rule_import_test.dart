@@ -1,8 +1,10 @@
 import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:deepcloud_mobile/core/market/rule_import_service.dart';
+import 'package:deepcloud_mobile/core/market/rule_share_service.dart';
 import 'package:deepcloud_mobile/core/database/app_database.dart';
 import 'package:deepcloud_mobile/domain/models/rule.dart';
+import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 class _AllowAllHttpOverrides extends HttpOverrides {
   @override
@@ -13,8 +15,35 @@ class _AllowAllHttpOverrides extends HttpOverrides {
 }
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  sqfliteFfiInit();
+  databaseFactory = databaseFactoryFfi;
+
   setUpAll(() {
     HttpOverrides.global = _AllowAllHttpOverrides();
+  });
+
+  test('测试真实生成海阔官方通用短口令并立即回环导入', () async {
+    final sample = HikerRule(
+      id: 'test_share_1',
+      title: '短口令回环测试规则',
+      author: 'Tester',
+      version: '1',
+      url: 'hiker://empty##test',
+      colType: 'movie_3',
+    );
+
+    final shareRes = await RuleShareService.instance.generateShortCommand(sample);
+    expect(shareRes.isCloudShort, isTrue);
+    expect(shareRes.provider, equals(CloudPasteProvider.pasteMe));
+    expect(shareRes.command, startsWith('云6oooole/xxxxxx/'));
+    expect(shareRes.command, contains('\n小程序：短口令回环测试规则'));
+    expect(shareRes.command.contains('￥'), isFalse, reason: '必须彻底去除【】￥前缀');
+
+    final importRes = await RuleImportService.instance.parseAndImport(shareRes.command);
+    expect(importRes.success, isTrue, reason: '生成的官方短口令必须能被成功识别导入: ${importRes.message}');
+    expect(importRes.rules.isNotEmpty, isTrue);
+    expect(importRes.rules.first.title, '短口令回环测试规则');
   });
 
   test('测试海阔云口令云60000le解析与多层解包', () async {

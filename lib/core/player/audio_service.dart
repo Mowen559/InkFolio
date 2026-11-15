@@ -2,6 +2,7 @@
 import 'package:flutter/foundation.dart';
 import 'package:media_kit/media_kit.dart';
 import '../database/app_database.dart';
+import 'player_config.dart';
 
 /// 音频曲目实体
 class AudioTrack {
@@ -90,7 +91,7 @@ class AudioService extends ChangeNotifier {
   void init() {
     if (_isInitialized) return;
     _player = Player(
-      configuration: const PlayerConfiguration(
+      configuration: buildDeepCloudPlayerConfiguration(
         title: 'DeepCloud Audio Engine',
         bufferSize: 32 * 1024 * 1024, // 32MB 缓存保障脱网平稳收听
       ),

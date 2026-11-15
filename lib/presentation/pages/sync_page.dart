@@ -4,7 +4,6 @@ import '../../core/device/device_profile.dart';
 import '../../core/sync/sync_manager.dart';
 import '../../core/sync/sync_models.dart';
 import '../../core/sync/webdav_sync_service.dart';
-import '../components/tv_focusable_card.dart';
 
 /// 全端数据同步与端云协同控制台 (支持云端账号、WebDAV 私有云与局域网直连)
 class SyncPage extends StatefulWidget {
@@ -23,23 +22,51 @@ class _SyncPageState extends State<SyncPage> {
 
   final _cloudUserCtrl = TextEditingController();
   final _cloudPassCtrl = TextEditingController();
+  final _cloudConfirmPassCtrl = TextEditingController();
+  final _cloudCaptchaCtrl = TextEditingController();
+  final _cloudServerCtrl = TextEditingController();
 
   bool _autoSync = false;
   String? _lanServerAddress;
   bool _isTestingConnection = false;
-  bool _isCloudLoggingIn = false;
+  bool _isCloudSubmitting = false;
+  bool _isRegisterMode = false;
+  bool _obscureCloudPassword = true;
+  bool _showServerInput = false;
+  CloudCaptchaPayload? _captcha;
 
   @override
   void initState() {
     super.initState();
     _loadConfig();
+    _cloudServerCtrl.text = CloudAuthService.instance.serverBaseUrl;
     CloudAuthService.instance.addListener(_onAuthUpdate);
+    if (!CloudAuthService.instance.isLoggedIn) {
+      _refreshCaptcha();
+    }
   }
 
   @override
   void dispose() {
     CloudAuthService.instance.removeListener(_onAuthUpdate);
+    _urlController.dispose();
+    _userController.dispose();
+    _passController.dispose();
+    _dirController.dispose();
+    _targetLanController.dispose();
+    _cloudUserCtrl.dispose();
+    _cloudPassCtrl.dispose();
+    _cloudConfirmPassCtrl.dispose();
+    _cloudCaptchaCtrl.dispose();
+    _cloudServerCtrl.dispose();
     super.dispose();
+  }
+
+  Future<void> _refreshCaptcha() async {
+    final payload = await CloudAuthService.instance.fetchCaptcha();
+    if (mounted) {
+      setState(() => _captcha = payload);
+    }
   }
 
   void _onAuthUpdate() {
@@ -105,28 +132,107 @@ class _SyncPageState extends State<SyncPage> {
           horizontal: isTv ? 32 : 16,
           vertical: 16,
         ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            // 1. 云端通行证与资源协同卡片
-            _buildCloudAuthCard(theme, auth),
-            const SizedBox(height: 16),
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 860),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                // 1. 云端通行证与资源协同卡片
+                _buildCloudAuthCard(theme, auth),
+                const SizedBox(height: 24),
 
-            // 2. 架构分工示意卡片
-            _buildArchitectureNotice(theme),
-            const SizedBox(height: 20),
+                // 2. WebDAV 私有云时光机配置 (大体积分流存储)
+                _buildWebDavSection(theme, auth),
+                const SizedBox(height: 24),
 
-            // 3. WebDAV 私有云时光机配置 (大体积分流存储)
-            _buildWebDavSection(theme, auth),
-            const SizedBox(height: 24),
-
-            // 4. 局域网极速互传控制 (家庭 TV 专用)
-            _buildLanSection(theme),
-            const SizedBox(height: 40),
-          ],
+                // 3. 局域网极速互传控制 (家庭 TV 专用)
+                _buildLanSection(theme),
+                const SizedBox(height: 40),
+              ],
+            ),
+          ),
         ),
       ),
     );
+  }
+
+  Future<void> _submitCloudAuth(CloudAuthService auth) async {
+    final u = _cloudUserCtrl.text.trim();
+    final p = _cloudPassCtrl.text.trim();
+    if (u.isEmpty || p.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('请输入云端账号和密码')),
+      );
+      return;
+    }
+
+    if (_isRegisterMode && p != _cloudConfirmPassCtrl.text.trim()) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('两次输入的密码不一致'), backgroundColor: Colors.red),
+      );
+      return;
+    }
+
+    if (_showServerInput && _cloudServerCtrl.text.trim().isNotEmpty) {
+      await auth.setServerBaseUrl(_cloudServerCtrl.text.trim());
+    }
+    if (!mounted) return;
+
+    final captchaCode = _cloudCaptchaCtrl.text.trim();
+    if (!_isRegisterMode && _captcha?.enabled == true && captchaCode.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('请输入图形验证码')),
+      );
+      return;
+    }
+
+    setState(() => _isCloudSubmitting = true);
+    final ok = _isRegisterMode
+        ? await auth.register(
+            username: u,
+            password: p,
+          )
+        : await auth.login(
+            username: u,
+            password: p,
+            captchaId: _captcha?.captchaId,
+            captchaCode: captchaCode.isNotEmpty ? captchaCode : null,
+          );
+    if (!mounted) return;
+    setState(() => _isCloudSubmitting = false);
+
+    if (ok) {
+      if (_isRegisterMode) {
+        _cloudConfirmPassCtrl.clear();
+        _cloudCaptchaCtrl.clear();
+        setState(() => _isRegisterMode = false);
+        await _refreshCaptcha();
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('注册成功，请输验证码后登录')),
+        );
+      } else {
+        _cloudPassCtrl.clear();
+        _cloudConfirmPassCtrl.clear();
+        _cloudCaptchaCtrl.clear();
+        _loadConfig();
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('云端通行证登录成功')),
+        );
+      }
+    } else {
+      if (_captcha?.enabled == true) {
+        _cloudCaptchaCtrl.clear();
+        _refreshCaptcha();
+      }
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(auth.lastError ?? (_isRegisterMode ? '注册失败' : '登录失败，请核对云端账号与密码')),
+          backgroundColor: Colors.red,
+        ),
+      );
+    }
   }
 
   Widget _buildCloudAuthCard(ThemeData theme, CloudAuthService auth) {
@@ -158,7 +264,7 @@ class _SyncPageState extends State<SyncPage> {
                 child: Text(
                   isLoggedIn
                       ? '已连接云端账号：${auth.username}'
-                      : '未连接云端账号 (可快速登录)',
+                      : (_isRegisterMode ? '注册云端通行证' : '连接云端账号'),
                   style: const TextStyle(
                     fontSize: 16,
                     fontWeight: FontWeight.bold,
@@ -167,9 +273,39 @@ class _SyncPageState extends State<SyncPage> {
               ),
               if (isLoggedIn)
                 TextButton(
-                  onPressed: () => auth.logout(),
+                  onPressed: () {
+                    auth.logout();
+                    _refreshCaptcha();
+                  },
                   child: const Text('退出登录', style: TextStyle(color: Colors.red)),
+                )
+              else ...[
+                SegmentedButton<bool>(
+                  showSelectedIcon: false,
+                  style: const ButtonStyle(
+                    visualDensity: VisualDensity.compact,
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  ),
+                  segments: const [
+                    ButtonSegment<bool>(value: false, label: Text('登录')),
+                    ButtonSegment<bool>(value: true, label: Text('注册')),
+                  ],
+                  selected: {_isRegisterMode},
+                  onSelectionChanged: (sel) {
+                    setState(() => _isRegisterMode = sel.first);
+                    if (!sel.first) _refreshCaptcha();
+                  },
                 ),
+                IconButton(
+                  icon: Icon(
+                    Icons.dns_outlined,
+                    size: 18,
+                    color: _showServerInput ? theme.colorScheme.primary : null,
+                  ),
+                  tooltip: '云端服务地址',
+                  onPressed: () => setState(() => _showServerInput = !_showServerInput),
+                ),
+              ],
             ],
           ),
           const SizedBox(height: 10),
@@ -182,7 +318,9 @@ class _SyncPageState extends State<SyncPage> {
               ),
             ),
             const SizedBox(height: 12),
-            Row(
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
               children: [
                 OutlinedButton.icon(
                   style: OutlinedButton.styleFrom(
@@ -208,7 +346,6 @@ class _SyncPageState extends State<SyncPage> {
                     }
                   },
                 ),
-                const SizedBox(width: 8),
                 OutlinedButton.icon(
                   style: OutlinedButton.styleFrom(
                     visualDensity: VisualDensity.compact,
@@ -236,122 +373,175 @@ class _SyncPageState extends State<SyncPage> {
             ),
           ] else ...[
             Text(
-              '登录云端账号后，系统将自动下发您预留的 WebDAV 凭据并打通跨端秒级播放接力。',
+              _isRegisterMode
+                  ? '注册账号后将自动切换至登录页，输入验证码即可登录同步您的 WebDAV 凭据。'
+                  : '登录云端账号后，系统将自动下发您预留的 WebDAV 凭据并打通跨端秒级播放接力。',
               style: TextStyle(
                 fontSize: 13,
                 color: theme.textTheme.bodySmall?.color?.withOpacity(0.75),
               ),
             ),
+            if (_showServerInput) ...[
+              const SizedBox(height: 10),
+              TextField(
+                controller: _cloudServerCtrl,
+                decoration: InputDecoration(
+                  isDense: true,
+                  labelText: '云端服务地址 (默认 ${CloudAuthService.defaultCloudServerUrl})',
+                  suffixIcon: TextButton(
+                    onPressed: () async {
+                      await auth.setServerBaseUrl(_cloudServerCtrl.text);
+                      await _refreshCaptcha();
+                      if (mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(content: Text('已切换服务地址: ${auth.serverBaseUrl}')),
+                        );
+                      }
+                    },
+                    child: const Text('应用'),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 6),
+              Wrap(
+                spacing: 8,
+                children: [
+                  ActionChip(
+                    label: const Text('官方云端', style: TextStyle(fontSize: 11)),
+                    visualDensity: VisualDensity.compact,
+                    onPressed: () async {
+                      _cloudServerCtrl.text = CloudAuthService.defaultCloudServerUrl;
+                      await auth.setServerBaseUrl(CloudAuthService.defaultCloudServerUrl);
+                      await _refreshCaptcha();
+                    },
+                  ),
+                  ActionChip(
+                    label: const Text('本地网关 (127.0.0.1:8080)', style: TextStyle(fontSize: 11)),
+                    visualDensity: VisualDensity.compact,
+                    onPressed: () async {
+                      _cloudServerCtrl.text = 'http://127.0.0.1:8080';
+                      await auth.setServerBaseUrl('http://127.0.0.1:8080');
+                      await _refreshCaptcha();
+                    },
+                  ),
+                ],
+              ),
+            ],
             const SizedBox(height: 12),
-            Row(
-              children: [
-                Expanded(
-                  child: TextField(
-                    controller: _cloudUserCtrl,
-                    decoration: const InputDecoration(
-                      isDense: true,
-                      labelText: '账号/用户名',
-                      border: OutlineInputBorder(),
+            LayoutBuilder(
+              builder: (ctx, constraints) {
+                final isNarrow = constraints.maxWidth < 520;
+                final userField = TextField(
+                  controller: _cloudUserCtrl,
+                  decoration: const InputDecoration(
+                    isDense: true,
+                    labelText: '账号/用户名',
+                  ),
+                );
+                final passField = TextField(
+                  controller: _cloudPassCtrl,
+                  obscureText: _obscureCloudPassword,
+                  decoration: InputDecoration(
+                    isDense: true,
+                    labelText: '密码',
+                    suffixIcon: IconButton(
+                      icon: Icon(
+                        _obscureCloudPassword ? Icons.visibility_off_outlined : Icons.visibility_outlined,
+                        size: 18,
+                      ),
+                      onPressed: () => setState(() => _obscureCloudPassword = !_obscureCloudPassword),
                     ),
                   ),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: TextField(
-                    controller: _cloudPassCtrl,
-                    obscureText: true,
-                    decoration: const InputDecoration(
-                      isDense: true,
-                      labelText: '密码',
-                      border: OutlineInputBorder(),
-                    ),
+                );
+                final confirmField = TextField(
+                  controller: _cloudConfirmPassCtrl,
+                  obscureText: _obscureCloudPassword,
+                  decoration: const InputDecoration(
+                    isDense: true,
+                    labelText: '确认密码',
                   ),
-                ),
-                const SizedBox(width: 8),
-                FilledButton(
-                  onPressed: _isCloudLoggingIn
-                      ? null
-                      : () async {
-                          final u = _cloudUserCtrl.text.trim();
-                          final p = _cloudPassCtrl.text.trim();
-                          if (u.isEmpty || p.isEmpty) return;
-
-                          setState(() => _isCloudLoggingIn = true);
-                          final ok = await auth.login(username: u, password: p);
-                          setState(() => _isCloudLoggingIn = false);
-
-                          if (ok) {
-                            _loadConfig();
-                            if (mounted) {
-                              ScaffoldMessenger.of(context).showSnackBar(
-                                const SnackBar(content: Text('云端通行证登录成功')),
-                              );
-                            }
-                          } else {
-                            if (mounted) {
-                              ScaffoldMessenger.of(context).showSnackBar(
-                                const SnackBar(
-                                  content: Text('登录失败，请核对云端账号与密码'),
-                                  backgroundColor: Colors.red,
-                                ),
-                              );
-                            }
-                          }
-                        },
-                  child: _isCloudLoggingIn
+                );
+                final submitBtn = FilledButton(
+                  onPressed: _isCloudSubmitting ? null : () => _submitCloudAuth(auth),
+                  child: _isCloudSubmitting
                       ? const SizedBox(
                           width: 16,
                           height: 16,
                           child: CircularProgressIndicator(strokeWidth: 2),
                         )
-                      : const Text('连接'),
-                ),
-              ],
+                      : Text(_isRegisterMode ? '立即注册' : '登录'),
+                );
+
+                final captchaRow = (!_isRegisterMode && _captcha?.enabled == true)
+                    ? Padding(
+                        padding: const EdgeInsets.only(top: 10),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: TextField(
+                                controller: _cloudCaptchaCtrl,
+                                decoration: const InputDecoration(
+                                  isDense: true,
+                                  labelText: '图形验证码',
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            if (_captcha?.imageBytes != null)
+                              InkWell(
+                                borderRadius: BorderRadius.circular(8),
+                                onTap: _refreshCaptcha,
+                                child: ClipRRect(
+                                  borderRadius: BorderRadius.circular(8),
+                                  child: Image.memory(
+                                    _captcha!.imageBytes!,
+                                    width: 112,
+                                    height: 38,
+                                    fit: BoxFit.cover,
+                                  ),
+                                ),
+                              ),
+                          ],
+                        ),
+                      )
+                    : const SizedBox.shrink();
+
+                if (isNarrow || _isRegisterMode) {
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      userField,
+                      const SizedBox(height: 10),
+                      passField,
+                      if (_isRegisterMode) ...[
+                        const SizedBox(height: 10),
+                        confirmField,
+                      ],
+                      captchaRow,
+                      const SizedBox(height: 12),
+                      submitBtn,
+                    ],
+                  );
+                }
+
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Row(
+                      children: [
+                        Expanded(child: userField),
+                        const SizedBox(width: 8),
+                        Expanded(child: passField),
+                        const SizedBox(width: 8),
+                        submitBtn,
+                      ],
+                    ),
+                    captchaRow,
+                  ],
+                );
+              },
             ),
           ],
-        ],
-      ),
-    );
-  }
-
-  Widget _buildArchitectureNotice(ThemeData theme) {
-    return Container(
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: Colors.blue.withOpacity(0.08),
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: Colors.blue.withOpacity(0.2)),
-      ),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          const Icon(Icons.tips_and_updates_outlined, color: Colors.blue, size: 22),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text(
-                  '端云协同与分流原则',
-                  style: TextStyle(
-                    fontSize: 14,
-                    fontWeight: FontWeight.bold,
-                    color: Colors.blue,
-                  ),
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  '• 云端资源（用在刀刃）：承载身份鉴权、WebDAV 凭据中继与跨设备毫秒级播放接力指针（微量高频）。\n'
-                  '• 私有 WebDAV（大体积分流）：海量规则快照与完整历史足迹自动卸载至您的私有网盘，零挤占公网带宽，完全保障隐私。',
-                  style: TextStyle(
-                    fontSize: 12,
-                    height: 1.4,
-                    color: theme.textTheme.bodyMedium?.color?.withOpacity(0.85),
-                  ),
-                ),
-              ],
-            ),
-          ),
         ],
       ),
     );

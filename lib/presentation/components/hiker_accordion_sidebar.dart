@@ -53,20 +53,35 @@ class _HikerAccordionSidebarState extends State<HikerAccordionSidebar> {
 
   /// 智能推断规则的大分类（用于顶部胶囊筛选）
   String _resolveCategoryTag(HikerRule rule) {
+    final grp = (rule.group ?? '').trim();
+    if (grp.isNotEmpty && grp != '默认' && grp != '未分类') {
+      if (grp == '影视' || grp == '视频') return '影视';
+      if (grp == '小说' || grp == '阅读') return '小说';
+      if (grp == '漫画' || grp == '动漫') return '漫画';
+      if (grp == '听书' || grp == '音频') return '听书';
+      if (grp == '工具') return '工具';
+      return grp;
+    }
+
     final title = rule.title.toLowerCase();
-    final group = (rule.group ?? '').toLowerCase();
     final type = (rule.type ?? '').toLowerCase();
 
-    if (group.contains('音') || type.contains('audio') || title.contains('音乐') || title.contains('听书')) {
-      return '音频';
+    if (type.contains('video') || title.contains('影') || title.contains('视') || title.contains('看') || title.contains('剧')) {
+      return '影视';
     }
-    if (group.contains('工具') || type.contains('tool') || title.contains('工具') || title.contains('盒') || title.contains('仓库')) {
+    if (type.contains('novel') || type.contains('book') || title.contains('小说') || title.contains('读') || title.contains('书')) {
+      return '小说';
+    }
+    if (type.contains('comic') || type.contains('manga') || title.contains('漫')) {
+      return '漫画';
+    }
+    if (type.contains('audio') || title.contains('音') || title.contains('听书') || title.contains('电台')) {
+      return '听书';
+    }
+    if (type.contains('tool') || title.contains('工具') || title.contains('盒') || title.contains('仓库') || title.contains('盘')) {
       return '工具';
     }
-    if (group.contains('影') || group.contains('视') || type.contains('video') || title.contains('影') || title.contains('视') || title.contains('看') || title.contains('剧')) {
-      return '视频';
-    }
-    return '其他';
+    return '未分组';
   }
 
   @override
@@ -86,10 +101,7 @@ class _HikerAccordionSidebarState extends State<HikerAccordionSidebar> {
 
       if (_selectedCategory != '全部') {
         final tag = _resolveCategoryTag(r);
-        if (_selectedCategory == '视频' && tag != '视频') return false;
-        if (_selectedCategory == '工具' && tag != '工具') return false;
-        if (_selectedCategory == '音频' && tag != '音频') return false;
-        if (_selectedCategory == '未分组' && _resolveGroupName(r) != '未分组') return false;
+        if (_selectedCategory != tag) return false;
       }
 
       return true;
@@ -109,16 +121,10 @@ class _HikerAccordionSidebarState extends State<HikerAccordionSidebar> {
     }
 
     // 计算各大分类的规则计数
-    int videoCount = 0;
-    int toolCount = 0;
-    int audioCount = 0;
-    int unGroupedCount = 0;
+    final Map<String, int> catCounts = {};
     for (final r in widget.rules) {
       final tag = _resolveCategoryTag(r);
-      if (tag == '视频') videoCount++;
-      if (tag == '工具') toolCount++;
-      if (tag == '音频') audioCount++;
-      if (_resolveGroupName(r) == '未分组') unGroupedCount++;
+      catCounts[tag] = (catCounts[tag] ?? 0) + 1;
     }
 
     return Container(
@@ -155,7 +161,10 @@ class _HikerAccordionSidebarState extends State<HikerAccordionSidebar> {
                             decoration: InputDecoration(
                               hintText: '搜索小程序、作者或分组',
                               hintStyle: TextStyle(fontSize: 12.5, color: theme.hintColor),
+                              filled: false,
                               border: InputBorder.none,
+                              enabledBorder: InputBorder.none,
+                              focusedBorder: InputBorder.none,
                               isDense: true,
                               contentPadding: EdgeInsets.zero,
                             ),
@@ -184,8 +193,8 @@ class _HikerAccordionSidebarState extends State<HikerAccordionSidebar> {
                   visualDensity: VisualDensity.compact,
                 ),
                 IconButton(
-                  icon: const Icon(Icons.add_circle_outline_rounded, size: 20),
-                  tooltip: '导入海阔口令',
+                  icon: const Icon(Icons.tune_rounded, size: 20),
+                  tooltip: '小程序管理',
                   onPressed: widget.onOpenImport,
                   visualDensity: VisualDensity.compact,
                 ),
@@ -193,7 +202,7 @@ class _HikerAccordionSidebarState extends State<HikerAccordionSidebar> {
             ),
           ),
 
-          // B. 类别横向筛选胶囊栏 (全部 9 / 工具 1 / 视频 5 / 未分 2)
+          // B. 类别横向筛选胶囊栏 (支持标准硬性分组与自定义分组)
           SizedBox(
             height: 34,
             child: ListView(
@@ -201,10 +210,14 @@ class _HikerAccordionSidebarState extends State<HikerAccordionSidebar> {
               padding: const EdgeInsets.symmetric(horizontal: 14),
               children: [
                 _buildCategoryPill('全部', widget.rules.length),
-                if (toolCount > 0) _buildCategoryPill('工具', toolCount),
-                if (videoCount > 0) _buildCategoryPill('视频', videoCount),
-                if (audioCount > 0) _buildCategoryPill('音频', audioCount),
-                if (unGroupedCount > 0) _buildCategoryPill('未分组', unGroupedCount),
+                for (final std in ['影视', '小说', '漫画', '听书', '工具'])
+                  if ((catCounts[std] ?? 0) > 0)
+                    _buildCategoryPill(std, catCounts[std]!),
+                for (final entry in catCounts.entries)
+                  if (!['影视', '小说', '漫画', '听书', '工具', '未分组'].contains(entry.key) && entry.value > 0)
+                    _buildCategoryPill(entry.key, entry.value),
+                if ((catCounts['未分组'] ?? 0) > 0)
+                  _buildCategoryPill('未分组', catCounts['未分组']!),
               ],
             ),
           ),

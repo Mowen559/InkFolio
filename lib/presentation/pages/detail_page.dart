@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter_staggered_grid_view/flutter_staggered_grid_view.dart';
 import '../../domain/models/rule.dart';
 import '../../domain/models/rule_item.dart';
@@ -9,9 +8,11 @@ import '../../core/engine/hiker_ui_actions.dart';
 import '../../core/engine/episode_cluster.dart';
 import '../../core/router/hiker_action.dart';
 import '../../core/database/app_database.dart';
+import '../../core/device/device_profile.dart';
 import '../../core/download/download_service.dart';
 import '../../core/player/audio_service.dart';
 import '../components/col_type_resolver.dart';
+import '../components/hiker_image.dart';
 import '../components/hiker_rich_text.dart';
 import '../components/hiker_embedded_webview.dart';
 import '../../core/browser/hiker_browser_service.dart';
@@ -28,12 +29,16 @@ class DetailPage extends StatefulWidget {
   final HikerRule rule;
   final RuleItem item;
   final String targetUrl;
+  final String? inlineRule;
+  final String? autoPlayEpisodeTitle;
 
   const DetailPage({
     super.key,
     required this.rule,
     required this.item,
     required this.targetUrl,
+    this.inlineRule,
+    this.autoPlayEpisodeTitle,
   });
 
   @override
@@ -43,27 +48,43 @@ class DetailPage extends StatefulWidget {
 class _DetailPageState extends State<DetailPage> {
   List<RuleItem> _detailItems = [];
   List<Map<String, String>> _episodes = [];
+  List<ClusteredEpisode> _clusteredEpisodes = [];
+  int _maxLineCount = 1;
+  bool _hasAutoPlayedFromHistory = false;
   String? _pageTitle;
   bool _isLoading = true;
   bool _isFavorite = false;
+  bool _isEpisodesReversed = false;
   String? _errorMessage;
   HikerJsEngine? _jsEngine;
+
+  late String _cleanTargetUrl;
+  String? _effectiveInlineRule;
 
   @override
   void initState() {
     super.initState();
+    _cleanTargetUrl = widget.targetUrl;
+    _effectiveInlineRule = widget.inlineRule;
+    if (_cleanTargetUrl.contains('@rule=')) {
+      final parts = _cleanTargetUrl.split('@rule=');
+      _cleanTargetUrl = parts[0].trim();
+      if ((_effectiveInlineRule == null || _effectiveInlineRule!.isEmpty) && parts.length > 1) {
+        _effectiveInlineRule = parts.sublist(1).join('@rule=').trim();
+      }
+    }
     _checkFavorite();
     _loadDetail();
   }
 
   Future<void> _checkFavorite() async {
-    final fav = await AppDatabase.instance.isFavorite(widget.targetUrl);
+    final fav = await AppDatabase.instance.isFavorite(_cleanTargetUrl);
     if (mounted) setState(() => _isFavorite = fav);
   }
 
   Future<void> _toggleFavorite() async {
     if (_isFavorite) {
-      await AppDatabase.instance.removeFavorite(widget.targetUrl);
+      await AppDatabase.instance.removeFavorite(_cleanTargetUrl);
       setState(() => _isFavorite = false);
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -72,10 +93,10 @@ class _DetailPageState extends State<DetailPage> {
       }
     } else {
       await AppDatabase.instance.addFavorite(
-        id: widget.targetUrl,
+        id: _cleanTargetUrl,
         ruleTitle: widget.rule.title,
         title: widget.item.title,
-        detailUrl: widget.targetUrl,
+        detailUrl: _cleanTargetUrl,
         picUrl: widget.item.img,
       );
       setState(() => _isFavorite = true);
@@ -114,21 +135,31 @@ class _DetailPageState extends State<DetailPage> {
       }
     };
 
+    final pageParams = HikerActionDispatcher.extractPageParams(
+      widget.item,
+      _cleanTargetUrl,
+    );
+
     try {
       await _jsEngine!.initSandbox(
-        currentUrl: widget.targetUrl,
+        currentUrl: _cleanTargetUrl,
         page: 1,
+        initialPageParams: pageParams,
       );
 
       String code = '';
       String? dynamicTitle;
 
+      if (_effectiveInlineRule != null && _effectiveInlineRule!.trim().isNotEmpty) {
+        code = HikerJsEngine.cleanJsCodePrefix(_effectiveInlineRule!);
+      }
+
       // 海阔视界多页面处理核心：如果当前 URL 是 hiker://page/xxx 子页面，直接提取对应子页面的专属 rule 脚本
-      if (widget.targetUrl.startsWith('hiker://page/')) {
-        final path = widget.targetUrl
-            .replaceFirst('hiker://page/', '')
+      if (code.isEmpty && _cleanTargetUrl.startsWith('hiker://page/')) {
+        final path = _cleanTargetUrl
+            .replaceFirst(RegExp(r'^hiker:\/\/page\/'), '')
             .split('?')[0]
-            .split('##')[0]
+            .split('#')[0]
             .trim();
         code = _jsEngine!.getSubPageRule(path) ?? '';
         final subPageInfo = _jsEngine!.getSubPage(path);
@@ -170,32 +201,25 @@ class _DetailPageState extends State<DetailPage> {
         items = await _jsEngine!.executeCode(code);
       }
 
-      // 智能提取选集列表 (使用 EpisodeCluster 局域聚集与多线路聚合)
-      final List<RuleItem> rawEpItems = [];
-      for (final it in items) {
-        if (EpisodeCluster.isPlayableEpisode(it)) {
-          final t = HikerRichText.getPlainText(it.title).trim();
-          if (t.isNotEmpty &&
-              t != '搜索' &&
-              t != '确定' &&
-              t != '提交' &&
-              t != '重置' &&
-              t != '清空' &&
-              t != '刷新' &&
-              t != '设置') {
-            rawEpItems.add(it);
-          }
-        }
-      }
-
-      final clustered = EpisodeCluster.aggregateAndCollapseEpisodes(rawEpItems);
+      // 智能提取选集列表 (使用 EpisodeCluster 上下文多线路聚合与收敛)
+      final clustered = EpisodeCluster.aggregateAndCollapseEpisodes(items);
       final eps = <Map<String, String>>[];
+      int maxLines = 1;
+
       for (final c in clustered) {
+        if (c.lineCount > maxLines) {
+          maxLines = c.lineCount;
+        }
+        final fusedUrl = c.toFusedPlaybackPayload();
         eps.add({
           'title': c.displayTitle,
-          'url': c.primaryUrl,
+          'url': fusedUrl,
+          'primaryUrl': c.primaryUrl,
+          'lineCount': c.lineCount.toString(),
           'backupSources': jsonEncode(
-            c.backupSources.map((b) => {'title': b.title, 'url': b.url ?? ''}).toList(),
+            c.sources.isNotEmpty
+                ? c.sources.map((s) => s.toJson()).toList()
+                : c.backupSources.map((b) => {'name': b.title, 'url': b.url ?? ''}).toList(),
           ),
         });
       }
@@ -222,9 +246,40 @@ class _DetailPageState extends State<DetailPage> {
         if (!hasReceivedUiAction || _detailItems.isEmpty) {
           _detailItems = items.isNotEmpty ? items : [widget.item];
         }
+        _clusteredEpisodes = clustered;
+        _maxLineCount = maxLines;
         _episodes = eps;
         _isLoading = false;
       });
+
+      // 从历史足迹回溯进入：刷新详情页拿到最新直链后自动续播对应集数
+      if (!_hasAutoPlayedFromHistory &&
+          widget.autoPlayEpisodeTitle != null &&
+          widget.autoPlayEpisodeTitle!.isNotEmpty &&
+          eps.isNotEmpty) {
+        _hasAutoPlayedFromHistory = true;
+        final targetEp = HikerRichText.getPlainText(widget.autoPlayEpisodeTitle!).trim();
+        var matchIdx = eps.indexWhere(
+          (ep) => HikerRichText.getPlainText(ep['title'] ?? '').trim() == targetEp,
+        );
+        if (matchIdx < 0 && eps.length == 1) {
+          matchIdx = 0;
+        }
+        if (matchIdx >= 0) {
+          final matched = eps[matchIdx];
+          final epUrl = matched['url'] ?? '';
+          if (epUrl.isNotEmpty) {
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              if (!mounted) return;
+              _navigateToMedia(
+                url: epUrl,
+                title: '${widget.item.title} - ${matched['title'] ?? ''}',
+                index: matchIdx,
+              );
+            });
+          }
+        }
+      }
     } catch (e) {
       setState(() {
         _errorMessage = e.toString();
@@ -291,7 +346,7 @@ class _DetailPageState extends State<DetailPage> {
       );
     } else {
       _navigateToMedia(
-        url: widget.targetUrl,
+        url: _cleanTargetUrl,
         title: widget.item.title,
         index: 0,
       );
@@ -299,6 +354,22 @@ class _DetailPageState extends State<DetailPage> {
   }
 
   void _navigateToMedia({required String url, required String title, int index = 0}) {
+    // 若通过通用瀑布流点击具体集数（默认 index=0），自动从已聚类选集中匹配真实索引，确保播放器选集高亮与连播精准
+    int resolvedIndex = index;
+    if (resolvedIndex == 0 && _episodes.isNotEmpty) {
+      final byUrl = _episodes.indexWhere((ep) => ep['url'] == url);
+      if (byUrl >= 0) {
+        resolvedIndex = byUrl;
+      } else {
+        final cleanTargetTitle = HikerRichText.getPlainText(title).trim();
+        final byTitle = _episodes.indexWhere(
+          (ep) => HikerRichText.getPlainText(ep['title'] ?? '').trim() == cleanTargetTitle,
+        );
+        if (byTitle >= 0) {
+          resolvedIndex = byTitle;
+        }
+      }
+    }
     // 0. 指令与交互协议智能分流 (如选集内嵌 select://切换画质、toast://提示、copy://复制)
     if (url.startsWith('toast://') ||
         url.startsWith('copy://') ||
@@ -324,7 +395,7 @@ class _DetailPageState extends State<DetailPage> {
           }
         },
         onPlayVideo: (playUrl, playTitle) => _navigateToMedia(url: playUrl, title: playTitle, index: index),
-        currentUrl: widget.targetUrl,
+        currentUrl: _cleanTargetUrl,
       );
       return;
     }
@@ -355,7 +426,7 @@ class _DetailPageState extends State<DetailPage> {
             chapters: _episodes,
             initialChapterIndex: index,
             rule: widget.rule,
-            detailUrl: widget.targetUrl,
+            detailUrl: _cleanTargetUrl,
           ),
         ),
       );
@@ -377,7 +448,7 @@ class _DetailPageState extends State<DetailPage> {
             episodes: _episodes,
             initialEpisodeIndex: index,
             rule: widget.rule,
-            detailUrl: widget.targetUrl,
+            detailUrl: _cleanTargetUrl,
           ),
         ),
       );
@@ -393,7 +464,7 @@ class _DetailPageState extends State<DetailPage> {
         url: url,
         coverUrl: widget.item.img,
         ruleTitle: widget.rule.title,
-        detailUrl: widget.targetUrl,
+        detailUrl: _cleanTargetUrl,
       );
       final playlist = _episodes.map((ep) => AudioTrack(
         id: ep['url']!,
@@ -402,7 +473,7 @@ class _DetailPageState extends State<DetailPage> {
         url: ep['url']!,
         coverUrl: widget.item.img,
         ruleTitle: widget.rule.title,
-        detailUrl: widget.targetUrl,
+        detailUrl: _cleanTargetUrl,
       )).toList();
 
       AudioService.instance.playTrack(track, playlist: playlist);
@@ -422,9 +493,9 @@ class _DetailPageState extends State<DetailPage> {
         'videoUrl': url,
         'title': title,
         'ruleTitle': widget.rule.title,
-        'detailUrl': widget.targetUrl,
+        'detailUrl': _cleanTargetUrl,
         'episodes': _episodes,
-        'initialEpisodeIndex': index,
+        'initialEpisodeIndex': resolvedIndex,
       },
     );
   }
@@ -651,7 +722,11 @@ class _DetailPageState extends State<DetailPage> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: Text(_pageTitle ?? widget.item.title, maxLines: 1, overflow: TextOverflow.ellipsis),
+        title: Text(
+          HikerRichText.getPlainText(_pageTitle ?? widget.item.title),
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+        ),
         actions: [
           IconButton(
             icon: const Icon(Icons.download_for_offline_outlined),
@@ -674,8 +749,8 @@ class _DetailPageState extends State<DetailPage> {
             icon: const Icon(Icons.security_outlined),
             tooltip: '网页过盾验证',
             onPressed: () {
-              String target = widget.targetUrl.startsWith('http')
-                  ? widget.targetUrl
+              String target = _cleanTargetUrl.startsWith('http')
+                  ? _cleanTargetUrl
                   : (widget.rule.url.startsWith('http') ? widget.rule.url : '');
               if (target.contains('##')) {
                 final parts = target.split('##');
@@ -723,7 +798,9 @@ class _DetailPageState extends State<DetailPage> {
         _detailItems.first.colType == ArticleColType.x5WebviewSingle;
     final isFloatWebview = _detailItems.any((it) =>
         it.colType == ArticleColType.x5WebviewSingle &&
-        (it.desc?.contains('float') ?? false));
+        it.desc != null &&
+        !it.desc!.contains('list&&') &&
+        it.desc!.contains('float'));
     final isItemWebview =
         widget.item.colType == ArticleColType.x5WebviewSingle;
 
@@ -734,7 +811,7 @@ class _DetailPageState extends State<DetailPage> {
               (it) => it.colType == ArticleColType.x5WebviewSingle,
               orElse: () => widget.item,
             ));
-      final targetWebUrl = (webItem.url ?? widget.targetUrl).trim();
+      final targetWebUrl = (webItem.url ?? _cleanTargetUrl).trim();
       if (targetWebUrl.startsWith('http://') ||
           targetWebUrl.startsWith('https://')) {
         return HikerEmbeddedWebview(
@@ -749,19 +826,27 @@ class _DetailPageState extends State<DetailPage> {
       }
     }
 
-    if (_isSeriesDetailMode) {
-      return ListView(
-        padding: const EdgeInsets.all(16),
-        children: [
-          // 1. 顶部剧集 Hero 海报与操作横幅
-          _buildHeroHeader(context),
-          const SizedBox(height: 20),
+    final isExpanded = DeviceProfile.isExpanded(context);
+    final isMedium = DeviceProfile.isMedium(context);
+    final isTv = DeviceProfile.isTv(context);
+    final epCrossCount = isTv ? 6 : (isExpanded ? 6 : (isMedium ? 5 : 3));
 
-          // 2. 选集矩阵 (如果解析出剧集)
-          if (_episodes.isNotEmpty) ...[
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
+    if (_isSeriesDetailMode) {
+      final displayedEpisodes = _isEpisodesReversed ? _episodes.reversed.toList() : _episodes;
+      return Center(
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            maxWidth: isTv ? 1400 : (isExpanded ? 1100 : double.infinity),
+          ),
+          child: ListView(
+            padding: const EdgeInsets.all(16),
+            children: [
+              // 1. 顶部剧集 Hero 海报与操作横幅
+              _buildHeroHeader(context),
+              const SizedBox(height: 20),
+
+              // 2. 选集矩阵 (如果解析出剧集)
+              if (_episodes.isNotEmpty) ...[
                 Row(
                   children: [
                     Icon(
@@ -772,134 +857,191 @@ class _DetailPageState extends State<DetailPage> {
                               : (_isAudio
                                   ? Icons.queue_music
                                   : Icons.playlist_play)),
-                      color: Colors.indigo,
-                      size: 24,
+                      color: theme.colorScheme.primary,
+                      size: 22,
                     ),
                     const SizedBox(width: 8),
-                    Text(
-                      _isNovel
-                          ? '章节目录 (共 ${_episodes.length} 章)'
-                          : (_isComic
-                              ? '选集话数 (共 ${_episodes.length} 话)'
-                              : (_isAudio
-                                  ? '曲目列表 (共 ${_episodes.length} 首)'
-                                  : '选集播放 (共 ${_episodes.length} 集)')),
-                      style: const TextStyle(
-                          fontSize: 17, fontWeight: FontWeight.bold),
+                    Expanded(
+                      child: Row(
+                        children: [
+                          Flexible(
+                            child: Text(
+                              _isNovel
+                                  ? '章节目录 (共 ${_episodes.length} 章)'
+                                  : (_isComic
+                                      ? '选集话数 (共 ${_episodes.length} 话)'
+                                      : (_isAudio
+                                          ? '曲目列表 (共 ${_episodes.length} 首)'
+                                          : '选集播放 (共 ${_episodes.length} 集)')),
+                              style: const TextStyle(
+                                  fontSize: 16.5, fontWeight: FontWeight.bold),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                          if (_maxLineCount > 1) ...[
+                            const SizedBox(width: 8),
+                            Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                              decoration: BoxDecoration(
+                                color: theme.colorScheme.primary.withOpacity(0.12),
+                                borderRadius: BorderRadius.circular(6),
+                                border: Border.all(
+                                  color: theme.colorScheme.primary.withOpacity(0.3),
+                                  width: 0.8,
+                                ),
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(Icons.bolt, size: 13, color: theme.colorScheme.primary),
+                                  const SizedBox(width: 2),
+                                  Text(
+                                    '已聚合 $_maxLineCount 条线路 (秒播)',
+                                    style: TextStyle(
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.bold,
+                                      color: theme.colorScheme.primary,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                    TextButton.icon(
+                      style: TextButton.styleFrom(
+                        visualDensity: VisualDensity.compact,
+                        padding: const EdgeInsets.symmetric(horizontal: 8),
+                      ),
+                      icon: Icon(
+                        _isEpisodesReversed ? Icons.arrow_upward_rounded : Icons.arrow_downward_rounded,
+                        size: 16,
+                      ),
+                      label: Text(_isEpisodesReversed ? '倒序' : '正序', style: const TextStyle(fontSize: 12.5)),
+                      onPressed: () => setState(() => _isEpisodesReversed = !_isEpisodesReversed),
+                    ),
+                    TextButton.icon(
+                      style: TextButton.styleFrom(
+                        visualDensity: VisualDensity.compact,
+                        padding: const EdgeInsets.symmetric(horizontal: 8),
+                      ),
+                      icon: const Icon(Icons.download_rounded, size: 17),
+                      label: const Text('缓存', style: TextStyle(fontSize: 12.5)),
+                      onPressed: _openBatchDownloadSheet,
                     ),
                   ],
                 ),
-                TextButton.icon(
-                  style: TextButton.styleFrom(
-                    visualDensity: VisualDensity.compact,
-                    padding: const EdgeInsets.symmetric(horizontal: 8),
+                const SizedBox(height: 12),
+                GridView.builder(
+                  shrinkWrap: true,
+                  physics: const NeverScrollableScrollPhysics(),
+                  gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                    crossAxisCount: epCrossCount,
+                    mainAxisSpacing: 10,
+                    crossAxisSpacing: 10,
+                    childAspectRatio: 2.35,
                   ),
-                  icon: const Icon(Icons.download_rounded, size: 18),
-                  label: const Text('离线缓存'),
-                  onPressed: _openBatchDownloadSheet,
-                ),
-              ],
-            ),
-            const SizedBox(height: 12),
-            GridView.builder(
-              shrinkWrap: true,
-              physics: const NeverScrollableScrollPhysics(),
-              gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                crossAxisCount: 4,
-                mainAxisSpacing: 10,
-                crossAxisSpacing: 10,
-                childAspectRatio: 2.2,
-              ),
-              itemCount: _episodes.length,
-              itemBuilder: (ctx, idx) {
-                final ep = _episodes[idx];
-                final epTitle = ep['title'] ?? '${idx + 1}';
-                final cleanTitle = HikerRichText.getPlainText(epTitle);
-                final isHighlighted = HikerRichText.isHighlighted(epTitle);
-                return TvFocusable(
-                  onTap: () => _navigateToMedia(
-                    url: ep['url']!,
-                    title: '${widget.item.title} - $cleanTitle',
-                    index: idx,
-                  ),
-                  child: Container(
-                    alignment: Alignment.center,
-                    decoration: BoxDecoration(
-                      color: isHighlighted
-                          ? theme.colorScheme.primary
-                          : theme.colorScheme.primaryContainer.withOpacity(0.5),
-                      borderRadius: BorderRadius.circular(10),
-                      border: Border.all(
-                        color: isHighlighted
-                            ? theme.colorScheme.primary
-                            : theme.colorScheme.primary.withOpacity(0.2),
+                  itemCount: displayedEpisodes.length,
+                  itemBuilder: (ctx, idx) {
+                    final ep = displayedEpisodes[idx];
+                    final realIndex = _isEpisodesReversed ? (_episodes.length - 1 - idx) : idx;
+                    final epTitle = ep['title'] ?? '${realIndex + 1}';
+                    final cleanTitle = HikerRichText.getPlainText(epTitle);
+                    final isHighlighted = HikerRichText.isHighlighted(epTitle);
+                    return TvFocusable(
+                      onTap: () => _navigateToMedia(
+                        url: ep['url']!,
+                        title: '${HikerRichText.getPlainText(widget.item.title)} - $cleanTitle',
+                        index: realIndex,
                       ),
-                    ),
-                    child: Text(
-                      cleanTitle,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w600,
-                        color: isHighlighted ? Colors.white : theme.colorScheme.primary,
+                      child: Container(
+                        alignment: Alignment.center,
+                        padding: const EdgeInsets.symmetric(horizontal: 6),
+                        decoration: BoxDecoration(
+                          color: isHighlighted
+                              ? theme.colorScheme.primary
+                              : theme.colorScheme.primaryContainer.withOpacity(0.5),
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(
+                            color: isHighlighted
+                                ? theme.colorScheme.primary
+                                : theme.colorScheme.primary.withOpacity(0.2),
+                          ),
+                        ),
+                        child: Text(
+                          cleanTitle,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
+                            color: isHighlighted ? Colors.white : theme.colorScheme.primary,
+                          ),
+                        ),
                       ),
-                    ),
-                  ),
-                );
-              },
-            ),
-            const Divider(height: 36),
-          ],
-
-          // 3. 其它相关推荐与动态项 (严格遵循 60 栅格流体排版，杜绝单列粗暴拉伸)
-          Builder(
-            builder: (ctx) {
-              final remainingItems = _detailItems
-                  .where((it) =>
-                      it.colType != ArticleColType.flexButton &&
-                      it.colType != ArticleColType.scrollButton)
-                  .toList();
-              if (remainingItems.isEmpty) return const SizedBox.shrink();
-
-              return StaggeredGrid.count(
-                crossAxisCount: 60,
-                mainAxisSpacing: 8,
-                crossAxisSpacing: 8,
-                children: ColTypeResolver.buildFlowTiles(
-                  context: context,
-                  items: remainingItems,
-                  onItemTap: (it) {
-                    HikerActionDispatcher.dispatchClick(
-                      context: context,
-                      item: it,
-                      rule: widget.rule,
-                      onVarChanged: (k, v) => AppDatabase.instance.putVar(k, v),
-                      onRefresh: _loadDetail,
-                      onUpdateItems: (items) {
-                        if (mounted) {
-                          setState(() {
-                            _detailItems = items;
-                          });
-                        }
-                      },
-                      onUiAction: (action) {
-                        if (mounted) {
-                          setState(() {
-                            _detailItems = HikerUiActions.applyActions(_detailItems, [action]);
-                          });
-                        }
-                      },
-                      onPlayVideo: (url, title) => _navigateToMedia(url: url, title: title),
-                      currentUrl: widget.targetUrl,
                     );
                   },
-                  onPlayMedia: (streamUrl) => _navigateToMedia(url: streamUrl, title: widget.item.title),
                 ),
-              );
-            },
+                const Divider(height: 36),
+              ],
+
+              // 3. 其它相关推荐与动态项 (严格遵循 60 栅格流体排版，杜绝单列粗暴拉伸)
+              Builder(
+                builder: (ctx) {
+                  final remainingItems = EpisodeCluster.filterDetailRemainingItems(
+                    _detailItems,
+                    _clusteredEpisodes,
+                  );
+                  if (remainingItems.isEmpty) return const SizedBox.shrink();
+
+                  return LayoutBuilder(
+                    builder: (lbCtx, constraints) {
+                      return StaggeredGrid.count(
+                        crossAxisCount: ColTypeResolver.gridCrossAxisCount,
+                        mainAxisSpacing: 8,
+                        crossAxisSpacing: 8,
+                        children: ColTypeResolver.buildFlowTiles(
+                          context: context,
+                          items: remainingItems,
+                          availableWidth: constraints.maxWidth,
+                          onItemTap: (it) {
+                            HikerActionDispatcher.dispatchClick(
+                              context: context,
+                              item: it,
+                              rule: widget.rule,
+                              onVarChanged: (k, v) => AppDatabase.instance.putVar(k, v),
+                              onRefresh: _loadDetail,
+                              onUpdateItems: (items) {
+                                if (mounted) {
+                                  setState(() {
+                                    _detailItems = items;
+                                  });
+                                }
+                              },
+                              onUiAction: (action) {
+                                if (mounted) {
+                                  setState(() {
+                                    _detailItems = HikerUiActions.applyActions(_detailItems, [action]);
+                                  });
+                                }
+                              },
+                              onPlayVideo: (url, title) => _navigateToMedia(url: url, title: title),
+                              currentUrl: _cleanTargetUrl,
+                            );
+                          },
+                          onPlayMedia: (streamUrl) => _navigateToMedia(url: streamUrl, title: widget.item.title),
+                        ),
+                      );
+                    },
+                  );
+                },
+              ),
+            ],
           ),
-        ],
+        ),
       );
     }
 
@@ -907,36 +1049,48 @@ class _DetailPageState extends State<DetailPage> {
       onRefresh: _loadDetail,
       child: SingleChildScrollView(
         physics: const AlwaysScrollableScrollPhysics(),
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-        child: StaggeredGrid.count(
-          crossAxisCount: 60,
-          mainAxisSpacing: 8,
-          crossAxisSpacing: 8,
-          children: ColTypeResolver.buildFlowTiles(
-            context: context,
-            items: _detailItems,
-            onItemTap: (it) {
-              HikerActionDispatcher.dispatchClick(
-                context: context,
-                item: it,
-                rule: widget.rule,
-                onVarChanged: (k, v) => AppDatabase.instance.putVar(k, v),
-                onRefresh: _loadDetail,
-                onUpdateItems: (items) {
-                  if (mounted) setState(() => _detailItems = items);
-                },
-                onUiAction: (action) {
-                  if (mounted) {
-                    setState(() {
-                      _detailItems = HikerUiActions.applyActions(_detailItems, [action]);
-                    });
-                  }
-                },
-                onPlayVideo: (url, title) => _navigateToMedia(url: url, title: title),
-                currentUrl: widget.targetUrl,
-              );
-            },
-            onPlayMedia: (streamUrl) => _navigateToMedia(url: streamUrl, title: widget.item.title),
+        padding: EdgeInsets.symmetric(horizontal: isExpanded ? 24 : 14, vertical: 10),
+        child: Center(
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+              maxWidth: isTv ? 1680 : double.infinity,
+            ),
+            child: LayoutBuilder(
+              builder: (lbCtx, constraints) {
+                return StaggeredGrid.count(
+                  crossAxisCount: ColTypeResolver.gridCrossAxisCount,
+                  mainAxisSpacing: 8,
+                  crossAxisSpacing: 8,
+                  children: ColTypeResolver.buildFlowTiles(
+                    context: context,
+                    items: _detailItems,
+                    availableWidth: constraints.maxWidth,
+                    onItemTap: (it) {
+                      HikerActionDispatcher.dispatchClick(
+                        context: context,
+                        item: it,
+                        rule: widget.rule,
+                        onVarChanged: (k, v) => AppDatabase.instance.putVar(k, v),
+                        onRefresh: _loadDetail,
+                        onUpdateItems: (items) {
+                          if (mounted) setState(() => _detailItems = items);
+                        },
+                        onUiAction: (action) {
+                          if (mounted) {
+                            setState(() {
+                              _detailItems = HikerUiActions.applyActions(_detailItems, [action]);
+                            });
+                          }
+                        },
+                        onPlayVideo: (url, title) => _navigateToMedia(url: url, title: title),
+                        currentUrl: _cleanTargetUrl,
+                      );
+                    },
+                    onPlayMedia: (streamUrl) => _navigateToMedia(url: streamUrl, title: widget.item.title),
+                  ),
+                );
+              },
+            ),
           ),
         ),
       ),
@@ -963,13 +1117,10 @@ class _DetailPageState extends State<DetailPage> {
                 child: SizedBox(
                   width: 105,
                   height: 145,
-                  child: widget.item.img != null && widget.item.img!.isNotEmpty
-                      ? CachedNetworkImage(
-                          imageUrl: widget.item.img!,
-                          fit: BoxFit.cover,
-                          errorWidget: (_, __, ___) => Container(color: Colors.grey.withOpacity(0.2)),
-                        )
-                      : Container(color: Colors.grey.withOpacity(0.2)),
+                  child: HikerImage(
+                    imageUrl: widget.item.img,
+                    fit: BoxFit.cover,
+                  ),
                 ),
               ),
               const SizedBox(width: 16),
@@ -978,8 +1129,8 @@ class _DetailPageState extends State<DetailPage> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(
-                      widget.item.title,
+                    HikerRichText(
+                      text: widget.item.title,
                       style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
@@ -998,8 +1149,8 @@ class _DetailPageState extends State<DetailPage> {
                     ),
                     const SizedBox(height: 8),
                     if (widget.item.desc != null && widget.item.desc!.isNotEmpty)
-                      Text(
-                        widget.item.desc!,
+                      HikerRichText(
+                        text: widget.item.desc!,
                         style: TextStyle(fontSize: 12, color: theme.hintColor),
                         maxLines: 4,
                         overflow: TextOverflow.ellipsis,

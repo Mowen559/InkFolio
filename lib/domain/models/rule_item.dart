@@ -67,17 +67,24 @@ class RuleItem {
       }
     }
 
+    final extraMerged = <String, dynamic>{};
     if (json['extra'] is Map) {
-      final extraMap = json['extra'] as Map;
-      if (extraMap['isBlur'] == true || extraMap['blur'] == true) {
+      extraMerged.addAll(Map<String, dynamic>.from(json['extra'] as Map));
+      if (extraMerged['isBlur'] == true || extraMerged['blur'] == true) {
         isBlur = true;
       }
-      if (extraMap['height'] != null && customHeight == null) {
-        customHeight = double.tryParse(extraMap['height'].toString());
+      if (extraMerged['height'] != null && customHeight == null) {
+        customHeight = double.tryParse(extraMerged['height'].toString());
       }
-      if (extraMap['aspectRatio'] != null && customAspectRatio == null) {
-        customAspectRatio = double.tryParse(extraMap['aspectRatio'].toString());
+      if (extraMerged['aspectRatio'] != null && customAspectRatio == null) {
+        customAspectRatio = double.tryParse(extraMerged['aspectRatio'].toString());
       }
+    }
+    if (json['params'] is Map) {
+      extraMerged.addAll(Map<String, dynamic>.from(json['params'] as Map));
+    }
+    if (json['pageParams'] is Map) {
+      extraMerged.addAll(Map<String, dynamic>.from(json['pageParams'] as Map));
     }
 
     // 提取可能的图片字段 (海阔规则可能使用 pic, pic_url, img, picture, cover)
@@ -131,7 +138,7 @@ class RuleItem {
       url: finalUrl,
       colType: colType,
       content: json['content']?.toString(),
-      extra: json['extra'] is Map ? Map<String, dynamic>.from(json['extra']) : {},
+      extra: extraMerged,
       input: json['input']?.toString(),
       customHeight: customHeight,
       customAspectRatio: customAspectRatio,

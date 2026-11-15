@@ -1,4 +1,6 @@
+import 'dart:async';
 import 'dart:convert';
+import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_staggered_grid_view/flutter_staggered_grid_view.dart';
@@ -9,6 +11,7 @@ import '../../domain/models/col_type.dart';
 import '../../domain/models/page_frame.dart';
 import '../../core/engine/js_engine.dart';
 import '../../core/engine/hiker_ui_actions.dart';
+import '../../core/engine/episode_cluster.dart';
 import '../../core/database/app_database.dart';
 import '../../core/device/device_profile.dart';
 import '../../core/router/hiker_action.dart';
@@ -25,6 +28,7 @@ import 'downloads_page.dart';
 import 'market_page.dart';
 import '../../core/browser/hiker_browser_service.dart';
 import '../../core/sync/cloud_handoff_service.dart';
+import '../../core/util/hiker_url_resolver.dart';
 import '../../core/market/rule_import_service.dart';
 import '../components/hiker_embedded_webview.dart';
 
@@ -42,7 +46,7 @@ class HomePage extends StatefulWidget {
   State<HomePage> createState() => _HomePageState();
 }
 
-class _HomePageState extends State<HomePage> {
+class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin {
   int _currentNavIndex = 0;
   List<HikerRule> _rules = [];
   HikerRule? _currentRule;
@@ -50,16 +54,59 @@ class _HomePageState extends State<HomePage> {
   bool _isRefreshing = false;
   bool _isLoadingMore = false;
   int _currentPage = 1;
+  bool _hasMore = true;
   String? _errorMessage;
   String _selectedFilterValue = '';
   Map<String, String> _selectedFilterMap = {};
+  bool _isExecutingRule = false;
+  int _executionEpoch = 0;
+  bool _isAutoPaging = false;
+  String? _activeExecutingRuleId;
+  String? _activeExecutingCate;
+  DateTime? _lastExecutionTime;
+
+  /// 判断当前规则是否具备外壳自动分页能力 (url 或 classUrl 声明了 fypage 占位符)
+  bool get _currentRuleSupportsPaging {
+    final rule = _currentRule;
+    if (rule == null) return false;
+    final url = rule.url;
+    if (url.contains('fypage')) return true;
+    final classUrl = rule.classUrl ?? '';
+    if (classUrl.contains('fypage')) return true;
+    return false;
+  }
+
+  /// 从当前展示条目末尾智能识别是否存在规则自建的“下一页”分页按钮
+  RuleItem? _findNextPageItem(List<RuleItem> items) {
+    if (items.isEmpty) return null;
+    final searchWindow = items.length > 8 ? items.sublist(items.length - 8) : items;
+    for (final it in searchWindow.reversed) {
+      final title = it.title.trim();
+      final isPageButton = it.colType == ArticleColType.scrollButton ||
+          it.colType == ArticleColType.flexButton ||
+          it.colType == ArticleColType.text1 ||
+          it.colType == ArticleColType.text2;
+      if (isPageButton && (title.contains('下一页') || title.toLowerCase().contains('next page'))) {
+        final url = (it.url ?? '').trim();
+        if (url.isNotEmpty && url != 'hiker://empty') {
+          return it;
+        }
+      }
+    }
+    return null;
+  }
 
   // 主视口页面栈体系 (In-Viewport Forwarding)
   final List<PageFrame> _pageStack = [];
   final ScrollController _scrollController = ScrollController();
   final TextEditingController _homeSearchController = TextEditingController();
+  late final AnimationController _minusOneController = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 240),
+  );
 
   HikerJsEngine? _jsEngine;
+  HikerJsEngine? _activeExecutingEngine;
 
   @override
   void initState() {
@@ -72,12 +119,33 @@ class _HomePageState extends State<HomePage> {
   }
 
   void _onScroll() {
-    if (_scrollController.hasClients &&
-        _scrollController.position.pixels >= _scrollController.position.maxScrollExtent - 200 &&
-        !_isLoadingMore &&
-        !_isLoading &&
-        _currentRule != null) {
+    if (!_scrollController.hasClients ||
+        _pageStack.length != 1 ||
+        _isLoadingMore ||
+        _isLoading ||
+        _isExecutingRule ||
+        _isAutoPaging ||
+        _currentRule == null) {
+      return;
+    }
+
+    final isNearBottom = _scrollController.position.pixels >=
+        _scrollController.position.maxScrollExtent - 200;
+    if (!isNearBottom) return;
+
+    // 1. 原生 fypage 规则：外壳驱动自动分页
+    if (_hasMore && _currentRuleSupportsPaging) {
       _loadMore();
+      return;
+    }
+
+    // 2. 规则自建分页按钮 (如枫叶影院等小程序)：检测底部是否存在【下一页】按钮，自动流式触发
+    if (_pageStack.isNotEmpty) {
+      final currentItems = _pageStack.first.items;
+      final nextPageItem = _findNextPageItem(currentItems);
+      if (nextPageItem != null) {
+        _triggerAutoNextPage(nextPageItem);
+      }
     }
   }
 
@@ -88,8 +156,27 @@ class _HomePageState extends State<HomePage> {
     CloudHandoffService.instance.removeListener(_onHandoffUpdate);
     _scrollController.dispose();
     _homeSearchController.dispose();
+    _minusOneController.dispose();
     _jsEngine?.dispose();
     super.dispose();
+  }
+
+  bool get _isMinusOneOpen => _minusOneController.value > 0.05;
+
+  void _openMinusOnePanel() {
+    _minusOneController.animateTo(1.0, curve: Curves.easeOutCubic);
+  }
+
+  void _closeMinusOnePanel() {
+    _minusOneController.animateTo(0.0, curve: Curves.easeOutCubic);
+  }
+
+  void _toggleMinusOnePanel() {
+    if (_isMinusOneOpen || _minusOneController.status == AnimationStatus.forward) {
+      _closeMinusOnePanel();
+    } else {
+      _openMinusOnePanel();
+    }
   }
 
   void _onHandoffUpdate() {
@@ -114,11 +201,14 @@ class _HomePageState extends State<HomePage> {
             _initCategorySelection();
             _executeCurrentRule();
           }
-        } else if (_currentRule == null || !_rules.any((r) => r.id == _currentRule!.id)) {
+        } else if (_currentRule == null || !_rules.any((r) => r.id == _currentRule?.id)) {
           if (_rules.isNotEmpty) {
             _currentRule = _rules.first;
             _initCategorySelection();
             _executeCurrentRule();
+          } else {
+            _currentRule = null;
+            _pageStack.clear();
           }
         }
       });
@@ -130,102 +220,18 @@ class _HomePageState extends State<HomePage> {
   Future<void> _loadRulesAndInit() async {
     setState(() => _isLoading = true);
     try {
-      final rules = await AppDatabase.instance.getAllRules();
-
-      // 旗舰级出厂预置规则《模板汇盒》
-      final defaultRule = HikerRule(
-        id: '1',
-        title: '模板汇盒',
-        author: '官方精选',
-        version: '3.0.0',
-        url: 'hiker://empty##模板汇盒',
-        className: '热播精选&院线大片&国产热剧&欧美经典&动漫新番',
-        classUrl: 'hot&movie&tv&us&anime',
-        findRule: '''js:
-var cate = MY_CATE || 'hot';
-var page = MY_PAGE || 1;
-var d = [];
-
-if (page === 1) {
-  d.push({
-    title: '🌟 DeepCloud 移动视界 · 全天候超清流媒体中心',
-    desc: '跨平台端云协同 · 支持 4K 蓝光与自适应码率切换',
-    pic: 'https://images.unsplash.com/photo-1536440136628-849c177e76a1?w=1200&auto=format&fit=crop',
-    url: 'toast://欢迎使用 DeepCloud 移动视界',
-    col_type: 'pic_1_card'
-  });
-}
-
-var list = [];
-if (cate === 'anime') {
-  list = [
-    { title: '咒术回战 第二季', desc: '9.4分 · 涩谷事变篇全集', pic: 'https://images.unsplash.com/photo-1578632767115-351597cf2477?w=600&auto=format&fit=crop', url: 'https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8' },
-    { title: '葬送的芙莉莲', desc: '9.6分 · 旅途与记忆的诗篇', pic: 'https://images.unsplash.com/photo-1607604276583-eef5d076aa5f?w=600&auto=format&fit=crop', url: 'https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8' },
-    { title: '间谍过家家 剧场版', desc: '8.8分 · 代号白代号行动', pic: 'https://images.unsplash.com/photo-1534447677768-be436bb09401?w=600&auto=format&fit=crop', url: 'https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8' },
-    { title: '鬼灭之刃 柱训练篇', desc: '9.2分 · 极速迎战无限城', pic: 'https://images.unsplash.com/photo-1563089145-599997674d42?w=600&auto=format&fit=crop', url: 'https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8' },
-    { title: '铃芽之旅 (4K HDR)', desc: '9.0分 · 新海诚灾难三部曲', pic: 'https://images.unsplash.com/photo-1518709268805-4e9042af9f23?w=600&auto=format&fit=crop', url: 'https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8' },
-    { title: '进击的巨人 最终季', desc: '9.8分 · 完结篇后篇巨献', pic: 'https://images.unsplash.com/photo-1579783900882-c0d3dad7b119?w=600&auto=format&fit=crop', url: 'https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8' }
-  ];
-} else if (cate === 'movie') {
-  list = [
-    { title: '流浪地球 2 (4K杜比)', desc: '9.3分 · 50岁以上出列', pic: 'https://images.unsplash.com/photo-1451187580459-43490279c0fa?w=600&auto=format&fit=crop', url: 'https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8' },
-    { title: '奥本海默 (IMAX 60fps)', desc: '9.1分 · 诺兰执导普罗米修斯', pic: 'https://images.unsplash.com/photo-1446776811953-b23d57bd21aa?w=600&auto=format&fit=crop', url: 'https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8' },
-    { title: '沙丘 2 (杜比全景声)', desc: '9.0分 · 厄拉科斯星之战', pic: 'https://images.unsplash.com/photo-1509198397868-475647b2a1e5?w=600&auto=format&fit=crop', url: 'https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8' },
-    { title: '周处除三害 (无删减版)', desc: '8.7分 · 阮经天硬派反黑', pic: 'https://images.unsplash.com/photo-1489599849927-2ee91cede3ba?w=600&auto=format&fit=crop', url: 'https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8' },
-    { title: '星际穿越 (4K重映)', desc: '9.6分 · 爱能跨越维度与光年', pic: 'https://images.unsplash.com/photo-1506703719100-a0f3a48c0f86?w=600&auto=format&fit=crop', url: 'https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8' },
-    { title: '头号玩家 (HDR高帧)', desc: '8.9分 · 虚拟绿洲冒险', pic: 'https://images.unsplash.com/photo-1538481199705-c710c4e965fc?w=600&auto=format&fit=crop', url: 'https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8' }
-  ];
-} else if (cate === 'tv') {
-  list = [
-    { title: '繁花 (双语双轨)', desc: '9.2分 · 王家卫执导 黄河路风云', pic: 'https://images.unsplash.com/photo-1514565131-fce0801e5785?w=600&auto=format&fit=crop', url: 'https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8' },
-    { title: '庆余年 第二季', desc: '8.8分 · 范闲京都朝堂博弈', pic: 'https://images.unsplash.com/photo-1518709268805-4e9042af9f23?w=600&auto=format&fit=crop', url: 'https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8' },
-    { title: '三体 电视剧版', desc: '8.9分 · 倒计时与古筝行动', pic: 'https://images.unsplash.com/photo-1451187580459-43490279c0fa?w=600&auto=format&fit=crop', url: 'https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8' },
-    { title: '狂飙 (全39集)', desc: '9.1分 · 安欣与高启强双线交锋', pic: 'https://images.unsplash.com/photo-1579783900882-c0d3dad7b119?w=600&auto=format&fit=crop', url: 'https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8' },
-    { title: '漫长的季节 (12集全)', desc: '9.4分 · 辛爽导演悬疑神作', pic: 'https://images.unsplash.com/photo-1489599849927-2ee91cede3ba?w=600&auto=format&fit=crop', url: 'https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8' },
-    { title: '隐秘的角落 (4K重制)', desc: '9.0分 · 一起去爬山吗', pic: 'https://images.unsplash.com/photo-1509198397868-475647b2a1e5?w=600&auto=format&fit=crop', url: 'https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8' }
-  ];
-} else if (cate === 'us') {
-  list = [
-    { title: '权力的游戏 (4K重制版)', desc: '9.3分 · 凛冬将至维斯特洛大陆', pic: 'https://images.unsplash.com/photo-1518709268805-4e9042af9f23?w=600&auto=format&fit=crop', url: 'https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8' },
-    { title: '绝命毒师 (全五季)', desc: '9.6分 · 经典高分犯罪神剧', pic: 'https://images.unsplash.com/photo-1506703719100-a0f3a48c0f86?w=600&auto=format&fit=crop', url: 'https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8' },
-    { title: '怪奇物语 第四季', desc: '9.2分 · 霍金斯小镇逆世界', pic: 'https://images.unsplash.com/photo-1534447677768-be436bb09401?w=600&auto=format&fit=crop', url: 'https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8' },
-    { title: '黑镜 (前三季经典)', desc: '9.4分 · 科技人性寓言故事', pic: 'https://images.unsplash.com/photo-1563089145-599997674d42?w=600&auto=format&fit=crop', url: 'https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8' }
-  ];
-} else {
-  list = [
-    { title: '流浪地球 2 (4K杜比)', desc: '9.3分 · 50岁以上出列', pic: 'https://images.unsplash.com/photo-1451187580459-43490279c0fa?w=600&auto=format&fit=crop', url: 'https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8' },
-    { title: '繁花 (双语双轨)', desc: '9.2分 · 王家卫执导 黄河路风云', pic: 'https://images.unsplash.com/photo-1514565131-fce0801e5785?w=600&auto=format&fit=crop', url: 'https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8' },
-    { title: '咒术回战 第二季', desc: '9.4分 · 涩谷事变篇全集', pic: 'https://images.unsplash.com/photo-1578632767115-351597cf2477?w=600&auto=format&fit=crop', url: 'https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8' },
-    { title: '奥本海默 (IMAX 60fps)', desc: '9.1分 · 诺兰执导普罗米修斯', pic: 'https://images.unsplash.com/photo-1446776811953-b23d57bd21aa?w=600&auto=format&fit=crop', url: 'https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8' },
-    { title: '庆余年 第二季', desc: '8.8分 · 范闲京都朝堂博弈', pic: 'https://images.unsplash.com/photo-1518709268805-4e9042af9f23?w=600&auto=format&fit=crop', url: 'https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8' },
-    { title: '葬送的芙莉莲', desc: '9.6分 · 旅途与记忆的诗篇', pic: 'https://images.unsplash.com/photo-1607604276583-eef5d076aa5f?w=600&auto=format&fit=crop', url: 'https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8' }
-  ];
-}
-
-for (var i = 0; i < list.length; i++) {
-  d.push({
-    title: list[i].title,
-    desc: list[i].desc,
-    pic: list[i].pic,
-    url: list[i].url,
-    col_type: 'movie_3'
-  });
-}
-setResult(d);
-''',
-        pages: '[]',
-      );
-
-      if (rules.isEmpty) {
-        try {
-          await AppDatabase.instance.insertOrUpdateRule(defaultRule);
-        } catch (e) {
-          debugPrint('insertOrUpdateRule error: $e');
+      // 1. 自动清理可能残留的旧版内置《模板汇盒》（遵循规范：零内置第三方规则）
+      try {
+        final builtin = await AppDatabase.instance.getRuleByTitle('模板汇盒');
+        if (builtin != null && (builtin.url == 'hiker://empty##模板汇盒' || builtin.author == '官方精选')) {
+          await AppDatabase.instance.deleteRule(builtin.id);
         }
-        _rules = [defaultRule];
-      } else {
-        _rules = List<HikerRule>.from(rules);
+      } catch (e) {
+        debugPrint('[HomePage] 清理内置模板汇盒异常: $e');
       }
+
+      final rules = await AppDatabase.instance.getAllRules();
+      _rules = List<HikerRule>.from(rules);
 
       if (_rules.isNotEmpty) {
         final activeId = await AppDatabase.instance.getActiveRuleId();
@@ -236,17 +242,29 @@ setResult(d);
         }
         _initCategorySelection();
         await _executeCurrentRule();
+      } else {
+        _currentRule = null;
+        if (mounted) {
+          setState(() {
+            _pageStack.clear();
+            _isLoading = false;
+          });
+        }
       }
     } catch (e, stack) {
       debugPrint('_loadRulesAndInit error: $e\n$stack');
-    } finally {
       if (mounted) {
+        setState(() => _isLoading = false);
+      }
+    } finally {
+      // 避免在 _executeCurrentRule 仍在异步初始化沙箱时提前关闭 _isLoading，杜绝数据到达前闪现空状态
+      if (mounted && _pageStack.isNotEmpty) {
         setState(() => _isLoading = false);
       }
     }
   }
 
-  /// 动态提取多维度分类 (海阔 @@ 规范)
+  /// 动态提取多维度分类 (支持海阔新式 @@ 规范与传统 area/year/sort 字段规范)
   List<FilterDimension> get _currentRuleFilterDimensions {
     if (_currentRule == null) return [];
     final rawNames = _currentRule!.className?.trim() ?? '';
@@ -255,6 +273,42 @@ setResult(d);
     if (rawNames.contains('@@') || rawUrls.contains('@@')) {
       return FilterDimension.parseHikerDimensions(rawNames, rawUrls);
     }
+
+    // 传统海阔多维筛选解析 (支持 source_json 中的 area_name/year_name/sort_name)
+    if (_currentRule!.sourceJson != null && _currentRule!.sourceJson!.isNotEmpty) {
+      try {
+        final rawMap = jsonDecode(_currentRule!.sourceJson!) as Map<String, dynamic>;
+        final areaName = rawMap['area_name']?.toString().trim();
+        final areaUrl = rawMap['area_url']?.toString().trim();
+        final yearName = rawMap['year_name']?.toString().trim();
+        final yearUrl = rawMap['year_url']?.toString().trim();
+        final sortName = rawMap['sort_name']?.toString().trim();
+        final sortUrl = rawMap['sort_url']?.toString().trim();
+
+        final hasArea = areaName != null && areaName.isNotEmpty && areaUrl != null && areaUrl.isNotEmpty;
+        final hasYear = yearName != null && yearName.isNotEmpty && yearUrl != null && yearUrl.isNotEmpty;
+        final hasSort = sortName != null && sortName.isNotEmpty && sortUrl != null && sortUrl.isNotEmpty;
+
+        if (hasArea || hasYear || hasSort) {
+          final nParts = [rawNames];
+          final uParts = [rawUrls];
+          if (hasArea) {
+            nParts.add(areaName);
+            uParts.add(areaUrl);
+          }
+          if (hasYear) {
+            nParts.add(yearName);
+            uParts.add(yearUrl);
+          }
+          if (hasSort) {
+            nParts.add(sortName);
+            uParts.add(sortUrl);
+          }
+          return FilterDimension.parseHikerDimensions(nParts.join('@@'), uParts.join('@@'));
+        }
+      } catch (_) {}
+    }
+
     return [];
   }
 
@@ -300,25 +354,57 @@ setResult(d);
   }
 
   /// 规则首页执行与加载 (构建或重置栈底首页栈帧)
-  Future<void> _executeCurrentRule({String? filter, bool forceRefresh = false}) async {
-    if (_currentRule == null) return;
+  Future<void> _executeCurrentRule({
+    String? filter,
+    bool forceRefresh = false,
+    bool isUserInitiated = true,
+  }) async {
+    final targetRule = _currentRule;
+    if (targetRule == null) return;
 
     final activeCate = filter ?? _selectedFilterValue;
-    final cacheKey = '${_currentRule!.id}_$activeCate';
+    final now = DateTime.now();
+
+    // 1. 防高频狂点抖动（300ms 快速节流保护）
+    if (_lastExecutionTime != null && now.difference(_lastExecutionTime!).inMilliseconds < 300) {
+      if (_activeExecutingRuleId == targetRule.id && _activeExecutingCate == activeCate) {
+        debugPrint('[HomePage][${targetRule.title}] 触发过于频繁 (<300ms)，忽略重复连击');
+        return;
+      }
+    }
+
+    // 2. 在途请求保护：如果同一个规则相同分类下正在执行中，且非主动强制刷新，复用当前在途请求，避免自毁
+    if (_isExecutingRule && !forceRefresh && _activeExecutingRuleId == targetRule.id && _activeExecutingCate == activeCate) {
+      debugPrint('[HomePage][${targetRule.title}] 规则请求已在在途队列中，复用执行，避免重复打断');
+      return;
+    }
+
+    _lastExecutionTime = now;
+    _activeExecutingRuleId = targetRule.id;
+    _activeExecutingCate = activeCate;
+    final int myEpoch = ++_executionEpoch;
+    _isExecutingRule = true;
+
+    final cacheKey = '${targetRule.id}_$activeCate';
 
     // 1. SWR 零秒首帧直出
     bool hasRenderedFromCache = false;
     if (!forceRefresh) {
       final cachedRecord = await AppDatabase.instance.getRuleCache(cacheKey);
+      if (myEpoch != _executionEpoch || !mounted) return;
       if (cachedRecord != null && cachedRecord['items_json'] != null) {
         try {
           final rawList = jsonDecode(cachedRecord['items_json'] as String) as List;
           final cachedItems = rawList.map((e) => RuleItem.fromJson(Map<String, dynamic>.from(e))).toList();
-          final hasTransient = cachedItems.any((it) => it.title.contains('秒后继续') || it.url == 'toast://请认真阅读以上内容');
-          if (hasTransient) {
+          final hasTransient = cachedItems.any((it) => it.title.contains('秒后继续') || it.url == 'toast://请认真阅读以上内容' || it.title.contains('规则执行异常'));
+          // 污染缓存检测：若缓存内出现多个重复的 input 控件，说明此前被旧版本错误的触底加载追加污染，必须立即清除
+          final duplicateInputs = cachedItems.where((it) => it.colType == ArticleColType.input).length > 1;
+          if (hasTransient || duplicateInputs) {
             await AppDatabase.instance.clearRuleCache(cacheKey);
           } else if (cachedItems.isNotEmpty && mounted) {
             setState(() {
+              _currentPage = 1;
+              _hasMore = true;
               _setOrUpdateHomeFrame(cachedItems, activeCate);
               _isLoading = false;
               _errorMessage = null;
@@ -328,6 +414,8 @@ setResult(d);
         } catch (_) {}
       }
     }
+
+    if (myEpoch != _executionEpoch || !mounted) return;
 
     final hasExistingContent = _pageStack.isNotEmpty && _pageStack.first.items.isNotEmpty;
 
@@ -342,21 +430,30 @@ setResult(d);
       });
     }
 
-    _jsEngine?.dispose();
-    _jsEngine = HikerJsEngine(rule: _currentRule!);
+    // 仅释放已空闲的旧引擎；正在执行中的旧引擎交由其自身 finally 延迟安全析构
+    final oldEngine = _jsEngine;
+    if (oldEngine != null && oldEngine != _activeExecutingEngine) {
+      oldEngine.dispose();
+    }
+
+    final engine = HikerJsEngine(rule: targetRule);
+    _jsEngine = engine;
+    _activeExecutingEngine = engine;
 
     // 挂载动态 UI 操作与页面刷新回调
-    _jsEngine!.onInitialResult = (initialItems) {
-      if (mounted) {
+    engine.onInitialResult = (initialItems) {
+      if (mounted && myEpoch == _executionEpoch) {
         setState(() {
+          _currentPage = 1;
+          _hasMore = true;
           _setOrUpdateHomeFrame(initialItems, activeCate);
           _isLoading = false;
           _isRefreshing = false;
         });
       }
     };
-    _jsEngine!.onUiAction = (action) {
-      if (mounted && _pageStack.isNotEmpty) {
+    engine.onUiAction = (action) {
+      if (mounted && myEpoch == _executionEpoch && _pageStack.isNotEmpty) {
         final currentItems = _pageStack.last.items;
         final updatedItems = HikerUiActions.applyActions(currentItems, [action]);
         setState(() {
@@ -366,54 +463,127 @@ setResult(d);
         });
       }
     };
-    _jsEngine!.onRefresh = () {
-      if (mounted) {
-        _executeCurrentRule(filter: _selectedFilterValue, forceRefresh: true);
-      }
+    engine.onRefresh = () {
+      if (!mounted || myEpoch != _executionEpoch) return;
+      // 核心防重入：使用 addPostFrameCallback 延迟调度，
+      // 且严格检查 !_isExecutingRule，彻底杜绝在上一轮 JS 执行中心跳重入打断自身导致 0xC0000374 STATUS_HEAP_CORRUPTION 堆损坏闪退
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && !_isExecutingRule && myEpoch == _executionEpoch) {
+          _executeCurrentRule(
+            filter: _selectedFilterValue,
+            forceRefresh: true,
+            isUserInitiated: false,
+          );
+        }
+      });
     };
 
     // 2. 异步沙箱执行
     try {
-      String targetUrl = _currentRule!.url;
-      if (activeCate.isNotEmpty && targetUrl.contains('fyclass')) {
-        targetUrl = targetUrl.replaceAll('fyclass', activeCate);
+      String defaultCate = '';
+      if (targetRule.classUrl != null && targetRule.classUrl!.isNotEmpty) {
+        final parts = targetRule.classUrl!.split('@@')[0].split('&');
+        if (parts.isNotEmpty) {
+          defaultCate = parts[0].trim();
+        }
       }
-      targetUrl = targetUrl.replaceAll('fypage', '1');
+      final effectiveCate = activeCate.isNotEmpty ? activeCate : defaultCate;
 
-      await _jsEngine!.initSandbox(
+      final targetUrl = HikerUrlResolver.resolveHikerUrl(
+        targetRule.url,
+        page: 1,
+        category: effectiveCate,
+        defaultCategory: defaultCate,
+      );
+
+      debugPrint('[HomePage][${targetRule.title}] activeCate: "$activeCate", effectiveCate: "$effectiveCate", targetUrl: "$targetUrl"');
+
+      await engine.initSandbox(
         currentUrl: targetUrl,
         page: 1,
         input: targetUrl,
-        myCate: activeCate,
+        myCate: effectiveCate,
       );
 
-      final items = await _jsEngine!.executeHome();
-      if (mounted) {
-        setState(() {
-          _setOrUpdateHomeFrame(items, activeCate);
-          _isLoading = false;
-          _isRefreshing = false;
-        });
+      if (myEpoch != _executionEpoch || !mounted) {
+        debugPrint('[HomePage][Epoch $myEpoch] 沙箱初始化后被新 Epoch $_executionEpoch 取消');
+        return;
       }
 
-      // 仅当条目为稳定内容时存入 L1 缓存表供下次 0ms 瞬间直出
+      final items = await engine.executeHome();
+      if (myEpoch != _executionEpoch || !mounted) {
+        debugPrint('[HomePage][Epoch $myEpoch] 规则执行后被新 Epoch $_executionEpoch 取消');
+        return;
+      }
+
+      // 核心防护：若本次异步执行返回了空条目，优先尝试使用历史有效 L1 缓存兜底自愈，杜绝降级为空白
+      if (items.isEmpty) {
+        final cachedRecord = await AppDatabase.instance.getRuleCache(cacheKey);
+        if (cachedRecord != null && cachedRecord['items_json'] != null) {
+          try {
+            final rawList = jsonDecode(cachedRecord['items_json'] as String) as List;
+            final cachedItems = rawList.map((e) => RuleItem.fromJson(Map<String, dynamic>.from(e))).toList();
+            if (cachedItems.isNotEmpty && mounted) {
+              setState(() {
+                _currentPage = 1;
+                _hasMore = true;
+                _setOrUpdateHomeFrame(cachedItems, activeCate);
+                _isLoading = false;
+                _isRefreshing = false;
+              });
+              debugPrint('[HomePage][${targetRule.title}] 规则返回空列表，已自动使用历史有效 L1 缓存兜底自愈');
+              return;
+            }
+          } catch (_) {}
+        }
+        if (hasExistingContent) {
+          debugPrint('[HomePage][${targetRule.title}] 本次执行返回空列表，保留已有视图内容避免误判空数据');
+          setState(() {
+            _isLoading = false;
+            _isRefreshing = false;
+          });
+          return;
+        }
+      }
+
+      setState(() {
+        _currentPage = 1;
+        _hasMore = true;
+        _setOrUpdateHomeFrame(items, activeCate);
+        _isLoading = false;
+        _isRefreshing = false;
+      });
+      debugPrint('[HomePage][Epoch $myEpoch][${targetRule.title}] 规则执行成功完成，渲染 ${items.length} 个条目');
+
+      // 仅当条目为稳定内容且非空时存入 L1 缓存表供下次 0ms 瞬间直出
       final currentSnapshot = _pageStack.isNotEmpty ? _pageStack.first.items : items;
-      final isTransientNotice = currentSnapshot.any((it) => it.title.contains('秒后继续') || it.url == 'toast://请认真阅读以上内容');
-      if (!isTransientNotice) {
+      final isTransientNotice = currentSnapshot.any((it) => it.title.contains('秒后继续') || it.url == 'toast://请认真阅读以上内容' || it.title.contains('规则执行异常'));
+      if (currentSnapshot.isNotEmpty && !isTransientNotice) {
         final itemsJson = jsonEncode(currentSnapshot.map((e) => e.toJson()).toList());
         await AppDatabase.instance.saveRuleCache(
           cacheKey,
-          _currentRule!.title,
+          targetRule.title,
           itemsJson,
         );
       }
     } catch (e) {
-      if (!hasRenderedFromCache && mounted) {
+      if (!hasRenderedFromCache && mounted && myEpoch == _executionEpoch) {
         setState(() {
           _errorMessage = e.toString();
           _isLoading = false;
           _isRefreshing = false;
         });
+      }
+    } finally {
+      if (_activeExecutingEngine == engine) {
+        _activeExecutingEngine = null;
+      }
+      if (myEpoch != _executionEpoch) {
+        engine.dispose();
+      } else {
+        _isExecutingRule = false;
+        _activeExecutingRuleId = null;
+        _activeExecutingCate = null;
       }
     }
   }
@@ -439,7 +609,7 @@ setResult(d);
 
   /// 海阔规范分页加载更多 (滚动触底触发)
   Future<void> _loadMore() async {
-    if (_isLoadingMore || _currentRule == null || _pageStack.isEmpty) return;
+    if (_isLoadingMore || !_hasMore || !_currentRuleSupportsPaging || _currentRule == null || _pageStack.isEmpty) return;
 
     final targetFrame = _pageStack.first;
     final nextPage = _currentPage + 1;
@@ -447,11 +617,11 @@ setResult(d);
 
     try {
       final activeCate = _selectedFilterValue;
-      String targetUrl = _currentRule!.url;
-      if (activeCate.isNotEmpty && targetUrl.contains('fyclass')) {
-        targetUrl = targetUrl.replaceAll('fyclass', activeCate);
-      }
-      targetUrl = targetUrl.replaceAll('fypage', nextPage.toString());
+      final targetUrl = HikerUrlResolver.resolveHikerUrl(
+        _currentRule!.url,
+        page: nextPage,
+        category: activeCate,
+      );
 
       final nextEngine = HikerJsEngine(rule: _currentRule!);
       await nextEngine.initSandbox(
@@ -464,10 +634,44 @@ setResult(d);
       final nextItems = await nextEngine.executeHome();
       nextEngine.dispose();
 
-      if (mounted && nextItems.isNotEmpty) {
+      if (mounted) {
+        if (nextItems.isEmpty) {
+          setState(() => _hasMore = false);
+          return;
+        }
+
+        // 关键守卫 1：翻页加载更多数据时，必须剔除第二页中重复返回的头部控制型与排版条目
+        final filteredNextItems = nextItems.where((it) {
+          final isHeaderControl = it.colType == ArticleColType.scrollButton ||
+              it.colType == ArticleColType.flexButton ||
+              it.colType == ArticleColType.input ||
+              it.colType == ArticleColType.x5WebviewSingle;
+          return !isHeaderControl;
+        }).toList();
+
+        // 关键守卫 2：基于非空 url 与 title 双指纹去重，防止分页交界处重复渲染相同卡片
+        final existingKeys = targetFrame.items
+            .map((e) => '${e.title}_${e.url ?? ""}')
+            .toSet();
+        final deduplicated = filteredNextItems
+            .where((it) => !existingKeys.contains('${it.title}_${it.url ?? ""}'))
+            .toList();
+
+        // 关键守卫 3：熔断检测。如果去重后没有任何新的实际内容卡片，说明规则不支持继续翻页或已到末页
+        final hasSubstantiveNewItems = deduplicated.any((it) =>
+            it.colType != ArticleColType.line &&
+            it.colType != ArticleColType.lineBlank &&
+            it.colType != ArticleColType.blankBlock &&
+            it.colType != ArticleColType.bigBlankBlock);
+
+        if (deduplicated.isEmpty || !hasSubstantiveNewItems) {
+          setState(() => _hasMore = false);
+          return;
+        }
+
         setState(() {
           _currentPage = nextPage;
-          final combined = List<RuleItem>.from(targetFrame.items)..addAll(nextItems);
+          final combined = List<RuleItem>.from(targetFrame.items)..addAll(deduplicated);
           _pageStack[0] = targetFrame.copyWith(items: combined);
         });
       }
@@ -475,6 +679,103 @@ setResult(d);
       debugPrint('[HomePage] _loadMore error: $e');
     } finally {
       if (mounted) setState(() => _isLoadingMore = false);
+    }
+  }
+
+  /// 触底自动触发规则自建的“下一页”分页按钮 (流式无感衔接，100% 保持第一页并真正追加新一页)
+  Future<void> _triggerAutoNextPage(RuleItem nextPageItem) async {
+    if (_isAutoPaging || _isLoadingMore || _isExecutingRule || _pageStack.isEmpty) return;
+    _isAutoPaging = true;
+    setState(() => _isLoadingMore = true);
+
+    try {
+      final targetFrame = _pageStack.last;
+      final currentTargetUrl = targetFrame.targetUrl;
+
+      // 1. 静默触发下一页脚本：更新沙箱与持久化层中的分页变量 (例如 putMyVar('fy_p_nav', 1))
+      // 传入空 onRefresh，严禁触发全局整页刷新覆盖！
+      await HikerActionDispatcher.dispatchClick(
+        context: context,
+        item: nextPageItem,
+        rule: _currentRule!,
+        onVarChanged: (k, v) => AppDatabase.instance.putVar(k, v),
+        onRefresh: () {
+          // 留空：由本流式追加管线全权接管，绝不走全局整页刷新覆盖原有数据
+        },
+        onPlayVideo: (v, t) => _handlePlayMedia(v, t),
+        currentUrl: currentTargetUrl,
+      );
+
+      // 2. 独立沙箱执行当前规则，获取下一页数据
+      final nextEngine = HikerJsEngine(rule: _currentRule!);
+      await nextEngine.initSandbox(
+        currentUrl: currentTargetUrl,
+        page: 1, // 规则内部由 getMyVar 自动感知已自增的页码
+        input: currentTargetUrl,
+        myCate: targetFrame.selectedCategory ?? _selectedFilterValue,
+      );
+
+      List<RuleItem> nextItems = [];
+      if (targetFrame.entry == 'home') {
+        nextItems = await nextEngine.executeHome();
+      } else if (targetFrame.entry == 'subpage' && targetFrame.subpagePath != null) {
+        final subPageInfo = nextEngine.getSubPage(targetFrame.subpagePath!);
+        String code = subPageInfo?['rule']?.toString() ?? nextEngine.getSubPageRule(targetFrame.subpagePath!) ?? '';
+        if (code.isNotEmpty) {
+          nextItems = await nextEngine.executeCode(code);
+        }
+      }
+      nextEngine.dispose();
+
+      if (mounted && nextItems.isNotEmpty && _pageStack.isNotEmpty && _pageStack.last.sessionId == targetFrame.sessionId) {
+        // A. 过滤掉第二页头部重复的导航分类胶囊与搜索框
+        final newBodyItems = nextItems.where((it) {
+          final isHeaderControl = (it.colType == ArticleColType.scrollButton && !it.title.contains('页')) ||
+              it.colType == ArticleColType.input;
+          return !isHeaderControl;
+        }).toList();
+
+        // B. 从现有列表中移除旧列表末尾的分页按钮（“下一页 ›”、“‹ 上一页”）
+        final existingList = List<RuleItem>.from(targetFrame.items);
+        existingList.removeWhere((it) {
+          final isPager = (it.colType == ArticleColType.scrollButton ||
+                  it.colType == ArticleColType.flexButton ||
+                  it.colType == ArticleColType.text1 ||
+                  it.colType == ArticleColType.text2) &&
+              (it.title.contains('下一页') || it.title.contains('上一页'));
+          return isPager;
+        });
+
+        // C. 双指纹去重（针对影视卡片），确保不出现完全相同的卡片
+        final existingKeys = existingList
+            .where((e) => e.colType.name.startsWith('movie') || e.colType.name.startsWith('card') || e.colType.name.startsWith('pic'))
+            .map((e) => '${e.title}_${e.url ?? ""}')
+            .toSet();
+
+        final deduplicatedNew = newBodyItems.where((it) {
+          if (it.colType.name.startsWith('movie') || it.colType.name.startsWith('card') || it.colType.name.startsWith('pic')) {
+            return !existingKeys.contains('${it.title}_${it.url ?? ""}');
+          }
+          return true; // 分段标题（如“▍电视剧第 2 页”）和新分页条保留
+        }).toList();
+
+        final itemsToAdd = deduplicatedNew.isNotEmpty ? deduplicatedNew : newBodyItems;
+        final combined = existingList..addAll(itemsToAdd);
+
+        setState(() {
+          final lastIdx = _pageStack.length - 1;
+          _pageStack[lastIdx] = targetFrame.copyWith(items: combined);
+        });
+      }
+    } catch (e) {
+      debugPrint('[HomePage] _triggerAutoNextPage error: $e');
+    } finally {
+      if (mounted) {
+        setState(() => _isLoadingMore = false);
+      }
+      Future.delayed(const Duration(milliseconds: 1000), () {
+        if (mounted) _isAutoPaging = false;
+      });
     }
   }
 
@@ -600,15 +901,40 @@ setResult(d);
   }
 
   void _switchRule(HikerRule rule) {
-    if (_currentRule?.id == rule.id && _pageStack.length <= 1) return;
+    final isSameRule = _currentRule?.id == rule.id;
+    final hasValidContent = _pageStack.isNotEmpty && _pageStack.first.items.isNotEmpty;
+
+    // 核心自愈：若当前规则已展示正常内容且在首页栈内，重复点击直接忽略
+    if (isSameRule && _pageStack.length <= 1 && hasValidContent) {
+      return;
+    }
+
+    // 若重复点击同一个规则且当前正在加载中，保护在途请求，避免连击打断
+    if (isSameRule && _isExecutingRule) {
+      debugPrint('[HomePage][${rule.title}] 正在加载中，保护在途请求，跳过重复点击');
+      return;
+    }
+
     AppDatabase.instance.setActiveRuleId(rule.id);
     setState(() {
       _currentRule = rule;
-      _pageStack.clear(); // 切换规则清空历史视口栈
+      _currentPage = 1;
+      _homeSearchController.clear();
+      // 只有在切换到不同规则时才清空整个栈；同规则自愈重试时保留已有结构，通过刷新指示器平滑过渡
+      if (!isSameRule) {
+        _pageStack.clear();
+      } else {
+        while (_pageStack.length > 1) {
+          _pageStack.removeLast();
+        }
+      }
       _initCategorySelection();
     });
+    if (_scrollController.hasClients) {
+      _scrollController.jumpTo(0);
+    }
 
-    _executeCurrentRule();
+    _executeCurrentRule(forceRefresh: false);
   }
 
   // =========================================================================
@@ -616,7 +942,7 @@ setResult(d);
   // =========================================================================
 
   /// 转发至子页面 (hiker://page/{path})
-  Future<void> _forwardToSubpage(RuleItem item, String path, String targetUrl) async {
+  Future<void> _forwardToSubpage(RuleItem item, String path, String targetUrl, {String? inlineRule}) async {
     if (_currentRule == null) return;
 
     // 记录上一栈帧的滚动位置
@@ -626,15 +952,30 @@ setResult(d);
       );
     }
 
+    String effectiveTargetUrl = targetUrl;
+    String? effectiveInlineRule = inlineRule;
+    if (effectiveTargetUrl.contains('@rule=')) {
+      final parts = effectiveTargetUrl.split('@rule=');
+      effectiveTargetUrl = parts[0].trim();
+      if ((effectiveInlineRule == null || effectiveInlineRule.isEmpty) && parts.length > 1) {
+        effectiveInlineRule = parts.sublist(1).join('@rule=').trim();
+      }
+    }
+
+    final inheritedParams = _pageStack.isNotEmpty ? _pageStack.last.pageParams : null;
+    final pageParams = HikerActionDispatcher.extractPageParams(item, effectiveTargetUrl, inheritedParams);
+
     final pageTitle = item.title.isNotEmpty ? item.title : path;
     final subpageFrame = PageFrame(
       sessionId: 'subpage_${DateTime.now().millisecondsSinceEpoch}',
       rule: _currentRule!,
       entry: 'subpage',
-      targetUrl: targetUrl,
+      targetUrl: effectiveTargetUrl,
+      inlineRule: effectiveInlineRule,
       pageTitle: pageTitle,
       subpagePath: path,
       parentItem: item,
+      pageParams: pageParams,
       items: const [],
     );
 
@@ -646,15 +987,51 @@ setResult(d);
 
     // 独立沙箱执行子页面规则
     final engine = HikerJsEngine(rule: _currentRule!);
+    engine.onPageTitleChanged = (newTitle) {
+      if (mounted && _pageStack.isNotEmpty && _pageStack.last.sessionId == subpageFrame.sessionId) {
+        setState(() {
+          _pageStack[_pageStack.length - 1] = _pageStack.last.copyWith(pageTitle: newTitle);
+        });
+      }
+    };
+    engine.onRefresh = () {
+      if (mounted && _pageStack.isNotEmpty && _pageStack.last.sessionId == subpageFrame.sessionId) {
+        _refreshSubpageFrame(_pageStack.last);
+      }
+    };
+    engine.onVarChanged = (k, v) => AppDatabase.instance.putVar(k, v);
+    engine.onUiAction = (action) {
+      if (mounted && _pageStack.isNotEmpty && _pageStack.last.sessionId == subpageFrame.sessionId) {
+        final updated = HikerUiActions.applyActions(_pageStack.last.items, [action]);
+        setState(() {
+          _pageStack[_pageStack.length - 1] = _pageStack.last.copyWith(items: updated);
+        });
+      }
+    };
+    engine.onBack = (refresh) {
+      if (mounted && _pageStack.length > 1) {
+        _popFrame();
+        if (refresh) _refreshCurrentFrame();
+      }
+    };
+
     try {
       await engine.initSandbox(
-        currentUrl: targetUrl,
+        currentUrl: effectiveTargetUrl,
         page: 1,
-        input: targetUrl,
+        input: effectiveTargetUrl,
+        initialPageParams: pageParams,
       );
 
-      final subPageInfo = engine.getSubPage(path);
-      String code = subPageInfo?['rule']?.toString() ?? engine.getSubPageRule(path) ?? '';
+      String code = '';
+      if (effectiveInlineRule != null && effectiveInlineRule.trim().isNotEmpty) {
+        code = HikerJsEngine.cleanJsCodePrefix(effectiveInlineRule);
+      }
+
+      if (code.isEmpty) {
+        final subPageInfo = engine.getSubPage(path);
+        code = subPageInfo?['rule']?.toString() ?? engine.getSubPageRule(path) ?? '';
+      }
       if (code.isEmpty && _currentRule!.pages != null) {
         try {
           final pagesList = jsonDecode(_currentRule!.pages!);
@@ -695,7 +1072,7 @@ setResult(d);
   }
 
   /// 转发至影视二级详情选集页 (Detail In-Viewport)
-  Future<void> _forwardToDetail(RuleItem item, String targetUrl) async {
+  Future<void> _forwardToDetail(RuleItem item, String targetUrl, {String? inlineRule}) async {
     if (_currentRule == null) return;
 
     if (_pageStack.isNotEmpty && _scrollController.hasClients) {
@@ -704,13 +1081,28 @@ setResult(d);
       );
     }
 
+    String effectiveTargetUrl = targetUrl;
+    String? effectiveInlineRule = inlineRule;
+    if (effectiveTargetUrl.contains('@rule=')) {
+      final parts = effectiveTargetUrl.split('@rule=');
+      effectiveTargetUrl = parts[0].trim();
+      if ((effectiveInlineRule == null || effectiveInlineRule.isEmpty) && parts.length > 1) {
+        effectiveInlineRule = parts.sublist(1).join('@rule=').trim();
+      }
+    }
+
+    final inheritedParams = _pageStack.isNotEmpty ? _pageStack.last.pageParams : null;
+    final pageParams = HikerActionDispatcher.extractPageParams(item, effectiveTargetUrl, inheritedParams);
+
     final detailFrame = PageFrame(
       sessionId: 'detail_${DateTime.now().millisecondsSinceEpoch}',
       rule: _currentRule!,
       entry: 'detail',
-      targetUrl: targetUrl,
+      targetUrl: effectiveTargetUrl,
+      inlineRule: effectiveInlineRule,
       pageTitle: item.title,
       parentItem: item,
+      pageParams: pageParams,
       items: const [],
     );
 
@@ -721,15 +1113,48 @@ setResult(d);
     });
 
     final engine = HikerJsEngine(rule: _currentRule!);
+    engine.onPageTitleChanged = (newTitle) {
+      if (mounted && _pageStack.isNotEmpty && _pageStack.last.sessionId == detailFrame.sessionId) {
+        setState(() {
+          _pageStack[_pageStack.length - 1] = _pageStack.last.copyWith(pageTitle: newTitle);
+        });
+      }
+    };
+    engine.onRefresh = () {
+      if (mounted && _pageStack.isNotEmpty && _pageStack.last.sessionId == detailFrame.sessionId) {
+        _refreshDetailFrame(_pageStack.last);
+      }
+    };
+    engine.onVarChanged = (k, v) => AppDatabase.instance.putVar(k, v);
+    engine.onUiAction = (action) {
+      if (mounted && _pageStack.isNotEmpty && _pageStack.last.sessionId == detailFrame.sessionId) {
+        final updated = HikerUiActions.applyActions(_pageStack.last.items, [action]);
+        setState(() {
+          _pageStack[_pageStack.length - 1] = _pageStack.last.copyWith(items: updated);
+        });
+      }
+    };
+    engine.onBack = (refresh) {
+      if (mounted && _pageStack.length > 1) {
+        _popFrame();
+        if (refresh) _refreshCurrentFrame();
+      }
+    };
+
     try {
       await engine.initSandbox(
-        currentUrl: targetUrl,
+        currentUrl: effectiveTargetUrl,
         page: 1,
+        initialPageParams: pageParams,
       );
 
       String code = '';
-      if (targetUrl.startsWith('hiker://page/')) {
-        final path = targetUrl.replaceFirst('hiker://page/', '').split('?')[0].split('##')[0].trim();
+      if (effectiveInlineRule != null && effectiveInlineRule.trim().isNotEmpty) {
+        code = HikerJsEngine.cleanJsCodePrefix(effectiveInlineRule);
+      }
+
+      if (code.isEmpty && effectiveTargetUrl.startsWith('hiker://page/')) {
+        final path = effectiveTargetUrl.replaceFirst(RegExp(r'^hiker:\/\/page\/'), '').split('?')[0].split('#')[0].trim();
         code = engine.getSubPageRule(path) ?? '';
       }
       if (code.isEmpty) {
@@ -738,11 +1163,28 @@ setResult(d);
       if (code.isEmpty) {
         code = engine.getSubPageRule('erji') ?? engine.getSubPageRule('二级') ?? engine.getSubPageRule('detail') ?? '';
       }
+      if (code.isEmpty && _currentRule!.pages != null) {
+        try {
+          final pagesList = jsonDecode(_currentRule!.pages!);
+          if (pagesList is List) {
+            for (final p in pagesList) {
+              if (p is Map) {
+                final pName = p['name']?.toString() ?? '';
+                final pPath = p['path']?.toString() ?? '';
+                if (pName.contains('二级') || pName.contains('详情') || pPath == 'erji' || pPath == 'detail') {
+                  code = p['rule']?.toString() ?? '';
+                  if (code.isNotEmpty) break;
+                }
+              }
+            }
+          }
+        } catch (_) {}
+      }
 
       if (code.isEmpty) {
         // 若没有二级规则，直接将当前条目作为直链嗅探播放
         _popFrame();
-        _handlePlayMedia(targetUrl, item.title);
+        _handlePlayMedia(effectiveTargetUrl, item.title);
         return;
       }
 
@@ -779,15 +1221,53 @@ setResult(d);
     });
 
     final engine = HikerJsEngine(rule: _currentRule!);
+    engine.onPageTitleChanged = (newTitle) {
+      if (mounted && _pageStack.isNotEmpty && _pageStack.last.sessionId == frame.sessionId) {
+        setState(() {
+          _pageStack[_pageStack.length - 1] = _pageStack.last.copyWith(pageTitle: newTitle);
+        });
+      }
+    };
+    engine.onRefresh = () {
+      if (mounted && _pageStack.isNotEmpty && _pageStack.last.sessionId == frame.sessionId) {
+        _refreshSubpageFrame(_pageStack.last);
+      }
+    };
+    engine.onVarChanged = (k, v) => AppDatabase.instance.putVar(k, v);
+    engine.onUiAction = (action) {
+      if (mounted && _pageStack.isNotEmpty && _pageStack.last.sessionId == frame.sessionId) {
+        final updated = HikerUiActions.applyActions(_pageStack.last.items, [action]);
+        setState(() {
+          _pageStack[_pageStack.length - 1] = _pageStack.last.copyWith(items: updated);
+        });
+      }
+    };
+    engine.onBack = (refresh) {
+      if (mounted && _pageStack.length > 1) {
+        _popFrame();
+        if (refresh) _refreshCurrentFrame();
+      }
+    };
+
+    final pageParams = frame.pageParams ?? HikerActionDispatcher.extractPageParams(frame.parentItem, frame.targetUrl);
+
     try {
       await engine.initSandbox(
         currentUrl: frame.targetUrl,
         page: 1,
         input: frame.targetUrl,
+        initialPageParams: pageParams,
       );
 
-      final subPageInfo = engine.getSubPage(path);
-      String code = subPageInfo?['rule']?.toString() ?? engine.getSubPageRule(path) ?? '';
+      String code = '';
+      if (frame.inlineRule != null && frame.inlineRule!.trim().isNotEmpty) {
+        code = HikerJsEngine.cleanJsCodePrefix(frame.inlineRule!);
+      }
+
+      if (code.isEmpty) {
+        final subPageInfo = engine.getSubPage(path);
+        code = subPageInfo?['rule']?.toString() ?? engine.getSubPageRule(path) ?? '';
+      }
       if (code.isEmpty && _currentRule!.pages != null) {
         try {
           final pagesList = jsonDecode(_currentRule!.pages!);
@@ -837,15 +1317,50 @@ setResult(d);
     });
 
     final engine = HikerJsEngine(rule: _currentRule!);
+    engine.onPageTitleChanged = (newTitle) {
+      if (mounted && _pageStack.isNotEmpty && _pageStack.last.sessionId == frame.sessionId) {
+        setState(() {
+          _pageStack[_pageStack.length - 1] = _pageStack.last.copyWith(pageTitle: newTitle);
+        });
+      }
+    };
+    engine.onRefresh = () {
+      if (mounted && _pageStack.isNotEmpty && _pageStack.last.sessionId == frame.sessionId) {
+        _refreshDetailFrame(_pageStack.last);
+      }
+    };
+    engine.onVarChanged = (k, v) => AppDatabase.instance.putVar(k, v);
+    engine.onUiAction = (action) {
+      if (mounted && _pageStack.isNotEmpty && _pageStack.last.sessionId == frame.sessionId) {
+        final updated = HikerUiActions.applyActions(_pageStack.last.items, [action]);
+        setState(() {
+          _pageStack[_pageStack.length - 1] = _pageStack.last.copyWith(items: updated);
+        });
+      }
+    };
+    engine.onBack = (refresh) {
+      if (mounted && _pageStack.length > 1) {
+        _popFrame();
+        if (refresh) _refreshCurrentFrame();
+      }
+    };
+
+    final pageParams = frame.pageParams ?? HikerActionDispatcher.extractPageParams(frame.parentItem, frame.targetUrl);
+
     try {
       await engine.initSandbox(
         currentUrl: frame.targetUrl,
         page: 1,
+        initialPageParams: pageParams,
       );
 
       String code = '';
-      if (frame.targetUrl.startsWith('hiker://page/')) {
-        final path = frame.targetUrl.replaceFirst('hiker://page/', '').split('?')[0].split('##')[0].trim();
+      if (frame.inlineRule != null && frame.inlineRule!.trim().isNotEmpty) {
+        code = HikerJsEngine.cleanJsCodePrefix(frame.inlineRule!);
+      }
+
+      if (code.isEmpty && frame.targetUrl.startsWith('hiker://page/')) {
+        final path = frame.targetUrl.replaceFirst(RegExp(r'^hiker:\/\/page\/'), '').split('?')[0].split('#')[0].trim();
         code = engine.getSubPageRule(path) ?? '';
       }
       if (code.isEmpty) {
@@ -853,6 +1368,23 @@ setResult(d);
       }
       if (code.isEmpty) {
         code = engine.getSubPageRule('erji') ?? engine.getSubPageRule('二级') ?? engine.getSubPageRule('detail') ?? '';
+      }
+      if (code.isEmpty && _currentRule!.pages != null) {
+        try {
+          final pagesList = jsonDecode(_currentRule!.pages!);
+          if (pagesList is List) {
+            for (final p in pagesList) {
+              if (p is Map) {
+                final pName = p['name']?.toString() ?? '';
+                final pPath = p['path']?.toString() ?? '';
+                if (pName.contains('二级') || pName.contains('详情') || pPath == 'erji' || pPath == 'detail') {
+                  code = p['rule']?.toString() ?? '';
+                  if (code.isNotEmpty) break;
+                }
+              }
+            }
+          }
+        } catch (_) {}
       }
 
       if (code.isEmpty) {
@@ -901,7 +1433,22 @@ setResult(d);
   /// 转发至规则内搜索
   Future<void> _forwardToSearch(String keyword) async {
     final kw = keyword.trim();
-    if (kw.isEmpty || _currentRule == null) return;
+    if (_currentRule == null) return;
+    if (kw.isEmpty) {
+      setState(() => _currentNavIndex = 1);
+      return;
+    }
+
+    final hasRuleSearch = (_currentRule!.searchFind ?? '').trim().isNotEmpty ||
+        (_currentRule!.searchUrl ?? '').trim().isNotEmpty;
+    if (!hasRuleSearch) {
+      Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (_) => SearchPage(rule: _currentRule, initialKeyword: kw),
+        ),
+      );
+      return;
+    }
 
     if (_pageStack.isNotEmpty && _scrollController.hasClients) {
       _pageStack[_pageStack.length - 1] = _pageStack.last.copyWith(
@@ -990,22 +1537,17 @@ setResult(d);
       const AdaptiveNavigationItem(
         icon: Icons.search_outlined,
         selectedIcon: Icons.search,
-        label: '聚合搜索',
+        label: '搜索',
       ),
       const AdaptiveNavigationItem(
         icon: Icons.video_library_outlined,
         selectedIcon: Icons.video_library,
-        label: '收藏足迹',
+        label: '收藏',
       ),
       const AdaptiveNavigationItem(
-        icon: Icons.apps_outlined,
-        selectedIcon: Icons.apps,
-        label: '小程序',
-      ),
-      const AdaptiveNavigationItem(
-        icon: Icons.sync_outlined,
-        selectedIcon: Icons.sync,
-        label: '多端同步',
+        icon: Icons.settings_outlined,
+        selectedIcon: Icons.settings,
+        label: '设置',
       ),
     ];
 
@@ -1018,9 +1560,6 @@ setResult(d);
         bodyWidget = const FavoritesHistoryPage();
         break;
       case 3:
-        bodyWidget = const RulesManagerPage();
-        break;
-      case 4:
         bodyWidget = const SyncPage();
         break;
       case 0:
@@ -1029,17 +1568,23 @@ setResult(d);
         break;
     }
 
-    final isExpanded = DeviceProfile.isExpanded(context);
-    final isTv = DeviceProfile.isTv(context);
     final canPopStack = _pageStack.length > 1;
 
-    return PopScope(
-      canPop: _currentNavIndex != 0 || !canPopStack,
-      onPopInvoked: (didPop) {
-        if (didPop) return;
-        if (_currentNavIndex == 0 && canPopStack) {
-          _popFrame();
-        }
+    return AnimatedBuilder(
+      animation: _minusOneController,
+      builder: (context, child) {
+        return PopScope(
+          canPop: _currentNavIndex != 0 || (!canPopStack && !_isMinusOneOpen),
+          onPopInvoked: (didPop) {
+            if (didPop) return;
+            if (_currentNavIndex == 0 && _isMinusOneOpen) {
+              _closeMinusOnePanel();
+            } else if (_currentNavIndex == 0 && canPopStack) {
+              _popFrame();
+            }
+          },
+          child: child!,
+        );
       },
       child: AdaptiveScaffold(
         currentIndex: _currentNavIndex,
@@ -1047,106 +1592,271 @@ setResult(d);
           setState(() => _currentNavIndex = idx);
           if (idx == 0) {
             _refreshRulesList();
+          } else {
+            _closeMinusOnePanel();
           }
         },
+        onBrandTap: () {
+          if (_currentNavIndex != 0) {
+            setState(() => _currentNavIndex = 0);
+            _openMinusOnePanel();
+          } else {
+            _toggleMinusOnePanel();
+          }
+        },
+        brandTooltip: '负一屏 · 小程序列表',
         destinations: destinations,
-        appBar: _currentNavIndex == 0 ? _buildAppBar(context, canPopStack, isExpanded || isTv) : null,
-        drawer: (_currentNavIndex == 0 && !isExpanded && !isTv)
-            ? Drawer(
-                child: SafeArea(
-                  child: HikerAccordionSidebar(
-                    rules: _rules,
-                    currentRule: _currentRule,
-                    onSelectRule: (rule) {
-                      Navigator.of(context).pop();
-                      _switchRule(rule);
-                    },
-                    onRefreshRules: _refreshRulesList,
-                    onOpenImport: () {
-                      Navigator.of(context).pop();
-                      setState(() => _currentNavIndex = 3);
-                    },
-                    onOpenDownloads: () {
-                      Navigator.of(context).pop();
-                      Navigator.of(context).push(MaterialPageRoute(builder: (_) => const DownloadsPage()));
-                    },
-                  ),
-                ),
-              )
-            : null,
         body: bodyWidget,
       ),
     );
   }
 
-  /// 顶栏面包屑与导航控制
-  PreferredSizeWidget _buildAppBar(BuildContext context, bool canPopStack, bool isDesktopOrTv) {
-    final currentFrame = _pageStack.isNotEmpty ? _pageStack.last : null;
+  /// 响应式主视口：主门户全幅直出 + 局部浮层滑动负一屏（右滑或点击左上角品牌图标滑出）
+  Widget _buildResponsiveViewport() {
+    final isExpanded = DeviceProfile.isExpanded(context);
+    final isTv = DeviceProfile.isTv(context);
 
-    return AppBar(
-      leading: canPopStack
-          ? IconButton(
-              icon: const Icon(Icons.arrow_back_ios_new_rounded, size: 19),
-              tooltip: '返回上一级',
-              onPressed: _popFrame,
-            )
-          : null,
-      title: canPopStack
-          ? Text(
-              '${_currentRule?.title ?? ""} > ${currentFrame?.pageTitle ?? ""}',
-              style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
-              overflow: TextOverflow.ellipsis,
-            )
-          : InkWell(
+    final canPopStack = _pageStack.length > 1;
+    final theme = Theme.of(context);
+    final screenWidth = MediaQuery.of(context).size.width;
+    final double panelWidth = (isExpanded || isTv) ? 292.0 : math.min(screenWidth * 0.80, 310.0);
+
+    return GestureDetector(
+      behavior: HitTestBehavior.translucent,
+      onHorizontalDragUpdate: (canPopStack || isTv)
+          ? null
+          : (details) {
+              _minusOneController.value =
+                  (_minusOneController.value + details.delta.dx / panelWidth).clamp(0.0, 1.0);
+            },
+      onHorizontalDragEnd: (canPopStack || isTv)
+          ? null
+          : (details) {
+              final vx = details.velocity.pixelsPerSecond.dx;
+              if (vx > 320 || (vx.abs() <= 320 && _minusOneController.value >= 0.35)) {
+                _openMinusOnePanel();
+              } else {
+                _closeMinusOnePanel();
+              }
+            },
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          SafeArea(bottom: false, child: _buildHomePortal()),
+          if (CloudHandoffService.instance.activePointer != null)
+            Positioned(
+              right: 16,
+              bottom: 58,
+              child: _HandoffBannerWidget(
+                key: ValueKey(
+                  '${CloudHandoffService.instance.activePointer!.videoUrl}_${CloudHandoffService.instance.activePointer!.updatedAt}',
+                ),
+                pointer: CloudHandoffService.instance.activePointer!,
+                onDismiss: () {
+                  CloudHandoffService.instance.dismissPointer();
+                },
+                onPlay: () {
+                  final pointer = CloudHandoffService.instance.activePointer;
+                  if (pointer == null) return;
+                  CloudHandoffService.instance.dismissPointer();
+                  Navigator.of(context).pushNamed(
+                    '/player',
+                    arguments: {
+                      'videoUrl': pointer.videoUrl,
+                      'title': '${pointer.seriesTitle} - ${pointer.episodeTitle}',
+                      'ruleTitle': pointer.ruleTitle,
+                      'detailUrl': pointer.detailUrl,
+                      'initialPosition': pointer.positionSeconds > 3 ? Duration(seconds: pointer.positionSeconds) : null,
+                    },
+                  );
+                },
+              ),
+            ),
+          AnimatedBuilder(
+            animation: _minusOneController,
+            builder: (context, child) {
+              final progress = _minusOneController.value;
+              if (progress <= 0.001) {
+                return const SizedBox.shrink();
+              }
+              return Stack(
+                fit: StackFit.expand,
+                children: [
+                  GestureDetector(
+                    onTap: _closeMinusOnePanel,
+                    child: Container(
+                      color: Colors.black.withOpacity(0.28 * progress),
+                    ),
+                  ),
+                  Positioned(
+                    top: 0,
+                    bottom: 0,
+                    left: 0,
+                    width: panelWidth,
+                    child: FractionalTranslation(
+                      translation: Offset(progress - 1.0, 0.0),
+                      child: child,
+                    ),
+                  ),
+                ],
+              );
+            },
+            child: Material(
+              elevation: 14,
+              shadowColor: Colors.black38,
+              color: theme.scaffoldBackgroundColor,
+              borderRadius: const BorderRadius.horizontal(right: Radius.circular(18)),
+              clipBehavior: Clip.antiAlias,
+              child: SafeArea(
+                child: HikerAccordionSidebar(
+                  rules: _rules,
+                  currentRule: _currentRule,
+                  onSelectRule: (rule) {
+                    _closeMinusOnePanel();
+                    _switchRule(rule);
+                  },
+                  onRefreshRules: _refreshRulesList,
+                  onOpenImport: () {
+                    _closeMinusOnePanel();
+                    Navigator.of(context).push(
+                      MaterialPageRoute(
+                        builder: (_) => RulesManagerPage(
+                          onRuleSelected: (rule) {
+                            Navigator.of(context).pop();
+                            _switchRule(rule);
+                          },
+                        ),
+                      ),
+                    );
+                  },
+                  onOpenDownloads: () {
+                    _closeMinusOnePanel();
+                    Navigator.of(context).push(
+                      MaterialPageRoute(builder: (_) => const DownloadsPage()),
+                    );
+                  },
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// 栈帧沉浸式页内返回导航栏 (全端统一替代顶栏面包屑与冗余操作区)
+  Widget _buildStackNavHeader({PageFrame? currentFrame, required ThemeData theme, required bool isDark}) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 10, 16, 4),
+      child: Row(
+        children: [
+          Material(
+            color: isDark
+                ? theme.colorScheme.surfaceContainerHigh.withOpacity(0.55)
+                : theme.colorScheme.surfaceContainerLow,
+            borderRadius: BorderRadius.circular(20),
+            child: InkWell(
+              onTap: _popFrame,
               borderRadius: BorderRadius.circular(20),
-              onTap: _showRulePickerSheet,
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(20),
+                  border: Border.all(
+                    color: theme.colorScheme.outlineVariant.withOpacity(0.35),
+                    width: 0.8,
+                  ),
+                ),
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Flexible(
-                      child: Text(
-                        _currentRule?.title ?? '海阔视界',
-                        style: const TextStyle(
-                          fontSize: 17,
-                          fontWeight: FontWeight.w700,
-                          letterSpacing: -0.3,
-                        ),
-                        overflow: TextOverflow.ellipsis,
+                    Icon(
+                      Icons.arrow_back_ios_new_rounded,
+                      size: 15,
+                      color: theme.colorScheme.onSurface,
+                    ),
+                    const SizedBox(width: 6),
+                    Text(
+                      '返回',
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                        color: theme.colorScheme.onSurface,
                       ),
                     ),
-                    const SizedBox(width: 4),
-                    const Icon(Icons.keyboard_arrow_down_rounded, size: 20),
                   ],
                 ),
               ),
             ),
-      actions: [
-        IconButton(
-          icon: const Icon(Icons.search_rounded),
-          tooltip: '全网搜索',
-          onPressed: () {
-            setState(() => _currentNavIndex = 1);
-          },
-        ),
-        IconButton(
-          icon: const Icon(Icons.refresh_rounded),
-          tooltip: '刷新',
-          onPressed: _refreshCurrentFrame,
-        ),
-        IconButton(
-          icon: const Icon(Icons.security_rounded),
-          tooltip: '网页过盾验证',
-          onPressed: _openCaptchaModal,
-        ),
-      ],
+          ),
+          if (_pageStack.length > 2) ...[
+            const SizedBox(width: 8),
+            Material(
+              color: isDark
+                  ? theme.colorScheme.surfaceContainerHigh.withOpacity(0.45)
+                  : theme.colorScheme.surfaceContainerLow,
+              borderRadius: BorderRadius.circular(20),
+              child: InkWell(
+                onTap: () {
+                  setState(() {
+                    while (_pageStack.length > 1) {
+                      _pageStack.removeLast();
+                    }
+                    _isLoading = false;
+                    _errorMessage = null;
+                  });
+                },
+                borderRadius: BorderRadius.circular(20),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(20),
+                    border: Border.all(
+                      color: theme.colorScheme.outlineVariant.withOpacity(0.35),
+                      width: 0.8,
+                    ),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        Icons.home_outlined,
+                        size: 16,
+                        color: theme.colorScheme.onSurface,
+                      ),
+                      const SizedBox(width: 4),
+                      Text(
+                        '主页',
+                        style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w500,
+                          color: theme.colorScheme.onSurface,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ],
+          if (currentFrame?.pageTitle != null && currentFrame!.pageTitle.isNotEmpty) ...[
+            const SizedBox(width: 12),
+            Expanded(
+              child: Text(
+                currentFrame.pageTitle,
+                style: TextStyle(
+                  fontSize: 14.5,
+                  fontWeight: FontWeight.bold,
+                  color: theme.colorScheme.onSurface,
+                ),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+          ],
+        ],
+      ),
     );
-  }
-
-  /// 响应式主视口：全幅自适应展示，由左侧统一多端导航条驱动
-  Widget _buildResponsiveViewport() {
-    return _buildHomePortal();
   }
 
   Widget _buildHomePortal() {
@@ -1177,15 +1887,36 @@ setResult(d);
       return hasTitle || hasDesc || hasImg;
     }).toList();
 
+    final canPopStack = _pageStack.length > 1;
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+
     if (displayItems.isEmpty && !_isLoading) {
+      if (canPopStack) {
+        return Column(
+          children: [
+            _buildStackNavHeader(currentFrame: currentFrame, theme: theme, isDark: isDark),
+            Expanded(child: _buildEmptyPortalState()),
+          ],
+        );
+      }
       return _buildEmptyPortalState();
     }
 
     // 网页型应用生态沉浸秒开
     final isSingleWebview = displayItems.length == 1 && displayItems.first.colType == ArticleColType.x5WebviewSingle;
-    final isFloatWebview = displayItems.any((it) => it.colType == ArticleColType.x5WebviewSingle && (it.desc?.contains('float') ?? false));
-    if ((isSingleWebview || isFloatWebview) && (displayItems.first.url ?? '').trim().startsWith('http')) {
-      final webItem = isSingleWebview ? displayItems.first : displayItems.firstWhere((it) => it.colType == ArticleColType.x5WebviewSingle);
+    final isFloatWebview = displayItems.any((it) =>
+        it.colType == ArticleColType.x5WebviewSingle &&
+        it.desc != null &&
+        (it.desc!.contains('float') ||
+            it.desc!.contains('100%') ||
+            it.desc!.contains('screen') ||
+            it.desc!.contains('flex') ||
+            it.desc!.contains('full')));
+    final webItem = isSingleWebview
+        ? displayItems.first
+        : displayItems.cast<RuleItem?>().firstWhere((it) => it?.colType == ArticleColType.x5WebviewSingle, orElse: () => null);
+    if ((isSingleWebview || isFloatWebview) && webItem != null && (webItem.url ?? '').trim().startsWith('http')) {
       return HikerEmbeddedWebview(
         url: (webItem.url ?? '').trim(),
         ruleTitle: _currentRule?.title ?? webItem.title,
@@ -1198,23 +1929,25 @@ setResult(d);
 
     final isExpanded = DeviceProfile.isExpanded(context);
     final isTv = DeviceProfile.isTv(context);
-    final theme = Theme.of(context);
-    final isDark = theme.brightness == Brightness.dark;
     final filterDimensions = _currentRuleFilterDimensions;
     final filterOptions = _currentRuleFilterOptions;
     final isHomeEntry = currentFrame?.entry == 'home';
 
+    final hasCustomInput = displayItems.any((it) => it.colType == ArticleColType.input);
+    final hasCustomButtons = displayItems.any((it) => it.colType == ArticleColType.scrollButton);
+
     return Column(
       children: [
-        // 跨端秒级播放接力横幅
-        _buildHandoffBanner(context),
+        // 沉浸式页内返回按钮（全端统一替代顶栏面包屑与冗余操作区）
+        if (canPopStack)
+          _buildStackNavHeader(currentFrame: currentFrame, theme: theme, isDark: isDark),
 
         // 安全风控过盾与人机验证智能横幅
         if (_buildShieldBanner(context, displayItems) != null)
           _buildShieldBanner(context, displayItems)!,
 
-        // 100% 对齐 PC 端截图中部原生大搜索输入框 (搜索 + 放大镜按钮)
-        if (isHomeEntry)
+        // 智能互斥：当规则页面自身已声明 input 搜索框时，不重复渲染外层原生输入框
+        if (isHomeEntry && !hasCustomInput)
           Container(
             margin: const EdgeInsets.fromLTRB(14, 8, 14, 6),
             height: 42,
@@ -1227,36 +1960,71 @@ setResult(d);
                 color: isDark ? Colors.white.withOpacity(0.08) : Colors.black.withOpacity(0.06),
               ),
             ),
-            padding: const EdgeInsets.only(left: 16, right: 3),
+            padding: EdgeInsets.only(
+              left: (DeviceProfile.isCompact(context) && !DeviceProfile.isTv(context)) ? 6 : 16,
+              right: 3,
+            ),
             child: Row(
               children: [
+                // 手机紧凑屏专属：搜索框左侧集成负一屏快捷呼出入口 (触控直达，无需 PC 标题栏)
+                if (DeviceProfile.isCompact(context) && !DeviceProfile.isTv(context)) ...[
+                  IconButton(
+                    icon: Icon(
+                      Icons.dashboard_customize_rounded,
+                      size: 19,
+                      color: theme.colorScheme.primary,
+                    ),
+                    tooltip: '负一屏 · 小程序列表',
+                    padding: EdgeInsets.zero,
+                    constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+                    onPressed: _openMinusOnePanel,
+                  ),
+                  const SizedBox(width: 2),
+                ],
                 Expanded(
                   child: TextField(
                     controller: _homeSearchController,
                     style: const TextStyle(fontSize: 13.5),
                     decoration: InputDecoration(
-                      hintText: '搜索',
+                      hintText: '在「${_currentRule?.title ?? "当前规则"}」中搜索...',
                       hintStyle: TextStyle(fontSize: 13, color: Theme.of(context).hintColor),
+                      filled: false,
                       border: InputBorder.none,
+                      enabledBorder: InputBorder.none,
+                      focusedBorder: InputBorder.none,
                       isDense: true,
                       contentPadding: EdgeInsets.zero,
                     ),
+                    onChanged: (_) => setState(() {}),
                     onSubmitted: _forwardToSearch,
                   ),
                 ),
-                GestureDetector(
-                  onTap: () => _forwardToSearch(_homeSearchController.text),
-                  child: Container(
-                    width: 36,
-                    height: 36,
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      color: isDark ? Colors.white.withOpacity(0.9) : const Color(0xFF1E293B),
-                    ),
-                    child: Icon(
-                      Icons.search_rounded,
-                      size: 20,
-                      color: isDark ? Colors.black87 : Colors.white,
+                if (_homeSearchController.text.isNotEmpty)
+                  IconButton(
+                    icon: Icon(Icons.close_rounded, size: 17, color: theme.hintColor),
+                    visualDensity: VisualDensity.compact,
+                    constraints: const BoxConstraints(minWidth: 30, minHeight: 30),
+                    padding: EdgeInsets.zero,
+                    tooltip: '清空',
+                    onPressed: () {
+                      _homeSearchController.clear();
+                      setState(() {});
+                    },
+                  ),
+                Material(
+                  color: isDark ? Colors.white.withOpacity(0.92) : const Color(0xFF1E293B),
+                  shape: const CircleBorder(),
+                  clipBehavior: Clip.antiAlias,
+                  child: InkWell(
+                    onTap: () => _forwardToSearch(_homeSearchController.text),
+                    child: SizedBox(
+                      width: 36,
+                      height: 36,
+                      child: Icon(
+                        Icons.search_rounded,
+                        size: 20,
+                        color: isDark ? Colors.black87 : Colors.white,
+                      ),
                     ),
                   ),
                 ),
@@ -1264,14 +2032,14 @@ setResult(d);
             ),
           ),
 
-        // 只有当前规则明确声明了 class_name / class_url 分类时才动态渲染分类栏
-        if (isHomeEntry && filterDimensions.length > 1)
+        // 智能互斥：只有当前规则声明了分类且规则自身未生成 scroll_button 控件时才渲染外层分类栏
+        if (isHomeEntry && !hasCustomButtons && filterDimensions.length > 1)
           DynamicFilterBar(
             dimensions: filterDimensions,
             initialValues: _selectedFilterMap,
             onFilterChanged: _onMultiFilterChanged,
           )
-        else if (isHomeEntry && filterOptions.isNotEmpty)
+        else if (isHomeEntry && !hasCustomButtons && filterOptions.isNotEmpty)
           FilterBar(
             options: filterOptions,
             selectedValue: _selectedFilterValue,
@@ -1296,51 +2064,56 @@ setResult(d);
                         child: Center(
                           child: ConstrainedBox(
                             constraints: BoxConstraints(
-                              maxWidth: isTv ? 1400 : (isExpanded ? 1100 : double.infinity),
+                              maxWidth: isTv ? 1680 : double.infinity,
                             ),
-                            child: Column(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                StaggeredGrid.count(
-                                  crossAxisCount: 60,
-                                  mainAxisSpacing: isTv ? 16 : 8,
-                                  crossAxisSpacing: isTv ? 16 : 8,
-                                  children: ColTypeResolver.buildFlowTiles(
-                                    context: context,
-                                    items: displayItems,
-                                    onItemTap: _handleItemTap,
-                                    onPlayMedia: (streamUrl) => _handlePlayMedia(streamUrl, ''),
-                                    onLongPress: _showItemContextMenu,
-                                  ),
-                                ),
-                                if (_isLoadingMore)
-                                  Padding(
-                                    padding: const EdgeInsets.symmetric(vertical: 18),
-                                    child: Center(
-                                      child: Row(
-                                        mainAxisSize: MainAxisSize.min,
-                                        children: [
-                                          SizedBox(
-                                            width: 16,
-                                            height: 16,
-                                            child: CircularProgressIndicator(
-                                              strokeWidth: 2,
-                                              valueColor: AlwaysStoppedAnimation(theme.colorScheme.primary),
-                                            ),
-                                          ),
-                                          const SizedBox(width: 10),
-                                          Text(
-                                            '正在加载更多...',
-                                            style: TextStyle(
-                                              fontSize: 12.5,
-                                              color: theme.hintColor,
-                                            ),
-                                          ),
-                                        ],
+                            child: LayoutBuilder(
+                              builder: (ctx, constraints) {
+                                return Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    StaggeredGrid.count(
+                                      crossAxisCount: ColTypeResolver.gridCrossAxisCount,
+                                      mainAxisSpacing: isTv ? 16 : 8,
+                                      crossAxisSpacing: isTv ? 16 : 8,
+                                      children: ColTypeResolver.buildFlowTiles(
+                                        context: context,
+                                        items: displayItems,
+                                        availableWidth: constraints.maxWidth,
+                                        onItemTap: _handleItemTap,
+                                        onPlayMedia: (streamUrl) => _handlePlayMedia(streamUrl, ''),
+                                        onLongPress: _showItemContextMenu,
                                       ),
                                     ),
-                                  ),
-                              ],
+                                    if (_isLoadingMore)
+                                      Padding(
+                                        padding: const EdgeInsets.symmetric(vertical: 18),
+                                        child: Center(
+                                          child: Row(
+                                            mainAxisSize: MainAxisSize.min,
+                                            children: [
+                                              SizedBox(
+                                                width: 16,
+                                                height: 16,
+                                                child: CircularProgressIndicator(
+                                                  strokeWidth: 2,
+                                                  valueColor: AlwaysStoppedAnimation(theme.colorScheme.primary),
+                                                ),
+                                              ),
+                                              const SizedBox(width: 10),
+                                              Text(
+                                                '正在加载更多...',
+                                                style: TextStyle(
+                                                  fontSize: 12.5,
+                                                  color: theme.hintColor,
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                        ),
+                                      ),
+                                  ],
+                                );
+                              },
                             ),
                           ),
                         ),
@@ -1407,6 +2180,20 @@ setResult(d);
           });
         }
       },
+      onReplaceSingleItem: (oldItem, newItem) {
+        if (mounted && _pageStack.isNotEmpty) {
+          final currentItems = List<RuleItem>.from(_pageStack.last.items);
+          final idx = currentItems.indexWhere(
+            (it) => identical(it, oldItem) || (it.title == oldItem.title && it.url == oldItem.url),
+          );
+          if (idx != -1) {
+            currentItems[idx] = newItem;
+            setState(() {
+              _pageStack[_pageStack.length - 1] = _pageStack.last.copyWith(items: currentItems);
+            });
+          }
+        }
+      },
       onUiAction: (action) {
         if (mounted && _pageStack.isNotEmpty) {
           final updated = HikerUiActions.applyActions(_pageStack.last.items, [action]);
@@ -1416,8 +2203,8 @@ setResult(d);
         }
       },
       // 核心对齐：子页面与二级详情直接在当前主视口原地转发！
-      onForwardSubpage: (it, path, targetUrl) => _forwardToSubpage(it, path, targetUrl),
-      onForwardDetail: (it, targetUrl) => _forwardToDetail(it, targetUrl),
+      onForwardSubpage: (it, path, targetUrl, {inlineRule}) => _forwardToSubpage(it, path, targetUrl, inlineRule: inlineRule),
+      onForwardDetail: (it, targetUrl, {inlineRule}) => _forwardToDetail(it, targetUrl, inlineRule: inlineRule),
       onSwitchRule: (ruleTitle, category) async {
         final target = await AppDatabase.instance.getRuleByTitle(ruleTitle);
         if (target != null && mounted) {
@@ -1435,6 +2222,9 @@ setResult(d);
         final displayTitle = (seriesTitle.isNotEmpty && cleanEp.isNotEmpty && !cleanEp.contains(seriesTitle))
             ? '$seriesTitle - $cleanEp'
             : (cleanEp.isNotEmpty ? cleanEp : (seriesTitle.isNotEmpty ? seriesTitle : '正在播放'));
+        final playlist = topFrame != null
+            ? EpisodeCluster.buildPlayerPlaylist(topFrame.items, item)
+            : (episodes: const <Map<String, String>>[], initialIndex: 0);
         Navigator.of(context).pushNamed(
           '/player',
           arguments: {
@@ -1442,6 +2232,8 @@ setResult(d);
             'title': displayTitle,
             'ruleTitle': _currentRule?.title,
             'detailUrl': isDetailFrame ? topFrame!.targetUrl : item.url,
+            if (playlist.episodes.isNotEmpty) 'episodes': playlist.episodes,
+            if (playlist.episodes.isNotEmpty) 'initialEpisodeIndex': playlist.initialIndex,
           },
         );
       },
@@ -1538,6 +2330,11 @@ setResult(d);
               alignment: WrapAlignment.center,
               children: [
                 FilledButton.icon(
+                  onPressed: () => _executeCurrentRule(forceRefresh: true),
+                  icon: const Icon(Icons.refresh_rounded, size: 18),
+                  label: const Text('重新加载'),
+                ),
+                OutlinedButton.icon(
                   onPressed: () {
                     Navigator.of(context).push(
                       MaterialPageRoute(builder: (_) => const MarketPage()),
@@ -1553,10 +2350,10 @@ setResult(d);
                 ),
                 TextButton.icon(
                   onPressed: () {
-                    setState(() => _currentNavIndex = 4);
+                    setState(() => _currentNavIndex = 3);
                   },
-                  icon: const Icon(Icons.sync_rounded, size: 18),
-                  label: const Text('多端同步'),
+                  icon: const Icon(Icons.settings_rounded, size: 18),
+                  label: const Text('设置'),
                 ),
               ],
             ),
@@ -1683,7 +2480,16 @@ setResult(d);
                       label: const Text('规则管理'),
                       onPressed: () {
                         Navigator.of(ctx).pop();
-                        setState(() => _currentNavIndex = 3);
+                        Navigator.of(context).push(
+                          MaterialPageRoute(
+                            builder: (_) => RulesManagerPage(
+                              onRuleSelected: (rule) {
+                                Navigator.of(context).pop();
+                                _switchRule(rule);
+                              },
+                            ),
+                          ),
+                        );
                       },
                     ),
                   ],
@@ -1778,107 +2584,6 @@ setResult(d);
     );
   }
 
-  Widget _buildHandoffBanner(BuildContext context) {
-    final pointer = CloudHandoffService.instance.activePointer;
-    if (pointer == null) return const SizedBox.shrink();
-
-    final theme = Theme.of(context);
-
-    return Container(
-      margin: const EdgeInsets.fromLTRB(14, 6, 14, 6),
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-      decoration: BoxDecoration(
-        gradient: LinearGradient(
-          colors: [
-            theme.colorScheme.primary.withOpacity(0.16),
-            theme.colorScheme.surfaceVariant.withOpacity(0.4),
-          ],
-        ),
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(
-          color: theme.colorScheme.primary.withOpacity(0.3),
-        ),
-      ),
-      child: Row(
-        children: [
-          Icon(
-            Icons.phonelink_ring_rounded,
-            color: theme.colorScheme.primary,
-            size: 24,
-          ),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Row(
-                  children: [
-                    Text(
-                      '跨端接力 · 来自${pointer.deviceName}',
-                      style: TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.bold,
-                        color: theme.colorScheme.primary,
-                      ),
-                    ),
-                    const SizedBox(width: 6),
-                    Text(
-                      pointer.progressFormatted,
-                      style: TextStyle(
-                        fontSize: 11,
-                        color: theme.textTheme.bodySmall?.color?.withOpacity(0.7),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 2),
-                Text(
-                  '${pointer.seriesTitle} ${pointer.episodeTitle}',
-                  style: const TextStyle(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w600,
-                  ),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(width: 8),
-          FilledButton.icon(
-            style: FilledButton.styleFrom(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-              visualDensity: VisualDensity.compact,
-            ),
-            icon: const Icon(Icons.play_arrow_rounded, size: 16),
-            label: const Text('接力续播'),
-            onPressed: () {
-              Navigator.of(context).pushNamed(
-                '/player',
-                arguments: {
-                  'videoUrl': pointer.videoUrl,
-                  'title': '${pointer.seriesTitle} - ${pointer.episodeTitle}',
-                  'ruleTitle': pointer.ruleTitle,
-                  'detailUrl': pointer.detailUrl,
-                },
-              );
-            },
-          ),
-          const SizedBox(width: 4),
-          IconButton(
-            icon: const Icon(Icons.close_rounded, size: 18),
-            visualDensity: VisualDensity.compact,
-            tooltip: '关闭提示',
-            onPressed: () {
-              CloudHandoffService.instance.dismissPointer();
-            },
-          ),
-        ],
-      ),
-    );
-  }
-
   /// 安全风控过盾与人机验证智能横幅
   Widget? _buildShieldBanner(BuildContext context, List<RuleItem> items) {
     if (items.isEmpty) return null;
@@ -1948,9 +2653,24 @@ setResult(d);
             label: const Text('过盾验证', style: TextStyle(fontSize: 11.5)),
             onPressed: () {
               if (_currentRule != null) {
+                // 优先取条目中携带的实际验证地址，其次取引擎嗅探到的验证地址，最后回退至规则提取的 HTTP 地址
+                String targetUrl = shieldItem.extra['captchaUrl']?.toString() ??
+                    _jsEngine?.detectedCaptchaUrl ??
+                    '';
+                if (targetUrl.isEmpty) {
+                  if (_currentRule!.url.startsWith('http')) {
+                    targetUrl = _currentRule!.url;
+                  } else {
+                    final reg = RegExp(r'https?://[^\s/$.?#].[^\s]*');
+                    final match = reg.firstMatch(_currentRule!.sourceJson ?? '') ??
+                        reg.firstMatch(_currentRule!.classUrl ?? '') ??
+                        reg.firstMatch(_currentRule!.findRule ?? '');
+                    if (match != null) targetUrl = match.group(0)!;
+                  }
+                }
                 HikerBrowserService.instance.openCaptchaModal(
                   context,
-                  url: _currentRule!.url.startsWith('http') ? _currentRule!.url : '',
+                  url: targetUrl,
                   ruleTitle: _currentRule!.title,
                   onVerified: () => _executeCurrentRule(forceRefresh: true),
                 );
@@ -1958,6 +2678,232 @@ setResult(d);
             },
           ),
         ],
+      ),
+    );
+  }
+}
+
+/// 跨设备播放接力活动浮窗 (支持5秒无操作自动消失、进出平滑动效与触摸保持保护)
+class _HandoffBannerWidget extends StatefulWidget {
+  final HandoffPointer pointer;
+  final VoidCallback onDismiss;
+  final VoidCallback onPlay;
+
+  const _HandoffBannerWidget({
+    Key? key,
+    required this.pointer,
+    required this.onDismiss,
+    required this.onPlay,
+  }) : super(key: key);
+
+  @override
+  State<_HandoffBannerWidget> createState() => _HandoffBannerWidgetState();
+}
+
+class _HandoffBannerWidgetState extends State<_HandoffBannerWidget>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _controller;
+  late final Animation<double> _fadeAnimation;
+  late final Animation<Offset> _slideAnimation;
+  Timer? _autoDismissTimer;
+  bool _isDismissing = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 240),
+    );
+    _fadeAnimation = CurvedAnimation(
+      parent: _controller,
+      curve: Curves.easeOutCubic,
+      reverseCurve: Curves.easeInCubic,
+    );
+    _slideAnimation = Tween<Offset>(
+      begin: const Offset(0, 0.12),
+      end: Offset.zero,
+    ).animate(CurvedAnimation(
+      parent: _controller,
+      curve: Curves.easeOutCubic,
+      reverseCurve: Curves.easeInCubic,
+    ));
+
+    _controller.forward();
+    _startTimer();
+  }
+
+  void _startTimer() {
+    _autoDismissTimer?.cancel();
+    _autoDismissTimer = Timer(const Duration(seconds: 5), () {
+      _triggerDismiss();
+    });
+  }
+
+  void _pauseTimer() {
+    _autoDismissTimer?.cancel();
+  }
+
+  void _resumeTimer() {
+    if (!_isDismissing) {
+      _startTimer();
+    }
+  }
+
+  Future<void> _triggerDismiss() async {
+    if (_isDismissing || !mounted) return;
+    _isDismissing = true;
+    _autoDismissTimer?.cancel();
+    try {
+      await _controller.reverse();
+    } catch (_) {}
+    if (mounted) {
+      widget.onDismiss();
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant _HandoffBannerWidget oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.pointer.updatedAt != widget.pointer.updatedAt ||
+        oldWidget.pointer.videoUrl != widget.pointer.videoUrl) {
+      _isDismissing = false;
+      _controller.forward();
+      _startTimer();
+    }
+  }
+
+  @override
+  void dispose() {
+    _autoDismissTimer?.cancel();
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final pointer = widget.pointer;
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    final screenW = MediaQuery.of(context).size.width;
+    final cardWidth = math.min(340.0, math.max(260.0, screenW - 32));
+
+    return MouseRegion(
+      onEnter: (_) => _pauseTimer(),
+      onExit: (_) => _resumeTimer(),
+      child: Listener(
+        onPointerDown: (_) => _pauseTimer(),
+        onPointerUp: (_) => _resumeTimer(),
+        child: FadeTransition(
+          opacity: _fadeAnimation,
+          child: SlideTransition(
+            position: _slideAnimation,
+            child: Material(
+              elevation: 10,
+              shadowColor: Colors.black.withOpacity(0.22),
+              borderRadius: BorderRadius.circular(16),
+              color: isDark ? theme.colorScheme.surfaceContainerHigh : theme.colorScheme.surface,
+              child: Container(
+                width: cardWidth,
+                constraints: const BoxConstraints(minWidth: 240, maxWidth: 360),
+                padding: const EdgeInsets.fromLTRB(14, 12, 12, 12),
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(16),
+                  border: Border.all(
+                    color: theme.colorScheme.primary.withOpacity(0.28),
+                    width: 0.9,
+                  ),
+                  gradient: LinearGradient(
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                    colors: [
+                      theme.colorScheme.primary.withOpacity(isDark ? 0.14 : 0.08),
+                      Colors.transparent,
+                    ],
+                  ),
+                ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Icon(
+                          Icons.phonelink_ring_rounded,
+                          color: theme.colorScheme.primary,
+                          size: 18,
+                        ),
+                        const SizedBox(width: 6),
+                        Expanded(
+                          child: Text(
+                            '跨端接力 · 来自${pointer.deviceName}',
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.bold,
+                              color: theme.colorScheme.primary,
+                            ),
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                        Text(
+                          pointer.progressFormatted,
+                          style: TextStyle(
+                            fontSize: 11,
+                            color: theme.textTheme.bodySmall?.color?.withOpacity(0.75),
+                          ),
+                        ),
+                        const SizedBox(width: 4),
+                        InkWell(
+                          borderRadius: BorderRadius.circular(12),
+                          onTap: () {
+                            _triggerDismiss();
+                          },
+                          child: Padding(
+                            padding: const EdgeInsets.all(2),
+                            child: Icon(
+                              Icons.close_rounded,
+                              size: 16,
+                              color: theme.hintColor,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 6),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            '${pointer.seriesTitle} ${pointer.episodeTitle}'.trim(),
+                            style: const TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w600,
+                            ),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        FilledButton.icon(
+                          style: FilledButton.styleFrom(
+                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                            visualDensity: VisualDensity.compact,
+                          ),
+                          icon: const Icon(Icons.play_arrow_rounded, size: 15),
+                          label: const Text('接力续播', style: TextStyle(fontSize: 12)),
+                          onPressed: () {
+                            _triggerDismiss();
+                            widget.onPlay();
+                          },
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
       ),
     );
   }

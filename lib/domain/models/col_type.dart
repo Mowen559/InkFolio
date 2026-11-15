@@ -53,6 +53,7 @@ enum ArticleColType {
   icon5NoCrop('icon_5_no_crop', 12),
 
   // --- 特殊类 ---
+  bannerCarousel('banner_carousel', 60),
   avatar('avatar', 60),
   textIcon('text_icon', 60),
   scrollButton('scroll_button', 60),
@@ -93,11 +94,14 @@ enum ArticleColType {
 
     // 2. 常见海阔视界别名与历史变体归一化
     switch (normalized) {
+      // 轮播组件
+      case 'banner':
+      case 'banner_carousel':
+        return ArticleColType.bannerCarousel;
+
       // card_pic 系列别名
       case 'card_pic_1':
       case 'pic_1_card':
-      case 'banner':
-      case 'banner_carousel':
         return ArticleColType.cardPic1;
       case 'card_pic_2':
         return ArticleColType.cardPic2;

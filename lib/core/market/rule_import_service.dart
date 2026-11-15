@@ -3,6 +3,7 @@ import 'package:flutter/foundation.dart';
 import '../network/http_client.dart';
 import '../database/app_database.dart';
 import '../../domain/models/rule.dart';
+import '../engine/js_engine.dart';
 
 /// 规则导入处理结果
 class RuleImportResult {
@@ -41,6 +42,11 @@ class RuleImportService {
     final text = rawInput.trim();
     if (text.isEmpty) {
       return RuleImportResult(success: false, message: '输入内容为空');
+    }
+
+    // 0. 优先探测规则扩展接口口令 (@import= 钩子，例如 聚阅接口、云盘君搜索引擎等)
+    if (text.contains('@import=')) {
+      return await _handleRuleInterfaceImport(text);
     }
 
     try {
@@ -329,5 +335,217 @@ class RuleImportService {
         return null;
       }
     }
+  }
+
+  /// 处理海阔视界子接口扩展口令（@import= 钩子，例如 聚阅接口、云盘君搜索引擎等）
+  Future<RuleImportResult> _handleRuleInterfaceImport(String text) async {
+    try {
+      final importMatch = RegExp(r'^(.*?)@import=\s*(?:(?:\.|\*|#)?js:\s*)?(.*)$', dotAll: true).firstMatch(text);
+      if (importMatch == null) {
+        return RuleImportResult(success: false, message: '未能识别 @import= 接口口令指令');
+      }
+
+      final contentPart = importMatch.group(1)!.trim();
+      final importCodeRaw = importMatch.group(2)!.trim();
+      final importCode = HikerJsEngine.cleanJsCodePrefix(importCodeRaw);
+
+      // 1. 精准提取母体小程序名称
+      String targetRule = '';
+      final ruleMatch = RegExp(r'''[?&]rule=(?:['"]\s*\+\s*['"]?|['"]?)([^'"&;\s()]+)['"]?''').firstMatch(importCode);
+      if (ruleMatch != null && ruleMatch.group(1) != null) {
+        try {
+          targetRule = Uri.decodeComponent(ruleMatch.group(1)!.trim());
+        } catch (_) {
+          targetRule = ruleMatch.group(1)!.trim();
+        }
+      }
+      if (targetRule.isEmpty && contentPart.isNotEmpty) {
+        final cpMatch = RegExp(r'(?:云口令[：:]|母体[：:]|小程序[：:])?([a-zA-Z0-9_\u4e00-\u9fa5\.\·]{1,25})接口').firstMatch(contentPart);
+        if (cpMatch != null) {
+          targetRule = cpMatch.group(1)!.trim();
+        }
+      }
+
+      if (targetRule.isEmpty) {
+        return RuleImportResult(success: false, message: '未能从口令中提取到有效的母体小程序名称');
+      }
+
+      // 2. 提取人类可读的子源标题与条数
+      String title = '$targetRule扩展接口';
+      final countMatch = RegExp(r'(?:共|包含)?(?:[「\[\(（])?(\d+)(?:[」\]\)）])?条').firstMatch(contentPart);
+      final countBadge = countMatch != null ? ' (${countMatch.group(1)}条)' : '';
+      String titleCandidate = contentPart.split(RegExp(r'[,，;；\s\r\n]+\$'))[0].trim();
+      titleCandidate = titleCandidate
+          .replaceAll(RegExp(r'\$[a-zA-Z0-9_\u4e00-\u9fa5\.\/]+\$b?'), '')
+          .replaceAll(RegExp(r'\$[a-zA-Z0-9+/=_-]{4,}'), '')
+          .replaceAll(RegExp(r'https?:\/\/[^\s]+'), '')
+          .replaceAll(RegExp(r'复制(?:整条)?口令(?:打开(?:软件|海阔视界|app))?(?:就会|即可)?(?:自动)?导入'), '')
+          .replaceAll(RegExp(r'[，,。！!；;\s]+共[「\[\(（]?\d+[」\]\)）]?条'), '')
+          .replaceAll(RegExp(r'^[，,。！!；;:\s]+|[，,。！!；;:\s]+$'), '')
+          .trim();
+      if (titleCandidate.isNotEmpty) {
+        title = titleCandidate + countBadge;
+      }
+
+      // 3. 校验母体小程序是否存在
+      final allRules = await AppDatabase.instance.getAllRules();
+      HikerRule? motherRule;
+      for (final r in allRules) {
+        if (r.title == targetRule || r.title.contains(targetRule) || targetRule.contains(r.title)) {
+          motherRule = r;
+          break;
+        }
+      }
+
+      if (motherRule == null) {
+        return RuleImportResult(
+          success: false,
+          message: '此接口依赖母体小程序「$targetRule」，请先在规则管理中导入「$targetRule」母体小程序后再导入此接口。',
+        );
+      }
+
+      // 4. 执行母体入库逻辑 (双轨机制：云盘君简专属直通快速入库 + 通用母体沙箱执行)
+      bool handledDirect = false;
+      String directMessage = '';
+
+      if (contentPart.contains('\$') && contentPart.contains('b')) {
+        final passParts = contentPart.split('\$');
+        if (passParts.length >= 3) {
+          final cloudUrl = passParts[1].trim();
+          final type = passParts[2].trim();
+          if (type == 'b') {
+            final rawB64 = await _fetchCloudPasteRaw(cloudUrl);
+            if (rawB64.isNotEmpty) {
+              final decodedStr = _safeDecodeBase64(rawB64);
+              if (decodedStr != null && decodedStr.isNotEmpty) {
+                try {
+                  final decodedJson = jsonDecode(decodedStr);
+                  if (decodedJson is List) {
+                    final savePath = 'hiker://files/rules/LoyDgIk/aliSimpleRules.json';
+                    List<dynamic> existingRules = [];
+                    final existingStr = await AppDatabase.instance.getVar('${motherRule.title}@$savePath');
+                    if (existingStr != null && existingStr.isNotEmpty) {
+                      try {
+                        final parsedExisting = jsonDecode(existingStr);
+                        if (parsedExisting is List) existingRules = parsedExisting;
+                      } catch (_) {}
+                    }
+
+                    int newCount = 0;
+                    for (final item in decodedJson) {
+                      if (item is Map) {
+                        final idx = existingRules.indexWhere((e) => e is Map && e['name'] == item['name']);
+                        if (idx >= 0) {
+                          existingRules[idx] = Map<String, dynamic>.from(existingRules[idx])..addAll(Map<String, dynamic>.from(item));
+                        } else {
+                          newCount++;
+                          existingRules.add(item);
+                        }
+                      }
+                    }
+
+                    final newContent = jsonEncode(existingRules);
+                    await AppDatabase.instance.putVar('${motherRule.title}@$savePath', newContent);
+                    await AppDatabase.instance.putVar('${motherRule.title}@aliSimpleRules', newContent);
+
+                    handledDirect = true;
+                    directMessage = '成功导入「$title」到母体「${motherRule.title}」！新增：$newCount，覆盖更新：${decodedJson.length - newCount}';
+                  }
+                } catch (e) {
+                  debugPrint('[RuleImportService] 云盘君简直通入库解析异常: $e');
+                }
+              }
+            }
+          }
+        }
+      }
+
+      if (!handledDirect) {
+        final engine = HikerJsEngine(rule: motherRule);
+        await engine.initSandbox(
+          currentUrl: 'hiker://page/import?rule=${Uri.encodeComponent(motherRule.title)}',
+          input: contentPart,
+          page: 1,
+        );
+
+        String execCode = '';
+        final importPageRule = engine.getSubPageRule('import');
+        if (importPageRule != null && importPageRule.isNotEmpty) {
+          final safePass = jsonEncode(contentPart);
+          execCode = 'js:(function() { var fn = (function() { $importPageRule\n; return \$.exports; })(); if (typeof fn === "function") { return fn($safePass); } })();';
+        } else if (importCode.isNotEmpty) {
+          execCode = 'js:$importCode';
+        }
+
+        if (execCode.isNotEmpty) {
+          await engine.executeCode(execCode);
+        }
+        directMessage = '成功导入「$title」到母体小程序「${motherRule.title}」';
+      }
+
+      // 通知全局刷新
+      changeNotifier.notifyRuleChanged();
+
+      return RuleImportResult(
+        success: true,
+        rules: [motherRule],
+        message: directMessage,
+      );
+    } catch (e) {
+      debugPrint('[RuleImportService] 子接口扩展导入异常: $e');
+      return RuleImportResult(
+        success: false,
+        message: '接口导入失败: $e',
+      );
+    }
+  }
+
+  /// 提取云剪贴板原始 Base64 文本 (不预先解包)
+  Future<String> _fetchCloudPasteRaw(String input) async {
+    final text = input.trim();
+    // 1. cmd.im (云5oooole)
+    final m5 = RegExp(r'(?:https?:\/\/(?:www\.)?cmd\.im\/|云5[o0]+le\/)([a-zA-Z0-9_\-\/]+)', caseSensitive: false).firstMatch(text);
+    if (m5 != null) {
+      final codeId = m5.group(1)!.split('/').where((s) => s.isNotEmpty).last;
+      final html = await AppHttpClient.instance.fetchText('https://cmd.im/$codeId', timeoutMs: 12000);
+      if (html.isNotEmpty) {
+        final preMatch = RegExp(r'<pre[^>]*>([\s\S]*?)<\/pre>', caseSensitive: false).firstMatch(html);
+        return (preMatch != null ? preMatch.group(1)! : html).trim();
+      }
+    }
+
+    // 2. PasteMe (云6oooole)
+    final m6 = RegExp(r'(?:https?:\/\/pasteme(?:\.tyrantg\.com|\.cn|\.net)?\/|云6[o0]+le\/)([a-zA-Z0-9_\-\/@]+)', caseSensitive: false).firstMatch(text);
+    if (m6 != null) {
+      final codeParam = m6.group(1)!.split('/').where((s) => s.isNotEmpty).last;
+      final resp = await AppHttpClient.instance.fetchText('https://pasteme.tyrantg.com/api/getContent/$codeParam', timeoutMs: 12000);
+      if (resp.isNotEmpty) {
+        try {
+          final j = jsonDecode(resp);
+          if (j is Map && j['data'] != null) {
+            return j['data'].toString().trim();
+          }
+        } catch (_) {}
+      }
+    }
+
+    // 3. NetCut / TextDB (云2oooole)
+    final m2 = RegExp(r'(?:https?:\/\/(?:www\.)?(?:netcut\.cn|textdb\.online)\/|(?:https?:\/\/)?云2[o0]+le\/(?:apidb\/)?|apidb\/)([a-zA-Z0-9_\-]+)', caseSensitive: false).firstMatch(text);
+    if (m2 != null) {
+      final codeId = m2.group(1)!;
+      final tdb = await AppHttpClient.instance.fetchText('https://textdb.online/$codeId', timeoutMs: 12000);
+      if (tdb.length > 5) return tdb.trim();
+      final netcut = await AppHttpClient.instance.fetchText('https://netcut.cn/api/note/data/?note_id=$codeId', timeoutMs: 12000);
+      if (netcut.isNotEmpty) {
+        try {
+          final j = jsonDecode(netcut);
+          if (j is Map && j['data'] != null && j['data']['note_content'] != null) {
+            return j['data']['note_content'].toString().trim();
+          }
+        } catch (_) {}
+      }
+    }
+
+    return text;
   }
 }

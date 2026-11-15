@@ -10,8 +10,12 @@ class HikerHtmlParser {
     if (raw.startsWith('http://') || raw.startsWith('https://') || raw.startsWith('hiker://')) {
       return raw;
     }
+    if (raw.startsWith('//')) {
+      return 'https:$raw';
+    }
     if (baseUrl.isNotEmpty) {
-      final uri = Uri.tryParse(baseUrl);
+      final cleanBase = baseUrl.split(';')[0].trim();
+      final uri = Uri.tryParse(cleanBase);
       if (uri != null) {
         return uri.resolve(raw).toString();
       }
@@ -43,7 +47,11 @@ class HikerHtmlParser {
         if (query.toLowerCase() == 'body' && current?.localName?.toLowerCase() == 'body') {
           continue;
         }
-        current = current?.querySelector(query);
+        final next = current?.querySelector(query);
+        if (next == null && query.toLowerCase() == 'body') {
+          continue; // 容错：局部片段无独立 body 标签，自动将当前容器作为上下文继续匹配
+        }
+        current = next;
         if (current == null) return '';
       }
     }
@@ -85,7 +93,11 @@ class HikerHtmlParser {
         if (query.toLowerCase() == 'body' && current?.localName?.toLowerCase() == 'body') {
           continue;
         }
-        current = current?.querySelector(query);
+        final next = current?.querySelector(query);
+        if (next == null && query.toLowerCase() == 'body') {
+          continue; // 容错：局部片段无独立 body 标签，自动将当前容器作为上下文继续匹配
+        }
+        current = next;
         if (current == null) return [];
       }
     }

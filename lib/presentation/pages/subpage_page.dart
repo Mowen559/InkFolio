@@ -7,10 +7,12 @@ import '../../domain/models/col_type.dart';
 import '../../core/engine/js_engine.dart';
 import '../../core/engine/hiker_ui_actions.dart';
 import '../../core/database/app_database.dart';
+import '../../core/engine/episode_cluster.dart';
 import '../../core/router/hiker_action.dart';
 import '../../core/device/device_profile.dart';
 import '../components/col_type_resolver.dart';
 import '../components/hiker_embedded_webview.dart';
+import '../components/hiker_rich_text.dart';
 import 'player_page.dart';
 
 /// 海阔视界原生多端自适应子页面容器 (SubpagePage)
@@ -25,9 +27,9 @@ class SubpagePage extends StatefulWidget {
   final String subpagePath;
   final String? initialTitle;
   final String? targetUrl;
+  final String? inlineRule;
   final RuleItem? parentItem;
   final String? parentHtml;
-  final String? inlineRule;
 
   const SubpagePage({
     super.key,
@@ -35,9 +37,9 @@ class SubpagePage extends StatefulWidget {
     required this.subpagePath,
     this.initialTitle,
     this.targetUrl,
+    this.inlineRule,
     this.parentItem,
     this.parentHtml,
-    this.inlineRule,
   });
 
   @override
@@ -123,22 +125,34 @@ class _SubpagePageState extends State<SubpagePage> {
   Future<void> _executeSubpageRule({bool Function()? hasReceivedUiActionChecker}) async {
     try {
       final currentUrl = _activeUrl;
+      final pageParams = HikerActionDispatcher.extractPageParams(
+        widget.parentItem,
+        currentUrl,
+        _jsEngine!.pageParams.isNotEmpty ? _jsEngine!.pageParams : null,
+      );
 
       await _jsEngine!.initSandbox(
         currentUrl: currentUrl,
         page: 1,
         input: currentUrl,
         initialHtml: widget.parentHtml,
-        initialPageParams: _jsEngine!.pageParams,
+        initialPageParams: pageParams,
       );
 
-      // 1. 查找子页面配置 (优先支持动态内联代码 inlineRule)
+      // 1. 查找子页面配置（优先支持动态内联代码 inlineRule，次之支持纯净化路径与原路径双轨匹配）
       String code = '';
       if (widget.inlineRule != null && widget.inlineRule!.trim().isNotEmpty) {
         code = widget.inlineRule!.trim();
       }
 
-      final subPageInfo = code.isEmpty ? _jsEngine!.getSubPage(widget.subpagePath) : null;
+      final cleanPath = widget.subpagePath
+          .replaceFirst(RegExp(r'^hiker:\/\/page\/'), '')
+          .split('?')[0]
+          .split('#')[0]
+          .trim();
+      final subPageInfo = code.isEmpty
+          ? (_jsEngine!.getSubPage(cleanPath) ?? _jsEngine!.getSubPage(widget.subpagePath))
+          : null;
 
       if (subPageInfo != null) {
         if (subPageInfo['name'] != null && subPageInfo['name'].toString().isNotEmpty) {
@@ -149,7 +163,7 @@ class _SubpagePageState extends State<SubpagePage> {
       }
 
       if (code.isEmpty) {
-        code = _jsEngine!.getSubPageRule(widget.subpagePath) ?? '';
+        code = _jsEngine!.getSubPageRule(cleanPath) ?? _jsEngine!.getSubPageRule(widget.subpagePath) ?? '';
       }
 
       // 如果依然为空，尝试匹配模糊路径
@@ -158,7 +172,11 @@ class _SubpagePageState extends State<SubpagePage> {
           final pagesList = jsonDecode(widget.rule.pages!);
           if (pagesList is List) {
             for (final p in pagesList) {
-              if (p is Map && (p['path'] == widget.subpagePath || p['name'] == widget.subpagePath)) {
+              if (p is Map &&
+                  (p['path'] == cleanPath ||
+                      p['name'] == cleanPath ||
+                      p['path'] == widget.subpagePath ||
+                      p['name'] == widget.subpagePath)) {
                 code = p['rule']?.toString() ?? '';
                 _pageTitle = p['name']?.toString() ?? _pageTitle;
                 _subpageColType = p['col_type']?.toString() ?? _subpageColType;
@@ -170,11 +188,14 @@ class _SubpagePageState extends State<SubpagePage> {
       }
 
       if (code.isEmpty) {
-        throw Exception('未找到子页面 [${widget.subpagePath}] 的执行规则 (rule 为空)');
+        throw Exception('未找到子页面 [$cleanPath] 的执行规则 (rule 为空)');
       }
 
-      // 2. 在沙箱中执行该子页面专属代码
-      final resultItems = await _jsEngine!.executeCode(code);
+      // 2. 在沙箱中执行该子页面专属代码 (统一剥离 .js:、js:、*js: 等前缀)
+      final cleanCode = HikerJsEngine.cleanJsCodePrefix(code);
+      debugPrint('[SubpagePage] 执行子页面规则, code 长度: ${cleanCode.length}, 预览: ${cleanCode.length > 80 ? cleanCode.substring(0, 80) : cleanCode}');
+      final resultItems = await _jsEngine!.executeCode(cleanCode);
+      debugPrint('[SubpagePage] 子页面规则执行完成, 产出条目数: ${resultItems.length}');
 
       if (mounted) {
         setState(() {
@@ -200,7 +221,7 @@ class _SubpagePageState extends State<SubpagePage> {
     return Scaffold(
       appBar: AppBar(
         title: Text(
-          _pageTitle,
+          HikerRichText.getPlainText(_pageTitle),
           style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 18),
         ),
         actions: [
@@ -260,11 +281,19 @@ class _SubpagePageState extends State<SubpagePage> {
       );
     }
 
-    // 网页型子页面/小程序对齐：若返回单条 x5_webview_single 或声明 float，直接以沉浸式内嵌容器渲染
+    // 网页型子页面/小程序对齐：若返回单条 x5_webview_single 或未声明 list 列表排版的 float/100%/full，以沉浸式独立容器渲染
     final isSingleWebview = _items.length == 1 && _items.first.colType == ArticleColType.x5WebviewSingle;
-    final isFloatWebview = _items.any((it) => it.colType == ArticleColType.x5WebviewSingle && (it.desc?.contains('float') ?? false));
-    if ((isSingleWebview || isFloatWebview) && (_items.first.url ?? '').trim().startsWith('http')) {
-      final webItem = isSingleWebview ? _items.first : _items.firstWhere((it) => it.colType == ArticleColType.x5WebviewSingle);
+    final isFloatWebview = _items.any((it) =>
+        it.colType == ArticleColType.x5WebviewSingle &&
+        it.desc != null &&
+        !it.desc!.contains('list&&') &&
+        (it.desc!.contains('float') ||
+            it.desc!.contains('100%') ||
+            it.desc!.contains('full')));
+    final webItem = isSingleWebview
+        ? _items.first
+        : _items.cast<RuleItem?>().firstWhere((it) => it?.colType == ArticleColType.x5WebviewSingle, orElse: () => null);
+    if ((isSingleWebview || isFloatWebview) && webItem != null && (webItem.url ?? '').trim().startsWith('http')) {
       return HikerEmbeddedWebview(
         url: (webItem.url ?? '').trim(),
         ruleTitle: _pageTitle,
@@ -298,28 +327,33 @@ class _SubpagePageState extends State<SubpagePage> {
         child: Center(
           child: ConstrainedBox(
             constraints: BoxConstraints(
-              maxWidth: isTv ? 1400 : (isExpanded ? 1100 : double.infinity),
+              maxWidth: isTv ? 1680 : double.infinity,
             ),
-            child: StaggeredGrid.count(
-              crossAxisCount: 60,
-              mainAxisSpacing: 8,
-              crossAxisSpacing: 8,
-              children: ColTypeResolver.buildFlowTiles(
-                context: context,
-                items: _items,
-                onItemTap: _handleSubpageItemTap,
-                onPlayMedia: (streamUrl) {
-                  Navigator.of(context).push(
-                    MaterialPageRoute(
-                      builder: (_) => PlayerPage(
-                        videoUrl: streamUrl,
-                        title: _pageTitle,
-                        ruleTitle: widget.rule.title,
-                      ),
-                    ),
-                  );
-                },
-              ),
+            child: LayoutBuilder(
+              builder: (lbCtx, constraints) {
+                return StaggeredGrid.count(
+                  crossAxisCount: ColTypeResolver.gridCrossAxisCount,
+                  mainAxisSpacing: 8,
+                  crossAxisSpacing: 8,
+                  children: ColTypeResolver.buildFlowTiles(
+                    context: context,
+                    items: _items,
+                    availableWidth: constraints.maxWidth,
+                    onItemTap: _handleSubpageItemTap,
+                    onPlayMedia: (streamUrl) {
+                      Navigator.of(context).push(
+                        MaterialPageRoute(
+                          builder: (_) => PlayerPage(
+                            videoUrl: streamUrl,
+                            title: _pageTitle,
+                            ruleTitle: widget.rule.title,
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+                );
+              },
             ),
           ),
         ),
@@ -329,6 +363,27 @@ class _SubpagePageState extends State<SubpagePage> {
 
   void _handleSubpageItemTap(RuleItem item) {
     final targetUrl = (item.url ?? '').trim();
+
+    // 智能提交联动：在动态子页面 (如验证码输入页) 中，当用户按回车或点输入框右侧确认按钮时，
+    // 若输入框自身 URL 为空，则自动寻找页面中下一个具备有效操作的条目 (如 "验证（看不清点图片刷新）") 一键触发展开认证
+    if (item.colType == ArticleColType.input && (targetUrl == 'hiker://empty' || targetUrl.isEmpty)) {
+      final nextActionItem = _items.cast<RuleItem?>().firstWhere(
+        (it) {
+          if (it == null || it == item) return false;
+          final u = (it.url ?? '').trim();
+          if (u.isEmpty || u == 'hiker://empty') return false;
+          // 排除纯图片刷新
+          if (it.colType == ArticleColType.pic1Full || it.colType == ArticleColType.pic1Center) return false;
+          return u.contains('@lazyRule=') || u.contains('@rule=') || u.contains('toast://') || u.startsWith('http');
+        },
+        orElse: () => null,
+      );
+      if (nextActionItem != null) {
+        _handleSubpageItemTap(nextActionItem);
+        return;
+      }
+    }
+
     // 核心对齐：如果是针对当前子页面的分类切换或参数过滤，就地刷新，杜绝无限制压栈
     if (targetUrl.startsWith('hiker://page/${widget.subpagePath}')) {
       setState(() {
@@ -359,12 +414,17 @@ class _SubpagePageState extends State<SubpagePage> {
         }
       },
       onPlayVideo: (videoUrl, title) {
+        final fusedUrl = EpisodeCluster.resolveFusedVideoUrl(_items, item);
+        final playlist = EpisodeCluster.buildPlayerPlaylist(_items, item);
         Navigator.of(context).push(
           MaterialPageRoute(
             builder: (_) => PlayerPage(
-              videoUrl: videoUrl,
+              videoUrl: fusedUrl,
               title: title,
               ruleTitle: widget.rule.title,
+              detailUrl: _activeUrl,
+              episodes: playlist.episodes.isNotEmpty ? playlist.episodes : null,
+              initialEpisodeIndex: playlist.initialIndex,
             ),
           ),
         );

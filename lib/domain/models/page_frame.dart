@@ -21,6 +21,8 @@ class PageFrame {
   final double scrollOffset;
   final bool hasMore;
   final int pageIndex;
+  final Map<String, dynamic>? pageParams;
+  final String? inlineRule;
 
   const PageFrame({
     required this.sessionId,
@@ -37,6 +39,8 @@ class PageFrame {
     this.scrollOffset = 0.0,
     this.hasMore = true,
     this.pageIndex = 1,
+    this.pageParams,
+    this.inlineRule,
   });
 
   PageFrame copyWith({
@@ -54,6 +58,8 @@ class PageFrame {
     double? scrollOffset,
     bool? hasMore,
     int? pageIndex,
+    Map<String, dynamic>? pageParams,
+    String? inlineRule,
   }) {
     return PageFrame(
       sessionId: sessionId ?? this.sessionId,
@@ -70,6 +76,8 @@ class PageFrame {
       scrollOffset: scrollOffset ?? this.scrollOffset,
       hasMore: hasMore ?? this.hasMore,
       pageIndex: pageIndex ?? this.pageIndex,
+      pageParams: pageParams ?? this.pageParams,
+      inlineRule: inlineRule ?? this.inlineRule,
     );
   }
 }

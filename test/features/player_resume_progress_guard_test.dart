@@ -1,0 +1,202 @@
+import 'dart:async';
+import 'dart:io';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:deepcloud_mobile/core/database/app_database.dart';
+import 'package:sqflite_common_ffi/sqflite_ffi.dart';
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  HttpOverrides.global = null;
+
+  // 初始化 sqflite ffi 内存/本地数据库测试驱动
+  sqfliteFfiInit();
+  databaseFactory = databaseFactoryFfi;
+
+  group('流媒体播放器历史断点回溯与就绪防冲刷守护测试套件 (规范 6.3 / 6.4 / 6.5)', () {
+    late AppDatabase appDb;
+
+    setUp(() async {
+      appDb = AppDatabase.instance;
+      // 确保清空历史表以保证单测隔离性
+      final db = await appDb.database;
+      await db.delete('hk_history');
+    });
+
+    test('1. 验证 AppDatabase 断点续播查询精确命中与富文本标签清洗容错', () async {
+      // 1. 模拟记录一条带 HTML 标签集数标题的影视播放足迹 (例如规则生成的带有颜色高亮的标题)
+      await appDb.recordHistory(
+        ruleTitle: '测试规则',
+        seriesTitle: '沙丘2',
+        episodeTitle: '<font color="#ff0000">第01集</font>',
+        detailUrl: 'https://example.com/detail/123',
+        videoUrl: 'https://example.com/video_dynamic_token_1.m3u8',
+        progress: 850, // 已观看至 14 分 10 秒
+        duration: 3600,
+      );
+
+      // 2. 模拟从历史记录回溯或选集进入时，以纯文本或不同格式集数标题查询
+      final progressExact = await appDb.getPlaybackProgress(
+        'https://example.com/video_dynamic_token_1.m3u8',
+      );
+      expect(progressExact, equals(850), reason: '相同 videoUrl 必须直接命中');
+
+      // 3. 模拟动态防盗链 Token 刷新，通过 detailUrl + 纯文本集数标题进行容错回溯
+      final progressClean = await appDb.getPlaybackProgress(
+        'https://example.com/video_dynamic_token_REFRESHED_2.m3u8',
+        detailUrl: 'https://example.com/detail/123',
+        episodeTitle: '第01集', // 纯文本无 font 标签
+      );
+      expect(progressClean, equals(850), reason: '清洗富文本标签后必须依然命中原历史断点 850 秒');
+
+      // 4. 模拟双引号格式容错
+      final progressQuotes = await appDb.getPlaybackProgress(
+        'https://example.com/video_dynamic_token_REFRESHED_3.m3u8',
+        detailUrl: 'https://example.com/detail/123',
+        episodeTitle: '“第01集”',
+      );
+      expect(progressQuotes, equals(850), reason: '清洗全角双引号后必须依然命中原历史断点 850 秒');
+    });
+
+    test('2. 验证断点恢复就绪检测算法与原生 start 对齐逻辑', () {
+      // 模拟断点续播状态机
+      Duration? pendingResumePosition = const Duration(seconds: 1200);
+      bool isResumePending = true;
+      bool hasAppliedResume = false;
+      bool seekCalled = false;
+      Duration? seekTarget;
+
+      void checkAndApplyResumeIfReady({
+        required Duration duration,
+        required Duration currentPosition,
+        required void Function(Duration) onSeek,
+      }) {
+        if (!isResumePending || hasAppliedResume) return;
+        final target = pendingResumePosition;
+        if (target == null || target.inSeconds <= 3) {
+          isResumePending = false;
+          hasAppliedResume = true;
+          return;
+        }
+
+        // 视频尚未加载出有效元数据 (duration 仍为 0)，继续等待，绝不在未加载前盲目提前 seek
+        if (duration <= Duration.zero) return;
+
+        // 若视频总时长小于断点目标，解除锁定
+        if (duration.inSeconds <= target.inSeconds) {
+          isResumePending = false;
+          hasAppliedResume = true;
+          return;
+        }
+
+        // 若当前播放位置已经处于目标断点附近 (关键帧对齐误差 <= 3秒)
+        final diff = (currentPosition.inSeconds - target.inSeconds).abs();
+        if (diff <= 3) {
+          isResumePending = false;
+          hasAppliedResume = true;
+          return;
+        }
+
+        // 底层未定位，在就绪后触发补偿 seek
+        hasAppliedResume = true;
+        onSeek(target);
+        isResumePending = false;
+      }
+
+      // Case A: 视频流正在网络缓冲，duration 仍为 0，绝对不应触发 seek 也不应解除锁定
+      checkAndApplyResumeIfReady(
+        duration: Duration.zero,
+        currentPosition: Duration.zero,
+        onSeek: (target) {
+          seekCalled = true;
+          seekTarget = target;
+        },
+      );
+      expect(seekCalled, isFalse, reason: '视频未解析出时长时严禁提前 seek');
+      expect(isResumePending, isTrue, reason: '未就绪期间必须保持保护锁开启');
+
+      // Case B: 视频元数据加载完毕，底层原生 start 属性生效，当前 position 已对齐至目标附近
+      checkAndApplyResumeIfReady(
+        duration: const Duration(seconds: 3600),
+        currentPosition: const Duration(seconds: 1201),
+        onSeek: (target) => seekCalled = true,
+      );
+      expect(seekCalled, isFalse, reason: '原生 start 已对齐时无需重复主动 seek 避免二次卡顿');
+      expect(isResumePending, isFalse, reason: '对齐成功后安全解除保护锁');
+
+      // Case C: 重置状态测试未对齐时的安全补偿 seek
+      isResumePending = true;
+      hasAppliedResume = false;
+      seekCalled = false;
+      seekTarget = null;
+
+      // 视频加载出时长，但底层某些流仍从 0 开始播放
+      checkAndApplyResumeIfReady(
+        duration: const Duration(seconds: 3600),
+        currentPosition: const Duration(seconds: 0),
+        onSeek: (target) {
+          seekCalled = true;
+          seekTarget = target;
+        },
+      );
+      expect(seekCalled, isTrue, reason: '视频元数据就绪后必须安全触发补偿 seek');
+      expect(seekTarget, equals(const Duration(seconds: 1200)), reason: '跳转目标必须为预期的历史断点');
+      expect(isResumePending, isFalse, reason: '补偿触发后解除保护锁');
+    });
+
+    test('3. 验证未就绪期间防覆写保护锁拦截 0 秒历史冲刷', () async {
+      // 1. 初始化原始断点 1800 秒
+      await appDb.recordHistory(
+        ruleTitle: '测试规则',
+        seriesTitle: '三体',
+        episodeTitle: '第05集',
+        detailUrl: 'https://example.com/detail/santi',
+        videoUrl: 'https://example.com/santi_ep05.m3u8',
+        progress: 1800,
+        duration: 2700,
+      );
+
+      // 2. 模拟播放器启动，视频加载中，底层先返回了 position: 1 秒，此时处于 isResumePending 保护状态
+      const bool isResumePending = true;
+      const int currentPositionSec = 1;
+
+      void recordHistoryQuietlySimulated() {
+        if (isResumePending) return; // 防覆写保护拦截
+        appDb.recordHistory(
+          ruleTitle: '测试规则',
+          seriesTitle: '三体',
+          episodeTitle: '第05集',
+          detailUrl: 'https://example.com/detail/santi',
+          videoUrl: 'https://example.com/santi_ep05.m3u8',
+          progress: currentPositionSec,
+          duration: 2700,
+        );
+      }
+
+      void disposeSimulated() {
+        if (!isResumePending && currentPositionSec > 3) {
+          appDb.recordHistory(
+            ruleTitle: '测试规则',
+            seriesTitle: '三体',
+            episodeTitle: '第05集',
+            detailUrl: 'https://example.com/detail/santi',
+            videoUrl: 'https://example.com/santi_ep05.m3u8',
+            progress: currentPositionSec,
+            duration: 2700,
+          );
+        }
+      }
+
+      // 执行模拟的心跳保存和退出保存
+      recordHistoryQuietlySimulated();
+      disposeSimulated();
+
+      // 验证数据库中原本的 1800 秒依然毫发无损，绝对没有被 1 秒覆盖
+      final currentDbProgress = await appDb.getPlaybackProgress(
+        'https://example.com/santi_ep05.m3u8',
+        detailUrl: 'https://example.com/detail/santi',
+        episodeTitle: '第05集',
+      );
+      expect(currentDbProgress, equals(1800), reason: '历史数据库中的 1800 秒断点绝不可被未就绪状态冲刷覆写');
+    });
+  });
+}

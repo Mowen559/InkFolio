@@ -14,6 +14,12 @@ class AppHttpClient {
   static const String defaultUa =
       'Mozilla/5.0 (Linux; Android 12; Pixel 6 Pro) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36';
 
+  static const String defaultDesktopUa =
+      'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36';
+
+  static String get platformDefaultUa =>
+      (Platform.isWindows || Platform.isMacOS || Platform.isLinux) ? defaultDesktopUa : defaultUa;
+
   AppHttpClient._init() {
     dio = Dio(
       BaseOptions(
@@ -38,7 +44,48 @@ class AppHttpClient {
     dio.interceptors.add(CookieManager(cookieJar));
   }
 
-  /// 执行通用 GET/POST 文本抓取 (海阔 fetch / request 底层支撑，支持 silent 静默降级)
+  /// 解析海阔视界增强 URL: url;method;charset;{Header1@Val1&&Header2@Val2}
+  static ({String url, String method, Map<String, String> headers}) parseHikerUrl(String rawUrl) {
+    var u = rawUrl.trim();
+    if (u.contains('#')) {
+      u = u.split('#')[0].trim();
+    }
+    final semicolonIdx = u.indexOf(';');
+    if (semicolonIdx == -1) {
+      return (url: u, method: 'GET', headers: <String, String>{});
+    }
+
+    final pureUrl = u.substring(0, semicolonIdx).trim();
+    final paramsPart = u.substring(semicolonIdx + 1).trim();
+
+    String method = 'GET';
+    final parsedHeaders = <String, String>{};
+
+    final headerMatch = RegExp(r'\{([^}]+)\}').firstMatch(paramsPart);
+    if (headerMatch != null) {
+      final headerContent = headerMatch.group(1)!;
+      final headerPairs = headerContent.split('&&');
+      for (final pair in headerPairs) {
+        final atIdx = pair.indexOf('@');
+        if (atIdx != -1) {
+          final k = pair.substring(0, atIdx).trim();
+          final v = pair.substring(atIdx + 1).trim();
+          if (k.isNotEmpty && v.isNotEmpty) {
+            parsedHeaders[k] = v;
+          }
+        }
+      }
+    }
+
+    final lowerParams = paramsPart.toLowerCase();
+    if (lowerParams.contains('post')) {
+      method = 'POST';
+    }
+
+    return (url: pureUrl, method: method, headers: parsedHeaders);
+  }
+
+  /// 执行通用 GET/POST 文本抓取 (海阔 fetch / request 底层支撑，支持 silent 静默降级与 GitHub 镜像智能容错)
   Future<String> fetchText(
     String url, {
     String method = 'GET',
@@ -47,27 +94,74 @@ class AppHttpClient {
     int? timeoutMs,
     bool silent = false,
   }) async {
-    try {
-      final options = Options(
-        method: method.toUpperCase(),
-        responseType: ResponseType.plain,
-        headers: headers,
-        sendTimeout: timeoutMs != null ? Duration(milliseconds: timeoutMs) : null,
-        receiveTimeout: timeoutMs != null ? Duration(milliseconds: timeoutMs) : null,
-        validateStatus: (status) => status != null && status >= 200 && status < 400,
-      );
+    // 提纯海阔增强 URL 参数 (剥离 ;get;utf-8;{...} 并自动提纯 Headers 与 Method)
+    final parsedHiker = parseHikerUrl(url);
+    String requestUrl = parsedHiker.url;
+    String effectiveMethod = method != 'GET' ? method : parsedHiker.method;
+    final effectiveHeaders = Map<String, dynamic>.from(headers ?? {});
+    parsedHiker.headers.forEach((k, v) {
+      effectiveHeaders.putIfAbsent(k, () => v);
+    });
 
-      final response = await dio.request<String>(
-        url,
-        data: data,
-        options: options,
-      );
-      return response.data ?? '';
-    } catch (e) {
-      if (!silent) {
-        debugPrint('[AppHttpClient] fetchText 异常 ($url): $e');
+    final isGithub = requestUrl.contains('raw.githubusercontent.com') ||
+        requestUrl.contains('github.com') ||
+        requestUrl.contains('gist.githubusercontent.com');
+
+    final urlsToTry = <String>[requestUrl];
+    if (isGithub && method.toUpperCase() == 'GET') {
+      String rawTargetUrl = requestUrl;
+      for (final prefix in [
+        'https://ghproxy.net/',
+        'https://mirror.ghproxy.com/',
+        'https://gh-proxy.com/',
+        'https://ghproxy.cn/',
+      ]) {
+        if (rawTargetUrl.startsWith(prefix)) {
+          rawTargetUrl = rawTargetUrl.substring(prefix.length);
+          break;
+        }
       }
-      return '';
+      urlsToTry.insert(0, 'https://ghproxy.net/$rawTargetUrl');
+      urlsToTry.add('https://mirror.ghproxy.com/$rawTargetUrl');
+      urlsToTry.add('https://gh-proxy.com/$rawTargetUrl');
     }
+
+    effectiveHeaders.putIfAbsent('User-Agent', () => platformDefaultUa);
+    effectiveHeaders.putIfAbsent('Accept', () => 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8');
+    effectiveHeaders.putIfAbsent('Accept-Language', () => 'zh-CN,zh;q=0.9,en;q=0.8');
+
+    for (final targetUrl in urlsToTry) {
+      try {
+        final options = Options(
+          method: effectiveMethod.toUpperCase(),
+          responseType: ResponseType.plain,
+          headers: effectiveHeaders,
+          connectTimeout: timeoutMs != null ? Duration(milliseconds: timeoutMs) : null,
+          sendTimeout: timeoutMs != null ? Duration(milliseconds: timeoutMs) : null,
+          receiveTimeout: timeoutMs != null ? Duration(milliseconds: timeoutMs) : null,
+          validateStatus: (status) => status != null && status >= 200 && status < 400,
+        );
+
+        final response = await dio.request<String>(
+          targetUrl,
+          data: data,
+          options: options,
+        );
+        final body = response.data ?? '';
+        final isHtmlError = targetUrl.contains('.js') &&
+            (body.trimLeft().startsWith('<!DOCTYPE') ||
+             body.trimLeft().startsWith('<html') ||
+             body.contains('<title>404: Not Found</title>') ||
+             body.contains('403 Forbidden'));
+        if (body.trim().isNotEmpty && !isHtmlError) {
+          return body;
+        }
+      } catch (e) {
+        if (!silent && targetUrl == urlsToTry.last) {
+          debugPrint('[AppHttpClient] fetchText 异常 ($url): $e');
+        }
+      }
+    }
+    return '';
   }
 }

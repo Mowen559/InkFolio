@@ -1,0 +1,85 @@
+import 'dart:io';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
+
+/// 跨平台窗口服务与 Native 通信中枢
+class WindowService {
+  static const MethodChannel _channel = MethodChannel('deepcloud/window');
+
+  static bool get isDesktop =>
+      !kIsWeb && (Platform.isWindows || Platform.isMacOS || Platform.isLinux);
+
+  static bool get isWindows => !kIsWeb && Platform.isWindows;
+  static bool get isMacOS => !kIsWeb && Platform.isMacOS;
+
+  /// 最小化窗口 (仅桌面端生效)
+  static Future<void> minimize() async {
+    if (!isDesktop) return;
+    try {
+      await _channel.invokeMethod('minimize');
+    } catch (_) {}
+  }
+
+  /// 最大化 / 还原窗口
+  static Future<bool> maximize() async {
+    if (!isDesktop) return false;
+    try {
+      final res = await _channel.invokeMethod<bool>('maximize');
+      return res ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// 查询当前是否处于最大化状态
+  static Future<bool> isMaximized() async {
+    if (!isDesktop) return false;
+    try {
+      final res = await _channel.invokeMethod<bool>('isMaximized');
+      return res ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// 关闭窗口
+  static Future<void> close() async {
+    if (!isDesktop) return;
+    try {
+      await _channel.invokeMethod('close');
+    } catch (_) {}
+  }
+
+  /// 拖拽窗口移动 (用于自定义无边框顶栏)
+  static Future<void> startDragging() async {
+    if (!isWindows) return;
+    try {
+      await _channel.invokeMethod('startDragging');
+    } catch (_) {}
+  }
+
+  /// 全屏切换
+  static Future<bool> setFullscreen(bool fullscreen) async {
+    if (!isDesktop) return false;
+    try {
+      final res = await _channel.invokeMethod<bool>(
+        'setFullscreen',
+        {'fullscreen': fullscreen},
+      );
+      return res ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// 查询全屏状态
+  static Future<bool> isFullscreen() async {
+    if (!isDesktop) return false;
+    try {
+      final res = await _channel.invokeMethod<bool>('isFullscreen');
+      return res ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+}

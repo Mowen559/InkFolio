@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'package:path/path.dart';
 import 'package:sqflite/sqflite.dart';
@@ -10,6 +11,9 @@ class AppDatabase {
   static final AppDatabase instance = AppDatabase._init();
   static Database? _database;
   static bool _ffiInitialized = false;
+
+  /// 用户历史/收藏变更回调（用于登录且已配置 WebDAV 时异步防抖推送）
+  void Function()? onUserDataChanged;
 
   AppDatabase._init();
 
@@ -254,20 +258,41 @@ class AppDatabase {
 
   static HikerRule? getCachedRuleByTitle(String title) => _titleRuleCache[title];
 
+  /// 清空规则实体内存缓存
+  static void clearMemoryRuleCache() => _titleRuleCache.clear();
+
+  static String _cleanDuplicateHsCode(String raw) {
+    final duplicateBlockPattern = RegExp(
+      r'return\s+out;\s*\}\s*for\s*\(\s*var\s+i\s*=\s*0;\s*i\s*<\s*marks\.length[\s\S]*?return\s+out;\s*\}',
+    );
+    return raw.replaceFirstMapped(duplicateBlockPattern, (_) => 'return out;\n}');
+  }
+
   Future<List<HikerRule>> getAllRules() async {
     final db = await instance.database;
     final result = await db.query('hk_rules', orderBy: 'create_time DESC');
-    final list = result.map((json) => HikerRule.fromMap(json)).toList();
-    for (final r in list) {
+    final list = <HikerRule>[];
+    for (final json in result) {
+      var r = HikerRule.fromMap(json);
+      if (r.pages != null && r.pages!.contains('marks.length')) {
+        final cleanedPages = _cleanDuplicateHsCode(r.pages!);
+        if (cleanedPages != r.pages) {
+          r = r.copyWith(pages: cleanedPages);
+          unawaited(db.update(
+            'hk_rules',
+            {'pages': cleanedPages},
+            where: 'id = ?',
+            whereArgs: [r.id],
+          ));
+        }
+      }
       _titleRuleCache[r.title] = r;
+      list.add(r);
     }
     return list;
   }
 
   Future<HikerRule?> getRuleByTitle(String title) async {
-    if (_titleRuleCache.containsKey(title)) {
-      return _titleRuleCache[title];
-    }
     final db = await instance.database;
     final maps = await db.query(
       'hk_rules',
@@ -275,10 +300,23 @@ class AppDatabase {
       whereArgs: [title],
     );
     if (maps.isNotEmpty) {
-      final rule = HikerRule.fromMap(maps.first);
+      var rule = HikerRule.fromMap(maps.first);
+      if (rule.pages != null && rule.pages!.contains('marks.length')) {
+        final cleanedPages = _cleanDuplicateHsCode(rule.pages!);
+        if (cleanedPages != rule.pages) {
+          rule = rule.copyWith(pages: cleanedPages);
+          unawaited(db.update(
+            'hk_rules',
+            {'pages': cleanedPages},
+            where: 'id = ?',
+            whereArgs: [rule.id],
+          ));
+        }
+      }
       _titleRuleCache[title] = rule;
       return rule;
     }
+    _titleRuleCache.remove(title);
     return null;
   }
 
@@ -303,7 +341,7 @@ class AppDatabase {
       if (match != null) {
         final missingCol = match.group(1);
         try {
-          await db.execute('ALTER TABLE hk_rules ADD COLUMN "' + missingCol! + '" TEXT');
+          await db.execute('ALTER TABLE hk_rules ADD COLUMN "$missingCol" TEXT');
           return await db.insert(
             'hk_rules',
             map,
@@ -316,6 +354,7 @@ class AppDatabase {
   }
 
   Future<int> deleteRule(String id) async {
+    _titleRuleCache.removeWhere((_, r) => r.id == id);
     final db = await instance.database;
     return await db.delete(
       'hk_rules',
@@ -335,6 +374,140 @@ class AppDatabase {
   }
 
   // ==========================================
+  // --- 1.1 小程序分组管理体系 ---
+  // ==========================================
+
+  /// 系统内置硬性标准分组列表 (受保护，禁止删除)
+  static const List<String> builtinStandardGroups = [
+    '影视',
+    '小说',
+    '漫画',
+    '听书',
+    '工具',
+    '默认',
+  ];
+
+  static const String _customGroupsStorageKey = '__hiker_custom_rule_groups__';
+
+  /// 更新规则的所属分组
+  Future<int> updateRuleGroup(String ruleId, String newGroup) async {
+    final cleanGroup = newGroup.trim().isEmpty ? '默认' : newGroup.trim();
+    final db = await database;
+    await _ensureTableColumns(db);
+    final count = await db.update(
+      'hk_rules',
+      {'rule_group': cleanGroup},
+      where: 'id = ?',
+      whereArgs: [ruleId],
+    );
+    if (count > 0) {
+      for (final entry in _titleRuleCache.entries) {
+        if (entry.value.id == ruleId) {
+          _titleRuleCache[entry.key] = entry.value.copyWith(group: cleanGroup);
+          break;
+        }
+      }
+    }
+    return count;
+  }
+
+  /// 获取用户自定义分组列表
+  Future<List<String>> getCustomRuleGroups() async {
+    final raw = await getVar(_customGroupsStorageKey);
+    if (raw == null || raw.trim().isEmpty) return [];
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is List) {
+        return decoded
+            .map((e) => e.toString().trim())
+            .where((e) => e.isNotEmpty && !builtinStandardGroups.contains(e) && e != '全部')
+            .toList();
+      }
+    } catch (_) {}
+    return [];
+  }
+
+  /// 新建用户自定义分组
+  Future<bool> addCustomRuleGroup(String groupName) async {
+    final name = groupName.trim();
+    if (name.isEmpty || name == '全部' || builtinStandardGroups.contains(name)) {
+      return false;
+    }
+    final current = await getCustomRuleGroups();
+    if (!current.contains(name)) {
+      current.add(name);
+      await putVar(_customGroupsStorageKey, jsonEncode(current));
+      return true;
+    }
+    return false;
+  }
+
+  /// 删除用户自定义分组 (原子迁移关联小程序至'默认'分组，绝不删除小程序数据)
+  Future<bool> deleteCustomRuleGroup(String groupName) async {
+    final name = groupName.trim();
+    if (builtinStandardGroups.contains(name) || name == '全部') {
+      return false; // 内置硬性标准分组受保护禁止删除
+    }
+    final db = await database;
+    // 1. 将属于该分组的小程序规则安全重置为'默认'
+    await db.update(
+      'hk_rules',
+      {'rule_group': '默认'},
+      where: 'rule_group = ?',
+      whereArgs: [name],
+    );
+    // 2. 同步更新内存规则缓存
+    for (final entry in _titleRuleCache.entries) {
+      if (entry.value.group == name) {
+        _titleRuleCache[entry.key] = entry.value.copyWith(group: '默认');
+      }
+    }
+    // 3. 从自定义列表中移除并持久化
+    final current = await getCustomRuleGroups();
+    final removed = current.remove(name);
+    if (removed) {
+      await putVar(_customGroupsStorageKey, jsonEncode(current));
+    }
+    return true;
+  }
+
+  /// 聚合获取全量可用分组：硬性标准分组 + 自定义分组 + 存量小程序自带分组
+  Future<List<String>> getAllRuleGroups() async {
+    final db = await database;
+    final Set<String> groupSet = {...builtinStandardGroups};
+
+    // 1. 合并自定义分组
+    final customGroups = await getCustomRuleGroups();
+    groupSet.addAll(customGroups);
+
+    // 2. 合并当前数据库中所有小程序自身携带的 rule_group (保留原有分组逻辑)
+    try {
+      final rows = await db.rawQuery('SELECT DISTINCT rule_group FROM hk_rules');
+      for (final r in rows) {
+        final g = r['rule_group']?.toString().trim();
+        if (g != null && g.isNotEmpty && g != '全部') {
+          groupSet.add(g);
+        }
+      }
+    } catch (_) {}
+
+    // 3. 组织排序：标准硬性分组在前 (影视、小说、漫画、听书、工具)，其它按名称排序，'默认'兜底
+    final ordered = <String>[];
+    for (final std in ['影视', '小说', '漫画', '听书', '工具']) {
+      ordered.add(std);
+      groupSet.remove(std);
+    }
+    groupSet.remove('默认');
+    groupSet.remove('全部');
+
+    final others = groupSet.toList()..sort();
+    ordered.addAll(others);
+    ordered.add('默认');
+
+    return ordered;
+  }
+
+  // ==========================================
   // --- 2. 鍙橀噺闅旂瀛樺偍 (绉诲姩绔鑼? ---
   // ==========================================
 
@@ -349,6 +522,7 @@ class AppDatabase {
       },
       conflictAlgorithm: ConflictAlgorithm.replace,
     );
+    onUserDataChanged?.call();
   }
 
   Future<String?> getVar(String key) async {
@@ -372,6 +546,21 @@ class AppDatabase {
       where: 'storage_key LIKE ?',
       whereArgs: ['$prefix%'],
     );
+    final result = <String, String>{};
+    for (final map in maps) {
+      final k = map['storage_key'] as String?;
+      final v = map['storage_value'] as String?;
+      if (k != null && v != null) {
+        result[k] = v;
+      }
+    }
+    return result;
+  }
+
+  /// 获取所有存储变量 (用于沙箱隔离命名空间多维度预热与跨作用域自愈)
+  Future<Map<String, String>> getAllVars() async {
+    final db = await database;
+    final maps = await db.query('hk_storage');
     final result = <String, String>{};
     for (final map in maps) {
       final k = map['storage_key'] as String?;
@@ -407,6 +596,13 @@ class AppDatabase {
     int duration = 0,
   }) async {
     final db = await instance.database;
+    if (detailUrl.isNotEmpty) {
+      await db.delete(
+        'hk_history',
+        where: 'rule_title = ? AND detail_url = ?',
+        whereArgs: [ruleTitle, detailUrl],
+      );
+    }
     await db.insert(
       'hk_history',
       {
@@ -422,6 +618,7 @@ class AppDatabase {
       },
       conflictAlgorithm: ConflictAlgorithm.replace,
     );
+    onUserDataChanged?.call();
   }
 
   /// 兼容别名方法 (小说/漫画/听书历史足迹记录)
@@ -457,6 +654,7 @@ class AppDatabase {
   Future<void> clearAllHistory() async {
     final db = await instance.database;
     await db.delete('hk_history');
+    onUserDataChanged?.call();
   }
 
   // ==========================================
@@ -483,6 +681,7 @@ class AppDatabase {
       },
       conflictAlgorithm: ConflictAlgorithm.replace,
     );
+    onUserDataChanged?.call();
   }
 
   Future<bool> isFavorite(String id) async {
@@ -502,6 +701,7 @@ class AppDatabase {
       where: 'id = ?',
       whereArgs: [id],
     );
+    onUserDataChanged?.call();
   }
 
   Future<List<Map<String, dynamic>>> getAllFavorites() async {
@@ -786,21 +986,71 @@ class AppDatabase {
   // --- 8. 视频断点续播查询 ---
   // ==========================================
 
-  Future<int?> getPlaybackProgress(String videoUrl) async {
-    if (videoUrl.isEmpty) return null;
+  Future<int?> getPlaybackProgress(
+    String videoUrl, {
+    String? detailUrl,
+    String? episodeTitle,
+  }) async {
     final db = await instance.database;
-    final res = await db.query(
-      'hk_history',
-      columns: ['progress', 'duration'],
-      where: 'video_url = ?',
-      whereArgs: [videoUrl],
-      orderBy: 'update_time DESC',
-      limit: 1,
-    );
-    if (res.isNotEmpty) {
-      final p = res.first['progress'] as int?;
-      if (p != null && p > 3) return p;
+    if (videoUrl.isNotEmpty) {
+      final res = await db.query(
+        'hk_history',
+        columns: ['progress', 'duration'],
+        where: 'video_url = ?',
+        whereArgs: [videoUrl],
+        orderBy: 'update_time DESC',
+        limit: 1,
+      );
+      if (res.isNotEmpty) {
+        final p = res.first['progress'] as int?;
+        if (p != null && p > 3) return p;
+      }
+    }
+
+    // 兜底：动态鉴权播放链接每次刷新都会变化，通过 detail_url + 集数标题回溯断点进度
+    if (detailUrl != null && detailUrl.isNotEmpty) {
+      final hasEp = episodeTitle != null && episodeTitle.isNotEmpty;
+      final res = await db.query(
+        'hk_history',
+        columns: ['progress', 'duration', 'episode_title'],
+        where: hasEp ? 'detail_url = ? AND episode_title = ?' : 'detail_url = ?',
+        whereArgs: hasEp ? [detailUrl, episodeTitle] : [detailUrl],
+        orderBy: 'update_time DESC',
+        limit: 1,
+      );
+      if (res.isNotEmpty) {
+        final p = res.first['progress'] as int?;
+        if (p != null && p > 3) return p;
+      }
+
+      // 若带 episodeTitle 精确匹配未命中（可能存在 HTML 颜色标签、全角双引号或空白差异），进行清洗兜底比对
+      if (hasEp) {
+        final allEpisodes = await db.query(
+          'hk_history',
+          columns: ['progress', 'duration', 'episode_title'],
+          where: 'detail_url = ?',
+          whereArgs: [detailUrl],
+          orderBy: 'update_time DESC',
+        );
+        final cleanTarget = _cleanTitleText(episodeTitle);
+        for (final row in allEpisodes) {
+          final rowEp = row['episode_title']?.toString() ?? '';
+          if (_cleanTitleText(rowEp) == cleanTarget) {
+            final p = row['progress'] as int?;
+            if (p != null && p > 3) return p;
+          }
+        }
+      }
     }
     return null;
+  }
+
+  static String _cleanTitleText(String text) {
+    return text
+        .replaceAll(RegExp(r'<[^>]+>'), '')
+        .replaceAll('“', '')
+        .replaceAll('”', '')
+        .replaceAll('"', '')
+        .trim();
   }
 }

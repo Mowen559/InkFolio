@@ -1,11 +1,14 @@
+import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:media_kit/media_kit.dart';
 import 'core/database/app_database.dart';
+import 'core/network/http_client.dart';
 import 'core/sync/sync_manager.dart';
 import 'core/auth/cloud_auth_service.dart';
 import 'core/device/device_profile.dart';
 import 'core/audio/audio_service.dart';
 import 'core/player/dlna_dmr_service.dart';
+import 'core/player/video_pip_manager.dart';
 import 'presentation/theme/app_theme.dart';
 import 'presentation/pages/home_page.dart';
 import 'presentation/pages/detail_page.dart';
@@ -22,11 +25,14 @@ import 'presentation/pages/audio_stage_page.dart';
 import 'domain/models/rule.dart';
 import 'domain/models/rule_item.dart';
 import 'presentation/components/device_simulator_wrapper.dart';
+import 'presentation/components/global_video_pip_overlay.dart';
 
 final GlobalKey<NavigatorState> rootNavigatorKey = GlobalKey<NavigatorState>();
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  // 全局 HTTP 覆盖：穿透自签/过期证书并注入浏览器默认 UA（确保 CachedNetworkImage/Image.network 不被图床 403/HandshakeException 拦截）
+  HttpOverrides.global = _AppHttpOverrides();
 
   // 0. 全局异常过滤器 (彻底防御 QuickJS 引擎后台析构微任务中 JSValue released 引起的非阻断性抖动)
   FlutterError.onError = (FlutterErrorDetails details) {
@@ -118,14 +124,20 @@ class DeepCloudMobileApp extends StatelessWidget {
   Widget build(BuildContext context) {
     return MaterialApp(
       navigatorKey: rootNavigatorKey,
-      title: '海阔视界 Mobile & TV',
+      title: 'DeepCloud',
       debugShowCheckedModeBanner: false,
       themeMode: ThemeMode.system,
       theme: AppTheme.lightTheme,
       darkTheme: AppTheme.darkTheme,
       initialRoute: '/',
       builder: (context, child) => DeviceSimulatorWrapper(
-        child: child ?? const SizedBox.shrink(),
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            child ?? const SizedBox.shrink(),
+            GlobalVideoPipOverlay(navigatorKey: rootNavigatorKey),
+          ],
+        ),
       ),
       onGenerateRoute: (settings) {
         if (settings.name == '/') {
@@ -139,12 +151,19 @@ class DeepCloudMobileApp extends StatelessWidget {
               rule: args['rule'] as HikerRule,
               item: args['item'] as RuleItem,
               targetUrl: args['targetUrl'] as String,
+              autoPlayEpisodeTitle: args['autoPlayEpisodeTitle'] as String?,
             ),
           );
         }
 
         if (settings.name == '/player') {
           final args = settings.arguments as Map<String, dynamic>;
+          Duration? initPos;
+          if (args['initialPosition'] is Duration) {
+            initPos = args['initialPosition'] as Duration;
+          } else if (args['initialPosition'] is int) {
+            initPos = Duration(seconds: args['initialPosition'] as int);
+          }
           return MaterialPageRoute(
             builder: (_) => PlayerPage(
               videoUrl: args['videoUrl'] as String,
@@ -153,6 +172,8 @@ class DeepCloudMobileApp extends StatelessWidget {
               detailUrl: args['detailUrl'] as String?,
               episodes: (args['episodes'] as List?)?.cast<Map<String, String>>(),
               initialEpisodeIndex: (args['initialEpisodeIndex'] as int?) ?? 0,
+              initialPosition: initPos,
+              restoredSession: args['restoredSession'] as VideoPipSession?,
             ),
           );
         }
@@ -235,5 +256,17 @@ class DeepCloudMobileApp extends StatelessWidget {
         return null;
       },
     );
+  }
+}
+
+/// 全局 dart:io HttpClient 覆盖：穿透自签/过期 SSL 证书并默认注入移动端浏览器 UA
+class _AppHttpOverrides extends HttpOverrides {
+  @override
+  HttpClient createHttpClient(SecurityContext? context) {
+    final client = super.createHttpClient(context);
+    client.badCertificateCallback = (X509Certificate cert, String host, int port) => true;
+    client.userAgent = AppHttpClient.defaultUa;
+    client.connectionTimeout = const Duration(seconds: 10);
+    return client;
   }
 }

@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
-import 'package:cached_network_image/cached_network_image.dart';
 import '../../core/database/app_database.dart';
+import '../../core/device/device_profile.dart';
 import '../../domain/models/rule_item.dart';
 import '../../domain/models/rule.dart';
+import '../components/hiker_image.dart';
+import '../components/hiker_rich_text.dart';
 import '../components/tv_focusable_card.dart';
 
 /// 我的收藏与播放足迹综合管理中心 (脱机自治)
@@ -18,12 +20,16 @@ class _FavoritesHistoryPageState extends State<FavoritesHistoryPage>
   late TabController _tabController;
   List<Map<String, dynamic>> _favorites = [];
   List<Map<String, dynamic>> _history = [];
+  Map<String, HikerRule> _rulesByTitle = {};
   bool _isLoading = true;
 
   @override
   void initState() {
     super.initState();
     _tabController = TabController(length: 2, vsync: this);
+    _tabController.addListener(() {
+      if (mounted) setState(() {});
+    });
     _loadData();
   }
 
@@ -31,13 +37,75 @@ class _FavoritesHistoryPageState extends State<FavoritesHistoryPage>
     setState(() => _isLoading = true);
     final favs = await AppDatabase.instance.getAllFavorites();
     final hist = await AppDatabase.instance.getHistoryList(limit: 100);
+    final rules = await AppDatabase.instance.getAllRules();
+    final ruleMap = <String, HikerRule>{};
+    for (final r in rules) {
+      ruleMap[r.title] = r;
+    }
 
     if (mounted) {
       setState(() {
         _favorites = favs;
         _history = hist;
+        _rulesByTitle = ruleMap;
         _isLoading = false;
       });
+    }
+  }
+
+  bool _isDirectStreamUrl(String url) {
+    final lower = url.trim().toLowerCase();
+    return RegExp(r'\.(m3u8|mp4|mkv|flv|ts|mp3|m4a|aac|flac|ogg)(\?|#|$)').hasMatch(lower) ||
+        lower.startsWith('file://') ||
+        lower.startsWith('content://');
+  }
+
+  void _openHistoryItem(Map<String, dynamic> item) {
+    final series = item['series_title']?.toString() ?? '未知影片';
+    final episode = item['episode_title']?.toString() ?? '';
+    final ruleTitle = item['rule_title']?.toString() ?? '';
+    final detailUrl = item['detail_url']?.toString() ?? '';
+    final videoUrl = item['video_url']?.toString() ?? '';
+    final picUrl = item['pic_url']?.toString();
+
+    // 参考 PC 端：优先通过规则详情页重新解析最新播放地址，规避鉴权参数过期导致的 403/加载受阻
+    if (detailUrl.isNotEmpty && !_isDirectStreamUrl(detailUrl)) {
+      final matchedRule = _rulesByTitle[ruleTitle] ??
+          HikerRule(
+            id: 'hist_${detailUrl.hashCode}',
+            title: ruleTitle.isNotEmpty ? ruleTitle : '默认',
+            author: '',
+            version: '1.0',
+            url: detailUrl,
+          );
+      final cleanSeries = series.contains(' - ') ? series.split(' - ').first : series;
+      final ruleItem = RuleItem(
+        title: cleanSeries,
+        img: picUrl,
+        url: detailUrl,
+      );
+      Navigator.of(context).pushNamed(
+        '/detail',
+        arguments: {
+          'rule': matchedRule,
+          'item': ruleItem,
+          'targetUrl': detailUrl,
+          if (episode.isNotEmpty) 'autoPlayEpisodeTitle': episode,
+        },
+      ).then((_) => _loadData());
+      return;
+    }
+
+    if (videoUrl.isNotEmpty) {
+      Navigator.of(context).pushNamed(
+        '/player',
+        arguments: {
+          'videoUrl': videoUrl,
+          'title': episode.isNotEmpty && !series.contains(episode) ? '$series - $episode' : series,
+          'ruleTitle': ruleTitle,
+          'detailUrl': detailUrl,
+        },
+      ).then((_) => _loadData());
     }
   }
 
@@ -154,10 +222,15 @@ class _FavoritesHistoryPageState extends State<FavoritesHistoryPage>
       );
     }
 
+    final isExpanded = DeviceProfile.isExpanded(context);
+    final isMedium = DeviceProfile.isMedium(context);
+    final isTv = DeviceProfile.isTv(context);
+    final crossCount = isTv ? 6 : (isExpanded ? 5 : (isMedium ? 4 : 3));
+
     return GridView.builder(
-      padding: const EdgeInsets.all(12),
-      gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-        crossAxisCount: 3,
+      padding: EdgeInsets.symmetric(horizontal: isExpanded ? 20 : 12, vertical: 12),
+      gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+        crossAxisCount: crossCount,
         mainAxisSpacing: 12,
         crossAxisSpacing: 12,
         childAspectRatio: 0.65,
@@ -165,21 +238,21 @@ class _FavoritesHistoryPageState extends State<FavoritesHistoryPage>
       itemCount: _favorites.length,
       itemBuilder: (ctx, idx) {
         final item = _favorites[idx];
-        final title = item['title']?.toString() ?? '未知影片';
+        final title = HikerRichText.getPlainText(item['title']?.toString() ?? '未知影片');
         final picUrl = item['pic_url']?.toString();
         final ruleTitle = item['rule_title']?.toString() ?? '默认';
         final detailUrl = item['detail_url']?.toString() ?? '';
 
         return TvFocusable(
           onTap: () {
-            // 构造占位规则实体与条目并跳转
-            final fakeRule = HikerRule(
-              id: 'fav_$idx',
-              title: ruleTitle,
-              author: '',
-              version: '1.0',
-              url: detailUrl,
-            );
+            final matchedRule = _rulesByTitle[ruleTitle] ??
+                HikerRule(
+                  id: 'fav_$idx',
+                  title: ruleTitle,
+                  author: '',
+                  version: '1.0',
+                  url: detailUrl,
+                );
             final fakeItem = RuleItem(
               title: title,
               img: picUrl,
@@ -188,7 +261,7 @@ class _FavoritesHistoryPageState extends State<FavoritesHistoryPage>
             Navigator.of(context).pushNamed(
               '/detail',
               arguments: {
-                'rule': fakeRule,
+                'rule': matchedRule,
                 'item': fakeItem,
                 'targetUrl': detailUrl,
               },
@@ -203,16 +276,25 @@ class _FavoritesHistoryPageState extends State<FavoritesHistoryPage>
                   children: [
                     ClipRRect(
                       borderRadius: BorderRadius.circular(10),
-                      child: picUrl != null && picUrl.isNotEmpty
-                          ? CachedNetworkImage(imageUrl: picUrl, fit: BoxFit.cover)
-                          : Container(color: Colors.grey.withOpacity(0.2)),
+                      child: HikerImage(
+                        imageUrl: picUrl,
+                        fit: BoxFit.cover,
+                      ),
                     ),
                     Positioned(
-                      top: 4,
-                      right: 4,
-                      child: IconButton(
-                        icon: const Icon(Icons.favorite, color: Colors.red, size: 20),
-                        onPressed: () => _removeFavorite(item['id'].toString()),
+                      top: 6,
+                      right: 6,
+                      child: Material(
+                        color: Colors.black.withOpacity(0.5),
+                        shape: const CircleBorder(),
+                        child: InkWell(
+                          customBorder: const CircleBorder(),
+                          onTap: () => _removeFavorite(item['id'].toString()),
+                          child: const Padding(
+                            padding: EdgeInsets.all(6),
+                            child: Icon(Icons.favorite, color: Colors.redAccent, size: 17),
+                          ),
+                        ),
                       ),
                     ),
                   ],
@@ -228,7 +310,8 @@ class _FavoritesHistoryPageState extends State<FavoritesHistoryPage>
               Text(
                 ruleTitle,
                 maxLines: 1,
-                style: const TextStyle(fontSize: 11, color: Colors.grey),
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontSize: 11, color: Theme.of(context).hintColor),
               ),
             ],
           ),
@@ -279,24 +362,11 @@ class _FavoritesHistoryPageState extends State<FavoritesHistoryPage>
         final rule = item['rule_title']?.toString() ?? '';
         final progress = (item['progress'] as int?) ?? 0;
         final duration = (item['duration'] as int?) ?? 0;
-        final videoUrl = item['video_url']?.toString() ?? '';
 
         final percent = duration > 0 ? ((progress / duration) * 100).toInt() : 0;
 
         return TvFocusable(
-          onTap: () {
-            if (videoUrl.isNotEmpty) {
-              Navigator.of(context).pushNamed(
-                '/player',
-                arguments: {
-                  'videoUrl': videoUrl,
-                  'title': '$series - $episode',
-                  'ruleTitle': rule,
-                  'detailUrl': item['detail_url']?.toString(),
-                },
-              ).then((_) => _loadData());
-            }
-          },
+          onTap: () => _openHistoryItem(item),
           child: Card(
             margin: EdgeInsets.zero,
             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
@@ -333,23 +403,12 @@ class _FavoritesHistoryPageState extends State<FavoritesHistoryPage>
                       ],
                     ),
                   ),
-                  ElevatedButton(
-                    style: ElevatedButton.styleFrom(
-                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                  FilledButton.tonal(
+                    style: FilledButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                      visualDensity: VisualDensity.compact,
                     ),
-                    onPressed: () {
-                      if (videoUrl.isNotEmpty) {
-                        Navigator.of(context).pushNamed(
-                          '/player',
-                          arguments: {
-                            'videoUrl': videoUrl,
-                            'title': '$series - $episode',
-                            'ruleTitle': rule,
-                            'detailUrl': item['detail_url']?.toString(),
-                          },
-                        ).then((_) => _loadData());
-                      }
-                    },
+                    onPressed: () => _openHistoryItem(item),
                     child: const Text('继续观看'),
                   ),
                 ],

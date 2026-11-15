@@ -8,6 +8,7 @@ class M3u8Track {
   final int bandwidth;
   final String? resolution;
   final bool isDefault;
+  final Map<String, String> headers;
 
   const M3u8Track({
     required this.label,
@@ -15,6 +16,7 @@ class M3u8Track {
     required this.bandwidth,
     this.resolution,
     this.isDefault = false,
+    this.headers = const {},
   });
 }
 

@@ -43,11 +43,15 @@ enum FormFactorOverride {
 class DeviceProfile {
   /// 用户手动覆盖模式 (持久化由 AppDatabase 恢复)
   static FormFactorOverride overrideMode = FormFactorOverride.auto;
+  static final ValueNotifier<FormFactorOverride> overrideModeNotifier =
+      ValueNotifier<FormFactorOverride>(FormFactorOverride.auto);
+  static final ValueNotifier<bool> playerFullscreenNotifier = ValueNotifier<bool>(false);
 
   /// 向下兼容旧属性开关
   static bool get forceTvMode => overrideMode == FormFactorOverride.tv;
   static set forceTvMode(bool val) {
     overrideMode = val ? FormFactorOverride.tv : FormFactorOverride.auto;
+    overrideModeNotifier.value = overrideMode;
   }
 
   /// 初始化并从本地加载用户自定义的形态配置
@@ -67,12 +71,14 @@ class DeviceProfile {
         default:
           overrideMode = FormFactorOverride.auto;
       }
+      overrideModeNotifier.value = overrideMode;
     }
   }
 
   /// 设置并持久化用户手动覆盖模式
   static Future<void> setOverrideMode(FormFactorOverride mode) async {
     overrideMode = mode;
+    overrideModeNotifier.value = mode;
     await AppDatabase.instance.putVar('sys_device_override_mode', mode.name);
   }
 

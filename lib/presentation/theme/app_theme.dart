@@ -60,7 +60,7 @@ class AppTheme {
       ),
 
       // 现代化卡片主题 (圆角 16dp + 极轻柔边框)
-      cardTheme: CardTheme(
+      cardTheme: CardThemeData(
         color: lightCardBg,
         elevation: 0,
         shape: RoundedRectangleBorder(
@@ -148,13 +148,22 @@ class AppTheme {
       ),
 
       // 对话框主题
-      dialogTheme: DialogTheme(
+      dialogTheme: DialogThemeData(
         backgroundColor: Colors.white,
         elevation: 0,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(20),
           side: const BorderSide(color: lightBorder, width: 0.8),
         ),
+      ),
+      snackBarTheme: SnackBarThemeData(
+        behavior: SnackBarBehavior.floating,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+      ),
+      dividerTheme: const DividerThemeData(
+        color: lightBorder,
+        thickness: 0.8,
+        space: 1,
       ),
     );
   }
@@ -195,7 +204,7 @@ class AppTheme {
       ),
 
       // 现代化卡片主题
-      cardTheme: CardTheme(
+      cardTheme: CardThemeData(
         color: darkCardBg,
         elevation: 0,
         shape: RoundedRectangleBorder(
@@ -283,13 +292,22 @@ class AppTheme {
       ),
 
       // 对话框主题
-      dialogTheme: DialogTheme(
+      dialogTheme: DialogThemeData(
         backgroundColor: darkSurface,
         elevation: 0,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(20),
           side: const BorderSide(color: darkBorder, width: 0.8),
         ),
+      ),
+      snackBarTheme: SnackBarThemeData(
+        behavior: SnackBarBehavior.floating,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+      ),
+      dividerTheme: const DividerThemeData(
+        color: darkBorder,
+        thickness: 0.8,
+        space: 1,
       ),
     );
   }

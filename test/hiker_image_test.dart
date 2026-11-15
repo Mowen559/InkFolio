@@ -8,7 +8,8 @@ void main() {
       final parsed = HikerImageUrl.parse(raw);
 
       expect(parsed.url, 'https://img.ukuapi88.com/upload/vod/20261110-1/b23b5564daad6a7576a7815cd105fa51.jpg');
-      expect(parsed.headers, isNull);
+      expect(parsed.headers?['Referer'], isNull);
+      expect(parsed.headers?['User-Agent'], isNotEmpty);
     });
 
     test('2. 带域名的 Referer 与 User-Agent 自动提取为 HTTP 请求头', () {
@@ -31,12 +32,12 @@ void main() {
       expect(parsed.headers!['Cookie'], 'uid=123');
     });
 
-    test('4. 无 @ 的普通图片 URL 纯净透传', () {
+    test('4. 无 @ 的普通图片 URL 纯净透传并默认注入 UA', () {
       const raw = 'https://example.com/normal.webp';
       final parsed = HikerImageUrl.parse(raw);
 
       expect(parsed.url, 'https://example.com/normal.webp');
-      expect(parsed.headers, isNull);
+      expect(parsed.headers?['User-Agent'], isNotEmpty);
     });
   });
 }

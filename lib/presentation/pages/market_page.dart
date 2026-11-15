@@ -1,9 +1,11 @@
 import 'package:flutter/material.dart';
+import '../../core/database/app_database.dart';
 import '../../core/market/market_service.dart';
+import '../../core/market/rule_import_service.dart';
 import '../../domain/models/rule.dart';
 import '../components/tv_focusable_card.dart';
 
-/// 规则生态市场与订阅发现中心 (MarketPage)
+/// 规则仓库与生态市场中心 (MarketPage)
 class MarketPage extends StatefulWidget {
   const MarketPage({super.key});
 
@@ -18,6 +20,7 @@ class _MarketPageState extends State<MarketPage> {
   List<MarketRuleItem> _allMarketRules = [];
   Map<String, HikerRule> _installedMap = {};
   bool _isLoading = true;
+  String? _installingId;
 
   /// 从远程市场返回的数据动态聚合分类，绝对不硬编码静态分类
   List<String> get _categories {
@@ -36,9 +39,9 @@ class _MarketPageState extends State<MarketPage> {
     _loadMarketData();
   }
 
-  Future<void> _loadMarketData() async {
+  Future<void> _loadMarketData({bool forceRefresh = false}) async {
     setState(() => _isLoading = true);
-    final rules = await MarketService.instance.fetchMarketRules();
+    final rules = await MarketService.instance.fetchMarketRules(forceRefresh: forceRefresh);
     final installed = await MarketService.instance.getInstalledRuleMap();
 
     if (mounted) {
@@ -71,12 +74,12 @@ class _MarketPageState extends State<MarketPage> {
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('规则生态市场'),
+        title: const Text('规则仓库'),
         actions: [
           IconButton(
             icon: const Icon(Icons.refresh),
-            tooltip: '刷新市场',
-            onPressed: _loadMarketData,
+            tooltip: '强制同步最新规则索引',
+            onPressed: () => _loadMarketData(forceRefresh: true),
           ),
         ],
       ),
@@ -171,7 +174,8 @@ class _MarketPageState extends State<MarketPage> {
   Widget _buildMarketCard(MarketRuleItem item) {
     final installedRule = _installedMap[item.title];
     final isInstalled = installedRule != null;
-    final hasUpdate = isInstalled && installedRule.version != item.version;
+    final hasUpdate = isInstalled &&
+        MarketService.compareVersions(item.version, installedRule.version) > 0;
 
     return TvFocusableCard(
       onTap: () => _handleInstall(item),
@@ -202,7 +206,9 @@ class _MarketPageState extends State<MarketPage> {
                   ),
                   child: Center(
                     child: Text(
-                      item.category.substring(0, 1),
+                      item.category.trim().isNotEmpty
+                          ? item.category.trim().characters.first
+                          : '规',
                       style: TextStyle(
                         fontSize: 20,
                         fontWeight: FontWeight.bold,
@@ -302,13 +308,24 @@ class _MarketPageState extends State<MarketPage> {
     required bool isInstalled,
     required bool hasUpdate,
   }) {
+    final isOperating = _installingId == item.id;
+    if (isOperating) {
+      return const SizedBox(
+        width: 84,
+        height: 34,
+        child: Center(
+          child: SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)),
+        ),
+      );
+    }
+
     if (hasUpdate) {
       return FilledButton.tonal(
         style: FilledButton.styleFrom(
           visualDensity: VisualDensity.compact,
           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
         ),
-        onPressed: () => _handleInstall(item),
+        onPressed: _installingId != null ? null : () => _handleInstall(item),
         child: const Text('更新升级'),
       );
     }
@@ -320,40 +337,53 @@ class _MarketPageState extends State<MarketPage> {
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
         ),
         icon: const Icon(Icons.check_circle_outline, size: 16, color: Colors.green),
-        label: const Text('已获取', style: TextStyle(color: Colors.green)),
-        onPressed: null,
+        label: const Text('已导入', style: TextStyle(color: Colors.green)),
+        onPressed: _installingId != null ? null : () => _handleInstall(item),
       );
     }
 
-    return FilledButton(
+    return FilledButton.icon(
       style: FilledButton.styleFrom(
         visualDensity: VisualDensity.compact,
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
       ),
-      onPressed: () => _handleInstall(item),
-      child: const Text('获取安装'),
+      icon: const Icon(Icons.download_rounded, size: 16),
+      onPressed: _installingId != null ? null : () => _handleInstall(item),
+      label: const Text('一键导入'),
     );
   }
 
   Future<void> _handleInstall(MarketRuleItem item) async {
+    setState(() => _installingId = item.id);
     try {
-      await MarketService.instance.installOrUpdateRule(item);
+      final importedRule = await MarketService.instance.installOrUpdateRule(item);
       final installed = await MarketService.instance.getInstalledRuleMap();
       if (mounted) {
         setState(() {
           _installedMap = installed;
+          _installingId = null;
         });
+        ScaffoldMessenger.of(context).hideCurrentSnackBar();
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text('已成功安装「${item.title}」至本地小程序库'),
-            duration: const Duration(seconds: 2),
+            content: Text('✅ 已一键导入「${importedRule.title}」v${importedRule.version}'),
+            duration: const Duration(seconds: 3),
+            action: SnackBarAction(
+              label: '立即使用',
+              onPressed: () async {
+                await AppDatabase.instance.setActiveRuleId(importedRule.id);
+                RuleImportService.changeNotifier.notifyRuleChanged();
+                if (mounted) Navigator.of(context).pop(importedRule);
+              },
+            ),
           ),
         );
       }
     } catch (e) {
       if (mounted) {
+        setState(() => _installingId = null);
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('安装遇到异常: $e')),
+          SnackBar(content: Text('⚠️ 导入失败: $e')),
         );
       }
     }

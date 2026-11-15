@@ -42,6 +42,7 @@ dependencies:
   # 加密套件 (MD5, SHA, Base64, AES, RSA)
   crypto: ^3.0.3
   encrypt: ^5.0.3
+  pointycastle: ^3.7.3
 
   # 全平台通用高性能音视频播放器引擎 (基于 libmpv 原生内核)
   media_kit: ^1.1.10
@@ -60,5 +61,6 @@ dev_dependencies:
 flutter:
   uses-material-design: true
   assets:
+    - assets/images/
     - assets/rules/
     - assets/shims/
