@@ -650,9 +650,9 @@ class _PlayerPageState extends State<PlayerPage> {
     }
   }
 
-  void _startHideTimer() {
+  void _startHideTimer([Duration duration = const Duration(seconds: 8)]) {
     _hideControlsTimer?.cancel();
-    _hideControlsTimer = Timer(const Duration(seconds: 4), () {
+    _hideControlsTimer = Timer(duration, () {
       if (mounted && _isPlaying && !_showEpisodeDrawer) {
         setState(() => _showControls = false);
       }
@@ -1742,7 +1742,10 @@ class _PlayerPageState extends State<PlayerPage> {
                   top: 0,
                   left: 0,
                   right: 0,
-                  child: Container(
+                  child: Listener(
+                    behavior: HitTestBehavior.translucent,
+                    onPointerDown: (_) => _startHideTimer(),
+                    child: Container(
                     padding: EdgeInsets.symmetric(
                       horizontal: isSmallScreen ? 12 : 16,
                       vertical: isSmallScreen ? 8 : 12,
@@ -2006,6 +2009,7 @@ class _PlayerPageState extends State<PlayerPage> {
                     ),
                   ),
                 ),
+              ),
 
               // 7. 底部控制栏与选集
               if (_showControls && !_isLocked && _isInitialized && !_inSystemPip)
@@ -2013,7 +2017,10 @@ class _PlayerPageState extends State<PlayerPage> {
                   bottom: 0,
                   left: 0,
                   right: 0,
-                  child: Container(
+                  child: Listener(
+                    behavior: HitTestBehavior.translucent,
+                    onPointerDown: (_) => _startHideTimer(),
+                    child: Container(
                     padding: EdgeInsets.symmetric(
                       horizontal: isSmallScreen ? 14 : 24,
                       vertical: isSmallScreen ? 8 : 12,
@@ -2329,6 +2336,7 @@ class _PlayerPageState extends State<PlayerPage> {
                     ),
                   ),
                 ),
+              ),
 
               // 8. 剧集选集滑出面板 (支持正倒序、长剧集 50 集分段导航、当前集自动定位与富文本净化)
               if (_showEpisodeDrawer && widget.episodes != null)
