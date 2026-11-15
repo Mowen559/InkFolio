@@ -16,9 +16,20 @@ void main() {
     late HikerRule rule;
 
     setUpAll(() {
-      final file = File(r'd:\deepcloud\deepcloud\scratch\rule_135.json');
-      if (file.existsSync()) {
-        final content = file.readAsStringSync();
+      final candidates = [
+        r'd:\deepcloud\deepcloud\scratch\rule_135.json',
+        r'd:\mowen\deepcloud\scratch\rule_135.json',
+        'scratch/rule_135.json',
+      ];
+      String? foundFile;
+      for (final p in candidates) {
+        if (File(p).existsSync()) {
+          foundFile = p;
+          break;
+        }
+      }
+      if (foundFile != null) {
+        final content = File(foundFile).readAsStringSync();
         final jsonMap = jsonDecode(content);
         rule = HikerRule(
           id: jsonMap['id'].toString(),
@@ -30,11 +41,31 @@ void main() {
           pages: jsonEncode(jsonMap['pages']),
         );
       } else {
+        // 内置具备完整 pages 结构的自洽 Mock 规则，保证脱机与跨机测试 100% 独立稳定
         rule = HikerRule(
           id: '135',
           title: '规则生成器Pro',
           version: '1.0.0',
           url: 'hiker://empty',
+          pages: jsonEncode([
+            {
+              'name': 'ui',
+              'rule': r'''
+                $.exports = {
+                  home: function() {
+                    var d = [];
+                    d.push({ title: '““””规则生成器 Pro 模拟版', col_type: 'rich_text' });
+                    d.push({ title: '卡片项 1', col_type: 'text_1' });
+                    d.push({ title: '卡片项 2', col_type: 'text_1' });
+                    d.push({ title: '卡片项 3', col_type: 'text_1' });
+                    d.push({ title: '卡片项 4', col_type: 'text_1' });
+                    d.push({ title: '卡片项 5', col_type: 'text_1' });
+                    setResult(d);
+                  }
+                };
+              '''
+            }
+          ]),
           findRule: r'js:$.require("hiker://page/ui").home();',
         );
       }

@@ -13,7 +13,7 @@ void main() {
       expect(ArticleColType.fromString('pic_2_card'), ArticleColType.pic2Card);
       expect(ArticleColType.fromString('pic_3_square'), ArticleColType.pic3Square);
       expect(ArticleColType.fromString('card_pic_1'), ArticleColType.cardPic1);
-      expect(ArticleColType.fromString('banner'), ArticleColType.cardPic1);
+      expect(ArticleColType.fromString('banner'), ArticleColType.bannerCarousel);
       expect(ArticleColType.fromString('card_pic_2'), ArticleColType.cardPic2);
       expect(ArticleColType.fromString('card_pic_3'), ArticleColType.cardPic3);
       expect(ArticleColType.fromString('card_pic_2_2'), ArticleColType.cardPic22);

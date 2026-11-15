@@ -38,6 +38,12 @@ void main() {
         colType: 'movie_3',
         group: '模板·Q',
         pages: null, // 没有任何内置 pages
+        findRule: '''js:
+          putVar('mq-ctx-home-rid123', 'https://example.com');
+          var H = getResCode();
+          var R = \$.require("hiker://page/auto?rule=模板·Q&k=rid123");
+          R.autoPage(H);
+        ''',
       );
     });
 

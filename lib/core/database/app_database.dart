@@ -17,6 +17,11 @@ class AppDatabase {
 
   AppDatabase._init();
 
+  /// 供单元测试注入隔离的内存数据库或 Mock (避免多测试并发产生文件锁)
+  void setDatabaseForTesting(Database? db) {
+    _database = db;
+  }
+
   /// 桌面平台 (Windows / Linux / macOS) 确保装配 FFI 数据库驱动引擎
   static void ensureFfiInitialized() {
     if (Platform.isWindows || Platform.isLinux) {

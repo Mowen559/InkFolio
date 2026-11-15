@@ -177,14 +177,29 @@ void main() {
     });
 
     test('5. 真实鱼安影视规则端到端 @lazyRule 求值验证 (如本地库存在)', () async {
-      final dbFile = File(
-        r'D:\抖音\deepcloud\deepcloud-mobile\build\windows\x64\runner\Debug\.dart_tool\sqflite_common_ffi\databases\deepcloud_mobile.db',
-      );
-      if (!dbFile.existsSync()) return;
+      final candidates = [
+        r'D:\deepcloud\deepcloud-mobile\build\windows\x64\runner\Debug\.dart_tool\sqflite_common_ffi\databases\deepcloud_mobile.db',
+        r'd:\mowen\deepcloud\deepcloud-mobile\build\windows\x64\runner\Debug\.dart_tool\sqflite_common_ffi\databases\deepcloud_mobile.db',
+        'build/windows/x64/runner/Debug/.dart_tool/sqflite_common_ffi/databases/deepcloud_mobile.db',
+        '.dart_tool/sqflite_common_ffi/databases/deepcloud_mobile.db',
+      ];
+      String? foundDb;
+      for (final p in candidates) {
+        if (File(p).existsSync()) {
+          foundDb = p;
+          break;
+        }
+      }
+      if (foundDb == null) return;
 
-      final db = await databaseFactory.openDatabase(dbFile.path, options: OpenDatabaseOptions(readOnly: true));
-      final rows = await db.query('hk_rules', where: 'title = ?', whereArgs: ['鱼安影视']);
-      await db.close();
+      List<Map<String, dynamic>> rows = [];
+      try {
+        final db = await databaseFactory.openDatabase(foundDb, options: OpenDatabaseOptions(readOnly: true));
+        rows = await db.query('hk_rules', where: 'title = ?', whereArgs: ['鱼安影视']);
+        await db.close();
+      } catch (_) {
+        return;
+      }
       if (rows.isEmpty) return;
 
       final rule = HikerRule.fromMap(rows.first);
