@@ -60,7 +60,7 @@ class AppTheme {
       ),
 
       // 现代化卡片主题 (圆角 16dp + 极轻柔边框)
-      cardTheme: CardThemeData(
+      cardTheme: CardTheme(
         color: lightCardBg,
         elevation: 0,
         shape: RoundedRectangleBorder(
@@ -148,7 +148,7 @@ class AppTheme {
       ),
 
       // 对话框主题
-      dialogTheme: DialogThemeData(
+      dialogTheme: DialogTheme(
         backgroundColor: Colors.white,
         elevation: 0,
         shape: RoundedRectangleBorder(
@@ -204,7 +204,7 @@ class AppTheme {
       ),
 
       // 现代化卡片主题
-      cardTheme: CardThemeData(
+      cardTheme: CardTheme(
         color: darkCardBg,
         elevation: 0,
         shape: RoundedRectangleBorder(
@@ -292,7 +292,7 @@ class AppTheme {
       ),
 
       // 对话框主题
-      dialogTheme: DialogThemeData(
+      dialogTheme: DialogTheme(
         backgroundColor: darkSurface,
         elevation: 0,
         shape: RoundedRectangleBorder(

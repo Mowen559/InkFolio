@@ -388,7 +388,7 @@ class ColTypeResolver {
           );
 
           // 2. 状态判定：海阔规范中，#4CAF50 / #22D59C 等绿意代表激活/当前选中项；#E91E63 等代表未选中项
-          final int? bgArgb = customBg?.toARGB32();
+          final int? bgArgb = customBg?.value;
           final bool isGreenActive = bgArgb != null &&
               (bgArgb == 0xFF4CAF50 ||
                   bgArgb == 0xFF22D59C ||
@@ -1957,7 +1957,7 @@ class ColTypeResolver {
         RegExp(r'^\d+$|^第\s*\d+\s*[集话期]$|^EP\s*\d+$|^[A-Za-z]?\d+[\s\-]*$', caseSensitive: false).hasMatch(cleanPlain);
 
     final customBg = HikerRichText.parseColor(item.extra['backgroundColor']?.toString());
-    final int? bgArgb = customBg?.toARGB32();
+    final int? bgArgb = customBg?.value;
     final bool isItemActive = isSelected || (bgArgb != null && (bgArgb == 0xFF4CAF50 || bgArgb == 0xFF22D59C));
 
     return TvFocusable(

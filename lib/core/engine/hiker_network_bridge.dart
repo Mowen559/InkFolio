@@ -185,7 +185,7 @@ class HikerNetworkBridge {
       }
     }
 
-    if (Platform.isWindows || Platform.isLinux || Platform.isMacOS) {
+    if (Platform.isWindows || Platform.isLinux || Platform.isMacOS || Platform.isAndroid) {
       final maxSec = isGithub
           ? ((timeoutMs ?? 3000) / 1000).ceil().clamp(6, 10)
           : ((timeoutMs ?? 3000) / 1000).ceil().clamp(3, 7);
@@ -252,7 +252,12 @@ class HikerNetworkBridge {
         }
       }
 
-      final executable = Platform.isWindows ? 'curl.exe' : 'curl';
+      String executable = 'curl';
+      if (Platform.isWindows) {
+        executable = 'curl.exe';
+      } else if (Platform.isAndroid) {
+        executable = File('/system/bin/curl').existsSync() ? '/system/bin/curl' : 'curl';
+      }
 
       final List<String> candidateUrls = [];
       if (isGithub) {
