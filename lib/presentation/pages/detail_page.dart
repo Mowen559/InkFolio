@@ -25,6 +25,7 @@ import 'comic_reader_page.dart';
 import 'audio_stage_page.dart';
 import 'dart:convert';
 import 'txt_reader_page.dart';
+import '../../core/util/hiker_error_sanitizer.dart';
 
 /// 移动端沉浸式影视二级详情页 (选集矩阵 + 收藏夹 + 换线切换)
 class DetailPage extends StatefulWidget {
@@ -288,7 +289,7 @@ class _DetailPageState extends State<DetailPage> {
     } catch (e) {
       if (!mounted || _jsEngine != engine) return;
       setState(() {
-        _errorMessage = e.toString();
+        _errorMessage = HikerErrorSanitizer.sanitize(e);
         _isLoading = false;
       });
     }

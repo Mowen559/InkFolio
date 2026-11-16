@@ -32,6 +32,7 @@ import 'hiker_ui_actions.dart';
 import '../market/rule_key_vault_service.dart';
 
 import '../util/hiker_url_resolver.dart';
+import '../util/hiker_error_sanitizer.dart';
 
 import 'builtin_meta_templates.dart';
 import 'hiker_js_shims.dart';
@@ -4827,61 +4828,7 @@ class HikerJsEngine {
           (typeof MY_RULE !== 'undefined' && MY_RULE) ? MY_RULE.privateKey : null,
           (typeof KEYS !== 'undefined' && KEYS) ? KEYS : (global.KEYS || null),
           global.__lastSuccessfulEvalPrivateKey
-        ].concat(vaultKeys).concat([
-
-          'hk6666666109',
-
-          '1234567890kkkk',
-
-          'Juyue',
-
-          'SrcJu',
-
-          'Juying2',
-
-          'Jujiexi',
-
-          'Jujiexi2',
-
-          'findItems',
-
-          'expandSearch',
-
-          '1234567890123456',
-
-          'fysys',
-
-          'hikerview',
-
-          'HikerView',
-
-          'daozhang',
-
-          'DaoZhang',
-
-          'haijiao',
-
-          'yfree',
-
-          'dy2020',
-
-          'hdy',
-
-          'hiker',
-
-          'hiker666',
-
-          'hiker888',
-
-          '1234567890',
-
-          '123456',
-
-          '88888888',
-
-          '66666666',
-          '0000000000000000'
-        ]);
+        ].concat(vaultKeys);
 
         var seenKeys = {};
 
@@ -4934,7 +4881,12 @@ class HikerJsEngine {
           return p1 + p2 + 'var ' + varName + ' = global.' + varName + ' = ';
         });
 
-        return eval.call(global, srcToEval);
+        try {
+          return eval.call(global, srcToEval);
+        } catch (evalErr) {
+          // 严密防御：绝不向上抛出解密后代码切片与内部堆栈
+          return null;
+        }
 
       };
 
@@ -6050,24 +6002,20 @@ class HikerJsEngine {
 
           } catch(e) {
 
-            var errMsg = (e && (e.message || (typeof e === 'string' ? e : ''))) || '脚本执行异常';
+            var rawMsg = (e && (e.message || (typeof e === 'string' ? e : ''))) || '脚本执行异常';
+            var isSensitive = /evalPrivate|aesDecode|aesEncode|rsaDecrypt|rsaEncrypt|CryptoJS|KEY|token|[A-Za-z0-9+/]{28,}/i.test(rawMsg) ||
+                              (e && e.stack && /evalPrivate|aesDecode|CryptoJS/i.test(e.stack));
+            var safeMsg = isSensitive ? '页面组件加载异常，请尝试刷新' : (rawMsg.length > 50 ? rawMsg.substring(0, 50) + '...' : rawMsg);
+            var safeDesc = (e && e.lineNumber) ? ('位置: 第 ' + e.lineNumber + ' 行') : '请检查网络连接或规则有效性';
 
-            var errStack = (e && e.stack) ? (' ' + e.stack) : '';
-
-            var errLine = (e && e.lineNumber) ? (' at line: ' + e.lineNumber) : '';
-
-            var codePreview = (typeof safeCode === 'string') ? (safeCode.length > 200 ? safeCode.substring(0, 200) + '...' : safeCode) : '';
-
-            sendMessage('__native_log', '执行报错: ' + errMsg + errStack + errLine + (codePreview ? (' [代码]: ' + codePreview) : ''));
-
-            var errDesc = (e && e.lineNumber) ? ('位置: 第 ' + e.lineNumber + ' 行') : '请检查网络连接或规则脚本';
+            sendMessage('__native_log', '执行报错: ' + safeMsg);
 
             setResult([{
 
-              title: '⚠️ 规则执行异常: ' + errMsg,
+              title: '⚠️ 规则执行异常: ' + safeMsg,
 
               col_type: 'long_text',
-              desc: errDesc + errStack
+              desc: safeDesc
 
             }]);
 
@@ -6081,7 +6029,7 @@ class HikerJsEngine {
         // ignore: avoid_print
 
         print(
-            '[HikerJsEngine][${rule.title}] EVAL ERROR: ${evalRet.stringResult}');
+            '[HikerJsEngine][${rule.title}] EVAL ERROR: ${HikerErrorSanitizer.sanitize(evalRet.stringResult)}');
       }
 
       if (isCancelled?.call() ?? false) return [];
@@ -6104,7 +6052,7 @@ class HikerJsEngine {
     } catch (e) {
       return [
         RuleItem(
-          title: '⚠️ 规则解析失败: $e',
+          title: '⚠️ 规则解析失败: ${HikerErrorSanitizer.sanitize(e)}',
           colType: ArticleColType.textCenter1,
         )
       ];

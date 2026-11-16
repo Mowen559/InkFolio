@@ -30,6 +30,7 @@ import 'market_page.dart';
 import '../../core/browser/hiker_browser_service.dart';
 import '../../core/sync/cloud_handoff_service.dart';
 import '../../core/util/hiker_url_resolver.dart';
+import '../../core/util/hiker_error_sanitizer.dart';
 import '../../core/market/rule_import_service.dart';
 import '../components/hiker_embedded_webview.dart';
 
@@ -564,7 +565,7 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
     } catch (e) {
       if (!hasRenderedFromCache && mounted && myEpoch == _executionEpoch) {
         setState(() {
-          _errorMessage = e.toString();
+          _errorMessage = HikerErrorSanitizer.sanitize(e);
           _isLoading = false;
           _isRefreshing = false;
         });
@@ -1056,7 +1057,7 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
     } catch (e) {
       if (mounted && _pageStack.isNotEmpty && _pageStack.last.sessionId == subpageFrame.sessionId) {
         setState(() {
-          _errorMessage = e.toString();
+          _errorMessage = HikerErrorSanitizer.sanitize(e);
           _isLoading = false;
         });
       }
@@ -1194,7 +1195,7 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
     } catch (e) {
       if (mounted && _pageStack.isNotEmpty && _pageStack.last.sessionId == detailFrame.sessionId) {
         setState(() {
-          _errorMessage = e.toString();
+          _errorMessage = HikerErrorSanitizer.sanitize(e);
           _isLoading = false;
         });
       }
@@ -1292,7 +1293,7 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
     } catch (e) {
       if (mounted && _pageStack.isNotEmpty && _pageStack.last.sessionId == frame.sessionId) {
         setState(() {
-          _errorMessage = e.toString();
+          _errorMessage = HikerErrorSanitizer.sanitize(e);
           _isLoading = false;
         });
       }
@@ -1399,7 +1400,7 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
     } catch (e) {
       if (mounted && _pageStack.isNotEmpty && _pageStack.last.sessionId == frame.sessionId) {
         setState(() {
-          _errorMessage = e.toString();
+          _errorMessage = HikerErrorSanitizer.sanitize(e);
           _isLoading = false;
         });
       }
@@ -1494,7 +1495,7 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
     } catch (e) {
       if (mounted && _pageStack.isNotEmpty && _pageStack.last.sessionId == searchFrame.sessionId) {
         setState(() {
-          _errorMessage = e.toString();
+          _errorMessage = HikerErrorSanitizer.sanitize(e);
           _isLoading = false;
         });
       }

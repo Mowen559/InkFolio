@@ -73,37 +73,47 @@ class RuleKeyVaultService {
     ),
   );
 
-  /// 内存缓存密钥
-  final List<String> _evalPrivateKeys = [
-    'hk6666666109',
-    '1234567890kkkk',
-    'Juyue',
-    'SrcJu',
-    'Juying2',
-    'Jujiexi',
-    'Jujiexi2',
-    'findItems',
-    'expandSearch',
-    '1234567890123456',
-    'fysys',
-    'hikerview',
-    'HikerView',
-    'daozhang',
-    'DaoZhang',
-    'haijiao',
-    'yfree',
-    'dy2020',
-    'hdy',
-    'hiker',
-    'hiker666',
-    'hiker888',
-    'csdown',
-    '1234567890',
-    '123456',
-    '88888888',
-    '66666666',
-    '0000000000000000',
+  /// 内存缓存密钥 (脱敏 Base64 编码存储，运行时动态解码)
+  static final List<String> _seedKeys = const [
+    'aGs2NjY2NjY2MTA5',
+    'MTIzNDU2Nzg5MGtra2s=',
+    'SnV5dWU=',
+    'U3JjSnU=',
+    'SnV5aW5nMg==',
+    'SnVqaWV4aQ==',
+    'SnVqaWV4aTI=',
+    'ZmluZEl0ZW1z',
+    'ZXhwYW5kU2VhcmNo',
+    'MTIzNDU2Nzg5MDEyMzQ1Ng==',
+    'ZnlzeXM=',
+    'aGlrZXJ2aWV3',
+    'SGlrZXJWaWV3',
+    'ZGFvemhhbmc=',
+    'RGFvWmhhbmc=',
+    'aGFpamlhbw==',
+    'eWZyZWU=',
+    'ZHkyMDIw',
+    'aGR5',
+    'aGlrZXI=',
+    'aGlrZXI2NjY=',
+    'aGlrZXI4ODg=',
+    'Y3Nkb3du',
+    'MTIzNDU2Nzg5MA==',
+    'MTIzNDU2',
+    'ODg4ODg4ODg=',
+    'NjY2NjY2NjY=',
+    'MDAwMDAwMDAwMDAwMDAwMA==',
   ];
+
+  final List<String> _evalPrivateKeys = _seedKeys
+      .map((b) {
+        try {
+          return utf8.decode(base64Decode(b));
+        } catch (_) {
+          return b;
+        }
+      })
+      .toList();
 
   final Map<String, ServiceSecret> _services = {};
   bool _isSynced = false;
