@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import '../../core/auth/cloud_auth_service.dart';
 import '../../core/device/device_profile.dart';
+import '../../core/market/market_service.dart';
 import '../../core/sync/sync_manager.dart';
 import '../../core/sync/sync_models.dart';
 import '../../core/sync/webdav_sync_service.dart';
@@ -19,6 +21,12 @@ class _SyncPageState extends State<SyncPage> {
   final _passController = TextEditingController();
   final _dirController = TextEditingController();
   final _targetLanController = TextEditingController();
+
+  final _ruleSourceCtrl = TextEditingController();
+  bool _isRuleSourceLoading = false;
+  bool _isTestingRuleSource = false;
+  String? _ruleSourceStatus;
+  int? _ruleSourceCount;
 
   final _cloudUserCtrl = TextEditingController();
   final _cloudPassCtrl = TextEditingController();
@@ -39,6 +47,7 @@ class _SyncPageState extends State<SyncPage> {
   void initState() {
     super.initState();
     _loadConfig();
+    _loadRuleSource();
     _cloudServerCtrl.text = CloudAuthService.instance.serverBaseUrl;
     CloudAuthService.instance.addListener(_onAuthUpdate);
     if (!CloudAuthService.instance.isLoggedIn) {
@@ -54,6 +63,7 @@ class _SyncPageState extends State<SyncPage> {
     _passController.dispose();
     _dirController.dispose();
     _targetLanController.dispose();
+    _ruleSourceCtrl.dispose();
     _cloudUserCtrl.dispose();
     _cloudPassCtrl.dispose();
     _cloudConfirmPassCtrl.dispose();
@@ -117,6 +127,114 @@ class _SyncPageState extends State<SyncPage> {
     }
   }
 
+  Future<void> _loadRuleSource() async {
+    final url = await MarketService.instance.getSubscriptionUrl();
+    if (mounted) {
+      setState(() {
+        _ruleSourceCtrl.text = url ?? '';
+      });
+    }
+  }
+
+  Future<void> _saveRuleSource() async {
+    final url = _ruleSourceCtrl.text.trim();
+    setState(() => _isRuleSourceLoading = true);
+    await MarketService.instance.setSubscriptionUrl(url.isNotEmpty ? url : null);
+    if (mounted) {
+      setState(() {
+        _isRuleSourceLoading = false;
+        _ruleSourceStatus = url.isNotEmpty ? '规则仓库订阅源已保存' : '已清空规则源，恢复纯净沙箱状态';
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(url.isNotEmpty ? '规则仓库订阅源已保存并生效' : '已清空规则仓库订阅源'),
+          backgroundColor: Colors.green,
+        ),
+      );
+    }
+  }
+
+  Future<void> _testRuleSource() async {
+    final url = _ruleSourceCtrl.text.trim();
+    if (url.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('请先输入规则仓库订阅源 URL')),
+      );
+      return;
+    }
+    setState(() {
+      _isTestingRuleSource = true;
+      _ruleSourceStatus = null;
+    });
+    try {
+      final rules = await MarketService.instance.fetchMarketRules(
+        subscriptionUrl: url,
+        forceRefresh: true,
+      );
+      if (mounted) {
+        setState(() {
+          _isTestingRuleSource = false;
+          _ruleSourceCount = rules.length;
+          _ruleSourceStatus = '连接成功！已检索到 ${rules.length} 条可用规则';
+        });
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('订阅源连接成功，共 ${rules.length} 条规则'),
+            backgroundColor: Colors.green,
+          ),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _isTestingRuleSource = false;
+          _ruleSourceStatus = '连接失败: $e';
+        });
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('订阅源连接失败: $e'),
+            backgroundColor: Colors.red,
+          ),
+        );
+      }
+    }
+  }
+
+  Future<void> _pasteRuleSourceFromClipboard() async {
+    final clip = await Clipboard.getData(Clipboard.kTextPlain);
+    final text = clip?.text?.trim();
+    if (text != null && text.isNotEmpty) {
+      setState(() {
+        _ruleSourceCtrl.text = text;
+      });
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('已从剪贴板粘贴规则仓库地址')),
+        );
+      }
+    } else {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('剪贴板中无有效文本')),
+        );
+      }
+    }
+  }
+
+  Future<void> _clearRuleSource() async {
+    _ruleSourceCtrl.clear();
+    await MarketService.instance.setSubscriptionUrl(null);
+    setState(() {
+      _ruleSourceStatus = '已清空规则源，恢复纯净沙箱状态';
+      _ruleSourceCount = null;
+    });
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('已清空规则仓库订阅源')),
+      );
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final isTv = DeviceProfile.isTv(context);
@@ -138,15 +256,19 @@ class _SyncPageState extends State<SyncPage> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                // 1. 云端通行证与资源协同卡片
+                // 第一列：登录列 (云端通行证与身份认证)
                 _buildCloudAuthCard(theme, auth),
-                const SizedBox(height: 24),
+                const SizedBox(height: 20),
 
-                // 2. WebDAV 私有云时光机配置 (大体积分流存储)
+                // 第二列：WebDAV 存储 (私有云时光机与资产备份)
                 _buildWebDavSection(theme, auth),
-                const SizedBox(height: 24),
+                const SizedBox(height: 20),
 
-                // 3. 局域网极速互传控制 (家庭 TV 专用)
+                // 第三列：规则仓库添加 (GitHub / 自定义规则订阅源)
+                _buildRuleSourceSection(theme),
+                const SizedBox(height: 20),
+
+                // 辅助工具：局域网极速互传控制 (家庭 TV 专用)
                 _buildLanSection(theme),
                 const SizedBox(height: 40),
               ],
@@ -268,6 +390,22 @@ class _SyncPageState extends State<SyncPage> {
                   style: const TextStyle(
                     fontSize: 16,
                     fontWeight: FontWeight.bold,
+                  ),
+                ),
+              ),
+              Container(
+                margin: const EdgeInsets.only(right: 8),
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                decoration: BoxDecoration(
+                  color: (isLoggedIn ? Colors.green : theme.colorScheme.primary).withOpacity(0.12),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Text(
+                  '第一列 · 登录',
+                  style: TextStyle(
+                    fontSize: 11,
+                    color: isLoggedIn ? Colors.green : theme.colorScheme.primary,
+                    fontWeight: FontWeight.w600,
                   ),
                 ),
               ),
@@ -548,126 +686,336 @@ class _SyncPageState extends State<SyncPage> {
   }
 
   Widget _buildWebDavSection(ThemeData theme, CloudAuthService auth) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        const Text(
-          'WebDAV 私有云时光机 (大体积分流存储)',
-          style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+    return Container(
+      padding: const EdgeInsets.all(18),
+      decoration: BoxDecoration(
+        color: theme.colorScheme.surfaceVariant.withOpacity(0.35),
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(
+          color: theme.dividerColor.withOpacity(0.12),
         ),
-        const SizedBox(height: 8),
-        Text(
-          '支持坚果云、自建 Nextcloud、群晖/威联通 NAS 或 AList 挂载的个人云盘。',
-          style: TextStyle(fontSize: 13, color: theme.hintColor),
-        ),
-        const SizedBox(height: 16),
-        TextField(
-          controller: _urlController,
-          decoration: const InputDecoration(
-            labelText: 'WebDAV 服务器地址',
-            hintText: 'https://dav.jianguoyun.com/dav/',
-            border: OutlineInputBorder(),
-          ),
-          onChanged: (_) => _saveConfig(),
-        ),
-        const SizedBox(height: 12),
-        Row(
-          children: [
-            Expanded(
-              child: TextField(
-                controller: _userController,
-                decoration: const InputDecoration(
-                  labelText: '用户名/账号',
-                  border: OutlineInputBorder(),
-                ),
-                onChanged: (_) => _saveConfig(),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(
+                Icons.cloud_sync_outlined,
+                color: theme.colorScheme.primary,
+                size: 26,
               ),
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: TextField(
-                controller: _passController,
-                obscureText: true,
-                decoration: const InputDecoration(
-                  labelText: '密码/应用密码',
-                  border: OutlineInputBorder(),
+              const SizedBox(width: 10),
+              const Expanded(
+                child: Text(
+                  'WebDAV 存储 (私有云时光机)',
+                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
                 ),
-                onChanged: (_) => _saveConfig(),
               ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 12),
-        TextField(
-          controller: _dirController,
-          decoration: const InputDecoration(
-            labelText: '远端存储目录',
-            hintText: '/deepcloud',
-            border: OutlineInputBorder(),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                decoration: BoxDecoration(
+                  color: theme.colorScheme.primary.withOpacity(0.12),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Text(
+                  '第二列 · 存储',
+                  style: TextStyle(
+                    fontSize: 11,
+                    color: theme.colorScheme.primary,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+            ],
           ),
-          onChanged: (_) => _saveConfig(),
+          const SizedBox(height: 8),
+          Text(
+            '支持坚果云、自建 Nextcloud、群晖/威联通 NAS 或 AList 挂载的个人云盘。',
+            style: TextStyle(fontSize: 13, color: theme.hintColor),
+          ),
+          const SizedBox(height: 16),
+          TextField(
+            controller: _urlController,
+            decoration: const InputDecoration(
+              labelText: 'WebDAV 服务器地址',
+              hintText: 'https://dav.jianguoyun.com/dav/',
+              border: OutlineInputBorder(),
+              isDense: true,
+            ),
+            onChanged: (_) => _saveConfig(),
+          ),
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              Expanded(
+                child: TextField(
+                  controller: _userController,
+                  decoration: const InputDecoration(
+                    labelText: '用户名/账号',
+                    border: OutlineInputBorder(),
+                    isDense: true,
+                  ),
+                  onChanged: (_) => _saveConfig(),
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: TextField(
+                  controller: _passController,
+                  obscureText: true,
+                  decoration: const InputDecoration(
+                    labelText: '密码/应用密码',
+                    border: OutlineInputBorder(),
+                    isDense: true,
+                  ),
+                  onChanged: (_) => _saveConfig(),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            controller: _dirController,
+            decoration: const InputDecoration(
+              labelText: '远端存储目录',
+              hintText: '/deepcloud',
+              border: OutlineInputBorder(),
+              isDense: true,
+            ),
+            onChanged: (_) => _saveConfig(),
+          ),
+          const SizedBox(height: 8),
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('启动应用时静默自动从 WebDAV 拉取', style: TextStyle(fontSize: 14)),
+            subtitle: const Text('保持本地与私有云规则库最新状态', style: TextStyle(fontSize: 12)),
+            value: _autoSync,
+            onChanged: (val) {
+              setState(() => _autoSync = val);
+              _saveConfig();
+            },
+          ),
+          const SizedBox(height: 12),
+          Wrap(
+            spacing: 10,
+            runSpacing: 10,
+            children: [
+              OutlinedButton.icon(
+                icon: _isTestingConnection
+                    ? const SizedBox(
+                        width: 16,
+                        height: 16,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.network_check_rounded, size: 18),
+                label: const Text('测试连接'),
+                onPressed: _isTestingConnection ? null : _testWebDav,
+              ),
+              FilledButton.icon(
+                icon: const Icon(Icons.upload_rounded, size: 18),
+                label: const Text('推送快照至 WebDAV'),
+                onPressed: () async {
+                  await _saveConfig();
+                  final res = await SyncManager.instance.pushToWebDav();
+                  if (mounted) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(
+                        content: Text(res.message),
+                        backgroundColor: res.success ? Colors.green : Colors.red,
+                      ),
+                    );
+                  }
+                },
+              ),
+              FilledButton.tonalIcon(
+                icon: const Icon(Icons.download_rounded, size: 18),
+                label: const Text('从 WebDAV 恢复'),
+                onPressed: () async {
+                  await _saveConfig();
+                  final res = await SyncManager.instance.pullFromWebDav();
+                  if (mounted) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(
+                        content: Text(res.message),
+                        backgroundColor: res.success ? Colors.green : Colors.red,
+                      ),
+                    );
+                  }
+                },
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildRuleSourceSection(ThemeData theme) {
+    final hasSource = _ruleSourceCtrl.text.trim().isNotEmpty;
+
+    return Container(
+      padding: const EdgeInsets.all(18),
+      decoration: BoxDecoration(
+        color: theme.colorScheme.surfaceVariant.withOpacity(0.35),
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(
+          color: hasSource
+              ? theme.colorScheme.primary.withOpacity(0.3)
+              : theme.dividerColor.withOpacity(0.12),
         ),
-        const SizedBox(height: 8),
-        SwitchListTile(
-          title: const Text('启动应用时静默自动从 WebDAV 拉取'),
-          subtitle: const Text('保持本地与私有云规则库最新状态'),
-          value: _autoSync,
-          onChanged: (val) {
-            setState(() => _autoSync = val);
-            _saveConfig();
-          },
-        ),
-        const SizedBox(height: 12),
-        Wrap(
-          spacing: 10,
-          runSpacing: 10,
-          children: [
-            OutlinedButton.icon(
-              icon: _isTestingConnection
-                  ? const SizedBox(
-                      width: 16,
-                      height: 16,
-                      child: CircularProgressIndicator(strokeWidth: 2),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(
+                Icons.alt_route_rounded,
+                color: theme.colorScheme.primary,
+                size: 26,
+              ),
+              const SizedBox(width: 10),
+              const Expanded(
+                child: Text(
+                  '规则仓库添加 (GitHub / 自定义订阅源)',
+                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                ),
+              ),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                decoration: BoxDecoration(
+                  color: theme.colorScheme.primary.withOpacity(0.12),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Text(
+                  '第三列 · 规则',
+                  style: TextStyle(
+                    fontSize: 11,
+                    color: theme.colorScheme.primary,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Text(
+            '遵循纯净中立与去中心化原则，客户端默认零内置任何第三方规则。您可在此配置 GitHub 仓库、jsDelivr CDN 或 Gist 发布的 rules-index.json 直链。',
+            style: TextStyle(fontSize: 13, color: theme.hintColor),
+          ),
+          const SizedBox(height: 16),
+          TextField(
+            controller: _ruleSourceCtrl,
+            decoration: InputDecoration(
+              labelText: '规则仓库订阅源地址 (rules-index.json 直链)',
+              hintText: 'https://raw.githubusercontent.com/.../rules-index.json',
+              border: const OutlineInputBorder(),
+              isDense: true,
+              prefixIcon: const Icon(Icons.link_rounded),
+              suffixIcon: _ruleSourceCtrl.text.isNotEmpty
+                  ? IconButton(
+                      icon: const Icon(Icons.clear_rounded, size: 18),
+                      onPressed: () {
+                        _ruleSourceCtrl.clear();
+                        setState(() {});
+                      },
+                      tooltip: '清空输入框',
                     )
-                  : const Icon(Icons.network_check_rounded),
-              label: const Text('测试连接'),
-              onPressed: _isTestingConnection ? null : _testWebDav,
+                  : null,
             ),
-            FilledButton.icon(
-              icon: const Icon(Icons.upload_rounded),
-              label: const Text('推送快照至 WebDAV'),
-              onPressed: () async {
-                await _saveConfig();
-                final res = await SyncManager.instance.pushToWebDav();
-                if (mounted) {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(
-                      content: Text(res.message),
-                      backgroundColor: res.success ? Colors.green : Colors.red,
+            onChanged: (_) => setState(() {}),
+          ),
+          const SizedBox(height: 12),
+          Wrap(
+            spacing: 10,
+            runSpacing: 10,
+            children: [
+              FilledButton.icon(
+                icon: _isRuleSourceLoading
+                    ? const SizedBox(
+                        width: 16,
+                        height: 16,
+                        child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                      )
+                    : const Icon(Icons.save_rounded, size: 18),
+                label: const Text('保存并同步'),
+                onPressed: _isRuleSourceLoading ? null : _saveRuleSource,
+              ),
+              OutlinedButton.icon(
+                icon: _isTestingRuleSource
+                    ? const SizedBox(
+                        width: 16,
+                        height: 16,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.speed_rounded, size: 18),
+                label: const Text('测试连接'),
+                onPressed: _isTestingRuleSource ? null : _testRuleSource,
+              ),
+              OutlinedButton.icon(
+                icon: const Icon(Icons.content_paste_rounded, size: 18),
+                label: const Text('从剪贴板粘贴'),
+                onPressed: _pasteRuleSourceFromClipboard,
+              ),
+              if (hasSource)
+                TextButton.icon(
+                  icon: const Icon(Icons.delete_outline_rounded, size: 18, color: Colors.redAccent),
+                  label: const Text('清空源', style: TextStyle(color: Colors.redAccent)),
+                  onPressed: _clearRuleSource,
+                ),
+            ],
+          ),
+          if (_ruleSourceStatus != null) ...[
+            const SizedBox(height: 12),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              decoration: BoxDecoration(
+                color: (_ruleSourceCount != null && _ruleSourceCount! > 0)
+                    ? Colors.green.withOpacity(0.1)
+                    : theme.colorScheme.primary.withOpacity(0.08),
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(
+                  color: (_ruleSourceCount != null && _ruleSourceCount! > 0)
+                    ? Colors.green.withOpacity(0.25)
+                    : theme.dividerColor.withOpacity(0.1),
+                ),
+              ),
+              child: Row(
+                children: [
+                  Icon(
+                    (_ruleSourceCount != null && _ruleSourceCount! > 0)
+                        ? Icons.check_circle_outline_rounded
+                        : Icons.info_outline_rounded,
+                    size: 16,
+                    color: (_ruleSourceCount != null && _ruleSourceCount! > 0)
+                        ? Colors.green
+                        : theme.colorScheme.primary,
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      _ruleSourceStatus!,
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: (_ruleSourceCount != null && _ruleSourceCount! > 0)
+                            ? Colors.green[800]
+                            : theme.textTheme.bodySmall?.color,
+                      ),
                     ),
-                  );
-                }
-              },
+                  ),
+                ],
+              ),
             ),
-            FilledButton.tonalIcon(
-              icon: const Icon(Icons.download_rounded),
-              label: const Text('从 WebDAV 恢复'),
-              onPressed: () async {
-                await _saveConfig();
-                final res = await SyncManager.instance.pullFromWebDav();
-                if (mounted) {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(
-                      content: Text(res.message),
-                      backgroundColor: res.success ? Colors.green : Colors.red,
-                    ),
-                  );
-                }
-              },
+          ] else if (!hasSource) ...[
+            const SizedBox(height: 12),
+            Text(
+              '当前状态：纯技术中立模式（未配置外部订阅源，零外联网络请求）',
+              style: TextStyle(fontSize: 12, color: theme.hintColor),
             ),
           ],
-        ),
-      ],
+        ],
+      ),
     );
   }
 
