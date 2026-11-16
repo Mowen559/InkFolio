@@ -56,14 +56,8 @@ class RuleKeyVaultService {
   factory RuleKeyVaultService() => instance;
   RuleKeyVaultService._internal();
 
-  /// 与 PC 端、MarketService 一致的多路镜像加速源
-  static const List<String> keyVaultSources = [
-    'https://fastly.jsdelivr.net/gh/Mowen559/deepcloud-rules@main/keys-index.json',
-    'https://ghproxy.net/https://raw.githubusercontent.com/Mowen559/deepcloud-rules/main/keys-index.json',
-    'https://testingcf.jsdelivr.net/gh/Mowen559/deepcloud-rules@main/keys-index.json',
-    'https://cdn.jsdelivr.net/gh/Mowen559/deepcloud-rules@main/keys-index.json',
-    'https://raw.githubusercontent.com/Mowen559/deepcloud-rules/main/keys-index.json',
-  ];
+  /// 远端凭据源 (遵循零内置原则，默认不发起远端密钥网络请求)
+  static const List<String> keyVaultSources = [];
 
   final Dio _dio = Dio(
     BaseOptions(
@@ -143,6 +137,7 @@ class RuleKeyVaultService {
 
   /// 异步从远端密钥库增量拉取并注入本地引擎
   Future<bool> syncVault({bool force = false}) async {
+    if (keyVaultSources.isEmpty) return true;
     if (_isSynced && !force) return true;
 
     final ts = DateTime.now().millisecondsSinceEpoch;

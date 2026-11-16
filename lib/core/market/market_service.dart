@@ -101,21 +101,15 @@ class MarketRuleItem {
 
 /// 规则生态市场与订阅中枢服务 (MarketService)
 ///
-/// 对齐 PC 端 `community-market.ts`，接入 `Mowen559/deepcloud-rules`
-/// 官方规则仓库与多路 CDN 镜像容错拉取，支持一键下载完整 `rule.json` 并入库。
+/// 遵循白盒化与用户配置原则，支持用户自定义网络订阅源 URL，
+/// 默认零内置任何第三方规则源。未配置时安全返回空列表。
 class MarketService {
   static final MarketService instance = MarketService._internal();
   factory MarketService() => instance;
   MarketService._internal();
 
-  /// 与 PC 端一致的默认公共规则仓库源与镜像加速节点列表
-  static const List<String> communityIndexSources = [
-    'https://fastly.jsdelivr.net/gh/Mowen559/deepcloud-rules@main/rules-index.json',
-    'https://ghproxy.net/https://raw.githubusercontent.com/Mowen559/deepcloud-rules/main/rules-index.json',
-    'https://testingcf.jsdelivr.net/gh/Mowen559/deepcloud-rules@main/rules-index.json',
-    'https://cdn.jsdelivr.net/gh/Mowen559/deepcloud-rules@main/rules-index.json',
-    'https://raw.githubusercontent.com/Mowen559/deepcloud-rules/main/rules-index.json',
-  ];
+  /// 默认公共规则仓库源 (遵循白盒化与用户配置原则，默认零内置外联)
+  static const List<String> communityIndexSources = [];
 
   final Dio _dio = Dio(
     BaseOptions(
@@ -124,6 +118,22 @@ class MarketService {
       responseType: ResponseType.plain,
     ),
   );
+
+  /// 获取用户自定义配置的规则订阅源 URL (保存在本地 SQLite hk_storage)
+  Future<String?> getSubscriptionUrl() async {
+    return await AppDatabase.instance.getVar('setting@rule_subscription_url');
+  }
+
+  /// 保存或清空用户自定义的规则订阅源 URL
+  Future<void> setSubscriptionUrl(String? url) async {
+    final clean = url?.trim();
+    if (clean == null || clean.isEmpty) {
+      await AppDatabase.instance.clearVar('setting@rule_subscription_url');
+    } else {
+      await AppDatabase.instance.putVar('setting@rule_subscription_url', clean);
+    }
+    _cachedRemoteRules = null;
+  }
 
   /// 内存缓存最近一次拉取的仓库规则列表
   List<MarketRuleItem>? _cachedRemoteRules;
@@ -142,37 +152,9 @@ class MarketService {
     return 0;
   }
 
-  /// 为 GitHub / jsDelivr 规则直链构造多路镜像备选列表
+  /// 为规则直链构造拉取 URL
   List<String> _buildMirrorUrls(String rawUrl) {
-    final urls = <String>[rawUrl];
-    const jsDelivrPrefix = 'https://fastly.jsdelivr.net/gh/Mowen559/deepcloud-rules@main/';
-    const rawPrefix = 'https://raw.githubusercontent.com/Mowen559/deepcloud-rules/main/';
-
-    String? relativePath;
-    if (rawUrl.startsWith(jsDelivrPrefix)) {
-      relativePath = rawUrl.substring(jsDelivrPrefix.length);
-    } else if (rawUrl.startsWith(rawPrefix)) {
-      relativePath = rawUrl.substring(rawPrefix.length);
-    } else {
-      final m = RegExp(r'Mowen559/deepcloud-rules(?:@main|/main)/(.+)$').firstMatch(rawUrl);
-      if (m != null) {
-        relativePath = m.group(1);
-      }
-    }
-
-    if (relativePath != null && relativePath.isNotEmpty) {
-      final candidates = [
-        'https://fastly.jsdelivr.net/gh/Mowen559/deepcloud-rules@main/$relativePath',
-        'https://ghproxy.net/https://raw.githubusercontent.com/Mowen559/deepcloud-rules/main/$relativePath',
-        'https://testingcf.jsdelivr.net/gh/Mowen559/deepcloud-rules@main/$relativePath',
-        'https://cdn.jsdelivr.net/gh/Mowen559/deepcloud-rules@main/$relativePath',
-        'https://raw.githubusercontent.com/Mowen559/deepcloud-rules/main/$relativePath',
-      ];
-      for (final c in candidates) {
-        if (!urls.contains(c)) urls.add(c);
-      }
-    }
-    return urls;
+    return [rawUrl];
   }
 
   Future<dynamic> _fetchJsonWithFallback(List<String> urls) async {
@@ -187,7 +169,7 @@ class MarketService {
           if (parsed != null) return parsed;
         }
       } catch (e) {
-        debugPrint('[MarketService] 镜像节点请求失败 ($base): $e');
+        debugPrint('[MarketService] 订阅源请求失败 ($base): $e');
       }
     }
     return null;
@@ -196,19 +178,26 @@ class MarketService {
   /// 预置高品质生态规则精选集（离线兜底，纯净空列表，遵循用户设置零内置原则）
   static const List<MarketRuleItem> defaultPresetRules = <MarketRuleItem>[];
 
-  /// 获取市场规则列表（优先实时同步 Mowen559/deepcloud-rules 规则仓库）
+  /// 获取市场规则列表 (完全由用户配置的订阅源驱动，未配置时安全返回空列表)
   Future<List<MarketRuleItem>> fetchMarketRules({
     String? subscriptionUrl,
     bool forceRefresh = false,
   }) async {
+    final activeUrl = subscriptionUrl?.trim().isNotEmpty == true
+        ? subscriptionUrl!.trim()
+        : (await getSubscriptionUrl())?.trim();
+
+    // 核心安全原则：若用户未显式配置订阅地址，绝不发起任何网络请求，默认返回空列表（零内置原则）
+    if (activeUrl == null || activeUrl.isEmpty) {
+      return [];
+    }
+
     if (!forceRefresh && _cachedRemoteRules != null && subscriptionUrl == null) {
       return List.from(_cachedRemoteRules!);
     }
 
     final List<MarketRuleItem> remoteRules = [];
-    final sources = (subscriptionUrl != null && subscriptionUrl.trim().isNotEmpty)
-        ? [subscriptionUrl.trim()]
-        : communityIndexSources;
+    final sources = [activeUrl];
 
     final data = await _fetchJsonWithFallback(sources);
     if (data is Map && data['rules'] is List) {

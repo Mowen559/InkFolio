@@ -12,7 +12,7 @@ void main() {
         'version': '202611136',
         'category': 'video',
         'description': '枫叶影院影视聚合小程序',
-        'ruleUrl': 'https://fastly.jsdelivr.net/gh/Mowen559/deepcloud-rules@main/rules/video/fengye-cinema/rule.json',
+        'ruleUrl': 'https://example.com/rules/video/fengye-cinema/rule.json',
       });
 
       expect(item.id, 'video:fengye-cinema');
