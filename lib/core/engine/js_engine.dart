@@ -3134,6 +3134,8 @@ class HikerJsEngine {
 
         }
 
+        null;
+
       ''');
 
       _preRuleExecuted = true;
@@ -4823,6 +4825,7 @@ class HikerJsEngine {
           typeof getVar === 'function' ? getVar('PRIVATE_JS_KEY') : null,
           typeof getItem === 'function' ? getItem('PRIVATE_JS_KEY') : null,
           (typeof MY_RULE !== 'undefined' && MY_RULE) ? MY_RULE.privateKey : null,
+          (typeof KEYS !== 'undefined' && KEYS) ? KEYS : (global.KEYS || null),
           global.__lastSuccessfulEvalPrivateKey
         ].concat(vaultKeys).concat([
 
@@ -4925,6 +4928,11 @@ class HikerJsEngine {
         if (trimmedSrc.indexOf('js:') === 0) {
           srcToEval = trimmedSrc.substring(3);
         }
+
+        // 提升顶层 const / let 至全局 global 作用域 (与 Android 原生 Rhino 作用域完全对齐，杜绝链式私钥与跨块变量丢失)
+        srcToEval = srcToEval.replace(/(^|[;\\r\\n])(\\s*)(?:const|let)\\s+([A-Za-z_\\\$][A-Za-z0-9_\\\$]*)\\s*=/g, function(m, p1, p2, varName) {
+          return p1 + p2 + 'var ' + varName + ' = global.' + varName + ' = ';
+        });
 
         return eval.call(global, srcToEval);
 
@@ -5306,6 +5314,33 @@ class HikerJsEngine {
       \$.require = global.require;
 
       global.\$.require = global.require;
+
+      global.rc = global.requireCache = function(url, time) {
+        return global.require(url);
+      };
+      \$.rc = \$.requireCache = global.rc;
+      global.\$.rc = global.rc;
+      global.\$.requireCache = global.rc;
+
+      var _rootUrlPath = '';
+      \$.setRoot = function(val) {
+        _rootUrlPath = String(val || '');
+        if (_rootUrlPath && !_rootUrlPath.endsWith('/')) _rootUrlPath += '/';
+        return _rootUrlPath;
+      };
+      global.\$.setRoot = \$.setRoot;
+      \$.getRoot = function() { return _rootUrlPath; };
+      global.\$.getRoot = \$.getRoot;
+
+      \$.setLib = function(obj) {
+        if (obj && typeof obj === 'object') {
+          global.config = global.config || {};
+          global.config.lib = Object.assign(global.config.lib || {}, obj);
+          \$.config = global.config;
+          global.\$.config = global.config;
+        }
+      };
+      global.\$.setLib = \$.setLib;
 
       var _extFn = (global.\$ && global.\$.extend) || global.extend || (typeof hikerExtend !== 'undefined' ? hikerExtend : undefined);
       if (!_extFn) {
