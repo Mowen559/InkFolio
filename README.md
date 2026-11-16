@@ -1,5 +1,7 @@
 # DeepCloud Mobile & TV (全移动端与客厅大屏跨端 Flutter 客户端)
 
+[![License: AGPL-3.0](https://img.shields.io/badge/License-AGPL_3.0-blue.svg)](https://www.gnu.org/licenses/agpl-3.0)
+
 > 基于 **Flutter 3.x + 原生 QuickJS 跨平台沙箱 + libmpv 原生硬件加速解码器** 构建。
 > 统一面向 **手机 (触控) / 折叠屏与平板 (自适应大屏) / Android TV 电视盒子 (D-Pad 遥控器 10-Foot 体验)**，并具备 WebDAV 与局域网 LAN 双轨全端数据同步能力。
 
@@ -102,3 +104,12 @@ deepcloud-mobile / deepcloud-client
   1. TV 端在「多端同步」页面一键点击 **【开启电视接收模式】**，内置轻量 HTTP 服务立即在局域网端口（`19890`）就绪，屏幕展示本机 IP（如 `192.168.1.100:19890`）；
   2. 电脑端（PC `deepcloud-ui`）或手机端填入该 IP，点击 **【推送到目标】**；
   3. 毫秒级直接将 PC/手机上调优完毕的全量规则、会话 Token 与历史进度推送至电视，免敲一行密码，实现客厅大屏即开即用！
+
+---
+
+## 五、开源许可证 (License)
+
+本项目采用 **[GNU Affero General Public License v3.0 (AGPL-3.0)](./LICENSE)** 强互惠（强传染性）开源许可证。
+
+任何个人、团队或企业在修改、衍生、集成或将其作为网络云端服务（SaaS/PaaS）供用户远程交互使用时，均必须依法向所有终端用户无偿开源公开其完整对应的修改版源代码。详细条款请参阅 [LICENSE](./LICENSE)。
+
