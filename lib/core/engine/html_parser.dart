@@ -1,109 +1,253 @@
-import 'package:html/parser.dart' as html_parser;
 import 'package:html/dom.dart' as dom;
+import 'package:html/parser.dart' as html_parser;
 
-/// 海阔视界 HTML 解析器引擎 (原生支撑 pdfh, pdfa, pd 语法)
+/// HTML selection and extraction for compound Hiker rules and JS builtins.
 class HikerHtmlParser {
-  /// pd: 获取属性并解析相对 URL
-  static String pd(dynamic elementOrHtml, String selector, [String baseUrl = '']) {
-    final raw = pdfh(elementOrHtml, selector);
-    if (raw.isEmpty) return '';
-    if (raw.startsWith('http://') || raw.startsWith('https://') || raw.startsWith('hiker://')) {
-      return raw;
-    }
-    if (raw.startsWith('//')) {
-      return 'https:$raw';
-    }
-    if (baseUrl.isNotEmpty) {
-      final cleanBase = baseUrl.split(';')[0].trim();
-      final uri = Uri.tryParse(cleanBase);
-      if (uri != null) {
-        return uri.resolve(raw).toString();
-      }
-    }
-    return raw;
+  static final _position = RegExp(r',\s*(-?\d+|(-?\d*)\s*:\s*(-?\d*))$');
+  static final _attributePrefix = RegExp(r'^Attr(?:No|Yes)?');
+  static final _unsupportedScriptSyntax =
+      RegExp(r'(^|&&)\s*(/|-)|\.js:|:(contains|matches)[A-Za-z]*\(');
+  static const _scriptAttributes = {
+    'href',
+    'src',
+    'url',
+    'value',
+    'title',
+    'content',
+    'onclick',
+    'style',
+    'id',
+    'class',
+    'name',
+    'poster',
+    'alt',
+  };
+
+  // Each engine owns its documents. Neither rules nor transient responses
+  // can grow the cache indefinitely.
+  final _documents = <String, dom.Element>{};
+
+  static String pd(dynamic elementOrHtml, String selector,
+      [String baseUrl = '']) {
+    return resolveUrl(pdfh(elementOrHtml, selector), baseUrl);
   }
 
-  /// pdfh: 解析单一元素的文本或属性 (支持 && 语法，如 "a&&href" 或 "img&&src")
+  static String resolveUrl(String value, String baseUrl) {
+    if (value.isEmpty) return '';
+    final uri = Uri.tryParse(value);
+    if (uri != null && uri.hasScheme) return value;
+    final base = Uri.tryParse(baseUrl.split(';').first.trim());
+    if (value.startsWith('//') && (base == null || !base.hasScheme)) {
+      return 'https:$value';
+    }
+    return base != null && base.hasScheme && uri != null
+        ? base.resolveUri(uri).toString()
+        : value;
+  }
+
   static String pdfh(dynamic elementOrHtml, String selector) {
-    if (elementOrHtml == null || selector.isEmpty) return '';
+    final root = _root(elementOrHtml);
+    if (root == null || selector.trim().isEmpty) return '';
+    final parts = _parts(selector);
+    final context = _context(root, parts.take(parts.length - 1));
+    return context == null ? '' : _readField(context, parts.last);
+  }
 
-    dom.Element? targetElement;
-    if (elementOrHtml is dom.Element) {
-      targetElement = elementOrHtml;
-    } else if (elementOrHtml is String) {
-      final doc = html_parser.parse(elementOrHtml);
-      targetElement = doc.documentElement ?? doc.body;
+  static List<String> pdfa(dynamic elementOrHtml, String selector) {
+    return selectElements(elementOrHtml, selector)
+        .map((element) => element.outerHtml)
+        .toList();
+  }
+
+  static List<dom.Element> selectElements(
+      dynamic elementOrHtml, String selector) {
+    final root = _root(elementOrHtml);
+    if (root == null || selector.trim().isEmpty) return [];
+    final parts = _parts(selector);
+    final context = _context(root, parts.take(parts.length - 1));
+    return context == null ? [] : _select(context, parts.last, first: false);
+  }
+
+  /// Returns null for syntax that the shared JS parser should still handle.
+  Object? parseScript(String html, String selector, {required bool array}) {
+    if (html.isEmpty || selector.trim().isEmpty) return array ? <String>[] : '';
+    if (_unsupportedScriptSyntax.hasMatch(selector)) return null;
+
+    final parts = _parts(selector);
+    final field = parts.last;
+    final extractsField = field.split('||').every((part) {
+      final normalized = part.trim().toLowerCase();
+      return const {'text', 'html', 'outerhtml'}.contains(normalized) ||
+          _scriptAttributes.contains(normalized) ||
+          normalized.startsWith('data-') ||
+          normalized.startsWith('x-') ||
+          part.trim().startsWith('Attr');
+    });
+    if (!array && !extractsField) return null;
+
+    final root = _cachedRoot(html);
+    if (root == null) return array ? <String>[] : '';
+    if (extractsField && parts.length == 1) {
+      final body = root.querySelector('body');
+      final fragments = body?.children;
+      final element = fragments?.length == 1 ? fragments!.first : root;
+      final value = _readField(element, field);
+      return array ? [value] : value;
     }
+    if (!array) return pdfh(root, selector);
 
-    if (targetElement == null) return '';
-
-    final parts = selector.split('&&');
-    dom.Element? current = targetElement;
-
-    // 前面部分作为 CSS 选择器定位元素
-    for (int i = 0; i < parts.length - 1; i++) {
-      final query = parts[i].trim();
-      if (query.isNotEmpty) {
-        if (query.toLowerCase() == 'body' && current?.localName?.toLowerCase() == 'body') {
-          continue;
+    var matches = [root];
+    final selectors = extractsField ? parts.take(parts.length - 1) : parts;
+    for (final step in selectors) {
+      if (step.isEmpty) continue;
+      final next = <dom.Element>{};
+      for (final match in matches) {
+        final children = _select(match, step, first: false);
+        if (children.isEmpty && step.toLowerCase() == 'body') {
+          next.add(match);
+        } else {
+          next.addAll(children);
         }
-        final next = current?.querySelector(query);
-        if (next == null && query.toLowerCase() == 'body') {
-          continue; // 容错：局部片段无独立 body 标签，自动将当前容器作为上下文继续匹配
-        }
-        current = next;
-        if (current == null) return '';
+      }
+      matches = next.toList();
+      if (matches.isEmpty) break;
+    }
+    return matches
+        .map((element) =>
+            extractsField ? _readField(element, field) : element.outerHtml)
+        .toList();
+  }
+
+  void clear() => _documents.clear();
+
+  dom.Element? _cachedRoot(String html) {
+    final cached = _documents.remove(html);
+    final root = cached ?? _root(html);
+    if (root != null && html.length <= 256 * 1024) {
+      if (_documents.length == 8) _documents.remove(_documents.keys.first);
+      _documents[html] = root;
+    }
+    return root;
+  }
+
+  static dom.Element? _root(dynamic source) {
+    if (source is dom.Element) return source;
+    return source is String ? html_parser.parse(source).documentElement : null;
+  }
+
+  static List<String> _parts(String selector) =>
+      selector.split('&&').map((part) => part.trim()).toList();
+
+  static dom.Element? _context(dom.Element root, Iterable<String> selectors) {
+    var current = root;
+    for (final selector in selectors) {
+      if (selector.isEmpty) continue;
+      final candidates = _select(current, selector, first: true);
+      if (candidates.isNotEmpty) {
+        current = candidates.first;
+      } else if (selector.toLowerCase() != 'body') {
+        return null;
       }
     }
+    return current;
+  }
 
-    final lastPart = parts.last.trim();
-    if (lastPart.isEmpty) return current?.text.trim() ?? '';
+  static List<dom.Element> _select(dom.Element root, String token,
+      {required bool first}) {
+    final selected = <dom.Element>[];
+    for (final raw in token.split('||')) {
+      final alternative = raw.trim();
+      if (alternative.isEmpty) continue;
+      var matches = _selectPosition(root, alternative, first);
+      if (matches.isEmpty && alternative.contains('--')) {
+        // Try the CSS spelling first so BEM class names remain valid.
+        final segments = alternative.split('--');
+        matches =
+            _selectPosition(root, segments.first.trim(), first).map((element) {
+          final copy = element.clone(true);
+          for (final exclusion in segments.skip(1)) {
+            for (final child
+                in _query(copy, exclusion.trim(), false, includeSelf: false)) {
+              child.remove();
+            }
+          }
+          return copy;
+        }).toList();
+      }
+      selected.addAll(matches);
+      if (first && selected.isNotEmpty) break;
+    }
+    return selected;
+  }
 
-    // 解析最后的提取字段 (Text / Html / 属性名)
-    if (lastPart.toLowerCase() == 'text') {
-      return current?.text.trim() ?? '';
-    } else if (lastPart.toLowerCase() == 'html') {
-      return current?.innerHtml.trim() ?? '';
-    } else {
-      // 提取属性 (href, src, title, data-original 等)
-      return current?.attributes[lastPart]?.trim() ?? '';
+  static List<dom.Element> _selectPosition(
+      dom.Element root, String selector, bool first) {
+    final position = _position.firstMatch(selector);
+    if (position == null) return _query(root, selector, first);
+
+    final matches =
+        _query(root, selector.substring(0, position.start).trim(), false);
+    if (position.group(2) != null) {
+      final start = int.tryParse(position.group(2)!) ?? 0;
+      final end = int.tryParse(position.group(3)!) ?? 0;
+      final from =
+          (start < 0 ? matches.length + start : start).clamp(0, matches.length);
+      final to =
+          (end <= 0 ? matches.length + end : end).clamp(from, matches.length);
+      return matches.sublist(from, to);
+    }
+
+    final index = int.tryParse(position.group(1)!);
+    if (index == null) return [];
+    final offset = index < 0 ? matches.length + index : index;
+    return offset >= 0 && offset < matches.length ? [matches[offset]] : [];
+  }
+
+  static List<dom.Element> _query(dom.Element root, String selector, bool first,
+      {bool includeSelf = true}) {
+    if (selector.isEmpty) return [];
+    try {
+      final matches = first
+          ? [
+              if (root.querySelector(selector) case final dom.Element child)
+                child
+            ]
+          : root.querySelectorAll(selector);
+      if (matches.isNotEmpty || !includeSelf) return matches;
+
+      // A rule may pass a row fragment and then select its outer tag again.
+      final fragment = dom.DocumentFragment()..append(root.clone(false));
+      return fragment.querySelector(selector) != null ? [root] : [];
+    } on Exception {
+      return [];
+    } on TypeError {
+      // csslib can report malformed selectors with a failed null check.
+      return [];
+    } on UnimplementedError {
+      return [];
+    } on UnsupportedError {
+      return [];
     }
   }
 
-  /// pdfa: 解析元素列表并返回各子元素 HTML 字符串数组
-  static List<String> pdfa(dynamic elementOrHtml, String selector) {
-    if (elementOrHtml == null || selector.isEmpty) return [];
-
-    dom.Element? targetElement;
-    if (elementOrHtml is dom.Element) {
-      targetElement = elementOrHtml;
-    } else if (elementOrHtml is String) {
-      final doc = html_parser.parse(elementOrHtml);
-      targetElement = doc.documentElement ?? doc.body;
-    }
-
-    if (targetElement == null) return [];
-
-    final parts = selector.split('&&');
-    dom.Element? current = targetElement;
-
-    for (int i = 0; i < parts.length - 1; i++) {
-      final query = parts[i].trim();
-      if (query.isNotEmpty) {
-        if (query.toLowerCase() == 'body' && current?.localName?.toLowerCase() == 'body') {
-          continue;
-        }
-        final next = current?.querySelector(query);
-        if (next == null && query.toLowerCase() == 'body') {
-          continue; // 容错：局部片段无独立 body 标签，自动将当前容器作为上下文继续匹配
-        }
-        current = next;
-        if (current == null) return [];
+  static String _readField(dom.Element element, String expression) {
+    for (final part in expression.split('||')) {
+      final field = part.trim();
+      final String value;
+      switch (field.toLowerCase()) {
+        case '':
+        case 'text':
+          value = element.text;
+        case 'html':
+          value = element.innerHtml;
+        case 'outerhtml':
+          value = element.outerHtml;
+        default:
+          final attr = field.replaceFirst(_attributePrefix, '');
+          value = element.attributes[attr.toLowerCase()] ?? '';
       }
+      if (value.trim().isNotEmpty) return value.trim();
     }
-
-    final query = parts.last.trim();
-    final elements = current?.querySelectorAll(query) ?? [];
-    return elements.map((e) => e.outerHtml).toList();
+    return '';
   }
 }

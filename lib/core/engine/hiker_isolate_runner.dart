@@ -1,117 +1,365 @@
 import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
 import 'dart:isolate';
+
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart' show rootBundle;
+import 'package:path/path.dart' as path;
+
 import '../../domain/models/rule.dart';
 import '../../domain/models/rule_item.dart';
+import '../browser/hiker_browser_service.dart';
 import '../database/app_database.dart';
+import '../market/rule_key_vault_service.dart';
+import 'hiker_network_bridge.dart';
 import 'hiker_ui_actions.dart';
 import 'js_engine.dart';
 
-/// 后台 Isolate 规则执行请求参数包 (支持全量跨线程值拷贝传输)
-class HikerIsolateTask {
-  final Map<String, dynamic> ruleMap;
-  final String currentUrl;
-  final int page;
-  final String keyword;
-  final String input;
-  final String myCate;
-  final int? myIndex;
-  final String? initialHtml;
-  final Map<String, dynamic>? initialPageParams;
-  final String codeToExecute; // 为空时默认执行 rule.findRule
-  final Map<String, String> preloadedVars;
+typedef HikerWebViewFetcher = Future<String> Function(
+    String url, Map<String, dynamic> options);
 
-  HikerIsolateTask({
-    required this.ruleMap,
-    required this.currentUrl,
-    this.page = 1,
-    this.keyword = '',
-    this.input = '',
-    this.myCate = '',
-    this.myIndex,
-    this.initialHtml,
-    this.initialPageParams,
-    this.codeToExecute = '',
-    required this.preloadedVars,
+/// A page owns its QuickJS runtime in a worker isolate. Widget callbacks and
+/// platform WebViews stay on the root isolate.
+class HikerIsolateRunner {
+  HikerIsolateRunner({
+    required this.rule,
+    this.timeout = const Duration(seconds: 60),
+    this.webViewFetcher,
+    this.ruleFilesDirectory,
   });
-}
 
-/// 后台 Isolate 规则执行产物包
-class HikerIsolateResult {
-  final bool success;
-  final List<Map<String, dynamic>> items;
-  final List<Map<String, dynamic>> uiActions;
-  final String? errorMessage;
-  final Map<String, dynamic> updatedPageParams;
+  final HikerRule rule;
+  final Duration timeout;
+  final HikerWebViewFetcher? webViewFetcher;
+  final String? ruleFilesDirectory;
+  final _ready = Completer<SendPort>();
+  final _cancelled = Completer<void>();
+  ReceivePort? _messages;
+  SendPort? _workerCommands;
+  final _workerStopped = Completer<void>();
+  final _hostRequests = <Future<void>>{};
 
-  HikerIsolateResult({
-    required this.success,
-    this.items = const [],
-    this.uiActions = const [],
-    this.errorMessage,
-    this.updatedPageParams = const {},
-  });
-}
+  Future<void> get closed async {
+    await _workerStopped.future;
+    await Future.wait(_hostRequests.toList());
+  }
 
-/// 顶级静态入口函数：在独立子线程 Isolate 中启动 QuickJS 沙箱并执行求值
-Future<void> _hikerIsolateEntry(List<dynamic> args) async {
-  final SendPort sendPort = args[0] as SendPort;
-  final HikerIsolateTask task = args[1] as HikerIsolateTask;
+  Directory? _replies;
+  Completer<Object?>? _pending;
+  Future<void>? _starting;
+  bool _disposed = false;
+  Future<void> _writes = Future.value();
+  static Future<void> _storageWrites = Future.value();
+  static Future<bool>? _vaultSync;
+  static Future<({String crypto, String shims, String template})>? _assets;
 
-  try {
-    final rule = HikerRule.fromMap(task.ruleMap);
-    final engine = HikerJsEngine(rule: rule);
-
-    final collectedActions = <Map<String, dynamic>>[];
-    engine.onUiAction = (action) {
-      collectedActions.add(action.toJson());
-    };
-
-    // 注入预取变量
-    await engine.initSandbox(
-      currentUrl: task.currentUrl,
-      page: task.page,
-      keyword: task.keyword,
-      input: task.input,
-      myCate: task.myCate,
-      myIndex: task.myIndex,
-      initialHtml: task.initialHtml,
-      initialPageParams: task.initialPageParams,
-    );
-
-    List<RuleItem> items = [];
-    if (task.codeToExecute.isNotEmpty) {
-      items = await engine.executeCode(task.codeToExecute);
-    } else {
-      items = await engine.executeHome();
+  static Future<({String crypto, String shims, String template})>
+      _loadAssets() async {
+    Future<String> read(String name) async {
+      try {
+        return await rootBundle.loadString(name);
+      } catch (_) {
+        return File(name).readAsString();
+      }
     }
 
-    final serializedItems = items.map((it) => it.toJson()).toList();
-    final updatedParams = Map<String, dynamic>.from(engine.pageParams);
-
-    engine.dispose();
-
-    final result = HikerIsolateResult(
-      success: true,
-      items: serializedItems,
-      uiActions: collectedActions,
-      updatedPageParams: updatedParams,
-    );
-
-    sendPort.send(result);
-  } catch (e, stack) {
-    debugPrint('[HikerIsolateRunner] Worker 异常: $e\n$stack');
-    final result = HikerIsolateResult(
-      success: false,
-      errorMessage: e.toString(),
-    );
-    sendPort.send(result);
+    final files = await Future.wait([
+      read('assets/shims/crypto-js.js'),
+      read('assets/shims/hiker-core-shim.bundle.js'),
+      read('assets/rules/moban_q.json'),
+    ]);
+    return (crypto: files[0], shims: files[1], template: files[2]);
   }
-}
 
-/// 规则多线程后台运行中枢 (彻底将 QuickJS 同步阻塞求值移出 Flutter UI 线程)
-class HikerIsolateRunner {
-  /// 在后台独立 Isolate 线程中安全执行海阔规则，无论底层发生多少次同步 curl 阻塞，UI 线程 100% 保持流畅
+  void Function(List<RuleItem>)? onInitialResult;
+  void Function(HikerUiAction)? onUiAction;
+  void Function()? onRefresh;
+  void Function(bool)? onBack;
+  void Function(String, String)? onVarChanged;
+  void Function(String)? onPageTitleChanged;
+  void Function(String)? onPagePicUrlChanged;
+
+  final collectedUiActions = <HikerUiAction>[];
+  String preloadedHtml = '';
+  String? detectedCaptchaUrl;
+  Map<String, dynamic> pageParams = {};
+  int webViewRequests = 0;
+  int webViewFailures = 0;
+
+  Future<void> initSandbox({
+    required String currentUrl,
+    int page = 1,
+    String keyword = '',
+    String input = '',
+    String myCate = '',
+    int? myIndex,
+    String? initialHtml,
+    Map<String, dynamic>? initialPageParams,
+    String myType = 'home',
+  }) async {
+    await _storageWrites;
+    Map<String, String> variables = {};
+    try {
+      variables = await AppDatabase.instance.getAllVars();
+    } catch (error) {
+      debugPrint('[HikerIsolateRunner] 变量预读失败：$error');
+    }
+    (_vaultSync ??= RuleKeyVaultService.instance
+            .syncVault()
+            .whenComplete(() => _vaultSync = null))
+        .ignore();
+    await _call('init', [
+      currentUrl,
+      page,
+      keyword,
+      input,
+      myCate,
+      myIndex,
+      initialHtml,
+      initialPageParams,
+      myType,
+      variables,
+      ruleFilesDirectory == null
+          ? HikerNetworkBridge.cookieSnapshot
+          : <String, String>{},
+    ]);
+  }
+
+  Future<List<RuleItem>> executeHome() async =>
+      (await _call('home')) as List<RuleItem>;
+
+  Future<List<RuleItem>> executeCode(String code, {bool fromAction = false}) async =>
+      (await _call('code', [code, fromAction])) as List<RuleItem>;
+
+  Future<String?> getSubPageRule(String path) async =>
+      await _call('pageCode', [path]) as String?;
+
+  Future<Map<String, dynamic>?> getSubPage(String path) async =>
+      await _call('page', [path]) as Map<String, dynamic>?;
+
+  Future<void> _start() async {
+    final assets = await (_assets ??= _loadAssets());
+    final replies = await Directory.systemTemp.createTemp('deepcloud-rule-');
+    if (_disposed) {
+      await _removeReplies(replies);
+      throw StateError('规则执行已取消');
+    }
+    _replies = replies;
+    final messages = ReceivePort()..listen(_onMessage);
+    _messages = messages;
+    _ready.future.ignore();
+    try {
+      await Isolate.spawn(
+        _runHikerSession,
+        (
+          messages.sendPort,
+          rule,
+          assets,
+          replies.path,
+          RuleKeyVaultService.instance.snapshot,
+          ruleFilesDirectory,
+        ),
+        debugName: 'hiker:${rule.title}',
+        onError: messages.sendPort,
+        onExit: messages.sendPort,
+      );
+    } catch (_) {
+      _markWorkerStopped();
+      await _removeReplies(replies);
+      rethrow;
+    }
+  }
+
+  Future<Object?> _call(String command, [List<Object?> args = const []]) async {
+    if (_disposed) throw StateError('规则执行已取消');
+    await (_starting ??= _start());
+    if (_disposed) throw StateError('规则执行已取消');
+
+    try {
+      final channel = await _ready.future.timeout(timeout);
+      if (_disposed) throw StateError('规则执行已取消');
+      if (_pending != null) throw StateError('规则正在执行');
+      final pending = Completer<Object?>();
+      _pending = pending;
+      if (command == 'code' || command == 'home') collectedUiActions.clear();
+      channel.send((command, args));
+      try {
+        final result = await pending.future.timeout(timeout, onTimeout: () {
+          // The running command cannot dispatch a graceful shutdown.
+          dispose();
+          throw TimeoutException('规则执行超时');
+        });
+        await _writes;
+        return result;
+      } finally {
+        _pending = null;
+      }
+    } on TimeoutException {
+      dispose();
+      throw TimeoutException('后台规则执行超时（${timeout.inSeconds} 秒）');
+    }
+  }
+
+  void _markWorkerStopped() {
+    _messages?.close();
+    if (!_workerStopped.isCompleted) _workerStopped.complete();
+  }
+
+  void _onMessage(dynamic message) {
+    if (message == null) _markWorkerStopped();
+    if (message case ('ready', final SendPort channel)) {
+      _workerCommands = channel;
+      if (_disposed) {
+        channel.send(('dispose', const <Object?>[]));
+      } else {
+        _ready.complete(channel);
+      }
+      return;
+    }
+    if (_disposed) return;
+    if (message == null || message is List) {
+      final error = StateError(
+          message is List ? '规则 worker 异常：${message.first}' : '规则 worker 已退出');
+      if (!_ready.isCompleted) _ready.completeError(error);
+      final pending = _pending;
+      if (pending != null && !pending.isCompleted) pending.completeError(error);
+      dispose();
+      return;
+    }
+    final (kind, payload) = message as (String, Object?);
+    switch (kind) {
+      case 'done':
+        if (_pending?.isCompleted == false) _pending!.complete(payload);
+      case 'error':
+        if (_pending?.isCompleted == false) {
+          _pending!.completeError(StateError(payload as String));
+        }
+      case 'state':
+        final (html, captchaUrl, params) =
+            payload as (String?, String?, Map<String, dynamic>);
+        if (html != null) preloadedHtml = html;
+        detectedCaptchaUrl = captchaUrl;
+        pageParams = params;
+      case 'items':
+        onInitialResult?.call(payload as List<RuleItem>);
+      case 'action':
+        final action = payload as HikerUiAction;
+        collectedUiActions.add(action);
+        onUiAction?.call(action);
+      case 'refresh':
+        onRefresh?.call();
+      case 'back':
+        onBack?.call(payload as bool);
+      case 'title':
+        onPageTitleChanged?.call(payload as String);
+      case 'picture':
+        onPagePicUrlChanged?.call(payload as String);
+      case 'cookies':
+        if (ruleFilesDirectory == null) {
+          HikerNetworkBridge.restoreCookies(payload as Map<String, String>);
+        }
+      case 'variable':
+        final (key, value) = payload as (String, String?);
+        _writes = _storageWrites = _storageWrites.then((_) async {
+          if (value == null) {
+            await AppDatabase.instance.clearVar(key);
+          } else {
+            await AppDatabase.instance.putVar(key, value);
+          }
+        }).catchError((Object error) {
+          debugPrint('[HikerIsolateRunner] 变量保存失败：$error');
+        });
+        if (value != null) onVarChanged?.call(key, value);
+      case 'host':
+        final request = _handleHost(payload as (int, String, Object));
+        _hostRequests.add(request);
+        request.whenComplete(() => _hostRequests.remove(request)).ignore();
+    }
+  }
+
+  Future<void> _handleHost((int, String, Object) request) async {
+    final (id, kind, payload) = request;
+    Object? response;
+    try {
+      if (kind == 'rule') {
+        final title = payload as String;
+        final cached = AppDatabase.getCachedRuleByTitle(title) ??
+            await AppDatabase.instance.getRuleByTitle(title);
+        response = cached?.toMap();
+      } else if (kind == 'webview') {
+        webViewRequests++;
+        final (url, options) = payload as (String, Map<String, dynamic>);
+        final fetcher = webViewFetcher;
+        final content = fetcher != null
+            ? (html: await fetcher(url, options), url: '', cookie: '')
+            : await HikerBrowserService.instance.fetchCodeByWebView(
+                url,
+                options,
+                cancelled: _cancelled.future,
+                fallbackUa: rule.ua,
+              );
+        if (content.html.isEmpty) webViewFailures++;
+        response = {
+          'html': content.html,
+          'url': content.url,
+          'cookie': content.cookie
+        };
+      }
+    } catch (error) {
+      if (kind == 'webview') webViewFailures++;
+      debugPrint('[HikerIsolateRunner] $kind: $error');
+    }
+    final directory = _replies;
+    if (_disposed || directory == null) return;
+    // A worker in a synchronous QuickJS callback cannot dispatch a ReceivePort
+    // event. Publish the response atomically while the root isolate stays async.
+    final staging = File(path.join(directory.path, '$id.tmp'));
+    try {
+      await staging.writeAsString(jsonEncode(response));
+      await staging.rename(path.join(directory.path, '$id.json'));
+    } on FileSystemException {
+      // Cancellation may remove the reply directory while a reply is written.
+    }
+  }
+
+  void dispose() {
+    if (_disposed) return;
+    _disposed = true;
+    _cancelled.complete();
+    final pending = _pending;
+    if (pending != null && !pending.isCompleted) {
+      pending.completeError(StateError('规则执行已取消'));
+    }
+    if (!_ready.isCompleted) {
+      // A call waiting on the worker handshake must also finish on cancellation.
+      _ready.future.ignore();
+      _ready.completeError(StateError('规则执行已取消'));
+    }
+    _workerCommands?.send(('dispose', const <Object?>[]));
+    if (_messages == null) _markWorkerStopped();
+    final replies = _replies;
+    if (replies != null) unawaited(_removeReplies(replies));
+  }
+
+  static Future<void> _removeReplies(Directory directory) async {
+    try {
+      // The directory is owned by this session and consists only of reply files.
+      await for (final file in directory.list(followLinks: false)) {
+        if (file is File) {
+          try {
+            await file.delete();
+          } on FileSystemException {
+            // The worker may have already consumed this reply.
+          }
+        }
+      }
+      await directory.delete();
+    } on FileSystemException {
+      // A worker may have consumed the same file.
+    }
+  }
+
   static Future<List<RuleItem>> execute({
     required HikerRule rule,
     required String currentUrl,
@@ -123,69 +371,172 @@ class HikerIsolateRunner {
     String? initialHtml,
     Map<String, dynamic>? initialPageParams,
     String codeToExecute = '',
-    Function(HikerUiAction action)? onUiAction,
-    Function(Map<String, dynamic> updatedParams)? onPageParamsUpdated,
-    Duration timeout = const Duration(seconds: 15),
+    String myType = 'home',
+    void Function(HikerUiAction)? onUiAction,
+    void Function(Map<String, dynamic>)? onPageParamsUpdated,
+    Duration timeout = const Duration(seconds: 60),
   }) async {
-    // 1. 在 UI 线程快速预读 SQLite 变量表 (SQLite 无法跨 Isolate 共享 handle)
-    Map<String, String> preloadedVars = {};
+    final engine = HikerIsolateRunner(rule: rule, timeout: timeout)
+      ..onUiAction = onUiAction;
     try {
-      preloadedVars = await AppDatabase.instance.getVarsByPrefix('${rule.title}@');
-    } catch (_) {}
-
-    final task = HikerIsolateTask(
-      ruleMap: rule.toMap(),
-      currentUrl: currentUrl,
-      page: page,
-      keyword: keyword,
-      input: input,
-      myCate: myCate,
-      myIndex: myIndex,
-      initialHtml: initialHtml,
-      initialPageParams: initialPageParams,
-      codeToExecute: codeToExecute,
-      preloadedVars: preloadedVars,
-    );
-
-    final receivePort = ReceivePort();
-    Isolate? isolate;
-
-    try {
-      isolate = await Isolate.spawn(
-        _hikerIsolateEntry,
-        [receivePort.sendPort, task],
-        errorsAreFatal: true,
+      await engine.initSandbox(
+        currentUrl: currentUrl,
+        page: page,
+        keyword: keyword,
+        input: input,
+        myCate: myCate,
+        myIndex: myIndex,
+        initialHtml: initialHtml,
+        initialPageParams: initialPageParams,
+        myType: myType,
       );
-
-      final dynamic response = await receivePort.first.timeout(timeout, onTimeout: () {
-        throw TimeoutException('后台规则执行超时(${timeout.inSeconds}秒)');
-      });
-
-      if (response is HikerIsolateResult) {
-        if (!response.success) {
-          throw Exception(response.errorMessage ?? '未知沙箱错误');
-        }
-
-        // 分发 UI Actions 到主线程
-        if (onUiAction != null && response.uiActions.isNotEmpty) {
-          for (final rawAction in response.uiActions) {
-            final action = HikerUiAction.fromJson(rawAction);
-            onUiAction(action);
-          }
-        }
-
-        // 回传更新后的 pageParams
-        if (onPageParamsUpdated != null && response.updatedPageParams.isNotEmpty) {
-          onPageParamsUpdated(response.updatedPageParams);
-        }
-
-        return response.items.map((json) => RuleItem.fromJson(json)).toList();
-      }
-
-      return [];
+      final items = codeToExecute.isEmpty
+          ? await engine.executeHome()
+          : await engine.executeCode(codeToExecute);
+      onPageParamsUpdated?.call(engine.pageParams);
+      return items;
     } finally {
-      receivePort.close();
-      isolate?.kill(priority: Isolate.immediate);
+      engine.dispose();
     }
+  }
+}
+
+Future<void> _runHikerSession(
+  (
+    SendPort,
+    HikerRule,
+    ({String crypto, String shims, String template}),
+    String,
+    RuleVaultSnapshot,
+    String?,
+  ) context,
+) async {
+  final (output, rule, assets, replyPath, vault, filesDirectory) = context;
+  RuleKeyVaultService.instance.loadSnapshot(vault);
+  final commands = ReceivePort();
+  var hostId = 0;
+
+  Object? askHost(String operation, Object payload, Duration timeout) {
+    final id = ++hostId;
+    final file = File(path.join(replyPath, '$id.json'));
+    output.send(('host', (id, operation, payload)));
+    final watch = Stopwatch()..start();
+    while (watch.elapsed < timeout && Directory(replyPath).existsSync()) {
+      if (file.existsSync()) {
+        try {
+          return jsonDecode(file.readAsStringSync());
+        } on FileSystemException {
+          return null;
+        } finally {
+          try {
+            file.deleteSync();
+          } on FileSystemException {/* cancelled */}
+        }
+      }
+      sleep(const Duration(milliseconds: 15));
+    }
+    return null;
+  }
+
+  final lookedUpRules = <String, HikerRule?>{};
+  final engine = HikerJsEngine(
+    rule: rule,
+    assets: assets,
+    isCancelled: () => !Directory(replyPath).existsSync(),
+    ruleFilesDirectory: filesDirectory,
+    findInstalledRule: (title) => lookedUpRules.putIfAbsent(title, () {
+      final response = askHost('rule', title, const Duration(seconds: 5));
+      return response is Map<String, dynamic>
+          ? HikerRule.fromMap(response)
+          : null;
+    }),
+    persistVariable: (key, value) async =>
+        output.send(('variable', (key, value))),
+    webViewFetch: (url, options) {
+      final response = askHost(
+          'webview',
+          (url, options),
+          HikerBrowserService.ruleWebViewTimeout(options) +
+              const Duration(seconds: 3));
+      if (response is! Map) return '';
+      final domain = Uri.tryParse(response['url']?.toString() ?? '')?.host;
+      final cookie = response['cookie']?.toString() ?? '';
+      if (domain != null && domain.isNotEmpty && cookie.isNotEmpty) {
+        HikerNetworkBridge.setCookieForDomain(domain, cookie);
+      }
+      return response['html']?.toString() ?? '';
+    },
+  )
+    ..onInitialResult = ((items) => output.send(('items', items)))
+    ..onUiAction = ((action) => output.send(('action', action)))
+    ..onRefresh = (() => output.send(('refresh', null)))
+    ..onBack = ((value) => output.send(('back', value)))
+    ..onPageTitleChanged = ((value) => output.send(('title', value)))
+    ..onPagePicUrlChanged = ((value) => output.send(('picture', value)));
+
+  output.send(('ready', commands.sendPort));
+  String publishedHtml = '';
+  var publishedCookies = <String, String>{};
+  try {
+    await for (final message in commands) {
+      final (kind, args) = message as (String, List<Object?>);
+      if (kind == 'dispose') break;
+      try {
+        Object? result;
+        switch (kind) {
+          case 'init':
+            publishedCookies = args[10] as Map<String, String>;
+            HikerNetworkBridge.restoreCookies(publishedCookies);
+            await engine.initSandbox(
+              currentUrl: args[0] as String,
+              page: args[1] as int,
+              keyword: args[2] as String,
+              input: args[3] as String,
+              myCate: args[4] as String,
+              myIndex: args[5] as int?,
+              initialHtml: args[6] as String?,
+              initialPageParams: args[7] as Map<String, dynamic>?,
+              myType: args[8] as String,
+              initialVariables: args[9] as Map<String, String>,
+            );
+          case 'home':
+            result = await engine.executeHome();
+          case 'code':
+            result = await engine.executeCode(args[0] as String, fromAction: args[1] as bool);
+          case 'page':
+            result = engine.getSubPage(args.first as String);
+          case 'pageCode':
+            result = engine.getSubPageRule(args.first as String);
+        }
+        if (kind == 'init' || kind == 'home' || kind == 'code') {
+          final currentCookies = HikerNetworkBridge.cookieSnapshot;
+          final updatedCookies = {
+            for (final cookie in currentCookies.entries)
+              if (publishedCookies[cookie.key] != cookie.value)
+                cookie.key: cookie.value,
+          };
+          if (updatedCookies.isNotEmpty)
+            output.send(('cookies', updatedCookies));
+          publishedCookies = currentCookies;
+          final html = engine.preloadedHtml;
+          output.send((
+            'state',
+            (
+              html == publishedHtml ? null : html,
+              engine.detectedCaptchaUrl,
+              engine.pageParams
+            )
+          ));
+          publishedHtml = html;
+        }
+        output.send(('done', result));
+      } catch (error) {
+        output.send(('error', error.toString()));
+      }
+    }
+  } finally {
+    commands.close();
+    await engine.close();
+    Isolate.exit();
   }
 }

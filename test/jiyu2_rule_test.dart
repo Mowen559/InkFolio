@@ -60,7 +60,9 @@ void main() {
   });
 
   test('2. 真实《鸡语2》跨端沙箱执行与海阔闭包解析回归测试', () async {
+    final electronDbPath = Platform.environment['HIKER_ELECTRON_DB'];
     final candidates = [
+      if (electronDbPath != null) electronDbPath,
       r'D:\deepcloud\deepcloud-mobile\build\windows\x64\runner\Debug\.dart_tool\sqflite_common_ffi\databases\deepcloud_mobile.db',
       r'd:\mowen\deepcloud\deepcloud-mobile\build\windows\x64\runner\Debug\.dart_tool\sqflite_common_ffi\databases\deepcloud_mobile.db',
       'build/windows/x64/runner/Debug/.dart_tool/sqflite_common_ffi/databases/deepcloud_mobile.db',
@@ -73,6 +75,7 @@ void main() {
         break;
       }
     }
+    if (electronDbPath != null) expect(dbPath, electronDbPath);
     if (dbPath == null) {
       print('跳过测试: 本地未找到 deepcloud_mobile.db 数据库');
       return;
@@ -88,16 +91,18 @@ void main() {
       );
       await db.close();
     } catch (e) {
+      if (electronDbPath != null) rethrow;
       print('跳过测试: 无法读取本地数据库 ($e)');
       return;
     }
 
+    if (electronDbPath != null) expect(rows, isNotEmpty);
     if (rows.isEmpty) {
       print('跳过测试: 数据库中不存在鸡语2真实规则');
       return;
     }
     final row = rows.first;
-    final rule = HikerRule.fromMap(row);
+    final rule = electronDbPath == null ? HikerRule.fromMap(row) : HikerRule.fromJson(row);
     final engine = HikerJsEngine(rule: rule);
 
     await engine.initSandbox(currentUrl: rule.url);

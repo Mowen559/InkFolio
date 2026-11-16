@@ -7,7 +7,7 @@ import '../../domain/models/rule_item.dart';
 import '../../domain/models/rule.dart';
 import '../browser/hiker_browser_service.dart';
 import '../player/audio_service.dart';
-import '../engine/js_engine.dart';
+import '../engine/hiker_isolate_runner.dart';
 import '../engine/hiker_ui_actions.dart';
 import 'hiker_action_parser.dart';
 import '../../presentation/pages/subpage_page.dart';
@@ -290,6 +290,7 @@ class HikerActionDispatcher {
       onForwardSubpage: onForwardSubpage,
       onForwardDetail: onForwardDetail,
       onSwitchRule: onSwitchRule,
+      currentUrl: currentUrl,
       currentHtml: currentHtml,
     );
   }
@@ -320,7 +321,7 @@ class HikerActionDispatcher {
       return true;
     }
     // 剥离可能附加的海阔 Header (如 ;{User-Agent@...} 或 query)
-    final pureUrl = url.split(';')[0].split('?')[0].toLowerCase();
+    final pureUrl = HikerActionParser.extractUrlAndHeaders(url).url.split('?')[0].toLowerCase();
     return pureUrl.endsWith('.m3u8') ||
         pureUrl.endsWith('.mp4') ||
         pureUrl.endsWith('.flv') ||
@@ -605,6 +606,13 @@ class HikerActionDispatcher {
     final showLoading = !item.url.toString().contains('#noLoading#');
     BuildContext? dialogCtx;
     Timer? loadingWatchdog;
+    void closeLoading() {
+      final dialog = dialogCtx;
+      dialogCtx = null;
+      if (dialog != null && dialog.mounted && ModalRoute.of(dialog)?.isCurrent == true) {
+        Navigator.of(dialog).pop();
+      }
+    }
 
     if (showLoading && context.mounted) {
       showDialog(
@@ -623,15 +631,10 @@ class HikerActionDispatcher {
         },
       );
       // 3秒看门狗防护：防止模态对话框死锁导致全屏无法操作
-      loadingWatchdog = Timer(const Duration(milliseconds: 3000), () {
-        if (dialogCtx != null && dialogCtx!.mounted) {
-          Navigator.of(dialogCtx!).pop();
-          dialogCtx = null;
-        }
-      });
+      loadingWatchdog = Timer(const Duration(seconds: 3), closeLoading);
     }
 
-    final engine = HikerJsEngine(rule: rule);
+    final engine = HikerIsolateRunner(rule: rule, timeout: const Duration(seconds: 40));
     // 异步微任务解耦 refreshPage，防止在同步回调深处重入刷新引发死锁与未响应
     engine.onRefresh = () {
       Future.microtask(() => onRefresh());
@@ -639,6 +642,7 @@ class HikerActionDispatcher {
     engine.onVarChanged = onVarChanged;
     engine.onUiAction = onUiAction; // 核心对齐：挂载 UI Action 回调！
     engine.onBack = (refresh) {
+      closeLoading();
       if (context.mounted && Navigator.of(context).canPop()) {
         Navigator.of(context).pop(refresh);
       }
@@ -652,23 +656,17 @@ class HikerActionDispatcher {
         input: inputVal,
         myIndex: myIndex,
         initialHtml: currentHtml,
-        initialPageParams: item.extra.isNotEmpty ? item.extra : null,
-      );
-
-      jsResult = await engine.executeCode('js:$code').timeout(
-        const Duration(seconds: 4),
-        onTimeout: () {
-          debugPrint('[HikerActionDispatcher] 脚本执行超过 4 秒安全时限，看门狗自动中断防卡死');
-          return <RuleItem>[];
+        initialPageParams: {
+          ...extractPageParams(null, currentUrl),
+          ...extractPageParams(item, null),
         },
       );
 
+      jsResult = await engine.executeCode('js:$code', fromAction: true);
+
       // 脚本返回后立即关闭 Loading 浮层
       loadingWatchdog?.cancel();
-      if (dialogCtx != null && dialogCtx!.mounted) {
-        Navigator.of(dialogCtx!).pop();
-        dialogCtx = null;
-      }
+      closeLoading();
 
     // 如果返回了结果条目列表
     if (jsResult.isNotEmpty) {
@@ -723,7 +721,8 @@ class HikerActionDispatcher {
           }
 
           // 1.3 视频/多媒体播放直链 (全格式与带 Header 兼容)
-          if (isMediaUrl(targetUrl)) {
+          if (isMediaUrl(targetUrl) &&
+              HikerActionParser.parseNavigation(targetUrl).kind != HikerNavKind.audio) {
             String play = targetUrl.replaceFirst('video://', '').replaceAll('#isVideo=true#', '').trim();
             if (play.startsWith('hiker://video')) {
               final u = Uri.tryParse(play.startsWith('http') ? play : 'http://mock$play');
@@ -840,9 +839,7 @@ class HikerActionDispatcher {
       // 兜底刷新当前页面视图
       onRefresh();
     } catch (e) {
-      if (dialogCtx != null && dialogCtx!.mounted) {
-        Navigator.of(dialogCtx!).pop();
-      }
+      closeLoading();
       if (context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text('脚本执行异常: $e')),
@@ -850,10 +847,7 @@ class HikerActionDispatcher {
       }
     } finally {
       loadingWatchdog?.cancel();
-      if (dialogCtx != null && dialogCtx!.mounted) {
-        Navigator.of(dialogCtx!).pop();
-        dialogCtx = null;
-      }
+      closeLoading();
       engine.dispose();
     }
   }
@@ -873,6 +867,7 @@ class HikerActionDispatcher {
     void Function(RuleItem item, String path, String targetUrl, {String? inlineRule})? onForwardSubpage,
     void Function(RuleItem item, String targetUrl, {String? inlineRule})? onForwardDetail,
     void Function(String ruleTitle, String? category)? onSwitchRule,
+    String? currentUrl,
     String? currentHtml,
   }) async {
     switch (nav.kind) {
@@ -935,6 +930,7 @@ class HikerActionDispatcher {
             url: nav.url,
             coverUrl: item.img,
             ruleTitle: rule.title,
+            detailUrl: currentUrl,
           ),
         );
         Navigator.of(context).push(

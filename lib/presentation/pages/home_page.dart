@@ -10,6 +10,7 @@ import '../../domain/models/rule_item.dart';
 import '../../domain/models/col_type.dart';
 import '../../domain/models/page_frame.dart';
 import '../../core/engine/js_engine.dart';
+import '../../core/engine/hiker_isolate_runner.dart';
 import '../../core/engine/hiker_ui_actions.dart';
 import '../../core/engine/episode_cluster.dart';
 import '../../core/database/app_database.dart';
@@ -105,8 +106,7 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
     duration: const Duration(milliseconds: 240),
   );
 
-  HikerJsEngine? _jsEngine;
-  HikerJsEngine? _activeExecutingEngine;
+  HikerIsolateRunner? _jsEngine;
 
   @override
   void initState() {
@@ -430,15 +430,10 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
       });
     }
 
-    // 仅释放已空闲的旧引擎；正在执行中的旧引擎交由其自身 finally 延迟安全析构
-    final oldEngine = _jsEngine;
-    if (oldEngine != null && oldEngine != _activeExecutingEngine) {
-      oldEngine.dispose();
-    }
+    _jsEngine?.dispose();
 
-    final engine = HikerJsEngine(rule: targetRule);
+    final engine = HikerIsolateRunner(rule: targetRule);
     _jsEngine = engine;
-    _activeExecutingEngine = engine;
 
     // 挂载动态 UI 操作与页面刷新回调
     engine.onInitialResult = (initialItems) {
@@ -575,9 +570,6 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
         });
       }
     } finally {
-      if (_activeExecutingEngine == engine) {
-        _activeExecutingEngine = null;
-      }
       if (myEpoch != _executionEpoch) {
         engine.dispose();
       } else {
@@ -598,6 +590,9 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
       pageTitle: _currentRule!.title,
       items: items,
       selectedCategory: activeCate,
+      pageParams: _jsEngine?.rule.id == _currentRule?.id
+          ? _jsEngine?.pageParams
+          : null,
     );
 
     if (_pageStack.isEmpty) {
@@ -623,16 +618,14 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
         category: activeCate,
       );
 
-      final nextEngine = HikerJsEngine(rule: _currentRule!);
-      await nextEngine.initSandbox(
+      final nextItems = await HikerIsolateRunner.execute(
+        rule: _currentRule!,
         currentUrl: targetUrl,
         page: nextPage,
         input: targetUrl,
         myCate: activeCate,
+        initialPageParams: targetFrame.pageParams,
       );
-
-      final nextItems = await nextEngine.executeHome();
-      nextEngine.dispose();
 
       if (mounted) {
         if (nextItems.isEmpty) {
@@ -706,26 +699,27 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
         currentUrl: currentTargetUrl,
       );
 
-      // 2. 独立沙箱执行当前规则，获取下一页数据
-      final nextEngine = HikerJsEngine(rule: _currentRule!);
-      await nextEngine.initSandbox(
-        currentUrl: currentTargetUrl,
-        page: 1, // 规则内部由 getMyVar 自动感知已自增的页码
-        input: currentTargetUrl,
-        myCate: targetFrame.selectedCategory ?? _selectedFilterValue,
-      );
-
+      final nextEngine = HikerIsolateRunner(rule: _currentRule!);
       List<RuleItem> nextItems = [];
-      if (targetFrame.entry == 'home') {
-        nextItems = await nextEngine.executeHome();
-      } else if (targetFrame.entry == 'subpage' && targetFrame.subpagePath != null) {
-        final subPageInfo = nextEngine.getSubPage(targetFrame.subpagePath!);
-        String code = subPageInfo?['rule']?.toString() ?? nextEngine.getSubPageRule(targetFrame.subpagePath!) ?? '';
-        if (code.isNotEmpty) {
-          nextItems = await nextEngine.executeCode(code);
+      try {
+        await nextEngine.initSandbox(
+          currentUrl: currentTargetUrl,
+          page: 1,
+          input: currentTargetUrl,
+          myCate: targetFrame.selectedCategory ?? _selectedFilterValue,
+          initialPageParams: targetFrame.pageParams,
+        );
+        if (targetFrame.entry == 'home') {
+          nextItems = await nextEngine.executeHome();
+        } else if (targetFrame.entry == 'subpage' && targetFrame.subpagePath != null) {
+          final code = await nextEngine.getSubPageRule(targetFrame.subpagePath!);
+          if (code != null && code.isNotEmpty) {
+            nextItems = await nextEngine.executeCode(code);
+          }
         }
+      } finally {
+        nextEngine.dispose();
       }
-      nextEngine.dispose();
 
       if (mounted && nextItems.isNotEmpty && _pageStack.isNotEmpty && _pageStack.last.sessionId == targetFrame.sessionId) {
         // A. 过滤掉第二页头部重复的导航分类胶囊与搜索框
@@ -986,7 +980,7 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
     });
 
     // 独立沙箱执行子页面规则
-    final engine = HikerJsEngine(rule: _currentRule!);
+    final engine = HikerIsolateRunner(rule: _currentRule!);
     engine.onPageTitleChanged = (newTitle) {
       if (mounted && _pageStack.isNotEmpty && _pageStack.last.sessionId == subpageFrame.sessionId) {
         setState(() {
@@ -999,7 +993,6 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
         _refreshSubpageFrame(_pageStack.last);
       }
     };
-    engine.onVarChanged = (k, v) => AppDatabase.instance.putVar(k, v);
     engine.onUiAction = (action) {
       if (mounted && _pageStack.isNotEmpty && _pageStack.last.sessionId == subpageFrame.sessionId) {
         final updated = HikerUiActions.applyActions(_pageStack.last.items, [action]);
@@ -1029,8 +1022,8 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
       }
 
       if (code.isEmpty) {
-        final subPageInfo = engine.getSubPage(path);
-        code = subPageInfo?['rule']?.toString() ?? engine.getSubPageRule(path) ?? '';
+        final subPageInfo = (await engine.getSubPage(path));
+        code = subPageInfo?['rule']?.toString() ?? (await engine.getSubPageRule(path)) ?? '';
       }
       if (code.isEmpty && _currentRule!.pages != null) {
         try {
@@ -1055,6 +1048,7 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
         setState(() {
           _pageStack[_pageStack.length - 1] = _pageStack.last.copyWith(
             items: resultItems,
+            pageParams: engine.pageParams,
           );
           _isLoading = false;
         });
@@ -1112,7 +1106,7 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
       _errorMessage = null;
     });
 
-    final engine = HikerJsEngine(rule: _currentRule!);
+    final engine = HikerIsolateRunner(rule: _currentRule!);
     engine.onPageTitleChanged = (newTitle) {
       if (mounted && _pageStack.isNotEmpty && _pageStack.last.sessionId == detailFrame.sessionId) {
         setState(() {
@@ -1125,7 +1119,6 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
         _refreshDetailFrame(_pageStack.last);
       }
     };
-    engine.onVarChanged = (k, v) => AppDatabase.instance.putVar(k, v);
     engine.onUiAction = (action) {
       if (mounted && _pageStack.isNotEmpty && _pageStack.last.sessionId == detailFrame.sessionId) {
         final updated = HikerUiActions.applyActions(_pageStack.last.items, [action]);
@@ -1155,13 +1148,13 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
 
       if (code.isEmpty && effectiveTargetUrl.startsWith('hiker://page/')) {
         final path = effectiveTargetUrl.replaceFirst(RegExp(r'^hiker:\/\/page\/'), '').split('?')[0].split('#')[0].trim();
-        code = engine.getSubPageRule(path) ?? '';
+        code = (await engine.getSubPageRule(path)) ?? '';
       }
       if (code.isEmpty) {
         code = _currentRule!.detailFindRule ?? '';
       }
       if (code.isEmpty) {
-        code = engine.getSubPageRule('erji') ?? engine.getSubPageRule('二级') ?? engine.getSubPageRule('detail') ?? '';
+        code = (await engine.getSubPageRule('erji')) ?? (await engine.getSubPageRule('二级')) ?? (await engine.getSubPageRule('detail')) ?? '';
       }
       if (code.isEmpty && _currentRule!.pages != null) {
         try {
@@ -1193,6 +1186,7 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
         setState(() {
           _pageStack[_pageStack.length - 1] = _pageStack.last.copyWith(
             items: resultItems,
+            pageParams: engine.pageParams,
           );
           _isLoading = false;
         });
@@ -1220,7 +1214,7 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
       _errorMessage = null;
     });
 
-    final engine = HikerJsEngine(rule: _currentRule!);
+    final engine = HikerIsolateRunner(rule: _currentRule!);
     engine.onPageTitleChanged = (newTitle) {
       if (mounted && _pageStack.isNotEmpty && _pageStack.last.sessionId == frame.sessionId) {
         setState(() {
@@ -1233,7 +1227,6 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
         _refreshSubpageFrame(_pageStack.last);
       }
     };
-    engine.onVarChanged = (k, v) => AppDatabase.instance.putVar(k, v);
     engine.onUiAction = (action) {
       if (mounted && _pageStack.isNotEmpty && _pageStack.last.sessionId == frame.sessionId) {
         final updated = HikerUiActions.applyActions(_pageStack.last.items, [action]);
@@ -1265,8 +1258,8 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
       }
 
       if (code.isEmpty) {
-        final subPageInfo = engine.getSubPage(path);
-        code = subPageInfo?['rule']?.toString() ?? engine.getSubPageRule(path) ?? '';
+        final subPageInfo = (await engine.getSubPage(path));
+        code = subPageInfo?['rule']?.toString() ?? (await engine.getSubPageRule(path)) ?? '';
       }
       if (code.isEmpty && _currentRule!.pages != null) {
         try {
@@ -1291,6 +1284,7 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
         setState(() {
           _pageStack[_pageStack.length - 1] = _pageStack.last.copyWith(
             items: resultItems,
+            pageParams: engine.pageParams,
           );
           _isLoading = false;
         });
@@ -1316,7 +1310,7 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
       _errorMessage = null;
     });
 
-    final engine = HikerJsEngine(rule: _currentRule!);
+    final engine = HikerIsolateRunner(rule: _currentRule!);
     engine.onPageTitleChanged = (newTitle) {
       if (mounted && _pageStack.isNotEmpty && _pageStack.last.sessionId == frame.sessionId) {
         setState(() {
@@ -1329,7 +1323,6 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
         _refreshDetailFrame(_pageStack.last);
       }
     };
-    engine.onVarChanged = (k, v) => AppDatabase.instance.putVar(k, v);
     engine.onUiAction = (action) {
       if (mounted && _pageStack.isNotEmpty && _pageStack.last.sessionId == frame.sessionId) {
         final updated = HikerUiActions.applyActions(_pageStack.last.items, [action]);
@@ -1361,13 +1354,13 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
 
       if (code.isEmpty && frame.targetUrl.startsWith('hiker://page/')) {
         final path = frame.targetUrl.replaceFirst(RegExp(r'^hiker:\/\/page\/'), '').split('?')[0].split('#')[0].trim();
-        code = engine.getSubPageRule(path) ?? '';
+        code = (await engine.getSubPageRule(path)) ?? '';
       }
       if (code.isEmpty) {
         code = _currentRule!.detailFindRule ?? '';
       }
       if (code.isEmpty) {
-        code = engine.getSubPageRule('erji') ?? engine.getSubPageRule('二级') ?? engine.getSubPageRule('detail') ?? '';
+        code = (await engine.getSubPageRule('erji')) ?? (await engine.getSubPageRule('二级')) ?? (await engine.getSubPageRule('detail')) ?? '';
       }
       if (code.isEmpty && _currentRule!.pages != null) {
         try {
@@ -1398,6 +1391,7 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
         setState(() {
           _pageStack[_pageStack.length - 1] = _pageStack.last.copyWith(
             items: resultItems,
+            pageParams: engine.pageParams,
           );
           _isLoading = false;
         });
@@ -1472,7 +1466,7 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
       _errorMessage = null;
     });
 
-    final engine = HikerJsEngine(rule: _currentRule!);
+    final engine = HikerIsolateRunner(rule: _currentRule!);
     try {
       String searchUrl = (_currentRule!.searchUrl ?? '').replaceAll('**', kw);
       if (!searchUrl.startsWith('http')) {
@@ -1482,6 +1476,8 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
         currentUrl: searchUrl,
         page: 1,
         input: kw,
+        keyword: kw,
+        myType: 'search',
       );
 
       final searchFind = _currentRule!.searchFind ?? _currentRule!.findRule ?? '';
@@ -1490,6 +1486,7 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
         setState(() {
           _pageStack[_pageStack.length - 1] = _pageStack.last.copyWith(
             items: resultItems,
+            pageParams: engine.pageParams,
           );
           _isLoading = false;
         });

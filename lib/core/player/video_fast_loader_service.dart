@@ -3,8 +3,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 import '../network/http_client.dart';
 import '../router/hiker_action_parser.dart';
-import '../database/app_database.dart';
-import '../engine/js_engine.dart';
+import 'hiker_media_action.dart';
 import 'm3u8_quality_service.dart';
 
 /// 多线路并发赛跑胜出者模型
@@ -278,26 +277,18 @@ class VideoFastLoaderService {
           String candidateUrl = entry.url.trim();
           Map<String, String> candidateHeaders = Map<String, String>.from(entry.headers);
 
-          // 1. 若含有 @lazyRule / lazyRule= 脚本，尝试执行求值
-          final scriptAction = HikerActionParser.parseScriptAction(candidateUrl);
-          if (scriptAction != null && ruleTitle != null) {
-            final rule = await AppDatabase.instance.getRuleByTitle(ruleTitle);
-            if (rule != null) {
-              final engine = HikerJsEngine(rule: rule);
-              await engine.initSandbox(
-                currentUrl: detailUrl ?? rule.url,
-                page: 1,
-                input: scriptAction.baseUrl != 'hiker://empty' ? scriptAction.baseUrl : '',
-              );
-              final items = await engine.executeCode('js:${scriptAction.code}');
-              engine.dispose();
-              if (items.isNotEmpty) {
-                final validItems = items.where((it) => it.url != null && it.url!.isNotEmpty).toList();
-                if (validItems.isNotEmpty) {
-                  candidateUrl = validItems.first.url!.trim();
-                }
-              }
-            }
+          final resolved = await resolveHikerMediaAction(
+            candidateUrl,
+            ruleTitle: ruleTitle,
+            detailUrl: detailUrl,
+          );
+          if (resolved == null) return;
+          final resolvedEntries = HikerActionParser.parsePlaybackPayload(resolved);
+          if (resolvedEntries.isEmpty) {
+            candidateUrl = resolved;
+          } else {
+            candidateUrl = resolvedEntries.first.url;
+            candidateHeaders.addAll(resolvedEntries.first.headers);
           }
 
           if (completer.isCompleted) return;

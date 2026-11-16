@@ -2,7 +2,6 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'package:path/path.dart';
-import 'package:sqflite/sqflite.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import '../../domain/models/rule.dart';
 
@@ -583,6 +582,16 @@ class AppDatabase {
       'hk_storage',
       where: 'storage_key = ?',
       whereArgs: [key],
+    );
+  }
+
+  /// 批量清理指定前缀的存储变量（用于短效凭据失效后的沙箱缓存自动清理与自愈）
+  Future<void> clearVarsByPrefix(String prefix) async {
+    final db = await instance.database;
+    await db.delete(
+      'hk_storage',
+      where: 'storage_key LIKE ?',
+      whereArgs: ['$prefix%'],
     );
   }
 

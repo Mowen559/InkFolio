@@ -30,6 +30,12 @@ class HikerNetworkBridge {
   static final Map<String, String> _domainCookies = {};
 
   /// 获取指定域名的 Cookie 镜像
+  static Map<String, String> get cookieSnapshot => Map.of(_domainCookies);
+
+  static void restoreCookies(Map<String, String> cookies) {
+    _domainCookies.addAll(cookies);
+  }
+
   static String getCookieForDomain(String domain) {
     return _domainCookies[domain.toLowerCase()] ?? '';
   }
@@ -160,6 +166,7 @@ class HikerNetworkBridge {
     String? fallbackUa,
     String? ruleTitle,
     String? preloadedCookie,
+    String? cookieJarDirectory,
   }) {
     final cleanedReq = cleanHikerFetchRequest(
       rawUrl,
@@ -224,7 +231,7 @@ class HikerNetworkBridge {
       // 核心过盾持久化与原生 CookieJar 挂载：优先挂载本地 Netscape CookieJar 文件
       if (ruleTitle != null && ruleTitle.isNotEmpty) {
         final safeTitle = ruleTitle.replaceAll(RegExp(r'[\\/:*?"<>|]'), '_');
-        final cookieFile = File(p.join(Directory.systemTemp.path, 'deepcloud_cookie_$safeTitle.txt'));
+        final cookieFile = File(p.join(cookieJarDirectory ?? Directory.systemTemp.path, 'deepcloud_cookie_$safeTitle.txt'));
         if (cookieFile.existsSync()) {
           baseCurlArgs.addAll(['-b', cookieFile.path, '-c', cookieFile.path]);
         }

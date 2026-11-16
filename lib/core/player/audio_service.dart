@@ -2,6 +2,8 @@
 import 'package:flutter/foundation.dart';
 import 'package:media_kit/media_kit.dart';
 import '../database/app_database.dart';
+import '../router/hiker_action_parser.dart';
+import 'hiker_media_action.dart';
 import 'player_config.dart';
 
 /// 音频曲目实体
@@ -56,6 +58,7 @@ class AudioService extends ChangeNotifier {
   AudioTrack? _currentTrack;
   List<AudioTrack> _playlist = [];
   int _currentIndex = -1;
+  int _playRequest = 0;
 
   bool _isPlaying = false;
   bool _isBuffering = false;
@@ -144,12 +147,29 @@ class AudioService extends ChangeNotifier {
       _currentIndex = _playlist.indexWhere((t) => t.id == track.id);
     }
 
+    final request = ++_playRequest;
     _currentTrack = track;
+    _position = Duration.zero;
+    _duration = Duration.zero;
     notifyListeners();
 
     try {
-      await _player!.open(Media(track.url));
-      await _player!.play();
+      final resolved = await resolveHikerMediaAction(
+        track.url,
+        ruleTitle: track.ruleTitle,
+        detailUrl: track.detailUrl,
+      );
+      if (request != _playRequest || resolved == null) return;
+      final entries = HikerActionParser.parsePlaybackPayload(resolved);
+      final source = entries.isEmpty
+          ? HikerActionParser.extractUrlAndHeaders(resolved)
+          : HikerActionParser.extractUrlAndHeaders(
+              entries.first.url,
+              initialHeaders: entries.first.headers,
+            );
+      if (source.url.isEmpty) return;
+      await _player!.open(Media(source.url, httpHeaders: source.headers));
+      if (request != _playRequest) return;
       _recordHistory(track);
     } catch (e) {
       debugPrint('[AudioService] 播放音轨失败: $e');
@@ -166,9 +186,10 @@ class AudioService extends ChangeNotifier {
   /// 暂停播放
   /// 停止音频播放并清空当前轨道
   Future<void> stop() async {
-    await pause();
+    ++_playRequest;
     _currentTrack = null;
     notifyListeners();
+    await _player?.stop();
   }
 
   Future<void> pause() async {
@@ -261,6 +282,7 @@ class AudioService extends ChangeNotifier {
   }
 
   void _handleTrackCompleted() {
+    if (_currentTrack == null) return;
     if (_loopMode == AudioLoopMode.single) {
       seek(Duration.zero);
       resume();

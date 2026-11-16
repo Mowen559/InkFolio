@@ -5,7 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_staggered_grid_view/flutter_staggered_grid_view.dart';
 import '../../domain/models/rule.dart';
 import '../../domain/models/rule_item.dart';
-import '../../core/engine/js_engine.dart';
+import '../../core/engine/hiker_isolate_runner.dart';
 import '../../core/router/hiker_action.dart';
 import '../../core/database/app_database.dart';
 import '../../core/device/device_profile.dart';
@@ -96,6 +96,16 @@ class _SearchPageState extends State<SearchPage> {
 
   final TextEditingController _searchController = TextEditingController();
   final FocusNode _searchFocusNode = FocusNode();
+  final _activeSearches = <HikerIsolateRunner>{};
+  int _searchEpoch = 0;
+
+  void _cancelSearches() {
+    _searchEpoch++;
+    for (final engine in _activeSearches) {
+      engine.dispose();
+    }
+    _activeSearches.clear();
+  }
 
   List<HikerRule> _availableRules = [];
   List<String> _availableGroups = [];
@@ -185,6 +195,7 @@ class _SearchPageState extends State<SearchPage> {
 
   @override
   void dispose() {
+    _cancelSearches();
     _suggestionDebounce?.cancel();
     _searchController.removeListener(_onSearchControllerChanged);
     _searchController.dispose();
@@ -329,6 +340,8 @@ class _SearchPageState extends State<SearchPage> {
   Future<void> _performSearch(String keyword) async {
     final clean = keyword.trim();
     if (clean.isEmpty) return;
+    _cancelSearches();
+    final epoch = _searchEpoch;
 
     _suggestionDebounce?.cancel();
     _suggestionRequestId++;
@@ -349,6 +362,7 @@ class _SearchPageState extends State<SearchPage> {
       _loadHistoryAndRules();
     }
 
+    if (!mounted || epoch != _searchEpoch) return;
     // 确定当前待搜索的规则池 (单小程序 vs 整个分组 vs 全网)
     final scopeRules = _getScopeRules(_currentScope);
     final targetRules = _getSearchableRules(scopeRules);
@@ -363,19 +377,24 @@ class _SearchPageState extends State<SearchPage> {
       return;
     }
 
-    // 参考 PC 端瀑布流流式并发：并发启动各规则搜索，完成即刻流式呈现
-    final futures = targetRules.map((r) => _searchSingleRule(r, clean));
-    await Future.wait(futures);
+    // Stream completed sources with bounded QuickJS concurrency.
+    var nextRule = 0;
+    await Future.wait(targetRules.take(3).map((_) async {
+      while (mounted && epoch == _searchEpoch && nextRule < targetRules.length) {
+        await _searchSingleRule(targetRules[nextRule++], clean, epoch);
+      }
+    }));
 
-    if (mounted) {
+    if (mounted && epoch == _searchEpoch) {
       setState(() {
         _isSearching = false;
       });
     }
   }
 
-  Future<void> _searchSingleRule(HikerRule rule, String keyword) async {
-    final engine = HikerJsEngine(rule: rule);
+  Future<void> _searchSingleRule(HikerRule rule, String keyword, int epoch) async {
+    final engine = HikerIsolateRunner(rule: rule, timeout: const Duration(seconds: 40));
+    _activeSearches.add(engine);
     try {
       String searchUrl = rule.searchUrl ?? 'hiker://empty';
       if (searchUrl.contains('**')) {
@@ -389,21 +408,16 @@ class _SearchPageState extends State<SearchPage> {
         page: 1,
         keyword: keyword,
         input: searchUrl,
+        myType: 'search',
       );
 
       String searchCode = rule.searchFind ?? '';
       if (searchCode.isEmpty) {
-        searchCode = "\$.require('search').searchOne(MY_RULE, '$keyword', 1)";
+        searchCode = "\$.require('search').searchOne(MY_RULE, MY_KEYWORD, 1)";
       }
 
-      final items = await engine.executeCode(searchCode).timeout(
-        const Duration(seconds: 8),
-        onTimeout: () {
-          debugPrint('[SearchPage] search timeout 8s for ${rule.title}');
-          return <RuleItem>[];
-        },
-      );
-      if (mounted && items.isNotEmpty) {
+      final items = await engine.executeCode(searchCode);
+      if (mounted && epoch == _searchEpoch && items.isNotEmpty) {
         setState(() {
           for (final it in items) {
             _itemRuleMap[it] = rule;
@@ -417,6 +431,7 @@ class _SearchPageState extends State<SearchPage> {
     } catch (e) {
       debugPrint('[SearchPage] search rule "${rule.title}" error: $e');
     } finally {
+      _activeSearches.remove(engine);
       engine.dispose();
     }
   }

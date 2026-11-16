@@ -49,6 +49,8 @@ class ServiceSecret {
 ///
 /// 从 Mowen559/deepcloud-rules 的 keys-index.json / keys/vault.json 动态同步凭据，
 /// 支持 evalPrivateJS 动态密钥池自动追加与多源服务密钥动态下发。
+typedef RuleVaultSnapshot = (List<String>, Map<String, ServiceSecret>);
+
 class RuleKeyVaultService {
   static final RuleKeyVaultService instance = RuleKeyVaultService._internal();
   factory RuleKeyVaultService() => instance;
@@ -105,6 +107,19 @@ class RuleKeyVaultService {
 
   final Map<String, ServiceSecret> _services = {};
   bool _isSynced = false;
+
+  RuleVaultSnapshot get snapshot =>
+      (List.of(_evalPrivateKeys), Map.of(_services));
+
+  void loadSnapshot(RuleVaultSnapshot snapshot) {
+    final (keys, services) = snapshot;
+    _evalPrivateKeys
+      ..clear()
+      ..addAll(keys);
+    _services
+      ..clear()
+      ..addAll(services);
+  }
 
   List<String> get evalPrivateKeys => List.unmodifiable(_evalPrivateKeys);
 

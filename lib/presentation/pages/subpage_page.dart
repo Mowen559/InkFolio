@@ -5,6 +5,7 @@ import '../../domain/models/rule.dart';
 import '../../domain/models/rule_item.dart';
 import '../../domain/models/col_type.dart';
 import '../../core/engine/js_engine.dart';
+import '../../core/engine/hiker_isolate_runner.dart';
 import '../../core/engine/hiker_ui_actions.dart';
 import '../../core/database/app_database.dart';
 import '../../core/engine/episode_cluster.dart';
@@ -47,7 +48,7 @@ class SubpagePage extends StatefulWidget {
 }
 
 class _SubpagePageState extends State<SubpagePage> {
-  HikerJsEngine? _jsEngine;
+  HikerIsolateRunner? _jsEngine;
   List<RuleItem> _items = [];
   bool _isLoading = true;
   String? _errorMessage;
@@ -76,12 +77,14 @@ class _SubpagePageState extends State<SubpagePage> {
       _errorMessage = null;
     });
 
+    final savedParams = _jsEngine?.pageParams;
     _jsEngine?.dispose();
-    _jsEngine = HikerJsEngine(rule: widget.rule);
+    final engine = HikerIsolateRunner(rule: widget.rule);
+    _jsEngine = engine;
 
     // 挂载动态 UI 动作与页面刷新回调
     bool hasReceivedUiAction = false;
-    _jsEngine!.onInitialResult = (initialItems) {
+    engine.onInitialResult = (initialItems) {
       if (mounted) {
         setState(() {
           _items = initialItems;
@@ -89,14 +92,14 @@ class _SubpagePageState extends State<SubpagePage> {
         });
       }
     };
-    _jsEngine!.onPageTitleChanged = (title) {
+    engine.onPageTitleChanged = (title) {
       if (mounted && title.trim().isNotEmpty) {
         setState(() {
           _pageTitle = title.trim();
         });
       }
     };
-    _jsEngine!.onUiAction = (action) {
+    engine.onUiAction = (action) {
       hasReceivedUiAction = true;
       if (mounted) {
         setState(() {
@@ -105,33 +108,30 @@ class _SubpagePageState extends State<SubpagePage> {
         });
       }
     };
-    _jsEngine!.onRefresh = () {
+    engine.onRefresh = () {
       if (mounted) {
-        _executeSubpageRule();
+        _initSubpage();
       }
     };
-    _jsEngine!.onBack = (bool refresh) {
+    engine.onBack = (bool refresh) {
       if (mounted) {
         Navigator.of(context).pop(refresh);
       }
     };
-    _jsEngine!.onVarChanged = (k, v) {
-      AppDatabase.instance.putVar(k, v);
-    };
 
-    await _executeSubpageRule(hasReceivedUiActionChecker: () => hasReceivedUiAction);
+    await _executeSubpageRule(engine, savedParams, hasReceivedUiActionChecker: () => hasReceivedUiAction);
   }
 
-  Future<void> _executeSubpageRule({bool Function()? hasReceivedUiActionChecker}) async {
+  Future<void> _executeSubpageRule(HikerIsolateRunner engine, Map<String, dynamic>? savedParams, {bool Function()? hasReceivedUiActionChecker}) async {
     try {
       final currentUrl = _activeUrl;
       final pageParams = HikerActionDispatcher.extractPageParams(
         widget.parentItem,
         currentUrl,
-        _jsEngine!.pageParams.isNotEmpty ? _jsEngine!.pageParams : null,
+        savedParams,
       );
 
-      await _jsEngine!.initSandbox(
+      await engine.initSandbox(
         currentUrl: currentUrl,
         page: 1,
         input: currentUrl,
@@ -151,7 +151,7 @@ class _SubpagePageState extends State<SubpagePage> {
           .split('#')[0]
           .trim();
       final subPageInfo = code.isEmpty
-          ? (_jsEngine!.getSubPage(cleanPath) ?? _jsEngine!.getSubPage(widget.subpagePath))
+          ? ((await engine.getSubPage(cleanPath)) ?? (await engine.getSubPage(widget.subpagePath)))
           : null;
 
       if (subPageInfo != null) {
@@ -163,7 +163,7 @@ class _SubpagePageState extends State<SubpagePage> {
       }
 
       if (code.isEmpty) {
-        code = _jsEngine!.getSubPageRule(cleanPath) ?? _jsEngine!.getSubPageRule(widget.subpagePath) ?? '';
+        code = (await engine.getSubPageRule(cleanPath)) ?? (await engine.getSubPageRule(widget.subpagePath)) ?? '';
       }
 
       // 如果依然为空，尝试匹配模糊路径
@@ -194,7 +194,8 @@ class _SubpagePageState extends State<SubpagePage> {
       // 2. 在沙箱中执行该子页面专属代码 (统一剥离 .js:、js:、*js: 等前缀)
       final cleanCode = HikerJsEngine.cleanJsCodePrefix(code);
       debugPrint('[SubpagePage] 执行子页面规则, code 长度: ${cleanCode.length}, 预览: ${cleanCode.length > 80 ? cleanCode.substring(0, 80) : cleanCode}');
-      final resultItems = await _jsEngine!.executeCode(cleanCode);
+      final resultItems = await engine.executeCode(cleanCode);
+      if (!mounted || _jsEngine != engine) return;
       debugPrint('[SubpagePage] 子页面规则执行完成, 产出条目数: ${resultItems.length}');
 
       if (mounted) {
@@ -207,7 +208,7 @@ class _SubpagePageState extends State<SubpagePage> {
         });
       }
     } catch (e) {
-      if (mounted) {
+      if (mounted && _jsEngine == engine) {
         setState(() {
           _errorMessage = e.toString();
           _isLoading = false;
@@ -228,7 +229,7 @@ class _SubpagePageState extends State<SubpagePage> {
           IconButton(
             icon: const Icon(Icons.refresh_rounded),
             tooltip: '刷新子页面',
-            onPressed: _executeSubpageRule,
+            onPressed: _initSubpage,
           ),
         ],
       ),
@@ -266,7 +267,7 @@ class _SubpagePageState extends State<SubpagePage> {
               ),
               const SizedBox(height: 20),
               FilledButton.tonal(
-                onPressed: _executeSubpageRule,
+                onPressed: _initSubpage,
                 child: const Text('重试'),
               ),
             ],
@@ -317,7 +318,7 @@ class _SubpagePageState extends State<SubpagePage> {
 
     // 采用与主页同构的 60 栅格排版体系，全端自适应宽屏与 TV 空间寻焦
     return RefreshIndicator(
-      onRefresh: _executeSubpageRule,
+      onRefresh: _initSubpage,
       child: SingleChildScrollView(
         physics: const AlwaysScrollableScrollPhysics(),
         padding: EdgeInsets.symmetric(
@@ -389,16 +390,16 @@ class _SubpagePageState extends State<SubpagePage> {
       setState(() {
         _activeUrl = targetUrl;
       });
-      _executeSubpageRule();
+      _initSubpage();
       return;
     }
 
     HikerActionDispatcher.dispatchClick(
       context: context,
-      item: item,
+      item: item.copyWith(extra: {...?_jsEngine?.pageParams, ...item.extra}),
       rule: widget.rule,
       onVarChanged: (k, v) => AppDatabase.instance.putVar(k, v),
-      onRefresh: _executeSubpageRule,
+      onRefresh: _initSubpage,
       onUpdateItems: (items) {
         if (mounted) {
           setState(() {
@@ -414,7 +415,11 @@ class _SubpagePageState extends State<SubpagePage> {
         }
       },
       onPlayVideo: (videoUrl, title) {
-        final fusedUrl = EpisodeCluster.resolveFusedVideoUrl(_items, item);
+        final fusedUrl = EpisodeCluster.resolveFusedVideoUrl(
+          _items,
+          item,
+          resolvedUrl: videoUrl,
+        );
         final playlist = EpisodeCluster.buildPlayerPlaylist(_items, item);
         Navigator.of(context).push(
           MaterialPageRoute(

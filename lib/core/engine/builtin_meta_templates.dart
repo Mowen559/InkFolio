@@ -21,15 +21,15 @@ class BuiltinMetaTemplateRegistry {
   bool get isInitialized => _isInitialized;
 
   /// 确保内置元模板库已完全初始化
-  Future<void> ensureInitialized({String? assetPath}) async {
+  Future<void> ensureInitialized({String? assetPath, String? assetContent}) async {
     if (_isInitialized) return;
 
     final targetAsset = assetPath ?? 'assets/rules/moban_q.json';
-    String? content;
+    String? content = assetContent;
 
     // 1. 优先尝试从 Flutter rootBundle 加载
     try {
-      content = await rootBundle.loadString(targetAsset);
+      content ??= await rootBundle.loadString(targetAsset);
     } catch (_) {
       // 2. 环境回落：在单元测试或纯命令行环境中通过本地文件系统加载
       try {

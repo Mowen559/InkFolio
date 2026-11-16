@@ -267,6 +267,12 @@ class HikerActionParser {
             continue;
           }
           final part = buffer.toString().trim();
+          if (RegExp(r'@Cookie\s*=', caseSensitive: false).hasMatch(part) &&
+              RegExp(r'^[\w.-]+\s*=').hasMatch(rest)) {
+            buffer.write(char);
+            i++;
+            continue;
+          }
           if (part.isNotEmpty) {
             results.add(part);
           }
@@ -470,7 +476,7 @@ class HikerActionParser {
     // 1.3 漫画/图集直开协议 pics:// (支持 && 切割多图)
     if (url.startsWith('pics://')) {
       final raw = url.substring('pics://'.length).trim();
-      final list = raw.split('&&').map((s) => s.trim()).where((s) => s.isNotEmpty).toList();
+      final list = raw.split(RegExp(r'&&(?=[^{}]*(?:\{|$))')).map((s) => s.trim()).where((s) => s.isNotEmpty).toList();
       return HikerNavigation(
         kind: HikerNavKind.pics,
         url: url,
@@ -743,8 +749,7 @@ class HikerActionParser {
           .replaceAll('#isMusic#', '')
           .replaceAll('#isAudio=true#', '')
           .replaceAll('#isAudio#', '')
-          .replaceFirst('hiker://audio?', '')
-          .replaceFirst('hiker://audio', '');
+          .replaceFirst(RegExp(r'^(?:music|audio)://'), '');
       return HikerNavigation(
         kind: HikerNavKind.audio,
         url: cleanAudioUrl,
@@ -951,6 +956,10 @@ class HikerActionParser {
     Map<String, String>? initialHeaders,
   }) {
     final headers = <String, String>{...?initialHeaders};
+    void putHeader(String key, String value) {
+      headers.removeWhere((name, _) => name.toLowerCase() == key.toLowerCase());
+      headers[key] = value;
+    }
     var cleanUrl = rawUrl
         .trim()
         .replaceAll(
@@ -959,18 +968,34 @@ class HikerActionParser {
         )
         .trim();
 
+    cleanUrl = cleanUrl
+        .replaceFirst(RegExp(r'^(?:audio|music)://', caseSensitive: false), '')
+        .replaceAll(RegExp(r'#is(?:Audio|Music)(?:=true)?#', caseSensitive: false), '');
+    if (cleanUrl.startsWith('hiker://audio')) {
+      final uri = Uri.tryParse(cleanUrl);
+      cleanUrl = uri?.queryParameters['url'] ??
+          cleanUrl.replaceFirst(RegExp(r'^hiker://audio\??'), '');
+    }
+
     if (cleanUrl.isEmpty) {
       return HikerUrlWithHeaders(url: '', headers: headers);
     }
 
     final headerMatch = RegExp(
-      r'''(?:[;@]\s*(?:%7B|\{)\s*["']?([a-zA-Z0-9_-]+)["']?\s*[@=:]|[;@]\s*(User-Agent|Referer|Origin|Cookie|Authorization|Accept)\s*[@=])''',
+      r'''(?:[;@]\s*(?:%7B|\{)\s*["']?([a-zA-Z0-9_-]+)["']?\s*[@=:]|[;@]\s*(Headers|User-Agent|Referer|Origin|Cookie|Authorization|Accept|Host)\s*[@=])''',
       caseSensitive: false,
     ).firstMatch(cleanUrl);
 
     if (headerMatch != null) {
       final rawHeaderPart = cleanUrl.substring(headerMatch.start);
       cleanUrl = cleanUrl.substring(0, headerMatch.start).trim();
+
+      final atJson = RegExp(r'^@Headers\s*=\s*', caseSensitive: false)
+          .firstMatch(rawHeaderPart);
+      if (atJson != null) {
+        _asHeadersMap(rawHeaderPart.substring(atJson.end)).forEach(putHeader);
+        return HikerUrlWithHeaders(url: cleanUrl, headers: headers);
+      }
 
       final innerContent = rawHeaderPart
           .replaceFirst(RegExp(r'^[;@]\s*(?:%7B|\{)?', caseSensitive: false), '')
@@ -989,13 +1014,15 @@ class HikerActionParser {
       if (parsedJson != null) {
         parsedJson.forEach((k, v) {
           if (v != null && k.trim().isNotEmpty) {
-            headers[k.trim()] = v.toString().trim();
+            putHeader(k.trim(), v.toString().trim());
           }
         });
       } else {
-        final delimiter = innerContent.contains('&&')
-            ? RegExp(r'(?:&&|\r?\n)')
-            : RegExp(r'(?:&|\r?\n)');
+        final delimiter = rawHeaderPart.startsWith('@') &&
+                !rawHeaderPart.startsWith('@{')
+            ? RegExp(r'(?:@|&&?)(?=(?:User-Agent|Referer|Origin|Cookie|Authorization|Accept|Host)\s*[@=])|\r?\n',
+                caseSensitive: false)
+            : RegExp(r'&&(?=[a-zA-Z0-9_-]+\s*[@=:])|&(?=[a-zA-Z0-9_-]+\s*@)|\r?\n');
         for (final pair in innerContent.split(delimiter)) {
           final trimmedPair = pair.trim();
           if (trimmedPair.isEmpty) continue;
@@ -1006,7 +1033,7 @@ class HikerActionParser {
             final key = pMatch.group(1)!.trim();
             final val = pMatch.group(2)!.trim();
             if (key.isNotEmpty && val.isNotEmpty) {
-              headers[key] = val;
+              putHeader(key, val);
             }
           }
         }

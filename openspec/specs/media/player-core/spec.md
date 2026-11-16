@@ -25,3 +25,22 @@ The player MUST operate autonomously for local media files, Hiker video streams,
 #### Scenario: Offline Playback Execution
 - **WHEN** user plays a media item while offline or when the central backend microservices are unreachable
 - **THEN** video playback initiates seamlessly and non-critical footprint telemetry degrades silently without showing error dialogs.
+
+### Requirement: Protected Rule Media
+
+The playback pipeline MUST resolve deferred video and audio links in the rule Isolate and pass the resolved media URL and its explicit request headers to the player. The rule's explicit Referer, User-Agent and Cookie apply to that media request. Protected image cache entries with different request headers MUST have separate cache keys.
+
+#### Scenario: Play encrypted and protected HLS
+
+- **WHEN** a rule returns a stream address with request headers
+- **THEN** the player uses those headers to request the playlist, its encryption key and each segment required for playback.
+
+#### Scenario: Advance an audiobook queue
+
+- **WHEN** the user advances to a chapter whose address is a deferred rule action
+- **THEN** the queue resolves that chapter and plays it with the headers returned for that chapter.
+
+#### Scenario: Resolve a selected video episode
+
+- **WHEN** a video episode offers a deferred rule action
+- **THEN** the player resolves it with the selected episode position and detail URL before opening the media source.

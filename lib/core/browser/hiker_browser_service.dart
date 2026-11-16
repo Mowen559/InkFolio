@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
@@ -281,6 +282,175 @@ class HikerBrowserService {
 
     probeTimer?.cancel();
     return completer.isCompleted ? await completer.future : false;
+  }
+
+  static Duration ruleWebViewTimeout(Map<String, dynamic> options) {
+    final value = int.tryParse(options['timeout']?.toString() ?? '');
+    return Duration(milliseconds: value != null && value >= 1000 && value <= 30000
+        ? value : 30000);
+  }
+
+  /// Loads a rule URL in the platform WebView and returns the rendered source
+  /// (or a result produced by its checkJs callback).
+  Future<({String html, String url, String cookie})> fetchCodeByWebView(
+    String rawUrl,
+    Map<String, dynamic> options, {
+    required Future<void> cancelled,
+    String? fallbackUa,
+  }) async {
+    const empty = (html: '', url: '', cookie: '');
+    final target = AppHttpClient.parseHikerUrl(rawUrl.trim().replaceFirst(
+      RegExp(r'^webview://', caseSensitive: false), '',
+    ));
+    final url = Uri.tryParse(target.url);
+    if (url == null || !['http', 'https'].contains(url.scheme) || url.host.isEmpty) {
+      return empty;
+    }
+    if (!(Platform.isAndroid || Platform.isIOS || Platform.isMacOS || Platform.isWindows)) {
+      throw UnsupportedError('当前平台没有无头 WebView');
+    }
+
+    final headerOption = options['headers'] ?? options['header'];
+    final headers = <String, String>{
+      for (final entry in target.headers.entries)
+        entry.key: entry.value.toString(),
+      if (headerOption is Map)
+        for (final entry in headerOption.entries)
+          entry.key.toString(): entry.value.toString(),
+    };
+    final normalizedHeaders = {
+      for (final entry in headers.entries) entry.key.toLowerCase(): entry.value,
+    };
+    final headerUa = normalizedHeaders['user-agent'] ??
+        normalizedHeaders['ua'] ?? normalizedHeaders['content-type'];
+    final ua = (options['ua'] ?? headerUa ?? fallbackUa)?.toString();
+    final filters = options['blockRules'];
+    final blockers = filters is List
+        ? filters.map((entry) => entry.toString()).where((entry) => entry.isNotEmpty)
+            .map((entry) => ContentBlocker(
+              trigger: ContentBlockerTrigger(urlFilter: RegExp.escape(entry)),
+              action: ContentBlockerAction(type: ContentBlockerActionType.BLOCK),
+            )).toList()
+        : <ContentBlocker>[];
+    final cleanPrefix = RegExp(r'^\s*\.?js:\s*', caseSensitive: false);
+    final initJs = options['js']?.toString().replaceFirst(cleanPrefix, '') ?? '';
+    final checkJs = options['checkJs']?.toString().replaceFirst(cleanPrefix, '') ?? '';
+    final resources = <String>{};
+    final completion = Completer<({String html, String url, String cookie})>();
+    Timer? probe;
+    bool reading = false;
+
+    void finishEmpty() {
+      if (!completion.isCompleted) completion.complete(empty);
+    }
+
+    Future<void> read(InAppWebViewController controller, WebUri? target) async {
+      if (reading || completion.isCompleted) return;
+      reading = true;
+      try {
+        String html = '';
+        if (checkJs.trim().isNotEmpty) {
+          final checkResult = await controller.evaluateJavascript(source: '''
+            (() => {
+              window._capturedUrls = ${jsonEncode(resources.toList())};
+              const source = ${jsonEncode(checkJs)};
+              try {
+                let value;
+                try { value = (0, eval)(source); }
+                catch (_) { value = new Function(source)(); }
+                if (typeof value === 'function') value = value();
+                return value == null ? null : value;
+              } catch (_) { return null; }
+            })()
+          ''');
+          if (checkResult == null || checkResult == false || checkResult == '' ||
+              checkResult == 'false' || checkResult == 'undefined' ||
+              (checkResult is List && checkResult.isEmpty)) return;
+          if (checkResult != true && checkResult != 'true') {
+            html = checkResult is String ? checkResult : jsonEncode(checkResult);
+          }
+        }
+        if (html.isEmpty) {
+          final rendered = await controller.evaluateJavascript(
+            source: 'document.documentElement && document.documentElement.outerHTML',
+          );
+          if (rendered is String) html = rendered;
+        }
+        if (completion.isCompleted || html.isEmpty) return;
+        final current = await controller.getUrl() ?? target ?? WebUri(url.toString());
+        String cookie = '';
+        try {
+          final cookies = await CookieManager.instance().getCookies(url: current);
+          cookie = cookies.map((item) => '${item.name}=${item.value}').join('; ');
+        } catch (_) {
+          // The page can render on platforms without a CookieManager bridge.
+        }
+        if (completion.isCompleted) return;
+        if (cookie.isNotEmpty && current.host.isNotEmpty) {
+          HikerNetworkBridge.setCookieForDomain(current.host, cookie);
+        }
+        completion.complete((html: html, url: current.toString(), cookie: cookie));
+      } catch (error) {
+        debugPrint('[HikerBrowserService] 规则 WebView 读取失败: $error');
+      } finally {
+        reading = false;
+      }
+    }
+
+    final view = HeadlessInAppWebView(
+      initialUrlRequest: URLRequest(url: WebUri(url.toString()), headers: headers),
+      initialSettings: InAppWebViewSettings(
+        userAgent: ua?.trim().isNotEmpty == true ? ua : AppHttpClient.defaultUa,
+        javaScriptEnabled: true,
+        useOnLoadResource: checkJs.isNotEmpty,
+        contentBlockers: blockers,
+      ),
+      onLoadStart: (_, __) {
+        probe?.cancel();
+        probe = null;
+        resources.clear();
+      },
+      onLoadResource: (_, resource) {
+        final resourceUrl = resource.url?.toString();
+        if (resources.length < 256 && resourceUrl != null) resources.add(resourceUrl);
+      },
+      onLoadStop: (controller, target) async {
+        if (completion.isCompleted) return;
+        if (initJs.trim().isNotEmpty) {
+          try { await controller.evaluateJavascript(source: initJs); }
+          catch (error) { debugPrint('[HikerBrowserService] WebView js: $error'); }
+        }
+        await read(controller, target);
+        if (!completion.isCompleted && checkJs.isNotEmpty) {
+          probe?.cancel();
+          probe = Timer.periodic(const Duration(milliseconds: 250), (_) {
+            unawaited(read(controller, target));
+          });
+        }
+      },
+      onReceivedError: (_, request, error) {
+        if (request.isForMainFrame == true) {
+          debugPrint('[HikerBrowserService] 规则 WebView 导航失败: ${error.description}');
+          finishEmpty();
+        }
+      },
+    );
+    final timeout = Timer(ruleWebViewTimeout(options), finishEmpty);
+    unawaited(cancelled.then((_) => finishEmpty()));
+    try {
+      unawaited(view.run().catchError((Object error, StackTrace stack) {
+        if (!completion.isCompleted) completion.completeError(error, stack);
+      }));
+      return await completion.future;
+    } finally {
+      timeout.cancel();
+      probe?.cancel();
+      try {
+        await view.dispose().timeout(const Duration(seconds: 2));
+      } catch (error) {
+        debugPrint('[HikerBrowserService] 规则 WebView 释放失败: $error');
+      }
+    }
   }
 
   /// 2. 无头静默嗅探音视频直链 (Headless Media Sniffer)

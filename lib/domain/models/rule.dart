@@ -47,27 +47,94 @@ class HikerRule {
   });
 
   factory HikerRule.fromJson(Map<String, dynamic> json) {
+    return HikerRule._fromPackage(json, importing: true);
+  }
+
+  factory HikerRule.fromMap(Map<String, dynamic> map) {
+    return HikerRule._fromPackage(map, importing: false);
+  }
+
+  factory HikerRule._fromPackage(
+    Map<String, dynamic> fields, {
+    required bool importing,
+  }) {
+    final rawSource = fields['source_json'];
+    Map<dynamic, dynamic> source = const {};
+    try {
+      final decoded = rawSource is String ? jsonDecode(rawSource) : rawSource;
+      if (decoded is Map) source = decoded;
+    } on FormatException {
+      // Older SQLite rows may have a damaged snapshot but usable columns.
+    }
+
+    Object? pick(List<String> keys) {
+      Object? empty;
+      for (final values in [fields, source]) {
+        for (final key in keys) {
+          final value = values[key];
+          if (value == null) continue;
+          if (value is! String || value.isNotEmpty) return value;
+          empty = value;
+        }
+      }
+      return empty;
+    }
+
+    String? text(List<String> keys) => pick(keys)?.toString();
+    final pages =
+        pick(['pages', 'page', 'pageList', 'page_list', 'innerPages']);
     return HikerRule(
-      id: json['id']?.toString() ?? json['rule_id']?.toString() ?? DateTime.now().millisecondsSinceEpoch.toString(),
-      title: json['title']?.toString() ?? json['rule_name']?.toString() ?? json['name']?.toString() ?? '未命名规则',
-      author: json['author']?.toString() ?? json['author_name']?.toString() ?? '',
-      version: json['version']?.toString() ?? '1.0.0',
-      url: json['url']?.toString() ?? 'hiker://empty',
-      colType: json['col_type']?.toString() ?? json['colType']?.toString() ?? 'movie_3',
-      type: json['type']?.toString(),
-      className: json['class_name']?.toString() ?? json['className']?.toString(),
-      classUrl: json['class_url']?.toString() ?? json['classUrl']?.toString(),
-      findRule: json['find_rule']?.toString() ?? json['findRule']?.toString(),
-      searchUrl: json['search_url']?.toString() ?? json['searchUrl']?.toString(),
-      searchFind: json['search_find']?.toString() ?? json['searchFind']?.toString(),
-      detailFindRule: json['detail_find_rule']?.toString() ?? json['detailFindRule']?.toString(),
-      sdetailFindRule: json['sdetail_find_rule']?.toString() ?? json['sdetailFindRule']?.toString(),
-      preRule: json['preRule']?.toString() ?? json['prerule']?.toString() ?? json['pre_rule']?.toString(),
-      pages: json['pages'] is String ? json['pages'] : (json['pages'] != null ? jsonEncode(json['pages']) : null),
-      icon: json['icon']?.toString(),
-      group: json['group']?.toString() ?? json['rule_group']?.toString() ?? '默认',
-      ua: json['ua']?.toString(),
-      sourceJson: json['source_json']?.toString() ?? jsonEncode(json),
+      id: text(['id', 'rule_id', 'ruleId']) ??
+          (importing ? DateTime.now().millisecondsSinceEpoch.toString() : ''),
+      title: text(['title', 'rule_name', 'name', 'ruleName']) ??
+          (importing ? '未命名规则' : ''),
+      author: text(['author', 'author_name']) ?? '',
+      version: text(['version']) ?? '1.0.0',
+      url: text(['url', 'rule_url', 'ruleUrl', 'home_url', 'homeUrl']) ??
+          'hiker://empty',
+      colType: text(['col_type', 'colType']) ?? 'movie_3',
+      type: text(['type']),
+      className: text(['class_name', 'className']),
+      classUrl: text(['class_url', 'classUrl']),
+      findRule:
+          text(['find_rule', 'findRule', 'findrule', 'home_rule', 'homeRule']),
+      searchUrl: text(['search_url', 'searchUrl', 'searchurl']),
+      searchFind: text([
+        'search_find',
+        'searchFind',
+        'searchfind',
+        'searchRule',
+        'search_rule'
+      ]),
+      detailFindRule: text([
+        'detail_find_rule',
+        'detailFindRule',
+        'detail_find',
+        'detailFind',
+        'detail_rule'
+      ]),
+      sdetailFindRule: text([
+        'sdetail_find_rule',
+        'sdetailFindRule',
+        'sdetail_find',
+        'search_detail_find'
+      ]),
+      preRule:
+          text(['preRule', 'prerule', 'pre_rule', 'preprocess', 'preProcess']),
+      pages: pages is String || pages == null
+          ? pages as String?
+          : jsonEncode(pages),
+      icon: text(['icon']),
+      group: text(importing
+              ? ['group_lpcolumn', 'group', 'rule_group']
+              : ['rule_group', 'group_lpcolumn', 'group']) ??
+          '默认',
+      ua: text(['ua']),
+      sourceJson: rawSource is String
+          ? rawSource
+          : rawSource != null || importing
+              ? jsonEncode(rawSource ?? fields)
+              : null,
     );
   }
 
@@ -146,8 +213,10 @@ class HikerRule {
 
   /// 智能研判当前规则是否拥有二级详情规则链 (支持 detail_find_rule 与 pages 模块化二级)
   bool get hasDetailRule {
-    if (detailFindRule != null && detailFindRule!.trim().isNotEmpty) return true;
-    if (sdetailFindRule != null && sdetailFindRule!.trim().isNotEmpty) return true;
+    if (detailFindRule != null && detailFindRule!.trim().isNotEmpty)
+      return true;
+    if (sdetailFindRule != null && sdetailFindRule!.trim().isNotEmpty)
+      return true;
     if (pages != null && pages!.isNotEmpty) {
       try {
         final decoded = jsonDecode(pages!);
@@ -156,7 +225,10 @@ class HikerRule {
             if (p is Map) {
               final path = p['path']?.toString().toLowerCase() ?? '';
               final name = p['name']?.toString() ?? '';
-              if (path == 'erji' || path == 'detail' || name.contains('二级') || name.contains('详情')) {
+              if (path == 'erji' ||
+                  path == 'detail' ||
+                  name.contains('二级') ||
+                  name.contains('详情')) {
                 final r = p['rule']?.toString() ?? '';
                 if (r.isNotEmpty) return true;
               }
@@ -166,42 +238,5 @@ class HikerRule {
       } catch (_) {}
     }
     return false;
-  }
-
-  factory HikerRule.fromMap(Map<String, dynamic> map) {
-    String? clsName = map['class_name']?.toString();
-    String? clsUrl = map['class_url']?.toString();
-    if ((clsName == null || clsUrl == null) && map['source_json'] != null) {
-      try {
-        final raw = jsonDecode(map['source_json'].toString());
-        if (raw is Map) {
-          clsName ??= raw['class_name']?.toString();
-          clsUrl ??= raw['class_url']?.toString();
-        }
-      } catch (_) {}
-    }
-
-    return HikerRule(
-      id: map['id']?.toString() ?? '',
-      title: map['title']?.toString() ?? '',
-      author: map['author']?.toString() ?? '',
-      version: map['version']?.toString() ?? '1.0.0',
-      url: map['url']?.toString() ?? 'hiker://empty',
-      colType: map['col_type']?.toString() ?? 'movie_3',
-      type: map['type']?.toString(),
-      className: clsName,
-      classUrl: clsUrl,
-      findRule: map['find_rule']?.toString(),
-      searchUrl: map['search_url']?.toString(),
-      searchFind: map['search_find']?.toString(),
-      detailFindRule: map['detail_find_rule']?.toString(),
-      sdetailFindRule: map['sdetail_find_rule']?.toString(),
-      preRule: map['preRule']?.toString() ?? map['prerule']?.toString() ?? map['pre_rule']?.toString(),
-      pages: map['pages']?.toString(),
-      icon: map['icon']?.toString(),
-      group: map['rule_group']?.toString() ?? '默认',
-      ua: map['ua']?.toString(),
-      sourceJson: map['source_json']?.toString(),
-    );
   }
 }

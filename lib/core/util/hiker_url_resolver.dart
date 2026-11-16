@@ -60,23 +60,7 @@ class HikerUrlResolver {
       }
     }
 
-    // 5. 路径防呆自愈：防止宏置空后在非协议位置产生畸形双斜杠 (例如 /radiopage//1 导致 404)
-    // 保护开头的 http:// 或 https://，其余连续的双斜杠自愈为单个斜杠或填补默认分类
-    final protocolMatch = RegExp(r'^(https?:\/\/)(.*)$', caseSensitive: false).firstMatch(url);
-    if (protocolMatch != null) {
-      final scheme = protocolMatch.group(1)!;
-      var rest = protocolMatch.group(2)!;
-      if (rest.contains('//')) {
-        if (defaultCat.isNotEmpty) {
-          rest = rest.replaceAll('//', '/$defaultCat/');
-        } else {
-          rest = rest.replaceAll(RegExp(r'/+'), '/');
-        }
-        url = '$scheme$rest';
-      }
-    }
-
-    // 6. 兼容海阔 ## 多地址分割语法：取首个合法 HTTP/HTTPS 链接
+    // 5. 兼容海阔 ## 多地址分割语法：取首个合法 HTTP/HTTPS 链接
     if (url.contains('##')) {
       final parts = url.split('##');
       for (final p in parts) {
@@ -86,6 +70,17 @@ class HikerUrlResolver {
           break;
         }
       }
+    }
+
+    // 6. 仅修复路径中的空段，查询参数和规则附加的请求头保留原文。
+    final pathMatch = RegExp(r'^(https?://[^/?#;]+)([^?#;]*)', caseSensitive: false)
+        .firstMatch(url);
+    if (pathMatch != null) {
+      final requestPath = pathMatch[2]!;
+      final normalized = defaultCat.isNotEmpty
+          ? requestPath.replaceAll('//', '/$defaultCat/')
+          : requestPath.replaceAll(RegExp(r'/+'), '/');
+      url = pathMatch[1]! + normalized + url.substring(pathMatch.end);
     }
 
     return url;

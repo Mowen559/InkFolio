@@ -227,16 +227,21 @@ class EpisodeCluster {
 
   /// 提取多线路融合播放地址 (对标动漫共和国多线并发融合秒播)
   /// 若页面中存在来自不同线路/播放源的相同集数，自动将其融合成包含多 urls/names 的并发赛马载荷
-  static String resolveFusedVideoUrl(List<RuleItem> frameItems, RuleItem anchorItem) {
+  static String resolveFusedVideoUrl(
+    List<RuleItem> frameItems,
+    RuleItem anchorItem, {
+    String? resolvedUrl,
+  }) {
     final originalUrl = (anchorItem.url ?? '').trim();
-    if (originalUrl.isEmpty) return originalUrl;
+    final primaryUrl = resolvedUrl?.trim() ?? originalUrl;
+    if (primaryUrl.isEmpty) return primaryUrl;
 
     // 若原 URL 已经自带多线路 JSON 载荷，直接返回
-    if (originalUrl.startsWith('{') || originalUrl.startsWith('[')) {
-      return originalUrl;
+    if (primaryUrl.startsWith('{') || primaryUrl.startsWith('[')) {
+      return primaryUrl;
     }
 
-    if (frameItems.isEmpty) return originalUrl;
+    if (frameItems.isEmpty) return primaryUrl;
 
     final anchorKey = extractUniversalEpisodeKey(anchorItem.title);
     final siblings = frameItems.where((it) {
@@ -248,10 +253,10 @@ class EpisodeCluster {
     }).toList();
 
     if (siblings.isEmpty) {
-      return originalUrl;
+      return primaryUrl;
     }
 
-    final List<String> urls = [originalUrl];
+    final List<String> urls = [primaryUrl];
     final List<String> names = ['默认线路'];
 
     for (int i = 0; i < siblings.length; i++) {

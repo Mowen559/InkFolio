@@ -4,9 +4,11 @@ import '../../domain/models/rule.dart';
 import '../../domain/models/rule_item.dart';
 import '../../domain/models/col_type.dart';
 import '../../core/engine/js_engine.dart';
+import '../../core/engine/hiker_isolate_runner.dart';
 import '../../core/engine/hiker_ui_actions.dart';
 import '../../core/engine/episode_cluster.dart';
 import '../../core/router/hiker_action.dart';
+import '../../core/router/hiker_action_parser.dart';
 import '../../core/database/app_database.dart';
 import '../../core/device/device_profile.dart';
 import '../../core/download/download_service.dart';
@@ -56,7 +58,7 @@ class _DetailPageState extends State<DetailPage> {
   bool _isFavorite = false;
   bool _isEpisodesReversed = false;
   String? _errorMessage;
-  HikerJsEngine? _jsEngine;
+  HikerIsolateRunner? _jsEngine;
 
   late String _cleanTargetUrl;
   String? _effectiveInlineRule;
@@ -116,18 +118,19 @@ class _DetailPageState extends State<DetailPage> {
 
     bool hasReceivedUiAction = false;
     _jsEngine?.dispose();
-    _jsEngine = HikerJsEngine(rule: widget.rule);
-    _jsEngine!.onInitialResult = (initialItems) {
-      if (mounted) {
+    final engine = HikerIsolateRunner(rule: widget.rule);
+    _jsEngine = engine;
+    engine.onInitialResult = (initialItems) {
+      if (mounted && _jsEngine == engine) {
         setState(() {
           _detailItems = initialItems;
           _isLoading = false;
         });
       }
     };
-    _jsEngine!.onUiAction = (action) {
+    engine.onUiAction = (action) {
       hasReceivedUiAction = true;
-      if (mounted) {
+      if (mounted && _jsEngine == engine) {
         setState(() {
           _detailItems = HikerUiActions.applyActions(_detailItems, [action]);
           _isLoading = false;
@@ -141,12 +144,13 @@ class _DetailPageState extends State<DetailPage> {
     );
 
     try {
-      await _jsEngine!.initSandbox(
+      await engine.initSandbox(
         currentUrl: _cleanTargetUrl,
         page: 1,
         initialPageParams: pageParams,
       );
 
+      if (!mounted || _jsEngine != engine) return;
       String code = '';
       String? dynamicTitle;
 
@@ -161,8 +165,8 @@ class _DetailPageState extends State<DetailPage> {
             .split('?')[0]
             .split('#')[0]
             .trim();
-        code = _jsEngine!.getSubPageRule(path) ?? '';
-        final subPageInfo = _jsEngine!.getSubPage(path);
+        code = (await engine.getSubPageRule(path)) ?? '';
+        final subPageInfo = (await engine.getSubPage(path));
         if (subPageInfo != null && subPageInfo['name'] != null) {
           dynamicTitle = subPageInfo['name'].toString();
         }
@@ -173,9 +177,9 @@ class _DetailPageState extends State<DetailPage> {
       }
       // 海阔视界 Next 模块化子页面二级规则查找链 (erji / 二级 / 详情)
       if (code.isEmpty) {
-        code = _jsEngine!.getSubPageRule('erji') ??
-               _jsEngine!.getSubPageRule('二级') ??
-               _jsEngine!.getSubPageRule('detail') ??
+        code = (await engine.getSubPageRule('erji')) ??
+               (await engine.getSubPageRule('二级')) ??
+               (await engine.getSubPageRule('detail')) ??
                '';
       }
       if (code.isEmpty && widget.rule.pages != null) {
@@ -198,9 +202,10 @@ class _DetailPageState extends State<DetailPage> {
 
       List<RuleItem> items = [];
       if (code.isNotEmpty) {
-        items = await _jsEngine!.executeCode(code);
+        items = await engine.executeCode(code);
       }
 
+      if (!mounted || _jsEngine != engine) return;
       // 智能提取选集列表 (使用 EpisodeCluster 上下文多线路聚合与收敛)
       final clustered = EpisodeCluster.aggregateAndCollapseEpisodes(items);
       final eps = <Map<String, String>>[];
@@ -281,6 +286,7 @@ class _DetailPageState extends State<DetailPage> {
         }
       }
     } catch (e) {
+      if (!mounted || _jsEngine != engine) return;
       setState(() {
         _errorMessage = e.toString();
         _isLoading = false;
@@ -370,14 +376,20 @@ class _DetailPageState extends State<DetailPage> {
         }
       }
     }
+    final navigation = HikerActionParser.parseNavigation(url);
+    final isQueuedAudio = _isAudio && _episodes.any((episode) =>
+        episode['url'] == url || episode['primaryUrl'] == url) &&
+        const {'lazyRule', 'lazy'}.contains(HikerActionParser.parseScriptAction(url)?.marker);
+    final playAsAudio = isQueuedAudio || navigation.kind == HikerNavKind.audio;
+
     // 0. 指令与交互协议智能分流 (如选集内嵌 select://切换画质、toast://提示、copy://复制)
-    if (url.startsWith('toast://') ||
+    if (!playAsAudio && (url.startsWith('toast://') ||
         url.startsWith('copy://') ||
         url.startsWith('share://') ||
         url.startsWith('input://') ||
         url.startsWith('select://') ||
         url.startsWith('confirm://') ||
-        (url.startsWith('hiker://') && !url.startsWith('hiker://video'))) {
+        (url.startsWith('hiker://') && !url.startsWith('hiker://video')))) {
       HikerActionDispatcher.dispatchClick(
         context: context,
         item: RuleItem(title: title, url: url),
@@ -421,10 +433,10 @@ class _DetailPageState extends State<DetailPage> {
         MaterialPageRoute(
           builder: (_) => NovelReaderPage(
             bookTitle: widget.item.title,
-            chapterTitle: _episodes.isNotEmpty ? _episodes[index]['title']! : title,
+            chapterTitle: _episodes.isNotEmpty ? _episodes[resolvedIndex]['title']! : title,
             initialContent: widget.item.desc ?? '正在载入正文...',
             chapters: _episodes,
-            initialChapterIndex: index,
+            initialChapterIndex: resolvedIndex,
             rule: widget.rule,
             detailUrl: _cleanTargetUrl,
           ),
@@ -443,10 +455,10 @@ class _DetailPageState extends State<DetailPage> {
         MaterialPageRoute(
           builder: (_) => ComicReaderPage(
             comicTitle: widget.item.title,
-            episodeTitle: _episodes.isNotEmpty ? _episodes[index]['title']! : title,
+            episodeTitle: _episodes.isNotEmpty ? _episodes[resolvedIndex]['title']! : title,
             images: imgs,
             episodes: _episodes,
-            initialEpisodeIndex: index,
+            initialEpisodeIndex: resolvedIndex,
             rule: widget.rule,
             detailUrl: _cleanTargetUrl,
           ),
@@ -456,10 +468,10 @@ class _DetailPageState extends State<DetailPage> {
     }
 
     // 3. 音频流/听书/音乐智能分流
-    if (_isAudio || url.contains('.mp3') || url.contains('.flac') || url.contains('.m4a')) {
+    if (_isAudio || playAsAudio) {
       final track = AudioTrack(
         id: url,
-        title: _episodes.isNotEmpty ? _episodes[index]['title']! : title,
+        title: _episodes.isNotEmpty ? _episodes[resolvedIndex]['title']! : title,
         artist: widget.item.title,
         url: url,
         coverUrl: widget.item.img,

@@ -3,6 +3,7 @@ import 'dart:collection';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
+import 'package:crypto/crypto.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:cached_network_image/cached_network_image.dart';
@@ -10,6 +11,15 @@ import 'package:flutter_cache_manager/flutter_cache_manager.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/io_client.dart';
 import '../../core/network/http_client.dart';
+
+String _imageCacheKey(String url, Map<String, String>? headers) {
+  if (headers == null || headers.isEmpty) return url;
+  final entries = headers.entries.toList()
+    ..sort((a, b) => a.key.toLowerCase().compareTo(b.key.toLowerCase()));
+  final values = [for (final entry in entries) [entry.key.toLowerCase(), entry.value]];
+  final digest = sha256.convert(utf8.encode(jsonEncode(values)));
+  return '$url#hiker-headers=$digest';
+}
 
 /// 海阔视界图片直连 FileService
 /// 强制 DIRECT 直连请求，避免系统代理将国内影视图床请求转发至海外机房导致 Cloudflare 302 block.html
@@ -57,10 +67,12 @@ class HikerHttpFileService extends FileService {
       httpResponse = await _client.send(req);
     } catch (_) {}
 
-    // 若首次请求失败或返回非 200，尝试纯净无 Referer 直连重试一次
-    if (httpResponse == null ||
+    // 只对客户端补全的 Referer 尝试省略后重试。
+    final guessedReferer = effectiveHeaders.containsKey('Referer') &&
+        !(headers?.keys.any((key) => key.toLowerCase() == 'referer') ?? false);
+    if (guessedReferer && (httpResponse == null ||
         httpResponse.statusCode != 200 ||
-        (httpResponse.headers['content-type']?.toLowerCase().contains('text/html') ?? false)) {
+        (httpResponse.headers['content-type']?.toLowerCase().contains('text/html') ?? false))) {
       try {
         final retryReq = http.Request('GET', Uri.parse(url));
         effectiveHeaders.forEach((k, v) {
@@ -347,7 +359,8 @@ class HikerImage extends StatelessWidget {
       return _buildFallback(context);
     }
 
-    final cachedBytes = HikerImageFallbackFetcher.instance.getCached(parsed.url);
+    final cacheKey = _imageCacheKey(parsed.url, parsed.headers);
+    final cachedBytes = HikerImageFallbackFetcher.instance.getCached(parsed.url, parsed.headers);
     if (cachedBytes != null) {
       Widget memImg = Image.memory(
         cachedBytes,
@@ -364,6 +377,7 @@ class HikerImage extends StatelessWidget {
 
     Widget imageWidget = CachedNetworkImage(
       imageUrl: parsed.url,
+      cacheKey: cacheKey,
       httpHeaders: parsed.headers,
       cacheManager: HikerImageCacheManager.instance,
       fit: fit,
@@ -383,7 +397,7 @@ class HikerImage extends StatelessWidget {
           ),
       errorWidget: (ctx, url, error) {
         // 静默清理可能被缓存的 HTML 盾页/无效响应，防止后续持续命中坏缓存
-        HikerImageCacheManager.instance.removeFile(url);
+        HikerImageCacheManager.instance.removeFile(cacheKey);
         return _FallbackFetchImage(
           url: url,
           headers: parsed.headers,
@@ -513,23 +527,25 @@ class HikerImageFallbackFetcher {
   final Queue<Completer<void>> _waitQueue = Queue<Completer<void>>();
   int _activeCount = 0;
 
-  Uint8List? getCached(String url) => _memCache[url];
+  Uint8List? getCached(String url, [Map<String, String>? headers]) =>
+      _memCache[_imageCacheKey(url, headers)];
 
   Future<Uint8List?> fetchBytes(String url, Map<String, String>? headers) {
-    final hit = _memCache[url];
+    final key = _imageCacheKey(url, headers);
+    final hit = _memCache[key];
     if (hit != null) return Future.value(hit);
 
-    return _inFlight.putIfAbsent(url, () async {
+    return _inFlight.putIfAbsent(key, () async {
       await _acquireSlot();
       try {
         final bytes = await _doFetch(url, headers);
         if (bytes != null && isValidImageBytes(bytes)) {
-          _putCache(url, bytes);
+          _putCache(key, bytes);
           // 异步回写持久化磁盘缓存，后续进入页面即可秒开
           unawaited(
             Future(() async {
               try {
-                await HikerImageCacheManager.instance.putFile(url, bytes);
+                await HikerImageCacheManager.instance.putFile(url, bytes, key: key);
               } catch (_) {}
             }),
           );
@@ -541,7 +557,7 @@ class HikerImageFallbackFetcher {
         return null;
       } finally {
         _releaseSlot();
-        _inFlight.remove(url);
+        _inFlight.remove(key);
       }
     });
   }
@@ -599,6 +615,7 @@ class HikerImageFallbackFetcher {
         '-L',
         '--noproxy',
         '*',
+        '--fail',
         '--max-time',
         '8',
         '--connect-timeout',
@@ -617,31 +634,10 @@ class HikerImageFallbackFetcher {
         }
       } catch (_) {}
 
-      // 阶段 2: 纯净直连模式 (不传 Referer)
-      final noRefArgs = <String>[
-        '-s',
-        '-L',
-        '--noproxy',
-        '*',
-        '--max-time',
-        '8',
-        '--connect-timeout',
-        '3',
-        '-H',
-        'User-Agent: ${effectiveHeaders['User-Agent'] ?? AppHttpClient.defaultUa}',
-        url,
-      ];
-      try {
-        final res = await Process.run(executable, noRefArgs, runInShell: false, stdoutEncoding: null);
-        if (res.exitCode == 0 && res.stdout is List<int>) {
-          final b = Uint8List.fromList(res.stdout as List<int>);
-          if (isValidImageBytes(b)) return b;
-        }
-      } catch (_) {}
-
-      // 阶段 3: 环境默认代理模式 (允许走系统代理)
+      // 系统代理重试保留规则提供的请求头。
       final proxyArgs = <String>[
         '-s',
+        '--fail',
         '-L',
         '--max-time',
         '8',

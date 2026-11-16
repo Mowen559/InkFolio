@@ -77,8 +77,8 @@ class AppHttpClient {
       }
     }
 
-    final lowerParams = paramsPart.toLowerCase();
-    if (lowerParams.contains('post')) {
+    final requestDirective = paramsPart.split(';').first.trim().toLowerCase();
+    if (requestDirective == 'post') {
       method = 'POST';
     }
 
@@ -100,7 +100,9 @@ class AppHttpClient {
     String effectiveMethod = method != 'GET' ? method : parsedHiker.method;
     final effectiveHeaders = Map<String, dynamic>.from(headers ?? {});
     parsedHiker.headers.forEach((k, v) {
-      effectiveHeaders.putIfAbsent(k, () => v);
+      if (!effectiveHeaders.keys.any((key) => key.toLowerCase() == k.toLowerCase())) {
+        effectiveHeaders[k] = v;
+      }
     });
 
     final isGithub = requestUrl.contains('raw.githubusercontent.com') ||
@@ -126,7 +128,9 @@ class AppHttpClient {
       urlsToTry.add('https://gh-proxy.com/$rawTargetUrl');
     }
 
-    effectiveHeaders.putIfAbsent('User-Agent', () => platformDefaultUa);
+    if (!effectiveHeaders.keys.any((key) => key.toLowerCase() == 'user-agent')) {
+      effectiveHeaders['User-Agent'] = platformDefaultUa;
+    }
     effectiveHeaders.putIfAbsent('Accept', () => 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8');
     effectiveHeaders.putIfAbsent('Accept-Language', () => 'zh-CN,zh;q=0.9,en;q=0.8');
 

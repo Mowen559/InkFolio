@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:deepcloud_mobile/domain/models/rule.dart';
 import 'package:deepcloud_mobile/domain/models/rule_item.dart';
 import 'package:deepcloud_mobile/core/router/hiker_action.dart';
+import 'package:deepcloud_mobile/core/database/app_database.dart';
 import 'package:deepcloud_mobile/core/router/hiker_action_parser.dart';
 
 void main() {
@@ -22,12 +23,14 @@ void main() {
       url: 'hiker://empty',
     );
 
+    const image = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAACQkWg2AAAACXBIWXMAAAABAAAAAQBPJcTWAAAAF0lEQVR4nGP4y8BAEiJN9aiGUQ1DSgMAfsz9ATa/hGgAAAAASUVORK5CYII=';
+    late Future<void> dispatched;
     final item = RuleItem(
       title: '需要输入验证码',
-      url: 'input://请输入验证码?@lazyRule=.js:putVar("last_captcha", input); "toast://验证码已提交";',
-      img: 'https://www.zzztool.com/captcha.php?type=code&r=0.3071265690806382',
+      url: 'input://请输入验证码?@lazyRule=.js:return "toast://验证码已提交 " + input;',
+      img: image,
       extra: {
-        'img': 'https://www.zzztool.com/captcha.php?type=code&r=0.3071265690806382',
+        'img': image,
       },
     );
 
@@ -39,7 +42,7 @@ void main() {
               return Center(
                 child: ElevatedButton(
                   onPressed: () {
-                    HikerActionDispatcher.dispatchClick(
+                    dispatched = HikerActionDispatcher.dispatchClick(
                       context: context,
                       item: item,
                       rule: rule,
@@ -58,7 +61,8 @@ void main() {
     );
 
     // 1. 点击触发交互协议
-    await tester.tap(find.text('触发验证'));
+    AppDatabase.ensureFfiInitialized();
+    await tester.runAsync(() => tester.tap(find.text('触发验证')));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 100));
 
@@ -69,12 +73,15 @@ void main() {
 
     // 3. 用户输入验证码并点击确定
     await tester.enterText(find.byType(TextField), '4829');
-    await tester.tap(find.widgetWithText(FilledButton, '确定'));
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 50));
-    await tester.pump(const Duration(milliseconds: 300));
+    await tester.runAsync(() async {
+      await tester.tap(find.widgetWithText(FilledButton, '确定'));
+      await tester.pump();
+      await dispatched.timeout(const Duration(seconds: 15));
+    });
+    await tester.pumpAndSettle();
 
     // 4. 输入弹窗应已关闭
     expect(find.text('请输入验证码'), findsNothing);
+    expect(find.text('验证码已提交 4829'), findsOneWidget);
   });
 }

@@ -18,3 +18,50 @@ Dynamic code evaluation MUST prohibit raw backslash line concatenations in templ
 #### Scenario: Multi-level Template String Evaluation
 - **WHEN** dynamic rule code containing nested string quotes and newlines is evaluated
 - **THEN** the sandbox sanitizer escapes payloads correctly, preventing unexpected token exceptions.
+
+### Requirement: Hiker DOM Selector Compatibility
+
+Compound page rules and the sandbox's `pdfh`, `pdfa` and `pd` APIs MUST support Hiker selector chains, fallback selectors and attributes, signed element indexes, list ranges, and descendant exclusions. `parseDom` MUST pass its optional base URL to `pd`.
+
+#### Scenario: Extract rows and fields from one HTML document
+
+- **WHEN** an imported rule selects rows from HTML and then extracts several fields from each row
+- **THEN** compound page rules reuse the selected DOM nodes, and repeated sandbox calls can reuse a bounded per-engine cache of parsed HTML.
+- **AND** descendant exclusions do not change the cached document for later calls.
+
+### Requirement: Native and Desktop Rule Packages
+
+Flutter MUST resolve native and Electron field aliases for rule entry points and embedded pages from rule columns and the original `source_json` package. The sandbox exposes the corresponding search, detail and pre-rule names on `MY_RULE`. `batchFetch` and `bf` accept native request descriptors and desktop URL lists, preserving input order and per-request options.
+
+#### Scenario: Load a rule exported from Electron SQLite
+
+- **WHEN** an installed rule has its native `searchfind` or `detail_find` field in the original package
+- **THEN** Flutter retains those scripts and runs them through the normal search and detail entry points.
+
+### Requirement: Page Rule Execution Isolate
+
+Home, search, detail, and their child page and action scripts MUST execute in an Isolate. The root Isolate receives page events, owns persistent rule variables and resolves installed-rule lookups. Page cancellation and timeouts close the worker session.
+
+#### Scenario: Update page items during an action
+
+- **WHEN** a click script emits an incremental UI action and returns no navigation target
+- **THEN** the host applies the update in the current page and the new items wait for user input.
+- **AND** the page keeps its current parameters for subsequent clicks.
+
+### Requirement: Native Crypto Module
+
+The sandbox MUST expose the Android-compatible CryptoUtil module at `hiker://assets/crypto-java.js`.
+
+#### Scenario: Load the native crypto helper
+
+- **WHEN** a rule requires `hiker://assets/crypto-java.js`
+- **THEN** the sandbox returns the bundled CryptoUtil module with the Android-compatible DES and data conversion APIs.
+
+### Requirement: WebView Rule Fetch
+
+`fetchCodeByWebView` and `fcbw` MUST synchronously return the rendered HTML or the result of `checkJs` to the rule. The root Isolate performs WebView operations using the target URL, headers, user agent, injected JavaScript, resource filters and a bounded timeout. Cancellation disposes the headless view.
+
+#### Scenario: Resolve a protected episode through WebView
+
+- **WHEN** the rule calls the WebView fetch with headers and checks a dynamically rendered element
+- **THEN** the root Isolate uses the requested headers and returns the completed result to the rule.
