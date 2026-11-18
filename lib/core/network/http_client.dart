@@ -4,6 +4,8 @@ import 'package:dio/dio.dart';
 import 'package:dio/io.dart';
 import 'package:cookie_jar/cookie_jar.dart';
 import 'package:dio_cookie_manager/dio_cookie_manager.dart';
+import 'resilient_dns_resolver.dart';
+import 'resilient_http_connector.dart';
 import 'response_charset_decoder.dart';
 
 /// 移动端网络请求中枢 (统一管理 Header, CookieJar, Timeout, 证书穿透)
@@ -33,11 +35,31 @@ class AppHttpClient {
       ),
     );
 
-    // 忽略 SSL 证书自签或过期问题 (影视与海阔生态抓取必备)
+    // 忽略 SSL 证书自签或过期问题，并共享 ResilientDnsResolver 已验证的健康 IP 缓存
     if (dio.httpClientAdapter is IOHttpClientAdapter) {
       (dio.httpClientAdapter as IOHttpClientAdapter).createHttpClient = () {
         final client = HttpClient();
         client.badCertificateCallback = (cert, host, port) => true;
+        client.connectionFactory = (uri, proxyHost, proxyPort) {
+          if (proxyHost != null && proxyHost.isNotEmpty && proxyPort != null) {
+            return Socket.startConnect(proxyHost, proxyPort);
+          }
+          final healthyIp = ResilientDnsResolver.getPreferredHealthyIp(uri.host);
+          if (healthyIp != null) {
+            return ResilientHttpConnector.connectToIpWithSni(
+              uri: uri,
+              targetIp: healthyIp,
+            );
+          }
+          final port = uri.hasPort ? uri.port : (uri.scheme == 'https' ? 443 : 80);
+          return Socket.startConnect(uri.host, port).then((task) {
+            if (uri.scheme != 'https') return task;
+            return ConnectionTask.fromSocket(
+              task.socket.then((s) => SecureSocket.secure(s, host: uri.host, onBadCertificate: (_) => true)),
+              task.cancel,
+            );
+          });
+        };
         return client;
       };
     }

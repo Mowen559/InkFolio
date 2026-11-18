@@ -167,6 +167,12 @@
 - [x] 27.3 新增轻量 `RuleExecutionDiagnostics` 环形诊断日志服务与一键查看弹窗，接入 `MobileSyncHttpTransport`、`EngineSystemBridge`、`HikerIsolateRunner` 及首页空态/错误态页面（「诊断日志」+ 一键复制），便于真机无电脑现场秒级定位任意规则不出数据的原因
 - [x] 27.4 补充 GBK 中文响应自动解码、URL `;get;gbk` 解析、IPv4 SNI 回退及诊断日志采集专项单测，验证 `flutter analyze` 0 issues 与全套测试绿灯后重编最新 Release APK 并推送远程分支
 
+## 任务 28: 通用高可用网络调度解耦（DoH 防污染解析 + Happy Eyeballs 多 IP 并发竞速 + 严格超时预算）
+- [x] 28.1 抽取通用 `ResilientDnsResolver` (`lib/core/network/resilient_dns_resolver.dart`)，支持直连纯 IP 公共 DoH（阿里 `223.5.5.5` / 腾讯 `1.12.12.12`）并发解析、自动过滤死节点/污染 IP 黑名单以及 5 分钟优选健康 IP 缓存
+- [x] 28.2 抽取通用 `ResilientHttpConnector` (`lib/core/network/resilient_http_connector.dart`)，实现严格总超时预算守卫、系统代理智能探测去重（无代理跳过无效重复直连）、优选健康 IP 秒连与 DoH 多 IP 并发竞速建连（完整保留 TLS SNI 主机名）
+- [x] 28.3 瘦身 `MobileSyncHttpTransport` 委托至 `ResilientHttpConnector`，并将优选健康 IP 能力同步赋能 `AppHttpClient`，彻底解决移动端运营商 DNS 污染/CDN 死节点缓存导致小程序超时无法进入的通病
+- [x] 28.4 补充 `resilient_network_connector_test.dart` 专项单测，验证 `flutter analyze` 0 issues 与回归测试绿灯，编译最新 Release APK 并安装至真机 `24117RK2CC` 实测验证秒开！
+
 
 
 

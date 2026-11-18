@@ -1,22 +1,22 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io';
-import 'dart:typed_data';
-import 'package:flutter/foundation.dart';
 import '../network/http_client.dart';
 import '../network/hybrid_cookie_bridge.dart';
+import '../network/resilient_dns_resolver.dart';
+import '../network/resilient_http_connector.dart';
 import '../network/response_charset_decoder.dart';
 import 'hiker_network_bridge.dart';
 import 'rule_execution_diagnostics.dart';
 
-/// 纯 Dart 零外部进程 HTTP 传输引擎 (MobileSyncHttpTransport)
+/// 纯 Dart 零外部进程 HTTP 传输门面 (MobileSyncHttpTransport)
 ///
-/// 彻底替代 Android 上不可靠的 `/system/bin/curl` 外部进程调用，解决不同机型/ROM/SELinux
-/// 环境下小程序可用性不一致的根本问题。支持：
-/// - 自签与过期 HTTPS 证书穿透、自动 gzip 解压、直连代理双轨容错；
-/// - 海阔增强 URL 提纯、GET/POST/PUT/DELETE/HEAD、`redirect: false`、`toHex: true`；
-/// - `withHeaders: true` 标准信封与 `HybridCookieBridge` 双向 Set-Cookie 同步；
-/// - GitHub 镜像自动容错与域名级失败熔断。
+/// 底层高可用建连（严格总预算 + 代理智能去重 + DoH 防污染 + 多 IP 并发 SNI 竞速）
+/// 已彻底解耦至 [ResilientHttpConnector] 与 [ResilientDnsResolver]，
+/// 本门面聚焦于：
+/// 1. 海阔增强 URL 提纯（方法、字符集、内联头）；
+/// 2. `HybridCookieBridge` 双向 Set-Cookie 同步；
+/// 3. UTF-8 / GBK / GB2312 全字库自动解码与 `withHeaders` 标准信封封装；
+/// 4. GitHub 镜像智能容错与域名级熔断保护。
 class MobileSyncHttpTransport {
   MobileSyncHttpTransport._();
 
@@ -30,10 +30,11 @@ class MobileSyncHttpTransport {
     'https://ghproxy.cn/',
   ];
 
-  /// 供测试或重置会话时清空熔断器
+  /// 供测试或重置会话时清空熔断器与 DNS 优选缓存
   static void resetCircuitBreaker() {
     _circuitBreakerHosts.clear();
     _hostFailureCounts.clear();
+    ResilientDnsResolver.clearCache();
   }
 
   /// 执行纯 Dart 异步 HTTP 请求，返回正文或 `withHeaders: true` 标准信封 JSON
@@ -68,7 +69,7 @@ class MobileSyncHttpTransport {
     }
 
     final effectiveTimeout = Duration(
-      milliseconds: (timeoutMs ?? 12000).clamp(3000, 30000),
+      milliseconds: (timeoutMs ?? 12000).clamp(2500, 25000),
     );
     final reqHeaders = _prepareHeaders(
       rawHeaders: cleaned.headers,
@@ -80,21 +81,19 @@ class MobileSyncHttpTransport {
     final encodedBody = _encodeBody(body, reqHeaders);
     final candidates = _buildCandidateUrls(cleanUrl, isGithub: isGithub);
 
-    _TransportResponse? bestResp;
+    ResilientHttpResponse? bestResp;
     for (final candidate in candidates) {
       final candidateUri = Uri.tryParse(candidate);
       if (candidateUri == null) continue;
 
-      final resp = await _sendWithResilientFallback(
+      final resp = await ResilientHttpConnector.send(
         uri: candidateUri,
         method: cleaned.method,
         headers: reqHeaders,
         bodyBytes: encodedBody,
-        timeout: effectiveTimeout,
+        totalTimeout: effectiveTimeout,
         followRedirects: followRedirects,
-        ruleTitle: ruleTitle,
       );
-
       if (resp == null) continue;
       if (!isGithub) _hostFailureCounts[host] = 0;
 
@@ -122,7 +121,7 @@ class MobileSyncHttpTransport {
       RuleExecutionDiagnostics.record(
         category: 'HTTP',
         ruleTitle: ruleTitle,
-        message: '${cleaned.method} $cleanUrl 连接失败(已尝试默认/直连/IPv4)',
+        message: '${cleaned.method} $cleanUrl 连接失败(已尝试默认/DoH竞速)',
         isError: true,
       );
       return _emptyResult(withHeaders, cleanUrl);
@@ -142,12 +141,12 @@ class MobileSyncHttpTransport {
           );
     final finalBody = decodedInfo.text;
 
-    if (bestResp.statusCode >= 400 || bestResp.usedIpv4Fallback) {
+    if (bestResp.statusCode >= 400 || bestResp.usedFallback) {
       RuleExecutionDiagnostics.record(
         category: 'HTTP',
         ruleTitle: ruleTitle,
         message:
-            '${cleaned.method} $cleanUrl -> ${bestResp.statusCode} (${decodedInfo.charset}, ${bestResp.bytes.length}B${bestResp.usedIpv4Fallback ? ", IPv4回退" : ""})',
+            '${cleaned.method} $cleanUrl -> ${bestResp.statusCode} [${bestResp.routeTag}] (${decodedInfo.charset}, ${bestResp.bytes.length}B)',
         isError: bestResp.statusCode >= 400,
       );
     }
@@ -162,144 +161,6 @@ class MobileSyncHttpTransport {
       });
     }
     return finalBody;
-  }
-
-  /// 三轨网络连接容错：默认网络 -> 直连绕过失效代理 -> 强制 IPv4 (完整保留 TLS SNI，破解 5G IPv6 黑洞)
-  static Future<_TransportResponse?> _sendWithResilientFallback({
-    required Uri uri,
-    required String method,
-    required Map<String, String> headers,
-    required List<int>? bodyBytes,
-    required Duration timeout,
-    required bool followRedirects,
-    String? ruleTitle,
-  }) async {
-    final first = await _sendOnce(
-      uri: uri,
-      method: method,
-      headers: headers,
-      bodyBytes: bodyBytes,
-      timeout: timeout,
-      followRedirects: followRedirects,
-      mode: _ConnectMode.systemDefault,
-    );
-    if (first != null) return first;
-
-    final direct = await _sendOnce(
-      uri: uri,
-      method: method,
-      headers: headers,
-      bodyBytes: bodyBytes,
-      timeout: timeout,
-      followRedirects: followRedirects,
-      mode: _ConnectMode.directNoProxy,
-    );
-    if (direct != null) return direct;
-
-    // 第三轨：强制 IPv4 建连并保留原始 SNI 主机名，解决 5G 蜂窝网络 AAAA IPv6 黑洞超时
-    return _sendOnce(
-      uri: uri,
-      method: method,
-      headers: headers,
-      bodyBytes: bodyBytes,
-      timeout: timeout,
-      followRedirects: followRedirects,
-      mode: _ConnectMode.forceIpv4Sni,
-    );
-  }
-
-  static Future<ConnectionTask<Socket>> _ipv4ConnectionFactory(
-    Uri url,
-    String? proxyHost,
-    int? proxyPort,
-  ) async {
-    final port = url.hasPort ? url.port : (url.scheme == 'https' ? 443 : 80);
-    final ipv4List = await InternetAddress.lookup(url.host, type: InternetAddressType.IPv4);
-    if (ipv4List.isEmpty) {
-      throw SocketException('未解析到 IPv4 地址: ${url.host}');
-    }
-    final targetIp = ipv4List.first;
-    final rawTask = await Socket.startConnect(targetIp, port);
-    if (url.scheme != 'https') {
-      return rawTask;
-    }
-    final secureFuture = rawTask.socket.then((rawSocket) {
-      return SecureSocket.secure(
-        rawSocket,
-        host: url.host,
-        onBadCertificate: (_) => true,
-      );
-    });
-    return ConnectionTask.fromSocket(secureFuture, rawTask.cancel);
-  }
-
-  static Future<_TransportResponse?> _sendOnce({
-    required Uri uri,
-    required String method,
-    required Map<String, String> headers,
-    required List<int>? bodyBytes,
-    required Duration timeout,
-    required bool followRedirects,
-    required _ConnectMode mode,
-  }) async {
-    final client = HttpClient()
-      ..connectionTimeout = Duration(milliseconds: (timeout.inMilliseconds * 0.6).round().clamp(3000, 12000))
-      ..autoUncompress = true
-      ..badCertificateCallback = (_, __, ___) => true;
-    if (mode != _ConnectMode.systemDefault) {
-      client.findProxy = (_) => 'DIRECT';
-    }
-    if (mode == _ConnectMode.forceIpv4Sni) {
-      client.connectionFactory = _ipv4ConnectionFactory;
-    }
-
-    try {
-      final request = await client.openUrl(method, uri).timeout(timeout);
-      request.followRedirects = followRedirects;
-      request.maxRedirects = followRedirects ? 8 : 0;
-
-      headers.forEach((k, v) {
-        if (k.toLowerCase() == 'accept-encoding') return; // 交由 HttpClient 自动协商与解压
-        try {
-          request.headers.set(k, v, preserveHeaderCase: true);
-        } catch (_) {}
-      });
-
-      if (bodyBytes != null && bodyBytes.isNotEmpty) {
-        request.contentLength = bodyBytes.length;
-        request.add(bodyBytes);
-      }
-
-      final response = await request.close().timeout(timeout);
-      final bytesBuilder = BytesBuilder(copy: false);
-      await for (final chunk in response.timeout(timeout)) {
-        bytesBuilder.add(chunk);
-      }
-
-      final respHeaders = <String, String>{};
-      response.headers.forEach((name, values) {
-        if (values.isEmpty) return;
-        final lower = name.toLowerCase();
-        respHeaders[lower] = lower == 'set-cookie' ? values.join('; ') : values.join(', ');
-      });
-
-      final finalUrl = response.redirects.isNotEmpty
-          ? response.redirects.last.location.toString()
-          : uri.toString();
-
-      return _TransportResponse(
-        statusCode: response.statusCode,
-        headers: respHeaders,
-        bytes: bytesBuilder.takeBytes(),
-        finalUrl: finalUrl,
-        usedIpv4Fallback: mode == _ConnectMode.forceIpv4Sni,
-      );
-    } catch (e) {
-      debugPrint('[MobileSyncHttpTransport] 请求失败 (${mode.name}) $uri: $e');
-      return null;
-    } finally {
-      client.close(force: true);
-    }
   }
 
   static Map<String, String> _prepareHeaders({
@@ -353,20 +214,18 @@ class MobileSyncHttpTransport {
     if (body == null) return null;
     final hasCt = headers.keys.any((k) => k.toLowerCase() == 'content-type');
     final ctVal = headers.entries
-        .where((e) => e.key.toLowerCase() == 'content-type')
-        .map((e) => e.value.toLowerCase())
-        .firstOrNull ?? '';
+            .where((e) => e.key.toLowerCase() == 'content-type')
+            .map((e) => e.value.toLowerCase())
+            .firstOrNull ??
+        '';
 
     if (body is List<int>) return body;
     if (body is Map) {
-      if (ctVal.contains('application/json')) {
-        return utf8.encode(jsonEncode(body));
-      }
-      if (!hasCt) {
-        headers['Content-Type'] = 'application/x-www-form-urlencoded; charset=utf-8';
-      }
+      if (ctVal.contains('application/json')) return utf8.encode(jsonEncode(body));
+      if (!hasCt) headers['Content-Type'] = 'application/x-www-form-urlencoded; charset=utf-8';
       final encoded = body.entries
-          .map((e) => '${Uri.encodeQueryComponent(e.key.toString())}=${Uri.encodeQueryComponent(e.value?.toString() ?? '')}')
+          .map((e) =>
+              '${Uri.encodeQueryComponent(e.key.toString())}=${Uri.encodeQueryComponent(e.value?.toString() ?? '')}')
           .join('&');
       return utf8.encode(encoded);
     }
@@ -395,9 +254,7 @@ class MobileSyncHttpTransport {
         break;
       }
     }
-    final candidates = <String>[
-      for (final prefix in _githubProxyPrefixes) '$prefix$raw',
-    ];
+    final candidates = <String>[for (final prefix in _githubProxyPrefixes) '$prefix$raw'];
     if (raw.contains('raw.githubusercontent.com/')) {
       final sub = raw.substring(raw.indexOf('raw.githubusercontent.com/') + 26);
       candidates.add('https://raw.gitmirror.com/$sub');
@@ -415,7 +272,7 @@ class MobileSyncHttpTransport {
     final count = (_hostFailureCounts[host] ?? 0) + 1;
     _hostFailureCounts[host] = count;
     if (count >= 2) {
-      _circuitBreakerHosts[host] = DateTime.now().millisecondsSinceEpoch + 15000;
+      _circuitBreakerHosts[host] = DateTime.now().millisecondsSinceEpoch + 20000;
     }
   }
 
@@ -430,22 +287,4 @@ class MobileSyncHttpTransport {
   static String _emptyResult(bool withHeaders, String url) => withHeaders
       ? jsonEncode({'statusCode': 500, 'code': 500, 'headers': {}, 'body': '', 'url': url})
       : '';
-}
-
-enum _ConnectMode { systemDefault, directNoProxy, forceIpv4Sni }
-
-class _TransportResponse {
-  final int statusCode;
-  final Map<String, String> headers;
-  final List<int> bytes;
-  final String finalUrl;
-  final bool usedIpv4Fallback;
-
-  const _TransportResponse({
-    required this.statusCode,
-    required this.headers,
-    required this.bytes,
-    required this.finalUrl,
-    this.usedIpv4Fallback = false,
-  });
 }
