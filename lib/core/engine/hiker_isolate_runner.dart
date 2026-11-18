@@ -424,13 +424,17 @@ Future<void> _runHikerSession(
     while (watch.elapsed < timeout && Directory(replyPath).existsSync()) {
       if (file.existsSync()) {
         try {
-          return jsonDecode(file.readAsStringSync());
+          final content = file.readAsStringSync().trim();
+          if (content.isNotEmpty) {
+            try {
+              file.deleteSync();
+            } on FileSystemException {/* cancelled */}
+            return jsonDecode(content);
+          }
         } on FileSystemException {
-          return null;
-        } finally {
-          try {
-            file.deleteSync();
-          } on FileSystemException {/* cancelled */}
+          // 正在写入或被系统锁占用，稍后重试
+        } on FormatException {
+          // 尚未完全写入完成，稍后重试
         }
       }
       sleep(const Duration(milliseconds: 15));

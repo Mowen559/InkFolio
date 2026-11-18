@@ -71,10 +71,14 @@ void _initServicesAsync() async {
   try {
     await AppDatabase.instance.database;
     await AppSettings.instance.init();
-    final dushe = await AppDatabase.instance.getRuleByTitle('毒舌电影');
-    if (dushe != null) {
-      await AppDatabase.instance.setActiveRuleId(dushe.id);
-      debugPrint('[main] 切换活跃规则为: 毒舌电影 (${dushe.id})');
+    // 仅在首次全新安装且无活跃规则时，默认兜底使用《毒舌电影》；若用户已有选定规则，严格尊重用户偏好
+    final currentActiveId = await AppDatabase.instance.getActiveRuleId();
+    if (currentActiveId == null || currentActiveId.isEmpty) {
+      final dushe = await AppDatabase.instance.getRuleByTitle('毒舌电影');
+      if (dushe != null) {
+        await AppDatabase.instance.setActiveRuleId(dushe.id);
+        debugPrint('[main] 首次启动设置默认活跃规则为: 毒舌电影 (${dushe.id})');
+      }
     }
   } catch (e, stack) {
     debugPrint('AppDatabase.init failed: $e\n$stack');
@@ -108,19 +112,21 @@ void _initServicesAsync() async {
     debugPrint('GlobalAudioService.init failed: $e\n$stack');
   }
 
-  // 6. 启动客厅大屏 DLNA DMR 接收端服务 (手机可一键投屏至本设备)
-  try {
-    DlnaDmrService.instance.start(
-      friendlyName: 'DeepCloud 客厅电视',
-      onPlay: (videoUrl, title) {
-        rootNavigatorKey.currentState?.pushNamed('/player', arguments: {
-          'videoUrl': videoUrl,
-          'title': title,
-        });
-      },
-    );
-  } catch (e, stack) {
-    debugPrint('DlnaDmrService.start failed: $e\n$stack');
+  // 6. 仅在显式声明为客厅大屏 TV 电视模式时，才按需启动 DLNA DMR 接收端服务 (手机移动端绝不盲目争抢局域网 1900 熟知端口)
+  if (DeviceProfile.overrideMode == FormFactorOverride.tv) {
+    try {
+      DlnaDmrService.instance.start(
+        friendlyName: 'DeepCloud 客厅电视',
+        onPlay: (videoUrl, title) {
+          rootNavigatorKey.currentState?.pushNamed('/player', arguments: {
+            'videoUrl': videoUrl,
+            'title': title,
+          });
+        },
+      );
+    } catch (e, stack) {
+      debugPrint('DlnaDmrService.start failed: $e\n$stack');
+    }
   }
 }
 

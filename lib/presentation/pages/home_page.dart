@@ -603,12 +603,11 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
         });
       }
     } finally {
+      _isExecutingRule = false;
+      _activeExecutingRuleId = null;
+      _activeExecutingCate = null;
       if (myEpoch != _executionEpoch) {
         engine.dispose();
-      } else {
-        _isExecutingRule = false;
-        _activeExecutingRuleId = null;
-        _activeExecutingCate = null;
       }
     }
   }

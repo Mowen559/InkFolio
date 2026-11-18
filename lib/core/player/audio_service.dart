@@ -97,47 +97,52 @@ class AudioService extends ChangeNotifier {
   /// 兼容旧版调用别名
   Future<void> togglePlay() => togglePlayPause();
 
-  /// 初始化底层 media_kit 独立音频播放引擎
+  /// 初始化底层 media_kit 独立音频播放引擎 (带安全静默容错，杜绝无驱动设备启动崩溃)
   void init() {
     if (_isInitialized) return;
-    _player ??= Player(
-      configuration: buildDeepCloudPlayerConfiguration(
-        title: 'DeepCloud Audio Engine',
-        bufferSize: 32 * 1024 * 1024, // 32MB 缓存保障脱网平稳收听
-      ),
-    );
+    try {
+      _player ??= Player(
+        configuration: buildDeepCloudPlayerConfiguration(
+          title: 'DeepCloud Audio Engine',
+          bufferSize: 32 * 1024 * 1024, // 32MB 缓存保障脱网平稳收听
+        ),
+      );
 
-    _subscriptions.add(_player!.stream.playing.listen((playing) {
-      _isPlaying = playing;
-      notifyListeners();
-    }));
+      _subscriptions.add(_player!.stream.playing.listen((playing) {
+        _isPlaying = playing;
+        notifyListeners();
+      }));
 
-    _subscriptions.add(_player!.stream.buffering.listen((buffering) {
-      _isBuffering = buffering;
-      notifyListeners();
-    }));
+      _subscriptions.add(_player!.stream.buffering.listen((buffering) {
+        _isBuffering = buffering;
+        notifyListeners();
+      }));
 
-    _subscriptions.add(_player!.stream.position.listen((pos) {
-      _position = pos;
-      notifyListeners();
-    }));
+      _subscriptions.add(_player!.stream.position.listen((pos) {
+        _position = pos;
+        notifyListeners();
+      }));
 
-    _subscriptions.add(_player!.stream.duration.listen((dur) {
-      _duration = dur;
-      notifyListeners();
-    }));
+      _subscriptions.add(_player!.stream.duration.listen((dur) {
+        _duration = dur;
+        notifyListeners();
+      }));
 
-    _subscriptions.add(_player!.stream.completed.listen((completed) {
-      if (completed) {
-        _handleTrackCompleted();
-      }
-    }));
+      _subscriptions.add(_player!.stream.completed.listen((completed) {
+        if (completed) {
+          _handleTrackCompleted();
+        }
+      }));
 
-    _isInitialized = true;
+      _isInitialized = true;
+    } catch (e) {
+      debugPrint('[AudioService] 初始化底层播放引擎异常 (安全降级): $e');
+    }
   }
 
   /// 播放指定曲目 (支持单曲与注入播放队列)
   Future<void> playTrack(AudioTrack track, {List<AudioTrack>? playlist}) async {
+    init();
     init();
 
     if (playlist != null && playlist.isNotEmpty) {

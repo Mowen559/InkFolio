@@ -264,7 +264,7 @@ class HikerBrowserService {
   static Duration ruleWebViewTimeout(Map<String, dynamic> options) {
     final value = int.tryParse(options['timeout']?.toString() ?? '');
     return Duration(milliseconds: value != null && value >= 1000 && value <= 30000
-        ? value : 30000);
+        ? value : 12000);
   }
 
   /// Loads a rule URL in the platform WebView and returns the rendered source
