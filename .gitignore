@@ -3,6 +3,9 @@
 *.log
 *.pyc
 *.swp
+*.dll
+*.pdb
+*_dump.json
 .DS_Store
 .atom/
 .buildlog/

@@ -1,0 +1,33 @@
+# 任务清单: 移动端全端架构模块化解耦与大文件治理 (tasks.md)
+
+## 任务 1: Git 仓库大文件清理与忽略规则完善
+- [ ] 1.1 从 Git 追踪中移出根目录二进制残留文件 `quickjs_c_bridge.dll` 并追加至 `.gitignore`
+- [ ] 1.2 清理测试 dump 文件 `test/yunpan_dump.json`，确保仓库纯净
+- [ ] 1.3 提交并同步至远程分支验证
+
+## 任务 2: 核心规则沙箱模块化解耦 (`lib/core/engine/`)
+- [ ] 2.1 抽取 `HikerCryptoBridge`，封装 MD5、SHA、Base64、AES、RSA 原生实现
+- [ ] 2.2 抽取 `HikerDomBridge`，封装 DOM/XPath 原生解析与注入
+- [ ] 2.3 抽取 `HikerStorageBridge`，封装变量存取与 Cookie 管道同步
+- [ ] 2.4 抽取 `HikerDslBuilder`，封装 URLBuilder 与 DSL 链式语法生成
+- [ ] 2.5 重构 `HikerJsEngine` 为轻量 Facade 门面，保证对外 API 100% 兼容
+- [ ] 2.6 运行单测与集成测试验证功能无损
+
+## 任务 3: 卡片解析器分治重构 (`lib/presentation/components/col_types/`)
+- [ ] 3.1 拆分操作按钮流组件 `ActionButtonGroup` (`scroll_button`, `flex_button`)
+- [ ] 3.2 拆分海报多列卡片组件 `MovieCardTile` (`movie_1/2/3`, `pic_1/2/3`)
+- [ ] 3.3 拆分交互输入组件 `InteractiveInputTile` (`input`, 验证码/搜索表单)
+- [ ] 3.4 拆分长文本与富文本组件 `TextLayoutTile` (`text_1..5`, `rich_text`, `long_text`)
+- [ ] 3.5 瘦身 `ColTypeResolver` 仅保留 60 栅格布局分发逻辑，行数收敛至规范区间
+- [ ] 3.6 运行 UI 流体布局测试验证无损
+
+## 任务 4: 主页视图与控制器解耦 (`lib/presentation/pages/home/`)
+- [ ] 4.1 拆分页面栈导航管理器 `HomeNavigationStack`
+- [ ] 4.2 拆分多维分类筛选条 `HomeCategoryFilterBar`
+- [ ] 4.3 拆分负一屏抽屉组件 `HomeMinusOneDrawer`
+- [ ] 4.4 瘦身 `HomePage` 顶层生命周期与布局编排，消除巨石组件
+
+## 任务 5: 全量回归测试与 OpenSpec 校验归档
+- [ ] 5.1 运行全量测试套件确保 100% 通过
+- [ ] 5.2 运行 `openspec validate` 确保符合规范
+- [ ] 5.3 提交并推送至 `feature/optimize-large-files` 远程分支
