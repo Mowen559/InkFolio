@@ -26,6 +26,11 @@ import 'player/player_top_bar.dart';
 import 'player/player_bottom_bar.dart';
 import 'player/player_gesture_detector.dart';
 import 'player/player_episode_drawer.dart';
+import 'player/player_keyboard_controller.dart';
+import 'player/player_download_manager.dart';
+import 'player/player_resume_controller.dart';
+import 'player/player_track_controller.dart';
+import 'player/player_viewport_overlay.dart';
 
 /// 移动端与电视端全功能流媒体大舞台 (遵循规范 6.3 码率置顶与弹幕双擎网关)
 class PlayerPage extends StatefulWidget {
@@ -203,75 +208,26 @@ class _PlayerPageState extends State<PlayerPage> {
 
   /// 校验流媒体元数据是否真正加载就绪，并精准完成断点对齐与解除保护锁 (规范 6.3)
   void _checkAndApplyResumeIfReady() {
-    if (!_isResumePending || _hasAppliedResume) return;
-    final target = _pendingResumePosition;
-    if (target == null || target.inSeconds <= 3) {
-      _isResumePending = false;
-      _hasAppliedResume = true;
-      return;
-    }
-
-    // 视频尚未加载出有效元数据 (duration 仍为 0)，继续等待，绝不在未加载前盲目提前 seek
-    if (_duration <= Duration.zero) return;
-
-    // 视频已加载出有效元数据！
-    // 1. 若视频总时长小于断点目标 (例如视频只有 60 秒，但断点记录为 200 秒，说明视频源变更或花絮)，解除锁定
-    if (_duration.inSeconds <= target.inSeconds) {
-      _isResumePending = false;
-      _hasAppliedResume = true;
-      return;
-    }
-
-    // 2. 检查当前播放位置是否已经成功定位到达目标断点附近 (允许 5 秒内的关键帧对齐误差)
-    final diff = (_position.inSeconds - target.inSeconds).abs();
-    if (diff <= 5 || _position.inSeconds >= target.inSeconds - 3) {
-      _isResumePending = false;
-      _hasAppliedResume = true;
-      _isSeekingResume = false;
-      if (mounted) {
-        _showOsd(
-          text: '已自动恢复到上次播放位置 ${_formatDuration(target)}',
-          icon: Icons.history_rounded,
-        );
-      }
-      return;
-    }
-
-    // 3. 底层原生 start 属性未被当前视频协议响应 (例如某些特定 HLS 流依然从 0 开始播)
-    // 触发主动 seek 补偿对齐，但绝不在此处提前将 _isResumePending 解除，必须等真正播到该位置确认后再解除
-    if (_isSeekingResume) return;
-    _isSeekingResume = true;
-    Future.delayed(const Duration(milliseconds: 600), () {
-      if (!mounted || !_isResumePending || _hasAppliedResume) {
-        _isSeekingResume = false;
-        return;
-      }
-      final curDiff = (_position.inSeconds - target.inSeconds).abs();
-      if (curDiff <= 5 || _position.inSeconds >= target.inSeconds - 3) {
-        _isResumePending = false;
-        _hasAppliedResume = true;
-        _isSeekingResume = false;
-        _showOsd(
-          text: '已自动恢复到上次播放位置 ${_formatDuration(target)}',
-          icon: Icons.history_rounded,
-        );
-        return;
-      }
-      // 安全触发一次主动 seek 补偿对齐
-      _player.seek(target).then((_) {
-        // seek 指令发出后，继续交由 position 监听器核验真实到达后再解除挂起，防止 0 秒突发冲刷
-        Future.delayed(const Duration(milliseconds: 1800), () {
-          if (mounted && _isResumePending && !_hasAppliedResume) {
-            _isSeekingResume = false;
-          }
-        });
-      }).catchError((e) {
-        debugPrint('[PlayerPage] 就绪态断点跳转异常: $e');
+    PlayerResumeController.checkAndApplyResumeIfReady(
+      isResumePending: _isResumePending,
+      hasAppliedResume: _hasAppliedResume,
+      isSeekingResume: _isSeekingResume,
+      pendingResumePosition: _pendingResumePosition,
+      position: _position,
+      duration: _duration,
+      player: _player,
+      isMounted: mounted,
+      updateState: (pending, applied, seeking) {
         if (mounted) {
-          _isSeekingResume = false;
+          setState(() {
+            _isResumePending = pending;
+            _hasAppliedResume = applied;
+            _isSeekingResume = seeking;
+          });
         }
-      });
-    });
+      },
+      showOsd: (text, icon) => _showOsd(text: text, icon: icon),
+    );
   }
 
   void _attachPlayerListeners() {
@@ -720,41 +676,28 @@ class _PlayerPageState extends State<PlayerPage> {
 
   /// 视频播放完毕自动无缝连播下一集
   void _handleAutoPlayNext() {
-    if (widget.episodes != null && _currentEpIndex + 1 < widget.episodes!.length) {
-      final nextIdx = _currentEpIndex + 1;
-      final nextEp = widget.episodes![nextIdx];
-      _showOsd(
-        text: '即将自动连播: ${nextEp['title'] ?? '第${nextIdx + 1}集'}',
-        icon: Icons.skip_next_rounded,
-      );
-      _switchEpisode(nextIdx);
-    } else {
-      _showOsd(text: '已播放完毕全部剧集', icon: Icons.done_all_rounded);
-    }
+    PlayerResumeController.handleAutoPlayNext(
+      episodes: widget.episodes,
+      currentEpIndex: _currentEpIndex,
+      onSwitchEpisode: _switchEpisode,
+      showOsd: (text, icon) => _showOsd(text: text, icon: icon),
+    );
   }
 
   /// 静默增量记录断点历史 (规范 6.3: 处于断点恢复就绪对齐期间严禁写入，避免 0 秒覆写)
   void _recordHistoryQuietly() {
-    if (_isResumePending) return;
-    // 防冲刷保护：若原本有历史断点，且当前播放进度远落后于断点，说明正处于重载或前序未对齐阶段，禁止写入
-    if (_pendingResumePosition != null && _position.inSeconds < (_pendingResumePosition!.inSeconds - 5)) {
-      return;
-    }
-    if (_position.inSeconds > 3 && widget.detailUrl != null) {
-      final epTitle = widget.episodes != null && _currentEpIndex < widget.episodes!.length
-          ? widget.episodes![_currentEpIndex]['title'] ?? widget.title
-          : widget.title;
-
-      AppDatabase.instance.recordHistory(
-        ruleTitle: widget.ruleTitle ?? '未知规则',
-        seriesTitle: widget.title,
-        episodeTitle: epTitle,
-        detailUrl: widget.detailUrl!,
-        videoUrl: _currentTrack?.url ?? widget.videoUrl,
-        progress: _position.inSeconds,
-        duration: _duration.inSeconds,
-      );
-    }
+    PlayerResumeController.recordHistoryQuietly(
+      isResumePending: _isResumePending,
+      pendingResumePosition: _pendingResumePosition,
+      position: _position,
+      duration: _duration,
+      detailUrl: widget.detailUrl,
+      seriesTitle: widget.title,
+      ruleTitle: widget.ruleTitle,
+      currentVideoUrl: _currentTrack?.url ?? widget.videoUrl,
+      episodes: widget.episodes,
+      currentEpIndex: _currentEpIndex,
+    );
   }
 
   /// 弹幕设置浮层 (字号、透明度、开关)
@@ -794,100 +737,41 @@ class _PlayerPageState extends State<PlayerPage> {
   }
 
   /// 遭遇播放流受阻 (如 403 / auth_key 过期) 时，自动重新求值 lazyRule 刷新凭据 (对齐海阔 Android 原生脱机自愈规范)
-  Future<bool> _trySelfHealWithFreshLazyUrl() async {
-    if (_hasRetriedLazyResolve || widget.ruleTitle == null) return false;
-    _hasRetriedLazyResolve = true;
-
-    String? originalTarget;
-    if (widget.episodes != null && _currentEpIndex >= 0 && _currentEpIndex < widget.episodes!.length) {
-      originalTarget = widget.episodes![_currentEpIndex]['url'];
-    } else {
-      originalTarget = widget.videoUrl;
-    }
-
-    if (originalTarget == null || originalTarget.isEmpty) return false;
-
-    // 若目标包含多线路 JSON 载荷，定位当前活跃线路的真实脚本 URL
-    String evalTarget = originalTarget;
-    final entries = HikerActionParser.parsePlaybackPayload(originalTarget);
-    if (entries.isNotEmpty) {
-      final trackIndex = (_currentTrack != null)
-          ? _m3u8Tracks.indexOf(_currentTrack!)
-          : 0;
-      final safeIdx = (trackIndex >= 0 && trackIndex < entries.length) ? trackIndex : 0;
-      evalTarget = entries[safeIdx].rawUrl ?? entries[safeIdx].url;
-    }
-
-    final scriptAction = HikerActionParser.parseScriptAction(evalTarget);
-    if (scriptAction == null) return false;
-
-    debugPrint('[PlayerPage] 触发短效凭据自动自愈刷新: ${widget.title}');
-    if (mounted) {
-      _showOsd(text: '⚡ 检测到播放受阻，正在自动刷新凭证...', icon: Icons.refresh_rounded);
-    }
-
-    try {
-      final request = _episodeRequest;
-      if (request == null) return false;
-      final resolved = await resolveHikerMediaAction(
-        evalTarget,
+  Future<bool> _trySelfHealWithFreshLazyUrl() => PlayerTrackController.trySelfHealWithFreshLazyUrl(
+        hasRetriedLazyResolve: _hasRetriedLazyResolve,
         ruleTitle: widget.ruleTitle,
         detailUrl: widget.detailUrl,
-        position: _currentEpIndex,
-        cancelled: request.future,
+        episodes: widget.episodes,
+        currentEpIndex: _currentEpIndex,
+        defaultVideoUrl: widget.videoUrl,
+        currentTrack: _currentTrack,
+        m3u8Tracks: _m3u8Tracks,
+        episodeRequest: _episodeRequest,
+        position: _position,
+        pendingResumePosition: _pendingResumePosition,
+        isMounted: mounted,
+        initPlayer: (url, {inheritPosition}) => _initPlayer(url, inheritPosition: inheritPosition),
+        showOsd: (text, icon) => _showOsd(text: text, icon: icon),
+        isCurrentEpisode: _isCurrentEpisode,
       );
-      if (resolved != null && _isCurrentEpisode(request)) {
-        _showOsd(text: '⚡ 凭据刷新就绪，正在恢复播放', icon: Icons.flash_on);
-        final currentPos = _position > Duration.zero ? _position : _pendingResumePosition;
-        await _initPlayer(resolved, inheritPosition: currentPos);
-        return true;
-      }
-    } catch (e) {
-      debugPrint('[PlayerPage] 凭据自动自愈异常: $e');
-    }
-    return false;
-  }
 
-  Future<bool> _tryFailoverToBackup() async {
-    final request = _episodeRequest;
-    if (request == null || !_isCurrentEpisode(request)) return false;
-    if (_currentTrack != null) _failedTrackUrls.add(_currentTrack!.url);
-    for (final track in List<M3u8Track>.of(_m3u8Tracks)) {
-      if (!_failedTrackUrls.add(track.url)) continue;
-      _showOsd(text: '⚡ 当前画质受阻，已切换至 ${track.label}', icon: Icons.shuffle);
-      if (await _openAlternateTrack(track, request)) return true;
-      if (!_isCurrentEpisode(request)) return false;
-    }
-
-    if (widget.episodes == null || _currentEpIndex < 0 || _currentEpIndex >= widget.episodes!.length) {
-      return false;
-    }
-    final ep = widget.episodes![_currentEpIndex];
-    if (ep['backupSources'] != null) {
-      try {
-        final rawBackups = jsonDecode(ep['backupSources']!) as List;
-        final backups = rawBackups.where((b) {
-          final u = b['url']?.toString().trim() ?? '';
-          return u.isNotEmpty && !_failedTrackUrls.contains(u) && u != _resolvedPlayUrl;
-        }).toList();
-        if (_currentBackupIndex < backups.length) {
-          final nextSource = backups[_currentBackupIndex];
-          final nextUrl = nextSource['url']?.toString() ?? '';
-          if (nextUrl.isNotEmpty) {
-            _currentBackupIndex++;
-            final sourceName = nextSource['name'] ?? nextSource['title'] ?? '备用线路';
-            _showOsd(text: '⚡ 主源受阻，已自动平滑切换至 $sourceName', icon: Icons.shuffle);
-            await Future.delayed(const Duration(milliseconds: 350));
-            if (!_isCurrentEpisode(request)) return false;
-            final currentPos = _position > Duration.zero ? _position : _pendingResumePosition;
-            _initPlayer(nextUrl, inheritPosition: currentPos);
-            return true;
-          }
-        }
-      } catch (_) {}
-    }
-    return false;
-  }
+  Future<bool> _tryFailoverToBackup() => PlayerTrackController.tryFailoverToBackup(
+        episodeRequest: _episodeRequest,
+        currentTrack: _currentTrack,
+        m3u8Tracks: _m3u8Tracks,
+        failedTrackUrls: _failedTrackUrls,
+        episodes: widget.episodes,
+        currentEpIndex: _currentEpIndex,
+        currentBackupIndex: _currentBackupIndex,
+        resolvedPlayUrl: _resolvedPlayUrl,
+        position: _position,
+        pendingResumePosition: _pendingResumePosition,
+        isCurrentEpisode: _isCurrentEpisode,
+        openAlternateTrack: _openAlternateTrack,
+        initPlayer: (url, {inheritPosition}) => _initPlayer(url, inheritPosition: inheritPosition),
+        onBackupIndexChanged: (idx) => _currentBackupIndex = idx,
+        showOsd: (text, icon) => _showOsd(text: text, icon: icon),
+      );
 
   void _toggleMute() {
     if (_isMuted || _volume <= 0) {
@@ -910,31 +794,8 @@ class _PlayerPageState extends State<PlayerPage> {
     _startHideTimer();
   }
 
-  String _formatPlaybackError(String rawErr, String? playUrl) {
-    final trimmed = rawErr.trim();
-    final lower = trimmed.toLowerCase();
-    final urlLower = (playUrl ?? '').toLowerCase();
-    if (lower.contains('.html') || lower.contains('.htm') || lower.contains('qkwplay') ||
-        urlLower.contains('.html') || urlLower.contains('.htm') || urlLower.contains('qkwplay')) {
-      return '当前线路该集源站暂无直链数据，建议返回详情页切换至其他线路（推荐【全看秒播源】、【超清源】等）。';
-    }
-    if (lower.contains('source ip is forbidden') || lower.contains('ip is forbidden')) {
-      return '播放源拒绝访问：当前网络出口 IP 受限或受节点风控，请尝试关闭代理/梯子后重试。';
-    }
-    if (lower.contains('403') || lower.contains('forbidden')) {
-      return '播放源拒绝访问 (403)：鉴权已过期或受防盗链限制，请返回刷新详情页或切换其他片源。';
-    }
-    if (lower.contains('404') || lower.contains('not found')) {
-      return '视频资源不存在 (404)，请尝试切换其他线路或片源。';
-    }
-    if (lower.startsWith('failed to open')) {
-      return '源站视频文件不存在或临时直链已失效（加载受阻），建议重试加载或切换其他线路。';
-    }
-    if (lower.contains('timed out') || lower.contains('timeout') || lower.contains('connection')) {
-      return '网络连接超时或被重置，请检查网络或切换其他片源。';
-    }
-    return trimmed.isNotEmpty ? trimmed : '媒体流加载失败';
-  }
+  String _formatPlaybackError(String rawErr, String? playUrl) =>
+      PlayerTrackController.formatPlaybackError(rawErr, playUrl);
 
   void _retryCurrentEpisode() async {
     _hasRetriedLazyResolve = false;
@@ -1008,25 +869,8 @@ class _PlayerPageState extends State<PlayerPage> {
 
   /// 异步读取本地所有已登记的下载任务，构建当前剧集状态映射
   Future<void> _loadExistingDownloadTasks() async {
-    try {
-      final existingTasks = await AppDatabase.instance.getAllDownloads();
-      if (!mounted) return;
-      final map = <String, String>{};
-      for (final t in existingTasks) {
-        if (t['series_title'] == widget.title) {
-          final ep = t['episode_title'] as String?;
-          final status = t['status'] as String?;
-          if (ep != null && status != null) {
-            map[ep] = status;
-          }
-        }
-      }
-      setState(() {
-        _downloadStatusMap = map;
-      });
-    } catch (e) {
-      debugPrint('[PlayerPage] 读取下载任务列表失败: $e');
-    }
+    final map = await PlayerDownloadManager.loadExistingDownloadTasks(widget.title);
+    if (mounted) setState(() => _downloadStatusMap = map);
   }
 
   /// 激活播放列表批量下载模式 (对齐 Electron PlaylistHeaderToolbar -> BatchDownloadDialog)
@@ -1083,51 +927,34 @@ class _PlayerPageState extends State<PlayerPage> {
   }
 
   /// 缓存指定集
-  Future<bool> _downloadEpisodeAtIndex(int epIndex, {bool showToast = true}) async {
-    final epTitle = (widget.episodes != null && epIndex < widget.episodes!.length)
-        ? (widget.episodes![epIndex]['title'] ?? '第${epIndex + 1}集')
-        : '正片';
-    final targetUrl = (epIndex == _currentEpIndex)
-        ? (_resolvedPlayUrl ?? _currentTrack?.url ?? widget.videoUrl)
-        : (widget.episodes != null && epIndex < widget.episodes!.length
-            ? (widget.episodes![epIndex]['url'] ?? widget.videoUrl)
-            : widget.videoUrl);
-
-    final taskId = '${widget.ruleTitle ?? "default"}_${widget.title}_$epTitle'
-        .replaceAll(RegExp(r'[\\/:*?"<>|]'), '_');
-
-    try {
-      await DownloadService.instance.enqueueTask(
-        id: taskId,
-        ruleTitle: widget.ruleTitle ?? '默认规则',
+  Future<bool> _downloadEpisodeAtIndex(int epIndex, {bool showToast = true}) =>
+      PlayerDownloadManager.downloadEpisodeAtIndex(
+        epIndex: epIndex,
         seriesTitle: widget.title,
-        episodeTitle: epTitle,
-        videoUrl: targetUrl,
+        ruleTitle: widget.ruleTitle,
+        episodes: widget.episodes,
+        defaultVideoUrl: widget.videoUrl,
+        resolvedPlayUrl: _resolvedPlayUrl ?? _currentTrack?.url,
+        currentEpIndex: _currentEpIndex,
+        showOsd: (text, icon) => _showOsd(text: text, icon: icon),
+        showToast: showToast,
       );
-      if (showToast) {
-        _showOsd(text: '已加入离线缓存: $epTitle', icon: Icons.download_done_rounded);
-      }
-      return true;
-    } catch (e) {
-      if (showToast) {
-        _showOsd(text: '添加离线缓存失败: $e', icon: Icons.error_outline);
-      }
-      return false;
-    }
-  }
 
   /// 批量开始下载选中的剧集 (对齐 Electron handleConfirmDownload)
   Future<void> _startBatchDownload() async {
     if (_selectedDownloadIndices.isEmpty) return;
     setState(() => _isEnqueueingBatch = true);
 
-    final sortedIndices = _selectedDownloadIndices.toList()..sort();
-    int successCount = 0;
-
-    for (final idx in sortedIndices) {
-      final success = await _downloadEpisodeAtIndex(idx, showToast: false);
-      if (success) successCount++;
-    }
+    final successCount = await PlayerDownloadManager.startBatchDownload(
+      selectedIndices: _selectedDownloadIndices,
+      seriesTitle: widget.title,
+      ruleTitle: widget.ruleTitle,
+      episodes: widget.episodes,
+      defaultVideoUrl: widget.videoUrl,
+      resolvedPlayUrl: _resolvedPlayUrl ?? _currentTrack?.url,
+      currentEpIndex: _currentEpIndex,
+      showOsd: (text, icon) => _showOsd(text: text, icon: icon),
+    );
 
     if (mounted) {
       setState(() {
@@ -1142,14 +969,7 @@ class _PlayerPageState extends State<PlayerPage> {
     }
   }
 
-  String _formatDuration(Duration d) {
-    final minutes = d.inMinutes.remainder(60).toString().padLeft(2, '0');
-    final seconds = d.inSeconds.remainder(60).toString().padLeft(2, '0');
-    if (d.inHours > 0) {
-      return '${d.inHours}:$minutes:$seconds';
-    }
-    return '$minutes:$seconds';
-  }
+  String _formatDuration(Duration d) => PlayerDownloadManager.formatDuration(d);
 
   Future<void> _setFullscreen(bool fullscreen, {bool showOsd = true}) async {
     if (_isFullscreen == fullscreen) return;
@@ -1284,6 +1104,7 @@ class _PlayerPageState extends State<PlayerPage> {
     super.dispose();
   }
 
+  /// 加载阶段视口（禁用默认红条控件，完全由自定义控栏接管: controls: NoVideoControls）
   Widget _buildLoadingStage() {
     final epTitle = widget.episodes != null &&
             _currentEpIndex >= 0 &&
@@ -1342,118 +1163,47 @@ class _PlayerPageState extends State<PlayerPage> {
           focusNode: _keyboardFocusNode,
           autofocus: true,
           onKeyEvent: (KeyEvent event) {
-            if (event is! KeyDownEvent) return;
-            final key = event.logicalKey;
-
-            // 1. 确定键 / 播放暂停 (遥控器 OK / Select / Enter / Space / MediaPlayPause)
-            if (key == LogicalKeyboardKey.select ||
-                key == LogicalKeyboardKey.enter ||
-                key == LogicalKeyboardKey.numpadEnter ||
-                key == LogicalKeyboardKey.space ||
-                key == LogicalKeyboardKey.keyK ||
-                key == LogicalKeyboardKey.mediaPlayPause) {
-              if (!_showControls) {
-                // TV 端核心体验：遥控器黑屏状态下点按 OK 键，优先唤醒控制栏
-                setState(() => _showControls = true);
-                _startHideTimer();
-              } else {
-                _player.playOrPause();
-                _showOsd(
-                  text: _isPlaying ? '暂停' : '播放',
-                  icon: _isPlaying ? Icons.pause : Icons.play_arrow,
-                );
-                if (!_isPlaying) {
-                  _hideControlsTimer?.cancel();
-                } else {
-                  _startHideTimer();
-                }
-              }
-            }
-            // 2. 遥控器专属媒体按键
-            else if (key == LogicalKeyboardKey.mediaPlay) {
-              _player.play();
-              _showOsd(text: '播放', icon: Icons.play_arrow);
-              _startHideTimer();
-            } else if (key == LogicalKeyboardKey.mediaPause) {
-              _player.pause();
-              _showOsd(text: '暂停', icon: Icons.pause);
-              _hideControlsTimer?.cancel();
-            }
-            // 3. 遥控器菜单键 (Menu / ContextMenu) -> 直达剧集选集
-            else if (key == LogicalKeyboardKey.contextMenu) {
-              if (widget.episodes != null && widget.episodes!.isNotEmpty) {
-                _openEpisodeDrawer();
-              }
-            }
-            // 4. 快退 10 秒 (ArrowLeft / MediaRewind)
-            else if (key == LogicalKeyboardKey.arrowLeft ||
-                     key == LogicalKeyboardKey.mediaRewind) {
-              _isResumePending = false;
-              _hasAppliedResume = true;
-              final target = _position - const Duration(seconds: 10);
-              _player.seek(target < Duration.zero ? Duration.zero : target);
-              _showOsd(text: '快退 10 秒', icon: Icons.fast_rewind);
-              _startHideTimer();
-            }
-            // 5. 快进 10 秒 (ArrowRight / MediaFastForward)
-            else if (key == LogicalKeyboardKey.arrowRight ||
-                     key == LogicalKeyboardKey.mediaFastForward) {
-              _isResumePending = false;
-              _hasAppliedResume = true;
-              final target = _position + const Duration(seconds: 10);
-              _player.seek(target > _duration ? _duration : target);
-              _showOsd(text: '快进 10 秒', icon: Icons.fast_forward);
-              _startHideTimer();
-            }
-            // 6. 上一集 / 下一集 (Bracket / MediaTrack)
-            else if ((key == LogicalKeyboardKey.bracketLeft || key == LogicalKeyboardKey.mediaTrackPrevious) && _currentEpIndex > 0) {
-              _switchEpisode(_currentEpIndex - 1);
-            } else if ((key == LogicalKeyboardKey.bracketRight || key == LogicalKeyboardKey.mediaTrackNext) &&
-                widget.episodes != null &&
-                _currentEpIndex + 1 < widget.episodes!.length) {
-              _switchEpisode(_currentEpIndex + 1);
-            }
-            // 7. 音量增大 (ArrowUp)
-            else if (key == LogicalKeyboardKey.arrowUp) {
-              final newVol = (_volume + 10.0).clamp(0.0, 100.0);
-              setState(() => _volume = newVol);
-              _player.setVolume(newVol);
-              _showOsd(text: '音量 ${newVol.toInt()}%', icon: Icons.volume_up);
-              _startHideTimer();
-            }
-            // 8. 音量减小 / 空闲呼出 (ArrowDown)
-            else if (key == LogicalKeyboardKey.arrowDown) {
-              if (!_showControls) {
-                // TV 端经典交互：播放中按向下键呼出控制栏
-                setState(() => _showControls = true);
-                _startHideTimer();
-              } else {
-                final newVol = (_volume - 10.0).clamp(0.0, 100.0);
+            PlayerKeyboardController.handleKeyEvent(
+              event: event,
+              showControls: _showControls,
+              isPlaying: _isPlaying,
+              position: _position,
+              duration: _duration,
+              currentVolume: _volume,
+              danmakuEnabled: _danmakuEnabled,
+              isFullscreen: _isFullscreen,
+              currentEpIndex: _currentEpIndex,
+              totalEpisodes: widget.episodes?.length ?? 0,
+              onWakeControls: () => setState(() => _showControls = true),
+              onPlayOrPause: _player.playOrPause,
+              onPlay: _player.play,
+              onPause: _player.pause,
+              onOpenEpisodeDrawer: _openEpisodeDrawer,
+              onSeek: (target) {
+                _isResumePending = false;
+                _hasAppliedResume = true;
+                _player.seek(target);
+              },
+              onSwitchEpisode: _switchEpisode,
+              onVolumeChanged: (newVol) {
                 setState(() => _volume = newVol);
                 _player.setVolume(newVol);
-                _showOsd(text: '音量 ${newVol.toInt()}%', icon: newVol == 0 ? Icons.volume_off : Icons.volume_down);
-                _startHideTimer();
-              }
-            }
-            // 9. 静音 / 弹幕 / 全屏
-            else if (key == LogicalKeyboardKey.keyM) {
-              _toggleMute();
-            } else if (key == LogicalKeyboardKey.keyD) {
-              setState(() => _danmakuEnabled = !_danmakuEnabled);
-              _showOsd(
-                text: _danmakuEnabled ? '弹幕已开启' : '弹幕已关闭',
-                icon: _danmakuEnabled ? Icons.comment : Icons.comments_disabled,
-              );
-            } else if (key == LogicalKeyboardKey.keyF || key == LogicalKeyboardKey.f11) {
-              _setFullscreen(!_isFullscreen);
-            }
-            // 10. 返回键分级防护 (Escape / GoBack)
-            else if (key == LogicalKeyboardKey.escape || key == LogicalKeyboardKey.goBack) {
-              final canExit = _handleBackAction();
-              if (canExit) {
-                Navigator.maybePop(context);
-              }
-            }
+              },
+              onToggleMute: _toggleMute,
+              onToggleDanmaku: () {
+                setState(() => _danmakuEnabled = !_danmakuEnabled);
+                _showOsd(
+                  text: _danmakuEnabled ? '弹幕已开启' : '弹幕已关闭',
+                  icon: _danmakuEnabled ? Icons.comment : Icons.comments_disabled,
+                );
+              },
+              onToggleFullscreen: _setFullscreen,
+              onBackAction: _handleBackAction,
+              onTriggerBack: () => Navigator.maybePop(context),
+              showOsd: (text, icon) => _showOsd(text: text, icon: icon),
+              startHideTimer: _startHideTimer,
+              cancelHideTimer: () => _hideControlsTimer?.cancel(),
+            );
           },
         child: PlayerGestureDetector(
           isLocked: _isLocked,
@@ -1538,187 +1288,127 @@ class _PlayerPageState extends State<PlayerPage> {
               _startHideTimer();
             }
           },
-          child: Stack(
-            fit: StackFit.expand,
-            children: [
-              // 1. 核心视频渲染图层 (禁用 media_kit 默认红条控件，完全由自定义控栏接管)
-              Center(
-                child: _isInitialized
-                    ? Video(
-                        controller: _controller,
-                        fit: _fitMode,
-                        controls: NoVideoControls,
-                      )
-                    : _buildLoadingStage(),
-              ),
-
-              // 2. 弹幕悬浮轨道图层 (60fps 轨道式渲染)
-              DanmakuView(
-                danmakuList: _danmakuList,
-                currentPosition: _position,
-                enabled: _danmakuEnabled,
-                opacity: _danmakuOpacity,
-                fontSize: _danmakuFontSize,
-              ),
-
-              // 3. 屏幕亮度遮罩 (Android 平台已直接通过硬件窗口调节屏幕背光，非 Android 平台通过黑色半透明滤镜兜底)
-              IgnorePointer(
-                child: Container(
-                  color: (!kIsWeb && Platform.isAndroid)
-                      ? Colors.transparent
-                      : Colors.black.withOpacity((1.0 - _brightness) * 0.75),
-                ),
-              ),
-
-              // 3.5 缓冲中提示指示器
-              if (_isInitialized && _isBuffering && _playbackError == null)
-                PlayerStateViews.buildBufferingIndicator(),
-
-              // 3.6 播放异常兜底与一键重试卡片
-              if (_playbackError != null)
-                PlayerStateViews.buildPlaybackErrorCard(
-                  context: context,
-                  errorMessage: _playbackError!,
-                  onRetry: _retryCurrentEpisode,
-                  hasAlternativeTracks: _m3u8Tracks.length > 1,
-                  onSwitchTrack: () {
-                    final currentIdx = _currentTrack != null ? _m3u8Tracks.indexOf(_currentTrack!) : -1;
-                    final nextIdx = (currentIdx + 1) % _m3u8Tracks.length;
-                    if (_episodeRequest != null) {
-                      _openAlternateTrack(_m3u8Tracks[nextIdx], _episodeRequest!);
-                    }
-                  },
-                  hasEpisodes: widget.episodes != null && widget.episodes!.length > 1,
-                  onOpenEpisodeDrawer: () => setState(() => _showEpisodeDrawer = true),
-                  hasNextEpisode: widget.episodes != null && _currentEpIndex + 1 < widget.episodes!.length,
-                  onNextEpisode: () => _switchEpisode(_currentEpIndex + 1),
-                  onBack: () => Navigator.maybePop(context),
-                ),
-
-              // 4. 屏幕中心动态提示气泡
-              if (_osdPrompt != null)
-                PlayerStateViews.buildOsdPrompt(
-                  text: _osdPrompt!,
-                  icon: _osdIcon,
-                  isTv: isTv,
-                ),
-
-              // 5. 屏幕锁定控制按钮
-              if (_showControls && !_inSystemPip)
-                PlayerStateViews.buildLockControl(
-                  screenHeight: screenHeight,
-                  isLocked: _isLocked,
-                  onToggleLock: () {
-                    setState(() => _isLocked = !_isLocked);
-                    _showOsd(
-                      text: _isLocked ? '屏幕已锁定' : '屏幕已解锁',
-                      icon: _isLocked ? Icons.lock : Icons.lock_open,
-                    );
-                    _startHideTimer();
-                  },
-                ),
-
-              // 6. 顶部渐变标题栏与工具条
-              if (_showControls && !_isLocked && !_inSystemPip)
-                PlayerTopBar(
-                  title: widget.title,
-                  subtitle: widget.episodes != null && _currentEpIndex < widget.episodes!.length
-                      ? _cleanEpTitle(widget.episodes![_currentEpIndex], _currentEpIndex)
-                      : null,
-                  resolvedPlayUrl: _resolvedPlayUrl ?? _currentTrack?.url ?? widget.videoUrl,
-                  isSmallScreen: isSmallScreen,
-                  danmakuEnabled: _danmakuEnabled,
-                  systemPipSupported: _systemPipSupported,
-                  m3u8Tracks: _m3u8Tracks,
-                  currentTrack: _currentTrack,
-                  playbackRate: _playbackRate,
-                  onBack: () => Navigator.of(context).pop(),
-                  onToggleDanmaku: () {
-                    setState(() => _danmakuEnabled = !_danmakuEnabled);
-                    _showOsd(
-                      text: _danmakuEnabled ? '弹幕已开启' : '弹幕已关闭',
-                      icon: _danmakuEnabled ? Icons.comment : Icons.comments_disabled,
-                    );
-                  },
-                  onOpenDanmakuSettings: _showDanmakuSettingsSheet,
-                  onOpenMoreSettings: () => _showPlayerMoreSettingsSheet(context),
-                  onSelectTrack: _switchTrack,
-                  onSelectFitMode: (fit) => setState(() => _fitMode = fit),
-                  onSelectPlaybackRate: (rate) {
-                    setState(() => _playbackRate = rate);
-                    _player.setRate(rate);
-                    _showOsd(text: '${rate}x 倍速', icon: Icons.speed);
-                  },
-                  onEnterInAppPip: _enterInAppMiniWindow,
-                  onEnterSystemPip: () => VideoPipManager.instance.enterSystemPip(),
-                  onPausePlayer: () => _player.pause(),
-                  onInteractionStart: () => _hideControlsTimer?.cancel(),
-                  onInteractionEnd: _startHideTimer,
-                ),
-
-              // 7. 底部控制栏与选集
-              if (_showControls && !_isLocked && _isInitialized && !_inSystemPip)
-                PlayerBottomBar(
-                  position: _position,
-                  duration: _duration,
-                  bufferPosition: _bufferPosition,
-                  isPlaying: _isPlaying,
-                  isFullscreen: _isFullscreen,
-                  isSmallScreen: isSmallScreen,
-                  screenWidth: screenWidth,
-                  danmakuList: _danmakuList,
-                  episodes: widget.episodes,
-                  currentEpIndex: _currentEpIndex,
-                  onTogglePlayPause: () {
-                    _player.playOrPause();
-                    _startHideTimer();
-                  },
-                  onSeek: (value) {
-                    _isResumePending = false;
-                    _hasAppliedResume = true;
-                    _player.seek(value);
-                    _startHideTimer();
-                  },
-                  onSeekForward: () {
-                    _isResumePending = false;
-                    _hasAppliedResume = true;
-                    _player.seek(_position + const Duration(seconds: 10));
-                    _startHideTimer();
-                  },
-                  onSeekBackward: () {
-                    _isResumePending = false;
-                    _hasAppliedResume = true;
-                    _player.seek(_position - const Duration(seconds: 10));
-                    _startHideTimer();
-                  },
-                  onPreviousEpisode: _currentEpIndex > 0
-                      ? () => _switchEpisode(_currentEpIndex - 1)
-                      : null,
-                  onNextEpisode: (widget.episodes != null &&
-                          _currentEpIndex + 1 < widget.episodes!.length)
-                      ? () => _switchEpisode(_currentEpIndex + 1)
-                      : null,
-                  onOpenEpisodeDrawer: _openEpisodeDrawer,
-                  onToggleFullscreen: () => _setFullscreen(!_isFullscreen),
-                  onInteractionStart: () => _hideControlsTimer?.cancel(),
-                  onInteractionEnd: _startHideTimer,
-                ),
-
-              // 8. 剧集选集滑出面板 (支持正倒序、长剧集 50 集分段导航、当前集自动定位与富文本净化)
-              if (_showEpisodeDrawer && widget.episodes != null)
-                _buildEpisodeDrawer(screenWidth),
-
-              // 8. 下一集无缝连播倒计时浮层 (发烧友追剧体验)
-              if (_isInitialized &&
-                  !_isLocked &&
-                  !_dismissAutoNext &&
-                  _duration.inSeconds > 30 &&
-                  (_duration - _position).inSeconds <= 15 &&
-                  (_duration - _position).inSeconds > 0 &&
-                  widget.episodes != null &&
-                  _currentEpIndex < widget.episodes!.length - 1)
-                _buildAutoNextEpisodeOverlay(),
-            ],
+          child: PlayerViewportOverlay(
+            isInitialized: _isInitialized,
+            controller: _controller,
+            fitMode: _fitMode,
+            loadingStage: _buildLoadingStage(),
+            danmakuList: _danmakuList,
+            position: _position,
+            danmakuEnabled: _danmakuEnabled,
+            danmakuOpacity: _danmakuOpacity,
+            danmakuFontSize: _danmakuFontSize,
+            brightness: _brightness,
+            isBuffering: _isBuffering,
+            playbackError: _playbackError,
+            onRetryPlayback: _retryCurrentEpisode,
+            hasAlternativeTracks: _m3u8Tracks.length > 1,
+            onSwitchAlternativeTrack: () {
+              final currentIdx =
+                  _currentTrack != null ? _m3u8Tracks.indexOf(_currentTrack!) : -1;
+              final nextIdx = (currentIdx + 1) % _m3u8Tracks.length;
+              if (_episodeRequest != null) {
+                _openAlternateTrack(_m3u8Tracks[nextIdx], _episodeRequest!);
+              }
+            },
+            hasEpisodes: widget.episodes != null && widget.episodes!.length > 1,
+            onOpenEpisodeDrawer: () => setState(() => _showEpisodeDrawer = true),
+            hasNextEpisode: widget.episodes != null &&
+                _currentEpIndex + 1 < widget.episodes!.length,
+            onNextEpisode: () => _switchEpisode(_currentEpIndex + 1),
+            onBack: () => Navigator.maybePop(context),
+            osdPrompt: _osdPrompt,
+            osdIcon: _osdIcon,
+            isTv: isTv,
+            showControls: _showControls,
+            inSystemPip: _inSystemPip,
+            isLocked: _isLocked,
+            screenHeight: screenHeight,
+            onToggleLock: () {
+              setState(() => _isLocked = !_isLocked);
+              _showOsd(
+                text: _isLocked ? '屏幕已锁定' : '屏幕已解锁',
+                icon: _isLocked ? Icons.lock : Icons.lock_open,
+              );
+              _startHideTimer();
+            },
+            title: widget.title,
+            subtitle: widget.episodes != null && _currentEpIndex < widget.episodes!.length
+                ? _cleanEpTitle(widget.episodes![_currentEpIndex], _currentEpIndex)
+                : null,
+            resolvedPlayUrl: _resolvedPlayUrl ?? _currentTrack?.url ?? widget.videoUrl,
+            isSmallScreen: isSmallScreen,
+            systemPipSupported: _systemPipSupported,
+            m3u8Tracks: _m3u8Tracks,
+            currentTrack: _currentTrack,
+            playbackRate: _playbackRate,
+            onToggleDanmaku: () {
+              setState(() => _danmakuEnabled = !_danmakuEnabled);
+              _showOsd(
+                text: _danmakuEnabled ? '弹幕已开启' : '弹幕已关闭',
+                icon: _danmakuEnabled ? Icons.comment : Icons.comments_disabled,
+              );
+            },
+            onOpenDanmakuSettings: _showDanmakuSettingsSheet,
+            onOpenMoreSettings: () => _showPlayerMoreSettingsSheet(context),
+            onSelectTrack: _switchTrack,
+            onSelectFitMode: (fit) => setState(() => _fitMode = fit),
+            onSelectPlaybackRate: (rate) {
+              setState(() => _playbackRate = rate);
+              _player.setRate(rate);
+              _showOsd(text: '${rate}x 倍速', icon: Icons.speed);
+            },
+            onEnterInAppPip: _enterInAppMiniWindow,
+            onEnterSystemPip: () => VideoPipManager.instance.enterSystemPip(),
+            onPausePlayer: () => _player.pause(),
+            duration: _duration,
+            bufferPosition: _bufferPosition,
+            isPlaying: _isPlaying,
+            isFullscreen: _isFullscreen,
+            screenWidth: screenWidth,
+            episodes: widget.episodes,
+            currentEpIndex: _currentEpIndex,
+            onTogglePlayPause: () {
+              _player.playOrPause();
+              _startHideTimer();
+            },
+            onSeek: (value) {
+              _isResumePending = false;
+              _hasAppliedResume = true;
+              _player.seek(value);
+              _startHideTimer();
+            },
+            onSeekForward: () {
+              _isResumePending = false;
+              _hasAppliedResume = true;
+              _player.seek(_position + const Duration(seconds: 10));
+              _startHideTimer();
+            },
+            onSeekBackward: () {
+              _isResumePending = false;
+              _hasAppliedResume = true;
+              _player.seek(_position - const Duration(seconds: 10));
+              _startHideTimer();
+            },
+            onPreviousEpisode: _currentEpIndex > 0
+                ? () => _switchEpisode(_currentEpIndex - 1)
+                : null,
+            onToggleFullscreen: () => _setFullscreen(!_isFullscreen),
+            onInteractionStart: () => _hideControlsTimer?.cancel(),
+            onInteractionEnd: _startHideTimer,
+            episodeDrawer: (_showEpisodeDrawer && widget.episodes != null)
+                ? _buildEpisodeDrawer(screenWidth)
+                : null,
+            autoNextOverlay: (_isInitialized &&
+                    !_isLocked &&
+                    !_dismissAutoNext &&
+                    _duration.inSeconds > 30 &&
+                    (_duration - _position).inSeconds <= 15 &&
+                    (_duration - _position).inSeconds > 0 &&
+                    widget.episodes != null &&
+                    _currentEpIndex < widget.episodes!.length - 1)
+                ? _buildAutoNextEpisodeOverlay()
+                : null,
           ),
         ),
       ),

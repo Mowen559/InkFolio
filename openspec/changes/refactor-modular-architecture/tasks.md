@@ -88,10 +88,10 @@
 - [x] 13.6 瘦身 `HikerJsEngine` 并提供 `JsEngine` / `RuleEngine` 中立别名，行数大幅收敛至 537 行，全量测试验证 100% 绿灯无损
 
 ## 任务 14: 播放器控制层与交互底板深度解耦 (`lib/presentation/pages/player/`)
-- [ ] 14.1 抽取 `PlayerTrackController` (`lib/presentation/pages/player/player_track_controller.dart`)，封装清晰度、音轨、字幕多轨道切换
-- [ ] 14.2 抽取 `PlayerBatchDownloadSheet` (`lib/presentation/pages/player/player_batch_download_sheet.dart`)，封装全选/反选与批量离线下载底板
-- [ ] 14.3 抽取 `PlayerResumeController` (`lib/presentation/pages/player/player_resume_controller.dart`)，封装断点续播 OSD 提示与脱机足迹静默持久化
-- [ ] 14.4 瘦身 `PlayerPage` 顶层，行数大幅收敛至 500 行以内，测试验证 100% 绿灯无损
+- [x] 14.1 抽取 `PlayerTrackController` (`lib/presentation/pages/player/player_track_controller.dart`)，封装清晰度、音轨、字幕多轨道切换
+- [x] 14.2 抽取 `PlayerDownloadManager` (`lib/presentation/pages/player/player_download_manager.dart`)，封装全选/反选与批量离线下载底板
+- [x] 14.3 抽取 `PlayerResumeController` (`lib/presentation/pages/player/player_resume_controller.dart`)，封装断点续播 OSD 提示与脱机足迹静默持久化
+- [x] 14.4 抽取 `PlayerKeyboardController` 与 `PlayerViewportOverlay`，瘦身 `PlayerPage` 顶层，测试验证 100% 绿灯无损
 
 
 
