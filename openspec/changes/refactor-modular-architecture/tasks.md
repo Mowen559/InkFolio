@@ -66,5 +66,18 @@
 - [x] 10.3 抽取 `SearchRuleFilterBar`，封装单源/全网聚合切换与横向规则标签滑动条
 - [x] 10.4 瘦身 `SearchPage` 顶层，行数从 1381 行大幅收敛至 713 行，全量 39 项测试 100% 绿灯通过
 
+## 任务 11: 动作路由器与解析器模块化解耦 (`lib/core/router/`)
+- [ ] 11.1 抽取 `ActionModels`，封装 Navigation、ScriptAction、PlaybackEntry、UrlWithHeaders 等实体模型与枚举
+- [ ] 11.2 抽取 `ActionDialogHelper`，封装 input 提示框、select 底部选单与 confirm 确认对话框
+- [ ] 11.3 抽取 `ActionScriptHandler`，封装内联 JS、lazyRule 与验证码过盾异步执行管道
+- [ ] 11.4 抽取 `ActionMediaParser`，封装多媒体直链嗅探、Header 提取与复合播放载荷解析
+- [ ] 11.5 瘦身 `HikerActionDispatcher` 与 `HikerActionParser` 为轻量门面，全量测试验证 100% 绿灯无损
+
+## 任务 12: 数据库服务模块化分治 (`lib/core/database/`)
+- [ ] 12.1 抽取 `RuleDao`，封装视界小程序/规则增删改查、排序与批量导入导出
+- [ ] 12.2 抽取 `FavoriteHistoryDao`，封装足迹、播放进度、收藏夹数据持久化
+- [ ] 12.3 抽取 `VariableDao`，封装 storage0 / 规则变量键值存取
+- [ ] 12.4 瘦身 `AppDatabase` 为统一中枢门面，行数收敛至 200 行以内，测试 100% 绿灯无损
+
 
 
