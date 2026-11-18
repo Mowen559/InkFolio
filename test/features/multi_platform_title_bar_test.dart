@@ -22,15 +22,15 @@ void main() {
       await tester.pumpWidget(
         const MaterialApp(
           home: Scaffold(
-            appBar: DeepCloudTitleBar(),
+            appBar: DeepCloudTitleBar(showSearch: false),
             body: Center(child: Text('Content')),
           ),
         ),
       );
       await tester.pumpAndSettle();
 
-      // 验证存在 DeepCloud 品牌徽标，默认移除搜索框
-      expect(find.text('DeepCloud'), findsOneWidget);
+      // 验证彻底移除 DeepCloud 品牌徽标以实现纯白盒极简顶栏，默认移除搜索框
+      expect(find.text('DeepCloud'), findsNothing);
       expect(find.byIcon(Icons.search_rounded), findsNothing);
 
       // 手机端铁律验证: 绝对禁止呈现 Windows 窗口控制按钮
@@ -59,7 +59,7 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      expect(find.text('DeepCloud'), findsOneWidget);
+      expect(find.text('DeepCloud'), findsNothing);
       // Pad 端同样严禁呈现 PC 窗口控制按钮
       expect(find.byTooltip('最小化'), findsNothing);
       expect(find.byTooltip('最大化'), findsNothing);
@@ -113,7 +113,7 @@ void main() {
       await tester.pumpAndSettle();
 
       // 验证常用流媒体功能入口全量存在
-      expect(find.text('DeepCloud'), findsOneWidget);
+      expect(find.text('DeepCloud'), findsNothing);
       expect(find.byIcon(Icons.search_rounded), findsOneWidget);
       expect(find.byIcon(Icons.refresh_rounded), findsOneWidget);
       expect(find.byIcon(Icons.history_rounded), findsOneWidget);
@@ -154,6 +154,7 @@ void main() {
         MaterialApp(
           home: AdaptiveScaffold(
             currentIndex: 0,
+            showTitleBar: false,
             onNavigationChanged: (_) {},
             destinations: const [
               AdaptiveNavigationItem(
@@ -186,6 +187,7 @@ void main() {
         MaterialApp(
           home: AdaptiveScaffold(
             currentIndex: 0,
+            showTitleBar: false,
             onNavigationChanged: (_) {},
             destinations: const [
               AdaptiveNavigationItem(
