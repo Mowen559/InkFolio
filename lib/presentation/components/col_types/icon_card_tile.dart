@@ -1,0 +1,285 @@
+import 'package:flutter/material.dart';
+import '../../../domain/models/rule_item.dart';
+import '../hiker_rich_text.dart';
+import '../hiker_image.dart';
+import '../tv_focusable_card.dart';
+
+/// 语义图标元数据封装
+class SemanticIconInfo {
+  final IconData icon;
+  final List<Color> gradientColors;
+  const SemanticIconInfo(this.icon, this.gradientColors);
+}
+
+/// 图标与头像卡片构建器 (IconCardTile)
+///
+/// 专职负责：
+/// 1. icon_2, icon_3, icon_4, icon_5 圆形与方头网格图标；
+/// 2. icon_1_search 搜索导向单行胶囊卡；
+/// 3. avatar, text_icon 个人中心与头像信息卡；
+/// 4. 语义图标智能映射与渐变色彩萃取。
+class IconCardTile {
+  /// 语义图标智能识别辅助
+  static SemanticIconInfo resolveSemanticIcon(RuleItem item) {
+    final text = '${item.title} ${item.desc ?? ''} ${item.img ?? ''} ${item.picUrl ?? ''}'.toLowerCase();
+
+    if (text.contains('search') || text.contains('搜索') || text.contains('精准') || text.contains('查找')) {
+      return const SemanticIconInfo(
+        Icons.search_rounded,
+        [Color(0xFF2979FF), Color(0xFF1565C0)],
+      );
+    }
+    if (text.contains('cloud') || text.contains('阿里') || text.contains('网盘') || text.contains('云盘') || text.contains('夸克')) {
+      return const SemanticIconInfo(
+        Icons.cloud_outlined,
+        [Color(0xFF00B0FF), Color(0xFF00838F)],
+      );
+    }
+    if (text.contains('fire') || text.contains('热搜') || text.contains('榜') || text.contains('热门') || text.contains('火')) {
+      return const SemanticIconInfo(
+        Icons.local_fire_department_rounded,
+        [Color(0xFFFF6D00), Color(0xFFDD2C00)],
+      );
+    }
+    if (text.contains('setting') || text.contains('设置') || text.contains('模式') || text.contains('管理') || text.contains('选项')) {
+      return const SemanticIconInfo(
+        Icons.tune_rounded,
+        [Color(0xFF7C4DFF), Color(0xFF512DA8)],
+      );
+    }
+    if (text.contains('history') || text.contains('历史') || text.contains('足迹') || text.contains('记录')) {
+      return const SemanticIconInfo(
+        Icons.history_rounded,
+        [Color(0xFF00BFA5), Color(0xFF00796B)],
+      );
+    }
+    if (text.contains('user') || text.contains('我的') || text.contains('账号') || text.contains('个人') || text.contains('作者')) {
+      return const SemanticIconInfo(
+        Icons.person_outline_rounded,
+        [Color(0xFFAB47BC), Color(0xFF6A1B9A)],
+      );
+    }
+    if (text.contains('movie') || text.contains('film') || text.contains('video') || text.contains('影视') || text.contains('电影') || text.contains('剧') || text.contains('播放')) {
+      return const SemanticIconInfo(
+        Icons.movie_filter_rounded,
+        [Color(0xFF4F46E5), Color(0xFF4338CA)],
+      );
+    }
+    if (text.contains('book') || text.contains('novel') || text.contains('read') || text.contains('小说') || text.contains('书') || text.contains('漫画')) {
+      return const SemanticIconInfo(
+        Icons.menu_book_rounded,
+        [Color(0xFF0EA5E9), Color(0xFF0284C7)],
+      );
+    }
+    if (text.contains('music') || text.contains('audio') || text.contains('音乐') || text.contains('听书') || text.contains('歌')) {
+      return const SemanticIconInfo(
+        Icons.headphones_rounded,
+        [Color(0xFFEC4899), Color(0xFFBE185D)],
+      );
+    }
+    if (text.contains('star') || text.contains('fav') || text.contains('收藏') || text.contains('喜欢')) {
+      return const SemanticIconInfo(
+        Icons.star_rounded,
+        [Color(0xFFF59E0B), Color(0xFFD97706)],
+      );
+    }
+    if (text.contains('download') || text.contains('缓存') || text.contains('下载')) {
+      return const SemanticIconInfo(
+        Icons.download_rounded,
+        [Color(0xFF10B981), Color(0xFF059669)],
+      );
+    }
+    if (text.contains('refresh') || text.contains('刷新') || text.contains('更新')) {
+      return const SemanticIconInfo(
+        Icons.refresh_rounded,
+        [Color(0xFF06B6D4), Color(0xFF0891B2)],
+      );
+    }
+    if (text.contains('home') || text.contains('首页') || text.contains('主页')) {
+      return const SemanticIconInfo(
+        Icons.home_rounded,
+        [Color(0xFF6366F1), Color(0xFF4F46E5)],
+      );
+    }
+
+    return const SemanticIconInfo(
+      Icons.apps_rounded,
+      [Color(0xFF3F51B5), Color(0xFF1A237E)],
+    );
+  }
+
+  /// 构建图标网格项 (icon_2, icon_3, icon_4, icon_5)
+  static Widget buildIconCard(
+    BuildContext context,
+    RuleItem item,
+    VoidCallback onTap, [
+    void Function(RuleItem)? onLongPress,
+  ]) {
+    final theme = Theme.of(context);
+    final rawImg = item.img ?? '';
+    final hasValidHttpImg = rawImg.startsWith('http://') || rawImg.startsWith('https://');
+    final semanticInfo = resolveSemanticIcon(item);
+
+    return GestureDetector(
+      onLongPress: onLongPress != null ? () => onLongPress(item) : null,
+      child: TvFocusable(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(14),
+        scaleMultiplier: 1.06,
+        child: Container(
+          padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 4),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                width: 48,
+                height: 48,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: theme.colorScheme.surfaceVariant.withOpacity(0.4),
+                  boxShadow: [
+                    BoxShadow(
+                      color: Colors.black.withOpacity(0.06),
+                      blurRadius: 6,
+                      offset: const Offset(0, 2),
+                    ),
+                  ],
+                ),
+                child: ClipOval(
+                  child: hasValidHttpImg
+                      ? HikerImage(
+                          imageUrl: rawImg,
+                          fit: BoxFit.cover,
+                          errorWidget: Icon(semanticInfo.icon, color: theme.colorScheme.primary, size: 24),
+                        )
+                      : Icon(semanticInfo.icon, color: theme.colorScheme.primary, size: 24),
+                ),
+              ),
+              const SizedBox(height: 6),
+              HikerRichText(
+                text: item.title,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                textAlign: TextAlign.center,
+                style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// 构建搜索胶囊条 (icon_1_search)
+  static Widget buildIconSearchCard(BuildContext context, RuleItem item, VoidCallback onTap) {
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    final rawImg = item.img ?? '';
+    final hasValidImg = rawImg.startsWith('http://') || rawImg.startsWith('https://');
+
+    return TvFocusable(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(12),
+      scaleMultiplier: 1.02,
+      child: Container(
+        margin: const EdgeInsets.symmetric(vertical: 3, horizontal: 2),
+        padding: const EdgeInsets.symmetric(vertical: 9, horizontal: 14),
+        decoration: BoxDecoration(
+          color: theme.cardColor,
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(
+            color: isDark ? Colors.white.withOpacity(0.06) : Colors.black.withOpacity(0.05),
+            width: 0.8,
+          ),
+        ),
+        child: Row(
+          children: [
+            Container(
+              width: 36,
+              height: 36,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: theme.colorScheme.primary.withOpacity(0.1),
+              ),
+              child: ClipOval(
+                child: hasValidImg
+                    ? HikerImage(imageUrl: rawImg, fit: BoxFit.cover)
+                    : Icon(Icons.search_rounded, size: 20, color: theme.colorScheme.primary),
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: HikerRichText(
+                text: item.title,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600),
+              ),
+            ),
+            Icon(Icons.chevron_right_rounded, size: 18, color: theme.hintColor),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// 构建头像卡片 (avatar / text_icon)
+  static Widget buildAvatarCard(
+    BuildContext context,
+    RuleItem item,
+    VoidCallback onTap, [
+    void Function(RuleItem)? onLongPress,
+  ]) {
+    final theme = Theme.of(context);
+    final rawImg = item.img ?? '';
+    final hasValidImg = rawImg.startsWith('http://') || rawImg.startsWith('https://');
+
+    return GestureDetector(
+      onLongPress: onLongPress != null ? () => onLongPress(item) : null,
+      child: TvFocusable(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(14),
+        scaleMultiplier: 1.05,
+        child: Container(
+          padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 4),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                width: 48,
+                height: 48,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: theme.colorScheme.surfaceVariant.withOpacity(0.5),
+                ),
+                child: ClipOval(
+                  child: hasValidImg
+                      ? HikerImage(imageUrl: rawImg, fit: BoxFit.cover)
+                      : Icon(Icons.person_outline_rounded, size: 26, color: theme.colorScheme.primary),
+                ),
+              ),
+              const SizedBox(height: 4),
+              HikerRichText(
+                text: item.title,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                textAlign: TextAlign.center,
+                style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w500),
+              ),
+              if (item.desc != null && item.desc!.isNotEmpty) ...[
+                const SizedBox(height: 2),
+                Text(
+                  HikerRichText.getPlainText(item.desc!),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  textAlign: TextAlign.center,
+                  style: TextStyle(fontSize: 10.5, color: theme.hintColor),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}

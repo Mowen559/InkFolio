@@ -1,0 +1,181 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_spinkit/flutter_spinkit.dart';
+
+/// 主页状态视图组件群 (HomeStateViews)
+///
+/// 专职负责：
+/// 1. 加载态骨架与 SpinKit 动画 (HomeLoadingView)；
+/// 2. 空白空态与快速引导按钮组 (HomeEmptyView)；
+/// 3. 网络与沙箱异常重试视图 (HomeErrorView)。
+class HomeStateViews {
+  /// 构建加载状态视图
+  static Widget buildLoading(BuildContext context, {String message = '正在装配视界数据...'}) {
+    final theme = Theme.of(context);
+    return Center(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          SpinKitFadingCircle(
+            color: theme.colorScheme.primary,
+            size: 42,
+          ),
+          const SizedBox(height: 16),
+          Text(
+            message,
+            style: TextStyle(fontSize: 13, color: theme.hintColor),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// 构建空数据门户视图
+  static Widget buildEmpty(
+    BuildContext context, {
+    required VoidCallback onRefresh,
+    required VoidCallback onOpenMarket,
+    required VoidCallback onSwitchRule,
+    required VoidCallback onOpenSettings,
+  }) {
+    final theme = Theme.of(context);
+    return Center(
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 32),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              width: 88,
+              height: 88,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                gradient: LinearGradient(
+                  colors: [
+                    theme.colorScheme.primary.withOpacity(0.15),
+                    theme.colorScheme.secondary.withOpacity(0.1),
+                  ],
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                ),
+              ),
+              child: Center(
+                child: Icon(
+                  Icons.explore_outlined,
+                  size: 42,
+                  color: theme.colorScheme.primary,
+                ),
+              ),
+            ),
+            const SizedBox(height: 20),
+            Text(
+              '视界辽阔 · 暂无数据',
+              style: TextStyle(
+                fontSize: 18,
+                fontWeight: FontWeight.bold,
+                letterSpacing: -0.2,
+                color: theme.textTheme.titleMedium?.color,
+              ),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              '当前小程序未返回分类或条目\n您可以切换规则、从市场安装优质规则，或一键从电脑端同步',
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                fontSize: 13,
+                height: 1.5,
+                color: theme.hintColor,
+              ),
+            ),
+            const SizedBox(height: 24),
+            Wrap(
+              spacing: 12,
+              runSpacing: 10,
+              alignment: WrapAlignment.center,
+              children: [
+                FilledButton.icon(
+                  onPressed: onRefresh,
+                  icon: const Icon(Icons.refresh_rounded, size: 18),
+                  label: const Text('重新加载'),
+                ),
+                OutlinedButton.icon(
+                  onPressed: onOpenMarket,
+                  icon: const Icon(Icons.storefront_rounded, size: 18),
+                  label: const Text('规则市场'),
+                ),
+                OutlinedButton.icon(
+                  onPressed: onSwitchRule,
+                  icon: const Icon(Icons.swap_horiz_rounded, size: 18),
+                  label: const Text('切换规则'),
+                ),
+                TextButton.icon(
+                  onPressed: onOpenSettings,
+                  icon: const Icon(Icons.settings_rounded, size: 18),
+                  label: const Text('设置'),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// 构建异常错误状态视图
+  static Widget buildError(
+    BuildContext context, {
+    String? errorMessage,
+    required VoidCallback onRetry,
+    required VoidCallback onSwitchRule,
+  }) {
+    final theme = Theme.of(context);
+    return Center(
+      child: SingleChildScrollView(
+        physics: const BouncingScrollPhysics(),
+        padding: const EdgeInsets.all(28),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              padding: const EdgeInsets.all(16),
+              decoration: BoxDecoration(
+                color: Colors.amber.withOpacity(0.12),
+                shape: BoxShape.circle,
+              ),
+              child: const Icon(Icons.wifi_off_rounded, size: 36, color: Colors.amber),
+            ),
+            const SizedBox(height: 16),
+            const Text(
+              '视界数据获取异常',
+              style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              errorMessage ?? '网络连接超时或规则沙箱求值失败',
+              textAlign: TextAlign.center,
+              maxLines: 4,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(fontSize: 12, color: theme.hintColor),
+            ),
+            const SizedBox(height: 20),
+            Wrap(
+              spacing: 12,
+              runSpacing: 8,
+              alignment: WrapAlignment.center,
+              children: [
+                FilledButton.icon(
+                  onPressed: onRetry,
+                  icon: const Icon(Icons.refresh_rounded, size: 18),
+                  label: const Text('重试'),
+                ),
+                OutlinedButton(
+                  onPressed: onSwitchRule,
+                  child: const Text('切换规则'),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}

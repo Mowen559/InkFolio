@@ -1,0 +1,173 @@
+import 'dart:io';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart' show rootBundle;
+import 'package:flutter_js/flutter_js.dart';
+import '../hiker_js_shims.dart';
+import 'hiker_crypto_bridge.dart';
+import 'hiker_dom_bridge.dart';
+import 'hiker_dsl_builder.dart';
+
+/// 海阔视界通用垫片注入桥接中枢 (HikerShimBridge)
+///
+/// 专职负责：
+/// 1. BigInt、CryptoJS 与 hiker-core-shim 核心运行时垫片加载；
+/// 2. HikerCoreShim 宿主桥接挂载与原生通道优先权恢复；
+/// 3. 注入 DOM、DSL、Crypto、Cookie 专用垫片套件。
+class HikerShimBridge {
+  /// 向 QuickJS 运行时全量注入通用垫片库
+  static Future<void> injectUniversalShims(
+    JavascriptRuntime jsRuntime, {
+    ({String crypto, String shims, String template})? assets,
+  }) async {
+    // 0. QuickJS 引擎原生 BigInt 垫片守卫
+    jsRuntime.evaluate('''
+      var global = (typeof globalThis !== 'undefined') ? globalThis : this;
+      var window = global;
+      if (typeof BigInt === 'undefined') {
+        global.BigInt = function(v) {
+          if (typeof v === 'string') {
+            var n = parseInt(v, 10);
+            return isNaN(n) ? 0 : n;
+          }
+          return Math.floor(Number(v) || 0);
+        };
+      }
+    ''');
+
+    // 0.5 注入标准 CryptoJS 全功能加密套件
+    String cryptoCode = assets?.crypto ?? '';
+    final cf = File('assets/shims/crypto-js.js');
+    if (assets == null && cf.existsSync()) {
+      cryptoCode = cf.readAsStringSync();
+    } else if (assets == null) {
+      try {
+        cryptoCode = await rootBundle.loadString('assets/shims/crypto-js.js');
+      } catch (_) {}
+    }
+
+    if (cryptoCode.isNotEmpty) {
+      final resCrypto = jsRuntime.evaluate(cryptoCode);
+      if (resCrypto.isError) {
+        debugPrint('[HikerShimBridge] CryptoJS 预装载告警: ${resCrypto.stringResult}');
+      }
+    }
+
+    // 1. 注入海阔核心 Bundle 垫片
+    String shimCode = assets?.shims ?? '';
+    final f = File('assets/shims/hiker-core-shim.bundle.js');
+    if (assets == null && f.existsSync()) {
+      shimCode = f.readAsStringSync();
+    } else if (assets == null) {
+      try {
+        shimCode = await rootBundle.loadString('assets/shims/hiker-core-shim.bundle.js');
+      } catch (_) {}
+    }
+
+    if (shimCode.isNotEmpty) {
+      final res1 = jsRuntime.evaluate(shimCode);
+      if (res1.isError) {
+        debugPrint('[HikerShimBridge] shimCode evaluate 异常: ${res1.stringResult}');
+      }
+
+      // 2. 挂载 HikerCoreShim 宿主桥并恢复原生关键通道
+      jsRuntime.evaluate('''
+        (function() {
+          var savedSetResult = global.setResult;
+          var savedPutMyVar = global.putMyVar;
+          var savedGetMyVar = global.getMyVar;
+          var savedClearMyVar = global.clearMyVar;
+          var savedFetch = global.fetch;
+          var savedGetHome = global.getHome;
+          var savedRefreshPage = global.refreshPage;
+          var savedBack = global.back;
+          var savedConfirm = global.confirm;
+          var savedAlert = global.alert;
+          var savedUrlEncode = global.urlEncode;
+          var savedUrlDecode = global.urlDecode;
+          var savedDollar = global['\$'];
+
+          if (typeof HikerCoreShim !== 'undefined' && HikerCoreShim.attachHikerCoreBuiltins) {
+            try {
+              var hostBridge = {
+                httpRequest: function(url, options) { return global.fetch(url, options); },
+                onResult: function(data) { if (savedSetResult) savedSetResult(data); },
+                toast: function(msg) { sendMessage('__native_toast', String(msg)); },
+                showLoading: function(text) { sendMessage('__native_showLoading', String(text || '')); },
+                hideLoading: function() { sendMessage('__native_hideLoading', ''); },
+                storage: {
+                  setItem: function(k, v) { global.putMyVar(k, v); },
+                  getItem: function(k, def) { return global.getMyVar(k, def); },
+                  clearItem: function(k) { global.clearMyVar(k); }
+                }
+              };
+              var initialCtx = {
+                input: global.input, MY_URL: global.MY_URL, MY_PAGE: global.MY_PAGE,
+                MY_CATE: global.MY_CATE, MY_KEYWORD: global.MY_KEYWORD, KEYWORD: global.KEYWORD,
+                MY_RULE: global.MY_RULE, MY_PARAMS: global.MY_PARAMS
+              };
+              HikerCoreShim.attachHikerCoreBuiltins(global, hostBridge, initialCtx);
+            } catch(e) {
+              sendMessage('__native_log', 'HikerCoreShim attach 异常: ' + (e.message || e));
+            }
+          }
+
+          if (savedSetResult) global.setResult = savedSetResult;
+          if (savedPutMyVar) global.putMyVar = savedPutMyVar;
+          if (savedGetMyVar) global.getMyVar = savedGetMyVar;
+          if (savedClearMyVar) global.clearMyVar = savedClearMyVar;
+          if (savedFetch) global.fetch = savedFetch;
+          if (savedGetHome) global.getHome = savedGetHome;
+          if (savedRefreshPage) { global.refreshPage = savedRefreshPage; window.refreshPage = savedRefreshPage; }
+          if (savedBack) { global.back = savedBack; window.back = savedBack; }
+          if (savedConfirm) { global.confirm = savedConfirm; window.confirm = savedConfirm; }
+          if (savedAlert) { global.alert = savedAlert; window.alert = savedAlert; }
+          if (savedUrlEncode) { global.urlEncode = savedUrlEncode; window.urlEncode = savedUrlEncode; }
+          if (savedUrlDecode) { global.urlDecode = savedUrlDecode; window.urlDecode = savedUrlDecode; }
+
+          if (savedDollar) {
+            global['\$'] = global['\$'] || {};
+            for (var k in savedDollar) {
+              if (Object.prototype.hasOwnProperty.call(savedDollar, k)) {
+                if (typeof global['\$'][k] === 'undefined' || k === 'type' || k === 'dateFormat' || k === 'formatDate' || k === 'extend') {
+                  global['\$'][k] = savedDollar[k];
+                }
+              }
+            }
+          }
+
+          global.request = global.fetch;
+          global.toast = function(msg) { sendMessage('__native_toast', String(msg)); };
+          global.showLoading = function(text) { sendMessage('__native_showLoading', String(text || '')); };
+          global.hideLoading = function() { sendMessage('__native_hideLoading', ''); };
+
+          var storage0 = {
+            getMyVar: function(key, def) { return global.getMyVar(key, def); },
+            putMyVar: function(key, val) { return global.putMyVar(key, val); },
+            clearMyVar: function(key) { return global.clearMyVar(key); },
+            getItem: function(key, def) { return global.getMyVar(key, def); },
+            setItem: function(key, val) { return global.putMyVar(key, val); },
+            clearItem: function(key) { return global.clearMyVar(key); },
+            deleteItem: function(key) { return global.clearMyVar(key); },
+            get: function(key, def) { return global.getMyVar(key, def); },
+            put: function(key, val) { return global.putMyVar(key, val); }
+          };
+          global.storage0 = storage0;
+          global.storage = storage0;
+
+          global.getCryptoJS = function() { return "/* ready */"; };
+          window.getCryptoJS = global.getCryptoJS;
+          if (typeof CryptoJS !== 'undefined') {
+            global.CryptoJS = CryptoJS;
+            window.CryptoJS = CryptoJS;
+          }
+        })();
+      ''');
+
+      // 3. 注入专用模块垫片
+      jsRuntime.evaluate(HikerDslBuilder.getJsDslShim());
+      jsRuntime.evaluate(HikerDomBridge.getJsDomShim());
+      jsRuntime.evaluate(HikerCryptoBridge.getJsCryptoShim());
+      jsRuntime.evaluate(HikerJsShims.getCookieAndFetchEnvelopeShim());
+    }
+  }
+}

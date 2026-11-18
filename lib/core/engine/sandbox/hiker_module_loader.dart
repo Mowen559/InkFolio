@@ -1,0 +1,519 @@
+import 'dart:convert';
+import 'package:flutter/foundation.dart';
+import 'package:flutter_js/flutter_js.dart';
+
+/// 海阔视界模块加载器与动态求值中枢 (HikerModuleLoader)
+///
+/// 专职负责：
+/// 1. 挂载 $.require / require 通用模块加载机制（CommonJS, Proxy 弹性代理兜底）；
+/// 2. 挂载 evalPrivateJS 私钥矩阵动态解密执行机制；
+/// 3. 挂载 $.extend, $.setLib, $.setRoot 核心工具函数；
+/// 4. 彻底防止循环依赖递归栈溢出。
+class HikerModuleLoader {
+  /// 注入模块加载器脚本至 QuickJS 运行时
+  static void inject(
+    JavascriptRuntime jsRuntime, {
+    required Map<String, String> subPages,
+    required Map<String, dynamic> rawPages,
+    required List<String> evalPrivateKeys,
+  }) {
+    final subPagesJson = _sanitizeJsonForJs(jsonEncode(subPages));
+    final rawPagesJson = _sanitizeJsonForJs(jsonEncode(rawPages));
+    final dynamicVaultKeysJson = jsonEncode(evalPrivateKeys);
+
+    final moduleLoaderScript = '''
+      var global = (typeof globalThis !== 'undefined') ? globalThis : (typeof global !== 'undefined' ? global : this);
+      var \$ = (global && global.\$) ? global.\$ : {};
+
+      global.getSecret = global.getSecret || function(serviceName) {
+        try {
+          var str = sendMessage('__native_getSecret', String(serviceName || ''));
+          return (str && typeof str === 'string') ? JSON.parse(str) : {};
+        } catch(e) {
+          return {};
+        }
+      };
+      \$.getSecret = global.getSecret;
+
+      global.evalPrivateJS = global.evalPrivateJS || function(encrypted) {
+        if (!encrypted || typeof encrypted !== 'string') return null;
+
+        var vaultKeys = $dynamicVaultKeysJson || [];
+        var candidateKeys = [
+          typeof getVar === 'function' ? getVar('PRIVATE_JS_KEY') : null,
+          typeof getItem === 'function' ? getItem('PRIVATE_JS_KEY') : null,
+          (typeof MY_RULE !== 'undefined' && MY_RULE) ? MY_RULE.privateKey : null,
+          (typeof KEYS !== 'undefined' && KEYS) ? KEYS : (global.KEYS || null),
+          global.__lastSuccessfulEvalPrivateKey
+        ].concat(vaultKeys).concat([
+          'hk6666666109', '1234567890kkkk', 'Juyue', 'SrcJu', 'Juying2',
+          'Jujiexi', 'Jujiexi2', 'findItems', 'expandSearch', '1234567890123456',
+          'fysys', 'hikerview', 'HikerView', 'daozhang', 'DaoZhang', 'haijiao',
+          'yfree', 'dy2020', 'hdy', 'hiker', 'hiker666', 'hiker888',
+          '1234567890', '123456', '88888888', '66666666', '0000000000000000'
+        ]);
+
+        var seenKeys = {};
+        var decryptedSource = null;
+
+        for (var i = 0; i < candidateKeys.length; i++) {
+          var k = candidateKeys[i];
+          if (typeof k !== 'string' || !k.trim() || seenKeys[k]) continue;
+          seenKeys[k] = true;
+
+          try {
+            var source = global.aesDecode(k, encrypted);
+            if (source && typeof source === 'string' && source.length > 0) {
+              if (/[\\u4e00-\\u9fa5a-zA-Z0-9_\$]/.test(source) && !/[\\u0000-\\u0008\\u000b\\u000c\\u000e-\\u001f]/.test(source.slice(0, 50))) {
+                decryptedSource = source;
+                global.__lastSuccessfulEvalPrivateKey = k;
+                break;
+              }
+            }
+          } catch (_) {}
+        }
+
+        if (!decryptedSource) return null;
+
+        var srcToEval = String(decryptedSource);
+        var trimmedSrc = srcToEval.trim();
+        if (trimmedSrc.indexOf('js:') === 0) {
+          srcToEval = trimmedSrc.substring(3);
+        }
+
+        srcToEval = srcToEval.replace(/(^|[;\\r\\n])(\\s*)(?:const|let)\\s+([A-Za-z_\\\$][A-Za-z0-9_\\\$]*)\\s*=/g, function(m, p1, p2, varName) {
+          return p1 + p2 + 'var ' + varName + ' = global.' + varName + ' = ';
+        });
+
+        return eval.call(global, srcToEval);
+      };
+
+      \$.evalPrivateJS = global.evalPrivateJS;
+      \$.aesEncode = global.aesEncode;
+      \$.aesDecode = global.aesDecode;
+
+      global.__subPages = $subPagesJson;
+      global.__rawPagesMap = $rawPagesJson;
+      global.__moduleCache = {};
+
+      var _requireDepth = 0;
+
+      global.require = function(path, options) {
+        if (!path) return function() { return []; };
+
+        var pathStr = String(path || '');
+        if (pathStr === 'hiker://assets/crypto-java.js' && global.CryptoUtil) {
+          return global.CryptoUtil;
+        }
+        var cleanPath = pathStr;
+        var targetRuleTitle = '';
+        var urlParams = {};
+
+        if (pathStr.indexOf('hiker://page/') === 0) {
+          var pagePart = pathStr.substring(13);
+          var qIdx = pagePart.indexOf('?');
+          if (qIdx !== -1) {
+            cleanPath = pagePart.substring(0, qIdx);
+            var qStr = pagePart.substring(qIdx + 1);
+            var pairs = qStr.split('&');
+            for (var pi = 0; pi < pairs.length; pi++) {
+              var pair = pairs[pi].split('=');
+              if (pair.length >= 2) {
+                try {
+                  var k = decodeURIComponent(pair[0]);
+                  var v = decodeURIComponent(pair.slice(1).join('='));
+                  urlParams[k] = v;
+                  if (k === 'rule') targetRuleTitle = v;
+                } catch(_) {}
+              }
+            }
+          } else {
+            cleanPath = pagePart;
+          }
+        } else {
+          var normalQIdx = pathStr.indexOf('?');
+          if (normalQIdx !== -1) {
+            cleanPath = pathStr.substring(0, normalQIdx);
+          }
+        }
+
+        var cacheKey = targetRuleTitle ? (targetRuleTitle + '@' + cleanPath) : cleanPath;
+
+        if (global.__moduleCache[cacheKey]) {
+          var _cached = global.__moduleCache[cacheKey];
+          if (_cached && typeof _cached === 'object') {
+            if (Object.keys(_cached).length === 0 && typeof _cached.home !== 'function') {
+              return _createDummyModule();
+            }
+          }
+          return _cached;
+        }
+
+        if (_requireDepth > 35) {
+          log('[Watchdog] require 递归调用深度超限: ' + cleanPath);
+          return function() { return []; };
+        }
+
+        _requireDepth++;
+
+        try {
+          function _createDummyModule() {
+            var dummy = function() { return []; };
+            dummy.home = function() { return []; };
+            dummy.search = function() { return []; };
+            dummy.latestvideo = function() { return []; };
+            dummy.findvideo = function() { return []; };
+            dummy.cate = function() { return []; };
+            dummy.microvod = function() { return []; };
+            dummy.music = function() { return []; };
+            dummy.live = function() { return []; };
+            dummy.update = function() { return []; };
+            dummy.rule = function() { return ''; };
+            dummy.lazyRule = function() { return ''; };
+            dummy.detail = function() { return []; };
+            dummy.recommend = function() { return []; };
+            dummy.videoerji = function() { return []; };
+            dummy.isauthor = function() { return true; };
+            if (typeof Proxy !== 'undefined') {
+              try {
+                return new Proxy(dummy, {
+                  get: function(target, prop) {
+                    if (prop in target) return target[prop];
+                    return function() { return []; };
+                  },
+                  apply: function(target, thisArg, argArray) {
+                    return [];
+                  }
+                });
+              } catch (_) {}
+            }
+            return dummy;
+          }
+
+          function _evalModuleSource(rawCode, cacheKey, modOptions, label) {
+            var code = String(rawCode || '').trim();
+            if (code.indexOf('js:') === 0) {
+              code = code.substring(3).trim();
+            }
+            var initialExports = {};
+            var module = { exports: initialExports };
+            global.__moduleCache[cacheKey] = _createDummyModule();
+            var prevExports = \$.exports;
+            \$.exports = module.exports;
+            var prevImportParam = \$.importParam;
+            \$.importParam = (modOptions && typeof modOptions === "object") ? modOptions : {};
+
+            var prevGlobalModule = global.module;
+            var prevGlobalExports = global.exports;
+            global.module = module;
+            global.exports = module.exports;
+
+            var hasExportsKeyword = /(?:^|[^A-Za-z0-9_.\\\$])(?:\\\$|module)\\s*\\.\\s*exports\\b/.test(code);
+            var evaluatedRes;
+            try {
+              if (hasExportsKeyword) {
+                evaluatedRes = eval.call(global, "(function(module, exports, \$){\\n" + code + "\\n}).call(global, global.module, global.module.exports, global.\$);");
+              } else {
+                evaluatedRes = eval.call(global, code);
+              }
+            } catch(e) {
+              try {
+                if (hasExportsKeyword) {
+                  evaluatedRes = eval.call(global, code);
+                } else {
+                  evaluatedRes = eval.call(global, "(function(module, exports, \$){\\n" + code + "\\n}).call(global, global.module, global.module.exports, global.\$);");
+                }
+              } catch(e2) {
+                log((label || 'module') + ' eval error [' + cacheKey + ']: ' + (e2 && e2.stack ? (String(e2) + '\\n' + e2.stack) : String(e2)));
+              }
+            } finally {
+              if (prevGlobalModule !== undefined) global.module = prevGlobalModule; else delete global.module;
+              if (prevGlobalExports !== undefined) global.exports = prevGlobalExports; else delete global.exports;
+            }
+
+            var res = undefined;
+            if (typeof module.exports === 'function') {
+              res = module.exports;
+            } else if (typeof \$.exports === 'function') {
+              res = \$.exports;
+            } else if (module.exports && typeof module.exports === 'object' && Object.keys(module.exports).length > 0) {
+              res = module.exports;
+            } else if (\$.exports && typeof \$.exports === 'object' && Object.keys(\$.exports).length > 0) {
+              res = \$.exports;
+            } else if (evaluatedRes !== undefined && evaluatedRes !== null && evaluatedRes !== '') {
+              res = evaluatedRes;
+            } else {
+              res = _createDummyModule();
+            }
+
+            if (!res || (typeof res === 'object' && Object.keys(res).length === 0)) {
+              res = _createDummyModule();
+            } else if (typeof Proxy !== 'undefined') {
+              try {
+                var dummyFallback = _createDummyModule();
+                var targetObj = (typeof res === 'function' || (typeof res === 'object' && res !== null)) ? res : dummyFallback;
+                if (targetObj && typeof targetObj === 'object') {
+                  if (typeof targetObj.post === 'function' && !targetObj.__postGuarded) {
+                    var rawPost = targetObj.post;
+                    targetObj.__postGuarded = true;
+                    targetObj.post = function(url, request_key) {
+                      try {
+                        var postRes = rawPost.apply(this, arguments);
+                        if (postRes !== undefined && postRes !== null) return postRes;
+                      } catch (postErr) {
+                        log('[Module Guard] post error on ' + url + ': ' + postErr);
+                      }
+                      return Object.assign([], { token: '', app_user_id: '', list: [], names: [], urls: [] });
+                    };
+                  }
+                }
+                var isCallable = typeof targetObj === 'function';
+                var proxyHandler = {
+                  get: function(target, prop) {
+                    var original = target[prop];
+                    if (typeof original === 'function') {
+                      return function() {
+                        if (prop !== 'host_url' && prop !== 'post' && !target.__isAutoHealing && !target.__autoHealed && typeof target.host_url === 'function' && !global.getItem('host', '')) {
+                          try {
+                            target.__isAutoHealing = true;
+                            target.__autoHealed = true;
+                            target.host_url();
+                          } catch (hErr) {
+                            log('[Module AutoHeal] method host_url error: ' + hErr);
+                          } finally {
+                            target.__isAutoHealing = false;
+                          }
+                        }
+                        if (target.d && Array.isArray(target.d) && (global.MY_PAGE === 1 || global.MY_PAGE === '1')) {
+                          target.d.length = 0;
+                        }
+                        if (target.d_ && Array.isArray(target.d_) && (global.MY_PAGE === 1 || global.MY_PAGE === '1')) {
+                          target.d_.length = 0;
+                        }
+                        try {
+                          return original.apply(target, arguments);
+                        } catch (execErr) {
+                          log('[Module Guard] Method ' + String(prop) + ' execution exception: ' + execErr);
+                          if (typeof global.deleteItem === 'function') {
+                            try { global.deleteItem('loading_'); } catch (_) {}
+                          }
+                          var fallbackItems = (target.d && Array.isArray(target.d)) ? target.d : [];
+                          if (typeof global.setResult === 'function') {
+                            try { global.setResult(fallbackItems); } catch (_) {}
+                          }
+                          return fallbackItems;
+                        }
+                      };
+                    }
+                    if (prop in target) return original;
+                    if (typeof prop === 'string' && (prop === 'home' || prop === 'search' || prop === 'latestvideo' || prop === 'findvideo' || prop === 'cate' || prop === 'microvod' || prop === 'music' || prop === 'live' || prop === 'update' || prop === 'novelerji' || prop === 'rule' || prop === 'lazyRule' || prop === 'isauthor' || prop === 'detail' || prop === 'recommend' || prop === 'videoerji')) {
+                      return dummyFallback[prop] || function() { return []; };
+                    }
+                    return target[prop];
+                  }
+                };
+                if (isCallable) {
+                  proxyHandler.apply = function(target, thisArg, argArray) {
+                    if (typeof target === 'function') return Reflect.apply(target, thisArg, argArray);
+                    if (target && typeof target.home === 'function') return target.home.apply(target, argArray);
+                    return [];
+                  };
+                }
+                res = new Proxy(targetObj, proxyHandler);
+              } catch (_) {}
+            }
+
+            \$.exports = prevExports;
+            \$.importParam = prevImportParam;
+            global.__moduleCache[cacheKey] = res;
+
+            if (res && typeof res === 'object') {
+              for (var k in res) {
+                if (res.hasOwnProperty(k) && typeof global[k] === 'undefined') {
+                  if (k === 'home' || k === 'search' || k === 'detail' || k === 'er' || k === 'sdetail' || k === 'searchFind') continue;
+                  global[k] = res[k];
+                }
+              }
+            }
+            return res;
+          }
+
+          var mergedOptions = Object.assign({}, urlParams, (options && typeof options === "object") ? options : {});
+
+          if ((!targetRuleTitle || targetRuleTitle === MY_RULE.title) && global.__subPages && global.__subPages[cleanPath]) {
+            return _evalModuleSource(global.__subPages[cleanPath], cacheKey, mergedOptions, 'subPage');
+          }
+
+          try {
+            var crossCode = sendMessage('__native_getPageByRuleAndPath', JSON.stringify({
+              rule: targetRuleTitle || '',
+              path: cleanPath
+            }));
+            if (crossCode && typeof crossCode === 'string' && crossCode.trim().length > 0) {
+              return _evalModuleSource(crossCode, cacheKey, mergedOptions, 'crossRuleOrBuiltin');
+            }
+          } catch (crossErr) {
+            log('跨规则/内置元模板加载异常 [' + (targetRuleTitle || 'default') + '@' + cleanPath + ']: ' + crossErr);
+          }
+
+          if (pathStr.indexOf('hiker://files/') === 0 || pathStr.indexOf('file://') === 0) {
+            try {
+              var localRaw = typeof global.readFile === 'function' ? global.readFile(pathStr) : '';
+              var localCode = (localRaw !== null && localRaw !== undefined) ? String(localRaw) : '';
+              var isBadHtml = localCode.indexOf('<!DOCTYPE') !== -1 ||
+                              localCode.indexOf('<html') !== -1 ||
+                              localCode.indexOf('404: Not Found') !== -1 ||
+                              localCode.indexOf('403 Forbidden') !== -1;
+
+              if ((localCode.trim().length === 0 || isBadHtml) &&
+                  !global.__preRuleMissingFileRetried &&
+                  typeof global.__preRuleSource === 'string' &&
+                  global.__preRuleSource.trim().length > 0) {
+
+                if (isBadHtml && typeof global.writeFile === 'function') {
+                  global.writeFile(pathStr, '');
+                }
+                global.__preRuleMissingFileRetried = true;
+                log('require local file missing, triggering preRule self-heal retry: ' + pathStr);
+                var origGetItem = global.getItem;
+                try {
+                  if (typeof origGetItem === 'function') {
+                    global.getItem = function(k, def) {
+                      if (k === 'time' || k === 'updateTime' || k === 'lastUpdate') return '0';
+                      return origGetItem.apply(global, arguments);
+                    };
+                  }
+                  (0, eval)(global.__preRuleSource);
+                } catch (preRetryErr) {
+                  log('preRule self-heal retry error: ' + preRetryErr);
+                } finally {
+                  if (typeof origGetItem === 'function') global.getItem = origGetItem;
+                }
+                var retryRaw = typeof global.readFile === 'function' ? global.readFile(pathStr) : '';
+                localCode = (retryRaw !== null && retryRaw !== undefined) ? String(retryRaw) : '';
+              }
+
+              if (localCode.trim().length > 0) {
+                return _evalModuleSource(localCode, cleanPath, options, 'localFile');
+              } else {
+                log('require local file empty or missing: ' + pathStr);
+              }
+            } catch(le) {
+              log('require local file error: ' + le);
+            }
+          }
+
+          if (pathStr.indexOf('http://') === 0 || pathStr.indexOf('https://') === 0) {
+            try {
+              var netRaw = global.fetch(path);
+              var netCode = (netRaw !== null && netRaw !== undefined) ? String(netRaw) : '';
+              if (netCode.trim().length > 0) {
+                return _evalModuleSource(netCode, cleanPath, options, 'network');
+              }
+            } catch(e) {
+              log('require network error: ' + e);
+            }
+          }
+
+          return _createDummyModule();
+        } finally {
+          _requireDepth--;
+        }
+      };
+
+      \$.require = global.require;
+      global.\$.require = global.require;
+
+      global.rc = global.requireCache = function(url, time) {
+        return global.require(url);
+      };
+      \$.rc = \$.requireCache = global.rc;
+      global.\$.rc = global.rc;
+      global.\$.requireCache = global.rc;
+
+      var _rootUrlPath = '';
+      \$.setRoot = function(val) {
+        _rootUrlPath = String(val || '');
+        if (_rootUrlPath && !_rootUrlPath.endsWith('/')) _rootUrlPath += '/';
+        return _rootUrlPath;
+      };
+      global.\$.setRoot = \$.setRoot;
+      \$.getRoot = function() { return _rootUrlPath; };
+      global.\$.getRoot = \$.getRoot;
+
+      \$.setLib = function(obj) {
+        if (obj && typeof obj === 'object') {
+          global.config = global.config || {};
+          global.config.lib = Object.assign(global.config.lib || {}, obj);
+          \$.config = global.config;
+          global.\$.config = global.config;
+        }
+      };
+      global.\$.setLib = \$.setLib;
+
+      var _extFn = (global.\$ && global.\$.extend) || global.extend || (typeof hikerExtend !== 'undefined' ? hikerExtend : undefined);
+      if (!_extFn) {
+        _extFn = function() {
+          var target = arguments[0] || {};
+          var deep = false;
+          var i = 1;
+          if (typeof target === 'boolean') {
+            deep = target;
+            target = arguments[1] || {};
+            i = 2;
+          }
+          if (i === arguments.length) {
+            target = (typeof global !== 'undefined' && global['\$']) ? global['\$'] : (this || {});
+            i--;
+          }
+          var isObject = function(item) {
+            return item && typeof item === 'object' && !Array.isArray(item);
+          };
+          for (; i < arguments.length; i++) {
+            var source = arguments[i];
+            if (!source) continue;
+            for (var key in source) {
+              if (Object.prototype.hasOwnProperty.call(source, key)) {
+                if (deep && isObject(source[key])) {
+                  if (!target[key] || typeof target[key] !== 'object') {
+                    target[key] = Array.isArray(source[key]) ? [] : {};
+                  }
+                  _extFn(true, target[key], source[key]);
+                } else if (source[key] !== undefined) {
+                  target[key] = source[key];
+                }
+              }
+            }
+          }
+          return target;
+        };
+      }
+      \$.extend = _extFn;
+      global.\$.extend = _extFn;
+
+      if (global.\$ && global.\$.type) \$.type = global.\$.type;
+      if (global.\$ && global.\$.dateFormat) {
+        \$.dateFormat = global.\$.dateFormat;
+        \$.formatDate = global.\$.dateFormat;
+        global.dateFormat = global.\$.dateFormat;
+      }
+
+      global.\$\$\$ = global.\$;
+      window.\$ = global.\$;
+      window.\$\$\$ = global.\$;
+    ''';
+
+    final evalRet = jsRuntime.evaluate(moduleLoaderScript);
+    if (evalRet.isError) {
+      debugPrint('[HikerModuleLoader] _injectModuleLoader ERROR: ${evalRet.stringResult}');
+    }
+  }
+
+  static String _sanitizeJsonForJs(String jsonStr) {
+    return jsonStr
+        .replaceAll(r'\', r'\\')
+        .replaceAll('\u2028', r'\u2028')
+        .replaceAll('\u2029', r'\u2029')
+        .replaceAll('"', r'\"');
+  }
+}
