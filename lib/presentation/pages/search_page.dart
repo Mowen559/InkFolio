@@ -11,6 +11,12 @@ import '../../core/database/app_database.dart';
 import '../../core/device/device_profile.dart';
 import '../../core/network/http_client.dart';
 import '../components/col_type_resolver.dart';
+import 'search/search_scope.dart';
+import 'search/search_scope_selector_dialog.dart';
+import 'search/search_rule_filter_bar.dart';
+import 'search/search_history_view.dart';
+
+export 'search/search_scope.dart';
 
 /// 移动端与 PC/TV 端海阔原生级多源聚合搜索中心 (Group Search Engine)
 /// 100% 对齐海阔 Android 原生架构：
@@ -18,74 +24,6 @@ import '../components/col_type_resolver.dart';
 /// 2. 【搜索足迹历史持久化】：本地 SQLite 严格记录历史搜索词，支持点击直搜与一键清空；
 /// 3. 【实时搜索联想词建议】：键入即时呈现百度联想热搜词；
 /// 4. 【全自适应 60 栅格卡片流】：与首页同构支持电影海报、方卡、文字等全 ColType 解析。
-/// 搜索范围类型枚举
-enum SearchScopeType {
-  all, // 全网多源聚合
-  group, // 整个分组的小程序聚合 (影视/小说/漫画/听书/工具/自定义分组)
-  single, // 单个小程序规则独占搜索
-}
-
-/// 搜索范围封装实体 (支持全网、按分组聚合、按单小程序独占搜索)
-class SearchScope {
-  final SearchScopeType type;
-  final String? groupName;
-  final HikerRule? rule;
-
-  const SearchScope._({required this.type, this.groupName, this.rule});
-
-  factory SearchScope.all() => const SearchScope._(type: SearchScopeType.all);
-  factory SearchScope.group(String group) => SearchScope._(type: SearchScopeType.group, groupName: group);
-  factory SearchScope.single(HikerRule rule) => SearchScope._(type: SearchScopeType.single, rule: rule);
-
-  String get label {
-    switch (type) {
-      case SearchScopeType.all:
-        return '全网聚合';
-      case SearchScopeType.group:
-        return '${groupName ?? '默认'}组';
-      case SearchScopeType.single:
-        final t = rule?.title ?? '单小程序';
-        return t.length > 5 ? '${t.substring(0, 4)}..' : t;
-    }
-  }
-
-  String get shortLabel {
-    switch (type) {
-      case SearchScopeType.all:
-        return '全网';
-      case SearchScopeType.group:
-        final g = groupName ?? '默认';
-        return g.length > 3 ? '${g.substring(0, 2)}..' : g;
-      case SearchScopeType.single:
-        final t = rule?.title ?? '单源';
-        return t.length > 3 ? '${t.substring(0, 2)}..' : t;
-    }
-  }
-
-  IconData get icon {
-    switch (type) {
-      case SearchScopeType.all:
-        return Icons.all_inclusive_rounded;
-      case SearchScopeType.group:
-        return Icons.folder_special_outlined;
-      case SearchScopeType.single:
-        return Icons.extension_outlined;
-    }
-  }
-
-  @override
-  bool operator ==(Object other) {
-    if (identical(this, other)) return true;
-    return other is SearchScope &&
-        other.type == type &&
-        other.groupName == groupName &&
-        other.rule?.id == rule?.id;
-  }
-
-  @override
-  int get hashCode => Object.hash(type, groupName, rule?.id);
-}
-
 class SearchPage extends StatefulWidget {
   final HikerRule? rule;
   final String? initialKeyword;
@@ -138,49 +76,6 @@ class _SearchPageState extends State<SearchPage> {
   final Map<RuleItem, HikerRule> _itemRuleMap = HashMap<RuleItem, HikerRule>.identity();
   bool _isSearching = false;
   String _lastInputText = '';
-  int _selectedRankCategoryIndex = 0;
-
-  static const List<Map<String, dynamic>> _rankCategories = [
-    {
-      'title': '热播影视榜',
-      'icon': Icons.movie_filter_rounded,
-      'color': Colors.redAccent,
-      'items': [
-        {'title': '流浪地球 2', 'sub': '4K杜比 · 50岁以上出列', 'hot': '985万热度', 'tag': '科幻巨制', 'score': '9.3'},
-        {'title': '繁花', 'sub': '王家卫执导 · 黄河路风云', 'hot': '942万热度', 'tag': '年代传奇', 'score': '9.2'},
-        {'title': '沙丘 2', 'sub': 'IMAX全景声 · 厄拉科斯救世主', 'hot': '910万热度', 'tag': '史诗科幻', 'score': '9.0'},
-        {'title': '奥本海默', 'sub': '诺兰执导 · 盗火者的宿命', 'hot': '886万热度', 'tag': '传记历史', 'score': '9.1'},
-        {'title': '庆余年 第二季', 'sub': '范闲京都朝堂绝境破局', 'hot': '865万热度', 'tag': '权谋古装', 'score': '8.8'},
-        {'title': '周处除三害', 'sub': '阮经天主演 · 硬核动作', 'hot': '820万热度', 'tag': '犯罪动作', 'score': '8.7'},
-      ],
-    },
-    {
-      'title': '高分动漫榜',
-      'icon': Icons.animation_rounded,
-      'color': Colors.deepOrangeAccent,
-      'items': [
-        {'title': '咒术回战 第二季', 'sub': '涩谷事变篇 · 巅峰对决', 'hot': '960万热度', 'tag': '热血奇幻', 'score': '9.4'},
-        {'title': '葬送的芙莉莲', 'sub': '长寿精灵旅途与记忆诗篇', 'hot': '935万热度', 'tag': '治愈神作', 'score': '9.6'},
-        {'title': '进击的巨人 最终季', 'sub': '完结篇后篇 · 自由的代价', 'hot': '918万热度', 'tag': '热血史诗', 'score': '9.8'},
-        {'title': '鬼灭之刃 柱训练篇', 'sub': '九柱集结 · 迎战无限城', 'hot': '890万热度', 'tag': '燃爆热血', 'score': '9.2'},
-        {'title': '间谍过家家 代号白', 'sub': '阿尼亚全家大冒险', 'hot': '850万热度', 'tag': '日常搞笑', 'score': '8.8'},
-        {'title': '铃芽之旅', 'sub': '新海诚灾难与救赎三部曲', 'hot': '830万热度', 'tag': '奇幻冒险', 'score': '9.0'},
-      ],
-    },
-    {
-      'title': '神作美剧榜',
-      'icon': Icons.tv_rounded,
-      'color': Colors.indigoAccent,
-      'items': [
-        {'title': '绝命毒师', 'sub': '高智商化学老师犯罪神剧', 'hot': '972万热度', 'tag': '高分必看', 'score': '9.6'},
-        {'title': '权力的游戏', 'sub': '维斯特洛大陆凛冬将至', 'hot': '940万热度', 'tag': '奇幻史诗', 'score': '9.3'},
-        {'title': '漫长的季节', 'sub': '辛爽执导 · 东北往事回响', 'hot': '925万热度', 'tag': '生活悬疑', 'score': '9.4'},
-        {'title': '怪奇物语', 'sub': '霍金斯小镇逆世界冒险', 'hot': '895万热度', 'tag': '复古科幻', 'score': '9.2'},
-        {'title': '黑镜', 'sub': '科技寓言与人性深度剖析', 'hot': '870万热度', 'tag': '脑洞惊悚', 'score': '9.4'},
-        {'title': '三体', 'sub': '不要回答 · 宇宙级文明对决', 'hot': '840万热度', 'tag': '硬核科幻', 'score': '8.9'},
-      ],
-    },
-  ];
 
   @override
   void initState() {
@@ -451,122 +346,12 @@ class _SearchPageState extends State<SearchPage> {
 
   /// 弹出搜索范围与模式选择器 (全网聚合 vs 整个分组 vs 单个小程序)
   Future<void> _showScopeSelectorDialog() async {
-    await showModalBottomSheet(
+    await SearchScopeSelectorDialog.show(
       context: context,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-      ),
-      builder: (ctx) {
-        return SafeArea(
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(18, 16, 18, 20),
-            child: SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Row(
-                    children: [
-                      Container(
-                        padding: const EdgeInsets.all(8),
-                        decoration: BoxDecoration(
-                          color: Theme.of(context).colorScheme.primary.withOpacity(0.1),
-                          borderRadius: BorderRadius.circular(10),
-                        ),
-                        child: Icon(Icons.tune_rounded, color: Theme.of(context).colorScheme.primary),
-                      ),
-                      const SizedBox(width: 12),
-                      const Text(
-                        '选择搜索范围与模式',
-                        style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 16),
-
-                  // 1. 全网多源聚合模式
-                  _buildScopeOptionTile(
-                    title: '全网多源聚合搜索',
-                    subtitle: '并发检索全库所有可用小程序规则 (共 ${_availableRules.length} 个)',
-                    icon: Icons.all_inclusive_rounded,
-                    isSelected: _currentScope.type == SearchScopeType.all,
-                    onTap: () {
-                      Navigator.of(ctx).pop();
-                      _switchScope(SearchScope.all());
-                    },
-                  ),
-                  const SizedBox(height: 14),
-
-                  // 2. 按整个分组聚合搜索 (对齐 PC 端标准分组体系与自定义分组)
-                  Text(
-                    '按整个分组的小程序搜索：',
-                    style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: Theme.of(context).hintColor),
-                  ),
-                  const SizedBox(height: 8),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    children: _availableGroups.map((group) {
-                      final groupRules = _availableRules.where((r) {
-                        final g = (r.group ?? '').trim();
-                        return (g.isEmpty ? '默认' : g) == group;
-                      }).toList();
-                      final isSelected = _currentScope.type == SearchScopeType.group && _currentScope.groupName == group;
-
-                      return ChoiceChip(
-                        avatar: Icon(
-                          isSelected ? Icons.check_circle_rounded : Icons.folder_special_outlined,
-                          size: 16,
-                          color: isSelected ? Colors.white : Theme.of(context).colorScheme.primary,
-                        ),
-                        label: Text('$group (${groupRules.length})'),
-                        selected: isSelected,
-                        onSelected: (selected) {
-                          if (selected) {
-                            Navigator.of(ctx).pop();
-                            _switchScope(SearchScope.group(group));
-                          }
-                        },
-                      );
-                    }).toList(),
-                  ),
-                  const SizedBox(height: 14),
-
-                  // 3. 按单个小程序搜索
-                  Text(
-                    '按单个小程序规则搜索：',
-                    style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: Theme.of(context).hintColor),
-                  ),
-                  const SizedBox(height: 8),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    children: _availableRules.map((rule) {
-                      final isSelected = _currentScope.type == SearchScopeType.single && _currentScope.rule?.id == rule.id;
-
-                      return ChoiceChip(
-                        avatar: Icon(
-                          isSelected ? Icons.check_circle_rounded : Icons.extension_outlined,
-                          size: 15,
-                          color: isSelected ? Colors.white : Theme.of(context).colorScheme.primary,
-                        ),
-                        label: Text(rule.title),
-                        selected: isSelected,
-                        onSelected: (selected) {
-                          if (selected) {
-                            Navigator.of(ctx).pop();
-                            _switchScope(SearchScope.single(rule));
-                          }
-                        },
-                      );
-                    }).toList(),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        );
-      },
+      currentScope: _currentScope,
+      availableRules: _availableRules,
+      availableGroups: _availableGroups,
+      onScopeSelected: _switchScope,
     );
   }
 
@@ -580,58 +365,6 @@ class _SearchPageState extends State<SearchPage> {
     if (currentText.isNotEmpty) {
       _performSearch(currentText);
     }
-  }
-
-  Widget _buildScopeOptionTile({
-    required String title,
-    required String subtitle,
-    required IconData icon,
-    required bool isSelected,
-    required VoidCallback onTap,
-  }) {
-    final theme = Theme.of(context);
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(12),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-        decoration: BoxDecoration(
-          color: isSelected
-              ? theme.colorScheme.primary.withOpacity(0.08)
-              : theme.colorScheme.surfaceVariant.withOpacity(0.3),
-          borderRadius: BorderRadius.circular(12),
-          border: Border.all(
-            color: isSelected ? theme.colorScheme.primary : theme.dividerColor.withOpacity(0.1),
-            width: isSelected ? 1.5 : 0.8,
-          ),
-        ),
-        child: Row(
-          children: [
-            Icon(icon, color: isSelected ? theme.colorScheme.primary : theme.hintColor, size: 22),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    title,
-                    style: TextStyle(
-                      fontWeight: isSelected ? FontWeight.bold : FontWeight.w600,
-                      fontSize: 14,
-                      color: isSelected ? theme.colorScheme.primary : null,
-                    ),
-                  ),
-                  const SizedBox(height: 2),
-                  Text(subtitle, style: TextStyle(fontSize: 11.5, color: theme.hintColor)),
-                ],
-              ),
-            ),
-            if (isSelected)
-              Icon(Icons.check_circle_rounded, color: theme.colorScheme.primary, size: 20),
-          ],
-        ),
-      ),
-    );
   }
 
   @override
@@ -660,8 +393,8 @@ class _SearchPageState extends State<SearchPage> {
             margin: EdgeInsets.only(left: canPop ? 0 : 14, right: 8),
             decoration: BoxDecoration(
               color: isDark
-                  ? theme.colorScheme.surfaceVariant.withOpacity(0.35)
-                  : theme.colorScheme.surfaceVariant.withOpacity(0.65),
+                  ? theme.colorScheme.surfaceContainerHighest.withOpacity(0.35)
+                  : theme.colorScheme.surfaceContainerHighest.withOpacity(0.65),
               borderRadius: BorderRadius.circular(20),
               border: Border.all(
                 color: isDark ? Colors.white.withOpacity(0.08) : Colors.black.withOpacity(0.06),
@@ -728,18 +461,22 @@ class _SearchPageState extends State<SearchPage> {
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   // 1. 搜索触发区：点击执行搜索
-                  InkWell(
-                    onTap: () => _performSearch(_searchController.text),
-                    borderRadius: const BorderRadius.horizontal(left: Radius.circular(18)),
-                    child: Padding(
+                  FilledButton(
+                    style: FilledButton.styleFrom(
                       padding: const EdgeInsets.symmetric(horizontal: 11),
-                      child: Text(
-                        '搜索',
-                        style: TextStyle(
-                          fontSize: 13,
-                          fontWeight: FontWeight.bold,
-                          color: theme.colorScheme.onPrimary,
-                        ),
+                      shape: const RoundedRectangleBorder(
+                        borderRadius: BorderRadius.horizontal(left: Radius.circular(18)),
+                      ),
+                      minimumSize: const Size(0, 36),
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    ),
+                    onPressed: () => _performSearch(_searchController.text),
+                    child: Text(
+                      '搜索',
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.bold,
+                        color: theme.colorScheme.onPrimary,
                       ),
                     ),
                   ),
@@ -801,7 +538,16 @@ class _SearchPageState extends State<SearchPage> {
             child: Column(
               children: [
                 // 1. 规则筛选标签栏 (当前范围聚合 vs 组内各个小程序)
-                if (_availableRules.isNotEmpty) _buildRuleFilterBar(theme, isDark),
+                if (_currentScope.type != SearchScopeType.single)
+                  SearchRuleFilterBar(
+                    currentScope: _currentScope,
+                    scopeRules: _getScopeRules(_currentScope),
+                    activeViewingRule: _activeViewingRule,
+                    ruleResultsMap: _ruleResultsMap,
+                    onSelectAll: () => setState(() => _activeViewingRule = null),
+                    onSelectRule: (r) => setState(() => _activeViewingRule = r),
+                    onLongPressRule: (r) => _switchScope(SearchScope.single(r)),
+                  ),
 
                 // 2. 搜索中状态 / 搜索结果 / 默认历史与推荐
                 Expanded(
@@ -809,7 +555,21 @@ class _SearchPageState extends State<SearchPage> {
                       ? _buildSearchingState(theme)
                       : displayItems.isNotEmpty
                           ? _buildResultsGrid(displayItems, isTv, isExpanded)
-                          : _buildHistoryAndRecommendations(theme, isDark),
+                          : SearchHistoryView(
+                              historyKeywords: _historyKeywords,
+                              onSelectKeyword: (kw) {
+                                _searchController.text = kw;
+                                _performSearch(kw);
+                              },
+                              onClearHistory: () async {
+                                await AppDatabase.instance.clearSearchHistory();
+                                _loadHistoryAndRules();
+                              },
+                              onDeleteHistoryKeyword: (kw) async {
+                                await AppDatabase.instance.removeSearchHistory(kw);
+                                _loadHistoryAndRules();
+                              },
+                            ),
                 ),
               ],
             ),
@@ -823,113 +583,6 @@ class _SearchPageState extends State<SearchPage> {
     );
   }
 
-  /// 规则聚合过滤 Tab (支持聚合总览与各规则独立切换)
-  Widget _buildRuleFilterBar(ThemeData theme, bool isDark) {
-    final scopeRules = _getScopeRules(_currentScope);
-    final aggregateCount = _ruleResultsMap['aggregate']?.length ?? 0;
-
-    String aggregateLabel;
-    switch (_currentScope.type) {
-      case SearchScopeType.all:
-        aggregateLabel = '全网聚合 ($aggregateCount)';
-        break;
-      case SearchScopeType.group:
-        aggregateLabel = '${_currentScope.groupName}组聚合 ($aggregateCount)';
-        break;
-      case SearchScopeType.single:
-        aggregateLabel = '全部结果 ($aggregateCount)';
-        break;
-    }
-
-    return Container(
-      height: 46,
-      width: double.infinity,
-      padding: const EdgeInsets.symmetric(vertical: 6),
-      child: ListView(
-        scrollDirection: Axis.horizontal,
-        padding: const EdgeInsets.symmetric(horizontal: 14),
-        children: [
-          _buildRuleChip(
-            label: aggregateLabel,
-            isSelected: _activeViewingRule == null,
-            onTap: () {
-              setState(() {
-                _activeViewingRule = null;
-              });
-            },
-            theme: theme,
-            isDark: isDark,
-          ),
-          const SizedBox(width: 8),
-          ...scopeRules.map((r) {
-            final count = _ruleResultsMap[r.id]?.length ?? 0;
-            return Padding(
-              padding: const EdgeInsets.only(right: 8),
-              child: _buildRuleChip(
-                label: '${r.title}${count > 0 ? ' ($count)' : ''}',
-                isSelected: _activeViewingRule?.id == r.id,
-                onTap: () {
-                  setState(() {
-                    _activeViewingRule = r;
-                  });
-                },
-                onLongPress: () {
-                  // 长按可快捷设为当前单小程序独占搜索
-                  _switchScope(SearchScope.single(r));
-                },
-                theme: theme,
-                isDark: isDark,
-              ),
-            );
-          }),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildRuleChip({
-    required String label,
-    required bool isSelected,
-    required VoidCallback onTap,
-    VoidCallback? onLongPress,
-    required ThemeData theme,
-    required bool isDark,
-  }) {
-    return InkWell(
-      borderRadius: BorderRadius.circular(18),
-      onTap: onTap,
-      onLongPress: onLongPress,
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 160),
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-        alignment: Alignment.center,
-        decoration: BoxDecoration(
-          color: isSelected
-              ? theme.colorScheme.primary
-              : (isDark
-                  ? theme.colorScheme.surfaceVariant.withOpacity(0.35)
-                  : theme.colorScheme.surfaceVariant.withOpacity(0.6)),
-          borderRadius: BorderRadius.circular(18),
-          border: Border.all(
-            color: isSelected
-                ? theme.colorScheme.primary
-                : (isDark ? Colors.white.withOpacity(0.08) : Colors.black.withOpacity(0.06)),
-            width: 0.8,
-          ),
-        ),
-        child: Text(
-          label,
-          style: TextStyle(
-            fontSize: 12,
-            fontWeight: isSelected ? FontWeight.bold : FontWeight.w500,
-            color: isSelected
-                ? theme.colorScheme.onPrimary
-                : theme.textTheme.bodyMedium?.color?.withOpacity(0.85),
-          ),
-        ),
-      ),
-    );
-  }
 
   /// 搜索结果 60 栅格列表
   Widget _buildResultsGrid(List<RuleItem> items, bool isTv, bool isExpanded) {
@@ -997,323 +650,6 @@ class _SearchPageState extends State<SearchPage> {
     );
   }
 
-  /// 搜索足迹历史与热词推荐
-  Widget _buildHistoryAndRecommendations(ThemeData theme, bool isDark) {
-    final currentRankCategory = _rankCategories[_selectedRankCategoryIndex.clamp(0, _rankCategories.length - 1)];
-    final List<Map<String, dynamic>> rankItems = List<Map<String, dynamic>>.from(currentRankCategory['items'] ?? []);
-
-    return SingleChildScrollView(
-      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
-      child: Center(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 1100),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              // 1. 搜索历史
-              if (_historyKeywords.isNotEmpty) ...[
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    Row(
-                      children: [
-                        Icon(Icons.history_rounded, size: 18, color: theme.colorScheme.primary),
-                        const SizedBox(width: 6),
-                        const Text('搜索历史', style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold)),
-                      ],
-                    ),
-                    IconButton(
-                      icon: const Icon(Icons.delete_outline_rounded, size: 18),
-                      tooltip: '清空历史',
-                      splashRadius: 16,
-                      onPressed: () async {
-                        await AppDatabase.instance.clearSearchHistory();
-                        _loadHistoryAndRules();
-                      },
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 8),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: _historyKeywords.map((kw) {
-                    return InputChip(
-                      label: Text(kw, style: const TextStyle(fontSize: 12)),
-                      backgroundColor: isDark
-                          ? theme.colorScheme.surfaceVariant.withOpacity(0.3)
-                          : theme.colorScheme.surfaceVariant.withOpacity(0.5),
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-                      onPressed: () {
-                        _searchController.text = kw;
-                        _performSearch(kw);
-                      },
-                      onDeleted: () async {
-                        await AppDatabase.instance.removeSearchHistory(kw);
-                        _loadHistoryAndRules();
-                      },
-                    );
-                  }).toList(),
-                ),
-                const SizedBox(height: 24),
-              ],
-
-              // 2. 热门发现
-              const Row(
-                children: [
-                  Icon(Icons.local_fire_department_rounded, size: 18, color: Colors.deepOrange),
-                  SizedBox(width: 6),
-                  Text('热门发现', style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold)),
-                ],
-              ),
-              const SizedBox(height: 10),
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: [
-                  '流浪地球 2',
-                  '繁花',
-                  '咒术回战',
-                  '沙丘 2',
-                  '奥本海默',
-                  '庆余年',
-                  '三体',
-                  '黑神话悟空',
-                  '进击的巨人',
-                ].map((tag) {
-                  return ActionChip(
-                    label: Text(tag, style: const TextStyle(fontSize: 12)),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-                    onPressed: () {
-                      _searchController.text = tag;
-                      _performSearch(tag);
-                    },
-                  );
-                }).toList(),
-              ),
-              const SizedBox(height: 28),
-
-              // 3. 全网热度风向标排行榜
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Row(
-                    children: [
-                      Container(
-                        padding: const EdgeInsets.all(5),
-                        decoration: BoxDecoration(
-                          color: (currentRankCategory['color'] as Color? ?? Colors.redAccent).withOpacity(0.15),
-                          borderRadius: BorderRadius.circular(8),
-                        ),
-                        child: Icon(
-                          currentRankCategory['icon'] as IconData? ?? Icons.trending_up_rounded,
-                          size: 17,
-                          color: currentRankCategory['color'] as Color? ?? Colors.redAccent,
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      const Text(
-                        '全网热搜风向标',
-                        style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
-                      ),
-                    ],
-                  ),
-                  // 分类切换指示
-                  Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: List.generate(_rankCategories.length, (idx) {
-                      final cat = _rankCategories[idx];
-                      final isCatSelected = idx == _selectedRankCategoryIndex;
-                      return Padding(
-                        padding: const EdgeInsets.only(left: 6),
-                        child: ChoiceChip(
-                          visualDensity: VisualDensity.compact,
-                          padding: const EdgeInsets.symmetric(horizontal: 4),
-                          label: Text(
-                            cat['title'] as String,
-                            style: TextStyle(
-                              fontSize: 11.5,
-                              fontWeight: isCatSelected ? FontWeight.bold : FontWeight.normal,
-                              color: isCatSelected ? theme.colorScheme.primary : theme.hintColor,
-                            ),
-                          ),
-                          selected: isCatSelected,
-                          onSelected: (selected) {
-                            if (selected && mounted) {
-                              setState(() => _selectedRankCategoryIndex = idx);
-                            }
-                          },
-                        ),
-                      );
-                    }),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 12),
-
-              // 响应式双列或单列排行榜栅格
-              LayoutBuilder(
-                builder: (context, constraints) {
-                  final isWide = constraints.maxWidth >= 640;
-                  final crossAxisCount = isWide ? 2 : 1;
-                  return GridView.builder(
-                    shrinkWrap: true,
-                    physics: const NeverScrollableScrollPhysics(),
-                    itemCount: rankItems.length,
-                    gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                      crossAxisCount: crossAxisCount,
-                      mainAxisExtent: 64,
-                      crossAxisSpacing: 12,
-                      mainAxisSpacing: 8,
-                    ),
-                    itemBuilder: (ctx, index) {
-                      final item = rankItems[index];
-                      final rankNumber = index + 1;
-                      Color rankColor;
-                      if (rankNumber == 1) {
-                        rankColor = const Color(0xFFFF4D4F); // 冠军红
-                      } else if (rankNumber == 2) {
-                        rankColor = const Color(0xFFFF7A45); // 亚军橙
-                      } else if (rankNumber == 3) {
-                        rankColor = const Color(0xFFFAAD14); // 季军金
-                      } else {
-                        rankColor = theme.hintColor.withOpacity(0.5);
-                      }
-
-                      return InkWell(
-                        borderRadius: BorderRadius.circular(10),
-                        onTap: () {
-                          final kw = item['title'] as String;
-                          _searchController.text = kw;
-                          _performSearch(kw);
-                        },
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                          decoration: BoxDecoration(
-                            color: isDark
-                                ? theme.colorScheme.surfaceVariant.withOpacity(0.2)
-                                : theme.colorScheme.surfaceVariant.withOpacity(0.4),
-                            borderRadius: BorderRadius.circular(10),
-                            border: Border.all(
-                              color: isDark
-                                  ? Colors.white.withOpacity(0.04)
-                                  : Colors.black.withOpacity(0.04),
-                            ),
-                          ),
-                          child: Row(
-                            children: [
-                              // 排名序号
-                              SizedBox(
-                                width: 24,
-                                child: Text(
-                                  '$rankNumber',
-                                  textAlign: TextAlign.center,
-                                  style: TextStyle(
-                                    fontSize: 15,
-                                    fontWeight: FontWeight.w900,
-                                    color: rankColor,
-                                  ),
-                                ),
-                              ),
-                              const SizedBox(width: 8),
-                              // 标题与副标题
-                              Expanded(
-                                child: Column(
-                                  mainAxisAlignment: MainAxisAlignment.center,
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Row(
-                                      children: [
-                                        Flexible(
-                                          child: Text(
-                                            item['title'] as String,
-                                            maxLines: 1,
-                                            overflow: TextOverflow.ellipsis,
-                                            style: const TextStyle(
-                                              fontSize: 13.5,
-                                              fontWeight: FontWeight.w600,
-                                            ),
-                                          ),
-                                        ),
-                                        if (item['tag'] != null) ...[
-                                          const SizedBox(width: 6),
-                                          Container(
-                                            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
-                                            decoration: BoxDecoration(
-                                              color: theme.colorScheme.primary.withOpacity(0.1),
-                                              borderRadius: BorderRadius.circular(4),
-                                            ),
-                                            child: Text(
-                                              item['tag'] as String,
-                                              style: TextStyle(
-                                                fontSize: 10,
-                                                color: theme.colorScheme.primary,
-                                                fontWeight: FontWeight.w500,
-                                              ),
-                                            ),
-                                          ),
-                                        ],
-                                      ],
-                                    ),
-                                    const SizedBox(height: 2),
-                                    Text(
-                                      item['sub'] as String,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: TextStyle(
-                                        fontSize: 11,
-                                        color: theme.hintColor.withOpacity(0.85),
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                              const SizedBox(width: 8),
-                              // 评分/热度
-                              Column(
-                                mainAxisAlignment: MainAxisAlignment.center,
-                                crossAxisAlignment: CrossAxisAlignment.end,
-                                children: [
-                                  Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      const Icon(Icons.star_rounded, size: 13, color: Colors.amber),
-                                      const SizedBox(width: 2),
-                                      Text(
-                                        item['score'] as String,
-                                        style: const TextStyle(
-                                          fontSize: 12,
-                                          fontWeight: FontWeight.bold,
-                                          color: Colors.amber,
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                  const SizedBox(height: 2),
-                                  Text(
-                                    item['hot'] as String,
-                                    style: TextStyle(
-                                      fontSize: 10,
-                                      color: theme.hintColor.withOpacity(0.7),
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ],
-                          ),
-                        ),
-                      );
-                    },
-                  );
-                },
-              ),
-              const SizedBox(height: 24),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
 
   /// 搜索联想词下拉浮层
   Widget _buildSuggestionsOverlay(ThemeData theme, bool isDark) {

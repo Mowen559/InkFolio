@@ -60,3 +60,11 @@
 - [ ] 9.3 抽取 `HomePortalView`，封装 60 栅格流体布局门户核心列表与下拉刷新
 - [ ] 9.4 瘦身 `HomePage` 顶层，行数从 2395 行大幅收敛，运行全量测试确保功能无损
 
+## 任务 10: 搜索页视图与多源聚合解耦 (`lib/presentation/pages/search/`)
+- [x] 10.1 抽取 `SearchScopeSelectorDialog`，封装多源聚合、分类筛选与规则多选弹窗
+- [x] 10.2 抽取 `SearchHistoryView`，封装搜索历史记录、热门推荐词条与一键清空
+- [x] 10.3 抽取 `SearchRuleFilterBar`，封装单源/全网聚合切换与横向规则标签滑动条
+- [x] 10.4 瘦身 `SearchPage` 顶层，行数从 1381 行大幅收敛至 713 行，全量 39 项测试 100% 绿灯通过
+
+
+
