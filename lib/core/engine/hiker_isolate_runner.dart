@@ -12,9 +12,11 @@ import '../../domain/models/rule_item.dart';
 import '../browser/hiker_browser_service.dart';
 import '../database/app_database.dart';
 import '../market/rule_key_vault_service.dart';
+import 'bridge/engine_filesystem_bridge.dart';
 import 'hiker_network_bridge.dart';
 import 'hiker_ui_actions.dart';
 import 'js_engine.dart';
+import 'mobile_sync_http_transport.dart';
 
 typedef HikerWebViewFetcher = Future<String> Function(
     String url, Map<String, dynamic> options);
@@ -60,7 +62,11 @@ class HikerIsolateRunner {
       try {
         return await rootBundle.loadString(name);
       } catch (_) {
-        return File(name).readAsString();
+        try {
+          return await File(name).readAsString();
+        } catch (_) {
+          return '';
+        }
       }
     }
 
@@ -149,6 +155,7 @@ class HikerIsolateRunner {
     final messages = ReceivePort()..listen(_onMessage);
     _messages = messages;
     _ready.future.ignore();
+    final effectiveFilesDir = ruleFilesDirectory ?? EngineFileSystemBridge.persistentRootDirectory;
     try {
       await Isolate.spawn(
         _runHikerSession,
@@ -158,7 +165,7 @@ class HikerIsolateRunner {
           assets,
           replies.path,
           RuleKeyVaultService.instance.snapshot,
-          ruleFilesDirectory,
+          effectiveFilesDir,
         ),
         debugName: 'hiker:${rule.title}',
         onError: messages.sendPort,
@@ -304,6 +311,30 @@ class HikerIsolateRunner {
           'html': content.html,
           'url': content.url,
           'cookie': content.cookie
+        };
+      } else if (kind == 'http') {
+        final req = payload as Map<String, dynamic>;
+        final rawUrl = req['rawUrl']?.toString() ?? '';
+        final respText = await MobileSyncHttpTransport.execute(
+          rawUrl: rawUrl,
+          method: req['method']?.toString(),
+          headers: req['headers'] is Map ? Map<String, dynamic>.from(req['headers'] as Map) : null,
+          body: req['body'],
+          timeoutMs: req['timeoutMs'] is num ? (req['timeoutMs'] as num).toInt() : null,
+          withHeaders: req['withHeaders'] == true,
+          followRedirects: req['followRedirects'] != false,
+          toHex: req['toHex'] == true,
+          fallbackUa: req['fallbackUa']?.toString(),
+          ruleTitle: req['ruleTitle']?.toString(),
+          preloadedCookie: req['preloadedCookie']?.toString(),
+        );
+        final host = Uri.tryParse(rawUrl)?.host.toLowerCase() ?? '';
+        final updatedCookie =
+            host.isNotEmpty ? HikerNetworkBridge.getCookieForDomain(host) : '';
+        response = {
+          'body': respText,
+          'host': host,
+          'cookie': updatedCookie,
         };
       }
     } catch (error) {
@@ -470,6 +501,23 @@ Future<void> _runHikerSession(
       }
       return response['html']?.toString() ?? '';
     },
+    httpFetchSync: (request) {
+      final timeoutMs = (request['timeoutMs'] is num)
+          ? (request['timeoutMs'] as num).toInt().clamp(3000, 30000)
+          : 15000;
+      final response = askHost(
+        'http',
+        request,
+        Duration(milliseconds: timeoutMs + 5000),
+      );
+      if (response is! Map) return '';
+      final host = response['host']?.toString() ?? '';
+      final cookie = response['cookie']?.toString() ?? '';
+      if (host.isNotEmpty && cookie.isNotEmpty) {
+        HikerNetworkBridge.setCookieForDomain(host, cookie);
+      }
+      return response['body']?.toString() ?? '';
+    },
   )
     ..onInitialResult = ((items) => output.send(('items', items)))
     ..onUiAction = ((action) => output.send(('action', action)))
@@ -519,8 +567,9 @@ Future<void> _runHikerSession(
               if (publishedCookies[cookie.key] != cookie.value)
                 cookie.key: cookie.value,
           };
-          if (updatedCookies.isNotEmpty)
+          if (updatedCookies.isNotEmpty) {
             output.send(('cookies', updatedCookies));
+          }
           publishedCookies = currentCookies;
           final html = engine.preloadedHtml;
           output.send((

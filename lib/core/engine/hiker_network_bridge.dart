@@ -261,11 +261,22 @@ class HikerNetworkBridge {
         }
       }
 
-      String executable = 'curl';
+      String? executable = 'curl';
       if (Platform.isWindows) {
         executable = 'curl.exe';
       } else if (Platform.isAndroid) {
-        executable = File('/system/bin/curl').existsSync() ? '/system/bin/curl' : 'curl';
+        if (File('/system/bin/curl').existsSync()) {
+          executable = '/system/bin/curl';
+        } else if (File('/vendor/bin/curl').existsSync()) {
+          executable = '/vendor/bin/curl';
+        } else {
+          executable = null;
+        }
+      }
+      if (executable == null) {
+        return withHeaders
+            ? jsonEncode({'statusCode': 500, 'code': 500, 'headers': {}, 'body': '', 'url': cleanUrl})
+            : '';
       }
 
       final List<String> candidateUrls = [];
@@ -287,7 +298,7 @@ class HikerNetworkBridge {
         candidateUrls.add('https://gh-proxy.com/$rawTargetUrl');
         candidateUrls.add('https://ghproxy.cn/$rawTargetUrl');
         if (rawTargetUrl.contains('raw.githubusercontent.com/')) {
-          final subPath = rawTargetUrl.substring(rawTargetUrl.indexOf('raw.githubusercontent.com/') + 24);
+          final subPath = rawTargetUrl.substring(rawTargetUrl.indexOf('raw.githubusercontent.com/') + 26);
           candidateUrls.add('https://raw.gitmirror.com/$subPath');
         }
         candidateUrls.add(rawTargetUrl);
@@ -374,33 +385,7 @@ class HikerNetworkBridge {
           );
         }
 
-        // 针对百度热搜榜 API show 数组容错自愈
-        var finalBody = parsed.body;
-        if (cleanUrl.contains('top.baidu.com/api/board') && finalBody.isNotEmpty) {
-          try {
-            final json = jsonDecode(finalBody);
-            if (json is Map && json['data'] is Map && json['data']['cards'] is List) {
-              final cards = json['data']['cards'] as List;
-              for (final card in cards) {
-                if (card is Map && card['content'] is List) {
-                  for (final item in card['content']) {
-                    if (item is Map) {
-                      final show = item['show'];
-                      if (show == null || show is! List) {
-                        item['show'] = ['', '', ''];
-                      } else {
-                        while (item['show'].length < 3) {
-                          item['show'].add('');
-                        }
-                      }
-                    }
-                  }
-                }
-              }
-              finalBody = jsonEncode(json);
-            }
-          } catch (_) {}
-        }
+        final finalBody = parsed.body;
 
         if (withHeaders) {
           return jsonEncode({

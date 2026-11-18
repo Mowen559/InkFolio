@@ -159,6 +159,8 @@ class HikerJsShims {
         var body = '';
         var timeout = 12000;
         var withHeaders = false;
+        var redirect = true;
+        var toHex = false;
 
         if (typeof options === 'string') {
           body = options;
@@ -169,6 +171,8 @@ class HikerJsShims {
           body = options.body || options.data || '';
           timeout = options.timeout || 12000;
           withHeaders = !!(options.withHeaders || options.withStatusCode);
+          if (options.redirect === false) redirect = false;
+          if (options.toHex === true) toHex = true;
         }
 
         // 自动注入当前域名的 Session Cookie
@@ -196,7 +200,9 @@ class HikerJsShims {
             headers: headers,
             body: body,
             timeout: timeout,
-            withHeaders: withHeaders
+            withHeaders: withHeaders,
+            redirect: redirect,
+            toHex: toHex
           }));
         } catch(e0) {
           syncRet = '';

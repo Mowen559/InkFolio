@@ -144,6 +144,12 @@
 - [x] 23.3 抽取 `EmbeddedWebviewChrome` (`lib/presentation/components/webview/embedded_webview_chrome.dart`)，升级顶部工具栏（动态实时地址、消除极窄屏 `Row` 溢出、复制当前链接、加载中停止切换、UA 切换、一键同步 Cookie 反馈）、多流选择媒体胶囊与主帧错误蒙层
 - [x] 23.4 瘦身 `HikerEmbeddedWebview` 顶层（621 行 → 368 行）并导出中立别名 `EmbeddedWebview`，修复 `onReceivedError` 误因广告子资源覆盖整页与 `didUpdateWidget` 忽略 URL 变更缺陷，补充专项单元测试验证全链路 23 项测试 100% 绿灯通过
 
+## 任务 24: 移动端全机型兼容性根治（去 curl 纯 Dart 同步网络桥 + 持久化沙箱目录 + Android 原生加固）
+- [x] 24.1 抽取纯 Dart 零外部进程 HTTP 执行器 `MobileSyncHttpTransport` (`lib/core/engine/mobile_sync_http_transport.dart`)，支持自签证书穿透、自动解压、GET/POST/PUT/DELETE、`redirect: false` 捕获 302 Location、`toHex: true`、`withHeaders: true` 标准信封、Set-Cookie 双向回写 `HybridCookieBridge` 与 GitHub 镜像容错
+- [x] 24.2 升级 `HikerIsolateRunner`、`HikerJsEngine`、`EngineNetworkBridge` 与 `hiker_js_shims.dart`，新增 `'http'` 原子同步宿主通道 (`httpFetchSync`) 并在 Android/iOS 端默认 100% 走纯 Dart `MobileSyncHttpTransport` 彻底摆脱 `/system/bin/curl` 与 SELinux 限制，同步升级 `RuleSubcommandImporter` 走 `HikerIsolateRunner` 避免导入子口令失效
+- [x] 24.3 修复移动端持久化存储错用 `Directory.systemTemp` 问题：为 `EngineFileSystemBridge` 与 `HybridCookieBridge` 增加持久化根目录注入，在 `main.dart` 启动时通过 `path_provider` (`getApplicationSupportDirectory`) 提前装配并向下透传（兼容旧临时目录回读），同步加固 `AndroidManifest.xml` `<queries>` 与 `proguard-rules.pro`
+- [x] 24.4 补充 `mobile_compatibility_test.dart` 专项单测（真实本地 HTTP Server + Isolate 零 `curl` 同步请求 + 持久化目录回读 + `redirect: false` / `toHex` / `withHeaders` / Set-Cookie 闭环），21 项回归测试 100% 绿灯，编译产出全新 Android Release APK (`build/app/outputs/flutter-apk/app-release.apk`, 31.5MB) 供移动端实机验证
+
 
 
 

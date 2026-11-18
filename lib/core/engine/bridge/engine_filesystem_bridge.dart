@@ -8,6 +8,20 @@ import 'js_code_sanitizer.dart';
 class EngineFileSystemBridge {
   EngineFileSystemBridge._();
 
+  static String? _persistentRootDirectory;
+
+  /// 配置持久化沙箱根目录（移动端由 `getApplicationSupportDirectory()` 初始化，杜绝被手机管家清理）
+  static void setPersistentRootDirectory(String? path) {
+    final trimmed = path?.trim();
+    _persistentRootDirectory = (trimmed != null && trimmed.isNotEmpty) ? trimmed : null;
+  }
+
+  /// 当前持久化根目录（未初始化时为 null）
+  static String? get persistentRootDirectory => _persistentRootDirectory;
+
+  static String get _legacyTempRootDirectory =>
+      '${Directory.systemTemp.path}${Platform.pathSeparator}deepcloud_hiker_files';
+
   /// 安全解析沙箱文件路径（防止目录穿透）
   static File? resolveHikerFile(String rawPath, {String? ruleFilesDirectory}) {
     var rel = rawPath.trim();
@@ -27,11 +41,21 @@ class EngineFileSystemBridge {
     final segments = rel.split('/').where((s) => s.isNotEmpty && s != '.' && s != '..').toList();
     if (segments.isEmpty) return null;
 
-    final rootDir = Directory(
-      ruleFilesDirectory ??
-          '${Directory.systemTemp.path}${Platform.pathSeparator}deepcloud_hiker_files',
-    );
-    return File('${rootDir.path}${Platform.pathSeparator}${segments.join(Platform.pathSeparator)}');
+    final rootPath = (ruleFilesDirectory != null && ruleFilesDirectory.trim().isNotEmpty)
+        ? ruleFilesDirectory.trim()
+        : (_persistentRootDirectory ?? _legacyTempRootDirectory);
+    return File('$rootPath${Platform.pathSeparator}${segments.join(Platform.pathSeparator)}');
+  }
+
+  /// 带旧临时目录兼容回读的文件解析（仅用于只读查询，确保老版本升级零丢文件）
+  static File? resolveReadableHikerFile(String rawPath, {String? ruleFilesDirectory}) {
+    final primary = resolveHikerFile(rawPath, ruleFilesDirectory: ruleFilesDirectory);
+    if (primary != null && primary.existsSync()) return primary;
+    if (ruleFilesDirectory == null && _persistentRootDirectory != null) {
+      final legacy = resolveHikerFile(rawPath, ruleFilesDirectory: _legacyTempRootDirectory);
+      if (legacy != null && legacy.existsSync()) return legacy;
+    }
+    return primary;
   }
 
   /// 注册文件系统 Native 通道
@@ -66,13 +90,13 @@ class EngineFileSystemBridge {
 
     jsRuntime.onMessage('__native_readFile', (dynamic args) {
       if (isDisposed()) return '';
-      final target = resolveHikerFile(args?.toString() ?? '', ruleFilesDirectory: ruleFilesDirectory);
+      final target = resolveReadableHikerFile(args?.toString() ?? '', ruleFilesDirectory: ruleFilesDirectory);
       return (target != null && target.existsSync()) ? target.readAsStringSync() : '';
     });
 
     jsRuntime.onMessage('__native_fileExist', (dynamic args) {
       if (isDisposed()) return false;
-      final target = resolveHikerFile(args?.toString() ?? '', ruleFilesDirectory: ruleFilesDirectory);
+      final target = resolveReadableHikerFile(args?.toString() ?? '', ruleFilesDirectory: ruleFilesDirectory);
       return target != null && target.existsSync();
     });
 

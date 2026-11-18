@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_js/flutter_js.dart';
 import '../../../domain/models/rule.dart';
@@ -38,6 +39,7 @@ class EngineNetworkBridge {
     required bool Function()? isCancelled,
     required bool Function() isDisposed,
     required String Function(String url, Map<String, dynamic> options)? webViewFetch,
+    String Function(Map<String, dynamic> request)? httpFetchSync,
     required void Function(String host, String url) onCaptchaDetected,
   }) {
     jsRuntime.onMessage('__native_fetchWebView', (dynamic args) {
@@ -64,21 +66,54 @@ class EngineNetworkBridge {
         );
         if (hikerResolved != null) return hikerResolved;
 
-        final resp = HikerNetworkBridge.executeFetchSync(
-          rawUrl: rawUrl,
-          method: map['method']?.toString(),
-          headers: map['headers'] is Map ? Map<String, dynamic>.from(map['headers']) : null,
-          body: map['body'],
-          timeoutMs: (map['timeout'] is num) ? (map['timeout'] as num).toInt() : null,
-          withHeaders: map['withHeaders'] == true,
-          fallbackUa: currentRule.ua != null && currentRule.ua!.isNotEmpty
-              ? currentRule.ua!
-              : AppHttpClient.defaultUa,
-          ruleTitle: currentRule.title,
-          cookieJarDirectory: ruleFilesDirectory,
-          preloadedCookie:
-              preloadedVars['${currentRule.title}@cookie'] ?? preloadedVars['cookie'],
-        );
+        final reqHeaders = map['headers'] is Map ? Map<String, dynamic>.from(map['headers']) : null;
+        final timeoutMs = (map['timeout'] is num) ? (map['timeout'] as num).toInt() : null;
+        final withHeaders = map['withHeaders'] == true;
+        final followRedirects = map['redirect'] != false;
+        final toHex = map['toHex'] == true;
+        final fallbackUa = currentRule.ua != null && currentRule.ua!.isNotEmpty
+            ? currentRule.ua!
+            : AppHttpClient.defaultUa;
+        final preloadedCookie =
+            preloadedVars['${currentRule.title}@cookie'] ?? preloadedVars['cookie'];
+
+        String resp = '';
+        if (httpFetchSync != null) {
+          // 全端优先走纯 Dart 零 curl 宿主通道（彻底根治 Android 不同机型缺失 curl / SELinux 拦截）
+          resp = httpFetchSync({
+            'rawUrl': rawUrl,
+            'method': map['method']?.toString(),
+            'headers': reqHeaders,
+            'body': map['body'],
+            'timeoutMs': timeoutMs,
+            'withHeaders': withHeaders,
+            'followRedirects': followRedirects,
+            'toHex': toHex,
+            'fallbackUa': fallbackUa,
+            'ruleTitle': currentRule.title,
+            'preloadedCookie': preloadedCookie,
+          });
+        }
+
+        // 仅在非移动端且纯 Dart 通道未命中（或未注入宿主通道）时回退系统 curl
+        final canFallbackCurl = !Platform.isAndroid &&
+            !Platform.isIOS &&
+            followRedirects &&
+            !toHex;
+        if (resp.isEmpty && (httpFetchSync == null || canFallbackCurl)) {
+          resp = HikerNetworkBridge.executeFetchSync(
+            rawUrl: rawUrl,
+            method: map['method']?.toString(),
+            headers: reqHeaders,
+            body: map['body'],
+            timeoutMs: timeoutMs,
+            withHeaders: withHeaders,
+            fallbackUa: fallbackUa,
+            ruleTitle: currentRule.title,
+            cookieJarDirectory: ruleFilesDirectory,
+            preloadedCookie: preloadedCookie,
+          );
+        }
 
         if (isCaptchaOrWafResponse(resp)) {
           final uri = Uri.tryParse(rawUrl);

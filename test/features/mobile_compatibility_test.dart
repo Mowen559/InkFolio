@@ -1,0 +1,204 @@
+import 'dart:convert';
+import 'dart:io';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:deepcloud_mobile/core/engine/bridge/engine_filesystem_bridge.dart';
+import 'package:deepcloud_mobile/core/engine/hiker_isolate_runner.dart';
+import 'package:deepcloud_mobile/core/engine/mobile_sync_http_transport.dart';
+import 'package:deepcloud_mobile/core/network/hybrid_cookie_bridge.dart';
+import 'package:deepcloud_mobile/domain/models/rule.dart';
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  // 允许测试内访问本地 loopback HttpServer（解除 Flutter test 默认 400 拦截器）
+  HttpOverrides.global = null;
+
+  group('移动端全机型兼容性根治：纯 Dart 零 curl 同步传输与持久化目录测试', () {
+    late HttpServer server;
+    late String baseUrl;
+    late Directory tempRoot;
+
+    setUp(() async {
+      MobileSyncHttpTransport.resetCircuitBreaker();
+      HybridCookieBridge.instance.clear();
+      tempRoot = Directory.systemTemp.createTempSync('mobile_compat_test_');
+      HybridCookieBridge.persistentCookieDirectory =
+          '${tempRoot.path}${Platform.pathSeparator}cookies';
+
+      server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      baseUrl = 'http://127.0.0.1:${server.port}';
+
+      server.listen((HttpRequest req) async {
+        final path = req.uri.path;
+        if (path == '/login') {
+          req.response.headers.add(HttpHeaders.setCookieHeader, 'session_id=mobile_ok_888; Path=/');
+          req.response.headers.set('X-Server-Tag', 'pure-dart');
+          req.response.write(jsonEncode({
+            'ok': true,
+            'method': req.method,
+            'customHeader': req.headers.value('X-Custom-Header'),
+          }));
+          await req.response.close();
+          return;
+        }
+        if (path == '/profile') {
+          req.response.write(jsonEncode({
+            'cookie': req.headers.value(HttpHeaders.cookieHeader) ?? '',
+            'ua': req.headers.value(HttpHeaders.userAgentHeader) ?? '',
+          }));
+          await req.response.close();
+          return;
+        }
+        if (path == '/echo-post') {
+          final bodyText = await utf8.decoder.bind(req).join();
+          req.response.write(jsonEncode({
+            'method': req.method,
+            'contentType': req.headers.value(HttpHeaders.contentTypeHeader) ?? '',
+            'body': bodyText,
+            'referer': req.headers.value(HttpHeaders.refererHeader) ?? '',
+          }));
+          await req.response.close();
+          return;
+        }
+        if (path == '/jump') {
+          req.response.statusCode = HttpStatus.found;
+          req.response.headers.set(HttpHeaders.locationHeader, '$baseUrl/final');
+          await req.response.close();
+          return;
+        }
+        if (path == '/final') {
+          req.response.write('FINAL_LANDING_OK');
+          await req.response.close();
+          return;
+        }
+        if (path == '/bin') {
+          req.response.add([0xDE, 0xAD, 0xBE, 0xEF]);
+          await req.response.close();
+          return;
+        }
+        req.response.statusCode = HttpStatus.notFound;
+        await req.response.close();
+      });
+    });
+
+    tearDown(() async {
+      await server.close(force: true);
+      EngineFileSystemBridge.setPersistentRootDirectory(null);
+      HybridCookieBridge.persistentCookieDirectory = null;
+      HybridCookieBridge.instance.clear();
+      if (tempRoot.existsSync()) tempRoot.deleteSync(recursive: true);
+    });
+
+    test('1. 纯 Dart 通道支持 withHeaders 信封、Set-Cookie 自动回写及后续请求自动携带 Cookie', () async {
+      final loginRaw = await MobileSyncHttpTransport.execute(
+        rawUrl: '$baseUrl/login',
+        headers: {'X-Custom-Header': 'compat-v1'},
+        withHeaders: true,
+        ruleTitle: 'CompatRule',
+      );
+      final envelope = jsonDecode(loginRaw) as Map<String, dynamic>;
+      expect(envelope['statusCode'], 200);
+      expect((envelope['headers'] as Map)['x-server-tag'], 'pure-dart');
+      final loginBody = jsonDecode(envelope['body'] as String) as Map<String, dynamic>;
+      expect(loginBody['customHeader'], 'compat-v1');
+
+      // 第二次请求不传 Cookie，验证 HybridCookieBridge 自动注入上一步捕获的 session_id
+      final profileRaw = await MobileSyncHttpTransport.execute(
+        rawUrl: '$baseUrl/profile',
+        ruleTitle: 'CompatRule',
+      );
+      final profile = jsonDecode(profileRaw) as Map<String, dynamic>;
+      expect(profile['cookie'], contains('session_id=mobile_ok_888'));
+    });
+
+    test('2. 支持 POST 请求体、海阔内联头语法、redirect: false 与 toHex: true', () async {
+      final postRaw = await MobileSyncHttpTransport.execute(
+        rawUrl: '$baseUrl/echo-post;post;utf-8;{Referer@https://ref.example.com/}',
+        body: {'k': 'v1', 'page': '2'},
+      );
+      final postJson = jsonDecode(postRaw) as Map<String, dynamic>;
+      expect(postJson['method'], 'POST');
+      expect(postJson['referer'], 'https://ref.example.com/');
+      expect(postJson['body'], contains('k=v1'));
+      expect(postJson['body'], contains('page=2'));
+
+      // redirect: false 必须停在 302 并返回 Location
+      final noRedirectRaw = await MobileSyncHttpTransport.execute(
+        rawUrl: '$baseUrl/jump',
+        followRedirects: false,
+        withHeaders: true,
+      );
+      final noRedirectEnv = jsonDecode(noRedirectRaw) as Map<String, dynamic>;
+      expect(noRedirectEnv['statusCode'], 302);
+      expect((noRedirectEnv['headers'] as Map)['location'], '$baseUrl/final');
+
+      // 默认跟随重定向直达最终正文
+      final followed = await MobileSyncHttpTransport.execute(rawUrl: '$baseUrl/jump');
+      expect(followed, 'FINAL_LANDING_OK');
+
+      // toHex: true 返回十六进制字节
+      final hex = await MobileSyncHttpTransport.execute(rawUrl: '$baseUrl/bin', toHex: true);
+      expect(hex, 'deadbeef');
+    });
+
+    test('3. HikerIsolateRunner 沙箱内通过纯 Dart 宿主同步通道执行 request()/withHeaders/redirect:false', () async {
+      final rule = HikerRule(
+        id: 'mobile_compat_isolate_rule',
+        title: '移动端纯Dart兼容测试',
+        url: 'hiker://empty',
+        findRule: '''js:
+          var r1 = JSON.parse(request("$baseUrl/login", {withHeaders: true, headers: {"X-Custom-Header": "from-qjs"}}));
+          var r2 = JSON.parse(request("$baseUrl/profile"));
+          var r3 = JSON.parse(request("$baseUrl/jump", {redirect: false, withHeaders: true}));
+          var h4 = request("$baseUrl/bin", {toHex: true});
+          setResult([
+            { title: "login:" + r1.statusCode + ":" + JSON.parse(r1.body).customHeader, url: "hiker://empty" },
+            { title: "cookie:" + (r2.cookie.indexOf("session_id=mobile_ok_888") >= 0), url: "hiker://empty" },
+            { title: "redir:" + r3.statusCode + ":" + r3.headers.location, url: "hiker://empty" },
+            { title: "hex:" + h4, url: "hiker://empty" }
+          ]);
+        ''',
+      );
+
+      final items = await HikerIsolateRunner.execute(
+        rule: rule,
+        currentUrl: 'hiker://empty',
+      );
+      expect(items.length, 4);
+      expect(items[0].title, 'login:200:from-qjs');
+      expect(items[1].title, 'cookie:true');
+      expect(items[2].title, 'redir:302:$baseUrl/final');
+      expect(items[3].title, 'hex:deadbeef');
+    });
+
+    test('4. 持久化沙箱目录优先落盘并兼容旧临时目录回读，CookieJar 写入持久目录', () {
+      final persistentDir = '${tempRoot.path}${Platform.pathSeparator}persistent_files';
+      EngineFileSystemBridge.setPersistentRootDirectory(persistentDir);
+
+      final target = EngineFileSystemBridge.resolveHikerFile('hiker://files/rules/js/demo.js');
+      expect(target, isNotNull);
+      expect(target!.path.startsWith(persistentDir), isTrue);
+
+      // 模拟旧版本遗留在 systemTemp 的文件可被无损回读
+      final legacyRel = 'rules/legacy_compat_${DateTime.now().millisecondsSinceEpoch}.txt';
+      final legacyFile = File(
+        '${Directory.systemTemp.path}${Platform.pathSeparator}deepcloud_hiker_files${Platform.pathSeparator}${legacyRel.replaceAll('/', Platform.pathSeparator)}',
+      );
+      legacyFile.parent.createSync(recursive: true);
+      legacyFile.writeAsStringSync('legacy-payload');
+      try {
+        final readable = EngineFileSystemBridge.resolveReadableHikerFile('hiker://files/$legacyRel');
+        expect(readable?.existsSync(), isTrue);
+        expect(readable?.readAsStringSync(), 'legacy-payload');
+      } finally {
+        if (legacyFile.existsSync()) legacyFile.deleteSync();
+      }
+
+      // CookieJar 应写入持久目录而非临时目录
+      HybridCookieBridge.instance.saveCookie('persist.example.com', 'k=v99');
+      final jarFile = File(
+        '${tempRoot.path}${Platform.pathSeparator}cookies${Platform.pathSeparator}deepcloud_cookie_h_persist.example.com.txt',
+      );
+      expect(jarFile.existsSync(), isTrue);
+    });
+  });
+}

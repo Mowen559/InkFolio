@@ -3,6 +3,7 @@ import 'package:flutter/foundation.dart';
 import '../../domain/models/rule.dart';
 import '../database/app_database.dart';
 import '../engine/bridge/engine_filesystem_bridge.dart';
+import '../engine/hiker_isolate_runner.dart';
 import '../engine/js_engine.dart';
 import '../network/http_client.dart';
 import 'rule_cloud_paste_resolver.dart';
@@ -209,9 +210,12 @@ class RuleSubcommandImporter {
       );
       if (directOutcome != null) return directOutcome;
 
-      // 轨道 2: 通用母体沙箱执行（精准定位子页面路径 + 注入 input + 完毕强制 dispose）
+      // 轨道 2: 通用母体沙箱执行（走 HikerIsolateRunner 复用纯 Dart 零 curl 同步网络桥）
       final pagePath = _extractTargetPagePath(importCode) ?? 'import';
-      final engine = HikerJsEngine(rule: motherRule, ruleFilesDirectory: ruleFilesDirectory);
+      final engine = HikerIsolateRunner(
+        rule: motherRule,
+        ruleFilesDirectory: ruleFilesDirectory,
+      );
       try {
         await engine.initSandbox(
           currentUrl: 'hiker://page/$pagePath?rule=${Uri.encodeComponent(motherRule.title)}',
@@ -219,7 +223,7 @@ class RuleSubcommandImporter {
           page: 1,
         );
 
-        final importPageRule = engine.getSubPageRule(pagePath);
+        final importPageRule = await engine.getSubPageRule(pagePath);
         final safePass = jsonEncode(contentPart);
         String execCode = '';
 

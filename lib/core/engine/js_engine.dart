@@ -61,6 +61,7 @@ class HikerJsEngine {
   final HikerRule? Function(String title)? findInstalledRule;
   final Future<void> Function(String key, String? value)? persistVariable;
   final String Function(String url, Map<String, dynamic> options)? webViewFetch;
+  final String Function(Map<String, dynamic> request)? httpFetchSync;
 
   final ({String crypto, String shims, String template})? assets;
   final String? ruleFilesDirectory;
@@ -77,6 +78,7 @@ class HikerJsEngine {
     this.findInstalledRule,
     this.persistVariable,
     this.webViewFetch,
+    this.httpFetchSync,
     this.assets,
     this.ruleFilesDirectory,
     this.isCancelled,
@@ -300,6 +302,7 @@ class HikerJsEngine {
       isCancelled: isCancelled,
       isDisposed: () => _isDisposed,
       webViewFetch: webViewFetch,
+      httpFetchSync: httpFetchSync,
       onCaptchaDetected: (host, url) {
         _detectedCaptchaHost = host;
         _detectedCaptchaUrl = url;

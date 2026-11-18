@@ -1,9 +1,13 @@
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:media_kit/media_kit.dart';
+import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
 import 'core/database/app_database.dart';
 import 'core/config/app_settings.dart';
+import 'core/engine/bridge/engine_filesystem_bridge.dart';
 import 'core/network/http_client.dart';
+import 'core/network/hybrid_cookie_bridge.dart';
 import 'core/sync/sync_manager.dart';
 import 'core/auth/cloud_auth_service.dart';
 import 'core/device/device_profile.dart';
@@ -51,6 +55,19 @@ void main() async {
 
   // 0.5 桌面平台同步装配 SQLite FFI 数据库驱动 (确保首帧前 databaseFactory 恒定初始化)
   AppDatabase.ensureFfiInitialized();
+
+  // 0.6 装配持久化沙箱文件与 Cookie 目录（Android / iOS 存入受保护的应用数据目录，绝不被厂商清缓存误删）
+  try {
+    final supportDir = await getApplicationSupportDirectory();
+    final filesDir = Directory(p.join(supportDir.path, 'deepcloud_hiker_files'));
+    final cookieDir = Directory(p.join(supportDir.path, 'deepcloud_cookies'));
+    filesDir.createSync(recursive: true);
+    cookieDir.createSync(recursive: true);
+    EngineFileSystemBridge.setPersistentRootDirectory(filesDir.path);
+    HybridCookieBridge.persistentCookieDirectory = cookieDir.path;
+  } catch (e) {
+    debugPrint('Persistent sandbox directory init failed: $e');
+  }
 
   // 1. 初始化跨平台多媒体播放器底层内核 (libmpv)
   try {

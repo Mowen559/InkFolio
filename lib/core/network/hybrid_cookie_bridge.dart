@@ -15,6 +15,20 @@ class HybridCookieBridge {
 
   final Map<String, String> _domainCookies = {};
 
+  /// 持久化 CookieJar 目录（由移动端应用启动时装配，避免存入系统缓存被误删）
+  static String? persistentCookieDirectory;
+
+  static String get _cookieJarDir {
+    final dir = persistentCookieDirectory?.trim();
+    if (dir != null && dir.isNotEmpty) {
+      try {
+        Directory(dir).createSync(recursive: true);
+        return dir;
+      } catch (_) {}
+    }
+    return Directory.systemTemp.path;
+  }
+
   /// 获取指定域名的根域名 (例如 www.duse0.com -> duse0.com)
   static String getRootDomain(String host) {
     final clean = host.toLowerCase().trim();
@@ -165,7 +179,7 @@ class HybridCookieBridge {
       } catch (_) {}
     }
 
-    final tempDir = Directory.systemTemp.path;
+    final tempDir = _cookieJarDir;
     // 规则专属 CookieJar
     if (ruleTitle != null && ruleTitle.isNotEmpty) {
       final safeTitle = ruleTitle.replaceAll(RegExp(r'[\\/:*?"<>|]'), '_');
@@ -182,7 +196,7 @@ class HybridCookieBridge {
   /// 写入 Netscape CookieJar 文件
   void _writeCookiesToJarFiles(String host, String cookieStr, {String? ruleTitle}) {
     try {
-      final tempDir = Directory.systemTemp.path;
+      final tempDir = _cookieJarDir;
       final safeHost = host.replaceAll(RegExp(r'[\\/:*?"<>|]'), '_');
       final hostFile = File(p.join(tempDir, 'deepcloud_cookie_h_$safeHost.txt'));
       final expiry = DateTime.now().millisecondsSinceEpoch ~/ 1000 + 86400 * 30;
