@@ -110,6 +110,13 @@
 - [x] 17.3 抽取 `PlayerWindowController` (`lib/presentation/pages/player/player_window_controller.dart`)，封装跨平台全屏、亮度、屏幕方向、画中画移交与退出足迹上报
 - [x] 17.4 深度瘦身 `PlayerPage` 顶层（1,475 行 → 915 行，累计降幅 48.7%），彻底清零全库千行文件，25 项播放器全链路测试 100% 绿灯无损
 
+## 任务 18: 规则管理门户弹窗、分组治理与卡片组件解耦 (`lib/presentation/pages/rules/`)
+- [x] 18.1 抽取 `RuleGroupDialogs` (`lib/presentation/pages/rules/rule_group_dialogs.dart`)，封装分组切换底板、新建分组与安全删除迁移管理弹窗
+- [x] 18.2 抽取 `RuleImportDialog` (`lib/presentation/pages/rules/rule_import_dialog.dart`)，封装口令导入弹窗、剪贴板读取、导入进度反馈与删除确认
+- [x] 18.3 抽取 `RuleManagerCard` (`lib/presentation/pages/rules/rule_manager_card.dart`)，封装分组筛选胶囊条、空状态引导与 TV 可聚焦规则卡片
+- [x] 18.4 瘦身 `RulesManagerPage` 顶层，行数从 972 行收敛至 251 行（降幅 74.2%），14 项规则管理测试 100% 绿灯无损
+
+
 
 
 
