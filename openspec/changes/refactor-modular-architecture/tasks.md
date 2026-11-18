@@ -31,3 +31,13 @@
 - [x] 5.1 运行全量测试套件确保 100% 通过
 - [x] 5.2 运行 `openspec validate` 确保符合规范
 - [x] 5.3 提交并推送至 `feature/optimize-large-files` 远程分支
+
+## 任务 6: 播放器核心页面与组件解耦 (`lib/presentation/pages/player/`)
+- [x] 6.1 抽取 `PlayerTopBar`，封装顶部标题、返回导航与宽窄屏自适应工具栏
+- [x] 6.2 抽取 `PlayerBottomBar`，封装播放进度滑动条、时间指示与快进/切集控制
+- [x] 6.3 抽取 `PlayerGestureDetector`，封装音量、亮度、进度划动与双击/长按手势
+- [x] 6.4 抽取 `PlayerEpisodeDrawer`，封装选集矩阵、分段滑动与批量离线下载抽屉
+- [x] 6.5 抽取 `PlayerStateViews`，封装加载状态、缓冲气泡、OSD 指示器与播放错误重试卡片
+- [x] 6.6 抽取 `PlayerSettingsSheets`，封装弹幕偏好与小屏幕播放高级设置底板
+- [x] 6.7 瘦身 `PlayerPage` 顶层，行数从 3299 行收敛至 1785 行，运行全量测试确保功能无损
+

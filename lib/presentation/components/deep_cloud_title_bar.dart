@@ -169,7 +169,7 @@ class _DeepCloudTitleBarState extends State<DeepCloudTitleBar> {
 
                     // 4. Windows PC 桌面专属无边框窗口控制按钮组 (仅在 PC 桌面端呈现；手机、Pad、TV 严禁出现)
                     if (isWindowsDesktop) ...[
-                      _buildWindowsControlButtons(context, isCompact || isUltraNarrow),
+                      _buildWindowsControlButtons(context, isCompact, isUltraNarrow),
                     ] else if (isTv || isCompact || isUltraNarrow)
                       const SizedBox(width: 6)
                     else
@@ -550,7 +550,7 @@ class _DeepCloudTitleBarState extends State<DeepCloudTitleBar> {
   }
 
   /// 构建 Windows 专属无边框窗口控制按钮组 (最小化、最大化/还原、关闭)
-  Widget _buildWindowsControlButtons(BuildContext context, bool isCompact) {
+  Widget _buildWindowsControlButtons(BuildContext context, bool isCompact, [bool isUltraNarrow = false]) {
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -559,6 +559,7 @@ class _DeepCloudTitleBarState extends State<DeepCloudTitleBar> {
           icon: Icons.remove_rounded,
           tooltip: '最小化',
           isCompact: isCompact,
+          isUltraNarrow: isUltraNarrow,
           onTap: WindowService.minimize,
         ),
 
@@ -568,6 +569,7 @@ class _DeepCloudTitleBarState extends State<DeepCloudTitleBar> {
           iconSize: _isMaximized ? 12 : 14,
           tooltip: _isMaximized ? '还原' : '最大化',
           isCompact: isCompact,
+          isUltraNarrow: isUltraNarrow,
           onTap: () async {
             final max = await WindowService.maximize();
             if (mounted) setState(() => _isMaximized = max);
@@ -580,6 +582,7 @@ class _DeepCloudTitleBarState extends State<DeepCloudTitleBar> {
           tooltip: '关闭',
           isClose: true,
           isCompact: isCompact,
+          isUltraNarrow: isUltraNarrow,
           onTap: WindowService.close,
         ),
       ],
@@ -595,6 +598,7 @@ class _WindowsCaptionButton extends StatefulWidget {
   final bool isClose;
   final double iconSize;
   final bool isCompact;
+  final bool isUltraNarrow;
 
   const _WindowsCaptionButton({
     required this.icon,
@@ -603,6 +607,7 @@ class _WindowsCaptionButton extends StatefulWidget {
     this.isClose = false,
     this.iconSize = 14,
     this.isCompact = false,
+    this.isUltraNarrow = false,
   });
 
   @override
@@ -632,7 +637,9 @@ class _WindowsCaptionButtonState extends State<_WindowsCaptionButton> {
       }
     }
 
-    final btnWidth = widget.isCompact ? 36.0 : 44.0;
+    final btnWidth = widget.isUltraNarrow
+        ? 26.0
+        : (widget.isCompact ? 36.0 : 44.0);
 
     return MouseRegion(
       onEnter: (_) => setState(() => _isHovered = true),

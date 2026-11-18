@@ -1,0 +1,293 @@
+import 'package:flutter/material.dart';
+import '../../../core/player/dlna_service.dart';
+import '../../../core/player/m3u8_quality_service.dart';
+import '../../components/cast_control_sheet.dart';
+
+/// 播放器顶部渐变导航栏与操作工具条 (PlayerTopBar)
+///
+/// 专职负责：
+/// 1. 返回导航与影视标题/分集标题渲染；
+/// 2. 小屏幕/竖屏响应式折叠菜单；
+/// 3. 大屏幕/横屏宽幅工具栏（DLNA 投屏、弹幕、画质清晰度、画面比例、播放倍速、小窗与画中画）。
+class PlayerTopBar extends StatelessWidget {
+  final String title;
+  final String? subtitle;
+  final String resolvedPlayUrl;
+  final bool isSmallScreen;
+  final bool danmakuEnabled;
+  final bool systemPipSupported;
+  final List<M3u8Track> m3u8Tracks;
+  final M3u8Track? currentTrack;
+  final double playbackRate;
+  final VoidCallback onBack;
+  final VoidCallback onToggleDanmaku;
+  final VoidCallback onOpenDanmakuSettings;
+  final VoidCallback onOpenMoreSettings;
+  final ValueChanged<M3u8Track> onSelectTrack;
+  final ValueChanged<BoxFit> onSelectFitMode;
+  final ValueChanged<double> onSelectPlaybackRate;
+  final VoidCallback onEnterInAppPip;
+  final VoidCallback onEnterSystemPip;
+  final VoidCallback onPausePlayer;
+  final VoidCallback onInteractionStart;
+  final VoidCallback onInteractionEnd;
+
+  const PlayerTopBar({
+    super.key,
+    required this.title,
+    this.subtitle,
+    required this.resolvedPlayUrl,
+    required this.isSmallScreen,
+    required this.danmakuEnabled,
+    required this.systemPipSupported,
+    required this.m3u8Tracks,
+    required this.currentTrack,
+    required this.playbackRate,
+    required this.onBack,
+    required this.onToggleDanmaku,
+    required this.onOpenDanmakuSettings,
+    required this.onOpenMoreSettings,
+    required this.onSelectTrack,
+    required this.onSelectFitMode,
+    required this.onSelectPlaybackRate,
+    required this.onEnterInAppPip,
+    required this.onEnterSystemPip,
+    required this.onPausePlayer,
+    required this.onInteractionStart,
+    required this.onInteractionEnd,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Positioned(
+      top: 0,
+      left: 0,
+      right: 0,
+      child: Listener(
+        behavior: HitTestBehavior.translucent,
+        onPointerDown: (_) => onInteractionStart(),
+        onPointerUp: (_) => onInteractionEnd(),
+        onPointerCancel: (_) => onInteractionEnd(),
+        child: Container(
+          padding: EdgeInsets.symmetric(
+            horizontal: isSmallScreen ? 12 : 16,
+            vertical: isSmallScreen ? 8 : 12,
+          ),
+          decoration: const BoxDecoration(
+            gradient: LinearGradient(
+              colors: [Colors.black87, Colors.transparent],
+              begin: Alignment.topCenter,
+              end: Alignment.bottomCenter,
+            ),
+          ),
+          child: SafeArea(
+            child: Row(
+              children: [
+                IconButton(
+                  icon: const Icon(Icons.arrow_back, color: Colors.white),
+                  padding: const EdgeInsets.all(4),
+                  constraints: const BoxConstraints(),
+                  onPressed: onBack,
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        title,
+                        style: TextStyle(
+                          color: Colors.white,
+                          fontSize: isSmallScreen ? 15 : 16,
+                          fontWeight: FontWeight.bold,
+                        ),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      if (subtitle != null && subtitle!.isNotEmpty)
+                        Text(
+                          subtitle!,
+                          style: TextStyle(
+                            color: Colors.white70,
+                            fontSize: isSmallScreen ? 10.5 : 11,
+                          ),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                    ],
+                  ),
+                ),
+                if (isSmallScreen) ...[
+                  // 窄屏 / 竖屏：保留核心 DLNA 投屏、弹幕快速开关与更多菜单
+                  _buildCastButton(context, size: 22),
+                  const SizedBox(width: 6),
+                  _buildDanmakuToggleButton(size: 22),
+                  const SizedBox(width: 6),
+                  IconButton(
+                    icon: const Icon(Icons.more_vert_rounded, color: Colors.white, size: 22),
+                    padding: const EdgeInsets.all(6),
+                    constraints: const BoxConstraints(),
+                    tooltip: '播放设置',
+                    onPressed: onOpenMoreSettings,
+                  ),
+                ] else ...[
+                  // 宽屏 / 横屏全屏：平铺展开高级操作
+                  IconButton(
+                    icon: const Icon(Icons.picture_in_picture_alt_rounded, color: Colors.white),
+                    tooltip: '应用内小窗',
+                    onPressed: onEnterInAppPip,
+                  ),
+                  if (systemPipSupported)
+                    IconButton(
+                      icon: const Icon(Icons.picture_in_picture_rounded, color: Colors.white),
+                      tooltip: '系统画中画 (切出桌面)',
+                      onPressed: onEnterSystemPip,
+                    ),
+                  _buildCastButton(context, size: 24),
+                  _buildDanmakuToggleButton(size: 24),
+                  IconButton(
+                    icon: const Icon(Icons.tune_rounded, color: Colors.white, size: 20),
+                    tooltip: '弹幕设置',
+                    onPressed: onOpenDanmakuSettings,
+                  ),
+                  if (m3u8Tracks.isNotEmpty) _buildTrackPopupMenu(),
+                  _buildFitModePopupMenu(),
+                  _buildRatePopupMenu(),
+                ],
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildCastButton(BuildContext context, {required double size}) {
+    return IconButton(
+      icon: Stack(
+        clipBehavior: Clip.none,
+        children: [
+          Icon(Icons.cast, color: Colors.white, size: size),
+          if (DlnaService.instance.isCasting)
+            Positioned(
+              top: -2,
+              right: -2,
+              child: Container(
+                width: 7,
+                height: 7,
+                decoration: const BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: Colors.greenAccent,
+                ),
+              ),
+            ),
+        ],
+      ),
+      padding: const EdgeInsets.all(6),
+      constraints: const BoxConstraints(),
+      tooltip: DlnaService.instance.isCasting ? '投屏控制' : 'DLNA 投屏',
+      onPressed: () {
+        CastControlSheet.show(
+          context,
+          videoUrl: resolvedPlayUrl,
+          title: title,
+          onCastStarted: onPausePlayer,
+        );
+      },
+    );
+  }
+
+  Widget _buildDanmakuToggleButton({required double size}) {
+    return IconButton(
+      icon: Icon(
+        danmakuEnabled ? Icons.comment : Icons.comments_disabled_outlined,
+        color: danmakuEnabled ? Colors.white : Colors.white54,
+        size: size,
+      ),
+      padding: const EdgeInsets.all(6),
+      constraints: const BoxConstraints(),
+      tooltip: '弹幕开关',
+      onPressed: onToggleDanmaku,
+    );
+  }
+
+  Widget _buildTrackPopupMenu() {
+    return PopupMenuButton<M3u8Track>(
+      icon: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+        decoration: BoxDecoration(
+          color: Colors.white24,
+          borderRadius: BorderRadius.circular(6),
+        ),
+        child: Text(
+          currentTrack?.label ?? '画质',
+          style: const TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.bold),
+        ),
+      ),
+      tooltip: '画质清晰度',
+      onSelected: onSelectTrack,
+      itemBuilder: (_) => m3u8Tracks.map((t) {
+        final isCur = t.url == currentTrack?.url;
+        return PopupMenuItem(
+          value: t,
+          child: Row(
+            children: [
+              if (isCur) ...[
+                const Icon(Icons.check, size: 16, color: Colors.indigo),
+                const SizedBox(width: 6),
+              ],
+              Text(
+                t.label,
+                style: TextStyle(
+                  fontWeight: isCur ? FontWeight.bold : FontWeight.normal,
+                  color: isCur ? Colors.indigo : null,
+                ),
+              ),
+            ],
+          ),
+        );
+      }).toList(),
+    );
+  }
+
+  Widget _buildFitModePopupMenu() {
+    return PopupMenuButton<BoxFit>(
+      icon: const Icon(Icons.aspect_ratio, color: Colors.white),
+      tooltip: '画面比例',
+      onSelected: onSelectFitMode,
+      itemBuilder: (_) => const [
+        PopupMenuItem(value: BoxFit.contain, child: Text('默认比例保持黑边')),
+        PopupMenuItem(value: BoxFit.cover, child: Text('铺满裁剪消除黑边')),
+        PopupMenuItem(value: BoxFit.fill, child: Text('强制拉伸')),
+      ],
+    );
+  }
+
+  Widget _buildRatePopupMenu() {
+    return PopupMenuButton<double>(
+      icon: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+        decoration: BoxDecoration(
+          border: Border.all(color: Colors.white70),
+          borderRadius: BorderRadius.circular(6),
+        ),
+        child: Text(
+          '$playbackRate倍速',
+          style: const TextStyle(color: Colors.white, fontSize: 11),
+        ),
+      ),
+      tooltip: '播放倍速',
+      onSelected: onSelectPlaybackRate,
+      itemBuilder: (_) => const [
+        PopupMenuItem(value: 0.5, child: Text('0.5倍速 慢放')),
+        PopupMenuItem(value: 0.75, child: Text('0.75倍速')),
+        PopupMenuItem(value: 1.0, child: Text('1.0倍速 正常')),
+        PopupMenuItem(value: 1.25, child: Text('1.25倍速')),
+        PopupMenuItem(value: 1.5, child: Text('1.5倍速')),
+        PopupMenuItem(value: 2.0, child: Text('2.0倍速 极速')),
+        PopupMenuItem(value: 3.0, child: Text('3.0倍速 飞驰')),
+      ],
+    );
+  }
+}
