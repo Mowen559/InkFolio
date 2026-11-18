@@ -49,6 +49,7 @@ class HikerJsEngine {
   void Function(String picUrl)? onPagePicUrlChanged;
   void Function(String key, String value)? onVarChanged;
   void Function(List<RuleItem> items)? onInitialResult;
+  void Function(String msg, bool isError)? onDiagnosticLog;
 
   Map<String, String> _preloadedVars = {};
   String? _detectedCaptchaUrl;
@@ -341,6 +342,7 @@ class HikerJsEngine {
       onPageParamsChanged: (params) => pageParams = params,
       onPageTitleChanged: onPageTitleChanged,
       onPagePicUrlChanged: onPagePicUrlChanged,
+      onDiagnosticLog: onDiagnosticLog,
     );
 
     _registerPostResultChannel();

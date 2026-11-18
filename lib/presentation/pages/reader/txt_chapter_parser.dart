@@ -1,6 +1,6 @@
-import 'dart:convert';
 import 'dart:io';
 import '../../../core/network/http_client.dart';
+import '../../../core/network/response_charset_decoder.dart';
 
 /// Txt 文本章节实体
 class TxtChapter {
@@ -28,18 +28,9 @@ class TxtChapterParser {
     multiLine: true,
   );
 
-  /// 智能探测并解码文本字节流 (UTF-8 优先，宽松降级防崩溃)
+  /// 智能探测并解码文本字节流 (UTF-8 / GBK / GB2312 全字库自动识别)
   static String decodeBytesSafely(List<int> bytes) {
-    try {
-      final utf8Str = utf8.decode(bytes);
-      if (!utf8Str.contains('\uFFFD')) return utf8Str;
-    } catch (_) {}
-
-    try {
-      return utf8.decode(bytes, allowMalformed: true);
-    } catch (_) {
-      return String.fromCharCodes(bytes);
-    }
+    return ResponseCharsetDecoder.decodeBytes(bytes);
   }
 
   /// 从初始文本、本地路径或网络 URL 加载完整正文

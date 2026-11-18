@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_spinkit/flutter_spinkit.dart';
+import '../../../core/engine/rule_execution_diagnostics.dart';
 
 /// 主页状态视图组件群 (HomeStateViews)
 ///
@@ -32,6 +33,7 @@ class HomeStateViews {
   /// 构建空数据门户视图
   static Widget buildEmpty(
     BuildContext context, {
+    String? ruleTitle,
     required VoidCallback onRefresh,
     required VoidCallback onOpenMarket,
     required VoidCallback onSwitchRule,
@@ -108,6 +110,11 @@ class HomeStateViews {
                   label: const Text('切换规则'),
                 ),
                 TextButton.icon(
+                  onPressed: () => RuleExecutionDiagnostics.showSheet(context, ruleTitle: ruleTitle),
+                  icon: const Icon(Icons.bug_report_outlined, size: 18),
+                  label: const Text('诊断日志'),
+                ),
+                TextButton.icon(
                   onPressed: onOpenSettings,
                   icon: const Icon(Icons.settings_rounded, size: 18),
                   label: const Text('设置'),
@@ -123,6 +130,7 @@ class HomeStateViews {
   /// 构建异常错误状态视图
   static Widget buildError(
     BuildContext context, {
+    String? ruleTitle,
     String? errorMessage,
     required VoidCallback onRetry,
     required VoidCallback onSwitchRule,
@@ -170,6 +178,11 @@ class HomeStateViews {
                 OutlinedButton(
                   onPressed: onSwitchRule,
                   child: const Text('切换规则'),
+                ),
+                TextButton.icon(
+                  onPressed: () => RuleExecutionDiagnostics.showSheet(context, ruleTitle: ruleTitle),
+                  icon: const Icon(Icons.bug_report_outlined, size: 18),
+                  label: const Text('诊断日志'),
                 ),
               ],
             ),

@@ -88,6 +88,7 @@ class HomePortalView extends StatelessWidget {
     if (errorMessage != null && pageStack.isEmpty) {
       return HomeStateViews.buildError(
         context,
+        ruleTitle: currentRule?.title,
         errorMessage: errorMessage,
         onRetry: onRetry,
         onSwitchRule: onSwitchRule,
@@ -272,6 +273,7 @@ class HomePortalView extends StatelessWidget {
   ) {
     final errorView = HomeStateViews.buildError(
       context,
+      ruleTitle: currentRule?.title,
       errorMessage: errText,
       onRetry: onRetry,
       onSwitchRule: onSwitchRule,
@@ -301,6 +303,7 @@ class HomePortalView extends StatelessWidget {
   ) {
     final emptyView = HomeStateViews.buildEmpty(
       context,
+      ruleTitle: currentRule?.title,
       onRefresh: onRetry,
       onOpenMarket: onOpenMarket,
       onSwitchRule: onSwitchRule,

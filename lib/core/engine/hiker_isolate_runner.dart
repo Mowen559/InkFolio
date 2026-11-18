@@ -18,6 +18,7 @@ import 'hiker_network_bridge.dart';
 import 'hiker_ui_actions.dart';
 import 'js_engine.dart';
 import 'mobile_sync_http_transport.dart';
+import 'rule_execution_diagnostics.dart';
 
 typedef HikerWebViewFetcher = Future<String> Function(
     String url, Map<String, dynamic> options);
@@ -265,6 +266,14 @@ class HikerIsolateRunner {
         onPageTitleChanged?.call(payload as String);
       case 'picture':
         onPagePicUrlChanged?.call(payload as String);
+      case 'diag':
+        final (msg, isErr) = payload as (String, bool);
+        RuleExecutionDiagnostics.record(
+          category: 'JS',
+          ruleTitle: rule.title,
+          message: msg,
+          isError: isErr,
+        );
       case 'cookies':
         if (ruleFilesDirectory == null) {
           HikerNetworkBridge.restoreCookies(payload as Map<String, String>);
@@ -546,7 +555,8 @@ Future<void> _runHikerSession(
     ..onRefresh = (() => output.send(('refresh', null)))
     ..onBack = ((value) => output.send(('back', value)))
     ..onPageTitleChanged = ((value) => output.send(('title', value)))
-    ..onPagePicUrlChanged = ((value) => output.send(('picture', value)));
+    ..onPagePicUrlChanged = ((value) => output.send(('picture', value)))
+    ..onDiagnosticLog = ((msg, isErr) => output.send(('diag', (msg, isErr))));
 
   output.send(('ready', commands.sendPort));
   String publishedHtml = '';

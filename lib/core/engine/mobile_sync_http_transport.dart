@@ -5,7 +5,9 @@ import 'dart:typed_data';
 import 'package:flutter/foundation.dart';
 import '../network/http_client.dart';
 import '../network/hybrid_cookie_bridge.dart';
+import '../network/response_charset_decoder.dart';
 import 'hiker_network_bridge.dart';
+import 'rule_execution_diagnostics.dart';
 
 /// 纯 Dart 零外部进程 HTTP 传输引擎 (MobileSyncHttpTransport)
 ///
@@ -83,24 +85,31 @@ class MobileSyncHttpTransport {
       final candidateUri = Uri.tryParse(candidate);
       if (candidateUri == null) continue;
 
-      final resp = await _sendWithDirectFallback(
+      final resp = await _sendWithResilientFallback(
         uri: candidateUri,
         method: cleaned.method,
         headers: reqHeaders,
         bodyBytes: encodedBody,
         timeout: effectiveTimeout,
         followRedirects: followRedirects,
+        ruleTitle: ruleTitle,
       );
 
       if (resp == null) continue;
       if (!isGithub) _hostFailureCounts[host] = 0;
 
-      final textPreview = toHex ? '' : const Utf8Decoder(allowMalformed: true).convert(resp.bytes);
+      final decodedPreview = toHex
+          ? ''
+          : ResponseCharsetDecoder.decodeBytes(
+              resp.bytes,
+              explicitCharset: cleaned.charset,
+              contentType: resp.headers['content-type'],
+            );
       final isHtmlErrorForJs = candidate.contains('.js') &&
-          (textPreview.trimLeft().startsWith('<!DOCTYPE') ||
-              textPreview.trimLeft().startsWith('<html') ||
-              textPreview.contains('<title>404: Not Found</title>') ||
-              textPreview.contains('403 Forbidden'));
+          (decodedPreview.trimLeft().startsWith('<!DOCTYPE') ||
+              decodedPreview.trimLeft().startsWith('<html') ||
+              decodedPreview.contains('<title>404: Not Found</title>') ||
+              decodedPreview.contains('403 Forbidden'));
 
       bestResp = resp;
       if (!isHtmlErrorForJs && (resp.bytes.isNotEmpty || !followRedirects || resp.statusCode < 400)) {
@@ -110,6 +119,12 @@ class MobileSyncHttpTransport {
 
     if (bestResp == null) {
       if (!isGithub) _recordFailure(host);
+      RuleExecutionDiagnostics.record(
+        category: 'HTTP',
+        ruleTitle: ruleTitle,
+        message: '${cleaned.method} $cleanUrl 连接失败(已尝试默认/直连/IPv4)',
+        isError: true,
+      );
       return _emptyResult(withHeaders, cleanUrl);
     }
 
@@ -118,9 +133,24 @@ class MobileSyncHttpTransport {
       HybridCookieBridge.instance.saveCookie(host, setCookie, ruleTitle: ruleTitle);
     }
 
-    final finalBody = toHex
-        ? _bytesToHex(bestResp.bytes)
-        : const Utf8Decoder(allowMalformed: true).convert(bestResp.bytes);
+    final decodedInfo = toHex
+        ? (text: _bytesToHex(bestResp.bytes), charset: 'hex')
+        : ResponseCharsetDecoder.decodeWithInfo(
+            bestResp.bytes,
+            explicitCharset: cleaned.charset,
+            contentType: bestResp.headers['content-type'],
+          );
+    final finalBody = decodedInfo.text;
+
+    if (bestResp.statusCode >= 400 || bestResp.usedIpv4Fallback) {
+      RuleExecutionDiagnostics.record(
+        category: 'HTTP',
+        ruleTitle: ruleTitle,
+        message:
+            '${cleaned.method} $cleanUrl -> ${bestResp.statusCode} (${decodedInfo.charset}, ${bestResp.bytes.length}B${bestResp.usedIpv4Fallback ? ", IPv4回退" : ""})',
+        isError: bestResp.statusCode >= 400,
+      );
+    }
 
     if (withHeaders) {
       return jsonEncode({
@@ -134,13 +164,15 @@ class MobileSyncHttpTransport {
     return finalBody;
   }
 
-  static Future<_TransportResponse?> _sendWithDirectFallback({
+  /// 三轨网络连接容错：默认网络 -> 直连绕过失效代理 -> 强制 IPv4 (完整保留 TLS SNI，破解 5G IPv6 黑洞)
+  static Future<_TransportResponse?> _sendWithResilientFallback({
     required Uri uri,
     required String method,
     required Map<String, String> headers,
     required List<int>? bodyBytes,
     required Duration timeout,
     required bool followRedirects,
+    String? ruleTitle,
   }) async {
     final first = await _sendOnce(
       uri: uri,
@@ -149,10 +181,22 @@ class MobileSyncHttpTransport {
       bodyBytes: bodyBytes,
       timeout: timeout,
       followRedirects: followRedirects,
-      forceDirect: false,
+      mode: _ConnectMode.systemDefault,
     );
     if (first != null) return first;
-    // 若设备残留失效系统代理导致连接异常，自动切换直连重试一次
+
+    final direct = await _sendOnce(
+      uri: uri,
+      method: method,
+      headers: headers,
+      bodyBytes: bodyBytes,
+      timeout: timeout,
+      followRedirects: followRedirects,
+      mode: _ConnectMode.directNoProxy,
+    );
+    if (direct != null) return direct;
+
+    // 第三轨：强制 IPv4 建连并保留原始 SNI 主机名，解决 5G 蜂窝网络 AAAA IPv6 黑洞超时
     return _sendOnce(
       uri: uri,
       method: method,
@@ -160,8 +204,33 @@ class MobileSyncHttpTransport {
       bodyBytes: bodyBytes,
       timeout: timeout,
       followRedirects: followRedirects,
-      forceDirect: true,
+      mode: _ConnectMode.forceIpv4Sni,
     );
+  }
+
+  static Future<ConnectionTask<Socket>> _ipv4ConnectionFactory(
+    Uri url,
+    String? proxyHost,
+    int? proxyPort,
+  ) async {
+    final port = url.hasPort ? url.port : (url.scheme == 'https' ? 443 : 80);
+    final ipv4List = await InternetAddress.lookup(url.host, type: InternetAddressType.IPv4);
+    if (ipv4List.isEmpty) {
+      throw SocketException('未解析到 IPv4 地址: ${url.host}');
+    }
+    final targetIp = ipv4List.first;
+    final rawTask = await Socket.startConnect(targetIp, port);
+    if (url.scheme != 'https') {
+      return rawTask;
+    }
+    final secureFuture = rawTask.socket.then((rawSocket) {
+      return SecureSocket.secure(
+        rawSocket,
+        host: url.host,
+        onBadCertificate: (_) => true,
+      );
+    });
+    return ConnectionTask.fromSocket(secureFuture, rawTask.cancel);
   }
 
   static Future<_TransportResponse?> _sendOnce({
@@ -171,14 +240,17 @@ class MobileSyncHttpTransport {
     required List<int>? bodyBytes,
     required Duration timeout,
     required bool followRedirects,
-    required bool forceDirect,
+    required _ConnectMode mode,
   }) async {
     final client = HttpClient()
       ..connectionTimeout = Duration(milliseconds: (timeout.inMilliseconds * 0.6).round().clamp(3000, 12000))
       ..autoUncompress = true
       ..badCertificateCallback = (_, __, ___) => true;
-    if (forceDirect) {
+    if (mode != _ConnectMode.systemDefault) {
       client.findProxy = (_) => 'DIRECT';
+    }
+    if (mode == _ConnectMode.forceIpv4Sni) {
+      client.connectionFactory = _ipv4ConnectionFactory;
     }
 
     try {
@@ -220,9 +292,10 @@ class MobileSyncHttpTransport {
         headers: respHeaders,
         bytes: bytesBuilder.takeBytes(),
         finalUrl: finalUrl,
+        usedIpv4Fallback: mode == _ConnectMode.forceIpv4Sni,
       );
     } catch (e) {
-      debugPrint('[MobileSyncHttpTransport] 请求失败 (${forceDirect ? 'direct' : 'default'}) $uri: $e');
+      debugPrint('[MobileSyncHttpTransport] 请求失败 (${mode.name}) $uri: $e');
       return null;
     } finally {
       client.close(force: true);
@@ -359,16 +432,20 @@ class MobileSyncHttpTransport {
       : '';
 }
 
+enum _ConnectMode { systemDefault, directNoProxy, forceIpv4Sni }
+
 class _TransportResponse {
   final int statusCode;
   final Map<String, String> headers;
   final List<int> bytes;
   final String finalUrl;
+  final bool usedIpv4Fallback;
 
   const _TransportResponse({
     required this.statusCode,
     required this.headers,
     required this.bytes,
     required this.finalUrl,
+    this.usedIpv4Fallback = false,
   });
 }

@@ -4,6 +4,7 @@ import 'package:flutter_js/flutter_js.dart';
 import '../../../domain/models/rule.dart';
 import '../../market/rule_key_vault_service.dart';
 import '../hiker_ui_actions.dart';
+import '../rule_execution_diagnostics.dart';
 import 'js_code_sanitizer.dart';
 
 /// 沙箱系统能力、UI 派发与环境变量通道桥接器
@@ -24,10 +25,22 @@ class EngineSystemBridge {
     required void Function(Map<String, dynamic> params)? onPageParamsChanged,
     required void Function(String title)? onPageTitleChanged,
     required void Function(String picUrl)? onPagePicUrlChanged,
+    void Function(String msg, bool isError)? onDiagnosticLog,
   }) {
     jsRuntime.onMessage('__native_log', (dynamic args) {
       final msg = args?.toString() ?? '';
       debugPrint('[EngineSystemBridge][${currentRule.title}] LOG: $msg');
+      final isErr = msg.contains('报错') || msg.contains('异常') || msg.toLowerCase().contains('error');
+      if (onDiagnosticLog != null) {
+        onDiagnosticLog(msg, isErr);
+      } else {
+        RuleExecutionDiagnostics.record(
+          category: 'JS',
+          ruleTitle: currentRule.title,
+          message: msg,
+          isError: isErr,
+        );
+      }
       return null;
     });
 

@@ -1,10 +1,13 @@
 import 'dart:convert';
 import 'dart:io';
+import 'package:fast_gbk/fast_gbk.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:deepcloud_mobile/core/engine/bridge/engine_filesystem_bridge.dart';
 import 'package:deepcloud_mobile/core/engine/hiker_isolate_runner.dart';
 import 'package:deepcloud_mobile/core/engine/mobile_sync_http_transport.dart';
+import 'package:deepcloud_mobile/core/engine/rule_execution_diagnostics.dart';
 import 'package:deepcloud_mobile/core/network/hybrid_cookie_bridge.dart';
+import 'package:deepcloud_mobile/core/network/response_charset_decoder.dart';
 import 'package:deepcloud_mobile/domain/models/rule.dart';
 
 void main() {
@@ -72,6 +75,18 @@ void main() {
         }
         if (path == '/bin') {
           req.response.add([0xDE, 0xAD, 0xBE, 0xEF]);
+          await req.response.close();
+          return;
+        }
+        if (path == '/gbk-header') {
+          req.response.headers.set(HttpHeaders.contentTypeHeader, 'text/html; charset=gbk');
+          req.response.add(gbk.encode('<title>星际传奇</title><a class="item">第一集高清</a>'));
+          await req.response.close();
+          return;
+        }
+        if (path == '/gbk-raw') {
+          // 刻意不带 Content-Type charset，检验自动探测与回退解码能力
+          req.response.add(gbk.encode('<html><meta charset="gb2312"><body>中文老站正常解析</body></html>'));
           await req.response.close();
           return;
         }
@@ -270,6 +285,62 @@ void main() {
       );
       expect(items, isNotEmpty);
       expect(items.first.title, 'LOADED_OK|LOADED_OK');
+    });
+
+    test('7. GBK / GB2312 响应自动识别解码（显式头、Meta、无声明字节自动回退及 URL ;get;gbk）', () async {
+      // 1. 纯字节无声明自动回退 GBK
+      final pureGbkBytes = gbk.encode('墨海云笈全机型兼容中文测试');
+      final decoded = ResponseCharsetDecoder.decodeWithInfo(pureGbkBytes);
+      expect(decoded.text, '墨海云笈全机型兼容中文测试');
+      expect(decoded.charset, 'gbk-auto');
+
+      // 2. 真实 HTTP Server 返回 charset=gbk 与 <meta charset="gb2312">
+      final html1 = await MobileSyncHttpTransport.execute(rawUrl: '$baseUrl/gbk-header');
+      expect(html1, contains('星际传奇'));
+      expect(html1, contains('第一集高清'));
+
+      final html2 = await MobileSyncHttpTransport.execute(rawUrl: '$baseUrl/gbk-raw;get;gb2312');
+      expect(html2, contains('中文老站正常解析'));
+
+      // 3. 在 HikerIsolateRunner 沙箱中直接用中文正则抓取 GBK 页面
+      final gbkRule = HikerRule(
+        id: 'mobile_gbk_rule_test',
+        title: 'GBK老站兼容验证',
+        url: 'hiker://empty',
+        findRule: '''js:
+          var h = request("$baseUrl/gbk-header");
+          var m = h.match(/<title>(.*?)<\\/title>/);
+          setResult([{ title: m ? m[1] : 'MISS', url: 'hiker://empty' }]);
+        ''',
+      );
+      final items = await HikerIsolateRunner.execute(rule: gbkRule, currentUrl: 'hiker://empty');
+      expect(items, isNotEmpty);
+      expect(items.first.title, '星际传奇');
+    });
+
+    test('8. 规则执行与网络异常跨 Isolate 透传至 RuleExecutionDiagnostics 诊断日志服务', () async {
+      RuleExecutionDiagnostics.clear();
+
+      // 触发 404 状态码采集
+      await MobileSyncHttpTransport.execute(
+        rawUrl: '$baseUrl/not-found-404',
+        ruleTitle: 'DiagRule',
+      );
+
+      final diagRule = HikerRule(
+        id: 'diag_rule_test',
+        title: 'DiagRule',
+        url: 'hiker://empty',
+        findRule: '''js:
+          log('诊断测试：开始拉取列表');
+          setResult([{ title: 'ok', url: 'hiker://empty' }]);
+        ''',
+      );
+      await HikerIsolateRunner.execute(rule: diagRule, currentUrl: 'hiker://empty');
+
+      final exported = RuleExecutionDiagnostics.exportPlainText(ruleTitle: 'DiagRule');
+      expect(exported, contains('404'));
+      expect(exported, contains('诊断测试：开始拉取列表'));
     });
   });
 }

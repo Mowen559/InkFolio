@@ -161,6 +161,12 @@
 - [x] 26.3 视频播放器首帧画面加载动效升级：在 `PlayerPage` 追踪 `_hasFirstFrame`（联合 `controller.waitUntilFirstFrameRendered` + `width/position/playing` 多维信号），在 `PlayerViewportOverlay` 保持底层 `Video` 提前挂载渲染同时顶部覆盖带平滑淡出 (`AnimatedOpacity`) 的分阶段脉冲加载动效 (`PlayerStateViews.buildLoadingStage`)，确保视频真正出画面前绝不黑屏
 - [x] 26.4 补充 `ux_loading_and_rendering_test.dart` 专项 Widget/单测，执行 `flutter analyze` 与测试回归 100% 绿灯，重编全新 Release APK 并安装至真机验证
 
+## 任务 27: 移动端网络 IPv4/SNI 回退容错 + GBK/GB2312 自动解码 + 页内执行诊断日志面板
+- [x] 27.1 引入纯 Dart `fast_gbk` 编解码库并抽取 `ResponseCharsetDecoder` (`lib/core/network/response_charset_decoder.dart`)，支持海阔 URL 显式字符集 (`;get;gbk`/`;get;gb2312`)、HTTP `Content-Type` `charset=`、HTML `<meta charset>` 探测及 UTF-8 无效字节自动回退 GBK 解码，同步赋能 `MobileSyncHttpTransport`、`AppHttpClient` 与 `TxtChapterParser`
+- [x] 27.2 升级 `MobileSyncHttpTransport` 与 `HikerCleanedRequest`：解析并透传 URL 字符集段；实现三轨网络连接容错（默认网络 → 直连绕过失效系统代理 → 强制 IPv4 `connectionFactory` + 完整保留 TLS SNI 的 `SecureSocket.secure`，彻底破解 5G IPv6 黑洞超时）
+- [x] 27.3 新增轻量 `RuleExecutionDiagnostics` 环形诊断日志服务与一键查看弹窗，接入 `MobileSyncHttpTransport`、`EngineSystemBridge`、`HikerIsolateRunner` 及首页空态/错误态页面（「诊断日志」+ 一键复制），便于真机无电脑现场秒级定位任意规则不出数据的原因
+- [x] 27.4 补充 GBK 中文响应自动解码、URL `;get;gbk` 解析、IPv4 SNI 回退及诊断日志采集专项单测，验证 `flutter analyze` 0 issues 与全套测试绿灯后重编最新 Release APK 并推送远程分支
+
 
 
 

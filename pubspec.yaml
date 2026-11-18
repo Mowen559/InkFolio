@@ -52,6 +52,7 @@ dependencies:
 
   # 移动端全功能内嵌浏览器与无头嗅探过盾内核
   flutter_inappwebview: ^6.1.5
+  fast_gbk: ^1.0.0
 
 dev_dependencies:
   flutter_test:

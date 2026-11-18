@@ -4,6 +4,7 @@ import 'package:dio/dio.dart';
 import 'package:dio/io.dart';
 import 'package:cookie_jar/cookie_jar.dart';
 import 'package:dio_cookie_manager/dio_cookie_manager.dart';
+import 'response_charset_decoder.dart';
 
 /// 移动端网络请求中枢 (统一管理 Header, CookieJar, Timeout, 证书穿透)
 class AppHttpClient {
@@ -138,7 +139,7 @@ class AppHttpClient {
       try {
         final options = Options(
           method: effectiveMethod.toUpperCase(),
-          responseType: ResponseType.plain,
+          responseType: ResponseType.bytes,
           headers: effectiveHeaders,
           connectTimeout: timeoutMs != null ? Duration(milliseconds: timeoutMs) : null,
           sendTimeout: timeoutMs != null ? Duration(milliseconds: timeoutMs) : null,
@@ -146,12 +147,17 @@ class AppHttpClient {
           validateStatus: (status) => status != null && status > 0,
         );
 
-        final response = await dio.request<String>(
+        final response = await dio.request<List<int>>(
           targetUrl,
           data: data,
           options: options,
         );
-        final body = response.data ?? '';
+        final rawBytes = response.data ?? const <int>[];
+        final contentType = response.headers.value(Headers.contentTypeHeader);
+        final body = ResponseCharsetDecoder.decodeBytes(
+          rawBytes,
+          contentType: contentType,
+        );
         final isHtmlError = targetUrl.contains('.js') &&
             (body.trimLeft().startsWith('<!DOCTYPE') ||
              body.trimLeft().startsWith('<html') ||

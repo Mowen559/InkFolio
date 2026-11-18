@@ -9,11 +9,13 @@ class HikerCleanedRequest {
   final String cleanUrl;
   final String method;
   final Map<String, dynamic> headers;
+  final String? charset;
 
   const HikerCleanedRequest({
     required this.cleanUrl,
     required this.method,
     required this.headers,
+    this.charset,
   });
 }
 
@@ -90,6 +92,7 @@ class HikerNetworkBridge {
     }
 
     String method = (explicitMethod ?? 'GET').trim().toUpperCase();
+    String? charset;
     final headers = Map<String, dynamic>.from(explicitHeaders ?? {});
 
     // 2. 解析海阔分号扩展语法 (;get;UTF-8;{headers})
@@ -111,6 +114,8 @@ class HikerNetworkBridge {
           method = 'PUT';
         } else if (partLower == 'delete') {
           method = 'DELETE';
+        } else if (const {'gbk', 'gb2312', 'gb18030', 'utf-8', 'utf8'}.contains(partLower)) {
+          charset = partLower;
         }
 
         // 识别请求头段: 形如 {referer@https://...} 或 {User-Agent@...&&Referer@...}
@@ -150,6 +155,7 @@ class HikerNetworkBridge {
       cleanUrl: cleanUrl,
       method: method,
       headers: headers,
+      charset: charset,
     );
   }
 
