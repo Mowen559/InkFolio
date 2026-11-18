@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'package:path/path.dart' as p;
 import '../util/hiker_url_resolver.dart';
+import '../network/hybrid_cookie_bridge.dart';
 
 /// 海阔视界网络请求提纯实体
 class HikerCleanedRequest {
@@ -30,22 +31,19 @@ class HikerNetworkBridge {
   static final Map<String, String> _domainCookies = {};
 
   /// 获取指定域名的 Cookie 镜像
-  static Map<String, String> get cookieSnapshot => Map.of(_domainCookies);
+  static Map<String, String> get cookieSnapshot => HybridCookieBridge.instance.snapshot;
 
   static void restoreCookies(Map<String, String> cookies) {
-    _domainCookies.addAll(cookies);
+    HybridCookieBridge.instance.restore(cookies);
   }
 
   static String getCookieForDomain(String domain) {
-    return _domainCookies[domain.toLowerCase()] ?? '';
+    return HybridCookieBridge.instance.getMergedCookieForHost(domain);
   }
 
   /// 设置指定域名的 Cookie 镜像
   static void setCookieForDomain(String domain, String cookie) {
-    if (domain.isEmpty || cookie.isEmpty) return;
-    final d = domain.toLowerCase();
-    final cur = _domainCookies[d] ?? '';
-    _domainCookies[d] = _mergeCookies(cur, cookie);
+    HybridCookieBridge.instance.saveCookie(domain, cookie);
   }
 
   /// 合并 Cookie 键值对
@@ -194,16 +192,16 @@ class HikerNetworkBridge {
 
     if (Platform.isWindows || Platform.isLinux || Platform.isMacOS || Platform.isAndroid) {
       final maxSec = isGithub
-          ? ((timeoutMs ?? 3000) / 1000).ceil().clamp(6, 10)
-          : ((timeoutMs ?? 3000) / 1000).ceil().clamp(3, 7);
-      final connSec = isGithub ? 4 : 3;
+          ? ((timeoutMs ?? 10000) / 1000).ceil().clamp(10, 25)
+          : ((timeoutMs ?? 10000) / 1000).ceil().clamp(10, 20);
+      final connSec = isGithub ? 8 : 6;
 
       final List<String> baseCurlArgs = [
-        '-s',
+        '-sS', // 静默但保留关键错误输出到 stderr
         '-k',
         '-L',
         '-i', // 核心增强：输出 HTTP 响应头以便提取 Set-Cookie 与状态码
-        '--compressed',
+        '--http1.1', // 强制 HTTP/1.1，彻底根除 Android 系统 curl 默认 HTTP/2 协商触发 exitCode: 52 (CURLE_GOT_NOTHING)
         '--max-time',
         '$maxSec',
         '--connect-timeout',
@@ -237,10 +235,14 @@ class HikerNetworkBridge {
         }
       }
 
-      // 核心会话保持：自动按 Host 注入已留存的 Session Cookie
+      // 核心会话保持：自动按 Host 注入全局双向穿透 Cookie 共享池
       if (!hasCookie && host.isNotEmpty) {
-        final activeCookie = _domainCookies[host] ?? preloadedCookie;
-        if (activeCookie != null && activeCookie.isNotEmpty) {
+        final activeCookie = HybridCookieBridge.instance.getMergedCookieForHost(
+          host,
+          ruleTitle: ruleTitle,
+          preloadedCookie: preloadedCookie,
+        );
+        if (activeCookie.isNotEmpty) {
           baseCurlArgs.addAll(['-H', 'Cookie: $activeCookie']);
         }
       }
@@ -297,28 +299,39 @@ class HikerNetworkBridge {
 
       for (final candidate in candidateUrls) {
         final curlArgs = List<String>.from(baseCurlArgs)..add(candidate);
-        var res = Process.runSync(
-          executable,
-          curlArgs,
-          runInShell: false,
-          stdoutEncoding: const Utf8Codec(allowMalformed: true),
-        );
-
-        if (res.exitCode != 0 || res.stdout.toString().trim().isEmpty) {
-          final noProxyArgs = ['--noproxy', '*', ...curlArgs];
-          final directRes = Process.runSync(
+        ProcessResult? res;
+        try {
+          res = Process.runSync(
             executable,
-            noProxyArgs,
+            curlArgs,
             runInShell: false,
             stdoutEncoding: const Utf8Codec(allowMalformed: true),
           );
-          if (directRes.exitCode == 0 && directRes.stdout.toString().trim().isNotEmpty) {
+        } catch (procErr, procStack) {
+          print('[HikerNetworkBridge] Process.runSync 崩溃: $procErr\n$procStack');
+        }
+
+        if (res == null || res.exitCode != 0 || res.stdout.toString().trim().isEmpty) {
+          if (res != null) {
+            print('[HikerNetworkBridge] curl 失败 exitCode: ${res.exitCode}, candidate: $candidate, stderr: ${res.stderr}');
+          }
+          final noProxyArgs = ['--noproxy', '*', ...curlArgs];
+          ProcessResult? directRes;
+          try {
+            directRes = Process.runSync(
+              executable,
+              noProxyArgs,
+              runInShell: false,
+              stdoutEncoding: const Utf8Codec(allowMalformed: true),
+            );
+          } catch (_) {}
+          if (directRes != null && directRes.exitCode == 0 && directRes.stdout.toString().trim().isNotEmpty) {
             res = directRes;
             if (!isGithub && host.isNotEmpty) {
               _hostFailureCounts[host] = 0;
             }
           } else {
-            final failCode = directRes.exitCode != 0 ? directRes.exitCode : res.exitCode;
+            final failCode = directRes != null && directRes.exitCode != 0 ? directRes.exitCode : (res?.exitCode ?? -1);
             if ((failCode == 28 || failCode == 6) && !isGithub && host.isNotEmpty) {
               final curFail = (_hostFailureCounts[host] ?? 0) + 1;
               _hostFailureCounts[host] = curFail;
@@ -333,14 +346,14 @@ class HikerNetworkBridge {
           }
         }
 
-        final bodyStr = res.stdout.toString();
+        final bodyStr = res?.stdout?.toString() ?? '';
         final isHtmlError = candidate.contains('.js') &&
             (bodyStr.trimLeft().startsWith('<!DOCTYPE') ||
              bodyStr.trimLeft().startsWith('<html') ||
              bodyStr.contains('<title>404: Not Found</title>') ||
              bodyStr.contains('403 Forbidden'));
 
-        if (res.exitCode == 0 && bodyStr.trim().isNotEmpty && !isHtmlError) {
+        if (res != null && res.exitCode == 0 && bodyStr.trim().isNotEmpty && !isHtmlError) {
           result = res;
           break;
         } else {
@@ -352,9 +365,13 @@ class HikerNetworkBridge {
         final rawOutput = result.stdout.toString();
         final parsed = _parseCurlHttpResponse(rawOutput);
 
-        // 核心同步：从 Response Headers 提纯 Set-Cookie 并归集到 Host 容器
+        // 核心同步：从 Response Headers 提纯 Set-Cookie 并归集到 Host 与全端共享池
         if (host.isNotEmpty && parsed.headers.containsKey('set-cookie')) {
-          setCookieForDomain(host, parsed.headers['set-cookie']!);
+          HybridCookieBridge.instance.saveCookie(
+            host,
+            parsed.headers['set-cookie']!,
+            ruleTitle: ruleTitle,
+          );
         }
 
         // 针对百度热搜榜 API show 数组容错自愈

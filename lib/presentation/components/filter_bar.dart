@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import '../../core/device/device_profile.dart';
 import 'tv_focusable_card.dart';
 
 /// 筛选选项
@@ -31,85 +33,111 @@ class FilterBar extends StatelessWidget {
 
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
+    final isTv = DeviceProfile.isTv(context);
 
     return Container(
-      height: 44,
+      height: isTv ? 48 : 44,
       margin: const EdgeInsets.symmetric(vertical: 4),
-      child: ListView.separated(
+      child: SingleChildScrollView(
         padding: const EdgeInsets.symmetric(horizontal: 14),
         scrollDirection: Axis.horizontal,
-        itemCount: options.length,
-        separatorBuilder: (_, __) => const SizedBox(width: 8),
-        itemBuilder: (ctx, idx) {
-          final opt = options[idx];
-          final isSelected = opt.value == selectedValue;
+        physics: const BouncingScrollPhysics(),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            for (int idx = 0; idx < options.length; idx++) ...[
+              if (idx > 0) SizedBox(width: isTv ? 10 : 8),
+              _buildOptionChip(context, options[idx], isDark, theme, isTv),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
 
-          return TvFocusable(
-            onTap: () => onSelected(opt),
-            scaleMultiplier: 1.05,
-            child: InkWell(
-              borderRadius: BorderRadius.circular(16),
-              onTap: () => onSelected(opt),
-              child: AnimatedContainer(
-                duration: const Duration(milliseconds: 160),
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 14,
-                  vertical: 6,
+  Widget _buildOptionChip(
+    BuildContext context,
+    FilterOption opt,
+    bool isDark,
+    ThemeData theme,
+    bool isTv,
+  ) {
+    final isSelected = opt.value == selectedValue;
+
+    return TvFocusable(
+      onTap: () => onSelected(opt),
+      scaleMultiplier: isTv ? 1.08 : 1.05,
+      borderRadius: BorderRadius.circular(isTv ? 22 : 20),
+      builder: (ctx, isFocused) {
+        return AnimatedContainer(
+          duration: const Duration(milliseconds: 160),
+          padding: EdgeInsets.symmetric(
+            horizontal: isTv ? 18 : 14,
+            vertical: isTv ? 8 : 6,
+          ),
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            gradient: isSelected
+                ? LinearGradient(
+                    colors: [
+                      theme.colorScheme.primary,
+                      theme.colorScheme.primary.withOpacity(0.85),
+                    ],
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                  )
+                : null,
+            color: isSelected
+                ? null
+                : (isFocused
+                    ? theme.colorScheme.primary.withOpacity(isDark ? 0.25 : 0.15)
+                    : (isDark ? const Color(0xFF1E293B) : const Color(0xFFF1F5F9))),
+            borderRadius: BorderRadius.circular(isTv ? 22 : 20),
+            border: Border.all(
+              color: isFocused
+                  ? (isSelected ? Colors.white : theme.colorScheme.primary)
+                  : (isSelected
+                      ? Colors.transparent
+                      : (isDark ? const Color(0xFF334155) : const Color(0xFFE2E8F0))),
+              width: isFocused ? (isTv ? 2.4 : 1.6) : 0.8,
+            ),
+            boxShadow: (isFocused || isSelected)
+                ? [
+                    BoxShadow(
+                      color: theme.colorScheme.primary.withOpacity(isFocused ? 0.45 : 0.25),
+                      blurRadius: isFocused ? (isTv ? 14 : 10) : 8,
+                      offset: const Offset(0, 2),
+                    )
+                  ]
+                : null,
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (isSelected && isTv) ...[
+                const Icon(
+                  Icons.check_rounded,
+                  size: 14,
+                  color: Colors.white,
                 ),
-                alignment: Alignment.center,
-                decoration: BoxDecoration(
-                  gradient: isSelected
-                      ? LinearGradient(
-                          colors: [
-                            theme.colorScheme.primary,
-                            theme.colorScheme.primary.withOpacity(0.85),
-                          ],
-                          begin: Alignment.topLeft,
-                          end: Alignment.bottomRight,
-                        )
-                      : null,
+                const SizedBox(width: 4),
+              ],
+              Text(
+                opt.label,
+                style: TextStyle(
+                  fontSize: isTv ? 14 : 13,
+                  fontWeight: (isSelected || isFocused) ? FontWeight.bold : FontWeight.w500,
                   color: isSelected
-                      ? null
-                      : (isDark
-                          ? const Color(0xFF1E293B)
-                          : const Color(0xFFF1F5F9)),
-                  borderRadius: BorderRadius.circular(20),
-                  boxShadow: isSelected
-                      ? [
-                          BoxShadow(
-                            color: theme.colorScheme.primary.withOpacity(0.25),
-                            blurRadius: 8,
-                            offset: const Offset(0, 2),
-                          )
-                        ]
-                      : null,
-                  border: Border.all(
-                    color: isSelected
-                        ? Colors.transparent
-                        : (isDark
-                            ? const Color(0xFF334155)
-                            : const Color(0xFFE2E8F0)),
-                    width: 0.8,
-                  ),
-                ),
-                child: Text(
-                  opt.label,
-                  style: TextStyle(
-                    fontSize: 13,
-                    fontWeight:
-                        isSelected ? FontWeight.bold : FontWeight.w500,
-                    color: isSelected
-                        ? Colors.white
-                        : (isDark
-                            ? const Color(0xFFCBD5E1)
-                            : const Color(0xFF334155)),
-                  ),
+                      ? Colors.white
+                      : (isFocused
+                          ? (isDark ? Colors.white : theme.colorScheme.primary)
+                          : (isDark ? const Color(0xFFCBD5E1) : const Color(0xFF334155))),
                 ),
               ),
-            ),
-          );
-        },
-      ),
+            ],
+          ),
+        );
+      },
     );
   }
 }
@@ -185,12 +213,19 @@ class DynamicFilterBar extends StatefulWidget {
 
 class _DynamicFilterBarState extends State<DynamicFilterBar> {
   late Map<String, String> _selected;
-  bool _isExpanded = false;
+  bool? _isExpandedManual;
+  final Map<String, List<FocusNode>> _focusNodes = {};
+  FocusNode? _expandBtnFocusNode;
 
   @override
   void initState() {
     super.initState();
     _selected = Map.from(widget.initialValues);
+    _ensureDefaults();
+    _initFocusNodes();
+  }
+
+  void _ensureDefaults() {
     for (final dim in widget.dimensions) {
       if (!_selected.containsKey(dim.key) && dim.options.isNotEmpty) {
         _selected[dim.key] = dim.options.first.value;
@@ -198,14 +233,41 @@ class _DynamicFilterBarState extends State<DynamicFilterBar> {
     }
   }
 
+  void _initFocusNodes() {
+    _disposeFocusNodes();
+    _expandBtnFocusNode = FocusNode(debugLabel: 'DynamicFilterBar_ExpandBtn');
+    for (final dim in widget.dimensions) {
+      _focusNodes[dim.key] = List.generate(
+        dim.options.length,
+        (idx) => FocusNode(debugLabel: 'Filter_${dim.key}_$idx'),
+      );
+    }
+  }
+
+  void _disposeFocusNodes() {
+    _expandBtnFocusNode?.dispose();
+    _expandBtnFocusNode = null;
+    for (final nodes in _focusNodes.values) {
+      for (final n in nodes) {
+        n.dispose();
+      }
+    }
+    _focusNodes.clear();
+  }
+
   @override
   void didUpdateWidget(covariant DynamicFilterBar oldWidget) {
     super.didUpdateWidget(oldWidget);
-    for (final dim in widget.dimensions) {
-      if (!_selected.containsKey(dim.key) && dim.options.isNotEmpty) {
-        _selected[dim.key] = dim.options.first.value;
-      }
+    _ensureDefaults();
+    if (oldWidget.dimensions.length != widget.dimensions.length) {
+      _initFocusNodes();
     }
+  }
+
+  @override
+  void dispose() {
+    _disposeFocusNodes();
+    super.dispose();
   }
 
   void _onOptionSelected(String dimKey, String optionVal) {
@@ -216,15 +278,69 @@ class _DynamicFilterBarState extends State<DynamicFilterBar> {
     widget.onFilterChanged(Map.unmodifiable(_selected));
   }
 
+  KeyEventResult _handleDimensionKeyEvent({
+    required int dimIndex,
+    required int optIndex,
+    required List<FilterDimension> visibleDimensions,
+    required FocusNode node,
+    required KeyEvent event,
+  }) {
+    if (event is! KeyDownEvent) return KeyEventResult.ignored;
+
+    // 1. 遥控器方向键【下】：平滑跃迁至下一级维度的当前生效选中项 (防射线脱靶)
+    if (event.logicalKey == LogicalKeyboardKey.arrowDown) {
+      if (dimIndex < visibleDimensions.length - 1) {
+        final nextDim = visibleDimensions[dimIndex + 1];
+        final currentSelectedVal = _selected[nextDim.key];
+        int targetIdx = nextDim.options.indexWhere((o) => o.value == currentSelectedVal);
+        if (targetIdx < 0) {
+          targetIdx = optIndex.clamp(0, nextDim.options.length - 1);
+        }
+        final targetNodes = _focusNodes[nextDim.key];
+        if (targetNodes != null && targetIdx < targetNodes.length) {
+          targetNodes[targetIdx].requestFocus();
+          return KeyEventResult.handled;
+        }
+      } else if (widget.dimensions.length > 1 && _expandBtnFocusNode != null) {
+        _expandBtnFocusNode!.requestFocus();
+        return KeyEventResult.handled;
+      }
+      return KeyEventResult.ignored;
+    }
+
+    // 2. 遥控器方向键【上】：平滑跃迁至上一级维度的当前生效选中项
+    if (event.logicalKey == LogicalKeyboardKey.arrowUp) {
+      if (dimIndex > 0) {
+        final prevDim = visibleDimensions[dimIndex - 1];
+        final currentSelectedVal = _selected[prevDim.key];
+        int targetIdx = prevDim.options.indexWhere((o) => o.value == currentSelectedVal);
+        if (targetIdx < 0) {
+          targetIdx = optIndex.clamp(0, prevDim.options.length - 1);
+        }
+        final targetNodes = _focusNodes[prevDim.key];
+        if (targetNodes != null && targetIdx < targetNodes.length) {
+          targetNodes[targetIdx].requestFocus();
+          return KeyEventResult.handled;
+        }
+      }
+      // 首行继续往上，放行交由 Flutter 原生定向过渡到顶栏搜索框或返回键
+      return KeyEventResult.ignored;
+    }
+
+    return KeyEventResult.ignored;
+  }
+
   @override
   Widget build(BuildContext context) {
     if (widget.dimensions.isEmpty) return const SizedBox.shrink();
 
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
+    final isTv = DeviceProfile.isTv(context);
 
-    // 当有多于 1 个维度时，支持折叠仅展示第 1 行
-    final visibleDimensions = _isExpanded || widget.dimensions.length <= 1
+    // TV 大屏或桌面展开窗口默认全量展示所有分级维度；手机竖屏紧凑窗口遵循折叠手势
+    final bool isExpanded = _isExpandedManual ?? (isTv || widget.dimensions.length <= 1);
+    final visibleDimensions = isExpanded || widget.dimensions.length <= 1
         ? widget.dimensions
         : [widget.dimensions.first];
 
@@ -239,127 +355,255 @@ class _DynamicFilterBarState extends State<DynamicFilterBar> {
         ),
       ),
       margin: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-      padding: const EdgeInsets.symmetric(vertical: 6),
+      padding: EdgeInsets.symmetric(vertical: isTv ? 8 : 6),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          ...visibleDimensions.map((dim) {
-            final currentVal = _selected[dim.key] ??
-                (dim.options.isNotEmpty ? dim.options.first.value : '');
-
-            return Padding(
-              padding: const EdgeInsets.symmetric(vertical: 2),
-              child: SizedBox(
-                height: 36,
-                child: Row(
-                  children: [
-                    if (dim.label.isNotEmpty)
-                      Padding(
-                        padding: const EdgeInsets.only(left: 10, right: 4),
-                        child: Text(
-                          dim.label,
-                          style: TextStyle(
-                            fontSize: 11.5,
-                            fontWeight: FontWeight.bold,
-                            color: theme.colorScheme.primary,
-                          ),
+          for (int d = 0; d < visibleDimensions.length; d++)
+            _buildDimensionRow(
+              dimIndex: d,
+              dim: visibleDimensions[d],
+              visibleDimensions: visibleDimensions,
+              theme: theme,
+              isDark: isDark,
+              isTv: isTv,
+            ),
+          if (widget.dimensions.length > 1)
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
+              child: Center(
+                child: TvFocusable(
+                  focusNode: _expandBtnFocusNode,
+                  onTap: () => setState(() => _isExpandedManual = !isExpanded),
+                  borderRadius: BorderRadius.circular(12),
+                  scaleMultiplier: 1.04,
+                  onCustomKeyEvent: (node, event) {
+                    if (event is KeyDownEvent && event.logicalKey == LogicalKeyboardKey.arrowUp) {
+                      final lastDim = visibleDimensions.last;
+                      final val = _selected[lastDim.key];
+                      int idx = lastDim.options.indexWhere((o) => o.value == val);
+                      if (idx < 0) idx = 0;
+                      final targetNodes = _focusNodes[lastDim.key];
+                      if (targetNodes != null && idx < targetNodes.length) {
+                        targetNodes[idx].requestFocus();
+                        return KeyEventResult.handled;
+                      }
+                    }
+                    return KeyEventResult.ignored;
+                  },
+                  builder: (ctx, isFocused) {
+                    return Container(
+                      padding: EdgeInsets.symmetric(
+                        horizontal: isTv ? 20 : 14,
+                        vertical: isTv ? 6 : 4,
+                      ),
+                      decoration: BoxDecoration(
+                        color: isFocused
+                            ? theme.colorScheme.primary.withOpacity(isDark ? 0.30 : 0.15)
+                            : (isDark ? Colors.white.withOpacity(0.04) : Colors.black.withOpacity(0.03)),
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(
+                          color: isFocused
+                              ? theme.colorScheme.primary
+                              : (isDark ? Colors.white.withOpacity(0.08) : Colors.black.withOpacity(0.06)),
+                          width: isFocused ? (isTv ? 2.0 : 1.4) : 0.8,
                         ),
                       ),
-                    Expanded(
-                      child: ListView.separated(
-                        padding: const EdgeInsets.symmetric(horizontal: 6),
-                        scrollDirection: Axis.horizontal,
-                        itemCount: dim.options.length,
-                        separatorBuilder: (_, __) => const SizedBox(width: 6),
-                        itemBuilder: (ctx, idx) {
-                          final opt = dim.options[idx];
-                          final isSelected = opt.value == currentVal;
-
-                          return TvFocusable(
-                            onTap: () => _onOptionSelected(dim.key, opt.value),
-                            scaleMultiplier: 1.05,
-                            child: InkWell(
-                              borderRadius: BorderRadius.circular(16),
-                              onTap: () => _onOptionSelected(dim.key, opt.value),
-                              child: AnimatedContainer(
-                                duration: const Duration(milliseconds: 160),
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 11,
-                                  vertical: 4,
-                                ),
-                                alignment: Alignment.center,
-                                decoration: BoxDecoration(
-                                  color: isSelected
-                                      ? theme.colorScheme.primary
-                                      : (isDark
-                                          ? const Color(0xFF1E293B)
-                                          : const Color(0xFFF1F5F9)),
-                                  borderRadius: BorderRadius.circular(16),
-                                  border: Border.all(
-                                    color: isSelected
-                                        ? theme.colorScheme.primary
-                                        : (isDark
-                                            ? const Color(0xFF334155)
-                                            : const Color(0xFFE2E8F0)),
-                                    width: isSelected ? 1.2 : 0.8,
-                                  ),
-                                  boxShadow: isSelected
-                                      ? [
-                                          BoxShadow(
-                                            color: theme.colorScheme.primary.withOpacity(0.25),
-                                            blurRadius: 6,
-                                            offset: const Offset(0, 1.5),
-                                          )
-                                        ]
-                                      : null,
-                                ),
-                                child: Text(
-                                  opt.label,
-                                  style: TextStyle(
-                                    fontSize: 12,
-                                    fontWeight: isSelected ? FontWeight.bold : FontWeight.w500,
-                                    color: isSelected
-                                        ? Colors.white
-                                        : (isDark
-                                            ? const Color(0xFFCBD5E1)
-                                            : const Color(0xFF334155)),
-                                  ),
-                                ),
-                              ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            isExpanded ? '收起更多分级菜单' : '展开多级分级菜单 (${widget.dimensions.length}个维度)',
+                            style: TextStyle(
+                              fontSize: isTv ? 13 : 11,
+                              fontWeight: isFocused ? FontWeight.bold : FontWeight.normal,
+                              color: isFocused ? (isDark ? Colors.white : theme.colorScheme.primary) : theme.hintColor,
                             ),
-                          );
-                        },
+                          ),
+                          const SizedBox(width: 4),
+                          Icon(
+                            isExpanded ? Icons.keyboard_arrow_up_rounded : Icons.keyboard_arrow_down_rounded,
+                            size: isTv ? 18 : 16,
+                            color: isFocused ? (isDark ? Colors.white : theme.colorScheme.primary) : theme.hintColor,
+                          ),
+                        ],
                       ),
-                    ),
-                  ],
-                ),
-              ),
-            );
-          }),
-          if (widget.dimensions.length > 1)
-            InkWell(
-              onTap: () => setState(() => _isExpanded = !_isExpanded),
-              borderRadius: BorderRadius.circular(10),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    Text(
-                      _isExpanded ? '收起更多筛选' : '展开多级筛选 (${widget.dimensions.length}个维度)',
-                      style: TextStyle(fontSize: 11, color: theme.hintColor),
-                    ),
-                    Icon(
-                      _isExpanded ? Icons.keyboard_arrow_up_rounded : Icons.keyboard_arrow_down_rounded,
-                      size: 16,
-                      color: theme.hintColor,
-                    ),
-                  ],
+                    );
+                  },
                 ),
               ),
             ),
         ],
       ),
+    );
+  }
+
+  Widget _buildDimensionRow({
+    required int dimIndex,
+    required FilterDimension dim,
+    required List<FilterDimension> visibleDimensions,
+    required ThemeData theme,
+    required bool isDark,
+    required bool isTv,
+  }) {
+    final currentVal = _selected[dim.key] ??
+        (dim.options.isNotEmpty ? dim.options.first.value : '');
+    final nodes = _focusNodes[dim.key];
+
+    return Padding(
+      padding: EdgeInsets.symmetric(vertical: isTv ? 3 : 2),
+      child: SizedBox(
+        height: isTv ? 44 : 36,
+        child: Row(
+          children: [
+            if (dim.label.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.only(left: 10, right: 6),
+                child: Container(
+                  padding: EdgeInsets.symmetric(horizontal: isTv ? 8 : 6, vertical: 3),
+                  decoration: BoxDecoration(
+                    color: theme.colorScheme.primary.withOpacity(isDark ? 0.20 : 0.10),
+                    borderRadius: BorderRadius.circular(6),
+                  ),
+                  child: Text(
+                    dim.label,
+                    style: TextStyle(
+                      fontSize: isTv ? 12.5 : 11.5,
+                      fontWeight: FontWeight.bold,
+                      color: theme.colorScheme.primary,
+                    ),
+                  ),
+                ),
+              ),
+            Expanded(
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.symmetric(horizontal: 6),
+                scrollDirection: Axis.horizontal,
+                physics: const BouncingScrollPhysics(),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    for (int optIdx = 0; optIdx < dim.options.length; optIdx++) ...[
+                      if (optIdx > 0) SizedBox(width: isTv ? 8 : 6),
+                      _buildDimensionOption(
+                        dimIndex: dimIndex,
+                        optIndex: optIdx,
+                        dim: dim,
+                        opt: dim.options[optIdx],
+                        currentVal: currentVal,
+                        visibleDimensions: visibleDimensions,
+                        focusNode: (nodes != null && optIdx < nodes.length) ? nodes[optIdx] : null,
+                        theme: theme,
+                        isDark: isDark,
+                        isTv: isTv,
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildDimensionOption({
+    required int dimIndex,
+    required int optIndex,
+    required FilterDimension dim,
+    required FilterOption opt,
+    required String currentVal,
+    required List<FilterDimension> visibleDimensions,
+    required FocusNode? focusNode,
+    required ThemeData theme,
+    required bool isDark,
+    required bool isTv,
+  }) {
+    final isSelected = opt.value == currentVal;
+
+    return TvFocusable(
+      focusNode: focusNode,
+      onTap: () => _onOptionSelected(dim.key, opt.value),
+      scaleMultiplier: isTv ? 1.08 : 1.05,
+      borderRadius: BorderRadius.circular(isTv ? 20 : 16),
+      onCustomKeyEvent: (node, event) => _handleDimensionKeyEvent(
+        dimIndex: dimIndex,
+        optIndex: optIndex,
+        visibleDimensions: visibleDimensions,
+        node: node,
+        event: event,
+      ),
+      builder: (ctx, isFocused) {
+        return AnimatedContainer(
+          duration: const Duration(milliseconds: 160),
+          padding: EdgeInsets.symmetric(
+            horizontal: isTv ? 16 : 11,
+            vertical: isTv ? 7 : 4,
+          ),
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            gradient: isSelected
+                ? LinearGradient(
+                    colors: [
+                      theme.colorScheme.primary,
+                      theme.colorScheme.primary.withOpacity(0.85),
+                    ],
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                  )
+                : null,
+            color: isSelected
+                ? null
+                : (isFocused
+                    ? theme.colorScheme.primary.withOpacity(isDark ? 0.28 : 0.16)
+                    : (isDark ? const Color(0xFF1E293B) : const Color(0xFFF1F5F9))),
+            borderRadius: BorderRadius.circular(isTv ? 20 : 16),
+            border: Border.all(
+              color: isFocused
+                  ? (isSelected ? Colors.white : theme.colorScheme.primary)
+                  : (isSelected
+                      ? theme.colorScheme.primary
+                      : (isDark ? const Color(0xFF334155) : const Color(0xFFE2E8F0))),
+              width: isFocused ? (isTv ? 2.4 : 1.8) : (isSelected ? 1.2 : 0.8),
+            ),
+            boxShadow: (isFocused || isSelected)
+                ? [
+                    BoxShadow(
+                      color: theme.colorScheme.primary.withOpacity(isFocused ? 0.45 : 0.25),
+                      blurRadius: isFocused ? (isTv ? 12 : 8) : 6,
+                      offset: const Offset(0, 1.5),
+                    )
+                  ]
+                : null,
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (isSelected && isTv) ...[
+                const Icon(
+                  Icons.check_rounded,
+                  size: 13,
+                  color: Colors.white,
+                ),
+                const SizedBox(width: 3),
+              ],
+              Text(
+                opt.label,
+                style: TextStyle(
+                  fontSize: isTv ? 13.5 : 12,
+                  fontWeight: (isSelected || isFocused) ? FontWeight.bold : FontWeight.w500,
+                  color: isSelected
+                      ? Colors.white
+                      : (isFocused
+                          ? (isDark ? Colors.white : theme.colorScheme.primary)
+                          : (isDark ? const Color(0xFFCBD5E1) : const Color(0xFF334155))),
+                ),
+              ),
+            ],
+          ),
+        );
+      },
     );
   }
 }

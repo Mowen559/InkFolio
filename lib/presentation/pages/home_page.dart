@@ -16,6 +16,7 @@ import '../../core/engine/episode_cluster.dart';
 import '../../core/database/app_database.dart';
 import '../../core/device/device_profile.dart';
 import '../../core/router/hiker_action.dart';
+import '../../core/router/hiker_media_router.dart';
 import '../components/col_type_resolver.dart';
 import '../components/adaptive_scaffold.dart';
 import '../components/filter_bar.dart';
@@ -29,9 +30,10 @@ import 'downloads_page.dart';
 import 'market_page.dart';
 import '../../core/browser/hiker_browser_service.dart';
 import '../../core/sync/cloud_handoff_service.dart';
+import '../../core/config/app_settings.dart';
 import '../../core/util/hiker_url_resolver.dart';
-import '../../core/util/hiker_error_sanitizer.dart';
 import '../../core/market/rule_import_service.dart';
+import '../../core/market/rule_clipboard_detector.dart';
 import '../components/hiker_embedded_webview.dart';
 
 /// 海阔视界移动端核心主页
@@ -48,7 +50,7 @@ class HomePage extends StatefulWidget {
   State<HomePage> createState() => _HomePageState();
 }
 
-class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin {
+class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin, WidgetsBindingObserver {
   int _currentNavIndex = 0;
   List<HikerRule> _rules = [];
   HikerRule? _currentRule;
@@ -66,6 +68,9 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
   String? _activeExecutingRuleId;
   String? _activeExecutingCate;
   DateTime? _lastExecutionTime;
+  bool _isCaptchaPrompting = false;
+  String? _lastPromptedCaptchaHost;
+  int _lastPromptedCaptchaTime = 0;
 
   /// 判断当前规则是否具备外壳自动分页能力 (url 或 classUrl 声明了 fypage 占位符)
   bool get _currentRuleSupportsPaging {
@@ -112,11 +117,23 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _scrollController.addListener(_onScroll);
     _loadRulesAndInit();
     CloudHandoffService.instance.addListener(_onHandoffUpdate);
     CloudHandoffService.instance.checkLatestHandoff();
     RuleImportService.changeNotifier.addListener(_onRuleListChanged);
+    AppSettings.instance.addListener(_onSettingsChanged);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      RuleClipboardDetector.instance.checkAndPrompt(context);
+    });
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      RuleClipboardDetector.instance.checkAndPrompt(context);
+    }
   }
 
   void _onScroll() {
@@ -152,9 +169,11 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _scrollController.removeListener(_onScroll);
     RuleImportService.changeNotifier.removeListener(_onRuleListChanged);
     CloudHandoffService.instance.removeListener(_onHandoffUpdate);
+    AppSettings.instance.removeListener(_onSettingsChanged);
     _scrollController.dispose();
     _homeSearchController.dispose();
     _minusOneController.dispose();
@@ -181,6 +200,10 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
   }
 
   void _onHandoffUpdate() {
+    if (mounted) setState(() {});
+  }
+
+  void _onSettingsChanged() {
     if (mounted) setState(() {});
   }
 
@@ -514,6 +537,9 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
 
       // 核心防护：若本次异步执行返回了空条目，优先尝试使用历史有效 L1 缓存兜底自愈，杜绝降级为空白
       if (items.isEmpty) {
+        if (engine.detectedCaptchaUrl != null && engine.detectedCaptchaUrl!.isNotEmpty) {
+          _checkAndAutoPromptCaptcha(targetRule, items, engine.detectedCaptchaUrl);
+        }
         final cachedRecord = await AppDatabase.instance.getRuleCache(cacheKey);
         if (cachedRecord != null && cachedRecord['items_json'] != null) {
           try {
@@ -562,10 +588,16 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
           itemsJson,
         );
       }
+
+      // 方案 1：透明安全过盾自愈（若遇到 WAF 盾或人机验证码，自动唤起过盾半屏浮层，过盾后秒关并自动重发刷新）
+      _checkAndAutoPromptCaptcha(targetRule, items, engine.detectedCaptchaUrl);
     } catch (e) {
+      if (engine.detectedCaptchaUrl != null && engine.detectedCaptchaUrl!.isNotEmpty) {
+        _checkAndAutoPromptCaptcha(targetRule, const [], engine.detectedCaptchaUrl);
+      }
       if (!hasRenderedFromCache && mounted && myEpoch == _executionEpoch) {
         setState(() {
-          _errorMessage = HikerErrorSanitizer.sanitize(e);
+          _errorMessage = e.toString();
           _isLoading = false;
           _isRefreshing = false;
         });
@@ -1057,7 +1089,7 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
     } catch (e) {
       if (mounted && _pageStack.isNotEmpty && _pageStack.last.sessionId == subpageFrame.sessionId) {
         setState(() {
-          _errorMessage = HikerErrorSanitizer.sanitize(e);
+          _errorMessage = e.toString();
           _isLoading = false;
         });
       }
@@ -1195,7 +1227,7 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
     } catch (e) {
       if (mounted && _pageStack.isNotEmpty && _pageStack.last.sessionId == detailFrame.sessionId) {
         setState(() {
-          _errorMessage = HikerErrorSanitizer.sanitize(e);
+          _errorMessage = e.toString();
           _isLoading = false;
         });
       }
@@ -1293,7 +1325,7 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
     } catch (e) {
       if (mounted && _pageStack.isNotEmpty && _pageStack.last.sessionId == frame.sessionId) {
         setState(() {
-          _errorMessage = HikerErrorSanitizer.sanitize(e);
+          _errorMessage = e.toString();
           _isLoading = false;
         });
       }
@@ -1400,7 +1432,7 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
     } catch (e) {
       if (mounted && _pageStack.isNotEmpty && _pageStack.last.sessionId == frame.sessionId) {
         setState(() {
-          _errorMessage = HikerErrorSanitizer.sanitize(e);
+          _errorMessage = e.toString();
           _isLoading = false;
         });
       }
@@ -1423,6 +1455,65 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
       }
     }
     _executeCurrentRule(filter: _selectedFilterValue, forceRefresh: true);
+  }
+
+  /// 方案 1：透明感知 WAF 盾与验证码，自动唤起过盾半屏浮层并在验证通过后自愈刷新
+  void _checkAndAutoPromptCaptcha(HikerRule targetRule, List<RuleItem> items, String? detectedCaptchaUrl) {
+    if (_isCaptchaPrompting || !mounted) return;
+
+    String? captchaTargetUrl = detectedCaptchaUrl;
+    if (captchaTargetUrl == null || captchaTargetUrl.isEmpty) {
+      final shieldItem = items.firstWhere(
+        (it) => it.extra['isCaptchaShield'] == true ||
+            it.extra['captchaUrl'] != null ||
+            (RegExp(r'(?:点击过盾|人机验证|触发安全验证|5秒盾|过盾自愈)', caseSensitive: false).hasMatch(it.title) &&
+             it.url != null && it.url!.startsWith('http')),
+        orElse: () => RuleItem.empty(),
+      );
+      if (shieldItem.title.isNotEmpty) {
+        captchaTargetUrl = shieldItem.extra['captchaUrl']?.toString() ?? shieldItem.url;
+      }
+    }
+
+    if (captchaTargetUrl == null || captchaTargetUrl.isEmpty) return;
+
+    final uri = Uri.tryParse(captchaTargetUrl);
+    final host = uri?.host.toLowerCase() ?? '';
+    final now = DateTime.now().millisecondsSinceEpoch;
+
+    // 防抖守卫：同一主机 15 秒内最多唤起一次，避免并发打扰
+    if (host.isNotEmpty && host == _lastPromptedCaptchaHost && (now - _lastPromptedCaptchaTime < 15000)) {
+      return;
+    }
+
+    _lastPromptedCaptchaHost = host;
+    _lastPromptedCaptchaTime = now;
+    _isCaptchaPrompting = true;
+
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      if (!mounted) {
+        _isCaptchaPrompting = false;
+        return;
+      }
+
+      try {
+        await HikerBrowserService.instance.openCaptchaModal(
+          context,
+          url: captchaTargetUrl!,
+          title: '源站安全人机验证',
+          ruleTitle: targetRule.title,
+          ua: targetRule.ua,
+          onVerified: () {
+            if (mounted) {
+              debugPrint('[HomePage][${targetRule.title}] 验证通过，自动透明刷新当前视口');
+              _refreshCurrentFrame();
+            }
+          },
+        );
+      } finally {
+        _isCaptchaPrompting = false;
+      }
+    });
   }
 
   /// 转发至规则内搜索
@@ -1469,8 +1560,11 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
 
     final engine = HikerIsolateRunner(rule: _currentRule!);
     try {
-      String searchUrl = (_currentRule!.searchUrl ?? '').replaceAll('**', kw);
-      if (!searchUrl.startsWith('http')) {
+      String searchUrl = (_currentRule!.searchUrl ?? '').replaceAll('**', Uri.encodeComponent(kw));
+      if (searchUrl.contains('fypage')) {
+        searchUrl = searchUrl.replaceAll('fypage', '1');
+      }
+      if (!searchUrl.startsWith('http') && !searchUrl.startsWith('hiker://page/')) {
         searchUrl = _currentRule!.url;
       }
       await engine.initSandbox(
@@ -1481,8 +1575,22 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
         myType: 'search',
       );
 
-      final searchFind = _currentRule!.searchFind ?? _currentRule!.findRule ?? '';
-      final resultItems = await engine.executeCode(searchFind);
+      String searchFind = (_currentRule!.searchFind ?? '').trim();
+      if (searchFind.isEmpty) {
+        if (searchUrl.startsWith('hiker://page/')) {
+          final subPath = searchUrl
+              .replaceFirst(RegExp(r'^hiker:\/\/page\/'), '')
+              .split('?')[0]
+              .split('#')[0]
+              .trim();
+          searchFind = (await engine.getSubPageRule(subPath)) ?? '';
+        }
+        if (searchFind.isEmpty && (_currentRule!.findRule ?? '').trim().isNotEmpty) {
+          searchFind = _currentRule!.findRule!.trim();
+        }
+      }
+
+      final resultItems = searchFind.isNotEmpty ? await engine.executeCode(searchFind) : <RuleItem>[];
       if (mounted && _pageStack.isNotEmpty && _pageStack.last.sessionId == searchFrame.sessionId) {
         setState(() {
           _pageStack[_pageStack.length - 1] = _pageStack.last.copyWith(
@@ -1495,7 +1603,7 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
     } catch (e) {
       if (mounted && _pageStack.isNotEmpty && _pageStack.last.sessionId == searchFrame.sessionId) {
         setState(() {
-          _errorMessage = HikerErrorSanitizer.sanitize(e);
+          _errorMessage = e.toString();
           _isLoading = false;
         });
       }
@@ -1567,6 +1675,20 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
     }
 
     final canPopStack = _pageStack.length > 1;
+    final isPureHome = _currentNavIndex == 0 && !canPopStack;
+
+    // 非纯主页时各页面与二级栈的标题
+    String? currentTitle;
+    if (_currentNavIndex == 0 && canPopStack && _pageStack.isNotEmpty) {
+      currentTitle = _pageStack.last.parentItem?.title ??
+          (_pageStack.last.pageTitle.isNotEmpty ? _pageStack.last.pageTitle : _currentRule?.title);
+    } else if (_currentNavIndex == 1) {
+      currentTitle = '全网搜索';
+    } else if (_currentNavIndex == 2) {
+      currentTitle = '我的收藏与足迹';
+    } else if (_currentNavIndex == 3) {
+      currentTitle = '多端协同与设置';
+    }
 
     return AnimatedBuilder(
       animation: _minusOneController,
@@ -1586,6 +1708,11 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
       },
       child: AdaptiveScaffold(
         currentIndex: _currentNavIndex,
+        showTitleBar: isPureHome,
+        showSearch: isPureHome,
+        showMenuButton: isPureHome,
+        title: isPureHome ? null : currentTitle,
+        onBackTap: (_currentNavIndex == 0 && canPopStack) ? _popFrame : null,
         onNavigationChanged: (idx) {
           setState(() => _currentNavIndex = idx);
           if (idx == 0) {
@@ -1602,6 +1729,24 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
             _toggleMinusOnePanel();
           }
         },
+        onMenuTap: () {
+          if (_currentNavIndex != 0) {
+            setState(() => _currentNavIndex = 0);
+            _openMinusOnePanel();
+          } else {
+            _toggleMinusOnePanel();
+          }
+        },
+        onSearchTap: () {
+          Navigator.of(context).push(
+            MaterialPageRoute(
+              builder: (_) => SearchPage(rule: _currentRule),
+            ),
+          );
+        },
+        searchPlaceholder: _currentRule != null
+            ? '在「${_currentRule!.title}」或全网搜索...'
+            : '搜索小程序、影片、全网资源...',
         brandTooltip: '负一屏 · 小程序列表',
         destinations: destinations,
         body: bodyWidget,
@@ -1869,7 +2014,13 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
     final currentFrame = _pageStack.isNotEmpty ? _pageStack.last : null;
     final currentItems = currentFrame?.items ?? const [];
 
+    final hideRuleSearch = AppSettings.instance.hideRuleSearchInput;
+
     final displayItems = currentItems.where((it) {
+      // 满足用户规范：若开启了隐藏小程序自带搜索框，则过滤掉所有规则自带的 input 控件
+      if (hideRuleSearch && it.colType == ArticleColType.input) {
+        return false;
+      }
       final hasTitle = it.title.trim().isNotEmpty && it.title.trim() != 'null';
       final hasDesc = it.desc != null && it.desc!.trim().isNotEmpty;
       final hasImg = it.img != null && it.img!.trim().isNotEmpty && !it.img!.startsWith('hiker://images/null');
@@ -1944,8 +2095,8 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
         if (_buildShieldBanner(context, displayItems) != null)
           _buildShieldBanner(context, displayItems)!,
 
-        // 智能互斥：当规则页面自身已声明 input 搜索框时，不重复渲染外层原生输入框
-        if (isHomeEntry && !hasCustomInput)
+        // 智能互斥：若已开启顶栏常驻搜索框 (或规则自身有输入框)，不再在视口内部渲染冗余的旧输入条
+        if (!hideRuleSearch && isHomeEntry && !hasCustomInput)
           Container(
             margin: const EdgeInsets.fromLTRB(14, 8, 14, 6),
             height: 42,
@@ -1959,20 +2110,20 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
               ),
             ),
             padding: EdgeInsets.only(
-              left: (DeviceProfile.isCompact(context) && !DeviceProfile.isTv(context)) ? 6 : 16,
+              left: !DeviceProfile.isTv(context) ? 8 : 16,
               right: 3,
             ),
             child: Row(
               children: [
-                // 手机紧凑屏专属：搜索框左侧集成负一屏快捷呼出入口 (触控直达，无需 PC 标题栏)
-                if (DeviceProfile.isCompact(context) && !DeviceProfile.isTv(context)) ...[
+                // 搜索框左侧集成负一屏/规则小程序快捷呼出入口 (移动端触控/PC端鼠标直达)
+                if (!DeviceProfile.isTv(context)) ...[
                   IconButton(
                     icon: Icon(
                       Icons.dashboard_customize_rounded,
                       size: 19,
                       color: theme.colorScheme.primary,
                     ),
-                    tooltip: '负一屏 · 小程序列表',
+                    tooltip: '负一屏 · 小程序/规则列表',
                     padding: EdgeInsets.zero,
                     constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
                     onPressed: _openMinusOnePanel,
@@ -2138,13 +2289,12 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
   }
 
   void _handlePlayMedia(String streamUrl, String title) {
-    Navigator.of(context).pushNamed(
-      '/player',
-      arguments: {
-        'videoUrl': streamUrl,
-        'title': title,
-        'ruleTitle': _currentRule?.title,
-      },
+    HikerMediaRouter.openDetected(
+      context,
+      streamUrl,
+      title: title,
+      rule: _currentRule,
+      detailUrl: _pageStack.lastOrNull?.targetUrl,
     );
   }
 

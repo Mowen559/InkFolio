@@ -204,6 +204,7 @@ Future<void> main() async {
                   ? null
                   : {
                       'marker': action.marker,
+                      'selector': action.isSelector,
                       'baseHost': base?.host,
                       'codeLength': action.code.length,
                     },

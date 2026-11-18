@@ -4,6 +4,7 @@ import '../../domain/models/rule.dart';
 import '../../core/database/app_database.dart';
 import '../../core/market/rule_import_service.dart';
 import '../../core/market/rule_share_service.dart';
+import '../../core/market/rule_clipboard_detector.dart';
 import '../components/tv_focusable_card.dart';
 import 'market_page.dart';
 
@@ -208,6 +209,7 @@ class _RulesManagerPageState extends State<RulesManagerPage> {
     setState(() => _copyingRuleId = rule.id);
     try {
       final result = await RuleShareService.instance.generateShortCommand(rule);
+      RuleClipboardDetector.instance.markAsExported(result.command);
       await Clipboard.setData(ClipboardData(text: result.command));
       if (!mounted) return;
       final tip = result.isCloudShort

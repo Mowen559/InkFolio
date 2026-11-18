@@ -17,11 +17,13 @@ class HikerPlaybackEntry {
   final String url;
   final String label;
   final Map<String, String> headers;
+  final String? rawUrl;
 
   const HikerPlaybackEntry({
     required this.url,
     required this.label,
     this.headers = const {},
+    this.rawUrl,
   });
 }
 
@@ -35,18 +37,26 @@ enum HikerActionKind {
 class HikerScriptAction {
   final String baseUrl;
   final String code;
-  final String marker; // 'lazyRule' | 'rule' | 'webLazyRule' | 'input' | 'select' | 'confirm'
+  final String
+      marker; // 'lazyRule' | 'rule' | 'webLazyRule' | 'input' | 'select' | 'confirm'
   final Map<String, dynamic>? extra;
+  final bool isSelector;
+
+  String get executionCode => isSelector
+      ? 'return pd(request(input), ' + jsonEncode(code) + ', input);'
+      : code;
 
   HikerScriptAction({
     required this.baseUrl,
     required this.code,
     required this.marker,
     this.extra,
+    this.isSelector = false,
   });
 
   @override
-  String toString() => 'HikerScriptAction(marker: $marker, baseUrl: $baseUrl, code: ${code.length > 40 ? '${code.substring(0, 40)}...' : code})';
+  String toString() =>
+      'HikerScriptAction(marker: $marker, baseUrl: $baseUrl, code: ${code.length > 40 ? '${code.substring(0, 40)}...' : code})';
 }
 
 /// 二级页面内联规则模型 (@rule=)
@@ -60,7 +70,8 @@ class HikerRuleNavAction {
   });
 
   @override
-  String toString() => 'HikerRuleNavAction(targetUrl: $targetUrl, inlineRule: ${inlineRule.length > 30 ? inlineRule.substring(0, 30) : inlineRule})';
+  String toString() =>
+      'HikerRuleNavAction(targetUrl: $targetUrl, inlineRule: ${inlineRule.length > 30 ? inlineRule.substring(0, 30) : inlineRule})';
 }
 
 /// 导航动作种类
@@ -314,11 +325,14 @@ class HikerActionParser {
     if (url.isEmpty) return null;
 
     // 1. JSON 结构化交互协议: input://{...}, select://{...}, confirm://{...}
-    final jsonMatch = RegExp(r'^(input|select|confirm):\/\/(\{[\s\S]*\})$').firstMatch(url);
+    final jsonMatch =
+        RegExp(r'^(input|select|confirm):\/\/(\{[\s\S]*\})$').firstMatch(url);
     if (jsonMatch != null) {
       try {
         final parsed = jsonDecode(jsonMatch.group(2)!);
-        if (parsed is Map && parsed['js'] != null && parsed['js'].toString().trim().isNotEmpty) {
+        if (parsed is Map &&
+            parsed['js'] != null &&
+            parsed['js'].toString().trim().isNotEmpty) {
           return HikerScriptAction(
             baseUrl: url,
             code: parsed['js'].toString().trim(),
@@ -358,12 +372,19 @@ class HikerActionParser {
         continue;
       }
 
-      String code = url.substring(index + token.length);
-      code = HikerJsEngine.cleanJsCodePrefix(code);
+      final script = url.substring(index + token.length).trim();
+      final code = HikerJsEngine.cleanJsCodePrefix(script);
+      final isSelector = marker == 'lazyRule' &&
+          script == code &&
+          (RegExp(r'&&[a-zA-Z][\w-]*$').hasMatch(script) ||
+              const {'src', 'href', 'Text'}.contains(script)) &&
+          !RegExp(r'[;{}]|(?:^|\s)(?:return|function|let|var|const)\s')
+              .hasMatch(script);
       return HikerScriptAction(
         baseUrl: prefix,
         code: code,
         marker: marker,
+        isSelector: isSelector,
       );
     }
 
@@ -398,7 +419,8 @@ class HikerActionParser {
     final isJsSyntax = RegExp(
           r'^(?:async\s+function|function|var|let|const|return|if|for|while|try|switch|\$\s*\(|\$\.|putMyVar|clearMyVar|refreshPage|setItem|deleteItem)\b',
         ).hasMatch(cleanHead) ||
-        RegExp(r'^(?:async\s+)?(?:\([^)]*\)|[A-Za-z_$][\w$]*)\s*=>').hasMatch(cleanHead);
+        RegExp(r'^(?:async\s+)?(?:\([^)]*\)|[A-Za-z_$][\w$]*)\s*=>')
+            .hasMatch(cleanHead);
 
     if (isExplicitJs || isJsClosure || isJsSyntax) {
       final code = HikerJsEngine.cleanJsCodePrefix(cleanHead);
@@ -446,7 +468,8 @@ class HikerActionParser {
   }
 
   /// 解析导航动作
-  static HikerNavigation parseNavigation(String rawUrl) {
+  static HikerNavigation parseNavigation(String rawUrl,
+      {bool preferAudio = false}) {
     final url = rawUrl.trim();
 
     // 1. Toast 协议
@@ -476,7 +499,11 @@ class HikerActionParser {
     // 1.3 漫画/图集直开协议 pics:// (支持 && 切割多图)
     if (url.startsWith('pics://')) {
       final raw = url.substring('pics://'.length).trim();
-      final list = raw.split(RegExp(r'&&(?=[^{}]*(?:\{|$))')).map((s) => s.trim()).where((s) => s.isNotEmpty).toList();
+      final list = raw
+          .split(RegExp(r'&&(?=[^{}]*(?:\{|$))'))
+          .map((s) => s.trim())
+          .where((s) => s.isNotEmpty)
+          .toList();
       return HikerNavigation(
         kind: HikerNavKind.pics,
         url: url,
@@ -544,7 +571,9 @@ class HikerActionParser {
         url: decoded(url.substring('download://'.length)),
       );
     }
-    if (RegExp(r'^(?:magnet:\?xt=|ed2k:\/\/|thunder:\/\/)', caseSensitive: false).hasMatch(url) ||
+    if (RegExp(r'^(?:magnet:\?xt=|ed2k:\/\/|thunder:\/\/)',
+                caseSensitive: false)
+            .hasMatch(url) ||
         url.contains('.torrent')) {
       return HikerNavigation(
         kind: HikerNavKind.magnet,
@@ -600,6 +629,9 @@ class HikerActionParser {
         rawUrl: url,
       );
     }
+
+    final reader = parseReaderNavigation(url);
+    if (reader != null) return reader;
 
     // 7. 子页面协议 hiker://page/{path}
     if (url.startsWith('hiker://page/')) {
@@ -662,7 +694,8 @@ class HikerActionParser {
 
     // 10. 分类过滤
     if (url.startsWith('hiker://filter?')) {
-      final uri = Uri.tryParse('http://dummy${url.substring("hiker://filter".length)}');
+      final uri =
+          Uri.tryParse('http://dummy${url.substring("hiker://filter".length)}');
       return HikerNavigation(
         kind: HikerNavKind.filter,
         url: url,
@@ -671,109 +704,120 @@ class HikerActionParser {
       );
     }
 
-    // 11. 视频直链协议
-    if (url.startsWith('video://')) {
-      return HikerNavigation(
-        kind: HikerNavKind.video,
-        url: url.substring('video://'.length).trim(),
-      );
-    }
-    if (url.startsWith('hiker://video')) {
-      String target = url.substring('hiker://video'.length).trim();
-      if (target.startsWith('?url=')) {
-        try {
-          final u = Uri.tryParse(url.startsWith('http') ? url : 'http://mock$url');
-          target = u?.queryParameters['url'] ?? target;
-        } catch (_) {}
-      }
-      return HikerNavigation(
-        kind: HikerNavKind.video,
-        url: target,
-      );
-    }
-
-    // 12. 小说阅读器协议 read://, hiker://read
-    if (url.startsWith('read://') || url.startsWith('hiker://read')) {
-      final clean = url
-          .replaceFirst('read://', '')
-          .replaceFirst('hiker://read?', '')
-          .replaceFirst('hiker://read', '');
-      return HikerNavigation(
-        kind: HikerNavKind.novel,
-        url: clean,
-      );
-    }
-
     // 13. Txt 阅读器协议 txt:// 或 .txt 文件后缀
     if (url.startsWith('txt://') ||
         url.toLowerCase().split('?')[0].endsWith('.txt')) {
-      final clean = url.startsWith('txt://') ? url.substring('txt://'.length) : url;
+      final clean =
+          url.startsWith('txt://') ? url.substring('txt://'.length) : url;
       return HikerNavigation(
         kind: HikerNavKind.txt,
         url: clean,
       );
     }
 
-    // 14. 漫画协议 comic://, hiker://comic
-    if (url.startsWith('comic://') || url.startsWith('hiker://comic')) {
-      final clean = url
-          .replaceFirst('comic://', '')
-          .replaceFirst('hiker://comic?', '')
-          .replaceFirst('hiker://comic', '');
+    return parseMediaNavigation(url, preferAudio: preferAudio) ??
+        HikerNavigation(
+          kind: HikerNavKind.unknown,
+          url: url,
+        );
+  }
+
+  static HikerNavigation? parseReaderNavigation(String rawUrl) {
+    final url = rawUrl.trim();
+    final target =
+        url.split(RegExp(r'@(?:rule|lazyRule|lazy|webLazyRule)=')).first;
+    final novel =
+        RegExp(r'^(?:read://|hiker://read(?:\?|$))', caseSensitive: false);
+    final comic =
+        RegExp(r'^(?:comic://|hiker://comic(?:\?|$))', caseSensitive: false);
+    final tags = RegExp(r'#(?:readTheme|autoReader)#', caseSensitive: false);
+    if (comic.hasMatch(target)) {
       return HikerNavigation(
-        kind: HikerNavKind.comic,
-        url: clean,
+          kind: HikerNavKind.comic,
+          url: target.replaceFirst(comic, ''),
+          rawUrl: url);
+    }
+    if (novel.hasMatch(target) ||
+        (RegExp(r'^(?:https?|hiker)://', caseSensitive: false)
+                .hasMatch(target) &&
+            tags.hasMatch(target))) {
+      return HikerNavigation(
+          kind: HikerNavKind.novel,
+          url: target.replaceFirst(novel, '').replaceAll(tags, ''),
+          rawUrl: url);
+    }
+    return null;
+  }
+
+  static final _audioMarker = RegExp(
+    r'#(?:is(?:Audio|Music)(?:=true)?|isVideo=false)#',
+    caseSensitive: false,
+  );
+  static final _videoMarker =
+      RegExp(r'#isVideo(?:=true)?#', caseSensitive: false);
+  static final _audioProtocol = RegExp(
+    r'^(?:(?:music|audio|sound|radio)://|hiker://audio(?:\?|$))',
+    caseSensitive: false,
+  );
+  static final _videoProtocol =
+      RegExp(r'^(?:video://|hiker://video\??)', caseSensitive: false);
+
+  /// The same classification is used by rule results and WebView resources.
+  static HikerNavigation? parseMediaNavigation(String rawUrl,
+      {bool preferAudio = false}) {
+    final url = rawUrl.trim();
+    final entries = parsePlaybackPayload(url);
+    if (entries.isNotEmpty) {
+      final first = entries.first;
+      final kind =
+          _parseSingleMedia(first.rawUrl ?? first.url, preferAudio)?.kind;
+      return HikerNavigation(
+        kind: kind ?? (preferAudio ? HikerNavKind.audio : HikerNavKind.video),
+        url: url,
       );
     }
+    return _parseSingleMedia(url, preferAudio);
+  }
 
-    // 15. 音频协议与音频直链扩展名 (剥离 ; {Referer@...} 后再识别扩展名，显式支持海阔 #isMusic=true# / #isAudio=true# 修饰符)
-    final extractedMedia = extractUrlAndHeaders(url);
-    final lower = extractedMedia.url.toLowerCase().split('?')[0];
-    final bool isExplicitAudio = url.contains('#isMusic=true#') ||
-        url.contains('#isMusic#') ||
-        url.contains('#isAudio=true#') ||
-        url.contains('#isAudio#') ||
-        url.startsWith('hiker://audio') ||
-        url.startsWith('music://') ||
-        url.startsWith('audio://');
+  static HikerNavigation? _parseSingleMedia(String url, bool preferAudio) {
+    if (url.isEmpty ||
+        url.startsWith('{') ||
+        url.startsWith('[') ||
+        url.contains('@rule=') ||
+        url.contains('@lazyRule=')) return null;
 
-    if (isExplicitAudio ||
-        lower.endsWith('.mp3') ||
-        lower.endsWith('.m4a') ||
-        lower.endsWith('.flac') ||
-        lower.endsWith('.aac') ||
-        lower.endsWith('.wav') ||
-        lower.endsWith('.ogg')) {
-      final cleanAudioUrl = url
-          .replaceAll('#isMusic=true#', '')
-          .replaceAll('#isMusic#', '')
-          .replaceAll('#isAudio=true#', '')
-          .replaceAll('#isAudio#', '')
-          .replaceFirst(RegExp(r'^(?:music|audio)://'), '');
+    if (_videoProtocol.hasMatch(url) || _videoMarker.hasMatch(url)) {
+      final target = url.startsWith('hiker://video?url=')
+          ? (Uri.tryParse(url)?.queryParameters['url'] ?? url)
+          : url.replaceFirst(_videoProtocol, '');
       return HikerNavigation(
-        kind: HikerNavKind.audio,
-        url: cleanAudioUrl,
-      );
+          kind: HikerNavKind.video,
+          url: target.replaceAll(_videoMarker, '').trim());
+    }
+    if (_audioProtocol.hasMatch(url) || _audioMarker.hasMatch(url)) {
+      return HikerNavigation(kind: HikerNavKind.audio, url: url);
     }
 
-    // 16. 视频流媒体直接扩展名及海阔多画质 JSON 播放载荷 (保留结构交由播放器解包)
-    if (lower.endsWith('.m3u8') ||
-        lower.endsWith('.mp4') ||
-        lower.endsWith('.flv') ||
-        lower.endsWith('.mkv') ||
-        lower.endsWith('.webm') ||
-        url.contains('#isVideo=true#') ||
-        ((url.startsWith('{') || url.startsWith('[')) && parsePlaybackPayload(url).isNotEmpty)) {
-      return HikerNavigation(
-        kind: HikerNavKind.video,
-        url: url.replaceAll('#isVideo=true#', ''),
-      );
+    final path = extractUrlAndHeaders(url)
+        .url
+        .split(RegExp(r'[?#]'))
+        .first
+        .toLowerCase();
+    if (RegExp(r'\.(?:mp3|m4a|m4b|flac|aac|wav|ogg|oga|opus|wma|ape|amr)$')
+        .hasMatch(path)) {
+      return HikerNavigation(kind: HikerNavKind.audio, url: url);
     }
-
-    return HikerNavigation(
-      kind: HikerNavKind.unknown,
-      url: url,
-    );
+    if (path.endsWith('.m3u8') || path.contains('/hls/')) {
+      return HikerNavigation(
+          kind: preferAudio ? HikerNavKind.audio : HikerNavKind.video,
+          url: url);
+    }
+    if (RegExp(r'\.(?:mp4|flv|mkv|webm|ts|mov|avi|wmv|rmvb|mpd)$')
+            .hasMatch(path) ||
+        RegExp(r'^(?:rtmp|rtsp|edl)://', caseSensitive: false).hasMatch(url)) {
+      return HikerNavigation(kind: HikerNavKind.video, url: url);
+    }
+    return null;
   }
 
   static bool _isJsonPayload(String text) {
@@ -846,54 +890,54 @@ class HikerActionParser {
     for (final nestedKey in const ['data', 'result', 'play_info', 'playInfo']) {
       final nestedVal = record[nestedKey];
       if (nestedVal is Map || nestedVal is List) {
-        final nested = _extractPlaybackEntries(nestedVal, fallbackTitle: fallbackTitle);
+        final nested =
+            _extractPlaybackEntries(nestedVal, fallbackTitle: fallbackTitle);
         if (nested.isNotEmpty) return nested;
       }
     }
 
-    final rawUrlValue = record['urls'] ?? record['url'] ?? record['play_url'] ?? record['playUrl'];
+    final rawUrlValue = record['urls'] ??
+        record['url'] ??
+        record['play_url'] ??
+        record['playUrl'];
     if (rawUrlValue == null) return const [];
 
-    final names = record['names'] is List ? (record['names'] as List) : const [];
-    final rawHeaders = record['headers'];
-    List<dynamic> headersList;
+    final names =
+        record['names'] is List ? (record['names'] as List) : const [];
+    dynamic rawHeaders = record['headers'];
     if (rawHeaders is String) {
       try {
-        final hDec = jsonDecode(rawHeaders);
-        headersList = hDec is List ? hDec : [hDec];
-      } catch (_) {
-        headersList = [rawHeaders];
-      }
-    } else if (rawHeaders is List) {
-      headersList = rawHeaders;
-    } else if (rawHeaders != null) {
-      headersList = [rawHeaders];
-    } else {
-      headersList = const [];
+        rawHeaders = jsonDecode(rawHeaders);
+      } catch (_) {}
     }
+    final headerList = rawHeaders is List ? rawHeaders : null;
+    dynamic headerAt(int index) => headerList == null
+        ? rawHeaders
+        : (index < headerList.length ? headerList[index] : null);
 
     final urls = <String>[];
     final labels = <String>[];
     final entryHeaders = <Map<String, String>>[];
 
+    final urlPrefix = RegExp(
+        r'^(?:[a-zA-Z][a-zA-Z0-9+.-]*:|//|[\[{]|@?lazyRule=|@?lazy=|\()');
     final isPairedArray = rawUrlValue is List &&
+        names.isEmpty &&
         rawUrlValue.length >= 2 &&
         rawUrlValue.length % 2 == 0 &&
         rawUrlValue[1] is String &&
-        RegExp(r'^https?://', caseSensitive: false).hasMatch(rawUrlValue[1].toString().trim()) &&
+        RegExp(r'^https?://', caseSensitive: false)
+            .hasMatch(rawUrlValue[1].toString().trim()) &&
         rawUrlValue[0] is String &&
-        !RegExp(r'^https?://', caseSensitive: false).hasMatch(rawUrlValue[0].toString().trim());
+        !urlPrefix.hasMatch(rawUrlValue[0].toString().trim());
 
     if (isPairedArray) {
       for (int i = 0; i < rawUrlValue.length; i += 2) {
         final qTitle = rawUrlValue[i]?.toString().trim() ?? '';
         final qUrl = rawUrlValue[i + 1]?.toString().trim() ?? '';
         if (qUrl.isEmpty) continue;
-        final hRaw = (i + 1 < headersList.length)
-            ? headersList[i + 1]
-            : (i < headersList.length
-                ? headersList[i]
-                : (headersList.isNotEmpty ? headersList[0] : null));
+        final hRaw =
+            headerAt(headerList?.length == rawUrlValue.length ? i + 1 : i ~/ 2);
         urls.add(qUrl);
         labels.add(qTitle.isNotEmpty ? qTitle : fallbackTitle);
         entryHeaders.add(_asHeadersMap(hRaw));
@@ -903,29 +947,49 @@ class HikerActionParser {
         final elem = rawUrlValue[i];
         if (elem is Map) {
           final obj = Map<String, dynamic>.from(elem);
-          final itemUrl = (obj['url'] ?? obj['play_url'] ?? obj['playUrl'] ?? obj['src'] ?? '').toString().trim();
-          final itemTitle = (obj['title'] ?? obj['name'] ?? obj['quality'] ?? obj['label'] ?? '').toString().trim();
-          final hMap = _asHeadersMap(obj['headers'] ?? (i < headersList.length ? headersList[i] : (headersList.isNotEmpty ? headersList[0] : null)));
+          final itemUrl = (obj['url'] ??
+                  obj['play_url'] ??
+                  obj['playUrl'] ??
+                  obj['src'] ??
+                  '')
+              .toString()
+              .trim();
+          final itemTitle = (obj['title'] ??
+                  obj['name'] ??
+                  obj['quality'] ??
+                  obj['label'] ??
+                  '')
+              .toString()
+              .trim();
+          final hMap = _asHeadersMap(obj['headers'] ?? headerAt(i));
           if (itemUrl.isNotEmpty) {
             urls.add(itemUrl);
-            labels.add(itemTitle.isNotEmpty ? itemTitle : (i < names.length ? names[i].toString().trim() : '线路${i + 1}'));
+            labels.add(itemTitle.isNotEmpty
+                ? itemTitle
+                : (i < names.length
+                    ? names[i].toString().trim()
+                    : '线路${i + 1}'));
             entryHeaders.add(hMap);
           }
         } else {
           final itemUrl = elem?.toString().trim() ?? '';
           if (itemUrl.isEmpty) continue;
-          final rawName = i < names.length ? names[i]?.toString().trim() ?? '' : '';
-          final hRaw = i < headersList.length ? headersList[i] : (headersList.isNotEmpty ? headersList[0] : null);
+          final rawName =
+              i < names.length ? names[i]?.toString().trim() ?? '' : '';
+          final hRaw = headerAt(i);
           urls.add(itemUrl);
-          labels.add(rawName.isNotEmpty ? rawName : (rawUrlValue.length > 1 ? '线路${i + 1}' : fallbackTitle));
+          labels.add(rawName.isNotEmpty
+              ? rawName
+              : (rawUrlValue.length > 1 ? '线路${i + 1}' : fallbackTitle));
           entryHeaders.add(_asHeadersMap(hRaw));
         }
       }
     } else {
       final singleUrl = rawUrlValue.toString().trim();
       if (singleUrl.isNotEmpty) {
-        final rawName = names.isNotEmpty ? names.first?.toString().trim() ?? '' : '';
-        final hRaw = headersList.isNotEmpty ? headersList.first : null;
+        final rawName =
+            names.isNotEmpty ? names.first?.toString().trim() ?? '' : '';
+        final hRaw = headerAt(0);
         urls.add(singleUrl);
         labels.add(rawName.isNotEmpty ? rawName : fallbackTitle);
         entryHeaders.add(_asHeadersMap(hRaw));
@@ -935,16 +999,31 @@ class HikerActionParser {
     final seen = <String>{};
     final result = <HikerPlaybackEntry>[];
     for (int i = 0; i < urls.length; i++) {
-      final extracted = extractUrlAndHeaders(urls[i], initialHeaders: entryHeaders[i]);
-      final clean = extracted.url.trim();
-      if (clean.isEmpty || clean.startsWith('{') || clean.startsWith('[') || seen.contains(clean)) {
+      final raw = urls[i].trim();
+      if (raw.startsWith('{') || raw.startsWith('[')) {
+        for (final child
+            in parsePlaybackPayload(raw, fallbackTitle: labels[i])) {
+          if (seen.add(child.url)) {
+            result.add(HikerPlaybackEntry(
+              label: child.label,
+              url: child.url,
+              headers: {...entryHeaders[i], ...child.headers},
+              rawUrl: child.rawUrl,
+            ));
+          }
+        }
         continue;
       }
-      seen.add(clean);
+      // A script owns the full action string, including any embedded header syntax.
+      final source = parseScriptAction(raw) != null
+          ? HikerUrlWithHeaders(url: raw, headers: entryHeaders[i])
+          : extractUrlAndHeaders(raw, initialHeaders: entryHeaders[i]);
+      if (source.url.isEmpty || !seen.add(source.url)) continue;
       result.add(HikerPlaybackEntry(
-        url: clean,
+        url: source.url,
         label: labels[i],
-        headers: extracted.headers,
+        headers: source.headers,
+        rawUrl: raw,
       ));
     }
     return result;
@@ -960,21 +1039,23 @@ class HikerActionParser {
       headers.removeWhere((name, _) => name.toLowerCase() == key.toLowerCase());
       headers[key] = value;
     }
+
     var cleanUrl = rawUrl
         .trim()
         .replaceAll(
-          RegExp(r'#(?:noLoading|noHistory|noRecordHistory|isVideo=true|isVideo|immersiveTheme)#', caseSensitive: false),
+          RegExp(
+              r'#(?:noLoading|noHistory|noRecordHistory|isVideo=true|isVideo|immersiveTheme)#',
+              caseSensitive: false),
           '',
         )
         .trim();
 
-    cleanUrl = cleanUrl
-        .replaceFirst(RegExp(r'^(?:audio|music)://', caseSensitive: false), '')
-        .replaceAll(RegExp(r'#is(?:Audio|Music)(?:=true)?#', caseSensitive: false), '');
-    if (cleanUrl.startsWith('hiker://audio')) {
-      final uri = Uri.tryParse(cleanUrl);
-      cleanUrl = uri?.queryParameters['url'] ??
-          cleanUrl.replaceFirst(RegExp(r'^hiker://audio\??'), '');
+    cleanUrl = cleanUrl.replaceAll(_audioMarker, '');
+    if (_audioProtocol.hasMatch(cleanUrl)) {
+      final wrapped = cleanUrl.startsWith('hiker://audio?url=')
+          ? Uri.tryParse(cleanUrl)?.queryParameters['url']
+          : null;
+      cleanUrl = wrapped ?? cleanUrl.replaceFirst(_audioProtocol, '');
     }
 
     if (cleanUrl.isEmpty) {
@@ -998,13 +1079,15 @@ class HikerActionParser {
       }
 
       final innerContent = rawHeaderPart
-          .replaceFirst(RegExp(r'^[;@]\s*(?:%7B|\{)?', caseSensitive: false), '')
+          .replaceFirst(
+              RegExp(r'^[;@]\s*(?:%7B|\{)?', caseSensitive: false), '')
           .replaceFirst(RegExp(r'(?:%7D|\})+\s*$', caseSensitive: false), '')
           .trim();
 
       Map<String, dynamic>? parsedJson;
       try {
-        final jsonCandidate = innerContent.startsWith('{') ? innerContent : '{$innerContent}';
+        final jsonCandidate =
+            innerContent.startsWith('{') ? innerContent : '{$innerContent}';
         final decoded = jsonDecode(jsonCandidate);
         if (decoded is Map<String, dynamic>) {
           parsedJson = decoded;
@@ -1020,9 +1103,11 @@ class HikerActionParser {
       } else {
         final delimiter = rawHeaderPart.startsWith('@') &&
                 !rawHeaderPart.startsWith('@{')
-            ? RegExp(r'(?:@|&&?)(?=(?:User-Agent|Referer|Origin|Cookie|Authorization|Accept|Host)\s*[@=])|\r?\n',
+            ? RegExp(
+                r'(?:@|&&?)(?=(?:User-Agent|Referer|Origin|Cookie|Authorization|Accept|Host)\s*[@=])|\r?\n',
                 caseSensitive: false)
-            : RegExp(r'&&(?=[a-zA-Z0-9_-]+\s*[@=:])|&(?=[a-zA-Z0-9_-]+\s*@)|\r?\n');
+            : RegExp(
+                r'&&(?=[a-zA-Z0-9_-]+\s*[@=:])|&(?=[a-zA-Z0-9_-]+\s*@)|\r?\n');
         for (final pair in innerContent.split(delimiter)) {
           final trimmedPair = pair.trim();
           if (trimmedPair.isEmpty) continue;
@@ -1039,7 +1124,9 @@ class HikerActionParser {
         }
       }
     } else {
-      final fallbackMatch = RegExp(r'[;@]\s*(?:%7B|\{)[\s\S]*$', caseSensitive: false).firstMatch(cleanUrl);
+      final fallbackMatch =
+          RegExp(r'[;@]\s*(?:%7B|\{)[\s\S]*$', caseSensitive: false)
+              .firstMatch(cleanUrl);
       if (fallbackMatch != null) {
         cleanUrl = cleanUrl.substring(0, fallbackMatch.start).trim();
       }

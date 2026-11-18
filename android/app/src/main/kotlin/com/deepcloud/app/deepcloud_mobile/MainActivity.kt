@@ -4,13 +4,16 @@ import android.app.PictureInPictureParams
 import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.os.Build
+import android.provider.Settings
 import android.util.Rational
+import android.view.WindowManager
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 
 class MainActivity : FlutterActivity() {
     private var pipChannel: MethodChannel? = null
+    private var windowChannel: MethodChannel? = null
     private var autoPipOnLeave: Boolean = false
     private var pipAspectWidth: Int = 16
     private var pipAspectHeight: Int = 9
@@ -35,6 +38,38 @@ class MainActivity : FlutterActivity() {
                     pipAspectWidth = w
                     pipAspectHeight = h
                     result.success(tryEnterSystemPip(w, h))
+                }
+                else -> result.notImplemented()
+            }
+        }
+
+        windowChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "deepcloud/window")
+        windowChannel?.setMethodCallHandler { call, result ->
+            when (call.method) {
+                "setBrightness" -> {
+                    val brightness = call.argument<Double>("brightness") ?: 0.5
+                    val lp = window.attributes
+                    lp.screenBrightness = brightness.toFloat().coerceIn(0.01f, 1.0f)
+                    window.attributes = lp
+                    result.success(true)
+                }
+                "getBrightness" -> {
+                    val lp = window.attributes
+                    var b = lp.screenBrightness
+                    if (b < 0) {
+                        b = try {
+                            Settings.System.getInt(contentResolver, Settings.System.SCREEN_BRIGHTNESS) / 255.0f
+                        } catch (_: Throwable) {
+                            0.5f
+                        }
+                    }
+                    result.success(b.toDouble())
+                }
+                "resetBrightness" -> {
+                    val lp = window.attributes
+                    lp.screenBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+                    window.attributes = lp
+                    result.success(true)
                 }
                 else -> result.notImplemented()
             }

@@ -267,11 +267,8 @@ class EpisodeCluster {
       }
     }
 
-    if (urls.length <= 1) {
-      return originalUrl;
-    }
-
-    return '{"urls":${urls.map((u) => '"$u"').toList()},"names":${names.map((n) => '"$n"').toList()}}';
+    if (urls.length <= 1) return primaryUrl;
+    return jsonEncode({'urls': urls, 'names': names});
   }
 
   /// 提取自然语言通用集数 Key (如 "第01集" -> "1", "EP02" -> "2", "上集" -> "上集")

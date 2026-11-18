@@ -58,10 +58,8 @@ class CloudAuthService extends ChangeNotifier {
 
   /// 初始化本地持久化会话
   Future<void> init() async {
-    final savedUrl = await AppDatabase.instance.getVar('cloud_server_url');
-    if (savedUrl != null && savedUrl.trim().isNotEmpty) {
-      _serverBaseUrl = savedUrl.trim();
-    }
+    // 强制收敛锁定官方统一控制面节点，禁止移动端自定义节点漂移
+    _serverBaseUrl = defaultCloudServerUrl;
 
     final savedToken = await AppDatabase.instance.getVar('cloud_token');
     final savedRefresh = await AppDatabase.instance.getVar('cloud_refresh_token');
@@ -82,15 +80,9 @@ class CloudAuthService extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// 设置云端服务器基地址
+  /// 设置云端服务器基地址 (移动端已强制锁定官方节点，禁止自定义篡改)
   Future<void> setServerBaseUrl(String url) async {
-    var cleanUrl = url.trim();
-    if (cleanUrl.endsWith('/')) {
-      cleanUrl = cleanUrl.substring(0, cleanUrl.length - 1);
-    }
-    if (cleanUrl.isEmpty) return;
-    _serverBaseUrl = cleanUrl;
-    await AppDatabase.instance.putVar('cloud_server_url', cleanUrl);
+    _serverBaseUrl = defaultCloudServerUrl;
     notifyListeners();
   }
 

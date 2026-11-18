@@ -27,7 +27,15 @@ class AdaptiveScaffold extends StatelessWidget {
   final Widget? floatingActionButton;
   final Widget? drawer;
   final VoidCallback? onBrandTap;
+  final VoidCallback? onMenuTap;
+  final VoidCallback? onSearchTap;
   final String? brandTooltip;
+  final String? searchPlaceholder;
+  final String? title;
+  final VoidCallback? onBackTap;
+  final bool showSearch;
+  final bool showMenuButton;
+  final bool showTitleBar;
 
   const AdaptiveScaffold({
     super.key,
@@ -39,7 +47,15 @@ class AdaptiveScaffold extends StatelessWidget {
     this.floatingActionButton,
     this.drawer,
     this.onBrandTap,
+    this.onMenuTap,
+    this.onSearchTap,
     this.brandTooltip,
+    this.searchPlaceholder,
+    this.title,
+    this.onBackTap,
+    this.showSearch = true,
+    this.showMenuButton = true,
+    this.showTitleBar = true,
   });
 
   @override
@@ -50,12 +66,24 @@ class AdaptiveScaffold extends StatelessWidget {
     final isTablet = formFactor == DeviceFormFactor.tablet;
     final isCompact = DeviceProfile.isCompact(context);
 
-    // 1. 手机紧凑屏：标准原生移动沉浸体验 (底部导航栏 + 常驻音频条)
-    // 严格规范：未传入 appBar 时绝不强塞 PC 桌面标题栏，保持沉浸式状态栏与业务页面直出
-    // 铁律：桌面端 (Windows/macOS/Linux) 即便窗口收缩为紧凑宽度，也必须保持桌面端视口规范，绝不进入手机底栏分支
+    // 1. 手机紧凑屏：标准原生移动沉浸体验 (纯主页保留红框顶栏；其余子页面/二级页面完全不占位)
     if (!isDesktop && !isTv && !isTablet && (formFactor == DeviceFormFactor.phone || isCompact)) {
+      final phoneTitleBar = appBar ??
+          (showTitleBar
+              ? DeepCloudTitleBar(
+                  onMenuTap: onMenuTap ?? onBrandTap,
+                  onBrandTap: onBrandTap,
+                  brandTooltip: brandTooltip,
+                  title: title,
+                  onBackTap: onBackTap,
+                  showSearch: showSearch,
+                  showMenuButton: showMenuButton,
+                  searchPlaceholder: searchPlaceholder,
+                  onSearchTap: onSearchTap,
+                )
+              : null);
       return Scaffold(
-        appBar: appBar,
+        appBar: phoneTitleBar,
         drawer: drawer,
         body: body,
         floatingActionButton: floatingActionButton,
@@ -102,7 +130,20 @@ class AdaptiveScaffold extends StatelessWidget {
 
     // 2. TV 端：全景大屏沉浸顶栏 + 左侧遥控器焦点栏
     if (isTv) {
-      final effectiveTitleBar = appBar ?? const DeepCloudTitleBar();
+      final effectiveTitleBar = appBar ??
+          (showTitleBar
+              ? DeepCloudTitleBar(
+                  onMenuTap: onMenuTap ?? onBrandTap,
+                  onBrandTap: onBrandTap,
+                  brandTooltip: brandTooltip,
+                  title: title,
+                  onBackTap: onBackTap,
+                  showSearch: showSearch,
+                  showMenuButton: showMenuButton,
+                  searchPlaceholder: searchPlaceholder,
+                  onSearchTap: onSearchTap,
+                )
+              : null);
       return Scaffold(
         drawer: drawer,
         floatingActionButton: floatingActionButton,
@@ -111,12 +152,12 @@ class AdaptiveScaffold extends StatelessWidget {
             if (constraints.maxHeight < 60) {
               return SingleChildScrollView(
                 physics: const NeverScrollableScrollPhysics(),
-                child: SizedBox(height: 60, child: effectiveTitleBar),
+                child: SizedBox(height: 60, child: effectiveTitleBar ?? const SizedBox.shrink()),
               );
             }
             return Column(
               children: [
-                effectiveTitleBar,
+                if (effectiveTitleBar != null) effectiveTitleBar,
                 Expanded(
                   child: Row(
                     children: [
@@ -144,6 +185,20 @@ class AdaptiveScaffold extends StatelessWidget {
     // 严格规范：Pad 属于移动触控设备形态，绝不横贯 PC 桌面无边框标题栏与窗口控制按钮
     final theme = Theme.of(context);
     if (isTablet) {
+      final tabletTitleBar = appBar ??
+          (showTitleBar
+              ? DeepCloudTitleBar(
+                  onMenuTap: onMenuTap ?? onBrandTap,
+                  onBrandTap: onBrandTap,
+                  brandTooltip: brandTooltip,
+                  title: title,
+                  onBackTap: onBackTap,
+                  showSearch: showSearch,
+                  showMenuButton: showMenuButton,
+                  searchPlaceholder: searchPlaceholder,
+                  onSearchTap: onSearchTap,
+                )
+              : null);
       return Scaffold(
         drawer: drawer,
         floatingActionButton: floatingActionButton,
@@ -156,7 +211,7 @@ class AdaptiveScaffold extends StatelessWidget {
               Expanded(
                 child: Column(
                   children: [
-                    if (appBar != null) appBar!,
+                    if (tabletTitleBar != null) tabletTitleBar,
                     Expanded(child: body),
                     const GlobalAudioBar(),
                   ],
@@ -170,7 +225,18 @@ class AdaptiveScaffold extends StatelessWidget {
 
     // 4. PC 桌面端 (Windows / macOS / Linux)：全宽通栏沉浸式顶栏 + NavigationRail 侧边栏
     // 仅在真正的 PC 桌面窗口形态下展示无边框顶栏 (提供窗口拖拽、双击最大化与无边框控制按钮)
-    final effectiveTitleBar = appBar ?? const DeepCloudTitleBar();
+    final effectiveTitleBar = appBar ??
+        DeepCloudTitleBar(
+          onMenuTap: onMenuTap ?? onBrandTap,
+          onBrandTap: onBrandTap,
+          brandTooltip: brandTooltip,
+          title: title,
+          onBackTap: onBackTap,
+          showSearch: showSearch,
+          showMenuButton: showMenuButton,
+          searchPlaceholder: searchPlaceholder,
+          onSearchTap: onSearchTap,
+        );
     return Scaffold(
       drawer: drawer,
       floatingActionButton: floatingActionButton,

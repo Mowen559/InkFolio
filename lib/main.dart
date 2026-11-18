@@ -2,6 +2,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:media_kit/media_kit.dart';
 import 'core/database/app_database.dart';
+import 'core/config/app_settings.dart';
 import 'core/network/http_client.dart';
 import 'core/sync/sync_manager.dart';
 import 'core/auth/cloud_auth_service.dart';
@@ -69,6 +70,12 @@ void _initServicesAsync() async {
   // 1.5 预热本地核心 SQLite 数据库驱动与单例 (杜绝与 JS 引擎 FFI 并发冲突)
   try {
     await AppDatabase.instance.database;
+    await AppSettings.instance.init();
+    final dushe = await AppDatabase.instance.getRuleByTitle('毒舌电影');
+    if (dushe != null) {
+      await AppDatabase.instance.setActiveRuleId(dushe.id);
+      debugPrint('[main] 切换活跃规则为: 毒舌电影 (${dushe.id})');
+    }
   } catch (e, stack) {
     debugPrint('AppDatabase.init failed: $e\n$stack');
   }
@@ -124,7 +131,7 @@ class DeepCloudMobileApp extends StatelessWidget {
   Widget build(BuildContext context) {
     return MaterialApp(
       navigatorKey: rootNavigatorKey,
-      title: 'DeepCloud',
+      title: '墨海云笈',
       debugShowCheckedModeBanner: false,
       themeMode: ThemeMode.system,
       theme: AppTheme.lightTheme,

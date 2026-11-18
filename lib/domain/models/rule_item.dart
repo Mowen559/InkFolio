@@ -32,6 +32,8 @@ class RuleItem {
     this.isBlur = false,
   });
 
+  factory RuleItem.empty() => RuleItem(title: '');
+
   factory RuleItem.fromJson(Map<String, dynamic> json) {
     final rawColType = json['col_type']?.toString();
     final colType = ArticleColType.fromString(rawColType);

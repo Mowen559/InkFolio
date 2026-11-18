@@ -1,9 +1,13 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart' show rootBundle;
 import 'package:path/path.dart';
-import 'package:sqflite_common_ffi/sqflite_ffi.dart';
+import 'package:sqflite/sqflite.dart';
+import 'package:sqflite_common_ffi/sqflite_ffi.dart' show sqfliteFfiInit, databaseFactoryFfi;
 import '../../domain/models/rule.dart';
+import '../../domain/models/rule_source.dart';
 
 /// 绉诲姩绔湰鍦版牳蹇?SQLite 鏁版嵁搴撲腑鏋?(鏀寔瑙勫垯銆侀殧绂诲彉閲忋€佸巻鍙茶褰曘€佹敹钘忓す涓庡叏绔悓姝ュ揩鐓?
 class AppDatabase {
@@ -61,9 +65,51 @@ class AppDatabase {
               search_time INTEGER
             )
           ''');
+          await db.execute('''
+            CREATE TABLE IF NOT EXISTS hk_rule_sources (
+              id TEXT PRIMARY KEY,
+              name TEXT NOT NULL,
+              url TEXT NOT NULL,
+              description TEXT,
+              is_active INTEGER DEFAULT 0,
+              created_at INTEGER
+            )
+          ''');
         } catch (_) {}
+        await _ensureBuiltinRules(db);
       },
     );
+  }
+
+  /// 自动对齐并自愈核心内置小程序规则（如《毒舌电影》纯算力 PoW 自愈版v3），确保新老安装 100% 具备最新高能能力
+  static Future<void> _ensureBuiltinRules(Database db) async {
+    try {
+      final rows = await db.query(
+        'hk_rules',
+        columns: ['id', 'title', 'pages'],
+        where: 'title = ?',
+        whereArgs: ['毒舌电影'],
+      );
+      final needsUpdate = rows.isEmpty ||
+          !(rows.first['pages']?.toString().contains('纯算力PoW自愈v3') ?? false);
+      if (needsUpdate) {
+        try {
+          final assetStr = await rootBundle.loadString('assets/rules/dushe.json');
+          final dynamic parsed = jsonDecode(assetStr);
+          if (parsed is Map) {
+            final rule = HikerRule.fromMap(Map<String, dynamic>.from(parsed));
+            final map = rule.toMap();
+            final columns = await db.rawQuery("PRAGMA table_info('hk_rules')");
+            final colNames = columns.map((c) => c['name']?.toString()).toSet();
+            map.removeWhere((k, v) => !colNames.contains(k));
+            await db.insert('hk_rules', map, conflictAlgorithm: ConflictAlgorithm.replace);
+            debugPrint('[AppDatabase] 成功自动自愈升级内置《毒舌电影》为最新纯算力PoW自愈版v3');
+          }
+        } catch (e) {
+          debugPrint('[AppDatabase] 读取 assets/rules/dushe.json 异常: $e');
+        }
+      }
+    } catch (_) {}
   }
 
   /// 自动对齐与自愈数据库表结构，确保任何缺失字段（如 type、class_name 等）无损补全
@@ -333,10 +379,28 @@ class AppDatabase {
     final map = rule.toMap();
     map['create_time'] = DateTime.now().millisecondsSinceEpoch;
 
+    // 依照实际数据库列名进行白名单对齐清洗，杜绝大小写冲突及未知多余字段
+    final columns = await db.rawQuery("PRAGMA table_info('hk_rules')");
+    final colNames = columns.map((c) => c['name']?.toString()).whereType<String>().toSet();
+    final cleanMap = <String, dynamic>{};
+    for (final col in colNames) {
+      if (map.containsKey(col)) {
+        cleanMap[col] = map[col];
+      } else {
+        final lower = col.toLowerCase();
+        for (final entry in map.entries) {
+          if (entry.key.toLowerCase() == lower) {
+            cleanMap[col] = entry.value;
+            break;
+          }
+        }
+      }
+    }
+
     try {
       return await db.insert(
         'hk_rules',
-        map,
+        cleanMap,
         conflictAlgorithm: ConflictAlgorithm.replace,
       );
     } catch (e) {
@@ -346,9 +410,10 @@ class AppDatabase {
         final missingCol = match.group(1);
         try {
           await db.execute('ALTER TABLE hk_rules ADD COLUMN "$missingCol" TEXT');
+          cleanMap[missingCol!] = map[missingCol];
           return await db.insert(
             'hk_rules',
-            map,
+            cleanMap,
             conflictAlgorithm: ConflictAlgorithm.replace,
           );
         } catch (_) {}
@@ -516,17 +581,21 @@ class AppDatabase {
   // ==========================================
 
   Future<void> putVar(String key, String value) async {
-    final db = await instance.database;
-    await db.insert(
-      'hk_storage',
-      {
-        'storage_key': key,
-        'storage_value': value,
-        'update_time': DateTime.now().millisecondsSinceEpoch,
-      },
-      conflictAlgorithm: ConflictAlgorithm.replace,
-    );
-    onUserDataChanged?.call();
+    try {
+      final db = await instance.database;
+      await db.insert(
+        'hk_storage',
+        {
+          'storage_key': key,
+          'storage_value': value.toString(),
+          'update_time': DateTime.now().millisecondsSinceEpoch,
+        },
+        conflictAlgorithm: ConflictAlgorithm.replace,
+      );
+      onUserDataChanged?.call();
+    } catch (e) {
+      debugPrint('[AppDatabase] putVar $key 失败: $e');
+    }
   }
 
   Future<String?> getVar(String key) async {
@@ -1066,5 +1135,89 @@ class AppDatabase {
         .replaceAll('”', '')
         .replaceAll('"', '')
         .trim();
+  }
+
+  // ==========================================
+  // 规则订阅源 / 资源仓库多源持久化管理 (hk_rule_sources)
+  // 纯白盒中立，无任何硬编码默认源
+  // ==========================================
+
+  Future<List<RuleSource>> getRuleSources() async {
+    final db = await instance.database;
+    final List<Map<String, dynamic>> maps = await db.query(
+      'hk_rule_sources',
+      orderBy: 'is_active DESC, created_at DESC',
+    );
+    return maps.map((m) => RuleSource.fromMap(m)).toList();
+  }
+
+  Future<RuleSource?> getActiveRuleSource() async {
+    final db = await instance.database;
+    final List<Map<String, dynamic>> maps = await db.query(
+      'hk_rule_sources',
+      where: 'is_active = 1',
+      limit: 1,
+    );
+    if (maps.isNotEmpty) {
+      return RuleSource.fromMap(maps.first);
+    }
+    return null;
+  }
+
+  Future<void> addRuleSource(RuleSource source) async {
+    final db = await instance.database;
+    await db.transaction((txn) async {
+      if (source.isActive) {
+        await txn.update('hk_rule_sources', {'is_active': 0});
+      }
+      await txn.insert(
+        'hk_rule_sources',
+        source.toMap(),
+        conflictAlgorithm: ConflictAlgorithm.replace,
+      );
+    });
+  }
+
+  Future<void> updateRuleSource(RuleSource source) async {
+    final db = await instance.database;
+    await db.transaction((txn) async {
+      if (source.isActive) {
+        await txn.update(
+          'hk_rule_sources',
+          {'is_active': 0},
+          where: 'id != ?',
+          whereArgs: [source.id],
+        );
+      }
+      await txn.update(
+        'hk_rule_sources',
+        source.toMap(),
+        where: 'id = ?',
+        whereArgs: [source.id],
+      );
+    });
+  }
+
+  Future<void> deleteRuleSource(String id) async {
+    final db = await instance.database;
+    await db.delete('hk_rule_sources', where: 'id = ?', whereArgs: [id]);
+  }
+
+  Future<void> setActiveRuleSource(String id) async {
+    final db = await instance.database;
+    await db.transaction((txn) async {
+      await txn.update('hk_rule_sources', {'is_active': 0});
+      await txn.update(
+        'hk_rule_sources',
+        {'is_active': 1},
+        where: 'id = ?',
+        whereArgs: [id],
+      );
+    });
+  }
+
+  Future<void> clearAllRuleSources() async {
+    final db = await instance.database;
+    await db.delete('hk_rule_sources');
   }
 }

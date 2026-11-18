@@ -93,7 +93,14 @@ Future<void> main() async {
     if (name == 'watch') {
       response.headers.contentType = ContentType.html;
       response.write('<main>waiting</main><script>setTimeout(() => '
-          'document.querySelector("main").textContent = "$base/video.m3u8", 250)</script>');
+          'document.querySelector("main").textContent = "$base/watch-sniff.html", 250)</script>');
+      await response.close();
+      return;
+    }
+
+    if (name == 'watch-sniff.html') {
+      response.headers.contentType = ContentType.html;
+      response.write('<video preload="none" src="$base/video.m3u8"></video>');
       await response.close();
       return;
     }
@@ -150,7 +157,7 @@ Future<void> main() async {
       checkJs: "document.querySelector('main').textContent.indexOf('http') === 0"
     });
     var stream = pdfh(html, 'main&&Text');
-    return stream ? stream + ${jsonEncode(headerSuffix)} : 'toast://WebView did not resolve the stream';
+    return stream ? "video://" + stream + ${jsonEncode(headerSuffix)} : 'toast://WebView did not resolve the stream';
 ''';
   final selectAction = '''
     js:
@@ -228,12 +235,15 @@ Future<void> main() async {
           ? element
           : null;
     });
-    if (requests['watch'] != 1 || (accepted['key.bin'] ?? 0) == 0) {
+    if (requests['watch'] != 1 ||
+        requests['watch-sniff.html'] != 1 ||
+        (accepted['key.bin'] ?? 0) == 0) {
       throw StateError(
           'Expected one WebView page request and a protected key request');
     }
     return {
       'webViewPageRequests': requests['watch'],
+      'sniffPageRequests': requests['watch-sniff.html'],
       'positionMs': video.position.inMilliseconds,
       'durationMs': video.duration.inMilliseconds,
       'width': video.width,

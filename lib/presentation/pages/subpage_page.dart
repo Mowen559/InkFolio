@@ -10,6 +10,7 @@ import '../../core/engine/hiker_ui_actions.dart';
 import '../../core/database/app_database.dart';
 import '../../core/engine/episode_cluster.dart';
 import '../../core/router/hiker_action.dart';
+import '../../core/router/hiker_media_router.dart';
 import '../../core/device/device_profile.dart';
 import '../components/col_type_resolver.dart';
 import '../components/hiker_embedded_webview.dart';
@@ -299,17 +300,7 @@ class _SubpagePageState extends State<SubpagePage> {
         url: (webItem.url ?? '').trim(),
         ruleTitle: _pageTitle,
         extra: webItem.extra,
-        onMediaDetected: (streamUrl) {
-          Navigator.of(context).push(
-            MaterialPageRoute(
-              builder: (_) => PlayerPage(
-                videoUrl: streamUrl,
-                title: _pageTitle,
-                ruleTitle: widget.rule.title,
-              ),
-            ),
-          );
-        },
+        onMediaDetected: _playDetectedMedia,
       );
     }
 
@@ -341,17 +332,7 @@ class _SubpagePageState extends State<SubpagePage> {
                     items: _items,
                     availableWidth: constraints.maxWidth,
                     onItemTap: _handleSubpageItemTap,
-                    onPlayMedia: (streamUrl) {
-                      Navigator.of(context).push(
-                        MaterialPageRoute(
-                          builder: (_) => PlayerPage(
-                            videoUrl: streamUrl,
-                            title: _pageTitle,
-                            ruleTitle: widget.rule.title,
-                          ),
-                        ),
-                      );
-                    },
+                    onPlayMedia: _playDetectedMedia,
                   ),
                 );
               },
@@ -359,6 +340,16 @@ class _SubpagePageState extends State<SubpagePage> {
           ),
         ),
       ),
+    );
+  }
+
+  void _playDetectedMedia(String url) {
+    HikerMediaRouter.openDetected(
+      context,
+      url,
+      title: _pageTitle,
+      rule: widget.rule,
+      detailUrl: _activeUrl,
     );
   }
 

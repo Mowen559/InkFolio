@@ -304,9 +304,12 @@ class ColTypeResolver {
       case ArticleColType.richText:
         return _buildRichTextItem(context, item, onTap, onItemTapWithParam);
 
-      // --- 代码与长文本高亮排版 ---
+      // --- 代码与长文本高亮排版 (智能识别正文与源码) ---
       case ArticleColType.longText:
-        return _buildLongTextCodeItem(context, item, onTap);
+        if (_isSourceCodeContent(item.title)) {
+          return _buildLongTextCodeItem(context, item, onTap);
+        }
+        return _buildRichTextItem(context, item, onTap, onItemTapWithParam);
 
       // --- 分割线与空白 ---
       case ArticleColType.line:
@@ -2079,6 +2082,44 @@ class ColTypeResolver {
     return contentWidget;
   }
 
+  /// 启发式识别文本是否属于真正的 JS / 脚本源代码
+  /// 坚决避免将海阔影视详情的“主演：...”、“简介：...”等自然语言段落误判为代码
+  static bool _isSourceCodeContent(String raw) {
+    final text = raw.trim();
+    if (text.length < 15) return false;
+
+    // 1. 强排他：自然语言常规前缀 (主演、简介、剧情、导演、公告等)
+    final naturalPrefix = RegExp(
+      r'^(?:主演|简介|剧情|剧情简介|导演|演员|编剧|地区|类型|上映|更新|公告|说明|提示|备注|来源|原著|制片|片长|首播|电视台|豆瓣|IMDb)[\s:：]',
+      caseSensitive: false,
+    );
+    if (naturalPrefix.hasMatch(text)) return false;
+
+    // 2. 统计中文字符与中文标点符号数量
+    final chineseCharMatches = RegExp(r'[\u4e00-\u9fa5，。！？《》【】、；“”‘’]').allMatches(text);
+    final chineseCount = chineseCharMatches.length;
+    final totalLen = text.length;
+
+    // 中文占比超过 12% 且不以明确代码关键字开头，绝对为普通中文正文/简介
+    if (chineseCount > 0 && (chineseCount / totalLen) > 0.12) {
+      final startsWithCodeKeyword = RegExp(
+        r'^(?:function\b|const\b|let\b|var\b|class\b|import\b|export\b|module\.exports|(?:\(\s*\)\s*=>)|(?:\(\s*function))',
+      ).hasMatch(text);
+      if (!startsWithCodeKeyword) return false;
+    }
+
+    // 3. 典型代码特征检测 (必须包含明显代码语法构件)
+    final hasCodeKeywords = RegExp(
+      r'^(?:function\b|const\b|let\b|var\b|class\b|import\b|export\b|module\.exports|(?:\(\s*\)\s*=>)|(?:\(\s*function))|^\s*\{[\s\S]*\}\s*$',
+    ).hasMatch(text);
+
+    final hasDenseSyntaxSymbols = (text.contains('=>') || text.contains('===') || text.contains('!==')) &&
+        text.contains('{') &&
+        text.contains('}');
+
+    return hasCodeKeywords || hasDenseSyntaxSymbols;
+  }
+
   /// 源码与长代码专有渲染容器 (long_text)
   static Widget _buildLongTextCodeItem(
     BuildContext context,
@@ -2151,7 +2192,7 @@ class ColTypeResolver {
                       const SizedBox(width: 12),
                       Flexible(
                         child: Text(
-                          'JavaScript 源代码 (${code.length} 字符)',
+                          '源码片段 (${code.length} 字符)',
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: TextStyle(

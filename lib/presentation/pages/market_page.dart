@@ -4,6 +4,7 @@ import '../../core/market/market_service.dart';
 import '../../core/market/rule_import_service.dart';
 import '../../domain/models/rule.dart';
 import '../components/tv_focusable_card.dart';
+import 'sync/rule_sources_subpage.dart';
 
 /// 规则仓库与生态市场中心 (MarketPage)
 class MarketPage extends StatefulWidget {
@@ -21,7 +22,6 @@ class _MarketPageState extends State<MarketPage> {
   Map<String, HikerRule> _installedMap = {};
   bool _isLoading = true;
   String? _installingId;
-  String? _activeSubscriptionUrl;
 
   /// 从远程市场返回的数据动态聚合分类，绝对不硬编码静态分类
   List<String> get _categories {
@@ -42,13 +42,11 @@ class _MarketPageState extends State<MarketPage> {
 
   Future<void> _loadMarketData({bool forceRefresh = false}) async {
     setState(() => _isLoading = true);
-    final activeUrl = await MarketService.instance.getSubscriptionUrl();
     final rules = await MarketService.instance.fetchMarketRules(forceRefresh: forceRefresh);
     final installed = await MarketService.instance.getInstalledRuleMap();
 
     if (mounted) {
       setState(() {
-        _activeSubscriptionUrl = activeUrl;
         _allMarketRules = rules;
         _installedMap = installed;
         _isLoading = false;
@@ -57,80 +55,6 @@ class _MarketPageState extends State<MarketPage> {
         }
       });
     }
-  }
-
-  Future<void> _showSubscriptionSourceDialog() async {
-    final currentUrl = await MarketService.instance.getSubscriptionUrl() ?? '';
-    final controller = TextEditingController(text: currentUrl);
-
-    if (!mounted) return;
-    showDialog(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Row(
-          children: [
-            Icon(Icons.rss_feed, size: 20),
-            SizedBox(width: 8),
-            Text('规则订阅源设置', style: TextStyle(fontSize: 16)),
-          ],
-        ),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Text(
-              '输入任意兼容 rules-index.json 的网络订阅源地址。DeepCloud 遵循纯净沙箱原则，未配置订阅源时不产生任何网络流量。',
-              style: TextStyle(fontSize: 12, color: Colors.grey),
-            ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: controller,
-              decoration: const InputDecoration(
-                hintText: 'https://.../rules-index.json',
-                labelText: '订阅源 URL',
-                border: OutlineInputBorder(),
-                isDense: true,
-              ),
-              style: const TextStyle(fontSize: 13),
-            ),
-          ],
-        ),
-        actions: [
-          if (currentUrl.isNotEmpty)
-            TextButton(
-              onPressed: () async {
-                await MarketService.instance.setSubscriptionUrl(null);
-                if (ctx.mounted) Navigator.pop(ctx);
-                _loadMarketData(forceRefresh: true);
-                if (mounted) {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(content: Text('已清空订阅源，已切换为空白中立状态')),
-                  );
-                }
-              },
-              child: const Text('清空', style: TextStyle(color: Colors.redAccent)),
-            ),
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('取消'),
-          ),
-          FilledButton(
-            onPressed: () async {
-              final newUrl = controller.text.trim();
-              await MarketService.instance.setSubscriptionUrl(newUrl.isNotEmpty ? newUrl : null);
-              if (ctx.mounted) Navigator.pop(ctx);
-              _loadMarketData(forceRefresh: true);
-              if (mounted) {
-                ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(content: Text(newUrl.isNotEmpty ? '订阅源已更新并重新加载' : '已清空订阅源')),
-                );
-              }
-            },
-            child: const Text('保存并同步'),
-          ),
-        ],
-      ),
-    );
   }
 
   List<MarketRuleItem> get _filteredRules {
@@ -154,9 +78,14 @@ class _MarketPageState extends State<MarketPage> {
         title: const Text('规则仓库'),
         actions: [
           IconButton(
-            icon: const Icon(Icons.tune),
-            tooltip: '规则订阅源设置',
-            onPressed: _showSubscriptionSourceDialog,
+            icon: const Icon(Icons.source_outlined),
+            tooltip: '管理规则仓库源',
+            onPressed: () {
+              Navigator.push(
+                context,
+                MaterialPageRoute(builder: (_) => const RuleSourcesSubpage()),
+              ).then((_) => _loadMarketData(forceRefresh: true));
+            },
           ),
           IconButton(
             icon: const Icon(Icons.refresh),
@@ -219,41 +148,44 @@ class _MarketPageState extends State<MarketPage> {
                 ? const Center(child: CircularProgressIndicator())
                 : _filteredRules.isEmpty
                     ? Center(
-                        child: Column(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            Icon(
-                              _activeSubscriptionUrl == null || _activeSubscriptionUrl!.isEmpty
-                                  ? Icons.rss_feed
-                                  : Icons.storefront_outlined,
-                              size: 56,
-                              color: Colors.grey.withOpacity(0.4),
-                            ),
-                            const SizedBox(height: 14),
-                            Text(
-                              _activeSubscriptionUrl == null || _activeSubscriptionUrl!.isEmpty
-                                  ? '未配置规则订阅源'
-                                  : '当前订阅源暂无匹配规则',
-                              style: const TextStyle(color: Colors.grey, fontSize: 15, fontWeight: FontWeight.w500),
-                            ),
-                            const SizedBox(height: 8),
-                            Padding(
-                              padding: const EdgeInsets.symmetric(horizontal: 32),
-                              child: Text(
-                                _activeSubscriptionUrl == null || _activeSubscriptionUrl!.isEmpty
-                                    ? 'DeepCloud 是中立通用的规则运行沙箱，不预置任何内容。\n请点击下方按钮配置自定义网络订阅源。'
-                                    : '当前订阅源未返回规则条目，您可以检查地址或重新配置。',
-                                textAlign: TextAlign.center,
-                                style: const TextStyle(color: Colors.grey, fontSize: 12),
+                        child: SingleChildScrollView(
+                          padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 32),
+                          child: Column(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              Icon(
+                                _allMarketRules.isEmpty ? Icons.cloud_off_rounded : Icons.storefront_outlined,
+                                size: 56,
+                                color: Colors.grey.withOpacity(0.4),
                               ),
-                            ),
-                            const SizedBox(height: 16),
-                            ElevatedButton.icon(
-                              onPressed: _showSubscriptionSourceDialog,
-                              icon: const Icon(Icons.add_link, size: 18),
-                              label: Text(_activeSubscriptionUrl == null || _activeSubscriptionUrl!.isEmpty ? '配置规则订阅源' : '修改订阅源'),
-                            ),
-                          ],
+                              const SizedBox(height: 16),
+                              Text(
+                                _allMarketRules.isEmpty ? '当前未获取到可用小程序规则' : '未找到匹配的小程序规则',
+                                style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
+                              ),
+                              const SizedBox(height: 8),
+                              Text(
+                                _allMarketRules.isEmpty
+                                    ? '原因分析：客户端保持 100% 纯白盒技术中立，零内置外部规则；默认第三方仓库尚未同步或网络超时。\n\n请前往「规则仓库管理」添加您自主获取的第三方规则订阅直链。'
+                                    : '未找到符合当前搜索或筛选条件的小程序规则，请尝试切换分类或更换搜索关键词。',
+                                style: const TextStyle(color: Colors.grey, fontSize: 13, height: 1.5),
+                                textAlign: TextAlign.center,
+                              ),
+                              if (_allMarketRules.isEmpty) ...[
+                                const SizedBox(height: 20),
+                                FilledButton.icon(
+                                  icon: const Icon(Icons.source_outlined, size: 18),
+                                  label: const Text('前往管理第三方规则仓库'),
+                                  onPressed: () {
+                                    Navigator.push(
+                                      context,
+                                      MaterialPageRoute(builder: (_) => const RuleSourcesSubpage()),
+                                    ).then((_) => _loadMarketData(forceRefresh: true));
+                                  },
+                                ),
+                              ],
+                            ],
+                          ),
                         ),
                       )
                     : ListView.separated(

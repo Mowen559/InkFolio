@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import '../../core/network/http_client.dart';
 import '../../core/database/app_database.dart';
+import '../../core/router/hiker_action_parser.dart';
 
 /// 海阔视界原生全端内嵌 Web 容器 (HikerEmbeddedWebview)
 ///
@@ -133,16 +134,8 @@ class _HikerEmbeddedWebviewState extends State<HikerEmbeddedWebview> {
     } catch (_) {}
   }
 
-  bool _isMediaStream(String url) {
-    final lower = url.toLowerCase().split('?')[0];
-    return lower.endsWith('.m3u8') ||
-        lower.endsWith('.mp4') ||
-        lower.endsWith('.flv') ||
-        lower.endsWith('.mp3') ||
-        lower.contains('/hls/') ||
-        lower.contains('video/mp4') ||
-        lower.contains('playlist.m3u8');
-  }
+  bool _isMediaStream(String url) =>
+      HikerActionParser.parseMediaNavigation(url) != null;
 
   void _onMediaFound(String mediaUrl) {
     if (_detectedMediaUrl == mediaUrl) return;
@@ -383,6 +376,17 @@ class _HikerEmbeddedWebviewState extends State<HikerEmbeddedWebview> {
             if (uri != null) {
               await _syncNativeCookies(uri);
             }
+          },
+          shouldOverrideUrlLoading: (controller, navigationAction) async {
+            final uri = navigationAction.request.url;
+            if (uri != null) {
+              final scheme = uri.scheme.toLowerCase();
+              if (scheme != 'http' && scheme != 'https' && scheme != 'about' && scheme != 'data') {
+                debugPrint('[HikerEmbeddedWebview] 拦截非标准网页协议外跳: $uri');
+                return NavigationActionPolicy.CANCEL;
+              }
+            }
+            return NavigationActionPolicy.ALLOW;
           },
           onReceivedError: (controller, request, error) {
             if (mounted) {

@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import '../../domain/models/rule.dart';
+import '../browser/hiker_browser_service.dart';
 import '../database/app_database.dart';
 import '../engine/hiker_isolate_runner.dart';
 import '../router/hiker_action_parser.dart';
@@ -13,6 +14,7 @@ Future<String?> resolveHikerMediaAction(
   String? detailUrl,
   int? position,
   Map<String, dynamic>? pageParams,
+  Future<void>? cancelled,
 }) async {
   final action = HikerActionParser.parseScriptAction(url);
   if (action == null) return url;
@@ -23,21 +25,21 @@ Future<String?> resolveHikerMediaAction(
   if (activeRule == null) return null;
 
   final runner = HikerIsolateRunner(rule: activeRule);
+  cancelled?.then((_) => runner.dispose()).ignore();
+  final input = action.baseUrl.replaceFirst('#noLoading#', '');
+  final pageUrl = detailUrl ?? activeRule.url;
   try {
-    final pageUrl = detailUrl ?? activeRule.url;
     await runner.initSandbox(
       currentUrl: pageUrl,
-      input: action.baseUrl == 'hiker://empty'
-          ? ''
-          : action.baseUrl.replaceFirst('#noLoading#', ''),
+      input: input == 'hiker://empty' ? '' : input,
       myIndex: position,
       initialPageParams: {
         ...?Uri.tryParse(pageUrl)?.queryParameters,
         ...?pageParams,
       },
     );
-    final items =
-        await runner.executeCode('js:${action.code}', fromAction: true);
+    final items = await runner.executeCode('js:' + action.executionCode,
+        fromAction: true);
     final streams =
         items.where((item) => item.url?.trim().isNotEmpty ?? false).toList();
     if (streams.isEmpty) return null;
@@ -49,4 +51,181 @@ Future<String?> resolveHikerMediaAction(
   } finally {
     runner.dispose();
   }
+}
+
+Future<HikerUrlWithHeaders?> resolveHikerAudioSource(
+  String url, {
+  required String? ruleTitle,
+  HikerRule? rule,
+  String? detailUrl,
+  int? position,
+  Map<String, dynamic>? pageParams,
+  Future<void>? cancelled,
+}) async {
+  Future<HikerUrlWithHeaders?> resolve(
+      String raw, Map<String, String> headers, int remaining) async {
+    if (remaining == 0) return null;
+    final entries = HikerActionParser.parsePlaybackPayload(raw);
+    for (final entry in entries) {
+      final source = await resolve(entry.rawUrl ?? entry.url,
+          {...headers, ...entry.headers}, remaining - 1);
+      if (source != null) return source;
+    }
+    if (entries.isNotEmpty) return null;
+
+    final result = await resolveHikerMediaAction(
+      raw,
+      ruleTitle: ruleTitle,
+      rule: rule,
+      detailUrl: detailUrl,
+      position: position,
+      pageParams: pageParams,
+      cancelled: cancelled,
+    );
+    if (result == null) return null;
+    if (result != raw) return resolve(result, headers, remaining - 1);
+
+    final source =
+        HikerActionParser.extractUrlAndHeaders(raw, initialHeaders: headers);
+    final uri = Uri.tryParse(source.url);
+    if (uri == null ||
+        source.url.isEmpty ||
+        RegExp(r'\.(?:html?|php|jsp)$', caseSensitive: false)
+            .hasMatch(uri.path)) {
+      return null;
+    }
+    final knownMedia =
+        HikerActionParser.parseMediaNavigation(raw, preferAudio: true);
+    final isLocal = source.url.startsWith('/') ||
+        RegExp(r'^[a-z]:[/\\]', caseSensitive: false).hasMatch(source.url);
+    return knownMedia?.kind != HikerNavKind.video &&
+            (isLocal ||
+                const {'https', 'http', 'file', 'rtsp', 'rtmp'}
+                    .contains(uri.scheme))
+        ? source
+        : null;
+  }
+
+  return resolve(url, const {}, 5);
+}
+
+/// Keeps the original route alongside the parsed headers for lazily resolved lines.
+List<HikerPlaybackEntry> hikerVideoChoices(String raw) {
+  final payload = HikerActionParser.parsePlaybackPayload(raw);
+  if (payload.isNotEmpty) return payload;
+  return [HikerPlaybackEntry(label: '默认线路', url: raw)];
+}
+
+bool needsHikerVideoResolution(String url) {
+  return HikerActionParser.parseScriptAction(url) != null ||
+      HikerActionParser.parseNavigation(url).kind == HikerNavKind.browser ||
+      _isVideoPage(url);
+}
+
+bool _isVideoPage(String raw) {
+  final url = _unwrapVideo(raw);
+  final path = Uri.tryParse(HikerActionParser.extractUrlAndHeaders(url).url)
+          ?.path
+          .toLowerCase() ??
+      '';
+  return path.endsWith('.html') ||
+      path.endsWith('.htm') ||
+      path.contains('/qkwplay/');
+}
+
+String _unwrapVideo(String url) {
+  if (url.startsWith('video://')) return url.substring('video://'.length);
+  if (url.startsWith('hiker://video')) {
+    final suffix = url.substring('hiker://video'.length);
+    if (suffix.startsWith('?url=')) {
+      return Uri.tryParse(url)?.queryParameters['url'] ?? suffix;
+    }
+    return suffix;
+  }
+  return url;
+}
+
+/// Resolves one selected source. Native-style fallback stays scoped to that source
+/// and each of its returned variants retains the headers declared by the rule.
+Future<List<HikerPlaybackEntry>> resolveHikerVideoSource(
+  HikerPlaybackEntry source, {
+  required String? ruleTitle,
+  required String? detailUrl,
+  HikerRule? rule,
+  Map<String, dynamic>? pageParams,
+  required int position,
+  required Future<void> cancelled,
+}) async {
+  Future<List<HikerPlaybackEntry>> resolve(
+      HikerPlaybackEntry entry, int remaining) async {
+    if (remaining == 0) return const [];
+    final raw = entry.rawUrl ?? entry.url;
+    final action = HikerActionParser.parseScriptAction(raw);
+    if (action != null) {
+      final result = await resolveHikerMediaAction(raw,
+          ruleTitle: ruleTitle,
+          rule: rule,
+          pageParams: pageParams,
+          detailUrl: detailUrl,
+          position: position,
+          cancelled: cancelled);
+      if (result == null || result == raw) {
+        final input = action.baseUrl.replaceFirst('#noLoading#', '');
+        final uri = Uri.tryParse(input);
+        if (uri == null ||
+            !const {'http', 'https'}.contains(uri.scheme) ||
+            !_isVideoPage(input)) return const [];
+        return resolve(
+            HikerPlaybackEntry(
+              label: entry.label,
+              url: input,
+              headers: entry.headers,
+            ),
+            remaining - 1);
+      }
+      final variants = hikerVideoChoices(result);
+      final resolved = <HikerPlaybackEntry>[];
+      for (final variant in variants) {
+        resolved.addAll(await resolve(
+            HikerPlaybackEntry(
+              label: variants.length > 1 ? variant.label : entry.label,
+              url: variant.url,
+              rawUrl: variant.rawUrl,
+              headers: {...entry.headers, ...variant.headers},
+            ),
+            remaining - 1));
+      }
+      return resolved;
+    }
+
+    final browser = HikerActionParser.parseNavigation(raw);
+    final isBrowser = browser.kind == HikerNavKind.browser;
+    final url = _unwrapVideo(isBrowser ? browser.url : raw);
+    final target = HikerActionParser.extractUrlAndHeaders(url,
+        initialHeaders: entry.headers);
+    final uri = Uri.tryParse(target.url);
+    if (uri == null || !const {'http', 'https', 'file'}.contains(uri.scheme))
+      return const [];
+    if (uri.scheme != 'file' && (isBrowser || _isVideoPage(raw))) {
+      final sniffed = await HikerBrowserService.instance.sniffMediaUrl(
+        targetUrl: target.url,
+        headers: target.headers,
+        cancelled: cancelled,
+      );
+      return sniffed == null
+          ? const []
+          : [
+              HikerPlaybackEntry(
+                  label: entry.label,
+                  url: sniffed.url,
+                  headers: sniffed.headers),
+            ];
+    }
+    return [
+      HikerPlaybackEntry(
+          label: entry.label, url: target.url, headers: target.headers)
+    ];
+  }
+
+  return resolve(source, 4);
 }

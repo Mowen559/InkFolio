@@ -155,8 +155,6 @@ class HikerRule {
       'detail_find_rule': detailFindRule,
       'sdetail_find_rule': sdetailFindRule,
       'preRule': preRule,
-      'prerule': preRule,
-      'pre_rule': preRule,
       'pages': pages,
       'icon': icon,
       'rule_group': group,

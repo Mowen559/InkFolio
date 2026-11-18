@@ -47,7 +47,7 @@ class ServiceSecret {
 
 /// 集中密钥库与凭据管理中枢 (RuleKeyVaultService)
 ///
-/// 从 Mowen559/deepcloud-rules 的 keys-index.json / keys/vault.json 动态同步凭据，
+/// 从第三方规则仓库 cloudcat223/deepcloud-rules 的 keys-index.json / keys/vault.json 动态同步凭据，
 /// 支持 evalPrivateJS 动态密钥池自动追加与多源服务密钥动态下发。
 typedef RuleVaultSnapshot = (List<String>, Map<String, ServiceSecret>);
 
@@ -56,8 +56,14 @@ class RuleKeyVaultService {
   factory RuleKeyVaultService() => instance;
   RuleKeyVaultService._internal();
 
-  /// 远端凭据源 (遵循零内置原则，默认不发起远端密钥网络请求)
-  static const List<String> keyVaultSources = [];
+  /// 与 PC 端、MarketService 一致的多路镜像加速源
+  static const List<String> keyVaultSources = [
+    'https://fastly.jsdelivr.net/gh/cloudcat223/deepcloud-rules@main/keys-index.json',
+    'https://ghproxy.net/https://raw.githubusercontent.com/cloudcat223/deepcloud-rules/main/keys-index.json',
+    'https://testingcf.jsdelivr.net/gh/cloudcat223/deepcloud-rules@main/keys-index.json',
+    'https://cdn.jsdelivr.net/gh/cloudcat223/deepcloud-rules@main/keys-index.json',
+    'https://raw.githubusercontent.com/cloudcat223/deepcloud-rules/main/keys-index.json',
+  ];
 
   final Dio _dio = Dio(
     BaseOptions(
@@ -67,47 +73,37 @@ class RuleKeyVaultService {
     ),
   );
 
-  /// 内存缓存密钥 (脱敏 Base64 编码存储，运行时动态解码)
-  static final List<String> _seedKeys = const [
-    'aGs2NjY2NjY2MTA5',
-    'MTIzNDU2Nzg5MGtra2s=',
-    'SnV5dWU=',
-    'U3JjSnU=',
-    'SnV5aW5nMg==',
-    'SnVqaWV4aQ==',
-    'SnVqaWV4aTI=',
-    'ZmluZEl0ZW1z',
-    'ZXhwYW5kU2VhcmNo',
-    'MTIzNDU2Nzg5MDEyMzQ1Ng==',
-    'ZnlzeXM=',
-    'aGlrZXJ2aWV3',
-    'SGlrZXJWaWV3',
-    'ZGFvemhhbmc=',
-    'RGFvWmhhbmc=',
-    'aGFpamlhbw==',
-    'eWZyZWU=',
-    'ZHkyMDIw',
-    'aGR5',
-    'aGlrZXI=',
-    'aGlrZXI2NjY=',
-    'aGlrZXI4ODg=',
-    'Y3Nkb3du',
-    'MTIzNDU2Nzg5MA==',
-    'MTIzNDU2',
-    'ODg4ODg4ODg=',
-    'NjY2NjY2NjY=',
-    'MDAwMDAwMDAwMDAwMDAwMA==',
+  /// 内存缓存密钥
+  final List<String> _evalPrivateKeys = [
+    'hk6666666109',
+    '1234567890kkkk',
+    'Juyue',
+    'SrcJu',
+    'Juying2',
+    'Jujiexi',
+    'Jujiexi2',
+    'findItems',
+    'expandSearch',
+    '1234567890123456',
+    'fysys',
+    'hikerview',
+    'HikerView',
+    'daozhang',
+    'DaoZhang',
+    'haijiao',
+    'yfree',
+    'dy2020',
+    'hdy',
+    'hiker',
+    'hiker666',
+    'hiker888',
+    'csdown',
+    '1234567890',
+    '123456',
+    '88888888',
+    '66666666',
+    '0000000000000000',
   ];
-
-  final List<String> _evalPrivateKeys = _seedKeys
-      .map((b) {
-        try {
-          return utf8.decode(base64Decode(b));
-        } catch (_) {
-          return b;
-        }
-      })
-      .toList();
 
   final Map<String, ServiceSecret> _services = {};
   bool _isSynced = false;
@@ -137,7 +133,6 @@ class RuleKeyVaultService {
 
   /// 异步从远端密钥库增量拉取并注入本地引擎
   Future<bool> syncVault({bool force = false}) async {
-    if (keyVaultSources.isEmpty) return true;
     if (_isSynced && !force) return true;
 
     final ts = DateTime.now().millisecondsSinceEpoch;

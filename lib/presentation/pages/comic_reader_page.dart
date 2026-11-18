@@ -2,7 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import '../../domain/models/rule.dart';
-import '../../core/engine/js_engine.dart';
+import '../../core/engine/hiker_reader_chapter_loader.dart';
+import '../../core/router/hiker_action_parser.dart';
 import '../../core/database/app_database.dart';
 import '../components/tv_focusable_card.dart';
 
@@ -49,18 +50,25 @@ class _ComicReaderPageState extends State<ComicReaderPage> {
 
   final ScrollController _scrollController = ScrollController();
   late PageController _pageController;
-  HikerJsEngine? _jsEngine;
+  final _chapterLoader = HikerReaderChapterLoader();
+  int _episodeRequest = 0;
 
   @override
   void initState() {
     super.initState();
-    _currentIndex = widget.initialEpisodeIndex;
+    _currentIndex = widget.episodes.isEmpty
+        ? 0
+        : widget.initialEpisodeIndex.clamp(0, widget.episodes.length - 1);
     _currentEpisodeTitle = widget.episodeTitle;
     _currentImages = widget.images;
     _pageController = PageController();
 
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
-    _recordHistory();
+    if (widget.episodes.isEmpty) {
+      _recordHistory();
+    } else {
+      _loadEpisode(_currentIndex);
+    }
   }
 
   @override
@@ -68,7 +76,7 @@ class _ComicReaderPageState extends State<ComicReaderPage> {
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
     _scrollController.dispose();
     _pageController.dispose();
-    _jsEngine?.dispose();
+    _chapterLoader.dispose();
     super.dispose();
   }
 
@@ -84,61 +92,62 @@ class _ComicReaderPageState extends State<ComicReaderPage> {
     );
   }
 
-  /// 动态加载指定话数的图片列表
   Future<void> _loadEpisode(int index) async {
     if (index < 0 || index >= widget.episodes.length) return;
-    final ep = widget.episodes[index];
-    final epTitle = ep['title']?.toString() ?? '第${index + 1}话';
-    final url = ep['url']?.toString() ?? '';
-
+    final request = ++_episodeRequest;
+    final episode = widget.episodes[index];
+    final title = episode['title']?.toString() ?? '第${index + 1}话';
+    final url = (episode['primaryUrl'] ?? episode['url'])?.toString() ?? '';
+    _chapterLoader.dispose();
     setState(() {
       _currentIndex = index;
-      _currentEpisodeTitle = epTitle;
+      _currentEpisodeTitle = title;
       _isLoadingEpisode = true;
       _currentPageIndex = 0;
     });
 
-    if (widget.rule != null && url.isNotEmpty) {
-      _jsEngine?.dispose();
-      _jsEngine = HikerJsEngine(rule: widget.rule!);
+    final rule = widget.rule;
+    var images = HikerActionParser.parseNavigation(url).picUrls ?? <String>[];
+    if (images.isEmpty && rule != null && url.isNotEmpty) {
       try {
-        await _jsEngine!.initSandbox(
-          currentUrl: url,
-          page: 1,
-          input: url,
+        final items = await _chapterLoader.load(
+          rule: rule,
+          url: url,
+          title: title,
+          detailUrl: widget.detailUrl,
+          extra:
+              Map<String, dynamic>.from(episode['extra'] as Map? ?? const {}),
         );
-
-        String code = widget.rule!.detailFindRule ?? '';
-        if (code.isEmpty) {
-          code = "\$.require('auto').autoPage(MY_URL, 'detail')";
-        }
-
-        final items = await _jsEngine!.executeCode(code);
-        final List<String> extractedImages = [];
-        for (final item in items) {
-          if (item.img != null && item.img!.isNotEmpty && item.img!.startsWith('http')) {
-            extractedImages.add(item.img!);
-          } else if (item.url != null &&
-              (item.url!.endsWith('.jpg') ||
-                  item.url!.endsWith('.png') ||
-                  item.url!.endsWith('.webp'))) {
-            extractedImages.add(item.url!);
-          }
-        }
-
-        if (extractedImages.isNotEmpty) {
-          _currentImages = extractedImages;
-        }
-      } catch (e) {
-        debugPrint('[ComicReader] 加载话数图片异常: $e');
+        images = [
+          for (final item in items) ..._chapterImages(item.url, item.img),
+        ];
+      } catch (error) {
+        debugPrint('[ComicReader] 加载话数图片失败: $error');
       }
     }
 
-    if (mounted) {
-      setState(() => _isLoadingEpisode = false);
-      if (_scrollController.hasClients) _scrollController.jumpTo(0);
-      _recordHistory();
+    if (!mounted || request != _episodeRequest) return;
+    setState(() {
+      _currentImages = rule == null && images.isEmpty ? widget.images : images;
+      _isLoadingEpisode = false;
+    });
+    if (_scrollController.hasClients) _scrollController.jumpTo(0);
+    if (_pageController.hasClients) _pageController.jumpToPage(0);
+    _recordHistory();
+  }
+
+  List<String> _chapterImages(String? url, String? image) {
+    if (url != null && url.isNotEmpty) {
+      final pics = HikerActionParser.parseNavigation(url).picUrls;
+      if (pics != null) return pics;
+      final parsed = HikerActionParser.extractUrlAndHeaders(url);
+      final path = Uri.tryParse(parsed.url)?.path ?? '';
+      if (RegExp(r'\.(?:jpe?g|png|webp|gif|avif)$', caseSensitive: false)
+          .hasMatch(path)) {
+        return [url];
+      }
     }
+    return image != null && image.startsWith('http') ? [image] : const [];
   }
 
   void _toggleControls() {
@@ -163,7 +172,8 @@ class _ComicReaderPageState extends State<ComicReaderPage> {
             return Column(
               children: [
                 Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
                   child: Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
@@ -187,7 +197,8 @@ class _ComicReaderPageState extends State<ComicReaderPage> {
                   child: GridView.builder(
                     controller: sheetScrollController,
                     padding: const EdgeInsets.all(16),
-                    gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                    gridDelegate:
+                        const SliverGridDelegateWithFixedCrossAxisCount(
                       crossAxisCount: 3,
                       mainAxisSpacing: 10,
                       crossAxisSpacing: 10,
@@ -223,7 +234,9 @@ class _ComicReaderPageState extends State<ComicReaderPage> {
                             overflow: TextOverflow.ellipsis,
                             style: TextStyle(
                               fontSize: 13,
-                              fontWeight: isCurrent ? FontWeight.bold : FontWeight.normal,
+                              fontWeight: isCurrent
+                                  ? FontWeight.bold
+                                  : FontWeight.normal,
                               color: isCurrent ? Colors.white : Colors.white70,
                             ),
                           ),
@@ -275,7 +288,8 @@ class _ComicReaderPageState extends State<ComicReaderPage> {
               bottom: 16,
               right: 16,
               child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                 decoration: BoxDecoration(
                   color: Colors.black.withOpacity(0.65),
                   borderRadius: BorderRadius.circular(12),
@@ -339,7 +353,9 @@ class _ComicReaderPageState extends State<ComicReaderPage> {
                             : Icons.auto_stories_outlined,
                         color: Colors.white,
                       ),
-                      tooltip: _mode == ComicReadingMode.scroll ? '切换为横向翻页' : '切换为长卷轴',
+                      tooltip: _mode == ComicReadingMode.scroll
+                          ? '切换为横向翻页'
+                          : '切换为长卷轴',
                       onPressed: () {
                         setState(() {
                           _mode = _mode == ComicReadingMode.scroll
@@ -393,7 +409,8 @@ class _ComicReaderPageState extends State<ComicReaderPage> {
                     ),
                     Text(
                       '第 ${_currentIndex + 1} / ${widget.episodes.isNotEmpty ? widget.episodes.length : 1} 话',
-                      style: const TextStyle(fontSize: 13, color: Colors.white70),
+                      style:
+                          const TextStyle(fontSize: 13, color: Colors.white70),
                     ),
                     TvFocusable(
                       onTap: _currentIndex < widget.episodes.length - 1
@@ -401,7 +418,8 @@ class _ComicReaderPageState extends State<ComicReaderPage> {
                           : null,
                       child: ElevatedButton.icon(
                         style: ElevatedButton.styleFrom(
-                          backgroundColor: Theme.of(context).colorScheme.primary,
+                          backgroundColor:
+                              Theme.of(context).colorScheme.primary,
                           foregroundColor: Colors.white,
                         ),
                         onPressed: _currentIndex < widget.episodes.length - 1
@@ -438,7 +456,8 @@ class _ComicReaderPageState extends State<ComicReaderPage> {
               child: SizedBox(
                 width: 24,
                 height: 24,
-                child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white24),
+                child: CircularProgressIndicator(
+                    strokeWidth: 2, color: Colors.white24),
               ),
             ),
           ),
@@ -446,7 +465,8 @@ class _ComicReaderPageState extends State<ComicReaderPage> {
             height: 200,
             color: Colors.grey.shade900,
             alignment: Alignment.center,
-            child: const Text('图片加载失败', style: TextStyle(color: Colors.white38)),
+            child:
+                const Text('图片加载失败', style: TextStyle(color: Colors.white38)),
           ),
         );
       },

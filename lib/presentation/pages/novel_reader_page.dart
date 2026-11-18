@@ -2,9 +2,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../domain/models/rule.dart';
 import '../../domain/models/reader_theme.dart';
-import '../../core/engine/js_engine.dart';
+import '../../core/engine/hiker_reader_chapter_loader.dart';
+import '../../domain/models/rule_item.dart';
 import '../../core/database/app_database.dart';
-import '../components/tv_focusable_card.dart';
 import '../components/hiker_rich_text.dart';
 import '../../domain/models/col_type.dart';
 
@@ -56,18 +56,25 @@ class _NovelReaderPageState extends State<NovelReaderPage> {
   final ScrollController _scrollController = ScrollController();
   late PageController _pageController;
 
-  HikerJsEngine? _jsEngine;
+  final _chapterLoader = HikerReaderChapterLoader();
+  int _chapterRequest = 0;
 
   @override
   void initState() {
     super.initState();
-    _currentIndex = widget.initialChapterIndex;
+    _currentIndex = widget.chapters.isEmpty
+        ? 0
+        : widget.initialChapterIndex.clamp(0, widget.chapters.length - 1);
     _currentChapterTitle = widget.chapterTitle;
     _currentContent = widget.initialContent;
     _pageController = PageController(initialPage: _currentIndex);
 
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
-    _recordHistory();
+    if (widget.chapters.isEmpty) {
+      _recordHistory();
+    } else {
+      _loadChapter(_currentIndex);
+    }
   }
 
   @override
@@ -75,7 +82,7 @@ class _NovelReaderPageState extends State<NovelReaderPage> {
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
     _scrollController.dispose();
     _pageController.dispose();
-    _jsEngine?.dispose();
+    _chapterLoader.dispose();
     super.dispose();
   }
 
@@ -93,110 +100,79 @@ class _NovelReaderPageState extends State<NovelReaderPage> {
     );
   }
 
-  /// 动态加载指定章节的正文内容
   Future<void> _loadChapter(int index) async {
     if (index < 0 || index >= widget.chapters.length) return;
+    final request = ++_chapterRequest;
     final chapter = widget.chapters[index];
-    final title = HikerRichText.getPlainText(chapter['title']?.toString() ?? '第${index + 1}章');
-    final url = chapter['url']?.toString() ?? '';
-
+    final title = HikerRichText.getPlainText(
+        chapter['title']?.toString() ?? '第${index + 1}章');
+    final url = (chapter['primaryUrl'] ?? chapter['url'])?.toString() ?? '';
     setState(() {
       _currentIndex = index;
       _currentChapterTitle = title;
       _isLoadingChapter = true;
     });
 
-    if (widget.rule != null && url.isNotEmpty) {
-      _jsEngine?.dispose();
-      _jsEngine = HikerJsEngine(rule: widget.rule!);
+    String? content;
+    final rule = widget.rule;
+    if (rule != null && url.isNotEmpty) {
       try {
-        await _jsEngine!.initSandbox(
-          currentUrl: url,
-          page: 1,
-          input: url,
+        final items = await _chapterLoader.load(
+          rule: rule,
+          url: url,
+          title: title,
+          detailUrl: widget.detailUrl,
+          extra:
+              Map<String, dynamic>.from(chapter['extra'] as Map? ?? const {}),
         );
-
-        String code = '';
-        // 核心支持 1: 如果是子页面 (如 hiker://page/zhengwen)，优先提取子页面专属规则！
-        if (url.startsWith('hiker://page/')) {
-          final uri = Uri.tryParse(url);
-          final path = uri?.path.isNotEmpty == true ? uri!.path : url.replaceFirst('hiker://page/', '').split('?')[0].split('#')[0].trim();
-          final subRule = _jsEngine!.getSubPageRule(path);
-          if (subRule != null && subRule.isNotEmpty) {
-            code = subRule;
-          }
-        }
-
-        if (code.isEmpty) {
-          code = widget.rule!.detailFindRule ?? '';
-        }
-        if (code.isEmpty) {
-          code = "\$.require('auto').autoPage(MY_URL, 'detail')";
-        }
-
-        final items = await _jsEngine!.executeCode(code);
-
-        // 核心支持 2: 全面兼容海阔视界多段 rich_text 正文聚合体系
-        final contentParagraphs = <String>[];
-        for (final item in items) {
-          // 过滤掉导航按钮与控制选项
-          final itemUrl = item.url ?? '';
-          if (itemUrl.startsWith('hiker://page/') ||
-              itemUrl.contains('readTheme') ||
-              item.title == '上一章' ||
-              item.title == '下一章' ||
-              item.title == '目录' ||
-              item.title == '返回目录' ||
-              item.title.contains('没取到，点这里重试')) {
-            continue;
-          }
-
-          final cleanTitle = HikerRichText.getPlainText(item.title).trim();
-          final cleanDesc = item.desc != null ? HikerRichText.getPlainText(item.desc!).trim() : '';
-
-          if (item.colType == ArticleColType.richText || item.colType == ArticleColType.longText) {
-            if (cleanTitle.isNotEmpty) {
-              contentParagraphs.add(cleanTitle);
-            }
-          } else if (cleanDesc.length > 50) {
-            contentParagraphs.add(cleanDesc);
-          } else if (cleanTitle.length > 30) {
-            contentParagraphs.add(cleanTitle);
-          }
-        }
-
-        if (contentParagraphs.isNotEmpty) {
-          _currentContent = contentParagraphs.join('\n\n');
-        } else {
-          // 回退兜底：如果没找到标准段落，从所有 items 中寻找最长的文本
-          String fallbackText = '';
-          for (final item in items) {
-            final t = HikerRichText.getPlainText(item.desc ?? item.title).trim();
-            if (t.length > fallbackText.length) {
-              fallbackText = t;
-            }
-          }
-          if (fallbackText.isNotEmpty) {
-            _currentContent = fallbackText;
-          } else {
-            _currentContent = '暂无章节正文或解析失败';
-          }
-        }
-      } catch (e) {
-        _currentContent = '正文解析出错: $e';
+        content = _chapterContent(items);
+      } catch (error) {
+        debugPrint('[NovelReader] 加载正文失败: $error');
       }
+    } else {
+      _chapterLoader.dispose();
     }
 
-    if (mounted) {
-      setState(() {
-        _isLoadingChapter = false;
-      });
-      _recordHistory();
+    if (!mounted || request != _chapterRequest) return;
+    setState(() {
+      _currentContent =
+          content ?? (rule == null ? widget.initialContent : '暂无章节正文或解析失败');
+      _isLoadingChapter = false;
+    });
+    if (!_isPageFlipMode && _scrollController.hasClients)
+      _scrollController.jumpTo(0);
+    _recordHistory();
+  }
 
-      if (!_isPageFlipMode && _scrollController.hasClients) {
-        _scrollController.jumpTo(0);
+  String? _chapterContent(List<RuleItem> items) {
+    final paragraphs = <String>[];
+    var fallback = '';
+    for (final item in items) {
+      final url = item.url ?? '';
+      final title = HikerRichText.getPlainText(item.title).trim();
+      final desc = HikerRichText.getPlainText(item.desc ?? '').trim();
+      if (url.startsWith('hiker://page/') ||
+          url.contains('readTheme') ||
+          url.contains('autoReader') ||
+          const {'上一章', '下一章', '目录', '返回目录'}.contains(title) ||
+          title.contains('没取到，点这里重试') ||
+          (url.isNotEmpty &&
+              url == title &&
+              Uri.tryParse(url)?.hasScheme == true)) {
+        continue;
       }
+      final paragraph = switch (item.colType) {
+        ArticleColType.richText ||
+        ArticleColType.longText =>
+          title.isEmpty ? desc : title,
+        _ => desc.length > 50 ? desc : (title.length > 30 ? title : ''),
+      };
+      if (paragraph.isNotEmpty) paragraphs.add(paragraph);
+      final text = desc.isNotEmpty ? desc : title;
+      if (text.length > fallback.length) fallback = text;
     }
+    if (paragraphs.isNotEmpty) return paragraphs.join('\n\n');
+    return fallback.isEmpty ? null : fallback;
   }
 
   @override
@@ -216,14 +192,17 @@ class _NovelReaderPageState extends State<NovelReaderPage> {
               final tapY = details.globalPosition.dy;
               final tapX = details.globalPosition.dx;
 
-              if (tapY > size.height * 0.3 && tapY < size.height * 0.7 &&
-                  tapX > size.width * 0.25 && tapX < size.width * 0.75) {
+              if (tapY > size.height * 0.3 &&
+                  tapY < size.height * 0.7 &&
+                  tapX > size.width * 0.25 &&
+                  tapX < size.width * 0.75) {
                 setState(() => _showControls = !_showControls);
               } else if (_isPageFlipMode) {
                 if (tapX < size.width * 0.3) {
                   if (_currentIndex > 0) _loadChapter(_currentIndex - 1);
                 } else if (tapX > size.width * 0.7) {
-                  if (_currentIndex < widget.chapters.length - 1) _loadChapter(_currentIndex + 1);
+                  if (_currentIndex < widget.chapters.length - 1)
+                    _loadChapter(_currentIndex + 1);
                 }
               }
             },
@@ -308,7 +287,8 @@ class _NovelReaderPageState extends State<NovelReaderPage> {
                 ),
                 Text(
                   '${_currentIndex + 1} / ${widget.chapters.length}',
-                  style: TextStyle(color: theme.textColor.withOpacity(0.6), fontSize: 13),
+                  style: TextStyle(
+                      color: theme.textColor.withOpacity(0.6), fontSize: 13),
                 ),
                 OutlinedButton.icon(
                   style: OutlinedButton.styleFrom(
@@ -384,7 +364,8 @@ class _NovelReaderPageState extends State<NovelReaderPage> {
       child: Row(
         children: [
           IconButton(
-            icon: Icon(Icons.arrow_back_ios_new_rounded, color: theme.textColor, size: 20),
+            icon: Icon(Icons.arrow_back_ios_new_rounded,
+                color: theme.textColor, size: 20),
             onPressed: () => Navigator.of(context).pop(),
           ),
           const SizedBox(width: 6),
@@ -419,7 +400,9 @@ class _NovelReaderPageState extends State<NovelReaderPage> {
           IconButton(
             tooltip: _isPageFlipMode ? '切换为卷轴连续滑动' : '切换为左右翻页',
             icon: Icon(
-              _isPageFlipMode ? Icons.view_day_outlined : Icons.menu_book_outlined,
+              _isPageFlipMode
+                  ? Icons.view_day_outlined
+                  : Icons.menu_book_outlined,
               color: theme.textColor,
               size: 22,
             ),
@@ -432,7 +415,8 @@ class _NovelReaderPageState extends State<NovelReaderPage> {
             Builder(
               builder: (ctx) => IconButton(
                 tooltip: '目录',
-                icon: Icon(Icons.list_alt_rounded, color: theme.textColor, size: 24),
+                icon: Icon(Icons.list_alt_rounded,
+                    color: theme.textColor, size: 24),
                 onPressed: () => Scaffold.of(ctx).openDrawer(),
               ),
             ),
@@ -468,14 +452,17 @@ class _NovelReaderPageState extends State<NovelReaderPage> {
               children: [
                 Text(
                   '第 ${_currentIndex + 1} 章',
-                  style: TextStyle(fontSize: 13, color: theme.textColor.withOpacity(0.8)),
+                  style: TextStyle(
+                      fontSize: 13, color: theme.textColor.withOpacity(0.8)),
                 ),
                 Expanded(
                   child: Slider(
                     value: _currentIndex.toDouble(),
                     min: 0,
                     max: (widget.chapters.length - 1).toDouble(),
-                    divisions: widget.chapters.length > 1 ? widget.chapters.length - 1 : 1,
+                    divisions: widget.chapters.length > 1
+                        ? widget.chapters.length - 1
+                        : 1,
                     activeColor: theme.textColor,
                     inactiveColor: theme.textColor.withOpacity(0.2),
                     onChanged: (val) {
@@ -485,7 +472,8 @@ class _NovelReaderPageState extends State<NovelReaderPage> {
                 ),
                 Text(
                   '共 ${widget.chapters.length} 章',
-                  style: TextStyle(fontSize: 13, color: theme.textColor.withOpacity(0.8)),
+                  style: TextStyle(
+                      fontSize: 13, color: theme.textColor.withOpacity(0.8)),
                 ),
               ],
             ),
@@ -495,16 +483,21 @@ class _NovelReaderPageState extends State<NovelReaderPage> {
             children: [
               Row(
                 children: [
-                  Text('字号: ', style: TextStyle(fontSize: 13, color: theme.textColor)),
+                  Text('字号: ',
+                      style: TextStyle(fontSize: 13, color: theme.textColor)),
                   IconButton(
-                    icon: Icon(Icons.text_decrease_rounded, color: theme.textColor, size: 20),
+                    icon: Icon(Icons.text_decrease_rounded,
+                        color: theme.textColor, size: 20),
                     onPressed: _fontSize > 14
                         ? () => setState(() => _fontSize -= 1.0)
                         : null,
                   ),
-                  Text('${_fontSize.toInt()}', style: TextStyle(fontWeight: FontWeight.bold, color: theme.textColor)),
+                  Text('${_fontSize.toInt()}',
+                      style: TextStyle(
+                          fontWeight: FontWeight.bold, color: theme.textColor)),
                   IconButton(
-                    icon: Icon(Icons.text_increase_rounded, color: theme.textColor, size: 20),
+                    icon: Icon(Icons.text_increase_rounded,
+                        color: theme.textColor, size: 20),
                     onPressed: _fontSize < 32
                         ? () => setState(() => _fontSize += 1.0)
                         : null,
@@ -525,7 +518,9 @@ class _NovelReaderPageState extends State<NovelReaderPage> {
                         color: cfg.background,
                         shape: BoxShape.circle,
                         border: Border.all(
-                          color: isSelected ? Colors.blueAccent : theme.textColor.withOpacity(0.3),
+                          color: isSelected
+                              ? Colors.blueAccent
+                              : theme.textColor.withOpacity(0.3),
                           width: isSelected ? 2.5 : 1,
                         ),
                       ),
@@ -585,8 +580,11 @@ class _NovelReaderPageState extends State<NovelReaderPage> {
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
                         fontSize: 14,
-                        fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
-                        color: isSelected ? theme.textColor : theme.textColor.withOpacity(0.75),
+                        fontWeight:
+                            isSelected ? FontWeight.bold : FontWeight.normal,
+                        color: isSelected
+                            ? theme.textColor
+                            : theme.textColor.withOpacity(0.75),
                       ),
                     ),
                     onTap: () {

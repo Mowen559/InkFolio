@@ -143,7 +143,7 @@ class AppHttpClient {
           connectTimeout: timeoutMs != null ? Duration(milliseconds: timeoutMs) : null,
           sendTimeout: timeoutMs != null ? Duration(milliseconds: timeoutMs) : null,
           receiveTimeout: timeoutMs != null ? Duration(milliseconds: timeoutMs) : null,
-          validateStatus: (status) => status != null && status >= 200 && status < 400,
+          validateStatus: (status) => status != null && status > 0,
         );
 
         final response = await dio.request<String>(
@@ -159,6 +159,14 @@ class AppHttpClient {
              body.contains('403 Forbidden'));
         if (body.trim().isNotEmpty && !isHtmlError) {
           return body;
+        }
+      } on DioException catch (e) {
+        final respData = e.response?.data?.toString();
+        if (respData != null && respData.isNotEmpty) {
+          return respData;
+        }
+        if (!silent && targetUrl == urlsToTry.last) {
+          debugPrint('[AppHttpClient] fetchText 异常 ($url): $e');
         }
       } catch (e) {
         if (!silent && targetUrl == urlsToTry.last) {

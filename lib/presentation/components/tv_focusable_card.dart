@@ -9,7 +9,8 @@ import '../../core/device/device_profile.dart';
 /// 2. 捕获遥控器 OK / Select / Enter 键触发点击，捕获 Menu 键触发长按/副菜单；
 /// 3. 在触控设备（手机/平板）上降级为原生水波纹反馈，零负担无缝跨端。
 class TvFocusable extends StatefulWidget {
-  final Widget child;
+  final Widget? child;
+  final Widget Function(BuildContext context, bool isFocused)? builder;
   final VoidCallback? onTap;
   final VoidCallback? onLongPress;
   final FocusNode? focusNode;
@@ -17,10 +18,12 @@ class TvFocusable extends StatefulWidget {
   final BorderRadius? borderRadius;
   final double scaleMultiplier;
   final Color? focusBorderColor;
+  final KeyEventResult Function(FocusNode node, KeyEvent event)? onCustomKeyEvent;
 
   const TvFocusable({
     super.key,
-    required this.child,
+    this.child,
+    this.builder,
     this.onTap,
     this.onLongPress,
     this.focusNode,
@@ -28,7 +31,8 @@ class TvFocusable extends StatefulWidget {
     this.borderRadius,
     this.scaleMultiplier = 1.06,
     this.focusBorderColor,
-  });
+    this.onCustomKeyEvent,
+  }) : assert(child != null || builder != null, 'Either child or builder must be provided');
 
   @override
   State<TvFocusable> createState() => _TvFocusableState();
@@ -69,6 +73,17 @@ class _TvFocusableState extends State<TvFocusable> with SingleTickerProviderStat
 
       if (focused) {
         _animationController.forward();
+        // TV 遥控器核心优化：焦点项平滑居中滚动至视口内，杜绝边缘截断与寻焦脱靶
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted && _effectiveFocusNode.hasFocus) {
+            Scrollable.ensureVisible(
+              context,
+              alignment: 0.5,
+              duration: const Duration(milliseconds: 220),
+              curve: Curves.easeOutCubic,
+            );
+          }
+        });
       } else {
         _animationController.reverse();
       }
@@ -86,6 +101,14 @@ class _TvFocusableState extends State<TvFocusable> with SingleTickerProviderStat
   }
 
   KeyEventResult _handleKeyEvent(FocusNode node, KeyEvent event) {
+    // 0. 优先允许外部拦截器处理特定键盘事件 (例如多维分级菜单的上下行跳转联动)
+    if (widget.onCustomKeyEvent != null) {
+      final customResult = widget.onCustomKeyEvent!(node, event);
+      if (customResult != KeyEventResult.ignored) {
+        return customResult;
+      }
+    }
+
     if (event is! KeyDownEvent) return KeyEventResult.ignored;
 
     // 1. 遥控器确定键 (Center / Select / Enter / Space)
@@ -153,8 +176,10 @@ class _TvFocusableState extends State<TvFocusable> with SingleTickerProviderStat
             child: Stack(
               clipBehavior: Clip.none,
               children: [
-                widget.child,
-                // 聚焦时的高亮呼吸边框轮廓
+                widget.builder != null
+                    ? widget.builder!(context, _isFocused)
+                    : widget.child!,
+                // 聚焦时的高亮呼吸边框轮廓 (仅当未通过 builder 自行渲染边框时增强轮廓)
                 if (_isFocused)
                   Positioned.fill(
                     child: Container(

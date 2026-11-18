@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../../domain/models/rule.dart';
+import 'tv_focusable_card.dart';
 
 /// 海阔视界小程序手风琴折叠分组侧边栏 (HikerAccordionSidebar)
 /// 100% 对齐 PC 桌面端 `HikerSidebar`：
@@ -251,8 +252,8 @@ class _HikerAccordionSidebarState extends State<HikerAccordionSidebar> {
                       return Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          // 1. 分组表头 (支持点击折叠/展开)
-                          InkWell(
+                          // 1. 分组表头 (支持遥控器寻焦与点击折叠/展开)
+                          TvFocusable(
                             onTap: () {
                               setState(() {
                                 if (isCollapsed) {
@@ -262,6 +263,8 @@ class _HikerAccordionSidebarState extends State<HikerAccordionSidebar> {
                                 }
                               });
                             },
+                            borderRadius: BorderRadius.circular(10),
+                            scaleMultiplier: 1.02,
                             child: Padding(
                               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
                               child: Row(
@@ -346,10 +349,12 @@ class _HikerAccordionSidebarState extends State<HikerAccordionSidebar> {
     final isSelected = _selectedCategory == title;
     final isDark = theme.brightness == Brightness.dark;
 
-    return GestureDetector(
+    return TvFocusable(
       onTap: () {
         setState(() => _selectedCategory = title);
       },
+      borderRadius: BorderRadius.circular(16),
+      scaleMultiplier: 1.05,
       child: Container(
         margin: const EdgeInsets.only(right: 8),
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
@@ -409,8 +414,10 @@ class _HikerAccordionSidebarState extends State<HikerAccordionSidebar> {
     ];
     final avatarBg = colors[rule.title.hashCode.abs() % colors.length];
 
-    return InkWell(
+    return TvFocusable(
       onTap: () => widget.onSelectRule(rule),
+      borderRadius: BorderRadius.circular(10),
+      scaleMultiplier: 1.02,
       child: Container(
         margin: const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),

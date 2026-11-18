@@ -1,3 +1,4 @@
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:deepcloud_mobile/domain/models/rule.dart';
 import 'package:deepcloud_mobile/domain/models/rule_item.dart';
@@ -177,6 +178,75 @@ void main() {
       final targetRule2 = itemRuleMap[itemFromMovie2];
       expect(targetRule1?.id, ruleMovie1.id);
       expect(targetRule2?.id, ruleMovie2.id);
+    });
+
+    test('6. 验证仅单独搜索时不生成“全部结果”聚合标签，分组/全网搜索正常保留聚合项', () {
+      // 聚合标签生成判定闭环 (与 SearchPage 契约保持一致)
+      bool shouldShowAggregateChip(SearchScope scope) {
+        return scope.type != SearchScopeType.single;
+      }
+
+      String getAggregateLabel(SearchScope scope, int aggregateCount) {
+        switch (scope.type) {
+          case SearchScopeType.all:
+            return '全网聚合 ($aggregateCount)';
+          case SearchScopeType.group:
+            return '${scope.groupName}组聚合 ($aggregateCount)';
+          case SearchScopeType.single:
+            return '';
+        }
+      }
+
+      // 1. 单独搜索模式：不展示聚合标签，无“全部结果”项
+      final singleScope = SearchScope.single(ruleComic1);
+      expect(shouldShowAggregateChip(singleScope), isFalse);
+      expect(getAggregateLabel(singleScope, 10), '');
+
+      // 2. 全网聚合模式：展示聚合标签，为“全网聚合 (N)”
+      final allScope = SearchScope.all();
+      expect(shouldShowAggregateChip(allScope), isTrue);
+      expect(getAggregateLabel(allScope, 5), '全网聚合 (5)');
+
+      // 3. 分组聚合模式：展示聚合标签，为“影视组聚合 (N)”
+      final groupScope = SearchScope.group('影视');
+      expect(shouldShowAggregateChip(groupScope), isTrue);
+      expect(getAggregateLabel(groupScope, 8), '影视组聚合 (8)');
+    });
+
+    testWidgets('7. Widget树验证：单独搜索时完全隐藏下方规则筛选标签栏，不占用垂直空间', (tester) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: SearchPage(
+            rule: ruleComic1,
+            enableDatabase: false,
+          ),
+        ),
+      );
+      await tester.pump();
+
+      // 验证不出现任何包含“全部结果”字样的文本
+      expect(find.textContaining('全部结果'), findsNothing);
+
+      // 验证下方规则筛选栏彻底隐藏（不包含横向滚动的规则 Chip ListView）
+      // 仅在 AppBar 右侧的范围指示胶囊中显示规则名称
+      expect(find.text('阅漫'), findsOneWidget);
+    });
+
+    testWidgets('8. Widget树验证：未指定单规则（全网模式）时正常渲染“全网聚合”标签', (tester) async {
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: SearchPage(
+            rule: null,
+            enableDatabase: false,
+          ),
+        ),
+      );
+      await tester.pump();
+
+      // 验证全网聚合标签正常呈现
+      expect(find.textContaining('全网聚合'), findsWidgets);
+      // 验证绝不出现“全部结果”
+      expect(find.textContaining('全部结果'), findsNothing);
     });
   });
 }

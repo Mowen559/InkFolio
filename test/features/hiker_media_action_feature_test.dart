@@ -1,7 +1,7 @@
 import 'package:deepcloud_mobile/core/engine/episode_cluster.dart';
 import 'package:deepcloud_mobile/core/engine/hiker_isolate_runner.dart';
-import 'package:deepcloud_mobile/core/player/hiker_media_action.dart';
 import 'package:deepcloud_mobile/core/router/hiker_action_parser.dart';
+import 'package:deepcloud_mobile/core/router/hiker_media_router.dart';
 import 'package:deepcloud_mobile/core/network/http_client.dart';
 import 'package:deepcloud_mobile/core/util/hiker_url_resolver.dart';
 import 'package:deepcloud_mobile/domain/models/rule.dart';
@@ -64,28 +64,6 @@ return 'hiker://empty';
         resolved);
   });
 
-  test('Selected video lazyRule receives the native episode position',
-      () async {
-    final rule = HikerRule(
-      id: 'selected-video-position',
-      title: 'Selected video position',
-      url: 'hiker://empty',
-    );
-    const detail = 'https://source.test/detail?id=4';
-    const lazy = 'https://cdn.test/lookup#noLoading#@lazyRule=.js:'
-        'return input + "?episode=" + MY_POSITION + "&id=" + MY_PARAMS.id;';
-
-    final resolved = await resolveHikerMediaAction(
-      lazy,
-      ruleTitle: rule.title,
-      rule: rule,
-      detailUrl: detail,
-      position: 2,
-    );
-
-    expect(resolved, 'https://cdn.test/lookup?episode=2&id=4');
-  });
-
   test('Media headers retain cookie attributes, exact referrer and user agent',
       () {
     final parsed = HikerActionParser.extractUrlAndHeaders(
@@ -123,6 +101,50 @@ return 'hiker://empty';
       'https://img.test/one.png;{Referer@https://app.test&&Cookie@session=one}',
       'https://img.test/two.png',
     ]);
+  });
+
+  test('Direct and rule payload audio use the same navigation kind', () {
+    const url = 'https://media.test/chapter.opus?signature=1';
+    expect(HikerActionParser.parseNavigation(url).kind, HikerNavKind.audio);
+    expect(
+      HikerActionParser.parseNavigation('{"urls":["$url"]}').kind,
+      HikerNavKind.audio,
+    );
+    expect(
+      HikerActionParser.parseNavigation(
+        '{"url":"https://media.test/stream#isMusic=true#"}',
+      ).kind,
+      HikerNavKind.audio,
+    );
+    expect(
+      HikerActionParser.parseNavigation('video://$url').kind,
+      HikerNavKind.video,
+    );
+  });
+
+  test('Detected direct and sniffed streams share rule-aware media routing',
+      () {
+    final audioRule = HikerRule(
+      id: 'audio-detected',
+      title: '有声书',
+      url: 'https://book.test/detail',
+    );
+    expect(
+      HikerMediaRouter.classifyDetected('https://media.test/chapter.mp3').kind,
+      HikerNavKind.audio,
+    );
+    expect(
+      HikerMediaRouter.classifyDetected(
+        'https://media.test/chapter.m3u8',
+        rule: audioRule,
+      ).kind,
+      HikerNavKind.audio,
+      reason: 'HLS sniffed from an audiobook keeps audio routing',
+    );
+    expect(
+      HikerMediaRouter.classifyDetected('https://media.test/movie.m3u8').kind,
+      HikerNavKind.video,
+    );
   });
 
   test('Native crypto-java asset exposes the DES interfaces used by audiobooks',

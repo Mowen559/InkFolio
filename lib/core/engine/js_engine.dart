@@ -1,4 +1,4 @@
-import 'dart:io';
+﻿import 'dart:io';
 
 import 'dart:async';
 
@@ -32,7 +32,6 @@ import 'hiker_ui_actions.dart';
 import '../market/rule_key_vault_service.dart';
 
 import '../util/hiker_url_resolver.dart';
-import '../util/hiker_error_sanitizer.dart';
 
 import 'builtin_meta_templates.dart';
 import 'hiker_js_shims.dart';
@@ -41,13 +40,13 @@ import 'hiker_network_bridge.dart';
 /// 海阔视界移动端跨平台 JavaScript 运行时沙箱 (全功能原生桥接，高兼容性)
 
 class HikerJsEngine {
+
   /// 全局常驻变量内存缓存 (对齐 PC 端 HostAdapter 内存变量单例，消除 SQLite 异步写竞态，实现 0ms 跨沙箱即时继承)
   static final Map<String, String> _globalVarCache = {};
   final _htmlParser = HikerHtmlParser();
 
   /// 规则抓取过程中感知到的站点安全验证/人机过盾目标 URL
   String? _detectedCaptchaUrl;
-
   /// 规则抓取过程中感知到的站点安全验证/人机过盾目标 Host
   String? _detectedCaptchaHost;
 
@@ -55,7 +54,9 @@ class HikerJsEngine {
   String? get detectedCaptchaUrl => _detectedCaptchaUrl;
   String? get detectedCaptchaHost => _detectedCaptchaHost;
 
-  /// 检测响应体是否命中站点安全验证 (MacCMS / Cloudflare / WAF 验证码拦截盾)
+
+
+  /// 检测响应体是否命中站点安全验证 (MacCMS / Cloudflare / cdndefend / WAF 验证码拦截盾)
   static bool _isCaptchaOrWafResponse(String body) {
     if (body.isEmpty) return false;
     final lower = body.toLowerCase();
@@ -72,7 +73,10 @@ class HikerJsEngine {
         lower.contains('just a moment...') ||
         lower.contains('attention required! | cloudflare') ||
         lower.contains('5秒盾') ||
-        lower.contains('安全身份防爬验证');
+        lower.contains('安全身份防爬验证') ||
+        lower.contains('cdndefend') ||
+        lower.contains('verifying your browser') ||
+        lower.contains('checking your browser');
   }
 
   /// 清除海阔 JS 规则前缀标识 (.js:, js:, rule= 等)
@@ -82,56 +86,16 @@ class HikerJsEngine {
     while (changed && s.isNotEmpty) {
       changed = false;
       s = s.trim();
-      if (s.startsWith('@lazyRule=')) {
-        s = s.substring(10).trim();
-        changed = true;
-        continue;
-      }
-      if (s.startsWith('@rule=')) {
-        s = s.substring(6).trim();
-        changed = true;
-        continue;
-      }
-      if (s.startsWith('lazyRule=')) {
-        s = s.substring(9).trim();
-        changed = true;
-        continue;
-      }
-      if (s.startsWith('rule=')) {
-        s = s.substring(5).trim();
-        changed = true;
-        continue;
-      }
-      if (s.startsWith('@webLazyRule=')) {
-        s = s.substring(13).trim();
-        changed = true;
-        continue;
-      }
-      if (s.startsWith('webLazyRule=')) {
-        s = s.substring(12).trim();
-        changed = true;
-        continue;
-      }
-      if (s.startsWith('.js:')) {
-        s = s.substring(4).trim();
-        changed = true;
-        continue;
-      }
-      if (s.startsWith('*js:')) {
-        s = s.substring(4).trim();
-        changed = true;
-        continue;
-      }
-      if (s.startsWith('#js:')) {
-        s = s.substring(4).trim();
-        changed = true;
-        continue;
-      }
-      if (s.startsWith('js:')) {
-        s = s.substring(3).trim();
-        changed = true;
-        continue;
-      }
+      if (s.startsWith('@lazyRule=')) { s = s.substring(10).trim(); changed = true; continue; }
+      if (s.startsWith('@rule=')) { s = s.substring(6).trim(); changed = true; continue; }
+      if (s.startsWith('lazyRule=')) { s = s.substring(9).trim(); changed = true; continue; }
+      if (s.startsWith('rule=')) { s = s.substring(5).trim(); changed = true; continue; }
+      if (s.startsWith('@webLazyRule=')) { s = s.substring(13).trim(); changed = true; continue; }
+      if (s.startsWith('webLazyRule=')) { s = s.substring(12).trim(); changed = true; continue; }
+      if (s.startsWith('.js:')) { s = s.substring(4).trim(); changed = true; continue; }
+      if (s.startsWith('*js:')) { s = s.substring(4).trim(); changed = true; continue; }
+      if (s.startsWith('#js:')) { s = s.substring(4).trim(); changed = true; continue; }
+      if (s.startsWith('js:')) { s = s.substring(3).trim(); changed = true; continue; }
     }
     return s;
   }
@@ -206,16 +170,17 @@ class HikerJsEngine {
     this.ruleFilesDirectory,
     this.isCancelled,
   }) {
+
     // 显式禁用 flutter_js 内部脆弱的后台异步 fetch polyfill，使用海阔专属原生同步/异步通信网关
 
     jsRuntime = getJavascriptRuntime(xhr: false);
 
     _initSubPages();
+
   }
 
-  /// 海阔多页面规则代码安全加固转换 (对齐 PC 端 HostAdapter.js)
-  static String _transformSubPageRule(
-      String path, String? name, String rawCode) {
+    /// 海阔多页面规则代码安全加固转换 (对齐 PC 端 HostAdapter.js)
+  static String _transformSubPageRule(String path, String? name, String rawCode) {
     var code = rawCode;
     final isEng = path == 'eng' || name == 'eng' || name == '引擎';
     final isUi = path == 'ui' || name == 'ui' || name == '界面';
@@ -224,16 +189,13 @@ class HikerJsEngine {
     // 1. 针对规则生成器/工厂类 eng 页面：为核心入口函数入参 C 提供安全默认值，并全面防护属性读取与直接访问
     if (isEng && !code.contains('playc: {}')) {
       try {
-        code =
-            'var C = (typeof C !== "undefined" && C && typeof C === "object") ? C : { cats: [], type: "", playc: {} };\n$code';
+        code = 'var C = (typeof C !== "undefined" && C && typeof C === "object") ? C : { cats: [], type: "", playc: {} };\n$code';
         code = code.replaceAllMapped(
           RegExp(r'function\s+([a-zA-Z0-9_$]+)\s*\(\s*C\b([^)]*)\)\s*\{'),
-          (m) =>
-              'function ${m.group(1)}(C${m.group(2)}) { C = (typeof C !== "undefined" && C && typeof C === "object") ? C : { cats: [], type: "", playc: {} };',
+          (m) => 'function ${m.group(1)}(C${m.group(2)}) { C = (typeof C !== "undefined" && C && typeof C === "object") ? C : { cats: [], type: "", playc: {} };',
         );
         code = code.replaceAllMapped(
-          RegExp(
-              r'\bC\.(cats|type|filters|host|render|drender|playc|ref|kind)\b'),
+          RegExp(r'\bC\.(cats|type|filters|host|render|drender|playc|ref|kind)\b'),
           (m) {
             final prop = m.group(1);
             if (prop == 'cats') return '((C && C.cats) || [])';
@@ -248,8 +210,7 @@ class HikerJsEngine {
     // 2. 针对规则生成器 ui 页面：隔离 home 函数具名绑定，杜绝符号被 eng 模块覆盖
     if (isUi && !code.contains('__ui_home')) {
       try {
-        code = code.replaceFirst(
-            'function home()', 'var __ui_home = function home()');
+        code = code.replaceFirst('function home()', 'var __ui_home = function home()');
         code = code.replaceFirst(
           r'$.exports = { home: home,',
           r'$.exports = { home: (typeof __ui_home === "function" ? __ui_home : home),',
@@ -259,8 +220,7 @@ class HikerJsEngine {
 
     // 3. 针对 sou 页面：item.show[2] 访问保护
     if (isSou && code.contains('item.show[2]')) {
-      code = code.replaceAll(
-          'item.show[2]', '((item.show && item.show[2]) || "")');
+      code = code.replaceAll('item.show[2]', '((item.show && item.show[2]) || "")');
     }
 
     // 4. 针对通用公共库 (如 hs 页面)：自动自愈消除历史重复粘连导致的顶层孤立 return out 致命语法错误
@@ -269,8 +229,7 @@ class HikerJsEngine {
         r'return\s+out;\s*\}\s*for\s*\(\s*var\s+i\s*=\s*0;\s*i\s*<\s*marks\.length[\s\S]*?return\s+out;\s*\}',
       );
       if (duplicateBlockPattern.hasMatch(code)) {
-        code = code.replaceFirstMapped(
-            duplicateBlockPattern, (_) => 'return out;\n}');
+        code = code.replaceFirstMapped(duplicateBlockPattern, (_) => 'return out;\n}');
       }
     }
 
@@ -296,18 +255,14 @@ class HikerJsEngine {
               final name = item['name']?.toString();
               final ruleCode = item['rule']?.toString();
               if (path != null && path.isNotEmpty) {
-                final safeCode = ruleCode != null
-                    ? _transformSubPageRule(path, name, ruleCode)
-                    : null;
+                final safeCode = ruleCode != null ? _transformSubPageRule(path, name, ruleCode) : null;
                 final safeItem = Map<String, dynamic>.from(item);
                 if (safeCode != null) safeItem['rule'] = safeCode;
                 _rawPages[path] = safeItem;
                 if (safeCode != null) _subPages[path] = safeCode;
               }
               if (name != null && name.isNotEmpty) {
-                final safeCode = ruleCode != null
-                    ? _transformSubPageRule(path ?? '', name, ruleCode)
-                    : null;
+                final safeCode = ruleCode != null ? _transformSubPageRule(path ?? '', name, ruleCode) : null;
                 final safeItem = Map<String, dynamic>.from(item);
                 if (safeCode != null) safeItem['rule'] = safeCode;
                 _rawPages[name] = safeItem;
@@ -329,18 +284,14 @@ class HikerJsEngine {
               final name = v['name']?.toString();
               final ruleCode = v['rule']?.toString();
               if (path.isNotEmpty) {
-                final safeCode = ruleCode != null
-                    ? _transformSubPageRule(path, name, ruleCode)
-                    : null;
+                final safeCode = ruleCode != null ? _transformSubPageRule(path, name, ruleCode) : null;
                 final safeItem = Map<String, dynamic>.from(v);
                 if (safeCode != null) safeItem['rule'] = safeCode;
                 _rawPages[path] = safeItem;
                 if (safeCode != null) _subPages[path] = safeCode;
               }
               if (name != null && name.isNotEmpty) {
-                final safeCode = ruleCode != null
-                    ? _transformSubPageRule(path, name, ruleCode)
-                    : null;
+                final safeCode = ruleCode != null ? _transformSubPageRule(path, name, ruleCode) : null;
                 final safeItem = Map<String, dynamic>.from(v);
                 if (safeCode != null) safeItem['rule'] = safeCode;
                 _rawPages[name] = safeItem;
@@ -358,10 +309,15 @@ class HikerJsEngine {
   /// 彻底解决 JavaScript 词法分析器在单行字符串字面量中抛出 SyntaxError: unexpected end of string 的经典大坑
 
   static String _sanitizeJsonForJs(String jsonStr) {
+
     return jsonStr
+
         .replaceAll('\u0000', '')
+
         .replaceAll('\u2028', r'\u2028')
+
         .replaceAll('\u2029', r'\u2029');
+
   }
 
   /// 获取指定子页面的代码
@@ -371,25 +327,38 @@ class HikerJsEngine {
   /// 获取指定子页面的原始配置信息
 
   Map<String, dynamic>? getSubPage(String path) {
+
     final raw = _rawPages[path];
 
     return raw is Map ? Map<String, dynamic>.from(raw) : null;
+
   }
 
   /// 初始化沙箱全局作用域与海阔视界标准内置 API
 
   Future<void> initSandbox({
+
     required String currentUrl,
+
     int page = 1,
+
     String keyword = '',
+
     String input = '',
+
     String myCate = '',
+
     int? myIndex,
+
     String? initialHtml,
+
     Map<String, dynamic>? initialPageParams,
+
     String myType = 'home',
     Map<String, String>? initialVariables,
+
   }) async {
+
     // 0. 异步触发远端密钥库增量同步（不阻塞沙箱初始化与首屏执行）
     if (initialVariables == null) {
       unawaited(RuleKeyVaultService.instance.syncVault());
@@ -403,8 +372,12 @@ class HikerJsEngine {
     // 1. 预热该规则专属的前缀变量 (内存单例 _globalVarCache 优先 + 数据库持久化兜底)
     try {
       if (initialVariables != null) _globalVarCache.clear();
-      final allStorage =
-          initialVariables ?? await AppDatabase.instance.getAllVars();
+      Map<String, String> allStorage = initialVariables ?? const {};
+      if (initialVariables == null && persistVariable == null) {
+        try {
+          allStorage = await AppDatabase.instance.getAllVars();
+        } catch (_) {}
+      }
       for (final entry in allStorage.entries) {
         if (!_globalVarCache.containsKey(entry.key)) {
           _globalVarCache[entry.key] = entry.value;
@@ -434,7 +407,9 @@ class HikerJsEngine {
     }
 
     if (initialPageParams != null && initialPageParams.isNotEmpty) {
+
       pageParams.addAll(initialPageParams);
+
     }
 
     String defaultCate = '';
@@ -456,62 +431,81 @@ class HikerJsEngine {
     // 核心对齐：如果当前 URL 是 hiker://page/xxx 子页面，自动从子页面定义或主规则继承真实 HTTP 地址预取网页 HTML
 
     if (fetchUrl.startsWith('hiker://page/')) {
-      final subPath = fetchUrl
-          .replaceFirst(RegExp(r'^hiker:\/\/page\/'), '')
-          .split('?')[0]
-          .split('#')[0]
-          .trim();
+
+      final subPath = fetchUrl.replaceFirst(RegExp(r'^hiker:\/\/page\/'), '').split('?')[0].split('#')[0].trim();
 
       final subPageInfo = getSubPage(subPath);
 
       String inheritedUrl = '';
 
-      if (subPageInfo != null &&
-          subPageInfo['url'] != null &&
-          subPageInfo['url'].toString().startsWith('http')) {
+      if (subPageInfo != null && subPageInfo['url'] != null && subPageInfo['url'].toString().startsWith('http')) {
+
         inheritedUrl = subPageInfo['url'].toString();
+
       } else {
+
         inheritedUrl = rule.url;
+
       }
 
       if (inheritedUrl.contains('##')) {
+
         for (final p in inheritedUrl.split('##')) {
+
           if (p.startsWith('http://') || p.startsWith('https://')) {
+
             inheritedUrl = p;
 
             break;
+
           }
+
         }
+
       }
 
-      if (inheritedUrl.startsWith('http://') ||
-          inheritedUrl.startsWith('https://')) {
+      if (inheritedUrl.startsWith('http://') || inheritedUrl.startsWith('https://')) {
+
         fetchUrl = inheritedUrl;
+
       }
+
     }
 
     _preloadedUrl = fetchUrl;
 
     if (initialHtml != null && initialHtml.isNotEmpty) {
+
       _preloadedHtml = initialHtml;
+
     } else {
+
       _preloadedHtml = '';
 
       if (fetchUrl.startsWith('http://') || fetchUrl.startsWith('https://')) {
+
         try {
+
           _preloadedHtml = await AppHttpClient.instance.fetchText(
+
             fetchUrl,
-            headers: rule.ua != null && rule.ua!.isNotEmpty
-                ? {'User-Agent': rule.ua!}
-                : null,
+
+            headers: rule.ua != null && rule.ua!.isNotEmpty ? {'User-Agent': rule.ua!} : null,
+
             timeoutMs: 12000,
+
           );
+
         } catch (e) {
+
           // ignore: avoid_print
 
           print('[HikerJsEngine] 预取网页失败或脱网: $e');
+
         }
+
       }
+
     }
 
     // ignore: avoid_print
@@ -930,11 +924,15 @@ class HikerJsEngine {
     final paramsMap = <String, dynamic>{};
 
     try {
+
       final uri = Uri.tryParse(currentUrl);
 
       if (uri != null && uri.hasQuery) {
+
         paramsMap.addAll(uri.queryParameters);
+
       }
+
     } catch (_) {}
 
     paramsMap.addAll(pageParams);
@@ -945,9 +943,7 @@ class HikerJsEngine {
 
     // 裁剪超大冗余 pages 与 source_json，避免向 QuickJS evaluate 注入过大 AST 导致堆栈溢出 (Stack Overflow)
 
-    if (_parsedPageList.isEmpty &&
-        rule.pages != null &&
-        rule.pages!.isNotEmpty) {
+    if (_parsedPageList.isEmpty && rule.pages != null && rule.pages!.isNotEmpty) {
       try {
         final decoded = jsonDecode(rule.pages!);
         if (decoded is List) {
@@ -965,8 +961,7 @@ class HikerJsEngine {
         }
       } catch (_) {}
     }
-    final pageListJson =
-        _sanitizeJsonForJs(jsonEncode(jsonEncode(_parsedPageList)));
+    final pageListJson = _sanitizeJsonForJs(jsonEncode(jsonEncode(_parsedPageList)));
 
     final safeRuleMap = {
       'id': rule.id,
@@ -1015,8 +1010,7 @@ class HikerJsEngine {
 
     final ruleUrlJson = _sanitizeJsonForJs(jsonEncode(rule.url));
 
-    final defaultUaJson =
-        _sanitizeJsonForJs(jsonEncode(AppHttpClient.defaultUa));
+    final defaultUaJson = _sanitizeJsonForJs(jsonEncode(AppHttpClient.defaultUa));
 
     final preloadedUrlJson = _sanitizeJsonForJs(jsonEncode(_preloadedUrl));
 
@@ -1133,7 +1127,7 @@ class HikerJsEngine {
 
       var input = $inputJson;
 
-      var KEY = $inputJson;
+      var KEY = ($keywordJson && $keywordJson.length > 0) ? $keywordJson : $inputJson;
       var MY_KEYWORD = $keywordJson;
       var KEYWORD = MY_KEYWORD;
       var MY_SEARCH_PAGE = $page;
@@ -1170,7 +1164,6 @@ class HikerJsEngine {
       global.MY_INDEX = MY_INDEX;
       window.MY_INDEX = MY_INDEX;
       global.MY_POSITION = MY_INDEX === undefined ? 0 : MY_INDEX;
-      window.MY_POSITION = global.MY_POSITION;
       global.MY_HOME = MY_HOME;
       window.MY_HOME = MY_HOME;
       global.PC_UA = PC_UA;
@@ -3050,22 +3043,26 @@ class HikerJsEngine {
     final initEvalRet = jsRuntime.evaluate(initScript);
 
     if (initEvalRet.isError) {
-      debugPrint(
-          '[HikerJsEngine] initScript ERROR: ${initEvalRet.stringResult}');
+
+      debugPrint('[HikerJsEngine] initScript ERROR: ${initEvalRet.stringResult}');
 
       final lines = initScript.split('\n');
 
       for (var i = 0; i < lines.length; i++) {
+
         if (i >= 1260 && i <= 1275) {
+
           debugPrint('INIT LINE ${i + 1}: ${lines[i]}');
+
         }
+
       }
+
     }
 
     // ignore: avoid_print
 
-    print(
-        '[initSandbox] 1. initScript evaluated, isError: ${initEvalRet.isError}');
+    print('[initSandbox] 1. initScript evaluated, isError: ${initEvalRet.isError}');
 
     // 5. 注入通用跨平台垫片 (先注入基础库)
 
@@ -3086,6 +3083,7 @@ class HikerJsEngine {
     // 7. 执行规则预加载脚本 (preRule / prerule)
 
     await executePreRule();
+
   }
 
   bool _preRuleExecuted = false;
@@ -3093,27 +3091,35 @@ class HikerJsEngine {
   /// 执行规则预加载脚本 (preRule / prerule)
 
   Future<void> executePreRule({bool force = false}) async {
+
     if (_preRuleExecuted && !force) return;
 
     if (rule.preRule == null || rule.preRule!.trim().isEmpty) {
+
       _preRuleExecuted = true;
 
       return;
+
     }
 
     String preCode = rule.preRule!.trim();
 
     if (preCode.startsWith('js:')) {
+
       preCode = preCode.substring(3).trim();
+
     }
 
     if (preCode.isEmpty) {
+
       _preRuleExecuted = true;
 
       return;
+
     }
 
     try {
+
       final sanitized = _sanitizeJsonForJs(jsonEncode(preCode));
 
       jsRuntime.evaluate('''
@@ -3140,12 +3146,17 @@ class HikerJsEngine {
       ''');
 
       _preRuleExecuted = true;
+
     } catch (e) {
+
       debugPrint('[HikerJsEngine] preRule 执行异常: $e');
+
     }
+
   }
 
   Future<void> _injectUniversalShims() async {
+
     // 0. QuickJS 引擎原生 BigInt 垫片守卫 (彻底根除 HikerCoreShim attach 异常)
 
     jsRuntime.evaluate('''
@@ -3181,20 +3192,29 @@ class HikerJsEngine {
     final cf = File('assets/shims/crypto-js.js');
 
     if (assets == null && cf.existsSync()) {
+
       cryptoCode = cf.readAsStringSync();
+
     } else if (assets == null) {
+
       try {
+
         cryptoCode = await rootBundle.loadString('assets/shims/crypto-js.js');
+
       } catch (_) {}
+
     }
 
     if (cryptoCode.isNotEmpty) {
+
       final resCrypto = jsRuntime.evaluate(cryptoCode);
 
       if (resCrypto.isError) {
-        debugPrint(
-            '[HikerJsEngine] CryptoJS 预装载告警: \${resCrypto.stringResult}');
+
+        debugPrint('[HikerJsEngine] CryptoJS 预装载告警: \${resCrypto.stringResult}');
+
       }
+
     }
 
     String shimCode = assets?.shims ?? '';
@@ -3202,26 +3222,30 @@ class HikerJsEngine {
     final f = File('assets/shims/hiker-core-shim.bundle.js');
 
     if (assets == null && f.existsSync()) {
+
       shimCode = f.readAsStringSync();
+
     } else if (assets == null) {
+
       try {
-        shimCode = await rootBundle
-            .loadString('assets/shims/hiker-core-shim.bundle.js');
+
+        shimCode = await rootBundle.loadString('assets/shims/hiker-core-shim.bundle.js');
+
       } catch (_) {}
+
     }
 
     if (shimCode.isNotEmpty) {
+
       // ignore: avoid_print
 
-      print(
-          '[_injectUniversalShims] Evaluating shimCode (len: ${shimCode.length})...');
+      print('[_injectUniversalShims] Evaluating shimCode (len: ${shimCode.length})...');
 
       final res1 = jsRuntime.evaluate(shimCode);
 
       // ignore: avoid_print
 
-      print(
-          '[_injectUniversalShims] shimCode evaluated, isError: ${res1.isError}');
+      print('[_injectUniversalShims] shimCode evaluated, isError: ${res1.isError}');
 
       final res2 = jsRuntime.evaluate('''
 
@@ -3878,40 +3902,48 @@ class HikerJsEngine {
 
       // ignore: avoid_print
 
-      print(
-          '[_injectUniversalShims] post-shim evaluated, isError: ${res2.isError}, result: ${res2.stringResult}');
-      final resCookieShim =
-          jsRuntime.evaluate(HikerJsShims.getCookieAndFetchEnvelopeShim());
+      print('[_injectUniversalShims] post-shim evaluated, isError: ${res2.isError}, result: ${res2.stringResult}');
+      final resCookieShim = jsRuntime.evaluate(HikerJsShims.getCookieAndFetchEnvelopeShim());
       if (resCookieShim.isError) {
-        debugPrint(
-            '[HikerJsEngine] Cookie & FetchEnvelope Shim 挂载异常: ${resCookieShim.stringResult}');
+        debugPrint('[HikerJsEngine] Cookie & FetchEnvelope Shim 挂载异常: ${resCookieShim.stringResult}');
       }
+
     }
+
   }
 
   static Map<String, dynamic>? _safeMap(dynamic args) {
+
     if (args == null) return null;
 
     if (args is Map) return Map<String, dynamic>.from(args);
 
     if (args is String) {
+
       final s = args.trim();
 
       if (s.isEmpty) return null;
 
       try {
+
         final decoded = jsonDecode(s);
 
         if (decoded is Map) return Map<String, dynamic>.from(decoded);
+
       } catch (_) {
+
         return null;
+
       }
+
     }
 
     return null;
+
   }
 
   void _registerCommunicationChannels() {
+
     jsRuntime.onMessage('__native_parseDom', (dynamic args) {
       final map = _safeMap(args);
       if (map == null || map['html'] is! String || map['selector'] is! String) {
@@ -3939,7 +3971,9 @@ class HikerJsEngine {
     // 0. 动态 UI Actions 响应式通道
 
     jsRuntime.onMessage('__native_uiAction', (dynamic args) {
+
       try {
+
         final map = _safeMap(args);
 
         if (map == null) return null;
@@ -3949,19 +3983,25 @@ class HikerJsEngine {
         collectedUiActions.add(act);
 
         onUiAction?.call(act);
+
       } catch (e) {
+
         debugPrint('[HikerJsEngine] parse uiAction error: $e');
+
       }
 
       return null;
+
     });
 
     // 0.5 页面刷新通道 (refreshPage 触发原生宿主数据重载)
 
     jsRuntime.onMessage('__native_refreshPage', (dynamic _) {
+
       onRefresh?.call();
 
       return null;
+
     });
 
     // 0.55 页面返回与出栈通道 (back 触发关闭当前子页面并可选刷新父页面)
@@ -3980,59 +4020,85 @@ class HikerJsEngine {
     // 0.6 页面级参数持久化通道 (setPageParams 深度同步)
 
     jsRuntime.onMessage('__native_setPageParams', (dynamic args) {
+
       try {
+
         if (_isDisposed) return null;
 
         if (args is Map) {
+
           pageParams = Map<String, dynamic>.from(args);
+
         } else if (args is String && args.isNotEmpty) {
+
           try {
+
             final decoded = jsonDecode(args);
 
             if (decoded is Map) {
+
               pageParams = Map<String, dynamic>.from(decoded);
+
             }
+
           } catch (_) {}
+
         }
+
       } catch (_) {}
 
       return null;
+
     });
 
     // 0.7 页面标题与图片修改通道
 
     jsRuntime.onMessage('__native_setPageTitle', (dynamic args) {
+
       try {
+
         if (_isDisposed) return null;
 
         final title = args?.toString() ?? '';
 
         if (title.isNotEmpty) {
+
           onPageTitleChanged?.call(title);
+
         }
+
       } catch (_) {}
 
       return null;
+
     });
 
     jsRuntime.onMessage('__native_setPagePicUrl', (dynamic args) {
+
       try {
+
         if (_isDisposed) return null;
 
         final pic = args?.toString() ?? '';
 
         if (pic.isNotEmpty) {
+
           onPagePicUrlChanged?.call(pic);
+
         }
+
       } catch (_) {}
 
       return null;
+
     });
 
     // 0.8 获取已安装规则元数据通道 (fetch('hiker://home@xxx') 规则生态对齐)
 
     jsRuntime.onMessage('__native_getRuleByTitle', (dynamic args) {
+
       try {
+
         if (_isDisposed) return '';
 
         final queryTitle = args?.toString().trim() ?? '';
@@ -4040,26 +4106,36 @@ class HikerJsEngine {
         if (queryTitle.isEmpty) return '';
 
         if (queryTitle == rule.title) {
+
           return jsonEncode({
+
             'title': rule.title,
+
             'url': rule.url,
+
             'find_rule': rule.findRule ?? '',
+
           });
+
         }
 
-        final cached = findInstalledRule?.call(queryTitle) ??
-            AppDatabase.getCachedRuleByTitle(queryTitle);
+        final cached = findInstalledRule?.call(queryTitle) ?? AppDatabase.getCachedRuleByTitle(queryTitle);
 
         if (cached != null) {
+
           return jsonEncode({
+
             'title': cached.title,
+
             'url': cached.url,
+
             'find_rule': cached.findRule ?? '',
+
           });
+
         }
 
-        final builtin =
-            BuiltinMetaTemplateRegistry.instance.findTemplate(queryTitle);
+        final builtin = BuiltinMetaTemplateRegistry.instance.findTemplate(queryTitle);
         if (builtin != null) {
           return jsonEncode({
             'title': builtin.title,
@@ -4067,9 +4143,11 @@ class HikerJsEngine {
             'find_rule': builtin.findRule ?? '',
           });
         }
+
       } catch (_) {}
 
       return '';
+
     });
 
     // 0.85 跨规则/内置元模板页面代码通道 (支持 $.require("hiker://page/auto?rule=模板·Q") 0ms 秒开)
@@ -4101,9 +4179,7 @@ class HikerJsEngine {
               if (pagesList is List) {
                 for (final p in pagesList) {
                   if (p is Map) {
-                    if (p['path'] == pagePath ||
-                        p['name'] == pagePath ||
-                        p['title'] == pagePath) {
+                    if (p['path'] == pagePath || p['name'] == pagePath || p['title'] == pagePath) {
                       return p['rule']?.toString() ?? '';
                     }
                   }
@@ -4115,19 +4191,14 @@ class HikerJsEngine {
 
         // 2. 尝试从本地已安装规则缓存查找
         if (ruleTitle.isNotEmpty && ruleTitle != rule.title) {
-          final cachedRule = findInstalledRule?.call(ruleTitle) ??
-              AppDatabase.getCachedRuleByTitle(ruleTitle);
-          if (cachedRule != null &&
-              cachedRule.pages != null &&
-              cachedRule.pages!.isNotEmpty) {
+          final cachedRule = findInstalledRule?.call(ruleTitle) ?? AppDatabase.getCachedRuleByTitle(ruleTitle);
+          if (cachedRule != null && cachedRule.pages != null && cachedRule.pages!.isNotEmpty) {
             try {
               final pagesList = jsonDecode(cachedRule.pages!);
               if (pagesList is List) {
                 for (final p in pagesList) {
                   if (p is Map) {
-                    if (p['path'] == pagePath ||
-                        p['name'] == pagePath ||
-                        p['title'] == pagePath) {
+                    if (p['path'] == pagePath || p['name'] == pagePath || p['title'] == pagePath) {
                       return p['rule']?.toString() ?? '';
                     }
                   }
@@ -4139,16 +4210,14 @@ class HikerJsEngine {
 
         // 3. 核心降级自愈：从内置元模板注册表读取 (支持未安装的 模板·Q 壳规则原生秒开)
         final effectiveRuleTitle = ruleTitle.isNotEmpty ? ruleTitle : '模板·Q';
-        final builtinCode = BuiltinMetaTemplateRegistry.instance
-            .findPageCode(effectiveRuleTitle, pagePath);
+        final builtinCode = BuiltinMetaTemplateRegistry.instance.findPageCode(effectiveRuleTitle, pagePath);
         if (builtinCode != null && builtinCode.isNotEmpty) {
           return builtinCode;
         }
 
         // 4. 容错检索：尝试在 模板·Q 中回落检索
         if (effectiveRuleTitle != '模板·Q') {
-          final fallbackCode = BuiltinMetaTemplateRegistry.instance
-              .findPageCode('模板·Q', pagePath);
+          final fallbackCode = BuiltinMetaTemplateRegistry.instance.findPageCode('模板·Q', pagePath);
           if (fallbackCode != null && fallbackCode.isNotEmpty) {
             return fallbackCode;
           }
@@ -4181,8 +4250,7 @@ class HikerJsEngine {
         if (pagePath.isEmpty) return '';
 
         final effectiveRuleTitle = ruleTitle.isNotEmpty ? ruleTitle : '模板·Q';
-        final pageObj = BuiltinMetaTemplateRegistry.instance
-            .findPageObject(effectiveRuleTitle, pagePath);
+        final pageObj = BuiltinMetaTemplateRegistry.instance.findPageObject(effectiveRuleTitle, pagePath);
         if (pageObj != null) {
           return jsonEncode(pageObj);
         }
@@ -4195,7 +4263,9 @@ class HikerJsEngine {
     // 0.9 本地虚拟文件系统映射 (hiker://files/ -> 沙箱本地缓存目录，支持去广告重写 m3u8 播放)
 
     jsRuntime.onMessage('__native_getPath', (dynamic args) {
+
       try {
+
         if (_isDisposed) return '';
 
         final target = _resolveHikerFile(args?.toString() ?? '');
@@ -4203,13 +4273,19 @@ class HikerJsEngine {
         if (target == null) return '';
 
         return Uri.file(target.path).toString();
+
       } catch (_) {
+
         return '';
+
       }
+
     });
 
     jsRuntime.onMessage('__native_writeFile', (dynamic args) {
+
       try {
+
         if (_isDisposed) return false;
 
         final map = args is Map ? args : jsonDecode(args.toString());
@@ -4227,83 +4303,118 @@ class HikerJsEngine {
         target.writeAsStringSync(content);
 
         return true;
+
       } catch (_) {
+
         return false;
+
       }
+
     });
 
     jsRuntime.onMessage('__native_readFile', (dynamic args) {
+
       try {
+
         if (_isDisposed) return '';
 
         final target = _resolveHikerFile(args?.toString() ?? '');
 
         if (target != null && target.existsSync()) {
+
           return target.readAsStringSync();
+
         }
+
       } catch (_) {}
 
       return '';
+
     });
 
     jsRuntime.onMessage('__native_fileExist', (dynamic args) {
+
       try {
+
         if (_isDisposed) return false;
 
         final target = _resolveHikerFile(args?.toString() ?? '');
 
         return target != null && target.existsSync();
+
       } catch (_) {
+
         return false;
+
       }
+
     });
 
     jsRuntime.onMessage('__native_deleteFile', (dynamic args) {
+
       try {
+
         if (_isDisposed) return false;
 
         final target = _resolveHikerFile(args?.toString() ?? '');
 
         if (target != null && target.existsSync()) {
+
           target.deleteSync();
+
         }
 
         return true;
+
       } catch (_) {
+
         return false;
+
       }
+
     });
 
     // 1. 结果回传通道 (自适应兼容 List 与 Map/JSON String)
 
     jsRuntime.onMessage('__postResult', (dynamic args) {
+
       try {
+
         dynamic data = args;
 
         if (data is String && data.trim().isNotEmpty) {
+
           try {
+
             data = jsonDecode(data);
+
           } catch (_) {}
+
         }
 
         if (data is List) {
+
           if (data.isNotEmpty || _resultItems.isEmpty) {
+
             _resultItems.clear();
 
             for (final item in data) {
+
               if (item is Map) {
-                _resultItems
-                    .add(RuleItem.fromJson(Map<String, dynamic>.from(item)));
+
+                _resultItems.add(RuleItem.fromJson(Map<String, dynamic>.from(item)));
+
               }
+
             }
+
           }
 
           // 智能感知与过盾自愈守护：若抓取时检测到目标站触发人机验证/MacCMS验证盾，且条目中未包含有效影视列表或盾条目
           if (_detectedCaptchaUrl != null) {
-            final hasShieldItem = _resultItems.any((it) => RegExp(
-                    r'(?:盾|Cookie失效|安全验证|重新验证|首次使用.*验证|拖动滑块|人机验证)',
-                    caseSensitive: false)
-                .hasMatch(it.title));
+            final hasShieldItem = _resultItems.any((it) =>
+                RegExp(r'(?:盾|Cookie失效|安全验证|重新验证|首次使用.*验证|拖动滑块|人机验证)', caseSensitive: false)
+                    .hasMatch(it.title));
             final hasMediaItems = _resultItems.any((it) =>
                 it.colType != ArticleColType.input &&
                 it.colType != ArticleColType.blankBlock &&
@@ -4322,33 +4433,42 @@ class HikerJsEngine {
                   'ruleTitle': rule.title,
                 },
               );
-              if (_resultItems.isNotEmpty &&
-                  _resultItems.first.colType == ArticleColType.input) {
+              if (_resultItems.isNotEmpty && _resultItems.first.colType == ArticleColType.input) {
                 _resultItems.insert(1, shieldItem);
               } else {
                 _resultItems.insert(0, shieldItem);
               }
               // ignore: avoid_print
-              print(
-                  '[HikerJsEngine] 已智能注入安全验证过盾卡片: ${rule.title} -> $_detectedCaptchaUrl');
+              print('[HikerJsEngine] 已智能注入安全验证过盾卡片: ${rule.title} -> $_detectedCaptchaUrl');
             }
           }
 
           if (_resultItems.isNotEmpty) {
+
             onInitialResult?.call(List<RuleItem>.from(_resultItems));
+
           }
+
         }
+
       } catch (e) {
+
         // ignore: avoid_print
 
         print('[HikerJsEngine] parse __postResult error: $e');
+
       } finally {
+
         if (!_resultCompleter.isCompleted) {
+
           _resultCompleter.complete(_resultItems);
+
         }
+
       }
 
       return null;
+
     });
 
     // 1.5 原生同步网络通道 (海阔规则同步阻塞请求底层支撑)
@@ -4361,31 +4481,29 @@ class HikerJsEngine {
         final rawUrl = map['url']?.toString() ?? '';
         if (rawUrl.isEmpty) return '';
 
+        final hikerResolved = _resolveHikerProtocolSync(rawUrl);
+        if (hikerResolved != null) {
+          return hikerResolved;
+        }
+
         final resp = HikerNetworkBridge.executeFetchSync(
           rawUrl: rawUrl,
           method: map['method']?.toString(),
-          headers: map['headers'] is Map
-              ? Map<String, dynamic>.from(map['headers'])
-              : null,
+          headers: map['headers'] is Map ? Map<String, dynamic>.from(map['headers']) : null,
           body: map['body'],
-          timeoutMs:
-              (map['timeout'] is num) ? (map['timeout'] as num).toInt() : null,
+          timeoutMs: (map['timeout'] is num) ? (map['timeout'] as num).toInt() : null,
           withHeaders: map['withHeaders'] == true,
-          fallbackUa: rule.ua != null && rule.ua!.isNotEmpty
-              ? rule.ua!
-              : AppHttpClient.defaultUa,
+          fallbackUa: rule.ua != null && rule.ua!.isNotEmpty ? rule.ua! : AppHttpClient.defaultUa,
           ruleTitle: rule.title,
           cookieJarDirectory: ruleFilesDirectory,
-          preloadedCookie: _preloadedVars['${rule.title}@cookie'] ??
-              _preloadedVars['cookie'],
+          preloadedCookie: _preloadedVars['${rule.title}@cookie'] ?? _preloadedVars['cookie'],
         );
 
         if (_isCaptchaOrWafResponse(resp)) {
           final uri = Uri.tryParse(rawUrl);
           _detectedCaptchaHost = uri?.host.toLowerCase();
           _detectedCaptchaUrl = rawUrl;
-          debugPrint(
-              '[HikerJsEngine] 目标源站触发安全验证拦截 (MacCMS / WAF): $_detectedCaptchaHost, URL: $rawUrl');
+          debugPrint('[HikerJsEngine] 目标源站触发安全验证拦截 (MacCMS / WAF): $_detectedCaptchaHost, URL: $rawUrl');
         }
 
         return resp;
@@ -4398,8 +4516,11 @@ class HikerJsEngine {
     // 2. 异步网络通道 (处理真实网络请求，内部异步执行，对外返回 null 杜绝 Future 句柄被 quickjs 析构触发 JSValue released)
 
     jsRuntime.onMessage('__native_fetch', (dynamic args) {
+
       Future(() async {
+
         try {
+
           if (_isDisposed) return;
 
           final map = _safeMap(args);
@@ -4410,55 +4531,75 @@ class HikerJsEngine {
 
           final url = map['url']?.toString() ?? '';
 
+          final hikerResolved = _resolveHikerProtocolSync(url);
+          if (hikerResolved != null) {
+            final safeResponse = _sanitizeJsonForJs(jsonEncode(hikerResolved));
+            jsRuntime.evaluate('global.__resolveRequest("$reqId", $safeResponse);');
+            return;
+          }
+
           final method = (map['method'] ?? 'GET').toString();
 
-          final headers = map['headers'] is Map
-              ? Map<String, dynamic>.from(map['headers'])
-              : null;
+          final headers = map['headers'] is Map ? Map<String, dynamic>.from(map['headers']) : null;
 
           final body = map['body'];
 
           final timeout = map['timeout'] is int ? map['timeout'] as int : 12000;
 
           final responseText = await AppHttpClient.instance.fetchText(
+
             url,
+
             method: method,
+
             headers: headers,
+
             data: body,
+
             timeoutMs: timeout,
+
           );
 
           if (_isDisposed) return;
 
           final safeResponse = _sanitizeJsonForJs(jsonEncode(responseText));
 
-          jsRuntime
-              .evaluate('global.__resolveRequest("$reqId", $safeResponse);');
+          jsRuntime.evaluate('global.__resolveRequest("$reqId", $safeResponse);');
+
         } catch (e) {
+
           if (_isDisposed) return;
 
           if (args is Map && args['reqId'] != null) {
+
             final reqId = args['reqId'].toString();
 
             final safeErr = _sanitizeJsonForJs(jsonEncode(e.toString()));
 
             jsRuntime.evaluate('global.__rejectRequest("$reqId", $safeErr);');
+
           }
+
         }
+
       });
 
       return null;
+
     });
 
     // 3. 变量持久化通道 (putMyVar / putMyVar_chunk / clearMyVar)
 
     jsRuntime.onMessage('__native_putMyVar', (dynamic args) {
+
       try {
+
         if (_isDisposed) return null;
 
         final map = _safeMap(args);
 
         if (map != null) {
+
           final k = map['key']?.toString();
 
           final v = map['value']?.toString();
@@ -4475,19 +4616,30 @@ class HikerJsEngine {
               _globalVarCache['$prefix$k'] = v;
             }
             onVarChanged?.call(k, v);
-            unawaited(persistVariable?.call(k, v) ??
-                AppDatabase.instance.putVar(k, v));
+            if (persistVariable != null) {
+              unawaited(persistVariable!(k, v));
+            } else {
+              try {
+                unawaited(AppDatabase.instance.putVar(k, v));
+              } catch (_) {}
+            }
           }
+
         }
+
       } catch (_) {}
 
       return null;
+
     });
 
     final Map<String, List<String?>> chunkBuffers = {};
 
     jsRuntime.onMessage('__native_putMyVar_chunk', (dynamic args) {
+
+
       try {
+
         if (_isDisposed) return null;
 
         final map = _safeMap(args);
@@ -4503,14 +4655,17 @@ class HikerJsEngine {
         final data = map['data']?.toString();
 
         if (k != null && idx != null && total != null && data != null) {
+
           chunkBuffers.putIfAbsent(k, () => List<String?>.filled(total, null));
 
           final buf = chunkBuffers[k]!;
 
           if (idx >= 0 && idx < total) {
+
             buf[idx] = data;
 
             if (buf.every((c) => c != null)) {
+
               final fullVal = buf.cast<String>().join('');
               chunkBuffers.remove(k);
               _globalVarCache[k] = fullVal;
@@ -4523,19 +4678,33 @@ class HikerJsEngine {
               } else if (!k.contains('@')) {
                 _globalVarCache['$prefix$k'] = fullVal;
               }
-              unawaited(persistVariable?.call(k, fullVal) ??
-                  AppDatabase.instance.putVar(k, fullVal));
+              if (persistVariable != null) {
+                unawaited(persistVariable!(k, fullVal));
+              } else {
+                try {
+                  unawaited(AppDatabase.instance.putVar(k, fullVal));
+                } catch (_) {}
+              }
               onVarChanged?.call(k, fullVal);
+
             }
+
           }
+
         }
+
       } catch (_) {}
 
+
       return null;
+
     });
 
     jsRuntime.onMessage('__native_clearMyVar', (dynamic args) {
+
+
       try {
+
         if (_isDisposed) return null;
 
         final map = _safeMap(args);
@@ -4552,21 +4721,29 @@ class HikerJsEngine {
           } else if (!k.contains('@')) {
             _globalVarCache.remove('$prefix$k');
           }
-          unawaited(persistVariable?.call(k, null) ??
-              AppDatabase.instance.clearVar(k));
+          if (persistVariable != null) {
+            unawaited(persistVariable!(k, null));
+          } else {
+            try {
+              unawaited(AppDatabase.instance.clearVar(k));
+            } catch (_) {}
+          }
         }
+
       } catch (_) {}
 
+
       return null;
+
     });
 
     // 4. 日志与提示 (必须显式注册所有通知通道，且严格返回 null，严防 flutter_js 内部对未注册通道执行重入 jsEval 破坏 VM 栈)
 
     jsRuntime.onMessage('__native_log', (dynamic args) {
+
       final msg = args?.toString() ?? '';
       try {
-        File('D:/mowen/deepcloud/deep_trace.log')
-            .writeAsStringSync('$msg\n', mode: FileMode.append);
+        File('D:/mowen/deepcloud/deep_trace.log').writeAsStringSync('$msg\n', mode: FileMode.append);
       } catch (_) {}
 
       // ignore: avoid_print
@@ -4574,9 +4751,11 @@ class HikerJsEngine {
       print('[HikerJS][${rule.title}] $args');
 
       return null;
+
     });
 
     jsRuntime.onMessage('__native_toast', (dynamic args) {
+
       final msg = args?.toString() ?? '';
 
       // ignore: avoid_print
@@ -4584,40 +4763,57 @@ class HikerJsEngine {
       print('[HikerToast][${rule.title}] $msg');
 
       return null;
+
     });
 
     jsRuntime.onMessage('__native_showLoading', (dynamic args) {
+
       return null;
+
     });
 
     jsRuntime.onMessage('__native_hideLoading', (dynamic args) {
+
       return null;
+
     });
 
     jsRuntime.onMessage('__native_alert', (dynamic args) {
+
       return null;
+
     });
 
     jsRuntime.onMessage('__native_aesEncode', (dynamic args) {
+
       final map = _safeMap(args);
 
       if (map == null) return '';
 
       return _hikerAesEncode(
+
         map['key']?.toString() ?? '',
+
         map['value']?.toString() ?? '',
+
       );
+
     });
 
     jsRuntime.onMessage('__native_aesDecode', (dynamic args) {
+
       final map = _safeMap(args);
 
       if (map == null) return '';
 
       return _hikerAesDecode(
+
         map['key']?.toString() ?? '',
+
         map['value']?.toString() ?? '',
+
       );
+
     });
 
     jsRuntime.onMessage('__native_rsaEncrypt', (dynamic args) {
@@ -4626,9 +4822,7 @@ class HikerJsEngine {
       return _hikerRsaEncrypt(
         map['data']?.toString() ?? '',
         map['key']?.toString() ?? '',
-        options: map['options'] is Map
-            ? Map<String, dynamic>.from(map['options'])
-            : null,
+        options: map['options'] is Map ? Map<String, dynamic>.from(map['options']) : null,
       );
     });
 
@@ -4638,9 +4832,7 @@ class HikerJsEngine {
       return _hikerRsaDecrypt(
         map['data']?.toString() ?? '',
         map['key']?.toString() ?? '',
-        options: map['options'] is Map
-            ? Map<String, dynamic>.from(map['options'])
-            : null,
+        options: map['options'] is Map ? Map<String, dynamic>.from(map['options']) : null,
       );
     });
 
@@ -4648,8 +4840,7 @@ class HikerJsEngine {
     jsRuntime.onMessage('__native_getSecret', (dynamic args) {
       try {
         final serviceKey = args?.toString() ?? '';
-        final creds =
-            RuleKeyVaultService.instance.getServiceCredentials(serviceKey);
+        final creds = RuleKeyVaultService.instance.getServiceCredentials(serviceKey);
         if (creds != null) {
           return jsonEncode(creds);
         }
@@ -4662,9 +4853,11 @@ class HikerJsEngine {
         return '{}';
       }
     });
+
   }
 
   static Uint8List? _padHikerAesKey(String key) {
+
     final src = utf8.encode(key);
 
     if (src.length > 32) return null;
@@ -4674,59 +4867,71 @@ class HikerJsEngine {
     target.setRange(0, src.length, src);
 
     return target;
+
   }
 
   static String _hikerAesEncode(String key, String value) {
+
     try {
+
       final padded = _padHikerAesKey(key);
 
       if (padded == null) return '';
 
       final encrypter = enc.Encrypter(
+
         enc.AES(enc.Key(padded), mode: enc.AESMode.ecb, padding: 'PKCS7'),
+
       );
 
       return encrypter.encrypt(value).base64;
+
     } catch (_) {
+
       return '';
+
     }
+
   }
 
   static String _hikerAesDecode(String key, String value) {
+
     try {
+
       final padded = _padHikerAesKey(key);
 
       if (padded == null) return '';
 
       final encrypter = enc.Encrypter(
+
         enc.AES(enc.Key(padded), mode: enc.AESMode.ecb, padding: 'PKCS7'),
+
       );
 
       return encrypter.decrypt64(value);
+
     } catch (_) {
+
       return '';
+
     }
+
   }
 
   static String _formatRsaPemKey(String rawKey, {bool isPrivate = false}) {
     final cleaned = rawKey.replaceAll(RegExp(r'\s+'), '');
     final type = isPrivate ? 'PRIVATE KEY' : 'PUBLIC KEY';
-    final lines = RegExp(r'.{1,64}')
-        .allMatches(cleaned)
-        .map((m) => m.group(0)!)
-        .join('\n');
+    final lines = RegExp(r'.{1,64}').allMatches(cleaned).map((m) => m.group(0)!).join('\n');
     return '-----BEGIN $type-----\n$lines\n-----END $type-----';
   }
 
-  static String _hikerRsaEncrypt(String data, String key,
-      {Map<String, dynamic>? options}) {
+  static String _hikerRsaEncrypt(String data, String key, {Map<String, dynamic>? options}) {
     if (data.isEmpty || key.isEmpty) return '';
     try {
       final parser = enc.RSAKeyParser();
       final pem = _formatRsaPemKey(key, isPrivate: false);
       final publicKey = parser.parse(pem) as pc.RSAPublicKey;
-      final encrypter = enc.Encrypter(
-          enc.RSA(publicKey: publicKey, encoding: enc.RSAEncoding.PKCS1));
+      final encrypter = enc.Encrypter(enc.RSA(publicKey: publicKey, encoding: enc.RSAEncoding.PKCS1));
 
       final bytes = utf8.encode(data);
       final modulusBytes = (publicKey.modulus!.bitLength + 7) ~/ 8;
@@ -4734,11 +4939,8 @@ class HikerJsEngine {
 
       final out = BytesBuilder(copy: false);
       for (int offset = 0; offset < bytes.length; offset += maxBlock) {
-        final end = (offset + maxBlock < bytes.length)
-            ? (offset + maxBlock)
-            : bytes.length;
-        final chunk =
-            Uint8List.sublistView(Uint8List.fromList(bytes), offset, end);
+        final end = (offset + maxBlock < bytes.length) ? (offset + maxBlock) : bytes.length;
+        final chunk = Uint8List.sublistView(Uint8List.fromList(bytes), offset, end);
         final encrypted = encrypter.encryptBytes(chunk);
         out.add(encrypted.bytes);
       }
@@ -4749,15 +4951,13 @@ class HikerJsEngine {
     }
   }
 
-  static String _hikerRsaDecrypt(String data, String key,
-      {Map<String, dynamic>? options}) {
+  static String _hikerRsaDecrypt(String data, String key, {Map<String, dynamic>? options}) {
     if (data.isEmpty || key.isEmpty) return '';
     try {
       final parser = enc.RSAKeyParser();
       final pem = _formatRsaPemKey(key, isPrivate: true);
       final privateKey = parser.parse(pem) as pc.RSAPrivateKey;
-      final encrypter = enc.Encrypter(
-          enc.RSA(privateKey: privateKey, encoding: enc.RSAEncoding.PKCS1));
+      final encrypter = enc.Encrypter(enc.RSA(privateKey: privateKey, encoding: enc.RSAEncoding.PKCS1));
 
       final cipherBytes = base64.decode(data);
       final modulusBytes = (privateKey.modulus!.bitLength + 7) ~/ 8;
@@ -4765,9 +4965,7 @@ class HikerJsEngine {
 
       final out = BytesBuilder(copy: false);
       for (int offset = 0; offset < cipherBytes.length; offset += maxBlock) {
-        final end = (offset + maxBlock < cipherBytes.length)
-            ? (offset + maxBlock)
-            : cipherBytes.length;
+        final end = (offset + maxBlock < cipherBytes.length) ? (offset + maxBlock) : cipherBytes.length;
         final chunk = Uint8List.sublistView(cipherBytes, offset, end);
         final decrypted = encrypter.decryptBytes(enc.Encrypted(chunk));
         out.add(decrypted);
@@ -4782,8 +4980,7 @@ class HikerJsEngine {
   void _injectModuleLoader() {
     final subPagesJson = _sanitizeJsonForJs(jsonEncode(_subPages));
     final rawPagesJson = _sanitizeJsonForJs(jsonEncode(_rawPages));
-    final dynamicVaultKeysJson =
-        jsonEncode(RuleKeyVaultService.instance.evalPrivateKeys);
+    final dynamicVaultKeysJson = jsonEncode(RuleKeyVaultService.instance.evalPrivateKeys);
 
     final moduleLoader = '''
       var global = (typeof globalThis !== 'undefined') ? globalThis : (typeof global !== 'undefined' ? global : this);
@@ -4828,7 +5025,61 @@ class HikerJsEngine {
           (typeof MY_RULE !== 'undefined' && MY_RULE) ? MY_RULE.privateKey : null,
           (typeof KEYS !== 'undefined' && KEYS) ? KEYS : (global.KEYS || null),
           global.__lastSuccessfulEvalPrivateKey
-        ].concat(vaultKeys);
+        ].concat(vaultKeys).concat([
+
+          'hk6666666109',
+
+          '1234567890kkkk',
+
+          'Juyue',
+
+          'SrcJu',
+
+          'Juying2',
+
+          'Jujiexi',
+
+          'Jujiexi2',
+
+          'findItems',
+
+          'expandSearch',
+
+          '1234567890123456',
+
+          'fysys',
+
+          'hikerview',
+
+          'HikerView',
+
+          'daozhang',
+
+          'DaoZhang',
+
+          'haijiao',
+
+          'yfree',
+
+          'dy2020',
+
+          'hdy',
+
+          'hiker',
+
+          'hiker666',
+
+          'hiker888',
+
+          '1234567890',
+
+          '123456',
+
+          '88888888',
+
+          '66666666',
+          '0000000000000000'
+        ]);
 
         var seenKeys = {};
 
@@ -4881,12 +5132,7 @@ class HikerJsEngine {
           return p1 + p2 + 'var ' + varName + ' = global.' + varName + ' = ';
         });
 
-        try {
-          return eval.call(global, srcToEval);
-        } catch (evalErr) {
-          // 严密防御：绝不向上抛出解密后代码切片与内部堆栈
-          return null;
-        }
+        return eval.call(global, srcToEval);
 
       };
 
@@ -5352,9 +5598,11 @@ class HikerJsEngine {
     final evalRet = jsRuntime.evaluate(moduleLoader);
 
     if (evalRet.isError) {
-      debugPrint(
-          '[HikerJsEngine] _injectModuleLoader ERROR: ${evalRet.stringResult}');
+
+      debugPrint('[HikerJsEngine] _injectModuleLoader ERROR: ${evalRet.stringResult}');
+
     }
+
   }
 
   /// 执行海阔复合选择器规则 (列表;标题;图片;描述;链接[;展现样式])
@@ -5362,12 +5610,9 @@ class HikerJsEngine {
     String pageHtml = _preloadedHtml;
     final cleanedReq = AppHttpClient.parseHikerUrl(_preloadedUrl);
 
-    debugPrint(
-        '[_executeSelectorRule][${rule.title}] _preloadedUrl: "$_preloadedUrl", initial pageHtml len: ${pageHtml.length}');
+    debugPrint('[_executeSelectorRule][${rule.title}] _preloadedUrl: "$_preloadedUrl", initial pageHtml len: ${pageHtml.length}');
 
-    if (pageHtml.isEmpty &&
-        (cleanedReq.url.startsWith('http://') ||
-            cleanedReq.url.startsWith('https://'))) {
+    if (pageHtml.isEmpty && (cleanedReq.url.startsWith('http://') || cleanedReq.url.startsWith('https://'))) {
       try {
         final reqHeaders = <String, dynamic>{};
         if (rule.ua != null && rule.ua!.isNotEmpty) {
@@ -5381,11 +5626,9 @@ class HikerJsEngine {
           headers: reqHeaders.isNotEmpty ? reqHeaders : null,
           timeoutMs: 12000,
         );
-        debugPrint(
-            '[_executeSelectorRule][${rule.title}] secondary fetchText len: ${pageHtml.length}');
+        debugPrint('[_executeSelectorRule][${rule.title}] secondary fetchText len: ${pageHtml.length}');
       } catch (e) {
-        debugPrint(
-            '[_executeSelectorRule][${rule.title}] secondary fetchText error: $e');
+        debugPrint('[_executeSelectorRule][${rule.title}] secondary fetchText error: $e');
       }
     }
 
@@ -5407,8 +5650,7 @@ class HikerJsEngine {
       );
       final cleanFallback = AppHttpClient.parseHikerUrl(fallbackUrl);
       if (cleanFallback.url != cleanedReq.url &&
-          (cleanFallback.url.startsWith('http://') ||
-              cleanFallback.url.startsWith('https://'))) {
+          (cleanFallback.url.startsWith('http://') || cleanFallback.url.startsWith('https://'))) {
         try {
           final reqHeaders = <String, dynamic>{};
           if (rule.ua != null && rule.ua!.isNotEmpty) {
@@ -5422,15 +5664,13 @@ class HikerJsEngine {
             headers: reqHeaders.isNotEmpty ? reqHeaders : null,
             timeoutMs: 12000,
           );
-          debugPrint(
-              '[_executeSelectorRule][${rule.title}] fallback fetchText len: ${pageHtml.length}');
+          debugPrint('[_executeSelectorRule][${rule.title}] fallback fetchText len: ${pageHtml.length}');
         } catch (_) {}
       }
     }
 
     if (pageHtml.isEmpty) {
-      debugPrint(
-          '[_executeSelectorRule][${rule.title}] pageHtml is empty, returning []');
+      debugPrint('[_executeSelectorRule][${rule.title}] pageHtml is empty, returning []');
       return [];
     }
 
@@ -5445,13 +5685,10 @@ class HikerJsEngine {
     final colTypeStr = parts.length > 5 ? parts[5].trim() : 'movie_3';
 
     var elements = HikerHtmlParser.selectElements(pageHtml, listSelector);
-    debugPrint(
-        '[_executeSelectorRule][${rule.title}] listSelector: "$listSelector", found elements: ${elements.length}');
+    debugPrint('[_executeSelectorRule][${rule.title}] listSelector: "$listSelector", found elements: ${elements.length}');
 
     // 核心兜底自愈：若当前页面未匹配到任何元素，且规则定义了分类 (classUrl)，说明可能由于首次进入时未带分类参数加载了无列表的空页 (如 /radiopage/1)
-    if (elements.isEmpty &&
-        rule.classUrl != null &&
-        rule.classUrl!.isNotEmpty) {
+    if (elements.isEmpty && rule.classUrl != null && rule.classUrl!.isNotEmpty) {
       String defaultCate = '';
       final parts = rule.classUrl!.split('@@')[0].split('&');
       if (parts.isNotEmpty) {
@@ -5466,8 +5703,7 @@ class HikerJsEngine {
         );
         final cleanFallback = AppHttpClient.parseHikerUrl(fallbackUrl);
         if (cleanFallback.url != cleanedReq.url &&
-            (cleanFallback.url.startsWith('http://') ||
-                cleanFallback.url.startsWith('https://'))) {
+            (cleanFallback.url.startsWith('http://') || cleanFallback.url.startsWith('https://'))) {
           try {
             final reqHeaders = <String, dynamic>{};
             if (rule.ua != null && rule.ua!.isNotEmpty) {
@@ -5482,13 +5718,11 @@ class HikerJsEngine {
               timeoutMs: 12000,
             );
             if (retryHtml.isNotEmpty) {
-              final retryElements =
-                  HikerHtmlParser.selectElements(retryHtml, listSelector);
+              final retryElements = HikerHtmlParser.selectElements(retryHtml, listSelector);
               if (retryElements.isNotEmpty) {
                 elements = retryElements;
                 pageHtml = retryHtml;
-                debugPrint(
-                    '[_executeSelectorRule][${rule.title}] 默认分类自愈成功，匹配到 ${elements.length} 个元素');
+                debugPrint('[_executeSelectorRule][${rule.title}] 默认分类自愈成功，匹配到 ${elements.length} 个元素');
               }
             }
           } catch (_) {}
@@ -5496,18 +5730,13 @@ class HikerJsEngine {
       }
     }
     final List<RuleItem> items = [];
-    final effectiveBaseUrl =
-        cleanedReq.url.isNotEmpty ? cleanedReq.url : rule.url;
+    final effectiveBaseUrl = cleanedReq.url.isNotEmpty ? cleanedReq.url : rule.url;
 
     for (final el in elements) {
-      final title = await _extractAndTransformField(el, titleSelector,
-          isUrl: false, baseUrl: effectiveBaseUrl);
-      final img = await _extractAndTransformField(el, imgSelector,
-          isUrl: true, baseUrl: effectiveBaseUrl);
-      final desc = await _extractAndTransformField(el, descSelector,
-          isUrl: false, baseUrl: effectiveBaseUrl);
-      final url = await _extractAndTransformField(el, urlSelector,
-          isUrl: true, baseUrl: effectiveBaseUrl);
+      final title = await _extractAndTransformField(el, titleSelector, isUrl: false, baseUrl: effectiveBaseUrl);
+      final img = await _extractAndTransformField(el, imgSelector, isUrl: true, baseUrl: effectiveBaseUrl);
+      final desc = await _extractAndTransformField(el, descSelector, isUrl: false, baseUrl: effectiveBaseUrl);
+      final url = await _extractAndTransformField(el, urlSelector, isUrl: true, baseUrl: effectiveBaseUrl);
 
       if (title.isNotEmpty || img.isNotEmpty) {
         items.add(RuleItem(
@@ -5534,9 +5763,7 @@ class HikerJsEngine {
       final p = rawParts[i];
       if (inInlineJs) {
         // 如果前面段已经进入 .js: 代码块，检查当前段是否是合法的 colType (如 movie_3, text_1 等)
-        if (i == rawParts.length - 1 &&
-            ArticleColType.values
-                .any((c) => c.name.toLowerCase() == p.trim().toLowerCase())) {
+        if (i == rawParts.length - 1 && ArticleColType.values.any((c) => c.name.toLowerCase() == p.trim().toLowerCase())) {
           result.add(buffer.trim());
           result.add(p.trim());
           buffer = '';
@@ -5648,9 +5875,7 @@ class HikerJsEngine {
         })()
       ''';
       final res = jsRuntime.evaluate(evalScript);
-      if (!res.isError &&
-          res.stringResult != 'null' &&
-          res.stringResult != 'undefined') {
+      if (!res.isError && res.stringResult != 'null' && res.stringResult != 'undefined') {
         return res.stringResult;
       }
     } catch (_) {}
@@ -5686,10 +5911,7 @@ class HikerJsEngine {
     // 提取第二段（标题提取选择器）做二次校验
     final remaining = c.substring(firstSemicolonIdx + 1).trim();
     final secondSemicolonIdx = remaining.indexOf(';');
-    final secondPart = (secondSemicolonIdx != -1
-            ? remaining.substring(0, secondSemicolonIdx)
-            : remaining)
-        .trim();
+    final secondPart = (secondSemicolonIdx != -1 ? remaining.substring(0, secondSemicolonIdx) : remaining).trim();
 
     // 第二段不能是明显的 JS 声明语句
     if (_hasJsStatementFeatures(secondPart)) {
@@ -5790,8 +6012,7 @@ class HikerJsEngine {
   }
 
   /// 执行通用代码块并等待结果回传
-  Future<List<RuleItem>> executeCode(String rawCode,
-      {bool fromAction = false}) async {
+  Future<List<RuleItem>> executeCode(String rawCode, {bool fromAction = false}) async {
     if (!_preRuleExecuted) {
       await executePreRule();
     }
@@ -5806,11 +6027,12 @@ class HikerJsEngine {
     code = cleanJsCodePrefix(code);
 
     // ignore: avoid_print
-    print(
-        '[HikerJsEngine][${rule.title}] executeCode (len: ${code.length}): ${code.length > 200 ? '${code.substring(0, 200)}...' : code}');
+    print('[HikerJsEngine][${rule.title}] executeCode (len: ${code.length}): ${code.length > 200 ? '${code.substring(0, 200)}...' : code}');
 
     if (code.isEmpty) {
+
       return [];
+
     }
 
     _resultItems.clear();
@@ -5818,12 +6040,15 @@ class HikerJsEngine {
     collectedUiActions.clear();
 
     if (_resultCompleter.isCompleted) {
+
       _resultCompleter = Completer<List<RuleItem>>();
+
     }
 
     // 清除页面入口级模块缓存，确保规则每次重新求值或刷新时执行真实业务逻辑
 
     try {
+
       jsRuntime.evaluate('''
 
         (function() {
@@ -5847,6 +6072,7 @@ class HikerJsEngine {
         })();
 
       ''');
+
     } catch (_) {}
 
     // 海阔语法自愈：消除 QuickJS 形参与内部变量重复声明导致的致命语法错误 (invalid redefinition of parameter name)
@@ -5860,6 +6086,7 @@ class HikerJsEngine {
     final String evalExpr;
 
     if (hasTopReturn) {
+
       evalExpr = '''
 
         (function() {
@@ -5869,16 +6096,19 @@ class HikerJsEngine {
         })()
 
       ''';
+
     } else {
+
       final safeCode = _sanitizeJsonForJs(jsonEncode(code));
 
       evalExpr = 'eval.call(global, $safeCode)';
+
     }
 
-    final fallbackPageListJson =
-        _sanitizeJsonForJs(jsonEncode(jsonEncode(_parsedPageList)));
+    final fallbackPageListJson = _sanitizeJsonForJs(jsonEncode(jsonEncode(_parsedPageList)));
 
     try {
+
       final evalRet = jsRuntime.evaluate('''
 
         (function() {
@@ -5980,7 +6210,8 @@ class HikerJsEngine {
 
               setResult(global.d);
 
-            } else if (__ret && typeof __ret === 'object' && Array.isArray(__ret.urls) && __ret.urls.length > 0) {
+            } else if (__ret && typeof __ret === 'object' && ((Array.isArray(__ret.urls) && __ret.urls.length > 0) ||
+                ($fromAction && typeof __ret.url === 'string' && __ret.headers))) {
 
               var __payloadStr = JSON.stringify(__ret);
 
@@ -6002,20 +6233,24 @@ class HikerJsEngine {
 
           } catch(e) {
 
-            var rawMsg = (e && (e.message || (typeof e === 'string' ? e : ''))) || '脚本执行异常';
-            var isSensitive = /evalPrivate|aesDecode|aesEncode|rsaDecrypt|rsaEncrypt|CryptoJS|KEY|token|[A-Za-z0-9+/]{28,}/i.test(rawMsg) ||
-                              (e && e.stack && /evalPrivate|aesDecode|CryptoJS/i.test(e.stack));
-            var safeMsg = isSensitive ? '页面组件加载异常，请尝试刷新' : (rawMsg.length > 50 ? rawMsg.substring(0, 50) + '...' : rawMsg);
-            var safeDesc = (e && e.lineNumber) ? ('位置: 第 ' + e.lineNumber + ' 行') : '请检查网络连接或规则有效性';
+            var errMsg = (e && (e.message || (typeof e === 'string' ? e : ''))) || '脚本执行异常';
 
-            sendMessage('__native_log', '执行报错: ' + safeMsg);
+            var errStack = (e && e.stack) ? (' ' + e.stack) : '';
+
+            var errLine = (e && e.lineNumber) ? (' at line: ' + e.lineNumber) : '';
+
+            var codePreview = (typeof safeCode === 'string') ? (safeCode.length > 200 ? safeCode.substring(0, 200) + '...' : safeCode) : '';
+
+            sendMessage('__native_log', '执行报错: ' + errMsg + errStack + errLine + (codePreview ? (' [代码]: ' + codePreview) : ''));
+
+            var errDesc = (e && e.lineNumber) ? ('位置: 第 ' + e.lineNumber + ' 行') : '请检查网络连接或规则脚本';
 
             setResult([{
 
-              title: '⚠️ 规则执行异常: ' + safeMsg,
+              title: '⚠️ 规则执行异常: ' + errMsg,
 
               col_type: 'long_text',
-              desc: safeDesc
+              desc: errDesc + errStack
 
             }]);
 
@@ -6025,17 +6260,23 @@ class HikerJsEngine {
 
       ''');
 
+      
+
       if (evalRet.isError) {
+
         // ignore: avoid_print
 
-        print(
-            '[HikerJsEngine][${rule.title}] EVAL ERROR: ${HikerErrorSanitizer.sanitize(evalRet.stringResult)}');
+        print('[HikerJsEngine][${rule.title}] EVAL ERROR: ${evalRet.stringResult}');
+
       }
 
       if (isCancelled?.call() ?? false) return [];
       final res = await _resultCompleter.future.timeout(
+
         const Duration(seconds: 12),
+
         onTimeout: () => _resultItems,
+
       );
 
       // 短暂让微任务队列泵入所有 pending 的 UI action 消息
@@ -6045,61 +6286,135 @@ class HikerJsEngine {
       // 自动增量合并在同一个脚本求值周期内发出的所有 UI 操作 (如云盘君倒计时后直接变成"我同意以上要求")
 
       if (!fromAction && collectedUiActions.isNotEmpty) {
+
         return HikerUiActions.applyActions(res, collectedUiActions);
+
       }
 
       return res;
+
     } catch (e) {
+
       return [
+
         RuleItem(
-          title: '⚠️ 规则解析失败: ${HikerErrorSanitizer.sanitize(e)}',
+
+          title: '⚠️ 规则解析失败: $e',
+
           colType: ArticleColType.textCenter1,
+
         )
+
       ];
+
     }
+
   }
 
   /// 执行规则主页/分类入口 (find_rule)
 
   Future<List<RuleItem>> executeHome() async {
+
     return await executeCode(rule.findRule ?? '');
+
   }
 
   /// 解析海阔虚拟文件路径 (hiker://files/... -> 本地沙箱缓存目录)
 
   File? _resolveHikerFile(String rawPath) {
+
     var rel = rawPath.trim();
 
     if (rel.isEmpty) return null;
 
     if (rel.startsWith('hiker://files/')) {
+
       rel = rel.substring('hiker://files/'.length);
+
     } else if (rel.startsWith('file://')) {
+
       try {
+
         final uri = Uri.parse(rel);
 
         if (uri.scheme == 'file') {
+
           return File(uri.toFilePath(windows: Platform.isWindows));
+
         }
+
       } catch (_) {}
 
       rel = rel.replaceFirst(RegExp(r'^file://+'), '');
+
     }
 
     rel = rel.replaceAll('\\', '/').replaceFirst(RegExp(r'^/+'), '');
 
-    final segments = rel
-        .split('/')
-        .where((s) => s.isNotEmpty && s != '.' && s != '..')
-        .toList();
+    final segments = rel.split('/').where((s) => s.isNotEmpty && s != '.' && s != '..').toList();
 
     if (segments.isEmpty) return null;
 
-    final rootDir = Directory(ruleFilesDirectory ??
-        '${Directory.systemTemp.path}${Platform.pathSeparator}deepcloud_hiker_files');
+    final rootDir = Directory(ruleFilesDirectory ?? '${Directory.systemTemp.path}${Platform.pathSeparator}deepcloud_hiker_files');
 
-    return File(
-        '${rootDir.path}${Platform.pathSeparator}${segments.join(Platform.pathSeparator)}');
+    return File('${rootDir.path}${Platform.pathSeparator}${segments.join(Platform.pathSeparator)}');
+
+  }
+
+  /// 同步解析海阔协议 (支持 hiker://page/xxx、hiker://files/xxx、hiker://empty)
+  String? _resolveHikerProtocolSync(String rawUrl) {
+    if (!rawUrl.startsWith('hiker://')) return null;
+    if (rawUrl == 'hiker://empty') return '';
+
+    if (rawUrl.startsWith('hiker://page/')) {
+      final pagePart = rawUrl.substring('hiker://page/'.length);
+      final qIdx = pagePart.indexOf('?');
+      final cleanPath = (qIdx != -1 ? pagePart.substring(0, qIdx) : pagePart).split('#')[0].trim();
+      String? targetRuleTitle;
+      if (qIdx != -1) {
+        final qStr = pagePart.substring(qIdx + 1);
+        final pairs = qStr.split('&');
+        for (final pair in pairs) {
+          final kv = pair.split('=');
+          if (kv.length >= 2 && kv[0] == 'rule') {
+            targetRuleTitle = Uri.decodeComponent(kv.sublist(1).join('='));
+          }
+        }
+      }
+
+      // 1. 若没有指定其他 rule，优先在当前规则的子页面列表中查找
+      if (targetRuleTitle == null || targetRuleTitle.isEmpty || targetRuleTitle == rule.title) {
+        final pageObj = _parsedPageList.firstWhere(
+          (p) => p['path'] == cleanPath || p['name'] == cleanPath,
+          orElse: () => {},
+        );
+        if (pageObj.isNotEmpty) {
+          return jsonEncode(pageObj);
+        }
+      }
+
+      // 2. 跨规则或内置元模板查找
+      final effectiveRule = (targetRuleTitle != null && targetRuleTitle.isNotEmpty)
+          ? targetRuleTitle
+          : (rule.title.isNotEmpty ? rule.title : '模板·Q');
+      final metaObj = BuiltinMetaTemplateRegistry.instance.findPageObject(effectiveRule, cleanPath);
+      if (metaObj != null) {
+        return jsonEncode(metaObj);
+      }
+      return '';
+    }
+
+    if (rawUrl.startsWith('hiker://files/')) {
+      final target = _resolveHikerFile(rawUrl);
+      if (target != null && target.existsSync()) {
+        try {
+          return target.readAsStringSync();
+        } catch (_) {}
+      }
+      return '';
+    }
+
+    return null;
   }
 
   /// 词法级判定脚本是否存在顶层 return 语句 (忽略函数体/箭头函数/字符串/注释/正则表达式内的 return)
@@ -6321,8 +6636,7 @@ class HikerJsEngine {
       sb.write(code.substring(lastIndex, match.end));
       lastIndex = match.end;
 
-      final paramStr =
-          (match.group(1) ?? match.group(2) ?? match.group(3) ?? '').trim();
+      final paramStr = (match.group(1) ?? match.group(2) ?? match.group(3) ?? '').trim();
       final params = paramStr
           .split(',')
           .map((p) => p.trim())
@@ -6346,10 +6660,7 @@ class HikerJsEngine {
           inSingleQuote = !inSingleQuote;
         } else if (ch == '"' && prev != r'\' && !inSingleQuote && !inBacktick) {
           inDoubleQuote = !inDoubleQuote;
-        } else if (ch == '`' &&
-            prev != r'\' &&
-            !inSingleQuote &&
-            !inDoubleQuote) {
+        } else if (ch == '`' && prev != r'\' && !inSingleQuote && !inDoubleQuote) {
           inBacktick = !inBacktick;
         } else if (!inSingleQuote && !inDoubleQuote && !inBacktick) {
           if (ch == '{') {
@@ -6390,8 +6701,7 @@ class HikerJsEngine {
     _htmlParser.clear();
     // 延迟安全释放底层的 Native C 指针，确保调用栈上的所有 C 函数完全退出，
     // 彻底杜绝执行中心跳重入引发的 Double Free 与 Use-After-Free 堆损坏 (0xC0000374 STATUS_HEAP_CORRUPTION)
-    return _disposal =
-        Future<void>.delayed(const Duration(milliseconds: 150), () {
+    return _disposal = Future<void>.delayed(const Duration(milliseconds: 150), () {
       try {
         jsRuntime.dispose();
       } catch (_) {}

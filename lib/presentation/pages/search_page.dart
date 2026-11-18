@@ -49,6 +49,19 @@ class SearchScope {
     }
   }
 
+  String get shortLabel {
+    switch (type) {
+      case SearchScopeType.all:
+        return '全网';
+      case SearchScopeType.group:
+        final g = groupName ?? '默认';
+        return g.length > 3 ? '${g.substring(0, 2)}..' : g;
+      case SearchScopeType.single:
+        final t = rule?.title ?? '单源';
+        return t.length > 3 ? '${t.substring(0, 2)}..' : t;
+    }
+  }
+
   IconData get icon {
     switch (type) {
       case SearchScopeType.all:
@@ -695,58 +708,84 @@ class _SearchPageState extends State<SearchPage> {
           ),
         ),
         actions: [
-          // 搜索范围与模式选择器 (全网聚合 / 整个分组 / 单个小程序)
+          // 整合式搜索与范围切换组合胶囊 (解决三者挤压，点击搜索直接执行，点击展开图标呼出选择器)
           Padding(
-            padding: const EdgeInsets.only(right: 8),
-            child: InkWell(
-              onTap: _showScopeSelectorDialog,
-              borderRadius: BorderRadius.circular(18),
-              child: Container(
-                height: 36,
-                padding: const EdgeInsets.symmetric(horizontal: 10),
-                decoration: BoxDecoration(
-                  color: isDark
-                      ? theme.colorScheme.surfaceVariant.withOpacity(0.4)
-                      : theme.colorScheme.surfaceVariant.withOpacity(0.7),
-                  borderRadius: BorderRadius.circular(18),
-                  border: Border.all(
-                    color: theme.colorScheme.primary.withOpacity(0.35),
-                    width: 1,
+            padding: const EdgeInsets.only(right: 12),
+            child: Container(
+              height: 36,
+              decoration: BoxDecoration(
+                color: theme.colorScheme.primary,
+                borderRadius: BorderRadius.circular(18),
+                boxShadow: [
+                  BoxShadow(
+                    color: theme.colorScheme.primary.withOpacity(0.22),
+                    blurRadius: 5,
+                    offset: const Offset(0, 1.5),
                   ),
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(_currentScope.icon, size: 15, color: theme.colorScheme.primary),
-                    const SizedBox(width: 4),
-                    Text(
-                      _currentScope.label,
-                      style: TextStyle(
-                        fontSize: 12.5,
-                        fontWeight: FontWeight.bold,
-                        color: theme.colorScheme.primary,
+                ],
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  // 1. 搜索触发区：点击执行搜索
+                  InkWell(
+                    onTap: () => _performSearch(_searchController.text),
+                    borderRadius: const BorderRadius.horizontal(left: Radius.circular(18)),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 11),
+                      child: Text(
+                        '搜索',
+                        style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.bold,
+                          color: theme.colorScheme.onPrimary,
+                        ),
                       ),
                     ),
-                    const SizedBox(width: 2),
-                    Icon(Icons.arrow_drop_down_rounded, size: 18, color: theme.colorScheme.primary),
-                  ],
-                ),
-              ),
-            ),
-          ),
+                  ),
 
-          // 搜索执行按钮
-          Padding(
-            padding: const EdgeInsets.only(right: 14),
-            child: FilledButton(
-              style: FilledButton.styleFrom(
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
-                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 0),
-                minimumSize: const Size(0, 36),
-                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  // 优雅细分割线
+                  Container(
+                    width: 1,
+                    height: 16,
+                    color: theme.colorScheme.onPrimary.withOpacity(0.28),
+                  ),
+
+                  // 2. 展开切换范围弹窗区：展示当前范围并触发选择弹窗
+                  InkWell(
+                    onTap: _showScopeSelectorDialog,
+                    borderRadius: const BorderRadius.horizontal(right: Radius.circular(18)),
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(7, 0, 8, 0),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            _currentScope.icon,
+                            size: 13,
+                            color: theme.colorScheme.onPrimary.withOpacity(0.9),
+                          ),
+                          const SizedBox(width: 3),
+                          Text(
+                            _currentScope.shortLabel,
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w600,
+                              color: theme.colorScheme.onPrimary,
+                            ),
+                          ),
+                          const SizedBox(width: 1),
+                          Icon(
+                            Icons.arrow_drop_down_rounded,
+                            size: 18,
+                            color: theme.colorScheme.onPrimary,
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
               ),
-              onPressed: () => _performSearch(_searchController.text),
-              child: const Text('搜索', style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold)),
             ),
           ),
         ],

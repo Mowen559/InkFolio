@@ -1,8 +1,8 @@
 ﻿import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:media_kit/media_kit.dart';
+import '../../domain/models/rule.dart';
 import '../database/app_database.dart';
-import '../router/hiker_action_parser.dart';
 import 'hiker_media_action.dart';
 import 'player_config.dart';
 
@@ -15,6 +15,8 @@ class AudioTrack {
   final String? coverUrl;
   final String? ruleTitle;
   final String? detailUrl;
+  final HikerRule? rule;
+  final Map<String, dynamic>? pageParams;
 
   const AudioTrack({
     required this.id,
@@ -24,6 +26,8 @@ class AudioTrack {
     this.coverUrl,
     this.ruleTitle,
     this.detailUrl,
+    this.rule,
+    this.pageParams,
   });
 
   Map<String, dynamic> toMap() {
@@ -51,6 +55,7 @@ class AudioService extends ChangeNotifier {
   static final AudioService instance = AudioService._internal();
   factory AudioService() => instance;
   AudioService._internal();
+  AudioService.withPlayer(Player player) : _player = player;
 
   Player? _player;
   bool _isInitialized = false;
@@ -59,6 +64,8 @@ class AudioService extends ChangeNotifier {
   List<AudioTrack> _playlist = [];
   int _currentIndex = -1;
   int _playRequest = 0;
+  int? _openedRequest;
+  Completer<void>? _cancelResolution;
 
   bool _isPlaying = false;
   bool _isBuffering = false;
@@ -93,7 +100,7 @@ class AudioService extends ChangeNotifier {
   /// 初始化底层 media_kit 独立音频播放引擎
   void init() {
     if (_isInitialized) return;
-    _player = Player(
+    _player ??= Player(
       configuration: buildDeepCloudPlayerConfiguration(
         title: 'DeepCloud Audio Engine',
         bufferSize: 32 * 1024 * 1024, // 32MB 缓存保障脱网平稳收听
@@ -148,31 +155,32 @@ class AudioService extends ChangeNotifier {
     }
 
     final request = ++_playRequest;
+    _cancelResolution?.complete();
+    final cancellation = _cancelResolution = Completer<void>();
     _currentTrack = track;
     _position = Duration.zero;
     _duration = Duration.zero;
     notifyListeners();
 
     try {
-      final resolved = await resolveHikerMediaAction(
+      final source = await resolveHikerAudioSource(
         track.url,
         ruleTitle: track.ruleTitle,
+        rule: track.rule,
         detailUrl: track.detailUrl,
+        position: _currentIndex,
+        pageParams: track.pageParams,
+        cancelled: cancellation.future,
       );
-      if (request != _playRequest || resolved == null) return;
-      final entries = HikerActionParser.parsePlaybackPayload(resolved);
-      final source = entries.isEmpty
-          ? HikerActionParser.extractUrlAndHeaders(resolved)
-          : HikerActionParser.extractUrlAndHeaders(
-              entries.first.url,
-              initialHeaders: entries.first.headers,
-            );
-      if (source.url.isEmpty) return;
+      if (request != _playRequest || source == null) return;
       await _player!.open(Media(source.url, httpHeaders: source.headers));
       if (request != _playRequest) return;
-      _recordHistory(track);
+      _openedRequest = request;
+      await _recordHistory(track);
     } catch (e) {
-      debugPrint('[AudioService] 播放音轨失败: $e');
+      if (request == _playRequest) debugPrint('[AudioService] 播放音轨失败: $e');
+    } finally {
+      if (identical(_cancelResolution, cancellation)) _cancelResolution = null;
     }
   }
 
@@ -187,6 +195,8 @@ class AudioService extends ChangeNotifier {
   /// 停止音频播放并清空当前轨道
   Future<void> stop() async {
     ++_playRequest;
+    _cancelResolution?.complete();
+    _cancelResolution = null;
     _currentTrack = null;
     notifyListeners();
     await _player?.stop();
@@ -282,7 +292,7 @@ class AudioService extends ChangeNotifier {
   }
 
   void _handleTrackCompleted() {
-    if (_currentTrack == null) return;
+    if (_currentTrack == null || _openedRequest != _playRequest) return;
     if (_loopMode == AudioLoopMode.single) {
       seek(Duration.zero);
       resume();
@@ -291,8 +301,8 @@ class AudioService extends ChangeNotifier {
     }
   }
 
-  void _recordHistory(AudioTrack track) {
-    AppDatabase.instance.addHistory(
+  Future<void> _recordHistory(AudioTrack track) {
+    return AppDatabase.instance.addHistory(
       ruleTitle: track.ruleTitle ?? '音频',
       seriesTitle: track.artist,
       episodeTitle: track.title,
@@ -305,6 +315,9 @@ class AudioService extends ChangeNotifier {
 
   @override
   void dispose() {
+    ++_playRequest;
+    _cancelResolution?.complete();
+    _cancelResolution = null;
     _sleepTimer?.cancel();
     for (final s in _subscriptions) {
       s.cancel();

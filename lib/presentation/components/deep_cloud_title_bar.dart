@@ -17,9 +17,15 @@ class DeepCloudTitleBar extends StatefulWidget implements PreferredSizeWidget {
   final VoidCallback? onSearchTap;
   final VoidCallback? onHistoryTap;
   final VoidCallback? onAccountTap;
+  final VoidCallback? onBrandTap;
+  final VoidCallback? onMenuTap;
+  final String? brandTooltip;
   final String? searchPlaceholder;
+  final String? title;
+  final VoidCallback? onBackTap;
   final bool showSearch;
   final bool showActions;
+  final bool showMenuButton;
 
   const DeepCloudTitleBar({
     super.key,
@@ -27,9 +33,15 @@ class DeepCloudTitleBar extends StatefulWidget implements PreferredSizeWidget {
     this.onSearchTap,
     this.onHistoryTap,
     this.onAccountTap,
+    this.onBrandTap,
+    this.onMenuTap,
+    this.brandTooltip,
     this.searchPlaceholder,
-    this.showSearch = false,
+    this.title,
+    this.onBackTap,
+    this.showSearch = true,
     this.showActions = false,
+    this.showMenuButton = true,
   });
 
   @override
@@ -108,17 +120,36 @@ class _DeepCloudTitleBarState extends State<DeepCloudTitleBar> {
                 return Row(
                   crossAxisAlignment: CrossAxisAlignment.center,
                   children: [
-                    // 1. 左侧区域: Mac 桌面端交通灯避让间距 + DeepCloud 精美品牌徽标
+                    // 1. 左侧区域: Mac 桌面端交通灯避让间距 + 返回按钮 / 三条杠负一屏呼出按钮 + DeepCloud 品牌徽标
                     if (isMacDesktop) const SizedBox(width: 76),
-                    _buildBrandLogo(context, isTv, isCompact || isUltraNarrow, hideText: isUltraNarrow),
+                    if (widget.onBackTap != null) ...[
+                      Padding(
+                        padding: EdgeInsets.only(left: isCompact ? 6 : 10),
+                        child: _buildBackButton(context, isTv, isCompact),
+                      ),
+                      SizedBox(width: isCompact ? 2 : 4),
+                    ] else if (widget.showMenuButton) ...[
+                      Padding(
+                        padding: EdgeInsets.only(left: isCompact ? 6 : 10),
+                        child: _buildMenuButton(context, isTv, isCompact),
+                      ),
+                      SizedBox(width: isCompact ? 2 : 4),
+                    ],
+                    _buildBrandLogo(context, isTv, isCompact || isUltraNarrow, hideText: isCompact || isUltraNarrow),
 
-                    // 2. 中间区域: 纯净可拖拽窗口区域 (默认移除胶囊搜索框，仅在显式开启时呈现)
+                    // 2. 中间区域: 全局固定搜索栏 (仅主页开启) / 页面文本标题
                     if (widget.showSearch && !isUltraNarrow) ...[
-                      SizedBox(width: isCompact ? 4 : 12),
+                      SizedBox(width: isCompact ? 4 : 10),
                       Expanded(
                         child: _buildCenterSearchBar(context, isTv, isCompact),
                       ),
-                      SizedBox(width: isCompact ? 4 : 12),
+                      SizedBox(width: isCompact ? 4 : 10),
+                    ] else if (widget.title != null && !isUltraNarrow) ...[
+                      SizedBox(width: isCompact ? 8 : 12),
+                      Expanded(
+                        child: _buildTitleText(context, widget.title!, isCompact),
+                      ),
+                      SizedBox(width: isCompact ? 8 : 12),
                     ] else
                       const Expanded(child: SizedBox.shrink()),
 
@@ -148,6 +179,118 @@ class _DeepCloudTitleBarState extends State<DeepCloudTitleBar> {
               },
             ),
           ),
+        ),
+      ),
+    );
+  }
+
+  /// 构建返回上一级操作按钮 (支持 TV 遥控器焦点与触控)
+  Widget _buildBackButton(BuildContext context, bool isTv, bool isCompact) {
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+
+    final btn = Container(
+      width: isCompact ? 32 : 36,
+      height: isCompact ? 32 : 36,
+      alignment: Alignment.center,
+      decoration: BoxDecoration(
+        color: isDark ? Colors.white.withOpacity(0.08) : Colors.black.withOpacity(0.05),
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(
+          color: isDark ? Colors.white.withOpacity(0.12) : Colors.black.withOpacity(0.06),
+          width: 0.8,
+        ),
+      ),
+      child: Icon(
+        Icons.arrow_back_ios_new_rounded,
+        size: isCompact ? 16 : 18,
+        color: theme.colorScheme.onSurface,
+      ),
+    );
+
+    if (isTv) {
+      return TvFocusable(
+        onTap: widget.onBackTap,
+        borderRadius: BorderRadius.circular(8),
+        scaleMultiplier: 1.15,
+        child: btn,
+      );
+    }
+
+    return Tooltip(
+      message: '返回上一级',
+      child: Material(
+        color: Colors.transparent,
+        borderRadius: BorderRadius.circular(8),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(8),
+          onTap: widget.onBackTap,
+          child: btn,
+        ),
+      ),
+    );
+  }
+
+  /// 构建页面标题文本 (居中/左靠齐单行截断)
+  Widget _buildTitleText(BuildContext context, String title, bool isCompact) {
+    final theme = Theme.of(context);
+    return Text(
+      title,
+      style: TextStyle(
+        fontSize: isCompact ? 14.5 : 15.5,
+        fontWeight: FontWeight.w600,
+        color: theme.colorScheme.onSurface,
+        letterSpacing: 0.2,
+      ),
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+    );
+  }
+
+  /// 构建三条杠负一屏唤起操作按钮 (TV 遥控器与移动端/PC 通用支持)
+  Widget _buildMenuButton(BuildContext context, bool isTv, bool isCompact) {
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+
+    final btn = Container(
+      width: isCompact ? 32 : 36,
+      height: isCompact ? 32 : 36,
+      alignment: Alignment.center,
+      decoration: BoxDecoration(
+        color: isDark ? Colors.white.withOpacity(0.08) : Colors.black.withOpacity(0.05),
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(
+          color: isDark ? Colors.white.withOpacity(0.12) : Colors.black.withOpacity(0.06),
+          width: 0.8,
+        ),
+      ),
+      child: Icon(
+        Icons.menu_rounded,
+        size: isCompact ? 18 : 21,
+        color: theme.colorScheme.primary,
+      ),
+    );
+
+    final tapHandler = widget.onMenuTap ?? widget.onBrandTap;
+
+    if (isTv) {
+      return TvFocusable(
+        onTap: tapHandler,
+        borderRadius: BorderRadius.circular(8),
+        scaleMultiplier: 1.15,
+        child: btn,
+      );
+    }
+
+    return Tooltip(
+      message: widget.brandTooltip ?? '负一屏 · 小程序列表',
+      child: Material(
+        color: Colors.transparent,
+        borderRadius: BorderRadius.circular(8),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(8),
+          onTap: tapHandler,
+          child: btn,
         ),
       ),
     );
@@ -217,18 +360,29 @@ class _DeepCloudTitleBarState extends State<DeepCloudTitleBar> {
 
     if (isTv) {
       return TvFocusable(
-        onTap: () => Navigator.of(context).pushNamedAndRemoveUntil('/home', (_) => false),
+        onTap: widget.onBrandTap ?? () => Navigator.of(context).pushNamedAndRemoveUntil('/home', (_) => false),
         borderRadius: BorderRadius.circular(8),
         child: logoWidget,
       );
     }
-    return logoWidget;
+    return Tooltip(
+      message: widget.brandTooltip ?? '负一屏 · 规则与小程序列表',
+      child: Material(
+        color: Colors.transparent,
+        borderRadius: BorderRadius.circular(8),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(8),
+          onTap: widget.onBrandTap,
+          child: logoWidget,
+        ),
+      ),
+    );
   }
 
   /// 构建中间流媒体级半透明胶囊搜索框
   Widget _buildCenterSearchBar(BuildContext context, bool isTv, bool isCompact) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final placeholder = widget.searchPlaceholder ?? '搜索影片、番剧、资源、演员...';
+    final placeholder = widget.searchPlaceholder ?? '搜索小程序、影片、全网资源...';
 
     final searchBox = Container(
       height: 32,
