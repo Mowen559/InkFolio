@@ -41,3 +41,9 @@
 - [x] 6.6 抽取 `PlayerSettingsSheets`，封装弹幕偏好与小屏幕播放高级设置底板
 - [x] 6.7 瘦身 `PlayerPage` 顶层，行数从 3299 行收敛至 1785 行，运行全量测试确保功能无损
 
+## 任务 7: 影视详情页与选集缓存解耦 (`lib/presentation/pages/detail/`)
+- [x] 7.1 抽取 `DetailBatchDownloadSheet`，封装批量选集缓存底部抽屉、正反全选与后台下载队列触发
+- [x] 7.2 抽取 `DetailHeroHeader`，封装封面大图、标题标签、简介展开收起与收藏/分享操作栏
+- [x] 7.3 抽取 `DetailEpisodeGrid`，封装选集分组、多线路秒播聚合标签、正倒序与剧集卡片网格
+- [x] 7.4 瘦身 `DetailPage` 顶层，行数从 1545 行收敛至 1025 行，运行测试确保 100% 绿灯无损
+

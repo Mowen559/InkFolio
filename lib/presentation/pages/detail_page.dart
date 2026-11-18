@@ -12,19 +12,19 @@ import '../../core/router/hiker_action_parser.dart';
 import '../../core/router/hiker_media_router.dart';
 import '../../core/database/app_database.dart';
 import '../../core/device/device_profile.dart';
-import '../../core/download/download_service.dart';
 import '../../core/player/audio_service.dart';
 import '../components/col_type_resolver.dart';
-import '../components/hiker_image.dart';
 import '../components/hiker_rich_text.dart';
 import '../components/hiker_embedded_webview.dart';
 import '../../core/browser/hiker_browser_service.dart';
-import '../components/tv_focusable_card.dart';
 import 'downloads_page.dart';
 import 'novel_reader_page.dart';
 import 'comic_reader_page.dart';
 import 'dart:convert';
 import 'txt_reader_page.dart';
+import 'detail/detail_batch_download_sheet.dart';
+import 'detail/detail_hero_header.dart';
+import 'detail/detail_episode_grid.dart';
 
 /// 移动端沉浸式影视二级详情页 (选集矩阵 + 收藏夹 + 换线切换)
 class DetailPage extends StatefulWidget {
@@ -659,216 +659,11 @@ class _DetailPageState extends State<DetailPage> {
   }
 
   void _openBatchDownloadSheet() {
-    if (_episodes.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('暂无可缓存的选集资源')),
-      );
-      return;
-    }
-
-    final selectedIndices = <int>{};
-
-    showModalBottomSheet(
+    DetailBatchDownloadSheet.show(
       context: context,
-      isScrollControlled: true,
-      backgroundColor: Theme.of(context).colorScheme.surface,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-      ),
-      builder: (ctx) {
-        return StatefulBuilder(
-          builder: (sheetContext, setModalState) {
-            final isAllSelected = selectedIndices.length == _episodes.length;
-
-            return SafeArea(
-              child: Container(
-                constraints: BoxConstraints(
-                  maxHeight: MediaQuery.of(context).size.height * 0.75,
-                ),
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    // 顶栏拖动指示条
-                    Center(
-                      child: Container(
-                        width: 40,
-                        height: 4,
-                        decoration: BoxDecoration(
-                          color: Colors.grey.withOpacity(0.3),
-                          borderRadius: BorderRadius.circular(2),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        Text(
-                          '离线缓存选集 (已选 ${selectedIndices.length} 集)',
-                          style: const TextStyle(
-                            fontSize: 17,
-                            fontWeight: FontWeight.bold,
-                          ),
-                        ),
-                        TextButton(
-                          onPressed: () {
-                            setModalState(() {
-                              if (isAllSelected) {
-                                selectedIndices.clear();
-                              } else {
-                                selectedIndices.addAll(
-                                  List.generate(_episodes.length, (i) => i),
-                                );
-                              }
-                            });
-                          },
-                          child: Text(isAllSelected ? '取消全选' : '全选'),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 12),
-                    Expanded(
-                      child: GridView.builder(
-                        itemCount: _episodes.length,
-                        gridDelegate:
-                            const SliverGridDelegateWithFixedCrossAxisCount(
-                          crossAxisCount: 4,
-                          mainAxisSpacing: 10,
-                          crossAxisSpacing: 10,
-                          childAspectRatio: 2.2,
-                        ),
-                        itemBuilder: (gridCtx, idx) {
-                          final ep = _episodes[idx];
-                          final isSelected = selectedIndices.contains(idx);
-
-                          return InkWell(
-                            borderRadius: BorderRadius.circular(10),
-                            onTap: () {
-                              setModalState(() {
-                                if (isSelected) {
-                                  selectedIndices.remove(idx);
-                                } else {
-                                  selectedIndices.add(idx);
-                                }
-                              });
-                            },
-                            child: AnimatedContainer(
-                              duration: const Duration(milliseconds: 180),
-                              alignment: Alignment.center,
-                              decoration: BoxDecoration(
-                                color: isSelected
-                                    ? Theme.of(context).colorScheme.primary
-                                    : Theme.of(context)
-                                        .colorScheme
-                                        .surfaceVariant
-                                        .withOpacity(0.5),
-                                borderRadius: BorderRadius.circular(10),
-                                border: Border.all(
-                                  color: isSelected
-                                      ? Theme.of(context).colorScheme.primary
-                                      : Theme.of(context)
-                                          .dividerColor
-                                          .withOpacity(0.2),
-                                ),
-                              ),
-                              child: Text(
-                                HikerRichText.getPlainText(
-                                    ep['title'] ?? '${idx + 1}'),
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  fontSize: 13,
-                                  fontWeight: FontWeight.w600,
-                                  color: isSelected
-                                      ? Colors.white
-                                      : Theme.of(context)
-                                          .textTheme
-                                          .bodyMedium
-                                          ?.color,
-                                ),
-                              ),
-                            ),
-                          );
-                        },
-                      ),
-                    ),
-                    const SizedBox(height: 16),
-                    SizedBox(
-                      width: double.infinity,
-                      child: FilledButton(
-                        style: FilledButton.styleFrom(
-                          padding: const EdgeInsets.symmetric(vertical: 14),
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(12),
-                          ),
-                        ),
-                        onPressed: selectedIndices.isEmpty
-                            ? null
-                            : () async {
-                                final selectedList = selectedIndices.toList()
-                                  ..sort();
-                                Navigator.of(ctx).pop();
-
-                                for (final idx in selectedList) {
-                                  final ep = _episodes[idx];
-                                  final epTitle = ep['title'] ?? '第${idx + 1}集';
-                                  final epUrl = ep['url'] ?? '';
-                                  final taskId =
-                                      '${widget.rule.title}_${widget.item.title}_$epTitle'
-                                          .replaceAll(
-                                              RegExp(r'[\\/:*?"<>| ]'), '_');
-
-                                  await DownloadService.instance.enqueueTask(
-                                    id: taskId,
-                                    ruleTitle: widget.rule.title,
-                                    seriesTitle: widget.item.title,
-                                    episodeTitle: epTitle,
-                                    videoUrl: epUrl,
-                                  );
-                                }
-
-                                if (mounted) {
-                                  ScaffoldMessenger.of(context).showSnackBar(
-                                    SnackBar(
-                                      content: Text(
-                                        '已将 ${selectedList.length} 个选集添加至离线下载队列',
-                                      ),
-                                      action: SnackBarAction(
-                                        label: '查看队列',
-                                        onPressed: () {
-                                          Navigator.of(context).push(
-                                            MaterialPageRoute(
-                                              builder: (_) =>
-                                                  const DownloadsPage(),
-                                            ),
-                                          );
-                                        },
-                                      ),
-                                    ),
-                                  );
-                                }
-                              },
-                        child: Text(
-                          selectedIndices.isEmpty
-                              ? '请选择需要缓存的剧集'
-                              : '开始下载 (${selectedIndices.length} 集)',
-                          style: const TextStyle(
-                            fontSize: 15,
-                            fontWeight: FontWeight.bold,
-                          ),
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            );
-          },
-        );
-      },
+      episodes: _episodes,
+      ruleTitle: widget.rule.title,
+      seriesTitle: widget.item.title,
     );
   }
 
@@ -1022,8 +817,6 @@ class _DetailPageState extends State<DetailPage> {
   }
 
   Widget _buildDetailContent(BuildContext context) {
-    final theme = Theme.of(context);
-
     // 网页型子页面/二级页面对齐：若返回单条 x5_webview_single 或声明 float，直接以沉浸式内嵌容器渲染
     final isSingleWebview = _detailItems.length == 1 &&
         _detailItems.first.colType == ArticleColType.x5WebviewSingle;
@@ -1057,13 +850,9 @@ class _DetailPageState extends State<DetailPage> {
     }
 
     final isExpanded = DeviceProfile.isExpanded(context);
-    final isMedium = DeviceProfile.isMedium(context);
     final isTv = DeviceProfile.isTv(context);
-    final epCrossCount = isTv ? 6 : (isExpanded ? 6 : (isMedium ? 5 : 3));
 
     if (_isSeriesDetailMode) {
-      final displayedEpisodes =
-          _isEpisodesReversed ? _episodes.reversed.toList() : _episodes;
       return Center(
         child: ConstrainedBox(
           constraints: BoxConstraints(
@@ -1077,212 +866,29 @@ class _DetailPageState extends State<DetailPage> {
               const SizedBox(height: 20),
 
               // 2. 选集矩阵 (如果解析出剧集)
-              if (_episodes.isNotEmpty) ...[
-                Row(
-                  children: [
-                    Icon(
-                      _isNovel
-                          ? Icons.menu_book
-                          : (_isComic
-                              ? Icons.auto_stories
-                              : (_isAudio
-                                  ? Icons.queue_music
-                                  : Icons.playlist_play)),
-                      color: theme.colorScheme.primary,
-                      size: 22,
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Row(
-                        children: [
-                          Flexible(
-                            child: Text(
-                              _isNovel
-                                  ? '章节目录 (共 ${_episodes.length} 章)'
-                                  : (_isComic
-                                      ? '选集话数 (共 ${_episodes.length} 话)'
-                                      : (_isAudio
-                                          ? '曲目列表 (共 ${_episodes.length} 首)'
-                                          : '选集播放 (共 ${_episodes.length} 集)')),
-                              style: const TextStyle(
-                                  fontSize: 16.5, fontWeight: FontWeight.bold),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                          ),
-                          if (_maxLineCount > 1) ...[
-                            const SizedBox(width: 8),
-                            Container(
-                              padding: const EdgeInsets.symmetric(
-                                  horizontal: 7, vertical: 2),
-                              decoration: BoxDecoration(
-                                color:
-                                    theme.colorScheme.primary.withOpacity(0.12),
-                                borderRadius: BorderRadius.circular(6),
-                                border: Border.all(
-                                  color: theme.colorScheme.primary
-                                      .withOpacity(0.3),
-                                  width: 0.8,
-                                ),
-                              ),
-                              child: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Icon(Icons.bolt,
-                                      size: 13,
-                                      color: theme.colorScheme.primary),
-                                  const SizedBox(width: 2),
-                                  Text(
-                                    '已聚合 $_maxLineCount 条线路 (秒播)',
-                                    style: TextStyle(
-                                      fontSize: 11,
-                                      fontWeight: FontWeight.bold,
-                                      color: theme.colorScheme.primary,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ],
-                        ],
-                      ),
-                    ),
-                    TextButton.icon(
-                      style: TextButton.styleFrom(
-                        visualDensity: VisualDensity.compact,
-                        padding: const EdgeInsets.symmetric(horizontal: 8),
-                      ),
-                      icon: Icon(
-                        _isEpisodesReversed
-                            ? Icons.arrow_upward_rounded
-                            : Icons.arrow_downward_rounded,
-                        size: 16,
-                      ),
-                      label: Text(_isEpisodesReversed ? '倒序' : '正序',
-                          style: const TextStyle(fontSize: 12.5)),
-                      onPressed: () => setState(
-                          () => _isEpisodesReversed = !_isEpisodesReversed),
-                    ),
-                    TextButton.icon(
-                      style: TextButton.styleFrom(
-                        visualDensity: VisualDensity.compact,
-                        padding: const EdgeInsets.symmetric(horizontal: 8),
-                      ),
-                      icon: const Icon(Icons.download_rounded, size: 17),
-                      label: const Text('缓存', style: TextStyle(fontSize: 12.5)),
-                      onPressed: _openBatchDownloadSheet,
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 12),
-                GridView.builder(
-                  shrinkWrap: true,
-                  physics: const NeverScrollableScrollPhysics(),
-                  gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                    crossAxisCount: epCrossCount,
-                    mainAxisSpacing: 10,
-                    crossAxisSpacing: 10,
-                    childAspectRatio: 2.35,
-                  ),
-                  itemCount: displayedEpisodes.length,
-                  itemBuilder: (ctx, idx) {
-                    final ep = displayedEpisodes[idx];
-                    final realIndex = _isEpisodesReversed
-                        ? (_episodes.length - 1 - idx)
-                        : idx;
-                    final epTitle = ep['title'] ?? '${realIndex + 1}';
-                    final cleanTitle = HikerRichText.getPlainText(epTitle);
-                    final isHighlighted = HikerRichText.isHighlighted(epTitle);
-                    final isOpening =
-                        _isOpeningMedia && _openingEpisodeIndex == realIndex;
-
-                    return TvFocusable(
-                      key: ValueKey('hiker-detail-episode-$realIndex'),
-                      onTap: _isOpeningMedia
-                          ? null
-                          : () => _navigateToMedia(
-                                url: ep['url']!,
-                                title:
-                                    '${HikerRichText.getPlainText(widget.item.title)} - $cleanTitle',
-                                index: realIndex,
-                              ),
-                      child: AnimatedContainer(
-                        duration: const Duration(milliseconds: 180),
-                        alignment: Alignment.center,
-                        padding: const EdgeInsets.symmetric(horizontal: 6),
-                        decoration: BoxDecoration(
-                          color: isOpening
-                              ? theme.colorScheme.primary
-                              : (isHighlighted
-                                  ? theme.colorScheme.primary
-                                  : theme.colorScheme.primaryContainer
-                                      .withOpacity(0.5)),
-                          borderRadius: BorderRadius.circular(10),
-                          border: Border.all(
-                            color: isOpening
-                                ? theme.colorScheme.primary
-                                : (isHighlighted
-                                    ? theme.colorScheme.primary
-                                    : theme.colorScheme.primary
-                                        .withOpacity(0.2)),
-                            width: isOpening ? 1.5 : 1.0,
-                          ),
-                          boxShadow: isOpening
-                              ? [
-                                  BoxShadow(
-                                    color: theme.colorScheme.primary
-                                        .withOpacity(0.4),
-                                    blurRadius: 8,
-                                  ),
-                                ]
-                              : null,
-                        ),
-                        child: isOpening
-                            ? Row(
-                                mainAxisAlignment: MainAxisAlignment.center,
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  const SizedBox(
-                                    width: 12,
-                                    height: 12,
-                                    child: CircularProgressIndicator(
-                                      strokeWidth: 2,
-                                      color: Colors.white,
-                                    ),
-                                  ),
-                                  const SizedBox(width: 5),
-                                  Flexible(
-                                    child: Text(
-                                      cleanTitle,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: const TextStyle(
-                                        fontSize: 12,
-                                        fontWeight: FontWeight.bold,
-                                        color: Colors.white,
-                                      ),
-                                    ),
-                                  ),
-                                ],
-                              )
-                            : Text(
-                                cleanTitle,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  fontSize: 13,
-                                  fontWeight: FontWeight.w600,
-                                  color: isHighlighted
-                                      ? Colors.white
-                                      : theme.colorScheme.primary,
-                                ),
-                              ),
-                      ),
-                    );
-                  },
-                ),
-                const Divider(height: 36),
-              ],
+              DetailEpisodeGrid(
+                episodes: _episodes,
+                isEpisodesReversed: _isEpisodesReversed,
+                maxLineCount: _maxLineCount,
+                isNovel: _isNovel,
+                isComic: _isComic,
+                isAudio: _isAudio,
+                isOpeningMedia: _isOpeningMedia,
+                openingEpisodeIndex: _openingEpisodeIndex,
+                onToggleReversed: () => setState(
+                    () => _isEpisodesReversed = !_isEpisodesReversed),
+                onOpenBatchDownload: _openBatchDownloadSheet,
+                onSelectEpisode: (ep, realIndex) {
+                  final cleanTitle =
+                      HikerRichText.getPlainText(ep['title'] ?? '${realIndex + 1}');
+                  _navigateToMedia(
+                    url: ep['url']!,
+                    title:
+                        '${HikerRichText.getPlainText(widget.item.title)} - $cleanTitle',
+                    index: realIndex,
+                  );
+                },
+              ),
 
               // 3. 其它相关推荐与动态项 (严格遵循 60 栅格流体排版，杜绝单列粗暴拉伸)
               Builder(
@@ -1404,142 +1010,18 @@ class _DetailPageState extends State<DetailPage> {
   }
 
   Widget _buildHeroHeader(BuildContext context) {
-    final theme = Theme.of(context);
-
-    return Container(
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: theme.colorScheme.surfaceVariant.withOpacity(0.4),
-        borderRadius: BorderRadius.circular(18),
-      ),
-      child: Column(
-        children: [
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              // 封面图
-              ClipRRect(
-                borderRadius: BorderRadius.circular(12),
-                child: SizedBox(
-                  width: 105,
-                  height: 145,
-                  child: HikerImage(
-                    imageUrl: widget.item.img,
-                    fit: BoxFit.cover,
-                  ),
-                ),
-              ),
-              const SizedBox(width: 16),
-              // 标题、来源与简介
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    HikerRichText(
-                      text: widget.item.title,
-                      style: const TextStyle(
-                          fontSize: 18, fontWeight: FontWeight.bold),
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                    const SizedBox(height: 6),
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 8, vertical: 2),
-                      decoration: BoxDecoration(
-                        color: theme.colorScheme.primaryContainer,
-                        borderRadius: BorderRadius.circular(6),
-                      ),
-                      child: Text(
-                        widget.rule.title,
-                        style: TextStyle(
-                            fontSize: 11, color: theme.colorScheme.primary),
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    if (widget.item.desc != null &&
-                        widget.item.desc!.isNotEmpty)
-                      HikerRichText(
-                        text: widget.item.desc!,
-                        style: TextStyle(fontSize: 12, color: theme.hintColor),
-                        maxLines: 4,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 16),
-          // 播放主行动按钮行
-          Row(
-            children: [
-              Expanded(
-                child: TvFocusable(
-                  onTap: _isOpeningMedia ? null : _playFirstEpisode,
-                  child: FilledButton.icon(
-                    style: FilledButton.styleFrom(
-                      padding: const EdgeInsets.symmetric(vertical: 12),
-                    ),
-                    icon: _isOpeningMedia && _openingEpisodeIndex == 0
-                        ? const SizedBox(
-                            width: 16,
-                            height: 16,
-                            child: CircularProgressIndicator(
-                              strokeWidth: 2,
-                              color: Colors.white,
-                            ),
-                          )
-                        : Icon(
-                            _isNovel
-                                ? Icons.menu_book
-                                : (_isComic
-                                    ? Icons.auto_stories
-                                    : (_isAudio
-                                        ? Icons.headphones
-                                        : Icons.play_arrow)),
-                          ),
-                    label: Text(
-                      _isOpeningMedia && _openingEpisodeIndex == 0
-                          ? '正在解析起播...'
-                          : (_isNovel
-                              ? (_episodes.isNotEmpty ? '立即阅读 第一章' : '立即开始阅读')
-                              : (_isComic
-                                  ? (_episodes.isNotEmpty
-                                      ? '立即阅览 第一话'
-                                      : '立即开始阅览')
-                                  : (_isAudio
-                                      ? (_episodes.isNotEmpty
-                                          ? '立即收听 第一集'
-                                          : '立即开始收听')
-                                      : (_episodes.isNotEmpty
-                                          ? '立即播放 第一集'
-                                          : '立即开始播放')))),
-                    ),
-                    onPressed: _isOpeningMedia ? null : _playFirstEpisode,
-                  ),
-                ),
-              ),
-              const SizedBox(width: 12),
-              TvFocusable(
-                onTap: _toggleFavorite,
-                child: OutlinedButton.icon(
-                  style: OutlinedButton.styleFrom(
-                    padding: const EdgeInsets.symmetric(
-                        vertical: 12, horizontal: 16),
-                  ),
-                  icon: Icon(
-                    _isFavorite ? Icons.favorite : Icons.favorite_border,
-                    color: _isFavorite ? Colors.red : null,
-                  ),
-                  label: Text(_isFavorite ? '已收藏' : '收藏'),
-                  onPressed: _toggleFavorite,
-                ),
-              ),
-            ],
-          ),
-        ],
-      ),
+    return DetailHeroHeader(
+      item: widget.item,
+      rule: widget.rule,
+      isFavorite: _isFavorite,
+      isNovel: _isNovel,
+      isComic: _isComic,
+      isAudio: _isAudio,
+      isOpeningMedia: _isOpeningMedia,
+      openingEpisodeIndex: _openingEpisodeIndex,
+      episodes: _episodes,
+      onToggleFavorite: _toggleFavorite,
+      onPlayFirstEpisode: _playFirstEpisode,
     );
   }
 }
