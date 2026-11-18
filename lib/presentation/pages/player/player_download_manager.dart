@@ -115,3 +115,155 @@ class PlayerDownloadManager {
     return successCount;
   }
 }
+
+/// 播放器选集抽屉与批量下载交互状态控制器
+class PlayerEpisodeStateController {
+  static const int episodePageSize = 50;
+
+  final String seriesTitle;
+  final String? ruleTitle;
+  final List<Map<String, String>>? episodes;
+  final String defaultVideoUrl;
+  final int Function() currentEpIndexProvider;
+  final String? Function() resolvedPlayUrlProvider;
+  final void Function(VoidCallback fn) setState;
+  final void Function(String text, IconData? icon) showOsd;
+  final VoidCallback cancelHideTimer;
+
+  bool showEpisodeDrawer = false;
+  bool isEpisodesReversed = false;
+  int episodeRangeIndex = 0;
+  bool isBatchDownloadMode = false;
+  final Set<int> selectedDownloadIndices = {};
+  Map<String, String> downloadStatusMap = {};
+  bool isEnqueueingBatch = false;
+
+  PlayerEpisodeStateController({
+    required this.seriesTitle,
+    required this.ruleTitle,
+    required this.episodes,
+    required this.defaultVideoUrl,
+    required this.currentEpIndexProvider,
+    required this.resolvedPlayUrlProvider,
+    required this.setState,
+    required this.showOsd,
+    required this.cancelHideTimer,
+  });
+
+  int rangeIndexForEpisode(int epIndex, int totalCount, bool reversed) {
+    if (totalCount <= episodePageSize) return 0;
+    final displayPos = reversed ? (totalCount - 1 - epIndex) : epIndex;
+    return (displayPos ~/ episodePageSize).clamp(0, (totalCount - 1) ~/ episodePageSize);
+  }
+
+  void openDrawer() {
+    final total = episodes?.length ?? 0;
+    setState(() {
+      showEpisodeDrawer = true;
+      isBatchDownloadMode = false;
+      episodeRangeIndex = rangeIndexForEpisode(currentEpIndexProvider(), total, isEpisodesReversed);
+    });
+    cancelHideTimer();
+    loadExistingDownloadTasks();
+  }
+
+  void closeDrawer() {
+    setState(() {
+      showEpisodeDrawer = false;
+      isBatchDownloadMode = false;
+    });
+  }
+
+  void toggleReversed() {
+    final total = episodes?.length ?? 0;
+    setState(() {
+      isEpisodesReversed = !isEpisodesReversed;
+      episodeRangeIndex = rangeIndexForEpisode(currentEpIndexProvider(), total, isEpisodesReversed);
+    });
+  }
+
+  Future<void> loadExistingDownloadTasks() async {
+    final map = await PlayerDownloadManager.loadExistingDownloadTasks(seriesTitle);
+    setState(() => downloadStatusMap = map);
+  }
+
+  void enterBatchDownloadMode() {
+    final total = episodes?.length ?? 0;
+    if (total == 0) return;
+    final curIdx = currentEpIndexProvider();
+    setState(() {
+      showEpisodeDrawer = true;
+      isBatchDownloadMode = true;
+      episodeRangeIndex = rangeIndexForEpisode(curIdx, total, isEpisodesReversed);
+      selectedDownloadIndices
+        ..clear()
+        ..add(curIdx);
+    });
+    cancelHideTimer();
+    loadExistingDownloadTasks();
+  }
+
+  void toggleSelectAll() {
+    final total = episodes?.length ?? 0;
+    if (total == 0) return;
+    setState(() {
+      if (selectedDownloadIndices.length == total) {
+        selectedDownloadIndices.clear();
+      } else {
+        selectedDownloadIndices
+          ..clear()
+          ..addAll(List.generate(total, (i) => i));
+      }
+    });
+  }
+
+  void toggleItem(int index) {
+    setState(() {
+      if (selectedDownloadIndices.contains(index)) {
+        selectedDownloadIndices.remove(index);
+      } else {
+        selectedDownloadIndices.add(index);
+      }
+    });
+  }
+
+  void handleDownloadAction() {
+    if (episodes != null && episodes!.length > 1) {
+      enterBatchDownloadMode();
+    } else {
+      PlayerDownloadManager.downloadEpisodeAtIndex(
+        epIndex: currentEpIndexProvider(),
+        seriesTitle: seriesTitle,
+        ruleTitle: ruleTitle,
+        episodes: episodes,
+        defaultVideoUrl: defaultVideoUrl,
+        resolvedPlayUrl: resolvedPlayUrlProvider(),
+        currentEpIndex: currentEpIndexProvider(),
+        showOsd: showOsd,
+      );
+    }
+  }
+
+  Future<void> startBatchDownload() async {
+    if (selectedDownloadIndices.isEmpty) return;
+    setState(() => isEnqueueingBatch = true);
+
+    final successCount = await PlayerDownloadManager.startBatchDownload(
+      selectedIndices: selectedDownloadIndices,
+      seriesTitle: seriesTitle,
+      ruleTitle: ruleTitle,
+      episodes: episodes,
+      defaultVideoUrl: defaultVideoUrl,
+      resolvedPlayUrl: resolvedPlayUrlProvider(),
+      currentEpIndex: currentEpIndexProvider(),
+      showOsd: showOsd,
+    );
+
+    setState(() {
+      isEnqueueingBatch = false;
+      isBatchDownloadMode = false;
+    });
+    showOsd('已添加 $successCount 个视频至后台下载队列', Icons.download_done_rounded);
+    loadExistingDownloadTasks();
+  }
+}

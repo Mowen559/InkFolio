@@ -104,6 +104,13 @@
 - [x] 16.2 抽取 `DetailRuleLoader` (`lib/presentation/pages/detail/detail_rule_loader.dart`)，封装二级规则链执行、选集聚类收敛与历史续播自愈
 - [x] 16.3 瘦身 `DetailPage` 顶层，行数从 1,027 行收敛至 513 行，测试验证 100% 绿灯无损
 
+## 任务 17: 播放器媒体流解析、事件协调与窗口系统二期解耦 (`lib/presentation/pages/player/`)
+- [x] 17.1 抽取 `PlayerSourceResolver` (`lib/presentation/pages/player/player_source_resolver.dart`)，封装多线路测速、M3U8 清晰度探测、断点起播与切轨逻辑
+- [x] 17.2 抽取 `PlayerStreamCoordinator` (`lib/presentation/pages/player/player_stream_coordinator.dart`)，封装底层 7 条媒体流监听、防冲刷守卫与异常自愈退避
+- [x] 17.3 抽取 `PlayerWindowController` (`lib/presentation/pages/player/player_window_controller.dart`)，封装跨平台全屏、亮度、屏幕方向、画中画移交与退出足迹上报
+- [x] 17.4 深度瘦身 `PlayerPage` 顶层（1,475 行 → 915 行，累计降幅 48.7%），彻底清零全库千行文件，25 项播放器全链路测试 100% 绿灯无损
+
+
 
 
 
