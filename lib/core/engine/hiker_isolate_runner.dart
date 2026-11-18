@@ -12,6 +12,7 @@ import '../../domain/models/rule_item.dart';
 import '../browser/hiker_browser_service.dart';
 import '../database/app_database.dart';
 import '../market/rule_key_vault_service.dart';
+import '../network/hybrid_cookie_bridge.dart';
 import 'bridge/engine_filesystem_bridge.dart';
 import 'hiker_network_bridge.dart';
 import 'hiker_ui_actions.dart';
@@ -156,6 +157,7 @@ class HikerIsolateRunner {
     _messages = messages;
     _ready.future.ignore();
     final effectiveFilesDir = ruleFilesDirectory ?? EngineFileSystemBridge.persistentRootDirectory;
+    final effectiveCookieDir = HybridCookieBridge.persistentCookieDirectory;
     try {
       await Isolate.spawn(
         _runHikerSession,
@@ -166,6 +168,7 @@ class HikerIsolateRunner {
           replies.path,
           RuleKeyVaultService.instance.snapshot,
           effectiveFilesDir,
+          effectiveCookieDir,
         ),
         debugName: 'hiker:${rule.title}',
         onError: messages.sendPort,
@@ -440,9 +443,14 @@ Future<void> _runHikerSession(
     String,
     RuleVaultSnapshot,
     String?,
+    String?,
   ) context,
 ) async {
-  final (output, rule, assets, replyPath, vault, filesDirectory) = context;
+  final (output, rule, assets, replyPath, vault, filesDirectory, cookieDirectory) = context;
+  HybridCookieBridge.isWorkerIsolate = true;
+  if (cookieDirectory != null && cookieDirectory.isNotEmpty) {
+    HybridCookieBridge.persistentCookieDirectory = cookieDirectory;
+  }
   RuleKeyVaultService.instance.loadSnapshot(vault);
   final commands = ReceivePort();
   var hostId = 0;

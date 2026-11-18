@@ -15,6 +15,9 @@ class HybridCookieBridge {
 
   final Map<String, String> _domainCookies = {};
 
+  /// 标记当前是否运行在后台 Worker Isolate（后台 Isolate 无 Flutter Platform Channel，禁止触碰 sqflite/WebView）
+  static bool isWorkerIsolate = false;
+
   /// 持久化 CookieJar 目录（由移动端应用启动时装配，避免存入系统缓存被误删）
   static String? persistentCookieDirectory;
 
@@ -118,6 +121,9 @@ class HybridCookieBridge {
         _domainCookies[d] = _mergeTwoCookieStrings(dCur, newCookie);
       }
     }
+
+    // Worker Isolate 内仅更新内存镜像，数据库与原生 WebView CookieManager 统一由 Root Isolate 持久化
+    if (isWorkerIsolate) return;
 
     // 异步同步到 SQLite 数据库
     try {
