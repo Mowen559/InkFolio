@@ -99,6 +99,12 @@
 - [x] 15.3 抽取 `HomeMediaHandler` (`lib/presentation/pages/home/home_media_handler.dart`)，封装卡片点击分发、嗅探与多媒体直开跳转
 - [x] 15.4 瘦身 `HomePage` 顶层，行数从 1,951 行收敛至 536 行，测试验证 100% 绿灯无损
 
+## 任务 16: 影视详情与多模态阅读选集流转解耦 (`lib/presentation/pages/detail/`)
+- [x] 16.1 抽取 `DetailPlaybackRouter` (`lib/presentation/pages/detail/detail_playback_router.dart`)，封装多模态媒体 (视频/音频/Txt/小说/漫画) 分流与防重入守卫
+- [x] 16.2 抽取 `DetailRuleLoader` (`lib/presentation/pages/detail/detail_rule_loader.dart`)，封装二级规则链执行、选集聚类收敛与历史续播自愈
+- [x] 16.3 瘦身 `DetailPage` 顶层，行数从 1,027 行收敛至 513 行，测试验证 100% 绿灯无损
+
+
 
 
 
