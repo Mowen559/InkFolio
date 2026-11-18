@@ -1,25 +1,33 @@
 import 'dart:async';
-import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
-import '../../core/network/http_client.dart';
-import '../../core/database/app_database.dart';
-import '../../core/router/hiker_action_parser.dart';
+import 'webview/embedded_webview_bridge.dart';
+import 'webview/embedded_webview_chrome.dart';
+import 'webview/embedded_webview_config.dart';
 
-/// 海阔视界原生全端内嵌 Web 容器 (HikerEmbeddedWebview)
+export 'webview/embedded_webview_bridge.dart';
+export 'webview/embedded_webview_chrome.dart';
+export 'webview/embedded_webview_config.dart';
+
+/// 中立命名别名，供新代码逐步替代旧前缀类型名
+typedef EmbeddedWebview = HikerEmbeddedWebview;
+
+/// 全端通用内嵌 Web 容器 (EmbeddedWebview / HikerEmbeddedWebview)
 ///
-/// 具备四大核心能力：
-/// 1. 深度对齐海阔视界 x5_webview_single 与小程序生态，零延迟沉浸直出；
-/// 2. 实时流媒体嗅探 (.m3u8, .mp4, hls 等)，浮现微光直链播放胶囊；
-/// 3. 支持高度自适应、指定高度及 100%&&float 充满父容器；
-/// 4. 包含前进、后退、刷新及外部打开等轻量导航控制。
+/// 核心能力：
+/// 1. 完整支持规则 `extra` 配置（自定义请求头、UA 模式、广告拦截、提前/完成脚本注入、沉浸工具栏）；
+/// 2. 联合 Native 请求拦截 + XHR/Fetch Hook 的多流嗅探池，自动过滤广告与探针流并支持多源切换；
+/// 3. 全量 `fy_bridge_app` / `fba` 原生桥接与去重双向 Cookie 同步（直通网络库与沙箱内存）；
+/// 4. 主帧级错误隔离、动态 URL 变更热重载及零溢出自适应控制栏。
 class HikerEmbeddedWebview extends StatefulWidget {
   final String url;
   final double? height;
   final String? ruleTitle;
   final Map<String, dynamic>? extra;
   final Function(String streamUrl)? onMediaDetected;
+  final VoidCallback? onRefresh;
+  final bool? showToolbar;
 
   const HikerEmbeddedWebview({
     super.key,
@@ -28,6 +36,8 @@ class HikerEmbeddedWebview extends StatefulWidget {
     this.ruleTitle,
     this.extra,
     this.onMediaDetected,
+    this.onRefresh,
+    this.showToolbar,
   });
 
   @override
@@ -35,28 +45,56 @@ class HikerEmbeddedWebview extends StatefulWidget {
 }
 
 class _HikerEmbeddedWebviewState extends State<HikerEmbeddedWebview> {
-  InAppWebViewController? _webViewController;
+  InAppWebViewController? _controller;
+  late EmbeddedWebviewConfig _config;
+  late EmbeddedWebviewBridge _bridge;
+  final SniffedMediaPool _mediaPool = SniffedMediaPool();
+
   double _loadProgress = 0;
   bool _canGoBack = false;
   bool _canGoForward = false;
-  String? _detectedMediaUrl;
-  String _pageTitle = '';
   bool _hasError = false;
-  String _errorMessage = '';
+  bool _hasSyncedCookie = false;
+  bool _capsuleDismissed = false;
   bool _isDesktopUa = false;
   String? _customUa;
+  String _pageTitle = '';
+  String _currentUrl = '';
+  String _errorMessage = '';
   Timer? _cookieSyncTimer;
 
   @override
   void initState() {
     super.initState();
+    _applyConfig(resetUa: true);
     _pageTitle = widget.ruleTitle ?? '网页应用';
-    _initUserAgent();
+    _currentUrl = _config.cleanUrl;
+    _bridge = EmbeddedWebviewBridge(ruleTitle: widget.ruleTitle);
 
-    // 启动原生 Cookie 定时同频感知看门狗，确保异步/AJAX/扫码登录凭据及时落库
-    _cookieSyncTimer = Timer.periodic(const Duration(milliseconds: 2000), (_) {
-      _syncNativeCookies();
+    _cookieSyncTimer = Timer.periodic(const Duration(seconds: 2), (_) {
+      _syncCookies();
     });
+  }
+
+  @override
+  void didUpdateWidget(covariant HikerEmbeddedWebview oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.ruleTitle != widget.ruleTitle) {
+      _bridge = EmbeddedWebviewBridge(ruleTitle: widget.ruleTitle);
+    }
+    final urlChanged = oldWidget.url.trim() != widget.url.trim();
+    final extraChanged = !mapEquals(oldWidget.extra, widget.extra) ||
+        oldWidget.showToolbar != widget.showToolbar;
+    if (urlChanged || extraChanged) {
+      _applyConfig(resetUa: extraChanged);
+      if (urlChanged) {
+        _mediaPool.clear();
+        _capsuleDismissed = false;
+        _hasError = false;
+        _currentUrl = _config.cleanUrl;
+        _controller?.loadUrl(urlRequest: _config.buildInitialRequest());
+      }
+    }
   }
 
   @override
@@ -65,256 +103,126 @@ class _HikerEmbeddedWebviewState extends State<HikerEmbeddedWebview> {
     super.dispose();
   }
 
-  void _initUserAgent() {
-    final rawUa = widget.extra?['ua']?.toString() ??
-        widget.extra?['UA']?.toString() ??
-        widget.extra?['User-Agent']?.toString() ??
-        widget.extra?['user-agent']?.toString();
-
-    if (rawUa != null && rawUa.trim().isNotEmpty) {
-      final trimmed = rawUa.trim();
-      final lower = trimmed.toLowerCase();
-      if (lower == 'pc' || lower == 'pc_ua' || lower == 'desktop') {
-        _isDesktopUa = true;
-        _customUa = null;
-      } else if (lower == 'mobile' || lower == 'phone' || lower == 'mobile_ua') {
-        _isDesktopUa = false;
-        _customUa = null;
-      } else {
-        _customUa = trimmed;
-        _isDesktopUa = trimmed.contains('Windows') ||
-            trimmed.contains('Macintosh') ||
-            trimmed.contains('x86_64') ||
-            trimmed.contains('WOW64');
-      }
-    } else {
-      // 平台自适应：PC 桌面端（Windows / macOS / Linux）默认采用 Chrome 桌面端 UA，移动端默认采用 Android UA
-      _isDesktopUa = Platform.isWindows || Platform.isMacOS || Platform.isLinux;
-      _customUa = null;
+  void _applyConfig({required bool resetUa}) {
+    _config = EmbeddedWebviewConfig.fromRaw(
+      rawUrl: widget.url,
+      extra: widget.extra,
+      showToolbarOverride: widget.showToolbar,
+    );
+    if (resetUa) {
+      _isDesktopUa = _config.defaultDesktopUa;
+      _customUa = _config.customUa;
     }
   }
 
-  String _resolveEffectiveUa() {
-    if (_customUa != null && _customUa!.isNotEmpty) return _customUa!;
-    return _isDesktopUa ? AppHttpClient.defaultDesktopUa : AppHttpClient.defaultUa;
-  }
+  String _effectiveUa() => _config.resolveEffectiveUa(
+        isDesktopUa: _isDesktopUa,
+        customUaOverride: _customUa,
+      );
 
   Future<void> _toggleUaMode() async {
     setState(() {
       _isDesktopUa = !_isDesktopUa;
       _customUa = null;
     });
-    if (_webViewController != null) {
-      final newUa = _resolveEffectiveUa();
-      await _webViewController!.setSettings(
-        settings: InAppWebViewSettings(userAgent: newUa),
+    if (_controller != null) {
+      await _controller!.setSettings(
+        settings: InAppWebViewSettings(userAgent: _effectiveUa()),
       );
-      _webViewController!.reload();
+      await _controller!.reload();
     }
   }
 
-  Future<void> _syncNativeCookies([WebUri? uri]) async {
-    if (_webViewController == null) return;
-    try {
-      final targetUri = uri ?? await _webViewController!.getUrl();
-      if (targetUri != null) {
-        final cookies = await CookieManager.instance().getCookies(url: targetUri);
-        final cookieStr = cookies.map((c) => '${c.name}=${c.value}').join('; ');
-        if (cookieStr.isNotEmpty) {
-          final title = widget.ruleTitle?.trim();
-          if (title != null && title.isNotEmpty) {
-            await AppDatabase.instance.putVar('$title@cookie', cookieStr);
-          }
-          await AppDatabase.instance.putVar('cookie', cookieStr);
-          if (targetUri.host.isNotEmpty) {
-            await AppDatabase.instance.putVar('${targetUri.host}@cookie', cookieStr);
-          }
-        }
-      }
-    } catch (_) {}
+  Future<void> _syncCookies({WebUri? uri, bool manual = false}) async {
+    final ctrl = _controller;
+    if (ctrl == null) return;
+    final synced = await _bridge.syncNativeCookies(ctrl, uri: uri, force: manual);
+    if (!mounted) return;
+    if (synced && !_hasSyncedCookie) {
+      setState(() => _hasSyncedCookie = true);
+    }
+    if (manual) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(synced ? '已同步当前页面登录凭证 (Cookie)' : '当前页面暂无可同步的 Cookie'),
+          duration: const Duration(seconds: 2),
+        ),
+      );
+    }
   }
 
-  bool _isMediaStream(String url) =>
-      HikerActionParser.parseMediaNavigation(url) != null;
-
-  void _onMediaFound(String mediaUrl) {
-    if (_detectedMediaUrl == mediaUrl) return;
+  void _handleSniffedCandidate(String rawUrl) {
+    final accepted = _mediaPool.record(rawUrl);
+    if (accepted == null) return;
     if (mounted) {
+      setState(() => _capsuleDismissed = false);
+    }
+    // 仅在启用自动起播且首条通过正片过滤的流到达时自动回调一次，防止广告或重复推入播放页
+    if (_config.autoPlaySniffed &&
+        !_mediaPool.autoCallbackDispatched &&
+        widget.onMediaDetected != null &&
+        _mediaPool.bestStream != null) {
+      _mediaPool.markAutoCallbackDispatched();
+      widget.onMediaDetected!(_mediaPool.bestStream!);
+    }
+  }
+
+  void _handleBridgeBack(bool refresh) {
+    if (refresh && widget.onRefresh != null) {
+      widget.onRefresh!();
+    }
+    if (mounted) {
+      Navigator.of(context).maybePop(refresh);
+    }
+  }
+
+  Future<void> _handleRefreshWebView(String nextUrl) async {
+    final ctrl = _controller;
+    if (ctrl == null) return;
+    if (nextUrl.startsWith('http://') || nextUrl.startsWith('https://')) {
+      _mediaPool.clear();
       setState(() {
-        _detectedMediaUrl = mediaUrl;
+        _currentUrl = nextUrl;
+        _hasError = false;
+        _capsuleDismissed = false;
       });
-    }
-    if (widget.onMediaDetected != null) {
-      widget.onMediaDetected!(mediaUrl);
+      await ctrl.loadUrl(urlRequest: URLRequest(url: WebUri(nextUrl)));
+    } else {
+      await ctrl.reload();
     }
   }
 
-  Future<void> _injectBridge(InAppWebViewController controller) async {
-    const bridgeScript = '''
-    (function() {
-      if (window.fy_bridge_app && window.fy_bridge_app.__initialized) return;
-      var bridge = {
-        __initialized: true,
-        writeFile: function(path, content) {
-          try {
-            var str = (content === null || content === undefined) ? '' : ((typeof content === 'object') ? JSON.stringify(content) : String(content));
-            window.flutter_inappwebview.callHandler('hikerBridgeWriteFile', String(path || ''), str);
-          } catch(_) {}
-        },
-        toast: function(msg) {
-          try { window.flutter_inappwebview.callHandler('hikerBridgeToast', String(msg || '')); } catch(_) {}
-        },
-        back: function(refresh) {
-          try { window.flutter_inappwebview.callHandler('hikerBridgeBack', refresh !== false); } catch(_) {}
-        },
-        refreshPage: function() {
-          try { window.flutter_inappwebview.callHandler('hikerBridgeBack', true); } catch(_) {}
-        },
-        putVar: function(k, v) {
-          try { window.flutter_inappwebview.callHandler('hikerBridgePutVar', String(k || ''), String(v ?? '')); } catch(_) {}
-        },
-        getVar: function(k, def) {
-          try { return window.flutter_inappwebview.callHandler('hikerBridgeGetVar', String(k || ''), String(def || '')); } catch(_) { return def || ''; }
-        },
-        getCookie: function() {
-          return document.cookie || '';
-        }
-      };
-      window.fy_bridge_app = bridge;
-      window.fba = bridge;
-      if (!window.back) window.back = bridge.back;
-      if (!window.refreshPage) window.refreshPage = bridge.refreshPage;
-    })();
-    ''';
-    try {
-      await controller.evaluateJavascript(source: bridgeScript);
-    } catch (_) {}
+  InAppWebViewSettings _buildSettings() {
+    final blockers = _config.buildContentBlockers();
+    return InAppWebViewSettings(
+      userAgent: _effectiveUa(),
+      javaScriptEnabled: true,
+      mixedContentMode: MixedContentMode.MIXED_CONTENT_ALWAYS_ALLOW,
+      isInspectable: kDebugMode,
+      allowsInlineMediaPlayback: true,
+      mediaPlaybackRequiresUserGesture: false,
+      useShouldInterceptRequest: true,
+      contentBlockers: blockers.isEmpty ? null : blockers,
+    );
   }
 
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final effectiveUa = _resolveEffectiveUa();
-
-    Widget webContent = Stack(
+  Widget _buildWebView(ThemeData theme) {
+    final isLoading = _loadProgress > 0 && _loadProgress < 1.0;
+    return Stack(
       children: [
-        // 核心 WebView
         InAppWebView(
-          initialUrlRequest: URLRequest(url: WebUri(widget.url)),
-          initialSettings: InAppWebViewSettings(
-            userAgent: effectiveUa,
-            javaScriptEnabled: true,
-            mixedContentMode: MixedContentMode.MIXED_CONTENT_ALWAYS_ALLOW,
-            isInspectable: kDebugMode,
-            allowsInlineMediaPlayback: true,
-            mediaPlaybackRequiresUserGesture: false,
-            useShouldInterceptRequest: true,
-          ),
+          initialUrlRequest: _config.buildInitialRequest(),
+          initialSettings: _buildSettings(),
           onWebViewCreated: (controller) {
-            _webViewController = controller;
-
-            // 注册海阔视界 fy_bridge_app 原生桥接能力
-            controller.addJavaScriptHandler(
-              handlerName: 'hikerBridgeWriteFile',
-              callback: (args) async {
-                final path = args.isNotEmpty ? args[0].toString() : '';
-                final content = args.length > 1 ? args[1].toString() : '';
-                debugPrint('[fy_bridge_app] writeFile: $path, len=${content.length}');
-                if (path.isNotEmpty) {
-                  if (widget.ruleTitle != null) {
-                    await AppDatabase.instance.putVar('${widget.ruleTitle}@$path', content);
-                  }
-                  await AppDatabase.instance.putVar(path, content);
-                  try {
-                    var rel = path.trim();
-                    if (rel.startsWith('hiker://files/')) {
-                      rel = rel.substring('hiker://files/'.length);
-                    } else if (rel.startsWith('file://')) {
-                      rel = rel.replaceFirst(RegExp(r'^file://+'), '');
-                    }
-                    rel = rel.replaceAll('\\', '/').replaceFirst(RegExp(r'^/+'), '');
-                    final segments = rel.split('/').where((s) => s.isNotEmpty && s != '.' && s != '..').toList();
-                    if (segments.isNotEmpty) {
-                      final rootDir = Directory('${Directory.systemTemp.path}${Platform.pathSeparator}deepcloud_hiker_files');
-                      final targetFile = File('${rootDir.path}${Platform.pathSeparator}${segments.join(Platform.pathSeparator)}');
-                      targetFile.parent.createSync(recursive: true);
-                      targetFile.writeAsStringSync(content);
-                    }
-                  } catch (e) {
-                    debugPrint('[fy_bridge_app] disk write error: $e');
-                  }
-                }
-                return {'success': true};
-              },
-            );
-
-            controller.addJavaScriptHandler(
-              handlerName: 'hikerBridgeToast',
-              callback: (args) {
-                final msg = args.isNotEmpty ? args[0].toString() : '';
-                if (msg.isNotEmpty && mounted) {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(content: Text(msg), duration: const Duration(seconds: 2)),
-                  );
-                }
-              },
-            );
-
-            controller.addJavaScriptHandler(
-              handlerName: 'hikerBridgeBack',
-              callback: (args) {
-                if (mounted) {
-                  Navigator.of(context).maybePop();
-                }
-              },
-            );
-
-            // 升级：键名存取健壮性对齐，杜绝重复前缀与读取落空
-            controller.addJavaScriptHandler(
-              handlerName: 'hikerBridgePutVar',
-              callback: (args) async {
-                final k = args.isNotEmpty ? args[0].toString().trim() : '';
-                final v = args.length > 1 ? args[1].toString() : '';
-                if (k.isNotEmpty) {
-                  final pureKey = k.contains('@') ? k.split('@').last.trim() : k;
-                  final title = widget.ruleTitle?.trim();
-
-                  // 1. 原键直接入库
-                  await AppDatabase.instance.putVar(k, v);
-
-                  // 2. 规则前缀键: ruleTitle@pureKey
-                  if (title != null && title.isNotEmpty) {
-                    await AppDatabase.instance.putVar('$title@$pureKey', v);
-                  }
-
-                  // 3. 剥离前缀的全局纯键: pureKey (确保 getMyVar 无论是带前缀还是纯 key 都能命中)
-                  if (pureKey.isNotEmpty && pureKey != k) {
-                    await AppDatabase.instance.putVar(pureKey, v);
-                  }
-                }
-              },
-            );
-
-            controller.addJavaScriptHandler(
-              handlerName: 'hikerBridgeGetVar',
-              callback: (args) async {
-                final k = args.isNotEmpty ? args[0].toString().trim() : '';
-                final def = args.length > 1 ? args[1].toString() : '';
-                if (k.isNotEmpty) {
-                  final pureKey = k.contains('@') ? k.split('@').last.trim() : k;
-                  final title = widget.ruleTitle?.trim();
-
-                  if (title != null && title.isNotEmpty) {
-                    final res = await AppDatabase.instance.getVar('$title@$pureKey');
-                    if (res != null && res.isNotEmpty) return res;
-                  }
-                  final resExact = await AppDatabase.instance.getVar(k);
-                  if (resExact != null && resExact.isNotEmpty) return resExact;
-                  final resPure = await AppDatabase.instance.getVar(pureKey);
-                  if (resPure != null && resPure.isNotEmpty) return resPure;
-                }
-                return def;
-              },
+            _controller = controller;
+            _bridge.registerHandlers(
+              controller,
+              contextProvider: () => context,
+              isMounted: () => mounted,
+              onSniffedMedia: _handleSniffedCandidate,
+              onOpenMedia: (url) => widget.onMediaDetected?.call(url),
+              onBackRequested: _handleBridgeBack,
+              onRefreshWebView: _handleRefreshWebView,
             );
           },
           onLoadStart: (controller, uri) {
@@ -322,73 +230,53 @@ class _HikerEmbeddedWebviewState extends State<HikerEmbeddedWebview> {
               setState(() {
                 _loadProgress = 0.1;
                 _hasError = false;
+                if (uri != null && uri.toString().isNotEmpty) {
+                  _currentUrl = uri.toString();
+                }
               });
             }
-            _injectBridge(controller);
+            EmbeddedWebviewBridge.injectInto(controller);
+            EmbeddedWebviewBridge.runUserScript(controller, _config.onLoadStartJs);
           },
           onProgressChanged: (controller, progress) {
-            if (mounted) {
-              setState(() {
-                _loadProgress = progress / 100.0;
-              });
-            }
+            if (mounted) setState(() => _loadProgress = progress / 100.0);
           },
           onTitleChanged: (controller, title) {
-            if (mounted && title != null && title.isNotEmpty) {
-              setState(() {
-                _pageTitle = title;
-              });
+            if (mounted && title != null && title.trim().isNotEmpty) {
+              setState(() => _pageTitle = title.trim());
             }
           },
           onLoadStop: (controller, uri) async {
             if (!mounted) return;
             final canBack = await controller.canGoBack();
             final canForward = await controller.canGoForward();
+            if (!mounted) return;
             setState(() {
               _loadProgress = 1.0;
               _canGoBack = canBack;
               _canGoForward = canForward;
-            });
-
-            // 1. 确保 fy_bridge_app 桥接已完全就绪
-            await _injectBridge(controller);
-
-            // 2. 自动注入并执行规则声明的 extra['js'] 脚本 (如阿里云盘 token 提取轮询等)
-            final extraJs = widget.extra?['js']?.toString();
-            if (extraJs != null && extraJs.isNotEmpty) {
-              try {
-                final runnerSource = '''
-                (function() {
-                  try {
-                    $extraJs
-                  } catch(e) {
-                    console.error('[HikerExtraJs] 执行异常: ' + e);
-                  }
-                })();
-                ''';
-                await controller.evaluateJavascript(source: runnerSource);
-              } catch (e) {
-                debugPrint('[HikerEmbeddedWebview] extra.js 注入执行异常: $e');
+              if (uri != null && uri.toString().isNotEmpty) {
+                _currentUrl = uri.toString();
               }
-            }
-
-            // 3. 自动同步并持久化 Cookie
-            if (uri != null) {
-              await _syncNativeCookies(uri);
-            }
+            });
+            await EmbeddedWebviewBridge.injectInto(controller);
+            await EmbeddedWebviewBridge.runUserScript(controller, _config.onLoadStopJs);
+            if (uri != null) await _syncCookies(uri: uri);
           },
           shouldOverrideUrlLoading: (controller, navigationAction) async {
             final uri = navigationAction.request.url;
             if (uri != null) {
               final scheme = uri.scheme.toLowerCase();
-              if (scheme != 'http' && scheme != 'https' && scheme != 'about' && scheme != 'data') {
-                debugPrint('[HikerEmbeddedWebview] 拦截非标准网页协议外跳: $uri');
+              if (!const {'http', 'https', 'about', 'data', 'blob'}.contains(scheme)) {
+                debugPrint('[EmbeddedWebview] 拦截非标准网页协议外跳: $uri');
                 return NavigationActionPolicy.CANCEL;
               }
             }
             return NavigationActionPolicy.ALLOW;
           },
           onReceivedError: (controller, request, error) {
+            // 仅主帧加载失败才展示全屏错误蒙层，严禁广告/子资源失败误杀正常网页
+            if (request.isForMainFrame != true) return;
             if (mounted) {
               setState(() {
                 _hasError = true;
@@ -397,22 +285,14 @@ class _HikerEmbeddedWebviewState extends State<HikerEmbeddedWebview> {
             }
           },
           shouldInterceptRequest: (controller, request) async {
-            final reqUrl = request.url.toString();
-            if (_isMediaStream(reqUrl)) {
-              _onMediaFound(reqUrl);
-            }
+            _handleSniffedCandidate(request.url.toString());
             return null;
           },
           onLoadResource: (controller, resource) {
-            final resUrl = resource.url.toString();
-            if (_isMediaStream(resUrl)) {
-              _onMediaFound(resUrl);
-            }
+            _handleSniffedCandidate(resource.url.toString());
           },
         ),
-
-        // 顶部精细进度条
-        if (_loadProgress < 1.0)
+        if (isLoading)
           Positioned(
             top: 0,
             left: 0,
@@ -424,198 +304,70 @@ class _HikerEmbeddedWebviewState extends State<HikerEmbeddedWebview> {
               valueColor: AlwaysStoppedAnimation<Color>(theme.colorScheme.primary),
             ),
           ),
-
-        // 浮动媒体嗅探感知胶囊
-        if (_detectedMediaUrl != null)
-          Positioned(
-            bottom: 16,
-            left: 20,
-            right: 20,
-            child: Center(
-              child: Material(
-                elevation: 6,
-                borderRadius: BorderRadius.circular(30),
-                color: Colors.transparent,
-                child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-                  decoration: BoxDecoration(
-                    gradient: const LinearGradient(
-                      colors: [Color(0xFF6366F1), Color(0xFF4F46E5)],
-                    ),
-                    borderRadius: BorderRadius.circular(30),
-                    boxShadow: [
-                      BoxShadow(
-                        color: Colors.indigo.withOpacity(0.35),
-                        blurRadius: 12,
-                        offset: const Offset(0, 4),
-                      ),
-                    ],
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      const Icon(Icons.play_circle_filled_rounded, color: Colors.white, size: 22),
-                      const SizedBox(width: 8),
-                      const Text(
-                        '已嗅探到流媒体直链',
-                        style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 13),
-                      ),
-                      const SizedBox(width: 12),
-                      InkWell(
-                        onTap: () {
-                          if (widget.onMediaDetected != null && _detectedMediaUrl != null) {
-                            widget.onMediaDetected!(_detectedMediaUrl!);
-                          }
-                        },
-                        borderRadius: BorderRadius.circular(20),
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                          decoration: BoxDecoration(
-                            color: Colors.white.withOpacity(0.25),
-                            borderRadius: BorderRadius.circular(20),
-                          ),
-                          child: const Text(
-                            '立即起播',
-                            style: TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.bold),
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 6),
-                      GestureDetector(
-                        onTap: () => setState(() => _detectedMediaUrl = null),
-                        child: const Icon(Icons.close_rounded, color: Colors.white70, size: 18),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
+        if (!_capsuleDismissed && !_mediaPool.isEmpty)
+          EmbeddedWebviewMediaCapsule(
+            streams: _mediaPool.streams,
+            onPlayStream: (url) => widget.onMediaDetected?.call(url),
+            onDismiss: () => setState(() => _capsuleDismissed = true),
           ),
-
-        // 错误提示蒙层
         if (_hasError)
-          Positioned.fill(
-            child: Container(
-              color: theme.scaffoldBackgroundColor.withOpacity(0.95),
-              padding: const EdgeInsets.all(24),
-              child: Center(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    const Icon(Icons.error_outline_rounded, size: 42, color: Colors.amber),
-                    const SizedBox(height: 12),
-                    const Text('网页载入遇到问题', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
-                    const SizedBox(height: 6),
-                    Text(
-                      _errorMessage,
-                      textAlign: TextAlign.center,
-                      style: TextStyle(fontSize: 12, color: theme.hintColor),
-                    ),
-                    const SizedBox(height: 16),
-                    FilledButton.icon(
-                      onPressed: () => _webViewController?.reload(),
-                      icon: const Icon(Icons.refresh_rounded, size: 16),
-                      label: const Text('重新加载'),
-                    ),
-                  ],
-                ),
-              ),
-            ),
+          EmbeddedWebviewErrorOverlay(
+            errorMessage: _errorMessage,
+            failedUrl: _currentUrl,
+            onRetry: () {
+              setState(() => _hasError = false);
+              _controller?.reload();
+            },
           ),
       ],
     );
+  }
 
-    // 顶部迷你控制栏（前进、后退、刷新、原链接）
-    Widget miniToolbar = Container(
-      height: 38,
-      padding: const EdgeInsets.symmetric(horizontal: 10),
-      decoration: BoxDecoration(
-        color: theme.cardColor,
-        border: Border(
-          bottom: BorderSide(
-            color: theme.dividerColor.withOpacity(0.08),
-            width: 0.8,
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final isLoading = _loadProgress > 0 && _loadProgress < 1.0;
+
+    final body = Column(
+      children: [
+        if (_config.showToolbar)
+          EmbeddedWebviewToolbar(
+            pageTitle: _pageTitle,
+            currentUrl: _currentUrl,
+            isLoading: isLoading,
+            canGoBack: _canGoBack,
+            canGoForward: _canGoForward,
+            isDesktopUa: _isDesktopUa,
+            hasSyncedCookie: _hasSyncedCookie,
+            onBack: () => _controller?.goBack(),
+            onForward: () => _controller?.goForward(),
+            onReloadOrStop: () {
+              if (isLoading) {
+                _controller?.stopLoading();
+                setState(() => _loadProgress = 1.0);
+              } else {
+                setState(() => _hasError = false);
+                _controller?.reload();
+              }
+            },
+            onToggleUa: _toggleUaMode,
+            onSyncCookie: () => _syncCookies(manual: true),
           ),
-        ),
-      ),
-      child: Row(
-        children: [
-          IconButton(
-            icon: const Icon(Icons.arrow_back_ios_rounded, size: 15),
-            padding: EdgeInsets.zero,
-            constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
-            onPressed: _canGoBack ? () => _webViewController?.goBack() : null,
-          ),
-          IconButton(
-            icon: const Icon(Icons.arrow_forward_ios_rounded, size: 15),
-            padding: EdgeInsets.zero,
-            constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
-            onPressed: _canGoForward ? () => _webViewController?.goForward() : null,
-          ),
-          IconButton(
-            icon: const Icon(Icons.refresh_rounded, size: 16),
-            padding: EdgeInsets.zero,
-            constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
-            onPressed: () => _webViewController?.reload(),
-          ),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Text(
-              _pageTitle,
-              style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-            ),
-          ),
-          const SizedBox(width: 8),
-          IconButton(
-            icon: Icon(
-              _isDesktopUa ? Icons.desktop_windows_rounded : Icons.phone_android_rounded,
-              size: 16,
-              color: _isDesktopUa ? theme.colorScheme.primary : theme.hintColor,
-            ),
-            tooltip: _isDesktopUa ? '当前为电脑版 UA (点击切换为手机版)' : '当前为手机版 UA (点击切换为电脑版)',
-            padding: EdgeInsets.zero,
-            constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
-            onPressed: _toggleUaMode,
-          ),
-          const SizedBox(width: 6),
-          Text(
-            widget.url,
-            style: TextStyle(fontSize: 11, color: theme.hintColor),
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-          ),
-        ],
-      ),
+        Expanded(child: _buildWebView(theme)),
+      ],
     );
 
-    // 如果指定了高度，则固定容器
     if (widget.height != null) {
       return Container(
         height: widget.height,
         decoration: BoxDecoration(
           borderRadius: BorderRadius.circular(16),
-          border: Border.all(
-            color: theme.dividerColor.withOpacity(0.12),
-          ),
+          border: Border.all(color: theme.dividerColor.withOpacity(0.12)),
         ),
         clipBehavior: Clip.antiAlias,
-        child: Column(
-          children: [
-            miniToolbar,
-            Expanded(child: webContent),
-          ],
-        ),
+        child: body,
       );
     }
-
-    // 未指定高度时，充满父空间 (沉浸式全屏)
-    return Column(
-      children: [
-        miniToolbar,
-        Expanded(child: webContent),
-      ],
-    );
+    return body;
   }
 }

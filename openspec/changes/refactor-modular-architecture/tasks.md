@@ -138,6 +138,12 @@
 - [x] 22.2 拆解 `HikerEnvStorageScript`（743 行 → 14 行）为 `SandboxStorageScript`（196 行）与 `SandboxRuntimeShims`（235 行），清除违反零内置红线的第三方硬编码配置与伪造条目，修复 `readFile` 磁盘优先读与相对路径支持、URL-Safe Base64 & `atob`/`btoa`、`putMyVar` 命名空间隔离、`buildUrl` 同名参数去重、`parsePaste` 密码与 HTML 实体解码、`java.net.URLEncoder`/`URLDecoder`/`UUID` 垫片及 `HikerShimBridge` 恢复 `storage0.hasItem`
 - [x] 22.3 补充 `sandbox_env_scripts_enhancement_test.dart` 真实 QuickJS 沙箱执行单测，24 项沙箱/引擎/子口令全链路测试 100% 绿灯通过
 
+## 任务 23: 内嵌 Web 容器解耦重构与交互/嗅探/桥接能力深度提升 (`lib/presentation/components/webview/`)
+- [x] 23.1 抽取 `EmbeddedWebviewConfig` (`lib/presentation/components/webview/embedded_webview_config.dart`)，支持 `extra` 自定义请求头 (`headers`/`header`)、`blockRules` 广告拦截、`jsLoadingInject` 提前注入、`showToolbar` 沉浸模式、`autoPlaySniffed` 策略及 UA 解析，并集成多流嗅探打分与广告/探针流过滤 (`SniffedMediaPool`)
+- [x] 23.2 抽取 `EmbeddedWebviewBridge` 与 `EmbeddedWebviewScripts` (`lib/presentation/components/webview/`)，补齐 `fy_bridge_app`/`fba` 全量桥接 (`readFile`/`fileExist`/`deleteFile`/`copy`/`getMyVar`/`putMyVar`/`clearVar`/`openMedia`/`refreshX5WebView`) 与 XHR/Fetch 实时媒体流嗅探 Hook，复用 `EngineFileSystemBridge.resolveHikerFile`、`HikerStorageBridge.updateVarMemoryCache` 及去重 `HybridCookieBridge` + `HikerNetworkBridge` 双向 Cookie 同步
+- [x] 23.3 抽取 `EmbeddedWebviewChrome` (`lib/presentation/components/webview/embedded_webview_chrome.dart`)，升级顶部工具栏（动态实时地址、消除极窄屏 `Row` 溢出、复制当前链接、加载中停止切换、UA 切换、一键同步 Cookie 反馈）、多流选择媒体胶囊与主帧错误蒙层
+- [x] 23.4 瘦身 `HikerEmbeddedWebview` 顶层（621 行 → 368 行）并导出中立别名 `EmbeddedWebview`，修复 `onReceivedError` 误因广告子资源覆盖整页与 `didUpdateWidget` 忽略 URL 变更缺陷，补充专项单元测试验证全链路 23 项测试 100% 绿灯通过
+
 
 
 
