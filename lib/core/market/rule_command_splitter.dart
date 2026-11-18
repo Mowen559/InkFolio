@@ -1,0 +1,283 @@
+import 'dart:convert';
+import 'package:flutter/foundation.dart';
+import '../../domain/models/rule.dart';
+import 'rule_cloud_paste_resolver.dart';
+
+/// JSON 拆包结果（区分主程序规则、独立子页面对象与嵌套字符串口令）
+class ParsedJsonBatch {
+  final List<HikerRule> rules;
+  final List<Map<String, dynamic>> pageRules;
+  final List<String> nestedCommands;
+
+  const ParsedJsonBatch({
+    this.rules = const [],
+    this.pageRules = const [],
+    this.nestedCommands = const [],
+  });
+
+  bool get isEmpty => rules.isEmpty && pageRules.isEmpty && nestedCommands.isEmpty;
+  bool get isNotEmpty => !isEmpty;
+}
+
+/// 多口令批量拆分与多格式 JSON 提取器
+///
+/// 彻底解决单次粘贴多条云口令、多条 ￥home_rule_v2￥ 口令、并排 JSON 对象
+/// 以及混合主程序与子口令时被 firstMatch 截断丢失的问题。
+class RuleCommandSplitter {
+  RuleCommandSplitter._();
+
+  static final RegExp _tokenTagReg = RegExp(r'￥([a-zA-Z0-9_]+)￥');
+  static final RegExp _base64TokenReg = RegExp(
+    r'(?:base64:\/\/|rule:\/\/)(?:@[^@\r\n]+@)?[a-zA-Z0-9+/=_\-]+',
+    caseSensitive: false,
+  );
+
+  /// 将一段可能包含多条规则/子口令的混合文本，精准切分为独立口令单元
+  static List<String> splitCommandUnits(String rawInput) {
+    var text = rawInput.trim();
+    if (text.startsWith('\uFEFF')) text = text.substring(1).trim();
+    if (text.isEmpty) return const [];
+
+    // 1. 若整体已是完整合法 JSON，直接作为单单元交由 JSON 解析器全量展开
+    if (_looksLikeSingleJson(text) && tryParseJsonPayload(text) != null) {
+      return [text];
+    }
+
+    // 2. 尝试平衡括号提取多个并排顶层 JSON 对象/数组（如 {...}\n{...}）
+    final balancedJsons = extractBalancedJsonBlocks(text);
+    if (balancedJsons.length > 1) {
+      final validJsons = balancedJsons.where((b) => tryParseJsonPayload(b) != null).toList();
+      if (validJsons.length > 1) return validJsons;
+    }
+
+    // 3. 若文本包含按行分隔的多条混合口令（例如主程序 + @import= 子口令 / 多条云口令 / 多条 ￥ 口令）
+    final multiTokenUnits = _splitMultiTokenBlocks(text);
+    if (multiTokenUnits.length > 1) {
+      return multiTokenUnits;
+    }
+
+    // 4. 若同一段落中含多个 ￥tag￥ 口令（无换行或紧凑拼接）
+    final tagMatches = _tokenTagReg.allMatches(text).toList();
+    if (tagMatches.length > 1) {
+      return _sliceByMatchStarts(text, tagMatches.map((m) => m.start).toList());
+    }
+
+    // 5. 若非 @import= 钩子且包含多个云剪贴板短链（例如一口气粘贴 5 个 云6oooole/...）
+    if (!text.contains('@import=')) {
+      final cloudMatches = RuleCloudPasteResolver.anyCloudShortReg.allMatches(text).toList();
+      if (cloudMatches.length > 1) {
+        return cloudMatches.map((m) => m.group(0)!.trim()).toSet().toList();
+      }
+      final b64Matches = _base64TokenReg.allMatches(text).toList();
+      if (b64Matches.length > 1) {
+        return b64Matches.map((m) => m.group(0)!.trim()).toSet().toList();
+      }
+    }
+
+    return [text];
+  }
+
+  /// 按语义段落/行拆分混合多条口令（确保每条 @import= 与其前缀完整保留，每条 ￥ 口令带其标题头）
+  static List<String> _splitMultiTokenBlocks(String text) {
+    final lines = text.split(RegExp(r'\r?\n'));
+    if (lines.length <= 1) return [text];
+
+    final units = <String>[];
+    final buffer = StringBuffer();
+    bool bufferHasPayload = false;
+
+    void flush() {
+      final block = buffer.toString().trim();
+      if (block.isNotEmpty) units.add(block);
+      buffer.clear();
+      bufferHasPayload = false;
+    }
+
+    for (final rawLine in lines) {
+      final line = rawLine.trim();
+      if (line.isEmpty) {
+        if (bufferHasPayload) flush();
+        continue;
+      }
+
+      final lineIsHeader = line.startsWith('海阔视界') ||
+          line.startsWith('小程序：') ||
+          line.startsWith('小程序:') ||
+          line.startsWith('云口令：') ||
+          line.startsWith('云口令:');
+      final lineHasPayload = line.contains('@import=') ||
+          _tokenTagReg.hasMatch(line) ||
+          RuleCloudPasteResolver.anyCloudShortReg.hasMatch(line) ||
+          _base64TokenReg.hasMatch(line);
+
+      if (bufferHasPayload && (lineIsHeader || lineHasPayload)) {
+        // 若当前缓冲区已是完整口令，且新行是另一条口令或新口令的标题头，则切分
+        flush();
+      }
+
+      if (buffer.isNotEmpty) buffer.writeln();
+      buffer.write(line);
+      if (lineHasPayload) bufferHasPayload = true;
+    }
+    flush();
+
+    // 仅当真正切出了多个包含有效载荷的单元时才采纳，防止把多行 JS @import= 误切碎
+    final payloadUnitCount = units.where((u) =>
+        u.contains('@import=') ||
+        _tokenTagReg.hasMatch(u) ||
+        RuleCloudPasteResolver.anyCloudShortReg.hasMatch(u) ||
+        _base64TokenReg.hasMatch(u) ||
+        tryParseJsonPayload(u) != null).length;
+
+    return payloadUnitCount > 1 ? units : [text];
+  }
+
+  static List<String> _sliceByMatchStarts(String text, List<int> starts) {
+    final result = <String>[];
+    for (int i = 0; i < starts.length; i++) {
+      final start = i == 0 ? 0 : starts[i];
+      final end = (i + 1 < starts.length) ? starts[i + 1] : text.length;
+      final seg = text.substring(start, end).trim();
+      if (seg.isNotEmpty) result.add(seg);
+    }
+    return result;
+  }
+
+  static bool _looksLikeSingleJson(String s) =>
+      (s.startsWith('{') && s.endsWith('}')) || (s.startsWith('[') && s.endsWith(']'));
+
+  /// 使用平衡括号状态机提取文本中所有顶层完整 JSON 块（忽略字符串字面量内的括号）
+  static List<String> extractBalancedJsonBlocks(String text) {
+    final blocks = <String>[];
+    int depth = 0;
+    int startIdx = -1;
+    String openChar = '';
+    bool inString = false;
+    bool escaped = false;
+
+    for (int i = 0; i < text.length; i++) {
+      final ch = text[i];
+      if (inString) {
+        if (escaped) {
+          escaped = false;
+        } else if (ch == '\\') {
+          escaped = true;
+        } else if (ch == '"') {
+          inString = false;
+        }
+        continue;
+      }
+
+      if (ch == '"') {
+        inString = true;
+        continue;
+      }
+
+      if (depth == 0) {
+        if (ch == '{' || ch == '[') {
+          openChar = ch;
+          startIdx = i;
+          depth = 1;
+        }
+      } else {
+        if (ch == openChar) {
+          depth++;
+        } else if ((openChar == '{' && ch == '}') || (openChar == '[' && ch == ']')) {
+          depth--;
+          if (depth == 0 && startIdx >= 0) {
+            blocks.add(text.substring(startIdx, i + 1));
+            startIdx = -1;
+          }
+        }
+      }
+    }
+    return blocks;
+  }
+
+  /// 尝试将 JSON 字符串完整拆包为主规则、子页面规则与嵌套口令字符串
+  static ParsedJsonBatch? tryParseJsonPayload(String jsonStr) {
+    try {
+      final dynamic decoded = jsonDecode(jsonStr);
+      final rules = <HikerRule>[];
+      final pageRules = <Map<String, dynamic>>[];
+      final nestedCommands = <String>[];
+
+      void collect(dynamic node) {
+        if (node is List) {
+          for (final item in node) {
+            collect(item);
+          }
+          return;
+        }
+        if (node is String) {
+          final trimmed = node.trim();
+          if (trimmed.length >= 6) nestedCommands.add(trimmed);
+          return;
+        }
+        if (node is Map) {
+          final map = Map<String, dynamic>.from(node);
+
+          // 1. 包装容器展开（支持 rules / data / list / items / home_rule_list / articles / content）
+          for (final key in const ['rules', 'data', 'list', 'items', 'home_rule_list', 'articles', 'content']) {
+            if (map[key] is List) {
+              collect(map[key]);
+              return;
+            }
+          }
+          if (map['rule'] is Map) {
+            collect(map['rule']);
+            return;
+          }
+
+          // 2. 判定是否为独立子页面对象（有 path + rule，但无主程序 url/find_rule）
+          if (_isStandalonePageObject(map)) {
+            pageRules.add(map);
+            return;
+          }
+
+          // 3. 判定为主小程序规则
+          if (_isHomeRuleObject(map)) {
+            try {
+              rules.add(HikerRule.fromJson(map));
+            } catch (e) {
+              debugPrint('[RuleCommandSplitter] 单条规则反序列化跳过: $e');
+            }
+          }
+        }
+      }
+
+      collect(decoded);
+      final batch = ParsedJsonBatch(
+        rules: rules,
+        pageRules: pageRules,
+        nestedCommands: nestedCommands,
+      );
+      return batch.isNotEmpty ? batch : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static bool _isStandalonePageObject(Map<String, dynamic> map) {
+    final hasPagePath = (map['path']?.toString().trim().isNotEmpty ?? false);
+    final hasPageRule = (map['rule']?.toString().trim().isNotEmpty ?? false);
+    final hasHomeFields = map.containsKey('find_rule') ||
+        map.containsKey('findRule') ||
+        map.containsKey('search_find') ||
+        map.containsKey('searchFind') ||
+        map.containsKey('class_url') ||
+        map.containsKey('classUrl');
+    return hasPagePath && hasPageRule && !hasHomeFields;
+  }
+
+  static bool _isHomeRuleObject(Map<String, dynamic> map) {
+    return map.containsKey('title') ||
+        map.containsKey('rule_name') ||
+        map.containsKey('name') ||
+        map.containsKey('find_rule') ||
+        map.containsKey('findRule') ||
+        map.containsKey('search_find') ||
+        map.containsKey('searchFind') ||
+        map.containsKey('url');
+  }
+}

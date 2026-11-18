@@ -1,7 +1,19 @@
 import 'dart:convert';
+import 'package:crypto/crypto.dart';
 
 /// 海阔小程序完整规则聚合根实体
 class HikerRule {
+  static int _fallbackIdSeq = 0;
+
+  /// 为缺少显式 ID 的规则生成确定性唯一 ID（同名规则自动幂等覆盖升级，批量同毫秒导入绝不撞车）
+  static String generateStableId(String title) {
+    final normalized = title.trim();
+    if (normalized.isNotEmpty && normalized != '未命名规则') {
+      final digest = sha256.convert(utf8.encode(normalized)).toString().substring(0, 16);
+      return 'rule_$digest';
+    }
+    return 'rule_${DateTime.now().microsecondsSinceEpoch}_${_fallbackIdSeq++}';
+  }
   final String id;
   final String title;
   final String author;
@@ -81,13 +93,16 @@ class HikerRule {
     }
 
     String? text(List<String> keys) => pick(keys)?.toString();
+    final resolvedTitle = text(['title', 'rule_name', 'name', 'ruleName']) ??
+        (importing ? '未命名规则' : '');
+    final explicitId = text(['id', 'rule_id', 'ruleId'])?.trim();
     final pages =
         pick(['pages', 'page', 'pageList', 'page_list', 'innerPages']);
     return HikerRule(
-      id: text(['id', 'rule_id', 'ruleId']) ??
-          (importing ? DateTime.now().millisecondsSinceEpoch.toString() : ''),
-      title: text(['title', 'rule_name', 'name', 'ruleName']) ??
-          (importing ? '未命名规则' : ''),
+      id: (explicitId != null && explicitId.isNotEmpty)
+          ? explicitId
+          : (importing ? generateStableId(resolvedTitle) : ''),
+      title: resolvedTitle,
       author: text(['author', 'author_name']) ?? '',
       version: text(['version']) ?? '1.0.0',
       url: text(['url', 'rule_url', 'ruleUrl', 'home_url', 'homeUrl']) ??

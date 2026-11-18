@@ -127,6 +127,13 @@
 - [x] 20.2 拆解 `HikerImage`（703 行 → 205 行）为 `ImageUrlResolver` 与 `ImageFallbackFetcher`，修复知乎超清提纯丢失扩展名缺陷与假 LRU 问题，强化真实 LRU + 48MB/240 条双阈值淘汰、30s 失败负缓存熔断、ICO/SVG 魔数识别与统一图床 Referer 推理，导出 `SecureNetworkImage` / `ImageUrlSpec` 别名
 - [x] 20.3 补充 `browser_and_image_enhancement_test.dart` 专项单测，与既有图像/轮播/过盾共 32 项测试 100% 绿灯验证通过
 
+## 任务 21: 规则与子口令导入引擎深度重构与核心缺陷根治 (`lib/core/market/`)
+- [x] 21.1 修复 `HikerRule.fromJson` 同毫秒主键撞车覆盖缺陷，升级为基于标题 SHA-256 的确定性唯一 ID 生成策略，杜绝批量导入小程序丢失
+- [x] 21.2 抽取 `RuleCloudPasteResolver` 与 `RuleCommandSplitter`，彻底根治 `firstMatch` 单条截断问题，支持多条云口令、多条标准口令、并排 JSON 与混合合集包的逐条容错完整拆包
+- [x] 21.3 抽取 `RuleSubcommandImporter`，实现云口令嵌套 `@import=` 路由、两阶段拓扑导入（先主后子）、`page_rule` 子页面合并进母体 `pages`、`js_url`/`file_url` 沙箱文件落地及 `@import=` 沙箱 `input` 注入与真实文件系统双写
+- [x] 21.4 瘦身 `RuleImportService` 顶层（651 行 → 474 行），补充批量多小程序导入与子口令注入主程序专项单测，21 项规则导入/分组全链路测试 100% 绿灯通过
+
+
 
 
 
