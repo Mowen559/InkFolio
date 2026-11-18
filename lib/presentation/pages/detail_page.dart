@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_spinkit/flutter_spinkit.dart';
 import 'package:flutter_staggered_grid_view/flutter_staggered_grid_view.dart';
 import '../../core/browser/hiker_browser_service.dart';
 import '../../core/database/app_database.dart';
@@ -304,12 +305,49 @@ class _DetailPageState extends State<DetailPage> {
       body: Stack(
         children: [
           _ruleLoader.isLoading
-              ? const Center(child: CircularProgressIndicator())
+              ? _buildDetailLoadingView(context)
               : _ruleLoader.errorMessage != null
                   ? Center(child: Text('详情加载失败: ${_ruleLoader.errorMessage}'))
                   : _buildDetailContent(context),
           if (_playbackRouter.isOpeningMedia) _buildOpeningMediaToast(context),
         ],
+      ),
+    );
+  }
+
+  Widget _buildDetailLoadingView(BuildContext context) {
+    final theme = Theme.of(context);
+    final title = HikerRichText.getPlainText(_ruleLoader.pageTitle ?? widget.item.title).trim();
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 28),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            SpinKitFadingCircle(
+              color: theme.colorScheme.primary,
+              size: 46,
+            ),
+            const SizedBox(height: 18),
+            if (title.isNotEmpty) ...[
+              Text(
+                title,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 15,
+                  fontWeight: FontWeight.w600,
+                  color: theme.textTheme.titleMedium?.color,
+                ),
+              ),
+              const SizedBox(height: 6),
+            ],
+            Text(
+              '正在加载详情内容与选集...',
+              style: TextStyle(fontSize: 13, color: theme.hintColor),
+            ),
+          ],
+        ),
       ),
     );
   }

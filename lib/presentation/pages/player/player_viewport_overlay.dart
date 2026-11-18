@@ -15,6 +15,7 @@ import 'player_bottom_bar.dart';
 /// 锁屏键、顶底控制栏、侧边选集抽屉与无缝连播卡片装配为统一的 Stack 视图。
 class PlayerViewportOverlay extends StatelessWidget {
   final bool isInitialized;
+  final bool hasFirstFrame;
   final VideoController controller;
   final BoxFit fitMode;
   final Widget loadingStage;
@@ -91,6 +92,7 @@ class PlayerViewportOverlay extends StatelessWidget {
   const PlayerViewportOverlay({
     super.key,
     required this.isInitialized,
+    this.hasFirstFrame = true,
     required this.controller,
     required this.fitMode,
     required this.loadingStage,
@@ -156,10 +158,11 @@ class PlayerViewportOverlay extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final showPrePlayLoading = (!isInitialized || !hasFirstFrame) && playbackError == null;
     return Stack(
       fit: StackFit.expand,
       children: [
-        // 1. 核心视频渲染图层 (禁用 media_kit 默认红条控件，完全由自定义控栏接管)
+        // 1. 核心视频渲染图层 (提前挂载以驱动首帧解码，禁用 media_kit 默认红条控件)
         Center(
           child: isInitialized
               ? Video(
@@ -167,7 +170,20 @@ class PlayerViewportOverlay extends StatelessWidget {
                   fit: fitMode,
                   controls: NoVideoControls,
                 )
-              : loadingStage,
+              : const SizedBox.expand(child: ColoredBox(color: Colors.black)),
+        ),
+
+        // 1.5 首帧画面渲染前持续展示加载动效，首帧就绪后 250ms 丝滑淡出（彻底消灭起播前黑屏）
+        Positioned.fill(
+          child: IgnorePointer(
+            ignoring: !showPrePlayLoading,
+            child: AnimatedOpacity(
+              opacity: showPrePlayLoading ? 1.0 : 0.0,
+              duration: const Duration(milliseconds: 250),
+              curve: Curves.easeOut,
+              child: showPrePlayLoading ? loadingStage : const SizedBox.shrink(),
+            ),
+          ),
         ),
 
         // 2. 弹幕悬浮轨道图层 (60fps 轨道式渲染)
@@ -188,8 +204,8 @@ class PlayerViewportOverlay extends StatelessWidget {
           ),
         ),
 
-        // 3.5 缓冲中提示指示器
-        if (isInitialized && isBuffering && playbackError == null)
+        // 3.5 播放途中弱网缓冲提示指示器（与首帧加载动画互斥，避免叠层）
+        if (isInitialized && hasFirstFrame && isBuffering && playbackError == null)
           PlayerStateViews.buildBufferingIndicator(),
 
         // 3.6 播放异常兜底与一键重试卡片

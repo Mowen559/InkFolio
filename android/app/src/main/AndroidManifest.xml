@@ -38,6 +38,10 @@
         <meta-data
             android:name="flutterEmbedding"
             android:value="2" />
+        <!-- 关闭实验性 Impeller Vulkan，全品牌 Android 芯片统一走稳定 Skia OpenGL，根治部分机型页面/WebView/播放器渲染黑屏或空白 -->
+        <meta-data
+            android:name="io.flutter.embedding.android.EnableImpeller"
+            android:value="false" />
     </application>
     <queries>
         <intent>

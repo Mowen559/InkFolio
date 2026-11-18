@@ -147,7 +147,7 @@ class HikerIsolateRunner {
 
   Future<void> _start() async {
     final assets = await (_assets ??= _loadAssets());
-    final replies = await Directory.systemTemp.createTemp('deepcloud-rule-');
+    final replies = await _createReplyDirectory();
     if (_disposed) {
       await _removeReplies(replies);
       throw StateError('规则执行已取消');
@@ -374,6 +374,20 @@ class HikerIsolateRunner {
     if (_messages == null) _markWorkerStopped();
     final replies = _replies;
     if (replies != null) unawaited(_removeReplies(replies));
+  }
+
+  static Future<Directory> _createReplyDirectory() async {
+    final persistentRoot = EngineFileSystemBridge.persistentRootDirectory;
+    if (persistentRoot != null && persistentRoot.isNotEmpty) {
+      try {
+        final ipcParent = Directory(path.join(persistentRoot, '.ipc_replies'));
+        if (!ipcParent.existsSync()) {
+          await ipcParent.create(recursive: true);
+        }
+        return await ipcParent.createTemp('rule-');
+      } catch (_) {}
+    }
+    return Directory.systemTemp.createTemp('deepcloud-rule-');
   }
 
   static Future<void> _removeReplies(Directory directory) async {

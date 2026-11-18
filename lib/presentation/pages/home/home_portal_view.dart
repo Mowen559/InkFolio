@@ -103,8 +103,19 @@ class HomePortalView extends StatelessWidget {
     final displayItems = _filterDisplayItems(currentItems, isRootHome, hideRuleSearch);
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
+    final frameLoading = currentFrame?.isLoading ?? false;
+    final frameError = currentFrame?.errorMessage;
+    final effectiveLoading = isLoading || frameLoading;
 
-    if (displayItems.isEmpty && !isLoading) {
+    if (displayItems.isEmpty && effectiveLoading) {
+      return _buildLoadingContainer(context, canPopStack, currentFrame);
+    }
+
+    if (displayItems.isEmpty && frameError != null) {
+      return _buildFrameErrorContainer(context, canPopStack, currentFrame, frameError);
+    }
+
+    if (displayItems.isEmpty && !effectiveLoading) {
       return _buildEmptyContainer(context, canPopStack, currentFrame, theme, isDark);
     }
 
@@ -154,8 +165,8 @@ class HomePortalView extends StatelessWidget {
           onFilterSelected: onFilterSelected,
         ),
         Expanded(
-          child: (isLoading && displayItems.isEmpty)
-              ? HomeStateViews.buildLoading(context)
+          child: (effectiveLoading && displayItems.isEmpty)
+              ? HomeStateViews.buildLoading(context, message: _loadingMessageFor(currentFrame))
               : Stack(
                   children: [
                     RefreshIndicator(
@@ -216,6 +227,69 @@ class HomePortalView extends StatelessWidget {
         ),
       ],
     );
+  }
+
+  String _loadingMessageFor(PageFrame? frame) {
+    if (frame == null) return '正在装配视界数据...';
+    return switch (frame.entry) {
+      'detail' || 'sdetail' => '正在加载详情内容与选集...',
+      'subpage' => '正在载入子页面...',
+      'search' => '正在检索匹配内容...',
+      _ => '正在装配视界数据...',
+    };
+  }
+
+  Widget _buildLoadingContainer(
+    BuildContext context,
+    bool canPopStack,
+    PageFrame? currentFrame,
+  ) {
+    final loadingView = HomeStateViews.buildLoading(
+      context,
+      message: _loadingMessageFor(currentFrame),
+    );
+    if (canPopStack) {
+      return Column(
+        children: [
+          HomeNavigationStack(
+            currentFrame: currentFrame,
+            stackDepth: pageStack.length,
+            onPop: onPopFrame,
+            onResetToHome: onResetToHome,
+          ),
+          Expanded(child: loadingView),
+        ],
+      );
+    }
+    return loadingView;
+  }
+
+  Widget _buildFrameErrorContainer(
+    BuildContext context,
+    bool canPopStack,
+    PageFrame? currentFrame,
+    String errText,
+  ) {
+    final errorView = HomeStateViews.buildError(
+      context,
+      errorMessage: errText,
+      onRetry: onRetry,
+      onSwitchRule: onSwitchRule,
+    );
+    if (canPopStack) {
+      return Column(
+        children: [
+          HomeNavigationStack(
+            currentFrame: currentFrame,
+            stackDepth: pageStack.length,
+            onPop: onPopFrame,
+            onResetToHome: onResetToHome,
+          ),
+          Expanded(child: errorView),
+        ],
+      );
+    }
+    return errorView;
   }
 
   Widget _buildEmptyContainer(

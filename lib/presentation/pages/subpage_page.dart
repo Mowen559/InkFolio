@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'package:flutter/material.dart';
+import 'package:flutter_spinkit/flutter_spinkit.dart';
 import 'package:flutter_staggered_grid_view/flutter_staggered_grid_view.dart';
 import '../../domain/models/rule.dart';
 import '../../domain/models/rule_item.dart';
@@ -240,13 +241,17 @@ class _SubpagePageState extends State<SubpagePage> {
 
   Widget _buildBody(BuildContext context) {
     if (_isLoading) {
-      return const Center(
+      final theme = Theme.of(context);
+      return Center(
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            CircularProgressIndicator(),
-            SizedBox(height: 16),
-            Text('正在载入子页面...', style: TextStyle(color: Colors.grey)),
+            SpinKitFadingCircle(
+              color: theme.colorScheme.primary,
+              size: 44,
+            ),
+            const SizedBox(height: 16),
+            Text('正在载入子页面...', style: TextStyle(fontSize: 13, color: theme.hintColor)),
           ],
         ),
       );

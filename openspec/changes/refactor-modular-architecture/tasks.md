@@ -155,6 +155,12 @@
 - [x] 25.2 加固 `HikerJsEngine.executeCode` 对语法错误 (`evalRet.isError`) 与 `stack overflow` 异常的即时友好错误卡片兜底（零 12 秒挂起），并加固 `HikerShimBridge` 避免 `httpRequest` 潜在自递归
 - [x] 25.3 补充极端死递归 (`infiniteBoom`)、语法错误防卡死与 `preRule` 内 `require()`/`$.require()` 正常加载专项测试（6/6 绿灯），调整 `HikerModuleLoader.inject` 至 `executePreRule` 之前并加固 `require` 桩防重入锁，重编终极 Release APK (`31.5MB`) 并安装至真机 `24117RK2CC` 实测零报错、零闪退通过
 
+## 任务 26: 多机型画面渲染兼容性加固 + 详情页无缝加载动效 + 视频首帧播放前加载动画
+- [x] 26.1 多机型渲染画面兼容性加固：在 `AndroidManifest.xml` 显式关闭实验性 Impeller Vulkan (`EnableImpeller=false`) 统一使用全芯片稳定的 Skia OpenGL；在 `HikerEmbeddedWebview` 开启 `domStorageEnabled`/`databaseEnabled`/`useHybridComposition`/`thirdPartyCookiesEnabled`；`HikerIsolateRunner` IPC 目录优先使用应用持久数据目录防 `/cache` 异常；修复 `HomeRuleStateManager._handleEmptyItemsFallback` 在无缓存时遗漏置 `isLoading=false` 导致界面卡死或无渲染的缺陷
+- [x] 26.2 首页进入详情/子页/搜索页彻底消除「占位无数据」闪现：为 `PageFrame` 新增 `isLoading` 与 `errorMessage` 状态，`HomeFrameRouter` 在推入/刷新栈帧时精确维护加载与错误态，`HomePortalView`、`DetailPage` 与 `SubpagePage` 统一呈现流畅的 `SpinKit` 加载动效（仅在加载完成且确实无数据时显示空态）
+- [x] 26.3 视频播放器首帧画面加载动效升级：在 `PlayerPage` 追踪 `_hasFirstFrame`（联合 `controller.waitUntilFirstFrameRendered` + `width/position/playing` 多维信号），在 `PlayerViewportOverlay` 保持底层 `Video` 提前挂载渲染同时顶部覆盖带平滑淡出 (`AnimatedOpacity`) 的分阶段脉冲加载动效 (`PlayerStateViews.buildLoadingStage`)，确保视频真正出画面前绝不黑屏
+- [x] 26.4 补充 `ux_loading_and_rendering_test.dart` 专项 Widget/单测，执行 `flutter analyze` 与测试回归 100% 绿灯，重编全新 Release APK 并安装至真机验证
+
 
 
 

@@ -73,6 +73,7 @@ class HomeFrameRouter {
       parentItem: item,
       pageParams: pageParams,
       items: const [],
+      isLoading: true,
     );
 
     setState(() {
@@ -112,6 +113,7 @@ class HomeFrameRouter {
       parentItem: item,
       pageParams: pageParams,
       items: const [],
+      isLoading: true,
     );
 
     setState(() {
@@ -197,6 +199,7 @@ class HomeFrameRouter {
       pageTitle: '搜索: $kw',
       searchKeyword: kw,
       items: const [],
+      isLoading: true,
     );
 
     setState(() {
@@ -239,6 +242,15 @@ class HomeFrameRouter {
     required Future<String> Function(HikerIsolateRunner engine) codeResolver,
     required VoidCallback onEmptyCodeFallback,
   }) async {
+    if (pageStack.isNotEmpty && pageStack.last.sessionId == targetFrame.sessionId) {
+      setState(() {
+        pageStack[pageStack.length - 1] = pageStack.last.copyWith(
+          isLoading: true,
+          clearError: true,
+        );
+      });
+    }
+
     final engine = HikerIsolateRunner(rule: currentRule!);
     _wireEngineCallbacks(engine, targetFrame.sessionId);
 
@@ -266,6 +278,19 @@ class HomeFrameRouter {
   }
 
   void _wireEngineCallbacks(HikerIsolateRunner engine, String sessionId) {
+    engine.onInitialResult = (initialItems) {
+      if (initialItems.isNotEmpty &&
+          pageStack.isNotEmpty &&
+          pageStack.last.sessionId == sessionId) {
+        setState(() {
+          pageStack[pageStack.length - 1] = pageStack.last.copyWith(
+            items: initialItems,
+            isLoading: false,
+            clearError: true,
+          );
+        });
+      }
+    };
     engine.onPageTitleChanged = (newTitle) {
       if (pageStack.isNotEmpty && pageStack.last.sessionId == sessionId) {
         setState(() {
@@ -287,7 +312,11 @@ class HomeFrameRouter {
       if (pageStack.isNotEmpty && pageStack.last.sessionId == sessionId) {
         final updated = HikerUiActions.applyActions(pageStack.last.items, [action]);
         setState(() {
-          pageStack[pageStack.length - 1] = pageStack.last.copyWith(items: updated);
+          pageStack[pageStack.length - 1] = pageStack.last.copyWith(
+            items: updated,
+            isLoading: false,
+            clearError: true,
+          );
         });
       }
     };
@@ -305,6 +334,8 @@ class HomeFrameRouter {
         pageStack[pageStack.length - 1] = pageStack.last.copyWith(
           items: items,
           pageParams: params,
+          isLoading: false,
+          clearError: true,
         );
       });
     }
@@ -312,7 +343,12 @@ class HomeFrameRouter {
 
   void _updateFrameError(String sessionId, String error) {
     if (pageStack.isNotEmpty && pageStack.last.sessionId == sessionId) {
-      setState(() {});
+      setState(() {
+        pageStack[pageStack.length - 1] = pageStack.last.copyWith(
+          isLoading: false,
+          errorMessage: error,
+        );
+      });
     }
   }
 

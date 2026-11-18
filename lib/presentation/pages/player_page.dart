@@ -58,6 +58,7 @@ class _PlayerPageState extends State<PlayerPage> {
   late final PlayerStreamCoordinator _streamCoordinator;
   late final PlayerEpisodeStateController _episodeController;
   bool _isInitialized = false;
+  bool _hasFirstFrame = false;
 
   // 断点续播与进度同步守护锁 (规范 6.3)
   Duration? _pendingResumePosition;
@@ -149,6 +150,7 @@ class _PlayerPageState extends State<PlayerPage> {
       _duration = _player.state.duration;
       _isPlaying = _player.state.playing;
       _isInitialized = true;
+      _hasFirstFrame = true;
       _episodeRequest = Completer<void>();
     } else {
       VideoPipManager.instance.closePip();
@@ -204,13 +206,26 @@ class _PlayerPageState extends State<PlayerPage> {
       episodeRequestProvider: () => _episodeRequest,
       isCurrentEpisode: _isCurrentEpisode,
       resolvedPlayUrlProvider: () => _resolvedPlayUrl,
-      onPositionUpdated: (pos) => setState(() => _position = pos),
+      onPositionUpdated: (pos) => setState(() {
+        _position = pos;
+        if (!_hasFirstFrame && pos > Duration.zero) _hasFirstFrame = true;
+      }),
       onDurationUpdated: (dur) => setState(() => _duration = dur),
       onBufferUpdated: (buf) => setState(() => _bufferPosition = buf),
-      onBufferingUpdated: (buf) => setState(() => _isBuffering = buf),
+      onBufferingUpdated: (buf) => setState(() {
+        _isBuffering = buf;
+        if (!_hasFirstFrame && !buf && _isPlaying && _duration > Duration.zero) {
+          _hasFirstFrame = true;
+        }
+      }),
       onPlayingUpdated: (playing) => setState(() {
         _isPlaying = playing;
-        if (playing) _playbackError = null;
+        if (playing) {
+          _playbackError = null;
+          if (!_hasFirstFrame && !_isBuffering && _duration > Duration.zero) {
+            _hasFirstFrame = true;
+          }
+        }
       }),
       onResumeCompleted: () {
         _isResumePending = false;
@@ -267,17 +282,36 @@ class _PlayerPageState extends State<PlayerPage> {
       },
       updatePlayerUiState: ({required isBuffering, isInitialized, playbackError, bufferPos}) {
         if (!mounted) return;
+        final wasInitialized = _isInitialized;
         setState(() {
           _isBuffering = isBuffering;
-          if (isInitialized != null) _isInitialized = isInitialized;
+          if (isInitialized != null) {
+            _isInitialized = isInitialized;
+            if (!isInitialized) _hasFirstFrame = false;
+          }
           _playbackError = playbackError;
           if (bufferPos != null) _bufferPosition = bufferPos;
         });
+        if (isInitialized == true && !wasInitialized) {
+          _watchFirstFrameRendered();
+        }
       },
       onAttachListeners: _streamCoordinator.attach,
       onCheckAndApplyResume: _checkAndApplyResumeIfReady,
       onStartHideTimer: _startHideTimer,
     );
+  }
+
+  void _watchFirstFrameRendered() {
+    final activeReq = _episodeRequest;
+    _controller.waitUntilFirstFrameRendered.then((_) {
+      if (!mounted || _hasFirstFrame) return;
+      if (activeReq != null && !identical(_episodeRequest, activeReq)) return;
+      setState(() {
+        _hasFirstFrame = true;
+        _isBuffering = false;
+      });
+    }).catchError((_) {});
   }
 
   void _onSystemPipChanged() {
@@ -520,6 +554,7 @@ class _PlayerPageState extends State<PlayerPage> {
       _episodeController.showEpisodeDrawer = false;
       _dismissAutoNext = false;
       _playbackError = null;
+      _hasFirstFrame = false;
       _position = Duration.zero;
       _duration = Duration.zero;
       _bufferPosition = Duration.zero;
@@ -619,6 +654,7 @@ class _PlayerPageState extends State<PlayerPage> {
       context: context,
       title: epTitle,
       isResolvingSource: _resolvingSource,
+      isBufferingFirstFrame: _isInitialized && !_hasFirstFrame,
     );
   }
 
@@ -776,6 +812,7 @@ class _PlayerPageState extends State<PlayerPage> {
   Widget _buildViewportOverlay(double screenWidth, double screenHeight, bool isTv) {
     return PlayerViewportOverlay(
       isInitialized: _isInitialized,
+      hasFirstFrame: _hasFirstFrame,
       controller: _controller,
       fitMode: _fitMode,
       loadingStage: _buildLoadingStage(),

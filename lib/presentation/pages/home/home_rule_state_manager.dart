@@ -351,12 +351,14 @@ class HomeRuleStateManager {
         }
       } catch (_) {}
     }
-    if (hasExistingContent) {
-      setState(() {
-        isLoading = false;
-        isRefreshing = false;
-      });
-    }
+    setState(() {
+      if (!hasExistingContent ||
+          (pageStack.isNotEmpty && pageStack.first.rule.id != targetRule.id)) {
+        setOrUpdateHomeFrame(const [], selectedFilterValue);
+      }
+      isLoading = false;
+      isRefreshing = false;
+    });
   }
 
   void _saveValidCache(HikerRule targetRule, String cacheKey, List<RuleItem> items) async {

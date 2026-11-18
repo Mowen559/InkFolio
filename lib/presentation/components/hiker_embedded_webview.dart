@@ -197,6 +197,12 @@ class _HikerEmbeddedWebviewState extends State<HikerEmbeddedWebview> {
     return InAppWebViewSettings(
       userAgent: _effectiveUa(),
       javaScriptEnabled: true,
+      javaScriptCanOpenWindowsAutomatically: true,
+      domStorageEnabled: true,
+      databaseEnabled: true,
+      thirdPartyCookiesEnabled: true,
+      useHybridComposition: true,
+      hardwareAcceleration: true,
       mixedContentMode: MixedContentMode.MIXED_CONTENT_ALWAYS_ALLOW,
       isInspectable: kDebugMode,
       allowsInlineMediaPlayback: true,

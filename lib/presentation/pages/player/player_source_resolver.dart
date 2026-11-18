@@ -125,6 +125,7 @@ class PlayerSourceResolver {
     updatePlayerUiState(
       playbackError: null,
       isBuffering: true,
+      isInitialized: false,
       bufferPos: Duration.zero,
     );
     onAttachListeners();
@@ -186,7 +187,7 @@ class PlayerSourceResolver {
     }
 
     if (isMountedProvider()) {
-      updatePlayerUiState(isBuffering: false, isInitialized: true);
+      updatePlayerUiState(isBuffering: true, isInitialized: true);
       onStartHideTimer();
     }
   }
