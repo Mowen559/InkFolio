@@ -23,6 +23,7 @@ class HomeMediaHandler {
   final String? Function() preloadedHtmlProvider;
   final void Function(VoidCallback fn) setState;
   final VoidCallback onRefreshCurrentFrame;
+  final VoidCallback? onPopFrame;
   final void Function(HikerRule rule) onSwitchRule;
   final void Function(RuleItem item, String path, String targetUrl, {String? inlineRule}) onForwardSubpage;
   final void Function(RuleItem item, String targetUrl, {String? inlineRule}) onForwardDetail;
@@ -35,6 +36,7 @@ class HomeMediaHandler {
     required this.preloadedHtmlProvider,
     required this.setState,
     required this.onRefreshCurrentFrame,
+    this.onPopFrame,
     required this.onSwitchRule,
     required this.onForwardSubpage,
     required this.onForwardDetail,
@@ -100,6 +102,18 @@ class HomeMediaHandler {
       rule: rule,
       onVarChanged: (k, v) => HikerIsolateRunner.enqueueVarWrite(k, v, rule.title),
       onRefresh: onRefreshCurrentFrame,
+      onBack: (refresh) {
+        if (pageStack.length > 1) {
+          if (onPopFrame != null) {
+            onPopFrame!();
+          } else {
+            setState(() => pageStack.removeLast());
+          }
+          if (refresh) onRefreshCurrentFrame();
+        } else if (refresh) {
+          onRefreshCurrentFrame();
+        }
+      },
       onUpdateItems: (items) {
         if (pageStack.isNotEmpty) {
           setState(() {

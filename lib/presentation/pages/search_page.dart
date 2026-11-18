@@ -247,6 +247,13 @@ class _SearchPageState extends State<SearchPage> {
           _performSearch(_searchController.text.trim());
         }
       },
+      onBack: (refresh) {
+        if (refresh && _searchController.text.trim().isNotEmpty) {
+          _performSearch(_searchController.text.trim());
+        } else if (mounted && Navigator.of(context).canPop()) {
+          Navigator.of(context).pop();
+        }
+      },
       onUpdateItems: (newItems) {
         setState(() {
           _engineController.ruleResultsMap[parentRule.id] = newItems;

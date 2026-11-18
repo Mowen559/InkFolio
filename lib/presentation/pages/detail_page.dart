@@ -280,6 +280,13 @@ class _DetailPageState extends State<DetailPage> {
       onVarChanged: (k, v) =>
           HikerIsolateRunner.enqueueVarWrite(k, v, widget.rule.title),
       onRefresh: _ruleLoader.loadDetail,
+      onBack: (refresh) {
+        if (refresh) {
+          _ruleLoader.loadDetail();
+        } else if (mounted && Navigator.of(context).canPop()) {
+          Navigator.of(context).pop();
+        }
+      },
       onUpdateItems: (items) {
         if (mounted) setState(() => _ruleLoader.detailItems = items);
       },

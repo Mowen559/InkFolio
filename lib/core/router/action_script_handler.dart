@@ -20,6 +20,7 @@ typedef ActionClickDispatcher = Future<void> Function({
   required Function(String key, String value) onVarChanged,
   required VoidCallback onRefresh,
   required Function(String videoUrl, String title) onPlayVideo,
+  void Function(bool refresh)? onBack,
   Function(List<RuleItem> items)? onUpdateItems,
   Function(RuleItem oldItem, RuleItem newItem)? onReplaceSingleItem,
   Function(HikerUiAction action)? onUiAction,
@@ -41,6 +42,7 @@ typedef ActionRuleNavHandler = Future<void> Function({
   required Function(String key, String value) onVarChanged,
   required VoidCallback onRefresh,
   required Function(String videoUrl, String title) onPlayVideo,
+  void Function(bool refresh)? onBack,
   Function(List<RuleItem> items)? onUpdateItems,
   Function(RuleItem oldItem, RuleItem newItem)? onReplaceSingleItem,
   Function(HikerUiAction action)? onUiAction,
@@ -74,6 +76,7 @@ class ActionScriptHandler {
     required Function(String key, String value) onVarChanged,
     required VoidCallback onRefresh,
     required Function(String videoUrl, String title) onPlayVideo,
+    void Function(bool refresh)? onBack,
     Function(List<RuleItem> items)? onUpdateItems,
     Function(RuleItem oldItem, RuleItem newItem)? onReplaceSingleItem,
     Function(HikerUiAction action)? onUiAction,
@@ -100,6 +103,7 @@ class ActionScriptHandler {
         onVarChanged: onVarChanged,
         onRefresh: onRefresh,
         onPlayVideo: onPlayVideo,
+        onBack: onBack,
         onUpdateItems: onUpdateItems,
         onReplaceSingleItem: onReplaceSingleItem,
         onUiAction: onUiAction,
@@ -145,6 +149,7 @@ class ActionScriptHandler {
           onVarChanged: onVarChanged,
           onRefresh: onRefresh,
           onPlayVideo: onPlayVideo,
+          onBack: onBack,
           onUpdateItems: onUpdateItems,
           onReplaceSingleItem: onReplaceSingleItem,
           onUiAction: onUiAction,
@@ -184,6 +189,7 @@ class ActionScriptHandler {
             onVarChanged: onVarChanged,
             onRefresh: onRefresh,
             onPlayVideo: onPlayVideo,
+            onBack: onBack,
             onUpdateItems: onUpdateItems,
             onReplaceSingleItem: onReplaceSingleItem,
             onUiAction: onUiAction,
@@ -218,6 +224,7 @@ class ActionScriptHandler {
           onVarChanged: onVarChanged,
           onRefresh: onRefresh,
           onPlayVideo: onPlayVideo,
+          onBack: onBack,
           onUpdateItems: onUpdateItems,
           onReplaceSingleItem: onReplaceSingleItem,
           onUiAction: onUiAction,
@@ -259,6 +266,7 @@ class ActionScriptHandler {
       onVarChanged: onVarChanged,
       onRefresh: onRefresh,
       onPlayVideo: onPlayVideo,
+      onBack: onBack,
       onUpdateItems: onUpdateItems,
       onReplaceSingleItem: onReplaceSingleItem,
       onUiAction: onUiAction,
@@ -282,6 +290,7 @@ class ActionScriptHandler {
     required Function(String key, String value) onVarChanged,
     required VoidCallback onRefresh,
     required Function(String videoUrl, String title) onPlayVideo,
+    void Function(bool refresh)? onBack,
     Function(List<RuleItem> items)? onUpdateItems,
     Function(RuleItem oldItem, RuleItem newItem)? onReplaceSingleItem,
     Function(HikerUiAction action)? onUiAction,
@@ -336,7 +345,9 @@ class ActionScriptHandler {
     engine.onBack = (refresh) {
       didTriggerBack = true;
       closeLoading();
-      if (context.mounted && Navigator.of(context).canPop()) {
+      if (onBack != null) {
+        onBack(refresh);
+      } else if (context.mounted && Navigator.of(context).canPop()) {
         Navigator.of(context).pop(refresh);
       }
     };
@@ -376,9 +387,12 @@ class ActionScriptHandler {
                     ? targetUrl.replaceFirst('toast://', '')
                     : targetTitle);
             if (context.mounted) {
-              ScaffoldMessenger.of(context).showSnackBar(
-                SnackBar(content: Text(toastMsg)),
-              );
+              final rootCtx = Navigator.maybeOf(context)?.context ?? context;
+              if (rootCtx.mounted) {
+                ScaffoldMessenger.of(rootCtx).showSnackBar(
+                  SnackBar(content: Text(toastMsg)),
+                );
+              }
             }
             if (targetUrl.isNotEmpty &&
                 targetUrl != 'hiker://empty' &&
@@ -391,6 +405,7 @@ class ActionScriptHandler {
                 onVarChanged: onVarChanged,
                 onRefresh: onRefresh,
                 onPlayVideo: onPlayVideo,
+                onBack: onBack,
                 onUpdateItems: onUpdateItems,
                 onReplaceSingleItem: onReplaceSingleItem,
                 onUiAction: onUiAction,
@@ -435,6 +450,7 @@ class ActionScriptHandler {
                 onVarChanged: onVarChanged,
                 onRefresh: onRefresh,
                 onPlayVideo: onPlayVideo,
+                onBack: onBack,
                 onUpdateItems: onUpdateItems,
                 onReplaceSingleItem: onReplaceSingleItem,
                 onUiAction: onUiAction,

@@ -28,6 +28,7 @@ class ActionNavigationHandler {
     required VoidCallback onRefresh,
     required Function(String videoUrl, String title) onPlayVideo,
     required bool Function(String) isNoOpEmptyUrl,
+    void Function(bool refresh)? onBack,
     Function(List<RuleItem> items)? onUpdateItems,
     Function(RuleItem oldItem, RuleItem newItem)? onReplaceSingleItem,
     Function(HikerUiAction action)? onUiAction,
@@ -215,7 +216,7 @@ class ActionNavigationHandler {
           return;
         }
 
-        Navigator.of(context).push(
+        final navFuture = Navigator.of(context).push<bool>(
           MaterialPageRoute(
             builder: (_) => SubpagePage(
               rule: rule,
@@ -227,10 +228,17 @@ class ActionNavigationHandler {
             ),
           ),
         );
+        navFuture.then((didRefresh) {
+          if (didRefresh == true) onRefresh();
+        });
         break;
 
       case HikerNavKind.back:
-        Navigator.maybePop(context);
+        if (onBack != null) {
+          onBack(false);
+        } else {
+          Navigator.maybePop(context);
+        }
         break;
 
       case HikerNavKind.search:

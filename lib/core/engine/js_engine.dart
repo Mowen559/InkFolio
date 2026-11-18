@@ -650,6 +650,10 @@ class HikerJsEngine {
   /// 静态代理：更新变量内存首存缓存
   static void updateVarMemoryCache(String key, String value, [String? ruleTitle]) =>
       HikerStorageBridge.updateVarMemoryCache(key, value, ruleTitle);
+
+  /// 静态代理：读取变量内存首存缓存
+  static String getMyVar(String key, [String defaultVal = '', String? ruleTitle]) =>
+      HikerStorageBridge.getMyVar(key, defaultVal, ruleTitle);
 }
 
 /// 通用中立别名，支持未来去 Hiker 特异化改造

@@ -179,10 +179,13 @@
 - [x] 29.3 补充 `input_captcha_submission_test.dart` 专项单测/Widget 测试（覆盖裸 JS 表达式 `url`、多语句裸 JS 提交、`onChange` 覆写已存在命名空间旧验证码、`titleVisible: false` 按钮隐藏与 `hiker://empty##fypage` 路由），验证 `flutter analyze` 0 issues 与全套回归测试绿灯
 - [x] 29.4 重编最新 Android Release APK 并安装至真机 `24117RK2CC`，提交并推送代码至远程分支
 
-## 任务 30: 根治「正序 / 倒序」等排序与控制按钮误入剧集列表缺陷 (`lib/core/engine/episode_cluster.dart`)
-- [x] 30.1 在 `EpisodeCluster` 新增高内聚判定方法 `isNonEpisodeControlItem(RuleItem)`：基于清洗后标题（剥离 HTML 标签、Emoji、箭头与括号修饰）与纯 UI 状态切换脚本意图（如 `hiker://empty@lazyRule=` 内调用 `refreshPage` 或 `toast://`/`copy://`/`share://`/`confirm://`/`input://`/`select://` 等非媒体动作），精准排除「正序」「倒序」「升序」「降序」「排序」「换源」「刷新」「收藏」「简介」「展开/收起」等工具控制项，同时保护含明确集数标识的真实剧集（如「第1集 倒序人生」）绝不误杀
-- [x] 30.2 将 `isNonEpisodeControlItem` 与 `isLineHeaderItem` 统一接入 `isPlayableEpisode`、`buildPlayerPlaylist`（修复 `|| it.colType == anchorItem.colType` 绕过拦截的漏洞）、`aggregateAndCollapseEpisodes` 与 `filterDetailRemainingItems`，确保详情选集网格与播放器选集抽屉均 100% 杜绝非剧集按钮混入
-- [x] 30.3 补充专项单元测试验证多形态「正序/倒序」（含 HTML 标签、Emoji 箭头、`@lazyRule` + `refreshPage`、`flex_button`/`text_4` 同列类型相邻）均被拦截且真实剧集零误伤，全套回归测试绿灯后合入最新 Release APK 并推送远程
+## 任务 31: 根治验证码验证通过后页面未即时刷新问题（`back(true)` 跨沙箱闭环 + `onBack` 视口退栈联动 + 变量全局排空同步）
+- [x] 31.1 扩展 `HikerActionDispatcher.dispatchClick` 与 `ActionScriptHandler`：透传 `onBack: (bool refresh) => ...` 回调，并在 `engine.onBack` 触发时优先委托调用；在 `SubpagePage` MaterialPageRoute 路由 push 后监听 `then((didRefresh) => if (didRefresh == true) onRefresh())`，补全 `HikerNavKind.subpage` 返回刷新盲区
+- [x] 31.2 增强 `HomeFrameRouter` 与 `HomeMediaHandler`：`onBack` 在 `pageStack.length > 1` 时退出当前栈帧并刷新上一层栈帧；在 `pageStack.length == 1`（单栈帧/栈底）且 `refresh == true` 时直接触发当前视口就地刷新（对齐海阔原生无页可退即刷新契约）
+- [x] 31.3 增强变量跨沙箱即时同步与落库排空：`HikerIsolateRunner` 接收到 `variable` 变更时同步双写主 Isolate 的 `HikerStorageBridge` 内存缓存（含 `${rule.title}@$key` 与裸 `$key`）；在触发 `onRefresh()` 或退栈刷新前全局等待 `HikerIsolateRunner.drainStorageWrites()`，确保全新沙箱启动时读取到最新的持久化 Cookie 与凭据
+- [x] 31.4 补充 `captcha_verification_refresh_test.dart` 自动化测试覆盖 `back(true)` 栈帧退栈刷新、栈底就地刷新、Cookie/变量跨沙箱 0ms 继承与 `SubpagePage` pop 刷新闭环
+- [x] 31.5 运行 `flutter analyze` 与全套自动化回归测试确保 100% 绿灯，重新编译 Release APK 并安装至真机实测验证，提交并推送代码
+
 
 
 

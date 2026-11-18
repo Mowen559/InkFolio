@@ -324,6 +324,8 @@ class HomeFrameRouter {
       if (pageStack.length > 1) {
         onPopFrame();
         if (refresh) onRefreshCurrentFrame();
+      } else if (refresh) {
+        onRefreshCurrentFrame();
       }
     };
   }

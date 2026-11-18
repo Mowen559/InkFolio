@@ -95,6 +95,7 @@ class _HomePageState extends State<HomePage>
       if (mounted) setState(fn);
     },
     onRefreshCurrentFrame: _refreshCurrentFrame,
+    onPopFrame: _popFrame,
     onSwitchRule: _switchRule,
     onForwardSubpage: (it, path, targetUrl, {inlineRule}) =>
         _frameRouter.forwardToSubpage(it, path, targetUrl, inlineRule: inlineRule),

@@ -402,6 +402,11 @@ class _SubpagePageState extends State<SubpagePage> {
       rule: widget.rule,
       onVarChanged: (k, v) => HikerIsolateRunner.enqueueVarWrite(k, v, widget.rule.title),
       onRefresh: _initSubpage,
+      onBack: (refresh) {
+        if (mounted) {
+          Navigator.of(context).pop(refresh);
+        }
+      },
       onUpdateItems: (items) {
         if (mounted) {
           setState(() {

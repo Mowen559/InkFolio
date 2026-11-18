@@ -246,6 +246,13 @@ class DetailPlaybackRouter {
       rule: rule,
       onVarChanged: (k, v) => AppDatabase.instance.putVar(k, v),
       onRefresh: onRefreshDetail,
+      onBack: (refresh) {
+        if (refresh) {
+          onRefreshDetail();
+        } else if (context.mounted && Navigator.of(context).canPop()) {
+          Navigator.of(context).pop();
+        }
+      },
       onUpdateItems: onUpdateDetailItems,
       onUiAction: (action) {
         final current = _detailItems;

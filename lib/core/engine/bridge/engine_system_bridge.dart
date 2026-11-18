@@ -87,9 +87,29 @@ class EngineSystemBridge {
     jsRuntime.onMessage('__native_back', (dynamic args) {
       bool refresh = false;
       try {
-        if (args is String && args.isNotEmpty) {
-          final m = jsonDecode(args);
-          refresh = m['refresh'] == true;
+        if (args is bool) {
+          refresh = args;
+        } else if (args is num) {
+          refresh = args != 0;
+        } else if (args is String) {
+          final s = args.trim().toLowerCase();
+          if (s == 'true' || s == '1') {
+            refresh = true;
+          } else {
+            final m = JsCodeSanitizer.safeMap(args);
+            if (m != null) {
+              refresh = m['refresh'] == true ||
+                  m['refresh'] == 1 ||
+                  m['refresh'] == 'true';
+            }
+          }
+        } else {
+          final m = JsCodeSanitizer.safeMap(args);
+          if (m != null) {
+            refresh = m['refresh'] == true ||
+                m['refresh'] == 1 ||
+                m['refresh'] == 'true';
+          }
         }
       } catch (_) {}
       onBack?.call(refresh);
