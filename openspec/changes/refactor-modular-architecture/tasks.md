@@ -47,3 +47,16 @@
 - [x] 7.3 抽取 `DetailEpisodeGrid`，封装选集分组、多线路秒播聚合标签、正倒序与剧集卡片网格
 - [x] 7.4 瘦身 `DetailPage` 顶层，行数从 1545 行收敛至 1025 行，运行测试确保 100% 绿灯无损
 
+## 任务 8: 沙箱运行时内核模块化分治 (`lib/core/engine/sandbox/`)
+- [ ] 8.1 抽取 `HikerMicroKernelScript`，封装 QuickJS BigInt 与 ES2022+ 垫片脚本
+- [ ] 8.2 抽取 `HikerEnvDomScript`，封装海阔预置变量、动态 DOM 与结果回传契约
+- [ ] 8.3 抽取 `HikerEnvDslScript`，封装全功能链式 DSL 构造器与 `fy_bridge_app` 桥梁
+- [ ] 8.4 抽取 `HikerEnvStorageScript`，封装 `storage0`、Android 类模拟与云口令解析
+- [ ] 8.5 瘦身 `HikerSandboxKernel` 为组装门面，行数从 2457 行收敛至 200 行以内，测试 100% 绿灯无损
+
+## 任务 9: 门户首页视图与业务分治 (`lib/presentation/pages/home/`)
+- [ ] 9.1 抽取 `HomeRulePickerSheet`，封装小程序规则切换底板与规则管理入口
+- [ ] 9.2 抽取 `HomeItemContextMenu`，封装长按条目上下文菜单（复制链接/标题、打开网页、收藏）
+- [ ] 9.3 抽取 `HomePortalView`，封装 60 栅格流体布局门户核心列表与下拉刷新
+- [ ] 9.4 瘦身 `HomePage` 顶层，行数从 2395 行大幅收敛，运行全量测试确保功能无损
+

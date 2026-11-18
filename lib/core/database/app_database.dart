@@ -76,40 +76,8 @@ class AppDatabase {
             )
           ''');
         } catch (_) {}
-        await _ensureBuiltinRules(db);
       },
     );
-  }
-
-  /// 自动对齐并自愈核心内置小程序规则（如《毒舌电影》纯算力 PoW 自愈版v3），确保新老安装 100% 具备最新高能能力
-  static Future<void> _ensureBuiltinRules(Database db) async {
-    try {
-      final rows = await db.query(
-        'hk_rules',
-        columns: ['id', 'title', 'pages'],
-        where: 'title = ?',
-        whereArgs: ['毒舌电影'],
-      );
-      final needsUpdate = rows.isEmpty ||
-          !(rows.first['pages']?.toString().contains('纯算力PoW自愈v3') ?? false);
-      if (needsUpdate) {
-        try {
-          final assetStr = await rootBundle.loadString('assets/rules/dushe.json');
-          final dynamic parsed = jsonDecode(assetStr);
-          if (parsed is Map) {
-            final rule = HikerRule.fromMap(Map<String, dynamic>.from(parsed));
-            final map = rule.toMap();
-            final columns = await db.rawQuery("PRAGMA table_info('hk_rules')");
-            final colNames = columns.map((c) => c['name']?.toString()).toSet();
-            map.removeWhere((k, v) => !colNames.contains(k));
-            await db.insert('hk_rules', map, conflictAlgorithm: ConflictAlgorithm.replace);
-            debugPrint('[AppDatabase] 成功自动自愈升级内置《毒舌电影》为最新纯算力PoW自愈版v3');
-          }
-        } catch (e) {
-          debugPrint('[AppDatabase] 读取 assets/rules/dushe.json 异常: $e');
-        }
-      }
-    } catch (_) {}
   }
 
   /// 自动对齐与自愈数据库表结构，确保任何缺失字段（如 type、class_name 等）无损补全

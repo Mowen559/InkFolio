@@ -71,15 +71,6 @@ void _initServicesAsync() async {
   try {
     await AppDatabase.instance.database;
     await AppSettings.instance.init();
-    // 仅在首次全新安装且无活跃规则时，默认兜底使用《毒舌电影》；若用户已有选定规则，严格尊重用户偏好
-    final currentActiveId = await AppDatabase.instance.getActiveRuleId();
-    if (currentActiveId == null || currentActiveId.isEmpty) {
-      final dushe = await AppDatabase.instance.getRuleByTitle('毒舌电影');
-      if (dushe != null) {
-        await AppDatabase.instance.setActiveRuleId(dushe.id);
-        debugPrint('[main] 首次启动设置默认活跃规则为: 毒舌电影 (${dushe.id})');
-      }
-    }
   } catch (e, stack) {
     debugPrint('AppDatabase.init failed: $e\n$stack');
   }
