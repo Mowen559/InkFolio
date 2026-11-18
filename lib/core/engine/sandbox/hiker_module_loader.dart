@@ -92,8 +92,8 @@ class HikerModuleLoader {
       \$.aesEncode = global.aesEncode;
       \$.aesDecode = global.aesDecode;
 
-      global.__subPages = $subPagesJson;
-      global.__rawPagesMap = $rawPagesJson;
+      global.__subPages = JSON.parse("$subPagesJson");
+      global.__rawPagesMap = JSON.parse("$rawPagesJson");
       global.__moduleCache = {};
 
       var _requireDepth = 0;

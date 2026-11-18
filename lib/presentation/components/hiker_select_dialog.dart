@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 import '../../core/device/device_profile.dart';
-import '../../core/router/hiker_action.dart';
+import '../../core/router/action_models.dart';
 import 'hiker_rich_text.dart';
 
 /// 海阔规则通用选择弹窗 (支持手机悬浮底栏与平板/桌面/TV 居中弹窗自适应)

@@ -1,0 +1,517 @@
+import 'dart:async';
+import 'dart:convert';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import '../../domain/models/col_type.dart';
+import '../../domain/models/rule_item.dart';
+import '../../domain/models/rule.dart';
+import '../engine/hiker_isolate_runner.dart';
+import '../engine/hiker_ui_actions.dart';
+import '../../presentation/components/hiker_rich_text.dart';
+import '../../presentation/pages/subpage_page.dart';
+import 'action_dialog_helper.dart';
+import 'action_media_parser.dart';
+import 'action_models.dart';
+
+typedef ActionClickDispatcher = Future<void> Function({
+  required BuildContext context,
+  required RuleItem item,
+  required HikerRule rule,
+  required Function(String key, String value) onVarChanged,
+  required VoidCallback onRefresh,
+  required Function(String videoUrl, String title) onPlayVideo,
+  Function(List<RuleItem> items)? onUpdateItems,
+  Function(RuleItem oldItem, RuleItem newItem)? onReplaceSingleItem,
+  Function(HikerUiAction action)? onUiAction,
+  void Function(RuleItem item, String path, String targetUrl,
+          {String? inlineRule})?
+      onForwardSubpage,
+  void Function(RuleItem item, String targetUrl, {String? inlineRule})?
+      onForwardDetail,
+  void Function(String ruleTitle, String? category)? onSwitchRule,
+  String? currentUrl,
+  String? currentHtml,
+});
+
+typedef ActionRuleNavHandler = Future<void> Function({
+  required BuildContext context,
+  required HikerRuleNavAction action,
+  required RuleItem item,
+  required HikerRule rule,
+  required Function(String key, String value) onVarChanged,
+  required VoidCallback onRefresh,
+  required Function(String videoUrl, String title) onPlayVideo,
+  Function(List<RuleItem> items)? onUpdateItems,
+  Function(RuleItem oldItem, RuleItem newItem)? onReplaceSingleItem,
+  Function(HikerUiAction action)? onUiAction,
+  void Function(RuleItem item, String path, String targetUrl,
+          {String? inlineRule})?
+      onForwardSubpage,
+  void Function(RuleItem item, String targetUrl, {String? inlineRule})?
+      onForwardDetail,
+  String? currentUrl,
+  String? currentHtml,
+});
+
+typedef PageParamsExtractor = Map<String, dynamic> Function(
+  RuleItem? item,
+  String? targetUrl, [
+  Map<String, dynamic>? inheritedParams,
+]);
+
+/// 动作路由脚本求值与交互协议处理器 (ActionScriptHandler)
+/// 负责 @lazyRule、@lazy、@rule、input://、select://、confirm:// 等动态脚本调度
+class ActionScriptHandler {
+  /// 处理脚本求值与交互协议
+  static Future<void> handleScriptAction({
+    required BuildContext context,
+    required HikerScriptAction action,
+    required RuleItem item,
+    required HikerRule rule,
+    required ActionClickDispatcher dispatchClick,
+    required ActionRuleNavHandler handleRuleNavAction,
+    required PageParamsExtractor extractPageParams,
+    required Function(String key, String value) onVarChanged,
+    required VoidCallback onRefresh,
+    required Function(String videoUrl, String title) onPlayVideo,
+    Function(List<RuleItem> items)? onUpdateItems,
+    Function(RuleItem oldItem, RuleItem newItem)? onReplaceSingleItem,
+    Function(HikerUiAction action)? onUiAction,
+    void Function(RuleItem item, String path, String targetUrl,
+            {String? inlineRule})?
+        onForwardSubpage,
+    void Function(RuleItem item, String targetUrl, {String? inlineRule})?
+        onForwardDetail,
+    required String currentUrl,
+    String? currentHtml,
+  }) async {
+    // 0. @rule= 动态二级子页面协议
+    if (action.marker == 'rule') {
+      await handleRuleNavAction(
+        context: context,
+        action: HikerRuleNavAction(
+          targetUrl: item.url != null && item.url!.contains('@rule=')
+              ? item.url!.split('@rule=')[0].trim()
+              : action.baseUrl,
+          inlineRule: action.code,
+        ),
+        item: item,
+        rule: rule,
+        onVarChanged: onVarChanged,
+        onRefresh: onRefresh,
+        onPlayVideo: onPlayVideo,
+        onUpdateItems: onUpdateItems,
+        onReplaceSingleItem: onReplaceSingleItem,
+        onUiAction: onUiAction,
+        onForwardSubpage: onForwardSubpage,
+        onForwardDetail: onForwardDetail,
+        currentUrl: currentUrl,
+        currentHtml: currentHtml,
+      );
+      return;
+    }
+
+    // 1. input:// 交互协议
+    if (action.marker == 'input') {
+      final prompt = ActionDialogHelper.extractInteractionPrompt(
+        action.baseUrl,
+        defaultPrompt: '请输入内容',
+      );
+      final defVal =
+          ActionDialogHelper.extractInteractionDefaultValue(action.baseUrl);
+      final dynamic extraMap = action.extra ?? item.extra;
+      final String? extraImg = extraMap is Map
+          ? (extraMap['img'] ?? extraMap['pic'] ?? extraMap['image'])
+              ?.toString()
+          : null;
+      final userInput = await ActionDialogHelper.showInputDialog(
+        context,
+        title: prompt,
+        initialValue: defVal,
+        imageUrl: extraImg ?? item.img,
+      );
+      if (userInput != null) {
+        if (!context.mounted) return;
+        await executeScriptAndDispatch(
+          context: context,
+          code: action.code,
+          inputVal: userInput,
+          rule: rule,
+          item: item,
+          currentUrl: currentUrl,
+          currentHtml: currentHtml,
+          dispatchClick: dispatchClick,
+          extractPageParams: extractPageParams,
+          onVarChanged: onVarChanged,
+          onRefresh: onRefresh,
+          onPlayVideo: onPlayVideo,
+          onUpdateItems: onUpdateItems,
+          onReplaceSingleItem: onReplaceSingleItem,
+          onUiAction: onUiAction,
+          onForwardSubpage: onForwardSubpage,
+          onForwardDetail: onForwardDetail,
+        );
+      }
+      return;
+    }
+
+    // 2. select:// 交互协议
+    if (action.marker == 'select') {
+      final prompt = ActionDialogHelper.extractInteractionPrompt(
+        action.baseUrl,
+        defaultPrompt: '请选择',
+      );
+      final options = ActionDialogHelper.extractSelectOptions(action.baseUrl);
+      if (options.isNotEmpty) {
+        final result = await ActionDialogHelper.showSelectBottomSheet(
+          context,
+          title: prompt,
+          options: options,
+        );
+        if (result != null) {
+          if (!context.mounted) return;
+          await executeScriptAndDispatch(
+            context: context,
+            code: action.code,
+            inputVal: result.value,
+            myIndex: result.index,
+            rule: rule,
+            item: item,
+            currentUrl: currentUrl,
+            currentHtml: currentHtml,
+            dispatchClick: dispatchClick,
+            extractPageParams: extractPageParams,
+            onVarChanged: onVarChanged,
+            onRefresh: onRefresh,
+            onPlayVideo: onPlayVideo,
+            onUpdateItems: onUpdateItems,
+            onReplaceSingleItem: onReplaceSingleItem,
+            onUiAction: onUiAction,
+            onForwardSubpage: onForwardSubpage,
+            onForwardDetail: onForwardDetail,
+          );
+        }
+      }
+      return;
+    }
+
+    // 3. confirm:// 交互协议
+    if (action.marker == 'confirm') {
+      final prompt = ActionDialogHelper.extractInteractionPrompt(
+        action.baseUrl,
+        defaultPrompt: '是否确认执行该操作？',
+      );
+      final confirmed =
+          await ActionDialogHelper.showConfirmDialog(context, message: prompt);
+      if (confirmed == true) {
+        if (!context.mounted) return;
+        await executeScriptAndDispatch(
+          context: context,
+          code: action.code,
+          inputVal: 'ok',
+          rule: rule,
+          item: item,
+          currentUrl: currentUrl,
+          currentHtml: currentHtml,
+          dispatchClick: dispatchClick,
+          extractPageParams: extractPageParams,
+          onVarChanged: onVarChanged,
+          onRefresh: onRefresh,
+          onPlayVideo: onPlayVideo,
+          onUpdateItems: onUpdateItems,
+          onReplaceSingleItem: onReplaceSingleItem,
+          onUiAction: onUiAction,
+          onForwardSubpage: onForwardSubpage,
+          onForwardDetail: onForwardDetail,
+        );
+      }
+      return;
+    }
+
+    // 4. 标准 @lazyRule= / @lazy= / @rule= 纯脚本异步求值
+    String effectiveInput =
+        (item.input != null && item.input!.trim().isNotEmpty)
+            ? item.input!.trim()
+            : action.baseUrl;
+    effectiveInput = effectiveInput
+        .replaceAll(
+          RegExp(
+            r'#(?:noLoading|noHistory|noRecordHistory|immersiveTheme|noRefresh|gameTheme|fullTheme|autoPage|noPre|readTheme|autoCache|isVideo=true|isVideo)#',
+            caseSensitive: false,
+          ),
+          '',
+        )
+        .trim();
+    if (effectiveInput == 'hiker://empty') {
+      effectiveInput = '';
+    }
+
+    await executeScriptAndDispatch(
+      context: context,
+      code: action.executionCode,
+      inputVal: effectiveInput,
+      rule: rule,
+      item: item,
+      currentUrl: currentUrl,
+      currentHtml: currentHtml,
+      dispatchClick: dispatchClick,
+      extractPageParams: extractPageParams,
+      onVarChanged: onVarChanged,
+      onRefresh: onRefresh,
+      onPlayVideo: onPlayVideo,
+      onUpdateItems: onUpdateItems,
+      onReplaceSingleItem: onReplaceSingleItem,
+      onUiAction: onUiAction,
+      onForwardSubpage: onForwardSubpage,
+      onForwardDetail: onForwardDetail,
+    );
+  }
+
+  /// 在 HikerIsolateRunner 隔离沙箱中执行 JS 代码段，并根据产出结果递归路由
+  static Future<void> executeScriptAndDispatch({
+    required BuildContext context,
+    required String code,
+    required String inputVal,
+    int? myIndex,
+    required HikerRule rule,
+    required RuleItem item,
+    required String currentUrl,
+    String? currentHtml,
+    required ActionClickDispatcher dispatchClick,
+    required PageParamsExtractor extractPageParams,
+    required Function(String key, String value) onVarChanged,
+    required VoidCallback onRefresh,
+    required Function(String videoUrl, String title) onPlayVideo,
+    Function(List<RuleItem> items)? onUpdateItems,
+    Function(RuleItem oldItem, RuleItem newItem)? onReplaceSingleItem,
+    Function(HikerUiAction action)? onUiAction,
+    void Function(RuleItem item, String path, String targetUrl,
+            {String? inlineRule})?
+        onForwardSubpage,
+    void Function(RuleItem item, String targetUrl, {String? inlineRule})?
+        onForwardDetail,
+  }) async {
+    final showLoading = !item.url.toString().contains('#noLoading#');
+    BuildContext? dialogCtx;
+    Timer? loadingWatchdog;
+    void closeLoading() {
+      final dialog = dialogCtx;
+      dialogCtx = null;
+      if (dialog != null &&
+          dialog.mounted &&
+          ModalRoute.of(dialog)?.isCurrent == true) {
+        Navigator.of(dialog).pop();
+      }
+    }
+
+    if (showLoading && context.mounted) {
+      showDialog(
+        context: context,
+        barrierDismissible: false,
+        barrierColor: Colors.black26,
+        builder: (ctx) {
+          dialogCtx = ctx;
+          return const Center(
+            child: SizedBox(
+              width: 48,
+              height: 48,
+              child: CircularProgressIndicator(strokeWidth: 3),
+            ),
+          );
+        },
+      );
+      loadingWatchdog = Timer(const Duration(seconds: 3), closeLoading);
+    }
+
+    final engine =
+        HikerIsolateRunner(rule: rule, timeout: const Duration(seconds: 40));
+    engine.onRefresh = () {
+      Future.microtask(() => onRefresh());
+    };
+    engine.onVarChanged = onVarChanged;
+    engine.onUiAction = onUiAction;
+    engine.onBack = (refresh) {
+      closeLoading();
+      if (context.mounted && Navigator.of(context).canPop()) {
+        Navigator.of(context).pop(refresh);
+      }
+    };
+
+    List<RuleItem> jsResult = [];
+    try {
+      await engine.initSandbox(
+        currentUrl: currentUrl,
+        page: 1,
+        input: inputVal,
+        myIndex: myIndex,
+        initialHtml: currentHtml,
+        initialPageParams: {
+          ...extractPageParams(null, currentUrl),
+          ...extractPageParams(item, null),
+        },
+      );
+
+      jsResult = await engine.executeCode('js:$code', fromAction: true);
+
+      loadingWatchdog?.cancel();
+      closeLoading();
+
+      if (jsResult.isNotEmpty) {
+        if (jsResult.length == 1) {
+          final firstItem = jsResult.first;
+          final targetUrl = (firstItem.url ?? '').trim();
+          final targetTitle = firstItem.title.trim();
+
+          // 1.1 Toast 提示
+          if (targetTitle.startsWith('toast://') ||
+              targetUrl.startsWith('toast://') ||
+              targetTitle.startsWith('⚠️')) {
+            final toastMsg = targetTitle.startsWith('toast://')
+                ? targetTitle.replaceFirst('toast://', '')
+                : (targetUrl.startsWith('toast://')
+                    ? targetUrl.replaceFirst('toast://', '')
+                    : targetTitle);
+            if (context.mounted) {
+              ScaffoldMessenger.of(context).showSnackBar(
+                SnackBar(content: Text(toastMsg)),
+              );
+            }
+            if (targetUrl.isNotEmpty &&
+                targetUrl != 'hiker://empty' &&
+                !targetUrl.startsWith('toast://')) {
+              if (!context.mounted) return;
+              await dispatchClick(
+                context: context,
+                item: firstItem,
+                rule: rule,
+                onVarChanged: onVarChanged,
+                onRefresh: onRefresh,
+                onPlayVideo: onPlayVideo,
+                onUpdateItems: onUpdateItems,
+                onReplaceSingleItem: onReplaceSingleItem,
+                onUiAction: onUiAction,
+                onForwardSubpage: onForwardSubpage,
+                onForwardDetail: onForwardDetail,
+                currentUrl: currentUrl,
+                currentHtml: currentHtml,
+              );
+            }
+            return;
+          }
+
+          // 1.2 复制指令 copy://
+          if (targetUrl.startsWith('copy://')) {
+            final textToCopy =
+                targetUrl.replaceFirst(RegExp(r'^copy:\/\/'), '');
+            await Clipboard.setData(ClipboardData(text: textToCopy));
+            if (context.mounted) {
+              ScaffoldMessenger.of(context).showSnackBar(
+                const SnackBar(
+                    content: Text('已复制到剪贴板'), duration: Duration(seconds: 2)),
+              );
+            }
+            return;
+          }
+
+          // 规则结果和原始点击使用相同的导航分流
+          if (targetUrl.isNotEmpty && targetUrl != 'hiker://empty') {
+            final media = ActionMediaParser.parseMediaNavigation(targetUrl);
+            final resultItem = media != null &&
+                    (targetTitle.isEmpty ||
+                        targetTitle == targetUrl ||
+                        targetTitle.startsWith(RegExp(r'^(?:[\[{]|\w+://)')))
+                ? firstItem.copyWith(
+                    title: item.title, img: firstItem.img ?? item.img)
+                : firstItem;
+            if (context.mounted) {
+              await dispatchClick(
+                context: context,
+                item: resultItem,
+                rule: rule,
+                onVarChanged: onVarChanged,
+                onRefresh: onRefresh,
+                onPlayVideo: onPlayVideo,
+                onUpdateItems: onUpdateItems,
+                onReplaceSingleItem: onReplaceSingleItem,
+                onUiAction: onUiAction,
+                onForwardSubpage: onForwardSubpage,
+                onForwardDetail: onForwardDetail,
+                currentUrl: currentUrl,
+                currentHtml: currentHtml,
+              );
+            }
+            return;
+          }
+        }
+
+        // 场景 1.5：富文本/简介卡片点击展开
+        if (jsResult.length == 1 &&
+            (item.colType == ArticleColType.richText ||
+                item.colType == ArticleColType.longText) &&
+            (jsResult.first.colType == ArticleColType.richText ||
+                jsResult.first.colType == ArticleColType.longText ||
+                jsResult.first.colType == ArticleColType.text1 ||
+                jsResult.first.colType == ArticleColType.textCenter1)) {
+          final expanded = jsResult.first;
+          final cleanExpandedTitle =
+              HikerRichText.getPlainText(expanded.title).trim();
+          if (cleanExpandedTitle.isEmpty ||
+              cleanExpandedTitle == 'immersiveTheme') {
+            return;
+          }
+          if (onReplaceSingleItem != null) {
+            onReplaceSingleItem(
+              item,
+              expanded.copyWith(colType: item.colType),
+            );
+            return;
+          }
+        }
+
+        // 场景 2：返回了多项数据或普通条目列表
+        if (onUpdateItems != null) {
+          onUpdateItems(jsResult);
+          return;
+        } else if (context.mounted) {
+          final targetTitle = item.title.isNotEmpty ? item.title : '页面内容';
+          final subFuture = Navigator.of(context).push<bool>(
+            MaterialPageRoute(
+              builder: (_) => SubpagePage(
+                rule: rule,
+                subpagePath: targetTitle,
+                initialTitle: targetTitle,
+                targetUrl: item.url ?? currentUrl,
+                inlineRule:
+                    'setResult(${jsonEncode(jsResult.map((e) => e.toJson()).toList())});',
+                parentItem: item,
+                parentHtml: currentHtml,
+              ),
+            ),
+          );
+          subFuture.then((didRefresh) {
+            if (didRefresh == true) onRefresh();
+          });
+          return;
+        }
+      }
+
+      if (engine.collectedUiActions.isNotEmpty) {
+        return;
+      }
+
+      await Future.delayed(const Duration(milliseconds: 80));
+      onRefresh();
+    } catch (e) {
+      closeLoading();
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('脚本执行异常: $e')),
+        );
+      }
+    } finally {
+      loadingWatchdog?.cancel();
+      closeLoading();
+      engine.dispose();
+    }
+  }
+}
