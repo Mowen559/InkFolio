@@ -122,6 +122,12 @@
 - [x] 19.3 抽取 `SearchEngineController` 与 `SearchAppBar`/`SearchSuggestionsOverlay` (`lib/presentation/pages/search/`)，封装多源限流并发搜索调度、联想词拉取、顶栏双段胶囊与 60 栅格结果流
 - [x] 19.4 瘦身 `SearchPage` 顶层（717 行 → 381 行，降幅 46.9%），19 项阅读器与搜索专项测试 100% 绿灯无损
 
+## 任务 20: 内置浏览器过盾嗅探与防盗链图像组件解耦及能力强化 (`lib/core/browser/` & `lib/presentation/components/image/`)
+- [x] 20.1 拆解 `HikerBrowserService`（709 行 → 82 行）为 `BrowserCaptchaModal`、`HeadlessMediaSniffer` 与 `InAppBrowserPage`，修复 UA 误回退 `content-type` 与嵌套播放壳优先级缺陷，增强 XHR/Fetch Hook 嗅探、广告流过滤打分排序、浏览器前进后退与恶意协议拦截，导出 `BrowserService` 别名
+- [x] 20.2 拆解 `HikerImage`（703 行 → 205 行）为 `ImageUrlResolver` 与 `ImageFallbackFetcher`，修复知乎超清提纯丢失扩展名缺陷与假 LRU 问题，强化真实 LRU + 48MB/240 条双阈值淘汰、30s 失败负缓存熔断、ICO/SVG 魔数识别与统一图床 Referer 推理，导出 `SecureNetworkImage` / `ImageUrlSpec` 别名
+- [x] 20.3 补充 `browser_and_image_enhancement_test.dart` 专项单测，与既有图像/轮播/过盾共 32 项测试 100% 绿灯验证通过
+
+
 
 
 
