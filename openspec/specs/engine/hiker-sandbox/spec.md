@@ -65,3 +65,12 @@ The sandbox MUST expose the Android-compatible CryptoUtil module at `hiker://ass
 
 - **WHEN** the rule calls the WebView fetch with headers and checks a dynamically rendered element
 - **THEN** the root Isolate uses the requested headers and returns the completed result to the rule.
+
+### Requirement: 阅读器首次章节加载
+
+小说和漫画阅读器 MUST 在首次打开时解析选中的章节或话数。小说阅读入口 MUST 识别 `#readTheme#` 和 `#autoReader#`。包含页内规则或脚本的章节使用该章节的 URL、规则和参数。章节切换时只有当前请求可以更新阅读内容。
+
+#### Scenario: 从目录打开非首章
+
+- **WHEN** 用户从目录选中某一章小说或某一话漫画
+- **THEN** 阅读器立即加载选中条目的正文或图片，显示其标题并记录对应章节。

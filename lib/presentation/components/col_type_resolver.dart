@@ -12,6 +12,7 @@ import 'hiker_image.dart';
 import 'hiker_banner_carousel.dart';
 import 'hiker_hero_banner_card.dart';
 import '../../core/database/app_database.dart';
+import '../../core/engine/js_engine.dart';
 
 /// 动态 60 栅格条目组件解析与流体聚合排版构建器 (ColTypeResolver)
 ///
@@ -2520,10 +2521,11 @@ class _InteractiveInputWidgetState extends State<_InteractiveInputWidget> {
     final onChange = widget.item.extra['onChange']?.toString();
     if (onChange != null && onChange.trim().isNotEmpty) {
       final code = onChange.trim();
-      final m = RegExp(r"""putMyVar\(['"]([^'"]+)['"]\s*,\s*input\)""").firstMatch(code);
+      final m = RegExp(r"""(?:putMyVar|putVar|setItem)\(['"]([^'"]+)['"]\s*,\s*input""").firstMatch(code);
       if (m != null) {
         final key = m.group(1)!;
         AppDatabase.instance.putVar(key, val);
+        HikerJsEngine.updateVarMemoryCache(key, val);
       }
     }
   }
@@ -2540,8 +2542,17 @@ class _InteractiveInputWidgetState extends State<_InteractiveInputWidget> {
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
 
+    final onChangeStr = widget.item.extra['onChange']?.toString() ?? '';
+    final bool isCaptcha = onChangeStr.contains('cap') ||
+        onChangeStr.contains('code') ||
+        onChangeStr.contains('verify') ||
+        widget.item.extra['titleVisible'] == false ||
+        (widget.item.desc != null && (widget.item.desc!.contains('验证') || widget.item.desc!.contains('盾')));
+
     final bool isExplicitSearch = widget.item.title == '搜索' || (widget.item.desc?.contains('搜') == true);
-    final String defaultHint = isExplicitSearch ? '输入关键词搜索全网资源...' : '请输入内容...';
+    final String defaultHint = isCaptcha
+        ? '请输入验证码...'
+        : (isExplicitSearch ? '输入关键词搜索全网资源...' : '请输入内容...');
     final hintText = widget.item.desc?.isNotEmpty == true
         ? widget.item.desc!
         : (widget.item.title.isNotEmpty && widget.item.title != '搜索'
@@ -2550,17 +2561,23 @@ class _InteractiveInputWidgetState extends State<_InteractiveInputWidget> {
 
     final String actionText = widget.item.title.isNotEmpty && widget.item.title != '搜索'
         ? widget.item.title
-        : (isExplicitSearch ? '搜索' : '确认');
+        : (isCaptcha ? '提交' : (isExplicitSearch ? '搜索' : '确认'));
+
+    final IconData inputIcon = isCaptcha
+        ? Icons.verified_user_rounded
+        : (isExplicitSearch ? Icons.search_rounded : Icons.edit_note_rounded);
 
     return Container(
       margin: const EdgeInsets.symmetric(vertical: 6, horizontal: 2),
       decoration: BoxDecoration(
         color: isDark
             ? theme.colorScheme.surfaceVariant.withOpacity(0.35)
-            : theme.colorScheme.surface,
+            : (isCaptcha
+                ? theme.colorScheme.primaryContainer.withOpacity(0.18)
+                : theme.colorScheme.surfaceVariant.withOpacity(0.4)),
         borderRadius: BorderRadius.circular(16),
         border: Border.all(
-          color: theme.colorScheme.primary.withOpacity(0.3),
+          color: theme.colorScheme.primary.withOpacity(isCaptcha ? 0.45 : 0.25),
           width: 1.2,
         ),
         boxShadow: [
@@ -2575,7 +2592,7 @@ class _InteractiveInputWidgetState extends State<_InteractiveInputWidget> {
         children: [
           const SizedBox(width: 14),
           Icon(
-            isExplicitSearch ? Icons.search_rounded : Icons.edit_note_rounded,
+            inputIcon,
             size: 22,
             color: theme.colorScheme.primary,
           ),
@@ -2583,6 +2600,7 @@ class _InteractiveInputWidgetState extends State<_InteractiveInputWidget> {
           Expanded(
             child: TextField(
               controller: _controller,
+              textInputAction: TextInputAction.done,
               style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w500),
               decoration: InputDecoration(
                 hintText: hintText,

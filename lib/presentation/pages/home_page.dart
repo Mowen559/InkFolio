@@ -2014,12 +2014,26 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
     final currentFrame = _pageStack.isNotEmpty ? _pageStack.last : null;
     final currentItems = currentFrame?.items ?? const [];
 
+    final canPopStack = _pageStack.length > 1;
+    final isRootHome = !canPopStack && (currentFrame == null || currentFrame.entry == 'home');
     final hideRuleSearch = AppSettings.instance.hideRuleSearchInput;
 
     final displayItems = currentItems.where((it) {
-      // 满足用户规范：若开启了隐藏小程序自带搜索框，则过滤掉所有规则自带的 input 控件
-      if (hideRuleSearch && it.colType == ArticleColType.input) {
-        return false;
+      // 满足用户规范：若开启了隐藏小程序自带搜索框，仅在主页根节点过滤显式的主页搜索输入框；
+      // 二级子页面栈 (如验证码过盾、表单、动态查询等) 绝对完整保留输入控件
+      if (hideRuleSearch && isRootHome && it.colType == ArticleColType.input) {
+        final title = it.title.trim();
+        final desc = it.desc?.trim() ?? '';
+        final isExplicitSearch = title == '搜索' ||
+            title.contains('搜索') ||
+            title.contains('搜片') ||
+            title.contains('搜索框') ||
+            desc.contains('搜索') ||
+            desc.contains('片名') ||
+            desc.contains('搜');
+        if (isExplicitSearch) {
+          return false;
+        }
       }
       final hasTitle = it.title.trim().isNotEmpty && it.title.trim() != 'null';
       final hasDesc = it.desc != null && it.desc!.trim().isNotEmpty;
@@ -2036,7 +2050,6 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
       return hasTitle || hasDesc || hasImg;
     }).toList();
 
-    final canPopStack = _pageStack.length > 1;
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
 
@@ -2312,6 +2325,26 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
       );
       _executeCurrentRule(filter: _selectedFilterValue, forceRefresh: true);
       return;
+    }
+
+    // 智能提交联动：在二级子页面/动态页面 (如验证码输入页) 中，当用户按回车或点输入框右侧确认/提交按钮时，
+    // 若输入框自身 URL 为空或 hiker://empty，则自动寻找当前页面中下一个具备有效操作的条目 (如 "验证（看不清点图片刷新）") 一键触发展开认证
+    if (item.colType == ArticleColType.input && (rawUrl == 'hiker://empty' || rawUrl.isEmpty)) {
+      final currentFrameItems = _pageStack.isNotEmpty ? _pageStack.last.items : const <RuleItem>[];
+      final nextActionItem = currentFrameItems.cast<RuleItem?>().firstWhere(
+        (it) {
+          if (it == null || it == item) return false;
+          final u = (it.url ?? '').trim();
+          if (u.isEmpty || u == 'hiker://empty') return false;
+          if (it.colType == ArticleColType.pic1Full || it.colType == ArticleColType.pic1Center) return false;
+          return u.contains('@lazyRule=') || u.contains('@rule=') || u.contains('toast://') || u.startsWith('http');
+        },
+        orElse: () => null,
+      );
+      if (nextActionItem != null) {
+        _handleItemTap(nextActionItem);
+        return;
+      }
     }
 
     final currentTargetUrl = _pageStack.isNotEmpty ? _pageStack.last.targetUrl : _currentRule?.url;

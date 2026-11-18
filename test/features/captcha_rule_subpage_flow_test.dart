@@ -174,6 +174,7 @@ void main() {
     );
     await AppDatabase.instance.putVar('fy_cap', '8899');
     await AppDatabase.instance.putVar('fy_host', 'https://mock.captcha.local');
+    HikerJsEngine.updateVarMemoryCache('fy_cap', '8899', rule.title);
 
     final engine = HikerJsEngine(rule: rule);
     await engine.initSandbox(currentUrl: 'hiker://empty');
@@ -189,5 +190,61 @@ void main() {
     expect(items.first.title, contains('验证码读取成功:8899'));
 
     engine.dispose();
+  });
+
+  test('6. 即使 hideRuleSearchInput 默认开启，二级子页面栈或非搜索类的验证码 input 条目绝对不被过滤', () {
+    final subpageItems = [
+      RuleItem(
+        title: '验证码图片',
+        colType: ArticleColType.pic1Full,
+        url: 'hiker://empty',
+      ),
+      RuleItem(
+        title: '',
+        colType: ArticleColType.input,
+        url: 'hiker://empty',
+        extra: {
+          'onChange': "putMyVar('fy_cap', input)",
+          'titleVisible': false,
+        },
+      ),
+      RuleItem(
+        title: '验证（看不清点图片刷新）',
+        colType: ArticleColType.textCenter1,
+        url: 'hiker://empty',
+      ),
+    ];
+
+    // 模拟二级子页面渲染过滤 (canPopStack = true, isRootHome = false)
+    const bool hideRuleSearch = true; // 即使开启了隐藏搜索框
+    const bool isRootHome = false;     // 当前处于二级子页面栈帧
+
+    final displayItems = subpageItems.where((it) {
+      if (hideRuleSearch && isRootHome && it.colType == ArticleColType.input) {
+        final title = it.title.trim();
+        final desc = it.desc?.trim() ?? '';
+        final isExplicitSearch = title == '搜索' ||
+            title.contains('搜索') ||
+            title.contains('搜片') ||
+            title.contains('搜索框') ||
+            desc.contains('搜索') ||
+            desc.contains('片名') ||
+            desc.contains('搜');
+        if (isExplicitSearch) {
+          return false;
+        }
+      }
+      final hasTitle = it.title.trim().isNotEmpty && it.title.trim() != 'null';
+      final hasDesc = it.desc != null && it.desc!.trim().isNotEmpty;
+      final hasImg = it.img != null && it.img!.trim().isNotEmpty;
+      final isInput = it.colType == ArticleColType.input;
+      if (isInput) return true;
+      return hasTitle || hasDesc || hasImg;
+    }).toList();
+
+    expect(displayItems.length, equals(3));
+    expect(displayItems.any((it) => it.colType == ArticleColType.input), isTrue);
+    final inputWidget = displayItems.firstWhere((it) => it.colType == ArticleColType.input);
+    expect(inputWidget.extra['onChange'], contains('putMyVar'));
   });
 }

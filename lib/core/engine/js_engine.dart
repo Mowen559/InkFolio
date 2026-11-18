@@ -43,6 +43,22 @@ class HikerJsEngine {
 
   /// 全局常驻变量内存缓存 (对齐 PC 端 HostAdapter 内存变量单例，消除 SQLite 异步写竞态，实现 0ms 跨沙箱即时继承)
   static final Map<String, String> _globalVarCache = {};
+
+  /// 实时更新常驻内存变量缓存 (用于 UI 输入框、WebView 回传等即时同步，消除写库延迟)
+  static void updateVarMemoryCache(String key, String value, [String? ruleTitle]) {
+    _globalVarCache[key] = value;
+    if (ruleTitle != null && ruleTitle.isNotEmpty) {
+      final prefix = '$ruleTitle@';
+      if (key.startsWith(prefix)) {
+        final pureKey = key.substring(prefix.length);
+        if (pureKey.isNotEmpty) {
+          _globalVarCache[pureKey] = value;
+        }
+      } else if (!key.contains('@')) {
+        _globalVarCache['$prefix$key'] = value;
+      }
+    }
+  }
   final _htmlParser = HikerHtmlParser();
 
   /// 规则抓取过程中感知到的站点安全验证/人机过盾目标 URL

@@ -355,8 +355,8 @@ class HikerActionParser {
       );
     }
 
-    // 3. 标准 @lazyRule=, @lazy=, @webLazyRule=
-    for (final marker in ['lazyRule', 'lazy', 'webLazyRule']) {
+    // 3. 标准 @lazyRule=, @lazy=, @webLazyRule=, @rule=
+    for (final marker in ['lazyRule', 'lazy', 'webLazyRule', 'rule']) {
       final token = '@$marker=';
       final index = url.indexOf(token);
       if (index < 0) continue;
@@ -388,8 +388,8 @@ class HikerActionParser {
       );
     }
 
-    // 4. 无包装开头的 lazyRule=.js:... / lazy=.js:...
-    for (final marker in ['lazyRule', 'lazy', 'webLazyRule']) {
+    // 4. 无包装开头的 lazyRule=.js:... / lazy=.js:... / rule=.js:...
+    for (final marker in ['lazyRule', 'lazy', 'webLazyRule', 'rule']) {
       if (url.startsWith('$marker=')) {
         String code = url.substring(marker.length + 1);
         code = HikerJsEngine.cleanJsCodePrefix(code);

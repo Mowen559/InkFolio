@@ -40,22 +40,17 @@ The playback pipeline MUST resolve deferred video and audio links in the rule Is
 - **WHEN** the user advances to a chapter whose address is a deferred rule action
 - **THEN** the queue resolves that chapter and plays it with the headers returned for that chapter.
 
+### Requirement: 海阔音视频分流
+
+客户端 MUST 对点击直链、规则求值结果和浏览器嗅探结果使用同一套音视频分类。显式播放标记优先于扩展名和规则上下文。播放载荷 MUST 保留各线路 URL 和请求头。
+
+#### Scenario: 播放同一音频的不同入口
+
+- **WHEN** 用户分别通过直链、规则播放载荷或浏览器嗅探播放同一音频
+- **THEN** 客户端打开音频播放器并使用该音频请求头。
+
 #### Scenario: Resolve a selected video episode
 
-- **WHEN** a video episode offers a deferred rule action
-- **THEN** the player resolves it with the selected episode position and detail URL before opening the media source.
-
-### Requirement: Full-Pipeline Real Playback Closed-Loop Regression Testing
-The system MUST support full-pipeline automated verification of mobile Hiker rule execution, dynamic lazyRule sandbox evaluation, real media stream decoding, and continuous next-episode hand-off.
-
-#### Scenario: Native Video Decoding and Playback Advancement Verification
-- **WHEN** an episode item with lazyRule or direct video stream is selected from DetailPage
-- **THEN** the system SHALL navigate to PlayerPage, resolve the media stream via sandbox or network pipeline, open the stream in native player (such as libmpv), decode non-zero dimensions (`width > 0 && height > 0`), and advance media playback position by at least 450 milliseconds (`advancedMs >= 450`).
-
-#### Scenario: Continuous Next-Episode Callback and Playback Hand-off
-- **WHEN** user or automation triggers the player's next episode control
-- **THEN** the system SHALL evaluate the subsequent episode's lazyRule, resolve the fresh stream, decode video frames, and advance media playback position by at least 450 milliseconds.
-
-#### Scenario: Stale CDN Token Eviction on Self-Healing
-- **WHEN** playback is blocked or fails due to expired CDN tokens (e.g. HTTP 403)
-- **THEN** the self-healing recovery pipeline MUST clear the rule's cached playback variables before re-evaluating the lazy action to guarantee obtaining fresh playback credentials.
+- **WHEN** a video episode offers deferred rules, nested source lists or WebView media URLs
+- **THEN** the player resolves the selected source with the episode position and detail URL, keeps each source's headers and tries available alternatives when resolution fails.
+- **AND** a later episode selection owns the results of its own playback request.
