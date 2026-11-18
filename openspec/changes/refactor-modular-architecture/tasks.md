@@ -153,7 +153,7 @@
 ## 任务 25: 根治 Android 真机小程序执行报错触发 QuickJS 栈溢出 SIGSEGV 闪退
 - [x] 25.1 收紧 Android / 全平台 `QuickJsRuntime2` 栈安全阈值（Android `160 * 1024`、桌面 `256 * 1024`），确保在触及 Android `DartWorker` 原生 pthread 栈底 Guard Page 前由 QuickJS 优雅抛出 `InternalError: stack overflow` 而彻底杜绝 `SIGSEGV (SEGV_ACCERR)` 闪退
 - [x] 25.2 加固 `HikerJsEngine.executeCode` 对语法错误 (`evalRet.isError`) 与 `stack overflow` 异常的即时友好错误卡片兜底（零 12 秒挂起），并加固 `HikerShimBridge` 避免 `httpRequest` 潜在自递归
-- [x] 25.3 补充极端死递归 (`infiniteBoom`) 与语法错误不闪退专项测试（5/5 绿灯），重编 Release APK (`31.5MB`) 并安装至真机 `24117RK2CC` 实测验证零闪退且定位并展示报错堆栈
+- [x] 25.3 补充极端死递归 (`infiniteBoom`)、语法错误防卡死与 `preRule` 内 `require()`/`$.require()` 正常加载专项测试（6/6 绿灯），调整 `HikerModuleLoader.inject` 至 `executePreRule` 之前并加固 `require` 桩防重入锁，重编终极 Release APK (`31.5MB`) 并安装至真机 `24117RK2CC` 实测零报错、零闪退通过
 
 
 

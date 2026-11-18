@@ -241,5 +241,35 @@ void main() {
       // 语法错误应即时返回，绝不等待 12 秒超时
       expect(watch.elapsed.inSeconds, lessThan(8));
     });
+
+    test(r'6. preRule 中调用 require() 与 $.require() 必须正常工作且绝不自递归溢出', () async {
+      final preRuleWithRequire = HikerRule(
+        id: 'mobile_prerule_require_order_test',
+        title: 'preRule模块加载顺序验证',
+        url: 'hiker://empty',
+        preRule: '''js:
+          var mod = require('hiker://page/helper');
+          var mod2 = \$.require('hiker://page/helper');
+          putMyVar('pre_mod_val', (mod && mod.tag ? mod.tag : 'none') + '|' + (mod2 && mod2.tag ? mod2.tag : 'none'));
+        ''',
+        pages: jsonEncode([
+          {
+            'name': 'helper',
+            'path': 'helper',
+            'rule': 'js: \$.exports = { tag: "LOADED_OK" };',
+          }
+        ]),
+        findRule: '''js:
+          setResult([{ title: getMyVar('pre_mod_val', 'MISS'), url: 'hiker://empty' }]);
+        ''',
+      );
+
+      final items = await HikerIsolateRunner.execute(
+        rule: preRuleWithRequire,
+        currentUrl: 'hiker://empty',
+      );
+      expect(items, isNotEmpty);
+      expect(items.first.title, 'LOADED_OK|LOADED_OK');
+    });
   });
 }

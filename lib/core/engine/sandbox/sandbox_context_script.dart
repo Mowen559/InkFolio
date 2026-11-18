@@ -26,10 +26,19 @@ class SandboxContextScript {
       var global = (typeof globalThis !== 'undefined') ? globalThis : this;
       var window = global;
 
+      var _inRequireStub = false;
       var require = function(path, options) {
-        if (global.require && global.require !== require) return global.require(path, options);
-        if (global.\$ && global.\$.require) return global.\$.require(path, options);
-        return function() { return []; };
+        if (_inRequireStub) return function() { return []; };
+        _inRequireStub = true;
+        try {
+          if (global.require && global.require !== require) return global.require(path, options);
+          if (global.\$ && global.\$.require && global.\$.require !== require) {
+            return global.\$.require(path, options);
+          }
+          return function() { return []; };
+        } finally {
+          _inRequireStub = false;
+        }
       };
       global.require = require;
 

@@ -278,16 +278,16 @@ class HikerJsEngine {
     // Step 2: 注入通用核心垫片
     await HikerShimBridge.injectUniversalShims(jsRuntime, assets: assets);
 
-    // Step 3: 执行 preRule
-    await executePreRule();
-
-    // Step 4: 注入模块加载器
+    // Step 3: 必须在 preRule 之前注入模块加载器，确保 preRule 内可直接正常调用 require / $.require / evalPrivateJS
     HikerModuleLoader.inject(
       jsRuntime,
       subPages: _subPages,
       rawPages: _rawPages,
       evalPrivateKeys: RuleKeyVaultService.instance.evalPrivateKeys,
     );
+
+    // Step 4: 执行 preRule
+    await executePreRule();
   }
 
   void _registerCommunicationChannels() {
