@@ -200,5 +200,46 @@ void main() {
       );
       expect(jarFile.existsSync(), isTrue);
     });
+
+    test('5. 极端无限递归与语法错误必须安全捕获返回友好错误卡片，绝不触发 SIGSEGV 闪退', () async {
+      final recursionRule = HikerRule(
+        id: 'mobile_stack_overflow_guard_rule',
+        title: '递归防爆测试',
+        url: 'hiker://empty',
+        findRule: '''js:
+          function infiniteBoom(n) { return infiniteBoom(n + 1); }
+          infiniteBoom(0);
+        ''',
+      );
+
+      final items1 = await HikerIsolateRunner.execute(
+        rule: recursionRule,
+        currentUrl: 'hiker://empty',
+      );
+      expect(items1, isNotEmpty);
+      expect(items1.first.title, contains('规则执行异常'));
+      expect(
+        '${items1.first.title} ${items1.first.desc ?? ''}'.toLowerCase(),
+        anyOf(contains('stack'), contains('overflow'), contains('recursion')),
+      );
+
+      final syntaxErrRule = HikerRule(
+        id: 'mobile_syntax_error_guard_rule',
+        title: '语法错误防卡死测试',
+        url: 'hiker://empty',
+        findRule: 'js: return {{{ invalid_syntax;',
+      );
+
+      final watch = Stopwatch()..start();
+      final items2 = await HikerIsolateRunner.execute(
+        rule: syntaxErrRule,
+        currentUrl: 'hiker://empty',
+      );
+      watch.stop();
+      expect(items2, isNotEmpty);
+      expect(items2.first.title, contains('规则执行异常'));
+      // 语法错误应即时返回，绝不等待 12 秒超时
+      expect(watch.elapsed.inSeconds, lessThan(8));
+    });
   });
 }

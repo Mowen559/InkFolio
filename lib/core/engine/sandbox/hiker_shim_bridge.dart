@@ -89,8 +89,13 @@ class HikerShimBridge {
 
           if (typeof HikerCoreShim !== 'undefined' && HikerCoreShim.attachHikerCoreBuiltins) {
             try {
+              var _inHostHttp = false;
               var hostBridge = {
-                httpRequest: function(url, options) { return global.fetch(url, options); },
+                httpRequest: function(url, options) {
+                  if (_inHostHttp) return '';
+                  _inHostHttp = true;
+                  try { return global.fetch(url, options); } finally { _inHostHttp = false; }
+                },
                 onResult: function(data) { if (savedSetResult) savedSetResult(data); },
                 toast: function(msg) { sendMessage('__native_toast', String(msg)); },
                 showLoading: function(text) { sendMessage('__native_showLoading', String(text || '')); },

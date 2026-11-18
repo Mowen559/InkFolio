@@ -150,6 +150,11 @@
 - [x] 24.3 修复移动端持久化存储错用 `Directory.systemTemp` 问题：为 `EngineFileSystemBridge` 与 `HybridCookieBridge` 增加持久化根目录注入，在 `main.dart` 启动时通过 `path_provider` (`getApplicationSupportDirectory`) 提前装配并向下透传（兼容旧临时目录回读），同步加固 `AndroidManifest.xml` `<queries>` 与 `proguard-rules.pro`
 - [x] 24.4 补充 `mobile_compatibility_test.dart` 专项单测（真实本地 HTTP Server + Isolate 零 `curl` 同步请求 + 持久化目录回读 + `redirect: false` / `toHex` / `withHeaders` / Set-Cookie 闭环），21 项回归测试 100% 绿灯，编译产出全新 Android Release APK (`build/app/outputs/flutter-apk/app-release.apk`, 31.5MB) 供移动端实机验证
 
+## 任务 25: 根治 Android 真机小程序执行报错触发 QuickJS 栈溢出 SIGSEGV 闪退
+- [x] 25.1 收紧 Android / 全平台 `QuickJsRuntime2` 栈安全阈值（Android `160 * 1024`、桌面 `256 * 1024`），确保在触及 Android `DartWorker` 原生 pthread 栈底 Guard Page 前由 QuickJS 优雅抛出 `InternalError: stack overflow` 而彻底杜绝 `SIGSEGV (SEGV_ACCERR)` 闪退
+- [x] 25.2 加固 `HikerJsEngine.executeCode` 对语法错误 (`evalRet.isError`) 与 `stack overflow` 异常的即时友好错误卡片兜底（零 12 秒挂起），并加固 `HikerShimBridge` 避免 `httpRequest` 潜在自递归
+- [x] 25.3 补充极端死递归 (`infiniteBoom`) 与语法错误不闪退专项测试（5/5 绿灯），重编 Release APK (`31.5MB`) 并安装至真机 `24117RK2CC` 实测验证零闪退且定位并展示报错堆栈
+
 
 
 

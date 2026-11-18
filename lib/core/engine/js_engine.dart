@@ -1,5 +1,6 @@
 ﻿import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_js/flutter_js.dart';
 import '../../domain/models/col_type.dart';
@@ -83,8 +84,28 @@ class HikerJsEngine {
     this.ruleFilesDirectory,
     this.isCancelled,
   }) {
-    jsRuntime = getJavascriptRuntime(xhr: false);
+    jsRuntime = _createSafeJsRuntime();
     _initSubPages();
+  }
+
+  /// 创建带安全 C 栈上限的 JS 运行时
+  ///
+  /// 关键修复：flutter_js 在 Android 上默认将 QuickJS stackSize 设为 1MB，
+  /// 大于 DartWorker 后台线程实际剩余可用 pthread 栈 (~400~512KB)，导致 JS 递归错误时
+  /// 还没触发 QuickJS 软栈保护就直接撞穿线程栈 Guard Page 触发 SIGSEGV 闪退。
+  /// 注意：flutter_js 预编译原生库未导出 jsSetMemoryLimit 符号，切勿传 memoryLimit。
+  static JavascriptRuntime _createSafeJsRuntime() {
+    if (Platform.isAndroid) {
+      final rt = QuickJsRuntime2(stackSize: 160 * 1024);
+      rt.enableHandlePromises();
+      return rt;
+    }
+    if (Platform.isWindows || Platform.isLinux) {
+      final rt = QuickJsRuntime2(stackSize: 256 * 1024);
+      rt.enableHandlePromises();
+      return rt;
+    }
+    return getJavascriptRuntime(xhr: false);
   }
 
   void _initSubPages() {
@@ -543,21 +564,37 @@ class HikerJsEngine {
               sendMessage('__postResult', '[]');
             }
           } catch(e) {
-            var errMsg = (e && (e.message || (typeof e === 'string' ? e : ''))) || '脚本执行异常';
-            var errStack = (e && e.stack) ? (' ' + e.stack) : '';
-            var errDesc = (e && e.lineNumber) ? ('位置: 第 ' + e.lineNumber + ' 行') : '请检查网络连接或规则脚本';
-            sendMessage('__native_log', '执行报错: ' + errMsg + errStack);
-            setResult([{
-              title: '⚠️ 规则执行异常: ' + errMsg,
-              col_type: 'long_text',
-              desc: errDesc + errStack
-            }]);
+            try {
+              var errMsg = (e && (e.message || (typeof e === 'string' ? e : ''))) || String(e || '脚本执行异常');
+              var errStack = (e && e.stack) ? ('\\n' + String(e.stack).slice(0, 600)) : '';
+              var errDesc = (e && e.lineNumber) ? ('位置: 第 ' + e.lineNumber + ' 行') : '请检查网络连接或规则脚本';
+              sendMessage('__native_log', '执行报错: ' + errMsg + errStack);
+              setResult([{
+                title: '⚠️ 规则执行异常: ' + errMsg,
+                col_type: 'long_text',
+                desc: errDesc + errStack
+              }]);
+            } catch(_) {}
           }
         })();
       ''');
 
       if (evalRet.isError) {
-        debugPrint('[HikerJsEngine][${rule.title}] EVAL ERROR: ${evalRet.stringResult}');
+        final errText = evalRet.stringResult.trim().isNotEmpty
+            ? evalRet.stringResult.trim()
+            : '脚本编译或执行异常';
+        debugPrint('[HikerJsEngine][${rule.title}] EVAL ERROR: $errText');
+        if (_resultItems.isEmpty) {
+          _resultItems.add(RuleItem(
+            title: '⚠️ 规则执行异常',
+            colType: ArticleColType.longText,
+            desc: errText.length > 600 ? '${errText.substring(0, 600)}...' : errText,
+            url: 'hiker://empty',
+          ));
+        }
+        if (!_resultCompleter.isCompleted) {
+          _resultCompleter.complete(_resultItems);
+        }
       }
 
       if (isCancelled?.call() ?? false) return [];
