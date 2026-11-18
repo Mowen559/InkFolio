@@ -120,7 +120,7 @@ class _DeepCloudTitleBarState extends State<DeepCloudTitleBar> {
                 return Row(
                   crossAxisAlignment: CrossAxisAlignment.center,
                   children: [
-                    // 1. 左侧区域: Mac 桌面端交通灯避让间距 + 返回按钮 / 三条杠负一屏呼出按钮 + DeepCloud 品牌徽标
+                    // 1. 左侧区域: Mac 桌面端交通灯避让间距 + 返回按钮 / 三条杠负一屏呼出按钮
                     if (isMacDesktop) const SizedBox(width: 76),
                     if (widget.onBackTap != null) ...[
                       Padding(
@@ -134,8 +134,8 @@ class _DeepCloudTitleBarState extends State<DeepCloudTitleBar> {
                         child: _buildMenuButton(context, isTv, isCompact),
                       ),
                       SizedBox(width: isCompact ? 2 : 4),
-                    ],
-                    _buildBrandLogo(context, isTv, isCompact || isUltraNarrow, hideText: isCompact || isUltraNarrow),
+                    ] else
+                      SizedBox(width: isCompact ? 8 : 12),
 
                     // 2. 中间区域: 全局固定搜索栏 (仅主页开启) / 页面文本标题
                     if (widget.showSearch && !isUltraNarrow) ...[
@@ -291,89 +291,6 @@ class _DeepCloudTitleBarState extends State<DeepCloudTitleBar> {
           borderRadius: BorderRadius.circular(8),
           onTap: tapHandler,
           child: btn,
-        ),
-      ),
-    );
-  }
-
-  /// 构建左侧精美品牌徽标
-  Widget _buildBrandLogo(BuildContext context, bool isTv, bool isCompact, {bool hideText = false}) {
-    final theme = Theme.of(context);
-    final isDark = theme.brightness == Brightness.dark;
-    final logoWidget = Padding(
-      padding: EdgeInsets.only(left: isCompact ? 8 : 14),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Container(
-            width: isCompact ? 22 : 26,
-            height: isCompact ? 22 : 26,
-            decoration: BoxDecoration(
-              gradient: LinearGradient(
-                colors: [theme.colorScheme.primary, theme.colorScheme.secondary],
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-              ),
-              borderRadius: BorderRadius.circular(isCompact ? 6 : 7),
-              boxShadow: [
-                BoxShadow(
-                  color: theme.colorScheme.primary.withOpacity(0.35),
-                  blurRadius: 8,
-                  offset: const Offset(0, 2),
-                ),
-              ],
-            ),
-            child: Icon(
-              Icons.cloud_done_rounded,
-              color: Colors.white,
-              size: isCompact ? 13 : 16,
-            ),
-          ),
-          if (!hideText) ...[
-            const SizedBox(width: 6),
-            ShaderMask(
-              shaderCallback: (bounds) => LinearGradient(
-                colors: isDark
-                    ? [
-                        Colors.white,
-                        Colors.white.withOpacity(0.9),
-                      ]
-                    : [
-                        const Color(0xFF0F172A),
-                        const Color(0xFF334155),
-                      ],
-              ).createShader(bounds),
-              child: Text(
-                'DeepCloud',
-                style: TextStyle(
-                  fontSize: isTv ? 16 : (isCompact ? 13 : 14),
-                  fontWeight: FontWeight.w800,
-                  letterSpacing: 0.5,
-                  color: isDark ? Colors.white : const Color(0xFF0F172A),
-                ),
-              ),
-            ),
-          ],
-        ],
-      ),
-    );
-
-    if (isTv) {
-      return TvFocusable(
-        onTap: widget.onBrandTap ?? () => Navigator.of(context).pushNamedAndRemoveUntil('/home', (_) => false),
-        borderRadius: BorderRadius.circular(8),
-        child: logoWidget,
-      );
-    }
-    return Tooltip(
-      message: widget.brandTooltip ?? '负一屏 · 规则与小程序列表',
-      child: Material(
-        color: Colors.transparent,
-        borderRadius: BorderRadius.circular(8),
-        child: InkWell(
-          borderRadius: BorderRadius.circular(8),
-          onTap: widget.onBrandTap,
-          child: logoWidget,
         ),
       ),
     );
