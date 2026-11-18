@@ -116,6 +116,13 @@
 - [x] 18.3 抽取 `RuleManagerCard` (`lib/presentation/pages/rules/rule_manager_card.dart`)，封装分组筛选胶囊条、空状态引导与 TV 可聚焦规则卡片
 - [x] 18.4 瘦身 `RulesManagerPage` 顶层，行数从 972 行收敛至 251 行（降幅 74.2%），14 项规则管理测试 100% 绿灯无损
 
+## 任务 19: TXT 阅读器与聚合搜索门户深度解耦 (`lib/presentation/pages/reader/` & `search/`)
+- [x] 19.1 抽取 `TxtChapterParser` 与 `TxtReaderOverlays` (`lib/presentation/pages/reader/`)，封装大文本编码识别、智能分章、阅读模式视图、护眼控制面板与目录抽屉
+- [x] 19.2 瘦身 `TxtReaderPage` 顶层（738 行 → 332 行，降幅 55.0%），保持 `TxtChapter` 导出兼容
+- [x] 19.3 抽取 `SearchEngineController` 与 `SearchAppBar`/`SearchSuggestionsOverlay` (`lib/presentation/pages/search/`)，封装多源限流并发搜索调度、联想词拉取、顶栏双段胶囊与 60 栅格结果流
+- [x] 19.4 瘦身 `SearchPage` 顶层（717 行 → 381 行，降幅 46.9%），19 项阅读器与搜索专项测试 100% 绿灯无损
+
+
 
 
 

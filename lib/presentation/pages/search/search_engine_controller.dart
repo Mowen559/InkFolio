@@ -1,0 +1,155 @@
+import 'dart:async';
+import 'dart:collection';
+import 'dart:convert';
+import 'package:flutter/material.dart';
+import '../../../core/engine/hiker_isolate_runner.dart';
+import '../../../core/network/http_client.dart';
+import '../../../domain/models/rule.dart';
+import '../../../domain/models/rule_item.dart';
+import 'search_scope.dart';
+
+/// 多源并发聚合搜索调度引擎与联想词获取服务
+///
+/// 专职负责搜索范围筛选、3 并发限流 QuickJS Isolate 调度、流式结果聚合与热搜联想词请求。
+class SearchEngineController {
+  final Set<HikerIsolateRunner> _activeSearches = {};
+  int _searchEpoch = 0;
+
+  final Map<String, List<RuleItem>> ruleResultsMap = {};
+  final Map<RuleItem, HikerRule> itemRuleMap = HashMap<RuleItem, HikerRule>.identity();
+
+  int get currentEpoch => _searchEpoch;
+
+  void cancelSearches() {
+    _searchEpoch++;
+    for (final engine in _activeSearches) {
+      engine.dispose();
+    }
+    _activeSearches.clear();
+  }
+
+  void dispose() => cancelSearches();
+
+  /// 获取当前指定范围下的规则列表
+  List<HikerRule> getScopeRules(SearchScope scope, List<HikerRule> availableRules) {
+    switch (scope.type) {
+      case SearchScopeType.single:
+        return scope.rule != null ? [scope.rule!] : [];
+      case SearchScopeType.group:
+        final g = scope.groupName ?? '默认';
+        return availableRules.where((r) {
+          final ruleGroup = (r.group ?? '').trim();
+          final effectiveGroup = ruleGroup.isEmpty ? '默认' : ruleGroup;
+          return effectiveGroup == g;
+        }).toList();
+      case SearchScopeType.all:
+        return availableRules;
+    }
+  }
+
+  /// 过滤出具备搜索能力（拥有 search_url 或 search_find）的规则
+  List<HikerRule> getSearchableRules(List<HikerRule> rules) {
+    final filtered = rules.where((r) {
+      return (r.searchUrl != null && r.searchUrl!.trim().isNotEmpty) ||
+          (r.searchFind != null && r.searchFind!.trim().isNotEmpty);
+    }).toList();
+    return filtered.isEmpty && rules.isNotEmpty ? rules : filtered;
+  }
+
+  /// 获取搜索输入框的动态占位提示
+  String getSearchHint(SearchScope scope, List<HikerRule> availableRules) {
+    switch (scope.type) {
+      case SearchScopeType.single:
+        return '在「${scope.rule?.title ?? '单小程序'}」中搜索...';
+      case SearchScopeType.group:
+        final count = getScopeRules(scope, availableRules).length;
+        return '在「${scope.groupName}」分组中搜索 ($count 个小程序)...';
+      case SearchScopeType.all:
+        return '全网多源聚合深度检索 (电影/剧集/小说/漫画)...';
+    }
+  }
+
+  /// 并发限流（最多 3 路 QuickJS Isolate）流式聚合执行多源搜索
+  Future<void> executeConcurrentSearch({
+    required List<HikerRule> targetRules,
+    required String keyword,
+    required int epoch,
+    required bool Function() isMounted,
+    required VoidCallback onResultsUpdated,
+  }) async {
+    var nextRule = 0;
+    await Future.wait(targetRules.take(3).map((_) async {
+      while (isMounted() && epoch == _searchEpoch && nextRule < targetRules.length) {
+        await _searchSingleRule(
+          rule: targetRules[nextRule++],
+          keyword: keyword,
+          epoch: epoch,
+          isMounted: isMounted,
+          onResultsUpdated: onResultsUpdated,
+        );
+      }
+    }));
+  }
+
+  Future<void> _searchSingleRule({
+    required HikerRule rule,
+    required String keyword,
+    required int epoch,
+    required bool Function() isMounted,
+    required VoidCallback onResultsUpdated,
+  }) async {
+    final engine = HikerIsolateRunner(rule: rule, timeout: const Duration(seconds: 40));
+    _activeSearches.add(engine);
+    try {
+      String searchUrl = rule.searchUrl ?? 'hiker://empty';
+      if (searchUrl.contains('**')) {
+        searchUrl = searchUrl.replaceAll('**', keyword);
+      } else if (searchUrl.contains('fypage')) {
+        searchUrl = searchUrl.replaceAll('fypage', '1');
+      }
+
+      await engine.initSandbox(
+        currentUrl: searchUrl,
+        page: 1,
+        keyword: keyword,
+        input: searchUrl,
+        myType: 'search',
+      );
+
+      String searchCode = rule.searchFind ?? '';
+      if (searchCode.isEmpty) {
+        searchCode = "\$.require('search').searchOne(MY_RULE, MY_KEYWORD, 1)";
+      }
+
+      final items = await engine.executeCode(searchCode);
+      if (isMounted() && epoch == _searchEpoch && items.isNotEmpty) {
+        for (final it in items) {
+          itemRuleMap[it] = rule;
+        }
+        ruleResultsMap[rule.id] = items;
+        final allList = ruleResultsMap['aggregate'] ?? [];
+        ruleResultsMap['aggregate'] = List<RuleItem>.from(allList)..addAll(items);
+        onResultsUpdated();
+      }
+    } catch (e) {
+      debugPrint('[SearchEngineController] search rule "${rule.title}" error: $e');
+    } finally {
+      _activeSearches.remove(engine);
+      engine.dispose();
+    }
+  }
+
+  /// 获取百度搜索实时热词联想建议
+  static Future<List<String>> fetchBaiduSuggestions(String kw) async {
+    final uri =
+        'https://suggestion.baidu.com/su?wd=${Uri.encodeComponent(kw)}&action=opensearch&ie=utf-8';
+    final response = await AppHttpClient.instance.fetchText(uri, silent: true);
+    if (response.startsWith('[')) {
+      final raw = jsonDecode(response) as List;
+      if (raw.length >= 2 && raw[1] is List) {
+        return (raw[1] as List).map((e) => e.toString()).take(8).toList();
+      }
+    }
+    return const [];
+  }
+}
