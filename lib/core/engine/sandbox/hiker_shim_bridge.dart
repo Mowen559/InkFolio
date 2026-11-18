@@ -84,6 +84,7 @@ class HikerShimBridge {
           var savedAlert = global.alert;
           var savedUrlEncode = global.urlEncode;
           var savedUrlDecode = global.urlDecode;
+          var savedStorage0 = global.storage0;
           var savedDollar = global['\$'];
 
           if (typeof HikerCoreShim !== 'undefined' && HikerCoreShim.attachHikerCoreBuiltins) {
@@ -140,7 +141,7 @@ class HikerShimBridge {
           global.showLoading = function(text) { sendMessage('__native_showLoading', String(text || '')); };
           global.hideLoading = function() { sendMessage('__native_hideLoading', ''); };
 
-          var storage0 = {
+          var storage0 = savedStorage0 || {
             getMyVar: function(key, def) { return global.getMyVar(key, def); },
             putMyVar: function(key, val) { return global.putMyVar(key, val); },
             clearMyVar: function(key) { return global.clearMyVar(key); },
@@ -148,6 +149,7 @@ class HikerShimBridge {
             setItem: function(key, val) { return global.putMyVar(key, val); },
             clearItem: function(key) { return global.clearMyVar(key); },
             deleteItem: function(key) { return global.clearMyVar(key); },
+            hasItem: function(key) { return global.getMyVar(key, null) !== null; },
             get: function(key, def) { return global.getMyVar(key, def); },
             put: function(key, val) { return global.putMyVar(key, val); }
           };

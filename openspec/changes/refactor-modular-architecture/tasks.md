@@ -133,6 +133,12 @@
 - [x] 21.3 抽取 `RuleSubcommandImporter`，实现云口令嵌套 `@import=` 路由、两阶段拓扑导入（先主后子）、`page_rule` 子页面合并进母体 `pages`、`js_url`/`file_url` 沙箱文件落地及 `@import=` 沙箱 `input` 注入与真实文件系统双写
 - [x] 21.4 瘦身 `RuleImportService` 顶层（651 行 → 474 行），补充批量多小程序导入与子口令注入主程序专项单测，21 项规则导入/分组全链路测试 100% 绿灯通过
 
+## 任务 22: JS 沙箱环境变量 DOM 与存储运行时脚本解耦及能力强化 (`lib/core/engine/sandbox/`)
+- [x] 22.1 拆解 `HikerEnvDomScript`（787 行 → 49 行）为 `SandboxContextScript`（255 行）与 `SandboxUiActionsScript`（234 行），补齐 `updateItem(item)` 单参重载、`findItemsByCls`/`hasItem`、`batchExecute` 进度计数自增、`setError`/`getResult`/`clearResult` 及中立别名 `SandboxDomScript`
+- [x] 22.2 拆解 `HikerEnvStorageScript`（743 行 → 14 行）为 `SandboxStorageScript`（196 行）与 `SandboxRuntimeShims`（235 行），清除违反零内置红线的第三方硬编码配置与伪造条目，修复 `readFile` 磁盘优先读与相对路径支持、URL-Safe Base64 & `atob`/`btoa`、`putMyVar` 命名空间隔离、`buildUrl` 同名参数去重、`parsePaste` 密码与 HTML 实体解码、`java.net.URLEncoder`/`URLDecoder`/`UUID` 垫片及 `HikerShimBridge` 恢复 `storage0.hasItem`
+- [x] 22.3 补充 `sandbox_env_scripts_enhancement_test.dart` 真实 QuickJS 沙箱执行单测，24 项沙箱/引擎/子口令全链路测试 100% 绿灯通过
+
+
 
 
 

@@ -1,0 +1,200 @@
+/// JS 沙箱持久化变量、storage0、沙箱文件系统与白盒配置脚本生成器
+///
+/// 专职负责 toast/log、命名空间隔离的变量存取(含 16KB 分片)、storage0 对象、
+/// 磁盘优先的文件沙箱 CRUD（支持相对路径与 hiker://files/）以及纯净白盒 config。
+class SandboxStorageScript {
+  SandboxStorageScript._();
+
+  static String build() {
+    return '''
+      function toast(msg) { sendMessage('__native_toast', String(msg)); }
+      function log(msg) {
+        sendMessage('__native_log', typeof msg === 'object' ? JSON.stringify(msg) : String(msg));
+      }
+      global.toast = toast;
+      global.log = log;
+
+      function normalizeStorage0Value(value, fallback) {
+        if (value === null || value === undefined) return fallback;
+        if (typeof value === 'object') return value;
+        if (typeof value !== 'string') return value;
+        var trimmed = value.trim();
+        if ((trimmed.startsWith('[') && trimmed.endsWith(']')) ||
+            (trimmed.startsWith('{') && trimmed.endsWith('}'))) {
+          try {
+            var parsed = JSON.parse(value);
+            return (parsed && typeof parsed === 'object') ? parsed : value;
+          } catch (_) {
+            return value;
+          }
+        }
+        return value;
+      }
+
+      function _scopedVarKey(key) {
+        var k = String(key || '');
+        var prefix = (typeof MY_RULE === 'object' && MY_RULE && MY_RULE.title) ? (MY_RULE.title + '@') : '';
+        if (prefix && k.indexOf(prefix) === 0) return k;
+        return prefix + k;
+      }
+
+      function getMyVar(key, defaultVal) {
+        var fullKey = _scopedVarKey(key);
+        var rawVal = defaultVal !== undefined ? defaultVal : '';
+        if (global.__varCache) {
+          if (global.__varCache.hasOwnProperty(fullKey)) rawVal = global.__varCache[fullKey];
+          else if (global.__varCache.hasOwnProperty(key)) rawVal = global.__varCache[key];
+        }
+        return normalizeStorage0Value(rawVal, defaultVal);
+      }
+
+      function putMyVar(key, val) {
+        var fullKey = _scopedVarKey(key);
+        var valToStore = (val !== undefined && val !== null) ? val : '';
+        var valStr = (typeof valToStore === 'object') ? JSON.stringify(valToStore) : String(valToStore);
+        global.__varCache = global.__varCache || {};
+        global.__varCache[fullKey] = valToStore;
+
+        if (valStr.length <= 16384) {
+          sendMessage('__native_putMyVar', JSON.stringify({ key: fullKey, value: valStr }));
+        } else {
+          var chunkSize = 8192;
+          var total = Math.ceil(valStr.length / chunkSize);
+          for (var i = 0; i < total; i++) {
+            sendMessage('__native_putMyVar_chunk', JSON.stringify({
+              key: fullKey,
+              index: i,
+              total: total,
+              data: valStr.substr(i * chunkSize, chunkSize)
+            }));
+          }
+        }
+      }
+
+      function clearMyVar(key) {
+        var fullKey = _scopedVarKey(key);
+        if (global.__varCache) {
+          delete global.__varCache[fullKey];
+          delete global.__varCache[key];
+        }
+        sendMessage('__native_clearMyVar', JSON.stringify({ key: fullKey }));
+      }
+
+      function getItem(key, defaultVal) { return getMyVar(key, defaultVal); }
+      function setItem(key, val) { putMyVar(key, val); }
+      function clearItem(key) { clearMyVar(key); }
+      function _hasStorageItem(key) {
+        var fullKey = _scopedVarKey(key);
+        if (!global.__varCache) return false;
+        return global.__varCache.hasOwnProperty(fullKey) || global.__varCache.hasOwnProperty(key);
+      }
+
+      var storage0 = {
+        getMyVar: function(key, def) { return getMyVar(key, def); },
+        putMyVar: function(key, val) { return putMyVar(key, val); },
+        clearMyVar: function(key) { return clearMyVar(key); },
+        getItem: function(key, def) { return getItem(key, def); },
+        setItem: function(key, val) { return setItem(key, val); },
+        clearItem: function(key) { return clearItem(key); },
+        deleteItem: function(key) { return clearItem(key); },
+        hasItem: function(key) { return _hasStorageItem(key); },
+        get: function(key, def) { return getItem(key, def); },
+        put: function(key, val) { return setItem(key, val); }
+      };
+
+      global.getMyVar = getMyVar;
+      global.putMyVar = putMyVar;
+      global.clearMyVar = clearMyVar;
+      global.getItem = getItem;
+      global.setItem = setItem;
+      global.clearItem = clearItem;
+      global.storage0 = storage0;
+      global.storage = storage0;
+      global.getVar = function(key, defaultVal) { return getMyVar(key, defaultVal); };
+      global.putVar = function(key, val) { putMyVar(key, val); };
+      global.setVar = function(key, val) { putMyVar(key, val); };
+      global.clearVar = function(key) { clearMyVar(key); };
+
+      // 沙箱文件读写：磁盘优先（确保子口令/外部写入立即可见），兼容相对路径与内存缓存兜底
+      global.readFile = function(filename) {
+        if (!filename) return '';
+        var pathStr = String(filename).trim();
+        if (!pathStr) return '';
+
+        try {
+          var diskVal = sendMessage('__native_readFile', pathStr);
+          if (typeof diskVal === 'string' && diskVal.length > 0 && diskVal.indexOf('[object Object]') === -1) {
+            return diskVal;
+          }
+        } catch (_) {}
+
+        var fullKey = _scopedVarKey(pathStr);
+        var rawVal = '';
+        if (global.__varCache) {
+          if (global.__varCache.hasOwnProperty(fullKey)) rawVal = global.__varCache[fullKey];
+          else if (global.__varCache.hasOwnProperty(pathStr)) rawVal = global.__varCache[pathStr];
+        }
+        if (rawVal === null || rawVal === undefined) return '';
+        if (typeof rawVal === 'object') {
+          try { return JSON.stringify(rawVal); } catch (_) { return ''; }
+        }
+        var strVal = String(rawVal);
+        return strVal.indexOf('[object Object]') !== -1 ? '' : strVal;
+      };
+      global.fileToString = global.readFile;
+
+      global.writeFile = function(filename, content) {
+        if (!filename) return;
+        var pathStr = String(filename).trim();
+        var text = (content === null || content === undefined)
+          ? ''
+          : (typeof content === 'object' ? JSON.stringify(content) : String(content));
+        putMyVar(pathStr, content);
+        try {
+          sendMessage('__native_writeFile', JSON.stringify({ path: pathStr, content: text }));
+        } catch (_) {}
+      };
+      global.saveFile = global.writeFile;
+
+      global.deleteFile = function(filename) {
+        if (!filename) return;
+        var pathStr = String(filename).trim();
+        clearMyVar(pathStr);
+        try { sendMessage('__native_deleteFile', pathStr); } catch (_) {}
+      };
+
+      global.fileExist = function(p) {
+        if (!p) return false;
+        var pathStr = String(p).trim();
+        try {
+          var existsOnDisk = sendMessage('__native_fileExist', pathStr);
+          if (existsOnDisk === true || existsOnDisk === 'true') return true;
+        } catch (_) {}
+
+        var fullKey = _scopedVarKey(pathStr);
+        if (global.__varCache) {
+          var val = global.__varCache.hasOwnProperty(fullKey)
+            ? global.__varCache[fullKey]
+            : (global.__varCache.hasOwnProperty(pathStr) ? global.__varCache[pathStr] : undefined);
+          if (val !== undefined && val !== null && val !== '') {
+            if (typeof val === 'string' && val.indexOf('[object Object]') !== -1) return false;
+            return true;
+          }
+        }
+        return false;
+      };
+      global.exist = global.fileExist;
+
+      // 严格遵循零内置代码铁律：config 初始化为纯净白盒对象，完全由外部规则通过 initConfig 注入
+      global.config = global.config && typeof global.config === 'object' ? global.config : {};
+      global.initConfig = function(obj) {
+        if (obj && typeof obj === 'object') {
+          for (var k in obj) {
+            if (obj.hasOwnProperty(k)) global.config[k] = obj[k];
+          }
+        }
+        return global.config;
+      };
+    ''';
+  }
+}
