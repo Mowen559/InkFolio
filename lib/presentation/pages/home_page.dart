@@ -2,8 +2,6 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
-import 'package:flutter_staggered_grid_view/flutter_staggered_grid_view.dart';
 import '../../domain/models/rule.dart';
 import '../../domain/models/rule_item.dart';
 import '../../domain/models/col_type.dart';
@@ -16,7 +14,6 @@ import '../../core/database/app_database.dart';
 import '../../core/device/device_profile.dart';
 import '../../core/router/hiker_action.dart';
 import '../../core/router/hiker_media_router.dart';
-import '../components/col_type_resolver.dart';
 import '../components/adaptive_scaffold.dart';
 import '../components/filter_bar.dart';
 import '../components/hiker_rich_text.dart';
@@ -32,13 +29,11 @@ import '../../core/config/app_settings.dart';
 import '../../core/util/hiker_url_resolver.dart';
 import '../../core/market/rule_import_service.dart';
 import '../../core/market/rule_clipboard_detector.dart';
-import '../components/hiker_embedded_webview.dart';
 import 'home/home_handoff_banner.dart';
 import 'home/home_minus_one_drawer.dart';
-import 'home/home_navigation_stack.dart';
-import 'home/home_shield_banner.dart';
-import 'home/home_state_views.dart';
-import 'home/home_category_filter_bar.dart';
+import 'home/home_portal_view.dart';
+import 'home/home_rule_picker_sheet.dart';
+import 'home/home_item_context_menu.dart';
 
 /// 海阔视界移动端核心主页
 /// 100% 对齐 PC 桌面端架构设计：
@@ -811,103 +806,10 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
 
   /// 长按条目弹出海阔标准操作菜单 (复制链接/标题/收藏/浏览器打开)
   void _showItemContextMenu(RuleItem item) {
-    final theme = Theme.of(context);
-
-    showModalBottomSheet(
-      context: context,
-      backgroundColor: Colors.transparent,
-      builder: (ctx) => Container(
-        decoration: BoxDecoration(
-          color: theme.cardColor,
-          borderRadius: const BorderRadius.vertical(top: Radius.circular(20)),
-        ),
-        padding: const EdgeInsets.symmetric(vertical: 16, horizontal: 16),
-        child: SafeArea(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Center(
-                child: Container(
-                  width: 36,
-                  height: 4,
-                  margin: const EdgeInsets.only(bottom: 12),
-                  decoration: BoxDecoration(
-                    color: Colors.grey.withOpacity(0.3),
-                    borderRadius: BorderRadius.circular(2),
-                  ),
-                ),
-              ),
-              Padding(
-                padding: const EdgeInsets.only(bottom: 12, left: 4),
-                child: HikerRichText(
-                  text: item.title,
-                  style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ),
-              if (item.url != null && item.url!.isNotEmpty) ...[
-                ListTile(
-                  leading: const Icon(Icons.copy_rounded),
-                  title: const Text('复制链接'),
-                  subtitle: Text(item.url!, maxLines: 1, overflow: TextOverflow.ellipsis),
-                  onTap: () {
-                    Clipboard.setData(ClipboardData(text: item.url!));
-                    Navigator.pop(ctx);
-                    ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('链接已复制到剪贴板')));
-                  },
-                ),
-              ],
-              ListTile(
-                leading: const Icon(Icons.title_rounded),
-                title: const Text('复制标题'),
-                onTap: () {
-                  Clipboard.setData(ClipboardData(text: HikerRichText.getPlainText(item.title)));
-                  Navigator.pop(ctx);
-                  ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('标题已复制到剪贴板')));
-                },
-              ),
-              if (item.url != null && (item.url!.startsWith('http://') || item.url!.startsWith('https://')))
-                ListTile(
-                  leading: const Icon(Icons.open_in_browser_rounded),
-                  title: const Text('打开网页'),
-                  onTap: () {
-                    Navigator.pop(ctx);
-                    HikerBrowserService.instance.openInAppBrowser(
-                      context,
-                      url: item.url!,
-                      title: HikerRichText.getPlainText(item.title),
-                    );
-                  },
-                ),
-              ListTile(
-                leading: const Icon(Icons.star_outline_rounded),
-                title: const Text('收藏此条目'),
-                onTap: () async {
-                  Navigator.pop(ctx);
-                  try {
-                    await AppDatabase.instance.addFavorite(
-                      id: '${_currentRule?.id ?? '0'}_${item.url.hashCode}',
-                      ruleTitle: _currentRule?.title ?? '海阔视界',
-                      title: HikerRichText.getPlainText(item.title),
-                      detailUrl: item.url ?? '',
-                      picUrl: item.img,
-                    );
-                    if (mounted) {
-                      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('已加入收藏')));
-                    }
-                  } catch (e) {
-                    if (mounted) {
-                      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('收藏失败: $e')));
-                    }
-                  }
-                },
-              ),
-            ],
-          ),
-        ),
-      ),
+    HomeItemContextMenu.show(
+      context,
+      item: item,
+      currentRule: _currentRule,
     );
   }
 
@@ -1853,12 +1755,25 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
     );
   }
 
-  /// 栈帧沉浸式页内返回导航栏 (全端统一替代顶栏面包屑与冗余操作区)
-  Widget _buildStackNavHeader({PageFrame? currentFrame, required ThemeData theme, required bool isDark}) {
-    return HomeNavigationStack(
-      currentFrame: currentFrame,
-      stackDepth: _pageStack.length,
-      onPop: _popFrame,
+  Widget _buildHomePortal() {
+    return HomePortalView(
+      isLoading: _isLoading,
+      isRefreshing: _isRefreshing,
+      isLoadingMore: _isLoadingMore,
+      errorMessage: _errorMessage,
+      pageStack: _pageStack,
+      currentRule: _currentRule,
+      scrollController: _scrollController,
+      homeSearchController: _homeSearchController,
+      filterDimensions: _currentRuleFilterDimensions,
+      selectedFilterMap: _selectedFilterMap,
+      filterOptions: _currentRuleFilterOptions,
+      selectedFilterValue: _selectedFilterValue,
+      detectedCaptchaUrl: _jsEngine?.detectedCaptchaUrl,
+      onRefresh: () => _executeCurrentRule(filter: _selectedFilterValue, forceRefresh: true),
+      onRetry: () => _executeCurrentRule(forceRefresh: true),
+      onSwitchRule: _showRulePickerSheet,
+      onPopFrame: _popFrame,
       onResetToHome: () {
         setState(() {
           while (_pageStack.length > 1) {
@@ -1868,228 +1783,23 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
           _errorMessage = null;
         });
       },
-    );
-  }
-
-  Widget _buildHomePortal() {
-    if (_isLoading && _pageStack.isEmpty) {
-      return _buildLoadingState();
-    }
-
-    if (_errorMessage != null && _pageStack.isEmpty) {
-      return _buildErrorState();
-    }
-
-    final currentFrame = _pageStack.isNotEmpty ? _pageStack.last : null;
-    final currentItems = currentFrame?.items ?? const [];
-
-    final canPopStack = _pageStack.length > 1;
-    final isRootHome = !canPopStack && (currentFrame == null || currentFrame.entry == 'home');
-    final hideRuleSearch = AppSettings.instance.hideRuleSearchInput;
-
-    final displayItems = currentItems.where((it) {
-      // 满足用户规范：若开启了隐藏小程序自带搜索框，仅在主页根节点过滤显式的主页搜索输入框；
-      // 二级子页面栈 (如验证码过盾、表单、动态查询等) 绝对完整保留输入控件
-      if (hideRuleSearch && isRootHome && it.colType == ArticleColType.input) {
-        final title = it.title.trim();
-        final desc = it.desc?.trim() ?? '';
-        final isExplicitSearch = title == '搜索' ||
-            title.contains('搜索') ||
-            title.contains('搜片') ||
-            title.contains('搜索框') ||
-            desc.contains('搜索') ||
-            desc.contains('片名') ||
-            desc.contains('搜');
-        if (isExplicitSearch) {
-          return false;
-        }
-      }
-      final hasTitle = it.title.trim().isNotEmpty && it.title.trim() != 'null';
-      final hasDesc = it.desc != null && it.desc!.trim().isNotEmpty;
-      final hasImg = it.img != null && it.img!.trim().isNotEmpty && !it.img!.startsWith('hiker://images/null');
-      final isLayout = it.colType == ArticleColType.line ||
-          it.colType == ArticleColType.lineBlank ||
-          it.colType == ArticleColType.blankBlock;
-      final isInput = it.colType == ArticleColType.input;
-      final isWebview = it.colType == ArticleColType.x5WebviewSingle;
-
-      // 排版分隔线、输入框、网页容器始终保留
-      if (isLayout || isInput || isWebview) return true;
-      // 卡片必须有可见标题、描述或有效图片，杜绝无字无图幽灵卡片
-      return hasTitle || hasDesc || hasImg;
-    }).toList();
-
-    final theme = Theme.of(context);
-    final isDark = theme.brightness == Brightness.dark;
-
-    if (displayItems.isEmpty && !_isLoading) {
-      if (canPopStack) {
-        return Column(
-          children: [
-            _buildStackNavHeader(currentFrame: currentFrame, theme: theme, isDark: isDark),
-            Expanded(child: _buildEmptyPortalState()),
-          ],
+      onOpenMinusOne: _openMinusOnePanel,
+      onSearchSubmitted: _forwardToSearch,
+      onSearchChanged: () => setState(() {}),
+      onMultiFilterChanged: _onMultiFilterChanged,
+      onFilterSelected: _onFilterSelected,
+      onItemTap: _handleItemTap,
+      onPlayMedia: (streamUrl) => _handlePlayMedia(streamUrl, ''),
+      onItemLongPress: _showItemContextMenu,
+      onVerified: () => _executeCurrentRule(forceRefresh: true),
+      onOpenMarket: () {
+        Navigator.of(context).push(
+          MaterialPageRoute(builder: (_) => const MarketPage()),
         );
-      }
-      return _buildEmptyPortalState();
-    }
-
-    // 网页型应用生态沉浸秒开
-    final isSingleWebview = displayItems.length == 1 && displayItems.first.colType == ArticleColType.x5WebviewSingle;
-    final isFloatWebview = displayItems.any((it) =>
-        it.colType == ArticleColType.x5WebviewSingle &&
-        it.desc != null &&
-        (it.desc!.contains('float') ||
-            it.desc!.contains('100%') ||
-            it.desc!.contains('screen') ||
-            it.desc!.contains('flex') ||
-            it.desc!.contains('full')));
-    final webItem = isSingleWebview
-        ? displayItems.first
-        : displayItems.cast<RuleItem?>().firstWhere((it) => it?.colType == ArticleColType.x5WebviewSingle, orElse: () => null);
-    if ((isSingleWebview || isFloatWebview) && webItem != null && (webItem.url ?? '').trim().startsWith('http')) {
-      return HikerEmbeddedWebview(
-        url: (webItem.url ?? '').trim(),
-        ruleTitle: _currentRule?.title ?? webItem.title,
-        extra: webItem.extra,
-        onMediaDetected: (streamUrl) {
-          _handlePlayMedia(streamUrl, _currentRule?.title ?? webItem.title);
-        },
-      );
-    }
-
-    final isExpanded = DeviceProfile.isExpanded(context);
-    final isTv = DeviceProfile.isTv(context);
-    final filterDimensions = _currentRuleFilterDimensions;
-    final filterOptions = _currentRuleFilterOptions;
-    final isHomeEntry = currentFrame?.entry == 'home';
-
-    final hasCustomInput = displayItems.any((it) => it.colType == ArticleColType.input);
-    final hasCustomButtons = displayItems.any((it) => it.colType == ArticleColType.scrollButton);
-
-    return Column(
-      children: [
-        // 沉浸式页内返回按钮（全端统一替代顶栏面包屑与冗余操作区）
-        if (canPopStack)
-          _buildStackNavHeader(currentFrame: currentFrame, theme: theme, isDark: isDark),
-
-        // 安全风控过盾与人机验证智能横幅
-        if (HomeShieldBanner.shouldShow(displayItems))
-          HomeShieldBanner(
-            items: displayItems,
-            currentRule: _currentRule,
-            detectedCaptchaUrl: _jsEngine?.detectedCaptchaUrl,
-            onVerified: () => _executeCurrentRule(forceRefresh: true),
-          ),
-
-        HomeCategoryFilterBar(
-          isHomeEntry: isHomeEntry,
-          hideRuleSearch: hideRuleSearch,
-          hasCustomInput: hasCustomInput,
-          hasCustomButtons: hasCustomButtons,
-          ruleTitle: _currentRule?.title,
-          searchController: _homeSearchController,
-          onOpenMinusOne: _openMinusOnePanel,
-          onSearchSubmitted: _forwardToSearch,
-          onSearchChanged: () => setState(() {}),
-          filterDimensions: filterDimensions,
-          selectedFilterMap: _selectedFilterMap,
-          onMultiFilterChanged: _onMultiFilterChanged,
-          filterOptions: filterOptions,
-          selectedFilterValue: _selectedFilterValue,
-          onFilterSelected: _onFilterSelected,
-        ),
-
-        Expanded(
-          child: (_isLoading && displayItems.isEmpty)
-              ? _buildLoadingState()
-              : Stack(
-                  children: [
-                    RefreshIndicator(
-                      onRefresh: () => _executeCurrentRule(filter: _selectedFilterValue, forceRefresh: true),
-                      child: SingleChildScrollView(
-                        key: const PageStorageKey('home_scroll_view'),
-                        controller: _scrollController,
-                        physics: const AlwaysScrollableScrollPhysics(),
-                        padding: EdgeInsets.symmetric(
-                          horizontal: isTv ? 24 : (isExpanded ? 20 : 10),
-                          vertical: 6,
-                        ),
-                        child: Center(
-                          child: ConstrainedBox(
-                            constraints: BoxConstraints(
-                              maxWidth: isTv ? 1680 : double.infinity,
-                            ),
-                            child: LayoutBuilder(
-                              builder: (ctx, constraints) {
-                                return Column(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    StaggeredGrid.count(
-                                      crossAxisCount: ColTypeResolver.gridCrossAxisCount,
-                                      mainAxisSpacing: isTv ? 16 : 8,
-                                      crossAxisSpacing: isTv ? 16 : 8,
-                                      children: ColTypeResolver.buildFlowTiles(
-                                        context: context,
-                                        items: displayItems,
-                                        availableWidth: constraints.maxWidth,
-                                        onItemTap: _handleItemTap,
-                                        onPlayMedia: (streamUrl) => _handlePlayMedia(streamUrl, ''),
-                                        onLongPress: _showItemContextMenu,
-                                      ),
-                                    ),
-                                    if (_isLoadingMore)
-                                      Padding(
-                                        padding: const EdgeInsets.symmetric(vertical: 18),
-                                        child: Center(
-                                          child: Row(
-                                            mainAxisSize: MainAxisSize.min,
-                                            children: [
-                                              SizedBox(
-                                                width: 16,
-                                                height: 16,
-                                                child: CircularProgressIndicator(
-                                                  strokeWidth: 2,
-                                                  valueColor: AlwaysStoppedAnimation(theme.colorScheme.primary),
-                                                ),
-                                              ),
-                                              const SizedBox(width: 10),
-                                              Text(
-                                                '正在加载更多...',
-                                                style: TextStyle(
-                                                  fontSize: 12.5,
-                                                  color: theme.hintColor,
-                                                ),
-                                              ),
-                                            ],
-                                          ),
-                                        ),
-                                      ),
-                                  ],
-                                );
-                              },
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                    if (_isRefreshing)
-                      Positioned(
-                        top: 0,
-                        left: 0,
-                        right: 0,
-                        child: SizedBox(
-                          height: 2.5,
-                          child: LinearProgressIndicator(
-                            backgroundColor: Colors.transparent,
-                            valueColor: AlwaysStoppedAnimation(theme.colorScheme.primary),
-                          ),
-                        ),
-                      ),
-                  ],
-                ),
-        ),
-      ],
+      },
+      onOpenSettings: () {
+        setState(() => _currentNavIndex = 3);
+      },
     );
   }
 
@@ -2215,176 +1925,22 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
     );
   }
 
-  Widget _buildEmptyPortalState() {
-    return HomeStateViews.buildEmpty(
-      context,
-      onRefresh: () => _executeCurrentRule(forceRefresh: true),
-      onOpenMarket: () {
-        Navigator.of(context).push(
-          MaterialPageRoute(builder: (_) => const MarketPage()),
-        );
-      },
-      onSwitchRule: _showRulePickerSheet,
-      onOpenSettings: () {
-        setState(() => _currentNavIndex = 3);
-      },
-    );
-  }
-
-  Widget _buildLoadingState() {
-    return HomeStateViews.buildLoading(context);
-  }
-
-  Widget _buildErrorState() {
-    return HomeStateViews.buildError(
-      context,
-      errorMessage: _errorMessage,
-      onRetry: () => _executeCurrentRule(forceRefresh: true),
-      onSwitchRule: _showRulePickerSheet,
-    );
-  }
-
   void _showRulePickerSheet() async {
     await _refreshRulesList();
     if (!mounted) return;
-    showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      builder: (ctx) {
-        final theme = Theme.of(ctx);
-        final mediaQuery = MediaQuery.of(ctx);
-        return Container(
-          decoration: BoxDecoration(
-            color: theme.scaffoldBackgroundColor,
-            borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
-          ),
-          padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
-          child: SafeArea(
-            top: false,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Container(
-                  width: 36,
-                  height: 4,
-                  margin: const EdgeInsets.only(bottom: 16),
-                  decoration: BoxDecoration(
-                    color: theme.dividerColor.withOpacity(0.2),
-                    borderRadius: BorderRadius.circular(2),
-                  ),
-                ),
-                Row(
-                  children: [
-                    const Icon(Icons.layers_rounded, size: 20),
-                    const SizedBox(width: 8),
-                    const Text(
-                      '切换视界小程序',
-                      style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
-                    ),
-                    const Spacer(),
-                    TextButton.icon(
-                      icon: const Icon(Icons.tune_rounded, size: 18),
-                      label: const Text('规则管理'),
-                      onPressed: () {
-                        Navigator.of(ctx).pop();
-                        Navigator.of(context).push(
-                          MaterialPageRoute(
-                            builder: (_) => RulesManagerPage(
-                              onRuleSelected: (rule) {
-                                Navigator.of(context).pop();
-                                _switchRule(rule);
-                              },
-                            ),
-                          ),
-                        );
-                      },
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 8),
-                ConstrainedBox(
-                  constraints: BoxConstraints(
-                    maxHeight: mediaQuery.size.height * 0.45,
-                  ),
-                  child: ListView.separated(
-                    shrinkWrap: true,
-                    itemCount: _rules.length,
-                    separatorBuilder: (_, __) => const SizedBox(height: 8),
-                    itemBuilder: (_, idx) {
-                      final r = _rules[idx];
-                      final isSelected = r.id == _currentRule?.id;
-                      return InkWell(
-                        borderRadius: BorderRadius.circular(14),
-                        onTap: () {
-                          Navigator.of(ctx).pop();
-                          _switchRule(r);
-                        },
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-                          decoration: BoxDecoration(
-                            color: isSelected
-                                ? theme.colorScheme.primary.withOpacity(0.08)
-                                : theme.cardColor,
-                            borderRadius: BorderRadius.circular(14),
-                            border: Border.all(
-                              color: isSelected
-                                  ? theme.colorScheme.primary
-                                  : theme.dividerColor.withOpacity(0.1),
-                              width: isSelected ? 1.5 : 0.8,
-                            ),
-                          ),
-                          child: Row(
-                            children: [
-                              CircleAvatar(
-                                radius: 18,
-                                backgroundColor: isSelected
-                                    ? theme.colorScheme.primary
-                                    : theme.colorScheme.surfaceContainerHighest,
-                                child: Icon(
-                                  Icons.extension_rounded,
-                                  size: 18,
-                                  color: isSelected ? Colors.white : Colors.grey,
-                                ),
-                              ),
-                              const SizedBox(width: 12),
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(
-                                      r.title,
-                                      style: TextStyle(
-                                        fontSize: 14,
-                                        fontWeight: isSelected ? FontWeight.bold : FontWeight.w600,
-                                        color: isSelected ? theme.colorScheme.primary : null,
-                                      ),
-                                    ),
-                                    const SizedBox(height: 2),
-                                    Text(
-                                      '${r.author.isNotEmpty ? r.author : "默认"} · v${r.version}',
-                                      style: TextStyle(
-                                        fontSize: 12,
-                                        color: theme.hintColor,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                              if (isSelected)
-                                Icon(
-                                  Icons.check_circle_rounded,
-                                  color: theme.colorScheme.primary,
-                                  size: 20,
-                                ),
-                            ],
-                          ),
-                        ),
-                      );
-                    },
-                  ),
-                ),
-              ],
+    HomeRulePickerSheet.show(
+      context,
+      rules: _rules,
+      currentRule: _currentRule,
+      onSelectRule: _switchRule,
+      onOpenRulesManager: () {
+        Navigator.of(context).push(
+          MaterialPageRoute(
+            builder: (_) => RulesManagerPage(
+              onRuleSelected: (rule) {
+                Navigator.of(context).pop();
+                _switchRule(rule);
+              },
             ),
           ),
         );

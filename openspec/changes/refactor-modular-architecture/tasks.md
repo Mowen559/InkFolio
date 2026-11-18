@@ -55,10 +55,10 @@
 - [ ] 8.5 瘦身 `HikerSandboxKernel` 为组装门面，行数从 2457 行收敛至 200 行以内，测试 100% 绿灯无损
 
 ## 任务 9: 门户首页视图与业务分治 (`lib/presentation/pages/home/`)
-- [ ] 9.1 抽取 `HomeRulePickerSheet`，封装小程序规则切换底板与规则管理入口
-- [ ] 9.2 抽取 `HomeItemContextMenu`，封装长按条目上下文菜单（复制链接/标题、打开网页、收藏）
-- [ ] 9.3 抽取 `HomePortalView`，封装 60 栅格流体布局门户核心列表与下拉刷新
-- [ ] 9.4 瘦身 `HomePage` 顶层，行数从 2395 行大幅收敛，运行全量测试确保功能无损
+- [x] 9.1 抽取 `HomeRulePickerSheet`，封装小程序规则切换底板与规则管理入口
+- [x] 9.2 抽取 `HomeItemContextMenu`，封装长按条目上下文菜单（复制链接/标题、打开网页、收藏）
+- [x] 9.3 抽取 `HomePortalView`，封装 60 栅格流体布局门户核心列表与下拉刷新
+- [x] 9.4 瘦身 `HomePage` 顶层，行数从 2395 行收敛至 1787 行，全量 41 项测试 100% 绿灯无损
 
 ## 任务 10: 搜索页视图与多源聚合解耦 (`lib/presentation/pages/search/`)
 - [x] 10.1 抽取 `SearchScopeSelectorDialog`，封装多源聚合、分类筛选与规则多选弹窗
