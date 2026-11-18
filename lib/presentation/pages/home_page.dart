@@ -1,47 +1,35 @@
 import 'dart:async';
-import 'dart:convert';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
-import '../../domain/models/rule.dart';
-import '../../domain/models/rule_item.dart';
-import '../../domain/models/col_type.dart';
-import '../../domain/models/page_frame.dart';
-import '../../core/engine/js_engine.dart';
-import '../../core/engine/hiker_isolate_runner.dart';
-import '../../core/engine/hiker_ui_actions.dart';
-import '../../core/engine/episode_cluster.dart';
+import '../../core/config/app_settings.dart';
 import '../../core/database/app_database.dart';
 import '../../core/device/device_profile.dart';
-import '../../core/router/hiker_action.dart';
-import '../../core/router/hiker_media_router.dart';
+import '../../core/market/rule_clipboard_detector.dart';
+import '../../core/market/rule_import_service.dart';
+import '../../core/sync/cloud_handoff_service.dart';
+import '../../domain/models/page_frame.dart';
+import '../../domain/models/rule.dart';
 import '../components/adaptive_scaffold.dart';
 import '../components/filter_bar.dart';
-import '../components/hiker_rich_text.dart';
-import 'rules_manager_page.dart';
-import 'search_page.dart';
-import 'sync_page.dart';
-import 'favorites_history_page.dart';
 import 'downloads_page.dart';
-import 'market_page.dart';
-import '../../core/browser/hiker_browser_service.dart';
-import '../../core/sync/cloud_handoff_service.dart';
-import '../../core/config/app_settings.dart';
-import '../../core/util/hiker_url_resolver.dart';
-import '../../core/market/rule_import_service.dart';
-import '../../core/market/rule_clipboard_detector.dart';
+import 'favorites_history_page.dart';
+import 'home/home_captcha_handler.dart';
+import 'home/home_frame_router.dart';
 import 'home/home_handoff_banner.dart';
+import 'home/home_media_handler.dart';
 import 'home/home_minus_one_drawer.dart';
 import 'home/home_portal_view.dart';
 import 'home/home_rule_picker_sheet.dart';
-import 'home/home_item_context_menu.dart';
+import 'home/home_rule_state_manager.dart';
+import 'market_page.dart';
+import 'rules_manager_page.dart';
+import 'search_page.dart';
+import 'sync_page.dart';
 
-/// 海阔视界移动端核心主页
-/// 100% 对齐 PC 桌面端架构设计：
-/// 1. 【主视口页面转发与历史栈体系 (PageStack)】：在同一视口内平滑承载 home -> subpage / search / detail 的前进与后退；
-/// 2. 【规则手风琴侧边栏 (HikerAccordionSidebar)】：支持规则搜索、类别筛选胶囊与手风琴分组折叠，宽屏常驻+窄屏抽屉；
-/// 3. 【顶栏面包屑与返回导航】：栈顶层级指示（规则名 > 子页名），无缝原路退回并恢复滚动位置与分类；
-/// 4. 【主搜索栏与快捷动作】：顶部大搜索框（带放大镜）、绿色选中分类胶囊（✓ 推荐）与翡翠绿竖条分段小标题（▌推荐）；
-/// 5. 【系统物理返回键拦截 (PopScope)】：防止多层漫游时误退 App。
+/// 移动端核心门户主页
+///
+/// 聚焦于视口布局组装、负一屏抽屉与顶层生命周期调度，
+/// 业务逻辑委托至 [HomeCaptchaHandler]、[HomeFrameRouter]、[HomeMediaHandler] 与 [HomeRuleStateManager]。
 class HomePage extends StatefulWidget {
   const HomePage({super.key});
 
@@ -49,60 +37,12 @@ class HomePage extends StatefulWidget {
   State<HomePage> createState() => _HomePageState();
 }
 
-class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin, WidgetsBindingObserver {
+class _HomePageState extends State<HomePage>
+    with SingleTickerProviderStateMixin, WidgetsBindingObserver {
   int _currentNavIndex = 0;
   List<HikerRule> _rules = [];
   HikerRule? _currentRule;
-  bool _isLoading = true;
-  bool _isRefreshing = false;
-  bool _isLoadingMore = false;
-  int _currentPage = 1;
-  bool _hasMore = true;
-  String? _errorMessage;
-  String _selectedFilterValue = '';
-  Map<String, String> _selectedFilterMap = {};
-  bool _isExecutingRule = false;
-  int _executionEpoch = 0;
-  bool _isAutoPaging = false;
-  String? _activeExecutingRuleId;
-  String? _activeExecutingCate;
-  DateTime? _lastExecutionTime;
-  bool _isCaptchaPrompting = false;
-  String? _lastPromptedCaptchaHost;
-  int _lastPromptedCaptchaTime = 0;
 
-  /// 判断当前规则是否具备外壳自动分页能力 (url 或 classUrl 声明了 fypage 占位符)
-  bool get _currentRuleSupportsPaging {
-    final rule = _currentRule;
-    if (rule == null) return false;
-    final url = rule.url;
-    if (url.contains('fypage')) return true;
-    final classUrl = rule.classUrl ?? '';
-    if (classUrl.contains('fypage')) return true;
-    return false;
-  }
-
-  /// 从当前展示条目末尾智能识别是否存在规则自建的“下一页”分页按钮
-  RuleItem? _findNextPageItem(List<RuleItem> items) {
-    if (items.isEmpty) return null;
-    final searchWindow = items.length > 8 ? items.sublist(items.length - 8) : items;
-    for (final it in searchWindow.reversed) {
-      final title = it.title.trim();
-      final isPageButton = it.colType == ArticleColType.scrollButton ||
-          it.colType == ArticleColType.flexButton ||
-          it.colType == ArticleColType.text1 ||
-          it.colType == ArticleColType.text2;
-      if (isPageButton && (title.contains('下一页') || title.toLowerCase().contains('next page'))) {
-        final url = (it.url ?? '').trim();
-        if (url.isNotEmpty && url != 'hiker://empty') {
-          return it;
-        }
-      }
-    }
-    return null;
-  }
-
-  // 主视口页面栈体系 (In-Viewport Forwarding)
   final List<PageFrame> _pageStack = [];
   final ScrollController _scrollController = ScrollController();
   final TextEditingController _homeSearchController = TextEditingController();
@@ -111,7 +51,57 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
     duration: const Duration(milliseconds: 240),
   );
 
-  HikerIsolateRunner? _jsEngine;
+  late final HomeCaptchaHandler _captchaHandler = HomeCaptchaHandler();
+  late final HomeRuleStateManager _ruleStateManager = HomeRuleStateManager(
+    contextProvider: () => context,
+    currentRuleProvider: () => _currentRule,
+    pageStack: _pageStack,
+    setState: (fn) {
+      if (mounted) setState(fn);
+    },
+    onCaptchaDetected: (rule, items, captchaUrl) {
+      _captchaHandler.checkAndAutoPromptCaptcha(
+        context: context,
+        targetRule: rule,
+        items: items,
+        detectedCaptchaUrl: captchaUrl,
+        isMounted: mounted,
+        onVerifiedRefresh: _refreshCurrentFrame,
+      );
+    },
+    onPlayMedia: (url, title) => _mediaHandler.handlePlayMedia(url, title),
+  );
+
+  late final HomeFrameRouter _frameRouter = HomeFrameRouter(
+    contextProvider: () => context,
+    currentRuleProvider: () => _currentRule,
+    pageStack: _pageStack,
+    scrollController: _scrollController,
+    setState: (fn) {
+      if (mounted) setState(fn);
+    },
+    onRefreshCurrentFrame: _refreshCurrentFrame,
+    onPopFrame: _popFrame,
+    onPlayMedia: (url, title) => _mediaHandler.handlePlayMedia(url, title),
+    onNavigateTo: (idx) => setState(() => _currentNavIndex = idx),
+  );
+
+  late final HomeMediaHandler _mediaHandler = HomeMediaHandler(
+    contextProvider: () => context,
+    currentRuleProvider: () => _currentRule,
+    pageStack: _pageStack,
+    preloadedHtmlProvider: () => _ruleStateManager.jsEngine?.preloadedHtml,
+    setState: (fn) {
+      if (mounted) setState(fn);
+    },
+    onRefreshCurrentFrame: _refreshCurrentFrame,
+    onSwitchRule: _switchRule,
+    onForwardSubpage: (it, path, targetUrl, {inlineRule}) =>
+        _frameRouter.forwardToSubpage(it, path, targetUrl, inlineRule: inlineRule),
+    onForwardDetail: (it, targetUrl, {inlineRule}) =>
+        _frameRouter.forwardToDetail(it, targetUrl, inlineRule: inlineRule),
+    onExecuteCurrentRule: (cat) => _ruleStateManager.executeCurrentRule(filter: cat),
+  );
 
   @override
   void initState() {
@@ -138,10 +128,10 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
   void _onScroll() {
     if (!_scrollController.hasClients ||
         _pageStack.length != 1 ||
-        _isLoadingMore ||
-        _isLoading ||
-        _isExecutingRule ||
-        _isAutoPaging ||
+        _ruleStateManager.isLoadingMore ||
+        _ruleStateManager.isLoading ||
+        _ruleStateManager.isExecutingRule ||
+        _ruleStateManager.isAutoPaging ||
         _currentRule == null) {
       return;
     }
@@ -150,18 +140,16 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
         _scrollController.position.maxScrollExtent - 200;
     if (!isNearBottom) return;
 
-    // 1. 原生 fypage 规则：外壳驱动自动分页
-    if (_hasMore && _currentRuleSupportsPaging) {
-      _loadMore();
+    if (_ruleStateManager.hasMore && _ruleStateManager.currentRuleSupportsPaging) {
+      _ruleStateManager.loadMore();
       return;
     }
 
-    // 2. 规则自建分页按钮 (如枫叶影院等小程序)：检测底部是否存在【下一页】按钮，自动流式触发
     if (_pageStack.isNotEmpty) {
       final currentItems = _pageStack.first.items;
-      final nextPageItem = _findNextPageItem(currentItems);
+      final nextPageItem = _ruleStateManager.findNextPageItem(currentItems);
       if (nextPageItem != null) {
-        _triggerAutoNextPage(nextPageItem);
+        _ruleStateManager.triggerAutoNextPage(nextPageItem);
       }
     }
   }
@@ -176,7 +164,7 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
     _scrollController.dispose();
     _homeSearchController.dispose();
     _minusOneController.dispose();
-    _jsEngine?.dispose();
+    _ruleStateManager.dispose();
     super.dispose();
   }
 
@@ -221,14 +209,14 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
           final target = _rules.firstWhere((r) => r.id == activeId);
           if (_currentRule?.id != target.id) {
             _currentRule = target;
-            _initCategorySelection();
-            _executeCurrentRule();
+            _ruleStateManager.initCategorySelection();
+            _ruleStateManager.executeCurrentRule();
           }
         } else if (_currentRule == null || !_rules.any((r) => r.id == _currentRule?.id)) {
           if (_rules.isNotEmpty) {
             _currentRule = _rules.first;
-            _initCategorySelection();
-            _executeCurrentRule();
+            _ruleStateManager.initCategorySelection();
+            _ruleStateManager.executeCurrentRule();
           } else {
             _currentRule = null;
             _pageStack.clear();
@@ -241,9 +229,8 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
   }
 
   Future<void> _loadRulesAndInit() async {
-    setState(() => _isLoading = true);
+    setState(() => _ruleStateManager.isLoading = true);
     try {
-      // 1. 自动清理可能残留的旧版内置《模板汇盒》（遵循规范：零内置第三方规则）
       try {
         final builtin = await AppDatabase.instance.getRuleByTitle('模板汇盒');
         if (builtin != null && (builtin.url == 'hiker://empty##模板汇盒' || builtin.author == '官方精选')) {
@@ -263,596 +250,41 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
         } else {
           _currentRule = _rules.first;
         }
-        _initCategorySelection();
-        await _executeCurrentRule();
+        _ruleStateManager.initCategorySelection();
+        await _ruleStateManager.executeCurrentRule();
       } else {
         _currentRule = null;
         if (mounted) {
           setState(() {
             _pageStack.clear();
-            _isLoading = false;
+            _ruleStateManager.isLoading = false;
           });
         }
       }
     } catch (e, stack) {
       debugPrint('_loadRulesAndInit error: $e\n$stack');
       if (mounted) {
-        setState(() => _isLoading = false);
+        setState(() => _ruleStateManager.isLoading = false);
       }
     } finally {
-      // 避免在 _executeCurrentRule 仍在异步初始化沙箱时提前关闭 _isLoading，杜绝数据到达前闪现空状态
       if (mounted && _pageStack.isNotEmpty) {
-        setState(() => _isLoading = false);
+        setState(() => _ruleStateManager.isLoading = false);
       }
     }
-  }
-
-  /// 动态提取多维度分类 (支持海阔新式 @@ 规范与传统 area/year/sort 字段规范)
-  List<FilterDimension> get _currentRuleFilterDimensions {
-    if (_currentRule == null) return [];
-    final rawNames = _currentRule!.className?.trim() ?? '';
-    final rawUrls = _currentRule!.classUrl?.trim() ?? '';
-    if (rawNames.isEmpty || rawUrls.isEmpty) return [];
-    if (rawNames.contains('@@') || rawUrls.contains('@@')) {
-      return FilterDimension.parseHikerDimensions(rawNames, rawUrls);
-    }
-
-    // 传统海阔多维筛选解析 (支持 source_json 中的 area_name/year_name/sort_name)
-    if (_currentRule!.sourceJson != null && _currentRule!.sourceJson!.isNotEmpty) {
-      try {
-        final rawMap = jsonDecode(_currentRule!.sourceJson!) as Map<String, dynamic>;
-        final areaName = rawMap['area_name']?.toString().trim();
-        final areaUrl = rawMap['area_url']?.toString().trim();
-        final yearName = rawMap['year_name']?.toString().trim();
-        final yearUrl = rawMap['year_url']?.toString().trim();
-        final sortName = rawMap['sort_name']?.toString().trim();
-        final sortUrl = rawMap['sort_url']?.toString().trim();
-
-        final hasArea = areaName != null && areaName.isNotEmpty && areaUrl != null && areaUrl.isNotEmpty;
-        final hasYear = yearName != null && yearName.isNotEmpty && yearUrl != null && yearUrl.isNotEmpty;
-        final hasSort = sortName != null && sortName.isNotEmpty && sortUrl != null && sortUrl.isNotEmpty;
-
-        if (hasArea || hasYear || hasSort) {
-          final nParts = [rawNames];
-          final uParts = [rawUrls];
-          if (hasArea) {
-            nParts.add(areaName);
-            uParts.add(areaUrl);
-          }
-          if (hasYear) {
-            nParts.add(yearName);
-            uParts.add(yearUrl);
-          }
-          if (hasSort) {
-            nParts.add(sortName);
-            uParts.add(sortUrl);
-          }
-          return FilterDimension.parseHikerDimensions(nParts.join('@@'), uParts.join('@@'));
-        }
-      } catch (_) {}
-    }
-
-    return [];
-  }
-
-  /// 动态提取单维度分类
-  List<FilterOption> get _currentRuleFilterOptions {
-    if (_currentRule == null) return [];
-    final rawNames = _currentRule!.className?.trim() ?? '';
-    final rawUrls = _currentRule!.classUrl?.trim() ?? '';
-    if (rawNames.isEmpty || rawUrls.isEmpty) return [];
-
-    final names = rawNames.split('&');
-    final urls = rawUrls.split('&');
-    final count = names.length < urls.length ? names.length : urls.length;
-    if (count == 0) return [];
-
-    return List.generate(count, (i) {
-      return FilterOption(
-        label: names[i].trim(),
-        value: urls[i].trim(),
-      );
-    });
-  }
-
-  void _initCategorySelection() {
-    final dims = _currentRuleFilterDimensions;
-    if (dims.isNotEmpty) {
-      _selectedFilterMap = {};
-      for (final dim in dims) {
-        if (dim.options.isNotEmpty) {
-          _selectedFilterMap[dim.key] = dim.options.first.value;
-        }
-      }
-      _selectedFilterValue = dims.map((d) => _selectedFilterMap[d.key] ?? '').join('*');
-    } else {
-      final opts = _currentRuleFilterOptions;
-      if (opts.isNotEmpty) {
-        _selectedFilterValue = opts.first.value;
-      } else {
-        _selectedFilterValue = '';
-      }
-      _selectedFilterMap.clear();
-    }
-  }
-
-  /// 规则首页执行与加载 (构建或重置栈底首页栈帧)
-  Future<void> _executeCurrentRule({
-    String? filter,
-    bool forceRefresh = false,
-    bool isUserInitiated = true,
-  }) async {
-    final targetRule = _currentRule;
-    if (targetRule == null) return;
-
-    final activeCate = filter ?? _selectedFilterValue;
-    final now = DateTime.now();
-
-    // 1. 防高频狂点抖动（300ms 快速节流保护）
-    if (_lastExecutionTime != null && now.difference(_lastExecutionTime!).inMilliseconds < 300) {
-      if (_activeExecutingRuleId == targetRule.id && _activeExecutingCate == activeCate) {
-        debugPrint('[HomePage][${targetRule.title}] 触发过于频繁 (<300ms)，忽略重复连击');
-        return;
-      }
-    }
-
-    // 2. 在途请求保护：如果同一个规则相同分类下正在执行中，且非主动强制刷新，复用当前在途请求，避免自毁
-    if (_isExecutingRule && !forceRefresh && _activeExecutingRuleId == targetRule.id && _activeExecutingCate == activeCate) {
-      debugPrint('[HomePage][${targetRule.title}] 规则请求已在在途队列中，复用执行，避免重复打断');
-      return;
-    }
-
-    _lastExecutionTime = now;
-    _activeExecutingRuleId = targetRule.id;
-    _activeExecutingCate = activeCate;
-    final int myEpoch = ++_executionEpoch;
-    _isExecutingRule = true;
-
-    final cacheKey = '${targetRule.id}_$activeCate';
-
-    // 1. SWR 零秒首帧直出
-    bool hasRenderedFromCache = false;
-    if (!forceRefresh) {
-      final cachedRecord = await AppDatabase.instance.getRuleCache(cacheKey);
-      if (myEpoch != _executionEpoch || !mounted) return;
-      if (cachedRecord != null && cachedRecord['items_json'] != null) {
-        try {
-          final rawList = jsonDecode(cachedRecord['items_json'] as String) as List;
-          final cachedItems = rawList.map((e) => RuleItem.fromJson(Map<String, dynamic>.from(e))).toList();
-          final hasTransient = cachedItems.any((it) => it.title.contains('秒后继续') || it.url == 'toast://请认真阅读以上内容' || it.title.contains('规则执行异常'));
-          // 污染缓存检测：若缓存内出现多个重复的 input 控件，说明此前被旧版本错误的触底加载追加污染，必须立即清除
-          final duplicateInputs = cachedItems.where((it) => it.colType == ArticleColType.input).length > 1;
-          if (hasTransient || duplicateInputs) {
-            await AppDatabase.instance.clearRuleCache(cacheKey);
-          } else if (cachedItems.isNotEmpty && mounted) {
-            setState(() {
-              _currentPage = 1;
-              _hasMore = true;
-              _setOrUpdateHomeFrame(cachedItems, activeCate);
-              _isLoading = false;
-              _errorMessage = null;
-            });
-            hasRenderedFromCache = true;
-          }
-        } catch (_) {}
-      }
-    }
-
-    if (myEpoch != _executionEpoch || !mounted) return;
-
-    final hasExistingContent = _pageStack.isNotEmpty && _pageStack.first.items.isNotEmpty;
-
-    if (!hasRenderedFromCache) {
-      setState(() {
-        if (hasExistingContent) {
-          _isRefreshing = true;
-        } else {
-          _isLoading = true;
-        }
-        _errorMessage = null;
-      });
-    }
-
-    _jsEngine?.dispose();
-
-    final engine = HikerIsolateRunner(rule: targetRule);
-    _jsEngine = engine;
-
-    // 挂载动态 UI 操作与页面刷新回调
-    engine.onInitialResult = (initialItems) {
-      if (mounted && myEpoch == _executionEpoch) {
-        setState(() {
-          _currentPage = 1;
-          _hasMore = true;
-          _setOrUpdateHomeFrame(initialItems, activeCate);
-          _isLoading = false;
-          _isRefreshing = false;
-        });
-      }
-    };
-    engine.onUiAction = (action) {
-      if (mounted && myEpoch == _executionEpoch && _pageStack.isNotEmpty) {
-        final currentItems = _pageStack.last.items;
-        final updatedItems = HikerUiActions.applyActions(currentItems, [action]);
-        setState(() {
-          _pageStack[_pageStack.length - 1] = _pageStack.last.copyWith(items: updatedItems);
-          _isLoading = false;
-          _isRefreshing = false;
-        });
-      }
-    };
-    engine.onRefresh = () {
-      if (!mounted || myEpoch != _executionEpoch) return;
-      // 核心防重入：使用 addPostFrameCallback 延迟调度，
-      // 且严格检查 !_isExecutingRule，彻底杜绝在上一轮 JS 执行中心跳重入打断自身导致 0xC0000374 STATUS_HEAP_CORRUPTION 堆损坏闪退
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted && !_isExecutingRule && myEpoch == _executionEpoch) {
-          _executeCurrentRule(
-            filter: _selectedFilterValue,
-            forceRefresh: true,
-            isUserInitiated: false,
-          );
-        }
-      });
-    };
-
-    // 2. 异步沙箱执行
-    try {
-      String defaultCate = '';
-      if (targetRule.classUrl != null && targetRule.classUrl!.isNotEmpty) {
-        final parts = targetRule.classUrl!.split('@@')[0].split('&');
-        if (parts.isNotEmpty) {
-          defaultCate = parts[0].trim();
-        }
-      }
-      final effectiveCate = activeCate.isNotEmpty ? activeCate : defaultCate;
-
-      final targetUrl = HikerUrlResolver.resolveHikerUrl(
-        targetRule.url,
-        page: 1,
-        category: effectiveCate,
-        defaultCategory: defaultCate,
-      );
-
-      debugPrint('[HomePage][${targetRule.title}] activeCate: "$activeCate", effectiveCate: "$effectiveCate", targetUrl: "$targetUrl"');
-
-      await engine.initSandbox(
-        currentUrl: targetUrl,
-        page: 1,
-        input: targetUrl,
-        myCate: effectiveCate,
-      );
-
-      if (myEpoch != _executionEpoch || !mounted) {
-        debugPrint('[HomePage][Epoch $myEpoch] 沙箱初始化后被新 Epoch $_executionEpoch 取消');
-        return;
-      }
-
-      final items = await engine.executeHome();
-      if (myEpoch != _executionEpoch || !mounted) {
-        debugPrint('[HomePage][Epoch $myEpoch] 规则执行后被新 Epoch $_executionEpoch 取消');
-        return;
-      }
-
-      // 核心防护：若本次异步执行返回了空条目，优先尝试使用历史有效 L1 缓存兜底自愈，杜绝降级为空白
-      if (items.isEmpty) {
-        if (engine.detectedCaptchaUrl != null && engine.detectedCaptchaUrl!.isNotEmpty) {
-          _checkAndAutoPromptCaptcha(targetRule, items, engine.detectedCaptchaUrl);
-        }
-        final cachedRecord = await AppDatabase.instance.getRuleCache(cacheKey);
-        if (cachedRecord != null && cachedRecord['items_json'] != null) {
-          try {
-            final rawList = jsonDecode(cachedRecord['items_json'] as String) as List;
-            final cachedItems = rawList.map((e) => RuleItem.fromJson(Map<String, dynamic>.from(e))).toList();
-            if (cachedItems.isNotEmpty && mounted) {
-              setState(() {
-                _currentPage = 1;
-                _hasMore = true;
-                _setOrUpdateHomeFrame(cachedItems, activeCate);
-                _isLoading = false;
-                _isRefreshing = false;
-              });
-              debugPrint('[HomePage][${targetRule.title}] 规则返回空列表，已自动使用历史有效 L1 缓存兜底自愈');
-              return;
-            }
-          } catch (_) {}
-        }
-        if (hasExistingContent) {
-          debugPrint('[HomePage][${targetRule.title}] 本次执行返回空列表，保留已有视图内容避免误判空数据');
-          setState(() {
-            _isLoading = false;
-            _isRefreshing = false;
-          });
-          return;
-        }
-      }
-
-      setState(() {
-        _currentPage = 1;
-        _hasMore = true;
-        _setOrUpdateHomeFrame(items, activeCate);
-        _isLoading = false;
-        _isRefreshing = false;
-      });
-      debugPrint('[HomePage][Epoch $myEpoch][${targetRule.title}] 规则执行成功完成，渲染 ${items.length} 个条目');
-
-      // 仅当条目为稳定内容且非空时存入 L1 缓存表供下次 0ms 瞬间直出
-      final currentSnapshot = _pageStack.isNotEmpty ? _pageStack.first.items : items;
-      final isTransientNotice = currentSnapshot.any((it) => it.title.contains('秒后继续') || it.url == 'toast://请认真阅读以上内容' || it.title.contains('规则执行异常'));
-      if (currentSnapshot.isNotEmpty && !isTransientNotice) {
-        final itemsJson = jsonEncode(currentSnapshot.map((e) => e.toJson()).toList());
-        await AppDatabase.instance.saveRuleCache(
-          cacheKey,
-          targetRule.title,
-          itemsJson,
-        );
-      }
-
-      // 方案 1：透明安全过盾自愈（若遇到 WAF 盾或人机验证码，自动唤起过盾半屏浮层，过盾后秒关并自动重发刷新）
-      _checkAndAutoPromptCaptcha(targetRule, items, engine.detectedCaptchaUrl);
-    } catch (e) {
-      if (engine.detectedCaptchaUrl != null && engine.detectedCaptchaUrl!.isNotEmpty) {
-        _checkAndAutoPromptCaptcha(targetRule, const [], engine.detectedCaptchaUrl);
-      }
-      if (!hasRenderedFromCache && mounted && myEpoch == _executionEpoch) {
-        setState(() {
-          _errorMessage = e.toString();
-          _isLoading = false;
-          _isRefreshing = false;
-        });
-      }
-    } finally {
-      _isExecutingRule = false;
-      _activeExecutingRuleId = null;
-      _activeExecutingCate = null;
-      if (myEpoch != _executionEpoch) {
-        engine.dispose();
-      }
-    }
-  }
-
-  /// 设置或就地刷新栈底首页栈帧
-  void _setOrUpdateHomeFrame(List<RuleItem> items, String activeCate) {
-    final homeFrame = PageFrame(
-      sessionId: 'home_${_currentRule!.id}',
-      rule: _currentRule!,
-      entry: 'home',
-      targetUrl: _currentRule!.url,
-      pageTitle: _currentRule!.title,
-      items: items,
-      selectedCategory: activeCate,
-      pageParams: _jsEngine?.rule.id == _currentRule?.id
-          ? _jsEngine?.pageParams
-          : null,
-    );
-
-    if (_pageStack.isEmpty) {
-      _pageStack.add(homeFrame);
-    } else {
-      _pageStack[0] = homeFrame;
-    }
-  }
-
-  /// 海阔规范分页加载更多 (滚动触底触发)
-  Future<void> _loadMore() async {
-    if (_isLoadingMore || !_hasMore || !_currentRuleSupportsPaging || _currentRule == null || _pageStack.isEmpty) return;
-
-    final targetFrame = _pageStack.first;
-    final nextPage = _currentPage + 1;
-    setState(() => _isLoadingMore = true);
-
-    try {
-      final activeCate = _selectedFilterValue;
-      final targetUrl = HikerUrlResolver.resolveHikerUrl(
-        _currentRule!.url,
-        page: nextPage,
-        category: activeCate,
-      );
-
-      final nextItems = await HikerIsolateRunner.execute(
-        rule: _currentRule!,
-        currentUrl: targetUrl,
-        page: nextPage,
-        input: targetUrl,
-        myCate: activeCate,
-        initialPageParams: targetFrame.pageParams,
-      );
-
-      if (mounted) {
-        if (nextItems.isEmpty) {
-          setState(() => _hasMore = false);
-          return;
-        }
-
-        // 关键守卫 1：翻页加载更多数据时，必须剔除第二页中重复返回的头部控制型与排版条目
-        final filteredNextItems = nextItems.where((it) {
-          final isHeaderControl = it.colType == ArticleColType.scrollButton ||
-              it.colType == ArticleColType.flexButton ||
-              it.colType == ArticleColType.input ||
-              it.colType == ArticleColType.x5WebviewSingle;
-          return !isHeaderControl;
-        }).toList();
-
-        // 关键守卫 2：基于非空 url 与 title 双指纹去重，防止分页交界处重复渲染相同卡片
-        final existingKeys = targetFrame.items
-            .map((e) => '${e.title}_${e.url ?? ""}')
-            .toSet();
-        final deduplicated = filteredNextItems
-            .where((it) => !existingKeys.contains('${it.title}_${it.url ?? ""}'))
-            .toList();
-
-        // 关键守卫 3：熔断检测。如果去重后没有任何新的实际内容卡片，说明规则不支持继续翻页或已到末页
-        final hasSubstantiveNewItems = deduplicated.any((it) =>
-            it.colType != ArticleColType.line &&
-            it.colType != ArticleColType.lineBlank &&
-            it.colType != ArticleColType.blankBlock &&
-            it.colType != ArticleColType.bigBlankBlock);
-
-        if (deduplicated.isEmpty || !hasSubstantiveNewItems) {
-          setState(() => _hasMore = false);
-          return;
-        }
-
-        setState(() {
-          _currentPage = nextPage;
-          final combined = List<RuleItem>.from(targetFrame.items)..addAll(deduplicated);
-          _pageStack[0] = targetFrame.copyWith(items: combined);
-        });
-      }
-    } catch (e) {
-      debugPrint('[HomePage] _loadMore error: $e');
-    } finally {
-      if (mounted) setState(() => _isLoadingMore = false);
-    }
-  }
-
-  /// 触底自动触发规则自建的“下一页”分页按钮 (流式无感衔接，100% 保持第一页并真正追加新一页)
-  Future<void> _triggerAutoNextPage(RuleItem nextPageItem) async {
-    if (_isAutoPaging || _isLoadingMore || _isExecutingRule || _pageStack.isEmpty) return;
-    _isAutoPaging = true;
-    setState(() => _isLoadingMore = true);
-
-    try {
-      final targetFrame = _pageStack.last;
-      final currentTargetUrl = targetFrame.targetUrl;
-
-      // 1. 静默触发下一页脚本：更新沙箱与持久化层中的分页变量 (例如 putMyVar('fy_p_nav', 1))
-      // 传入空 onRefresh，严禁触发全局整页刷新覆盖！
-      await HikerActionDispatcher.dispatchClick(
-        context: context,
-        item: nextPageItem,
-        rule: _currentRule!,
-        onVarChanged: (k, v) => AppDatabase.instance.putVar(k, v),
-        onRefresh: () {
-          // 留空：由本流式追加管线全权接管，绝不走全局整页刷新覆盖原有数据
-        },
-        onPlayVideo: (v, t) => _handlePlayMedia(v, t),
-        currentUrl: currentTargetUrl,
-      );
-
-      final nextEngine = HikerIsolateRunner(rule: _currentRule!);
-      List<RuleItem> nextItems = [];
-      try {
-        await nextEngine.initSandbox(
-          currentUrl: currentTargetUrl,
-          page: 1,
-          input: currentTargetUrl,
-          myCate: targetFrame.selectedCategory ?? _selectedFilterValue,
-          initialPageParams: targetFrame.pageParams,
-        );
-        if (targetFrame.entry == 'home') {
-          nextItems = await nextEngine.executeHome();
-        } else if (targetFrame.entry == 'subpage' && targetFrame.subpagePath != null) {
-          final code = await nextEngine.getSubPageRule(targetFrame.subpagePath!);
-          if (code != null && code.isNotEmpty) {
-            nextItems = await nextEngine.executeCode(code);
-          }
-        }
-      } finally {
-        nextEngine.dispose();
-      }
-
-      if (mounted && nextItems.isNotEmpty && _pageStack.isNotEmpty && _pageStack.last.sessionId == targetFrame.sessionId) {
-        // A. 过滤掉第二页头部重复的导航分类胶囊与搜索框
-        final newBodyItems = nextItems.where((it) {
-          final isHeaderControl = (it.colType == ArticleColType.scrollButton && !it.title.contains('页')) ||
-              it.colType == ArticleColType.input;
-          return !isHeaderControl;
-        }).toList();
-
-        // B. 从现有列表中移除旧列表末尾的分页按钮（“下一页 ›”、“‹ 上一页”）
-        final existingList = List<RuleItem>.from(targetFrame.items);
-        existingList.removeWhere((it) {
-          final isPager = (it.colType == ArticleColType.scrollButton ||
-                  it.colType == ArticleColType.flexButton ||
-                  it.colType == ArticleColType.text1 ||
-                  it.colType == ArticleColType.text2) &&
-              (it.title.contains('下一页') || it.title.contains('上一页'));
-          return isPager;
-        });
-
-        // C. 双指纹去重（针对影视卡片），确保不出现完全相同的卡片
-        final existingKeys = existingList
-            .where((e) => e.colType.name.startsWith('movie') || e.colType.name.startsWith('card') || e.colType.name.startsWith('pic'))
-            .map((e) => '${e.title}_${e.url ?? ""}')
-            .toSet();
-
-        final deduplicatedNew = newBodyItems.where((it) {
-          if (it.colType.name.startsWith('movie') || it.colType.name.startsWith('card') || it.colType.name.startsWith('pic')) {
-            return !existingKeys.contains('${it.title}_${it.url ?? ""}');
-          }
-          return true; // 分段标题（如“▍电视剧第 2 页”）和新分页条保留
-        }).toList();
-
-        final itemsToAdd = deduplicatedNew.isNotEmpty ? deduplicatedNew : newBodyItems;
-        final combined = existingList..addAll(itemsToAdd);
-
-        setState(() {
-          final lastIdx = _pageStack.length - 1;
-          _pageStack[lastIdx] = targetFrame.copyWith(items: combined);
-        });
-      }
-    } catch (e) {
-      debugPrint('[HomePage] _triggerAutoNextPage error: $e');
-    } finally {
-      if (mounted) {
-        setState(() => _isLoadingMore = false);
-      }
-      Future.delayed(const Duration(milliseconds: 1000), () {
-        if (mounted) _isAutoPaging = false;
-      });
-    }
-  }
-
-  /// 长按条目弹出海阔标准操作菜单 (复制链接/标题/收藏/浏览器打开)
-  void _showItemContextMenu(RuleItem item) {
-    HomeItemContextMenu.show(
-      context,
-      item: item,
-      currentRule: _currentRule,
-    );
-  }
-
-  void _onFilterSelected(FilterOption option) {
-    if (_selectedFilterValue == option.value) return;
-    setState(() {
-      _selectedFilterValue = option.value;
-    });
-    _executeCurrentRule(filter: option.value);
-  }
-
-  void _onMultiFilterChanged(Map<String, String> values) {
-    final dims = _currentRuleFilterDimensions;
-    final combined = dims.map((d) => values[d.key] ?? '').join('*');
-    if (_selectedFilterValue == combined) return;
-    setState(() {
-      _selectedFilterMap = Map.from(values);
-      _selectedFilterValue = combined;
-    });
-    _executeCurrentRule(filter: combined);
   }
 
   void _switchRule(HikerRule rule) {
     final isSameRule = _currentRule?.id == rule.id;
     final hasValidContent = _pageStack.isNotEmpty && _pageStack.first.items.isNotEmpty;
 
-    // 核心自愈：若当前规则已展示正常内容且在首页栈内，重复点击直接忽略
-    if (isSameRule && _pageStack.length <= 1 && hasValidContent) {
-      return;
-    }
-
-    // 若重复点击同一个规则且当前正在加载中，保护在途请求，避免连击打断
-    if (isSameRule && _isExecutingRule) {
-      debugPrint('[HomePage][${rule.title}] 正在加载中，保护在途请求，跳过重复点击');
-      return;
-    }
+    if (isSameRule && _pageStack.length <= 1 && hasValidContent) return;
+    if (isSameRule && _ruleStateManager.isExecutingRule) return;
 
     AppDatabase.instance.setActiveRuleId(rule.id);
     setState(() {
       _currentRule = rule;
-      _currentPage = 1;
+      _ruleStateManager.currentPage = 1;
       _homeSearchController.clear();
-      // 只有在切换到不同规则时才清空整个栈；同规则自愈重试时保留已有结构，通过刷新指示器平滑过渡
       if (!isSameRule) {
         _pageStack.clear();
       } else {
@@ -860,673 +292,41 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
           _pageStack.removeLast();
         }
       }
-      _initCategorySelection();
+      _ruleStateManager.initCategorySelection();
     });
     if (_scrollController.hasClients) {
       _scrollController.jumpTo(0);
     }
 
-    _executeCurrentRule(forceRefresh: false);
+    _ruleStateManager.executeCurrentRule(forceRefresh: false);
   }
 
-  // =========================================================================
-  // --- 主视口页面转发与栈帧流转控制器 (In-Viewport Forwarding) ---
-  // =========================================================================
-
-  /// 转发至子页面 (hiker://page/{path})
-  Future<void> _forwardToSubpage(RuleItem item, String path, String targetUrl, {String? inlineRule}) async {
-    if (_currentRule == null) return;
-
-    // 记录上一栈帧的滚动位置
-    if (_pageStack.isNotEmpty && _scrollController.hasClients) {
-      _pageStack[_pageStack.length - 1] = _pageStack.last.copyWith(
-        scrollOffset: _scrollController.offset,
-      );
-    }
-
-    String effectiveTargetUrl = targetUrl;
-    String? effectiveInlineRule = inlineRule;
-    if (effectiveTargetUrl.contains('@rule=')) {
-      final parts = effectiveTargetUrl.split('@rule=');
-      effectiveTargetUrl = parts[0].trim();
-      if ((effectiveInlineRule == null || effectiveInlineRule.isEmpty) && parts.length > 1) {
-        effectiveInlineRule = parts.sublist(1).join('@rule=').trim();
-      }
-    }
-
-    final inheritedParams = _pageStack.isNotEmpty ? _pageStack.last.pageParams : null;
-    final pageParams = HikerActionDispatcher.extractPageParams(item, effectiveTargetUrl, inheritedParams);
-
-    final pageTitle = item.title.isNotEmpty ? item.title : path;
-    final subpageFrame = PageFrame(
-      sessionId: 'subpage_${DateTime.now().millisecondsSinceEpoch}',
-      rule: _currentRule!,
-      entry: 'subpage',
-      targetUrl: effectiveTargetUrl,
-      inlineRule: effectiveInlineRule,
-      pageTitle: pageTitle,
-      subpagePath: path,
-      parentItem: item,
-      pageParams: pageParams,
-      items: const [],
-    );
-
-    setState(() {
-      _pageStack.add(subpageFrame);
-      _isLoading = true;
-      _errorMessage = null;
-    });
-
-    // 独立沙箱执行子页面规则
-    final engine = HikerIsolateRunner(rule: _currentRule!);
-    engine.onPageTitleChanged = (newTitle) {
-      if (mounted && _pageStack.isNotEmpty && _pageStack.last.sessionId == subpageFrame.sessionId) {
-        setState(() {
-          _pageStack[_pageStack.length - 1] = _pageStack.last.copyWith(pageTitle: newTitle);
-        });
-      }
-    };
-    engine.onRefresh = () {
-      if (mounted && _pageStack.isNotEmpty && _pageStack.last.sessionId == subpageFrame.sessionId) {
-        _refreshSubpageFrame(_pageStack.last);
-      }
-    };
-    engine.onUiAction = (action) {
-      if (mounted && _pageStack.isNotEmpty && _pageStack.last.sessionId == subpageFrame.sessionId) {
-        final updated = HikerUiActions.applyActions(_pageStack.last.items, [action]);
-        setState(() {
-          _pageStack[_pageStack.length - 1] = _pageStack.last.copyWith(items: updated);
-        });
-      }
-    };
-    engine.onBack = (refresh) {
-      if (mounted && _pageStack.length > 1) {
-        _popFrame();
-        if (refresh) _refreshCurrentFrame();
-      }
-    };
-
-    try {
-      await engine.initSandbox(
-        currentUrl: effectiveTargetUrl,
-        page: 1,
-        input: effectiveTargetUrl,
-        initialPageParams: pageParams,
-      );
-
-      String code = '';
-      if (effectiveInlineRule != null && effectiveInlineRule.trim().isNotEmpty) {
-        code = HikerJsEngine.cleanJsCodePrefix(effectiveInlineRule);
-      }
-
-      if (code.isEmpty) {
-        final subPageInfo = (await engine.getSubPage(path));
-        code = subPageInfo?['rule']?.toString() ?? (await engine.getSubPageRule(path)) ?? '';
-      }
-      if (code.isEmpty && _currentRule!.pages != null) {
-        try {
-          final pagesList = jsonDecode(_currentRule!.pages!);
-          if (pagesList is List) {
-            for (final p in pagesList) {
-              if (p is Map && (p['path'] == path || p['name'] == path)) {
-                code = p['rule']?.toString() ?? '';
-                break;
-              }
-            }
-          }
-        } catch (_) {}
-      }
-
-      if (code.isEmpty) {
-        throw Exception('子页面 [$path] 未配置执行脚本');
-      }
-
-      final resultItems = await engine.executeCode(code);
-      if (mounted && _pageStack.isNotEmpty && _pageStack.last.sessionId == subpageFrame.sessionId) {
-        setState(() {
-          _pageStack[_pageStack.length - 1] = _pageStack.last.copyWith(
-            items: resultItems,
-            pageParams: engine.pageParams,
-          );
-          _isLoading = false;
-        });
-      }
-    } catch (e) {
-      if (mounted && _pageStack.isNotEmpty && _pageStack.last.sessionId == subpageFrame.sessionId) {
-        setState(() {
-          _errorMessage = e.toString();
-          _isLoading = false;
-        });
-      }
-    } finally {
-      engine.dispose();
-    }
-  }
-
-  /// 转发至影视二级详情选集页 (Detail In-Viewport)
-  Future<void> _forwardToDetail(RuleItem item, String targetUrl, {String? inlineRule}) async {
-    if (_currentRule == null) return;
-
-    if (_pageStack.isNotEmpty && _scrollController.hasClients) {
-      _pageStack[_pageStack.length - 1] = _pageStack.last.copyWith(
-        scrollOffset: _scrollController.offset,
-      );
-    }
-
-    String effectiveTargetUrl = targetUrl;
-    String? effectiveInlineRule = inlineRule;
-    if (effectiveTargetUrl.contains('@rule=')) {
-      final parts = effectiveTargetUrl.split('@rule=');
-      effectiveTargetUrl = parts[0].trim();
-      if ((effectiveInlineRule == null || effectiveInlineRule.isEmpty) && parts.length > 1) {
-        effectiveInlineRule = parts.sublist(1).join('@rule=').trim();
-      }
-    }
-
-    final inheritedParams = _pageStack.isNotEmpty ? _pageStack.last.pageParams : null;
-    final pageParams = HikerActionDispatcher.extractPageParams(item, effectiveTargetUrl, inheritedParams);
-
-    final detailFrame = PageFrame(
-      sessionId: 'detail_${DateTime.now().millisecondsSinceEpoch}',
-      rule: _currentRule!,
-      entry: 'detail',
-      targetUrl: effectiveTargetUrl,
-      inlineRule: effectiveInlineRule,
-      pageTitle: item.title,
-      parentItem: item,
-      pageParams: pageParams,
-      items: const [],
-    );
-
-    setState(() {
-      _pageStack.add(detailFrame);
-      _isLoading = true;
-      _errorMessage = null;
-    });
-
-    final engine = HikerIsolateRunner(rule: _currentRule!);
-    engine.onPageTitleChanged = (newTitle) {
-      if (mounted && _pageStack.isNotEmpty && _pageStack.last.sessionId == detailFrame.sessionId) {
-        setState(() {
-          _pageStack[_pageStack.length - 1] = _pageStack.last.copyWith(pageTitle: newTitle);
-        });
-      }
-    };
-    engine.onRefresh = () {
-      if (mounted && _pageStack.isNotEmpty && _pageStack.last.sessionId == detailFrame.sessionId) {
-        _refreshDetailFrame(_pageStack.last);
-      }
-    };
-    engine.onUiAction = (action) {
-      if (mounted && _pageStack.isNotEmpty && _pageStack.last.sessionId == detailFrame.sessionId) {
-        final updated = HikerUiActions.applyActions(_pageStack.last.items, [action]);
-        setState(() {
-          _pageStack[_pageStack.length - 1] = _pageStack.last.copyWith(items: updated);
-        });
-      }
-    };
-    engine.onBack = (refresh) {
-      if (mounted && _pageStack.length > 1) {
-        _popFrame();
-        if (refresh) _refreshCurrentFrame();
-      }
-    };
-
-    try {
-      await engine.initSandbox(
-        currentUrl: effectiveTargetUrl,
-        page: 1,
-        initialPageParams: pageParams,
-      );
-
-      String code = '';
-      if (effectiveInlineRule != null && effectiveInlineRule.trim().isNotEmpty) {
-        code = HikerJsEngine.cleanJsCodePrefix(effectiveInlineRule);
-      }
-
-      if (code.isEmpty && effectiveTargetUrl.startsWith('hiker://page/')) {
-        final path = effectiveTargetUrl.replaceFirst(RegExp(r'^hiker:\/\/page\/'), '').split('?')[0].split('#')[0].trim();
-        code = (await engine.getSubPageRule(path)) ?? '';
-      }
-      if (code.isEmpty) {
-        code = _currentRule!.detailFindRule ?? '';
-      }
-      if (code.isEmpty) {
-        code = (await engine.getSubPageRule('erji')) ?? (await engine.getSubPageRule('二级')) ?? (await engine.getSubPageRule('detail')) ?? '';
-      }
-      if (code.isEmpty && _currentRule!.pages != null) {
-        try {
-          final pagesList = jsonDecode(_currentRule!.pages!);
-          if (pagesList is List) {
-            for (final p in pagesList) {
-              if (p is Map) {
-                final pName = p['name']?.toString() ?? '';
-                final pPath = p['path']?.toString() ?? '';
-                if (pName.contains('二级') || pName.contains('详情') || pPath == 'erji' || pPath == 'detail') {
-                  code = p['rule']?.toString() ?? '';
-                  if (code.isNotEmpty) break;
-                }
-              }
-            }
-          }
-        } catch (_) {}
-      }
-
-      if (code.isEmpty) {
-        // 若没有二级规则，直接将当前条目作为直链嗅探播放
-        _popFrame();
-        _handlePlayMedia(effectiveTargetUrl, item.title);
-        return;
-      }
-
-      final resultItems = await engine.executeCode(code);
-      if (mounted && _pageStack.isNotEmpty && _pageStack.last.sessionId == detailFrame.sessionId) {
-        setState(() {
-          _pageStack[_pageStack.length - 1] = _pageStack.last.copyWith(
-            items: resultItems,
-            pageParams: engine.pageParams,
-          );
-          _isLoading = false;
-        });
-      }
-    } catch (e) {
-      if (mounted && _pageStack.isNotEmpty && _pageStack.last.sessionId == detailFrame.sessionId) {
-        setState(() {
-          _errorMessage = e.toString();
-          _isLoading = false;
-        });
-      }
-    } finally {
-      engine.dispose();
-    }
-  }
-
-  /// 原地刷新子页面栈帧 (不新增栈深度)
-  Future<void> _refreshSubpageFrame(PageFrame frame) async {
-    if (_currentRule == null) return;
-    final path = frame.subpagePath;
-    if (path == null) return;
-
-    setState(() {
-      _isLoading = true;
-      _errorMessage = null;
-    });
-
-    final engine = HikerIsolateRunner(rule: _currentRule!);
-    engine.onPageTitleChanged = (newTitle) {
-      if (mounted && _pageStack.isNotEmpty && _pageStack.last.sessionId == frame.sessionId) {
-        setState(() {
-          _pageStack[_pageStack.length - 1] = _pageStack.last.copyWith(pageTitle: newTitle);
-        });
-      }
-    };
-    engine.onRefresh = () {
-      if (mounted && _pageStack.isNotEmpty && _pageStack.last.sessionId == frame.sessionId) {
-        _refreshSubpageFrame(_pageStack.last);
-      }
-    };
-    engine.onUiAction = (action) {
-      if (mounted && _pageStack.isNotEmpty && _pageStack.last.sessionId == frame.sessionId) {
-        final updated = HikerUiActions.applyActions(_pageStack.last.items, [action]);
-        setState(() {
-          _pageStack[_pageStack.length - 1] = _pageStack.last.copyWith(items: updated);
-        });
-      }
-    };
-    engine.onBack = (refresh) {
-      if (mounted && _pageStack.length > 1) {
-        _popFrame();
-        if (refresh) _refreshCurrentFrame();
-      }
-    };
-
-    final pageParams = frame.pageParams ?? HikerActionDispatcher.extractPageParams(frame.parentItem, frame.targetUrl);
-
-    try {
-      await engine.initSandbox(
-        currentUrl: frame.targetUrl,
-        page: 1,
-        input: frame.targetUrl,
-        initialPageParams: pageParams,
-      );
-
-      String code = '';
-      if (frame.inlineRule != null && frame.inlineRule!.trim().isNotEmpty) {
-        code = HikerJsEngine.cleanJsCodePrefix(frame.inlineRule!);
-      }
-
-      if (code.isEmpty) {
-        final subPageInfo = (await engine.getSubPage(path));
-        code = subPageInfo?['rule']?.toString() ?? (await engine.getSubPageRule(path)) ?? '';
-      }
-      if (code.isEmpty && _currentRule!.pages != null) {
-        try {
-          final pagesList = jsonDecode(_currentRule!.pages!);
-          if (pagesList is List) {
-            for (final p in pagesList) {
-              if (p is Map && (p['path'] == path || p['name'] == path)) {
-                code = p['rule']?.toString() ?? '';
-                break;
-              }
-            }
-          }
-        } catch (_) {}
-      }
-
-      if (code.isEmpty) {
-        throw Exception('子页面 [$path] 未配置执行脚本');
-      }
-
-      final resultItems = await engine.executeCode(code);
-      if (mounted && _pageStack.isNotEmpty && _pageStack.last.sessionId == frame.sessionId) {
-        setState(() {
-          _pageStack[_pageStack.length - 1] = _pageStack.last.copyWith(
-            items: resultItems,
-            pageParams: engine.pageParams,
-          );
-          _isLoading = false;
-        });
-      }
-    } catch (e) {
-      if (mounted && _pageStack.isNotEmpty && _pageStack.last.sessionId == frame.sessionId) {
-        setState(() {
-          _errorMessage = e.toString();
-          _isLoading = false;
-        });
-      }
-    } finally {
-      engine.dispose();
-    }
-  }
-
-  /// 原地刷新影视详情选集栈帧
-  Future<void> _refreshDetailFrame(PageFrame frame) async {
-    if (_currentRule == null) return;
-
-    setState(() {
-      _isLoading = true;
-      _errorMessage = null;
-    });
-
-    final engine = HikerIsolateRunner(rule: _currentRule!);
-    engine.onPageTitleChanged = (newTitle) {
-      if (mounted && _pageStack.isNotEmpty && _pageStack.last.sessionId == frame.sessionId) {
-        setState(() {
-          _pageStack[_pageStack.length - 1] = _pageStack.last.copyWith(pageTitle: newTitle);
-        });
-      }
-    };
-    engine.onRefresh = () {
-      if (mounted && _pageStack.isNotEmpty && _pageStack.last.sessionId == frame.sessionId) {
-        _refreshDetailFrame(_pageStack.last);
-      }
-    };
-    engine.onUiAction = (action) {
-      if (mounted && _pageStack.isNotEmpty && _pageStack.last.sessionId == frame.sessionId) {
-        final updated = HikerUiActions.applyActions(_pageStack.last.items, [action]);
-        setState(() {
-          _pageStack[_pageStack.length - 1] = _pageStack.last.copyWith(items: updated);
-        });
-      }
-    };
-    engine.onBack = (refresh) {
-      if (mounted && _pageStack.length > 1) {
-        _popFrame();
-        if (refresh) _refreshCurrentFrame();
-      }
-    };
-
-    final pageParams = frame.pageParams ?? HikerActionDispatcher.extractPageParams(frame.parentItem, frame.targetUrl);
-
-    try {
-      await engine.initSandbox(
-        currentUrl: frame.targetUrl,
-        page: 1,
-        initialPageParams: pageParams,
-      );
-
-      String code = '';
-      if (frame.inlineRule != null && frame.inlineRule!.trim().isNotEmpty) {
-        code = HikerJsEngine.cleanJsCodePrefix(frame.inlineRule!);
-      }
-
-      if (code.isEmpty && frame.targetUrl.startsWith('hiker://page/')) {
-        final path = frame.targetUrl.replaceFirst(RegExp(r'^hiker:\/\/page\/'), '').split('?')[0].split('#')[0].trim();
-        code = (await engine.getSubPageRule(path)) ?? '';
-      }
-      if (code.isEmpty) {
-        code = _currentRule!.detailFindRule ?? '';
-      }
-      if (code.isEmpty) {
-        code = (await engine.getSubPageRule('erji')) ?? (await engine.getSubPageRule('二级')) ?? (await engine.getSubPageRule('detail')) ?? '';
-      }
-      if (code.isEmpty && _currentRule!.pages != null) {
-        try {
-          final pagesList = jsonDecode(_currentRule!.pages!);
-          if (pagesList is List) {
-            for (final p in pagesList) {
-              if (p is Map) {
-                final pName = p['name']?.toString() ?? '';
-                final pPath = p['path']?.toString() ?? '';
-                if (pName.contains('二级') || pName.contains('详情') || pPath == 'erji' || pPath == 'detail') {
-                  code = p['rule']?.toString() ?? '';
-                  if (code.isNotEmpty) break;
-                }
-              }
-            }
-          }
-        } catch (_) {}
-      }
-
-      if (code.isEmpty) {
-        _popFrame();
-        _handlePlayMedia(frame.targetUrl, frame.pageTitle);
-        return;
-      }
-
-      final resultItems = await engine.executeCode(code);
-      if (mounted && _pageStack.isNotEmpty && _pageStack.last.sessionId == frame.sessionId) {
-        setState(() {
-          _pageStack[_pageStack.length - 1] = _pageStack.last.copyWith(
-            items: resultItems,
-            pageParams: engine.pageParams,
-          );
-          _isLoading = false;
-        });
-      }
-    } catch (e) {
-      if (mounted && _pageStack.isNotEmpty && _pageStack.last.sessionId == frame.sessionId) {
-        setState(() {
-          _errorMessage = e.toString();
-          _isLoading = false;
-        });
-      }
-    } finally {
-      engine.dispose();
-    }
-  }
-
-  /// 智能刷新当前视口栈帧 (多级子页面感知)
   void _refreshCurrentFrame() {
     if (!mounted) return;
     if (_pageStack.length > 1) {
       final top = _pageStack.last;
       if (top.entry == 'subpage' && top.subpagePath != null) {
-        _refreshSubpageFrame(top);
+        _frameRouter.refreshSubpageFrame(top);
         return;
       } else if (top.entry == 'detail') {
-        _refreshDetailFrame(top);
+        _frameRouter.refreshDetailFrame(top);
         return;
       }
     }
-    _executeCurrentRule(filter: _selectedFilterValue, forceRefresh: true);
-  }
-
-  /// 方案 1：透明感知 WAF 盾与验证码，自动唤起过盾半屏浮层并在验证通过后自愈刷新
-  void _checkAndAutoPromptCaptcha(HikerRule targetRule, List<RuleItem> items, String? detectedCaptchaUrl) {
-    if (_isCaptchaPrompting || !mounted) return;
-
-    String? captchaTargetUrl = detectedCaptchaUrl;
-    if (captchaTargetUrl == null || captchaTargetUrl.isEmpty) {
-      final shieldItem = items.firstWhere(
-        (it) => it.extra['isCaptchaShield'] == true ||
-            it.extra['captchaUrl'] != null ||
-            (RegExp(r'(?:点击过盾|人机验证|触发安全验证|5秒盾|过盾自愈)', caseSensitive: false).hasMatch(it.title) &&
-             it.url != null && it.url!.startsWith('http')),
-        orElse: () => RuleItem.empty(),
-      );
-      if (shieldItem.title.isNotEmpty) {
-        captchaTargetUrl = shieldItem.extra['captchaUrl']?.toString() ?? shieldItem.url;
-      }
-    }
-
-    if (captchaTargetUrl == null || captchaTargetUrl.isEmpty) return;
-
-    final uri = Uri.tryParse(captchaTargetUrl);
-    final host = uri?.host.toLowerCase() ?? '';
-    final now = DateTime.now().millisecondsSinceEpoch;
-
-    // 防抖守卫：同一主机 15 秒内最多唤起一次，避免并发打扰
-    if (host.isNotEmpty && host == _lastPromptedCaptchaHost && (now - _lastPromptedCaptchaTime < 15000)) {
-      return;
-    }
-
-    _lastPromptedCaptchaHost = host;
-    _lastPromptedCaptchaTime = now;
-    _isCaptchaPrompting = true;
-
-    WidgetsBinding.instance.addPostFrameCallback((_) async {
-      if (!mounted) {
-        _isCaptchaPrompting = false;
-        return;
-      }
-
-      try {
-        await HikerBrowserService.instance.openCaptchaModal(
-          context,
-          url: captchaTargetUrl!,
-          title: '源站安全人机验证',
-          ruleTitle: targetRule.title,
-          ua: targetRule.ua,
-          onVerified: () {
-            if (mounted) {
-              debugPrint('[HomePage][${targetRule.title}] 验证通过，自动透明刷新当前视口');
-              _refreshCurrentFrame();
-            }
-          },
-        );
-      } finally {
-        _isCaptchaPrompting = false;
-      }
-    });
-  }
-
-  /// 转发至规则内搜索
-  Future<void> _forwardToSearch(String keyword) async {
-    final kw = keyword.trim();
-    if (_currentRule == null) return;
-    if (kw.isEmpty) {
-      setState(() => _currentNavIndex = 1);
-      return;
-    }
-
-    final hasRuleSearch = (_currentRule!.searchFind ?? '').trim().isNotEmpty ||
-        (_currentRule!.searchUrl ?? '').trim().isNotEmpty;
-    if (!hasRuleSearch) {
-      Navigator.of(context).push(
-        MaterialPageRoute(
-          builder: (_) => SearchPage(rule: _currentRule, initialKeyword: kw),
-        ),
-      );
-      return;
-    }
-
-    if (_pageStack.isNotEmpty && _scrollController.hasClients) {
-      _pageStack[_pageStack.length - 1] = _pageStack.last.copyWith(
-        scrollOffset: _scrollController.offset,
-      );
-    }
-
-    final searchFrame = PageFrame(
-      sessionId: 'search_${DateTime.now().millisecondsSinceEpoch}',
-      rule: _currentRule!,
-      entry: 'search',
-      targetUrl: _currentRule!.searchUrl ?? '',
-      pageTitle: '搜索: $kw',
-      searchKeyword: kw,
-      items: const [],
+    _ruleStateManager.executeCurrentRule(
+      filter: _ruleStateManager.selectedFilterValue,
+      forceRefresh: true,
     );
-
-    setState(() {
-      _pageStack.add(searchFrame);
-      _isLoading = true;
-      _errorMessage = null;
-    });
-
-    final engine = HikerIsolateRunner(rule: _currentRule!);
-    try {
-      String searchUrl = (_currentRule!.searchUrl ?? '').replaceAll('**', Uri.encodeComponent(kw));
-      if (searchUrl.contains('fypage')) {
-        searchUrl = searchUrl.replaceAll('fypage', '1');
-      }
-      if (!searchUrl.startsWith('http') && !searchUrl.startsWith('hiker://page/')) {
-        searchUrl = _currentRule!.url;
-      }
-      await engine.initSandbox(
-        currentUrl: searchUrl,
-        page: 1,
-        input: kw,
-        keyword: kw,
-        myType: 'search',
-      );
-
-      String searchFind = (_currentRule!.searchFind ?? '').trim();
-      if (searchFind.isEmpty) {
-        if (searchUrl.startsWith('hiker://page/')) {
-          final subPath = searchUrl
-              .replaceFirst(RegExp(r'^hiker:\/\/page\/'), '')
-              .split('?')[0]
-              .split('#')[0]
-              .trim();
-          searchFind = (await engine.getSubPageRule(subPath)) ?? '';
-        }
-        if (searchFind.isEmpty && (_currentRule!.findRule ?? '').trim().isNotEmpty) {
-          searchFind = _currentRule!.findRule!.trim();
-        }
-      }
-
-      final resultItems = searchFind.isNotEmpty ? await engine.executeCode(searchFind) : <RuleItem>[];
-      if (mounted && _pageStack.isNotEmpty && _pageStack.last.sessionId == searchFrame.sessionId) {
-        setState(() {
-          _pageStack[_pageStack.length - 1] = _pageStack.last.copyWith(
-            items: resultItems,
-            pageParams: engine.pageParams,
-          );
-          _isLoading = false;
-        });
-      }
-    } catch (e) {
-      if (mounted && _pageStack.isNotEmpty && _pageStack.last.sessionId == searchFrame.sessionId) {
-        setState(() {
-          _errorMessage = e.toString();
-          _isLoading = false;
-        });
-      }
-    } finally {
-      engine.dispose();
-    }
   }
 
-  /// 弹出当前视口栈顶，退回上一层视口，并恢复滚动位置
   void _popFrame() {
     if (_pageStack.length <= 1) return;
     setState(() {
       _pageStack.removeLast();
-      _isLoading = false;
-      _errorMessage = null;
+      _ruleStateManager.isLoading = false;
+      _ruleStateManager.errorMessage = null;
     });
 
-    // 自动恢复先前的滚动位置
     if (_pageStack.isNotEmpty) {
       final prevScroll = _pageStack.last.scrollOffset;
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -1537,25 +337,67 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
     }
   }
 
+  void _onFilterSelected(FilterOption option) {
+    if (_ruleStateManager.selectedFilterValue == option.value) return;
+    setState(() {
+      _ruleStateManager.selectedFilterValue = option.value;
+    });
+    _ruleStateManager.executeCurrentRule(filter: option.value);
+  }
+
+  void _onMultiFilterChanged(Map<String, String> values) {
+    final dims = _ruleStateManager.currentRuleFilterDimensions;
+    final combined = dims.map((d) => values[d.key] ?? '').join('*');
+    if (_ruleStateManager.selectedFilterValue == combined) return;
+    setState(() {
+      _ruleStateManager.selectedFilterMap = Map.from(values);
+      _ruleStateManager.selectedFilterValue = combined;
+    });
+    _ruleStateManager.executeCurrentRule(filter: combined);
+  }
+
+  void _showRulePickerSheet() async {
+    await _refreshRulesList();
+    if (!mounted) return;
+    HomeRulePickerSheet.show(
+      context,
+      rules: _rules,
+      currentRule: _currentRule,
+      onSelectRule: _switchRule,
+      onOpenRulesManager: () {
+        Navigator.of(context).push(
+          MaterialPageRoute(
+            builder: (_) => RulesManagerPage(
+              onRuleSelected: (rule) {
+                Navigator.of(context).pop();
+                _switchRule(rule);
+              },
+            ),
+          ),
+        );
+      },
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
-    final destinations = [
-      const AdaptiveNavigationItem(
+    const destinations = [
+      AdaptiveNavigationItem(
         icon: Icons.home_outlined,
         selectedIcon: Icons.home,
         label: '主页',
       ),
-      const AdaptiveNavigationItem(
+      AdaptiveNavigationItem(
         icon: Icons.search_outlined,
         selectedIcon: Icons.search,
         label: '搜索',
       ),
-      const AdaptiveNavigationItem(
+      AdaptiveNavigationItem(
         icon: Icons.video_library_outlined,
         selectedIcon: Icons.video_library,
         label: '收藏',
       ),
-      const AdaptiveNavigationItem(
+      AdaptiveNavigationItem(
         icon: Icons.settings_outlined,
         selectedIcon: Icons.settings,
         label: '设置',
@@ -1582,7 +424,6 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
     final canPopStack = _pageStack.length > 1;
     final isPureHome = _currentNavIndex == 0 && !canPopStack;
 
-    // 非纯主页时各页面与二级栈的标题
     String? currentTitle;
     if (_currentNavIndex == 0 && canPopStack && _pageStack.isNotEmpty) {
       currentTitle = _pageStack.last.parentItem?.title ??
@@ -1659,11 +500,9 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
     );
   }
 
-  /// 响应式主视口：主门户全幅直出 + 局部浮层滑动负一屏（右滑或点击左上角品牌图标滑出）
   Widget _buildResponsiveViewport() {
     final isExpanded = DeviceProfile.isExpanded(context);
     final isTv = DeviceProfile.isTv(context);
-
     final canPopStack = _pageStack.length > 1;
     final screenWidth = MediaQuery.of(context).size.width;
     final double panelWidth = (isExpanded || isTv) ? 292.0 : math.min(screenWidth * 0.80, 310.0);
@@ -1757,21 +596,24 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
 
   Widget _buildHomePortal() {
     return HomePortalView(
-      isLoading: _isLoading,
-      isRefreshing: _isRefreshing,
-      isLoadingMore: _isLoadingMore,
-      errorMessage: _errorMessage,
+      isLoading: _ruleStateManager.isLoading,
+      isRefreshing: _ruleStateManager.isRefreshing,
+      isLoadingMore: _ruleStateManager.isLoadingMore,
+      errorMessage: _ruleStateManager.errorMessage,
       pageStack: _pageStack,
       currentRule: _currentRule,
       scrollController: _scrollController,
       homeSearchController: _homeSearchController,
-      filterDimensions: _currentRuleFilterDimensions,
-      selectedFilterMap: _selectedFilterMap,
-      filterOptions: _currentRuleFilterOptions,
-      selectedFilterValue: _selectedFilterValue,
-      detectedCaptchaUrl: _jsEngine?.detectedCaptchaUrl,
-      onRefresh: () => _executeCurrentRule(filter: _selectedFilterValue, forceRefresh: true),
-      onRetry: () => _executeCurrentRule(forceRefresh: true),
+      filterDimensions: _ruleStateManager.currentRuleFilterDimensions,
+      selectedFilterMap: _ruleStateManager.selectedFilterMap,
+      filterOptions: _ruleStateManager.currentRuleFilterOptions,
+      selectedFilterValue: _ruleStateManager.selectedFilterValue,
+      detectedCaptchaUrl: _ruleStateManager.jsEngine?.detectedCaptchaUrl,
+      onRefresh: () => _ruleStateManager.executeCurrentRule(
+        filter: _ruleStateManager.selectedFilterValue,
+        forceRefresh: true,
+      ),
+      onRetry: () => _ruleStateManager.executeCurrentRule(forceRefresh: true),
       onSwitchRule: _showRulePickerSheet,
       onPopFrame: _popFrame,
       onResetToHome: () {
@@ -1779,19 +621,19 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
           while (_pageStack.length > 1) {
             _pageStack.removeLast();
           }
-          _isLoading = false;
-          _errorMessage = null;
+          _ruleStateManager.isLoading = false;
+          _ruleStateManager.errorMessage = null;
         });
       },
       onOpenMinusOne: _openMinusOnePanel,
-      onSearchSubmitted: _forwardToSearch,
+      onSearchSubmitted: _frameRouter.forwardToSearch,
       onSearchChanged: () => setState(() {}),
       onMultiFilterChanged: _onMultiFilterChanged,
       onFilterSelected: _onFilterSelected,
-      onItemTap: _handleItemTap,
-      onPlayMedia: (streamUrl) => _handlePlayMedia(streamUrl, ''),
-      onItemLongPress: _showItemContextMenu,
-      onVerified: () => _executeCurrentRule(forceRefresh: true),
+      onItemTap: _mediaHandler.handleItemTap,
+      onPlayMedia: (streamUrl) => _mediaHandler.handlePlayMedia(streamUrl, ''),
+      onItemLongPress: _mediaHandler.showItemContextMenu,
+      onVerified: () => _ruleStateManager.executeCurrentRule(forceRefresh: true),
       onOpenMarket: () {
         Navigator.of(context).push(
           MaterialPageRoute(builder: (_) => const MarketPage()),
@@ -1802,150 +644,4 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
       },
     );
   }
-
-  void _handlePlayMedia(String streamUrl, String title) {
-    HikerMediaRouter.openDetected(
-      context,
-      streamUrl,
-      title: title,
-      rule: _currentRule,
-      detailUrl: _pageStack.lastOrNull?.targetUrl,
-    );
-  }
-
-  void _handleItemTap(RuleItem item) {
-    final rawUrl = (item.url ?? '').trim();
-    if (rawUrl == 'toast://请认真阅读以上内容' || item.title.contains('秒后继续') || item.title.contains('我同意以上要求')) {
-      final ruleVersion = _currentRule!.version;
-      AppDatabase.instance.putVar('${_currentRule!.title}@first', ruleVersion);
-      AppDatabase.instance.clearRuleCache('${_currentRule!.id}_$_selectedFilterValue');
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('已确认使用条款，正在进入主页...'),
-          duration: Duration(seconds: 1),
-        ),
-      );
-      _executeCurrentRule(filter: _selectedFilterValue, forceRefresh: true);
-      return;
-    }
-
-    // 智能提交联动：在二级子页面/动态页面 (如验证码输入页) 中，当用户按回车或点输入框右侧确认/提交按钮时，
-    // 若输入框自身 URL 为空或 hiker://empty，则自动寻找当前页面中下一个具备有效操作的条目 (如 "验证（看不清点图片刷新）") 一键触发展开认证
-    if (item.colType == ArticleColType.input && (rawUrl == 'hiker://empty' || rawUrl.isEmpty)) {
-      final currentFrameItems = _pageStack.isNotEmpty ? _pageStack.last.items : const <RuleItem>[];
-      final nextActionItem = currentFrameItems.cast<RuleItem?>().firstWhere(
-        (it) {
-          if (it == null || it == item) return false;
-          final u = (it.url ?? '').trim();
-          if (u.isEmpty || u == 'hiker://empty') return false;
-          if (it.colType == ArticleColType.pic1Full || it.colType == ArticleColType.pic1Center) return false;
-          return u.contains('@lazyRule=') || u.contains('@rule=') || u.contains('toast://') || u.startsWith('http');
-        },
-        orElse: () => null,
-      );
-      if (nextActionItem != null) {
-        _handleItemTap(nextActionItem);
-        return;
-      }
-    }
-
-    final currentTargetUrl = _pageStack.isNotEmpty ? _pageStack.last.targetUrl : _currentRule?.url;
-    HikerActionDispatcher.dispatchClick(
-      context: context,
-      item: item,
-      rule: _currentRule!,
-      onVarChanged: (k, v) => AppDatabase.instance.putVar(k, v),
-      onRefresh: _refreshCurrentFrame,
-      onUpdateItems: (items) {
-        if (mounted && _pageStack.isNotEmpty) {
-          setState(() {
-            _pageStack[_pageStack.length - 1] = _pageStack.last.copyWith(items: items);
-          });
-        }
-      },
-      onReplaceSingleItem: (oldItem, newItem) {
-        if (mounted && _pageStack.isNotEmpty) {
-          final currentItems = List<RuleItem>.from(_pageStack.last.items);
-          final idx = currentItems.indexWhere(
-            (it) => identical(it, oldItem) || (it.title == oldItem.title && it.url == oldItem.url),
-          );
-          if (idx != -1) {
-            currentItems[idx] = newItem;
-            setState(() {
-              _pageStack[_pageStack.length - 1] = _pageStack.last.copyWith(items: currentItems);
-            });
-          }
-        }
-      },
-      onUiAction: (action) {
-        if (mounted && _pageStack.isNotEmpty) {
-          final updated = HikerUiActions.applyActions(_pageStack.last.items, [action]);
-          setState(() {
-            _pageStack[_pageStack.length - 1] = _pageStack.last.copyWith(items: updated);
-          });
-        }
-      },
-      // 核心对齐：子页面与二级详情直接在当前主视口原地转发！
-      onForwardSubpage: (it, path, targetUrl, {inlineRule}) => _forwardToSubpage(it, path, targetUrl, inlineRule: inlineRule),
-      onForwardDetail: (it, targetUrl, {inlineRule}) => _forwardToDetail(it, targetUrl, inlineRule: inlineRule),
-      onSwitchRule: (ruleTitle, category) async {
-        final target = await AppDatabase.instance.getRuleByTitle(ruleTitle);
-        if (target != null && mounted) {
-          _switchRule(target);
-          if (category != null && category.isNotEmpty) {
-            _executeCurrentRule(filter: category);
-          }
-        }
-      },
-      onPlayVideo: (url, title) {
-        final topFrame = _pageStack.isNotEmpty ? _pageStack.last : null;
-        final isDetailFrame = topFrame?.entry == 'detail';
-        final seriesTitle = isDetailFrame ? (topFrame?.pageTitle ?? '') : '';
-        final cleanEp = HikerRichText.getPlainText(title).trim();
-        final displayTitle = (seriesTitle.isNotEmpty && cleanEp.isNotEmpty && !cleanEp.contains(seriesTitle))
-            ? '$seriesTitle - $cleanEp'
-            : (cleanEp.isNotEmpty ? cleanEp : (seriesTitle.isNotEmpty ? seriesTitle : '正在播放'));
-        final playlist = topFrame != null
-            ? EpisodeCluster.buildPlayerPlaylist(topFrame.items, item)
-            : (episodes: const <Map<String, String>>[], initialIndex: 0);
-        Navigator.of(context).pushNamed(
-          '/player',
-          arguments: {
-            'videoUrl': url,
-            'title': displayTitle,
-            'ruleTitle': _currentRule?.title,
-            'detailUrl': isDetailFrame ? topFrame!.targetUrl : item.url,
-            if (playlist.episodes.isNotEmpty) 'episodes': playlist.episodes,
-            if (playlist.episodes.isNotEmpty) 'initialEpisodeIndex': playlist.initialIndex,
-          },
-        );
-      },
-      currentUrl: currentTargetUrl,
-      currentHtml: _jsEngine?.preloadedHtml,
-    );
-  }
-
-  void _showRulePickerSheet() async {
-    await _refreshRulesList();
-    if (!mounted) return;
-    HomeRulePickerSheet.show(
-      context,
-      rules: _rules,
-      currentRule: _currentRule,
-      onSelectRule: _switchRule,
-      onOpenRulesManager: () {
-        Navigator.of(context).push(
-          MaterialPageRoute(
-            builder: (_) => RulesManagerPage(
-              onRuleSelected: (rule) {
-                Navigator.of(context).pop();
-                _switchRule(rule);
-              },
-            ),
-          ),
-        );
-      },
-    );
-  }
-
 }

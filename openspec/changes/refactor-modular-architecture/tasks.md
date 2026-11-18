@@ -93,6 +93,13 @@
 - [x] 14.3 抽取 `PlayerResumeController` (`lib/presentation/pages/player/player_resume_controller.dart`)，封装断点续播 OSD 提示与脱机足迹静默持久化
 - [x] 14.4 抽取 `PlayerKeyboardController` 与 `PlayerViewportOverlay`，瘦身 `PlayerPage` 顶层，测试验证 100% 绿灯无损
 
+## 任务 15: 首页门户业务状态机与交互解耦 (`lib/presentation/pages/home/`)
+- [x] 15.1 抽取 `HomeCaptchaHandler` (`lib/presentation/pages/home/home_captcha_handler.dart`)，封装验证码过盾弹窗、免密输入与拦截流转
+- [x] 15.2 抽取 `HomeRuleStateManager` (`lib/presentation/pages/home/home_rule_state_manager.dart`)，封装规则求值生命周期、分类与多级 Frame 栈管理
+- [x] 15.3 抽取 `HomeMediaHandler` (`lib/presentation/pages/home/home_media_handler.dart`)，封装卡片点击分发、嗅探与多媒体直开跳转
+- [x] 15.4 瘦身 `HomePage` 顶层，行数从 1,951 行收敛至 536 行，测试验证 100% 绿灯无损
+
+
 
 
 
