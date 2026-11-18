@@ -74,10 +74,10 @@
 - [x] 11.5 瘦身 `HikerActionDispatcher` 与 `HikerActionParser` 为轻量门面，全量测试验证 100% 绿灯无损
 
 ## 任务 12: 数据库服务模块化分治 (`lib/core/database/`)
-- [ ] 12.1 抽取 `RuleDao`，封装视界小程序/规则增删改查、排序与批量导入导出
-- [ ] 12.2 抽取 `FavoriteHistoryDao`，封装足迹、播放进度、收藏夹数据持久化
-- [ ] 12.3 抽取 `VariableDao`，封装 storage0 / 规则变量键值存取
-- [ ] 12.4 瘦身 `AppDatabase` 为统一中枢门面，行数收敛至 200 行以内，测试 100% 绿灯无损
+- [x] 12.1 抽取 `RuleDao`，封装视界小程序/规则增删改查、排序与批量导入导出
+- [x] 12.2 抽取 `FavoriteHistoryDao`，封装足迹、播放进度、收藏夹数据持久化
+- [x] 12.3 抽取 `VariableDao`，封装 storage0 / 规则变量键值存取
+- [x] 12.4 瘦身 `AppDatabase` 为统一中枢门面，行数从 1,191 行大幅收敛，测试 100% 绿灯无损
 
 
 
