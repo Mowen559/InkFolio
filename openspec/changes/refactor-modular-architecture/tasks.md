@@ -79,5 +79,20 @@
 - [x] 12.3 抽取 `VariableDao`，封装 storage0 / 规则变量键值存取
 - [x] 12.4 瘦身 `AppDatabase` 为统一中枢门面，行数从 1,191 行大幅收敛，测试 100% 绿灯无损
 
+## 任务 13: JS 引擎通信桥与代码处理器解耦 (`lib/core/engine/`)
+- [x] 13.1 抽取 `JsCodeSanitizer` (`lib/core/engine/bridge/js_code_sanitizer.dart`)，封装 AST/Token 扫描、顶层 return 补全与参数重定义修复
+- [x] 13.2 抽取 `EngineFileSystemBridge` (`lib/core/engine/bridge/engine_filesystem_bridge.dart`)，封装沙箱文件路径解析与 CRUD 通道
+- [x] 13.3 抽取 `EngineRuleLookupBridge` (`lib/core/engine/bridge/engine_rule_lookup_bridge.dart`)，封装跨规则/模板代码查找与协议同步解析
+- [x] 13.4 抽取 `EngineNetworkBridge` (`lib/core/engine/bridge/engine_network_bridge.dart`)，封装同步/异步网络抓取通道与 WAF 验证码嗅探
+- [x] 13.5 抽取 `EngineSystemBridge` (`lib/core/engine/bridge/engine_system_bridge.dart`)，封装页面参数、系统日志、Toast与密钥通道
+- [x] 13.6 瘦身 `HikerJsEngine` 并提供 `JsEngine` / `RuleEngine` 中立别名，行数大幅收敛至 537 行，全量测试验证 100% 绿灯无损
+
+## 任务 14: 播放器控制层与交互底板深度解耦 (`lib/presentation/pages/player/`)
+- [ ] 14.1 抽取 `PlayerTrackController` (`lib/presentation/pages/player/player_track_controller.dart`)，封装清晰度、音轨、字幕多轨道切换
+- [ ] 14.2 抽取 `PlayerBatchDownloadSheet` (`lib/presentation/pages/player/player_batch_download_sheet.dart`)，封装全选/反选与批量离线下载底板
+- [ ] 14.3 抽取 `PlayerResumeController` (`lib/presentation/pages/player/player_resume_controller.dart`)，封装断点续播 OSD 提示与脱机足迹静默持久化
+- [ ] 14.4 瘦身 `PlayerPage` 顶层，行数大幅收敛至 500 行以内，测试验证 100% 绿灯无损
+
+
 
 
