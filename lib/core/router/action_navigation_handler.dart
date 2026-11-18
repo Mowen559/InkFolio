@@ -284,8 +284,12 @@ class ActionNavigationHandler {
             cleanNavUrl.contains('\n') ||
             RegExp(r'^(?:function|async\s+function|var|let|const|return|putMyVar|clearMyVar|refreshPage)\b')
                 .hasMatch(cleanNavUrl);
+        final isHikerDetailParamUrl =
+            cleanNavUrl.startsWith('hiker://') &&
+                cleanNavUrl.contains('##') &&
+                rule.hasDetailRule;
         if (isNoOpEmptyUrl(cleanNavUrl) ||
-            cleanNavUrl.startsWith('hiker://') ||
+            (cleanNavUrl.startsWith('hiker://') && !isHikerDetailParamUrl) ||
             looksLikeJs) {
           debugPrint('[HikerAction] 拦截纯 JS 或非详情页 URL 进入详情页: $cleanNavUrl');
           return;

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../../../core/database/app_database.dart';
 import '../../../core/engine/episode_cluster.dart';
+import '../../../core/engine/hiker_isolate_runner.dart';
 import '../../../core/engine/hiker_ui_actions.dart';
 import '../../../core/router/hiker_action.dart';
 import '../../../core/router/hiker_media_router.dart';
@@ -8,6 +9,7 @@ import '../../../domain/models/col_type.dart';
 import '../../../domain/models/page_frame.dart';
 import '../../../domain/models/rule.dart';
 import '../../../domain/models/rule_item.dart';
+import '../../components/col_types/interactive_input_tile.dart';
 import '../../components/hiker_rich_text.dart';
 import 'home_item_context_menu.dart';
 
@@ -76,8 +78,13 @@ class HomeMediaHandler {
     }
 
     // 2. 智能提交联动：在二级子页面/动态页面 (如验证码输入页) 中，当用户按回车或点输入框右侧确认/提交按钮时，
-    // 若输入框自身 URL 为空或 hiker://empty，则自动寻找当前页面中下一个具备有效操作的条目
+    // 若输入框自身 URL 为空或 hiker://empty，先同步 onChange 变量并自动寻找当前页面中下一个具备有效操作的条目
     if (item.colType == ArticleColType.input && (rawUrl == 'hiker://empty' || rawUrl.isEmpty)) {
+      InteractiveInputTile.syncOnChange(
+        item.extra['onChange']?.toString(),
+        item.input ?? '',
+        ruleTitle: rule.title,
+      );
       final nextActionItem = _findNextSubstantiveActionItem(item);
       if (nextActionItem != null) {
         handleItemTap(nextActionItem);
@@ -91,7 +98,7 @@ class HomeMediaHandler {
       context: context,
       item: item,
       rule: rule,
-      onVarChanged: (k, v) => AppDatabase.instance.putVar(k, v),
+      onVarChanged: (k, v) => HikerIsolateRunner.enqueueVarWrite(k, v, rule.title),
       onRefresh: onRefreshCurrentFrame,
       onUpdateItems: (items) {
         if (pageStack.isNotEmpty) {

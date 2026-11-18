@@ -26,7 +26,15 @@ class HikerActionParser {
     final cleanHead = url.replaceFirst(RegExp(r'^(?:#[^#]+#)+'), '').trim();
     if (cleanHead.startsWith('js:') ||
         cleanHead.startsWith('.js:') ||
-        cleanHead.startsWith('javascript:')) {
+        cleanHead.startsWith('javascript:') ||
+        cleanHead.startsWith("'") ||
+        cleanHead.startsWith('"') ||
+        cleanHead.startsWith('`') ||
+        cleanHead.startsWith('(') ||
+        cleanHead.startsWith('{') ||
+        RegExp(
+          r'^(?:async\s+function|function|var|let|const|return|if|for|while|try|switch|\$\s*\(|\$\.|storage0\.|storage\.|putMyVar|clearMyVar|refreshPage|setItem|deleteItem)\b',
+        ).hasMatch(cleanHead)) {
       return [url];
     }
 
@@ -280,7 +288,7 @@ class HikerActionParser {
         cleanHead.startsWith('#js:');
     final isJsClosure = cleanHead.startsWith('(') || cleanHead.startsWith('{');
     final isJsSyntax = RegExp(
-          r'^(?:async\s+function|function|var|let|const|return|if|for|while|try|switch|\$\s*\(|\$\.|putMyVar|clearMyVar|refreshPage|setItem|deleteItem)\b',
+          r'^(?:async\s+function|function|var|let|const|return|if|for|while|try|switch|\$\s*\(|\$\.|storage0\.|storage\.|putMyVar|clearMyVar|refreshPage|setItem|deleteItem)\b',
         ).hasMatch(cleanHead) ||
         RegExp(r'^(?:async\s+)?(?:\([^)]*\)|[A-Za-z_$][\w$]*)\s*=>')
             .hasMatch(cleanHead);
@@ -295,6 +303,47 @@ class HikerActionParser {
     }
 
     return null;
+  }
+
+  /// 判断 col_type == input 条目的 url 是否属于海阔原生「无 js: 前缀的裸 JS 表达式/脚本」
+  /// 例如：`'toast://你输入的是' + input`、`input ? 'hiker://page/s?k=' + input : ''`
+  static bool isDirectInputJsUrl(String rawUrl) {
+    final url = rawUrl.trim();
+    if (url.isEmpty || url == 'hiker://empty') return false;
+    if (parseRuleAction(url) != null || parseScriptAction(url) != null) {
+      return false;
+    }
+    final lower = url.toLowerCase();
+    const directSchemes = [
+      'http://',
+      'https://',
+      'hiker://',
+      'toast://',
+      'copy://',
+      'share://',
+      'pics://',
+      'video://',
+      'audio://',
+      'search://',
+      'rule://',
+      'captcha://',
+      'challenge://',
+      'back://',
+      'x5://',
+      'webview://',
+      'web://',
+      'novel://',
+      'comic://',
+      'txt://',
+      'file://',
+      'input://',
+      'select://',
+      'confirm://',
+    ];
+    for (final scheme in directSchemes) {
+      if (lower.startsWith(scheme)) return false;
+    }
+    return true;
   }
 
   /// 解析带有内联规则的二级页面导航 (@rule= 或 rule=)

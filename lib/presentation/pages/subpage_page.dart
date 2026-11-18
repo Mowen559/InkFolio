@@ -8,12 +8,12 @@ import '../../domain/models/col_type.dart';
 import '../../core/engine/js_engine.dart';
 import '../../core/engine/hiker_isolate_runner.dart';
 import '../../core/engine/hiker_ui_actions.dart';
-import '../../core/database/app_database.dart';
 import '../../core/engine/episode_cluster.dart';
 import '../../core/router/hiker_action.dart';
 import '../../core/router/hiker_media_router.dart';
 import '../../core/device/device_profile.dart';
 import '../components/col_type_resolver.dart';
+import '../components/col_types/interactive_input_tile.dart';
 import '../components/hiker_embedded_webview.dart';
 import '../components/hiker_rich_text.dart';
 import 'player_page.dart';
@@ -338,6 +338,7 @@ class _SubpagePageState extends State<SubpagePage> {
                     availableWidth: constraints.maxWidth,
                     onItemTap: _handleSubpageItemTap,
                     onPlayMedia: _playDetectedMedia,
+                    ruleTitle: widget.rule.title,
                   ),
                 );
               },
@@ -362,8 +363,13 @@ class _SubpagePageState extends State<SubpagePage> {
     final targetUrl = (item.url ?? '').trim();
 
     // 智能提交联动：在动态子页面 (如验证码输入页) 中，当用户按回车或点输入框右侧确认按钮时，
-    // 若输入框自身 URL 为空，则自动寻找页面中下一个具备有效操作的条目 (如 "验证（看不清点图片刷新）") 一键触发展开认证
+    // 若输入框自身 URL 为空，先同步 onChange 变量并自动寻找页面中下一个具备有效操作的条目
     if (item.colType == ArticleColType.input && (targetUrl == 'hiker://empty' || targetUrl.isEmpty)) {
+      InteractiveInputTile.syncOnChange(
+        item.extra['onChange']?.toString(),
+        item.input ?? '',
+        ruleTitle: widget.rule.title,
+      );
       final nextActionItem = _items.cast<RuleItem?>().firstWhere(
         (it) {
           if (it == null || it == item) return false;
@@ -394,7 +400,7 @@ class _SubpagePageState extends State<SubpagePage> {
       context: context,
       item: item.copyWith(extra: {...?_jsEngine?.pageParams, ...item.extra}),
       rule: widget.rule,
-      onVarChanged: (k, v) => AppDatabase.instance.putVar(k, v),
+      onVarChanged: (k, v) => HikerIsolateRunner.enqueueVarWrite(k, v, widget.rule.title),
       onRefresh: _initSubpage,
       onUpdateItems: (items) {
         if (mounted) {

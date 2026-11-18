@@ -5,6 +5,7 @@ import '../../core/browser/hiker_browser_service.dart';
 import '../../core/database/app_database.dart';
 import '../../core/device/device_profile.dart';
 import '../../core/engine/episode_cluster.dart';
+import '../../core/engine/hiker_isolate_runner.dart';
 import '../../core/engine/hiker_ui_actions.dart';
 import '../../core/router/hiker_action.dart';
 import '../../core/router/hiker_media_router.dart';
@@ -12,6 +13,7 @@ import '../../domain/models/col_type.dart';
 import '../../domain/models/rule.dart';
 import '../../domain/models/rule_item.dart';
 import '../components/col_type_resolver.dart';
+import '../components/col_types/interactive_input_tile.dart';
 import '../components/hiker_embedded_webview.dart';
 import '../components/hiker_rich_text.dart';
 import 'detail/detail_batch_download_sheet.dart';
@@ -241,11 +243,42 @@ class _DetailPageState extends State<DetailPage> {
   }
 
   void _dispatchFlowItemClick(RuleItem it) {
+    final targetUrl = (it.url ?? '').trim();
+    if (it.colType == ArticleColType.input &&
+        (targetUrl.isEmpty || targetUrl == 'hiker://empty')) {
+      InteractiveInputTile.syncOnChange(
+        it.extra['onChange']?.toString(),
+        it.input ?? '',
+        ruleTitle: widget.rule.title,
+      );
+      final nextAction = _ruleLoader.detailItems.cast<RuleItem?>().firstWhere(
+        (candidate) {
+          if (candidate == null || candidate == it) return false;
+          final u = (candidate.url ?? '').trim();
+          if (u.isEmpty || u == 'hiker://empty') return false;
+          if (candidate.colType == ArticleColType.pic1Full ||
+              candidate.colType == ArticleColType.pic1Center) {
+            return false;
+          }
+          return u.contains('@lazyRule=') ||
+              u.contains('@rule=') ||
+              u.contains('toast://') ||
+              u.startsWith('http');
+        },
+        orElse: () => null,
+      );
+      if (nextAction != null) {
+        _dispatchFlowItemClick(nextAction);
+        return;
+      }
+    }
+
     HikerActionDispatcher.dispatchClick(
       context: context,
       item: it,
       rule: widget.rule,
-      onVarChanged: (k, v) => AppDatabase.instance.putVar(k, v),
+      onVarChanged: (k, v) =>
+          HikerIsolateRunner.enqueueVarWrite(k, v, widget.rule.title),
       onRefresh: _ruleLoader.loadDetail,
       onUpdateItems: (items) {
         if (mounted) setState(() => _ruleLoader.detailItems = items);
@@ -517,6 +550,7 @@ class _DetailPageState extends State<DetailPage> {
                   onItemTap: _dispatchFlowItemClick,
                   onPlayMedia: (streamUrl) =>
                       _playbackRouter.playDetectedMedia(streamUrl, widget.item.title),
+                  ruleTitle: widget.rule.title,
                 ),
               ),
             ),
@@ -545,6 +579,7 @@ class _DetailPageState extends State<DetailPage> {
           onItemTap: _dispatchFlowItemClick,
           onPlayMedia: (streamUrl) =>
               _playbackRouter.playDetectedMedia(streamUrl, widget.item.title),
+          ruleTitle: widget.rule.title,
         ),
       ),
     );

@@ -88,7 +88,7 @@ class EpisodeCluster {
     if (url.isEmpty || url == 'hiker://empty') return false;
 
     final title = SeriesAnalyzer.cleanEpisodeTitle(item.title);
-    if (title.isEmpty || _nonEpisodeButtonTitles.contains(title)) {
+    if (title.isEmpty || isNonEpisodeControlItem(item)) {
       return false;
     }
 
@@ -158,7 +158,78 @@ class EpisodeCluster {
     '清空',
     '刷新',
     '设置',
+    '正序',
+    '倒序',
+    '升序',
+    '降序',
+    '排序',
+    '逆序',
+    '反序',
   };
+
+  static final RegExp _explicitEpisodeMarkerRegex = RegExp(
+    r'第\s*\d+\s*[集话期回章段节首]|^(?:EP|E|P|vol)\s*\d+$|^\d{1,4}$',
+    caseSensitive: false,
+  );
+
+  static final RegExp _controlButtonKeywordRegex = RegExp(
+    r'(?:正序|倒序|升序|降序|逆序|反序|排序|换源|切源|切换线路|线路切换|刷新|重置|清空|搜索|筛选|折叠|展开|收起|简介|详情|更多|全部|收藏|追剧|分享|下载|缓存|报错|反馈|求片|评论|弹幕|投屏|倍速|跳过片头|设置|返回|首页|历史|足迹|登录|签到|说明|声明|公告|上一页|下一页)',
+    caseSensitive: false,
+  );
+
+  static final RegExp _nonMediaSchemeRegex = RegExp(
+    r'^(?:toast|copy|share|confirm|input|select|captcha|challenge|rule|search):\/\/',
+    caseSensitive: false,
+  );
+
+  /// 判定条目是否为「正序 / 倒序 / 换源 / 收藏 / 刷新」等非选集 UI 控制按钮
+  static bool isNonEpisodeControlItem(RuleItem item) {
+    final rawTitle = SeriesAnalyzer.cleanEpisodeTitle(item.title);
+    final strippedTitle = rawTitle
+        .replaceAll(
+          RegExp(
+            r'[\u{1F300}-\u{1F9FF}\u{2600}-\u{27BF}\u{2B00}-\u{2BFF}\s↑↓⇅▲▼◀▶→←【】\[\]()（）·•|/\\_-]+',
+            unicode: true,
+          ),
+          '',
+        )
+        .trim();
+
+    if (strippedTitle.isEmpty) return true;
+    if (_nonEpisodeButtonTitles.contains(rawTitle) ||
+        _nonEpisodeButtonTitles.contains(strippedTitle)) {
+      return true;
+    }
+
+    // 保护明确包含集数编号的真实剧集（如「第1集 倒序人生」）绝不误杀
+    final hasExplicitEpisodeMarker =
+        _explicitEpisodeMarkerRegex.hasMatch(rawTitle) ||
+            _explicitEpisodeMarkerRegex.hasMatch(strippedTitle);
+    if (!hasExplicitEpisodeMarker &&
+        strippedTitle.length <= 12 &&
+        _controlButtonKeywordRegex.hasMatch(strippedTitle)) {
+      return true;
+    }
+
+    final url = (item.url ?? '').trim();
+    if (_nonMediaSchemeRegex.hasMatch(url)) return true;
+
+    // 拦截纯 UI 状态切换脚本（如 hiker://empty@lazyRule= 内调用 refreshPage 切换正倒序/展开/换源）
+    final lowerUrl = url.toLowerCase();
+    final isEmptyBaseLazy = lowerUrl.startsWith('hiker://empty@lazy') ||
+        lowerUrl.startsWith('hiker://empty;lazy') ||
+        lowerUrl.startsWith('lazyrule=') ||
+        lowerUrl.startsWith('@lazyrule=');
+    if (isEmptyBaseLazy &&
+        lowerUrl.contains('refreshpage') &&
+        !lowerUrl.contains('.m3u8') &&
+        !lowerUrl.contains('.mp4') &&
+        !lowerUrl.contains('video://')) {
+      return true;
+    }
+
+    return false;
+  }
 
   /// 根据当前页面条目与被点击的集数锚点，提取所属线路的连续剧集列表及当前集索引
   static ({List<Map<String, String>> episodes, int initialIndex}) buildPlayerPlaylist(
@@ -190,8 +261,7 @@ class EpisodeCluster {
           it.colType == ArticleColType.input) {
         return false;
       }
-      final title = it.title.trim();
-      if (_nonEpisodeButtonTitles.contains(title)) return false;
+      if (isNonEpisodeControlItem(it) || isLineHeaderItem(it)) return false;
       return isPlayableEpisode(it) || it.colType == anchorItem.colType;
     }
 
@@ -467,9 +537,8 @@ class EpisodeCluster {
       // 3. 含有线路/播放源标识的提示文本移除
       if (isLineHeaderItem(it)) return false;
 
-      // 4. 空白占位块或无意义标题
-      final cleanTitle = SeriesAnalyzer.cleanEpisodeTitle(it.title);
-      if (_nonEpisodeButtonTitles.contains(cleanTitle)) return false;
+      // 4. 空白占位块、正倒序排序等非剧集控制按钮
+      if (isNonEpisodeControlItem(it)) return false;
 
       return true;
     }).toList();

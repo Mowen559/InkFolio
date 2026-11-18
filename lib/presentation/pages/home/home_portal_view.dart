@@ -199,6 +199,7 @@ class HomePortalView extends StatelessWidget {
                                         onItemTap: onItemTap,
                                         onPlayMedia: onPlayMedia,
                                         onLongPress: onItemLongPress,
+                                        ruleTitle: currentRule?.title,
                                       ),
                                     ),
                                     if (isLoadingMore) _buildLoadingMoreIndicator(theme),

@@ -54,9 +54,54 @@ class HikerIsolateRunner {
   Future<void>? _starting;
   bool _disposed = false;
   Future<void> _writes = Future.value();
-  static Future<void> _storageWrites = Future.value();
+  static Future<void>? _pendingStorageWrite;
+  static Future<void> get _storageWrites =>
+      _pendingStorageWrite ?? Future<void>.value();
   static Future<bool>? _vaultSync;
   static Future<({String crypto, String shims, String template})>? _assets;
+
+  static Future<void> _enqueueStorageTask(Future<void> Function() task) {
+    final previous = _pendingStorageWrite;
+    late final Future<void> current;
+    current = () async {
+      if (previous != null) {
+        try {
+          await previous;
+        } catch (_) {}
+      }
+      try {
+        await task();
+      } catch (error) {
+        debugPrint('[HikerIsolateRunner] 变量保存失败：$error');
+      } finally {
+        if (identical(_pendingStorageWrite, current)) {
+          _pendingStorageWrite = null;
+        }
+      }
+    }();
+    _pendingStorageWrite = current;
+    return current;
+  }
+
+  /// 将 UI 层（如 input 组件 onChange）写入的变量串行排入共享持久化队列，
+  /// 同步双写裸键与规则命名空间键 `${ruleTitle}@${key}`，确保后续 Worker 沙箱 0ms 读到最新值。
+  static Future<void> enqueueVarWrite(
+    String key,
+    String value, [
+    String? ruleTitle,
+  ]) {
+    HikerJsEngine.updateVarMemoryCache(key, value, ruleTitle);
+    final scopedKey =
+        (ruleTitle != null && ruleTitle.isNotEmpty && !key.contains('@'))
+            ? '$ruleTitle@$key'
+            : null;
+    return _enqueueStorageTask(() async {
+      await AppDatabase.instance.putVar(key, value);
+      if (scopedKey != null) {
+        await AppDatabase.instance.putVar(scopedKey, value);
+      }
+    });
+  }
 
   static Future<({String crypto, String shims, String template})>
       _loadAssets() async {
@@ -280,14 +325,12 @@ class HikerIsolateRunner {
         }
       case 'variable':
         final (key, value) = payload as (String, String?);
-        _writes = _storageWrites = _storageWrites.then((_) async {
+        _writes = _enqueueStorageTask(() async {
           if (value == null) {
             await AppDatabase.instance.clearVar(key);
           } else {
             await AppDatabase.instance.putVar(key, value);
           }
-        }).catchError((Object error) {
-          debugPrint('[HikerIsolateRunner] 变量保存失败：$error');
         });
         if (value != null) onVarChanged?.call(key, value);
       case 'host':

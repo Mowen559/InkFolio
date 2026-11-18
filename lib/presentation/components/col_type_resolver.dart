@@ -72,6 +72,7 @@ class ColTypeResolver {
     Function(String streamUrl)? onPlayMedia,
     void Function(RuleItem item)? onLongPress,
     double? availableWidth,
+    String? ruleTitle,
   }) {
     final List<Widget> tiles = [];
     final List<RuleItem> scrollButtonBuffer = [];
@@ -172,6 +173,7 @@ class ColTypeResolver {
             onPlayMedia: onPlayMedia,
             onItemTapWithParam: onItemTap,
             onLongPress: onLongPress,
+            ruleTitle: ruleTitle,
           ),
         ),
       );
@@ -192,6 +194,7 @@ class ColTypeResolver {
     Function(String streamUrl)? onPlayMedia,
     void Function(RuleItem item)? onItemTapWithParam,
     void Function(RuleItem item)? onLongPress,
+    String? ruleTitle,
   }) {
     switch (item.colType) {
       case ArticleColType.movie3:
@@ -274,6 +277,7 @@ class ColTypeResolver {
           context: context,
           item: item,
           onSubmit: onItemTapWithParam ?? (it) => onTap(),
+          ruleTitle: ruleTitle,
         );
 
       case ArticleColType.text1:

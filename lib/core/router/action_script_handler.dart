@@ -325,12 +325,16 @@ class ActionScriptHandler {
 
     final engine =
         HikerIsolateRunner(rule: rule, timeout: const Duration(seconds: 40));
+    bool didTriggerRefresh = false;
+    bool didTriggerBack = false;
     engine.onRefresh = () {
+      didTriggerRefresh = true;
       Future.microtask(() => onRefresh());
     };
     engine.onVarChanged = onVarChanged;
     engine.onUiAction = onUiAction;
     engine.onBack = (refresh) {
+      didTriggerBack = true;
       closeLoading();
       if (context.mounted && Navigator.of(context).canPop()) {
         Navigator.of(context).pop(refresh);
@@ -495,7 +499,9 @@ class ActionScriptHandler {
         }
       }
 
-      if (engine.collectedUiActions.isNotEmpty) {
+      if (engine.collectedUiActions.isNotEmpty ||
+          didTriggerRefresh ||
+          didTriggerBack) {
         return;
       }
 

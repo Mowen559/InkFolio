@@ -1,8 +1,10 @@
 import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/material.dart';
+import '../../domain/models/col_type.dart';
 import '../../domain/models/rule_item.dart';
 import '../../domain/models/rule.dart';
+import '../../presentation/components/col_types/interactive_input_tile.dart';
 import '../browser/hiker_browser_service.dart';
 import '../engine/hiker_ui_actions.dart';
 import 'action_navigation_handler.dart';
@@ -122,6 +124,74 @@ class HikerActionDispatcher {
     String? currentHtml,
   }) async {
     final rawUrl = (item.url ?? '').trim();
+
+    // 0-A. input 交互组件预处理：先按规则作用域落盘 extra.onChange，必要时把复杂 onChange 脚本带入提交链路
+    String? pendingOnChangeCode;
+    if (item.colType == ArticleColType.input) {
+      final rawOnChange = item.extra['onChange']?.toString().trim() ?? '';
+      if (rawOnChange.isNotEmpty) {
+        final sync = InteractiveInputTile.syncOnChange(
+          rawOnChange,
+          item.input ?? '',
+          ruleTitle: rule.title,
+        );
+        await sync.writeFuture;
+        if (!sync.handled) {
+          pendingOnChangeCode = rawOnChange;
+        }
+      }
+      if (!context.mounted) return;
+      if (_isNoOpEmptyUrl(rawUrl)) {
+        if (pendingOnChangeCode != null) {
+          await ActionScriptHandler.executeScriptAndDispatch(
+            context: context,
+            code: pendingOnChangeCode,
+            inputVal: item.input ?? '',
+            rule: rule,
+            item: item,
+            currentUrl: currentUrl ?? rule.url,
+            currentHtml: currentHtml,
+            dispatchClick: dispatchClick,
+            extractPageParams: extractPageParams,
+            onVarChanged: onVarChanged,
+            onRefresh: onRefresh,
+            onPlayVideo: onPlayVideo,
+            onUpdateItems: onUpdateItems,
+            onReplaceSingleItem: onReplaceSingleItem,
+            onUiAction: onUiAction,
+            onForwardSubpage: onForwardSubpage,
+            onForwardDetail: onForwardDetail,
+          );
+        }
+        return;
+      }
+      if (HikerActionParser.isDirectInputJsUrl(rawUrl)) {
+        final effectiveCode = pendingOnChangeCode != null
+            ? 'try { $pendingOnChangeCode } catch (_) {}\n$rawUrl'
+            : rawUrl;
+        await ActionScriptHandler.executeScriptAndDispatch(
+          context: context,
+          code: effectiveCode,
+          inputVal: item.input ?? '',
+          rule: rule,
+          item: item,
+          currentUrl: currentUrl ?? rule.url,
+          currentHtml: currentHtml,
+          dispatchClick: dispatchClick,
+          extractPageParams: extractPageParams,
+          onVarChanged: onVarChanged,
+          onRefresh: onRefresh,
+          onPlayVideo: onPlayVideo,
+          onUpdateItems: onUpdateItems,
+          onReplaceSingleItem: onReplaceSingleItem,
+          onUiAction: onUiAction,
+          onForwardSubpage: onForwardSubpage,
+          onForwardDetail: onForwardDetail,
+        );
+        return;
+      }
+    }
+
     if (_isNoOpEmptyUrl(rawUrl)) return;
 
     // 0. 多动作流水线管道切分 (如 "toast://解析中...;@lazyRule=.js:code" 或 "copy://xxx;toast://成功")
@@ -166,6 +236,7 @@ class HikerActionDispatcher {
       onSwitchRule: onSwitchRule,
       currentUrl: currentUrl,
       currentHtml: currentHtml,
+      pendingOnChangeCode: pendingOnChangeCode,
     );
   }
 
@@ -188,9 +259,20 @@ class HikerActionDispatcher {
     void Function(String ruleTitle, String? category)? onSwitchRule,
     String? currentUrl,
     String? currentHtml,
+    String? pendingOnChangeCode,
   }) async {
-    final rawUrl = (item.url ?? '').trim();
+    var rawUrl = (item.url ?? '').trim();
     if (_isNoOpEmptyUrl(rawUrl)) return;
+
+    // 对齐海阔 input 直接协议 URL 占位符（如 https://example.com/search?wd=** 或 hiker://page/s?k=**）
+    if (item.colType == ArticleColType.input &&
+        rawUrl.contains('**') &&
+        !HikerActionParser.isDirectInputJsUrl(rawUrl) &&
+        HikerActionParser.parseScriptAction(rawUrl) == null &&
+        (item.input ?? '').isNotEmpty) {
+      rawUrl = rawUrl.replaceAll('**', item.input!);
+      item = item.copyWith(url: rawUrl);
+    }
 
     // A-1. 智能安全验证盾与人机质询拦截 (Cloudflare 5s / DDoS-Guard / WAF / captcha://)
     final isCaptchaItem = item.extra['isCaptchaShield'] == true ||
@@ -249,12 +331,33 @@ class HikerActionDispatcher {
     }
 
     // A. 优先尝试解析为脚本动作 (例如 @lazyRule, @lazy, input://, select://, confirm://)
-    final scriptAction =
+    final parsedScript =
         reader == null ? HikerActionParser.parseScriptAction(rawUrl) : null;
+    final scriptAction = parsedScript ??
+        (reader == null &&
+                item.colType == ArticleColType.input &&
+                HikerActionParser.isDirectInputJsUrl(rawUrl)
+            ? HikerScriptAction(
+                baseUrl: 'hiker://empty',
+                code: rawUrl,
+                marker: 'eval',
+              )
+            : null);
     if (scriptAction != null) {
+      final effectiveAction = (pendingOnChangeCode != null &&
+              scriptAction.marker != 'rule' &&
+              !scriptAction.isSelector)
+          ? HikerScriptAction(
+              baseUrl: scriptAction.baseUrl,
+              code: 'try { $pendingOnChangeCode } catch (_) {}\n${scriptAction.code}',
+              marker: scriptAction.marker,
+              extra: scriptAction.extra,
+              isSelector: scriptAction.isSelector,
+            )
+          : scriptAction;
       await ActionScriptHandler.handleScriptAction(
         context: context,
-        action: scriptAction,
+        action: effectiveAction,
         item: item,
         rule: rule,
         dispatchClick: dispatchClick,

@@ -173,6 +173,17 @@
 - [x] 28.3 瘦身 `MobileSyncHttpTransport` 委托至 `ResilientHttpConnector`，并将优选健康 IP 能力同步赋能 `AppHttpClient`，彻底解决移动端运营商 DNS 污染/CDN 死节点缓存导致小程序超时无法进入的通病
 - [x] 28.4 补充 `resilient_network_connector_test.dart` 专项单测，验证 `flutter analyze` 0 issues 与回归测试绿灯，编译最新 Release APK 并安装至真机 `24117RK2CC` 实测验证秒开！
 
+## 任务 29: 根治 `input` 交互组件（验证码/搜索表单）提交无响应与 `onChange` 跨作用域写变量失效
+- [x] 29.1 升级 `HikerActionParser` 与 `HikerActionDispatcher`：完整对齐海阔原生 `col_type: "input"` 契约，支持无 `js:` / `@lazyRule=` 前缀的直接 JS 表达式与多语句脚本求值（如 `'toast://...' + input`、`putMyVar('k', input); refreshPage();` 等），保护裸 JS 语句不被 `splitActionPipeline` 误切，支持直接协议 URL 中的 `**` 占位符替换，并放行具备 `detail_find_rule` 的 `hiker://empty##...` 二级跳转
+- [x] 29.2 升级 `InteractiveInputTile`、`HikerIsolateRunner.enqueueVarWrite` 与页面调用链（`ColTypeResolver`、`HomePortalView`、`SubpagePage`、`DetailPage`、`SearchAppBar`）：透传 `ruleTitle` 同步双写裸键与规则命名空间键 `${ruleTitle}@${key}` 进内存缓存与 `_storageWrites` 串行队列（杜绝旧命名空间值遮蔽新验证码及 SQLite 写竞态），扩展 `onChange` 识别（含 `storage0.putMyVar`、`input.trim()`、多语句与自定义 JS 提交前补执行），遵循 `extra.titleVisible == false` 规范隐藏冗余内嵌提交按钮，修复清空按钮误触发表单提交及 `ActionScriptHandler` 重复刷新问题
+- [x] 29.3 补充 `input_captcha_submission_test.dart` 专项单测/Widget 测试（覆盖裸 JS 表达式 `url`、多语句裸 JS 提交、`onChange` 覆写已存在命名空间旧验证码、`titleVisible: false` 按钮隐藏与 `hiker://empty##fypage` 路由），验证 `flutter analyze` 0 issues 与全套回归测试绿灯
+- [x] 29.4 重编最新 Android Release APK 并安装至真机 `24117RK2CC`，提交并推送代码至远程分支
+
+## 任务 30: 根治「正序 / 倒序」等排序与控制按钮误入剧集列表缺陷 (`lib/core/engine/episode_cluster.dart`)
+- [x] 30.1 在 `EpisodeCluster` 新增高内聚判定方法 `isNonEpisodeControlItem(RuleItem)`：基于清洗后标题（剥离 HTML 标签、Emoji、箭头与括号修饰）与纯 UI 状态切换脚本意图（如 `hiker://empty@lazyRule=` 内调用 `refreshPage` 或 `toast://`/`copy://`/`share://`/`confirm://`/`input://`/`select://` 等非媒体动作），精准排除「正序」「倒序」「升序」「降序」「排序」「换源」「刷新」「收藏」「简介」「展开/收起」等工具控制项，同时保护含明确集数标识的真实剧集（如「第1集 倒序人生」）绝不误杀
+- [x] 30.2 将 `isNonEpisodeControlItem` 与 `isLineHeaderItem` 统一接入 `isPlayableEpisode`、`buildPlayerPlaylist`（修复 `|| it.colType == anchorItem.colType` 绕过拦截的漏洞）、`aggregateAndCollapseEpisodes` 与 `filterDetailRemainingItems`，确保详情选集网格与播放器选集抽屉均 100% 杜绝非剧集按钮混入
+- [x] 30.3 补充专项单元测试验证多形态「正序/倒序」（含 HTML 标签、Emoji 箭头、`@lazyRule` + `refreshPage`、`flex_button`/`text_4` 同列类型相邻）均被拦截且真实剧集零误伤，全套回归测试绿灯后合入最新 Release APK 并推送远程
+
 
 
 
