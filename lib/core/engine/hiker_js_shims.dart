@@ -285,18 +285,50 @@ class HikerJsShims {
         opt.onlyHeaders = true;
         return global.fetch(url, opt);
       };
-      global.buildUrl = function(url, params) {
-        var base = String(url || '');
-        if (!params || typeof params !== 'object') return base;
-        var pairs = [];
-        for (var k in params) {
-          if (!Object.prototype.hasOwnProperty.call(params, k)) continue;
-          var v = params[k];
-          if (v === undefined || v === null) continue;
-          pairs.push(encodeURIComponent(k) + '=' + encodeURIComponent(String(v)));
+      global.buildUrl = function(url, obj) {
+        var res = String(url || '');
+        if (!obj || typeof obj !== 'object') return res;
+
+        var hashIdx = res.indexOf('#');
+        var beforeHash = hashIdx !== -1 ? res.slice(0, hashIdx) : res;
+        var hash = hashIdx !== -1 ? res.slice(hashIdx) : '';
+
+        var qIdx = beforeHash.indexOf('?');
+        var path = qIdx !== -1 ? beforeHash.slice(0, qIdx) : beforeHash;
+        var qs = qIdx !== -1 ? beforeHash.slice(qIdx + 1) : '';
+
+        var params = {};
+        if (qs) {
+          var segs = qs.split('&');
+          for (var i = 0; i < segs.length; i++) {
+            var seg = segs[i];
+            if (!seg) continue;
+            var eq = seg.indexOf('=');
+            var k = eq !== -1 ? seg.slice(0, eq) : seg;
+            var v = eq !== -1 ? seg.slice(eq + 1) : '';
+            try { k = decodeURIComponent(k); } catch (_) {}
+            try { v = decodeURIComponent(v); } catch (_) {}
+            params[k] = v;
+          }
         }
-        if (!pairs.length) return base;
-        return base + (base.indexOf('?') === -1 ? '?' : '&') + pairs.join('&');
+
+        for (var key in obj) {
+          if (!Object.prototype.hasOwnProperty.call(obj, key)) continue;
+          var val = obj[key];
+          if (val === null || val === undefined) {
+            delete params[key];
+          } else {
+            params[key] = String(val);
+          }
+        }
+
+        var pairs = [];
+        for (var pKey in params) {
+          pairs.push(encodeURIComponent(pKey) + '=' + encodeURIComponent(params[pKey]));
+        }
+
+        var newQs = pairs.join('&');
+        return path + (newQs ? ('?' + newQs) : '') + hash;
       };
 
       global.batchFetch = function(tasks, options) {
@@ -921,7 +953,7 @@ class HikerJsShims {
         }
       };
 
-      if (typeof global.yiji === 'undefined') {
+      if (typeof global.yiji === 'undefined' && (!global.MY_RULE || !global.MY_RULE.title || (global.MY_RULE.title.indexOf('白盒') === -1 && global.MY_RULE.title.indexOf('纯净') === -1))) {
         global.yiji = function() {
           if (typeof global.$ === 'function' && typeof global.$.require === 'function') {
             try {
@@ -945,6 +977,7 @@ class HikerJsShims {
             }
           ];
         };
+        window.yiji = global.yiji;
       }
 
       global.justTestSign = function() { return ''; };

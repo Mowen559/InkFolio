@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_js/flutter_js.dart';
 import '../../../domain/models/col_type.dart';
 import '../../../domain/models/rule.dart';
@@ -17,6 +18,16 @@ import 'js_code_sanitizer.dart';
 /// 专职负责页面标题/封面联动、微页面参数传递、刷新/回退控制、密钥查询与 Native UI Actions 收集。
 class EngineSystemBridge {
   EngineSystemBridge._();
+
+  static String _clipboardCache = '';
+
+  /// 获取当前剪贴板缓存内容（同步供单测或沙箱查询）
+  static String get clipboardCache => _clipboardCache;
+
+  /// 设置当前剪贴板缓存内容
+  static void setClipboardCache(String text) {
+    _clipboardCache = text;
+  }
 
   /// 注册系统与 UI 交互 Native 通道
   static void registerChannels(
@@ -69,6 +80,24 @@ class EngineSystemBridge {
     jsRuntime.onMessage('__native_showLoading', (dynamic _) => null);
     jsRuntime.onMessage('__native_hideLoading', (dynamic _) => null);
     jsRuntime.onMessage('__native_alert', (dynamic _) => null);
+
+    jsRuntime.onMessage('__native_setClipboard', (dynamic args) {
+      final text = args?.toString() ?? '';
+      _clipboardCache = text;
+      try {
+        Clipboard.setData(ClipboardData(text: text)).catchError((_) {});
+      } catch (_) {}
+      return true;
+    });
+
+    jsRuntime.onMessage('__native_getClipboard', (dynamic _) {
+      try {
+        Clipboard.getData(Clipboard.kTextPlain).then((data) {
+          if (data?.text != null) _clipboardCache = data!.text!;
+        }).catchError((_) {});
+      } catch (_) {}
+      return _clipboardCache;
+    });
 
     jsRuntime.onMessage('__native_getSecret', (dynamic args) {
       try {

@@ -141,6 +141,26 @@ class HikerCryptoBridge {
 
   /// 注册原生加密通道到 QuickJS 运行时
   static void registerChannels(JavascriptRuntime jsRuntime) {
+    jsRuntime.onMessage('__native_md5', (dynamic args) {
+      return md5Hex(args?.toString() ?? '');
+    });
+
+    jsRuntime.onMessage('__native_sha1', (dynamic args) {
+      return sha1Hex(args?.toString() ?? '');
+    });
+
+    jsRuntime.onMessage('__native_sha256', (dynamic args) {
+      return sha256Hex(args?.toString() ?? '');
+    });
+
+    jsRuntime.onMessage('__native_base64Encode', (dynamic args) {
+      return base64Encode(args?.toString() ?? '');
+    });
+
+    jsRuntime.onMessage('__native_base64Decode', (dynamic args) {
+      return base64Decode(args?.toString() ?? '');
+    });
+
     jsRuntime.onMessage('__native_aesEncode', (dynamic args) {
       final map = _safeMap(args);
       if (map == null) return '';
@@ -184,7 +204,43 @@ class HikerCryptoBridge {
   static String getJsCryptoShim() {
     return r'''
       var global = (typeof globalThis !== 'undefined') ? globalThis : (typeof global !== 'undefined' ? global : this);
+      var window = (typeof window !== 'undefined') ? window : global;
       var $ = (global && global.$) ? global.$ : {};
+
+      global.md5 = global.md5 || function(val) {
+        try {
+          if (typeof CryptoJS !== 'undefined' && CryptoJS.MD5) {
+            return CryptoJS.MD5(String(val != null ? val : '')).toString();
+          }
+        } catch (_) {}
+        return String(sendMessage('__native_md5', String(val != null ? val : '')) || '');
+      };
+
+      global.sha1 = global.sha1 || function(val) {
+        try {
+          if (typeof CryptoJS !== 'undefined' && CryptoJS.SHA1) {
+            return CryptoJS.SHA1(String(val != null ? val : '')).toString();
+          }
+        } catch (_) {}
+        return String(sendMessage('__native_sha1', String(val != null ? val : '')) || '');
+      };
+
+      global.sha256 = global.sha256 || function(val) {
+        try {
+          if (typeof CryptoJS !== 'undefined' && CryptoJS.SHA256) {
+            return CryptoJS.SHA256(String(val != null ? val : '')).toString();
+          }
+        } catch (_) {}
+        return String(sendMessage('__native_sha256', String(val != null ? val : '')) || '');
+      };
+
+      global.base64Encode = global.base64Encode || function(val) {
+        return String(sendMessage('__native_base64Encode', String(val != null ? val : '')) || '');
+      };
+
+      global.base64Decode = global.base64Decode || function(val) {
+        return String(sendMessage('__native_base64Decode', String(val != null ? val : '')) || '');
+      };
 
       global.aesEncode = global.aesEncode || function(key, value) {
         return String(sendMessage('__native_aesEncode', JSON.stringify({ key: String(key || ''), value: String(value ?? '') })) || '');
@@ -202,6 +258,23 @@ class HikerCryptoBridge {
         return String(sendMessage('__native_rsaDecrypt', JSON.stringify({ data: String(data ?? ''), key: String(key ?? ''), options: options })) || '');
       };
 
+      window.md5 = global.md5;
+      window.sha1 = global.sha1;
+      window.sha256 = global.sha256;
+      window.base64Encode = global.base64Encode;
+      window.base64Decode = global.base64Decode;
+      window.aesEncode = global.aesEncode;
+      window.aesDecode = global.aesDecode;
+      window.rsaEncrypt = global.rsaEncrypt;
+      window.rsaDecrypt = global.rsaDecrypt;
+
+      $.md5 = global.md5;
+      $.sha1 = global.sha1;
+      $.sha256 = global.sha256;
+      $.base64Encode = global.base64Encode;
+      $.base64Decode = global.base64Decode;
+      $.aesEncode = global.aesEncode;
+      $.aesDecode = global.aesDecode;
       $.rsaEncrypt = global.rsaEncrypt;
       $.rsaDecrypt = global.rsaDecrypt;
     ''';

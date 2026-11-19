@@ -333,25 +333,54 @@ class RuleDao {
   // ==========================================
 
   Future<List<RuleSource>> getRuleSources() async {
-    final db = await _getDb();
-    final List<Map<String, dynamic>> maps = await db.query(
-      'hk_rule_sources',
-      orderBy: 'is_active DESC, created_at DESC',
-    );
-    return maps.map((m) => RuleSource.fromMap(m)).toList();
+    try {
+      final db = await _getDb();
+      final List<Map<String, dynamic>> maps = await db.query(
+        'hk_rule_sources',
+        orderBy: 'is_active DESC, created_at DESC',
+      );
+      return maps.map((m) => RuleSource.fromMap(m)).toList();
+    } catch (e) {
+      debugPrint('[RuleDao] getRuleSources query error (auto-healing): $e');
+      try {
+        final db = await _getDb();
+        await db.execute('''
+          CREATE TABLE IF NOT EXISTS hk_rule_sources (
+            id TEXT PRIMARY KEY,
+            name TEXT NOT NULL,
+            url TEXT NOT NULL,
+            description TEXT,
+            is_active INTEGER DEFAULT 0,
+            created_at INTEGER
+          )
+        ''');
+        final List<Map<String, dynamic>> maps = await db.query(
+          'hk_rule_sources',
+          orderBy: 'is_active DESC, created_at DESC',
+        );
+        return maps.map((m) => RuleSource.fromMap(m)).toList();
+      } catch (_) {
+        return [];
+      }
+    }
   }
 
   Future<RuleSource?> getActiveRuleSource() async {
-    final db = await _getDb();
-    final List<Map<String, dynamic>> maps = await db.query(
-      'hk_rule_sources',
-      where: 'is_active = 1',
-      limit: 1,
-    );
-    if (maps.isNotEmpty) {
-      return RuleSource.fromMap(maps.first);
+    try {
+      final db = await _getDb();
+      final List<Map<String, dynamic>> maps = await db.query(
+        'hk_rule_sources',
+        where: 'is_active = 1',
+        limit: 1,
+      );
+      if (maps.isNotEmpty) {
+        return RuleSource.fromMap(maps.first);
+      }
+      return null;
+    } catch (e) {
+      debugPrint('[RuleDao] getActiveRuleSource query error: $e');
+      return null;
     }
-    return null;
   }
 
   Future<void> addRuleSource(RuleSource source) async {

@@ -39,16 +39,21 @@ void main() async {
   // 全局 HTTP 覆盖：穿透自签/过期证书并注入浏览器默认 UA（确保 CachedNetworkImage/Image.network 不被图床 403/HandshakeException 拦截）
   HttpOverrides.global = _AppHttpOverrides();
 
-  // 0. 全局异常过滤器 (彻底防御 QuickJS 引擎后台析构微任务中 JSValue released 引起的非阻断性抖动)
+  // 0. 全局异常过滤器 (彻底防御 QuickJS 引擎后台析构微任务中 JSValue released 或网络图片 403 防盗链引起的非阻断性抖动)
   FlutterError.onError = (FlutterErrorDetails details) {
-    if (details.exceptionAsString().contains('JSValue released')) {
-      return;
+    final expStr = details.exceptionAsString();
+    if (expStr.contains('JSValue released') ||
+        expStr.contains('HttpException: Invalid response: status=403') ||
+        details.library == 'image resource service') {
+      return; // 优雅静默网络图片防盗链或失效异常，由图片组件的 fallback/errorWidget 自动兜底渲染占位图
     }
     FlutterError.presentError(details);
   };
   WidgetsBinding.instance.platformDispatcher.onError = (error, stack) {
-    if (error.toString().contains('JSValue released')) {
-      return true; // 拦截并吞没已释放 JS 上下文的跨线程微任务回调，杜绝 Unhandled Exception
+    final errStr = error.toString();
+    if (errStr.contains('JSValue released') ||
+        errStr.contains('HttpException: Invalid response: status=403')) {
+      return true; // 拦截并吞没已释放 JS 上下文的跨线程微任务回调或图片 403 异常，杜绝 Unhandled Exception
     }
     return false;
   };

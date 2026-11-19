@@ -204,5 +204,155 @@ void main() {
       expect(fileTestRes.stringResult, equals('true'));
       engine.dispose();
     });
+
+    test('8. 原生加解密哈希与别名测试 (md5, sha1, sha256, base64Encode, base64Decode, \$.md5, \$.sha1, \$.sha256)', () async {
+      final engine = HikerJsEngine(rule: testRule);
+      await engine.initSandbox(currentUrl: testRule.url);
+
+      final cryptoRes = engine.jsRuntime.evaluate('''
+        (function() {
+          var m = md5('hello world');
+          var s1 = sha1('hello world');
+          var s256 = sha256('hello world');
+          var b64e = base64Encode('hello world');
+          var b64d = base64Decode(b64e);
+          var dollarMd5 = \$.md5('hello world');
+          var dollarSha1 = \$.sha1('hello world');
+          var dollarSha256 = \$.sha256('hello world');
+
+          return JSON.stringify({
+            md5Match: m === '5eb63bbbe01eeed093cb22bb8f5acdc3',
+            sha1Match: s1 === '2aae6c35c94fcfb415dbe95f408b9ce91ee846ed',
+            sha256Match: s256 === 'b94d27b9934d3e08a52e52d7da7dabfac484efe37a5380ee9088f7ace2efcde9',
+            b64Match: b64d === 'hello world',
+            dollarMatch: (dollarMd5 === m) && (dollarSha1 === s1) && (dollarSha256 === s256)
+          });
+        })()
+      ''');
+
+      final map = jsonDecode(cryptoRes.stringResult);
+      expect(map['md5Match'], isTrue);
+      expect(map['sha1Match'], isTrue);
+      expect(map['sha256Match'], isTrue);
+      expect(map['b64Match'], isTrue);
+      expect(map['dollarMatch'], isTrue);
+      engine.dispose();
+    });
+
+    test('9. 剪贴板交互闭环测试 (copy, setClipboard, getClipboard)', () async {
+      final engine = HikerJsEngine(rule: testRule);
+      await engine.initSandbox(currentUrl: testRule.url);
+
+      final clipRes = engine.jsRuntime.evaluate('''
+        (function() {
+          copy('clipboard_test_data');
+          var got = getClipboard();
+          setClipboard('clipboard_data_2');
+          var got2 = getClipboard();
+          return JSON.stringify({
+            got: got,
+            got2: got2
+          });
+        })()
+      ''');
+
+      final map = jsonDecode(clipRes.stringResult);
+      expect(map['got'], equals('clipboard_test_data'));
+      expect(map['got2'], equals('clipboard_data_2'));
+      engine.dispose();
+    });
+
+    test('10. 动态页面控制、环境变量与原生上下文扩展测试 (showLoading, setPageTitle, getResCode, getUrl, getRule, getUaObject, getIP, isLogin, putVar2, evalScript, error)', () async {
+      String changedTitle = '';
+      String changedPic = '';
+      final engine = HikerJsEngine(
+        rule: testRule,
+        onPageTitleChanged: (t) => changedTitle = t,
+        onPagePicUrlChanged: (p) => changedPic = p,
+      );
+      await engine.initSandbox(currentUrl: 'https://test.com/video?id=123');
+
+      final envRes = engine.jsRuntime.evaluate('''
+        (function() {
+          showLoading('加载中...');
+          hideLoading();
+          setPageTitle('新标题');
+          setPagePic('https://img.com/cover.jpg');
+
+          var code = getResCode();
+          var aliasCode = getCode();
+          var u = getUrl();
+          var r = JSON.parse(getRule());
+          var uaObj = JSON.parse(getUaObject());
+          var ip = getIP();
+          var login = isLogin();
+
+          putVar2('test_num_var', { a: 1, b: 'two' });
+          var readObj = JSON.parse(getMyVar('test_num_var'));
+
+          var evalVal = evalScript('1 + 2 + 3');
+
+          error('测试异常中断');
+          var errList = getResult();
+
+          return JSON.stringify({
+            codeEquals: code === aliasCode,
+            urlMatch: u === 'https://test.com/video?id=123',
+            ruleTitle: r.title,
+            hasUa: typeof uaObj.mobileUa === 'string' && typeof uaObj.pcUa === 'string',
+            ip: ip,
+            login: login,
+            readObjMatch: readObj.a === 1 && readObj.b === 'two',
+            evalVal: evalVal,
+            hasErr: errList.length === 1 && errList[0].extra && errList[0].extra.isError === true
+          });
+        })()
+      ''');
+
+      final map = jsonDecode(envRes.stringResult);
+      expect(map['codeEquals'], isTrue);
+      expect(map['urlMatch'], isTrue);
+      expect(map['ruleTitle'], equals(testRule.title));
+      expect(map['hasUa'], isTrue);
+      expect(map['ip'], equals('127.0.0.1'));
+      expect(map['login'], isTrue);
+      expect(map['readObjMatch'], isTrue);
+      expect(map['evalVal'], equals(6));
+      expect(map['hasErr'], isTrue);
+      expect(changedTitle, equals('新标题'));
+      expect(changedPic, equals('https://img.com/cover.jpg'));
+      engine.dispose();
+    });
+
+    test('11. 沙箱文件系统路径转换与下载契约测试 (getPath, downloadFile, requireDownload)', () async {
+      final engine = HikerJsEngine(
+        rule: testRule,
+        ruleFilesDirectory: tempDir.path,
+        httpFetchHandler: (spec) => 'mock_downloaded_data',
+      );
+      await engine.initSandbox(currentUrl: testRule.url);
+
+      final pathRes = engine.jsRuntime.evaluate('''
+        (function() {
+          var p = getPath('hiker://files/sub/file.txt');
+          var dlPath = downloadFile('https://dl.com/file.bin', 'test_dl.bin');
+          var dlContent = readFile('test_dl.bin');
+          var reqPath = requireDownload('https://dl.com/file.bin', 'test_dl.bin');
+          return JSON.stringify({
+            hasFileProtocol: p.indexOf('file:') === 0,
+            hasSubPath: p.indexOf('file.txt') !== -1,
+            dlContent: dlContent,
+            reqPath: reqPath
+          });
+        })()
+      ''');
+
+      final map = jsonDecode(pathRes.stringResult);
+      expect(map['hasFileProtocol'], isTrue);
+      expect(map['hasSubPath'], isTrue);
+      expect(map['dlContent'], equals('mock_downloaded_data'));
+      expect(map['reqPath'], equals('test_dl.bin'));
+      engine.dispose();
+    });
   });
 }

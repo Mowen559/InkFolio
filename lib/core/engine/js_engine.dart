@@ -109,6 +109,13 @@ class HikerJsEngine {
     this.cookieSaveHandler,
     this.publicItemHandler,
     this.webProxyHandler,
+    this.onPageTitleChanged,
+    this.onPagePicUrlChanged,
+    this.onUiAction,
+    this.onRefresh,
+    this.onBack,
+    this.onVarChanged,
+    this.onLog,
   }) {
     jsRuntime = _createSafeJsRuntime();
     _initSubPages();

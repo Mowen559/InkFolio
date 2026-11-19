@@ -19,12 +19,7 @@ class HikerStorageBridge {
     _globalVarCache[key] = value;
     if (ruleTitle != null && ruleTitle.isNotEmpty) {
       final prefix = '$ruleTitle@';
-      if (key.startsWith(prefix)) {
-        final pureKey = key.substring(prefix.length);
-        if (pureKey.isNotEmpty) {
-          _globalVarCache[pureKey] = value;
-        }
-      } else if (!key.contains('@')) {
+      if (!key.contains('@')) {
         _globalVarCache['$prefix$key'] = value;
       }
     }
@@ -55,12 +50,7 @@ class HikerStorageBridge {
     _globalVarCache[key] = value;
     if (ruleTitle != null && ruleTitle.isNotEmpty) {
       final prefix = '$ruleTitle@';
-      if (key.startsWith(prefix)) {
-        final pureKey = key.substring(prefix.length);
-        if (pureKey.isNotEmpty) {
-          _globalVarCache[pureKey] = value;
-        }
-      } else if (!key.contains('@')) {
+      if (!key.contains('@')) {
         _globalVarCache['$prefix$key'] = value;
       }
     }

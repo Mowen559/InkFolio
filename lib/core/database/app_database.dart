@@ -6,6 +6,7 @@ import 'package:flutter/services.dart' show rootBundle;
 import 'package:path/path.dart';
 import 'package:sqflite/sqflite.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart' show sqfliteFfiInit, databaseFactoryFfi;
+import 'package:synchronized/synchronized.dart';
 import '../../domain/models/rule.dart';
 import '../../domain/models/rule_source.dart';
 import '../engine/sandbox/hiker_storage_bridge.dart';
@@ -15,6 +16,12 @@ class AppDatabase {
   static final AppDatabase instance = AppDatabase._init();
   static Database? _database;
   static bool _ffiInitialized = false;
+
+  /// 全局数据库操作互斥锁 (解决 Windows FFI 环境下多协程/多沙箱并发访问 native C 句柄产生 SQLITE_MISUSE (21))
+  final Lock _dbLock = Lock();
+
+  /// 供外部共享调用安全的数据库同步门禁
+  Future<T> withLock<T>(Future<T> Function() action) => _dbLock.synchronized(action);
 
   /// 用户历史/收藏变更回调（用于登录且已配置 WebDAV 时异步防抖推送）
   void Function()? onUserDataChanged;
@@ -39,10 +46,24 @@ class AppDatabase {
     }
   }
 
+  Completer<Database>? _openCompleter;
+
   Future<Database> get database async {
     if (_database != null && _database!.isOpen) return _database!;
-    _database = await _initDB('deepcloud_mobile.db');
-    return _database!;
+    if (_openCompleter != null) return _openCompleter!.future;
+
+    final completer = Completer<Database>();
+    _openCompleter = completer;
+
+    try {
+      _database = await _initDB('deepcloud_mobile.db');
+      completer.complete(_database!);
+      return _database!;
+    } catch (e, st) {
+      completer.completeError(e, st);
+      _openCompleter = null;
+      rethrow;
+    }
   }
 
   Future<Database> _initDB(String filePath) async {
@@ -54,12 +75,20 @@ class AppDatabase {
 
     return await openDatabase(
       path,
-      version: 7,
+      version: 8,
       onCreate: _createDB,
       onUpgrade: _onUpgrade,
       onOpen: (db) async {
         await _ensureTableColumns(db);
         try {
+          await db.execute('''
+            CREATE TABLE IF NOT EXISTS hk_rule_cache (
+              cache_key TEXT PRIMARY KEY,
+              rule_title TEXT NOT NULL,
+              items_json TEXT NOT NULL,
+              updated_at INTEGER NOT NULL
+            )
+          ''');
           await db.execute('''
             CREATE TABLE IF NOT EXISTS hk_search_history (
               keyword TEXT PRIMARY KEY,
@@ -203,13 +232,33 @@ class AppDatabase {
       )
     ''');
 
-    // 6. 瑙勫垯 SWR 闆剁棣栧抚楂橀€熺紦瀛樿〃
+    // 6. 规则 SWR 零秒首帧高速缓存表
     await db.execute('''
       CREATE TABLE hk_rule_cache (
         cache_key TEXT PRIMARY KEY,
         rule_title TEXT NOT NULL,
         items_json TEXT NOT NULL,
         updated_at INTEGER NOT NULL
+      )
+    ''');
+
+    // 7. 搜索历史记录表
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS hk_search_history (
+        keyword TEXT PRIMARY KEY,
+        search_time INTEGER
+      )
+    ''');
+
+    // 8. 规则订阅源 / 资源仓库多源持久化管理表
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS hk_rule_sources (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        url TEXT NOT NULL,
+        description TEXT,
+        is_active INTEGER DEFAULT 0,
+        created_at INTEGER
       )
     ''');
   }
@@ -267,6 +316,24 @@ class AppDatabase {
     }
     if (oldVersion < 7) {
       await _ensureTableColumns(db);
+    }
+    if (oldVersion < 8) {
+      await db.execute('''
+        CREATE TABLE IF NOT EXISTS hk_search_history (
+          keyword TEXT PRIMARY KEY,
+          search_time INTEGER
+        )
+      ''');
+      await db.execute('''
+        CREATE TABLE IF NOT EXISTS hk_rule_sources (
+          id TEXT PRIMARY KEY,
+          name TEXT NOT NULL,
+          url TEXT NOT NULL,
+          description TEXT,
+          is_active INTEGER DEFAULT 0,
+          created_at INTEGER
+        )
+      ''');
     }
   }
 
@@ -550,78 +617,93 @@ class AppDatabase {
   // ==========================================
 
   Future<void> putVar(String key, String value) async {
-    try {
-      HikerStorageBridge.updateVarMemoryCache(key, value.toString());
-      final db = await instance.database;
-      await db.insert(
-        'hk_storage',
-        {
-          'storage_key': key,
-          'storage_value': value.toString(),
-          'update_time': DateTime.now().millisecondsSinceEpoch,
-        },
-        conflictAlgorithm: ConflictAlgorithm.replace,
-      );
-      onUserDataChanged?.call();
-    } catch (e) {
-      debugPrint('[AppDatabase] putVar $key 失败: $e');
-    }
+    return _dbLock.synchronized(() async {
+      try {
+        HikerStorageBridge.updateVarMemoryCache(key, value.toString());
+        final db = await instance.database;
+        await db.insert(
+          'hk_storage',
+          {
+            'storage_key': key,
+            'storage_value': value.toString(),
+            'update_time': DateTime.now().millisecondsSinceEpoch,
+          },
+          conflictAlgorithm: ConflictAlgorithm.replace,
+        );
+        onUserDataChanged?.call();
+      } catch (e) {
+        debugPrint('[AppDatabase] putVar $key 失败: $e');
+      }
+    });
   }
 
   Future<String?> getVar(String key) async {
-    final db = await instance.database;
-    final maps = await db.query(
-      'hk_storage',
-      where: 'storage_key = ?',
-      whereArgs: [key],
-    );
-    if (maps.isNotEmpty) {
-      return maps.first['storage_value'] as String?;
-    }
-    return null;
+    return _dbLock.synchronized(() async {
+      try {
+        final db = await instance.database;
+        final maps = await db.query(
+          'hk_storage',
+          where: 'storage_key = ?',
+          whereArgs: [key],
+        );
+        if (maps.isNotEmpty) {
+          return maps.first['storage_value'] as String?;
+        }
+      } catch (_) {}
+      return null;
+    });
   }
 
   /// 鑾峰彇鎸囧畾鍓嶇紑鐨勬墍鏈夊彉閲?(鐢ㄤ簬 JS 娌欑蹇€熼鐑紦瀛?
   Future<Map<String, String>> getVarsByPrefix(String prefix) async {
-    final db = await database;
-    final maps = await db.query(
-      'hk_storage',
-      where: 'storage_key LIKE ?',
-      whereArgs: ['$prefix%'],
-    );
-    final result = <String, String>{};
-    for (final map in maps) {
-      final k = map['storage_key'] as String?;
-      final v = map['storage_value'] as String?;
-      if (k != null && v != null) {
-        result[k] = v;
+    return _dbLock.synchronized(() async {
+      final db = await database;
+      final maps = await db.query(
+        'hk_storage',
+        where: 'storage_key LIKE ?',
+        whereArgs: ['$prefix%'],
+      );
+      final result = <String, String>{};
+      for (final map in maps) {
+        final k = map['storage_key'] as String?;
+        final v = map['storage_value'] as String?;
+        if (k != null && v != null) {
+          result[k] = v;
+        }
       }
-    }
-    return result;
+      return result;
+    });
   }
 
   /// 获取所有存储变量 (用于沙箱隔离命名空间多维度预热与跨作用域自愈)
   Future<Map<String, String>> getAllVars() async {
-    final db = await database;
-    final maps = await db.query('hk_storage');
-    final result = <String, String>{};
-    for (final map in maps) {
-      final k = map['storage_key'] as String?;
-      final v = map['storage_value'] as String?;
-      if (k != null && v != null) {
-        result[k] = v;
+    return _dbLock.synchronized(() async {
+      final db = await database;
+      final maps = await db.query('hk_storage');
+      final result = <String, String>{};
+      for (final map in maps) {
+        final k = map['storage_key'] as String?;
+        final v = map['storage_value'] as String?;
+        if (k != null && v != null) {
+          result[k] = v;
+        }
       }
-    }
-    return result;
+      return result;
+    });
   }
 
   Future<void> clearVar(String key) async {
-    final db = await instance.database;
-    await db.delete(
-      'hk_storage',
-      where: 'storage_key = ?',
-      whereArgs: [key],
-    );
+    return _dbLock.synchronized(() async {
+      try {
+        HikerStorageBridge.updateVarMemoryCache(key, '');
+        final db = await instance.database;
+        await db.delete(
+          'hk_storage',
+          where: 'storage_key = ?',
+          whereArgs: [key],
+        );
+      } catch (_) {}
+    });
   }
 
   /// 批量清理指定前缀的存储变量（用于短效凭据失效后的沙箱缓存自动清理与自愈）
@@ -983,40 +1065,75 @@ class AppDatabase {
     String ruleTitle,
     String itemsJson,
   ) async {
-    final db = await instance.database;
-    await db.insert(
-      'hk_rule_cache',
-      {
-        'cache_key': cacheKey,
-        'rule_title': ruleTitle,
-        'items_json': itemsJson,
-        'updated_at': DateTime.now().millisecondsSinceEpoch,
-      },
-      conflictAlgorithm: ConflictAlgorithm.replace,
-    );
+    return _dbLock.synchronized(() async {
+      try {
+        final db = await instance.database;
+        await db.insert(
+          'hk_rule_cache',
+          {
+            'cache_key': cacheKey,
+            'rule_title': ruleTitle,
+            'items_json': itemsJson,
+            'updated_at': DateTime.now().millisecondsSinceEpoch,
+          },
+          conflictAlgorithm: ConflictAlgorithm.replace,
+        );
+      } catch (e) {
+        debugPrint('[AppDatabase] saveRuleCache 自愈重试: $e');
+        try {
+          final db = await instance.database;
+          await db.execute('''
+            CREATE TABLE IF NOT EXISTS hk_rule_cache (
+              cache_key TEXT PRIMARY KEY,
+              rule_title TEXT NOT NULL,
+              items_json TEXT NOT NULL,
+              updated_at INTEGER NOT NULL
+            )
+          ''');
+          await db.insert(
+            'hk_rule_cache',
+            {
+              'cache_key': cacheKey,
+              'rule_title': ruleTitle,
+              'items_json': itemsJson,
+              'updated_at': DateTime.now().millisecondsSinceEpoch,
+            },
+            conflictAlgorithm: ConflictAlgorithm.replace,
+          );
+        } catch (_) {}
+      }
+    });
   }
 
   /// 鑾峰彇瑙勫垯鎵ц缁撴灉蹇収
   Future<Map<String, dynamic>?> getRuleCache(String cacheKey) async {
-    final db = await instance.database;
-    final res = await db.query(
-      'hk_rule_cache',
-      where: 'cache_key = ?',
-      whereArgs: [cacheKey],
-      limit: 1,
-    );
-    if (res.isNotEmpty) return res.first;
-    return null;
+    return _dbLock.synchronized(() async {
+      try {
+        final db = await instance.database;
+        final res = await db.query(
+          'hk_rule_cache',
+          where: 'cache_key = ?',
+          whereArgs: [cacheKey],
+          limit: 1,
+        );
+        if (res.isNotEmpty) return res.first;
+      } catch (_) {}
+      return null;
+    });
   }
 
   /// 清除指定规则的快照缓存
   Future<void> clearRuleCache(String ruleTitle) async {
-    final db = await instance.database;
-    await db.delete(
-      'hk_rule_cache',
-      where: 'rule_title = ?',
-      whereArgs: [ruleTitle],
-    );
+    return _dbLock.synchronized(() async {
+      try {
+        final db = await instance.database;
+        await db.delete(
+          'hk_rule_cache',
+          where: 'rule_title = ?',
+          whereArgs: [ruleTitle],
+        );
+      } catch (_) {}
+    });
   }
 
   // ==========================================
@@ -1139,81 +1256,124 @@ class AppDatabase {
   // ==========================================
 
   Future<List<RuleSource>> getRuleSources() async {
-    final db = await instance.database;
-    final List<Map<String, dynamic>> maps = await db.query(
-      'hk_rule_sources',
-      orderBy: 'is_active DESC, created_at DESC',
-    );
-    return maps.map((m) => RuleSource.fromMap(m)).toList();
+    return _dbLock.synchronized(() async {
+      try {
+        final db = await instance.database;
+        final List<Map<String, dynamic>> maps = await db.query(
+          'hk_rule_sources',
+          orderBy: 'is_active DESC, created_at DESC',
+        );
+        return maps.map((m) => RuleSource.fromMap(m)).toList();
+      } catch (e) {
+        debugPrint('[AppDatabase] getRuleSources query error (auto-healing): $e');
+        try {
+          final db = await instance.database;
+          await db.execute('''
+            CREATE TABLE IF NOT EXISTS hk_rule_sources (
+              id TEXT PRIMARY KEY,
+              name TEXT NOT NULL,
+              url TEXT NOT NULL,
+              description TEXT,
+              is_active INTEGER DEFAULT 0,
+              created_at INTEGER
+            )
+          ''');
+          final List<Map<String, dynamic>> maps = await db.query(
+            'hk_rule_sources',
+            orderBy: 'is_active DESC, created_at DESC',
+          );
+          return maps.map((m) => RuleSource.fromMap(m)).toList();
+        } catch (_) {
+          return [];
+        }
+      }
+    });
   }
 
   Future<RuleSource?> getActiveRuleSource() async {
-    final db = await instance.database;
-    final List<Map<String, dynamic>> maps = await db.query(
-      'hk_rule_sources',
-      where: 'is_active = 1',
-      limit: 1,
-    );
-    if (maps.isNotEmpty) {
-      return RuleSource.fromMap(maps.first);
-    }
-    return null;
+    return _dbLock.synchronized(() async {
+      try {
+        final db = await instance.database;
+        final List<Map<String, dynamic>> maps = await db.query(
+          'hk_rule_sources',
+          where: 'is_active = 1',
+          limit: 1,
+        );
+        if (maps.isNotEmpty) {
+          return RuleSource.fromMap(maps.first);
+        }
+        return null;
+      } catch (e) {
+        debugPrint('[AppDatabase] getActiveRuleSource query error: $e');
+        return null;
+      }
+    });
   }
 
   Future<void> addRuleSource(RuleSource source) async {
-    final db = await instance.database;
-    await db.transaction((txn) async {
-      if (source.isActive) {
-        await txn.update('hk_rule_sources', {'is_active': 0});
-      }
-      await txn.insert(
-        'hk_rule_sources',
-        source.toMap(),
-        conflictAlgorithm: ConflictAlgorithm.replace,
-      );
+    return _dbLock.synchronized(() async {
+      final db = await instance.database;
+      await db.transaction((txn) async {
+        if (source.isActive) {
+          await txn.update('hk_rule_sources', {'is_active': 0});
+        }
+        await txn.insert(
+          'hk_rule_sources',
+          source.toMap(),
+          conflictAlgorithm: ConflictAlgorithm.replace,
+        );
+      });
     });
   }
 
   Future<void> updateRuleSource(RuleSource source) async {
-    final db = await instance.database;
-    await db.transaction((txn) async {
-      if (source.isActive) {
+    return _dbLock.synchronized(() async {
+      final db = await instance.database;
+      await db.transaction((txn) async {
+        if (source.isActive) {
+          await txn.update(
+            'hk_rule_sources',
+            {'is_active': 0},
+            where: 'id != ?',
+            whereArgs: [source.id],
+          );
+        }
         await txn.update(
           'hk_rule_sources',
-          {'is_active': 0},
-          where: 'id != ?',
+          source.toMap>,
+          where: 'id = ?',
           whereArgs: [source.id],
         );
-      }
-      await txn.update(
-        'hk_rule_sources',
-        source.toMap(),
-        where: 'id = ?',
-        whereArgs: [source.id],
-      );
+      });
     });
   }
 
   Future<void> deleteRuleSource(String id) async {
-    final db = await instance.database;
-    await db.delete('hk_rule_sources', where: 'id = ?', whereArgs: [id]);
+    return _dbLock.synchronized(() async {
+      final db = await instance.database;
+      await db.delete('hk_rule_sources', where: 'id = ?', whereArgs: [id]);
+    });
   }
 
   Future<void> setActiveRuleSource(String id) async {
-    final db = await instance.database;
-    await db.transaction((txn) async {
-      await txn.update('hk_rule_sources', {'is_active': 0});
-      await txn.update(
-        'hk_rule_sources',
-        {'is_active': 1},
-        where: 'id = ?',
-        whereArgs: [id],
-      );
+    return _dbLock.synchronized(() async {
+      final db = await instance.database;
+      await db.transaction((txn) async {
+        await txn.update('hk_rule_sources', {'is_active': 0});
+        await txn.update(
+          'hk_rule_sources',
+          {'is_active': 1},
+          where: 'id = ?',
+          whereArgs: [id],
+        );
+      });
     });
   }
 
   Future<void> clearAllRuleSources() async {
-    final db = await instance.database;
-    await db.delete('hk_rule_sources');
+    return _dbLock.synchronized(() async {
+      final db = await instance.database;
+      await db.delete('hk_rule_sources');
+    });
   }
 }

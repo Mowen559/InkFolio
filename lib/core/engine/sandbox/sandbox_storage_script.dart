@@ -207,6 +207,41 @@ class SandboxStorageScript {
         }
       };
 
+      global.getPath = function(filename) {
+        if (!filename) return '';
+        var pathStr = String(filename).trim();
+        try {
+          var p = sendMessage('__native_getPath', pathStr);
+          return (p !== undefined && p !== null && p !== '') ? String(p) : '';
+        } catch (_) {
+          return '';
+        }
+      };
+
+      global.downloadFile = function(url, savePath, headers) {
+        var u = String(url || '').trim();
+        if (!u) return '';
+        var dst = String(savePath || ('hiker://files/cache/dl_' + Date.now() + '.bin'));
+        var content = (typeof global.fetch === 'function') ? global.fetch(u, headers ? { headers: headers } : {}) : '';
+        if (content) {
+          if (typeof global.writeFile === 'function') {
+            try { global.writeFile(dst, String(content)); } catch (_) {}
+          }
+          try {
+            sendMessage('__native_writeFile', JSON.stringify({ path: dst, content: String(content) }));
+          } catch (_) {}
+        }
+        return dst;
+      };
+
+      global.requireDownload = function(url, savePath, headers) {
+        var dst = String(savePath || '');
+        if (dst && typeof global.fileExist === 'function' && global.fileExist(dst)) {
+          return dst;
+        }
+        return global.downloadFile(url, savePath, headers);
+      };
+
       // 严格遵循零内置代码铁律：config 初始化为纯净白盒对象，完全由外部规则通过 initConfig 注入
       global.config = global.config && typeof global.config === 'object' ? global.config : {};
       global.initConfig = function(obj) {
@@ -217,6 +252,37 @@ class SandboxStorageScript {
         }
         return global.config;
       };
+
+      // 挂载至全局 window 对象
+      window.toast = global.toast;
+      window.log = global.log;
+      window.getMyVar = global.getMyVar;
+      window.putMyVar = global.putMyVar;
+      window.clearMyVar = global.clearMyVar;
+      window.getItem = global.getItem;
+      window.setItem = global.setItem;
+      window.clearItem = global.clearItem;
+      window.storage0 = global.storage0;
+      window.storage = global.storage;
+      window.getVar = global.getVar;
+      window.putVar = global.putVar;
+      window.setVar = global.setVar;
+      window.clearVar = global.clearVar;
+      window.readFile = global.readFile;
+      window.fileToString = global.fileToString;
+      window.writeFile = global.writeFile;
+      window.saveFile = global.saveFile;
+      window.deleteFile = global.deleteFile;
+      window.fileExist = global.fileExist;
+      window.exist = global.exist;
+      window.writeFileHex = global.writeFileHex;
+      window.writeHexFile = global.writeHexFile;
+      window.copyFiles = global.copyFiles;
+      window.getPath = global.getPath;
+      window.downloadFile = global.downloadFile;
+      window.requireDownload = global.requireDownload;
+      window.config = global.config;
+      window.initConfig = global.initConfig;
     ''';
   }
 }

@@ -199,10 +199,114 @@ class SandboxContextScript {
         if (typeof send === 'function') send('__native_setPagePicUrl', String(pic || ''));
       }
 
+      function showLoading(text) {
+        var msg = (typeof text === 'string') ? text : (text ? JSON.stringify(text) : '');
+        var send = (typeof sendMessage !== 'undefined') ? sendMessage : (global.sendMessage || null);
+        if (typeof send === 'function') send('__native_showLoading', msg);
+      }
+
+      function hideLoading() {
+        var send = (typeof sendMessage !== 'undefined') ? sendMessage : (global.sendMessage || null);
+        if (typeof send === 'function') send('__native_hideLoading', '');
+      }
+
+      function copy(text) {
+        var str = String(text != null ? text : '');
+        var send = (typeof sendMessage !== 'undefined') ? sendMessage : (global.sendMessage || null);
+        if (typeof send === 'function') send('__native_setClipboard', str);
+        return true;
+      }
+      function setClipboard(text) { return copy(text); }
+      function getClipboard() {
+        var send = (typeof sendMessage !== 'undefined') ? sendMessage : (global.sendMessage || null);
+        if (typeof send === 'function') {
+          return String(send('__native_getClipboard', '') || '');
+        }
+        return '';
+      }
+
+      function getUrl() {
+        return (typeof MY_URL !== 'undefined' && MY_URL != null) ? String(MY_URL) : '';
+      }
+
+      function getRule() {
+        try {
+          return JSON.stringify(global.MY_RULE || {});
+        } catch (_) {
+          return '{}';
+        }
+      }
+
+      function getUaObject() {
+        return JSON.stringify({
+          mobileUa: String(global.MOBILE_UA || global.UA || ''),
+          pcUa: String(global.PC_UA || global.UA || '')
+        });
+      }
+
+      function getIP() {
+        return '127.0.0.1';
+      }
+
+      function isLogin() {
+        return true;
+      }
+
+      function putVar2(key, val) {
+        var valStr = (typeof val === 'string') ? val : (val != null ? JSON.stringify(val) : '');
+        if (typeof global.putVar === 'function') {
+          global.putVar(key, valStr);
+        } else if (typeof global.putMyVar === 'function') {
+          global.putMyVar(key, valStr);
+        }
+      }
+
+      function evalScript(js) {
+        var code = String(js || '');
+        if (!code) return null;
+        try {
+          return (1, eval)(code);
+        } catch (e) {
+          try { sendMessage('__native_log', 'evalScript error: ' + e); } catch (_) {}
+          return null;
+        }
+      }
+
       global.setPageParams = setPageParams;
       global.getPageParams = getPageParams;
       global.setPageTitle = setPageTitle;
       global.setPagePicUrl = setPagePicUrl;
+      global.setPagePic = setPagePicUrl;
+      global.showLoading = showLoading;
+      global.hideLoading = hideLoading;
+      global.copy = copy;
+      global.setClipboard = setClipboard;
+      global.getClipboard = getClipboard;
+      global.getUrl = getUrl;
+      global.getRule = getRule;
+      global.getUaObject = getUaObject;
+      global.getIP = getIP;
+      global.isLogin = isLogin;
+      global.putVar2 = putVar2;
+      global.evalScript = evalScript;
+
+      window.setPageParams = setPageParams;
+      window.getPageParams = getPageParams;
+      window.setPageTitle = setPageTitle;
+      window.setPagePicUrl = setPagePicUrl;
+      window.setPagePic = setPagePicUrl;
+      window.showLoading = showLoading;
+      window.hideLoading = hideLoading;
+      window.copy = copy;
+      window.setClipboard = setClipboard;
+      window.getClipboard = getClipboard;
+      window.getUrl = getUrl;
+      window.getRule = getRule;
+      window.getUaObject = getUaObject;
+      window.getIP = getIP;
+      window.isLogin = isLogin;
+      window.putVar2 = putVar2;
+      window.evalScript = evalScript;
 
       var html = $htmlJson;
       var d = [];
@@ -245,6 +349,9 @@ class SandboxContextScript {
 
       function getResCode() { return html || ''; }
       global.getResCode = getResCode;
+      global.getCode = getResCode;
+      window.getResCode = getResCode;
+      window.getCode = getResCode;
 
       global.__hasSetResult = false;
       function _normalizeResultList(data) {
@@ -292,6 +399,15 @@ class SandboxContextScript {
       global.getResult = getResult;
       global.clearResult = clearResult;
       global.setError = setError;
+      global.error = setError;
+
+      window.setResult = setResult;
+      window.setPreResult = setPreResult;
+      window.setHomeResult = setHomeResult;
+      window.getResult = getResult;
+      window.clearResult = clearResult;
+      window.setError = setError;
+      window.error = setError;
     ''';
   }
 }

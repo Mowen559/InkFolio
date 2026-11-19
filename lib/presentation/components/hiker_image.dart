@@ -138,6 +138,26 @@ class HikerImageUrl {
     caseSensitive: false,
   );
 
+  static const Map<String, String> _knownHostReferers = {
+    'doubanio.com': 'https://movie.douban.com/',
+    'douban.com': 'https://movie.douban.com/',
+    'bilivideo.com': 'https://www.bilibili.com/',
+    'hdslb.com': 'https://www.bilibili.com/',
+    'sinaimg.cn': 'https://weibo.com/',
+    'weibo.com': 'https://weibo.com/',
+    'zhimg.com': 'https://www.zhihu.com/',
+    'mmbiz.qpic.cn': 'https://mp.weixin.qq.com/',
+    'qpic.cn': 'https://mp.weixin.qq.com/',
+    'iqiyipic.com': 'https://www.iqiyi.com/',
+    'ykimg.com': 'https://www.youku.com/',
+    'mgtv.com': 'https://www.mgtv.com/',
+    'gtimg.com': 'https://v.qq.com/',
+    'gtimg.cn': 'https://v.qq.com/',
+    'pstatp.com': 'https://www.toutiao.com/',
+    'toutiaoimg.com': 'https://www.toutiao.com/',
+    'bdstatic.com': 'https://www.baidu.com/',
+  };
+
   /// 海阔视界多媒体海报与封面超清原图提纯引擎 (Ultra HD Clarity Promoter)
   static String promoteToUltraHd(String rawUrl) {
     if (rawUrl.isEmpty) return '';
@@ -293,6 +313,18 @@ class HikerImageUrl {
     final hasUa = headers.keys.any((k) => k.toLowerCase() == 'user-agent');
     if (!hasUa && cleanUrl.startsWith('http')) {
       headers['User-Agent'] = AppHttpClient.defaultUa;
+    }
+
+    // 5. 智能匹配已知防盗链图床（如新浪微博 sinaimg.cn、豆瓣、B站等）补全专属 Referer，杜绝 403 Forbidden
+    final hasReferer = headers.keys.any((k) => k.toLowerCase() == 'referer');
+    if (!hasReferer && cleanUrl.startsWith('http')) {
+      final lower = cleanUrl.toLowerCase();
+      for (final entry in _knownHostReferers.entries) {
+        if (lower.contains(entry.key)) {
+          headers['Referer'] = entry.value;
+          break;
+        }
+      }
     }
 
     return HikerImageUrl(
@@ -521,11 +553,33 @@ class HikerImageFallbackFetcher {
 
   static const int _maxCacheCount = 300;
   static const int _maxConcurrent = 16;
+  static int get maxCacheCount => _maxCacheCount;
 
   final LinkedHashMap<String, Uint8List> _memCache = LinkedHashMap<String, Uint8List>();
   final Map<String, Future<Uint8List?>> _inFlight = {};
   final Queue<Completer<void>> _waitQueue = Queue<Completer<void>>();
   int _activeCount = 0;
+
+  int get cachedEntryCount => _memCache.length;
+
+  final Map<String, int> _failureCooldownMap = {};
+
+  bool isInFailureCooldown(String url) {
+    final expire = _failureCooldownMap[url];
+    if (expire == null) return false;
+    if (DateTime.now().millisecondsSinceEpoch > expire) {
+      _failureCooldownMap.remove(url);
+      return false;
+    }
+    return true;
+  }
+
+  void markFailed(String url, [int cooldownMs = 30000]) {
+    _failureCooldownMap[url] = DateTime.now().millisecondsSinceEpoch + cooldownMs;
+  }
+
+  void putCache(String url, Uint8List bytes, [Map<String, String>? headers]) =>
+      _putCache(_imageCacheKey(url, headers), bytes);
 
   Uint8List? getCached(String url, [Map<String, String>? headers]) =>
       _memCache[_imageCacheKey(url, headers)];
@@ -676,13 +730,21 @@ class HikerImageFallbackFetcher {
 
   /// 校验是否为合法图片二进制头（JPEG / PNG / GIF / WebP / BMP / AVIF-HEIF）
   static bool isValidImageBytes(Uint8List bytes) {
-    if (bytes.length < 12) return false;
+    if (bytes.length < 4) return false;
+    // ICO: 00 00 01 00
+    if (bytes[0] == 0x00 && bytes[1] == 0x00 && bytes[2] == 0x01 && bytes[3] == 0x00) return true;
     // JPEG: FF D8
     if (bytes[0] == 0xFF && bytes[1] == 0xD8) return true;
     // PNG: 89 50 4E 47
     if (bytes[0] == 0x89 && bytes[1] == 0x50 && bytes[2] == 0x4E && bytes[3] == 0x47) return true;
     // GIF: GIF8
     if (bytes[0] == 0x47 && bytes[1] == 0x49 && bytes[2] == 0x46 && bytes[3] == 0x38) return true;
+    // SVG: 包含 <svg
+    if (bytes.length >= 4) {
+      final prefix = String.fromCharCodes(bytes.take(256)).toLowerCase();
+      if (prefix.contains('<svg')) return true;
+    }
+    if (bytes.length < 12) return false;
     // WebP: RIFF....WEBP
     if (bytes[0] == 0x52 &&
         bytes[1] == 0x49 &&

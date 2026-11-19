@@ -26,12 +26,22 @@ class _RuleSourcesSubpageState extends State<RuleSourcesSubpage> {
 
   Future<void> _loadSources() async {
     setState(() => _isLoading = true);
-    final list = await AppDatabase.instance.getRuleSources();
-    if (mounted) {
-      setState(() {
-        _sources = list;
-        _isLoading = false;
-      });
+    try {
+      final list = await AppDatabase.instance.getRuleSources();
+      if (mounted) {
+        setState(() {
+          _sources = list;
+          _isLoading = false;
+        });
+      }
+    } catch (e) {
+      debugPrint('[RuleSourcesSubpage] _loadSources failed: $e');
+      if (mounted) {
+        setState(() {
+          _sources = [];
+          _isLoading = false;
+        });
+      }
     }
   }
 

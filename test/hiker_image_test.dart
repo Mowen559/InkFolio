@@ -39,5 +39,14 @@ void main() {
       expect(parsed.url, 'https://example.com/normal.webp');
       expect(parsed.headers?['User-Agent'], isNotEmpty);
     });
+
+    test('5. 微博/新浪等已知防盗链图床自动注入 Referer 消除 403 报错', () {
+      const raw = 'https://tva1.sinaimg.cn/large/007qIS7Mgy1ij6mnnzwtlj307f0ae74t.jpg';
+      final parsed = HikerImageUrl.parse(raw);
+
+      expect(parsed.url, raw);
+      expect(parsed.headers?['Referer'], 'https://weibo.com/');
+      expect(parsed.headers?['User-Agent'], isNotEmpty);
+    });
   });
 }
