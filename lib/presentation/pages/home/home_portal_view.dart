@@ -13,6 +13,7 @@ import 'home_category_filter_bar.dart';
 import 'home_navigation_stack.dart';
 import 'home_shield_banner.dart';
 import 'home_state_views.dart';
+import '../../../domain/models/rule_item_filter.dart';
 
 /// 首页门户主视口视图 (60 栅格流体布局 + 沉浸式导航 + 分类筛选 + 过盾横幅)
 class HomePortalView extends StatelessWidget {
@@ -101,7 +102,13 @@ class HomePortalView extends StatelessWidget {
     final isRootHome = !canPopStack && (currentFrame == null || currentFrame.entry == 'home');
     final hideRuleSearch = AppSettings.instance.hideRuleSearchInput;
 
-    final displayItems = _filterDisplayItems(currentItems, isRootHome, hideRuleSearch);
+    final displayItems = RuleItemFilter.filterDisplayItems(
+      items: currentItems,
+      isRootHome: isRootHome,
+      hideRuleSearch: hideRuleSearch,
+      entry: currentFrame?.entry,
+      path: currentFrame?.subpagePath,
+    );
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
     final frameLoading = currentFrame?.isLoading ?? false;
@@ -350,34 +357,6 @@ class HomePortalView extends StatelessWidget {
       );
     }
     return null;
-  }
-
-  List<RuleItem> _filterDisplayItems(List<RuleItem> currentItems, bool isRootHome, bool hideRuleSearch) {
-    return currentItems.where((it) {
-      if (hideRuleSearch && isRootHome && it.colType == ArticleColType.input) {
-        final title = it.title.trim();
-        final desc = it.desc?.trim() ?? '';
-        final isExplicitSearch = title == '搜索' ||
-            title.contains('搜索') ||
-            title.contains('搜片') ||
-            title.contains('搜索框') ||
-            desc.contains('搜索') ||
-            desc.contains('片名') ||
-            desc.contains('搜');
-        if (isExplicitSearch) return false;
-      }
-      final hasTitle = it.title.trim().isNotEmpty && it.title.trim() != 'null';
-      final hasDesc = it.desc != null && it.desc!.trim().isNotEmpty;
-      final hasImg = it.img != null && it.img!.trim().isNotEmpty && !it.img!.startsWith('hiker://images/null');
-      final isLayout = it.colType == ArticleColType.line ||
-          it.colType == ArticleColType.lineBlank ||
-          it.colType == ArticleColType.blankBlock;
-      final isInput = it.colType == ArticleColType.input;
-      final isWebview = it.colType == ArticleColType.x5WebviewSingle;
-
-      if (isLayout || isInput || isWebview) return true;
-      return hasTitle || hasDesc || hasImg;
-    }).toList();
   }
 
   Widget _buildLoadingMoreIndicator(ThemeData theme) {

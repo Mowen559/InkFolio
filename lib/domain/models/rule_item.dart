@@ -88,6 +88,9 @@ class RuleItem {
     if (json['pageParams'] is Map) {
       extraMerged.addAll(Map<String, dynamic>.from(json['pageParams'] as Map));
     }
+    if (json['id'] != null && !extraMerged.containsKey('id')) {
+      extraMerged['id'] = json['id'];
+    }
 
     // 提取可能的图片字段 (海阔规则可能使用 pic, pic_url, img, picture, cover)
     final image = json['pic'] ?? json['pic_url'] ?? json['img'] ?? json['picture'] ?? json['cover'];
@@ -151,6 +154,7 @@ class RuleItem {
   Map<String, dynamic> toJson() {
     return {
       'title': title,
+      if (extra['id'] != null) 'id': extra['id'],
       if (desc != null) 'desc': desc,
       if (img != null) 'img': img,
       if (url != null) 'url': url,

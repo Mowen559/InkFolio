@@ -166,6 +166,14 @@ enum ArticleColType {
       case 'movie_3_marquee':
         return ArticleColType.movie3Marquee;
 
+      // 搜索与输入框别名
+      case 'search':
+      case 'search_box':
+      case 'search_bar':
+      case 'input_search':
+      case 'edit':
+        return ArticleColType.input;
+
       // 其它别名
       case 'button':
       case 'buttons':

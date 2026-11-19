@@ -12,8 +12,6 @@ import 'hiker_embedded_webview.dart';
 import 'hiker_image.dart';
 import 'hiker_banner_carousel.dart';
 import 'hiker_hero_banner_card.dart';
-import '../../core/database/app_database.dart';
-import '../../core/engine/js_engine.dart';
 import '../../core/engine/hiker_isolate_runner.dart';
 import '../../core/engine/sandbox/hiker_storage_bridge.dart';
 
@@ -2454,6 +2452,17 @@ class ColTypeResolver {
     final itemHeight = resolveWebviewItemHeight(context, item);
 
     final rawUrl = (item.url ?? '').trim();
+    if (rawUrl.contains('SlideX.html') || item.extra['slides'] is List) {
+      final rawSlides = item.extra['slides'];
+      if (rawSlides is List && rawSlides.isNotEmpty) {
+        return HikerBannerCarousel(
+          item: item,
+          onItemClick: (it) {},
+          onPlayMedia: onPlayMedia,
+        );
+      }
+      return const SizedBox.shrink();
+    }
     if (!rawUrl.startsWith('http')) {
       return _buildMediaBannerPlaceholder(context, item, () {});
     }

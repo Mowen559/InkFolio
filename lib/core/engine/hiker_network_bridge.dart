@@ -49,6 +49,29 @@ class HikerNetworkBridge {
     HybridCookieBridge.instance.saveCookie(domain, cookie);
   }
 
+  /// 判断指定 Host 是否正处于智能断路器冷却熔断期
+  static bool isHostBlocked(String host) {
+    if (host.isEmpty) return false;
+    final blockedUntil = _circuitBreakerHosts[host.toLowerCase()];
+    return blockedUntil != null && DateTime.now().millisecondsSinceEpoch < blockedUntil;
+  }
+
+  /// 记录指定 Host 故障并开启熔断保护 (默认冷却 20 秒)
+  static void recordHostFailure(String host, [int durationMs = 20000]) {
+    if (host.isEmpty) return;
+    final lower = host.toLowerCase();
+    _hostFailureCounts[lower] = (_hostFailureCounts[lower] ?? 0) + 1;
+    _circuitBreakerHosts[lower] = DateTime.now().millisecondsSinceEpoch + durationMs;
+  }
+
+  /// 重置指定 Host 的熔断状态
+  static void resetHostFailure(String host) {
+    if (host.isEmpty) return;
+    final lower = host.toLowerCase();
+    _circuitBreakerHosts.remove(lower);
+    _hostFailureCounts.remove(lower);
+  }
+
   /// 合并 Cookie 键值对
   static String _mergeCookies(String oldCk, String newCk) {
     final Map<String, String> map = {};
@@ -233,20 +256,19 @@ class HikerNetworkBridge {
 
     final uri = Uri.tryParse(cleanUrl);
     final host = uri?.host.toLowerCase() ?? '';
-    if (!isGithub && host.isNotEmpty) {
-      final blockedUntil = _circuitBreakerHosts[host];
-      if (blockedUntil != null && DateTime.now().millisecondsSinceEpoch < blockedUntil) {
-        return wantMeta
-            ? jsonEncode({'statusCode': 500, 'code': 500, 'headers': {}, 'body': '', 'url': cleanUrl})
-            : '';
-      }
+    if (!isGithub && host.isNotEmpty && isHostBlocked(host)) {
+      return wantMeta
+          ? jsonEncode({'statusCode': 500, 'code': 500, 'headers': {}, 'body': '', 'url': cleanUrl})
+          : '';
     }
 
     if (Platform.isWindows || Platform.isLinux || Platform.isMacOS || Platform.isAndroid) {
-      final maxSec = isGithub
-          ? ((timeoutMs ?? 10000) / 1000).ceil().clamp(10, 25)
-          : ((timeoutMs ?? 10000) / 1000).ceil().clamp(10, 20);
-      final connSec = isGithub ? 8 : 6;
+      final maxSec = timeoutMs != null
+          ? (timeoutMs / 1000).ceil().clamp(2, 30)
+          : (isGithub ? 15 : 10);
+      final connSec = timeoutMs != null
+          ? (timeoutMs / 2000).ceil().clamp(2, 8)
+          : (isGithub ? 8 : 4);
 
       final List<String> baseCurlArgs = [
         '-sS', // 静默但保留关键错误输出到 stderr
@@ -258,6 +280,7 @@ class HikerNetworkBridge {
         '$maxSec',
         '--connect-timeout',
         '$connSec',
+        '--ignore-content-length', // 忽略残缺 Content-Length 触发的 exitCode 18 (CURLE_PARTIAL_FILE)
       ];
       if (Platform.isWindows) {
         baseCurlArgs.add('--ssl-no-revoke');
@@ -265,11 +288,16 @@ class HikerNetworkBridge {
 
       bool hasUa = false;
       bool hasCookie = false;
+      String? explicitCookie;
 
       reqHeaders.forEach((k, v) {
         final isUa = k.toLowerCase() == 'user-agent';
         if (isUa) hasUa = true;
-        if (k.toLowerCase() == 'cookie') hasCookie = true;
+        if (k.toLowerCase() == 'cookie') {
+          hasCookie = true;
+          explicitCookie = v?.toString();
+          return;
+        }
         final headerVal = isUa ? AppHttpClient.resolveUserAgent(v?.toString()) : v;
         baseCurlArgs.addAll(['-H', '$k: $headerVal']);
       });
@@ -288,16 +316,28 @@ class HikerNetworkBridge {
         }
       }
 
-      // 核心会话保持：自动按 Host 注入全局双向穿透 Cookie 共享池
-      if (!hasCookie && host.isNotEmpty) {
-        final activeCookie = HybridCookieBridge.instance.getMergedCookieForHost(
-          host,
-          ruleTitle: ruleTitle,
-          preloadedCookie: preloadedCookie,
-        );
+      // 核心会话保持：自动按 Host 注入全局双向穿透 Cookie 共享池（支持与规则显式 Cookie 增量补齐合并）
+      final String activeCookie = host.isNotEmpty
+          ? HybridCookieBridge.instance.getMergedCookieForHost(
+              host,
+              ruleTitle: ruleTitle,
+              preloadedCookie: preloadedCookie,
+            )
+          : (preloadedCookie ?? '');
+
+      final expCk = explicitCookie;
+      if (hasCookie && expCk != null && expCk.isNotEmpty) {
         if (activeCookie.isNotEmpty) {
-          baseCurlArgs.addAll(['-H', 'Cookie: $activeCookie']);
+          final augmentedCookie = HybridCookieBridge.mergeCookies(
+            activeCookie,
+            expCk,
+          );
+          baseCurlArgs.addAll(['-H', 'Cookie: $augmentedCookie']);
+        } else {
+          baseCurlArgs.addAll(['-H', 'Cookie: $expCk']);
         }
+      } else if (activeCookie.isNotEmpty) {
+        baseCurlArgs.addAll(['-H', 'Cookie: $activeCookie']);
       }
 
       if (!reqHeaders.containsKey('Accept') && !reqHeaders.containsKey('accept')) {
@@ -305,6 +345,9 @@ class HikerNetworkBridge {
       }
       if (!reqHeaders.containsKey('Accept-Language') && !reqHeaders.containsKey('accept-language')) {
         baseCurlArgs.addAll(['-H', 'Accept-Language: zh-CN,zh;q=0.9,en;q=0.8']);
+      }
+      if (!reqHeaders.containsKey('Connection') && !reqHeaders.containsKey('connection')) {
+        baseCurlArgs.addAll(['-H', 'Connection: close']);
       }
 
       if (reqMethod != 'GET' && reqMethod != 'HEAD') {
@@ -369,7 +412,11 @@ class HikerNetworkBridge {
           print('[HikerNetworkBridge] Process.runSync 崩溃: $procErr\n$procStack');
         }
 
-        if (res == null || res.exitCode != 0 || res.stdout.toString().trim().isEmpty) {
+        final stdoutStr = res?.stdout?.toString() ?? '';
+        final hasHttpHeader = stdoutStr.contains('\r\n\r\n') || stdoutStr.contains('\n\n');
+        final isExitOk = res != null && (res.exitCode == 0 || ((res.exitCode == 18 || res.exitCode == 28) && hasHttpHeader));
+
+        if (!isExitOk || stdoutStr.trim().isEmpty) {
           if (res != null) {
             print('[HikerNetworkBridge] curl 失败 exitCode: ${res.exitCode}, candidate: $candidate, stderr: ${res.stderr}');
           }
@@ -386,21 +433,17 @@ class HikerNetworkBridge {
           if (directRes != null && directRes.exitCode == 0 && directRes.stdout.toString().trim().isNotEmpty) {
             res = directRes;
             if (!isGithub && host.isNotEmpty) {
-              _hostFailureCounts[host] = 0;
+              resetHostFailure(host);
             }
           } else {
             final failCode = directRes != null && directRes.exitCode != 0 ? directRes.exitCode : (res?.exitCode ?? -1);
             if ((failCode == 28 || failCode == 6) && !isGithub && host.isNotEmpty) {
-              final curFail = (_hostFailureCounts[host] ?? 0) + 1;
-              _hostFailureCounts[host] = curFail;
-              if (curFail >= 2) {
-                _circuitBreakerHosts[host] = DateTime.now().millisecondsSinceEpoch + 15000;
-              }
+              recordHostFailure(host, 15000);
             }
           }
         } else {
           if (!isGithub && host.isNotEmpty) {
-            _hostFailureCounts[host] = 0;
+            resetHostFailure(host);
           }
         }
 
@@ -411,7 +454,7 @@ class HikerNetworkBridge {
              bodyStr.contains('<title>404: Not Found</title>') ||
              bodyStr.contains('403 Forbidden'));
 
-        if (res != null && res.exitCode == 0 && bodyStr.trim().isNotEmpty && !isHtmlError) {
+        if (isExitOk && stdoutStr.trim().isNotEmpty && !isHtmlError) {
           result = res;
           break;
         } else {
@@ -419,7 +462,10 @@ class HikerNetworkBridge {
         }
       }
 
-      if (result != null && result.exitCode == 0) {
+      final hasResultHttp = result != null && (result.stdout.toString().contains('\r\n\r\n') || result.stdout.toString().contains('\n\n'));
+      final isResultOk = result != null && (result.exitCode == 0 || ((result.exitCode == 18 || result.exitCode == 28) && hasResultHttp));
+
+      if (isResultOk) {
         final rawOutput = result.stdout.toString();
         final parsed = _parseCurlHttpResponse(rawOutput);
 

@@ -208,21 +208,13 @@ class HikerModuleLoader {
             global.module = module;
             global.exports = module.exports;
 
-            var hasExportsKeyword = /(?:^|[^A-Za-z0-9_.\\\$])(?:\\\$|module)\\s*\\.\\s*exports\\b/.test(code);
+            var wrapScript = "(function(module, exports, \$, require, setResult, setPreResult){\\n" + code + "\\n}).call(global, global.module, global.module.exports, global.\$, global.require, (typeof global.setResult === 'function' ? global.setResult : function(d){ global.d = d; }), (typeof global.setPreResult === 'function' ? global.setPreResult : function(d){ global.d_ = d; }));";
             var evaluatedRes;
             try {
-              if (hasExportsKeyword) {
-                evaluatedRes = eval.call(global, "(function(module, exports, \$){\\n" + code + "\\n}).call(global, global.module, global.module.exports, global.\$);");
-              } else {
-                evaluatedRes = eval.call(global, code);
-              }
+              evaluatedRes = eval.call(global, wrapScript);
             } catch(e) {
               try {
-                if (hasExportsKeyword) {
-                  evaluatedRes = eval.call(global, code);
-                } else {
-                  evaluatedRes = eval.call(global, "(function(module, exports, \$){\\n" + code + "\\n}).call(global, global.module, global.module.exports, global.\$);");
-                }
+                evaluatedRes = eval.call(global, code);
               } catch(e2) {
                 log((label || 'module') + ' eval error [' + cacheKey + ']: ' + (e2 && e2.stack ? (String(e2) + '\\n' + e2.stack) : String(e2)));
               }
@@ -293,12 +285,13 @@ class HikerModuleLoader {
                         try {
                           return original.apply(target, arguments);
                         } catch (execErr) {
-                          log('[Module Guard] Method ' + String(prop) + ' execution exception: ' + execErr);
+                          log('[Module Guard] Method ' + String(prop) + ' execution exception: ' + (execErr && execErr.stack ? (String(execErr) + '\\n' + execErr.stack) : String(execErr)));
                           if (typeof global.deleteItem === 'function') {
                             try { global.deleteItem('loading_'); } catch (_) {}
                           }
+                          var isPageRoot = (prop === 'home' || prop === 'search' || prop === 'latestvideo' || prop === 'findvideo' || prop === 'cate' || prop === 'microvod' || prop === 'music' || prop === 'live' || prop === 'update' || prop === 'novelerji' || prop === 'rule' || prop === 'lazyRule' || prop === 'detail' || prop === 'recommend' || prop === 'videoerji');
                           var fallbackItems = (target.d && Array.isArray(target.d)) ? target.d : [];
-                          if (typeof global.setResult === 'function') {
+                          if (isPageRoot && typeof global.setResult === 'function') {
                             try { global.setResult(fallbackItems); } catch (_) {}
                           }
                           return fallbackItems;
@@ -325,6 +318,54 @@ class HikerModuleLoader {
 
             \$.exports = prevExports;
             \$.importParam = prevImportParam;
+            if (res && typeof res === 'object' && typeof res.show === 'function' && (cacheKey.indexOf('x5ui') !== -1 || typeof res.sdata === 'object')) {
+              var _origShow = res.show;
+              res.show = function(arr, data, cfg, extras) {
+                try {
+                  if (Array.isArray(data) && data.length > 0 && Array.isArray(arr)) {
+                    var cfgUrl = (cfg && cfg.url) ? String(cfg.url) : '';
+                    var slides = data.map(function(it) {
+                      var tUrl = it.url || '';
+                      if (cfgUrl) {
+                        tUrl = cfgUrl.indexOf('{url}') !== -1 ? cfgUrl.replace('{url}', tUrl) : (cfgUrl + tUrl);
+                      }
+                      return {
+                        title: it.title || '',
+                        img: it.img || it.pic || it.imageUrl || '',
+                        url: tUrl,
+                        desc: it.desc || '',
+                        col_type: 'banner_carousel'
+                      };
+                    });
+                    if (slides.length > 0) {
+                      arr.push({
+                        title: slides[0].title,
+                        img: slides[0].img,
+                        url: slides[0].url,
+                        desc: slides[0].desc,
+                        col_type: 'banner_carousel',
+                        extra: {
+                          slides: slides,
+                          cls: 'elelist',
+                          id: 'x5_db_poster'
+                        }
+                      });
+                      if (typeof putVar === 'function') {
+                        try { putVar('slide_data', data); } catch (_) {}
+                        try { putVar('slide_cfg', cfg || {}); } catch (_) {}
+                      }
+                      return;
+                    }
+                  }
+                } catch(showErr) {
+                  log('[Module Guard] Native Carousel bridge error: ' + showErr);
+                }
+                if (typeof _origShow === 'function') {
+                  return _origShow.apply(this, arguments);
+                }
+              };
+            }
+
             global.__moduleCache[cacheKey] = res;
 
             if (res && typeof res === 'object') {

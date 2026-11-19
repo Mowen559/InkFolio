@@ -139,6 +139,39 @@ class SandboxRuntimeShims {
       if (typeof global.btoa !== 'function') global.btoa = _b64Encode;
       if (typeof global.atob !== 'function') global.atob = _b64Decode;
 
+      // 2.5 官方 window0 兼容对象 (挂载 btoa, atob, location 与 Proxy 全局兜底)
+      var _window0 = {
+        btoa: function(s) { return typeof global.btoa === 'function' ? global.btoa(s) : _b64Encode(s); },
+        atob: function(s) { return typeof global.atob === 'function' ? global.atob(s) : _b64Decode(s); },
+        get location() {
+          return {
+            href: String((typeof MY_URL !== 'undefined' ? MY_URL : '') || ''),
+            pathname: '',
+            search: '',
+            hash: '',
+            host: '',
+            hostname: ''
+          };
+        },
+        document: {
+          cookie: '',
+          title: ''
+        }
+      };
+      if (typeof Proxy !== 'undefined') {
+        _window0 = new Proxy(_window0, {
+          get: function(target, prop) {
+            if (prop in target) return target[prop];
+            if (typeof global !== 'undefined' && prop in global) return global[prop];
+            if (typeof window !== 'undefined' && prop in window) return window[prop];
+            return undefined;
+          }
+        });
+      }
+      global.window0 = _window0;
+      if (typeof window !== 'undefined') window.window0 = _window0;
+      if (typeof globalThis !== 'undefined') globalThis.window0 = _window0;
+
       global.urlEncode = function(s) { return encodeURIComponent(String(s || '')); };
       global.urlDecode = function(s) {
         try { return decodeURIComponent(String(s || '')); } catch (_) { return String(s || ''); }

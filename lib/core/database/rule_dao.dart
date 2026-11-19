@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'package:flutter/foundation.dart';
 import 'package:sqflite/sqflite.dart';
 import '../../domain/models/rule.dart';
 import '../../domain/models/rule_source.dart';
@@ -99,7 +100,7 @@ class RuleDao {
     final map = rule.toMap();
     map['create_time'] = DateTime.now().millisecondsSinceEpoch;
 
-    final columns = await db.rawQuery("PRAGMA table_info('hk_rules')");
+    final columns = await db.rawQuery('PRAGMA table_info(hk_rules)');
     final colNames =
         columns.map((c) => c['name']?.toString()).whereType<String>().toSet();
     final cleanMap = <String, dynamic>{};
@@ -294,17 +295,41 @@ class RuleDao {
     String ruleTitle,
     String itemsJson,
   ) async {
-    final db = await _getDb();
-    await db.insert(
-      'hk_rule_cache',
-      {
-        'cache_key': cacheKey,
-        'rule_title': ruleTitle,
-        'items_json': itemsJson,
-        'updated_at': DateTime.now().millisecondsSinceEpoch,
-      },
-      conflictAlgorithm: ConflictAlgorithm.replace,
-    );
+    try {
+      final db = await _getDb();
+      await db.insert(
+        'hk_rule_cache',
+        {
+          'cache_key': cacheKey,
+          'rule_title': ruleTitle,
+          'items_json': itemsJson,
+          'updated_at': DateTime.now().millisecondsSinceEpoch,
+        },
+        conflictAlgorithm: ConflictAlgorithm.replace,
+      );
+    } catch (_) {
+      try {
+        final db = await _getDb();
+        await db.execute('''
+          CREATE TABLE IF NOT EXISTS hk_rule_cache (
+            cache_key TEXT PRIMARY KEY,
+            rule_title TEXT NOT NULL,
+            items_json TEXT NOT NULL,
+            updated_at INTEGER NOT NULL
+          )
+        ''');
+        await db.insert(
+          'hk_rule_cache',
+          {
+            'cache_key': cacheKey,
+            'rule_title': ruleTitle,
+            'items_json': itemsJson,
+            'updated_at': DateTime.now().millisecondsSinceEpoch,
+          },
+          conflictAlgorithm: ConflictAlgorithm.replace,
+        );
+      } catch (_) {}
+    }
   }
 
   Future<Map<String, dynamic>?> getRuleCache(String cacheKey) async {

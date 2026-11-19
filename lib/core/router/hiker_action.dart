@@ -135,6 +135,7 @@ class HikerActionDispatcher {
     void Function(bool refresh)? onBack,
     String? currentUrl,
     String? currentHtml,
+    List<RuleItem>? currentItems,
   }) async {
     final rawUrl = (item.url ?? '').trim();
     if (_isNoOpEmptyUrl(rawUrl)) return;
@@ -161,6 +162,7 @@ class HikerActionDispatcher {
           onBack: onBack,
           currentUrl: currentUrl,
           currentHtml: currentHtml,
+          currentItems: currentItems,
         );
       }
       return;
@@ -183,6 +185,7 @@ class HikerActionDispatcher {
       onBack: onBack,
       currentUrl: currentUrl,
       currentHtml: currentHtml,
+      currentItems: currentItems,
     );
   }
 
@@ -206,6 +209,7 @@ class HikerActionDispatcher {
     void Function(bool refresh)? onBack,
     String? currentUrl,
     String? currentHtml,
+    List<RuleItem>? currentItems,
   }) async {
     final rawUrl = (item.url ?? '').trim();
     if (_isNoOpEmptyUrl(rawUrl)) return;
@@ -264,6 +268,7 @@ class HikerActionDispatcher {
         onBack: onBack,
         currentUrl: currentUrl ?? rule.url,
         currentHtml: currentHtml,
+        currentItems: currentItems,
       );
       return;
     }
@@ -298,6 +303,7 @@ class HikerActionDispatcher {
         onBack: onBack,
         currentUrl: currentUrl ?? rule.url,
         currentHtml: currentHtml,
+        currentItems: currentItems,
       );
       return;
     }
@@ -363,6 +369,7 @@ class HikerActionDispatcher {
     void Function(bool refresh)? onBack,
     String? currentUrl,
     String? currentHtml,
+    List<RuleItem>? currentItems,
   }) async {
     final cleanTargetUrl = action.targetUrl;
     final inlineRule = action.inlineRule;
@@ -380,7 +387,7 @@ class HikerActionDispatcher {
         cleanTargetUrl.contains('/show/') ||
         cleanTargetUrl.contains('/bangumi/') ||
         item.extra['isDetail'] == true ||
-        (inlineRule != null && inlineRule.trim().isNotEmpty);
+        inlineRule.trim().isNotEmpty;
 
     if (isMovieType || looksLikeDetailUrl) {
       if (onForwardDetail != null) {
@@ -448,6 +455,7 @@ class HikerActionDispatcher {
     void Function(bool refresh)? onBack,
     required String currentUrl,
     String? currentHtml,
+    List<RuleItem>? currentItems,
   }) async {
     // 0. @rule= 动态二级子页面协议 (海阔规范核心：创建并导航进入独立二级详情或子页面)
     if (action.marker == 'rule') {
@@ -471,6 +479,7 @@ class HikerActionDispatcher {
         onForwardDetail: onForwardDetail,
         currentUrl: currentUrl,
         currentHtml: currentHtml,
+        currentItems: currentItems,
       );
       return;
     }
@@ -520,6 +529,7 @@ class HikerActionDispatcher {
           onForwardSubpage: onForwardSubpage,
           onForwardDetail: onForwardDetail,
           onBack: onBack,
+          currentItems: currentItems,
         );
       }
       return;
@@ -567,6 +577,7 @@ class HikerActionDispatcher {
             onForwardSubpage: onForwardSubpage,
             onForwardDetail: onForwardDetail,
             onBack: onBack,
+            currentItems: currentItems,
           );
         }
       }
@@ -603,6 +614,7 @@ class HikerActionDispatcher {
           onForwardSubpage: onForwardSubpage,
           onForwardDetail: onForwardDetail,
           onBack: onBack,
+          currentItems: currentItems,
         );
       }
       return;
@@ -685,6 +697,7 @@ class HikerActionDispatcher {
       onForwardSubpage: onForwardSubpage,
       onForwardDetail: onForwardDetail,
       onBack: onBack,
+      currentItems: currentItems,
     );
   }
 
@@ -710,6 +723,7 @@ class HikerActionDispatcher {
     Future<void> Function(RuleItem item, String targetUrl, {String? inlineRule})?
         onForwardDetail,
     void Function(bool refresh)? onBack,
+    List<RuleItem>? currentItems,
   }) async {
     // 弹出轻量 Loading 状态指示 (如果带有 #noLoading# 则静默执行)
     final showLoading = !item.url.toString().contains('#noLoading#');
@@ -774,6 +788,7 @@ class HikerActionDispatcher {
           ...extractPageParams(null, currentUrl),
           ...extractPageParams(item, null),
         },
+        initialItems: currentItems,
       );
 
       jsResult = await engine.executeCode('js:$code', fromAction: true);
@@ -822,6 +837,7 @@ class HikerActionDispatcher {
                 onForwardDetail: onForwardDetail,
                 currentUrl: currentUrl,
                 currentHtml: currentHtml,
+                currentItems: currentItems,
               );
             }
             return;
@@ -880,6 +896,7 @@ class HikerActionDispatcher {
                 onForwardDetail: onForwardDetail,
                 currentUrl: currentUrl,
                 currentHtml: currentHtml,
+                currentItems: currentItems,
               );
             }
             return;

@@ -45,12 +45,13 @@ class _RulesManagerPageState extends State<RulesManagerPage> {
   Future<void> _loadRules() async {
     setState(() => _isLoading = true);
     final rules = await AppDatabase.instance.getAllRules();
+    final mainRules = rules.where((r) => r.type != 'rule_interface' && r.type != 'sub_rule').toList();
     final activeId = await AppDatabase.instance.getActiveRuleId();
     final groups = await AppDatabase.instance.getAllRuleGroups();
     if (!mounted) return;
     setState(() {
-      _rules = rules;
-      _activeRuleId = activeId ?? (rules.isNotEmpty ? rules.first.id : null);
+      _rules = mainRules;
+      _activeRuleId = activeId ?? (mainRules.isNotEmpty ? mainRules.first.id : null);
       _availableGroups = groups;
       if (_selectedGroup != '全部' && !groups.contains(_selectedGroup)) {
         _selectedGroup = '全部';
@@ -652,10 +653,10 @@ class _RulesManagerPageState extends State<RulesManagerPage> {
             tooltip: '管理分组',
             onPressed: _showGroupManagementDialog,
           ),
-          TextButton.icon(
+          IconButton(
+            icon: const Icon(Icons.cloud_download_outlined),
+            tooltip: '规则仓库',
             onPressed: _openRuleRepo,
-            icon: const Icon(Icons.cloud_download_outlined, size: 18),
-            label: const Text('规则仓库'),
           ),
           IconButton(
             icon: const Icon(Icons.add),

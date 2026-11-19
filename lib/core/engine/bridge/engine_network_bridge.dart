@@ -14,19 +14,60 @@ import 'js_code_sanitizer.dart';
 class EngineNetworkBridge {
   EngineNetworkBridge._();
 
-  /// 检查响应正文是否包含 WAF 拦截或滑块人机验证特征
+  /// 检查响应正文是否包含真实的 WAF 交互式人机验证或盾挑战特征（彻底杜绝 403/404/502 等纯错误页假阳性）
   static bool isCaptchaOrWafResponse(String? text) {
     if (text == null || text.isEmpty) return false;
     final lower = text.toLowerCase();
-    return lower.contains('cloudflare') ||
+
+    // 1. 明确的交互式人机验证/滑块/Turnstile 强特征（具备真实质询组件，最高优先级判定）
+    final hasInteractiveChallenge = lower.contains('cf-turnstile') ||
+        lower.contains('challenge-platform') ||
+        lower.contains('challenges.cloudflare.com') ||
+        lower.contains('cf-challenge-running') ||
         lower.contains('challenge-running') ||
-        lower.contains('ray id:') ||
-        lower.contains('waf-block') ||
-        lower.contains('人机验证') ||
+        lower.contains('cf-chl-widget') ||
+        lower.contains('cf_chl_') ||
+        lower.contains('cf-browser-verification') ||
+        lower.contains('checking your browser') ||
+        lower.contains('verify you are human') ||
+        lower.contains('just a moment...') ||
         lower.contains('滑块验证') ||
-        lower.contains('安全验证') ||
+        lower.contains('滑动验证') ||
+        lower.contains('拖动滑块') ||
+        lower.contains('人机验证') ||
+        lower.contains('waf-block') ||
+        lower.contains('waf_verify') ||
         lower.contains('shield.html') ||
-        lower.contains('cf-chl-widget');
+        lower.contains('captcha.php?type=') ||
+        lower.contains('mac_verify');
+
+    if (hasInteractiveChallenge) {
+      return true;
+    }
+
+    // 2. 前置排除明确的纯 HTTP 错误页（404 Not Found / 403 Forbidden / 502 / 521 等基础设施阻断）
+    final isPureErrorPage = lower.contains('404 not found') ||
+        lower.contains('404 - not found') ||
+        lower.contains('page not found') ||
+        lower.contains('<h1>404</h1>') ||
+        lower.contains('<title>404</title>') ||
+        lower.contains('403 forbidden') ||
+        lower.contains('<h1>403</h1>') ||
+        lower.contains('<title>403</title>') ||
+        lower.contains('502 bad gateway') ||
+        lower.contains('503 service unavailable') ||
+        lower.contains('521 web server is down') ||
+        lower.contains('522 connection timed out') ||
+        lower.contains('524 a timeout occurred');
+
+    if (isPureErrorPage) {
+      return false;
+    }
+
+    // 3. 弱特征兜底（仅在非纯错误页且具备安全验证意图时命中，严禁单一匹配 cloudflare / ray id）
+    return lower.contains('安全验证') ||
+        lower.contains('访问此数据需要输入验证码') ||
+        lower.contains('系统安全检测');
   }
 
   /// 注册网络相关 Native 通道
@@ -70,6 +111,8 @@ class EngineNetworkBridge {
         final reqHeaders = map['headers'] is Map ? Map<String, dynamic>.from(map['headers']) : null;
         final timeoutMs = (map['timeout'] is num) ? (map['timeout'] as num).toInt() : null;
         final withHeaders = map['withHeaders'] == true;
+        final withStatusCode = map['withStatusCode'] == true;
+        final onlyHeaders = map['onlyHeaders'] == true;
         final followRedirects = map['redirect'] != false;
         final toHex = map['toHex'] == true;
         final fallbackUa = currentRule.ua != null && currentRule.ua!.isNotEmpty
@@ -82,12 +125,17 @@ class EngineNetworkBridge {
         if (httpFetchSync != null) {
           // 全端优先走纯 Dart 零 curl 宿主通道（彻底根治 Android 不同机型缺失 curl / SELinux 拦截）
           resp = httpFetchSync({
+            'url': rawUrl,
             'rawUrl': rawUrl,
             'method': map['method']?.toString(),
             'headers': reqHeaders,
             'body': map['body'],
+            'timeout': timeoutMs,
             'timeoutMs': timeoutMs,
             'withHeaders': withHeaders,
+            'withStatusCode': withStatusCode,
+            'onlyHeaders': onlyHeaders,
+            'redirect': followRedirects,
             'followRedirects': followRedirects,
             'toHex': toHex,
             'fallbackUa': fallbackUa,
@@ -109,6 +157,10 @@ class EngineNetworkBridge {
             body: map['body'],
             timeoutMs: timeoutMs,
             withHeaders: withHeaders,
+            withStatusCode: withStatusCode,
+            onlyHeaders: onlyHeaders,
+            redirect: followRedirects,
+            toHex: toHex,
             fallbackUa: fallbackUa,
             ruleTitle: currentRule.title,
             cookieJarDirectory: ruleFilesDirectory,
@@ -190,15 +242,23 @@ class EngineNetworkBridge {
             final followRedirects = opts['redirect'] != false;
             final toHex = opts['toHex'] == true;
 
+            final withStatusCode = opts['withStatusCode'] == true;
+            final onlyHeaders = opts['onlyHeaders'] == true;
+
             String resp = '';
             if (httpFetchSync != null) {
               resp = httpFetchSync({
+                'url': u,
                 'rawUrl': u,
                 'method': opts['method']?.toString(),
                 'headers': reqHeaders,
                 'body': opts['body'],
+                'timeout': timeoutMs,
                 'timeoutMs': timeoutMs,
                 'withHeaders': withHeaders,
+                'withStatusCode': withStatusCode,
+                'onlyHeaders': onlyHeaders,
+                'redirect': followRedirects,
                 'followRedirects': followRedirects,
                 'toHex': toHex,
                 'fallbackUa': fallbackUa,

@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import '../database/app_database.dart';
 import '../../domain/models/rule.dart';
 import 'rule_import_service.dart';
+import 'rule_subcommand_importer.dart';
 
 /// 市场规则条目实体
 class MarketRuleItem {
@@ -270,6 +271,22 @@ class MarketService {
       }
 
       final jsonMap = Map<String, dynamic>.from(rawData);
+
+      // 特殊拦截：若为子接口扩展口令 (@import= 规则接口，如云简搜索引擎等)，转交子命令导入器绑定到母体，绝不作为独立规则插入 hk_rules
+      final isInterface = jsonMap['type'] == 'rule_interface' ||
+          jsonMap.containsKey('targetRule') ||
+          (jsonMap['fullText'] != null && jsonMap['fullText'].toString().contains('@import='));
+      if (isInterface) {
+        final fullText = jsonMap['fullText']?.toString() ?? jsonMap['rawInput']?.toString() ?? '';
+        if (fullText.isNotEmpty) {
+          final outcome = await RuleSubcommandImporter.importRuleInterfaceCommand(fullText);
+          if (outcome.success && outcome.affectedMother != null) {
+            RuleImportService.changeNotifier.notifyRuleChanged();
+            return outcome.affectedMother!;
+          }
+        }
+      }
+
       // 补全/对齐元信息
       jsonMap['title'] ??= item.title;
       jsonMap['author'] ??= item.author;

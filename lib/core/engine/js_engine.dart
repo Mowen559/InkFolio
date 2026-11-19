@@ -206,6 +206,7 @@ class HikerJsEngine {
     Map<String, dynamic>? initialPageParams,
     String myType = 'home',
     Map<String, String>? initialVariables,
+    List<RuleItem>? initialItems,
   }) async {
     if (initialVariables == null) {
       unawaited(RuleKeyVaultService.instance.syncVault());
@@ -376,6 +377,26 @@ class HikerJsEngine {
 
     // Step 4: 执行 preRule
     await executePreRule();
+
+    // Step 5: 若存在外部传入的初始页面条目上下文，注入 global.__HK_ITEMS__ 与 global.d
+    if (initialItems != null && initialItems.isNotEmpty) {
+      try {
+        final itemsJson = JsCodeSanitizer.sanitizeJsonForJs(
+          jsonEncode(initialItems.map((e) => e.toJson()).toList()),
+        );
+        jsRuntime.evaluate('''
+          try {
+            var __injectedItems = $itemsJson;
+            global.__HK_ITEMS__ = __injectedItems;
+            if (!Array.isArray(global.d) || global.d.length === 0) {
+              global.d = __injectedItems.slice();
+            }
+          } catch (_) {}
+        ''');
+      } catch (e) {
+        debugPrint('[HikerJsEngine] 注入初始条目上下文失败: $e');
+      }
+    }
   }
 
   void _registerCommunicationChannels() {
@@ -636,6 +657,8 @@ class HikerJsEngine {
 
     _clearModuleCaches();
     code = JsCodeSanitizer.healParameterRedefinitions(code);
+    code = JsCodeSanitizer.sanitizeCodeBeforeEval(code);
+    if (code.isEmpty) return [];
 
     final bool hasTopReturn = JsCodeSanitizer.hasTopLevelReturn(code);
     final String evalExpr = hasTopReturn

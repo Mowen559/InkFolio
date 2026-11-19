@@ -169,6 +169,22 @@ class HomeFrameRouter {
     );
   }
 
+  /// 原地刷新规则内搜索结果栈帧
+  Future<void> refreshSearchFrame(PageFrame frame) async {
+    final rule = currentRule;
+    if (rule == null) return;
+    final kw = frame.searchKeyword ?? '';
+    if (kw.isEmpty) return;
+
+    await _runFrameEngine(
+      targetFrame: frame,
+      targetUrl: frame.targetUrl,
+      pageParams: frame.pageParams,
+      codeResolver: (engine) => _resolveSearchCode(engine, rule, frame.targetUrl),
+      onEmptyCodeFallback: () => throw Exception('搜索未配置执行脚本'),
+    );
+  }
+
   /// 转发至规则内搜索
   Future<void> forwardToSearch(String keyword) async {
     final kw = keyword.trim();
@@ -208,11 +224,14 @@ class HomeFrameRouter {
 
     final engine = HikerIsolateRunner(rule: rule);
     try {
-      String searchUrl = (rule.searchUrl ?? '').replaceAll('**', Uri.encodeComponent(kw));
+      String searchUrl = (rule.searchUrl ?? '').trim();
+      if (searchUrl.contains('**')) {
+        searchUrl = searchUrl.replaceAll('**', Uri.encodeComponent(kw));
+      }
       if (searchUrl.contains('fypage')) {
         searchUrl = searchUrl.replaceAll('fypage', '1');
       }
-      if (!searchUrl.startsWith('http') && !searchUrl.startsWith('hiker://page/')) {
+      if (searchUrl.isEmpty) {
         searchUrl = rule.url;
       }
       await engine.initSandbox(
@@ -305,6 +324,8 @@ class HomeFrameRouter {
           refreshSubpageFrame(top);
         } else if (top.entry == 'detail') {
           refreshDetailFrame(top);
+        } else if (top.entry == 'search') {
+          refreshSearchFrame(top);
         }
       }
     };

@@ -167,6 +167,9 @@ class HikerShimBridge {
             global.CryptoJS = CryptoJS;
             window.CryptoJS = CryptoJS;
           }
+          if (typeof global.window0 !== 'undefined') {
+            window.window0 = global.window0;
+          }
         })();
       ''');
 

@@ -101,18 +101,22 @@ class SearchEngineController {
     final engine = HikerIsolateRunner(rule: rule, timeout: const Duration(seconds: 40));
     _activeSearches.add(engine);
     try {
-      String searchUrl = rule.searchUrl ?? 'hiker://empty';
+      String searchUrl = (rule.searchUrl ?? '').trim();
       if (searchUrl.contains('**')) {
-        searchUrl = searchUrl.replaceAll('**', keyword);
-      } else if (searchUrl.contains('fypage')) {
+        searchUrl = searchUrl.replaceAll('**', Uri.encodeComponent(keyword));
+      }
+      if (searchUrl.contains('fypage')) {
         searchUrl = searchUrl.replaceAll('fypage', '1');
+      }
+      if (searchUrl.isEmpty) {
+        searchUrl = rule.url;
       }
 
       await engine.initSandbox(
         currentUrl: searchUrl,
         page: 1,
         keyword: keyword,
-        input: searchUrl,
+        input: keyword,
         myType: 'search',
       );
 

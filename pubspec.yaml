@@ -1,7 +1,7 @@
 name: deepcloud_mobile
 description: "A universal cross-platform mobile client for DeepCloud HikerView ecosystem powered by Flutter."
 publish_to: "none"
-version: 1.0.0+1
+version: 1.0.2+3
 
 environment:
   sdk: ">=3.0.0 <4.0.0"
@@ -54,6 +54,12 @@ dependencies:
   # 移动端全功能内嵌浏览器与无头嗅探过盾内核
   flutter_inappwebview: ^6.1.5
   fast_gbk: ^1.0.0
+
+  # 系统软硬件设备信息与浏览器直链调用
+  package_info_plus: ^9.0.1
+  device_info_plus: ^11.3.0
+  url_launcher: ^6.3.1
+  file_picker: ^11.0.3
 
 dev_dependencies:
   flutter_test:

@@ -81,6 +81,13 @@ void main() async {
     debugPrint('MediaKit.ensureInitialized failed: $e\n$stack');
   }
 
+  // 1.5 确保核心 SQLite 数据库预热完成，彻底杜绝首帧多 Widget 并发访问触发 SQLITE_MISUSE (21)
+  try {
+    await AppDatabase.instance.database;
+  } catch (e) {
+    debugPrint('AppDatabase early init error: $e');
+  }
+
   // 零等待瞬间拉起 UI 首帧，确保窗口瞬间在屏幕上呈现
   runApp(const DeepCloudMobileApp());
 

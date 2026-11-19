@@ -10,7 +10,28 @@ class HikerJsShims {
   static String getCookieAndFetchEnvelopeShim() {
     return r'''
     (function(global) {
-      // 0. 字符串链式调用防崩垫片
+      // 0. 基础原型链防崩垫片与容错增强
+      (function() {
+        var _origKeys = Object.keys;
+        Object.keys = function(o) {
+          if (o === null || o === undefined) return [];
+          return _origKeys.call(Object, o);
+        };
+        if (Object.entries) {
+          var _origEntries = Object.entries;
+          Object.entries = function(o) {
+            if (o === null || o === undefined) return [];
+            return _origEntries.call(Object, o);
+          };
+        }
+        if (Object.values) {
+          var _origValues = Object.values;
+          Object.values = function(o) {
+            if (o === null || o === undefined) return [];
+            return _origValues.call(Object, o);
+          };
+        }
+      })();
       if (!String.prototype.then) {
         String.prototype.then = function(onResolve) {
           return typeof onResolve === 'function' ? onResolve(this.toString()) : this;
@@ -670,14 +691,18 @@ class HikerJsShims {
       global._findItem = function(id) {
         var targetId = String(id != null ? id : '');
         var list = (Array.isArray(global.d) ? global.d : (global.__HK_ITEMS__ && Array.isArray(global.__HK_ITEMS__) ? global.__HK_ITEMS__ : null));
-        if (!list) return null;
-        for (var i = 0; i < list.length; i++) {
-          var it = list[i];
-          if (it && (String(it.id) === targetId || (it.extra && String(it.extra.id) === targetId))) {
-            return it;
+        if (list) {
+          for (var i = 0; i < list.length; i++) {
+            var it = list[i];
+            if (it && (String(it.id) === targetId || (it.extra && String(it.extra.id) === targetId))) {
+              if (it && (!it.extra || typeof it.extra !== 'object')) {
+                it.extra = {};
+              }
+              return it;
+            }
           }
         }
-        return null;
+        return { id: targetId, title: '', url: '', extra: {} };
       };
       global._findItemsByCls = function(cls) {
         var targetCls = String(cls != null ? cls : '');

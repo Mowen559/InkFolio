@@ -10,6 +10,9 @@ import 'sync/cloud_auth_subpage.dart';
 import 'sync/lan_sync_subpage.dart';
 import 'sync/rule_sources_subpage.dart';
 import 'sync/webdav_subpage.dart';
+import 'sync/app_info_dialog.dart';
+import 'sync/feedback_dialog.dart';
+import '../../core/device/app_device_info_service.dart';
 
 /// 全端协同与数据同步总览 (四行分级导航)
 class SyncPage extends StatefulWidget {
@@ -22,6 +25,7 @@ class SyncPage extends StatefulWidget {
 class _SyncPageState extends State<SyncPage> {
   int _ruleSourceCount = 0;
   String? _activeRuleSourceName;
+  AppDeviceInfo? _deviceInfo;
 
   @override
   void initState() {
@@ -56,10 +60,12 @@ class _SyncPageState extends State<SyncPage> {
     try {
       final sources = await AppDatabase.instance.getRuleSources();
       final active = await AppDatabase.instance.getActiveRuleSource();
+      final dev = await AppDeviceInfoService.instance.getDeviceInfo();
       if (mounted) {
         setState(() {
           _ruleSourceCount = sources.length;
           _activeRuleSourceName = active?.name;
+          _deviceInfo = dev;
         });
       }
     } catch (_) {}
@@ -90,6 +96,12 @@ class _SyncPageState extends State<SyncPage> {
         _buildSectionHeader(theme, '界面与浏览偏好', isTv: isTv),
         SizedBox(height: isTv ? 12 : 10),
         _buildHideSearchInputTile(theme, isDark),
+        SizedBox(height: isTv ? 24 : 20),
+        _buildSectionHeader(theme, '关于与支持', isTv: isTv),
+        SizedBox(height: isTv ? 12 : 10),
+        _buildAppInfoTile(theme, isDark),
+        SizedBox(height: isTv ? 14 : 12),
+        _buildFeedbackTile(theme, isDark),
         SizedBox(height: isTv ? 32 : 24),
       ],
     );
@@ -260,7 +272,8 @@ class _SyncPageState extends State<SyncPage> {
     required String subtitle,
     required String badgeText,
     required Color badgeColor,
-    required Widget targetPage,
+    Widget? targetPage,
+    VoidCallback? onTap,
   }) {
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
@@ -270,11 +283,15 @@ class _SyncPageState extends State<SyncPage> {
       borderRadius: BorderRadius.circular(14),
       scaleMultiplier: isTv ? 1.03 : 1.01,
       onTap: () async {
-        await Navigator.push(
-          context,
-          MaterialPageRoute(builder: (_) => targetPage),
-        );
-        _refreshState();
+        if (onTap != null) {
+          onTap();
+        } else if (targetPage != null) {
+          await Navigator.push(
+            context,
+            MaterialPageRoute(builder: (_) => targetPage),
+          );
+          _refreshState();
+        }
       },
       builder: (context, isFocused) {
         // 高对比度视觉反馈：获焦时明显区分背景色与边框色
@@ -454,6 +471,37 @@ class _SyncPageState extends State<SyncPage> {
       badgeText: isRunning ? '运行中' : '未启动',
       badgeColor: isRunning ? Colors.teal : Colors.grey,
       targetPage: const LanSyncSubpage(),
+    );
+  }
+
+  Widget _buildAppInfoTile(ThemeData theme, bool isDark) {
+    final version = _deviceInfo?.clientVersion ?? 'v1.0.0';
+    final subtitle = _deviceInfo != null
+        ? '${_deviceInfo!.osName} ${_deviceInfo!.osVersion} · ${_deviceInfo!.deviceBrand} ${_deviceInfo!.deviceModel}'
+        : '点击查看当前应用版本、运行环境与手机品牌型号';
+
+    return _buildNavTile(
+      context: context,
+      icon: Icons.info_outline,
+      iconColor: Colors.blueAccent,
+      title: '应用与设备信息',
+      subtitle: subtitle,
+      badgeText: version,
+      badgeColor: Colors.blueAccent,
+      onTap: () => AppInfoDialog.show(context),
+    );
+  }
+
+  Widget _buildFeedbackTile(ThemeData theme, bool isDark) {
+    return _buildNavTile(
+      context: context,
+      icon: Icons.feedback_outlined,
+      iconColor: Colors.pinkAccent,
+      title: '问题反馈与建议',
+      subtitle: '对齐发版仓库，提交缺陷工单与功能需求',
+      badgeText: '官方工单',
+      badgeColor: Colors.pinkAccent,
+      onTap: () => FeedbackDialog.show(context),
     );
   }
 }

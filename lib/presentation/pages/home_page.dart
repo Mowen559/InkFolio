@@ -7,6 +7,7 @@ import 'package:flutter_staggered_grid_view/flutter_staggered_grid_view.dart';
 import 'package:flutter_spinkit/flutter_spinkit.dart';
 import '../../domain/models/rule.dart';
 import '../../domain/models/rule_item.dart';
+import '../../domain/models/rule_item_filter.dart';
 import '../../domain/models/col_type.dart';
 import '../../domain/models/page_frame.dart';
 import '../../core/engine/js_engine.dart';
@@ -20,7 +21,7 @@ import '../../core/router/hiker_media_router.dart';
 import '../components/col_type_resolver.dart';
 import '../components/adaptive_scaffold.dart';
 import '../components/filter_bar.dart';
-import '../components/hiker_accordion_sidebar.dart';
+import 'home/home_minus_one_drawer.dart';
 import '../components/hiker_item_context_menu.dart';
 import '../components/hiker_rich_text.dart';
 import '../components/hiker_banner_carousel.dart';
@@ -601,11 +602,17 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
       final isTransientNotice = currentSnapshot.any((it) => it.title.contains('秒后继续') || it.url == 'toast://请认真阅读以上内容' || it.title.contains('规则执行异常'));
       if (currentSnapshot.isNotEmpty && !isTransientNotice) {
         final itemsJson = jsonEncode(currentSnapshot.map((e) => e.toJson()).toList());
-        await AppDatabase.instance.saveRuleCache(
-          cacheKey,
-          targetRule.title,
-          itemsJson,
-        );
+        unawaited(() async {
+          try {
+            await AppDatabase.instance.saveRuleCache(
+              cacheKey,
+              targetRule.title,
+              itemsJson,
+            );
+          } catch (cacheErr) {
+            debugPrint('[HomePage] 写入 L1 缓存异常 (静默降级，不阻断主链路): $cacheErr');
+          }
+        }());
       }
 
       // 方案 1：透明安全过盾自愈（若遇到 WAF 盾或人机验证码，自动唤起过盾半屏浮层，过盾后秒关并自动重发刷新）
@@ -763,6 +770,7 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
         },
         onPlayVideo: (v, t) => _handlePlayMedia(v, t),
         currentUrl: currentTargetUrl,
+        currentItems: _pageStack.last.items,
       );
 
       final nextEngine = HikerIsolateRunner(rule: _currentRule!);
@@ -1395,9 +1403,80 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
       } else if (top.entry == 'detail') {
         _refreshDetailFrame(top);
         return;
+      } else if (top.entry == 'search' && (top.searchKeyword ?? '').isNotEmpty) {
+        _refreshSearchFrame(top);
+        return;
       }
     }
     _executeCurrentRule(filter: _selectedFilterValue, forceRefresh: true);
+  }
+
+  /// 原地刷新规则内搜索结果栈帧
+  Future<void> _refreshSearchFrame(PageFrame frame) async {
+    if (_currentRule == null) return;
+    final kw = frame.searchKeyword ?? '';
+    if (kw.isEmpty) return;
+
+    setState(() {
+      _isLoading = true;
+      _errorMessage = null;
+    });
+
+    final engine = HikerIsolateRunner(rule: _currentRule!);
+    try {
+      String searchUrl = (_currentRule!.searchUrl ?? '').trim();
+      if (searchUrl.contains('**')) {
+        searchUrl = searchUrl.replaceAll('**', Uri.encodeComponent(kw));
+      }
+      if (searchUrl.contains('fypage')) {
+        searchUrl = searchUrl.replaceAll('fypage', '1');
+      }
+      if (searchUrl.isEmpty) {
+        searchUrl = _currentRule!.url;
+      }
+      await engine.initSandbox(
+        currentUrl: searchUrl,
+        page: 1,
+        input: kw,
+        keyword: kw,
+        myType: 'search',
+      );
+
+      String searchFind = (_currentRule!.searchFind ?? '').trim();
+      if (searchFind.isEmpty) {
+        if (searchUrl.startsWith('hiker://page/')) {
+          final subPath = searchUrl
+              .replaceFirst(RegExp(r'^hiker:\/\/page\/'), '')
+              .split('?')[0]
+              .split('#')[0]
+              .trim();
+          searchFind = (await engine.getSubPageRule(subPath)) ?? '';
+        }
+        if (searchFind.isEmpty && (_currentRule!.findRule ?? '').trim().isNotEmpty) {
+          searchFind = _currentRule!.findRule!.trim();
+        }
+      }
+
+      final resultItems = searchFind.isNotEmpty ? await engine.executeCode(searchFind) : <RuleItem>[];
+      if (mounted && _pageStack.isNotEmpty && _pageStack.last.sessionId == frame.sessionId) {
+        setState(() {
+          _pageStack[_pageStack.length - 1] = _pageStack.last.copyWith(
+            items: resultItems,
+            pageParams: engine.pageParams,
+          );
+          _isLoading = false;
+        });
+      }
+    } catch (e) {
+      if (mounted && _pageStack.isNotEmpty && _pageStack.last.sessionId == frame.sessionId) {
+        setState(() {
+          _errorMessage = e.toString();
+          _isLoading = false;
+        });
+      }
+    } finally {
+      engine.dispose();
+    }
   }
 
   /// 方案 1：透明感知 WAF 盾与验证码，自动唤起过盾半屏浮层并在验证通过后自愈刷新
@@ -1503,11 +1582,14 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
 
     final engine = HikerIsolateRunner(rule: _currentRule!);
     try {
-      String searchUrl = (_currentRule!.searchUrl ?? '').replaceAll('**', Uri.encodeComponent(kw));
+      String searchUrl = (_currentRule!.searchUrl ?? '').trim();
+      if (searchUrl.contains('**')) {
+        searchUrl = searchUrl.replaceAll('**', Uri.encodeComponent(kw));
+      }
       if (searchUrl.contains('fypage')) {
         searchUrl = searchUrl.replaceAll('fypage', '1');
       }
-      if (!searchUrl.startsWith('http') && !searchUrl.startsWith('hiker://page/')) {
+      if (searchUrl.isEmpty) {
         searchUrl = _currentRule!.url;
       }
       await engine.initSandbox(
@@ -1642,6 +1724,11 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
       currentTitle = '多端协同与设置';
     }
 
+    final isExpanded = DeviceProfile.isExpanded(context);
+    final isTv = DeviceProfile.isTv(context);
+    final screenWidth = MediaQuery.of(context).size.width;
+    final double panelWidth = (isExpanded || isTv) ? 292.0 : math.min(screenWidth * 0.80, 310.0);
+
     return AnimatedBuilder(
       animation: _minusOneController,
       builder: (context, child) {
@@ -1655,7 +1742,44 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
               _popFrame();
             }
           },
-          child: child!,
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              child!,
+              HomeMinusOneDrawer(
+                animation: _minusOneController,
+                controller: _minusOneController,
+                panelWidth: panelWidth,
+                rules: _rules,
+                currentRule: _currentRule,
+                onSelectRule: (rule) {
+                  _closeMinusOnePanel();
+                  _switchRule(rule);
+                },
+                onRefreshRules: _refreshRulesList,
+                onOpenImport: () {
+                  _closeMinusOnePanel();
+                  Navigator.of(context).push(
+                    MaterialPageRoute(
+                      builder: (_) => RulesManagerPage(
+                        onRuleSelected: (rule) {
+                          Navigator.of(context).pop();
+                          _switchRule(rule);
+                        },
+                      ),
+                    ),
+                  );
+                },
+                onOpenDownloads: () {
+                  _closeMinusOnePanel();
+                  Navigator.of(context).push(
+                    MaterialPageRoute(builder: (_) => const DownloadsPage()),
+                  );
+                },
+                onClose: _closeMinusOnePanel,
+              ),
+            ],
+          ),
         );
       },
       child: AdaptiveScaffold(
@@ -1715,7 +1839,6 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
     final isTv = DeviceProfile.isTv(context);
 
     final canPopStack = _pageStack.length > 1;
-    final theme = Theme.of(context);
     final screenWidth = MediaQuery.of(context).size.width;
     final double panelWidth = (isExpanded || isTv) ? 292.0 : math.min(screenWidth * 0.80, 310.0);
 
@@ -1776,73 +1899,6 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
                 },
               ),
             ),
-          AnimatedBuilder(
-            animation: _minusOneController,
-            builder: (context, child) {
-              final progress = _minusOneController.value;
-              if (progress <= 0.001) {
-                return const SizedBox.shrink();
-              }
-              return Stack(
-                fit: StackFit.expand,
-                children: [
-                  GestureDetector(
-                    onTap: _closeMinusOnePanel,
-                    child: Container(
-                      color: Colors.black.withOpacity(0.28 * progress),
-                    ),
-                  ),
-                  Positioned(
-                    top: 0,
-                    bottom: 0,
-                    left: 0,
-                    width: panelWidth,
-                    child: FractionalTranslation(
-                      translation: Offset(progress - 1.0, 0.0),
-                      child: child,
-                    ),
-                  ),
-                ],
-              );
-            },
-            child: Material(
-              elevation: 14,
-              shadowColor: Colors.black38,
-              color: theme.scaffoldBackgroundColor,
-              borderRadius: const BorderRadius.horizontal(right: Radius.circular(18)),
-              clipBehavior: Clip.antiAlias,
-              child: SafeArea(
-                child: HikerAccordionSidebar(
-                  rules: _rules,
-                  currentRule: _currentRule,
-                  onSelectRule: (rule) {
-                    _closeMinusOnePanel();
-                    _switchRule(rule);
-                  },
-                  onRefreshRules: _refreshRulesList,
-                  onOpenImport: () {
-                    _closeMinusOnePanel();
-                    Navigator.of(context).push(
-                      MaterialPageRoute(
-                        builder: (_) => RulesManagerPage(
-                          onRuleSelected: (rule) {
-                            Navigator.of(context).pop();
-                            _switchRule(rule);
-                          },
-                        ),
-                      ),
-                    );
-                  },
-                  onOpenDownloads: () {
-                    _closeMinusOnePanel();
-                    Navigator.of(context).push(
-                      MaterialPageRoute(builder: (_) => const DownloadsPage()),
-                    );
-                  },
-                ),
-              ),
-            ),
-          ),
         ],
       ),
     );
@@ -1979,37 +2035,13 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
     final isRootHome = !canPopStack && (currentFrame == null || currentFrame.entry == 'home');
     final hideRuleSearch = AppSettings.instance.hideRuleSearchInput;
 
-    final displayItems = currentItems.where((it) {
-      // 满足用户规范：若开启了隐藏小程序自带搜索框，仅在主页根节点过滤显式的主页搜索输入框；
-      // 二级子页面栈 (如验证码过盾、表单、动态查询等) 绝对完整保留输入控件
-      if (hideRuleSearch && isRootHome && it.colType == ArticleColType.input) {
-        final title = it.title.trim();
-        final desc = it.desc?.trim() ?? '';
-        final isExplicitSearch = title == '搜索' ||
-            title.contains('搜索') ||
-            title.contains('搜片') ||
-            title.contains('搜索框') ||
-            desc.contains('搜索') ||
-            desc.contains('片名') ||
-            desc.contains('搜');
-        if (isExplicitSearch) {
-          return false;
-        }
-      }
-      final hasTitle = it.title.trim().isNotEmpty && it.title.trim() != 'null';
-      final hasDesc = it.desc != null && it.desc!.trim().isNotEmpty;
-      final hasImg = it.img != null && it.img!.trim().isNotEmpty && !it.img!.startsWith('hiker://images/null');
-      final isLayout = it.colType == ArticleColType.line ||
-          it.colType == ArticleColType.lineBlank ||
-          it.colType == ArticleColType.blankBlock;
-      final isInput = it.colType == ArticleColType.input;
-      final isWebview = it.colType == ArticleColType.x5WebviewSingle;
-
-      // 排版分隔线、输入框、网页容器始终保留
-      if (isLayout || isInput || isWebview) return true;
-      // 卡片必须有可见标题、描述或有效图片，杜绝无字无图幽灵卡片
-      return hasTitle || hasDesc || hasImg;
-    }).toList();
+    final displayItems = RuleItemFilter.filterDisplayItems(
+      items: currentItems,
+      isRootHome: isRootHome,
+      hideRuleSearch: hideRuleSearch,
+      entry: currentFrame?.entry,
+      path: currentFrame?.subpagePath,
+    );
 
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
@@ -2084,92 +2116,6 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
         // 安全风控过盾与人机验证智能横幅
         if (_buildShieldBanner(context, displayItems) != null)
           _buildShieldBanner(context, displayItems)!,
-
-        // 智能互斥：若已开启顶栏常驻搜索框 (或规则自身有输入框 / 已启用全通顶巨幕)，不再在视口内部渲染冗余的旧输入条
-        if (!hideRuleSearch && isHomeEntry && !hasCustomInput && !useImmersiveHero)
-          Container(
-            margin: const EdgeInsets.fromLTRB(14, 8, 14, 6),
-            height: 42,
-            decoration: BoxDecoration(
-              color: isDark
-                  ? Theme.of(context).colorScheme.surfaceVariant.withOpacity(0.35)
-                  : Theme.of(context).colorScheme.surfaceVariant.withOpacity(0.55),
-              borderRadius: BorderRadius.circular(21),
-              border: Border.all(
-                color: isDark ? Colors.white.withOpacity(0.08) : Colors.black.withOpacity(0.06),
-              ),
-            ),
-            padding: EdgeInsets.only(
-              left: !DeviceProfile.isTv(context) ? 8 : 16,
-              right: 3,
-            ),
-            child: Row(
-              children: [
-                // 搜索框左侧集成负一屏/规则小程序快捷呼出入口 (移动端触控/PC端鼠标直达)
-                if (!DeviceProfile.isTv(context)) ...[
-                  IconButton(
-                    icon: Icon(
-                      Icons.dashboard_customize_rounded,
-                      size: 19,
-                      color: theme.colorScheme.primary,
-                    ),
-                    tooltip: '负一屏 · 小程序/规则列表',
-                    padding: EdgeInsets.zero,
-                    constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
-                    onPressed: _openMinusOnePanel,
-                  ),
-                  const SizedBox(width: 2),
-                ],
-                Expanded(
-                  child: TextField(
-                    controller: _homeSearchController,
-                    style: const TextStyle(fontSize: 13.5),
-                    decoration: InputDecoration(
-                      hintText: '在「${_currentRule?.title ?? "当前规则"}」中搜索...',
-                      hintStyle: TextStyle(fontSize: 13, color: Theme.of(context).hintColor),
-                      filled: false,
-                      border: InputBorder.none,
-                      enabledBorder: InputBorder.none,
-                      focusedBorder: InputBorder.none,
-                      isDense: true,
-                      contentPadding: EdgeInsets.zero,
-                    ),
-                    onChanged: (_) => setState(() {}),
-                    onSubmitted: _forwardToSearch,
-                  ),
-                ),
-                if (_homeSearchController.text.isNotEmpty)
-                  IconButton(
-                    icon: Icon(Icons.close_rounded, size: 17, color: theme.hintColor),
-                    visualDensity: VisualDensity.compact,
-                    constraints: const BoxConstraints(minWidth: 30, minHeight: 30),
-                    padding: EdgeInsets.zero,
-                    tooltip: '清空',
-                    onPressed: () {
-                      _homeSearchController.clear();
-                      setState(() {});
-                    },
-                  ),
-                Material(
-                  color: isDark ? Colors.white.withOpacity(0.92) : const Color(0xFF1E293B),
-                  shape: const CircleBorder(),
-                  clipBehavior: Clip.antiAlias,
-                  child: InkWell(
-                    onTap: () => _forwardToSearch(_homeSearchController.text),
-                    child: SizedBox(
-                      width: 36,
-                      height: 36,
-                      child: Icon(
-                        Icons.search_rounded,
-                        size: 20,
-                        color: isDark ? Colors.black87 : Colors.white,
-                      ),
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
 
         // 智能互斥：只有当前规则声明了分类且规则自身未生成 scroll_button 控件（且未被巨幕悬浮导航接管）时才渲染外层分类栏
         if (isHomeEntry && !hasCustomButtons && filterDimensions.length > 1)
@@ -2430,6 +2376,7 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
       },
       currentUrl: currentTargetUrl,
       currentHtml: _jsEngine?.preloadedHtml,
+      currentItems: _pageStack.isNotEmpty ? _pageStack.last.items : null,
     );
   }
 

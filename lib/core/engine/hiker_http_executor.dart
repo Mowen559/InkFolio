@@ -54,6 +54,15 @@ class HikerHttpExecutor {
       return wantMeta ? _errorMeta(cleanUrl) : '';
     }
 
+    final uri = Uri.tryParse(cleanUrl);
+    final host = uri?.host.toLowerCase() ?? '';
+    final isGithub = cleanUrl.contains('raw.githubusercontent.com') ||
+        cleanUrl.contains('github.com') ||
+        cleanUrl.contains('gist.githubusercontent.com');
+    if (!isGithub && host.isNotEmpty && HikerNetworkBridge.isHostBlocked(host)) {
+      return wantMeta ? _errorMeta(cleanUrl) : '';
+    }
+
     final reqMethod = (onlyHeaders && (method == null || method.trim().isEmpty))
         ? 'HEAD'
         : cleaned.method;
@@ -161,6 +170,7 @@ class HikerHttpExecutor {
 
       bool hasUa = false;
       bool hasCookie = false;
+      String? explicitCookie;
       String contentType = '';
       headers.forEach((k, v) {
         final lower = k.toLowerCase();
@@ -169,7 +179,10 @@ class HikerHttpExecutor {
           req.headers.set(k, AppHttpClient.resolveUserAgent(v.toString()));
           return;
         }
-        if (lower == 'cookie') hasCookie = true;
+        if (lower == 'cookie') {
+          hasCookie = true;
+          explicitCookie = v.toString();
+        }
         if (lower == 'content-type') contentType = v.toString().toLowerCase();
         req.headers.set(k, v.toString());
       });
@@ -185,15 +198,25 @@ class HikerHttpExecutor {
                 : AppHttpClient.platformDefaultUa);
         req.headers.set(HttpHeaders.userAgentHeader, resolvedUa);
       }
-      if (!hasCookie && uri.host.isNotEmpty) {
-        final mergedCookie = HybridCookieBridge.instance.getMergedCookieForHost(
-          uri.host.toLowerCase(),
-          ruleTitle: ruleTitle,
-          preloadedCookie: preloadedCookie,
-        );
-        if (mergedCookie.isNotEmpty) {
-          req.headers.set(HttpHeaders.cookieHeader, mergedCookie);
+      final String activeDomainCookie = uri.host.isNotEmpty
+          ? HybridCookieBridge.instance.getMergedCookieForHost(
+              uri.host.toLowerCase(),
+              ruleTitle: ruleTitle,
+              preloadedCookie: preloadedCookie,
+            )
+          : (preloadedCookie ?? '');
+
+      final expCookie = explicitCookie;
+      if (hasCookie && expCookie != null && expCookie.isNotEmpty) {
+        if (activeDomainCookie.isNotEmpty) {
+          final augmentedCookie = HybridCookieBridge.mergeCookies(
+            activeDomainCookie,
+            expCookie,
+          );
+          req.headers.set(HttpHeaders.cookieHeader, augmentedCookie);
         }
+      } else if (activeDomainCookie.isNotEmpty) {
+        req.headers.set(HttpHeaders.cookieHeader, activeDomainCookie);
       }
 
       if (body != null && method != 'GET' && method != 'HEAD') {
@@ -255,6 +278,12 @@ class HikerHttpExecutor {
               contentType: resp.headers.value(HttpHeaders.contentTypeHeader),
             );
 
+      final host = uri.host.toLowerCase();
+      final isGithub = url.contains('github.com') || url.contains('githubusercontent.com');
+      if (!isGithub && host.isNotEmpty) {
+        HikerNetworkBridge.resetHostFailure(host);
+      }
+
       if (wantMeta) {
         return jsonEncode({
           'statusCode': resp.statusCode,
@@ -265,6 +294,20 @@ class HikerHttpExecutor {
         });
       }
       return bodyOut;
+    } on TimeoutException {
+      final host = uri.host.toLowerCase();
+      final isGithub = url.contains('github.com') || url.contains('githubusercontent.com');
+      if (!isGithub && host.isNotEmpty) {
+        HikerNetworkBridge.recordHostFailure(host, 20000);
+      }
+      return null;
+    } on SocketException {
+      final host = uri.host.toLowerCase();
+      final isGithub = url.contains('github.com') || url.contains('githubusercontent.com');
+      if (!isGithub && host.isNotEmpty) {
+        HikerNetworkBridge.recordHostFailure(host, 20000);
+      }
+      return null;
     } catch (_) {
       return null;
     }

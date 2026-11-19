@@ -36,9 +36,6 @@ class HikerBrowserService {
       ua,
       preferDesktopFallback: Platform.isWindows || Platform.isMacOS || Platform.isLinux,
     );
-    final isMobileUa = effectiveUa.contains('Android') ||
-        effectiveUa.contains('iPhone') ||
-        effectiveUa.contains('Mobile');
 
     final normalizedUrl = HikerNetworkBridge.normalizeCaptchaUrl(url);
     final targetUrl = normalizedUrl.isNotEmpty ? normalizedUrl : url.trim();
@@ -47,23 +44,21 @@ class HikerBrowserService {
     Timer? probeTimer;
     bool isCompleted = false;
 
-    // 前置环境伪装与防 404 恶意跳转注入脚本
+    // 前置环境伪装与防 404 恶意跳转注入脚本（无条件伪装为移动端指纹，杜绝 MacCMS 等脚本因 platform === 'Win32' 恶意跳转 404.html）
     final initialScripts = UnmodifiableListView<UserScript>([
       UserScript(
         source: '''
           (function() {
             try {
-              // 1. 移动端指纹伪装，杜绝 MacCMS 等脚本因 navigator.platform === 'Win32' 误判并跳转 404.html
-              ${isMobileUa ? '''
+              // 1. 全局移动端指纹伪装
               try { Object.defineProperty(navigator, 'platform', { get: function() { return 'Linux armv8l'; }, configurable: true }); } catch (_) {}
               try { Object.defineProperty(navigator, 'maxTouchPoints', { get: function() { return 5; }, configurable: true }); } catch (_) {}
-              ''' : ''}
 
               // 2. 防御与拦截前端 JS 主动跳转 404.html
               var isBadRedirect = function(u) {
                 if (!u) return false;
                 var s = String(u).toLowerCase();
-                return s.indexOf('404.html') !== -1 || s.indexOf('/404') !== -1;
+                return s.indexOf('404.html') !== -1 || s.indexOf('/404') !== -1 || s.indexOf('403.html') !== -1;
               };
               var rawReplace = window.location.replace;
               var rawAssign = window.location.assign;
@@ -104,6 +99,15 @@ class HikerBrowserService {
           );
           if (cookieStr.isNotEmpty) {
             await AppDatabase.instance.putVar('cookie', cookieStr);
+            if (ruleTitle != null && ruleTitle.isNotEmpty) {
+              await AppDatabase.instance.putVar('$ruleTitle@cookie', cookieStr);
+            }
+            if (cookieStr.contains('captcha_login_sign')) {
+              await AppDatabase.instance.putVar('qv_ck', cookieStr);
+              if (ruleTitle != null && ruleTitle.isNotEmpty) {
+                await AppDatabase.instance.putVar('$ruleTitle@qv_ck', cookieStr);
+              }
+            }
           }
         }
       } catch (e) {
@@ -134,6 +138,7 @@ class HikerBrowserService {
         borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
       ),
       builder: (ctx) {
+        String? blockedError; // '403' | '404' | '50x'
         return StatefulBuilder(
           builder: (modalCtx, setModalState) {
             return Container(
@@ -146,7 +151,11 @@ class HikerBrowserService {
                     padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
                     child: Row(
                       children: [
-                        const Icon(Icons.security, color: Colors.indigo, size: 22),
+                        Icon(
+                          blockedError != null ? Icons.warning_amber_rounded : Icons.security,
+                          color: blockedError != null ? Colors.amber.shade700 : Colors.indigo,
+                          size: 22,
+                        ),
                         const SizedBox(width: 8),
                         Expanded(
                           child: Column(
@@ -159,9 +168,19 @@ class HikerBrowserService {
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                               ),
-                              const Text(
-                                '检测到 Cloudflare / WAF 验证盾，请在下方点击完成验证',
-                                style: TextStyle(fontSize: 11, color: Colors.grey),
+                              Text(
+                                blockedError == '403'
+                                    ? '源站返回 403 Forbidden（当前 IP 或环境被源站拒绝，非人机验证）'
+                                    : (blockedError == '404'
+                                        ? '源站返回 404 Not Found（请求接口已失效，非人机验证）'
+                                        : (blockedError != null
+                                            ? '源站返回服务器异常 ($blockedError)，非人机验证'
+                                            : '检测到 Cloudflare / WAF 验证盾，请在下方点击完成验证')),
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  color: blockedError != null ? Colors.amber.shade900 : Colors.grey,
+                                  fontWeight: blockedError != null ? FontWeight.w500 : FontWeight.normal,
+                                ),
                               ),
                             ],
                           ),
@@ -207,18 +226,11 @@ class HikerBrowserService {
                         return NavigationActionPolicy.ALLOW;
                       },
                       onReceivedHttpError: (controller, request, errorResponse) async {
-                        if (request.isForMainFrame == true &&
-                            (errorResponse.statusCode == 404 || errorResponse.statusCode == 405)) {
-                          final currUri = request.url;
-                          if (currUri != null && currUri.path != '/' && currUri.path.isNotEmpty) {
-                            final rootUri = Uri(
-                              scheme: currUri.scheme,
-                              host: currUri.host,
-                              port: currUri.hasPort ? currUri.port : null,
-                              path: '/',
-                            );
-                            debugPrint('[HikerBrowserService] 主框架返回 404，自动降级至根主页: $rootUri');
-                            await controller.loadUrl(urlRequest: URLRequest(url: WebUri.uri(rootUri)));
+                        if (request.isForMainFrame == true) {
+                          if (errorResponse.statusCode == 403) {
+                            setModalState(() => blockedError = '403');
+                          } else if (errorResponse.statusCode == 404 || errorResponse.statusCode == 405) {
+                            setModalState(() => blockedError = '404');
                           }
                         }
                       },
@@ -247,48 +259,70 @@ class HikerBrowserService {
                                 pageTitle.contains('Attention Required') ||
                                 pageTitle.contains('系统安全验证');
 
-                            // 3. 执行轻量 JS 探针探测
+                            // 3. 执行轻量 JS 探针探测（严格区分人机盾与 403/404 错误页）
                             bool domPassed = false;
-                            bool isNginx404 = false;
                             try {
                               final evalRes = await webViewController!.evaluateJavascript(source: '''
                                 (function() {
                                   var t = document.title || '';
-                                  var b = document.body ? document.body.innerText : '';
+                                  var b = document.body ? (document.body.innerText || '') : '';
+                                  var lowerT = t.toLowerCase();
+                                  var lowerB = b.toLowerCase();
+
+                                  var is403 = lowerT.indexOf('403 forbidden') !== -1 ||
+                                              lowerB.indexOf('403 forbidden') !== -1 ||
+                                              lowerT.trim() === '403' ||
+                                              (lowerT.indexOf('403') !== -1 && lowerB.indexOf('nginx') !== -1);
+
+                                  var is404 = lowerT.indexOf('404 not found') !== -1 ||
+                                              lowerB.indexOf('404 not found') !== -1 ||
+                                              lowerT.trim() === '404' ||
+                                              (lowerT.indexOf('404') !== -1 && (lowerB.indexOf('nginx') !== -1 || lowerB.indexOf('cloudflare') !== -1));
+
+                                  var is50x = lowerT.indexOf('502 bad gateway') !== -1 ||
+                                              lowerT.indexOf('521 web server') !== -1 ||
+                                              lowerB.indexOf('bad gateway') !== -1 ||
+                                              lowerB.indexOf('web server is down') !== -1;
+
                                   var running = document.querySelector('#challenge-running') ||
                                                 document.querySelector('#cf-challenge-running') ||
-                                                document.querySelector('.cf-turnstile');
-                                  var isShield = t.indexOf('Just a moment') !== -1 ||
-                                                 t.indexOf('Checking your browser') !== -1 ||
-                                                 b.indexOf('Checking your browser') !== -1 ||
-                                                 b.indexOf('Please verify you are human') !== -1;
-                                  var is404 = t.indexOf('404 Not Found') !== -1 && b.indexOf('nginx') !== -1;
-                                  return { passed: (!isShield && b.length > 40 && !running), is404: is404 };
+                                                document.querySelector('.cf-turnstile') ||
+                                                document.querySelector('iframe[src*="challenges.cloudflare.com"]');
+
+                                  var isShield = lowerT.indexOf('just a moment') !== -1 ||
+                                                 lowerT.indexOf('checking your browser') !== -1 ||
+                                                 lowerB.indexOf('checking your browser') !== -1 ||
+                                                 lowerB.indexOf('verify you are human') !== -1 ||
+                                                 lowerB.indexOf('请完成安全验证') !== -1 ||
+                                                 lowerB.indexOf('请完成滑动验证') !== -1;
+
+                                  var isError = (is403 || is404 || is50x) && !running;
+                                  var passed = (!isShield && !isError && b.length > 50 && !running);
+
+                                  return {
+                                    passed: passed,
+                                    isShield: !!isShield,
+                                    isError: isError,
+                                    errorType: is403 ? '403' : (is404 ? '404' : (is50x ? '50x' : ''))
+                                  };
                                 })()
                               ''');
                               if (evalRes is Map) {
                                 domPassed = evalRes['passed'] == true;
-                                isNginx404 = evalRes['is404'] == true;
+                                final isError = evalRes['isError'] == true;
+                                final errType = evalRes['errorType']?.toString() ?? '';
+                                if (isError && errType.isNotEmpty) {
+                                  if (blockedError != errType) {
+                                    setModalState(() => blockedError = errType);
+                                  }
+                                }
                               } else {
                                 domPassed = evalRes == true || evalRes == 'true';
                               }
                             } catch (_) {}
 
-                            // 若检测到残留的 404 页面且未在根主页，自动回退到源站根主页自愈
-                            if (isNginx404 && currUri.path != '/' && currUri.path.isNotEmpty) {
-                              final rootUri = Uri(
-                                scheme: currUri.scheme,
-                                host: currUri.host,
-                                port: currUri.hasPort ? currUri.port : null,
-                                path: '/',
-                              );
-                              debugPrint('[HikerBrowserService] 探测到 404 页面，自动自愈重定向至源站根主页: $rootUri');
-                              await webViewController!.loadUrl(urlRequest: URLRequest(url: WebUri.uri(rootUri)));
-                              return;
-                            }
-
-                            // 判定过盾成功：只要具备 cf_clearance 或 (DOM 内容饱满且脱离了盾标题)
-                            if (hasCfClearance || (domPassed && !isStillShieldTitle)) {
+                            // 判定过盾成功：只要具备 cf_clearance 或 (DOM 内容饱满且脱离了盾标题，且绝不是 403/404 错误页)
+                            if (modalCtx.mounted && blockedError == null && (hasCfClearance || (domPassed && !isStillShieldTitle))) {
                               await handlePassVerified(webViewController!, currUri, modalCtx);
                             }
                           } catch (_) {}
@@ -297,18 +331,28 @@ class HikerBrowserService {
                       onLoadStop: (controller, uri) async {
                         if (uri == null || isCompleted) return;
                         try {
+                          final pageTitle = await controller.getTitle() ?? '';
+                          final lowerTitle = pageTitle.toLowerCase();
+                          if (lowerTitle.contains('403 forbidden') || lowerTitle == '403') {
+                            if (modalCtx.mounted) setModalState(() => blockedError = '403');
+                            return;
+                          }
+                          if (lowerTitle.contains('404 not found') || lowerTitle == '404') {
+                            if (modalCtx.mounted) setModalState(() => blockedError = '404');
+                            return;
+                          }
+
                           final cookies = await CookieManager.instance().getCookies(url: uri);
                           final hasPassedCookie = cookies.any((c) =>
                               c.name.contains('cf_clearance') ||
+                              c.name.contains('__cf_bm') ||
                               c.name.contains('verify_back_url') ||
-                              c.name.contains('session') ||
-                              c.name.contains('PHPSESSID'));
-                          final pageTitle = await controller.getTitle() ?? '';
+                              c.name.contains('captcha_login_sign'));
                           final isVerifyPage = pageTitle.contains('系统安全验证') ||
                               uri.toString().contains('challenge') ||
                               uri.toString().contains('captcha');
 
-                          if (hasPassedCookie && !isVerifyPage) {
+                          if (modalCtx.mounted && blockedError == null && hasPassedCookie && !isVerifyPage) {
                             await handlePassVerified(controller, uri, modalCtx);
                           }
                         } catch (_) {}
@@ -328,7 +372,10 @@ class HikerBrowserService {
                         IconButton(
                           icon: const Icon(Icons.refresh, size: 20),
                           tooltip: '重新加载页面',
-                          onPressed: () => webViewController?.reload(),
+                          onPressed: () {
+                            setModalState(() => blockedError = null);
+                            webViewController?.reload();
+                          },
                         ),
                         IconButton(
                           icon: const Icon(Icons.home_outlined, size: 20),
@@ -336,6 +383,7 @@ class HikerBrowserService {
                           onPressed: () async {
                             final curr = await webViewController?.getUrl();
                             if (curr != null) {
+                              setModalState(() => blockedError = null);
                               final rootUri = Uri(
                                 scheme: curr.scheme,
                                 host: curr.host,
@@ -347,16 +395,36 @@ class HikerBrowserService {
                           },
                         ),
                         const SizedBox(width: 8),
-                        const Expanded(
+                        Expanded(
                           child: Text(
-                            '若已手动点击验证完成，可点击右侧按钮直接放行',
-                            style: TextStyle(fontSize: 11, color: Colors.grey),
+                            blockedError != null
+                                ? '源站已阻断或接口不存在，无需继续验证'
+                                : '若已手动点击验证完成，可点击右侧按钮直接放行',
+                            style: TextStyle(
+                              fontSize: 11,
+                              color: blockedError != null ? Colors.red.shade400 : Colors.grey,
+                            ),
                           ),
                         ),
                         FilledButton.tonalIcon(
-                          icon: const Icon(Icons.check_circle_outline, size: 16),
-                          label: const Text('我已完成验证'),
+                          icon: Icon(
+                            blockedError != null ? Icons.close : Icons.check_circle_outline,
+                            size: 16,
+                          ),
+                          label: Text(blockedError != null ? '源站受阻，关闭' : '我已完成验证'),
+                          style: blockedError != null
+                              ? FilledButton.styleFrom(
+                                  backgroundColor: Colors.red.withOpacity(0.12),
+                                  foregroundColor: Colors.red.shade700,
+                                )
+                              : null,
                           onPressed: () async {
+                            if (blockedError != null) {
+                              probeTimer?.cancel();
+                              Navigator.of(modalCtx).pop();
+                              if (!completer.isCompleted) completer.complete(false);
+                              return;
+                            }
                             if (webViewController != null) {
                               await handlePassVerified(webViewController!, null, modalCtx);
                             }

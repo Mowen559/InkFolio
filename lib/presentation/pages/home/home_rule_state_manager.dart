@@ -366,7 +366,11 @@ class HomeRuleStateManager {
     final isTransient = currentSnapshot.any((it) => it.title.contains('秒后继续') || it.url == 'toast://请认真阅读以上内容');
     if (currentSnapshot.isNotEmpty && !isTransient) {
       final itemsJson = jsonEncode(currentSnapshot.map((e) => e.toJson()).toList());
-      await AppDatabase.instance.saveRuleCache(cacheKey, targetRule.title, itemsJson);
+      try {
+        await AppDatabase.instance.saveRuleCache(cacheKey, targetRule.title, itemsJson);
+      } catch (e) {
+        debugPrint('[HomeRuleStateManager] 写入 L1 缓存降级: $e');
+      }
     }
   }
 

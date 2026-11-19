@@ -31,6 +31,10 @@ class SearchRuleFilterBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (currentScope.type == SearchScopeType.single) {
+      return const SizedBox.shrink();
+    }
+
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
 
@@ -44,7 +48,7 @@ class SearchRuleFilterBar extends StatelessWidget {
         aggregateLabel = '${currentScope.groupName}组聚合 ($aggregateCount)';
         break;
       case SearchScopeType.single:
-        aggregateLabel = '全部结果 ($aggregateCount)';
+        aggregateLabel = '';
         break;
     }
 

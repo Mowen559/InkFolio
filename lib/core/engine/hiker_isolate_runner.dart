@@ -137,6 +137,7 @@ class HikerIsolateRunner {
     String? initialHtml,
     Map<String, dynamic>? initialPageParams,
     String myType = 'home',
+    List<RuleItem>? initialItems,
   }) async {
     await _storageWrites.timeout(const Duration(milliseconds: 600), onTimeout: () {});
     Map<String, String> variables = {};
@@ -167,6 +168,7 @@ class HikerIsolateRunner {
       ruleFilesDirectory == null
           ? HikerNetworkBridge.cookieSnapshot
           : <String, String>{},
+      initialItems?.map((e) => e.toJson()).toList(),
     ]);
   }
 
@@ -395,17 +397,19 @@ class HikerIsolateRunner {
       } else if (kind == 'http_fetch') {
         final spec = Map<String, dynamic>.from(payload as Map);
         response = await HikerHttpExecutor.instance.executeFetch(
-          rawUrl: spec['url']?.toString() ?? '',
+          rawUrl: spec['url']?.toString() ?? spec['rawUrl']?.toString() ?? '',
           method: spec['method']?.toString(),
           headers: spec['headers'] is Map
               ? Map<String, dynamic>.from(spec['headers'] as Map)
               : null,
           body: spec['body'],
-          timeoutMs: spec['timeout'] is num ? (spec['timeout'] as num).toInt() : null,
+          timeoutMs: spec['timeout'] is num
+              ? (spec['timeout'] as num).toInt()
+              : (spec['timeoutMs'] is num ? (spec['timeoutMs'] as num).toInt() : null),
           withHeaders: spec['withHeaders'] == true,
           withStatusCode: spec['withStatusCode'] == true,
           onlyHeaders: spec['onlyHeaders'] == true,
-          redirect: spec['redirect'] != false,
+          redirect: spec['redirect'] != false && spec['followRedirects'] != false,
           toHex: spec['toHex'] == true,
           fallbackUa: spec['fallbackUa']?.toString(),
           ruleTitle: spec['ruleTitle']?.toString(),
@@ -716,6 +720,12 @@ Future<void> _runHikerSession(
           case 'init':
             publishedCookies = args[10] as Map<String, String>;
             HikerNetworkBridge.restoreCookies(publishedCookies);
+            final rawItems = (args.length > 11 && args[11] != null) ? args[11] as List : null;
+            final parsedItems = rawItems != null
+                ? rawItems
+                    .map((m) => RuleItem.fromJson(Map<String, dynamic>.from(m as Map)))
+                    .toList()
+                : null;
             await engine.initSandbox(
               currentUrl: args[0] as String,
               page: args[1] as int,
@@ -727,6 +737,7 @@ Future<void> _runHikerSession(
               initialPageParams: args[7] as Map<String, dynamic>?,
               myType: args[8] as String,
               initialVariables: args[9] as Map<String, String>,
+              initialItems: parsedItems,
             );
           case 'home':
             result = await engine.executeHome();

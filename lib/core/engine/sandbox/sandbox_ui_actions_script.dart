@@ -111,10 +111,16 @@ class SandboxUiActionsScript {
         var tid = String(targetId);
         if (Array.isArray(global.d)) {
           for (var i = 0; i < global.d.length; i++) {
-            if (_matchItemId(global.d[i], tid)) return global.d[i];
+            var it = global.d[i];
+            if (_matchItemId(it, tid)) {
+              if (it && (!it.extra || typeof it.extra !== 'object')) {
+                it.extra = {};
+              }
+              return it;
+            }
           }
         }
-        return { extra: {} };
+        return { id: tid, title: '', url: '', extra: {} };
       }
 
       function hasItem(targetId) {
@@ -154,7 +160,8 @@ class SandboxUiActionsScript {
       }
       global.searchContains = searchContains;
 
-      // 批量任务执行器：自动递增 listenerParam.i 进度计数，兼容函数任务与提前中断信号
+      // 批量任务执行器：自动递增 listenerParam.i 进度计数，兼容函数任务、提前中断信号与嵌套探活时间墙
+      var _beDepth = 0;
       function batchExecute(tasks, listener) {
         var queue = Array.isArray(tasks) ? tasks.slice(0, 500) : [];
         var stop = false;
@@ -164,30 +171,48 @@ class SandboxUiActionsScript {
           if (!listenerParam.hasOwnProperty('i')) listenerParam.i = 0;
           if (!listenerParam.hasOwnProperty('all')) listenerParam.all = queue.length;
         }
-        for (var i = 0; i < queue.length && !stop; i++) {
-          var task = queue[i];
-          var result = null;
-          var error = null;
-          try {
-            if (typeof task === 'function') {
-              result = task(i);
-            } else if (task && typeof task.func === 'function') {
-              result = task.func(task.param);
+
+        _beDepth++;
+        var startTime = Date.now();
+        // 嵌套批处理（如多域名探活 getUrl 内的 be）赋予 3500ms 强制时间墙，防拖死外层多源聚合
+        var maxBudgetMs = _beDepth > 1 ? 3500 : 25000;
+
+        try {
+          for (var i = 0; i < queue.length && !stop; i++) {
+            if (Date.now() - startTime > maxBudgetMs) {
+              stop = true;
+              break;
             }
-          } catch (err) {
-            error = err;
-          }
-          if (typeof listenerParam === 'object' && listenerParam !== null) {
-            listenerParam.i = i + 1;
-          }
-          try {
-            if (typeof listenerFunc === 'function') {
-              var safeResult = error ? null : (result !== undefined ? result : null);
-              var taskId = (task && typeof task === 'object' && task.id !== undefined) ? task.id : String(i);
-              var listenerRes = listenerFunc(listenerParam, taskId, error, safeResult);
-              if (listenerRes === 'break' || listenerRes === true) stop = true;
+            var task = queue[i];
+            var result = null;
+            var error = null;
+            try {
+              if (typeof task === 'function') {
+                result = task(i);
+              } else if (task && typeof task.func === 'function') {
+                result = task.func(task.param);
+              }
+            } catch (err) {
+              error = err;
             }
-          } catch (_) {}
+            if (typeof listenerParam === 'object' && listenerParam !== null) {
+              listenerParam.i = i + 1;
+            }
+            try {
+              if (typeof listenerFunc === 'function') {
+                var safeResult = error ? null : (result !== undefined ? result : null);
+                var taskId = (task && typeof task === 'object' && task.id !== undefined) ? task.id : String(i);
+                var listenerRes = listenerFunc(listenerParam, taskId, error, safeResult);
+                if (listenerRes === 'break' || listenerRes === true) stop = true;
+              }
+            } catch (_) {}
+
+            if (Date.now() - startTime > maxBudgetMs) {
+              stop = true;
+            }
+          }
+        } finally {
+          _beDepth--;
         }
       }
       global.batchExecute = batchExecute;

@@ -199,6 +199,35 @@ class JsCodeSanitizer {
     return sb.toString();
   }
 
+  /// 自动修复与防御 QuickJS 语法解析陷阱
+  /// 1. 自动将顶层匿名函数声明转换为自执行闭包，防止 QuickJS 报 function name expected
+  /// 2. 剥离末尾悬挂的无意义操作符（+、-、=、, 等），防止 QuickJS 报 unexpected token in expression: ''
+  static String sanitizeCodeBeforeEval(String code) {
+    var trimmed = code.trim();
+    if (trimmed.isEmpty) return trimmed;
+
+    // 1. 顶层匿名函数声明自愈：function(...) { ... } -> (function(...) { ... })()
+    if (RegExp(r'^function\s*\(').hasMatch(trimmed)) {
+      trimmed = '($trimmed)()';
+    }
+
+    // 2. 移除末尾可能导致 QuickJS 语法断裂的悬挂操作符
+    while (trimmed.isNotEmpty) {
+      final lastChar = trimmed[trimmed.length - 1];
+      if (lastChar == ';' || lastChar == ' ' || lastChar == '\t' || lastChar == '\n' || lastChar == '\r') {
+        trimmed = trimmed.substring(0, trimmed.length - 1).trim();
+        continue;
+      }
+      if (lastChar == ',' || lastChar == '+' || lastChar == '-' || lastChar == '*' || lastChar == '/' || lastChar == '=') {
+        trimmed = trimmed.substring(0, trimmed.length - 1).trim();
+        continue;
+      }
+      break;
+    }
+
+    return trimmed;
+  }
+
   /// 针对海阔视界特异性二级微页面规则做 AST 语法兼容修复
   static String transformSubPageRule(String path, String? name, String rawCode) {
     var code = rawCode;

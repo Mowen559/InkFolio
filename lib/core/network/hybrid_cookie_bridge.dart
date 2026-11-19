@@ -310,6 +310,11 @@ class HybridCookieBridge {
     }
   }
 
+  /// 通用合并两份 Cookie 字符串（以 overrideCookie 为主，自动增量吸收 baseCookie 中的其余凭证如放行盾）
+  static String mergeCookies(String baseCookie, String overrideCookie) {
+    return _mergeTwoCookieStrings(baseCookie, overrideCookie);
+  }
+
   static String _mergeTwoCookieStrings(String oldCk, String newCk) {
     final Map<String, String> map = {};
     void parse(String s) {

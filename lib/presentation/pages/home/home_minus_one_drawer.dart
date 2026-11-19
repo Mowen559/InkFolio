@@ -10,6 +10,7 @@ import '../../components/hiker_accordion_sidebar.dart';
 /// 3. 承载 HikerAccordionSidebar 规则折叠面板与管理入口。
 class HomeMinusOneDrawer extends StatelessWidget {
   final Animation<double> animation;
+  final AnimationController? controller;
   final double panelWidth;
   final List<HikerRule> rules;
   final HikerRule? currentRule;
@@ -22,6 +23,7 @@ class HomeMinusOneDrawer extends StatelessWidget {
   const HomeMinusOneDrawer({
     super.key,
     required this.animation,
+    this.controller,
     required this.panelWidth,
     required this.rules,
     required this.currentRule,
@@ -47,7 +49,25 @@ class HomeMinusOneDrawer extends StatelessWidget {
           fit: StackFit.expand,
           children: [
             GestureDetector(
+              key: const ValueKey('home_minus_one_drawer_mask'),
               onTap: onClose,
+              behavior: HitTestBehavior.opaque,
+              onHorizontalDragUpdate: (details) {
+                if (controller != null) {
+                  controller!.value =
+                      (controller!.value + details.delta.dx / panelWidth).clamp(0.0, 1.0);
+                }
+              },
+              onHorizontalDragEnd: (details) {
+                if (controller != null) {
+                  final vx = details.velocity.pixelsPerSecond.dx;
+                  if (vx < -320 || (vx.abs() <= 320 && controller!.value < 0.65)) {
+                    onClose();
+                  } else {
+                    controller!.animateTo(1.0, curve: Curves.easeOutCubic);
+                  }
+                }
+              },
               child: Container(
                 color: Colors.black.withOpacity(0.28 * progress),
               ),

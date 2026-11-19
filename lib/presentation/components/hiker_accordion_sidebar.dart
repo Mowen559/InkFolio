@@ -93,6 +93,10 @@ class _HikerAccordionSidebarState extends State<HikerAccordionSidebar> {
     // 1. 过滤规则列表
     final query = _searchQuery.trim().toLowerCase();
     final filteredRules = widget.rules.where((r) {
+      // 0. 严格排除子接口扩展口令及附属于母体的非主程序（例如 rule_interface）
+      if (r.type == 'rule_interface' || r.type == 'sub_rule') return false;
+      if (r.findRule == null && r.sourceJson != null && r.sourceJson!.contains('"type":"rule_interface"')) return false;
+
       if (query.isNotEmpty) {
         final matchTitle = r.title.toLowerCase().contains(query);
         final matchAuthor = r.author.toLowerCase().contains(query);

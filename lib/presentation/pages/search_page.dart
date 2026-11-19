@@ -409,18 +409,22 @@ class _SearchPageState extends State<SearchPage> {
     final engine = HikerIsolateRunner(rule: rule, timeout: const Duration(seconds: 40));
     _activeSearches.add(engine);
     try {
-      String searchUrl = rule.searchUrl ?? 'hiker://empty';
+      String searchUrl = (rule.searchUrl ?? '').trim();
       if (searchUrl.contains('**')) {
-        searchUrl = searchUrl.replaceAll('**', keyword);
-      } else if (searchUrl.contains('fypage')) {
+        searchUrl = searchUrl.replaceAll('**', Uri.encodeComponent(keyword));
+      }
+      if (searchUrl.contains('fypage')) {
         searchUrl = searchUrl.replaceAll('fypage', '1');
+      }
+      if (searchUrl.isEmpty) {
+        searchUrl = rule.url;
       }
 
       await engine.initSandbox(
         currentUrl: searchUrl,
         page: 1,
         keyword: keyword,
-        input: searchUrl,
+        input: keyword,
         myType: 'search',
       );
 
@@ -800,8 +804,8 @@ class _SearchPageState extends State<SearchPage> {
             },
             child: Column(
               children: [
-                // 1. 规则筛选标签栏 (当前范围聚合 vs 组内各个小程序)
-                if (_availableRules.isNotEmpty) _buildRuleFilterBar(theme, isDark),
+                // 1. 规则筛选标签栏 (单小程序独占搜索时完全隐藏；全网/分组聚合时展示)
+                if (_currentScope.type != SearchScopeType.single) _buildRuleFilterBar(theme, isDark),
 
                 // 2. 搜索中状态 / 搜索结果 / 默认历史与推荐
                 Expanded(
@@ -825,6 +829,10 @@ class _SearchPageState extends State<SearchPage> {
 
   /// 规则聚合过滤 Tab (支持聚合总览与各规则独立切换)
   Widget _buildRuleFilterBar(ThemeData theme, bool isDark) {
+    if (_currentScope.type == SearchScopeType.single) {
+      return const SizedBox.shrink();
+    }
+
     final scopeRules = _getScopeRules(_currentScope);
     final aggregateCount = _ruleResultsMap['aggregate']?.length ?? 0;
 
@@ -837,7 +845,7 @@ class _SearchPageState extends State<SearchPage> {
         aggregateLabel = '${_currentScope.groupName}组聚合 ($aggregateCount)';
         break;
       case SearchScopeType.single:
-        aggregateLabel = '全部结果 ($aggregateCount)';
+        aggregateLabel = '';
         break;
     }
 
@@ -986,6 +994,7 @@ class _SearchPageState extends State<SearchPage> {
                           },
                         );
                       },
+                      currentItems: items,
                     );
                   },
                 ),

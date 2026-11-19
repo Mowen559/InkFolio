@@ -5,7 +5,9 @@ import 'package:flutter_spinkit/flutter_spinkit.dart';
 import 'package:flutter_staggered_grid_view/flutter_staggered_grid_view.dart';
 import '../../domain/models/rule.dart';
 import '../../domain/models/rule_item.dart';
+import '../../domain/models/rule_item_filter.dart';
 import '../../domain/models/col_type.dart';
+import '../../core/config/app_settings.dart';
 import '../../core/engine/js_engine.dart';
 import '../../core/engine/hiker_isolate_runner.dart';
 import '../../core/engine/hiker_ui_actions.dart';
@@ -333,6 +335,14 @@ class _SubpagePageState extends State<SubpagePage> {
 
     final isExpanded = DeviceProfile.isExpanded(context);
     final isTv = DeviceProfile.isTv(context);
+    final hideRuleSearch = AppSettings.instance.hideRuleSearchInput;
+    final displayItems = RuleItemFilter.filterDisplayItems(
+      items: _items,
+      isRootHome: false,
+      hideRuleSearch: hideRuleSearch,
+      entry: 'subpage',
+      path: widget.subpagePath,
+    );
 
     // 采用与主页同构的 60 栅格排版体系，全端自适应宽屏与 TV 空间寻焦
     return RefreshIndicator(
@@ -356,7 +366,7 @@ class _SubpagePageState extends State<SubpagePage> {
                   crossAxisSpacing: 8,
                   children: ColTypeResolver.buildFlowTiles(
                     context: context,
-                    items: _items,
+                    items: displayItems,
                     availableWidth: constraints.maxWidth,
                     onItemTap: _handleSubpageItemTap,
                     onPlayMedia: _playDetectedMedia,
@@ -464,6 +474,7 @@ class _SubpagePageState extends State<SubpagePage> {
       },
       currentUrl: _activeUrl,
       currentHtml: _jsEngine?.preloadedHtml ?? widget.parentHtml,
+      currentItems: _items,
     );
   }
 }
