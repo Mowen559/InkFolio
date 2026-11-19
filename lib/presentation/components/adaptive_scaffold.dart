@@ -36,6 +36,12 @@ class AdaptiveScaffold extends StatelessWidget {
   final bool showSearch;
   final bool showMenuButton;
   final bool showTitleBar;
+  /// 是否开启全通顶沉浸巨幕（让 body 延伸至顶栏后方，顶栏透明悬浮叠盖）
+  final bool extendBodyBehindTitleBar;
+  /// 通顶巨幕模式下，当前滚动位置是否已越过顶部安全区
+  final bool isScrolledOverHero;
+  /// PC / TV 端启用统一顶栏导航（方案 A：取消左侧独立白柱，将全局导航收编至顶栏，100% 释放巨幕宽度）
+  final bool useTopBarNavigation;
 
   const AdaptiveScaffold({
     super.key,
@@ -56,7 +62,22 @@ class AdaptiveScaffold extends StatelessWidget {
     this.showSearch = true,
     this.showMenuButton = true,
     this.showTitleBar = true,
+    this.extendBodyBehindTitleBar = false,
+    this.isScrolledOverHero = false,
+    this.useTopBarNavigation = false,
   });
+
+  List<TitleBarNavItem> _toTitleBarNavItems() {
+    return List.generate(destinations.length, (i) {
+      final d = destinations[i];
+      return TitleBarNavItem(
+        index: i,
+        icon: d.icon,
+        selectedIcon: d.selectedIcon,
+        label: d.label,
+      );
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -80,9 +101,12 @@ class AdaptiveScaffold extends StatelessWidget {
                   showMenuButton: showMenuButton,
                   searchPlaceholder: searchPlaceholder,
                   onSearchTap: onSearchTap,
+                  immersiveOverlay: extendBodyBehindTitleBar,
+                  isScrolledOverHero: isScrolledOverHero,
                 )
               : null);
       return Scaffold(
+        extendBodyBehindAppBar: extendBodyBehindTitleBar,
         appBar: phoneTitleBar,
         drawer: drawer,
         body: body,
@@ -128,10 +152,11 @@ class AdaptiveScaffold extends StatelessWidget {
       );
     }
 
-    // 2. TV 端：全景大屏沉浸顶栏 + 左侧遥控器焦点栏
+    // 2. TV 端：方案 A 启用时使用统一通顶顶栏（无左侧白柱，100% 全宽巨幕）；默认保留经典遥控器侧栏
     if (isTv) {
+      final useTopNav = useTopBarNavigation || extendBodyBehindTitleBar;
       final effectiveTitleBar = appBar ??
-          (showTitleBar
+          ((showTitleBar || useTopNav)
               ? DeepCloudTitleBar(
                   onMenuTap: onMenuTap ?? onBrandTap,
                   onBrandTap: onBrandTap,
@@ -139,9 +164,14 @@ class AdaptiveScaffold extends StatelessWidget {
                   title: title,
                   onBackTap: onBackTap,
                   showSearch: showSearch,
-                  showMenuButton: showMenuButton,
+                  showMenuButton: showMenuButton || useTopNav,
                   searchPlaceholder: searchPlaceholder,
                   onSearchTap: onSearchTap,
+                  immersiveOverlay: extendBodyBehindTitleBar,
+                  isScrolledOverHero: isScrolledOverHero,
+                  navItems: useTopNav ? _toTitleBarNavItems() : const [],
+                  selectedNavIndex: currentIndex,
+                  onNavSelected: useTopNav ? onNavigationChanged : null,
                 )
               : null);
       return Scaffold(
@@ -153,6 +183,35 @@ class AdaptiveScaffold extends StatelessWidget {
               return SingleChildScrollView(
                 physics: const NeverScrollableScrollPhysics(),
                 child: SizedBox(height: 60, child: effectiveTitleBar ?? const SizedBox.shrink()),
+              );
+            }
+            if (useTopNav) {
+              if (extendBodyBehindTitleBar && effectiveTitleBar != null) {
+                return Column(
+                  children: [
+                    Expanded(
+                      child: Stack(
+                        children: [
+                          Positioned.fill(child: body),
+                          Positioned(
+                            top: 0,
+                            left: 0,
+                            right: 0,
+                            child: effectiveTitleBar,
+                          ),
+                        ],
+                      ),
+                    ),
+                    const GlobalAudioBar(),
+                  ],
+                );
+              }
+              return Column(
+                children: [
+                  if (effectiveTitleBar != null) effectiveTitleBar,
+                  Expanded(child: body),
+                  const GlobalAudioBar(),
+                ],
               );
             }
             return Column(
@@ -181,12 +240,12 @@ class AdaptiveScaffold extends StatelessWidget {
       );
     }
 
-    // 3. 平板电脑 (Pad / Tablet)：现代化大屏触控交互 (左侧 NavigationRail + 右侧主内容视口)
-    // 严格规范：Pad 属于移动触控设备形态，绝不横贯 PC 桌面无边框标题栏与窗口控制按钮
+    // 3. 平板电脑 (Pad / Tablet)：方案 A 启用时使用统一通顶顶栏（无左侧纯白立柱，绝不展示 Windows 窗口按钮）
     final theme = Theme.of(context);
     if (isTablet) {
+      final useTopNav = useTopBarNavigation || extendBodyBehindTitleBar;
       final tabletTitleBar = appBar ??
-          (showTitleBar
+          ((showTitleBar || useTopNav)
               ? DeepCloudTitleBar(
                   onMenuTap: onMenuTap ?? onBrandTap,
                   onBrandTap: onBrandTap,
@@ -194,11 +253,51 @@ class AdaptiveScaffold extends StatelessWidget {
                   title: title,
                   onBackTap: onBackTap,
                   showSearch: showSearch,
-                  showMenuButton: showMenuButton,
+                  showMenuButton: showMenuButton || useTopNav,
                   searchPlaceholder: searchPlaceholder,
                   onSearchTap: onSearchTap,
+                  immersiveOverlay: extendBodyBehindTitleBar,
+                  isScrolledOverHero: isScrolledOverHero,
+                  navItems: useTopNav ? _toTitleBarNavItems() : const [],
+                  selectedNavIndex: currentIndex,
+                  onNavSelected: useTopNav ? onNavigationChanged : null,
                 )
               : null);
+      if (useTopNav) {
+        return Scaffold(
+          drawer: drawer,
+          floatingActionButton: floatingActionButton,
+          body: SafeArea(
+            top: !extendBodyBehindTitleBar,
+            left: !extendBodyBehindTitleBar,
+            right: !extendBodyBehindTitleBar,
+            bottom: false,
+            child: Column(
+              children: [
+                if (extendBodyBehindTitleBar && tabletTitleBar != null)
+                  Expanded(
+                    child: Stack(
+                      children: [
+                        Positioned.fill(child: body),
+                        Positioned(
+                          top: 0,
+                          left: 0,
+                          right: 0,
+                          child: tabletTitleBar,
+                        ),
+                      ],
+                    ),
+                  )
+                else ...[
+                  if (tabletTitleBar != null) tabletTitleBar,
+                  Expanded(child: body),
+                ],
+                const GlobalAudioBar(),
+              ],
+            ),
+          ),
+        );
+      }
       return Scaffold(
         drawer: drawer,
         floatingActionButton: floatingActionButton,
@@ -223,8 +322,8 @@ class AdaptiveScaffold extends StatelessWidget {
       );
     }
 
-    // 4. PC 桌面端 (Windows / macOS / Linux)：全宽通栏沉浸式顶栏 + NavigationRail 侧边栏
-    // 仅在真正的 PC 桌面窗口形态下展示无边框顶栏 (提供窗口拖拽、双击最大化与无边框控制按钮)
+    // 4. PC 桌面端 (Windows / macOS / Linux)：方案 A 启用时使用统一通顶顶栏（彻底消除左侧纯白立柱与搜索截断）
+    final useTopNavDesktop = useTopBarNavigation || extendBodyBehindTitleBar;
     final effectiveTitleBar = appBar ??
         DeepCloudTitleBar(
           onMenuTap: onMenuTap ?? onBrandTap,
@@ -233,9 +332,14 @@ class AdaptiveScaffold extends StatelessWidget {
           title: title,
           onBackTap: onBackTap,
           showSearch: showSearch,
-          showMenuButton: showMenuButton,
+          showMenuButton: showMenuButton || useTopNavDesktop,
           searchPlaceholder: searchPlaceholder,
           onSearchTap: onSearchTap,
+          immersiveOverlay: extendBodyBehindTitleBar,
+          isScrolledOverHero: isScrolledOverHero,
+          navItems: useTopNavDesktop ? _toTitleBarNavItems() : const [],
+          selectedNavIndex: currentIndex,
+          onNavSelected: useTopNavDesktop ? onNavigationChanged : null,
         );
     return Scaffold(
       drawer: drawer,
@@ -251,6 +355,35 @@ class AdaptiveScaffold extends StatelessWidget {
                 height: 60,
                 child: effectiveTitleBar,
               ),
+            );
+          }
+          if (useTopNavDesktop) {
+            if (extendBodyBehindTitleBar) {
+              return Column(
+                children: [
+                  Expanded(
+                    child: Stack(
+                      children: [
+                        Positioned.fill(child: body),
+                        Positioned(
+                          top: 0,
+                          left: 0,
+                          right: 0,
+                          child: effectiveTitleBar,
+                        ),
+                      ],
+                    ),
+                  ),
+                  const GlobalAudioBar(),
+                ],
+              );
+            }
+            return Column(
+              children: [
+                effectiveTitleBar,
+                Expanded(child: body),
+                const GlobalAudioBar(),
+              ],
             );
           }
           return Column(

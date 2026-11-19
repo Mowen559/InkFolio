@@ -1,21 +1,16 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart' show rootBundle;
 import 'package:path/path.dart';
 import 'package:sqflite/sqflite.dart';
-import 'package:sqflite_common_ffi/sqflite_ffi.dart'
-    show sqfliteFfiInit, databaseFactoryFfi;
+import 'package:sqflite_common_ffi/sqflite_ffi.dart' show sqfliteFfiInit, databaseFactoryFfi;
 import '../../domain/models/rule.dart';
 import '../../domain/models/rule_source.dart';
-import 'favorite_history_dao.dart';
-import 'rule_dao.dart';
-import 'variable_dao.dart';
+import '../engine/sandbox/hiker_storage_bridge.dart';
 
-export 'favorite_history_dao.dart';
-export 'rule_dao.dart';
-export 'variable_dao.dart';
-
-/// 移动端本地核心 SQLite 数据库中枢门面 (AppDatabase Facade)
-/// 组装协调底层 SQLite 实例并向外提供统一数据访问接口
+/// 绉诲姩绔湰鍦版牳蹇?SQLite 鏁版嵁搴撲腑鏋?(鏀寔瑙勫垯銆侀殧绂诲彉閲忋€佸巻鍙茶褰曘€佹敹钘忓す涓庡叏绔悓姝ュ揩鐓?
 class AppDatabase {
   static final AppDatabase instance = AppDatabase._init();
   static Database? _database;
@@ -24,26 +19,7 @@ class AppDatabase {
   /// 用户历史/收藏变更回调（用于登录且已配置 WebDAV 时异步防抖推送）
   void Function()? onUserDataChanged;
 
-  late final VariableDao variableDao;
-  late final FavoriteHistoryDao favoriteHistoryDao;
-  late final RuleDao ruleDao;
-
-  AppDatabase._init() {
-    variableDao = VariableDao(
-      () => database,
-      onUserDataChanged: () => onUserDataChanged?.call(),
-    );
-    favoriteHistoryDao = FavoriteHistoryDao(
-      () => database,
-      onUserDataChanged: () => onUserDataChanged?.call(),
-    );
-    ruleDao = RuleDao(
-      () => database,
-      ensureTableColumns: ensureTableColumns,
-      putVar: variableDao.putVar,
-      getVar: variableDao.getVar,
-    );
-  }
+  AppDatabase._init();
 
   /// 供单元测试注入隔离的内存数据库或 Mock (避免多测试并发产生文件锁)
   void setDatabaseForTesting(Database? db) {
@@ -70,7 +46,9 @@ class AppDatabase {
   }
 
   Future<Database> _initDB(String filePath) async {
+    // 确保 FFI 引擎就绪
     ensureFfiInitialized();
+
     final dbPath = await getDatabasesPath();
     final path = join(dbPath, filePath);
 
@@ -80,7 +58,7 @@ class AppDatabase {
       onCreate: _createDB,
       onUpgrade: _onUpgrade,
       onOpen: (db) async {
-        await ensureTableColumns(db);
+        await _ensureTableColumns(db);
         try {
           await db.execute('''
             CREATE TABLE IF NOT EXISTS hk_search_history (
@@ -103,8 +81,8 @@ class AppDatabase {
     );
   }
 
-  /// 自动对齐与自愈数据库表结构，确保任何缺失字段无损补全
-  static Future<void> ensureTableColumns(Database db) async {
+  /// 自动对齐与自愈数据库表结构，确保任何缺失字段（如 type、class_name 等）无损补全
+  static Future<void> _ensureTableColumns(Database db) async {
     try {
       final List<Map<String, dynamic>> columns =
           await db.rawQuery("PRAGMA table_info('hk_rules')");
@@ -138,8 +116,7 @@ class AppDatabase {
       for (final entry in expectedCols.entries) {
         if (!existingCols.contains(entry.key.toLowerCase())) {
           try {
-            await db.execute(
-                'ALTER TABLE hk_rules ADD COLUMN "${entry.key}" ${entry.value}');
+            await db.execute('ALTER TABLE hk_rules ADD COLUMN "${entry.key}" ${entry.value}');
           } catch (_) {}
         }
       }
@@ -147,6 +124,7 @@ class AppDatabase {
   }
 
   Future _createDB(Database db, int version) async {
+    // 1. 灏忕▼搴忚鍒欒〃 (瀵归綈娴烽様 ArticleListRule 涓?DeepCloud 妗岄潰绔?
     await db.execute('''
       CREATE TABLE hk_rules (
         id TEXT PRIMARY KEY,
@@ -166,12 +144,14 @@ class AppDatabase {
         preRule TEXT,
         pages TEXT,
         icon TEXT,
-        rule_group TEXT DEFAULT '默认',
+        rule_group TEXT DEFAULT '榛樿',
         ua TEXT,
         source_json TEXT,
         create_time INTEGER
       )
     ''');
+
+    // 2. 瑙勫垯鍙橀噺瀛樺偍琛?(绉诲姩绔?title + "@" + key 寮哄墠缂€鐗╃悊闅旂)
     await db.execute('''
       CREATE TABLE hk_storage (
         storage_key TEXT PRIMARY KEY,
@@ -179,6 +159,8 @@ class AppDatabase {
         update_time INTEGER
       )
     ''');
+
+    // 3. 褰辫鎾斁瓒宠抗鍘嗗彶琛?
     await db.execute('''
       CREATE TABLE hk_history (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -193,6 +175,8 @@ class AppDatabase {
         update_time INTEGER
       )
     ''');
+
+    // 4. 褰辫鏀惰棌涓庝功绛捐〃
     await db.execute('''
       CREATE TABLE hk_favorites (
         id TEXT PRIMARY KEY,
@@ -203,6 +187,8 @@ class AppDatabase {
         create_time INTEGER
       )
     ''');
+
+    // 5. 绂荤嚎缂撳瓨涓嬭浇浠诲姟琛?(鑴辨満鑷不)
     await db.execute('''
       CREATE TABLE hk_downloads (
         id TEXT PRIMARY KEY,
@@ -216,6 +202,8 @@ class AppDatabase {
         create_time INTEGER
       )
     ''');
+
+    // 6. 瑙勫垯 SWR 闆剁棣栧抚楂橀€熺紦瀛樿〃
     await db.execute('''
       CREATE TABLE hk_rule_cache (
         cache_key TEXT PRIMARY KEY,
@@ -278,98 +266,376 @@ class AppDatabase {
       } catch (_) {}
     }
     if (oldVersion < 7) {
-      await ensureTableColumns(db);
+      await _ensureTableColumns(db);
     }
   }
 
   // ==========================================
-  // --- 1. 规则门面委托 (RuleDao) ---
+  // --- 1. 规则 CRUD ---
+  // ==========================================
+  static final Map<String, HikerRule> _titleRuleCache = {};
+
+  static HikerRule? getCachedRuleByTitle(String title) => _titleRuleCache[title];
+
+  /// 清空规则实体内存缓存
+  static void clearMemoryRuleCache() => _titleRuleCache.clear();
+
+  static String _cleanDuplicateHsCode(String raw) {
+    final duplicateBlockPattern = RegExp(
+      r'return\s+out;\s*\}\s*for\s*\(\s*var\s+i\s*=\s*0;\s*i\s*<\s*marks\.length[\s\S]*?return\s+out;\s*\}',
+    );
+    return raw.replaceFirstMapped(duplicateBlockPattern, (_) => 'return out;\n}');
+  }
+
+  Future<List<HikerRule>> getAllRules() async {
+    final db = await instance.database;
+    final result = await db.query('hk_rules', orderBy: 'create_time DESC');
+    final list = <HikerRule>[];
+    for (final json in result) {
+      var r = HikerRule.fromMap(json);
+      if (r.pages != null && r.pages!.contains('marks.length')) {
+        final cleanedPages = _cleanDuplicateHsCode(r.pages!);
+        if (cleanedPages != r.pages) {
+          r = r.copyWith(pages: cleanedPages);
+          unawaited(db.update(
+            'hk_rules',
+            {'pages': cleanedPages},
+            where: 'id = ?',
+            whereArgs: [r.id],
+          ));
+        }
+      }
+      _titleRuleCache[r.title] = r;
+      list.add(r);
+    }
+    return list;
+  }
+
+  Future<HikerRule?> getRuleByTitle(String title) async {
+    final db = await instance.database;
+    final maps = await db.query(
+      'hk_rules',
+      where: 'title = ?',
+      whereArgs: [title],
+    );
+    if (maps.isNotEmpty) {
+      var rule = HikerRule.fromMap(maps.first);
+      if (rule.pages != null && rule.pages!.contains('marks.length')) {
+        final cleanedPages = _cleanDuplicateHsCode(rule.pages!);
+        if (cleanedPages != rule.pages) {
+          rule = rule.copyWith(pages: cleanedPages);
+          unawaited(db.update(
+            'hk_rules',
+            {'pages': cleanedPages},
+            where: 'id = ?',
+            whereArgs: [rule.id],
+          ));
+        }
+      }
+      _titleRuleCache[title] = rule;
+      return rule;
+    }
+    _titleRuleCache.remove(title);
+    return null;
+  }
+
+  Future<int> insertOrUpdateRule(HikerRule rule) async {
+    _titleRuleCache[rule.title] = rule;
+    final db = await instance.database;
+    // 写入前主动进行字段健康检测与自愈，杜绝字段缺失异常
+    await _ensureTableColumns(db);
+
+    final map = rule.toMap();
+    map['create_time'] = DateTime.now().millisecondsSinceEpoch;
+
+    // 依照实际数据库列名进行白名单对齐清洗，杜绝大小写冲突及未知多余字段
+    final columns = await db.rawQuery("PRAGMA table_info('hk_rules')");
+    final colNames = columns.map((c) => c['name']?.toString()).whereType<String>().toSet();
+    final cleanMap = <String, dynamic>{};
+    for (final col in colNames) {
+      if (map.containsKey(col)) {
+        cleanMap[col] = map[col];
+      } else {
+        final lower = col.toLowerCase();
+        for (final entry in map.entries) {
+          if (entry.key.toLowerCase() == lower) {
+            cleanMap[col] = entry.value;
+            break;
+          }
+        }
+      }
+    }
+
+    try {
+      return await db.insert(
+        'hk_rules',
+        cleanMap,
+        conflictAlgorithm: ConflictAlgorithm.replace,
+      );
+    } catch (e) {
+      final errStr = e.toString();
+      final match = RegExp(r'table hk_rules has no column named (\w+)').firstMatch(errStr);
+      if (match != null) {
+        final missingCol = match.group(1);
+        try {
+          await db.execute('ALTER TABLE hk_rules ADD COLUMN "$missingCol" TEXT');
+          cleanMap[missingCol!] = map[missingCol];
+          return await db.insert(
+            'hk_rules',
+            cleanMap,
+            conflictAlgorithm: ConflictAlgorithm.replace,
+          );
+        } catch (_) {}
+      }
+      rethrow;
+    }
+  }
+
+  Future<int> deleteRule(String id) async {
+    _titleRuleCache.removeWhere((_, r) => r.id == id);
+    final db = await instance.database;
+    return await db.delete(
+      'hk_rules',
+      where: 'id = ?',
+      whereArgs: [id],
+    );
+  }
+
+  /// 持久化记录用户当前活跃选中的小程序规则 ID
+  Future<void> setActiveRuleId(String ruleId) async {
+    await putVar('__system_active_rule_id__', ruleId);
+  }
+
+  /// 获取当前活跃选中的小程序规则 ID
+  Future<String?> getActiveRuleId() async {
+    return await getVar('__system_active_rule_id__');
+  }
+
+  // ==========================================
+  // --- 1.1 小程序分组管理体系 ---
   // ==========================================
 
-  static HikerRule? getCachedRuleByTitle(String title) =>
-      RuleDao.getCachedRuleByTitle(title);
+  /// 系统内置硬性标准分组列表 (受保护，禁止删除)
+  static const List<String> builtinStandardGroups = [
+    '影视',
+    '小说',
+    '漫画',
+    '听书',
+    '工具',
+    '默认',
+  ];
 
-  static void clearMemoryRuleCache() => RuleDao.clearMemoryRuleCache();
+  static const String _customGroupsStorageKey = '__hiker_custom_rule_groups__';
 
-  static const List<String> builtinStandardGroups =
-      RuleDao.builtinStandardGroups;
+  /// 更新规则的所属分组
+  Future<int> updateRuleGroup(String ruleId, String newGroup) async {
+    final cleanGroup = newGroup.trim().isEmpty ? '默认' : newGroup.trim();
+    final db = await database;
+    await _ensureTableColumns(db);
+    final count = await db.update(
+      'hk_rules',
+      {'rule_group': cleanGroup},
+      where: 'id = ?',
+      whereArgs: [ruleId],
+    );
+    if (count > 0) {
+      for (final entry in _titleRuleCache.entries) {
+        if (entry.value.id == ruleId) {
+          _titleRuleCache[entry.key] = entry.value.copyWith(group: cleanGroup);
+          break;
+        }
+      }
+    }
+    return count;
+  }
 
-  Future<List<HikerRule>> getAllRules() => ruleDao.getAllRules();
+  /// 获取用户自定义分组列表
+  Future<List<String>> getCustomRuleGroups() async {
+    final raw = await getVar(_customGroupsStorageKey);
+    if (raw == null || raw.trim().isEmpty) return [];
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is List) {
+        return decoded
+            .map((e) => e.toString().trim())
+            .where((e) => e.isNotEmpty && !builtinStandardGroups.contains(e) && e != '全部')
+            .toList();
+      }
+    } catch (_) {}
+    return [];
+  }
 
-  Future<HikerRule?> getRuleByTitle(String title) =>
-      ruleDao.getRuleByTitle(title);
+  /// 新建用户自定义分组
+  Future<bool> addCustomRuleGroup(String groupName) async {
+    final name = groupName.trim();
+    if (name.isEmpty || name == '全部' || builtinStandardGroups.contains(name)) {
+      return false;
+    }
+    final current = await getCustomRuleGroups();
+    if (!current.contains(name)) {
+      current.add(name);
+      await putVar(_customGroupsStorageKey, jsonEncode(current));
+      return true;
+    }
+    return false;
+  }
 
-  Future<int> insertOrUpdateRule(HikerRule rule) =>
-      ruleDao.insertOrUpdateRule(rule);
+  /// 删除用户自定义分组 (原子迁移关联小程序至'默认'分组，绝不删除小程序数据)
+  Future<bool> deleteCustomRuleGroup(String groupName) async {
+    final name = groupName.trim();
+    if (builtinStandardGroups.contains(name) || name == '全部') {
+      return false; // 内置硬性标准分组受保护禁止删除
+    }
+    final db = await database;
+    // 1. 将属于该分组的小程序规则安全重置为'默认'
+    await db.update(
+      'hk_rules',
+      {'rule_group': '默认'},
+      where: 'rule_group = ?',
+      whereArgs: [name],
+    );
+    // 2. 同步更新内存规则缓存
+    for (final entry in _titleRuleCache.entries) {
+      if (entry.value.group == name) {
+        _titleRuleCache[entry.key] = entry.value.copyWith(group: '默认');
+      }
+    }
+    // 3. 从自定义列表中移除并持久化
+    final current = await getCustomRuleGroups();
+    final removed = current.remove(name);
+    if (removed) {
+      await putVar(_customGroupsStorageKey, jsonEncode(current));
+    }
+    return true;
+  }
 
-  Future<int> deleteRule(String id) => ruleDao.deleteRule(id);
+  /// 聚合获取全量可用分组：硬性标准分组 + 自定义分组 + 存量小程序自带分组
+  Future<List<String>> getAllRuleGroups() async {
+    final db = await database;
+    final Set<String> groupSet = {...builtinStandardGroups};
 
-  Future<void> setActiveRuleId(String ruleId) =>
-      ruleDao.setActiveRuleId(ruleId);
+    // 1. 合并自定义分组
+    final customGroups = await getCustomRuleGroups();
+    groupSet.addAll(customGroups);
 
-  Future<String?> getActiveRuleId() => ruleDao.getActiveRuleId();
+    // 2. 合并当前数据库中所有小程序自身携带的 rule_group (保留原有分组逻辑)
+    try {
+      final rows = await db.rawQuery('SELECT DISTINCT rule_group FROM hk_rules');
+      for (final r in rows) {
+        final g = r['rule_group']?.toString().trim();
+        if (g != null && g.isNotEmpty && g != '全部') {
+          groupSet.add(g);
+        }
+      }
+    } catch (_) {}
 
-  Future<int> updateRuleGroup(String ruleId, String newGroup) =>
-      ruleDao.updateRuleGroup(ruleId, newGroup);
+    // 3. 组织排序：标准硬性分组在前 (影视、小说、漫画、听书、工具)，其它按名称排序，'默认'兜底
+    final ordered = <String>[];
+    for (final std in ['影视', '小说', '漫画', '听书', '工具']) {
+      ordered.add(std);
+      groupSet.remove(std);
+    }
+    groupSet.remove('默认');
+    groupSet.remove('全部');
 
-  Future<List<String>> getCustomRuleGroups() => ruleDao.getCustomRuleGroups();
+    final others = groupSet.toList()..sort();
+    ordered.addAll(others);
+    ordered.add('默认');
 
-  Future<bool> addCustomRuleGroup(String groupName) =>
-      ruleDao.addCustomRuleGroup(groupName);
-
-  Future<bool> deleteCustomRuleGroup(String groupName) =>
-      ruleDao.deleteCustomRuleGroup(groupName);
-
-  Future<List<String>> getAllRuleGroups() => ruleDao.getAllRuleGroups();
-
-  Future<void> saveRuleCache(
-          String cacheKey, String ruleTitle, String itemsJson) =>
-      ruleDao.saveRuleCache(cacheKey, ruleTitle, itemsJson);
-
-  Future<Map<String, dynamic>?> getRuleCache(String cacheKey) =>
-      ruleDao.getRuleCache(cacheKey);
-
-  Future<void> clearRuleCache(String ruleTitle) =>
-      ruleDao.clearRuleCache(ruleTitle);
-
-  Future<List<RuleSource>> getRuleSources() => ruleDao.getRuleSources();
-
-  Future<RuleSource?> getActiveRuleSource() => ruleDao.getActiveRuleSource();
-
-  Future<void> addRuleSource(RuleSource source) =>
-      ruleDao.addRuleSource(source);
-
-  Future<void> updateRuleSource(RuleSource source) =>
-      ruleDao.updateRuleSource(source);
-
-  Future<void> deleteRuleSource(String id) => ruleDao.deleteRuleSource(id);
-
-  Future<void> setActiveRuleSource(String id) =>
-      ruleDao.setActiveRuleSource(id);
-
-  Future<void> clearAllRuleSources() => ruleDao.clearAllRuleSources();
+    return ordered;
+  }
 
   // ==========================================
-  // --- 2. 变量隔离存储门面委托 (VariableDao) ---
+  // --- 2. 鍙橀噺闅旂瀛樺偍 (绉诲姩绔鑼? ---
   // ==========================================
 
-  Future<void> putVar(String key, String value) =>
-      variableDao.putVar(key, value);
+  Future<void> putVar(String key, String value) async {
+    try {
+      HikerStorageBridge.updateVarMemoryCache(key, value.toString());
+      final db = await instance.database;
+      await db.insert(
+        'hk_storage',
+        {
+          'storage_key': key,
+          'storage_value': value.toString(),
+          'update_time': DateTime.now().millisecondsSinceEpoch,
+        },
+        conflictAlgorithm: ConflictAlgorithm.replace,
+      );
+      onUserDataChanged?.call();
+    } catch (e) {
+      debugPrint('[AppDatabase] putVar $key 失败: $e');
+    }
+  }
 
-  Future<String?> getVar(String key) => variableDao.getVar(key);
+  Future<String?> getVar(String key) async {
+    final db = await instance.database;
+    final maps = await db.query(
+      'hk_storage',
+      where: 'storage_key = ?',
+      whereArgs: [key],
+    );
+    if (maps.isNotEmpty) {
+      return maps.first['storage_value'] as String?;
+    }
+    return null;
+  }
 
-  Future<Map<String, String>> getVarsByPrefix(String prefix) =>
-      variableDao.getVarsByPrefix(prefix);
+  /// 鑾峰彇鎸囧畾鍓嶇紑鐨勬墍鏈夊彉閲?(鐢ㄤ簬 JS 娌欑蹇€熼鐑紦瀛?
+  Future<Map<String, String>> getVarsByPrefix(String prefix) async {
+    final db = await database;
+    final maps = await db.query(
+      'hk_storage',
+      where: 'storage_key LIKE ?',
+      whereArgs: ['$prefix%'],
+    );
+    final result = <String, String>{};
+    for (final map in maps) {
+      final k = map['storage_key'] as String?;
+      final v = map['storage_value'] as String?;
+      if (k != null && v != null) {
+        result[k] = v;
+      }
+    }
+    return result;
+  }
 
-  Future<Map<String, String>> getAllVars() => variableDao.getAllVars();
+  /// 获取所有存储变量 (用于沙箱隔离命名空间多维度预热与跨作用域自愈)
+  Future<Map<String, String>> getAllVars() async {
+    final db = await database;
+    final maps = await db.query('hk_storage');
+    final result = <String, String>{};
+    for (final map in maps) {
+      final k = map['storage_key'] as String?;
+      final v = map['storage_value'] as String?;
+      if (k != null && v != null) {
+        result[k] = v;
+      }
+    }
+    return result;
+  }
 
-  Future<void> clearVar(String key) => variableDao.clearVar(key);
+  Future<void> clearVar(String key) async {
+    final db = await instance.database;
+    await db.delete(
+      'hk_storage',
+      where: 'storage_key = ?',
+      whereArgs: [key],
+    );
+  }
 
-  Future<void> clearVarsByPrefix(String prefix) =>
-      variableDao.clearVarsByPrefix(prefix);
+  /// 批量清理指定前缀的存储变量（用于短效凭据失效后的沙箱缓存自动清理与自愈）
+  Future<void> clearVarsByPrefix(String prefix) async {
+    final db = await instance.database;
+    await db.delete(
+      'hk_storage',
+      where: 'storage_key LIKE ?',
+      whereArgs: ['$prefix%'],
+    );
+  }
 
   // ==========================================
-  // --- 3. 历史足迹、收藏、下载与搜索门面委托 (FavoriteHistoryDao) ---
+  // --- 3. 褰辫鎾斁瓒宠抗鍘嗗彶 ---
   // ==========================================
 
   Future<void> recordHistory({
@@ -381,18 +647,60 @@ class AppDatabase {
     String? picUrl,
     int progress = 0,
     int duration = 0,
-  }) =>
-      favoriteHistoryDao.recordHistory(
-        ruleTitle: ruleTitle,
-        seriesTitle: seriesTitle,
-        episodeTitle: episodeTitle,
-        detailUrl: detailUrl,
-        videoUrl: videoUrl,
-        picUrl: picUrl,
-        progress: progress,
-        duration: duration,
+    bool allowResetProgress = false,
+  }) async {
+    final db = await instance.database;
+    int effectiveProgress = progress;
+    int effectiveDuration = duration;
+    if (detailUrl.isNotEmpty) {
+      if (!allowResetProgress && progress <= 3) {
+        final existing = await db.query(
+          'hk_history',
+          columns: ['progress', 'duration', 'episode_title'],
+          where: 'rule_title = ? AND detail_url = ?',
+          whereArgs: [ruleTitle, detailUrl],
+          limit: 1,
+        );
+        if (existing.isNotEmpty) {
+          final oldProgress = existing.first['progress'] as int? ?? 0;
+          final oldDuration = existing.first['duration'] as int? ?? 0;
+          final oldEp = existing.first['episode_title']?.toString() ?? '';
+          final sameEpisode = episodeTitle.isEmpty ||
+              oldEp.isEmpty ||
+              _cleanTitleText(oldEp) == _cleanTitleText(episodeTitle);
+          if (sameEpisode && oldProgress > 5) {
+            effectiveProgress = oldProgress;
+            if (effectiveDuration <= 0 && oldDuration > 0) {
+              effectiveDuration = oldDuration;
+            }
+          }
+        }
+      }
+      await db.delete(
+        'hk_history',
+        where: 'rule_title = ? AND detail_url = ?',
+        whereArgs: [ruleTitle, detailUrl],
       );
+    }
+    await db.insert(
+      'hk_history',
+      {
+        'rule_title': ruleTitle,
+        'series_title': seriesTitle,
+        'episode_title': episodeTitle,
+        'detail_url': detailUrl,
+        'video_url': videoUrl,
+        'pic_url': picUrl,
+        'progress': effectiveProgress,
+        'duration': effectiveDuration,
+        'update_time': DateTime.now().millisecondsSinceEpoch,
+      },
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
+    onUserDataChanged?.call();
+  }
 
+  /// 兼容别名方法 (小说/漫画/听书历史足迹记录)
   Future<void> addHistory({
     required String ruleTitle,
     required String seriesTitle,
@@ -402,22 +710,35 @@ class AppDatabase {
     String? picUrl,
     int progress = 0,
     int duration = 0,
-  }) =>
-      favoriteHistoryDao.addHistory(
-        ruleTitle: ruleTitle,
-        seriesTitle: seriesTitle,
-        episodeTitle: episodeTitle,
-        detailUrl: detailUrl,
-        videoUrl: videoUrl,
-        picUrl: picUrl,
-        progress: progress,
-        duration: duration,
-      );
+  }) => recordHistory(
+    ruleTitle: ruleTitle,
+    seriesTitle: seriesTitle,
+    episodeTitle: episodeTitle,
+    detailUrl: detailUrl,
+    videoUrl: videoUrl,
+    picUrl: picUrl,
+    progress: progress,
+    duration: duration,
+  );
 
-  Future<List<Map<String, dynamic>>> getHistoryList({int limit = 50}) =>
-      favoriteHistoryDao.getHistoryList(limit: limit);
+  Future<List<Map<String, dynamic>>> getHistoryList({int limit = 50}) async {
+    final db = await instance.database;
+    return await db.query(
+      'hk_history',
+      orderBy: 'update_time DESC',
+      limit: limit,
+    );
+  }
 
-  Future<void> clearAllHistory() => favoriteHistoryDao.clearAllHistory();
+  Future<void> clearAllHistory() async {
+    final db = await instance.database;
+    await db.delete('hk_history');
+    onUserDataChanged?.call();
+  }
+
+  // ==========================================
+  // --- 4. 褰辫鏀惰棌涓庝功绛?---
+  // ==========================================
 
   Future<void> addFavorite({
     required String id,
@@ -425,90 +746,58 @@ class AppDatabase {
     required String title,
     required String detailUrl,
     String? picUrl,
-  }) =>
-      favoriteHistoryDao.addFavorite(
-        id: id,
-        ruleTitle: ruleTitle,
-        title: title,
-        detailUrl: detailUrl,
-        picUrl: picUrl,
-      );
+  }) async {
+    final db = await instance.database;
+    await db.insert(
+      'hk_favorites',
+      {
+        'id': id,
+        'rule_title': ruleTitle,
+        'title': title,
+        'detail_url': detailUrl,
+        'pic_url': picUrl,
+        'create_time': DateTime.now().millisecondsSinceEpoch,
+      },
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
+    onUserDataChanged?.call();
+  }
 
-  Future<bool> isFavorite(String id) => favoriteHistoryDao.isFavorite(id);
+  Future<bool> isFavorite(String id) async {
+    final db = await instance.database;
+    final maps = await db.query(
+      'hk_favorites',
+      where: 'id = ?',
+      whereArgs: [id],
+    );
+    return maps.isNotEmpty;
+  }
 
-  Future<void> removeFavorite(String id) =>
-      favoriteHistoryDao.removeFavorite(id);
+  Future<void> removeFavorite(String id) async {
+    final db = await instance.database;
+    await db.delete(
+      'hk_favorites',
+      where: 'id = ?',
+      whereArgs: [id],
+    );
+    onUserDataChanged?.call();
+  }
 
-  Future<List<Map<String, dynamic>>> getAllFavorites() =>
-      favoriteHistoryDao.getAllFavorites();
-
-  Future<int?> getPlaybackProgress(
-    String videoUrl, {
-    String? detailUrl,
-    String? episodeTitle,
-  }) =>
-      favoriteHistoryDao.getPlaybackProgress(
-        videoUrl,
-        detailUrl: detailUrl,
-        episodeTitle: episodeTitle,
-      );
-
-  Future<void> insertDownload(Map<String, dynamic> download) =>
-      favoriteHistoryDao.insertDownload(download);
-
-  Future<void> updateDownloadProgress(
-    String id,
-    double progress,
-    String status, {
-    String? localPath,
-  }) =>
-      favoriteHistoryDao.updateDownloadProgress(
-        id,
-        progress,
-        status,
-        localPath: localPath,
-      );
-
-  Future<void> updateDownloadStatus(String id, String status) =>
-      favoriteHistoryDao.updateDownloadStatus(id, status);
-
-  Future<List<Map<String, dynamic>>> getAllDownloads() =>
-      favoriteHistoryDao.getAllDownloads();
-
-  Future<Map<String, dynamic>?> getDownloadById(String id) =>
-      favoriteHistoryDao.getDownloadById(id);
-
-  Future<List<Map<String, dynamic>>> getDownloadsBySeries(
-          String ruleTitle, String seriesTitle) =>
-      favoriteHistoryDao.getDownloadsBySeries(ruleTitle, seriesTitle);
-
-  Future<void> deleteDownload(String id) =>
-      favoriteHistoryDao.deleteDownload(id);
-
-  Future<void> clearCompletedDownloads() =>
-      favoriteHistoryDao.clearCompletedDownloads();
-
-  Future<void> addSearchHistory(String keyword) =>
-      favoriteHistoryDao.addSearchHistory(keyword);
-
-  Future<List<String>> getSearchHistory({int limit = 25}) =>
-      favoriteHistoryDao.getSearchHistory(limit: limit);
-
-  Future<void> clearSearchHistory() => favoriteHistoryDao.clearSearchHistory();
-
-  Future<void> removeSearchHistory(String keyword) =>
-      favoriteHistoryDao.removeSearchHistory(keyword);
+  Future<List<Map<String, dynamic>>> getAllFavorites() async {
+    final db = await instance.database;
+    return await db.query('hk_favorites', orderBy: 'create_time DESC');
+  }
 
   // ==========================================
-  // --- 4. 全端数据同步快照 (Export / Import) ---
+  // --- 5. 鍏ㄧ鏁版嵁鍚屾蹇収 (Export / Import) ---
   // ==========================================
 
+  /// 瀵煎嚭鍏ㄩ噺鏁版嵁蹇収 (鐢ㄤ簬 WebDAV 鍚屾鎴栧眬鍩熺綉鐩磋繛浜掍紶)
   Future<Map<String, dynamic>> exportSnapshot() async {
-    final db = await database;
+    final db = await instance.database;
     final rules = await db.query('hk_rules');
     final storage = await db.query('hk_storage');
-    final history =
-        await db.query('hk_history', orderBy: 'update_time DESC', limit: 200);
+    final history = await db.query('hk_history', orderBy: 'update_time DESC', limit: 200);
     final favorites = await db.query('hk_favorites');
 
     return {
@@ -521,9 +810,12 @@ class AppDatabase {
     };
   }
 
+  /// 瀵煎叆鏁版嵁蹇収骞舵墽琛屽悎骞?
   Future<void> importSnapshot(Map<String, dynamic> snapshot) async {
-    final db = await database;
+    final db = await instance.database;
+
     await db.transaction((txn) async {
+      // 1. 鍚堝苟瑙勫垯 (replace)
       if (snapshot['rules'] is List) {
         for (final r in snapshot['rules']) {
           if (r is Map) {
@@ -536,6 +828,7 @@ class AppDatabase {
         }
       }
 
+      // 2. 鍚堝苟瀛樺偍 (浠ユ洿鏂版椂闂磋緝鏂拌€呬紭鍏?
       if (snapshot['storage'] is List) {
         for (final s in snapshot['storage']) {
           if (s is Map && s['storage_key'] != null) {
@@ -548,6 +841,7 @@ class AppDatabase {
         }
       }
 
+      // 3. 鍚堝苟鏀惰棌
       if (snapshot['favorites'] is List) {
         for (final f in snapshot['favorites']) {
           if (f is Map && f['id'] != null) {
@@ -560,6 +854,7 @@ class AppDatabase {
         }
       }
 
+      // 4. 鍚堝苟鍘嗗彶
       if (snapshot['history'] is List) {
         for (final h in snapshot['history']) {
           if (h is Map) {
@@ -572,5 +867,353 @@ class AppDatabase {
         }
       }
     });
+  }
+
+  // ==========================================
+  // --- 5. 绂荤嚎缂撳瓨涓嬭浇 (hk_downloads) ---
+  // ==========================================
+
+  /// 鏂板绂荤嚎涓嬭浇浠诲姟
+  Future<void> insertDownload(Map<String, dynamic> download) async {
+    final db = await instance.database;
+    await db.insert(
+      'hk_downloads',
+      download,
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
+  }
+
+  /// 鏇存柊涓嬭浇杩涘害涓庣姸鎬?
+  Future<void> updateDownloadProgress(
+    String id,
+    double progress,
+    String status, {
+    String? localPath,
+  }) async {
+    final db = await instance.database;
+    final Map<String, dynamic> values = {
+      'progress': progress,
+      'status': status,
+    };
+    if (localPath != null) {
+      values['local_path'] = localPath;
+    }
+    await db.update(
+      'hk_downloads',
+      values,
+      where: 'id = ?',
+      whereArgs: [id],
+    );
+  }
+
+  /// 鏇存柊涓嬭浇鐘舵€?
+  Future<void> updateDownloadStatus(String id, String status) async {
+    final db = await instance.database;
+    await db.update(
+      'hk_downloads',
+      {'status': status},
+      where: 'id = ?',
+      whereArgs: [id],
+    );
+  }
+
+  /// 鑾峰彇鎵€鏈変笅杞戒换鍔?
+  Future<List<Map<String, dynamic>>> getAllDownloads() async {
+    final db = await instance.database;
+    return await db.query(
+      'hk_downloads',
+      orderBy: 'create_time DESC',
+    );
+  }
+
+  /// 鏍规嵁 ID 鑾峰彇涓嬭浇浠诲姟
+  Future<Map<String, dynamic>?> getDownloadById(String id) async {
+    final db = await instance.database;
+    final res = await db.query(
+      'hk_downloads',
+      where: 'id = ?',
+      whereArgs: [id],
+      limit: 1,
+    );
+    if (res.isNotEmpty) return res.first;
+    return null;
+  }
+
+  /// 鏍规嵁鍓ч泦鏍囬鏌ヨ宸插姞鍏ョ殑浠诲姟
+  Future<List<Map<String, dynamic>>> getDownloadsBySeries(
+    String ruleTitle,
+    String seriesTitle,
+  ) async {
+    final db = await instance.database;
+    return await db.query(
+      'hk_downloads',
+      where: 'rule_title = ? AND series_title = ?',
+      whereArgs: [ruleTitle, seriesTitle],
+      orderBy: 'create_time ASC',
+    );
+  }
+
+  /// 鍒犻櫎鍗曟潯涓嬭浇浠诲姟
+  Future<void> deleteDownload(String id) async {
+    final db = await instance.database;
+    await db.delete(
+      'hk_downloads',
+      where: 'id = ?',
+      whereArgs: [id],
+    );
+  }
+
+  /// 娓呯┖宸插畬鎴愪换鍔¤褰?
+  Future<void> clearCompletedDownloads() async {
+    final db = await instance.database;
+    await db.delete(
+      'hk_downloads',
+      where: 'status = ?',
+      whereArgs: ['completed'],
+    );
+  }
+
+  // ==========================================
+  // --- 6. 瑙勫垯 SWR 闆剁棣栧抚楂橀€熺紦瀛?---
+  // ==========================================
+
+  /// 淇濆瓨瑙勫垯鎵ц缁撴灉蹇収 (鐢ㄤ簬 SWR 闆剁棣栧抚鐩村嚭)
+  Future<void> saveRuleCache(
+    String cacheKey,
+    String ruleTitle,
+    String itemsJson,
+  ) async {
+    final db = await instance.database;
+    await db.insert(
+      'hk_rule_cache',
+      {
+        'cache_key': cacheKey,
+        'rule_title': ruleTitle,
+        'items_json': itemsJson,
+        'updated_at': DateTime.now().millisecondsSinceEpoch,
+      },
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
+  }
+
+  /// 鑾峰彇瑙勫垯鎵ц缁撴灉蹇収
+  Future<Map<String, dynamic>?> getRuleCache(String cacheKey) async {
+    final db = await instance.database;
+    final res = await db.query(
+      'hk_rule_cache',
+      where: 'cache_key = ?',
+      whereArgs: [cacheKey],
+      limit: 1,
+    );
+    if (res.isNotEmpty) return res.first;
+    return null;
+  }
+
+  /// 清除指定规则的快照缓存
+  Future<void> clearRuleCache(String ruleTitle) async {
+    final db = await instance.database;
+    await db.delete(
+      'hk_rule_cache',
+      where: 'rule_title = ?',
+      whereArgs: [ruleTitle],
+    );
+  }
+
+  // ==========================================
+  // --- 7. 搜索历史足迹持久化 ---
+  // ==========================================
+
+  Future<void> addSearchHistory(String keyword) async {
+    final clean = keyword.trim();
+    if (clean.isEmpty) return;
+    final db = await instance.database;
+    await db.insert(
+      'hk_search_history',
+      {
+        'keyword': clean,
+        'search_time': DateTime.now().millisecondsSinceEpoch,
+      },
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
+  }
+
+  Future<List<String>> getSearchHistory({int limit = 25}) async {
+    final db = await instance.database;
+    final res = await db.query(
+      'hk_search_history',
+      orderBy: 'search_time DESC',
+      limit: limit,
+    );
+    return res.map((e) => e['keyword'] as String).toList();
+  }
+
+  Future<void> clearSearchHistory() async {
+    final db = await instance.database;
+    await db.delete('hk_search_history');
+  }
+
+  Future<void> removeSearchHistory(String keyword) async {
+    final db = await instance.database;
+    await db.delete(
+      'hk_search_history',
+      where: 'keyword = ?',
+      whereArgs: [keyword],
+    );
+  }
+
+  // ==========================================
+  // --- 8. 视频断点续播查询 ---
+  // ==========================================
+
+  Future<int?> getPlaybackProgress(
+    String videoUrl, {
+    String? detailUrl,
+    String? episodeTitle,
+  }) async {
+    final db = await instance.database;
+    if (videoUrl.isNotEmpty) {
+      final res = await db.query(
+        'hk_history',
+        columns: ['progress', 'duration'],
+        where: 'video_url = ?',
+        whereArgs: [videoUrl],
+        orderBy: 'update_time DESC',
+        limit: 1,
+      );
+      if (res.isNotEmpty) {
+        final p = res.first['progress'] as int?;
+        if (p != null && p > 3) return p;
+      }
+    }
+
+    // 兜底：动态鉴权播放链接每次刷新都会变化，通过 detail_url + 集数标题回溯断点进度
+    if (detailUrl != null && detailUrl.isNotEmpty) {
+      final hasEp = episodeTitle != null && episodeTitle.isNotEmpty;
+      final res = await db.query(
+        'hk_history',
+        columns: ['progress', 'duration', 'episode_title'],
+        where: hasEp ? 'detail_url = ? AND episode_title = ?' : 'detail_url = ?',
+        whereArgs: hasEp ? [detailUrl, episodeTitle] : [detailUrl],
+        orderBy: 'update_time DESC',
+        limit: 1,
+      );
+      if (res.isNotEmpty) {
+        final p = res.first['progress'] as int?;
+        if (p != null && p > 3) return p;
+      }
+
+      // 若带 episodeTitle 精确匹配未命中（可能存在 HTML 颜色标签、全角双引号或空白差异），进行清洗兜底比对
+      if (hasEp) {
+        final allEpisodes = await db.query(
+          'hk_history',
+          columns: ['progress', 'duration', 'episode_title'],
+          where: 'detail_url = ?',
+          whereArgs: [detailUrl],
+          orderBy: 'update_time DESC',
+        );
+        final cleanTarget = _cleanTitleText(episodeTitle);
+        for (final row in allEpisodes) {
+          final rowEp = row['episode_title']?.toString() ?? '';
+          if (_cleanTitleText(rowEp) == cleanTarget) {
+            final p = row['progress'] as int?;
+            if (p != null && p > 3) return p;
+          }
+        }
+      }
+    }
+    return null;
+  }
+
+  static String _cleanTitleText(String text) {
+    return text
+        .replaceAll(RegExp(r'<[^>]+>'), '')
+        .replaceAll('“', '')
+        .replaceAll('”', '')
+        .replaceAll('"', '')
+        .trim();
+  }
+
+  // ==========================================
+  // 规则订阅源 / 资源仓库多源持久化管理 (hk_rule_sources)
+  // 纯白盒中立，无任何硬编码默认源
+  // ==========================================
+
+  Future<List<RuleSource>> getRuleSources() async {
+    final db = await instance.database;
+    final List<Map<String, dynamic>> maps = await db.query(
+      'hk_rule_sources',
+      orderBy: 'is_active DESC, created_at DESC',
+    );
+    return maps.map((m) => RuleSource.fromMap(m)).toList();
+  }
+
+  Future<RuleSource?> getActiveRuleSource() async {
+    final db = await instance.database;
+    final List<Map<String, dynamic>> maps = await db.query(
+      'hk_rule_sources',
+      where: 'is_active = 1',
+      limit: 1,
+    );
+    if (maps.isNotEmpty) {
+      return RuleSource.fromMap(maps.first);
+    }
+    return null;
+  }
+
+  Future<void> addRuleSource(RuleSource source) async {
+    final db = await instance.database;
+    await db.transaction((txn) async {
+      if (source.isActive) {
+        await txn.update('hk_rule_sources', {'is_active': 0});
+      }
+      await txn.insert(
+        'hk_rule_sources',
+        source.toMap(),
+        conflictAlgorithm: ConflictAlgorithm.replace,
+      );
+    });
+  }
+
+  Future<void> updateRuleSource(RuleSource source) async {
+    final db = await instance.database;
+    await db.transaction((txn) async {
+      if (source.isActive) {
+        await txn.update(
+          'hk_rule_sources',
+          {'is_active': 0},
+          where: 'id != ?',
+          whereArgs: [source.id],
+        );
+      }
+      await txn.update(
+        'hk_rule_sources',
+        source.toMap(),
+        where: 'id = ?',
+        whereArgs: [source.id],
+      );
+    });
+  }
+
+  Future<void> deleteRuleSource(String id) async {
+    final db = await instance.database;
+    await db.delete('hk_rule_sources', where: 'id = ?', whereArgs: [id]);
+  }
+
+  Future<void> setActiveRuleSource(String id) async {
+    final db = await instance.database;
+    await db.transaction((txn) async {
+      await txn.update('hk_rule_sources', {'is_active': 0});
+      await txn.update(
+        'hk_rule_sources',
+        {'is_active': 1},
+        where: 'id = ?',
+        whereArgs: [id],
+      );
+    });
+  }
+
+  Future<void> clearAllRuleSources() async {
+    final db = await instance.database;
+    await db.delete('hk_rule_sources');
   }
 }

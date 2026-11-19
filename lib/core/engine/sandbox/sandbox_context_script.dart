@@ -79,6 +79,25 @@ class SandboxContextScript {
         return sendMessage('__native_fetchWebView', {url: String(url || ''), options: opts}) || '';
       };
       global.fcbw = global.fetchCodeByWebView;
+      window.fetchCodeByWebView = global.fetchCodeByWebView;
+      window.fcbw = global.fetchCodeByWebView;
+
+      global.executeWebRule = function(url, rule, options) {
+        var opts = options;
+        if (typeof opts === 'string') {
+          try { opts = JSON.parse(opts); } catch (_) { opts = {}; }
+        }
+        opts = opts && typeof opts === 'object' ? Object.assign({}, opts) : {};
+        if (typeof rule === 'function') {
+          opts.checkJs = '(' + rule.toString() + ')()';
+        } else if (rule !== undefined && rule !== null && String(rule).trim()) {
+          opts.checkJs = String(rule);
+        }
+        return global.fetchCodeByWebView(url, opts);
+      };
+      global.ewr = global.executeWebRule;
+      window.executeWebRule = global.executeWebRule;
+      window.ewr = global.executeWebRule;
 
       var _nativeSendMessage = (typeof sendMessage !== 'undefined') ? sendMessage : function() {};
       function safeSendMessage(channel, payload) {
@@ -200,18 +219,29 @@ class SandboxContextScript {
 
       var _listeners = {};
       function addListener(event, fn) {
-        if (event && typeof fn === 'function') _listeners[String(event)] = fn;
+        if (!event || typeof fn !== 'function') return;
+        var ev = String(event);
+        if (!Array.isArray(_listeners[ev])) _listeners[ev] = [];
+        _listeners[ev].push(fn);
       }
       function emitListener(event) {
-        var fn = _listeners[String(event)];
-        if (typeof fn === 'function') {
+        var ev = String(event);
+        var list = _listeners[ev];
+        if (Array.isArray(list)) {
           var args = Array.prototype.slice.call(arguments, 1);
-          try { return fn.apply(null, args); } catch (_) {}
+          for (var i = 0; i < list.length; i++) {
+            try { list[i].apply(null, args); } catch (e) { sendMessage('__native_log', 'lifecycle(' + event + ') error: ' + e); }
+          }
         }
-        return undefined;
       }
       global.addListener = addListener;
       global.emitListener = emitListener;
+      global.__dispatchLifecycleEvent = emitListener;
+      if (typeof window !== 'undefined') {
+        window.addListener = addListener;
+        window.emitListener = emitListener;
+        window.__dispatchLifecycleEvent = emitListener;
+      }
 
       function getResCode() { return html || ''; }
       global.getResCode = getResCode;

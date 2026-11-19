@@ -12,13 +12,18 @@ import '../../domain/models/rule_item.dart';
 import '../browser/hiker_browser_service.dart';
 import '../database/app_database.dart';
 import '../market/rule_key_vault_service.dart';
+import '../market/rule_share_service.dart';
 import '../network/hybrid_cookie_bridge.dart';
-import 'bridge/engine_filesystem_bridge.dart';
+import '../player/hiker_web_proxy_service.dart';
+import '../player/local_media_proxy_service.dart';
+import '../player/m3u8_cleaner_service.dart';
+import 'hiker_debug_console.dart';
+import 'hiker_http_executor.dart';
 import 'hiker_network_bridge.dart';
 import 'hiker_ui_actions.dart';
+import 'hiker_x5_event_bus.dart';
+import 'sandbox/hiker_storage_bridge.dart';
 import 'js_engine.dart';
-import 'mobile_sync_http_transport.dart';
-import 'rule_execution_diagnostics.dart';
 
 typedef HikerWebViewFetcher = Future<String> Function(
     String url, Map<String, dynamic> options);
@@ -54,65 +59,24 @@ class HikerIsolateRunner {
   Future<void>? _starting;
   bool _disposed = false;
   Future<void> _writes = Future.value();
-  static Future<void>? _pendingStorageWrite;
-  static Future<void> get _storageWrites =>
-      _pendingStorageWrite ?? Future<void>.value();
+  static Future<void> _storageWrites = Future.value();
   static Future<bool>? _vaultSync;
   static Future<({String crypto, String shims, String template})>? _assets;
+  static final Map<String, String> _publicItemMemory = {};
 
-  static Future<void> _enqueueStorageTask(Future<void> Function() task) {
-    final previous = _pendingStorageWrite;
-    late final Future<void> current;
-    current = () async {
-      if (previous != null) {
-        try {
-          await previous;
-        } catch (_) {}
+  /// 异步入队变量存储任务，保证线程安全与时钟有序
+  static Future<void> enqueueVarWrite(String key, String? value, [String? ruleTitle]) {
+    HikerStorageBridge.updateVarMemoryCache(key, value ?? '', ruleTitle ?? '');
+    _storageWrites = _storageWrites.then((_) async {
+      if (value == null) {
+        await AppDatabase.instance.clearVar(key);
+      } else {
+        await AppDatabase.instance.putVar(key, value);
       }
-      try {
-        await task();
-      } catch (error) {
-        debugPrint('[HikerIsolateRunner] 变量保存失败：$error');
-      } finally {
-        if (identical(_pendingStorageWrite, current)) {
-          _pendingStorageWrite = null;
-        }
-      }
-    }();
-    _pendingStorageWrite = current;
-    return current;
-  }
-
-  /// 将 UI 层（如 input 组件 onChange）写入的变量串行排入共享持久化队列，
-  /// 同步双写裸键与规则命名空间键 `${ruleTitle}@${key}`，确保后续 Worker 沙箱 0ms 读到最新值。
-  static Future<void> enqueueVarWrite(
-    String key,
-    String value, [
-    String? ruleTitle,
-  ]) {
-    HikerJsEngine.updateVarMemoryCache(key, value, ruleTitle);
-    final scopedKey =
-        (ruleTitle != null && ruleTitle.isNotEmpty && !key.contains('@'))
-            ? '$ruleTitle@$key'
-            : (ruleTitle != null && key.startsWith('$ruleTitle@')
-                ? key.substring('$ruleTitle@'.length)
-                : null);
-    return _enqueueStorageTask(() async {
-      await AppDatabase.instance.putVar(key, value);
-      if (scopedKey != null) {
-        await AppDatabase.instance.putVar(scopedKey, value);
-      }
+    }).catchError((Object error) {
+      debugPrint('[HikerIsolateRunner] enqueueVarWrite 变量保存失败: $error');
     });
-  }
-
-  /// 等待当前所有排队的持久化变量落库完成，确保后续新 Worker 沙箱预读变量时 100% 完整
-  static Future<void> drainStorageWrites() async {
-    final pending = _pendingStorageWrite;
-    if (pending != null) {
-      try {
-        await pending;
-      } catch (_) {}
-    }
+    return _storageWrites;
   }
 
   static Future<({String crypto, String shims, String template})>
@@ -121,11 +85,7 @@ class HikerIsolateRunner {
       try {
         return await rootBundle.loadString(name);
       } catch (_) {
-        try {
-          return await File(name).readAsString();
-        } catch (_) {
-          return '';
-        }
+        return File(name).readAsString();
       }
     }
 
@@ -163,14 +123,17 @@ class HikerIsolateRunner {
     Map<String, dynamic>? initialPageParams,
     String myType = 'home',
   }) async {
-    await drainStorageWrites();
-    await _storageWrites;
+    await _storageWrites.timeout(const Duration(milliseconds: 600), onTimeout: () {});
     Map<String, String> variables = {};
     try {
       variables = await AppDatabase.instance.getAllVars();
     } catch (error) {
       debugPrint('[HikerIsolateRunner] 变量预读失败：$error');
     }
+    final mergedVariables = <String, String>{
+      ...variables,
+      ...HikerStorageBridge.snapshot,
+    };
     (_vaultSync ??= RuleKeyVaultService.instance
             .syncVault()
             .whenComplete(() => _vaultSync = null))
@@ -185,7 +148,7 @@ class HikerIsolateRunner {
       initialHtml,
       initialPageParams,
       myType,
-      variables,
+      mergedVariables,
       ruleFilesDirectory == null
           ? HikerNetworkBridge.cookieSnapshot
           : <String, String>{},
@@ -204,9 +167,18 @@ class HikerIsolateRunner {
   Future<Map<String, dynamic>?> getSubPage(String path) async =>
       await _call('page', [path]) as Map<String, dynamic>?;
 
+  /// 触发页面生命周期事件 (onClose / onRefresh)，非阻塞安全投递
+  Future<void> dispatchLifecycleEvent(String event) async {
+    if (_disposed || _workerCommands == null) return;
+    try {
+      _workerCommands?.send(('lifecycle', [event]));
+      await _storageWrites;
+    } catch (_) {}
+  }
+
   Future<void> _start() async {
     final assets = await (_assets ??= _loadAssets());
-    final replies = await _createReplyDirectory();
+    final replies = await Directory.systemTemp.createTemp('deepcloud-rule-');
     if (_disposed) {
       await _removeReplies(replies);
       throw StateError('规则执行已取消');
@@ -215,8 +187,6 @@ class HikerIsolateRunner {
     final messages = ReceivePort()..listen(_onMessage);
     _messages = messages;
     _ready.future.ignore();
-    final effectiveFilesDir = ruleFilesDirectory ?? EngineFileSystemBridge.persistentRootDirectory;
-    final effectiveCookieDir = HybridCookieBridge.persistentCookieDirectory;
     try {
       await Isolate.spawn(
         _runHikerSession,
@@ -226,8 +196,7 @@ class HikerIsolateRunner {
           assets,
           replies.path,
           RuleKeyVaultService.instance.snapshot,
-          effectiveFilesDir,
-          effectiveCookieDir,
+          ruleFilesDirectory,
         ),
         debugName: 'hiker:${rule.title}',
         onError: messages.sendPort,
@@ -324,13 +293,17 @@ class HikerIsolateRunner {
         onPageTitleChanged?.call(payload as String);
       case 'picture':
         onPagePicUrlChanged?.call(payload as String);
-      case 'diag':
-        final (msg, isErr) = payload as (String, bool);
-        RuleExecutionDiagnostics.record(
-          category: 'JS',
+      case 'x5':
+        final (action, data) = payload as (String, String);
+        if (action == 'refreshUrl') {
+          HikerX5EventBus.instance.emitRefreshUrl(data, ruleTitle: rule.title);
+        } else if (action == 'refreshDesc') {
+          HikerX5EventBus.instance.emitRefreshDesc(data, ruleTitle: rule.title);
+        }
+      case 'log':
+        HikerDebugConsole.instance.record(
           ruleTitle: rule.title,
-          message: msg,
-          isError: isErr,
+          message: payload as String,
         );
       case 'cookies':
         if (ruleFilesDirectory == null) {
@@ -338,22 +311,14 @@ class HikerIsolateRunner {
         }
       case 'variable':
         final (key, value) = payload as (String, String?);
-        if (value != null) {
-          HikerJsEngine.updateVarMemoryCache(key, value, rule.title);
-        }
-        final scopedKey = (rule.title.isNotEmpty && !key.contains('@'))
-            ? '${rule.title}@$key'
-            : (key.startsWith('${rule.title}@')
-                ? key.substring('${rule.title}@'.length)
-                : null);
-        _writes = _enqueueStorageTask(() async {
+        _writes = _storageWrites = _storageWrites.then((_) async {
           if (value == null) {
             await AppDatabase.instance.clearVar(key);
-            if (scopedKey != null) await AppDatabase.instance.clearVar(scopedKey);
           } else {
             await AppDatabase.instance.putVar(key, value);
-            if (scopedKey != null) await AppDatabase.instance.putVar(scopedKey, value);
           }
+        }).catchError((Object error) {
+          debugPrint('[HikerIsolateRunner] 变量保存失败：$error');
         });
         if (value != null) onVarChanged?.call(key, value);
       case 'host':
@@ -390,30 +355,109 @@ class HikerIsolateRunner {
           'url': content.url,
           'cookie': content.cookie
         };
-      } else if (kind == 'http') {
-        final req = payload as Map<String, dynamic>;
-        final rawUrl = req['rawUrl']?.toString() ?? '';
-        final respText = await MobileSyncHttpTransport.execute(
-          rawUrl: rawUrl,
-          method: req['method']?.toString(),
-          headers: req['headers'] is Map ? Map<String, dynamic>.from(req['headers'] as Map) : null,
-          body: req['body'],
-          timeoutMs: req['timeoutMs'] is num ? (req['timeoutMs'] as num).toInt() : null,
-          withHeaders: req['withHeaders'] == true,
-          followRedirects: req['followRedirects'] != false,
-          toHex: req['toHex'] == true,
-          fallbackUa: req['fallbackUa']?.toString(),
-          ruleTitle: req['ruleTitle']?.toString(),
-          preloadedCookie: req['preloadedCookie']?.toString(),
+      } else if (kind == 'm3u8_cache') {
+        final (url, cleaned) = payload as (String, String);
+        if (!LocalMediaProxyService.instance.isRunning) {
+          try {
+            await LocalMediaProxyService.instance.start();
+          } catch (_) {}
+        }
+        response = M3u8CleanerService.instance.registerPlaylist(url, cleaned);
+      } else if (kind == 'share_paste') {
+        final (content, preferred) = payload as (String, String?);
+        response = await RuleShareService.instance
+            .uploadTextPaste(content, preferred: preferred);
+      } else if (kind == 'http_fetch') {
+        final spec = Map<String, dynamic>.from(payload as Map);
+        response = await HikerHttpExecutor.instance.executeFetch(
+          rawUrl: spec['url']?.toString() ?? '',
+          method: spec['method']?.toString(),
+          headers: spec['headers'] is Map
+              ? Map<String, dynamic>.from(spec['headers'] as Map)
+              : null,
+          body: spec['body'],
+          timeoutMs: spec['timeout'] is num ? (spec['timeout'] as num).toInt() : null,
+          withHeaders: spec['withHeaders'] == true,
+          withStatusCode: spec['withStatusCode'] == true,
+          onlyHeaders: spec['onlyHeaders'] == true,
+          redirect: spec['redirect'] != false,
+          toHex: spec['toHex'] == true,
+          fallbackUa: spec['fallbackUa']?.toString(),
+          ruleTitle: spec['ruleTitle']?.toString(),
+          preloadedCookie: spec['preloadedCookie']?.toString(),
         );
-        final host = Uri.tryParse(rawUrl)?.host.toLowerCase() ?? '';
-        final updatedCookie =
-            host.isNotEmpty ? HikerNetworkBridge.getCookieForDomain(host) : '';
-        response = {
-          'body': respText,
-          'host': host,
-          'cookie': updatedCookie,
-        };
+      } else if (kind == 'batch_fetch') {
+        final (tasks, ua, title, cookie) =
+            payload as (List<Map<String, dynamic>>, String?, String?, String?);
+        response = await HikerHttpExecutor.instance.executeBatch(
+          tasks,
+          fallbackUa: ua,
+          ruleTitle: title,
+          preloadedCookie: cookie,
+        );
+      } else if (kind == 'get_cookie') {
+        final targetUrl = payload as String;
+        final host = Uri.tryParse(targetUrl)?.host.toLowerCase() ?? '';
+        response = host.isNotEmpty
+            ? HybridCookieBridge.instance
+                .getMergedCookieForHost(host, ruleTitle: rule.title)
+            : '';
+      } else if (kind == 'set_cookie') {
+        final (targetUrl, cookie) = payload as (String, String);
+        final host = Uri.tryParse(targetUrl)?.host.toLowerCase() ?? '';
+        if (host.isNotEmpty && cookie.isNotEmpty) {
+          HybridCookieBridge.instance
+              .saveCookie(host, cookie, ruleTitle: rule.title);
+        }
+        response = true;
+      } else if (kind == 'public_item') {
+        final (op, key, value) = payload as (String, String, String?);
+        final storageKey = '__public__@$key';
+        if (op == 'set') {
+          _publicItemMemory[storageKey] = value ?? '';
+          try {
+            await AppDatabase.instance.putVar(storageKey, value ?? '');
+          } catch (_) {}
+          response = 'ok';
+        } else if (op == 'clear') {
+          _publicItemMemory.remove(storageKey);
+          try {
+            await AppDatabase.instance.clearVar(storageKey);
+          } catch (_) {}
+          response = 'ok';
+        } else {
+          String? found = _publicItemMemory[storageKey];
+          if (found == null) {
+            try {
+              found = await AppDatabase.instance.getVar(storageKey);
+              if (found != null) _publicItemMemory[storageKey] = found;
+            } catch (_) {}
+          }
+          response = found ?? '';
+        }
+      } else if (kind == 'web_proxy') {
+        final (op, id, config) = payload as (String, String, Object?);
+        if (op == 'add') {
+          response = HikerWebProxyService.instance.addRule(id, config);
+        } else if (op == 'refresh') {
+          response = HikerWebProxyService.instance.refreshRule(id, config);
+        } else if (op == 'remove') {
+          response = HikerWebProxyService.instance.removeRule(id).toString();
+        } else if (op == 'clearM3u8') {
+          HikerWebProxyService.instance.clearM3u8Cache();
+          response = 'true';
+        } else {
+          response = '';
+        }
+      } else if (kind == 'rules_meta') {
+        final (op, count) = payload as (String, int);
+        final all = await AppDatabase.instance.getAllRules();
+        if (op == 'count') {
+          response = all.length.toString();
+        } else {
+          final slice = all.take(count > 0 ? count : 10);
+          response = jsonEncode(slice.map((r) => {'title': r.title, 'author': r.author, 'url': r.url}).toList());
+        }
       }
     } catch (error) {
       if (kind == 'webview') webViewFailures++;
@@ -449,20 +493,6 @@ class HikerIsolateRunner {
     if (_messages == null) _markWorkerStopped();
     final replies = _replies;
     if (replies != null) unawaited(_removeReplies(replies));
-  }
-
-  static Future<Directory> _createReplyDirectory() async {
-    final persistentRoot = EngineFileSystemBridge.persistentRootDirectory;
-    if (persistentRoot != null && persistentRoot.isNotEmpty) {
-      try {
-        final ipcParent = Directory(path.join(persistentRoot, '.ipc_replies'));
-        if (!ipcParent.existsSync()) {
-          await ipcParent.create(recursive: true);
-        }
-        return await ipcParent.createTemp('rule-');
-      } catch (_) {}
-    }
-    return Directory.systemTemp.createTemp('deepcloud-rule-');
   }
 
   static Future<void> _removeReplies(Directory directory) async {
@@ -532,14 +562,9 @@ Future<void> _runHikerSession(
     String,
     RuleVaultSnapshot,
     String?,
-    String?,
   ) context,
 ) async {
-  final (output, rule, assets, replyPath, vault, filesDirectory, cookieDirectory) = context;
-  HybridCookieBridge.isWorkerIsolate = true;
-  if (cookieDirectory != null && cookieDirectory.isNotEmpty) {
-    HybridCookieBridge.persistentCookieDirectory = cookieDirectory;
-  }
+  final (output, rule, assets, replyPath, vault, filesDirectory) = context;
   RuleKeyVaultService.instance.loadSnapshot(vault);
   final commands = ReceivePort();
   var hostId = 0;
@@ -584,6 +609,51 @@ Future<void> _runHikerSession(
     }),
     persistVariable: (key, value) async =>
         output.send(('variable', (key, value))),
+    cacheM3u8Handler: (url, cleaned) {
+      final res = askHost('m3u8_cache', (url, cleaned), const Duration(seconds: 5));
+      return res?.toString() ?? M3u8CleanerService.instance.registerPlaylist(url, cleaned);
+    },
+    sharePasteHandler: (content, preferred) {
+      final res = askHost('share_paste', (content, preferred), const Duration(seconds: 15));
+      return res?.toString() ?? '';
+    },
+    rulesMetaHandler: (op, count) =>
+        askHost('rules_meta', (op, count), const Duration(seconds: 5)),
+    httpFetchHandler: (spec) {
+      final timeoutMs = spec['timeout'] is num ? (spec['timeout'] as num).toInt() : 12000;
+      final res = askHost(
+        'http_fetch',
+        spec,
+        Duration(milliseconds: timeoutMs.clamp(2000, 35000) + 3000),
+      );
+      return res?.toString() ?? '';
+    },
+    batchFetchHandler: (tasks) {
+      final res = askHost(
+        'batch_fetch',
+        (tasks, rule.ua, rule.title, null),
+        const Duration(seconds: 35),
+      );
+      if (res is List) {
+        return res.map((e) => e?.toString() ?? '').toList();
+      }
+      return List<String>.filled(tasks.length, '');
+    },
+    cookieLookupHandler: (url) {
+      final res = askHost('get_cookie', url, const Duration(seconds: 3));
+      return res?.toString() ?? '';
+    },
+    cookieSaveHandler: (url, cookie) {
+      askHost('set_cookie', (url, cookie), const Duration(seconds: 3));
+    },
+    publicItemHandler: (op, key, value) {
+      final res = askHost('public_item', (op, key, value), const Duration(seconds: 3));
+      return res?.toString() ?? '';
+    },
+    webProxyHandler: (op, id, config) {
+      final res = askHost('web_proxy', (op, id, config), const Duration(seconds: 3));
+      return res?.toString() ?? '';
+    },
     webViewFetch: (url, options) {
       final response = askHost(
           'webview',
@@ -598,23 +668,6 @@ Future<void> _runHikerSession(
       }
       return response['html']?.toString() ?? '';
     },
-    httpFetchSync: (request) {
-      final timeoutMs = (request['timeoutMs'] is num)
-          ? (request['timeoutMs'] as num).toInt().clamp(3000, 30000)
-          : 15000;
-      final response = askHost(
-        'http',
-        request,
-        Duration(milliseconds: timeoutMs + 5000),
-      );
-      if (response is! Map) return '';
-      final host = response['host']?.toString() ?? '';
-      final cookie = response['cookie']?.toString() ?? '';
-      if (host.isNotEmpty && cookie.isNotEmpty) {
-        HikerNetworkBridge.setCookieForDomain(host, cookie);
-      }
-      return response['body']?.toString() ?? '';
-    },
   )
     ..onInitialResult = ((items) => output.send(('items', items)))
     ..onUiAction = ((action) => output.send(('action', action)))
@@ -622,7 +675,8 @@ Future<void> _runHikerSession(
     ..onBack = ((value) => output.send(('back', value)))
     ..onPageTitleChanged = ((value) => output.send(('title', value)))
     ..onPagePicUrlChanged = ((value) => output.send(('picture', value)))
-    ..onDiagnosticLog = ((msg, isErr) => output.send(('diag', (msg, isErr))));
+    ..onX5Action = ((action, payload) => output.send(('x5', (action, payload))))
+    ..onLog = ((msg) => output.send(('log', msg)));
 
   output.send(('ready', commands.sendPort));
   String publishedHtml = '';
@@ -657,6 +711,9 @@ Future<void> _runHikerSession(
             result = engine.getSubPage(args.first as String);
           case 'pageCode':
             result = engine.getSubPageRule(args.first as String);
+          case 'lifecycle':
+            engine.dispatchLifecycleEvent(args.first as String);
+            continue;
         }
         if (kind == 'init' || kind == 'home' || kind == 'code') {
           final currentCookies = HikerNetworkBridge.cookieSnapshot;
@@ -665,9 +722,8 @@ Future<void> _runHikerSession(
               if (publishedCookies[cookie.key] != cookie.value)
                 cookie.key: cookie.value,
           };
-          if (updatedCookies.isNotEmpty) {
+          if (updatedCookies.isNotEmpty)
             output.send(('cookies', updatedCookies));
-          }
           publishedCookies = currentCookies;
           final html = engine.preloadedHtml;
           output.send((

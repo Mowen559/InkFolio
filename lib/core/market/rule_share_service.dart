@@ -223,4 +223,25 @@ class RuleShareService {
       isCloudShort: false,
     );
   }
+
+  /// 上传纯文本到云剪贴板（对齐海阔原生 sharePaste(content, paste)）
+  Future<String> uploadTextPaste(String content, {String? preferred}) async {
+    final text = content.trim();
+    if (text.isEmpty) return '';
+    final pref = (preferred ?? '').toLowerCase();
+    final providers = pref.contains('5') || pref.contains('cmd')
+        ? const [CloudPasteProvider.cmdIm, CloudPasteProvider.pasteMe]
+        : const [CloudPasteProvider.pasteMe, CloudPasteProvider.cmdIm];
+    for (final provider in providers) {
+      try {
+        final token = provider == CloudPasteProvider.cmdIm
+            ? await _uploadToCmdIm(text)
+            : await _uploadToPasteMe(text);
+        if (token != null && token.isNotEmpty) return token;
+      } catch (e) {
+        debugPrint('[RuleShareService] uploadTextPaste(${provider.name}) 失败: $e');
+      }
+    }
+    return '';
+  }
 }

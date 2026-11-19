@@ -6,6 +6,21 @@ import '../../core/device/device_profile.dart';
 import '../../core/window/window_service.dart';
 import 'tv_focusable_card.dart';
 
+/// 顶栏全局导航项（PC / TV 统一顶栏方案 A，替代左侧独立白柱）
+class TitleBarNavItem {
+  final int index;
+  final IconData icon;
+  final IconData selectedIcon;
+  final String label;
+
+  const TitleBarNavItem({
+    required this.index,
+    required this.icon,
+    required this.selectedIcon,
+    required this.label,
+  });
+}
+
 /// 流媒体电影级全端自适应沉浸顶栏 (DeepCloudTitleBar)
 /// 参考动漫共和国与顶级现代客户端设计，并精密处理 Windows、Mac、手机端、TV 端多形态差异：
 /// 1. Windows: 彻底去除原生白色粗糙标题栏，提供自定义沉浸式顶栏、中间胶囊搜索与右上角无边框窗口按钮；
@@ -26,6 +41,14 @@ class DeepCloudTitleBar extends StatefulWidget implements PreferredSizeWidget {
   final bool showSearch;
   final bool showActions;
   final bool showMenuButton;
+  /// 是否处于全通顶巨幕海报透明叠盖态
+  final bool immersiveOverlay;
+  /// 在通顶巨幕模式下，页面是否已向下滚动越过海报顶部安全区
+  final bool isScrolledOverHero;
+  /// 顶栏内嵌全局导航项（PC / TV 方案 A：主页 / 收藏 / 设置）
+  final List<TitleBarNavItem> navItems;
+  final int selectedNavIndex;
+  final ValueChanged<int>? onNavSelected;
 
   const DeepCloudTitleBar({
     super.key,
@@ -42,6 +65,11 @@ class DeepCloudTitleBar extends StatefulWidget implements PreferredSizeWidget {
     this.showSearch = true,
     this.showActions = false,
     this.showMenuButton = true,
+    this.immersiveOverlay = false,
+    this.isScrolledOverHero = false,
+    this.navItems = const [],
+    this.selectedNavIndex = 0,
+    this.onNavSelected,
   });
 
   @override
@@ -83,55 +111,62 @@ class _DeepCloudTitleBarState extends State<DeepCloudTitleBar> {
     // 计算状态栏与各端高度
     final topPadding = MediaQuery.of(context).padding.top;
     final barHeight = isTv ? 56.0 : (isCompact ? 48.0 : 42.0);
+    final isTransparentHero = widget.immersiveOverlay && !widget.isScrolledOverHero;
 
-    return ClipRect(
-      child: BackdropFilter(
-        filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
-        child: Container(
-          height: barHeight + (isCompact && !isTv ? topPadding : 0),
-          padding: EdgeInsets.only(
-            top: (isCompact && !isTv) ? topPadding : 0,
+    final barContent = AnimatedContainer(
+      duration: const Duration(milliseconds: 220),
+      curve: Curves.easeOut,
+      height: barHeight + (isCompact && !isTv ? topPadding : 0),
+      padding: EdgeInsets.only(
+        top: (isCompact && !isTv) ? topPadding : 0,
+      ),
+      decoration: BoxDecoration(
+        color: isTransparentHero
+            ? Colors.transparent
+            : theme.colorScheme.surface.withOpacity(0.85),
+        border: Border(
+          bottom: BorderSide(
+            color: isTransparentHero
+                ? Colors.transparent
+                : theme.dividerColor.withOpacity(isDark ? 0.08 : 0.12),
+            width: 0.8,
           ),
-          decoration: BoxDecoration(
-            color: theme.colorScheme.surface.withOpacity(0.85),
-            border: Border(
-              bottom: BorderSide(
-                color: theme.dividerColor.withOpacity(isDark ? 0.08 : 0.12),
-                width: 0.8,
+        ),
+      ),
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          if (isWindowsDesktop)
+            Positioned.fill(
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onPanStart: (_) => WindowService.startDragging(),
+                onDoubleTap: () async {
+                  final max = await WindowService.maximize();
+                  if (mounted) setState(() => _isMaximized = max);
+                },
               ),
             ),
-          ),
-          child: GestureDetector(
-            behavior: HitTestBehavior.translucent,
-            onPanStart: (_) {
-              if (isWindowsDesktop) WindowService.startDragging();
-            },
-            onDoubleTap: () async {
-              if (isWindowsDesktop) {
-                final max = await WindowService.maximize();
-                if (mounted) setState(() => _isMaximized = max);
-              }
-            },
-            child: LayoutBuilder(
-              builder: (context, constraints) {
-                final double availableWidth = constraints.maxWidth;
-                final bool isUltraNarrow = availableWidth < 220;
+          LayoutBuilder(
+            builder: (context, constraints) {
+              final double availableWidth = constraints.maxWidth;
+              final bool isUltraNarrow = availableWidth < 220;
 
-                return Row(
-                  crossAxisAlignment: CrossAxisAlignment.center,
-                  children: [
+              return Row(
+                crossAxisAlignment: CrossAxisAlignment.center,
+                children: [
                     // 1. 左侧区域: Mac 桌面端交通灯避让间距 + 返回按钮 / 三条杠负一屏呼出按钮
                     if (isMacDesktop) const SizedBox(width: 76),
                     if (widget.onBackTap != null) ...[
                       Padding(
                         padding: EdgeInsets.only(left: isCompact ? 6 : 10),
-                        child: _buildBackButton(context, isTv, isCompact),
+                        child: _buildBackButton(context, isTv, isCompact, isTransparentHero),
                       ),
                       SizedBox(width: isCompact ? 2 : 4),
                     ] else if (widget.showMenuButton) ...[
                       Padding(
                         padding: EdgeInsets.only(left: isCompact ? 6 : 10),
-                        child: _buildMenuButton(context, isTv, isCompact),
+                        child: _buildMenuButton(context, isTv, isCompact, isTransparentHero),
                       ),
                       SizedBox(width: isCompact ? 2 : 4),
                     ] else
@@ -141,35 +176,53 @@ class _DeepCloudTitleBarState extends State<DeepCloudTitleBar> {
                     if (widget.showSearch && !isUltraNarrow) ...[
                       SizedBox(width: isCompact ? 4 : 10),
                       Expanded(
-                        child: _buildCenterSearchBar(context, isTv, isCompact),
+                        child: _buildCenterSearchBar(context, isTv, isCompact, isTransparentHero),
                       ),
                       SizedBox(width: isCompact ? 4 : 10),
                     ] else if (widget.title != null && !isUltraNarrow) ...[
                       SizedBox(width: isCompact ? 8 : 12),
                       Expanded(
-                        child: _buildTitleText(context, widget.title!, isCompact),
+                        child: _buildTitleText(context, widget.title!, isCompact, isTransparentHero),
                       ),
                       SizedBox(width: isCompact ? 8 : 12),
                     ] else
                       const Expanded(child: SizedBox.shrink()),
 
+                    // 2.5 右侧统一全局导航胶囊组 (PC / TV 方案 A：替代左侧独立白柱)
+                    if (widget.navItems.isNotEmpty && !isUltraNarrow) ...[
+                      _buildTopNavGroup(context, isTv, isCompact, isTransparentHero),
+                      if (isWindowsDesktop || widget.showActions)
+                        Container(
+                          width: 1,
+                          height: 16,
+                          margin: EdgeInsets.symmetric(horizontal: isCompact ? 4 : 8),
+                          color: isTransparentHero
+                              ? Colors.white.withOpacity(0.24)
+                              : (isDark
+                                  ? Colors.white.withOpacity(0.12)
+                                  : Colors.black.withOpacity(0.12)),
+                        ),
+                    ],
+
                     // 3. 右侧功能操作按钮组 (仅在非超窄视口且显式开启时呈现)
                     if (widget.showActions && !isUltraNarrow) ...[
-                      _buildActionButtons(context, isTv, isCompact, isWindowsDesktop),
+                      _buildActionButtons(context, isTv, isCompact, isWindowsDesktop, isTransparentHero),
                       if (isWindowsDesktop)
                         Container(
                           width: 1,
                           height: 16,
                           margin: EdgeInsets.symmetric(horizontal: isCompact ? 2 : 4),
-                          color: isDark
-                              ? Colors.white.withOpacity(0.12)
-                              : Colors.black.withOpacity(0.12),
+                          color: isTransparentHero
+                              ? Colors.white.withOpacity(0.25)
+                              : (isDark
+                                  ? Colors.white.withOpacity(0.12)
+                                  : Colors.black.withOpacity(0.12)),
                         ),
                     ],
 
                     // 4. Windows PC 桌面专属无边框窗口控制按钮组 (仅在 PC 桌面端呈现；手机、Pad、TV 严禁出现)
                     if (isWindowsDesktop) ...[
-                      _buildWindowsControlButtons(context, isCompact, isUltraNarrow),
+                      _buildWindowsControlButtons(context, isCompact || isUltraNarrow, isTransparentHero),
                     ] else if (isTv || isCompact || isUltraNarrow)
                       const SizedBox(width: 6)
                     else
@@ -178,14 +231,24 @@ class _DeepCloudTitleBarState extends State<DeepCloudTitleBar> {
                 );
               },
             ),
-          ),
-        ),
+        ],
+      ),
+    );
+
+    if (isTransparentHero) {
+      return barContent;
+    }
+
+    return ClipRect(
+      child: BackdropFilter(
+        filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
+        child: barContent,
       ),
     );
   }
 
   /// 构建返回上一级操作按钮 (支持 TV 遥控器焦点与触控)
-  Widget _buildBackButton(BuildContext context, bool isTv, bool isCompact) {
+  Widget _buildBackButton(BuildContext context, bool isTv, bool isCompact, [bool onHero = false]) {
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
 
@@ -194,17 +257,21 @@ class _DeepCloudTitleBarState extends State<DeepCloudTitleBar> {
       height: isCompact ? 32 : 36,
       alignment: Alignment.center,
       decoration: BoxDecoration(
-        color: isDark ? Colors.white.withOpacity(0.08) : Colors.black.withOpacity(0.05),
+        color: onHero
+            ? Colors.black.withOpacity(0.28)
+            : (isDark ? Colors.white.withOpacity(0.08) : Colors.black.withOpacity(0.05)),
         borderRadius: BorderRadius.circular(8),
         border: Border.all(
-          color: isDark ? Colors.white.withOpacity(0.12) : Colors.black.withOpacity(0.06),
+          color: onHero
+              ? Colors.white.withOpacity(0.24)
+              : (isDark ? Colors.white.withOpacity(0.12) : Colors.black.withOpacity(0.06)),
           width: 0.8,
         ),
       ),
       child: Icon(
         Icons.arrow_back_ios_new_rounded,
         size: isCompact ? 16 : 18,
-        color: theme.colorScheme.onSurface,
+        color: onHero ? Colors.white : theme.colorScheme.onSurface,
       ),
     );
 
@@ -232,15 +299,18 @@ class _DeepCloudTitleBarState extends State<DeepCloudTitleBar> {
   }
 
   /// 构建页面标题文本 (居中/左靠齐单行截断)
-  Widget _buildTitleText(BuildContext context, String title, bool isCompact) {
+  Widget _buildTitleText(BuildContext context, String title, bool isCompact, [bool onHero = false]) {
     final theme = Theme.of(context);
     return Text(
       title,
       style: TextStyle(
         fontSize: isCompact ? 14.5 : 15.5,
         fontWeight: FontWeight.w600,
-        color: theme.colorScheme.onSurface,
+        color: onHero ? Colors.white : theme.colorScheme.onSurface,
         letterSpacing: 0.2,
+        shadows: onHero
+            ? const [Shadow(color: Colors.black54, blurRadius: 6, offset: Offset(0, 1))]
+            : null,
       ),
       maxLines: 1,
       overflow: TextOverflow.ellipsis,
@@ -248,7 +318,7 @@ class _DeepCloudTitleBarState extends State<DeepCloudTitleBar> {
   }
 
   /// 构建三条杠负一屏唤起操作按钮 (TV 遥控器与移动端/PC 通用支持)
-  Widget _buildMenuButton(BuildContext context, bool isTv, bool isCompact) {
+  Widget _buildMenuButton(BuildContext context, bool isTv, bool isCompact, [bool onHero = false]) {
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
 
@@ -257,17 +327,21 @@ class _DeepCloudTitleBarState extends State<DeepCloudTitleBar> {
       height: isCompact ? 32 : 36,
       alignment: Alignment.center,
       decoration: BoxDecoration(
-        color: isDark ? Colors.white.withOpacity(0.08) : Colors.black.withOpacity(0.05),
-        borderRadius: BorderRadius.circular(8),
+        color: onHero
+            ? Colors.black.withOpacity(0.36)
+            : (isDark ? Colors.white.withOpacity(0.08) : Colors.black.withOpacity(0.05)),
+        borderRadius: BorderRadius.circular(10),
         border: Border.all(
-          color: isDark ? Colors.white.withOpacity(0.12) : Colors.black.withOpacity(0.06),
+          color: onHero
+              ? Colors.white.withOpacity(0.22)
+              : (isDark ? Colors.white.withOpacity(0.12) : Colors.black.withOpacity(0.06)),
           width: 0.8,
         ),
       ),
       child: Icon(
         Icons.menu_rounded,
         size: isCompact ? 18 : 21,
-        color: theme.colorScheme.primary,
+        color: onHero ? Colors.white : theme.colorScheme.primary,
       ),
     );
 
@@ -297,23 +371,27 @@ class _DeepCloudTitleBarState extends State<DeepCloudTitleBar> {
   }
 
   /// 构建中间流媒体级半透明胶囊搜索框
-  Widget _buildCenterSearchBar(BuildContext context, bool isTv, bool isCompact) {
+  Widget _buildCenterSearchBar(BuildContext context, bool isTv, bool isCompact, [bool onHero = false]) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final placeholder = widget.searchPlaceholder ?? '搜索小程序、影片、全网资源...';
 
     final searchBox = Container(
       height: 32,
-      constraints: const BoxConstraints(maxWidth: 460),
-      padding: EdgeInsets.symmetric(horizontal: isCompact ? 8 : 14),
+      constraints: const BoxConstraints(maxWidth: 420),
+      padding: EdgeInsets.symmetric(horizontal: isCompact ? 10 : 14),
       decoration: BoxDecoration(
-        color: isDark
-            ? Colors.white.withOpacity(0.08)
-            : Colors.black.withOpacity(0.04),
+        color: onHero
+            ? Colors.black.withOpacity(0.34)
+            : (isDark
+                ? Colors.white.withOpacity(0.08)
+                : Colors.black.withOpacity(0.05)),
         borderRadius: BorderRadius.circular(16),
         border: Border.all(
-          color: isDark
-              ? Colors.white.withOpacity(0.12)
-              : Colors.black.withOpacity(0.08),
+          color: onHero
+              ? Colors.white.withOpacity(0.22)
+              : (isDark
+                  ? Colors.white.withOpacity(0.12)
+                  : Colors.black.withOpacity(0.08)),
           width: 0.8,
         ),
       ),
@@ -322,21 +400,25 @@ class _DeepCloudTitleBarState extends State<DeepCloudTitleBar> {
           Icon(
             Icons.search_rounded,
             size: 15,
-            color: isDark
-                ? Colors.white.withOpacity(0.65)
-                : const Color(0xFF64748B),
+            color: onHero
+                ? Colors.white.withOpacity(0.92)
+                : (isDark
+                    ? Colors.white.withOpacity(0.65)
+                    : const Color(0xFF64748B)),
           ),
-          SizedBox(width: isCompact ? 5 : 8),
+          SizedBox(width: isCompact ? 6 : 8),
           Expanded(
             child: Text(
               placeholder,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: TextStyle(
-                fontSize: isCompact ? 11 : 12,
-                color: isDark
-                    ? Colors.white.withOpacity(0.55)
-                    : const Color(0xFF94A3B8),
+                fontSize: isCompact ? 11.5 : 12,
+                color: onHero
+                    ? Colors.white.withOpacity(0.88)
+                    : (isDark
+                        ? Colors.white.withOpacity(0.55)
+                        : const Color(0xFF64748B)),
               ),
             ),
           ),
@@ -372,8 +454,110 @@ class _DeepCloudTitleBarState extends State<DeepCloudTitleBar> {
     );
   }
 
+  /// 构建 PC / TV 统一顶栏全局导航胶囊组（主页 / 收藏 / 设置；隐藏搜索栏时包含搜索）
+  Widget _buildTopNavGroup(BuildContext context, bool isTv, bool isCompact, bool onHero) {
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    final visibleItems = widget.navItems
+        .where((item) => !(widget.showSearch && item.label == '搜索'))
+        .toList();
+    if (visibleItems.isEmpty) return const SizedBox.shrink();
+
+    return Container(
+      height: isTv ? 38 : 32,
+      padding: const EdgeInsets.all(2.5),
+      decoration: BoxDecoration(
+        color: onHero
+            ? Colors.black.withOpacity(0.32)
+            : (isDark
+                ? Colors.white.withOpacity(0.07)
+                : Colors.black.withOpacity(0.045)),
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(
+          color: onHero
+              ? Colors.white.withOpacity(0.18)
+              : (isDark
+                  ? Colors.white.withOpacity(0.10)
+                  : Colors.black.withOpacity(0.06)),
+          width: 0.8,
+        ),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: visibleItems.map((item) {
+          final selected = item.index == widget.selectedNavIndex;
+          final fgColor = onHero
+              ? (selected ? Colors.white : Colors.white.withOpacity(0.78))
+              : (selected
+                  ? theme.colorScheme.primary
+                  : theme.colorScheme.onSurfaceVariant);
+
+          final pill = AnimatedContainer(
+            duration: const Duration(milliseconds: 180),
+            padding: EdgeInsets.symmetric(
+              horizontal: isTv ? 14 : (isCompact ? 8 : 11),
+              vertical: isTv ? 5 : 3,
+            ),
+            decoration: BoxDecoration(
+              color: selected
+                  ? (onHero
+                      ? Colors.white.withOpacity(0.22)
+                      : theme.colorScheme.primary.withOpacity(0.13))
+                  : Colors.transparent,
+              borderRadius: BorderRadius.circular(16),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(
+                  selected ? item.selectedIcon : item.icon,
+                  size: isTv ? 17 : 15,
+                  color: fgColor,
+                ),
+                if (!isCompact) ...[
+                  SizedBox(width: isTv ? 6 : 4),
+                  Text(
+                    item.label,
+                    style: TextStyle(
+                      fontSize: isTv ? 13 : 12,
+                      fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                      color: fgColor,
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          );
+
+          void handleTap() => widget.onNavSelected?.call(item.index);
+          if (isTv) {
+            return Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 1),
+              child: TvFocusable(
+                onTap: handleTap,
+                borderRadius: BorderRadius.circular(16),
+                scaleMultiplier: 1.06,
+                child: pill,
+              ),
+            );
+          }
+
+          return Material(
+            color: Colors.transparent,
+            borderRadius: BorderRadius.circular(16),
+            child: InkWell(
+              borderRadius: BorderRadius.circular(16),
+              onTap: handleTap,
+              child: pill,
+            ),
+          );
+        }).toList(),
+      ),
+    );
+  }
+
   /// 构建右侧通用功能按钮组 (刷新、历史、账号)
-  Widget _buildActionButtons(BuildContext context, bool isTv, bool isCompact, [bool isWindows = false]) {
+  Widget _buildActionButtons(BuildContext context, bool isTv, bool isCompact, [bool isWindows = false, bool onHero = false]) {
     final showExtraButtons = !isCompact || !isWindows;
 
     return Row(
@@ -385,6 +569,7 @@ class _DeepCloudTitleBarState extends State<DeepCloudTitleBar> {
           icon: Icons.refresh_rounded,
           tooltip: '刷新',
           isTv: isTv,
+          onHero: onHero,
           onTap: widget.onRefresh ?? () {},
         ),
 
@@ -395,6 +580,7 @@ class _DeepCloudTitleBarState extends State<DeepCloudTitleBar> {
             icon: Icons.history_rounded,
             tooltip: '历史与足迹',
             isTv: isTv,
+            onHero: onHero,
             onTap: widget.onHistoryTap ?? () {
               Navigator.of(context).pushNamed('/favorites');
             },
@@ -407,6 +593,7 @@ class _DeepCloudTitleBarState extends State<DeepCloudTitleBar> {
             icon: Icons.account_circle_outlined,
             tooltip: '云端同步与账号',
             isTv: isTv,
+            onHero: onHero,
             onTap: widget.onAccountTap ?? () {
               Navigator.of(context).pushNamed('/sync');
             },
@@ -422,11 +609,14 @@ class _DeepCloudTitleBarState extends State<DeepCloudTitleBar> {
     required String tooltip,
     required bool isTv,
     required VoidCallback onTap,
+    bool onHero = false,
   }) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final iconColor = isDark
-        ? Colors.white.withOpacity(0.85)
-        : const Color(0xFF334155);
+    final iconColor = onHero
+        ? Colors.white.withOpacity(0.95)
+        : (isDark
+            ? Colors.white.withOpacity(0.85)
+            : const Color(0xFF334155));
 
     final btn = Padding(
       padding: const EdgeInsets.symmetric(horizontal: 4),
@@ -467,7 +657,7 @@ class _DeepCloudTitleBarState extends State<DeepCloudTitleBar> {
   }
 
   /// 构建 Windows 专属无边框窗口控制按钮组 (最小化、最大化/还原、关闭)
-  Widget _buildWindowsControlButtons(BuildContext context, bool isCompact, [bool isUltraNarrow = false]) {
+  Widget _buildWindowsControlButtons(BuildContext context, bool isCompact, [bool onHero = false]) {
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -476,7 +666,7 @@ class _DeepCloudTitleBarState extends State<DeepCloudTitleBar> {
           icon: Icons.remove_rounded,
           tooltip: '最小化',
           isCompact: isCompact,
-          isUltraNarrow: isUltraNarrow,
+          onHero: onHero,
           onTap: WindowService.minimize,
         ),
 
@@ -486,7 +676,7 @@ class _DeepCloudTitleBarState extends State<DeepCloudTitleBar> {
           iconSize: _isMaximized ? 12 : 14,
           tooltip: _isMaximized ? '还原' : '最大化',
           isCompact: isCompact,
-          isUltraNarrow: isUltraNarrow,
+          onHero: onHero,
           onTap: () async {
             final max = await WindowService.maximize();
             if (mounted) setState(() => _isMaximized = max);
@@ -499,7 +689,7 @@ class _DeepCloudTitleBarState extends State<DeepCloudTitleBar> {
           tooltip: '关闭',
           isClose: true,
           isCompact: isCompact,
-          isUltraNarrow: isUltraNarrow,
+          onHero: onHero,
           onTap: WindowService.close,
         ),
       ],
@@ -515,7 +705,7 @@ class _WindowsCaptionButton extends StatefulWidget {
   final bool isClose;
   final double iconSize;
   final bool isCompact;
-  final bool isUltraNarrow;
+  final bool onHero;
 
   const _WindowsCaptionButton({
     required this.icon,
@@ -524,7 +714,7 @@ class _WindowsCaptionButton extends StatefulWidget {
     this.isClose = false,
     this.iconSize = 14,
     this.isCompact = false,
-    this.isUltraNarrow = false,
+    this.onHero = false,
   });
 
   @override
@@ -538,25 +728,27 @@ class _WindowsCaptionButtonState extends State<_WindowsCaptionButton> {
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     Color bgColor = Colors.transparent;
-    Color iconColor = isDark
-        ? Colors.white.withOpacity(0.80)
-        : const Color(0xFF334155);
+    Color iconColor = widget.onHero
+        ? Colors.white.withOpacity(0.95)
+        : (isDark
+            ? Colors.white.withOpacity(0.80)
+            : const Color(0xFF334155));
 
     if (_isHovered) {
       if (widget.isClose) {
         bgColor = const Color(0xFFE81123); // Windows 现代标准关闭红色
         iconColor = Colors.white;
       } else {
-        bgColor = isDark
-            ? Colors.white.withOpacity(0.12)
-            : Colors.black.withOpacity(0.06);
-        iconColor = isDark ? Colors.white : const Color(0xFF0F172A);
+        bgColor = widget.onHero
+            ? Colors.white.withOpacity(0.20)
+            : (isDark
+                ? Colors.white.withOpacity(0.12)
+                : Colors.black.withOpacity(0.06));
+        iconColor = (widget.onHero || isDark) ? Colors.white : const Color(0xFF0F172A);
       }
     }
 
-    final btnWidth = widget.isUltraNarrow
-        ? 26.0
-        : (widget.isCompact ? 36.0 : 44.0);
+    final btnWidth = widget.isCompact ? 36.0 : 44.0;
 
     return MouseRegion(
       onEnter: (_) => setState(() => _isHovered = true),

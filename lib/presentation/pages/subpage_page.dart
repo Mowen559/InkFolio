@@ -338,7 +338,6 @@ class _SubpagePageState extends State<SubpagePage> {
                     availableWidth: constraints.maxWidth,
                     onItemTap: _handleSubpageItemTap,
                     onPlayMedia: _playDetectedMedia,
-                    ruleTitle: widget.rule.title,
                   ),
                 );
               },

@@ -16,11 +16,38 @@ class HikerUrlResolver {
     'fysecond',
   ];
 
+  /// 从多维筛选状态中解构主分类 (fyclass)、联合串 (fyAll) 与扩展宏映射 (fyarea/fysort/fyyear 等)
+  static ({String category, String allFilter, Map<String, String> extraParams})
+      resolveFilterSelection({
+    required String fallbackFilter,
+    required Map<String, String> selectedMap,
+    String defaultCategory = '',
+  }) {
+    final extra = <String, String>{};
+    for (final entry in selectedMap.entries) {
+      if (standardHikerFilterMacros.contains(entry.key)) {
+        extra[entry.key] = entry.value.trim();
+      }
+    }
+    final rawPrimary = selectedMap['fyclass'] ??
+        selectedMap['dim_0'] ??
+        (fallbackFilter.contains('*')
+            ? fallbackFilter.split('*').first
+            : fallbackFilter);
+    final category = rawPrimary.trim().isNotEmpty
+        ? rawPrimary.trim()
+        : defaultCategory.trim();
+    final allFilter =
+        fallbackFilter.trim().isNotEmpty ? fallbackFilter.trim() : category;
+    return (category: category, allFilter: allFilter, extraParams: extra);
+  }
+
   /// 解析海阔视界模板 URL
   /// 
   /// [rawUrl] 原始规则 URL (如 `https://example.com/list/fyclass-fyarea-fysort------fypage---fyyear.html;get;...`)
   /// [page] 当前请求页码，默认 1
-  /// [category] 当前选中分类 (对应 fyclass 与 fyAll)
+  /// [category] 当前选中分类 (对应 fyclass)
+  /// [allFilter] 完整联合筛选值 (对应 fyAll，未提供时回退至 category)
   /// [defaultCategory] 默认分类备选 (当 category 为空且 URL 含有 fyAll/fyclass 时兜底使用)
   /// [extraParams] 额外多维度筛选参数键值对
   /// [cleanRemainingMacros] 是否清空未匹配的占位宏 (默认为 true)
@@ -28,6 +55,7 @@ class HikerUrlResolver {
     String rawUrl, {
     int page = 1,
     String? category,
+    String? allFilter,
     String? defaultCategory,
     Map<String, String>? extraParams,
     bool cleanRemainingMacros = true,
@@ -38,12 +66,13 @@ class HikerUrlResolver {
     final pageStr = page.toString();
     final defaultCat = (defaultCategory ?? '').trim();
     String cateStr = (category != null && category.trim().isNotEmpty) ? category.trim() : defaultCat;
+    final allStr = (allFilter != null && allFilter.trim().isNotEmpty) ? allFilter.trim() : cateStr;
 
     // 1. 分页宏替换 (fypage)
     url = url.replaceAll('fypage', pageStr);
 
-    // 2. 分类宏替换 (fyclass 与 fyAll)
-    url = url.replaceAll('fyAll', cateStr);
+    // 2. 分类宏替换 (fyAll 使用联合筛选值，fyclass 严格使用纯净主分类)
+    url = url.replaceAll('fyAll', allStr);
     url = url.replaceAll('fyclass', cateStr);
 
     // 3. 注入外部多维度筛选参数

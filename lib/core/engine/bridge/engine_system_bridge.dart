@@ -3,6 +3,8 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_js/flutter_js.dart';
 import '../../../domain/models/rule.dart';
 import '../../market/rule_key_vault_service.dart';
+import '../../player/hiker_web_proxy_service.dart';
+import '../hiker_debug_console.dart';
 import '../hiker_ui_actions.dart';
 import '../rule_execution_diagnostics.dart';
 import 'js_code_sanitizer.dart';
@@ -31,6 +33,11 @@ class EngineSystemBridge {
       final msg = args?.toString() ?? '';
       debugPrint('[EngineSystemBridge][${currentRule.title}] LOG: $msg');
       final isErr = msg.contains('报错') || msg.contains('异常') || msg.toLowerCase().contains('error');
+      HikerDebugConsole.instance.record(
+        ruleTitle: currentRule.title,
+        message: msg,
+        level: isErr ? 'error' : 'info',
+      );
       if (onDiagnosticLog != null) {
         onDiagnosticLog(msg, isErr);
       } else {
@@ -135,6 +142,32 @@ class EngineSystemBridge {
       final pic = args?.toString() ?? '';
       if (pic.isNotEmpty) onPagePicUrlChanged?.call(pic);
       return null;
+    });
+
+    jsRuntime.onMessage('__native_codec', (dynamic args) {
+      final map = JsCodeSanitizer.safeMap(args);
+      if (isDisposed() || map == null) return '';
+      final op = map['op']?.toString() ?? '';
+      final val = map['value']?.toString() ?? '';
+      if (op == 'hexToBase64') return HikerWebProxyService.hexToBase64(val);
+      if (op == 'toCorrectJson') return HikerWebProxyService.toCorrectJsonString(val);
+      if (op == 'decodeStr') {
+        try { return Uri.decodeComponent(val); } catch (_) { return val; }
+      }
+      if (op == 'encodeStr') {
+        try { return Uri.encodeComponent(val); } catch (_) { return val; }
+      }
+      return '';
+    });
+
+    jsRuntime.onMessage('__native_png2Ts', (dynamic args) {
+      final map = JsCodeSanitizer.safeMap(args);
+      if (isDisposed() || map == null) return '';
+      return HikerWebProxyService.png2TsEncoded(map['value']?.toString() ?? '');
+    });
+
+    jsRuntime.onMessage('__native_getPageTitle', (dynamic _) {
+      return currentRule.title;
     });
   }
 }

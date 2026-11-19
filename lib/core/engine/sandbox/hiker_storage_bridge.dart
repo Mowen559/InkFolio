@@ -179,6 +179,18 @@ class HikerStorageBridge {
       }
       return null;
     });
+
+    jsRuntime.onMessage('__native_listMyVarKeys', (dynamic args) {
+      if (isDisposed?.call() == true) return '[]';
+      final prefix = '$ruleTitle@';
+      final keys = <String>{};
+      for (final k in _globalVarCache.keys) {
+        if (k.startsWith(prefix)) {
+          keys.add(k.substring(prefix.length));
+        }
+      }
+      return jsonEncode(keys.toList());
+    });
   }
 
   static Map<String, dynamic>? _safeMap(dynamic args) {

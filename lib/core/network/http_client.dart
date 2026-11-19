@@ -4,9 +4,6 @@ import 'package:dio/dio.dart';
 import 'package:dio/io.dart';
 import 'package:cookie_jar/cookie_jar.dart';
 import 'package:dio_cookie_manager/dio_cookie_manager.dart';
-import 'resilient_dns_resolver.dart';
-import 'resilient_http_connector.dart';
-import 'response_charset_decoder.dart';
 
 /// 移动端网络请求中枢 (统一管理 Header, CookieJar, Timeout, 证书穿透)
 class AppHttpClient {
@@ -23,6 +20,32 @@ class AppHttpClient {
   static String get platformDefaultUa =>
       (Platform.isWindows || Platform.isMacOS || Platform.isLinux) ? defaultDesktopUa : defaultUa;
 
+  /// 将海阔规则 UA 别名（mobile / pc / system / auto / MOBILE_UA / PC_UA）归一化为真实浏览器 User-Agent，
+  /// 避免将字面量 "mobile" / "pc" 发送给源站触发 nginx / WAF 404/403 拦截。
+  static String resolveUserAgent(String? rawUa, {bool preferDesktopFallback = false}) {
+    final fallback = preferDesktopFallback ? defaultDesktopUa : platformDefaultUa;
+    final trimmed = rawUa?.trim() ?? '';
+    if (trimmed.isEmpty) return fallback;
+    switch (trimmed.toLowerCase()) {
+      case 'mobile':
+      case 'mobile_ua':
+      case 'phone':
+      case 'android':
+        return defaultUa;
+      case 'pc':
+      case 'pc_ua':
+      case 'desktop':
+      case 'windows':
+        return defaultDesktopUa;
+      case 'system':
+      case 'auto':
+      case 'default':
+        return fallback;
+      default:
+        return trimmed;
+    }
+  }
+
   AppHttpClient._init() {
     dio = Dio(
       BaseOptions(
@@ -35,31 +58,11 @@ class AppHttpClient {
       ),
     );
 
-    // 忽略 SSL 证书自签或过期问题，并共享 ResilientDnsResolver 已验证的健康 IP 缓存
+    // 忽略 SSL 证书自签或过期问题 (影视与海阔生态抓取必备)
     if (dio.httpClientAdapter is IOHttpClientAdapter) {
       (dio.httpClientAdapter as IOHttpClientAdapter).createHttpClient = () {
         final client = HttpClient();
         client.badCertificateCallback = (cert, host, port) => true;
-        client.connectionFactory = (uri, proxyHost, proxyPort) {
-          if (proxyHost != null && proxyHost.isNotEmpty && proxyPort != null) {
-            return Socket.startConnect(proxyHost, proxyPort);
-          }
-          final healthyIp = ResilientDnsResolver.getPreferredHealthyIp(uri.host);
-          if (healthyIp != null) {
-            return ResilientHttpConnector.connectToIpWithSni(
-              uri: uri,
-              targetIp: healthyIp,
-            );
-          }
-          final port = uri.hasPort ? uri.port : (uri.scheme == 'https' ? 443 : 80);
-          return Socket.startConnect(uri.host, port).then((task) {
-            if (uri.scheme != 'https') return task;
-            return ConnectionTask.fromSocket(
-              task.socket.then((s) => SecureSocket.secure(s, host: uri.host, onBadCertificate: (_) => true)),
-              task.cancel,
-            );
-          });
-        };
         return client;
       };
     }
@@ -151,8 +154,14 @@ class AppHttpClient {
       urlsToTry.add('https://gh-proxy.com/$rawTargetUrl');
     }
 
-    if (!effectiveHeaders.keys.any((key) => key.toLowerCase() == 'user-agent')) {
+    final uaKey = effectiveHeaders.keys.firstWhere(
+      (key) => key.toLowerCase() == 'user-agent',
+      orElse: () => '',
+    );
+    if (uaKey.isEmpty) {
       effectiveHeaders['User-Agent'] = platformDefaultUa;
+    } else {
+      effectiveHeaders[uaKey] = resolveUserAgent(effectiveHeaders[uaKey]?.toString());
     }
     effectiveHeaders.putIfAbsent('Accept', () => 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8');
     effectiveHeaders.putIfAbsent('Accept-Language', () => 'zh-CN,zh;q=0.9,en;q=0.8');
@@ -161,7 +170,7 @@ class AppHttpClient {
       try {
         final options = Options(
           method: effectiveMethod.toUpperCase(),
-          responseType: ResponseType.bytes,
+          responseType: ResponseType.plain,
           headers: effectiveHeaders,
           connectTimeout: timeoutMs != null ? Duration(milliseconds: timeoutMs) : null,
           sendTimeout: timeoutMs != null ? Duration(milliseconds: timeoutMs) : null,
@@ -169,17 +178,12 @@ class AppHttpClient {
           validateStatus: (status) => status != null && status > 0,
         );
 
-        final response = await dio.request<List<int>>(
+        final response = await dio.request<String>(
           targetUrl,
           data: data,
           options: options,
         );
-        final rawBytes = response.data ?? const <int>[];
-        final contentType = response.headers.value(Headers.contentTypeHeader);
-        final body = ResponseCharsetDecoder.decodeBytes(
-          rawBytes,
-          contentType: contentType,
-        );
+        final body = response.data ?? '';
         final isHtmlError = targetUrl.contains('.js') &&
             (body.trimLeft().startsWith('<!DOCTYPE') ||
              body.trimLeft().startsWith('<html') ||

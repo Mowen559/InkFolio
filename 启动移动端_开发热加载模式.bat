@@ -1,77 +1,119 @@
 @echo off
+chcp 65001 >nul
 setlocal
-chcp 936 >nul
-title DeepCloud ÒÆ¶¯¶Ë·ÂÕæÆ÷ (ÈÈ¼ÓÔØµ÷ÊÔÄ£Ê½)
+title DeepCloud Mobile - å¼€å‘çƒ­åŠ è½½æŽ§åˆ¶å°
 
 echo ============================================================
-echo   DeepCloud Mobile (Debug Mode - Hot Reload Enabled)
+echo   DeepCloud Mobile ç§»åŠ¨ç«¯ä»¿çœŸå™¨ (çƒ­åŠ è½½å¼€å‘è°ƒè¯•æ¨¡å¼)
 echo ============================================================
 echo.
 
-REM 1. ×Ô¶¯¶¨Î»¹¤³ÌÄ¿Â¼
-set "TARGET_DIR=%~dp0deepcloud-mobile"
-if not exist "%TARGET_DIR%\pubspec.yaml" (
-    if exist "%~dp0pubspec.yaml" (
-        set "TARGET_DIR=%~dp0"
-    ) else if exist "D:\mowen\deepcloud\deepcloud-mobile\pubspec.yaml" (
-        set "TARGET_DIR=D:\mowen\deepcloud\deepcloud-mobile"
-    ) else if exist "D:\deepcloud\deepcloud-mobile\pubspec.yaml" (
-        set "TARGET_DIR=D:\deepcloud\deepcloud-mobile"
-    )
-)
-
-if not exist "%TARGET_DIR%\pubspec.yaml" (
-    echo [´íÎó] Î´ÄÜÕÒµ½ deepcloud-mobile ¹¤³ÌÄ¿Â¼£¡
-    echo ¼ì²éÂ·¾¶: %TARGET_DIR%
-    pause
-    exit /b 1
-)
-
-REM 2. ²¹È« Flutter SDK Â·¾¶Óë¹úÄÚ¾µÏñ
+REM 1. æ™ºèƒ½æœå¯»ä¸Žè£…è½½ Flutter SDK
 where flutter >nul 2>&1
-if errorlevel 1 (
-    if exist "D:\flutter\bin\flutter.bat" (
-        set "PATH=D:\flutter\bin;%PATH%"
-    ) else if exist "%FLUTTER_HOME%\bin\flutter.bat" (
-        set "PATH=%FLUTTER_HOME%\bin;%PATH%"
-    )
+if %ERRORLEVEL% equ 0 goto flutter_ready
+
+if exist "D:\flutter\bin\flutter.bat" (
+    set "PATH=D:\flutter\bin;%PATH%"
+    goto flutter_check
+)
+if exist "%FLUTTER_HOME%\bin\flutter.bat" (
+    set "PATH=%FLUTTER_HOME%\bin;%PATH%"
+    goto flutter_check
+)
+if exist "C:\flutter\bin\flutter.bat" (
+    set "PATH=C:\flutter\bin;%PATH%"
+    goto flutter_check
+)
+if exist "C:\src\flutter\bin\flutter.bat" (
+    set "PATH=C:\src\flutter\bin;%PATH%"
+    goto flutter_check
+)
+if exist "%LOCALAPPDATA%\flutter\bin\flutter.bat" (
+    set "PATH=%LOCALAPPDATA%\flutter\bin;%PATH%"
+    goto flutter_check
 )
 
+:flutter_check
 where flutter >nul 2>&1
-if errorlevel 1 (
-    echo [´íÎó] ÏµÍ³ÖÐÎ´ÕÒµ½ Flutter SDK£¡
-    echo ÇëÈ·ÈÏ D:\flutter ÊÇ·ñ´æÔÚ¡£
-    pause
-    exit /b 1
-)
+if %ERRORLEVEL% equ 0 goto flutter_ready
 
+echo ============================================================
+echo [é”™è¯¯] æœªåœ¨å½“å‰ç”µè„‘æ£€æµ‹åˆ° Flutter SDKï¼
+echo ============================================================
+echo è¯Šæ–­å»ºè®®:
+echo   1. å¦‚æžœæ‚¨å·²å®‰è£… Flutterï¼Œè¯·å°† Flutter çš„ bin ç›®å½•æ·»åŠ è‡³ç³»ç»ŸçŽ¯å¢ƒå˜é‡ PATHï¼›
+echo   2. æˆ–å°†ç³»ç»ŸçŽ¯å¢ƒå˜é‡ FLUTTER_HOME æŒ‡å‘æ‚¨çš„ Flutter å®‰è£…æ ¹ç›®å½•ï¼›
+echo   3. å¸¸ç”¨è·¯å¾„å¦‚ D:\flutter\bin æˆ– C:\flutter\binã€‚
+echo ============================================================
+echo.
+pause
+exit /b 1
+
+:flutter_ready
+REM 2. æ™ºèƒ½å®šä½ Flutter å®¢æˆ·ç«¯å·¥ç¨‹ç›®å½•
+set "TARGET_DIR="
+if exist "%~dp0deepcloud-client\pubspec.yaml" set "TARGET_DIR=%~dp0deepcloud-client"
+if not defined TARGET_DIR if exist "%~dp0pubspec.yaml" set "TARGET_DIR=%~dp0"
+if not defined TARGET_DIR if exist "%~dp0deepcloud-mobile\pubspec.yaml" set "TARGET_DIR=%~dp0deepcloud-mobile"
+if not defined TARGET_DIR if exist "%~dp0..\deepcloud-client\pubspec.yaml" set "TARGET_DIR=%~dp0..\deepcloud-client"
+
+if not defined TARGET_DIR goto dir_not_found
+goto dir_ready
+
+:dir_not_found
+echo.
+echo ============================================================
+echo [é”™è¯¯] æ‰¾ä¸åˆ° Flutter å®¢æˆ·ç«¯å·¥ç¨‹ç›®å½• (deepcloud-client)ï¼
+echo æ£€æŸ¥è·¯å¾„: %~dp0deepcloud-client
+echo è¯·ç¡®è®¤æœ¬æ‰¹å¤„ç†æ–‡ä»¶ä½äºŽ deepcloud æ ¹ç›®å½•æˆ– deepcloud-client ç›®å½•ä¸‹ã€‚
+echo ============================================================
+echo.
+pause
+exit /b 1
+
+:dir_ready
+REM 3. å›½å†…é•œåƒç½‘ç»œåŠ é€Ÿé…ç½®
 if "%PUB_HOSTED_URL%"=="" set "PUB_HOSTED_URL=https://pub.flutter-io.cn"
 if "%FLUTTER_STORAGE_BASE_URL%"=="" set "FLUTTER_STORAGE_BASE_URL=https://storage.flutter-io.cn"
 
-REM 3. ÇÐ»»ÖÁ¹¤³ÌÄ¿Â¼²¢Æô¶¯
+REM 4. è¿›å…¥é¡¹ç›®ç›®å½•å¹¶å¯åŠ¨ Windows è°ƒè¯•ä¼šè¯
 cd /d "%TARGET_DIR%"
-echo [¾ÍÐ÷] ¹¤³ÌÄ¿Â¼: %TARGET_DIR%
-echo [²Ù×÷ËµÃ÷]
-echo   - ÔÚ±¾¿ØÖÆÌ¨°´ [r] : ¼´Ê±ÈÈÖØÔØ (Hot Reload)
-echo   - ÔÚ±¾¿ØÖÆÌ¨°´ [R] : ÖØÆô×´Ì¬ (Hot Restart)
-echo   - ÔÚ±¾¿ØÖÆÌ¨°´ [q] : ÍË³ö·ÂÕæÆ÷
+cls
 echo ============================================================
-echo ÕýÔÚÆô¶¯ Flutter Windows ·ÂÕæÆ÷...
+echo   DeepCloud Mobile (Debug Mode - Hot Reload Enabled)
+echo ============================================================
+echo   é¡¹ç›®è·¯å¾„: %TARGET_DIR%
+echo.
+echo   çƒ­åŠ è½½äº¤äº’æŽ§åˆ¶æŒ‡ä»¤:
+echo     [r]  : çž¬é—´çƒ­åŠ è½½ (Hot Reloadï¼Œæ¯«ç§’çº§æ›´æ–° UI ä¸Žé€»è¾‘)
+echo     [R]  : å…¨å±€çƒ­é‡å¯ (Hot Restartï¼Œé‡ç½®åº”ç”¨çŠ¶æ€)
+echo     [h]  : æŸ¥çœ‹å…¨éƒ¨å¿«æ·é”®å¸®åŠ©
+echo     [q]  : å®‰å…¨é€€å‡ºè°ƒè¯•ä¼šè¯
+echo ============================================================
+echo æ­£åœ¨æ‹‰èµ· Flutter Windows æ¡Œé¢ä»¿çœŸè§†çª—ï¼Œåˆæ¬¡ç¼–è¯‘çº¦éœ€ 20-30 ç§’ï¼Œè¯·ç¨å€™...
 echo.
 
 flutter run -d windows
 
-if errorlevel 1 (
+if %ERRORLEVEL% neq 0 (
     echo.
     echo ============================================================
-    echo [¹¹½¨ÖÐ¶ÏÅÅ²éÖ¸Òý]
-    echo ºËÐÄÔ­Òò: Windows ×ÀÃæ¶Ë¹¹½¨Ô­Éú²å¼þÐèÒª·ûºÅÁ´½Ó (Symlink) È¨ÏÞ¡£
-    echo.
-    echo ½â¾ö²½Öè (Ö»Ðè²Ù×÷Ò»´Î):
-    echo 1. °´ÈÎÒâ¼ü½«×Ô¶¯ÎªÄúºô³ö Windows¡¾¿ª·¢ÕßÉèÖÃ¡¿´°¿Ú£»
-    echo 2. ½«¡¾¿ª·¢ÈËÔ±Ä£Ê½¡¿¿ª¹ØÉèÖÃÎª¡¾¿ª¡¿£»
-    echo 3. ÖØÐÂË«»÷±¾½Å±¾¼´¿ÉË³ÀûÆð²¥£¡
+    echo [å¯åŠ¨å¤±è´¥è¯Šæ–­ä¸ŽæŽ’éšœæŒ‡å¼•]
     echo ============================================================
-    pause
-    start ms-settings:developers
+    echo å¸¸è§åŽŸå›  1: æœªå¼€å¯ Windowsã€Œå¼€å‘è€…æ¨¡å¼ã€å¯¼è‡´ç¬¦å·é“¾æŽ¥ (Symlink) åˆ›å»ºå¤±è´¥
+    echo   -> è§£å†³æ–¹æ¡ˆ: è¯·åœ¨ Windows è®¾ç½®ä¸­æœç´¢å¹¶å¼€å¯ã€Œå¼€å‘è€…æ¨¡å¼ã€(Developer Mode)ã€‚
+    echo.
+    echo å¸¸è§åŽŸå›  2: ç¼ºå°‘ Visual Studio 2022 C++ æ¡Œé¢å¼€å‘å¥—ä»¶
+    echo   -> è§£å†³æ–¹æ¡ˆ: è¯·è¿è¡Œ VS Installer å‹¾é€‰ã€Œä½¿ç”¨ C++ çš„æ¡Œé¢å¼€å‘ã€ã€‚
+    echo.
+    echo å¸¸è§åŽŸå›  3: ç¼ºå°‘ä¾èµ–æˆ–çŽ¯å¢ƒå¼‚å¸¸
+    echo   -> è§£å†³æ–¹æ¡ˆ: å¯åœ¨ deepcloud-client ç›®å½•ä¸‹æ‰§è¡Œ flutter doctor æŸ¥éªŒã€‚
+    echo ============================================================
 )
+
+echo.
+echo ============================================================
+echo [æç¤º] è°ƒè¯•ä¼šè¯å·²ç»“æŸ (é€€å‡ºä»£ç : %ERRORLEVEL%)ã€‚
+echo æŒ‰ä»»æ„é”®å…³é—­æœ¬çª—å£...
+echo ============================================================
+pause >nul

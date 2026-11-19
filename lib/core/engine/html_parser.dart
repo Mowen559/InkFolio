@@ -1,12 +1,33 @@
 import 'package:html/dom.dart' as dom;
 import 'package:html/parser.dart' as html_parser;
+import 'package:xpath_selector_html_parser/xpath_selector_html_parser.dart';
 
 /// HTML selection and extraction for compound Hiker rules and JS builtins.
 class HikerHtmlParser {
+  /// 原生 XPath 查询支持 (支持 xpath / xpathArray / xpa)
+  static dynamic xpathQuery(String html, String expression, {bool array = false}) {
+    if (html.isEmpty || expression.trim().isEmpty) return array ? <String>[] : '';
+    try {
+      final xpathTree = HtmlXPath.html(html);
+      final result = xpathTree.query(expression);
+      if (result.nodes.isEmpty) return array ? <String>[] : '';
+      final items = result.nodes
+          .map((node) => node.text?.trim() ?? '')
+          .where((s) => s.isNotEmpty)
+          .toList();
+      if (array) return items;
+      return items.isNotEmpty ? items.first : '';
+    } catch (_) {
+      return array ? <String>[] : '';
+    }
+  }
   static final _position = RegExp(r',\s*(-?\d+|(-?\d*)\s*:\s*(-?\d*))$');
   static final _attributePrefix = RegExp(r'^Attr(?:No|Yes)?');
-  static final _unsupportedScriptSyntax =
-      RegExp(r'(^|&&)\s*(/|-)|\.js:|:(contains|matches)[A-Za-z]*\(');
+  static final _unsupportedScriptSyntax = RegExp(r'(^|&&)\s*(/|-)|\.js:');
+  static final _jsoupPseudo = RegExp(
+    r':(containsOwn|contains|matchesOwn|matches|eq|gt|lt|not)\(([^)]*)\)|:(first|last)(?![\w-])',
+    caseSensitive: false,
+  );
   static const _scriptAttributes = {
     'href',
     'src',
@@ -204,6 +225,95 @@ class HikerHtmlParser {
   }
 
   static List<dom.Element> _query(dom.Element root, String selector, bool first,
+      {bool includeSelf = true}) {
+    if (selector.isEmpty) return [];
+    if (_jsoupPseudo.hasMatch(selector)) {
+      return _queryWithJsoupPseudos(root, selector, first, includeSelf: includeSelf);
+    }
+    return _queryCss(root, selector, first, includeSelf: includeSelf);
+  }
+
+  static List<dom.Element> _queryWithJsoupPseudos(
+    dom.Element root,
+    String selector,
+    bool first, {
+    bool includeSelf = true,
+  }) {
+    final pseudos = _jsoupPseudo.allMatches(selector).toList();
+    final baseCss = selector.replaceAll(_jsoupPseudo, '').trim();
+    var candidates = _queryCss(
+      root,
+      baseCss.isEmpty ? '*' : baseCss,
+      false,
+      includeSelf: includeSelf,
+    );
+    for (final m in pseudos) {
+      if (candidates.isEmpty) break;
+      final name = (m.group(1) ?? m.group(3) ?? '').toLowerCase();
+      final arg = (m.group(2) ?? '').trim().replaceAll(RegExp(r'''^['"]|['"]$'''), '');
+      candidates = _applyJsoupPseudo(candidates, name, arg);
+    }
+    return (first && candidates.length > 1) ? [candidates.first] : candidates;
+  }
+
+  static List<dom.Element> _applyJsoupPseudo(
+    List<dom.Element> elements,
+    String name,
+    String arg,
+  ) {
+    switch (name) {
+      case 'contains':
+        return elements.where((e) => e.text.contains(arg)).toList();
+      case 'containsown':
+        return elements.where((e) => _ownText(e).contains(arg)).toList();
+      case 'matches':
+        try {
+          final re = RegExp(arg);
+          return elements.where((e) => re.hasMatch(e.text)).toList();
+        } catch (_) {
+          return const [];
+        }
+      case 'matchesown':
+        try {
+          final re = RegExp(arg);
+          return elements.where((e) => re.hasMatch(_ownText(e))).toList();
+        } catch (_) {
+          return const [];
+        }
+      case 'eq':
+        final n = int.tryParse(arg);
+        if (n == null) return const [];
+        final idx = n < 0 ? elements.length + n : n;
+        return (idx >= 0 && idx < elements.length) ? [elements[idx]] : const [];
+      case 'gt':
+        final n = int.tryParse(arg) ?? -1;
+        return n + 1 < elements.length ? elements.sublist((n + 1).clamp(0, elements.length)) : const [];
+      case 'lt':
+        final n = int.tryParse(arg) ?? 0;
+        return n > 0 ? elements.sublist(0, n.clamp(0, elements.length)) : const [];
+      case 'first':
+        return elements.isNotEmpty ? [elements.first] : const [];
+      case 'last':
+        return elements.isNotEmpty ? [elements.last] : const [];
+      case 'not':
+        if (arg.isEmpty) return elements;
+        return elements.where((e) {
+          final frag = dom.DocumentFragment()..append(e.clone(false));
+          try {
+            return frag.querySelector(arg) == null;
+          } catch (_) {
+            return true;
+          }
+        }).toList();
+      default:
+        return elements;
+    }
+  }
+
+  static String _ownText(dom.Element el) =>
+      el.nodes.whereType<dom.Text>().map((t) => t.text).join();
+
+  static List<dom.Element> _queryCss(dom.Element root, String selector, bool first,
       {bool includeSelf = true}) {
     if (selector.isEmpty) return [];
     try {

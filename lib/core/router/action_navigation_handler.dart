@@ -12,7 +12,7 @@ import '../../presentation/pages/novel_reader_page.dart';
 import '../../presentation/pages/search_page.dart';
 import '../../presentation/pages/subpage_page.dart';
 import '../../presentation/pages/txt_reader_page.dart';
-import 'action_models.dart';
+import 'hiker_action_parser.dart';
 import 'hiker_media_router.dart';
 
 /// 动作路由标准导航动作处理器 (ActionNavigationHandler)

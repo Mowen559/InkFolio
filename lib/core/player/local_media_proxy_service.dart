@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/foundation.dart';
+import 'hiker_web_proxy_service.dart';
+import 'm3u8_cleaner_service.dart';
 
 /// 海阔视界脱机自治本地媒体流防盗链代理服务器
 /// 核心解决：
@@ -171,6 +173,25 @@ class LocalMediaProxyService {
   Future<void> _handleRequest(HttpRequest request) async {
     try {
       final path = request.uri.path;
+      if (path.startsWith('/cached-m3u8/')) {
+        final key = path.substring('/cached-m3u8/'.length).replaceAll('.m3u8', '');
+        final playlist = M3u8CleanerService.instance.getPlaylistByKey(key);
+        if (playlist == null) {
+          request.response.statusCode = HttpStatus.notFound;
+          await request.response.close();
+          return;
+        }
+        request.response.statusCode = HttpStatus.ok;
+        request.response.headers.set('Access-Control-Allow-Origin', '*');
+        request.response.headers.set(
+          HttpHeaders.contentTypeHeader,
+          'application/vnd.apple.mpegurl; charset=utf-8',
+        );
+        request.response.write(playlist);
+        await request.response.close();
+        return;
+      }
+
       if (path != '/proxy') {
         request.response.statusCode = HttpStatus.notFound;
         await request.response.close();
@@ -185,8 +206,12 @@ class LocalMediaProxyService {
         return;
       }
 
-      // 提取待注入的自定义请求头
+      // 提取待注入的自定义请求头，并叠加已注册的 WebProxyRule 请求头
       final Map<String, String> requestHeaders = {};
+      final matchedProxyRule = HikerWebProxyService.instance.matchUrl(targetUrl);
+      if (matchedProxyRule != null && matchedProxyRule.headers.isNotEmpty) {
+        requestHeaders.addAll(matchedProxyRule.headers);
+      }
       final rawHeaders = request.uri.queryParameters['headers'];
       if (rawHeaders != null && rawHeaders.isNotEmpty) {
         try {
@@ -225,6 +250,26 @@ class LocalMediaProxyService {
       final isM3u8 = targetUrl.toLowerCase().contains('.m3u8') ||
           contentType.contains('mpegurl') ||
           contentType.contains('application/x-mpegurl');
+
+      final needPng2Ts = (matchedProxyRule?.png2Ts == true) ||
+          request.uri.queryParameters['png2ts'] == '1';
+      if (needPng2Ts && !isM3u8 && remoteRes.statusCode == HttpStatus.ok) {
+        final rawChunks = <int>[];
+        await for (final chunk in remoteRes) {
+          rawChunks.addAll(chunk);
+        }
+        final tsBytes = HikerWebProxyService.stripFakeImageHeaderToTs(
+          Uint8List.fromList(rawChunks),
+        );
+        request.response.statusCode = HttpStatus.ok;
+        request.response.headers.set(HttpHeaders.contentTypeHeader, 'video/mp2t');
+        request.response.headers.set(HttpHeaders.contentLengthHeader, tsBytes.length.toString());
+        request.response.headers.set('Access-Control-Allow-Origin', '*');
+        request.response.headers.set('Access-Control-Allow-Headers', '*');
+        request.response.add(tsBytes);
+        await request.response.close();
+        return;
+      }
 
       if (isM3u8 && remoteRes.statusCode == HttpStatus.ok) {
         // M3U8 播放列表深度解析与重写

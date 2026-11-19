@@ -4,7 +4,9 @@ import 'dart:io';
 import 'dart:math' as math;
 import 'package:dio/dio.dart';
 import 'package:encrypt/encrypt.dart' as enc;
+import 'package:crypto/crypto.dart' as crypto;
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import '../database/app_database.dart';
 import '../sync/sync_manager.dart';
 import '../sync/sync_models.dart';
@@ -144,15 +146,86 @@ class CloudAuthService extends ChangeNotifier {
     }
   }
 
+  /// 获取物理或操作系统层面的稳定持久硬件指纹
+  Future<String> _getPersistentHardwareId() async {
+    final cached = await AppDatabase.instance.getVar('cloud_device_hardware_id');
+    if (cached != null && cached.isNotEmpty) {
+      return cached;
+    }
+
+    String rawId = '';
+    try {
+      if (!kIsWeb) {
+        if (Platform.isWindows) {
+          final result = Process.runSync(
+            'reg',
+            ['query', r'HKLM\SOFTWARE\Microsoft\Cryptography', '/v', 'MachineGuid'],
+            runInShell: true,
+          );
+          if (result.exitCode == 0) {
+            final output = result.stdout.toString();
+            final match = RegExp(r'MachineGuid\s+REG_SZ\s+([^\r\n]+)', caseSensitive: false).firstMatch(output);
+            if (match != null && match.group(1) != null) {
+              rawId = 'win-${match.group(1)!.trim()}';
+            }
+          }
+        } else if (Platform.isMacOS) {
+          final result = Process.runSync('ioreg', ['-rd1', '-c', 'IOPlatformExpertDevice']);
+          if (result.exitCode == 0) {
+            final match = RegExp(r'"IOPlatformUUID"\s*=\s*"([^"]+)"').firstMatch(result.stdout.toString());
+            if (match != null && match.group(1) != null) {
+              rawId = 'mac-${match.group(1)!.trim()}';
+            }
+          }
+        } else if (Platform.isLinux) {
+          for (final path in ['/etc/machine-id', '/var/lib/dbus/machine-id']) {
+            final file = File(path);
+            if (file.existsSync()) {
+              final content = file.readAsStringSync().trim();
+              if (content.isNotEmpty) {
+                rawId = 'linux-$content';
+                break;
+              }
+            }
+          }
+        } else if (Platform.isAndroid) {
+          const deviceChannel = MethodChannel('deepcloud/device');
+          try {
+            final hw = await deviceChannel.invokeMethod<String>('getHardwareId');
+            if (hw != null && hw.isNotEmpty) {
+              rawId = 'android-$hw';
+            }
+          } catch (e) {
+            debugPrint('[CloudAuthService] 读取 Android 硬件标识失败: $e');
+          }
+        }
+      }
+    } catch (e) {
+      debugPrint('[CloudAuthService] 获取硬件指纹异常: $e');
+    }
+
+    String finalId;
+    if (rawId.isNotEmpty) {
+      final digest = crypto.sha256.convert(utf8.encode(rawId)).toString();
+      finalId = 'dc-hw-${digest.substring(0, 32)}';
+    } else {
+      var fallbackId = await AppDatabase.instance.getVar('cloud_device_id');
+      if (fallbackId == null || fallbackId.isEmpty) {
+        final rng = math.Random.secure();
+        final suffix = List.generate(16, (_) => rng.nextInt(16).toRadixString(16)).join();
+        fallbackId = 'dc-${DateTime.now().millisecondsSinceEpoch}-$suffix';
+        await AppDatabase.instance.putVar('cloud_device_id', fallbackId);
+      }
+      finalId = fallbackId;
+    }
+
+    await AppDatabase.instance.putVar('cloud_device_hardware_id', finalId);
+    return finalId;
+  }
+
   /// 生成与后端 `DeviceTypeResolver` 匹配的客户端标识与设备上下文
   Future<({String clientHeader, Map<String, dynamic> device})> _resolveDeviceContext() async {
-    var deviceId = await AppDatabase.instance.getVar('cloud_device_id');
-    if (deviceId == null || deviceId.isEmpty) {
-      final rng = math.Random.secure();
-      final suffix = List.generate(16, (_) => rng.nextInt(16).toRadixString(16)).join();
-      deviceId = 'dc-${DateTime.now().millisecondsSinceEpoch}-$suffix';
-      await AppDatabase.instance.putVar('cloud_device_id', deviceId);
-    }
+    final deviceId = await _getPersistentHardwareId();
 
     final isDesktop = !kIsWeb && (Platform.isWindows || Platform.isMacOS || Platform.isLinux);
     final clientHeader = isDesktop ? 'electron' : 'native-phone';

@@ -11,6 +11,7 @@ import 'package:deepcloud_mobile/core/engine/js_engine.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  HttpOverrides.global = null;
 
   group('全看网二级详情页面路由与内联规则实测闭环 (契约 #433)', () {
     const rawCardUrl =
@@ -71,7 +72,7 @@ void main() {
         onVarChanged: (k, v) {},
         onRefresh: () {},
         onPlayVideo: (url, title) {},
-        onForwardDetail: (it, targetUrl, {inlineRule}) {
+        onForwardDetail: (it, targetUrl, {inlineRule}) async {
           forwardedItem = it;
           forwardedTargetUrl = targetUrl;
           forwardedInlineRule = inlineRule;

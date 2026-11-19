@@ -198,5 +198,67 @@ void main() {
       );
       expect(currentDbProgress, equals(1800), reason: '历史数据库中的 1800 秒断点绝不可被未就绪状态冲刷覆写');
     });
+
+    test('4. 验证 AppDatabase.recordHistory 数据库级同集防 0 秒冲刷保护', () async {
+      await appDb.recordHistory(
+        ruleTitle: '测试规则',
+        seriesTitle: '繁花',
+        episodeTitle: '第03集',
+        detailUrl: 'https://example.com/detail/fanhua',
+        videoUrl: 'https://example.com/fanhua_ep03_v1.m3u8',
+        progress: 920,
+        duration: 2800,
+      );
+
+      // 模拟同集（带富文本标签）意外上报 0 秒进度，数据库层必须自动保留原 920 秒断点
+      await appDb.recordHistory(
+        ruleTitle: '测试规则',
+        seriesTitle: '繁花',
+        episodeTitle: '<font color="#00ff00">第03集</font>',
+        detailUrl: 'https://example.com/detail/fanhua',
+        videoUrl: 'https://example.com/fanhua_ep03_v2.m3u8',
+        progress: 0,
+        duration: 2800,
+      );
+
+      final preserved = await appDb.getPlaybackProgress(
+        'https://example.com/fanhua_ep03_v2.m3u8',
+        detailUrl: 'https://example.com/detail/fanhua',
+        episodeTitle: '第03集',
+      );
+      expect(preserved, equals(920), reason: '同集意外 0 秒上报不可冲刷原有 920 秒进度');
+
+      // 切换到新剧集第04集时允许以 0 秒写入
+      await appDb.recordHistory(
+        ruleTitle: '测试规则',
+        seriesTitle: '繁花',
+        episodeTitle: '第04集',
+        detailUrl: 'https://example.com/detail/fanhua',
+        videoUrl: 'https://example.com/fanhua_ep04.m3u8',
+        progress: 0,
+        duration: 2800,
+      );
+      final ep4 = await appDb.getPlaybackProgress(
+        'https://example.com/fanhua_ep04.m3u8',
+        detailUrl: 'https://example.com/detail/fanhua',
+        episodeTitle: '第04集',
+      );
+      expect(ep4, isNull, reason: '切换到新剧集后 0 秒进度应正常落库');
+    });
+
+    test('5. 验证移动端播放器倍速音画同步与断点守护源码契约', () {
+      final configSource = File('lib/core/player/player_config.dart').readAsStringSync();
+      expect(configSource, contains('configurePlayerAvSync'));
+      expect(configSource, contains('applyPlaybackRateWithAvSync'));
+      expect(configSource, contains("'video-sync', 'audio'"));
+      expect(configSource, contains("'autosync', '30'"));
+      expect(configSource, contains("'decoder+vo'"));
+      expect(configSource, contains("'audio-pitch-correction', 'yes'"));
+
+      final pageSource = File('lib/presentation/pages/player_page.dart').readAsStringSync();
+      expect(pageSource, contains('_clearResumeGuard()'));
+      expect(pageSource, contains('applyPlaybackRateWithAvSync(_player,'));
+      expect(pageSource, contains('_firstShortDurationAt'));
+    });
   });
 }

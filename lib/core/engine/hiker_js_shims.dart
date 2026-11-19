@@ -65,19 +65,36 @@ class HikerJsShims {
         return res.join('; ');
       }
 
-      // 海阔官方标准 API: getCookie(url)
+      // 海阔官方标准 API: getCookie(url) — 双向融合本地内存与宿主 HybridCookieBridge（含 WebView HttpOnly Cookie）
       global.getCookie = function(url) {
-        var domain = _extractDomain(url);
-        return (domain && global._cookieJar[domain]) ? global._cookieJar[domain] : '';
+        var u = String(url || '');
+        var domain = _extractDomain(u);
+        var localCk = (domain && global._cookieJar[domain]) ? global._cookieJar[domain] : '';
+        var hostCk = '';
+        try {
+          var raw = sendMessage('__native_getCookie', JSON.stringify({ url: u }));
+          if (typeof raw === 'string' && raw.length > 0) hostCk = raw;
+        } catch (_) {}
+        if (!hostCk) return localCk;
+        var merged = _mergeCookies(hostCk, localCk);
+        if (domain && merged) global._cookieJar[domain] = merged;
+        return merged;
       };
+      window.getCookie = global.getCookie;
 
       // 海阔官方标准 API: setCookie(url, cookieStr)
       global.setCookie = function(url, cookieStr) {
-        var domain = _extractDomain(url);
+        var u = String(url || '');
+        var domain = _extractDomain(u);
         if (!domain || !cookieStr) return;
         var cur = global._cookieJar[domain] || '';
-        global._cookieJar[domain] = _mergeCookies(cur, cookieStr);
+        var merged = _mergeCookies(cur, cookieStr);
+        global._cookieJar[domain] = merged;
+        try {
+          sendMessage('__native_setCookie', JSON.stringify({ url: u, cookie: String(cookieStr) }));
+        } catch (_) {}
       };
+      window.setCookie = global.setCookie;
 
       // 海阔官方标准 API: fetchCookie(url, options)
       global.fetchCookie = function(url, options) {
@@ -138,8 +155,11 @@ class HikerJsShims {
           return (typeof ruleInfo === 'string' && ruleInfo.length > 0) ? ruleInfo : '';
         }
 
-        // 核心同步拦截 3: hiker://files/ 本地文件直接返回空防崩
+        // 核心同步拦截 3: hiker://files/ 本地沙箱文件读取 (对齐原生 fetch('hiker://files/...'))
         if (url.indexOf('hiker://files/') === 0) {
+          if (typeof global.readFile === 'function') {
+            try { return String(global.readFile(url) || ''); } catch (_) {}
+          }
           return '';
         }
 
@@ -148,8 +168,9 @@ class HikerJsShims {
           return 'window.js_beautify = function(code) { return String(code || ""); };';
         }
 
-        // 核心同步拦截 4: 如果请求的是当前预取的网页且已成功预取，直接同步返回；若未预取成功则放行真实网络请求
-        if ((url === global.MY_URL || url === global.__preloadedUrl) && global.html && String(global.html).length > 0) {
+        // 核心同步拦截 4: 如果请求的是当前预取的网页且已成功预取，直接同步返回；若要求特殊选项则放行真实网络请求
+        var isPlainGet = !options || (typeof options === 'object' && !options.withHeaders && !options.withStatusCode && !options.onlyHeaders && options.redirect !== false && !options.toHex && !options.body && !options.data && (!options.method || String(options.method).toUpperCase() === 'GET'));
+        if (isPlainGet && (url === global.MY_URL || url === global.__preloadedUrl) && global.html && String(global.html).length > 0) {
           return global.html;
         }
 
@@ -159,6 +180,8 @@ class HikerJsShims {
         var body = '';
         var timeout = 12000;
         var withHeaders = false;
+        var withStatusCode = false;
+        var onlyHeaders = false;
         var redirect = true;
         var toHex = false;
 
@@ -166,14 +189,17 @@ class HikerJsShims {
           body = options;
           method = 'POST';
         } else if (typeof options === 'object') {
-          method = (options.method || (options.body || options.data ? 'POST' : 'GET')).toUpperCase();
-          headers = options.headers || {};
-          body = options.body || options.data || '';
+          method = (options.method || (options.onlyHeaders ? 'HEAD' : (options.body || options.data ? 'POST' : 'GET'))).toUpperCase();
+          headers = options.headers ? Object.assign({}, options.headers) : {};
+          body = options.body !== undefined ? options.body : (options.data !== undefined ? options.data : '');
           timeout = options.timeout || 12000;
-          withHeaders = !!(options.withHeaders || options.withStatusCode);
-          if (options.redirect === false) redirect = false;
-          if (options.toHex === true) toHex = true;
+          withHeaders = !!options.withHeaders;
+          withStatusCode = !!options.withStatusCode;
+          onlyHeaders = !!options.onlyHeaders;
+          redirect = options.redirect !== false;
+          toHex = !!options.toHex;
         }
+        var wantEnvelope = withHeaders || withStatusCode || onlyHeaders;
 
         // 自动注入当前域名的 Session Cookie
         var domain = _extractDomain(url);
@@ -201,6 +227,8 @@ class HikerJsShims {
             body: body,
             timeout: timeout,
             withHeaders: withHeaders,
+            withStatusCode: withStatusCode,
+            onlyHeaders: onlyHeaders,
             redirect: redirect,
             toHex: toHex
           }));
@@ -231,11 +259,9 @@ class HikerJsShims {
             global.setCookie(url, setCk);
           }
 
-          if (withHeaders) {
-            // 满足海阔规则对 withHeaders 的官方标准信封契约 (ro = JSON.parse(r); ro.body; ro.headers)
+          if (wantEnvelope) {
             return safeRet;
           } else {
-            // 普通模式：返回纯正文 body 字符串
             return envelope.body !== undefined ? envelope.body : safeRet;
           }
         }
@@ -249,6 +275,65 @@ class HikerJsShims {
       var request = global.fetch;
       var fetch = global.fetch;
 
+      global.fetchWithHeaders = function(url, options) {
+        var opt = (options && typeof options === 'object') ? Object.assign({}, options) : {};
+        opt.withHeaders = true;
+        return global.fetch(url, opt);
+      };
+      global.fetchOnlyHeaders = function(url, options) {
+        var opt = (options && typeof options === 'object') ? Object.assign({}, options) : {};
+        opt.onlyHeaders = true;
+        return global.fetch(url, opt);
+      };
+      global.buildUrl = function(url, params) {
+        var base = String(url || '');
+        if (!params || typeof params !== 'object') return base;
+        var pairs = [];
+        for (var k in params) {
+          if (!Object.prototype.hasOwnProperty.call(params, k)) continue;
+          var v = params[k];
+          if (v === undefined || v === null) continue;
+          pairs.push(encodeURIComponent(k) + '=' + encodeURIComponent(String(v)));
+        }
+        if (!pairs.length) return base;
+        return base + (base.indexOf('?') === -1 ? '?' : '&') + pairs.join('&');
+      };
+
+      global.batchFetch = function(tasks, options) {
+        if (!Array.isArray(tasks) || tasks.length === 0) return [];
+        var normalized = [];
+        var hasHttp = false;
+        for (var i = 0; i < tasks.length; i++) {
+          var task = tasks[i];
+          var defOpt = Array.isArray(options) ? options[i] : options;
+          var isObj = task && typeof task === 'object';
+          var u = isObj ? String(task.url || '') : String(task || '');
+          var opt = (isObj && task.options != null) ? task.options : (isObj ? task : (defOpt || {}));
+          if (u.indexOf('http://') === 0 || u.indexOf('https://') === 0) hasHttp = true;
+          normalized.push({ url: u, options: opt });
+        }
+        if (hasHttp) {
+          try {
+            var rawBatch = sendMessage('__native_batchFetch', JSON.stringify(normalized));
+            if (typeof rawBatch === 'string' && rawBatch.charAt(0) === '[') {
+              var parsedBatch = JSON.parse(rawBatch);
+              if (Array.isArray(parsedBatch) && parsedBatch.length === tasks.length) {
+                return parsedBatch;
+              }
+            }
+          } catch (_) {}
+        }
+        return normalized.map(function(item) {
+          return item.url ? global.fetch(item.url, item.options) : '';
+        });
+      };
+      global.bf = global.batchFetch;
+      window.batchFetch = global.batchFetch;
+      window.bf = global.batchFetch;
+      window.fetchWithHeaders = global.fetchWithHeaders;
+      window.fetchOnlyHeaders = global.fetchOnlyHeaders;
+      window.buildUrl = global.buildUrl;
+
       global.post = function(url, dataOrOptions, headers) {
         var opt = { method: 'POST' };
         if (dataOrOptions && typeof dataOrOptions === 'object' && (dataOrOptions.body || dataOrOptions.headers || dataOrOptions.data)) {
@@ -256,16 +341,518 @@ class HikerJsShims {
           opt.headers = dataOrOptions.headers || {};
           if (dataOrOptions.timeout) opt.timeout = dataOrOptions.timeout;
           if (dataOrOptions.withHeaders) opt.withHeaders = true;
+          if (dataOrOptions.withStatusCode) opt.withStatusCode = true;
+          if (dataOrOptions.redirect === false) opt.redirect = false;
+          if (dataOrOptions.toHex) opt.toHex = true;
         } else {
           opt.body = dataOrOptions;
           opt.headers = headers;
         }
         return global.fetch(url, opt);
       };
+      global.postRequest = global.post;
+      window.postRequest = global.post;
 
       global.get = function(url, headers) {
         return global.fetch(url, { method: 'GET', headers: headers });
       };
+
+      var _DEFAULT_PC_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36';
+      global.fetchPC = function(url, options) {
+        var opt = (options && typeof options === 'object') ? Object.assign({}, options) : {};
+        var hdrs = (opt.headers && typeof opt.headers === 'object') ? Object.assign({}, opt.headers) : {};
+        var hasUa = false;
+        for (var k in hdrs) {
+          if (k.toLowerCase() === 'user-agent') { hasUa = true; break; }
+        }
+        if (!hasUa) hdrs['User-Agent'] = _DEFAULT_PC_UA;
+        opt.headers = hdrs;
+        return global.fetch(url, opt);
+      };
+      global.postPC = function(url, dataOrOptions, headers) {
+        var opt = { method: 'POST', headers: Object.assign({ 'User-Agent': _DEFAULT_PC_UA }, headers || {}) };
+        if (dataOrOptions && typeof dataOrOptions === 'object' && (dataOrOptions.body !== undefined || dataOrOptions.data !== undefined || dataOrOptions.headers)) {
+          opt.body = dataOrOptions.body !== undefined ? dataOrOptions.body : (dataOrOptions.data || '');
+          if (dataOrOptions.headers) opt.headers = Object.assign({ 'User-Agent': _DEFAULT_PC_UA }, dataOrOptions.headers);
+          if (dataOrOptions.timeout) opt.timeout = dataOrOptions.timeout;
+          if (dataOrOptions.withHeaders) opt.withHeaders = true;
+          if (dataOrOptions.withStatusCode) opt.withStatusCode = true;
+          if (dataOrOptions.redirect === false) opt.redirect = false;
+        } else {
+          opt.body = dataOrOptions;
+        }
+        return global.fetch(url, opt);
+      };
+      window.fetchPC = global.fetchPC;
+      window.postPC = global.postPC;
+
+      global.getPublicItem = function(key, defVal) {
+        try {
+          var res = sendMessage('__native_publicItem', JSON.stringify({ op: 'get', key: String(key || ''), def: defVal !== undefined ? String(defVal) : '' }));
+          return (res !== undefined && res !== null && res !== '') ? String(res) : (defVal !== undefined ? String(defVal) : '');
+        } catch (_) { return defVal !== undefined ? String(defVal) : ''; }
+      };
+      global.setPublicItem = function(key, val) {
+        try {
+          sendMessage('__native_publicItem', JSON.stringify({ op: 'set', key: String(key || ''), value: String(val ?? '') }));
+        } catch (_) {}
+      };
+      global.clearPublicItem = function(key) {
+        try {
+          sendMessage('__native_publicItem', JSON.stringify({ op: 'clear', key: String(key || '') }));
+        } catch (_) {}
+      };
+      window.getPublicItem = global.getPublicItem;
+      window.setPublicItem = global.setPublicItem;
+      window.clearPublicItem = global.clearPublicItem;
+
+      global.deleteCache = function(url) {
+        try {
+          if (global._fetchCacheMap) {
+            if (url) delete global._fetchCacheMap[String(url)];
+            else global._fetchCacheMap = {};
+          }
+          if (global._requireCache) {
+            if (url) delete global._requireCache[String(url)];
+            else global._requireCache = {};
+          }
+        } catch (_) {}
+      };
+      global.requireDownload = function(url, savePath, headers) {
+        var u = String(url || '').trim();
+        if (!u) return '';
+        var dst = String(savePath || ('hiker://files/cache/req_' + Date.now() + '.js'));
+        var diskExists = false;
+        try {
+          var rawEx = sendMessage('__native_fileExist', dst);
+          diskExists = rawEx === true || rawEx === 'true';
+        } catch (_) {}
+        if (diskExists) {
+          var existing = typeof global.readFile === 'function' ? global.readFile(dst) : '';
+          if (existing && String(existing).trim().length > 0) return dst;
+        }
+        var content = global.fetch(u, headers ? { headers: headers } : {});
+        if (content) {
+          if (typeof global.writeFile === 'function') {
+            try { global.writeFile(dst, String(content)); } catch (_) {}
+          }
+          try {
+            sendMessage('__native_writeFile', JSON.stringify({ path: dst, content: String(content) }));
+          } catch (_) {}
+        }
+        return dst;
+      };
+      window.deleteCache = global.deleteCache;
+      window.requireDownload = global.requireDownload;
+
+      global.hexToBytes = function(hex) {
+        var clean = String(hex || '').replace(/[^0-9a-fA-F]/g, '');
+        var out = [];
+        for (var i = 0; i + 1 < clean.length; i += 2) {
+          out.push(parseInt(clean.substr(i, 2), 16));
+        }
+        return out;
+      };
+      global.hexToBase64 = function(hex) {
+        try {
+          var res = sendMessage('__native_codec', JSON.stringify({ op: 'hexToBase64', value: String(hex || '') }));
+          return typeof res === 'string' ? res : '';
+        } catch (_) { return ''; }
+      };
+      global.writeHexFile = function(filePath, hexStr) {
+        try {
+          var res = sendMessage('__native_writeHexFile', JSON.stringify({ path: String(filePath || ''), hex: String(hexStr || '') }));
+          return res === 'true' || res === true;
+        } catch (_) { return false; }
+      };
+      global.saveImage = function(urlOrHex, savePath) {
+        var src = String(urlOrHex || '').trim();
+        if (!src) return '';
+        var dst = String(savePath || ('hiker://files/cache/img_' + Date.now() + '.jpg'));
+        if (src.indexOf('http://') === 0 || src.indexOf('https://') === 0) {
+          var hex = global.fetch(src, { toHex: true });
+          if (hex && global.writeHexFile(dst, hex)) return dst;
+          return '';
+        }
+        if (/^[0-9a-fA-F]+$/.test(src) && src.length >= 16) {
+          return global.writeHexFile(dst, src) ? dst : '';
+        }
+        return dst;
+      };
+      global.createQRCode = function(text) {
+        var raw = String(text || '');
+        if (!raw) return '';
+        var escaped = raw.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+        var svg = '<svg xmlns="http://www.w3.org/2000/svg" width="240" height="240"><rect width="100%" height="100%" fill="#fff"/><text x="12" y="120" font-size="12" fill="#111">' + escaped.slice(0, 64) + '</text></svg>';
+        return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
+      };
+      window.hexToBytes = global.hexToBytes;
+      window.hexToBase64 = global.hexToBase64;
+      window.writeHexFile = global.writeHexFile;
+      window.saveImage = global.saveImage;
+      window.createQRCode = global.createQRCode;
+
+      global.showSelectOptions = function(titleOrOpts, options, callback) {
+        var payload = (titleOrOpts && typeof titleOrOpts === 'object')
+          ? titleOrOpts
+          : { title: String(titleOrOpts || '请选择'), options: Array.isArray(options) ? options : [], callback: typeof callback === 'function' ? callback.toString() : String(callback || '') };
+        try {
+          sendMessage('__native_uiAction', JSON.stringify({ action: 'showSelectOptions', payload: payload }));
+        } catch (_) {}
+      };
+      global.backToHome = function() {
+        try { sendMessage('__native_uiAction', JSON.stringify({ action: 'backToHome' })); } catch (_) {}
+      };
+      global.closeMe = function() {
+        try { sendMessage('__native_back', JSON.stringify({ refresh: false })); } catch (_) {}
+      };
+      global.setPageReverse = function(reverse) {
+        try { sendMessage('__native_uiAction', JSON.stringify({ action: 'setPageReverse', payload: !!reverse })); } catch (_) {}
+      };
+      window.showSelectOptions = global.showSelectOptions;
+      window.backToHome = global.backToHome;
+      window.closeMe = global.closeMe;
+      window.setPageReverse = global.setPageReverse;
+
+      global.png2Ts = function(raw) {
+        try {
+          var res = sendMessage('__native_png2Ts', JSON.stringify({ value: String(raw || '') }));
+          return typeof res === 'string' ? res : '';
+        } catch (_) { return ''; }
+      };
+      global.addWebProxyRule = function(ruleId, config) {
+        try {
+          return sendMessage('__native_webProxy', JSON.stringify({ op: 'add', id: String(ruleId || ''), config: config })) || '';
+        } catch (_) { return ''; }
+      };
+      global.refreshWebProxyRule = function(ruleId, config) {
+        try {
+          return sendMessage('__native_webProxy', JSON.stringify({ op: 'refresh', id: String(ruleId || ''), config: config })) || '';
+        } catch (_) { return ''; }
+      };
+      global.removeWebProxyRule = function(ruleId) {
+        try {
+          var res = sendMessage('__native_webProxy', JSON.stringify({ op: 'remove', id: String(ruleId || '') }));
+          return res === 'true' || res === true;
+        } catch (_) { return false; }
+      };
+      global.proxyClearM3u8 = function() {
+        try {
+          sendMessage('__native_webProxy', JSON.stringify({ op: 'clearM3u8' }));
+          return true;
+        } catch (_) { return false; }
+      };
+      global.toCorrectJSONString = function(raw) {
+        try {
+          var res = sendMessage('__native_codec', JSON.stringify({ op: 'toCorrectJson', value: String(raw ?? '') }));
+          return typeof res === 'string' ? res : String(raw ?? '');
+        } catch (_) { return String(raw ?? ''); }
+      };
+      global.copyFiles = function(src, dst) {
+        try {
+          var res = sendMessage('__native_copyFiles', JSON.stringify({ src: String(src || ''), dst: String(dst || '') }));
+          return res === 'true' || res === true;
+        } catch (_) { return false; }
+      };
+      window.png2Ts = global.png2Ts;
+      window.addWebProxyRule = global.addWebProxyRule;
+      window.refreshWebProxyRule = global.refreshWebProxyRule;
+      window.removeWebProxyRule = global.removeWebProxyRule;
+      window.proxyClearM3u8 = global.proxyClearM3u8;
+      window.toCorrectJSONString = global.toCorrectJSONString;
+      window.copyFiles = global.copyFiles;
+
+      // 核心对齐 1: 顶层全局 md5 哈希支持
+      global.md5 = function(str) {
+        try {
+          if (typeof CryptoJS !== 'undefined' && CryptoJS.MD5) {
+            return CryptoJS.MD5(String(str != null ? str : '')).toString();
+          }
+        } catch (_) {}
+        return '';
+      };
+      window.md5 = global.md5;
+
+      // 核心对齐 2: DOM 带下划线基础函数与多级列表拆解
+      global._pd = function(html, rule, baseUrl) {
+        return typeof global.pd === 'function' ? global.pd(html, rule, baseUrl) : '';
+      };
+      global._pdfh = function(html, rule) {
+        return typeof global.pdfh === 'function' ? global.pdfh(html, rule) : '';
+      };
+      global._pdfa = function(html, rule) {
+        return typeof global.pdfa === 'function' ? global.pdfa(html, rule) : [];
+      };
+      global._pdfl = function(html, r1, r2, r3, r4, r5) {
+        var list = global._pdfa(html, r1);
+        if (!Array.isArray(list)) return [];
+        return list.map(function(item) {
+          return {
+            v1: r2 ? global._pdfh(item, r2) : '',
+            v2: r3 ? global._pdfh(item, r3) : '',
+            v3: r4 ? global._pdfh(item, r4) : '',
+            v4: r5 ? global._pdfh(item, r5) : ''
+          };
+        });
+      };
+      global.pdfl = global._pdfl;
+      window._pd = global._pd;
+      window._pdfh = global._pdfh;
+      window._pdfa = global._pdfa;
+      window._pdfl = global._pdfl;
+      window.pdfl = global.pdfl;
+
+      // 核心对齐 3: joinUrl 与路径智能拼接 (combinPath / combinePath)
+      global.joinUrl = function(base, rel) {
+        if (!rel) return String(base || '');
+        if (!base) return String(rel || '');
+        try {
+          if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(rel)) return rel;
+          if (rel.indexOf('//') === 0) {
+            var scheme = base.indexOf('https:') === 0 ? 'https:' : 'http:';
+            return scheme + rel;
+          }
+          var cleanBase = String(base).split(';')[0].trim();
+          var bUrl = cleanBase.match(/^https?:\/\/[^\/]+/i);
+          var root = bUrl ? bUrl[0] : '';
+          if (rel.charAt(0) === '/') return root + rel;
+          var pathPart = cleanBase.replace(/\?.*$/, '').replace(/#.*$/, '');
+          var lastSlash = pathPart.lastIndexOf('/');
+          var dir = lastSlash > 8 ? pathPart.substring(0, lastSlash + 1) : cleanBase + '/';
+          return dir + rel;
+        } catch (_) {
+          return rel;
+        }
+      };
+      global.combinPath = global.joinUrl;
+      global.combinePath = global.joinUrl;
+      window.joinUrl = global.joinUrl;
+      window.combinPath = global.combinPath;
+      window.combinePath = global.combinePath;
+
+      // 核心对齐 4: 动态项检索 _findItem / _findItemsByCls
+      global._findItem = function(id) {
+        var targetId = String(id != null ? id : '');
+        var list = (Array.isArray(global.d) ? global.d : (global.__HK_ITEMS__ && Array.isArray(global.__HK_ITEMS__) ? global.__HK_ITEMS__ : null));
+        if (!list) return null;
+        for (var i = 0; i < list.length; i++) {
+          var it = list[i];
+          if (it && (String(it.id) === targetId || (it.extra && String(it.extra.id) === targetId))) {
+            return it;
+          }
+        }
+        return null;
+      };
+      global._findItemsByCls = function(cls) {
+        var targetCls = String(cls != null ? cls : '');
+        var list = (Array.isArray(global.d) ? global.d : (global.__HK_ITEMS__ && Array.isArray(global.__HK_ITEMS__) ? global.__HK_ITEMS__ : null));
+        if (!list) return [];
+        return list.filter(function(it) {
+          var c = (it && it.cls) || (it && it.extra && it.extra.cls);
+          if (!c) return false;
+          return typeof c === 'string' && (c === targetCls || c.split(' ').indexOf(targetCls) !== -1);
+        });
+      };
+      global.findItem = global._findItem;
+      global.findItemsByCls = global._findItemsByCls;
+      window._findItem = global._findItem;
+      window._findItemsByCls = global._findItemsByCls;
+      window.findItem = global.findItem;
+      window.findItemsByCls = global.findItemsByCls;
+
+      // 核心对齐 5: 编码转换函数 decodeStr 与 encodeStr
+      global.decodeStr = function(str, charset) {
+        var s = String(str != null ? str : '');
+        var cs = String(charset || 'UTF-8').toUpperCase();
+        try {
+          if (cs === 'UTF-8' || cs === 'UTF8') return decodeURIComponent(s);
+          var res = sendMessage('__native_codec', JSON.stringify({ op: 'decodeStr', value: s, charset: cs }));
+          return typeof res === 'string' && res.length > 0 ? res : decodeURIComponent(s);
+        } catch (_) { return s; }
+      };
+      global.encodeStr = function(str, charset) {
+        var s = String(str != null ? str : '');
+        var cs = String(charset || 'UTF-8').toUpperCase();
+        try {
+          if (cs === 'UTF-8' || cs === 'UTF8') return encodeURIComponent(s);
+          var res = sendMessage('__native_codec', JSON.stringify({ op: 'encodeStr', value: s, charset: cs }));
+          return typeof res === 'string' && res.length > 0 ? res : encodeURIComponent(s);
+        } catch (_) { return s; }
+      };
+      window.decodeStr = global.decodeStr;
+      window.encodeStr = global.encodeStr;
+
+      // 核心对齐 6: 变量自省 listMyVarKeys
+      global.listMyVarKeys = function(ruleTitle) {
+        try {
+          var res = sendMessage('__native_listMyVarKeys', String(ruleTitle || ''));
+          if (typeof res === 'string' && res.charAt(0) === '[') return JSON.parse(res);
+          return Array.isArray(res) ? res : [];
+        } catch (_) { return []; }
+      };
+      window.listMyVarKeys = global.listMyVarKeys;
+
+      // 核心对齐 7: XPath 解析器支持 (xpath / xpathArray / xpa)
+      global.xpath = function(html, exp) {
+        try {
+          return sendMessage('__native_parseDom', JSON.stringify({
+            html: String(html || ''),
+            selector: String(exp || ''),
+            array: false,
+            isXpath: true
+          })) || '';
+        } catch (_) { return ''; }
+      };
+      global.xpathArray = function(html, exp) {
+        try {
+          var res = sendMessage('__native_parseDom', JSON.stringify({
+            html: String(html || ''),
+            selector: String(exp || ''),
+            array: true,
+            isXpath: true
+          }));
+          if (Array.isArray(res)) return res;
+          if (typeof res === 'string' && res.charAt(0) === '[') return JSON.parse(res);
+          return [];
+        } catch (_) { return []; }
+      };
+      global.xpa = global.xpathArray;
+      window.xpath = global.xpath;
+      window.xpathArray = global.xpathArray;
+      window.xpa = global.xpa;
+
+      // 核心对齐 8: 常用专用生命周期与别名回调
+      global.setStrResult = function(val) {
+        if (typeof global.setResult === 'function') global.setResult(val);
+      };
+      global.setSearchResult = function(val) {
+        if (typeof global.setResult === 'function') global.setResult(val);
+      };
+      global.setLastChapterResult = function(val) {
+        if (typeof global.setResult === 'function') global.setResult(val);
+      };
+      global.postRequest = global.post;
+      global.refreshVideoSource = function(url, hd) {
+        try {
+          sendMessage('__native_x5Action', JSON.stringify({ action: 'refreshVideoSource', url: String(url || ''), headers: hd || {} }));
+        } catch (_) {}
+      };
+      global.refreshVideoUrl = function(url, mode) {
+        try {
+          sendMessage('__native_x5Action', JSON.stringify({ action: 'refreshVideoUrl', url: String(url || ''), mode: mode || '' }));
+        } catch (_) {}
+      };
+      global.getPageTitle = function() {
+        try {
+          var res = sendMessage('__native_getPageTitle', '');
+          return typeof res === 'string' && res.length > 0 ? res : (global.MY_RULE ? String(global.MY_RULE.title || '') : '');
+        } catch (_) {
+          return global.MY_RULE ? String(global.MY_RULE.title || '') : '';
+        }
+      };
+      global.findJavaClass = global.loadJavaClass || function() { return {}; };
+      global.evalPrivateJS = function(key) {
+        var code = typeof global.getPrivateJS === 'function' ? global.getPrivateJS(key) : '';
+        return code ? (1, eval)(code) : null;
+      };
+      global.cacheCode0 = function(code) {
+        if (typeof global.cacheCode === 'function') global.cacheCode(code);
+      };
+      global.getEpubContent0 = function(p, u) {
+        return typeof global.getEpubContent === 'function' ? global.getEpubContent(p, u) : '';
+      };
+      global.fixM3u8 = function(url, content, options) {
+        return sendMessage('__native_fixM3u8', JSON.stringify({
+          url: String(url || ''),
+          content: String(content || ''),
+          options: (options && typeof options === 'object') ? options : {}
+        })) || String(content || '');
+      };
+      global.cacheM3u8 = function(url, options) {
+        var u = String(url || '');
+        if (!u) return '';
+        var opts = (options && typeof options === 'object') ? options : {};
+        var raw = typeof global.fetch === 'function' ? global.fetch(u, opts) : '';
+        if (!raw) return u;
+        var cleaned = global.fixM3u8(u, raw, opts);
+        var cached = sendMessage('__native_cacheM3u8', JSON.stringify({ url: u, content: cleaned }));
+        return (cached && String(cached).length > 0) ? String(cached) : u;
+      };
+      global.batchCacheM3u8 = function(params) {
+        if (!Array.isArray(params)) return [];
+        var out = [];
+        for (var i = 0; i < params.length; i++) {
+          var item = params[i];
+          if (typeof item === 'string') {
+            out.push(global.cacheM3u8(item, {}));
+          } else if (item && typeof item === 'object') {
+            out.push(global.cacheM3u8(item.url || '', item.options || item));
+          } else {
+            out.push('');
+          }
+        }
+        return out;
+      };
+      global.getColTypes = function() {
+        return sendMessage('__native_rulesMeta', JSON.stringify({ op: 'colTypes' })) || '[]';
+      };
+      global.getRuleCount = function() {
+        var res = sendMessage('__native_rulesMeta', JSON.stringify({ op: 'count' }));
+        return Number(res) || 0;
+      };
+      global.getLastRules = function(count) {
+        return sendMessage('__native_rulesMeta', JSON.stringify({ op: 'lastRules', count: Number(count) || 10 })) || '[]';
+      };
+      global.setLastChapterRule = function(ruleStr) {
+        sendMessage('__native_setLastChapterRule', String(ruleStr || ''));
+      };
+      global.refreshX5WebView = function(url) {
+        sendMessage('__native_x5Action', JSON.stringify({ action: 'refreshUrl', payload: String(url || '') }));
+      };
+      global.refreshX5Desc = function(desc) {
+        sendMessage('__native_x5Action', JSON.stringify({ action: 'refreshDesc', payload: String(desc || '') }));
+      };
+      global.sharePaste = function(content, paste) {
+        return sendMessage('__native_sharePaste', JSON.stringify({ content: String(content || ''), paste: paste ? String(paste) : null })) || '';
+      };
+      global.log = function(msg) {
+        try { sendMessage('__native_log', String(msg || '')); } catch (_) {}
+      };
+
+      global.justTestSign = function() { return ''; };
+      global.getPrivacyPasswordLen = function() { return 0; };
+      global.checkPrivacyPassword = function() { return true; };
+      global.refreshReadData = function() {};
+      global.initChaquopy = function() {};
+
+      window.setStrResult = global.setStrResult;
+      window.setSearchResult = global.setSearchResult;
+      window.setLastChapterResult = global.setLastChapterResult;
+      window.postRequest = global.postRequest;
+      window.refreshVideoSource = global.refreshVideoSource;
+      window.refreshVideoUrl = global.refreshVideoUrl;
+      window.getPageTitle = global.getPageTitle;
+      window.findJavaClass = global.findJavaClass;
+      window.evalPrivateJS = global.evalPrivateJS;
+      window.cacheCode0 = global.cacheCode0;
+      window.getEpubContent0 = global.getEpubContent0;
+      window.justTestSign = global.justTestSign;
+      window.getPrivacyPasswordLen = global.getPrivacyPasswordLen;
+      window.checkPrivacyPassword = global.checkPrivacyPassword;
+      window.refreshReadData = global.refreshReadData;
+      window.initChaquopy = global.initChaquopy;
+
+      window.fixM3u8 = global.fixM3u8;
+      window.cacheM3u8 = global.cacheM3u8;
+      window.batchCacheM3u8 = global.batchCacheM3u8;
+      window.getColTypes = global.getColTypes;
+      window.getRuleCount = global.getRuleCount;
+      window.getLastRules = global.getLastRules;
+      window.setLastChapterRule = global.setLastChapterRule;
+      window.refreshX5WebView = global.refreshX5WebView;
+      window.refreshX5Desc = global.refreshX5Desc;
+      window.sharePaste = global.sharePaste;
+      window.log = global.log;
 
     })(typeof globalThis !== 'undefined' ? globalThis : (typeof window !== 'undefined' ? window : this));
     ''';

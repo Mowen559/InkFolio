@@ -3,6 +3,7 @@ import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import '../database/app_database.dart';
+import 'http_client.dart';
 
 /// 全局原生与网络双向穿透 Cookie 共享池 (HybridCookieBridge)
 /// 100% 解决规则层无须改动任何代码即可实现 Cookie 凭据双向互通：
@@ -13,24 +14,11 @@ class HybridCookieBridge {
   factory HybridCookieBridge() => instance;
   HybridCookieBridge._internal();
 
-  final Map<String, String> _domainCookies = {};
-
-  /// 标记当前是否运行在后台 Worker Isolate（后台 Isolate 无 Flutter Platform Channel，禁止触碰 sqflite/WebView）
-  static bool isWorkerIsolate = false;
-
-  /// 持久化 CookieJar 目录（由移动端应用启动时装配，避免存入系统缓存被误删）
+  /// 持久化 Cookie 文件存储目录
   static String? persistentCookieDirectory;
 
-  static String get _cookieJarDir {
-    final dir = persistentCookieDirectory?.trim();
-    if (dir != null && dir.isNotEmpty) {
-      try {
-        Directory(dir).createSync(recursive: true);
-        return dir;
-      } catch (_) {}
-    }
-    return Directory.systemTemp.path;
-  }
+  final Map<String, String> _domainCookies = {};
+  final Map<String, String> _domainUserAgents = {};
 
   /// 获取指定域名的根域名 (例如 www.duse0.com -> duse0.com)
   static String getRootDomain(String host) {
@@ -46,14 +34,48 @@ class HybridCookieBridge {
   /// 获取当前已留存的 Cookie 快照
   Map<String, String> get snapshot => Map.unmodifiable(_domainCookies);
 
+  /// 获取当前已留存的域名 UA 绑定快照
+  Map<String, String> get uaSnapshot => Map.unmodifiable(_domainUserAgents);
+
   /// 恢复 Cookie 快照
   void restore(Map<String, String> cookies) {
     _domainCookies.addAll(cookies);
   }
 
-  /// 清空内存 Cookie 镜像缓存（用于会话重置与单元测试）
+  /// 清空内存 Cookie 与 UA 镜像缓存（用于会话重置与单元测试）
   void clear() {
     _domainCookies.clear();
+    _domainUserAgents.clear();
+  }
+
+  /// 记录域名对应的 WebView 过盾 User-Agent（精确域名 + 根域同步绑定）
+  void saveHostUa(String host, String? ua) {
+    final h = host.toLowerCase().trim();
+    final trimmedUa = ua?.trim() ?? '';
+    if (h.isEmpty || trimmedUa.isEmpty) return;
+    final resolvedUa = AppHttpClient.resolveUserAgent(trimmedUa);
+    _domainUserAgents[h] = resolvedUa;
+    final root = getRootDomain(h);
+    if (root.isNotEmpty && root != h) {
+      _domainUserAgents[root] = resolvedUa;
+    }
+    try {
+      AppDatabase.instance.putVar('$h@ua', resolvedUa);
+    } catch (_) {}
+  }
+
+  /// 查询指定域名绑定的过盾 User-Agent（优先精确域名，次选根域）
+  String? getBoundUaForHost(String host) {
+    final h = host.toLowerCase().trim();
+    if (h.isEmpty) return null;
+    final exact = _domainUserAgents[h];
+    if (exact != null && exact.isNotEmpty) return AppHttpClient.resolveUserAgent(exact);
+    final root = getRootDomain(h);
+    if (root.isNotEmpty && root != h) {
+      final rootUa = _domainUserAgents[root];
+      if (rootUa != null && rootUa.isNotEmpty) return AppHttpClient.resolveUserAgent(rootUa);
+    }
+    return null;
   }
 
   /// 从多级容器中提取目标 Host 的合并有效 Cookie
@@ -101,9 +123,33 @@ class HybridCookieBridge {
     return merged.entries.map((e) => '${e.key}=${e.value}').join('; ');
   }
 
+  /// 便捷查询：支持直接传入 URL 或 Host
+  String getCookie(String urlOrHost, {String? ruleTitle}) {
+    if (urlOrHost.trim().isEmpty) return '';
+    String host = urlOrHost.trim();
+    if (host.startsWith('http://') || host.startsWith('https://')) {
+      final uri = Uri.tryParse(host);
+      if (uri != null && uri.host.isNotEmpty) {
+        host = uri.host;
+      }
+    } else if (host.contains('/')) {
+      host = host.split('/')[0];
+    }
+    return getMergedCookieForHost(host, ruleTitle: ruleTitle);
+  }
+
   /// 将新捕获的 Cookie 存储并全量分发到内存、文件与 SQLite
-  void saveCookie(String host, String newCookie, {String? ruleTitle}) {
-    if (host.isEmpty || newCookie.trim().isEmpty) return;
+  void saveCookie(String hostOrUrl, String newCookie, {String? ruleTitle}) {
+    if (hostOrUrl.isEmpty || newCookie.trim().isEmpty) return;
+    String host = hostOrUrl.trim();
+    if (host.startsWith('http://') || host.startsWith('https://')) {
+      final uri = Uri.tryParse(host);
+      if (uri != null && uri.host.isNotEmpty) {
+        host = uri.host;
+      }
+    } else if (host.contains('/')) {
+      host = host.split('/')[0];
+    }
     final h = host.toLowerCase().trim();
     final cur = _domainCookies[h] ?? '';
     final combined = _mergeTwoCookieStrings(cur, newCookie);
@@ -121,9 +167,6 @@ class HybridCookieBridge {
         _domainCookies[d] = _mergeTwoCookieStrings(dCur, newCookie);
       }
     }
-
-    // Worker Isolate 内仅更新内存镜像，数据库与原生 WebView CookieManager 统一由 Root Isolate 持久化
-    if (isWorkerIsolate) return;
 
     // 异步同步到 SQLite 数据库
     try {
@@ -149,9 +192,16 @@ class HybridCookieBridge {
     }
   }
 
-  /// 从原生系统 Webview 中抓取当前页面的全部 Cookie 并镜像入库
-  Future<String> syncFromWebview(Uri uri, {String? ruleTitle}) async {
+  /// 从原生系统 Webview 中抓取当前页面的全部 Cookie（含 HttpOnly）并同步绑定 User-Agent
+  Future<String> syncFromWebview(
+    Uri uri, {
+    String? ruleTitle,
+    String? userAgent,
+  }) async {
     try {
+      if (uri.host.isNotEmpty && userAgent != null && userAgent.trim().isNotEmpty) {
+        saveHostUa(uri.host, userAgent);
+      }
       final cookies = await CookieManager.instance().getCookies(url: WebUri.uri(uri));
       if (cookies.isEmpty) return '';
       final str = cookies.map((c) => '${c.name}=${c.value}').join('; ');
@@ -185,7 +235,7 @@ class HybridCookieBridge {
       } catch (_) {}
     }
 
-    final tempDir = _cookieJarDir;
+    final tempDir = persistentCookieDirectory ?? Directory.systemTemp.path;
     // 规则专属 CookieJar
     if (ruleTitle != null && ruleTitle.isNotEmpty) {
       final safeTitle = ruleTitle.replaceAll(RegExp(r'[\\/:*?"<>|]'), '_');
@@ -202,7 +252,7 @@ class HybridCookieBridge {
   /// 写入 Netscape CookieJar 文件
   void _writeCookiesToJarFiles(String host, String cookieStr, {String? ruleTitle}) {
     try {
-      final tempDir = _cookieJarDir;
+      final tempDir = persistentCookieDirectory ?? Directory.systemTemp.path;
       final safeHost = host.replaceAll(RegExp(r'[\\/:*?"<>|]'), '_');
       final hostFile = File(p.join(tempDir, 'deepcloud_cookie_h_$safeHost.txt'));
       final expiry = DateTime.now().millisecondsSinceEpoch ~/ 1000 + 86400 * 30;

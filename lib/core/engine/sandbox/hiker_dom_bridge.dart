@@ -13,13 +13,17 @@ class HikerDomBridge {
 
   HikerDomBridge({HikerHtmlParser? parser}) : htmlParser = parser ?? HikerHtmlParser();
 
-  /// 原生解析 HTML 文本
+  /// 原生解析 HTML / XPath 文本
   dynamic parseDom({
     required String html,
     required String selector,
     bool array = false,
+    bool isXpath = false,
     String? baseUrl,
   }) {
+    if (isXpath) {
+      return HikerHtmlParser.xpathQuery(html, selector, array: array);
+    }
     final result = htmlParser.parseScript(html, selector, array: array);
     if (result is String && baseUrl != null && baseUrl.isNotEmpty) {
       return HikerHtmlParser.resolveUrl(result, baseUrl);
@@ -38,6 +42,7 @@ class HikerDomBridge {
         html: map['html'] as String,
         selector: map['selector'] as String,
         array: map['array'] == true,
+        isXpath: map['isXpath'] == true,
         baseUrl: map['baseUrl']?.toString(),
       );
     });
@@ -68,6 +73,46 @@ class HikerDomBridge {
         global.parseDomForArray = global.pdfa;
         global.parseDomForHtml = global.pdfh;
         global.parseDom = global.pd;
+        global._pdfa = global.pdfa;
+        global._pdfh = global.pdfh;
+        global._pd = global.pd;
+        global._pdfl = function(html, r1, r2, r3, r4, r5) {
+          var list = global.pdfa(html, r1);
+          if (!Array.isArray(list)) return [];
+          return list.map(function(item) {
+            return {
+              v1: r2 ? global.pdfh(item, r2) : '',
+              v2: r3 ? global.pdfh(item, r3) : '',
+              v3: r4 ? global.pdfh(item, r4) : '',
+              v4: r5 ? global.pdfh(item, r5) : ''
+            };
+          });
+        };
+        global.pdfl = global._pdfl;
+
+        global.joinUrl = function(base, rel) {
+          if (!rel) return String(base || '');
+          if (!base) return String(rel || '');
+          try {
+            if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(rel)) return rel;
+            if (rel.indexOf('//') === 0) {
+              var scheme = base.indexOf('https:') === 0 ? 'https:' : 'http:';
+              return scheme + rel;
+            }
+            var cleanBase = String(base).split(';')[0].trim();
+            var bUrl = cleanBase.match(/^https?:\/\/[^\/]+/i);
+            var root = bUrl ? bUrl[0] : '';
+            if (rel.charAt(0) === '/') return root + rel;
+            var pathPart = cleanBase.replace(/\?.*$/, '').replace(/#.*$/, '');
+            var lastSlash = pathPart.lastIndexOf('/');
+            var dir = lastSlash > 8 ? pathPart.substring(0, lastSlash + 1) : cleanBase + '/';
+            return dir + rel;
+          } catch (_) {
+            return rel;
+          }
+        };
+        global.combinPath = global.joinUrl;
+        global.combinePath = global.joinUrl;
 
         if (typeof window !== 'undefined') {
           window.pdfa = global.pdfa;
@@ -76,6 +121,14 @@ class HikerDomBridge {
           window.parseDomForArray = global.pdfa;
           window.parseDomForHtml = global.pdfh;
           window.parseDom = global.pd;
+          window._pdfa = global._pdfa;
+          window._pdfh = global._pdfh;
+          window._pd = global._pd;
+          window._pdfl = global._pdfl;
+          window.pdfl = global.pdfl;
+          window.joinUrl = global.joinUrl;
+          window.combinPath = global.combinPath;
+          window.combinePath = global.combinePath;
         }
       })(typeof globalThis !== 'undefined' ? globalThis : (typeof global !== 'undefined' ? global : this));
     ''';

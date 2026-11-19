@@ -192,6 +192,44 @@ class FilterDimension {
     }
     return result;
   }
+
+  /// 解析传统海阔四维筛选规范 (class/area/year/sort 各自绑定标准宏键)
+  static List<FilterDimension> parseClassicDimensions({
+    required String classNames,
+    required String classUrls,
+    String? areaNames,
+    String? areaUrls,
+    String? yearNames,
+    String? yearUrls,
+    String? sortNames,
+    String? sortUrls,
+  }) {
+    final specs = <(String, String, String?, String?)>[
+      ('fyclass', '分类', classNames, classUrls),
+      ('fyarea', '地区', areaNames, areaUrls),
+      ('fyyear', '年份', yearNames, yearUrls),
+      ('fysort', '排序', sortNames, sortUrls),
+    ];
+    final result = <FilterDimension>[];
+    for (final (key, label, rawN, rawU) in specs) {
+      final n = rawN?.trim() ?? '';
+      final u = rawU?.trim() ?? '';
+      if (n.isEmpty || u.isEmpty) continue;
+      final names = n.split('&');
+      final urls = u.split('&');
+      final count = names.length < urls.length ? names.length : urls.length;
+      if (count == 0) continue;
+      result.add(FilterDimension(
+        key: key,
+        label: label,
+        options: List.generate(
+          count,
+          (i) => FilterOption(label: names[i].trim(), value: urls[i].trim()),
+        ),
+      ));
+    }
+    return result;
+  }
 }
 
 /// 复合多层分类筛选组件
@@ -255,11 +293,28 @@ class _DynamicFilterBarState extends State<DynamicFilterBar> {
     _focusNodes.clear();
   }
 
+  bool _mapEquals(Map<String, String> a, Map<String, String> b) =>
+      a.length == b.length && a.entries.every((e) => b[e.key] == e.value);
+
+  bool _dimsChanged(List<FilterDimension> a, List<FilterDimension> b) {
+    if (a.length != b.length) return true;
+    for (int i = 0; i < a.length; i++) {
+      if (a[i].key != b[i].key || a[i].options.length != b[i].options.length) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   @override
   void didUpdateWidget(covariant DynamicFilterBar oldWidget) {
     super.didUpdateWidget(oldWidget);
+    final dimsChanged = _dimsChanged(oldWidget.dimensions, widget.dimensions);
+    if (dimsChanged || !_mapEquals(oldWidget.initialValues, widget.initialValues)) {
+      _selected = Map.from(widget.initialValues);
+    }
     _ensureDefaults();
-    if (oldWidget.dimensions.length != widget.dimensions.length) {
+    if (dimsChanged) {
       _initFocusNodes();
     }
   }

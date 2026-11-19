@@ -66,7 +66,6 @@ void main() {
             builder: (context) => ColTypeResolver.buildItemWidget(
               context: context,
               item: item,
-              ruleTitle: rule.title,
               onTap: () {},
               onItemTapWithParam: (submitted) {
                 dispatchFuture = HikerActionDispatcher.dispatchClick(
@@ -140,7 +139,6 @@ void main() {
                 ColTypeResolver.buildItemWidget(
                   context: context,
                   item: inputItem,
-                  ruleTitle: rule.title,
                   onTap: () {},
                   onItemTapWithParam: (_) {},
                 ),
@@ -205,7 +203,6 @@ void main() {
             builder: (context) => ColTypeResolver.buildItemWidget(
               context: context,
               item: inputItem,
-              ruleTitle: '清空测试规则',
               onTap: () => submitCount++,
               onItemTapWithParam: (_) => submitCount++,
             ),
@@ -258,7 +255,7 @@ void main() {
                   onVarChanged: (_, __) {},
                   onRefresh: () {},
                   onPlayVideo: (_, __) {},
-                  onForwardDetail: (_, targetUrl, {inlineRule}) {
+                  onForwardDetail: (_, targetUrl, {inlineRule}) async {
                     forwardedUrl = targetUrl;
                   },
                 );

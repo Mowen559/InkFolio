@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'package:path/path.dart' as p;
 import '../util/hiker_url_resolver.dart';
+import '../network/http_client.dart';
 import '../network/hybrid_cookie_bridge.dart';
 
 /// 海阔视界网络请求提纯实体
@@ -92,8 +93,8 @@ class HikerNetworkBridge {
     }
 
     String method = (explicitMethod ?? 'GET').trim().toUpperCase();
-    String? charset;
     final headers = Map<String, dynamic>.from(explicitHeaders ?? {});
+    String? charset;
 
     // 2. 解析海阔分号扩展语法 (;get;UTF-8;{headers})
     if (cleanUrl.contains(';')) {
@@ -105,6 +106,12 @@ class HikerNetworkBridge {
         if (part.isEmpty) continue;
         final partLower = part.toLowerCase();
 
+        // 识别编码段 (如 UTF-8, GBK, GB2312, BIG5)
+        if (partLower == 'utf-8' || partLower == 'gbk' || partLower == 'gb2312' || partLower == 'big5') {
+          charset = part;
+          continue;
+        }
+
         // 识别方法段
         if (partLower == 'get') {
           method = 'GET';
@@ -114,8 +121,6 @@ class HikerNetworkBridge {
           method = 'PUT';
         } else if (partLower == 'delete') {
           method = 'DELETE';
-        } else if (const {'gbk', 'gb2312', 'gb18030', 'utf-8', 'utf8'}.contains(partLower)) {
-          charset = partLower;
         }
 
         // 识别请求头段: 形如 {referer@https://...} 或 {User-Agent@...&&Referer@...}
@@ -159,6 +164,40 @@ class HikerNetworkBridge {
     );
   }
 
+  static final RegExp _nonPageCaptchaPathReg = RegExp(
+    r'(?:/captcha\.php|/api(?:/|\.php)|/ajax/|/index\.php/ajax/|\.(?:json|png|jpe?g|gif|webp|ico|css|js)$)',
+    caseSensitive: false,
+  );
+
+  /// 提纯人机验证过盾目标地址：剥离 captcha:// / ## / 海阔修饰符与分号指令；
+  /// 若触发请求为非 GET（如 POST）或接口/图片资源路径，自动回退至站点根域名避免 WebView 404/405。
+  static String normalizeCaptchaUrl(String rawUrl, {String? method}) {
+    var candidate = rawUrl
+        .trim()
+        .replaceFirst(RegExp(r'^(?:captcha|challenge|webview)://', caseSensitive: false), '')
+        .trim();
+    if (candidate.isEmpty) return '';
+    if (candidate.startsWith('//')) {
+      candidate = 'https:$candidate';
+    }
+    if (candidate.contains('##')) {
+      final httpPart = candidate
+          .split('##')
+          .map((s) => s.trim())
+          .firstWhere((s) => s.startsWith('http://') || s.startsWith('https://'), orElse: () => '');
+      if (httpPart.isNotEmpty) candidate = httpPart;
+    }
+    final cleaned = cleanHikerFetchRequest(candidate, explicitMethod: method);
+    final uri = Uri.tryParse(cleaned.cleanUrl);
+    if (uri == null || !['http', 'https'].contains(uri.scheme) || uri.host.isEmpty) {
+      return '';
+    }
+    if (cleaned.method != 'GET' || _nonPageCaptchaPathReg.hasMatch(uri.path)) {
+      return '${uri.scheme}://${uri.authority}/';
+    }
+    return uri.toString();
+  }
+
   /// 同步阻塞执行网络请求并自动打通信封与会话 Cookie
   static String executeFetchSync({
     required String rawUrl,
@@ -167,18 +206,25 @@ class HikerNetworkBridge {
     dynamic body,
     int? timeoutMs,
     bool withHeaders = false,
+    bool withStatusCode = false,
+    bool onlyHeaders = false,
+    bool redirect = true,
+    bool toHex = false,
     String? fallbackUa,
     String? ruleTitle,
     String? preloadedCookie,
     String? cookieJarDirectory,
   }) {
+    final wantMeta = withHeaders || withStatusCode || onlyHeaders;
     final cleanedReq = cleanHikerFetchRequest(
       rawUrl,
       explicitMethod: method,
       explicitHeaders: headers,
     );
     final cleanUrl = cleanedReq.cleanUrl;
-    final reqMethod = cleanedReq.method;
+    final reqMethod = (onlyHeaders && (method == null || method.trim().isEmpty))
+        ? 'HEAD'
+        : cleanedReq.method;
     final reqHeaders = cleanedReq.headers;
 
     final isGithub = cleanUrl.contains('raw.githubusercontent.com') ||
@@ -190,7 +236,7 @@ class HikerNetworkBridge {
     if (!isGithub && host.isNotEmpty) {
       final blockedUntil = _circuitBreakerHosts[host];
       if (blockedUntil != null && DateTime.now().millisecondsSinceEpoch < blockedUntil) {
-        return withHeaders
+        return wantMeta
             ? jsonEncode({'statusCode': 500, 'code': 500, 'headers': {}, 'body': '', 'url': cleanUrl})
             : '';
       }
@@ -205,8 +251,8 @@ class HikerNetworkBridge {
       final List<String> baseCurlArgs = [
         '-sS', // 静默但保留关键错误输出到 stderr
         '-k',
-        '-L',
-        '-i', // 核心增强：输出 HTTP 响应头以便提取 Set-Cookie 与状态码
+        if (redirect) '-L',
+        if (onlyHeaders) '-I' else '-i',
         '--http1.1', // 强制 HTTP/1.1，彻底根除 Android 系统 curl 默认 HTTP/2 协商触发 exitCode: 52 (CURLE_GOT_NOTHING)
         '--max-time',
         '$maxSec',
@@ -221,14 +267,15 @@ class HikerNetworkBridge {
       bool hasCookie = false;
 
       reqHeaders.forEach((k, v) {
-        if (k.toLowerCase() == 'user-agent') hasUa = true;
+        final isUa = k.toLowerCase() == 'user-agent';
+        if (isUa) hasUa = true;
         if (k.toLowerCase() == 'cookie') hasCookie = true;
-        baseCurlArgs.addAll(['-H', '$k: $v']);
+        final headerVal = isUa ? AppHttpClient.resolveUserAgent(v?.toString()) : v;
+        baseCurlArgs.addAll(['-H', '$k: $headerVal']);
       });
 
       if (!hasUa) {
-        final effectiveUa = fallbackUa ??
-            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36';
+        final effectiveUa = AppHttpClient.resolveUserAgent(fallbackUa, preferDesktopFallback: true);
         baseCurlArgs.addAll(['-H', 'User-Agent: $effectiveUa']);
       }
 
@@ -260,29 +307,23 @@ class HikerNetworkBridge {
         baseCurlArgs.addAll(['-H', 'Accept-Language: zh-CN,zh;q=0.9,en;q=0.8']);
       }
 
-      if (reqMethod == 'POST') {
-        baseCurlArgs.addAll(['-X', 'POST']);
+      if (reqMethod != 'GET' && reqMethod != 'HEAD') {
+        baseCurlArgs.addAll(['-X', reqMethod]);
         if (body != null) {
-          baseCurlArgs.addAll(['--data-raw', body.toString()]);
+          final encoded = body is Map
+              ? body.entries
+                  .map((e) => '${Uri.encodeQueryComponent(e.key.toString())}=${Uri.encodeQueryComponent(e.value?.toString() ?? '')}')
+                  .join('&')
+              : body.toString();
+          baseCurlArgs.addAll(['--data-raw', encoded]);
         }
       }
 
-      String? executable = 'curl';
+      String executable = 'curl';
       if (Platform.isWindows) {
         executable = 'curl.exe';
       } else if (Platform.isAndroid) {
-        if (File('/system/bin/curl').existsSync()) {
-          executable = '/system/bin/curl';
-        } else if (File('/vendor/bin/curl').existsSync()) {
-          executable = '/vendor/bin/curl';
-        } else {
-          executable = null;
-        }
-      }
-      if (executable == null) {
-        return withHeaders
-            ? jsonEncode({'statusCode': 500, 'code': 500, 'headers': {}, 'body': '', 'url': cleanUrl})
-            : '';
+        executable = File('/system/bin/curl').existsSync() ? '/system/bin/curl' : 'curl';
       }
 
       final List<String> candidateUrls = [];
@@ -304,7 +345,7 @@ class HikerNetworkBridge {
         candidateUrls.add('https://gh-proxy.com/$rawTargetUrl');
         candidateUrls.add('https://ghproxy.cn/$rawTargetUrl');
         if (rawTargetUrl.contains('raw.githubusercontent.com/')) {
-          final subPath = rawTargetUrl.substring(rawTargetUrl.indexOf('raw.githubusercontent.com/') + 26);
+          final subPath = rawTargetUrl.substring(rawTargetUrl.indexOf('raw.githubusercontent.com/') + 24);
           candidateUrls.add('https://raw.gitmirror.com/$subPath');
         }
         candidateUrls.add(rawTargetUrl);
@@ -391,14 +432,49 @@ class HikerNetworkBridge {
           );
         }
 
-        final finalBody = parsed.body;
+        // 针对百度热搜榜 API show 数组容错自愈
+        var finalBody = parsed.body;
+        if (cleanUrl.contains('top.baidu.com/api/board') && finalBody.isNotEmpty) {
+          try {
+            final json = jsonDecode(finalBody);
+            if (json is Map && json['data'] is Map && json['data']['cards'] is List) {
+              final cards = json['data']['cards'] as List;
+              for (final card in cards) {
+                if (card is Map && card['content'] is List) {
+                  for (final item in card['content']) {
+                    if (item is Map) {
+                      final show = item['show'];
+                      if (show == null || show is! List) {
+                        item['show'] = ['', '', ''];
+                      } else {
+                        while (item['show'].length < 3) {
+                          item['show'].add('');
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+              finalBody = jsonEncode(json);
+            }
+          } catch (_) {}
+        }
 
-        if (withHeaders) {
+        if (toHex && !onlyHeaders) {
+          final bytes = utf8.encode(finalBody);
+          final sb = StringBuffer();
+          for (final b in bytes) {
+            sb.write(b.toRadixString(16).padLeft(2, '0'));
+          }
+          finalBody = sb.toString();
+        }
+
+        if (wantMeta) {
           return jsonEncode({
             'statusCode': parsed.statusCode,
             'code': parsed.statusCode,
             'headers': parsed.headers,
-            'body': finalBody,
+            'body': onlyHeaders ? '' : finalBody,
             'url': cleanUrl,
           });
         }
@@ -407,7 +483,7 @@ class HikerNetworkBridge {
       }
     }
 
-    return withHeaders
+    return wantMeta
         ? jsonEncode({'statusCode': 500, 'code': 500, 'headers': {}, 'body': '', 'url': cleanUrl})
         : '';
   }

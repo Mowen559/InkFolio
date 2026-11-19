@@ -9,6 +9,10 @@ import '../../domain/models/rule_item.dart';
 import '../database/app_database.dart';
 import '../market/rule_key_vault_service.dart';
 import '../network/http_client.dart';
+import '../network/hybrid_cookie_bridge.dart';
+import '../player/m3u8_cleaner_service.dart';
+import '../util/hiker_url_resolver.dart';
+import 'hiker_x5_event_bus.dart';
 import 'bridge/engine_filesystem_bridge.dart';
 import 'bridge/engine_network_bridge.dart';
 import 'bridge/engine_rule_lookup_bridge.dart';
@@ -50,6 +54,8 @@ class HikerJsEngine {
   void Function(String key, String value)? onVarChanged;
   void Function(List<RuleItem> items)? onInitialResult;
   void Function(String msg, bool isError)? onDiagnosticLog;
+  void Function(String action, String payload)? onX5Action;
+  void Function(String message)? onLog;
 
   Map<String, String> _preloadedVars = {};
   String? _detectedCaptchaUrl;
@@ -64,6 +70,16 @@ class HikerJsEngine {
   final Future<void> Function(String key, String? value)? persistVariable;
   final String Function(String url, Map<String, dynamic> options)? webViewFetch;
   final String Function(Map<String, dynamic> request)? httpFetchSync;
+
+  final String Function(String url, String cleanedContent)? cacheM3u8Handler;
+  final String Function(String content, String? preferred)? sharePasteHandler;
+  final Object? Function(String op, int count)? rulesMetaHandler;
+  final String Function(Map<String, dynamic> spec)? httpFetchHandler;
+  final List<String> Function(List<Map<String, dynamic>> tasks)? batchFetchHandler;
+  final String Function(String url)? cookieLookupHandler;
+  final void Function(String url, String cookie)? cookieSaveHandler;
+  final String Function(String op, String key, String? value)? publicItemHandler;
+  final String Function(String op, String id, dynamic config)? webProxyHandler;
 
   final ({String crypto, String shims, String template})? assets;
   final String? ruleFilesDirectory;
@@ -84,6 +100,15 @@ class HikerJsEngine {
     this.assets,
     this.ruleFilesDirectory,
     this.isCancelled,
+    this.cacheM3u8Handler,
+    this.sharePasteHandler,
+    this.rulesMetaHandler,
+    this.httpFetchHandler,
+    this.batchFetchHandler,
+    this.cookieLookupHandler,
+    this.cookieSaveHandler,
+    this.publicItemHandler,
+    this.webProxyHandler,
   }) {
     jsRuntime = _createSafeJsRuntime();
     _initSubPages();
@@ -202,8 +227,63 @@ class HikerJsEngine {
       pageParams = Map<String, dynamic>.from(initialPageParams);
     }
 
-    _preloadedUrl = currentUrl;
-    _preloadedHtml = initialHtml ?? '';
+    String defaultCate = '';
+    if (rule.classUrl != null && rule.classUrl!.isNotEmpty) {
+      final parts = rule.classUrl!.split('@@')[0].split('&');
+      if (parts.isNotEmpty) {
+        defaultCate = parts[0].trim();
+      }
+    }
+    final effectiveCategory = myCate.isNotEmpty ? myCate : defaultCate;
+
+    String fetchUrl = HikerUrlResolver.resolveHikerUrl(
+      currentUrl,
+      page: page,
+      category: effectiveCategory,
+      defaultCategory: defaultCate,
+    );
+
+    // 如果当前 URL 是 hiker://page/xxx 子页面，自动从子页面定义或主规则继承真实 HTTP 地址预取网页 HTML
+    if (fetchUrl.startsWith('hiker://page/')) {
+      final subPath = fetchUrl.replaceFirst(RegExp(r'^hiker:\/\/page\/'), '').split('?')[0].split('#')[0].trim();
+      final subPageInfo = getSubPage(subPath);
+      String inheritedUrl = '';
+      if (subPageInfo != null && subPageInfo['url'] != null && subPageInfo['url'].toString().startsWith('http')) {
+        inheritedUrl = subPageInfo['url'].toString();
+      } else {
+        inheritedUrl = rule.url;
+      }
+      if (inheritedUrl.contains('##')) {
+        for (final p in inheritedUrl.split('##')) {
+          if (p.startsWith('http://') || p.startsWith('https://')) {
+            inheritedUrl = p;
+            break;
+          }
+        }
+      }
+      if (inheritedUrl.startsWith('http://') || inheritedUrl.startsWith('https://')) {
+        fetchUrl = inheritedUrl;
+      }
+    }
+
+    _preloadedUrl = fetchUrl;
+
+    if (initialHtml != null && initialHtml.isNotEmpty) {
+      _preloadedHtml = initialHtml;
+    } else {
+      _preloadedHtml = '';
+      if (fetchUrl.startsWith('http://') || fetchUrl.startsWith('https://')) {
+        try {
+          _preloadedHtml = await AppHttpClient.instance.fetchText(
+            fetchUrl,
+            headers: rule.ua != null && rule.ua!.isNotEmpty ? {'User-Agent': rule.ua!} : null,
+            timeoutMs: 12000,
+          );
+        } catch (e) {
+          debugPrint('[HikerJsEngine] 预取网页失败或脱网: $e');
+        }
+      }
+    }
 
     // Step 0: 微内核注入
     final microKernelScript = HikerSandboxKernel.buildMicroKernelScript();
@@ -324,7 +404,7 @@ class HikerJsEngine {
       isCancelled: isCancelled,
       isDisposed: () => _isDisposed,
       webViewFetch: webViewFetch,
-      httpFetchSync: httpFetchSync,
+      httpFetchSync: httpFetchSync ?? httpFetchHandler,
       onCaptchaDetected: (host, url) {
         _detectedCaptchaHost = host;
         _detectedCaptchaUrl = url;
@@ -344,6 +424,144 @@ class HikerJsEngine {
       onPagePicUrlChanged: onPagePicUrlChanged,
       onDiagnosticLog: onDiagnosticLog,
     );
+
+    jsRuntime.onMessage('__native_fixM3u8', (dynamic args) {
+      final map = JsCodeSanitizer.safeMap(args);
+      if (map == null) return '';
+      final url = map['url']?.toString() ?? '';
+      final content = map['content']?.toString() ?? '';
+      final opts = map['options'] is Map ? Map<String, dynamic>.from(map['options'] as Map) : const <String, dynamic>{};
+      final adList = opts['adRegexes'] is List
+          ? (opts['adRegexes'] as List).map((e) => e.toString()).toList()
+          : const <String>[];
+      final stripAds = opts['stripDiscontinuityAds'] != false;
+      return M3u8CleanerService.instance.fixM3u8(
+        url,
+        content,
+        adRegexes: adList,
+        stripDiscontinuityAds: stripAds,
+      );
+    });
+
+    jsRuntime.onMessage('__native_cacheM3u8', (dynamic args) {
+      final map = JsCodeSanitizer.safeMap(args);
+      if (map == null) return '';
+      final url = map['url']?.toString() ?? '';
+      final content = map['content']?.toString() ?? '';
+      if (cacheM3u8Handler != null) {
+        return cacheM3u8Handler!(url, content);
+      }
+      return M3u8CleanerService.instance.registerPlaylist(url, content);
+    });
+
+    jsRuntime.onMessage('__native_x5Action', (dynamic args) {
+      final map = JsCodeSanitizer.safeMap(args);
+      if (map == null) return null;
+      final action = map['action']?.toString() ?? '';
+      final payload = map['payload']?.toString() ?? '';
+      onX5Action?.call(action, payload);
+      if (action == 'refreshUrl') {
+        HikerX5EventBus.instance.emitRefreshUrl(payload, ruleTitle: rule.title);
+      } else if (action == 'refreshDesc') {
+        HikerX5EventBus.instance.emitRefreshDesc(payload, ruleTitle: rule.title);
+      }
+      return null;
+    });
+
+    jsRuntime.onMessage('__native_rulesMeta', (dynamic args) {
+      final map = JsCodeSanitizer.safeMap(args);
+      final op = map?['op']?.toString() ?? '';
+      if (op == 'colTypes') {
+        return jsonEncode(ArticleColType.values.map((e) => e.code).toList());
+      }
+      final count = int.tryParse(map?['count']?.toString() ?? '') ?? 10;
+      if (rulesMetaHandler != null) {
+        final res = rulesMetaHandler!(op, count);
+        return res is String ? res : jsonEncode(res ?? (op == 'count' ? 0 : []));
+      }
+      return op == 'count' ? '0' : '[]';
+    });
+
+    jsRuntime.onMessage('__native_setLastChapterRule', (dynamic args) {
+      final val = args?.toString() ?? '';
+      final key = '${rule.title}@__last_chapter_rule__';
+      _preloadedVars[key] = val;
+      persistVariable?.call(key, val);
+      return null;
+    });
+
+    jsRuntime.onMessage('__native_getCookie', (dynamic args) {
+      final map = JsCodeSanitizer.safeMap(args);
+      final url = map?['url']?.toString() ?? '';
+      if (cookieLookupHandler != null) {
+        return cookieLookupHandler!(url);
+      }
+      return HybridCookieBridge.instance.getCookie(url);
+    });
+    jsRuntime.onMessage('__native_lookupCookie', (dynamic args) {
+      final map = JsCodeSanitizer.safeMap(args);
+      final url = map?['url']?.toString() ?? '';
+      if (cookieLookupHandler != null) {
+        return cookieLookupHandler!(url);
+      }
+      return HybridCookieBridge.instance.getCookie(url);
+    });
+
+    jsRuntime.onMessage('__native_setCookie', (dynamic args) {
+      final map = JsCodeSanitizer.safeMap(args);
+      final url = map?['url']?.toString() ?? '';
+      final cookie = map?['cookie']?.toString() ?? '';
+      if (cookieSaveHandler != null) {
+        cookieSaveHandler!(url, cookie);
+      } else {
+        HybridCookieBridge.instance.saveCookie(url, cookie);
+      }
+      return '';
+    });
+    jsRuntime.onMessage('__native_saveCookie', (dynamic args) {
+      final map = JsCodeSanitizer.safeMap(args);
+      final url = map?['url']?.toString() ?? '';
+      final cookie = map?['cookie']?.toString() ?? '';
+      if (cookieSaveHandler != null) {
+        cookieSaveHandler!(url, cookie);
+      } else {
+        HybridCookieBridge.instance.saveCookie(url, cookie);
+      }
+      return '';
+    });
+
+    if (publicItemHandler != null) {
+      jsRuntime.onMessage('__native_publicItem', (dynamic args) {
+        final map = JsCodeSanitizer.safeMap(args);
+        final op = map?['op']?.toString() ?? '';
+        final key = map?['key']?.toString() ?? '';
+        final val = map?['val']?.toString();
+        return publicItemHandler!(op, key, val);
+      });
+    }
+
+    if (webProxyHandler != null) {
+      jsRuntime.onMessage('__native_webProxy', (dynamic args) {
+        final map = JsCodeSanitizer.safeMap(args);
+        final op = map?['op']?.toString() ?? '';
+        final id = map?['id']?.toString() ?? '';
+        final cfg = map?['config'];
+        return webProxyHandler!(op, id, cfg);
+      });
+    }
+
+    if (batchFetchHandler != null) {
+      jsRuntime.onMessage('__native_batch_fetch', (dynamic args) {
+        final map = JsCodeSanitizer.safeMap(args);
+        final tasks = (map?['tasks'] as List?)
+                ?.whereType<Map>()
+                .map((e) => Map<String, dynamic>.from(e))
+                .toList() ??
+            [];
+        final res = batchFetchHandler!(tasks);
+        return jsonEncode(res);
+      });
+    }
 
     _registerPostResultChannel();
   }
@@ -547,6 +765,13 @@ class HikerJsEngine {
               return;
             }
 
+            // 核心对齐：如果 __ret 为 HikerUrlBuilder（具有 __hikerUrl 或 actions 链），自动解包为其 DSL 序列化字符串
+            if (__ret && typeof __ret === 'object' && (__ret.__hikerUrl || (Array.isArray(__ret.actions) && typeof __ret.url === 'string')) && typeof __ret.toString === 'function') {
+              try {
+                __ret = String(__ret.toString());
+              } catch (_) {}
+            }
+
             var usePageItems = !$fromAction || global.__uiActions.length === 0;
             if (Array.isArray(__ret) && __ret.length > 0) {
               setResult(__ret);
@@ -642,6 +867,24 @@ class HikerJsEngine {
         jsRuntime.dispose();
       } catch (_) {}
     });
+  }
+
+  /// 分发生命周期事件通知沙箱
+  void dispatchLifecycleEvent(String event) {
+    if (_isDisposed) return;
+    try {
+      final safeEvent = JsCodeSanitizer.sanitizeJsonForJs(jsonEncode(event));
+      jsRuntime.evaluate('''
+        (function() {
+          try {
+            var g = typeof globalThis !== 'undefined' ? globalThis : (typeof window !== 'undefined' ? window : this);
+            if (g && typeof g.__dispatchLifecycleEvent === 'function') {
+              g.__dispatchLifecycleEvent($safeEvent);
+            }
+          } catch (_) {}
+        })();
+      ''');
+    } catch (_) {}
   }
 
   /// 静态代理：移除代码前缀的 `js:` 标识

@@ -7,6 +7,7 @@ import android.os.Build
 import android.provider.Settings
 import android.util.Rational
 import android.view.WindowManager
+import com.deepcloud.app.deepcloud_mobile.thunder.ThunderBridge
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
@@ -74,6 +75,24 @@ class MainActivity : FlutterActivity() {
                 else -> result.notImplemented()
             }
         }
+
+        val deviceChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "deepcloud/device")
+        deviceChannel.setMethodCallHandler { call, result ->
+            when (call.method) {
+                "getHardwareId" -> {
+                    try {
+                        val androidId = Settings.Secure.getString(contentResolver, Settings.Secure.ANDROID_ID) ?: ""
+                        val hardware = "${Build.MANUFACTURER}_${Build.MODEL}_${androidId}"
+                        result.success(hardware)
+                    } catch (e: Throwable) {
+                        result.error("DEVICE_ERROR", e.message, null)
+                    }
+                }
+                else -> result.notImplemented()
+            }
+        }
+
+        ThunderBridge.registerWith(flutterEngine.dartExecutor.binaryMessenger, this)
     }
 
     private fun tryEnterSystemPip(width: Int, height: Int): Boolean {

@@ -8,6 +8,7 @@ import 'package:deepcloud_mobile/domain/models/rule.dart';
 import 'package:deepcloud_mobile/domain/models/col_type.dart';
 import 'package:deepcloud_mobile/presentation/components/adaptive_scaffold.dart';
 import 'package:deepcloud_mobile/presentation/components/deep_cloud_title_bar.dart';
+import 'package:deepcloud_mobile/presentation/components/filter_bar.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -226,6 +227,127 @@ void main() {
       expect(items[0].colType, ArticleColType.movie3);
       expect(items[1].title, '监察教');
       expect(items[2].title, '嫁给恶魔');
+    });
+
+    test('6. 枫叶4K四维分类筛选与分页宏解构: 杜绝 * 污染 fyclass 并精准注入 fyarea/fysort/fyyear', () {
+      const rawUrl =
+          'https://maihaolian.com/cupfox-list/fyclass-fyarea-fysort------fypage---fyyear.html;get;UTF-8;{referer@https://maihaolian.com/}';
+
+      final dims = FilterDimension.parseClassicDimensions(
+        classNames: '电影&电视剧&综艺&动漫&纪录片&短剧',
+        classUrls: '1&2&3&4&20&21',
+        areaNames: '全部&大陆&香港&台湾',
+        areaUrls: '&大陆&香港&台湾',
+        yearNames: '全部&2026&2025',
+        yearUrls: '&2026&2025',
+        sortNames: '默认&最新&最热&评分',
+        sortUrls: '&time&hits&score',
+      );
+      expect(dims.map((d) => d.key).toList(), ['fyclass', 'fyarea', 'fyyear', 'fysort']);
+      expect(dims.map((d) => d.label).toList(), ['分类', '地区', '年份', '排序']);
+
+      // 场景 A：仅将分类从 电影(1) 切换到 电视剧(2)
+      final tvOnly = HikerUrlResolver.resolveFilterSelection(
+        fallbackFilter: '2***',
+        selectedMap: {'fyclass': '2', 'fyarea': '', 'fyyear': '', 'fysort': ''},
+        defaultCategory: '1',
+      );
+      final tvUrl = HikerUrlResolver.resolveHikerUrl(
+        rawUrl,
+        page: 1,
+        category: tvOnly.category,
+        allFilter: tvOnly.allFilter,
+        defaultCategory: '1',
+        extraParams: tvOnly.extraParams,
+      );
+      expect(tvUrl, startsWith('https://maihaolian.com/cupfox-list/2--------1---.html'));
+      expect(tvUrl.contains('*'), isFalse);
+
+      // 场景 B：四维组合筛选 + 翻页到第 2 页
+      final combo = HikerUrlResolver.resolveFilterSelection(
+        fallbackFilter: '2*大陆*2025*time',
+        selectedMap: {'fyclass': '2', 'fyarea': '大陆', 'fyyear': '2025', 'fysort': 'time'},
+        defaultCategory: '1',
+      );
+      final comboUrlPage2 = HikerUrlResolver.resolveHikerUrl(
+        rawUrl,
+        page: 2,
+        category: combo.category,
+        allFilter: combo.allFilter,
+        defaultCategory: '1',
+        extraParams: combo.extraParams,
+      );
+      expect(
+        comboUrlPage2,
+        startsWith('https://maihaolian.com/cupfox-list/2-大陆-time------2---2025.html'),
+      );
+
+      // 场景 C：兼容 @@ 联合筛选 fyAll
+      final allSel = HikerUrlResolver.resolveFilterSelection(
+        fallbackFilter: 'tv*us*2024',
+        selectedMap: {'dim_0': 'tv', 'dim_1': 'us', 'dim_2': '2024'},
+        defaultCategory: 'movie',
+      );
+      final allUrl = HikerUrlResolver.resolveHikerUrl(
+        'https://site.com/list?all=fyAll&cls=fyclass&p=fypage',
+        page: 1,
+        category: allSel.category,
+        allFilter: allSel.allFilter,
+        extraParams: allSel.extraParams,
+      );
+      expect(allUrl, 'https://site.com/list?all=tv*us*2024&cls=tv&p=1');
+    });
+
+    testWidgets('7. DynamicFilterBar 点击分类与外部 initialValues 更新同步验证', (tester) async {
+      final dims = FilterDimension.parseClassicDimensions(
+        classNames: '电影&电视剧&动漫',
+        classUrls: '1&2&4',
+        areaNames: '全部&大陆&日本',
+        areaUrls: '&大陆&日本',
+      );
+      Map<String, String>? emitted;
+      var externalValues = {'fyclass': '1', 'fyarea': ''};
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: StatefulBuilder(
+              builder: (context, setState) {
+                return Column(
+                  children: [
+                    DynamicFilterBar(
+                      dimensions: dims,
+                      initialValues: externalValues,
+                      onFilterChanged: (vals) => emitted = vals,
+                    ),
+                    TextButton(
+                      onPressed: () => setState(() {
+                        externalValues = {'fyclass': '4', 'fyarea': '日本'};
+                      }),
+                      child: const Text('sync'),
+                    ),
+                  ],
+                );
+              },
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('电视剧'));
+      await tester.pumpAndSettle();
+      expect(emitted, isNotNull);
+      expect(emitted!['fyclass'], '2');
+      expect(emitted!['fyarea'], '');
+
+      // 模拟外部状态变更后再次点击“电影”，确保内部已同步到最新外部值（fyarea='日本'）
+      await tester.tap(find.text('sync'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('电影'));
+      await tester.pumpAndSettle();
+      expect(emitted!['fyclass'], '1');
+      expect(emitted!['fyarea'], '日本');
     });
   });
 }
