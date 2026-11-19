@@ -1301,6 +1301,31 @@ class AppDatabase {
             }
           }
         }
+
+        // 容错匹配：如果 detailUrl 包含 @rule= 或数据库历史中保存了带 @rule= 的变体链接
+        final pureDetailUrl = detailUrl.split('@rule=')[0].trim();
+        final queryPattern = '$pureDetailUrl@rule=%';
+        final variants = await db.query(
+          'hk_history',
+          columns: ['progress', 'duration', 'episode_title'],
+          where: 'detail_url = ? OR detail_url LIKE ?',
+          whereArgs: [pureDetailUrl, queryPattern],
+          orderBy: 'update_time DESC',
+        );
+        if (variants.isNotEmpty) {
+          if (hasEp) {
+            final cleanTarget = _cleanTitleText(episodeTitle);
+            for (final row in variants) {
+              final rowEp = row['episode_title']?.toString() ?? '';
+              if (_cleanTitleText(rowEp) == cleanTarget) {
+                final p = row['progress'] as int?;
+                if (p != null && p > 3) return p;
+              }
+            }
+          }
+          final p = variants.first['progress'] as int?;
+          if (p != null && p > 3) return p;
+        }
       }
       return null;
     });

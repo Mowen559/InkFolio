@@ -298,11 +298,26 @@ class AudioService extends ChangeNotifier {
 
   void _handleTrackCompleted() {
     if (_currentTrack == null || _openedRequest != _playRequest) return;
+    // 保护：若当前位置尚在起播前 3 秒且总时长大于 10 秒，过滤切后台网络抖动引起的假完成
+    if (_position.inSeconds < 3 && _duration.inSeconds > 10) {
+      debugPrint('[AudioService] 过滤后台网络抖动误上报的伪完成事件');
+      return;
+    }
     if (_loopMode == AudioLoopMode.single) {
       seek(Duration.zero);
       resume();
     } else {
       next();
+    }
+  }
+
+  /// 从桌面返回前台时校准引擎状态
+  void syncOnResume() {
+    if (_player != null && _currentTrack != null) {
+      _isPlaying = _player!.state.playing;
+      _position = _player!.state.position;
+      _duration = _player!.state.duration;
+      notifyListeners();
     }
   }
 

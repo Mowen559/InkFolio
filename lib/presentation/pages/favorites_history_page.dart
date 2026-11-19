@@ -84,6 +84,7 @@ class _FavoritesHistoryPageState extends State<FavoritesHistoryPage>
         img: picUrl,
         url: detailUrl,
       );
+      final progressSec = (item['progress'] as num?)?.toInt() ?? 0;
       Navigator.of(context).pushNamed(
         '/detail',
         arguments: {
@@ -91,6 +92,7 @@ class _FavoritesHistoryPageState extends State<FavoritesHistoryPage>
           'item': ruleItem,
           'targetUrl': detailUrl,
           if (episode.isNotEmpty) 'autoPlayEpisodeTitle': episode,
+          if (progressSec > 3) 'initialProgress': progressSec,
         },
       ).then((_) => _loadData());
       return;

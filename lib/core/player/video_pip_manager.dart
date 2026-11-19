@@ -1,8 +1,10 @@
+import 'dart:async';
 import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
+import '../database/app_database.dart';
 import 'danmaku_service.dart';
 import 'm3u8_quality_service.dart';
 
@@ -89,13 +91,29 @@ class VideoPipManager extends ChangeNotifier {
     return s;
   }
 
-  /// 彻底关闭应用内小窗并释放底层解码器
+  /// 彻底关闭应用内小窗并释放底层解码器 (规范 6.3: 退出前保存最后有效播放进度)
   Future<void> closePip() async {
     final s = _session;
     if (s == null) return;
     _session = null;
     notifyListeners();
     try {
+      final pos = s.player.state.position.inSeconds;
+      final dur = s.player.state.duration.inSeconds;
+      if (pos > 3 && s.detailUrl != null && s.detailUrl!.isNotEmpty) {
+        final epTitle = s.episodes != null && s.currentEpIndex < s.episodes!.length
+            ? s.episodes![s.currentEpIndex]['title'] ?? s.title
+            : s.title;
+        unawaited(AppDatabase.instance.recordHistory(
+          ruleTitle: s.ruleTitle ?? '未知规则',
+          seriesTitle: s.title,
+          episodeTitle: epTitle,
+          detailUrl: s.detailUrl!,
+          videoUrl: s.currentTrack?.url ?? s.videoUrl,
+          progress: pos,
+          duration: dur,
+        ));
+      }
       await s.player.dispose();
     } catch (_) {}
   }

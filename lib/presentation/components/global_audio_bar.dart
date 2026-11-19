@@ -1,35 +1,62 @@
 import 'package:flutter/material.dart';
 import '../../core/audio/audio_service.dart';
+import '../../core/device/device_profile.dart';
 import '../pages/audio_stage_page.dart';
 
 /// 全局常驻微型拟物化音频悬浮条 (GlobalAudioBar)
 class GlobalAudioBar extends StatefulWidget {
-  const GlobalAudioBar({super.key});
+  final GlobalKey<NavigatorState>? navigatorKey;
+
+  const GlobalAudioBar({super.key, this.navigatorKey});
 
   @override
   State<GlobalAudioBar> createState() => _GlobalAudioBarState();
 }
 
 class _GlobalAudioBarState extends State<GlobalAudioBar>
-    with SingleTickerProviderStateMixin {
+    with SingleTickerProviderStateMixin, WidgetsBindingObserver {
   late AnimationController _rotationController;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _rotationController = AnimationController(
       vsync: this,
       duration: const Duration(seconds: 12),
-    )..repeat();
+    );
+
+    if (GlobalAudioService.instance.isPlaying) {
+      _rotationController.repeat();
+    }
 
     GlobalAudioService.instance.addListener(_onAudioChange);
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     GlobalAudioService.instance.removeListener(_onAudioChange);
     _rotationController.dispose();
     super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      // 手机从桌面返回前台时，主动校准引擎状态并刷新悬浮条
+      GlobalAudioService.instance.syncOnResume();
+      if (mounted) {
+        if (GlobalAudioService.instance.isPlaying) {
+          if (!_rotationController.isAnimating) {
+            _rotationController.repeat();
+          }
+        } else {
+          _rotationController.stop();
+        }
+        setState(() {});
+      }
+    }
   }
 
   void _onAudioChange() {
@@ -45,6 +72,16 @@ class _GlobalAudioBarState extends State<GlobalAudioBar>
     }
   }
 
+  void _openAudioStage() {
+    final nav = widget.navigatorKey?.currentState ?? Navigator.of(context);
+    nav.push(
+      MaterialPageRoute(
+        builder: (_) => const AudioStagePage(),
+        fullscreenDialog: true,
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final audio = GlobalAudioService.instance;
@@ -58,14 +95,7 @@ class _GlobalAudioBarState extends State<GlobalAudioBar>
         : 0.0;
 
     return GestureDetector(
-      onTap: () {
-        Navigator.of(context).push(
-          MaterialPageRoute(
-            builder: (_) => const AudioStagePage(),
-            fullscreenDialog: true,
-          ),
-        );
-      },
+      onTap: _openAudioStage,
       child: Container(
         margin: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
@@ -187,6 +217,43 @@ class _GlobalAudioBarState extends State<GlobalAudioBar>
           ],
         ),
       ),
+    );
+  }
+}
+
+/// 挂载在 MaterialApp 根顶层的全局浮动音频胶囊 (全页面悬浮常驻 + 切后台自愈)
+class GlobalFloatingAudioOverlay extends StatelessWidget {
+  final GlobalKey<NavigatorState> navigatorKey;
+
+  const GlobalFloatingAudioOverlay({super.key, required this.navigatorKey});
+
+  @override
+  Widget build(BuildContext context) {
+    return ValueListenableBuilder<bool>(
+      valueListenable: DeviceProfile.playerFullscreenNotifier,
+      builder: (context, isFullscreen, _) {
+        // 全屏播放视频时绝对隐匿，不遮挡画面与控件
+        if (isFullscreen) return const SizedBox.shrink();
+
+        final media = MediaQuery.of(context);
+        final isCompact = DeviceProfile.isCompact(context);
+        final bottomOffset = isCompact
+            ? (media.padding.bottom + 58.0)
+            : (media.padding.bottom + 12.0);
+
+        return Positioned(
+          left: isCompact ? 4.0 : null,
+          right: isCompact ? 4.0 : 16.0,
+          bottom: bottomOffset,
+          width: isCompact ? null : 380.0,
+          child: Material(
+            color: Colors.transparent,
+            elevation: 10,
+            borderRadius: BorderRadius.circular(20),
+            child: GlobalAudioBar(navigatorKey: navigatorKey),
+          ),
+        );
+      },
     );
   }
 }

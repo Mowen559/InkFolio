@@ -31,6 +31,7 @@ import 'domain/models/rule.dart';
 import 'domain/models/rule_item.dart';
 import 'presentation/components/device_simulator_wrapper.dart';
 import 'presentation/components/global_video_pip_overlay.dart';
+import 'presentation/components/global_audio_bar.dart';
 
 final GlobalKey<NavigatorState> rootNavigatorKey = GlobalKey<NavigatorState>();
 
@@ -169,6 +170,7 @@ class DeepCloudMobileApp extends StatelessWidget {
           children: [
             child ?? const SizedBox.shrink(),
             GlobalVideoPipOverlay(navigatorKey: rootNavigatorKey),
+            GlobalFloatingAudioOverlay(navigatorKey: rootNavigatorKey),
           ],
         ),
       ),
@@ -179,12 +181,15 @@ class DeepCloudMobileApp extends StatelessWidget {
 
         if (settings.name == '/detail') {
           final args = settings.arguments as Map<String, dynamic>;
+          final rawProgress = args['initialProgress'];
+          final initialProgress = rawProgress is num ? rawProgress.toInt() : null;
           return MaterialPageRoute(
             builder: (_) => DetailPage(
               rule: args['rule'] as HikerRule,
               item: args['item'] as RuleItem,
               targetUrl: args['targetUrl'] as String,
               autoPlayEpisodeTitle: args['autoPlayEpisodeTitle'] as String?,
+              initialProgress: initialProgress,
             ),
           );
         }

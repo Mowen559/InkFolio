@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import '../../core/device/device_profile.dart';
 import 'tv_focusable_card.dart';
-import 'global_audio_bar.dart';
 import 'deep_cloud_title_bar.dart';
 
 /// 自适应跨端导航项目
@@ -122,7 +121,6 @@ class AdaptiveScaffold extends StatelessWidget {
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  const GlobalAudioBar(),
                   Container(
                     decoration: BoxDecoration(
                       border: Border(
@@ -202,7 +200,6 @@ class AdaptiveScaffold extends StatelessWidget {
                         ],
                       ),
                     ),
-                    const GlobalAudioBar(),
                   ],
                 );
               }
@@ -210,7 +207,6 @@ class AdaptiveScaffold extends StatelessWidget {
                 children: [
                   if (effectiveTitleBar != null) effectiveTitleBar,
                   Expanded(child: body),
-                  const GlobalAudioBar(),
                 ],
               );
             }
@@ -226,7 +222,6 @@ class AdaptiveScaffold extends StatelessWidget {
                         child: Column(
                           children: [
                             Expanded(child: body),
-                            const GlobalAudioBar(),
                           ],
                         ),
                       ),
@@ -292,7 +287,6 @@ class AdaptiveScaffold extends StatelessWidget {
                   if (tabletTitleBar != null) tabletTitleBar,
                   Expanded(child: body),
                 ],
-                const GlobalAudioBar(),
               ],
             ),
           ),
@@ -312,7 +306,6 @@ class AdaptiveScaffold extends StatelessWidget {
                   children: [
                     if (tabletTitleBar != null) tabletTitleBar,
                     Expanded(child: body),
-                    const GlobalAudioBar(),
                   ],
                 ),
               ),
@@ -374,7 +367,6 @@ class AdaptiveScaffold extends StatelessWidget {
                       ],
                     ),
                   ),
-                  const GlobalAudioBar(),
                 ],
               );
             }
@@ -382,7 +374,6 @@ class AdaptiveScaffold extends StatelessWidget {
               children: [
                 effectiveTitleBar,
                 Expanded(child: body),
-                const GlobalAudioBar(),
               ],
             );
           }
@@ -398,7 +389,6 @@ class AdaptiveScaffold extends StatelessWidget {
                       child: Column(
                         children: [
                           Expanded(child: body),
-                          const GlobalAudioBar(),
                         ],
                       ),
                     ),

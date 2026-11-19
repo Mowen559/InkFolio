@@ -15,6 +15,7 @@ import '../../core/database/app_database.dart';
 import '../../core/device/device_profile.dart';
 import '../../core/download/download_service.dart';
 import '../../core/player/audio_service.dart';
+import '../../core/player/video_pip_manager.dart';
 import '../components/col_type_resolver.dart';
 import '../components/hiker_image.dart';
 import '../components/hiker_rich_text.dart';
@@ -35,6 +36,7 @@ class DetailPage extends StatefulWidget {
   final String targetUrl;
   final String? inlineRule;
   final String? autoPlayEpisodeTitle;
+  final int? initialProgress;
 
   const DetailPage({
     super.key,
@@ -43,6 +45,7 @@ class DetailPage extends StatefulWidget {
     required this.targetUrl,
     this.inlineRule,
     this.autoPlayEpisodeTitle,
+    this.initialProgress,
   });
 
   @override
@@ -300,6 +303,9 @@ class _DetailPageState extends State<DetailPage> {
                 url: epUrl,
                 title: '${widget.item.title} - ${matched['title'] ?? ''}',
                 index: matchIdx,
+                initialPosition: widget.initialProgress != null && widget.initialProgress! > 3
+                    ? Duration(seconds: widget.initialProgress!)
+                    : null,
               );
             });
           }
@@ -397,6 +403,7 @@ class _DetailPageState extends State<DetailPage> {
     required String title,
     int index = 0,
     bool resolvedVideo = false,
+    Duration? initialPosition,
   }) {
     // 防重复连续点击与多路由压栈守卫：彻底杜绝连击导致多次进入播放页面
     if (_isOpeningMedia) return;
@@ -590,6 +597,17 @@ class _DetailPageState extends State<DetailPage> {
     }
 
     // 4. 视频播放器 (默认流媒体通道)
+    // 检查是否存在当前影视的活动小窗会话，支持无损还原全屏，避免 closePip 强杀重置进度
+    VideoPipSession? pipSessionToRestore;
+    if (VideoPipManager.instance.hasActivePip) {
+      final curSession = VideoPipManager.instance.session;
+      if (curSession != null &&
+          (curSession.detailUrl == _cleanTargetUrl || curSession.detailUrl == widget.targetUrl) &&
+          curSession.currentEpIndex == resolvedIndex) {
+        pipSessionToRestore = VideoPipManager.instance.takeSession();
+      }
+    }
+
     Navigator.of(context).pushNamed(
       '/player',
       arguments: {
@@ -600,6 +618,10 @@ class _DetailPageState extends State<DetailPage> {
         'detailUrl': _cleanTargetUrl,
         'episodes': _episodes,
         'initialEpisodeIndex': resolvedIndex,
+        if (initialPosition != null && initialPosition > Duration.zero)
+          'initialPosition': initialPosition,
+        if (pipSessionToRestore != null)
+          'restoredSession': pipSessionToRestore,
       },
     ).then((_) {
       if (mounted) {

@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:media_kit_video/media_kit_video.dart';
+import '../../core/database/app_database.dart';
 import '../../core/device/device_profile.dart';
 import '../../core/player/video_pip_manager.dart';
 
@@ -72,8 +73,26 @@ class _GlobalVideoPipOverlayState extends State<GlobalVideoPipOverlay> {
       _playingSub = session.player.stream.playing.listen((playing) {
         if (mounted) setState(() => _isPlaying = playing);
       });
+      int lastSavedSec = session.player.state.position.inSeconds;
       _posSub = session.player.stream.position.listen((pos) {
-        if (mounted) setState(() => _position = pos);
+        if (mounted) {
+          setState(() => _position = pos);
+          if ((pos.inSeconds - lastSavedSec).abs() >= 5 && _duration.inSeconds > 0 && session.detailUrl != null) {
+            lastSavedSec = pos.inSeconds;
+            final epTitle = session.episodes != null && session.currentEpIndex < session.episodes!.length
+                ? session.episodes![session.currentEpIndex]['title'] ?? session.title
+                : session.title;
+            AppDatabase.instance.recordHistory(
+              ruleTitle: session.ruleTitle ?? '未知规则',
+              seriesTitle: session.title,
+              episodeTitle: epTitle,
+              detailUrl: session.detailUrl!,
+              videoUrl: session.currentTrack?.url ?? session.videoUrl,
+              progress: pos.inSeconds,
+              duration: _duration.inSeconds,
+            );
+          }
+        }
       });
       _durSub = session.player.stream.duration.listen((dur) {
         if (mounted) setState(() => _duration = dur);

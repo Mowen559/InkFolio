@@ -68,6 +68,7 @@ class _PlayerPageState extends State<PlayerPage> {
   bool _hasAppliedResume = false;
   bool _isSeekingResume = false;
   DateTime? _firstShortDurationAt;
+  DateTime? _resumePendingStartedAt;
 
   void _clearResumeGuard() {
     _isResumePending = false;
@@ -75,6 +76,7 @@ class _PlayerPageState extends State<PlayerPage> {
     _isSeekingResume = false;
     _pendingResumePosition = null;
     _firstShortDurationAt = null;
+    _resumePendingStartedAt = null;
   }
 
   // 控制栏显示与锁屏状态
@@ -220,7 +222,7 @@ class _PlayerPageState extends State<PlayerPage> {
   }
 
   /// 校验流媒体元数据是否真正加载就绪，并精准完成断点对齐与解除保护锁 (规范 6.3)
-  void _checkAndApplyResumeIfReady() {
+  void _checkAndApplyResumeIfReady([Duration? currentEnginePos]) {
     if (!_isResumePending || _hasAppliedResume) return;
     final target = _pendingResumePosition;
     if (target == null || target.inSeconds <= 3) {
@@ -228,24 +230,35 @@ class _PlayerPageState extends State<PlayerPage> {
       return;
     }
 
+    final effectivePos = currentEnginePos ?? _position;
+
     // 视频尚未加载出有效元数据 (duration 仍为 0)，继续等待，绝不在未加载前盲目提前 seek
     if (_duration <= Duration.zero) return;
 
-    // 1. HLS 首切片经常短暂上报早产时长 (如 5~15s < 断点)，严禁立刻放弃断点；
-    // 仅当短时长持续超过 8 秒且画面已正常前进 (> 3 秒) 时才确认为真实短片并解除锁定
+    // 1. HLS 首切片早产时长自愈机制：若上报总时长小于目标断点，阶梯式主动探测并防死锁
     if (_duration.inSeconds <= target.inSeconds) {
       _firstShortDurationAt ??= DateTime.now();
       final elapsed = DateTime.now().difference(_firstShortDurationAt!);
-      if (elapsed >= const Duration(seconds: 8) && _position.inSeconds > 3) {
+      if (elapsed >= const Duration(seconds: 4)) {
+        if (!_isSeekingResume) {
+          _isSeekingResume = true;
+          _player.seek(target).catchError((_) {});
+          Future.delayed(const Duration(milliseconds: 1500), () {
+            if (mounted && _isResumePending) _isSeekingResume = false;
+          });
+        }
+      }
+      // 超过 6 秒且时长仍小于断点，确认为短片/未截取到完整时长，解除锁定避免 UI 永久卡死
+      if (elapsed >= const Duration(seconds: 6)) {
         _clearResumeGuard();
       }
       return;
     }
     _firstShortDurationAt = null;
 
-    // 2. 检查当前播放位置是否已经成功定位到达目标断点附近 (允许 5 秒内的关键帧对齐误差)
-    final diff = (_position.inSeconds - target.inSeconds).abs();
-    if (diff <= 5 || _position.inSeconds >= target.inSeconds - 3) {
+    // 2. 检查底层当前播放位置是否已经成功定位到达目标断点附近 (允许 5 秒内的关键帧对齐误差)
+    final diff = (effectivePos.inSeconds - target.inSeconds).abs();
+    if (diff <= 5 || effectivePos.inSeconds >= target.inSeconds - 3) {
       _clearResumeGuard();
       if (mounted) {
         _showOsd(
@@ -256,17 +269,24 @@ class _PlayerPageState extends State<PlayerPage> {
       return;
     }
 
-    // 3. 底层原生 start 属性未被当前视频协议响应 (例如某些特定 HLS 流依然从 0 开始播)
+    // 3. 超时自愈保险：若起播超过 5 秒且画面已正常前进，底层依然未跳至目标点，自动解除保护避免死锁
+    _resumePendingStartedAt ??= DateTime.now();
+    if (DateTime.now().difference(_resumePendingStartedAt!) >= const Duration(seconds: 5)) {
+      _clearResumeGuard();
+      return;
+    }
+
+    // 4. 底层原生 start 属性未被当前视频协议响应 (例如某些特定 HLS 流依然从 0 开始播)
     // 触发主动 seek 补偿对齐，但绝不在此处提前将 _isResumePending 解除，必须等真正播到该位置确认后再解除
     if (_isSeekingResume) return;
     _isSeekingResume = true;
-    Future.delayed(const Duration(milliseconds: 600), () {
+    Future.delayed(const Duration(milliseconds: 500), () {
       if (!mounted || !_isResumePending || _hasAppliedResume) {
         _isSeekingResume = false;
         return;
       }
-      final curDiff = (_position.inSeconds - target.inSeconds).abs();
-      if (curDiff <= 5 || _position.inSeconds >= target.inSeconds - 3) {
+      final curDiff = ((currentEnginePos ?? _position).inSeconds - target.inSeconds).abs();
+      if (curDiff <= 5 || (currentEnginePos ?? _position).inSeconds >= target.inSeconds - 3) {
         _clearResumeGuard();
         _showOsd(
           text: '已自动恢复到上次播放位置 ${_formatDuration(target)}',
@@ -276,7 +296,6 @@ class _PlayerPageState extends State<PlayerPage> {
       }
       // 安全触发一次主动 seek 补偿对齐
       _player.seek(target).then((_) {
-        // seek 指令发出后，继续交由 position 监听器核验真实到达后再解除挂起，防止 0 秒突发冲刷
         Future.delayed(const Duration(milliseconds: 1800), () {
           if (mounted && _isResumePending && !_hasAppliedResume) {
             _isSeekingResume = false;
@@ -303,7 +322,8 @@ class _PlayerPageState extends State<PlayerPage> {
             final target = _pendingResumePosition!;
             final targetSec = target.inSeconds;
             if (pos.inSeconds < targetSec - 3) {
-              _checkAndApplyResumeIfReady();
+              _checkAndApplyResumeIfReady(pos);
+              setState(() => _position = pos);
               return;
             } else {
               _clearResumeGuard();
@@ -314,7 +334,7 @@ class _PlayerPageState extends State<PlayerPage> {
             }
           }
           setState(() => _position = pos);
-          _checkAndApplyResumeIfReady();
+          _checkAndApplyResumeIfReady(pos);
           if (!_isResumePending && (pos.inSeconds - lastSavedSec).abs() >= 5 && _duration.inSeconds > 0) {
             lastSavedSec = pos.inSeconds;
             _recordHistoryQuietly();
