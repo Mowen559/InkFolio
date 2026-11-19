@@ -100,7 +100,10 @@ class HikerDslBuilder {
             var code = typeof rule === 'function'
               ? '(' + rule.toString() + ')(' + args.map(function(a){ return JSON.stringify(a); }).join(',') + ')'
               : String(rule || '');
-            this.actions.push(['lazyRule', '.js:' + code]);
+            if (code.indexOf('.js:') !== 0 && code.indexOf('js:') !== 0) {
+              code = '.js:' + code;
+            }
+            this.actions.push(['lazyRule', code]);
             return this;
           },
           rule: function(rule) {
@@ -108,7 +111,10 @@ class HikerDslBuilder {
             var code = typeof rule === 'function'
               ? '(' + rule.toString() + ')(' + args.map(function(a){ return JSON.stringify(a); }).join(',') + ')'
               : String(rule || '');
-            this.actions.push(['rule', '.js:' + code]);
+            if (code.indexOf('.js:') !== 0 && code.indexOf('js:') !== 0) {
+              code = '.js:' + code;
+            }
+            this.actions.push(['rule', code]);
             return this;
           },
           select: function() { return this; },
@@ -142,6 +148,11 @@ class HikerDslBuilder {
         }
         return _buildHikerUrlBuilder.apply(null, arguments);
       };
+
+      hikerDollar.buildUrl = function(url, title, col, defIdx) {
+        return _buildHikerUrlBuilder(url, title, col, defIdx);
+      };
+      global.HikerUrlBuilder = _buildHikerUrlBuilder;
 
       hikerDollar.lazyRule = function(rule) {
         var b = _buildHikerUrlBuilder('');

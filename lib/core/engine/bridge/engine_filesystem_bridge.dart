@@ -1,5 +1,6 @@
 import 'dart:io';
 import 'package:flutter_js/flutter_js.dart';
+import '../../player/hiker_web_proxy_service.dart';
 import 'js_code_sanitizer.dart';
 
 /// 沙箱本地文件系统桥接器
@@ -105,6 +106,37 @@ class EngineFileSystemBridge {
       final target = resolveHikerFile(args?.toString() ?? '', ruleFilesDirectory: ruleFilesDirectory);
       if (target != null && target.existsSync()) target.deleteSync();
       return true;
+    });
+
+    jsRuntime.onMessage('__native_writeHexFile', (dynamic args) {
+      if (isDisposed()) return false;
+      try {
+        final map = JsCodeSanitizer.safeMap(args);
+        final filePath = map?['path']?.toString() ?? '';
+        final hex = map?['hex']?.toString() ?? '';
+        final target = resolveHikerFile(filePath, ruleFilesDirectory: ruleFilesDirectory);
+        if (target == null || hex.isEmpty) return false;
+        final bytes = HikerWebProxyService.hexToBytes(hex);
+        if (bytes.isEmpty) return false;
+        target.parent.createSync(recursive: true);
+        target.writeAsBytesSync(bytes);
+        return true;
+      } catch (_) {
+        return false;
+      }
+    });
+
+    jsRuntime.onMessage('__native_copyFiles', (dynamic args) {
+      if (isDisposed()) return false;
+      try {
+        final map = JsCodeSanitizer.safeMap(args);
+        final src = resolveHikerFile(map?['src']?.toString() ?? '', ruleFilesDirectory: ruleFilesDirectory);
+        final dst = resolveHikerFile(map?['dst']?.toString() ?? '', ruleFilesDirectory: ruleFilesDirectory);
+        if (src == null || dst == null) return false;
+        return HikerWebProxyService.copyFilesSafe(src.path, dst.path);
+      } catch (_) {
+        return false;
+      }
     });
   }
 }

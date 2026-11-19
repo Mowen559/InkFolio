@@ -114,7 +114,7 @@ void main() {
 
       // 返回 HikerUrlBuilder 对象
       final code = r'''
-        new $.buildUrl('https://example.com/detail').setRule('js:$.require("erji")');
+        $.buildUrl('https://example.com/detail').rule('js:$.require("erji")');
       ''';
 
       final result = await engine.executeCode(code);
