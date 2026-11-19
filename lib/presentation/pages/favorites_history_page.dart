@@ -97,6 +97,7 @@ class _FavoritesHistoryPageState extends State<FavoritesHistoryPage>
     }
 
     if (videoUrl.isNotEmpty) {
+      final progressSec = (item['progress'] as num?)?.toInt() ?? 0;
       Navigator.of(context).pushNamed(
         '/player',
         arguments: {
@@ -104,6 +105,7 @@ class _FavoritesHistoryPageState extends State<FavoritesHistoryPage>
           'title': episode.isNotEmpty && !series.contains(episode) ? '$series - $episode' : series,
           'ruleTitle': ruleTitle,
           'detailUrl': detailUrl,
+          if (progressSec > 3) 'initialPosition': Duration(seconds: progressSec),
         },
       ).then((_) => _loadData());
     }

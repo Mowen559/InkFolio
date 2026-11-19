@@ -1,11 +1,14 @@
 import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_js/flutter_js.dart';
+import '../../../domain/models/col_type.dart';
 import '../../../domain/models/rule.dart';
 import '../../market/rule_key_vault_service.dart';
 import '../../player/hiker_web_proxy_service.dart';
+import '../../player/m3u8_cleaner_service.dart';
 import '../hiker_debug_console.dart';
 import '../hiker_ui_actions.dart';
+import '../hiker_x5_event_bus.dart';
 import '../rule_execution_diagnostics.dart';
 import 'js_code_sanitizer.dart';
 
@@ -28,6 +31,12 @@ class EngineSystemBridge {
     required void Function(String title)? onPageTitleChanged,
     required void Function(String picUrl)? onPagePicUrlChanged,
     void Function(String msg, bool isError)? onDiagnosticLog,
+    void Function(String action, String payload)? onX5Action,
+    String Function(String url, String content)? cacheM3u8Handler,
+    String Function(String content, String? preferred)? sharePasteHandler,
+    Object? Function(String op, int count)? rulesMetaHandler,
+    Future<void> Function(String key, String value)? persistVariable,
+    Map<String, String>? preloadedVars,
   }) {
     jsRuntime.onMessage('__native_log', (dynamic args) {
       final msg = args?.toString() ?? '';
@@ -168,6 +177,86 @@ class EngineSystemBridge {
 
     jsRuntime.onMessage('__native_getPageTitle', (dynamic _) {
       return currentRule.title;
+    });
+
+    jsRuntime.onMessage('__native_fixM3u8', (dynamic args) {
+      if (isDisposed()) return '';
+      final map = JsCodeSanitizer.safeMap(args);
+      if (map == null) return '';
+      final url = map['url']?.toString() ?? '';
+      final content = map['content']?.toString() ?? '';
+      final opts = map['options'] is Map ? Map<String, dynamic>.from(map['options'] as Map) : const <String, dynamic>{};
+      final adList = opts['adRegexes'] is List
+          ? (opts['adRegexes'] as List).map((e) => e.toString()).toList()
+          : const <String>[];
+      final stripAds = opts['stripDiscontinuityAds'] != false;
+      return M3u8CleanerService.instance.fixM3u8(
+        url,
+        content,
+        adRegexes: adList,
+        stripDiscontinuityAds: stripAds,
+      );
+    });
+
+    jsRuntime.onMessage('__native_cacheM3u8', (dynamic args) {
+      if (isDisposed()) return '';
+      final map = JsCodeSanitizer.safeMap(args);
+      if (map == null) return '';
+      final url = map['url']?.toString() ?? '';
+      final content = map['content']?.toString() ?? '';
+      if (cacheM3u8Handler != null) {
+        return cacheM3u8Handler(url, content);
+      }
+      return M3u8CleanerService.instance.registerPlaylist(url, content);
+    });
+
+    jsRuntime.onMessage('__native_x5Action', (dynamic args) {
+      if (isDisposed()) return null;
+      final map = JsCodeSanitizer.safeMap(args);
+      if (map == null) return null;
+      final action = map['action']?.toString() ?? '';
+      final payload = map['payload']?.toString() ?? '';
+      onX5Action?.call(action, payload);
+      if (action == 'refreshUrl') {
+        HikerX5EventBus.instance.emitRefreshUrl(payload, ruleTitle: currentRule.title);
+      } else if (action == 'refreshDesc') {
+        HikerX5EventBus.instance.emitRefreshDesc(payload, ruleTitle: currentRule.title);
+      }
+      return null;
+    });
+
+    jsRuntime.onMessage('__native_rulesMeta', (dynamic args) {
+      if (isDisposed()) return '[]';
+      final map = JsCodeSanitizer.safeMap(args);
+      final op = map?['op']?.toString() ?? '';
+      if (op == 'colTypes') {
+        return jsonEncode(ArticleColType.values.map((e) => e.code).toList());
+      }
+      final count = int.tryParse(map?['count']?.toString() ?? '') ?? 10;
+      if (rulesMetaHandler != null) {
+        final res = rulesMetaHandler(op, count);
+        return res is String ? res : jsonEncode(res ?? (op == 'count' ? 0 : []));
+      }
+      return op == 'count' ? '0' : '[]';
+    });
+
+    jsRuntime.onMessage('__native_setLastChapterRule', (dynamic args) {
+      if (isDisposed()) return null;
+      final val = args?.toString() ?? '';
+      final key = '${currentRule.title}@__last_chapter_rule__';
+      preloadedVars?[key] = val;
+      persistVariable?.call(key, val);
+      return null;
+    });
+
+    jsRuntime.onMessage('__native_sharePaste', (dynamic args) {
+      if (isDisposed()) return '';
+      final map = JsCodeSanitizer.safeMap(args);
+      if (map == null || sharePasteHandler == null) return '';
+      return sharePasteHandler(
+        map['content']?.toString() ?? '',
+        map['paste']?.toString(),
+      );
     });
   }
 }

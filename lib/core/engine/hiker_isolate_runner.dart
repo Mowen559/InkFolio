@@ -67,16 +67,31 @@ class HikerIsolateRunner {
   /// 异步入队变量存储任务，保证线程安全与时钟有序
   static Future<void> enqueueVarWrite(String key, String? value, [String? ruleTitle]) {
     HikerStorageBridge.updateVarMemoryCache(key, value ?? '', ruleTitle ?? '');
+    final scopedKey =
+        (ruleTitle != null && ruleTitle.isNotEmpty && !key.contains('@'))
+            ? '$ruleTitle@$key'
+            : (ruleTitle != null && key.startsWith('$ruleTitle@')
+                ? key.substring('$ruleTitle@'.length)
+                : null);
     _storageWrites = _storageWrites.then((_) async {
       if (value == null) {
         await AppDatabase.instance.clearVar(key);
+        if (scopedKey != null) await AppDatabase.instance.clearVar(scopedKey);
       } else {
         await AppDatabase.instance.putVar(key, value);
+        if (scopedKey != null) await AppDatabase.instance.putVar(scopedKey, value);
       }
     }).catchError((Object error) {
       debugPrint('[HikerIsolateRunner] enqueueVarWrite 变量保存失败: $error');
     });
     return _storageWrites;
+  }
+
+  /// 等待当前所有排队的持久化变量落库完成，确保后续新 Worker 沙箱预读变量时 100% 完整
+  static Future<void> drainStorageWrites() async {
+    try {
+      await _storageWrites;
+    } catch (_) {}
   }
 
   static Future<({String crypto, String shims, String template})>
@@ -311,11 +326,21 @@ class HikerIsolateRunner {
         }
       case 'variable':
         final (key, value) = payload as (String, String?);
+        if (value != null) {
+          HikerStorageBridge.updateVarMemoryCache(key, value, rule.title);
+        }
+        final scopedKey = (rule.title.isNotEmpty && !key.contains('@'))
+            ? '${rule.title}@$key'
+            : (key.startsWith('${rule.title}@')
+                ? key.substring('${rule.title}@'.length)
+                : null);
         _writes = _storageWrites = _storageWrites.then((_) async {
           if (value == null) {
             await AppDatabase.instance.clearVar(key);
+            if (scopedKey != null) await AppDatabase.instance.clearVar(scopedKey);
           } else {
             await AppDatabase.instance.putVar(key, value);
+            if (scopedKey != null) await AppDatabase.instance.putVar(scopedKey, value);
           }
         }).catchError((Object error) {
           debugPrint('[HikerIsolateRunner] 变量保存失败：$error');

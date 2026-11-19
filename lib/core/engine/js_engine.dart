@@ -405,6 +405,7 @@ class HikerJsEngine {
       isDisposed: () => _isDisposed,
       webViewFetch: webViewFetch,
       httpFetchSync: httpFetchSync ?? httpFetchHandler,
+      batchFetchHandler: batchFetchHandler,
       onCaptchaDetected: (host, url) {
         _detectedCaptchaHost = host;
         _detectedCaptchaUrl = url;
@@ -423,72 +424,13 @@ class HikerJsEngine {
       onPageTitleChanged: onPageTitleChanged,
       onPagePicUrlChanged: onPagePicUrlChanged,
       onDiagnosticLog: onDiagnosticLog,
+      onX5Action: onX5Action,
+      cacheM3u8Handler: cacheM3u8Handler,
+      sharePasteHandler: sharePasteHandler,
+      rulesMetaHandler: rulesMetaHandler,
+      persistVariable: persistVariable,
+      preloadedVars: _preloadedVars,
     );
-
-    jsRuntime.onMessage('__native_fixM3u8', (dynamic args) {
-      final map = JsCodeSanitizer.safeMap(args);
-      if (map == null) return '';
-      final url = map['url']?.toString() ?? '';
-      final content = map['content']?.toString() ?? '';
-      final opts = map['options'] is Map ? Map<String, dynamic>.from(map['options'] as Map) : const <String, dynamic>{};
-      final adList = opts['adRegexes'] is List
-          ? (opts['adRegexes'] as List).map((e) => e.toString()).toList()
-          : const <String>[];
-      final stripAds = opts['stripDiscontinuityAds'] != false;
-      return M3u8CleanerService.instance.fixM3u8(
-        url,
-        content,
-        adRegexes: adList,
-        stripDiscontinuityAds: stripAds,
-      );
-    });
-
-    jsRuntime.onMessage('__native_cacheM3u8', (dynamic args) {
-      final map = JsCodeSanitizer.safeMap(args);
-      if (map == null) return '';
-      final url = map['url']?.toString() ?? '';
-      final content = map['content']?.toString() ?? '';
-      if (cacheM3u8Handler != null) {
-        return cacheM3u8Handler!(url, content);
-      }
-      return M3u8CleanerService.instance.registerPlaylist(url, content);
-    });
-
-    jsRuntime.onMessage('__native_x5Action', (dynamic args) {
-      final map = JsCodeSanitizer.safeMap(args);
-      if (map == null) return null;
-      final action = map['action']?.toString() ?? '';
-      final payload = map['payload']?.toString() ?? '';
-      onX5Action?.call(action, payload);
-      if (action == 'refreshUrl') {
-        HikerX5EventBus.instance.emitRefreshUrl(payload, ruleTitle: rule.title);
-      } else if (action == 'refreshDesc') {
-        HikerX5EventBus.instance.emitRefreshDesc(payload, ruleTitle: rule.title);
-      }
-      return null;
-    });
-
-    jsRuntime.onMessage('__native_rulesMeta', (dynamic args) {
-      final map = JsCodeSanitizer.safeMap(args);
-      final op = map?['op']?.toString() ?? '';
-      if (op == 'colTypes') {
-        return jsonEncode(ArticleColType.values.map((e) => e.code).toList());
-      }
-      final count = int.tryParse(map?['count']?.toString() ?? '') ?? 10;
-      if (rulesMetaHandler != null) {
-        final res = rulesMetaHandler!(op, count);
-        return res is String ? res : jsonEncode(res ?? (op == 'count' ? 0 : []));
-      }
-      return op == 'count' ? '0' : '[]';
-    });
-
-    jsRuntime.onMessage('__native_setLastChapterRule', (dynamic args) {
-      final val = args?.toString() ?? '';
-      final key = '${rule.title}@__last_chapter_rule__';
-      _preloadedVars[key] = val;
-      persistVariable?.call(key, val);
-      return null;
-    });
 
     jsRuntime.onMessage('__native_getCookie', (dynamic args) {
       final map = JsCodeSanitizer.safeMap(args);
@@ -535,7 +477,7 @@ class HikerJsEngine {
         final map = JsCodeSanitizer.safeMap(args);
         final op = map?['op']?.toString() ?? '';
         final key = map?['key']?.toString() ?? '';
-        final val = map?['val']?.toString();
+        final val = (map?['value'] ?? map?['val'] ?? map?['def'])?.toString();
         return publicItemHandler!(op, key, val);
       });
     }
@@ -547,19 +489,6 @@ class HikerJsEngine {
         final id = map?['id']?.toString() ?? '';
         final cfg = map?['config'];
         return webProxyHandler!(op, id, cfg);
-      });
-    }
-
-    if (batchFetchHandler != null) {
-      jsRuntime.onMessage('__native_batch_fetch', (dynamic args) {
-        final map = JsCodeSanitizer.safeMap(args);
-        final tasks = (map?['tasks'] as List?)
-                ?.whereType<Map>()
-                .map((e) => Map<String, dynamic>.from(e))
-                .toList() ??
-            [];
-        final res = batchFetchHandler!(tasks);
-        return jsonEncode(res);
       });
     }
 
@@ -725,6 +654,12 @@ class HikerJsEngine {
           var getPageParams = global.getPageParams || function(k, d) { return d; };
           var setPageTitle = global.setPageTitle || function() {};
           var setPagePicUrl = global.setPagePicUrl || function() {};
+          var back = global.back || function(refresh) {
+            sendMessage('__native_back', JSON.stringify({ refresh: !!refresh }));
+          };
+          var refreshPage = global.refreshPage || function(isEmpty) {
+            sendMessage('__native_refreshPage', JSON.stringify({ isEmpty: !!isEmpty }));
+          };
 
           try {
             var g = (typeof globalThis !== 'undefined') ? globalThis : (typeof global !== 'undefined' ? global : this);

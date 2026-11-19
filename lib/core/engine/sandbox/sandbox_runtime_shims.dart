@@ -80,6 +80,14 @@ class SandboxRuntimeShims {
         }
         return obj;
       };
+      global.importClass = global.importClass || function() {};
+      global.importPackage = global.importPackage || function() {};
+      global.JavaImporter = global.JavaImporter || function() { return {}; };
+      if (typeof window !== 'undefined') {
+        window.importClass = global.importClass;
+        window.importPackage = global.importPackage;
+        window.JavaImporter = global.JavaImporter;
+      }
 
       // 2. 标准 + URL-Safe Base64 编解码与 atob / btoa 挂载
       var _b64Chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/=';

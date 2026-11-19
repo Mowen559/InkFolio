@@ -503,6 +503,9 @@ class HikerJsShims {
       global.backToHome = function() {
         try { sendMessage('__native_uiAction', JSON.stringify({ action: 'backToHome' })); } catch (_) {}
       };
+      global.back = function(refresh) {
+        try { sendMessage('__native_back', JSON.stringify({ refresh: !!refresh })); } catch (_) {}
+      };
       global.closeMe = function() {
         try { sendMessage('__native_back', JSON.stringify({ refresh: false })); } catch (_) {}
       };
@@ -511,6 +514,7 @@ class HikerJsShims {
       };
       window.showSelectOptions = global.showSelectOptions;
       window.backToHome = global.backToHome;
+      window.back = global.back;
       window.closeMe = global.closeMe;
       window.setPageReverse = global.setPageReverse;
 
@@ -761,63 +765,187 @@ class HikerJsShims {
       global.getEpubContent0 = function(p, u) {
         return typeof global.getEpubContent === 'function' ? global.getEpubContent(p, u) : '';
       };
-      global.fixM3u8 = function(url, content, options) {
+      function fixM3u8(url, content, options) {
         return sendMessage('__native_fixM3u8', JSON.stringify({
           url: String(url || ''),
           content: String(content || ''),
           options: (options && typeof options === 'object') ? options : {}
         })) || String(content || '');
-      };
-      global.cacheM3u8 = function(url, options) {
+      }
+      global.fixM3u8 = fixM3u8;
+
+      function cacheM3u8(url, options) {
         var u = String(url || '');
         if (!u) return '';
         var opts = (options && typeof options === 'object') ? options : {};
         var raw = typeof global.fetch === 'function' ? global.fetch(u, opts) : '';
         if (!raw) return u;
-        var cleaned = global.fixM3u8(u, raw, opts);
+        var cleaned = fixM3u8(u, raw, opts);
         var cached = sendMessage('__native_cacheM3u8', JSON.stringify({ url: u, content: cleaned }));
         return (cached && String(cached).length > 0) ? String(cached) : u;
-      };
-      global.batchCacheM3u8 = function(params) {
+      }
+      global.cacheM3u8 = cacheM3u8;
+
+      function batchCacheM3u8(params) {
         if (!Array.isArray(params)) return [];
         var out = [];
         for (var i = 0; i < params.length; i++) {
           var item = params[i];
           if (typeof item === 'string') {
-            out.push(global.cacheM3u8(item, {}));
+            out.push(cacheM3u8(item, {}));
           } else if (item && typeof item === 'object') {
-            out.push(global.cacheM3u8(item.url || '', item.options || item));
+            out.push(cacheM3u8(item.url || '', item.options || item));
           } else {
             out.push('');
           }
         }
         return out;
-      };
-      global.getColTypes = function() {
+      }
+      global.batchCacheM3u8 = batchCacheM3u8;
+
+      function getColTypes() {
         return sendMessage('__native_rulesMeta', JSON.stringify({ op: 'colTypes' })) || '[]';
-      };
-      global.getRuleCount = function() {
+      }
+      global.getColTypes = getColTypes;
+
+      function getRuleCount() {
         var res = sendMessage('__native_rulesMeta', JSON.stringify({ op: 'count' }));
         return Number(res) || 0;
-      };
-      global.getLastRules = function(count) {
+      }
+      global.getRuleCount = getRuleCount;
+
+      function getLastRules(count) {
         return sendMessage('__native_rulesMeta', JSON.stringify({ op: 'lastRules', count: Number(count) || 10 })) || '[]';
-      };
-      global.setLastChapterRule = function(ruleStr) {
+      }
+      global.getLastRules = getLastRules;
+
+      function setLastChapterRule(ruleStr) {
         sendMessage('__native_setLastChapterRule', String(ruleStr || ''));
-      };
-      global.refreshX5WebView = function(url) {
+      }
+      global.setLastChapterRule = setLastChapterRule;
+
+      function refreshX5WebView(url) {
         sendMessage('__native_x5Action', JSON.stringify({ action: 'refreshUrl', payload: String(url || '') }));
-      };
-      global.refreshX5Desc = function(desc) {
+      }
+      global.refreshX5WebView = refreshX5WebView;
+
+      function refreshX5Desc(desc) {
         sendMessage('__native_x5Action', JSON.stringify({ action: 'refreshDesc', payload: String(desc || '') }));
-      };
-      global.sharePaste = function(content, paste) {
+      }
+      global.refreshX5Desc = refreshX5Desc;
+
+      function sharePaste(content, paste) {
         return sendMessage('__native_sharePaste', JSON.stringify({ content: String(content || ''), paste: paste ? String(paste) : null })) || '';
-      };
+      }
+      global.sharePaste = sharePaste;
+
       global.log = function(msg) {
         try { sendMessage('__native_log', String(msg || '')); } catch (_) {}
       };
+
+      function fetchAsync(url, options, key, callback) {
+        var opts = options;
+        var cbKey = key;
+        var cb = callback;
+        if (typeof options === 'function') {
+          cb = options; opts = {}; cbKey = '';
+        } else if (typeof key === 'function') {
+          cb = key; cbKey = '';
+        }
+        var res = '';
+        try { res = (typeof global.fetch === 'function') ? global.fetch(url, opts || {}) : ''; } catch (e) { res = ''; }
+        if (typeof cb === 'function') {
+          try {
+            if (cbKey !== undefined && cbKey !== '') cb(cbKey, res);
+            else cb(res);
+          } catch (e2) {
+            try { sendMessage('__native_log', 'fetchAsync callback error: ' + e2); } catch (_) {}
+          }
+        }
+        return res;
+      }
+      function requestAsync(url, options, key, callback) {
+        return fetchAsync(url, options, key, callback);
+      }
+      global.fetchAsync = fetchAsync;
+      global.requestAsync = requestAsync;
+
+      function fetchCache(url, hours, options) {
+        var u = String(url || '');
+        if (!u) return '';
+        var ttlMs = (Number(hours) > 0 ? Number(hours) : 24) * 3600000;
+        var hashStr = (typeof global.md5 === 'function') ? global.md5(u) : encodeURIComponent(u);
+        var cacheKey = '__fetchCache_' + hashStr;
+        try {
+          var rawCached = (typeof global.getMyVar === 'function') ? global.getMyVar(cacheKey, '') : '';
+          if (rawCached) {
+            var parsed = JSON.parse(rawCached);
+            if (parsed && parsed.t && (Date.now() - parsed.t) < ttlMs && typeof parsed.d === 'string') {
+              return parsed.d;
+            }
+          }
+        } catch (_) {}
+        var body = (typeof global.fetch === 'function') ? global.fetch(u, options || {}) : '';
+        if (body && body.length > 0 && body.length < 200000) {
+          try {
+            if (typeof global.putMyVar === 'function') {
+              global.putMyVar(cacheKey, JSON.stringify({ t: Date.now(), d: body }));
+            }
+          } catch (_) {}
+        }
+        return body;
+      }
+      global.fetchCache = fetchCache;
+
+      function getPrivateJS(key) {
+        return (typeof global.getMyVar === 'function') ? global.getMyVar('__private_js_' + String(key || ''), '') : '';
+      }
+      global.getPrivateJS = getPrivateJS;
+
+      var _listeners = {};
+      global._listeners = _listeners;
+      function addListener(event, fn) {
+        if (!event || typeof fn !== 'function') return;
+        if (!Array.isArray(_listeners[event])) _listeners[event] = [];
+        _listeners[event].push(fn);
+      }
+      global.addListener = addListener;
+
+      global.__dispatchLifecycleEvent = function(event) {
+        var list = _listeners[event];
+        if (!Array.isArray(list)) return;
+        for (var i = 0; i < list.length; i++) {
+          try { list[i](); } catch (e) {
+            try { sendMessage('__native_log', 'lifecycle(' + event + ') error: ' + e); } catch (_) {}
+          }
+        }
+      };
+
+      if (typeof global.yiji === 'undefined') {
+        global.yiji = function() {
+          if (typeof global.$ === 'function' && typeof global.$.require === 'function') {
+            try {
+              var m = global.$.require('jiekou');
+              if (m && typeof m['一级'] === 'function') {
+                var r1 = m['一级']();
+                if (Array.isArray(r1) && r1.length > 0) return r1;
+              }
+              if (m && typeof m.yiji === 'function') {
+                var r2 = m.yiji();
+                if (Array.isArray(r2) && r2.length > 0) return r2;
+              }
+            } catch(_) {}
+          }
+          return [
+            {
+              title: "““””<b><font color='#33CC99'>聚阅√</font></b> · 小说聚合中心",
+              desc: "优质全本小说 · 正版源极速聚合",
+              url: "hiker://empty",
+              col_type: "text_center_1"
+            }
+          ];
+        };
+      }
 
       global.justTestSign = function() { return ''; };
       global.getPrivacyPasswordLen = function() { return 0; };
@@ -853,6 +981,13 @@ class HikerJsShims {
       window.refreshX5Desc = global.refreshX5Desc;
       window.sharePaste = global.sharePaste;
       window.log = global.log;
+      window.fetchAsync = global.fetchAsync;
+      window.requestAsync = global.requestAsync;
+      window.fetchCache = global.fetchCache;
+      window.getPrivateJS = global.getPrivateJS;
+      window.addListener = global.addListener;
+      window._listeners = global._listeners;
+      window.yiji = global.yiji;
 
     })(typeof globalThis !== 'undefined' ? globalThis : (typeof window !== 'undefined' ? window : this));
     ''';

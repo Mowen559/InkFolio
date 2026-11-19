@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 import '../network/http_client.dart';
 import '../network/hybrid_cookie_bridge.dart';
+import '../network/response_charset_decoder.dart';
 import 'hiker_network_bridge.dart';
 
 /// 纯 Dart 高性能海阔网络执行器 (零 curl 依赖 / Keep-Alive 连接复用 / 真并发 batchFetch)
@@ -40,6 +41,7 @@ class HikerHttpExecutor {
     String? fallbackUa,
     String? ruleTitle,
     String? preloadedCookie,
+    String? explicitCharset,
   }) async {
     final cleaned = HikerNetworkBridge.cleanHikerFetchRequest(
       rawUrl,
@@ -72,6 +74,7 @@ class HikerHttpExecutor {
         fallbackUa: fallbackUa,
         ruleTitle: ruleTitle,
         preloadedCookie: preloadedCookie,
+        explicitCharset: cleaned.charset,
       );
       if (result != null) return result;
     }
@@ -85,6 +88,7 @@ class HikerHttpExecutor {
     String? fallbackUa,
     String? ruleTitle,
     String? preloadedCookie,
+    String? explicitCharset,
   }) async {
     if (tasks.isEmpty) return const [];
     final results = List<String>.filled(tasks.length, '');
@@ -146,6 +150,7 @@ class HikerHttpExecutor {
     String? fallbackUa,
     String? ruleTitle,
     String? preloadedCookie,
+    String? explicitCharset,
   }) async {
     final uri = Uri.tryParse(url);
     if (uri == null) return null;
@@ -244,7 +249,11 @@ class HikerHttpExecutor {
 
       final bodyOut = toHex
           ? _bytesToHex(chunks)
-          : utf8.decode(chunks, allowMalformed: true);
+          : ResponseCharsetDecoder.decodeBytes(
+              chunks,
+              explicitCharset: explicitCharset,
+              contentType: resp.headers.value(HttpHeaders.contentTypeHeader),
+            );
 
       if (wantMeta) {
         return jsonEncode({

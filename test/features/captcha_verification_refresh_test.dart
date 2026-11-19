@@ -79,7 +79,9 @@ void main() {
             backRefreshArg = refresh;
           },
         );
-        await Future.delayed(const Duration(milliseconds: 100));
+        for (int i = 0; i < 20 && !onBackTriggered; i++) {
+          await Future.delayed(const Duration(milliseconds: 50));
+        }
       });
 
       expect(onBackTriggered, isTrue);

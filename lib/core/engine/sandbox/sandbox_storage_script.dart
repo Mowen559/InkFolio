@@ -185,6 +185,28 @@ class SandboxStorageScript {
       };
       global.exist = global.fileExist;
 
+      global.writeFileHex = function(filename, hex) {
+        if (!filename || !hex) return false;
+        var pathStr = String(filename).trim();
+        try {
+          var ok = sendMessage('__native_writeHexFile', JSON.stringify({ path: pathStr, hex: String(hex) }));
+          return ok === true || ok === 'true';
+        } catch (_) {
+          return false;
+        }
+      };
+      global.writeHexFile = global.writeFileHex;
+
+      global.copyFiles = function(src, dst) {
+        if (!src || !dst) return false;
+        try {
+          var ok = sendMessage('__native_copyFiles', JSON.stringify({ src: String(src).trim(), dst: String(dst).trim() }));
+          return ok === true || ok === 'true';
+        } catch (_) {
+          return false;
+        }
+      };
+
       // 严格遵循零内置代码铁律：config 初始化为纯净白盒对象，完全由外部规则通过 initConfig 注入
       global.config = global.config && typeof global.config === 'object' ? global.config : {};
       global.initConfig = function(obj) {

@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_spinkit/flutter_spinkit.dart';
 import 'package:flutter_staggered_grid_view/flutter_staggered_grid_view.dart';
 import '../../domain/models/rule.dart';
@@ -11,6 +12,7 @@ import '../../core/engine/hiker_ui_actions.dart';
 import '../../core/engine/episode_cluster.dart';
 import '../../core/router/hiker_action.dart';
 import '../../core/router/hiker_media_router.dart';
+import '../../core/router/hiker_page_flags.dart';
 import '../../core/device/device_profile.dart';
 import '../components/col_type_resolver.dart';
 import '../components/col_types/interactive_input_tile.dart';
@@ -68,12 +70,28 @@ class _SubpagePageState extends State<SubpagePage> {
 
   @override
   void dispose() {
+    final flags = HikerPageFlags.parse(_activeUrl);
+    if (flags.preferLandscape) {
+      SystemChrome.setPreferredOrientations([
+        DeviceOrientation.portraitUp,
+        DeviceOrientation.portraitDown,
+        DeviceOrientation.landscapeLeft,
+        DeviceOrientation.landscapeRight,
+      ]);
+    }
     _jsEngine?.dispose();
     super.dispose();
   }
 
   /// 提取并执行子页面脚本
   Future<void> _initSubpage() async {
+    final flags = HikerPageFlags.parse(_activeUrl);
+    if (flags.preferLandscape) {
+      SystemChrome.setPreferredOrientations([
+        DeviceOrientation.landscapeLeft,
+        DeviceOrientation.landscapeRight,
+      ]);
+    }
     setState(() {
       _isLoading = true;
       _errorMessage = null;
@@ -221,20 +239,24 @@ class _SubpagePageState extends State<SubpagePage> {
 
   @override
   Widget build(BuildContext context) {
+    final flags = HikerPageFlags.parse(_activeUrl);
     return Scaffold(
-      appBar: AppBar(
-        title: Text(
-          HikerRichText.getPlainText(_pageTitle),
-          style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 18),
-        ),
-        actions: [
-          IconButton(
-            icon: const Icon(Icons.refresh_rounded),
-            tooltip: '刷新子页面',
-            onPressed: _initSubpage,
-          ),
-        ],
-      ),
+      appBar: flags.hideAppBar
+          ? null
+          : AppBar(
+              title: Text(
+                HikerRichText.getPlainText(_pageTitle),
+                style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 18),
+              ),
+              actions: [
+                if (!flags.noRefresh)
+                  IconButton(
+                    icon: const Icon(Icons.refresh_rounded),
+                    tooltip: '刷新子页面',
+                    onPressed: _initSubpage,
+                  ),
+              ],
+            ),
       body: _buildBody(context),
     );
   }

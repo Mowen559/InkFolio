@@ -602,6 +602,7 @@ class HikerActionDispatcher {
           onUiAction: onUiAction,
           onForwardSubpage: onForwardSubpage,
           onForwardDetail: onForwardDetail,
+          onBack: onBack,
         );
       }
       return;
@@ -683,6 +684,7 @@ class HikerActionDispatcher {
       onUiAction: onUiAction,
       onForwardSubpage: onForwardSubpage,
       onForwardDetail: onForwardDetail,
+      onBack: onBack,
     );
   }
 
