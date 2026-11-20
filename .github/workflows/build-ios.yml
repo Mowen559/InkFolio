@@ -35,9 +35,7 @@ jobs:
       - name: Install Dependencies
         run: |
           flutter pub get
-          cd ios
-          pod install
-          cd ..
+          flutter build ios --config-only --no-codesign
 
       - name: Build iOS App (Release, No Codesign)
         run: flutter build ios --release --no-codesign
