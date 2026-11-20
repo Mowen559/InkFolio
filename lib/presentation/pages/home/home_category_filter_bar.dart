@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 import '../../components/filter_bar.dart';
-import '../../../core/device/device_profile.dart';
 
 /// 主页多维分类与全局检索条 (HomeCategoryFilterBar)
 ///
@@ -46,9 +45,6 @@ class HomeCategoryFilterBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final isDark = theme.brightness == Brightness.dark;
-
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,

@@ -42,6 +42,13 @@ class AppTheme {
       brightness: Brightness.light,
       colorScheme: colorScheme,
       scaffoldBackgroundColor: lightScaffoldBg,
+      fontFamilyFallback: const [
+        'Microsoft YaHei',
+        'PingFang SC',
+        'Segoe UI Symbol',
+        'Segoe UI Emoji',
+        'Noto Sans CJK SC',
+      ],
       
       // 顶部导航栏主题
       appBarTheme: const AppBarTheme(
@@ -186,6 +193,13 @@ class AppTheme {
       brightness: Brightness.dark,
       colorScheme: colorScheme,
       scaffoldBackgroundColor: darkScaffoldBg,
+      fontFamilyFallback: const [
+        'Microsoft YaHei',
+        'PingFang SC',
+        'Segoe UI Symbol',
+        'Segoe UI Emoji',
+        'Noto Sans CJK SC',
+      ],
 
       // 顶部导航栏主题
       appBarTheme: const AppBarTheme(

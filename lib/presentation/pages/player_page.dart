@@ -62,6 +62,7 @@ class _PlayerPageState extends State<PlayerPage> {
   late final Player _player;
   late final VideoController _controller;
   bool _isInitialized = false;
+  bool _hasRenderedFirstFrame = false;
 
   // 断点续播与进度同步守护锁 (规范 6.3: 规避未加载就绪提前跳转与 0 秒历史冲刷覆写)
   Duration? _pendingResumePosition;
@@ -78,6 +79,25 @@ class _PlayerPageState extends State<PlayerPage> {
     _pendingResumePosition = null;
     _firstShortDurationAt = null;
     _resumePendingStartedAt = null;
+    _checkFirstFrameRendered();
+  }
+
+  void _checkFirstFrameRendered([Duration? currentEnginePos]) {
+    if (_hasRenderedFirstFrame || !mounted) return;
+    if (_playbackError != null) {
+      setState(() => _hasRenderedFirstFrame = true);
+      return;
+    }
+    if (_isResumePending) return;
+
+    final pos = currentEnginePos ?? _position;
+    final w = _player.state.width ?? 0;
+
+    if ((w > 0 && pos > Duration.zero) ||
+        pos.inSeconds > 0 ||
+        (_isPlaying && _duration > Duration.zero && !_isBuffering)) {
+      setState(() => _hasRenderedFirstFrame = true);
+    }
   }
 
   // 控制栏显示与锁屏状态
@@ -149,6 +169,7 @@ class _PlayerPageState extends State<PlayerPage> {
 
   final FocusNode _keyboardFocusNode = FocusNode();
   bool _focusOnControls = false;
+  final FocusNode _progressBarFocusNode = FocusNode();
   final FocusNode _playPauseFocusNode = FocusNode();
   final FocusNode _episodesFocusNode = FocusNode();
   final FocusNode _speedFocusNode = FocusNode();
@@ -348,6 +369,7 @@ class _PlayerPageState extends State<PlayerPage> {
           }
           setState(() => _position = pos);
           _checkAndApplyResumeIfReady(pos);
+          _checkFirstFrameRendered(pos);
           if (!_isResumePending && (pos.inSeconds - lastSavedSec).abs() >= 5 && _duration.inSeconds > 0) {
             lastSavedSec = pos.inSeconds;
             _recordHistoryQuietly();
@@ -373,7 +395,18 @@ class _PlayerPageState extends State<PlayerPage> {
 
     _subscriptions.add(
       _player.stream.buffering.listen((buffering) {
-        if (mounted) setState(() => _isBuffering = buffering);
+        if (mounted) {
+          setState(() => _isBuffering = buffering);
+          _checkFirstFrameRendered();
+        }
+      }),
+    );
+
+    _subscriptions.add(
+      _player.stream.width.listen((width) {
+        if (mounted && width != null && width > 0) {
+          _checkFirstFrameRendered();
+        }
       }),
     );
 
@@ -412,6 +445,7 @@ class _PlayerPageState extends State<PlayerPage> {
             setState(() {
               _isBuffering = false;
               _isInitialized = true;
+              _hasRenderedFirstFrame = true;
               _playbackError = _formatPlaybackError(err.toString(), _resolvedPlayUrl);
             });
           }
@@ -428,6 +462,7 @@ class _PlayerPageState extends State<PlayerPage> {
             _isPlaying = playing;
             if (playing) _playbackError = null;
           });
+          _checkFirstFrameRendered();
           if (!playing) {
             _hideControlsTimer?.cancel();
           } else if (_showControls) {
@@ -824,8 +859,9 @@ class _PlayerPageState extends State<PlayerPage> {
   KeyEventResult _handleControlBarKeyEvent(FocusNode node, KeyEvent event) {
     if (event is! KeyDownEvent) return KeyEventResult.ignored;
     if (event.logicalKey == LogicalKeyboardKey.arrowUp) {
-      _unfocusControls();
-      setState(() => _showControls = false);
+      // 遥控器核心导航：底栏按钮向上导航进入播放进度条
+      _progressBarFocusNode.requestFocus();
+      _startHideTimer(const Duration(seconds: 8));
       return KeyEventResult.handled;
     }
     if (event.logicalKey == LogicalKeyboardKey.arrowDown) {
@@ -833,6 +869,61 @@ class _PlayerPageState extends State<PlayerPage> {
       _startHideTimer(const Duration(seconds: 8));
       return KeyEventResult.handled;
     }
+    _startHideTimer(const Duration(seconds: 8));
+    return KeyEventResult.ignored;
+  }
+
+  KeyEventResult _handleProgressBarKeyEvent(FocusNode node, KeyEvent event) {
+    if (event is! KeyDownEvent) return KeyEventResult.ignored;
+    final key = event.logicalKey;
+
+    if (key == LogicalKeyboardKey.arrowUp) {
+      _unfocusControls();
+      setState(() => _showControls = false);
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.arrowDown) {
+      _playPauseFocusNode.requestFocus();
+      _startHideTimer(const Duration(seconds: 8));
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.arrowLeft || key == LogicalKeyboardKey.mediaRewind) {
+      _clearResumeGuard();
+      final target = _position - const Duration(seconds: 10);
+      final clamped = target < Duration.zero ? Duration.zero : target;
+      _player.seek(clamped);
+      _showOsd(
+        text: '${_formatDuration(clamped)} / ${_formatDuration(_duration)}',
+        icon: Icons.fast_rewind,
+      );
+      _startHideTimer(const Duration(seconds: 8));
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.arrowRight || key == LogicalKeyboardKey.mediaFastForward) {
+      _clearResumeGuard();
+      final target = _position + const Duration(seconds: 10);
+      final clamped = target > _duration ? _duration : target;
+      _player.seek(clamped);
+      _showOsd(
+        text: '${_formatDuration(clamped)} / ${_formatDuration(_duration)}',
+        icon: Icons.fast_forward,
+      );
+      _startHideTimer(const Duration(seconds: 8));
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.select ||
+        key == LogicalKeyboardKey.enter ||
+        key == LogicalKeyboardKey.numpadEnter ||
+        key == LogicalKeyboardKey.space) {
+      _player.playOrPause();
+      _showOsd(
+        text: _isPlaying ? '暂停' : '播放',
+        icon: _isPlaying ? Icons.pause : Icons.play_arrow,
+      );
+      _startHideTimer(const Duration(seconds: 8));
+      return KeyEventResult.handled;
+    }
+
     _startHideTimer(const Duration(seconds: 8));
     return KeyEventResult.ignored;
   }
@@ -1556,6 +1647,7 @@ class _PlayerPageState extends State<PlayerPage> {
     setState(() {
       _playbackError = null;
       _isBuffering = true;
+      _hasRenderedFirstFrame = false;
     });
 
     // 优先尝试重新求值 @lazyRule 获取全新可用直链 (避免重试原已失效的过期链接)
@@ -1590,6 +1682,7 @@ class _PlayerPageState extends State<PlayerPage> {
       _isResumePending = false;
       _hasAppliedResume = false;
       _firstShortDurationAt = null;
+      _hasRenderedFirstFrame = false;
     });
 
     _showOsd(text: '正在切换: ${ep['title'] ?? '第${index + 1}集'}');
@@ -1854,6 +1947,7 @@ class _PlayerPageState extends State<PlayerPage> {
     }
     _subscriptions.clear();
     _keyboardFocusNode.dispose();
+    _progressBarFocusNode.dispose();
     _playPauseFocusNode.dispose();
     _episodesFocusNode.dispose();
     _speedFocusNode.dispose();
@@ -2185,15 +2279,24 @@ class _PlayerPageState extends State<PlayerPage> {
           child: Stack(
             fit: StackFit.expand,
             children: [
-              // 1. 核心视频渲染图层 (禁用 media_kit 默认红条控件，完全由自定义控栏接管)
+              // 1. 核心视频渲染图层 (始终挂载 Video 渲染控件以准备原生纹理，禁用 media_kit 默认红条控件)
               Center(
-                child: _isInitialized
-                    ? Video(
-                        controller: _controller,
-                        fit: _fitMode,
-                        controls: NoVideoControls,
-                      )
-                    : _buildLoadingStage(),
+                child: Video(
+                  controller: _controller,
+                  fit: _fitMode,
+                  controls: NoVideoControls,
+                ),
+              ),
+
+              // 1.5 全链路起播首帧与断点对齐加载遮罩 (平滑淡出，彻底消除底层原生纹理初期的黑屏与跳变)
+              IgnorePointer(
+                ignoring: _hasRenderedFirstFrame,
+                child: AnimatedOpacity(
+                  opacity: _hasRenderedFirstFrame ? 0.0 : 1.0,
+                  duration: const Duration(milliseconds: 280),
+                  curve: Curves.easeOut,
+                  child: _buildLoadingStage(),
+                ),
               ),
 
               // 2. 弹幕悬浮轨道图层 (60fps 轨道式渲染)
@@ -2214,8 +2317,8 @@ class _PlayerPageState extends State<PlayerPage> {
                 ),
               ),
 
-              // 3.5 缓冲中提示指示器
-              if (_isInitialized && _isBuffering && _playbackError == null)
+              // 3.5 缓冲中提示指示器 (仅在首帧渲染后中途缓冲时展示，不与前置全屏加载动画重叠)
+              if (_isInitialized && _isBuffering && _playbackError == null && _hasRenderedFirstFrame)
                 Center(
                   child: Container(
                     padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
@@ -2696,67 +2799,104 @@ class _PlayerPageState extends State<PlayerPage> {
                       child: Column(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          Row(
-                            children: [
-                              Text(
-                                _formatDuration(_position),
-                                style: TextStyle(
-                                  color: Colors.white70,
-                                  fontSize: isSmallScreen ? 11.5 : 13,
+                          TvFocusable(
+                            focusNode: _progressBarFocusNode,
+                            onCustomKeyEvent: _handleProgressBarKeyEvent,
+                            borderRadius: BorderRadius.circular(10),
+                            scaleMultiplier: 1.0,
+                            onTap: () {
+                              _player.playOrPause();
+                              _startHideTimer();
+                            },
+                            builder: (context, isFocused) {
+                              return Container(
+                                decoration: BoxDecoration(
+                                  borderRadius: BorderRadius.circular(10),
+                                  border: Border.all(
+                                    color: isFocused
+                                        ? Theme.of(context).colorScheme.primary.withOpacity(0.85)
+                                        : Colors.transparent,
+                                    width: 1.5,
+                                  ),
+                                  color: isFocused ? Colors.white.withOpacity(0.08) : Colors.transparent,
                                 ),
-                              ),
-                              Expanded(
-                                child: Stack(
-                                  alignment: Alignment.center,
+                                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                child: Row(
                                   children: [
-                                    if (_danmakuList.isNotEmpty && _duration.inSeconds > 0)
-                                      Padding(
-                                        padding: const EdgeInsets.symmetric(horizontal: 14),
-                                        child: DanmakuHeatmap(
-                                          danmakuList: _danmakuList,
-                                          duration: _duration,
-                                          height: isSmallScreen ? 18 : 22,
-                                          waveColor: Theme.of(context).colorScheme.primary.withOpacity(0.45),
-                                        ),
+                                    Text(
+                                      _formatDuration(_position),
+                                      style: TextStyle(
+                                        color: isFocused ? Colors.white : Colors.white70,
+                                        fontWeight: isFocused ? FontWeight.bold : FontWeight.normal,
+                                        fontSize: isSmallScreen ? 11.5 : 13,
                                       ),
-                                    SliderTheme(
-                                      data: SliderTheme.of(context).copyWith(
-                                        thumbShape: RoundSliderThumbShape(enabledThumbRadius: isSmallScreen ? 5 : 6),
-                                        overlayShape: RoundSliderOverlayShape(overlayRadius: isSmallScreen ? 10 : 12),
-                                        activeTrackColor: Theme.of(context).colorScheme.primary,
-                                        secondaryActiveTrackColor: Colors.white54,
-                                        inactiveTrackColor: Colors.white24,
-                                        thumbColor: Colors.white,
+                                    ),
+                                    Expanded(
+                                      child: Stack(
+                                        alignment: Alignment.center,
+                                        children: [
+                                          if (_danmakuList.isNotEmpty && _duration.inSeconds > 0)
+                                            Padding(
+                                              padding: const EdgeInsets.symmetric(horizontal: 14),
+                                              child: DanmakuHeatmap(
+                                                danmakuList: _danmakuList,
+                                                duration: _duration,
+                                                height: isSmallScreen ? 18 : 22,
+                                                waveColor: Theme.of(context).colorScheme.primary.withOpacity(0.45),
+                                              ),
+                                            ),
+                                          SliderTheme(
+                                            data: SliderTheme.of(context).copyWith(
+                                              trackHeight: isFocused ? 5.0 : 3.0,
+                                              thumbShape: RoundSliderThumbShape(
+                                                enabledThumbRadius: isFocused
+                                                    ? (isSmallScreen ? 8 : 10)
+                                                    : (isSmallScreen ? 5 : 6),
+                                              ),
+                                              overlayShape: RoundSliderOverlayShape(
+                                                overlayRadius: isFocused ? 18 : (isSmallScreen ? 10 : 12),
+                                              ),
+                                              activeTrackColor: Theme.of(context).colorScheme.primary,
+                                              secondaryActiveTrackColor: Colors.white54,
+                                              inactiveTrackColor: Colors.white24,
+                                              thumbColor: Colors.white,
+                                              overlayColor: isFocused
+                                                  ? Theme.of(context).colorScheme.primary.withOpacity(0.35)
+                                                  : Colors.transparent,
+                                            ),
+                                            child: Slider(
+                                              value: _position.inSeconds.clamp(0, _duration.inSeconds).toDouble(),
+                                              secondaryTrackValue: _duration.inSeconds > 0
+                                                  ? _bufferPosition.inSeconds.clamp(0, _duration.inSeconds).toDouble()
+                                                  : 0.0,
+                                              max: _duration.inSeconds > 0 ? _duration.inSeconds.toDouble() : 1.0,
+                                              onChangeStart: (_) {
+                                                _hideControlsTimer?.cancel();
+                                              },
+                                              onChangeEnd: (_) {
+                                                _startHideTimer();
+                                              },
+                                              onChanged: (val) {
+                                                _clearResumeGuard();
+                                                _player.seek(Duration(seconds: val.toInt()));
+                                              },
+                                            ),
+                                          ),
+                                        ],
                                       ),
-                                      child: Slider(
-                                        value: _position.inSeconds.clamp(0, _duration.inSeconds).toDouble(),
-                                        secondaryTrackValue: _duration.inSeconds > 0
-                                            ? _bufferPosition.inSeconds.clamp(0, _duration.inSeconds).toDouble()
-                                            : 0.0,
-                                        max: _duration.inSeconds > 0 ? _duration.inSeconds.toDouble() : 1.0,
-                                        onChangeStart: (_) {
-                                          _hideControlsTimer?.cancel();
-                                        },
-                                        onChangeEnd: (_) {
-                                          _startHideTimer();
-                                        },
-                                        onChanged: (val) {
-                                          _clearResumeGuard();
-                                          _player.seek(Duration(seconds: val.toInt()));
-                                        },
+                                    ),
+                                    Text(
+                                      _formatDuration(_duration),
+                                      style: TextStyle(
+                                        color: isFocused ? Colors.white : Colors.white70,
+                                        fontWeight: isFocused ? FontWeight.bold : FontWeight.normal,
+                                        fontSize: isSmallScreen ? 11.5 : 13,
                                       ),
                                     ),
                                   ],
                                 ),
-                              ),
-                              Text(
-                                _formatDuration(_duration),
-                                style: TextStyle(
-                                  color: Colors.white70,
-                                  fontSize: isSmallScreen ? 11.5 : 13,
-                                ),
-                              ),
-                            ],
+                              );
+                            },
                           ),
                           if (isSmallScreen) ...[
                             // 小屏幕/竖屏自适应控制行 (避免 Expanded 僵硬挤压导致 RenderFlex 溢出)

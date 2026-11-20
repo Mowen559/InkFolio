@@ -89,7 +89,7 @@ void main() {
                       onVarChanged: (_, __) {},
                       onRefresh: () {},
                       onPlayVideo: (_, __) {},
-                      onForwardSubpage: (it, path, targetUrl, {inlineRule}) {
+                      onForwardSubpage: (it, path, targetUrl, {inlineRule}) async {
                         forwardedSubpage = true;
                         forwardedSubpagePath = path;
                       },
@@ -103,7 +103,7 @@ void main() {
                       onVarChanged: (_, __) {},
                       onRefresh: () {},
                       onPlayVideo: (_, __) {},
-                      onForwardDetail: (it, targetUrl, {inlineRule}) {
+                      onForwardDetail: (it, targetUrl, {inlineRule}) async {
                         forwardedDetail = true;
                         forwardedDetailUrl = targetUrl;
                       },

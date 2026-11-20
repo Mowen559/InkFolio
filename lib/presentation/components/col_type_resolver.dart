@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
+import 'package:flutter/gestures.dart' show PointerScrollEvent;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:flutter_staggered_grid_view/flutter_staggered_grid_view.dart';
@@ -367,6 +368,7 @@ class ColTypeResolver {
   }
 
   // =========================================================================
+  // =========================================================================
   // --- 1. 横向平滑滚动胶囊组 (scroll_button 聚合) ---
   // =========================================================================
   static Widget _buildScrollButtonGroup(
@@ -374,162 +376,9 @@ class ColTypeResolver {
     List<RuleItem> group,
     void Function(RuleItem item) onItemTap,
   ) {
-    final theme = Theme.of(context);
-    final isDark = theme.brightness == Brightness.dark;
-
-    return Container(
-      width: double.infinity,
-      margin: const EdgeInsets.symmetric(vertical: 4),
-      height: 40,
-      child: ListView.separated(
-        scrollDirection: Axis.horizontal,
-        physics: const BouncingScrollPhysics(),
-        padding: const EdgeInsets.symmetric(horizontal: 4),
-        itemCount: group.length,
-        separatorBuilder: (_, __) => const SizedBox(width: 8),
-        itemBuilder: (ctx, idx) {
-          final it = group[idx];
-          final rawTitle = HikerRichText.getPlainText(it.title).trim();
-          final bool hasOriginalCheck = it.title.contains('✓') || it.title.contains('✔');
-          final bool isTagOnly = (rawTitle == '线路' || rawTitle == '选集') && (it.url == null || it.url == 'hiker://empty');
-
-          // 1. 优先解析规则自定义背景色与前景色
-          final customBg = HikerRichText.parseColor(
-            (it.extra['backgroundColor'] ?? it.extra['bgColor'])?.toString(),
-          );
-          final customTextColor = HikerRichText.parseColor(
-            (it.extra['textColor'] ?? it.extra['color'])?.toString(),
-          );
-
-          // 2. 状态判定：海阔规范中，#4CAF50 / #22D59C 等绿意代表激活/当前选中项；#E91E63 等代表未选中项
-          final int? bgArgb = customBg?.value;
-          final bool isGreenActive = bgArgb != null &&
-              (bgArgb == 0xFF4CAF50 ||
-                  bgArgb == 0xFF22D59C ||
-                  bgArgb == 0xFF00C853 ||
-                  bgArgb == 0xFF43A047 ||
-                  (customBg!.green > 140 && customBg.red < 110 && customBg.blue < 130));
-
-          final bool isSelected = !isTagOnly && (it.extra['isSelected'] == true ||
-              hasOriginalCheck ||
-              isGreenActive ||
-              (customBg == null && HikerRichText.isHighlighted(it.title)));
-
-          // 3. 颜色映射计算
-          final Color btnBgColor;
-          final Color borderColor;
-          final Color textColor;
-          List<BoxShadow>? shadows;
-
-          if (isTagOnly) {
-            // 纯前缀分组标签（如“线路”、“选集”）：精致弱化徽章，不抢占焦点
-            btnBgColor = theme.colorScheme.primary.withOpacity(isDark ? 0.20 : 0.10);
-            borderColor = theme.colorScheme.primary.withOpacity(isDark ? 0.40 : 0.25);
-            textColor = theme.colorScheme.primary;
-          } else if (isSelected) {
-            btnBgColor = (customBg != null && bgArgb != 0xFFE91E63)
-                ? customBg
-                : theme.colorScheme.primary;
-            borderColor = btnBgColor;
-            // 选中态文字颜色：优先遵循显式声明，否则基于背景明度智能反色，彻底杜绝浅底白字！
-            textColor = customTextColor ?? _getContrastingTextColor(
-              backgroundColor: btnBgColor,
-              isDark: isDark,
-              preferredDarkText: const Color(0xFF0F172A),
-              preferredLightText: Colors.white,
-            );
-            shadows = [
-              BoxShadow(
-                color: btnBgColor.withOpacity(isDark ? 0.40 : 0.28),
-                blurRadius: 8,
-                offset: const Offset(0, 2),
-              ),
-            ];
-          } else {
-            // 未选中项处理：
-            // 判断规则自定义背景色是否偏浅无边界（如 #ffffff、#fafafa、#f5f5f5 等）
-            final bool isCustomBgTooLight = customBg != null && customBg.computeLuminance() > 0.85;
-
-            if (customBg != null && !isCustomBgTooLight) {
-              // 规则显式指定了具有特征色的非极浅背景（如柔和蓝/粉/深灰等）
-              btnBgColor = customBg.withOpacity(isDark ? 0.22 : 0.12);
-              borderColor = customBg.withOpacity(isDark ? 0.45 : 0.35);
-              textColor = customTextColor ?? (isDark
-                  ? Colors.white.withOpacity(0.9)
-                  : (customBg.computeLuminance() < 0.4 ? customBg : const Color(0xFF334155)));
-            } else {
-              // 默认未选中胶囊状态：高阶物理质感胶囊，具备清晰边界与对比度，杜绝融入白底
-              btnBgColor = isDark
-                  ? const Color(0xFF1E293B) // Slate 800
-                  : const Color(0xFFF1F5F9); // Slate 100
-              borderColor = isDark
-                  ? const Color(0xFF334155) // Slate 700
-                  : const Color(0xFFE2E8F0); // Slate 200
-              textColor = customTextColor ?? (isDark
-                  ? const Color(0xFFCBD5E1) // Slate 300
-                  : const Color(0xFF334155)); // Slate 700 (高对比度深色，对比白底 > 7:1)
-            }
-          }
-
-          final bool isSortBtn = rawTitle.contains('正序') || rawTitle.contains('倒序');
-
-          return TvFocusable(
-            onTap: isTagOnly ? () {} : () => onItemTap(it),
-            borderRadius: BorderRadius.circular(20),
-            scaleMultiplier: isTagOnly ? 1.0 : 1.05,
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-              alignment: Alignment.center,
-              decoration: BoxDecoration(
-                color: btnBgColor,
-                borderRadius: BorderRadius.circular(20),
-                border: Border.all(
-                  color: borderColor,
-                  width: isSelected ? 1.5 : 0.8,
-                ),
-                boxShadow: shadows,
-              ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  if (isTagOnly) ...[
-                    Icon(
-                      rawTitle == '线路' ? Icons.alt_route_rounded : Icons.view_list_rounded,
-                      size: 14,
-                      color: textColor,
-                    ),
-                    const SizedBox(width: 4),
-                  ] else if (isSortBtn) ...[
-                    Icon(
-                      Icons.sort_rounded,
-                      size: 14,
-                      color: textColor,
-                    ),
-                    const SizedBox(width: 4),
-                  ] else if (hasOriginalCheck) ...[
-                    Icon(
-                      Icons.check_rounded,
-                      size: 14,
-                      color: textColor,
-                    ),
-                    const SizedBox(width: 4),
-                  ],
-                  Text(
-                    rawTitle.replaceAll(RegExp(r'^[✓✔]\s*'), ''),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: 12.5,
-                      fontWeight: (isSelected || isTagOnly) ? FontWeight.bold : FontWeight.w500,
-                      color: textColor,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          );
-        },
-      ),
+    return _ScrollButtonGroupWidget(
+      group: group,
+      onItemTap: onItemTap,
     );
   }
 
@@ -2749,6 +2598,232 @@ class _InteractiveInputWidgetState extends State<_InteractiveInputWidget> {
               ),
             ),
         ],
+      ),
+    );
+  }
+}
+
+/// 横向平滑滚动分类/线路胶囊栏：
+/// 1. 自动转换鼠标垂直滚轮事件为横向位移，彻底解决 Windows/桌面端鼠标滚轮无法横向滚动的问题；
+/// 2. 注入全局/局部鼠标拖拽行为 (PointerDeviceKind.mouse)；
+/// 3. 注入 CJK 字体 Fallback，杜绝 Windows 缺失字体导致带圈数字 (①②③) 和特殊圆点变问号或乱码。
+class _ScrollButtonGroupWidget extends StatefulWidget {
+  final List<RuleItem> group;
+  final void Function(RuleItem item) onItemTap;
+
+  const _ScrollButtonGroupWidget({
+    required this.group,
+    required this.onItemTap,
+  });
+
+  @override
+  State<_ScrollButtonGroupWidget> createState() => _ScrollButtonGroupWidgetState();
+}
+
+class _ScrollButtonGroupWidgetState extends State<_ScrollButtonGroupWidget> {
+  late final ScrollController _controller;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = ScrollController();
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+
+    return Container(
+      width: double.infinity,
+      margin: const EdgeInsets.symmetric(vertical: 4),
+      height: 40,
+      child: Listener(
+        onPointerSignal: (pointerSignal) {
+          if (pointerSignal is PointerScrollEvent && pointerSignal.scrollDelta.dy != 0) {
+            if (_controller.hasClients) {
+              final target = (_controller.offset + pointerSignal.scrollDelta.dy)
+                  .clamp(0.0, _controller.position.maxScrollExtent);
+              _controller.jumpTo(target);
+            }
+          }
+        },
+        child: ScrollConfiguration(
+          behavior: ScrollConfiguration.of(context).copyWith(
+            dragDevices: {
+              ui.PointerDeviceKind.touch,
+              ui.PointerDeviceKind.mouse,
+              ui.PointerDeviceKind.trackpad,
+              ui.PointerDeviceKind.stylus,
+            },
+          ),
+          child: ListView.separated(
+            controller: _controller,
+            scrollDirection: Axis.horizontal,
+            physics: const BouncingScrollPhysics(),
+            padding: const EdgeInsets.symmetric(horizontal: 4),
+            itemCount: widget.group.length,
+            separatorBuilder: (_, __) => const SizedBox(width: 8),
+            itemBuilder: (ctx, idx) {
+              final it = widget.group[idx];
+              final rawTitle = HikerRichText.getPlainText(it.title).trim();
+              final bool hasOriginalCheck = it.title.contains('✓') || it.title.contains('✔');
+              final bool isTagOnly = (rawTitle == '线路' || rawTitle == '选集') &&
+                  (it.url == null || it.url == 'hiker://empty');
+
+              final customBg = HikerRichText.parseColor(
+                (it.extra['backgroundColor'] ?? it.extra['bgColor'])?.toString(),
+              );
+              final customTextColor = HikerRichText.parseColor(
+                (it.extra['textColor'] ?? it.extra['color'])?.toString(),
+              );
+
+              final int? bgArgb = customBg?.value;
+              final bool isGreenActive = bgArgb != null &&
+                  (bgArgb == 0xFF4CAF50 ||
+                      bgArgb == 0xFF22D59C ||
+                      bgArgb == 0xFF00C853 ||
+                      bgArgb == 0xFF43A047 ||
+                      (customBg!.green > 140 && customBg.red < 110 && customBg.blue < 130));
+
+              final bool isSelected = !isTagOnly &&
+                  (it.extra['isSelected'] == true ||
+                      hasOriginalCheck ||
+                      isGreenActive ||
+                      (customBg == null && HikerRichText.isHighlighted(it.title)));
+
+              final Color btnBgColor;
+              final Color borderColor;
+              final Color textColor;
+              List<BoxShadow>? shadows;
+
+              if (isTagOnly) {
+                btnBgColor = theme.colorScheme.primary.withOpacity(isDark ? 0.20 : 0.10);
+                borderColor = theme.colorScheme.primary.withOpacity(isDark ? 0.40 : 0.25);
+                textColor = theme.colorScheme.primary;
+              } else if (isSelected) {
+                btnBgColor = (customBg != null && bgArgb != 0xFFE91E63)
+                    ? customBg
+                    : theme.colorScheme.primary;
+                borderColor = btnBgColor;
+                textColor = customTextColor ??
+                    ColTypeResolver._getContrastingTextColor(
+                      backgroundColor: btnBgColor,
+                      isDark: isDark,
+                      preferredDarkText: const Color(0xFF0F172A),
+                      preferredLightText: Colors.white,
+                    );
+                shadows = [
+                  BoxShadow(
+                    color: btnBgColor.withOpacity(isDark ? 0.40 : 0.28),
+                    blurRadius: 8,
+                    offset: const Offset(0, 2),
+                  ),
+                ];
+              } else {
+                final bool isCustomBgTooLight =
+                    customBg != null && customBg.computeLuminance() > 0.85;
+
+                if (customBg != null && !isCustomBgTooLight) {
+                  btnBgColor = customBg.withOpacity(isDark ? 0.22 : 0.12);
+                  borderColor = customBg.withOpacity(isDark ? 0.45 : 0.35);
+                  textColor = customTextColor ??
+                      (isDark
+                          ? Colors.white.withOpacity(0.9)
+                          : (customBg.computeLuminance() < 0.4
+                              ? customBg
+                              : const Color(0xFF334155)));
+                } else {
+                  btnBgColor = isDark
+                      ? const Color(0xFF1E293B)
+                      : const Color(0xFFF1F5F9);
+                  borderColor = isDark
+                      ? const Color(0xFF334155)
+                      : const Color(0xFFE2E8F0);
+                  textColor = customTextColor ??
+                      (isDark
+                          ? const Color(0xFFCBD5E1)
+                          : const Color(0xFF334155));
+                }
+              }
+
+              final bool isSortBtn = rawTitle.contains('正序') || rawTitle.contains('倒序');
+
+              return TvFocusable(
+                onTap: isTagOnly ? () {} : () => widget.onItemTap(it),
+                borderRadius: BorderRadius.circular(20),
+                scaleMultiplier: isTagOnly ? 1.0 : 1.05,
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    color: btnBgColor,
+                    borderRadius: BorderRadius.circular(20),
+                    border: Border.all(
+                      color: borderColor,
+                      width: isSelected ? 1.5 : 0.8,
+                    ),
+                    boxShadow: shadows,
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (isTagOnly) ...[
+                        Icon(
+                          rawTitle == '线路'
+                              ? Icons.alt_route_rounded
+                              : Icons.view_list_rounded,
+                          size: 14,
+                          color: textColor,
+                        ),
+                        const SizedBox(width: 4),
+                      ] else if (isSortBtn) ...[
+                        Icon(
+                          Icons.sort_rounded,
+                          size: 14,
+                          color: textColor,
+                        ),
+                        const SizedBox(width: 4),
+                      ] else if (hasOriginalCheck) ...[
+                        Icon(
+                          Icons.check_rounded,
+                          size: 14,
+                          color: textColor,
+                        ),
+                        const SizedBox(width: 4),
+                      ],
+                      Text(
+                        rawTitle.replaceAll(RegExp(r'^[✓✔]\s*'), ''),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: (isSelected || isTagOnly)
+                              ? FontWeight.bold
+                              : FontWeight.w500,
+                          color: textColor,
+                          fontFamilyFallback: const [
+                            'Microsoft YaHei',
+                            'PingFang SC',
+                            'Segoe UI Symbol',
+                            'Segoe UI Emoji',
+                            'Noto Sans CJK SC',
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            },
+          ),
+        ),
       ),
     );
   }

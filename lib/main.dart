@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:ui' show PointerDeviceKind;
 import 'package:flutter/material.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:path/path.dart' as p;
@@ -11,7 +12,6 @@ import 'core/network/hybrid_cookie_bridge.dart';
 import 'core/sync/sync_manager.dart';
 import 'core/auth/cloud_auth_service.dart';
 import 'core/device/device_profile.dart';
-import 'core/audio/audio_service.dart';
 import 'core/player/dlna_dmr_service.dart';
 import 'core/player/video_pip_manager.dart';
 import 'presentation/theme/app_theme.dart';
@@ -148,6 +148,19 @@ void _initServicesAsync() async {
   }
 }
 
+/// 全局滚动行为：桌面端 (Windows/macOS/Linux) 与 Web 端全面激活鼠标左键平滑拖拽滚动 (Drag-to-Scroll)
+class AppScrollBehavior extends MaterialScrollBehavior {
+  const AppScrollBehavior();
+
+  @override
+  Set<PointerDeviceKind> get dragDevices => {
+        PointerDeviceKind.touch,
+        PointerDeviceKind.mouse,
+        PointerDeviceKind.trackpad,
+        PointerDeviceKind.stylus,
+      };
+}
+
 class DeepCloudMobileApp extends StatelessWidget {
   const DeepCloudMobileApp({super.key});
 
@@ -157,6 +170,7 @@ class DeepCloudMobileApp extends StatelessWidget {
       navigatorKey: rootNavigatorKey,
       title: '墨海云笈',
       debugShowCheckedModeBanner: false,
+      scrollBehavior: const AppScrollBehavior(),
       themeMode: ThemeMode.system,
       theme: AppTheme.lightTheme,
       darkTheme: AppTheme.darkTheme,

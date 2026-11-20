@@ -988,6 +988,19 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
         });
       }
     };
+    engine.onInitialResult = (initialItems) {
+      if (mounted && _pageStack.isNotEmpty && _pageStack.last.sessionId == subpageFrame.sessionId) {
+        setState(() {
+          _pageStack[_pageStack.length - 1] = _pageStack.last.copyWith(
+            items: initialItems,
+            isLoading: initialItems.isEmpty,
+          );
+          if (initialItems.isNotEmpty) {
+            _isLoading = false;
+          }
+        });
+      }
+    };
     engine.onRefresh = () {
       if (mounted && _pageStack.isNotEmpty && _pageStack.last.sessionId == subpageFrame.sessionId) {
         _refreshSubpageFrame(_pageStack.last);
@@ -1045,9 +1058,11 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
 
       final resultItems = await engine.executeCode(code);
       if (mounted && _pageStack.isNotEmpty && _pageStack.last.sessionId == subpageFrame.sessionId) {
+        final currentItems = _pageStack.last.items;
+        final finalItems = currentItems.isNotEmpty ? currentItems : resultItems;
         setState(() {
           _pageStack[_pageStack.length - 1] = _pageStack.last.copyWith(
-            items: resultItems,
+            items: finalItems,
             pageParams: engine.pageParams,
             isLoading: false,
           );
@@ -1117,6 +1132,19 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
       if (mounted && _pageStack.isNotEmpty && _pageStack.last.sessionId == detailFrame.sessionId) {
         setState(() {
           _pageStack[_pageStack.length - 1] = _pageStack.last.copyWith(pageTitle: newTitle);
+        });
+      }
+    };
+    engine.onInitialResult = (initialItems) {
+      if (mounted && _pageStack.isNotEmpty && _pageStack.last.sessionId == detailFrame.sessionId) {
+        setState(() {
+          _pageStack[_pageStack.length - 1] = _pageStack.last.copyWith(
+            items: initialItems,
+            isLoading: initialItems.isEmpty,
+          );
+          if (initialItems.isNotEmpty) {
+            _isLoading = false;
+          }
         });
       }
     };
@@ -1190,9 +1218,11 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
 
       final resultItems = await engine.executeCode(code);
       if (mounted && _pageStack.isNotEmpty && _pageStack.last.sessionId == detailFrame.sessionId) {
+        final currentItems = _pageStack.last.items;
+        final finalItems = currentItems.isNotEmpty ? currentItems : resultItems;
         setState(() {
           _pageStack[_pageStack.length - 1] = _pageStack.last.copyWith(
-            items: resultItems,
+            items: finalItems,
             pageParams: engine.pageParams,
             isLoading: false,
           );
@@ -1232,6 +1262,19 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
       if (mounted && _pageStack.isNotEmpty && _pageStack.last.sessionId == frame.sessionId) {
         setState(() {
           _pageStack[_pageStack.length - 1] = _pageStack.last.copyWith(pageTitle: newTitle);
+        });
+      }
+    };
+    engine.onInitialResult = (initialItems) {
+      if (mounted && _pageStack.isNotEmpty && _pageStack.last.sessionId == frame.sessionId) {
+        setState(() {
+          _pageStack[_pageStack.length - 1] = _pageStack.last.copyWith(
+            items: initialItems,
+            isLoading: initialItems.isEmpty,
+          );
+          if (initialItems.isNotEmpty) {
+            _isLoading = false;
+          }
         });
       }
     };
@@ -1294,9 +1337,11 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
 
       final resultItems = await engine.executeCode(code);
       if (mounted && _pageStack.isNotEmpty && _pageStack.last.sessionId == frame.sessionId) {
+        final currentItems = _pageStack.last.items;
+        final finalItems = currentItems.isNotEmpty ? currentItems : resultItems;
         setState(() {
           _pageStack[_pageStack.length - 1] = _pageStack.last.copyWith(
-            items: resultItems,
+            items: finalItems,
             pageParams: engine.pageParams,
             isLoading: false,
           );
@@ -1334,6 +1379,19 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
       if (mounted && _pageStack.isNotEmpty && _pageStack.last.sessionId == frame.sessionId) {
         setState(() {
           _pageStack[_pageStack.length - 1] = _pageStack.last.copyWith(pageTitle: newTitle);
+        });
+      }
+    };
+    engine.onInitialResult = (initialItems) {
+      if (mounted && _pageStack.isNotEmpty && _pageStack.last.sessionId == frame.sessionId) {
+        setState(() {
+          _pageStack[_pageStack.length - 1] = _pageStack.last.copyWith(
+            items: initialItems,
+            isLoading: initialItems.isEmpty,
+          );
+          if (initialItems.isNotEmpty) {
+            _isLoading = false;
+          }
         });
       }
     };
@@ -1408,9 +1466,11 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
 
       final resultItems = await engine.executeCode(code);
       if (mounted && _pageStack.isNotEmpty && _pageStack.last.sessionId == frame.sessionId) {
+        final currentItems = _pageStack.last.items;
+        final finalItems = currentItems.isNotEmpty ? currentItems : resultItems;
         setState(() {
           _pageStack[_pageStack.length - 1] = _pageStack.last.copyWith(
-            items: resultItems,
+            items: finalItems,
             pageParams: engine.pageParams,
             isLoading: false,
           );
@@ -2136,7 +2196,6 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
     final filterOptions = _currentRuleFilterOptions;
     final isHomeEntry = currentFrame?.entry == 'home';
 
-    final hasCustomInput = displayItems.any((it) => it.colType == ArticleColType.input);
     final hasCustomButtons = displayItems.any((it) => it.colType == ArticleColType.scrollButton);
 
     final heroExtraction = ImmersiveHeroExtraction.extract(

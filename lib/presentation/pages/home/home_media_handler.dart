@@ -25,8 +25,8 @@ class HomeMediaHandler {
   final VoidCallback onRefreshCurrentFrame;
   final VoidCallback? onPopFrame;
   final void Function(HikerRule rule) onSwitchRule;
-  final void Function(RuleItem item, String path, String targetUrl, {String? inlineRule}) onForwardSubpage;
-  final void Function(RuleItem item, String targetUrl, {String? inlineRule}) onForwardDetail;
+  final Future<void> Function(RuleItem item, String path, String targetUrl, {String? inlineRule}) onForwardSubpage;
+  final Future<void> Function(RuleItem item, String targetUrl, {String? inlineRule}) onForwardDetail;
   final void Function(String category) onExecuteCurrentRule;
 
   HomeMediaHandler({

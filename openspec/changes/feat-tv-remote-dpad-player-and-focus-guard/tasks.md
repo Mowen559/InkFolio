@@ -19,6 +19,18 @@
 
 ## 4. 视口二级栈帧加载态守卫与空态语义隔离
 
-- [ ] 4.1 在 `lib/presentation/pages/home_page.dart` 中对二级详情（detail）、子页面（subpage）与搜索（search）栈帧创建及刷新时显式管理 `PageFrame.isLoading = true`，并在数据解析完成或报错时准确结束。
-- [ ] 4.2 在 `lib/presentation/pages/home/home_portal_view.dart` 中为二级栈帧增加加载态守卫，在数据到达前的空窗期强制维持 SpinKit 加载动画，彻底消除“暂无数据”空占位图的闪烁；并为二级栈帧提供轻量级空状态文案与按钮。
-- [ ] 4.3 运行单元测试与 OpenSpec 校验确认 100% 通过。
+- [x] 4.1 在 `lib/presentation/pages/home_page.dart` 中对二级详情（detail）、子页面（subpage）与搜索（search）栈帧创建及刷新时显式管理 `PageFrame.isLoading = true`，并在数据解析完成或报错时准确结束。
+- [x] 4.2 在 `lib/presentation/pages/home/home_portal_view.dart` 中为二级栈帧增加加载态守卫，在数据到达前的空窗期强制维持 SpinKit 加载动画，彻底消除“暂无数据”空占位图的闪烁；并为二级栈帧提供轻量级空状态文案与按钮。
+- [x] 4.3 运行单元测试与 OpenSpec 校验确认 100% 通过。
+
+## 5. TV 播放器进度条遥控器寻焦与双层导航
+
+- [x] 5.1 在 `lib/presentation/pages/player_page.dart` 中声明 `_progressBarFocusNode` 并将进度条组件包裹入 `TvFocusable`，提供电视端聚焦高亮态（高亮外边框、加大白色游标与发光光晕）。
+- [x] 5.2 实现双层按键协同逻辑：底栏各按钮按向上键焦点上移至进度条；进度条聚焦时按左/右键执行 ±10 秒精准进度微调并显示 OSD 时间预览，按向下键回落到底部按钮，按向上键收起控制栏回归观影态。
+- [x] 5.3 运行单元测试与 OpenSpec 校验确认 100% 通过无漂移。
+
+## 6. 全链路起播首帧与断点对齐加载动画守卫 (Flutter & Electron)
+
+- [x] 6.1 在 Flutter `deepcloud-client/lib/presentation/pages/player_page.dart` 中建立首帧与断点续播加载守卫状态（`_hasRenderedFirstFrame`）：始终挂载底层 `Video` 视口，在上层浮层覆盖 `_buildLoadingStage()` 并接入平滑淡出动画（280ms），仅在首帧实际解码渲染（`width > 0 && position > 0`）且断点 Seek 完成后淡出，消除起播黑屏。
+- [x] 6.2 在 Electron `deepcloud-ui/src/components/video/hooks/player-engine/player-event-dispatcher.ts` 及 `video-player.tsx` 中完善起播等待状态守卫：在 `first-frame-rendered` 事件到达且 `tryAlignResume` 断点对齐完成前，维持 `isLoading`，杜绝加载动画过早消失。
+- [x] 6.3 运行 Flutter 单元测试及 OpenSpec 校验，确保两端加载过渡平滑且规范 100% 通过。
