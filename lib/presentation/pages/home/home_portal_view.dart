@@ -318,6 +318,8 @@ class HomePortalView extends StatelessWidget {
     final emptyView = HomeStateViews.buildEmpty(
       context,
       ruleTitle: currentRule?.title,
+      isSubpage: canPopStack,
+      onBack: canPopStack ? onPopFrame : null,
       onRefresh: onRetry,
       onOpenMarket: onOpenMarket,
       onSwitchRule: onSwitchRule,

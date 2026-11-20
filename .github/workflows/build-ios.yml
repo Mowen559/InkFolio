@@ -20,7 +20,7 @@ on:
 jobs:
   build-ios:
     name: Build iOS IPA (Unsigned)
-    runs-on: macos-14
+    runs-on: macos-latest
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v4
@@ -36,7 +36,7 @@ jobs:
         run: |
           flutter pub get
           cd ios
-          pod install --repo-update
+          pod install
           cd ..
 
       - name: Build iOS App (Release, No Codesign)
@@ -44,9 +44,9 @@ jobs:
 
       - name: Package Payload into IPA
         run: |
-          mkdir -p build/ios/iphoneos/Payload
-          cp -r build/ios/iphoneos/Runner.app build/ios/iphoneos/Payload/
           cd build/ios/iphoneos
+          mkdir -p Payload
+          cp -r Runner.app Payload/
           zip -r -9 DeepCloud-iOS-unsigned.ipa Payload
           cd ../../..
 

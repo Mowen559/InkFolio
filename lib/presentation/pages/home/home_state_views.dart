@@ -30,10 +30,12 @@ class HomeStateViews {
     );
   }
 
-  /// 构建空数据门户视图
+  /// 构建空数据门户视图 (支持根主页与二级子页面/详情语义隔离)
   static Widget buildEmpty(
     BuildContext context, {
     String? ruleTitle,
+    bool isSubpage = false,
+    VoidCallback? onBack,
     required VoidCallback onRefresh,
     required VoidCallback onOpenMarket,
     required VoidCallback onSwitchRule,
@@ -62,7 +64,7 @@ class HomeStateViews {
               ),
               child: Center(
                 child: Icon(
-                  Icons.explore_outlined,
+                  isSubpage ? Icons.movie_filter_outlined : Icons.explore_outlined,
                   size: 42,
                   color: theme.colorScheme.primary,
                 ),
@@ -70,7 +72,7 @@ class HomeStateViews {
             ),
             const SizedBox(height: 20),
             Text(
-              '视界辽阔 · 暂无数据',
+              isSubpage ? '暂无选集 · 未获取到数据' : '视界辽阔 · 暂无数据',
               style: TextStyle(
                 fontSize: 18,
                 fontWeight: FontWeight.bold,
@@ -80,7 +82,9 @@ class HomeStateViews {
             ),
             const SizedBox(height: 8),
             Text(
-              '当前小程序未返回分类或条目\n您可以切换规则、从市场安装优质规则，或一键从电脑端同步',
+              isSubpage
+                  ? '当前条目未解析出有效内容或选集\n您可以尝试重新加载、检查规则，或查看诊断日志'
+                  : '当前小程序未返回分类或条目\n您可以切换规则、从市场安装优质规则，或一键从电脑端同步',
               textAlign: TextAlign.center,
               style: TextStyle(
                 fontSize: 13,
@@ -93,33 +97,52 @@ class HomeStateViews {
               spacing: 12,
               runSpacing: 10,
               alignment: WrapAlignment.center,
-              children: [
-                FilledButton.icon(
-                  onPressed: onRefresh,
-                  icon: const Icon(Icons.refresh_rounded, size: 18),
-                  label: const Text('重新加载'),
-                ),
-                OutlinedButton.icon(
-                  onPressed: onOpenMarket,
-                  icon: const Icon(Icons.storefront_rounded, size: 18),
-                  label: const Text('规则市场'),
-                ),
-                OutlinedButton.icon(
-                  onPressed: onSwitchRule,
-                  icon: const Icon(Icons.swap_horiz_rounded, size: 18),
-                  label: const Text('切换规则'),
-                ),
-                TextButton.icon(
-                  onPressed: () => RuleExecutionDiagnostics.showSheet(context, ruleTitle: ruleTitle),
-                  icon: const Icon(Icons.bug_report_outlined, size: 18),
-                  label: const Text('诊断日志'),
-                ),
-                TextButton.icon(
-                  onPressed: onOpenSettings,
-                  icon: const Icon(Icons.settings_rounded, size: 18),
-                  label: const Text('设置'),
-                ),
-              ],
+              children: isSubpage
+                  ? [
+                      FilledButton.icon(
+                        onPressed: onRefresh,
+                        icon: const Icon(Icons.refresh_rounded, size: 18),
+                        label: const Text('重新加载'),
+                      ),
+                      TextButton.icon(
+                        onPressed: () => RuleExecutionDiagnostics.showSheet(context, ruleTitle: ruleTitle),
+                        icon: const Icon(Icons.bug_report_outlined, size: 18),
+                        label: const Text('诊断日志'),
+                      ),
+                      if (onBack != null)
+                        OutlinedButton.icon(
+                          onPressed: onBack,
+                          icon: const Icon(Icons.arrow_back_rounded, size: 18),
+                          label: const Text('返回上一级'),
+                        ),
+                    ]
+                  : [
+                      FilledButton.icon(
+                        onPressed: onRefresh,
+                        icon: const Icon(Icons.refresh_rounded, size: 18),
+                        label: const Text('重新加载'),
+                      ),
+                      OutlinedButton.icon(
+                        onPressed: onOpenMarket,
+                        icon: const Icon(Icons.storefront_rounded, size: 18),
+                        label: const Text('规则市场'),
+                      ),
+                      OutlinedButton.icon(
+                        onPressed: onSwitchRule,
+                        icon: const Icon(Icons.swap_horiz_rounded, size: 18),
+                        label: const Text('切换规则'),
+                      ),
+                      TextButton.icon(
+                        onPressed: () => RuleExecutionDiagnostics.showSheet(context, ruleTitle: ruleTitle),
+                        icon: const Icon(Icons.bug_report_outlined, size: 18),
+                        label: const Text('诊断日志'),
+                      ),
+                      TextButton.icon(
+                        onPressed: onOpenSettings,
+                        icon: const Icon(Icons.settings_rounded, size: 18),
+                        label: const Text('设置'),
+                      ),
+                    ],
             ),
           ],
         ),
