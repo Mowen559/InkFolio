@@ -179,40 +179,46 @@ class HomePortalView extends StatelessWidget {
                   children: [
                     RefreshIndicator(
                       onRefresh: onRefresh,
-                      child: SingleChildScrollView(
-                        key: const PageStorageKey('home_scroll_view'),
-                        controller: scrollController,
-                        physics: const AlwaysScrollableScrollPhysics(),
-                        padding: EdgeInsets.symmetric(
-                          horizontal: isTv ? 24 : (isExpanded ? 20 : 10),
-                          vertical: 6,
-                        ),
-                        child: Center(
-                          child: ConstrainedBox(
-                            constraints: BoxConstraints(maxWidth: isTv ? 1680 : double.infinity),
-                            child: LayoutBuilder(
-                              builder: (ctx, constraints) {
-                                return Column(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    StaggeredGrid.count(
-                                      crossAxisCount: ColTypeResolver.gridCrossAxisCount,
-                                      mainAxisSpacing: isTv ? 16 : 8,
-                                      crossAxisSpacing: isTv ? 16 : 8,
-                                      children: ColTypeResolver.buildFlowTiles(
-                                        context: context,
-                                        items: displayItems,
-                                        availableWidth: constraints.maxWidth,
-                                        onItemTap: onItemTap,
-                                        onPlayMedia: onPlayMedia,
-                                        onLongPress: onItemLongPress,
-                                        ruleTitle: currentRule?.title,
-                                      ),
-                                    ),
-                                    if (isLoadingMore) _buildLoadingMoreIndicator(theme),
-                                  ],
-                                );
-                              },
+                      child: FocusTraversalGroup(
+                        policy: WidgetOrderTraversalPolicy(),
+                        child: FocusScope(
+                          autofocus: isTv,
+                          child: SingleChildScrollView(
+                            key: const PageStorageKey('home_scroll_view'),
+                            controller: scrollController,
+                            physics: const AlwaysScrollableScrollPhysics(),
+                            padding: EdgeInsets.symmetric(
+                              horizontal: isTv ? 24 : (isExpanded ? 20 : 10),
+                              vertical: 6,
+                            ),
+                            child: Center(
+                              child: ConstrainedBox(
+                                constraints: BoxConstraints(maxWidth: isTv ? 1680 : double.infinity),
+                                child: LayoutBuilder(
+                                  builder: (ctx, constraints) {
+                                    return Column(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        StaggeredGrid.count(
+                                          crossAxisCount: ColTypeResolver.gridCrossAxisCount,
+                                          mainAxisSpacing: isTv ? 16 : 8,
+                                          crossAxisSpacing: isTv ? 16 : 8,
+                                          children: ColTypeResolver.buildFlowTiles(
+                                            context: context,
+                                            items: displayItems,
+                                            availableWidth: constraints.maxWidth,
+                                            onItemTap: onItemTap,
+                                            onPlayMedia: onPlayMedia,
+                                            onLongPress: onItemLongPress,
+                                            ruleTitle: currentRule?.title,
+                                          ),
+                                        ),
+                                        if (isLoadingMore) _buildLoadingMoreIndicator(theme),
+                                      ],
+                                    );
+                                  },
+                                ),
+                              ),
                             ),
                           ),
                         ),

@@ -198,10 +198,28 @@ class _SearchPageState extends State<SearchPage> {
     }
     _loadHistoryAndRules();
     _searchController.addListener(_onSearchControllerChanged);
+    _searchFocusNode.addListener(_onSearchFocusChanged);
 
     if (_searchController.text.isNotEmpty) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         _performSearch(_searchController.text);
+      });
+    }
+  }
+
+  void _onSearchFocusChanged() {
+    if (!mounted) return;
+    setState(() {});
+    if (!_searchFocusNode.hasFocus) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        final route = ModalRoute.of(context);
+        if (route != null && !route.isCurrent) return;
+        if (FocusManager.instance.primaryFocus == null) {
+          if (DeviceProfile.isTv(context)) {
+            _searchFocusNode.requestFocus();
+          }
+        }
       });
     }
   }
@@ -212,6 +230,7 @@ class _SearchPageState extends State<SearchPage> {
     _suggestionDebounce?.cancel();
     _searchController.removeListener(_onSearchControllerChanged);
     _searchController.dispose();
+    _searchFocusNode.removeListener(_onSearchFocusChanged);
     _searchFocusNode.dispose();
     super.dispose();
   }
@@ -668,7 +687,10 @@ class _SearchPageState extends State<SearchPage> {
                   : theme.colorScheme.surfaceVariant.withOpacity(0.65),
               borderRadius: BorderRadius.circular(20),
               border: Border.all(
-                color: isDark ? Colors.white.withOpacity(0.08) : Colors.black.withOpacity(0.06),
+                color: _searchFocusNode.hasFocus
+                    ? theme.colorScheme.primary
+                    : (isDark ? Colors.white.withOpacity(0.08) : Colors.black.withOpacity(0.06)),
+                width: _searchFocusNode.hasFocus ? 1.8 : 1.0,
               ),
             ),
             child: Row(

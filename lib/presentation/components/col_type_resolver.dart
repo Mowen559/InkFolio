@@ -14,6 +14,7 @@ import 'hiker_banner_carousel.dart';
 import 'hiker_hero_banner_card.dart';
 import '../../core/engine/hiker_isolate_runner.dart';
 import '../../core/engine/sandbox/hiker_storage_bridge.dart';
+import '../../core/device/device_profile.dart';
 
 /// 动态 60 栅格条目组件解析与流体聚合排版构建器 (ColTypeResolver)
 ///
@@ -89,7 +90,9 @@ class ColTypeResolver {
         tiles.add(
           StaggeredGridTile.fit(
             crossAxisCellCount: gridCrossAxisCount,
-            child: _buildScrollButtonGroup(context, group, onItemTap),
+            child: RepaintBoundary(
+              child: _buildScrollButtonGroup(context, group, onItemTap),
+            ),
           ),
         );
       }
@@ -102,7 +105,9 @@ class ColTypeResolver {
         tiles.add(
           StaggeredGridTile.fit(
             crossAxisCellCount: gridCrossAxisCount,
-            child: _buildFlexButtonGroup(context, group, onItemTap),
+            child: RepaintBoundary(
+              child: _buildFlexButtonGroup(context, group, onItemTap),
+            ),
           ),
         );
       }
@@ -156,11 +161,13 @@ class ColTypeResolver {
           tiles.add(
             StaggeredGridTile.fit(
               crossAxisCellCount: gridCrossAxisCount,
-              child: HikerBannerCarousel(
-                item: bannerGroup.first,
-                customSlides: bannerGroup,
-                onItemClick: onItemTap,
-                onPlayMedia: onPlayMedia,
+              child: RepaintBoundary(
+                child: HikerBannerCarousel(
+                  item: bannerGroup.first,
+                  customSlides: bannerGroup,
+                  onItemClick: onItemTap,
+                  onPlayMedia: onPlayMedia,
+                ),
               ),
             ),
           );
@@ -172,13 +179,15 @@ class ColTypeResolver {
       tiles.add(
         StaggeredGridTile.fit(
           crossAxisCellCount: _resolveResponsiveSpan(item.colType, availableWidth),
-          child: buildItemWidget(
-            context: context,
-            item: item,
-            onTap: () => onItemTap(item),
-            onPlayMedia: onPlayMedia,
-            onItemTapWithParam: onItemTap,
-            onLongPress: onLongPress,
+          child: RepaintBoundary(
+            child: buildItemWidget(
+              context: context,
+              item: item,
+              onTap: () => onItemTap(item),
+              onPlayMedia: onPlayMedia,
+              onItemTapWithParam: onItemTap,
+              onLongPress: onLongPress,
+            ),
           ),
         ),
       );
@@ -2502,6 +2511,7 @@ class _InteractiveInputWidget extends StatefulWidget {
 
 class _InteractiveInputWidgetState extends State<_InteractiveInputWidget> {
   late TextEditingController _controller;
+  late final FocusNode _focusNode;
   Timer? _onChangeDebounce;
 
   @override
@@ -2511,6 +2521,24 @@ class _InteractiveInputWidgetState extends State<_InteractiveInputWidget> {
         widget.item.input ??
         '';
     _controller = TextEditingController(text: defaultVal);
+    _focusNode = FocusNode();
+    _focusNode.addListener(_onFocusChange);
+  }
+
+  void _onFocusChange() {
+    if (!mounted) return;
+    setState(() {});
+    // TV 失焦自愈守卫：软键盘被关闭后若当前屏幕无聚焦组件，微任务自动补位重新获取焦点
+    if (!_focusNode.hasFocus) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        if (FocusManager.instance.primaryFocus == null) {
+          if (DeviceProfile.isTv(context)) {
+            _focusNode.requestFocus();
+          }
+        }
+      });
+    }
   }
 
   @override
@@ -2526,6 +2554,8 @@ class _InteractiveInputWidgetState extends State<_InteractiveInputWidget> {
 
   @override
   void dispose() {
+    _focusNode.removeListener(_onFocusChange);
+    _focusNode.dispose();
     _onChangeDebounce?.cancel();
     _controller.dispose();
     super.dispose();
@@ -2624,6 +2654,8 @@ class _InteractiveInputWidgetState extends State<_InteractiveInputWidget> {
         ? Icons.verified_user_rounded
         : (isExplicitSearch ? Icons.search_rounded : Icons.edit_note_rounded);
 
+    final bool isFocused = _focusNode.hasFocus;
+
     return Container(
       margin: const EdgeInsets.symmetric(vertical: 6, horizontal: 2),
       decoration: BoxDecoration(
@@ -2634,13 +2666,18 @@ class _InteractiveInputWidgetState extends State<_InteractiveInputWidget> {
                 : theme.colorScheme.surfaceVariant.withOpacity(0.4)),
         borderRadius: BorderRadius.circular(16),
         border: Border.all(
-          color: theme.colorScheme.primary.withOpacity(isCaptcha ? 0.45 : 0.25),
-          width: 1.2,
+          color: isFocused
+              ? theme.colorScheme.primary
+              : theme.colorScheme.primary.withOpacity(isCaptcha ? 0.45 : 0.25),
+          width: isFocused ? 2.0 : 1.2,
         ),
         boxShadow: [
           BoxShadow(
-            color: theme.colorScheme.primary.withOpacity(0.06),
-            blurRadius: 10,
+            color: isFocused
+                ? theme.colorScheme.primary.withOpacity(0.35)
+                : theme.colorScheme.primary.withOpacity(0.06),
+            blurRadius: isFocused ? 12 : 10,
+            spreadRadius: isFocused ? 1.0 : 0.0,
             offset: const Offset(0, 3),
           ),
         ],
@@ -2657,6 +2694,7 @@ class _InteractiveInputWidgetState extends State<_InteractiveInputWidget> {
           Expanded(
             child: TextField(
               controller: _controller,
+              focusNode: _focusNode,
               textInputAction: TextInputAction.done,
               style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w500),
               decoration: InputDecoration(

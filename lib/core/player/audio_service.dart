@@ -143,7 +143,6 @@ class AudioService extends ChangeNotifier {
   /// 播放指定曲目 (支持单曲与注入播放队列)
   Future<void> playTrack(AudioTrack track, {List<AudioTrack>? playlist}) async {
     init();
-    init();
 
     if (playlist != null && playlist.isNotEmpty) {
       _playlist = List.from(playlist);

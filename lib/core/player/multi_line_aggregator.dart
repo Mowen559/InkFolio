@@ -1,0 +1,475 @@
+import 'dart:convert';
+import '../../domain/models/rule_item.dart';
+import '../../domain/models/col_type.dart';
+import '../engine/series_analyzer.dart';
+
+/// 单个选集线路来源实体
+class AggregatedLineSource {
+  final String name;
+  final String url;
+  final RuleItem rawItem;
+
+  const AggregatedLineSource({
+    required this.name,
+    required this.url,
+    required this.rawItem,
+  });
+
+  Map<String, String> toJson() => {
+    'name': name,
+    'url': url,
+  };
+}
+
+/// 具有多线路备选的收敛剧集实体
+class FusedEpisodeItem {
+  final int episodeIndex;
+  final String episodeKey;
+  final String displayTitle;
+  final String primaryUrl;
+  final RuleItem primaryItem;
+  final List<RuleItem> backupSources;
+  final List<AggregatedLineSource> sources;
+
+  FusedEpisodeItem({
+    required this.episodeIndex,
+    required this.episodeKey,
+    required this.displayTitle,
+    required this.primaryUrl,
+    required this.primaryItem,
+    this.backupSources = const [],
+    this.sources = const [],
+  });
+
+  int get lineCount => sources.isNotEmpty ? sources.length : (1 + backupSources.length);
+
+  /// 转换为多线路融合播放载荷 (JSON {"urls":[...],"names":[...]})
+  String toFusedPlaybackPayload() {
+    if (sources.isEmpty) {
+      if (backupSources.isEmpty) return primaryUrl;
+      final urls = [primaryUrl, ...backupSources.map((b) => (b.url ?? '').trim()).where((u) => u.isNotEmpty)];
+      final names = ['默认线路', ...List.generate(backupSources.length, (i) => '线路 ${i + 2}')];
+      return jsonEncode({'urls': urls, 'names': names});
+    }
+
+    if (sources.length == 1) return sources.first.url;
+
+    final urls = <String>[];
+    final names = <String>[];
+    for (final s in sources) {
+      final u = s.url.trim();
+      if (u.isNotEmpty && !urls.contains(u)) {
+        urls.add(u);
+        names.add(s.name);
+      }
+    }
+
+    if (urls.length <= 1) return urls.isNotEmpty ? urls.first : primaryUrl;
+    return jsonEncode({'urls': urls, 'names': names});
+  }
+}
+
+/// 通用多线路拓扑聚合与页面单线净化引擎 (MultiLineAggregator)
+class MultiLineAggregator {
+  static final RegExp _lineSemanticRegex = RegExp(
+    r'(?:线|专线|线路|播放源|路线|通道|源\d+|画质|切片|自建|原画|1080P|4K|2160P|蓝光|官源|官方|秒播|直连|备用|HD|BD|超清|推荐|量子|非凡|红牛|暴风|卧龙|快看|金鹰|索尼|光速|极速|豪华|闪电|虎牙|酷点|无尽|魔都|腾讯|爱奇艺|优酷|芒果|B站|哔哩|AcFun|西瓜|樱花|风车|AGE|次元|阿里|夸克|百度|115|Line|Route|Source|默认源|分线|云播|专区|网盘)',
+    caseSensitive: false,
+  );
+
+  static final RegExp _controlButtonRegex = RegExp(
+    r'^(?:上一页|下一页|点击加载|下拉刷新|加载更多|选集排序|正序|倒序|升序|降序|逆序|反序|排序|换源|切源|切换线路|线路切换|刷新|重置|清空)$',
+    caseSensitive: false,
+  );
+
+  static final RegExp _movieFeatureRegex = RegExp(
+    r'^(?:正片|全集|电影|高清|超清|1080P|4K|原画|蓝光|HD|BD|播放|立即播放|国语|粤语|中字)$',
+    caseSensitive: false,
+  );
+
+  /// 清洗标题 HTML 与杂质
+  static String stripDecorations(String raw) {
+    if (raw.isEmpty) return '';
+    return raw
+        .replaceAll(RegExp(r'<[^>]*>'), '')
+        .replaceAll(RegExp(r'^[“”‘’"\s]+|[“”‘’"\s]+$'), '')
+        .replaceAll(
+          RegExp(
+            r'[\u{1F300}-\u{1F9FF}\u{2600}-\u{27BF}\u{2B00}-\u{2BFF}\s↑↓⇅▲▼◀▶→←【】\[\]()（）·•|/\\_-]+',
+            unicode: true,
+          ),
+          '',
+        )
+        .trim();
+  }
+
+  /// 中文数字转换 (如 第一百二十集 -> 120)
+  static int? parseChineseNumber(String str) {
+    if (str.isEmpty) return null;
+    final digits = {'零': 0, '〇': 0, '一': 1, '二': 2, '两': 2, '三': 3, '四': 4, '五': 5, '六': 6, '七': 7, '八': 8, '九': 9};
+    final units = {'十': 10, '拾': 10, '百': 100, '佰': 100, '千': 1000, '仟': 1000, '万': 10000};
+    final pureChn = str.replaceAll(RegExp(r'[^\u4e00-\u9fa5]'), '');
+    if (pureChn.isEmpty) return null;
+
+    int total = 0, current = 0;
+    bool valid = false;
+
+    for (int i = 0; i < pureChn.length; i++) {
+      final c = pureChn[i];
+      if (digits.containsKey(c)) {
+        current = digits[c]!;
+        valid = true;
+      } else if (units.containsKey(c)) {
+        final u = units[c]!;
+        if (current == 0 && u == 10) current = 1;
+        total += current * u;
+        current = 0;
+        valid = true;
+      }
+    }
+    total += current;
+    return valid ? total : null;
+  }
+
+  /// 判定条目是否为合法的播放选集
+  static bool isPlayableEpisode(RuleItem item) {
+    final url = (item.url ?? '').trim();
+    if (url.isEmpty || url == 'hiker://empty') return false;
+
+    final title = SeriesAnalyzer.cleanEpisodeTitle(item.title);
+    if (title.isEmpty) return false;
+
+    final col = item.colType;
+    if (col == ArticleColType.input || col == ArticleColType.blankBlock) return false;
+
+    final stripped = stripDecorations(title);
+    if (_controlButtonRegex.hasMatch(stripped) || _controlButtonRegex.hasMatch(title)) {
+      return false;
+    }
+
+    // 1. 动态嗅探或媒体流
+    if (url.contains('@lazyRule=') ||
+        url.contains('lazyRule=') ||
+        url.contains('.m3u8') ||
+        url.contains('.mp4') ||
+        url.contains('video://') ||
+        url.contains('hiker://video')) {
+      return col != ArticleColType.pic1Card;
+    }
+
+    // 2. 网格与按钮形态
+    final isEpisodeCol = col == ArticleColType.flexButton ||
+        col == ArticleColType.scrollButton ||
+        col == ArticleColType.text2 ||
+        col == ArticleColType.text3 ||
+        col == ArticleColType.text4 ||
+        col == ArticleColType.text5 ||
+        col == ArticleColType.textCenter1;
+
+    if (isEpisodeCol) {
+      if (RegExp(r'^(?:第)?\s*\d+\s*(?:集|话|期|回|章|段|节|首)?$|^(?:上|中|下|前|后)集?$|^(?:EP|P|E|vol)?\s*\d+$|^(?:HD|BD|正片|预告|全集|抢先版|国语|粤语)$', caseSensitive: false).hasMatch(title)) {
+        return true;
+      }
+      if (RegExp(r'(?:/play/|/play-|/vodplay/|/vod-play/|play\.html|\.m3u8|\.mp4)', caseSensitive: false).hasMatch(url)) {
+        return true;
+      }
+      if (title.length <= 6 && (col == ArticleColType.text3 || col == ArticleColType.text4 || col == ArticleColType.flexButton)) {
+        return true;
+      }
+    }
+
+    return false;
+  }
+
+  /// 智能拓扑探查：判定当前 Item 是否为线路头部
+  static bool isUniversalLineHeader(RuleItem item, int index, List<RuleItem> allItems) {
+    if (isPlayableEpisode(item)) return false;
+
+    final rawTitle = item.title.trim();
+    if (rawTitle.isEmpty) return false;
+
+    final stripped = stripDecorations(rawTitle);
+    final col = item.colType;
+
+    if (col == ArticleColType.input || col == ArticleColType.blankBlock || _controlButtonRegex.hasMatch(stripped) || _controlButtonRegex.hasMatch(rawTitle)) {
+      return false;
+    }
+
+    // 排除正文与推荐模块标题
+    if (RegExp(r'^(?:剧情简介|影片简介|简介|免责声明|猜你喜欢|相关推荐|为您推荐|热门推荐|同类|相关作品|评论区?|讨论|留言)', caseSensitive: false).hasMatch(stripped)) {
+      return false;
+    }
+
+    // 前向探查后随剧集数量 (1~5个)
+    int followingCount = 0;
+    for (int probe = index + 1; probe < index + 6 && probe < allItems.length; probe++) {
+      if (isPlayableEpisode(allItems[probe])) {
+        followingCount++;
+      } else {
+        break;
+      }
+    }
+    if (followingCount == 0) return false;
+
+    // 判定 A: 命中线路关键词且后随剧集
+    if (_lineSemanticRegex.hasMatch(rawTitle) || _lineSemanticRegex.hasMatch(stripped)) {
+      return true;
+    }
+
+    // 判定 B: 拓扑强命中（样式组件类 + 短文本 + 后面紧随连续剧集）
+    final isHeaderCol = col == ArticleColType.text1 ||
+        col == ArticleColType.text2 ||
+        col == ArticleColType.line ||
+        col == ArticleColType.lineBlank ||
+        col == ArticleColType.scrollButton ||
+        col == ArticleColType.flexButton;
+
+    return isHeaderCol && stripped.isNotEmpty && stripped.length <= 30;
+  }
+
+  /// 自然语言全模态集数归一化
+  static ({String key, String displayTitle, int sortOrder}) extractUniversalEpisodeKey(
+    String rawTitle, [
+    int fallbackIndex = 0,
+    int totalInSection = 0,
+  ]) {
+    if (rawTitle.isEmpty) {
+      return (key: '${fallbackIndex + 1}', displayTitle: '第 ${fallbackIndex + 1} 集', sortOrder: fallbackIndex + 1);
+    }
+    final clean = stripDecorations(rawTitle);
+
+    // 1. 电影与画质单集特征自适应归一化 (防止 1080P 被误判为第 1080 集)
+    if ((totalInSection <= 2 || fallbackIndex == 0) && _movieFeatureRegex.hasMatch(clean)) {
+      return (key: 'MOVIE_MAIN', displayTitle: '正片', sortOrder: 1);
+    }
+
+    // 2. 阿拉伯数字标准匹配
+    final arabicMatch = RegExp(r'(?:第)?\s*(\d+)\s*(?:集|话|期|节|首|回|卷|部)?', caseSensitive: false).firstMatch(clean) ??
+        RegExp(r'(?:EP|E|P)\s*(\d+)', caseSensitive: false).firstMatch(clean) ??
+        RegExp(r'^(\d+)$').firstMatch(clean);
+
+    if (arabicMatch != null && arabicMatch.group(1) != null) {
+      final num = int.tryParse(arabicMatch.group(1)!);
+      if (num != null && num > 0 && num < 10000) {
+        return (key: '$num', displayTitle: '第 $num 集', sortOrder: num);
+      }
+    }
+
+    // 3. 中文数字匹配
+    final chnMatch = RegExp(r'第\s*([一二两三四五六七八九十百千万零〇]+)\s*(?:集|话|期|节|首|回)?').firstMatch(clean);
+    if (chnMatch != null && chnMatch.group(1) != null) {
+      final parsed = parseChineseNumber(chnMatch.group(1)!);
+      if (parsed != null && parsed > 0) {
+        return (key: '$parsed', displayTitle: '第 $parsed 集', sortOrder: parsed);
+      }
+    }
+
+    // 4. 日期分期匹配 (20261103)
+    final dateMatch = RegExp(r'(\d{4})[-/._]?(\d{2})[-/._]?(\d{2})').firstMatch(clean);
+    if (dateMatch != null) {
+      final dateNum = int.tryParse('${dateMatch.group(1)}${dateMatch.group(2)}${dateMatch.group(3)}') ?? fallbackIndex;
+      return (key: '$dateNum', displayTitle: '${dateMatch.group(1)}-${dateMatch.group(2)}-${dateMatch.group(3)}', sortOrder: dateNum);
+    }
+
+    // 5. 篇章与上下卷
+    if (RegExp(r'^上(?:篇|集|卷)?$', caseSensitive: false).hasMatch(clean)) return (key: '1', displayTitle: '上篇', sortOrder: 1);
+    if (RegExp(r'^中(?:篇|集|卷)?$', caseSensitive: false).hasMatch(clean)) return (key: '2', displayTitle: '中篇', sortOrder: 2);
+    if (RegExp(r'^下(?:篇|集|卷)?$', caseSensitive: false).hasMatch(clean)) return (key: '3', displayTitle: '下篇', sortOrder: 3);
+
+    return (key: clean.isNotEmpty ? clean : '${fallbackIndex + 1}', displayTitle: clean.isNotEmpty ? clean : '第 ${fallbackIndex + 1} 集', sortOrder: fallbackIndex + 1);
+  }
+
+  /// 线路加权评分
+  static int calculateLineScore(String lineTitle, [int index = 0]) {
+    if (lineTitle.isEmpty) return 100 - index * 2;
+    int score = 100;
+    final t = lineTitle.toLowerCase();
+    if (t.contains('原画') || t.contains('4k') || t.contains('2160p')) score += 50;
+    if (t.contains('1080p') || t.contains('蓝光')) score += 40;
+    if (t.contains('官源') || t.contains('腾讯') || t.contains('爱奇艺') || t.contains('优酷') || t.contains('b站')) score += 35;
+    if (t.contains('秒播') || t.contains('极速') || t.contains('专线') || t.contains('推荐')) score += 25;
+    if (t.contains('阿里') || t.contains('夸克') || t.contains('百度') || t.contains('115')) score += 30;
+    if (t.contains('备用') || t.contains('备线')) score -= 15;
+    if (t.contains('卡顿') || t.contains('慢速') || t.contains('广告')) score -= 40;
+    return score - index * 2;
+  }
+
+  /// 多线路聚合并收敛为唯一单线路选集
+  static List<FusedEpisodeItem> aggregateAndCollapseEpisodes(List<RuleItem> items) {
+    if (items.isEmpty) return [];
+
+    // 1. 扫描提炼线路区间 (sections)
+    final sections = <({String title, int score, int headerIndex, List<RuleItem> episodes})>[];
+    String? currentTitle;
+    int currentScore = 100;
+    int currentHeaderIdx = -1;
+    List<RuleItem> currentEpisodes = [];
+
+    void flush() {
+      if (currentTitle != null && currentEpisodes.isNotEmpty) {
+        sections.add((
+          title: currentTitle!,
+          score: currentScore,
+          headerIndex: currentHeaderIdx,
+          episodes: List.from(currentEpisodes),
+        ));
+      }
+    }
+
+    for (int i = 0; i < items.length; i++) {
+      final it = items[i];
+      if (isUniversalLineHeader(it, i, items)) {
+        flush();
+        currentTitle = it.title.trim();
+        currentScore = calculateLineScore(currentTitle, sections.length);
+        currentHeaderIdx = i;
+        currentEpisodes = [];
+        continue;
+      }
+      if (isPlayableEpisode(it)) {
+        currentEpisodes.add(it);
+      } else {
+        flush();
+        currentTitle = null;
+        currentEpisodes = [];
+      }
+    }
+    flush();
+
+    // 若未通过线路头检测到多线路，但数据流中存在相同集数 Key（纯平铺多线路），亦自动按集数折叠收敛
+    final episodeCandidates = <String, List<({RuleItem item, String lineTitle, int score})>>{};
+    for (int i = 0; i < items.length; i++) {
+      final it = items[i];
+      if (isPlayableEpisode(it)) {
+        final norm = extractUniversalEpisodeKey(it.title, i);
+        episodeCandidates.putIfAbsent(norm.key, () => []).add((item: it, lineTitle: '默认线路', score: 100));
+      }
+    }
+
+    final hasDuplicateEpisodeKeys = episodeCandidates.values.any((list) => list.length > 1);
+
+    if (sections.length < 2 && !hasDuplicateEpisodeKeys) {
+      final playableOnly = items.where(isPlayableEpisode).toList();
+      return List.generate(playableOnly.length, (idx) {
+        final p = playableOnly[idx];
+        final norm = extractUniversalEpisodeKey(p.title, idx);
+        return FusedEpisodeItem(
+          episodeIndex: idx,
+          episodeKey: norm.key,
+          displayTitle: SeriesAnalyzer.cleanEpisodeTitle(p.title),
+          primaryUrl: (p.url ?? '').trim(),
+          primaryItem: p,
+        );
+      });
+    }
+
+    // 2. 按自然语言集数聚合归一化
+    final episodeMap = <String, ({String displayTitle, int sortOrder, List<({RuleItem item, String lineTitle, int score})> candidates})>{};
+
+    if (sections.length >= 2) {
+      for (final sec in sections) {
+        for (int idx = 0; idx < sec.episodes.length; idx++) {
+          final ep = sec.episodes[idx];
+          final norm = extractUniversalEpisodeKey(ep.title, idx, sec.episodes.length);
+
+          final entry = episodeMap.putIfAbsent(norm.key, () => (
+            displayTitle: SeriesAnalyzer.cleanEpisodeTitle(ep.title),
+            sortOrder: norm.sortOrder,
+            candidates: [],
+          ));
+          entry.candidates.add((item: ep, lineTitle: sec.title, score: sec.score));
+        }
+      }
+    } else {
+      // 纯平铺多线路聚合
+      episodeCandidates.forEach((key, list) {
+        final first = list.first;
+        final norm = extractUniversalEpisodeKey(first.item.title);
+        final entry = episodeMap.putIfAbsent(key, () => (
+          displayTitle: SeriesAnalyzer.cleanEpisodeTitle(first.item.title),
+          sortOrder: norm.sortOrder,
+          candidates: [],
+        ));
+        for (int idx = 0; idx < list.length; idx++) {
+          entry.candidates.add((
+            item: list[idx].item,
+            lineTitle: idx == 0 ? '默认线路' : '线路 ${idx + 1}',
+            score: 100 - idx * 2,
+          ));
+        }
+      });
+    }
+
+    final sortedKeys = episodeMap.keys.toList()
+      ..sort((a, b) {
+        final orderA = episodeMap[a]!.sortOrder;
+        final orderB = episodeMap[b]!.sortOrder;
+        if (orderA != orderB) return orderA.compareTo(orderB);
+        return a.compareTo(b);
+      });
+
+    final result = <FusedEpisodeItem>[];
+    int index = 0;
+
+    for (final key in sortedKeys) {
+      final entry = episodeMap[key]!;
+
+      // 尊重首个出现的线路作为主选源 (primary)
+      final primary = entry.candidates.first;
+      final sources = <AggregatedLineSource>[];
+      final backupSources = <RuleItem>[];
+
+      for (int i = 0; i < entry.candidates.length; i++) {
+        final c = entry.candidates[i];
+        final u = (c.item.url ?? '').trim();
+        sources.add(AggregatedLineSource(name: c.lineTitle, url: u, rawItem: c.item));
+        if (i > 0) backupSources.add(c.item);
+      }
+
+      result.add(FusedEpisodeItem(
+        episodeIndex: index++,
+        episodeKey: key,
+        displayTitle: entry.displayTitle,
+        primaryUrl: (primary.item.url ?? '').trim(),
+        primaryItem: primary.item,
+        backupSources: backupSources,
+        sources: sources,
+      ));
+    }
+
+    return result;
+  }
+
+  /// 过滤详情页瀑布流残存杂质 (严格收拢为单一剧集展示)
+  /// 彻底剔除所有已被收纳的选集按钮、线路标题与多余的线路控制 Tab，完整保留剧情简介和同类推荐
+  static List<RuleItem> filterDetailRemainingItems(
+    List<RuleItem> allItems,
+    List<FusedEpisodeItem> episodes,
+  ) {
+    if (allItems.isEmpty) return [];
+    if (episodes.isEmpty) return allItems;
+
+    final aggregatedItems = <RuleItem>{};
+    for (final ep in episodes) {
+      aggregatedItems.add(ep.primaryItem);
+      aggregatedItems.addAll(ep.backupSources);
+      for (final s in ep.sources) {
+        aggregatedItems.add(s.rawItem);
+      }
+    }
+
+    final List<RuleItem> remaining = [];
+    for (int i = 0; i < allItems.length; i++) {
+      final it = allItems[i];
+      if (aggregatedItems.contains(it)) continue;
+      if (it.colType == ArticleColType.flexButton || it.colType == ArticleColType.scrollButton) {
+        continue;
+      }
+      if (isUniversalLineHeader(it, i, allItems)) continue;
+      final t = stripDecorations(it.title);
+      if (_controlButtonRegex.hasMatch(t)) continue;
+      remaining.add(it);
+    }
+
+    return remaining;
+  }
+}

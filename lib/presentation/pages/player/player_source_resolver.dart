@@ -8,6 +8,7 @@ import '../../../core/player/hiker_media_action.dart';
 import '../../../core/player/m3u8_quality_service.dart';
 import '../../../core/player/player_config.dart';
 import '../../../core/player/video_fast_loader_service.dart';
+import '../../../core/player/multi_line_racing_engine.dart';
 import '../../../core/router/hiker_action_parser.dart';
 
 /// 播放器视频源解析、测速选线、画质探测与断点起播服务
@@ -242,6 +243,30 @@ class PlayerSourceResolver {
 
   Future<M3u8Track?> _resolveInitialTracks(String targetUrl, Completer<void> request) async {
     final entries = hikerVideoChoices(targetUrl.trim());
+
+    // 存在多线路时优先启动高并发异步赛马
+    if (entries.length > 1) {
+      final winner = await MultiLineRacingEngine.instance.raceMultiLinePlayback(
+        rawPlayUrl: targetUrl.trim(),
+        ruleTitle: ruleTitle,
+        detailUrl: detailUrl,
+      );
+      if (!isCurrentEpisode(request)) return null;
+      if (winner.isMultiLine && winner.playUrl.isNotEmpty) {
+        final winnerTrack = M3u8Track(
+          label: winner.lineName,
+          url: winner.playUrl,
+          bandwidth: 0,
+          isDefault: true,
+          headers: winner.headers,
+        );
+        setCurrentTrack(winnerTrack);
+        setCurrentHeaders(winner.headers);
+        setM3u8Tracks([winnerTrack, ...winner.candidateTracks.where((t) => t.url != winnerTrack.url)]);
+        return winnerTrack;
+      }
+    }
+
     var tracks = List<M3u8Track>.generate(entries.length, (index) {
       final source = entries[index];
       return M3u8Track(

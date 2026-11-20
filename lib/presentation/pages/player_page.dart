@@ -13,6 +13,7 @@ import '../../core/network/http_client.dart';
 import '../../core/player/m3u8_quality_service.dart';
 import '../../core/player/player_config.dart';
 import '../../core/player/video_fast_loader_service.dart';
+import '../../core/player/multi_line_racing_engine.dart';
 import '../../core/player/danmaku_service.dart';
 import '../../core/sync/cloud_handoff_service.dart';
 import '../../core/player/dlna_service.dart';
@@ -147,6 +148,18 @@ class _PlayerPageState extends State<PlayerPage> {
   double _danmakuFontSize = 15.0;
 
   final FocusNode _keyboardFocusNode = FocusNode();
+  bool _focusOnControls = false;
+  final FocusNode _playPauseFocusNode = FocusNode();
+  final FocusNode _episodesFocusNode = FocusNode();
+  final FocusNode _speedFocusNode = FocusNode();
+  final FocusNode _qualityFocusNode = FocusNode();
+  final FocusNode _fitFocusNode = FocusNode();
+  final FocusNode _danmakuFocusNode = FocusNode();
+  final FocusNode _moreSettingsFocusNode = FocusNode();
+  final FocusNode _prevEpFocusNode = FocusNode();
+  final FocusNode _nextEpFocusNode = FocusNode();
+  final FocusNode _rewindFocusNode = FocusNode();
+  final FocusNode _fastForwardFocusNode = FocusNode();
   static const MethodChannel _windowChannel = MethodChannel('deepcloud/window');
   bool _isFullscreen = false;
   bool _handedOffToPip = false;
@@ -503,6 +516,29 @@ class _PlayerPageState extends State<PlayerPage> {
     }
 
     final entries = hikerVideoChoices(targetUrl.trim());
+
+    // 存在多线路时优先启动高并发异步赛马
+    if (entries.length > 1) {
+      final winner = await MultiLineRacingEngine.instance.raceMultiLinePlayback(
+        rawPlayUrl: targetUrl.trim(),
+        ruleTitle: widget.ruleTitle,
+        detailUrl: widget.detailUrl,
+      );
+      if (!_isCurrentEpisode(request)) return;
+      if (winner.isMultiLine && winner.playUrl.isNotEmpty) {
+        final winnerTrack = M3u8Track(
+          label: winner.lineName,
+          url: winner.playUrl,
+          bandwidth: 0,
+          isDefault: true,
+          headers: winner.headers,
+        );
+        _currentTrack = winnerTrack;
+        _currentHeaders = winner.headers;
+        _m3u8Tracks = [winnerTrack, ...winner.candidateTracks.where((t) => t.url != winnerTrack.url)];
+      }
+    }
+
     var tracks = List<M3u8Track>.generate(entries.length, (index) {
       final source = entries[index];
       return M3u8Track(
@@ -751,7 +787,83 @@ class _PlayerPageState extends State<PlayerPage> {
     }
     _hideControlsTimer = Timer(duration, () {
       if (mounted && _isPlaying && !_showEpisodeDrawer) {
-        setState(() => _showControls = false);
+        setState(() {
+          _showControls = false;
+          _focusOnControls = false;
+        });
+        if (_keyboardFocusNode.canRequestFocus) {
+          _keyboardFocusNode.requestFocus();
+        }
+      }
+    });
+  }
+
+  void _focusControls({FocusNode? defaultNode}) {
+    if (!_showControls) {
+      setState(() => _showControls = true);
+    }
+    setState(() => _focusOnControls = true);
+    _startHideTimer(const Duration(seconds: 8));
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final target = defaultNode ?? _playPauseFocusNode;
+      if (target.canRequestFocus) {
+        target.requestFocus();
+      }
+    });
+  }
+
+  void _unfocusControls() {
+    setState(() => _focusOnControls = false);
+    if (_keyboardFocusNode.canRequestFocus) {
+      _keyboardFocusNode.requestFocus();
+    }
+    _startHideTimer();
+  }
+
+  KeyEventResult _handleControlBarKeyEvent(FocusNode node, KeyEvent event) {
+    if (event is! KeyDownEvent) return KeyEventResult.ignored;
+    if (event.logicalKey == LogicalKeyboardKey.arrowUp) {
+      _unfocusControls();
+      setState(() => _showControls = false);
+      return KeyEventResult.handled;
+    }
+    if (event.logicalKey == LogicalKeyboardKey.arrowDown) {
+      // 已经在底栏最下排，拦截向下键以阻止事件冒泡到顶层触发音量减小
+      _startHideTimer(const Duration(seconds: 8));
+      return KeyEventResult.handled;
+    }
+    _startHideTimer(const Duration(seconds: 8));
+    return KeyEventResult.ignored;
+  }
+
+  void _cyclePlaybackRate() {
+    const rates = [0.75, 1.0, 1.25, 1.5, 2.0, 3.0];
+    final idx = rates.indexOf(_playbackRate);
+    final nextRate = (idx == -1 || idx >= rates.length - 1) ? rates.first : rates[idx + 1];
+    setState(() => _playbackRate = nextRate);
+    unawaited(applyPlaybackRateWithAvSync(_player, nextRate));
+    _showOsd(text: '${nextRate}x 倍速', icon: Icons.speed);
+  }
+
+  void _cycleQualityTrack() {
+    if (_m3u8Tracks.isEmpty) return;
+    final curIdx = _m3u8Tracks.indexWhere((t) => t.url == _currentTrack?.url);
+    final nextIdx = (curIdx == -1 || curIdx >= _m3u8Tracks.length - 1) ? 0 : curIdx + 1;
+    _switchTrack(_m3u8Tracks[nextIdx]);
+  }
+
+  void _cycleFitMode() {
+    setState(() {
+      if (_fitMode == BoxFit.contain) {
+        _fitMode = BoxFit.cover;
+        _showOsd(text: '铺满裁剪消除黑边', icon: Icons.aspect_ratio);
+      } else if (_fitMode == BoxFit.cover) {
+        _fitMode = BoxFit.fill;
+        _showOsd(text: '强制拉伸', icon: Icons.aspect_ratio);
+      } else {
+        _fitMode = BoxFit.contain;
+        _showOsd(text: '默认比例保持黑边', icon: Icons.aspect_ratio);
       }
     });
   }
@@ -1742,6 +1854,17 @@ class _PlayerPageState extends State<PlayerPage> {
     }
     _subscriptions.clear();
     _keyboardFocusNode.dispose();
+    _playPauseFocusNode.dispose();
+    _episodesFocusNode.dispose();
+    _speedFocusNode.dispose();
+    _qualityFocusNode.dispose();
+    _fitFocusNode.dispose();
+    _danmakuFocusNode.dispose();
+    _moreSettingsFocusNode.dispose();
+    _prevEpFocusNode.dispose();
+    _nextEpFocusNode.dispose();
+    _rewindFocusNode.dispose();
+    _fastForwardFocusNode.dispose();
 
     if (!kIsWeb && Platform.isAndroid) {
       _windowChannel.invokeMethod('resetBrightness').catchError((_) {});
@@ -1865,8 +1988,18 @@ class _PlayerPageState extends State<PlayerPage> {
       return false;
     }
     if (_showControls) {
-      setState(() => _showControls = false);
+      if (_focusOnControls) {
+        _unfocusControls();
+        return false;
+      }
+      setState(() {
+        _showControls = false;
+        _focusOnControls = false;
+      });
       _hideControlsTimer?.cancel();
+      if (_keyboardFocusNode.canRequestFocus) {
+        _keyboardFocusNode.requestFocus();
+      }
       return false;
     }
     if (_isFullscreen) {
@@ -1910,10 +2043,13 @@ class _PlayerPageState extends State<PlayerPage> {
                 key == LogicalKeyboardKey.keyK ||
                 key == LogicalKeyboardKey.mediaPlayPause) {
               if (!_showControls) {
-                // TV 端核心体验：遥控器黑屏状态下点按 OK 键，优先唤醒控制栏
-                setState(() => _showControls = true);
-                _startHideTimer();
+                // TV 端核心体验：遥控器黑屏状态下点按 OK 键，优先唤醒控制栏并激活底栏焦点态
+                _focusControls(defaultNode: _playPauseFocusNode);
               } else {
+                // 🛡️ 控制栏已展开状态下：若焦点已经在底栏按钮组中，绝对不要在顶层拦截并强制 playOrPause
+                if (_focusOnControls) {
+                  return;
+                }
                 _player.playOrPause();
                 _showOsd(
                   text: _isPlaying ? '暂停' : '播放',
@@ -1945,6 +2081,10 @@ class _PlayerPageState extends State<PlayerPage> {
             // 4. 快退 10 秒 (ArrowLeft / MediaRewind)
             else if (key == LogicalKeyboardKey.arrowLeft ||
                      key == LogicalKeyboardKey.mediaRewind) {
+              if (_showControls) {
+                // 🛡️ 控制栏处于展开状态时：方向键严格用于底栏按钮间导航，绝对禁止触发快退 10 秒
+                return;
+              }
               _clearResumeGuard();
               final target = _position - const Duration(seconds: 10);
               _player.seek(target < Duration.zero ? Duration.zero : target);
@@ -1954,6 +2094,10 @@ class _PlayerPageState extends State<PlayerPage> {
             // 5. 快进 10 秒 (ArrowRight / MediaFastForward)
             else if (key == LogicalKeyboardKey.arrowRight ||
                      key == LogicalKeyboardKey.mediaFastForward) {
+              if (_showControls) {
+                // 🛡️ 控制栏处于展开状态时：方向键严格用于底栏按钮间导航，绝对禁止触发快进 10 秒
+                return;
+              }
               _clearResumeGuard();
               final target = _position + const Duration(seconds: 10);
               _player.seek(target > _duration ? _duration : target);
@@ -1970,24 +2114,26 @@ class _PlayerPageState extends State<PlayerPage> {
             }
             // 7. 音量增大 (ArrowUp)
             else if (key == LogicalKeyboardKey.arrowUp) {
+              if (_showControls) {
+                // 🛡️ 控制栏展开时：按向上键收起控制栏退出交互，回归观影态，绝不触发音量调节
+                _unfocusControls();
+                setState(() => _showControls = false);
+                return;
+              }
               final newVol = (_volume + 10.0).clamp(0.0, 100.0);
               setState(() => _volume = newVol);
               _player.setVolume(newVol);
               _showOsd(text: '音量 ${newVol.toInt()}%', icon: Icons.volume_up);
               _startHideTimer();
             }
-            // 8. 音量减小 / 空闲呼出 (ArrowDown)
+            // 8. 音量减小 / 控制栏呼出与下潜 (ArrowDown)
             else if (key == LogicalKeyboardKey.arrowDown) {
               if (!_showControls) {
-                // TV 端经典交互：播放中按向下键呼出控制栏
-                setState(() => _showControls = true);
-                _startHideTimer();
+                // TV 端经典交互：播放中按向下键呼出控制栏并聚焦底栏
+                _focusControls(defaultNode: _playPauseFocusNode);
               } else {
-                final newVol = (_volume - 10.0).clamp(0.0, 100.0);
-                setState(() => _volume = newVol);
-                _player.setVolume(newVol);
-                _showOsd(text: '音量 ${newVol.toInt()}%', icon: newVol == 0 ? Icons.volume_off : Icons.volume_down);
-                _startHideTimer();
+                // 控制栏已展开状态下：按向下键使焦点下沉至底部控制栏按钮组，绝不触发音量调节
+                _focusControls(defaultNode: _playPauseFocusNode);
               }
             }
             // 9. 静音 / 弹幕 / 全屏
@@ -2527,8 +2673,10 @@ class _PlayerPageState extends State<PlayerPage> {
                   bottom: 0,
                   left: 0,
                   right: 0,
-                  child: Listener(
-                    behavior: HitTestBehavior.translucent,
+                  child: FocusScope(
+                    autofocus: true,
+                    child: Listener(
+                      behavior: HitTestBehavior.translucent,
                     onPointerDown: (_) => _hideControlsTimer?.cancel(),
                     onPointerUp: (_) => _startHideTimer(),
                     onPointerCancel: (_) => _startHideTimer(),
@@ -2737,7 +2885,7 @@ class _PlayerPageState extends State<PlayerPage> {
                               ],
                             ),
                           ] else ...[
-                            // 大屏幕/宽屏全屏：居中对称控制行
+                            // 大屏幕/宽屏全屏/TV端：居中对称控制行 (全面接入 TvFocusable 遥控空间寻焦)
                             Row(
                               children: [
                                 const Expanded(child: SizedBox.shrink()),
@@ -2745,100 +2893,216 @@ class _PlayerPageState extends State<PlayerPage> {
                                   mainAxisSize: MainAxisSize.min,
                                   children: [
                                     if (widget.episodes != null && widget.episodes!.length > 1)
-                                      IconButton(
-                                        icon: Icon(
-                                          Icons.skip_previous_rounded,
-                                          color: _currentEpIndex > 0 ? Colors.white : Colors.white30,
-                                          size: 28,
+                                      TvFocusable(
+                                        focusNode: _prevEpFocusNode,
+                                        onCustomKeyEvent: _handleControlBarKeyEvent,
+                                        borderRadius: BorderRadius.circular(20),
+                                        onTap: _currentEpIndex > 0 ? () => _switchEpisode(_currentEpIndex - 1) : null,
+                                        child: Padding(
+                                          padding: const EdgeInsets.all(6),
+                                          child: Icon(
+                                            Icons.skip_previous_rounded,
+                                            color: _currentEpIndex > 0 ? Colors.white : Colors.white30,
+                                            size: 28,
+                                          ),
                                         ),
-                                        tooltip: '上一集 ([)',
-                                        onPressed: _currentEpIndex > 0
-                                            ? () => _switchEpisode(_currentEpIndex - 1)
-                                            : null,
                                       ),
-                                    IconButton(
-                                      icon: const Icon(Icons.replay_10, color: Colors.white, size: 26),
-                                      tooltip: '快退 10 秒',
-                                      onPressed: () {
+                                    const SizedBox(width: 4),
+                                    TvFocusable(
+                                      focusNode: _rewindFocusNode,
+                                      onCustomKeyEvent: _handleControlBarKeyEvent,
+                                      borderRadius: BorderRadius.circular(20),
+                                      onTap: () {
                                         _clearResumeGuard();
                                         _player.seek(_position - const Duration(seconds: 10));
                                         _startHideTimer();
                                       },
-                                    ),
-                                    IconButton(
-                                      icon: Icon(
-                                        _isPlaying ? Icons.pause_circle_filled : Icons.play_circle_filled,
-                                        color: Colors.white,
-                                        size: 42,
+                                      child: const Padding(
+                                        padding: EdgeInsets.all(6),
+                                        child: Icon(Icons.replay_10, color: Colors.white, size: 26),
                                       ),
-                                      tooltip: _isPlaying ? '暂停 (Space)' : '播放 (Space)',
-                                      onPressed: () {
+                                    ),
+                                    const SizedBox(width: 4),
+                                    TvFocusable(
+                                      focusNode: _playPauseFocusNode,
+                                      onCustomKeyEvent: _handleControlBarKeyEvent,
+                                      borderRadius: BorderRadius.circular(24),
+                                      onTap: () {
                                         _player.playOrPause();
                                         _startHideTimer();
                                       },
+                                      child: Padding(
+                                        padding: const EdgeInsets.all(4),
+                                        child: Icon(
+                                          _isPlaying ? Icons.pause_circle_filled : Icons.play_circle_filled,
+                                          color: Colors.white,
+                                          size: 42,
+                                        ),
+                                      ),
                                     ),
-                                    IconButton(
-                                      icon: const Icon(Icons.forward_10, color: Colors.white, size: 26),
-                                      tooltip: '快进 10 秒',
-                                      onPressed: () {
+                                    const SizedBox(width: 4),
+                                    TvFocusable(
+                                      focusNode: _fastForwardFocusNode,
+                                      onCustomKeyEvent: _handleControlBarKeyEvent,
+                                      borderRadius: BorderRadius.circular(20),
+                                      onTap: () {
                                         _clearResumeGuard();
                                         _player.seek(_position + const Duration(seconds: 10));
                                         _startHideTimer();
                                       },
-                                    ),
-                                    if (widget.episodes != null && widget.episodes!.length > 1)
-                                      IconButton(
-                                        icon: Icon(
-                                          Icons.skip_next_rounded,
-                                          color: _currentEpIndex + 1 < widget.episodes!.length
-                                              ? Colors.white
-                                              : Colors.white30,
-                                          size: 28,
-                                        ),
-                                        tooltip: '下一集 (])',
-                                        onPressed: _currentEpIndex + 1 < widget.episodes!.length
-                                            ? () => _switchEpisode(_currentEpIndex + 1)
-                                            : null,
+                                      child: const Padding(
+                                        padding: EdgeInsets.all(6),
+                                        child: Icon(Icons.forward_10, color: Colors.white, size: 26),
                                       ),
+                                    ),
+                                    if (widget.episodes != null && widget.episodes!.length > 1) ...[
+                                      const SizedBox(width: 4),
+                                      TvFocusable(
+                                        focusNode: _nextEpFocusNode,
+                                        onCustomKeyEvent: _handleControlBarKeyEvent,
+                                        borderRadius: BorderRadius.circular(20),
+                                        onTap: _currentEpIndex + 1 < widget.episodes!.length ? () => _switchEpisode(_currentEpIndex + 1) : null,
+                                        child: Padding(
+                                          padding: const EdgeInsets.all(6),
+                                          child: Icon(
+                                            Icons.skip_next_rounded,
+                                            color: _currentEpIndex + 1 < widget.episodes!.length ? Colors.white : Colors.white30,
+                                            size: 28,
+                                          ),
+                                        ),
+                                      ),
+                                    ],
                                   ],
                                 ),
                                 Expanded(
                                   child: Align(
                                     alignment: Alignment.centerRight,
-                                    child: Row(
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        IconButton(
-                                          icon: Icon(
-                                            _isMuted || _volume <= 0 ? Icons.volume_off : Icons.volume_up,
-                                            color: _isMuted || _volume <= 0 ? Colors.orangeAccent : Colors.white,
-                                            size: 22,
-                                          ),
-                                          tooltip: '静音切换 (M)',
-                                          onPressed: _toggleMute,
-                                        ),
-                                        if (widget.episodes != null && widget.episodes!.isNotEmpty)
-                                          TextButton.icon(
-                                            style: TextButton.styleFrom(
-                                              foregroundColor: Colors.white,
-                                              backgroundColor: Colors.white24,
-                                              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                                    child: SingleChildScrollView(
+                                      scrollDirection: Axis.horizontal,
+                                      reverse: true,
+                                      child: Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          if (widget.episodes != null && widget.episodes!.isNotEmpty) ...[
+                                            TvFocusable(
+                                              focusNode: _episodesFocusNode,
+                                              onCustomKeyEvent: _handleControlBarKeyEvent,
+                                              borderRadius: BorderRadius.circular(8),
+                                              onTap: _openEpisodeDrawer,
+                                              child: Container(
+                                                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                                                decoration: BoxDecoration(
+                                                  color: Colors.white24,
+                                                  borderRadius: BorderRadius.circular(8),
+                                                ),
+                                                child: Row(
+                                                  mainAxisSize: MainAxisSize.min,
+                                                  children: [
+                                                    const Icon(Icons.list, size: 16, color: Colors.white),
+                                                    const SizedBox(width: 4),
+                                                    Text('选集 (${widget.episodes!.length})', style: const TextStyle(color: Colors.white, fontSize: 12)),
+                                                  ],
+                                                ),
+                                              ),
                                             ),
-                                            icon: const Icon(Icons.list, size: 18),
-                                            label: Text('选集 (${widget.episodes!.length})'),
-                                            onPressed: _openEpisodeDrawer,
+                                            const SizedBox(width: 8),
+                                          ],
+                                          TvFocusable(
+                                            focusNode: _speedFocusNode,
+                                            onCustomKeyEvent: _handleControlBarKeyEvent,
+                                            borderRadius: BorderRadius.circular(8),
+                                            onTap: _cyclePlaybackRate,
+                                            onLongPress: () => _showPlayerMoreSettingsSheet(context),
+                                            child: Container(
+                                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+                                              decoration: BoxDecoration(
+                                                border: Border.all(color: Colors.white70),
+                                                borderRadius: BorderRadius.circular(8),
+                                              ),
+                                              child: Text(
+                                                '${_playbackRate}x',
+                                                style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.bold),
+                                              ),
+                                            ),
                                           ),
-
-                                        IconButton(
-                                          icon: Icon(
-                                            _isFullscreen ? Icons.fullscreen_exit : Icons.fullscreen,
-                                            color: Colors.white,
-                                            size: 24,
+                                          if (_m3u8Tracks.isNotEmpty) ...[
+                                            const SizedBox(width: 8),
+                                            TvFocusable(
+                                              focusNode: _qualityFocusNode,
+                                              onCustomKeyEvent: _handleControlBarKeyEvent,
+                                              borderRadius: BorderRadius.circular(8),
+                                              onTap: _cycleQualityTrack,
+                                              child: Container(
+                                                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+                                                decoration: BoxDecoration(
+                                                  color: Colors.white24,
+                                                  borderRadius: BorderRadius.circular(8),
+                                                ),
+                                                child: Text(
+                                                  _currentTrack?.label ?? '画质',
+                                                  style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.bold),
+                                                ),
+                                              ),
+                                            ),
+                                          ],
+                                          const SizedBox(width: 8),
+                                          TvFocusable(
+                                            focusNode: _fitFocusNode,
+                                            onCustomKeyEvent: _handleControlBarKeyEvent,
+                                            borderRadius: BorderRadius.circular(8),
+                                            onTap: _cycleFitMode,
+                                            child: const Padding(
+                                              padding: EdgeInsets.all(6),
+                                              child: Icon(Icons.aspect_ratio, color: Colors.white, size: 20),
+                                            ),
                                           ),
-                                          tooltip: _isFullscreen ? '退出全屏 (F / Esc)' : '全屏播放 (F / F11)',
-                                          onPressed: () => _setFullscreen(!_isFullscreen),
-                                        ),
-                                      ],
+                                          const SizedBox(width: 8),
+                                          TvFocusable(
+                                            focusNode: _danmakuFocusNode,
+                                            onCustomKeyEvent: _handleControlBarKeyEvent,
+                                            borderRadius: BorderRadius.circular(8),
+                                            onTap: () {
+                                              setState(() => _danmakuEnabled = !_danmakuEnabled);
+                                              _showOsd(
+                                                text: _danmakuEnabled ? '弹幕已开启' : '弹幕已关闭',
+                                                icon: _danmakuEnabled ? Icons.comment : Icons.comments_disabled,
+                                              );
+                                              _startHideTimer();
+                                            },
+                                            child: Padding(
+                                              padding: const EdgeInsets.all(6),
+                                              child: Icon(
+                                                _danmakuEnabled ? Icons.comment : Icons.comments_disabled_outlined,
+                                                color: _danmakuEnabled ? Colors.white : Colors.white54,
+                                                size: 20,
+                                              ),
+                                            ),
+                                          ),
+                                          const SizedBox(width: 8),
+                                          TvFocusable(
+                                            focusNode: _moreSettingsFocusNode,
+                                            onCustomKeyEvent: _handleControlBarKeyEvent,
+                                            borderRadius: BorderRadius.circular(8),
+                                            onTap: () => _showPlayerMoreSettingsSheet(context),
+                                            child: const Padding(
+                                              padding: EdgeInsets.all(6),
+                                              child: Icon(Icons.more_horiz_rounded, color: Colors.white, size: 22),
+                                            ),
+                                          ),
+                                          if (!isTv) ...[
+                                            const SizedBox(width: 8),
+                                            IconButton(
+                                              icon: Icon(
+                                                _isFullscreen ? Icons.fullscreen_exit : Icons.fullscreen,
+                                                color: Colors.white,
+                                                size: 24,
+                                              ),
+                                              tooltip: _isFullscreen ? '退出全屏 (F / Esc)' : '全屏播放 (F / F11)',
+                                              onPressed: () => _setFullscreen(!_isFullscreen),
+                                            ),
+                                          ],
+                                        ],
+                                      ),
                                     ),
                                   ),
                                 ),
@@ -2851,6 +3115,7 @@ class _PlayerPageState extends State<PlayerPage> {
                   ),
                 ),
               ),
+            ),
 
               // 8. 剧集选集滑出面板 (支持正倒序、长剧集 50 集分段导航、当前集自动定位与富文本净化)
               if (_showEpisodeDrawer && widget.episodes != null)

@@ -13,6 +13,7 @@ import 'sync/webdav_subpage.dart';
 import 'sync/app_info_dialog.dart';
 import 'sync/feedback_dialog.dart';
 import '../../core/device/app_device_info_service.dart';
+import '../../core/util/cache_manager_service.dart';
 
 /// 全端协同与数据同步总览 (四行分级导航)
 class SyncPage extends StatefulWidget {
@@ -26,6 +27,9 @@ class _SyncPageState extends State<SyncPage> {
   int _ruleSourceCount = 0;
   String? _activeRuleSourceName;
   AppDeviceInfo? _deviceInfo;
+  CacheReport? _cacheReport;
+  bool _isScanningCache = false;
+  bool _isClearingCache = false;
 
   @override
   void initState() {
@@ -69,6 +73,94 @@ class _SyncPageState extends State<SyncPage> {
         });
       }
     } catch (_) {}
+    _refreshCacheReport();
+  }
+
+  Future<void> _refreshCacheReport() async {
+    if (!mounted) return;
+    setState(() => _isScanningCache = true);
+    try {
+      final report = await CacheManagerService.instance.getCacheReport();
+      if (mounted) {
+        setState(() {
+          _cacheReport = report;
+          _isScanningCache = false;
+        });
+      }
+    } catch (_) {
+      if (mounted) setState(() => _isScanningCache = false);
+    }
+  }
+
+  Future<void> _handleClearCache() async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) {
+        final report = _cacheReport;
+        return AlertDialog(
+          title: const Row(
+            children: [
+              Icon(Icons.cleaning_services_rounded, color: Colors.orange),
+              SizedBox(width: 8),
+              Text('清理缓存'),
+            ],
+          ),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('将安全清理临时数据以释放存储空间：', style: TextStyle(color: Theme.of(ctx).hintColor)),
+              const SizedBox(height: 12),
+              Text('• 图片文件缓存：${report?.formattedImageCache ?? "计算中..."}'),
+              Text('• 规则离线快照：${report?.ruleCacheEntries ?? 0} 条'),
+              Text('• 其它临时分片：${report?.formattedTempFiles ?? "0 B"}'),
+              const SizedBox(height: 12),
+              const Text(
+                '注：用户的订阅规则、收藏、历史足迹和个人配置将完好保留。',
+                style: TextStyle(fontSize: 12, color: Colors.green),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(false),
+              child: const Text('取消'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(ctx).pop(true),
+              child: const Text('立即清理'),
+            ),
+          ],
+        );
+      },
+    );
+
+    if (confirmed != true || !mounted) return;
+
+    setState(() => _isClearingCache = true);
+    final scaffoldMessenger = ScaffoldMessenger.of(context);
+    try {
+      final oldSize = _cacheReport?.formattedTotal ?? '部分';
+      await CacheManagerService.instance.clearAllCaches();
+      await _refreshCacheReport();
+      if (mounted) {
+        scaffoldMessenger.showSnackBar(
+          SnackBar(
+            content: Text('已成功清理 $oldSize 缓存数据'),
+            duration: const Duration(seconds: 2),
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        scaffoldMessenger.showSnackBar(
+          SnackBar(content: Text('清理缓存失败: $e'), backgroundColor: Colors.red),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _isClearingCache = false);
+    }
   }
 
   @override
@@ -96,6 +188,10 @@ class _SyncPageState extends State<SyncPage> {
         _buildSectionHeader(theme, '界面与浏览偏好', isTv: isTv),
         SizedBox(height: isTv ? 12 : 10),
         _buildHideSearchInputTile(theme, isDark),
+        SizedBox(height: isTv ? 24 : 20),
+        _buildSectionHeader(theme, '存储与缓存管理', isTv: isTv),
+        SizedBox(height: isTv ? 12 : 10),
+        _buildCacheTile(theme, isDark),
         SizedBox(height: isTv ? 24 : 20),
         _buildSectionHeader(theme, '关于与支持', isTv: isTv),
         SizedBox(height: isTv ? 12 : 10),
@@ -232,6 +328,35 @@ class _SyncPageState extends State<SyncPage> {
           ),
         );
       },
+    );
+  }
+
+  Widget _buildCacheTile(ThemeData theme, bool isDark) {
+    final isScanning = _isScanningCache;
+    final isClearing = _isClearingCache;
+    final report = _cacheReport;
+
+    final badgeText = isClearing
+        ? '清理中...'
+        : (isScanning
+            ? '扫描中...'
+            : (report != null ? report.formattedTotal : '0 B'));
+
+    final subtitle = isScanning
+        ? '正在计算图片、页面快照与临时文件体积...'
+        : (report == null
+            ? '统计海报图片、规则页面离线快照与临时分片'
+            : '图片 ${report.formattedImageCache} · 快照 ${report.ruleCacheEntries} 条 · 临时分片 ${report.formattedTempFiles}');
+
+    return _buildNavTile(
+      context: context,
+      icon: Icons.cleaning_services_rounded,
+      iconColor: Colors.amber.shade700,
+      title: '存储占用与缓存清理',
+      subtitle: subtitle,
+      badgeText: badgeText,
+      badgeColor: (report != null && report.totalBytes > 0) ? Colors.amber.shade800 : Colors.teal,
+      onTap: isClearing ? null : _handleClearCache,
     );
   }
 

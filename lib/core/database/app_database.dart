@@ -1196,6 +1196,28 @@ class AppDatabase {
     });
   }
 
+  /// 获取所有离线规则快照条目总数
+  Future<int> getRuleCacheCount() async {
+    return runWithDb((db) async {
+      try {
+        final res = await db.rawQuery('SELECT COUNT(*) as cnt FROM hk_rule_cache');
+        if (res.isNotEmpty && res.first['cnt'] != null) {
+          return (res.first['cnt'] as num).toInt();
+        }
+      } catch (_) {}
+      return 0;
+    });
+  }
+
+  /// 清除全部离线规则快照缓存 (供设置页手动清除缓存使用)
+  Future<void> clearAllRuleCaches() async {
+    return runWithDb((db) async {
+      try {
+        await db.delete('hk_rule_cache');
+      } catch (_) {}
+    });
+  }
+
   // ==========================================
   // --- 7. 搜索历史足迹持久化 ---
   // ==========================================

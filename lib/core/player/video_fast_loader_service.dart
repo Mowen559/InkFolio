@@ -5,23 +5,9 @@ import '../network/http_client.dart';
 import '../router/hiker_action_parser.dart';
 import 'hiker_media_action.dart';
 import 'm3u8_quality_service.dart';
+import 'multi_line_racing_engine.dart';
+export 'multi_line_racing_engine.dart' show MultiLineRaceWinner;
 
-/// 多线路并发赛跑胜出者模型
-class MultiLineRaceWinner {
-  final String playUrl;
-  final String lineName;
-  final Map<String, String> headers;
-  final List<M3u8Track> candidateTracks;
-  final bool isMultiLine;
-
-  const MultiLineRaceWinner({
-    required this.playUrl,
-    required this.lineName,
-    this.headers = const {},
-    this.candidateTracks = const [],
-    this.isMultiLine = false,
-  });
-}
 
 /// 移动端视频秒播加速与多线路并发赛马服务 (VideoFastLoaderService)
 /// 
@@ -179,208 +165,14 @@ class VideoFastLoaderService {
     int maxConcurrentLines = 4,
     int staggerIntervalMs = 40,
     int overallTimeoutMs = 2600,
-  }) async {
-    final entries = HikerActionParser.parsePlaybackPayload(rawPlayUrl);
-    if (entries.isEmpty) {
-      final clean = HikerActionParser.extractUrlAndHeaders(rawPlayUrl);
-      return MultiLineRaceWinner(
-        playUrl: clean.url,
-        lineName: '默认线路',
-        headers: clean.headers,
-        candidateTracks: [
-          M3u8Track(
-            label: '默认线路',
-            url: clean.url,
-            bandwidth: 0,
-            isDefault: true,
-            headers: clean.headers,
-          ),
-        ],
-        isMultiLine: false,
-      );
-    }
-
-    if (entries.length == 1) {
-      final single = entries.first;
-      return MultiLineRaceWinner(
-        playUrl: single.url,
-        lineName: single.label,
-        headers: single.headers,
-        candidateTracks: [
-          M3u8Track(
-            label: single.label,
-            url: single.url,
-            bandwidth: 0,
-            isDefault: true,
-            headers: single.headers,
-          ),
-        ],
-        isMultiLine: false,
-      );
-    }
-
-    // 存在多条可用线路：启动并发赛跑
-    final racingTargets = entries.take(maxConcurrentLines).toList();
-    final completer = Completer<MultiLineRaceWinner>();
-    final List<CancelToken> cancelTokens = [];
-    final List<Timer> staggerTimers = [];
-
-    final allTracks = entries.map((e) {
-      return M3u8Track(
-        label: e.label,
-        url: e.url,
-        bandwidth: 0,
-        isDefault: false,
-        headers: e.headers,
-      );
-    }).toList();
-
-    void finishWinner(HikerPlaybackEntry winningEntry, String resolvedStreamUrl, Map<String, String> headers) {
-      if (!completer.isCompleted) {
-        final tracks = allTracks.map((t) {
-          final isWin = t.label == winningEntry.label || t.url == winningEntry.url;
-          return M3u8Track(
-            label: t.label,
-            url: isWin ? resolvedStreamUrl : t.url,
-            bandwidth: t.bandwidth,
-            isDefault: isWin,
-            headers: isWin ? headers : t.headers,
-          );
-        }).toList();
-
-        completer.complete(MultiLineRaceWinner(
-          playUrl: resolvedStreamUrl,
-          lineName: winningEntry.label,
-          headers: headers,
-          candidateTracks: tracks,
-          isMultiLine: true,
-        ));
-
-        for (final t in staggerTimers) {
-          t.cancel();
-        }
-        for (final c in cancelTokens) {
-          if (!c.isCancelled) c.cancel('line_race_winner_found');
-        }
-      }
-    }
-
-    for (int i = 0; i < racingTargets.length; i++) {
-      final entry = racingTargets[i];
-      final cancelToken = CancelToken();
-      cancelTokens.add(cancelToken);
-
-      final timer = Timer(Duration(milliseconds: i * staggerIntervalMs), () async {
-        if (completer.isCompleted) return;
-
-        try {
-          String candidateUrl = entry.url.trim();
-          Map<String, String> candidateHeaders = Map<String, String>.from(entry.headers);
-
-          final resolved = await resolveHikerMediaAction(
-            candidateUrl,
-            ruleTitle: ruleTitle,
-            detailUrl: detailUrl,
-          );
-          if (resolved == null) return;
-          final resolvedEntries = HikerActionParser.parsePlaybackPayload(resolved);
-          if (resolvedEntries.isEmpty) {
-            candidateUrl = resolved;
-          } else {
-            candidateUrl = resolvedEntries.first.url;
-            candidateHeaders.addAll(resolvedEntries.first.headers);
-          }
-
-          if (completer.isCompleted) return;
-
-          // 2. 剥离 video:// 等前缀
-          if (candidateUrl.startsWith('video://')) {
-            candidateUrl = candidateUrl.substring('video://'.length);
-          }
-          if (candidateUrl.startsWith('hiker://video')) {
-            final u = Uri.tryParse(candidateUrl.startsWith('http') ? candidateUrl : 'http://mock$candidateUrl');
-            candidateUrl = u?.queryParameters['url'] ?? candidateUrl.substring('hiker://video'.length);
-          }
-
-          final extracted = HikerActionParser.extractUrlAndHeaders(candidateUrl, initialHeaders: candidateHeaders);
-          final finalUrl = extracted.url.trim();
-          if (finalUrl.isEmpty) return;
-
-          // 3. 探查流有效性
-          if (!finalUrl.startsWith('http://') && !finalUrl.startsWith('https://')) {
-            finishWinner(entry, finalUrl, extracted.headers);
-            return;
-          }
-
-          if (hasSensitiveAuthToken(finalUrl)) {
-            finishWinner(entry, finalUrl, extracted.headers);
-            return;
-          }
-
-          // 发送 HTTP Range 探测 (1KB)
-          try {
-            final response = await _dio.get<List<int>>(
-              finalUrl,
-              options: Options(
-                headers: {
-                  ...?extracted.headers.isNotEmpty ? extracted.headers : null,
-                  'Range': 'bytes=0-1024',
-                },
-                responseType: ResponseType.bytes,
-                sendTimeout: const Duration(milliseconds: 1400),
-                receiveTimeout: const Duration(milliseconds: 1400),
-                validateStatus: (s) => s != null && s >= 200 && s < 400,
-              ),
-              cancelToken: cancelToken,
-            );
-
-            if (completer.isCompleted) return;
-
-            final status = response.statusCode ?? 0;
-            if (status == 200 || status == 206) {
-              final data = response.data;
-              if (data != null && data.isNotEmpty) {
-                final preview = String.fromCharCodes(data.take(128));
-                if (!preview.contains('404 Not Found') &&
-                    !preview.contains('Error') &&
-                    !preview.contains('AccessDenied')) {
-                  finishWinner(entry, finalUrl, extracted.headers);
-                  return;
-                }
-              }
-            }
-          } catch (_) {}
-
-          // 探针失败但 URL 包含 .m3u8/.mp4，亦可作为备用兜底胜出
-          if (finalUrl.contains('.m3u8') || finalUrl.contains('.mp4')) {
-            finishWinner(entry, finalUrl, extracted.headers);
-          }
-        } catch (_) {}
-      });
-
-      staggerTimers.add(timer);
-    }
-
-    // 超时安全降级
-    return completer.future.timeout(
-      Duration(milliseconds: overallTimeoutMs),
-      onTimeout: () {
-        for (final t in staggerTimers) {
-          t.cancel();
-        }
-        for (final c in cancelTokens) {
-          if (!c.isCancelled) c.cancel('line_race_timeout');
-        }
-        final fallback = entries.first;
-        final clean = HikerActionParser.extractUrlAndHeaders(fallback.url, initialHeaders: fallback.headers);
-        return MultiLineRaceWinner(
-          playUrl: clean.url,
-          lineName: fallback.label,
-          headers: clean.headers,
-          candidateTracks: allTracks,
-          isMultiLine: true,
-        );
-      },
+  }) {
+    return MultiLineRacingEngine.instance.raceMultiLinePlayback(
+      rawPlayUrl: rawPlayUrl,
+      ruleTitle: ruleTitle,
+      detailUrl: detailUrl,
+      maxConcurrentLines: maxConcurrentLines,
+      staggerIntervalMs: staggerIntervalMs,
+      overallTimeoutMs: overallTimeoutMs,
     );
   }
 

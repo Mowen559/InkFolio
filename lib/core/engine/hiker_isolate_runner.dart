@@ -46,6 +46,7 @@ class HikerIsolateRunner {
   final _cancelled = Completer<void>();
   ReceivePort? _messages;
   SendPort? _workerCommands;
+  Isolate? _workerIsolate;
   final _workerStopped = Completer<void>();
   final _hostRequests = <Future<void>>{};
 
@@ -205,7 +206,7 @@ class HikerIsolateRunner {
     _messages = messages;
     _ready.future.ignore();
     try {
-      await Isolate.spawn(
+      _workerIsolate = await Isolate.spawn(
         _runHikerSession,
         (
           messages.sendPort,
@@ -257,6 +258,7 @@ class HikerIsolateRunner {
   }
 
   void _markWorkerStopped() {
+    _workerIsolate = null;
     _messages?.close();
     if (!_workerStopped.isCompleted) _workerStopped.complete();
   }
@@ -520,6 +522,20 @@ class HikerIsolateRunner {
     }
     _workerCommands?.send(('dispose', const <Object?>[]));
     if (_messages == null) _markWorkerStopped();
+
+    // 核心安全熔断：若 Worker 在 500ms 内未正常退出，强制杀死 Isolate 杜绝僵尸线程与内存泄漏
+    final isolateToKill = _workerIsolate;
+    if (isolateToKill != null && !_workerStopped.isCompleted) {
+      Timer(const Duration(milliseconds: 500), () {
+        if (!_workerStopped.isCompleted) {
+          try {
+            isolateToKill.kill(priority: Isolate.immediate);
+          } catch (_) {}
+          _markWorkerStopped();
+        }
+      });
+    }
+
     final replies = _replies;
     if (replies != null) unawaited(_removeReplies(replies));
   }

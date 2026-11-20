@@ -37,6 +37,10 @@ final GlobalKey<NavigatorState> rootNavigatorKey = GlobalKey<NavigatorState>();
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  // 全局图片缓存调优：防止海量影视海报占用过多原生与堆内存，将上限控制在 300 张与 40MB，大幅减轻 GC 停顿
+  PaintingBinding.instance.imageCache.maximumSize = 300;
+  PaintingBinding.instance.imageCache.maximumSizeBytes = 40 << 20; // 40MB
+
   // 全局 HTTP 覆盖：穿透自签/过期证书并注入浏览器默认 UA（确保 CachedNetworkImage/Image.network 不被图床 403/HandshakeException 拦截）
   HttpOverrides.global = _AppHttpOverrides();
 
@@ -124,13 +128,6 @@ void _initServicesAsync() async {
     await DeviceProfile.init();
   } catch (e, stack) {
     debugPrint('DeviceProfile.init failed: $e\n$stack');
-  }
-
-  // 5. 初始化全局常驻音频与听书播放引擎
-  try {
-    GlobalAudioService.instance.init();
-  } catch (e, stack) {
-    debugPrint('GlobalAudioService.init failed: $e\n$stack');
   }
 
   // 6. 仅在显式声明为客厅大屏 TV 电视模式时，才按需启动 DLNA DMR 接收端服务 (手机移动端绝不盲目争抢局域网 1900 熟知端口)

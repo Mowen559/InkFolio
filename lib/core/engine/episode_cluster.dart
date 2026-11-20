@@ -2,6 +2,7 @@
 import '../../domain/models/rule_item.dart';
 import '../../domain/models/col_type.dart';
 import 'series_analyzer.dart';
+import '../player/multi_line_aggregator.dart';
 
 /// 单个选集线路来源实体
 class EpisodeLineSource {
@@ -423,91 +424,18 @@ class EpisodeCluster {
   /// 当多个线路的所有集数被混在一起输出时，按自然语言集数收敛折叠，并将所属线路信息打包为 backupSources 与 sources
   static List<ClusteredEpisode> aggregateAndCollapseEpisodes(List<RuleItem> playableOrAllItems) {
     if (playableOrAllItems.isEmpty) return [];
-
-    // 1. 若传入的是包含上下文的完整列表，提取线路上下文映射
-    String currentDetectedLine = '';
-    final List<({RuleItem item, String lineName})> itemsWithLine = [];
-
-    for (final it in playableOrAllItems) {
-      if (isLineHeaderItem(it)) {
-        final cleanTitle = SeriesAnalyzer.cleanEpisodeTitle(it.title);
-        if (cleanTitle.isNotEmpty && cleanTitle.length <= 20) {
-          currentDetectedLine = cleanTitle;
-        }
-        continue;
-      }
-
-      if (isPlayableEpisode(it)) {
-        final t = SeriesAnalyzer.cleanEpisodeTitle(it.title);
-        if (t.isNotEmpty && !_nonEpisodeButtonTitles.contains(t)) {
-          itemsWithLine.add((
-            item: it,
-            lineName: currentDetectedLine,
-          ));
-        }
-      }
-    }
-
-    if (itemsWithLine.isEmpty) return [];
-
-    // 2. 按自然语言集数分组
-    final Map<String, List<({RuleItem item, String lineName})>> grouping = {};
-
-    for (final pair in itemsWithLine) {
-      final key = extractUniversalEpisodeKey(pair.item.title);
-      grouping.putIfAbsent(key, () => []).add(pair);
-    }
-
-    final List<ClusteredEpisode> result = [];
-    int index = 0;
-
-    grouping.forEach((key, pairs) {
-      final primaryPair = pairs.first;
-      final primary = primaryPair.item;
-
-      // 统计所有来源
-      final List<EpisodeLineSource> sources = [];
-      final Set<String> seenUrls = {};
-
-      for (int i = 0; i < pairs.length; i++) {
-        final it = pairs[i].item;
-        final u = (it.url ?? '').trim();
-        if (u.isEmpty || seenUrls.contains(u)) continue;
-        seenUrls.add(u);
-
-        String lineName = pairs[i].lineName.trim();
-        if (lineName.isEmpty) {
-          lineName = i == 0 ? '默认线路' : '线路 ${i + 1}';
-        }
-
-        sources.add(EpisodeLineSource(
-          name: lineName,
-          url: u,
-          rawItem: it,
-        ));
-      }
-
-      final backups = pairs.length > 1
-          ? pairs.sublist(1).map((p) => p.item).toList()
-          : <RuleItem>[];
-
-      result.add(ClusteredEpisode(
-        episodeIndex: index++,
-        episodeKey: key,
-        displayTitle: SeriesAnalyzer.cleanEpisodeTitle(primary.title),
-        primaryUrl: (primary.url ?? '').trim(),
-        primaryItem: primary,
-        backupSources: backups,
-        sources: sources,
-      ));
-    });
-
-    return result;
+    final fused = MultiLineAggregator.aggregateAndCollapseEpisodes(playableOrAllItems);
+    return fused.map((f) => ClusteredEpisode(
+      episodeIndex: f.episodeIndex,
+      episodeKey: f.episodeKey,
+      displayTitle: f.displayTitle,
+      primaryUrl: f.primaryUrl,
+      primaryItem: f.primaryItem,
+      backupSources: f.backupSources,
+      sources: f.sources.map((s) => EpisodeLineSource(name: s.name, url: s.url, rawItem: s.rawItem)).toList(),
+    )).toList();
   }
 
-  /// 过滤二级详情页瀑布流残存杂质 (严格收拢为一套剧集展示)
-  /// 
-  /// 剔除已被聚合收敛的所有集数按钮、线路选择 Tab、以及纯线路标题提示，只保留真正的剧情展开与相关影视推荐卡片
   static List<RuleItem> filterDetailRemainingItems(
     List<RuleItem> allItems,
     List<ClusteredEpisode> episodes,
@@ -515,32 +443,16 @@ class EpisodeCluster {
     if (allItems.isEmpty) return [];
     if (episodes.isEmpty) return allItems;
 
-    // 收集已被聚合进选集的所有原始 RuleItem
-    final Set<RuleItem> aggregatedItems = {};
-    for (final ep in episodes) {
-      aggregatedItems.add(ep.primaryItem);
-      aggregatedItems.addAll(ep.backupSources);
-      for (final s in ep.sources) {
-        aggregatedItems.add(s.rawItem);
-      }
-    }
+    final fusedList = episodes.map((e) => FusedEpisodeItem(
+      episodeIndex: e.episodeIndex,
+      episodeKey: e.episodeKey,
+      displayTitle: e.displayTitle,
+      primaryUrl: e.primaryUrl,
+      primaryItem: e.primaryItem,
+      backupSources: e.backupSources,
+      sources: e.sources.map((s) => AggregatedLineSource(name: s.name, url: s.url, rawItem: s.rawItem)).toList(),
+    )).toList();
 
-    return allItems.where((it) {
-      // 1. 已被聚合收纳进剧集矩阵的条目彻底移除
-      if (aggregatedItems.contains(it)) return false;
-
-      // 2. 属于选集形态的按钮类型 (flex_button / scroll_button) 在聚合模式下统一由剧集矩阵接管
-      if (it.colType == ArticleColType.flexButton || it.colType == ArticleColType.scrollButton) {
-        return false;
-      }
-
-      // 3. 含有线路/播放源标识的提示文本移除
-      if (isLineHeaderItem(it)) return false;
-
-      // 4. 空白占位块、正倒序排序等非剧集控制按钮
-      if (isNonEpisodeControlItem(it)) return false;
-
-      return true;
-    }).toList();
+    return MultiLineAggregator.filterDetailRemainingItems(allItems, fusedList);
   }
 }

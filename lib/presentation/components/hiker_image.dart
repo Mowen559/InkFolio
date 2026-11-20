@@ -393,12 +393,17 @@ class HikerImage extends StatelessWidget {
 
     final cacheKey = _imageCacheKey(parsed.url, parsed.headers);
     final cachedBytes = HikerImageFallbackFetcher.instance.getCached(parsed.url, parsed.headers);
+    final int cacheW = width != null ? (width! * 1.5).toInt().clamp(120, 600) : 500;
+    final int? cacheH = height != null ? (height! * 1.5).toInt().clamp(160, 900) : null;
+
     if (cachedBytes != null) {
       Widget memImg = Image.memory(
         cachedBytes,
         fit: fit,
         width: width,
         height: height,
+        cacheWidth: cacheW,
+        cacheHeight: cacheH,
         errorBuilder: (ctx, err, stack) => errorWidget ?? _buildFallback(context),
       );
       if (borderRadius != null) {
@@ -415,6 +420,8 @@ class HikerImage extends StatelessWidget {
       fit: fit,
       width: width,
       height: height,
+      memCacheWidth: cacheW,
+      memCacheHeight: cacheH,
       placeholder: (ctx, url) =>
           placeholder ??
           Container(
@@ -520,11 +527,15 @@ class _FallbackFetchImageState extends State<_FallbackFetchImage> {
   @override
   Widget build(BuildContext context) {
     if (_bytes != null) {
+      final int cacheW = widget.width != null ? (widget.width! * 1.5).toInt().clamp(120, 600) : 500;
+      final int? cacheH = widget.height != null ? (widget.height! * 1.5).toInt().clamp(160, 900) : null;
       return Image.memory(
         _bytes!,
         fit: widget.fit,
         width: widget.width,
         height: widget.height,
+        cacheWidth: cacheW,
+        cacheHeight: cacheH,
         errorBuilder: (_, __, ___) => widget.fallback,
       );
     }
@@ -551,7 +562,7 @@ class HikerImageFallbackFetcher {
   static final HikerImageFallbackFetcher instance = HikerImageFallbackFetcher._();
   HikerImageFallbackFetcher._();
 
-  static const int _maxCacheCount = 300;
+  static const int _maxCacheCount = 100;
   static const int _maxConcurrent = 16;
   static int get maxCacheCount => _maxCacheCount;
 
@@ -561,6 +572,11 @@ class HikerImageFallbackFetcher {
   int _activeCount = 0;
 
   int get cachedEntryCount => _memCache.length;
+
+  /// 清空内存中的图片原始字节缓存（在规则切换、进入后台或低内存预警时协同 GC）
+  void clearMemory() {
+    _memCache.clear();
+  }
 
   final Map<String, int> _failureCooldownMap = {};
 

@@ -39,6 +39,7 @@ import '../../core/util/hiker_url_resolver.dart';
 import '../../core/market/rule_import_service.dart';
 import '../../core/market/rule_clipboard_detector.dart';
 import '../components/hiker_embedded_webview.dart';
+import '../components/hiker_image.dart';
 
 /// 海阔视界移动端核心主页
 /// 100% 对齐 PC 桌面端架构设计：
@@ -138,7 +139,20 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
       RuleClipboardDetector.instance.checkAndPrompt(context);
+    } else if (state == AppLifecycleState.paused || state == AppLifecycleState.hidden) {
+      // 进入后台时主动清理脱离活跃视口的图片引用与内存兜底缓存，协助系统 GC，防止被低内存杀手 (LMK) 终止
+      PaintingBinding.instance.imageCache.clearLiveImages();
+      HikerImageFallbackFetcher.instance.clearMemory();
     }
+  }
+
+  @override
+  void didHaveMemoryPressure() {
+    super.didHaveMemoryPressure();
+    // 响应操作系统内存告急预警，主动清空图片缓存与内存字节
+    PaintingBinding.instance.imageCache.clearLiveImages();
+    PaintingBinding.instance.imageCache.clear();
+    HikerImageFallbackFetcher.instance.clearMemory();
   }
 
   void _onScroll() {
@@ -899,6 +913,9 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
       // 只有在切换到不同规则时才清空整个栈；同规则自愈重试时保留已有结构，通过刷新指示器平滑过渡
       if (!isSameRule) {
         _pageStack.clear();
+        // 核心性能与 GC 治理：切换不同小程序时，主动断开旧列表图片的脱机缓存强引用，协助垃圾回收
+        PaintingBinding.instance.imageCache.clearLiveImages();
+        HikerImageFallbackFetcher.instance.clearMemory();
       } else {
         while (_pageStack.length > 1) {
           _pageStack.removeLast();
@@ -953,6 +970,7 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
       parentItem: item,
       pageParams: pageParams,
       items: const [],
+      isLoading: true,
     );
 
     setState(() {
@@ -1031,6 +1049,7 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
           _pageStack[_pageStack.length - 1] = _pageStack.last.copyWith(
             items: resultItems,
             pageParams: engine.pageParams,
+            isLoading: false,
           );
           _isLoading = false;
         });
@@ -1038,6 +1057,10 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
     } catch (e) {
       if (mounted && _pageStack.isNotEmpty && _pageStack.last.sessionId == subpageFrame.sessionId) {
         setState(() {
+          _pageStack[_pageStack.length - 1] = _pageStack.last.copyWith(
+            isLoading: false,
+            errorMessage: e.toString(),
+          );
           _errorMessage = e.toString();
           _isLoading = false;
         });
@@ -1080,6 +1103,7 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
       parentItem: item,
       pageParams: pageParams,
       items: const [],
+      isLoading: true,
     );
 
     setState(() {
@@ -1170,6 +1194,7 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
           _pageStack[_pageStack.length - 1] = _pageStack.last.copyWith(
             items: resultItems,
             pageParams: engine.pageParams,
+            isLoading: false,
           );
           _isLoading = false;
         });
@@ -1177,6 +1202,10 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
     } catch (e) {
       if (mounted && _pageStack.isNotEmpty && _pageStack.last.sessionId == detailFrame.sessionId) {
         setState(() {
+          _pageStack[_pageStack.length - 1] = _pageStack.last.copyWith(
+            isLoading: false,
+            errorMessage: e.toString(),
+          );
           _errorMessage = e.toString();
           _isLoading = false;
         });
@@ -1193,6 +1222,7 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
     if (path == null) return;
 
     setState(() {
+      _pageStack[_pageStack.length - 1] = _pageStack.last.copyWith(isLoading: true);
       _isLoading = true;
       _errorMessage = null;
     });
@@ -1268,6 +1298,7 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
           _pageStack[_pageStack.length - 1] = _pageStack.last.copyWith(
             items: resultItems,
             pageParams: engine.pageParams,
+            isLoading: false,
           );
           _isLoading = false;
         });
@@ -1275,6 +1306,10 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
     } catch (e) {
       if (mounted && _pageStack.isNotEmpty && _pageStack.last.sessionId == frame.sessionId) {
         setState(() {
+          _pageStack[_pageStack.length - 1] = _pageStack.last.copyWith(
+            isLoading: false,
+            errorMessage: e.toString(),
+          );
           _errorMessage = e.toString();
           _isLoading = false;
         });
@@ -1289,6 +1324,7 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
     if (_currentRule == null) return;
 
     setState(() {
+      _pageStack[_pageStack.length - 1] = _pageStack.last.copyWith(isLoading: true);
       _isLoading = true;
       _errorMessage = null;
     });
@@ -1376,6 +1412,7 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
           _pageStack[_pageStack.length - 1] = _pageStack.last.copyWith(
             items: resultItems,
             pageParams: engine.pageParams,
+            isLoading: false,
           );
           _isLoading = false;
         });
@@ -1383,6 +1420,10 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
     } catch (e) {
       if (mounted && _pageStack.isNotEmpty && _pageStack.last.sessionId == frame.sessionId) {
         setState(() {
+          _pageStack[_pageStack.length - 1] = _pageStack.last.copyWith(
+            isLoading: false,
+            errorMessage: e.toString(),
+          );
           _errorMessage = e.toString();
           _isLoading = false;
         });
@@ -1418,6 +1459,7 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
     if (kw.isEmpty) return;
 
     setState(() {
+      _pageStack[_pageStack.length - 1] = _pageStack.last.copyWith(isLoading: true);
       _isLoading = true;
       _errorMessage = null;
     });
@@ -1572,6 +1614,7 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
       pageTitle: '搜索: $kw',
       searchKeyword: kw,
       items: const [],
+      isLoading: true,
     );
 
     setState(() {
@@ -1621,6 +1664,7 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
           _pageStack[_pageStack.length - 1] = _pageStack.last.copyWith(
             items: resultItems,
             pageParams: engine.pageParams,
+            isLoading: false,
           );
           _isLoading = false;
         });
@@ -1628,6 +1672,10 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
     } catch (e) {
       if (mounted && _pageStack.isNotEmpty && _pageStack.last.sessionId == searchFrame.sessionId) {
         setState(() {
+          _pageStack[_pageStack.length - 1] = _pageStack.last.copyWith(
+            isLoading: false,
+            errorMessage: e.toString(),
+          );
           _errorMessage = e.toString();
           _isLoading = false;
         });
