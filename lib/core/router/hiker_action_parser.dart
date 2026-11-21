@@ -5,10 +5,12 @@ import '../engine/js_engine.dart';
 class HikerUrlWithHeaders {
   final String url;
   final Map<String, String> headers;
+  final String? lyric;
 
   const HikerUrlWithHeaders({
     required this.url,
     required this.headers,
+    this.lyric,
   });
 }
 
@@ -18,12 +20,14 @@ class HikerPlaybackEntry {
   final String label;
   final Map<String, String> headers;
   final String? rawUrl;
+  final String? lyric;
 
   const HikerPlaybackEntry({
     required this.url,
     required this.label,
     this.headers = const {},
     this.rawUrl,
+    this.lyric,
   });
 }
 
@@ -945,6 +949,7 @@ class HikerActionParser {
     if (value is! Map) return const [];
 
     final record = Map<String, dynamic>.from(value);
+    final String? rootLyric = (record['lyric'] ?? record['lrc'])?.toString().trim();
     for (final nestedKey in const ['data', 'result', 'play_info', 'playInfo']) {
       final nestedVal = record[nestedKey];
       if (nestedVal is Map || nestedVal is List) {
@@ -1067,6 +1072,7 @@ class HikerActionParser {
               url: child.url,
               headers: {...entryHeaders[i], ...child.headers},
               rawUrl: child.rawUrl,
+              lyric: child.lyric ?? rootLyric,
             ));
           }
         }
@@ -1074,7 +1080,7 @@ class HikerActionParser {
       }
       // A script owns the full action string, including any embedded header syntax.
       final source = parseScriptAction(raw) != null
-          ? HikerUrlWithHeaders(url: raw, headers: entryHeaders[i])
+          ? HikerUrlWithHeaders(url: raw, headers: entryHeaders[i], lyric: rootLyric)
           : extractUrlAndHeaders(raw, initialHeaders: entryHeaders[i]);
       if (source.url.isEmpty || !seen.add(source.url)) continue;
       result.add(HikerPlaybackEntry(
@@ -1082,6 +1088,7 @@ class HikerActionParser {
         label: labels[i],
         headers: source.headers,
         rawUrl: raw,
+        lyric: source.lyric ?? rootLyric,
       ));
     }
     return result;

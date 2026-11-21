@@ -1,61 +1,31 @@
 ﻿import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+import 'dart:math';
 import 'package:flutter/foundation.dart';
-import 'package:media_kit/media_kit.dart';
-import '../../domain/models/rule.dart';
+import 'package:media_kit/media_kit.dart' hide AudioTrack;
 import '../database/app_database.dart';
 import 'hiker_media_action.dart';
 import 'player_config.dart';
+import 'models/music_track.dart';
+import 'models/lyric_line.dart';
+import 'models/lrc_parser.dart';
+import 'models/audio_metadata_cleaner.dart';
 
-/// 音频曲目实体
-class AudioTrack {
-  final String id;
-  final String title;
-  final String artist;
-  final String url;
-  final String? coverUrl;
-  final String? ruleTitle;
-  final String? detailUrl;
-  final HikerRule? rule;
-  final Map<String, dynamic>? pageParams;
+export 'models/music_track.dart';
+export 'models/lyric_line.dart';
+export 'models/lrc_parser.dart';
 
-  const AudioTrack({
-    required this.id,
-    required this.title,
-    this.artist = '未知歌手',
-    required this.url,
-    this.coverUrl,
-    this.ruleTitle,
-    this.detailUrl,
-    this.rule,
-    this.pageParams,
-  });
-
-  Map<String, dynamic> toMap() {
-    return {
-      'id': id,
-      'title': title,
-      'artist': artist,
-      'url': url,
-      'coverUrl': coverUrl,
-      'ruleTitle': ruleTitle,
-      'detailUrl': detailUrl,
-    };
-  }
-}
-
-/// 播放模式
-enum AudioLoopMode {
-  sequence, // 列表顺序
-  single, // 单曲循环
-  shuffle, // 随机播放
-}
-
-/// 全局常驻后台音频播放中枢服务 (AudioService)
+/// 全局常驻后台音频与听书播放中枢服务 (AudioService)
 class AudioService extends ChangeNotifier {
   static final AudioService instance = AudioService._internal();
   factory AudioService() => instance;
   AudioService._internal();
   AudioService.withPlayer(Player player) : _player = player;
+
+  static const List<double> supportedPlaybackRates = [
+    0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0,
+  ];
 
   Player? _player;
   bool _isInitialized = false;
@@ -74,10 +44,23 @@ class AudioService extends ChangeNotifier {
   AudioLoopMode _loopMode = AudioLoopMode.sequence;
   double _playbackRate = 1.0;
 
+  // 歌词流状态
+  List<LyricLine> _parsedLyrics = [];
+  int _currentLyricIndex = -1;
+  String _currentLyricLine = '';
+  String _nextLyricLine = '';
+  int _lyricOffsetMs = 0;
+
+  // 听书与定时器特化状态
+  bool _audiobookAscOrder = true;
+  bool _stopAfterCurrent = false;
   Timer? _sleepTimer;
   int _sleepMinutesRemaining = 0;
+  Timer? _breakpointDebounceTimer;
 
-  // Stream 订阅管理
+  /// 大舞台全屏页面打开状态通知器 (用于通知全局悬浮小条自动隐匿，避免重叠)
+  final ValueNotifier<bool> isStageOpenNotifier = ValueNotifier<bool>(false);
+
   final List<StreamSubscription> _subscriptions = [];
 
   // Getters
@@ -91,20 +74,28 @@ class AudioService extends ChangeNotifier {
   Duration get duration => _duration;
   AudioLoopMode get loopMode => _loopMode;
   double get playbackRate => _playbackRate;
+  List<LyricLine> get parsedLyrics => _parsedLyrics;
+  int get currentLyricIndex => _currentLyricIndex;
+  String get currentLyricLine => _currentLyricLine;
+  String get nextLyricLine => _nextLyricLine;
+  int get lyricOffsetMs => _lyricOffsetMs;
+  bool get audiobookAscOrder => _audiobookAscOrder;
+  bool get stopAfterCurrent => _stopAfterCurrent;
+  bool get isStageOpen => isStageOpenNotifier.value;
+  set isStageOpen(bool val) => isStageOpenNotifier.value = val;
   int get sleepMinutesRemaining => _sleepMinutesRemaining;
   int get sleepTimerMinutes => _sleepMinutesRemaining;
 
-  /// 兼容旧版调用别名
   Future<void> togglePlay() => togglePlayPause();
 
-  /// 初始化底层 media_kit 独立音频播放引擎 (带安全静默容错，杜绝无驱动设备启动崩溃)
+  /// 初始化底层 media_kit 音频播放引擎
   void init() {
     if (_isInitialized) return;
     try {
       _player ??= Player(
         configuration: buildDeepCloudPlayerConfiguration(
           title: 'DeepCloud Audio Engine',
-          bufferSize: 32 * 1024 * 1024, // 32MB 缓存保障脱网平稳收听
+          bufferSize: 32 * 1024 * 1024,
         ),
       );
 
@@ -120,6 +111,8 @@ class AudioService extends ChangeNotifier {
 
       _subscriptions.add(_player!.stream.position.listen((pos) {
         _position = pos;
+        _updateCurrentLyric();
+        _debounceSaveBreakpoint();
         notifyListeners();
       }));
 
@@ -129,58 +122,84 @@ class AudioService extends ChangeNotifier {
       }));
 
       _subscriptions.add(_player!.stream.completed.listen((completed) {
-        if (completed) {
-          _handleTrackCompleted();
-        }
+        if (completed) _handleTrackCompleted();
       }));
 
       _isInitialized = true;
     } catch (e) {
-      debugPrint('[AudioService] 初始化底层播放引擎异常 (安全降级): $e');
+      debugPrint('[AudioService] 初始化底层播放引擎异常: $e');
     }
   }
 
-  /// 播放指定曲目 (支持单曲与注入播放队列)
+  /// 播放指定曲目 (支持单曲与批量替换列表)
   Future<void> playTrack(AudioTrack track, {List<AudioTrack>? playlist}) async {
     init();
 
+    // 智能深度清洗曲目名称与歌手，剔除海阔原始 HTML 标签、多重引号与引导语
+    final cleanTitle = AudioMetadataCleaner.cleanTitle(
+      track.title,
+      fallbackTitle: track.artist != '未知歌手' ? track.artist : track.ruleTitle,
+    );
+    final cleanArtist = AudioMetadataCleaner.cleanArtist(
+      track.artist,
+      fallbackArtist: track.ruleTitle ?? '未知歌手',
+    );
+    final cleanTrack = track.copyWith(title: cleanTitle, artist: cleanArtist);
+
     if (playlist != null && playlist.isNotEmpty) {
-      _playlist = List.from(playlist);
-      _currentIndex = _playlist.indexWhere((t) => t.id == track.id);
+      _playlist = playlist.map((t) {
+        return t.copyWith(
+          title: AudioMetadataCleaner.cleanTitle(t.title, fallbackTitle: t.artist),
+          artist: AudioMetadataCleaner.cleanArtist(t.artist, fallbackArtist: t.ruleTitle),
+        );
+      }).toList();
+      _currentIndex = _playlist.indexWhere((t) => t.id == cleanTrack.id);
       if (_currentIndex == -1) {
-        _playlist.insert(0, track);
+        _playlist.insert(0, cleanTrack);
         _currentIndex = 0;
       }
     } else {
-      if (!_playlist.any((t) => t.id == track.id)) {
-        _playlist.add(track);
+      if (!_playlist.any((t) => t.id == cleanTrack.id)) {
+        _playlist.add(cleanTrack);
       }
-      _currentIndex = _playlist.indexWhere((t) => t.id == track.id);
+      _currentIndex = _playlist.indexWhere((t) => t.id == cleanTrack.id);
     }
 
     final request = ++_playRequest;
     _cancelResolution?.complete();
     final cancellation = _cancelResolution = Completer<void>();
-    _currentTrack = track;
+    _currentTrack = cleanTrack;
     _position = Duration.zero;
     _duration = Duration.zero;
+    _lyricOffsetMs = 0;
+    _updateLyrics(cleanTrack.lyric);
     notifyListeners();
 
     try {
       final source = await resolveHikerAudioSource(
-        track.url,
-        ruleTitle: track.ruleTitle,
-        rule: track.rule,
-        detailUrl: track.detailUrl,
+        cleanTrack.url,
+        ruleTitle: cleanTrack.ruleTitle,
+        rule: cleanTrack.rule,
+        detailUrl: cleanTrack.detailUrl,
         position: _currentIndex,
-        pageParams: track.pageParams,
+        pageParams: cleanTrack.pageParams,
         cancelled: cancellation.future,
       );
       if (request != _playRequest || source == null) return;
       await _player!.open(Media(source.url, httpHeaders: source.headers));
       if (request != _playRequest) return;
       _openedRequest = request;
-      await _recordHistory(track);
+
+      // 1. 尝试从海阔媒体源携带的 lyric 中提取并加载歌词
+      if (source.lyric != null && source.lyric!.trim().isNotEmpty) {
+        unawaited(_loadLyricSource(source.lyric!, source.headers));
+      } else if (cleanTrack.lyric == null || cleanTrack.lyric!.isEmpty) {
+        // 2. 规则未附带歌词时，异步启动多源歌词检索（静默兜底，对齐 Electron）
+        unawaited(_fetchOnlineLyricFallback(cleanTitle, cleanArtist));
+      }
+
+      await _recordHistory(cleanTrack);
+      await _restoreAudiobookBreakpoint(cleanTrack);
     } catch (e) {
       if (request == _playRequest) debugPrint('[AudioService] 播放音轨失败: $e');
     } finally {
@@ -188,31 +207,150 @@ class AudioService extends ChangeNotifier {
     }
   }
 
-  /// 恢复播放
-  Future<void> resume() async {
-    if (_player != null) {
-      await _player!.play();
+  /// 异步拉取海阔规则附带的歌词（支持 HTTP/HTTPS URL、本地文件与纯 LRC 文本）
+  Future<void> _loadLyricSource(String lyricRaw, Map<String, String>? headers) async {
+    final trimmed = lyricRaw.trim();
+    if (trimmed.isEmpty) return;
+
+    if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
+      try {
+        final client = HttpClient();
+        client.connectionTimeout = const Duration(seconds: 4);
+        final req = await client.getUrl(Uri.parse(trimmed));
+        headers?.forEach((k, v) => req.headers.set(k, v));
+        final res = await req.close();
+        if (res.statusCode == 200) {
+          final lrcText = await res.transform(utf8.decoder).join();
+          setLyric(lrcText, sourceLabel: '源站附带歌词');
+        }
+      } catch (_) {}
+      return;
+    }
+
+    if (trimmed.startsWith('file://') || trimmed.startsWith('/')) {
+      try {
+        final path = trimmed.startsWith('file://') ? trimmed.substring(7) : trimmed;
+        final file = File(path);
+        if (await file.exists()) {
+          final lrcText = await file.readAsString();
+          setLyric(lrcText, sourceLabel: '本地歌词');
+        }
+      } catch (_) {}
+      return;
+    }
+
+    setLyric(trimmed, sourceLabel: '源站歌词');
+  }
+
+  /// 在线多源歌词静默匹配兜底 (对齐 Electron，零鉴权、断网静默忽略)
+  Future<void> _fetchOnlineLyricFallback(String title, String artist) async {
+    if (title.isEmpty || title == '未知音频') return;
+    try {
+      final client = HttpClient();
+      client.connectionTimeout = const Duration(seconds: 3);
+      final uri = Uri.https('lrclib.net', '/api/get', {
+        'track_name': title,
+        if (artist.isNotEmpty && artist != '未知歌手') 'artist_name': artist,
+      });
+      final req = await client.getUrl(uri);
+      final res = await req.close();
+      if (res.statusCode == 200) {
+        final jsonStr = await res.transform(utf8.decoder).join();
+        final map = jsonDecode(jsonStr);
+        final syncedLyrics = map['syncedLyrics'] as String?;
+        if (syncedLyrics != null && syncedLyrics.trim().isNotEmpty) {
+          setLyric(syncedLyrics, sourceLabel: '在线智能匹配');
+        }
+      }
+    } catch (_) {}
+  }
+
+  /// 插队播放 (设置为下一首播放)
+  void playNext(AudioTrack track) {
+    if (_playlist.isEmpty) {
+      playTrack(track);
+      return;
+    }
+    final existingIndex = _playlist.indexWhere((AudioTrack t) => t.id == track.id);
+    final baseIndex = _currentIndex < 0 ? 0 : _currentIndex;
+    final insertIndex = (baseIndex + 1).clamp(0, _playlist.length);
+
+    if (existingIndex != -1) {
+      final item = _playlist.removeAt(existingIndex);
+      if (existingIndex < _currentIndex) _currentIndex--;
+      final finalIndex = insertIndex > _playlist.length ? _playlist.length : insertIndex;
+      _playlist.insert(finalIndex, item);
+    } else {
+      _playlist.insert(insertIndex, track);
+    }
+    notifyListeners();
+  }
+
+  /// 添加到播放队列尾部
+  void addToQueue(AudioTrack track) {
+    if (!_playlist.any((t) => t.id == track.id)) {
+      _playlist.add(track);
+      notifyListeners();
     }
   }
 
-  /// 暂停播放
-  /// 停止音频播放并清空当前轨道
+  /// 从播放队列中移除曲目
+  void removeFromQueue(String trackId) {
+    final idx = _playlist.indexWhere((t) => t.id == trackId);
+    if (idx == -1) return;
+    final isCurrent = _currentTrack?.id == trackId;
+    _playlist.removeAt(idx);
+    if (_playlist.isEmpty) {
+      stop();
+      return;
+    }
+    if (idx < _currentIndex) {
+      _currentIndex--;
+    } else if (isCurrent) {
+      final nextIdx = idx >= _playlist.length ? 0 : idx;
+      playTrack(_playlist[nextIdx]);
+    }
+    notifyListeners();
+  }
+
+  /// 清空播放队列
+  void clearQueue() {
+    _playlist.clear();
+    stop();
+  }
+
+  /// 重新排列队列曲目
+  void reorderQueue(int oldIndex, int newIndex) {
+    if (oldIndex < 0 || oldIndex >= _playlist.length) return;
+    if (newIndex < 0 || newIndex > _playlist.length) return;
+    if (oldIndex == newIndex) return;
+
+    final targetIndex = oldIndex < newIndex ? newIndex - 1 : newIndex;
+    final item = _playlist.removeAt(oldIndex);
+    _playlist.insert(targetIndex, item);
+
+    if (_currentTrack != null) {
+      _currentIndex = _playlist.indexWhere((t) => t.id == _currentTrack!.id);
+    }
+    notifyListeners();
+  }
+
+  Future<void> resume() async => await _player?.play();
+  Future<void> pause() async => await _player?.pause();
+
   Future<void> stop() async {
     ++_playRequest;
     _cancelResolution?.complete();
     _cancelResolution = null;
     _currentTrack = null;
+    _currentIndex = -1;
+    _parsedLyrics = [];
+    _currentLyricLine = '';
+    _nextLyricLine = '';
     notifyListeners();
     await _player?.stop();
   }
 
-  Future<void> pause() async {
-    if (_player != null) {
-      await _player!.pause();
-    }
-  }
-
-  /// 切换播放/暂停
   Future<void> togglePlayPause() async {
     if (_isPlaying) {
       await pause();
@@ -221,39 +359,61 @@ class AudioService extends ChangeNotifier {
     }
   }
 
-  /// 进度 Seek
-  Future<void> seek(Duration position) async {
+  Future<void> seek(Duration target) async {
     if (_player != null) {
-      await _player!.seek(position);
+      await _player!.seek(target);
     }
   }
 
-  /// 切换下一曲
+  /// 手动切换下一首
   Future<void> next() async {
     if (_playlist.isEmpty) return;
+    if (_playlist.length == 1) {
+      await seek(Duration.zero);
+      await resume();
+      return;
+    }
     int nextIdx;
     if (_loopMode == AudioLoopMode.shuffle) {
-      nextIdx = (DateTime.now().millisecondsSinceEpoch) % _playlist.length;
+      final candidates = List.generate(_playlist.length, (i) => i)..remove(_currentIndex);
+      nextIdx = candidates[Random().nextInt(candidates.length)];
     } else {
       nextIdx = (_currentIndex + 1) % _playlist.length;
     }
     await playTrack(_playlist[nextIdx]);
   }
 
-  /// 切换上一曲
+  /// 手动切换上一首
   Future<void> previous() async {
     if (_playlist.isEmpty) return;
-    int prevIdx = (_currentIndex - 1 + _playlist.length) % _playlist.length;
+    if (_position.inSeconds > 3) {
+      await seek(Duration.zero);
+      return;
+    }
+    if (_playlist.length == 1) {
+      await seek(Duration.zero);
+      return;
+    }
+    int prevIdx;
+    if (_loopMode == AudioLoopMode.shuffle) {
+      final candidates = List.generate(_playlist.length, (i) => i)..remove(_currentIndex);
+      prevIdx = candidates[Random().nextInt(candidates.length)];
+    } else {
+      prevIdx = (_currentIndex - 1 + _playlist.length) % _playlist.length;
+    }
     await playTrack(_playlist[prevIdx]);
   }
 
-  /// 切换播放模式
+  /// 循环切换模式: sequence -> listLoop -> singleLoop -> shuffle
   void cycleLoopMode() {
     switch (_loopMode) {
       case AudioLoopMode.sequence:
-        _loopMode = AudioLoopMode.single;
+        _loopMode = AudioLoopMode.listLoop;
         break;
-      case AudioLoopMode.single:
+      case AudioLoopMode.listLoop:
+        _loopMode = AudioLoopMode.singleLoop;
+        break;
+      case AudioLoopMode.singleLoop:
         _loopMode = AudioLoopMode.shuffle;
         break;
       case AudioLoopMode.shuffle:
@@ -263,16 +423,54 @@ class AudioService extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// 设置倍速 (0.75x ~ 2.0x)
-  Future<void> setPlaybackRate(double rate) async {
-    _playbackRate = rate;
-    if (_player != null) {
-      await _player!.setRate(rate);
-    }
+  void setLoopMode(AudioLoopMode mode) {
+    _loopMode = mode;
     notifyListeners();
   }
 
-  /// 设置睡眠定时器 (分)
+  Future<void> setPlaybackRate(double rate) async {
+    _playbackRate = rate;
+    await _player?.setRate(rate);
+    notifyListeners();
+  }
+
+  /// 外部设置或更新当前曲目歌词
+  void setLyric(String lrcText, {String? sourceLabel}) {
+    if (_currentTrack != null && sourceLabel != null) {
+      _currentTrack = _currentTrack!.copyWith(lyricSource: sourceLabel);
+    }
+    _updateLyrics(lrcText);
+    _updateCurrentLyric();
+    notifyListeners();
+  }
+
+  void adjustLyricOffset(int deltaMs) {
+    _lyricOffsetMs += deltaMs;
+    _updateCurrentLyric();
+    notifyListeners();
+  }
+
+  void resetLyricOffset() {
+    _lyricOffsetMs = 0;
+    _updateCurrentLyric();
+    notifyListeners();
+  }
+
+  void seekToLyric(LyricLine line) {
+    final targetMs = max(0, line.timeMs - _lyricOffsetMs);
+    seek(Duration(milliseconds: targetMs));
+  }
+
+  void setAudiobookAscOrder(bool asc) {
+    _audiobookAscOrder = asc;
+    notifyListeners();
+  }
+
+  void setStopAfterCurrent(bool enable) {
+    _stopAfterCurrent = enable;
+    notifyListeners();
+  }
+
   void setSleepTimer(int minutes) {
     _sleepTimer?.cancel();
     if (minutes <= 0) {
@@ -280,7 +478,6 @@ class AudioService extends ChangeNotifier {
       notifyListeners();
       return;
     }
-
     _sleepMinutesRemaining = minutes;
     notifyListeners();
 
@@ -297,25 +494,87 @@ class AudioService extends ChangeNotifier {
 
   void _handleTrackCompleted() {
     if (_currentTrack == null || _openedRequest != _playRequest) return;
-    // 保护：若当前位置尚在起播前 3 秒且总时长大于 10 秒，过滤切后台网络抖动引起的假完成
-    if (_position.inSeconds < 3 && _duration.inSeconds > 10) {
-      debugPrint('[AudioService] 过滤后台网络抖动误上报的伪完成事件');
+    if (_position.inSeconds < 3 && _duration.inSeconds > 10) return;
+
+    if (_stopAfterCurrent) {
+      _stopAfterCurrent = false;
+      pause();
+      notifyListeners();
       return;
     }
-    if (_loopMode == AudioLoopMode.single) {
+
+    if (_loopMode == AudioLoopMode.singleLoop) {
       seek(Duration.zero);
       resume();
-    } else {
-      next();
+      return;
+    }
+
+    if (_loopMode == AudioLoopMode.sequence && _currentIndex >= _playlist.length - 1) {
+      pause();
+      return;
+    }
+
+    next();
+  }
+
+  void _updateLyrics(String? lrc) {
+    _parsedLyrics = LrcParser.parse(lrc);
+    _currentLyricIndex = -1;
+    _currentLyricLine = _currentTrack != null
+        ? '🎵 ${_currentTrack!.title} - ${_currentTrack!.artist}'
+        : '';
+    _nextLyricLine = '';
+  }
+
+  void _updateCurrentLyric() {
+    if (_parsedLyrics.isEmpty) return;
+    final idx = LrcParser.findIndexAt(
+      _parsedLyrics,
+      _position,
+      offsetMs: _lyricOffsetMs,
+    );
+
+    if (idx != _currentLyricIndex) {
+      _currentLyricIndex = idx;
+      if (idx >= 0 && idx < _parsedLyrics.length) {
+        _currentLyricLine = _parsedLyrics[idx].text;
+        _nextLyricLine = idx + 1 < _parsedLyrics.length ? _parsedLyrics[idx + 1].text : '';
+      } else {
+        _currentLyricLine = _parsedLyrics.first.text;
+        _nextLyricLine = _parsedLyrics.length > 1 ? _parsedLyrics[1].text : '';
+      }
     }
   }
 
-  /// 从桌面返回前台时校准引擎状态
+  void _debounceSaveBreakpoint() {
+    final track = _currentTrack;
+    if (track == null || !track.isAudiobook || track.bookId == null) return;
+    final chIdx = track.chapterIndex ?? _currentIndex;
+    _breakpointDebounceTimer?.cancel();
+    _breakpointDebounceTimer = Timer(const Duration(seconds: 3), () {
+      AppDatabase.instance.saveAudiobookProgress(
+        track.bookId!,
+        chIdx,
+        _position.inMilliseconds,
+      );
+    });
+  }
+
+  Future<void> _restoreAudiobookBreakpoint(AudioTrack track) async {
+    if (!track.isAudiobook || track.bookId == null) return;
+    final chIdx = track.chapterIndex ?? _currentIndex;
+    final savedMs = await AppDatabase.instance.getAudiobookProgress(track.bookId!, chIdx);
+    if (savedMs > 2000) {
+      await seek(Duration(milliseconds: savedMs));
+    }
+  }
+
   void syncOnResume() {
     if (_player != null && _currentTrack != null) {
       _isPlaying = _player!.state.playing;
       _position = _player!.state.position;
       _duration = _player!.state.duration;
+      _updateCurrentLyric();
       notifyListeners();
     }
   }
@@ -338,6 +597,8 @@ class AudioService extends ChangeNotifier {
     _cancelResolution?.complete();
     _cancelResolution = null;
     _sleepTimer?.cancel();
+    _breakpointDebounceTimer?.cancel();
+    isStageOpenNotifier.dispose();
     for (final s in _subscriptions) {
       s.cancel();
     }

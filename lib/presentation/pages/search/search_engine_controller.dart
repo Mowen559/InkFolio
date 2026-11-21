@@ -20,6 +20,13 @@ class SearchEngineController {
 
   int get currentEpoch => _searchEpoch;
 
+  /// 清空当前结果集
+  void clearResults() {
+    ruleResultsMap.clear();
+    itemRuleMap.clear();
+    ruleResultsMap['aggregate'] = [];
+  }
+
   void cancelSearches() {
     _searchEpoch++;
     for (final engine in _activeSearches) {
@@ -91,6 +98,49 @@ class SearchEngineController {
     }));
   }
 
+  /// 解析并生成符合海阔视界规范的 searchUrl
+  ///
+  /// 契约说明：
+  /// 1. 若为 `hiker://` 虚拟协议（如 `hiker://empty##**##fypage`）或规则定义了 `search_find` 代码：
+  ///    海阔规则通过 `MY_URL.split('##')` 提取关键词，必须保留原始文本 `keyword` 替换 `**`，绝不提前调用 Uri.encodeComponent。
+  /// 2. 若普通 HTTP 规则且包含分号编码声明（如 `;get;gbk` 或 `;get;utf-8`）：按海阔 HttpParser 规范解析编码。
+  /// 3. 若为普通 HTTP 且无 search_find 代码的常规网页爬虫规则：执行 Uri.encodeComponent(keyword)。
+  static String resolveSearchUrl({
+    required String rawSearchUrl,
+    required String fallbackUrl,
+    required String keyword,
+    bool hasSearchFind = false,
+    int page = 1,
+  }) {
+    String searchUrl = rawSearchUrl.trim();
+    if (searchUrl.isEmpty) {
+      searchUrl = fallbackUrl.trim();
+    }
+    if (searchUrl.isEmpty) return '';
+
+    final isVirtualProtocol = searchUrl.startsWith('hiker://');
+    final preserveRawKeyword = isVirtualProtocol || hasSearchFind;
+
+    final String effectiveKeyword;
+    if (preserveRawKeyword) {
+      effectiveKeyword = keyword;
+    } else {
+      effectiveKeyword = Uri.encodeComponent(keyword);
+    }
+
+    if (searchUrl.contains('**')) {
+      searchUrl = searchUrl.replaceAll('**', effectiveKeyword);
+    } else if (searchUrl.contains('%%')) {
+      searchUrl = searchUrl.replaceAll('%%', effectiveKeyword);
+    }
+
+    if (searchUrl.contains('fypage')) {
+      searchUrl = searchUrl.replaceAll('fypage', page.toString());
+    }
+
+    return searchUrl;
+  }
+
   Future<void> _searchSingleRule({
     required HikerRule rule,
     required String keyword,
@@ -98,19 +148,17 @@ class SearchEngineController {
     required bool Function() isMounted,
     required VoidCallback onResultsUpdated,
   }) async {
-    final engine = HikerIsolateRunner(rule: rule, timeout: const Duration(seconds: 40));
+    final engine = HikerIsolateRunner(rule: rule, timeout: const Duration(seconds: 15));
     _activeSearches.add(engine);
     try {
-      String searchUrl = (rule.searchUrl ?? '').trim();
-      if (searchUrl.contains('**')) {
-        searchUrl = searchUrl.replaceAll('**', Uri.encodeComponent(keyword));
-      }
-      if (searchUrl.contains('fypage')) {
-        searchUrl = searchUrl.replaceAll('fypage', '1');
-      }
-      if (searchUrl.isEmpty) {
-        searchUrl = rule.url;
-      }
+      final hasSearchFind = rule.searchFind != null && rule.searchFind!.trim().isNotEmpty;
+      final searchUrl = resolveSearchUrl(
+        rawSearchUrl: rule.searchUrl ?? '',
+        fallbackUrl: rule.url,
+        keyword: keyword,
+        hasSearchFind: hasSearchFind,
+        page: 1,
+      );
 
       await engine.initSandbox(
         currentUrl: searchUrl,

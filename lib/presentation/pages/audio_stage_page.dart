@@ -1,5 +1,12 @@
 import 'package:flutter/material.dart';
 import '../../core/audio/audio_service.dart';
+import '../../core/player/models/audio_metadata_cleaner.dart';
+import '../components/audio/vinyl_turntable.dart';
+import '../components/audio/lyric_stream_view.dart';
+import '../components/audio/playlist_drawer.dart';
+import '../components/audio/sleep_timer_dialog.dart';
+
+enum AudioStageMode { record, lyric, split }
 
 /// 沉浸式全屏黑胶唱机有声听书大舞台 (AudioStagePage)
 class AudioStagePage extends StatefulWidget {
@@ -9,92 +16,67 @@ class AudioStagePage extends StatefulWidget {
   State<AudioStagePage> createState() => _AudioStagePageState();
 }
 
-class _AudioStagePageState extends State<AudioStagePage>
-    with SingleTickerProviderStateMixin {
-  late AnimationController _vinylController;
+class _AudioStagePageState extends State<AudioStagePage> {
+  AudioStageMode _stageMode = AudioStageMode.record;
+  bool _isSeeking = false;
+  double _seekingSeconds = 0;
 
   @override
   void initState() {
     super.initState();
-    _vinylController = AnimationController(
-      vsync: this,
-      duration: const Duration(seconds: 20),
-    );
-
-    if (GlobalAudioService.instance.isPlaying) {
-      _vinylController.repeat();
-    }
-
+    GlobalAudioService.instance.isStageOpen = true;
     GlobalAudioService.instance.addListener(_onAudioUpdate);
   }
 
   @override
   void dispose() {
+    GlobalAudioService.instance.isStageOpen = false;
     GlobalAudioService.instance.removeListener(_onAudioUpdate);
-    _vinylController.dispose();
     super.dispose();
   }
 
   void _onAudioUpdate() {
-    if (mounted) {
-      if (GlobalAudioService.instance.isPlaying) {
-        if (!_vinylController.isAnimating) {
-          _vinylController.repeat();
-        }
-      } else {
-        _vinylController.stop();
-      }
-      setState(() {});
-    }
+    if (mounted) setState(() {});
   }
 
   String _formatDuration(Duration d) {
     final m = d.inMinutes.remainder(60).toString().padLeft(2, '0');
     final s = d.inSeconds.remainder(60).toString().padLeft(2, '0');
-    if (d.inHours > 0) {
-      return '${d.inHours}:$m:$s';
-    }
+    if (d.inHours > 0) return '${d.inHours}:$m:$s';
     return '$m:$s';
   }
 
-  void _showSleepTimerModal() {
+  void _showPlaybackRateModal(BuildContext context, AudioService audio) {
     showModalBottomSheet(
       context: context,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
       ),
-      builder: (ctx) {
-        final currentTimer = GlobalAudioService.instance.sleepTimerMinutes;
-        final options = [0, 15, 30, 45, 60, 90];
-
+      builder: (_) {
         return SafeArea(
           child: Padding(
             padding: const EdgeInsets.symmetric(vertical: 16),
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                const Text(
-                  '定时停止听书',
-                  style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold),
-                ),
+                const Text('播放倍速', style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold)),
                 const SizedBox(height: 12),
-                ...options.map((mins) {
-                  final isSelected = currentTimer == mins;
-                  return ListTile(
-                    leading: Icon(
-                      mins == 0 ? Icons.timer_off_outlined : Icons.timer_outlined,
-                      color: isSelected ? Theme.of(context).colorScheme.primary : null,
-                    ),
-                    title: Text(mins == 0 ? '不开启定时' : '$mins 分钟后自动停止'),
-                    trailing: isSelected
-                        ? Icon(Icons.check, color: Theme.of(context).colorScheme.primary)
-                        : null,
-                    onTap: () {
-                      GlobalAudioService.instance.setSleepTimer(mins);
-                      Navigator.of(ctx).pop();
-                    },
-                  );
-                }),
+                Wrap(
+                  spacing: 12,
+                  runSpacing: 10,
+                  alignment: WrapAlignment.center,
+                  children: AudioService.supportedPlaybackRates.map((rate) {
+                    final isSel = (audio.playbackRate - rate).abs() < 0.01;
+                    return ChoiceChip(
+                      label: Text('${rate}x'),
+                      selected: isSel,
+                      onSelected: (_) {
+                        audio.setPlaybackRate(rate);
+                        Navigator.of(context).pop();
+                      },
+                    );
+                  }).toList(),
+                ),
               ],
             ),
           ),
@@ -117,209 +99,328 @@ class _AudioStagePageState extends State<AudioStagePage>
 
     final theme = Theme.of(context);
     final size = MediaQuery.of(context).size;
-    final recordSize = (size.width * 0.65).clamp(220.0, 360.0);
+    final isWide = size.width >= 720;
+    final activeMode = isWide ? AudioStageMode.split : _stageMode;
+
+    final cleanTrackTitle = AudioMetadataCleaner.cleanTitle(
+      track.title,
+      fallbackTitle: track.artist != '未知歌手' ? track.artist : track.ruleTitle,
+    );
 
     return Scaffold(
       appBar: AppBar(
-        title: Text(track.title, maxLines: 1, overflow: TextOverflow.ellipsis),
+        title: Text(cleanTrackTitle, maxLines: 1, overflow: TextOverflow.ellipsis),
         actions: [
+          if (!isWide)
+            IconButton(
+              icon: Icon(
+                activeMode == AudioStageMode.record
+                    ? Icons.lyrics_rounded
+                    : Icons.album_rounded,
+              ),
+              tooltip: activeMode == AudioStageMode.record ? '查看歌词' : '查看唱盘',
+              onPressed: () {
+                setState(() {
+                  _stageMode = activeMode == AudioStageMode.record
+                      ? AudioStageMode.lyric
+                      : AudioStageMode.record;
+                });
+              },
+            ),
+          TextButton(
+            onPressed: () => _showPlaybackRateModal(context, audio),
+            child: Text(
+              '${audio.playbackRate}x',
+              style: TextStyle(
+                fontWeight: FontWeight.bold,
+                color: theme.colorScheme.primary,
+              ),
+            ),
+          ),
           IconButton(
             icon: Icon(
-              audio.sleepTimerMinutes > 0
+              audio.sleepTimerMinutes > 0 || audio.stopAfterCurrent
                   ? Icons.timer_rounded
                   : Icons.timer_outlined,
-              color: audio.sleepTimerMinutes > 0 ? Colors.amber : null,
+              color: (audio.sleepTimerMinutes > 0 || audio.stopAfterCurrent)
+                  ? Colors.amber
+                  : null,
             ),
             tooltip: '定时停止',
-            onPressed: _showSleepTimerModal,
+            onPressed: () => SleepTimerDialog.show(context, audio),
           ),
+          IconButton(
+            icon: const Icon(Icons.queue_music_rounded),
+            tooltip: '播放队列',
+            onPressed: () => PlaylistDrawer.show(context, audio),
+          ),
+          const SizedBox(width: 6),
         ],
       ),
       body: SafeArea(
-        child: Column(
-          children: [
-            const Spacer(),
+        child: isWide
+            ? _buildWideSplitLayout(audio, track, theme)
+            : _buildCompactLayout(activeMode, audio, track, theme),
+      ),
+    );
+  }
 
-            // 1. 拟物黑胶大唱盘 (Vinyl Record)
-            Center(
-              child: RotationTransition(
-                turns: _vinylController,
-                child: Container(
-                  width: recordSize,
-                  height: recordSize,
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    color: const Color(0xFF141414),
-                    boxShadow: [
-                      BoxShadow(
-                        color: Colors.black.withOpacity(0.35),
-                        blurRadius: 24,
-                        offset: const Offset(0, 8),
+  /// 宽屏双拼布局：左侧唱机与控制，右侧沉浸歌词流
+  Widget _buildWideSplitLayout(
+    AudioService audio,
+    AudioTrack track,
+    ThemeData theme,
+  ) {
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        // 左半边：唱盘 + 歌曲信息 + 进度与控制 (防溢出保护)
+        Expanded(
+          flex: 5,
+          child: ClipRect(
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
+              child: Column(
+                children: [
+                  Expanded(
+                    child: Center(
+                      child: VinylTurntable(
+                        isPlaying: audio.isPlaying,
+                        coverUrl: track.coverUrl,
+                        size: 260,
                       ),
-                    ],
-                    border: Border.all(
-                      color: const Color(0xFF2A2A2A),
-                      width: 6,
                     ),
                   ),
-                  child: Center(
-                    child: Container(
-                      width: recordSize * 0.42,
-                      height: recordSize * 0.42,
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        color: theme.colorScheme.primaryContainer,
-                        boxShadow: [
-                          BoxShadow(
-                            color: Colors.black.withOpacity(0.2),
-                            blurRadius: 8,
-                          ),
-                        ],
-                      ),
-                      child: Center(
-                        child: Icon(
-                          Icons.album_rounded,
-                          size: recordSize * 0.22,
-                          color: theme.colorScheme.primary,
-                        ),
-                      ),
-                    ),
+                  _buildTrackInfo(track, audio, theme),
+                  const SizedBox(height: 8),
+                  _buildProgressBar(audio, theme),
+                  const SizedBox(height: 4),
+                  _buildControlButtons(audio, theme),
+                  const SizedBox(height: 12),
+                ],
+              ),
+            ),
+          ),
+        ),
+
+        const VerticalDivider(width: 1, thickness: 1),
+
+        // 右半边：沉浸歌词流 (防溢出保护)
+        Expanded(
+          flex: 6,
+          child: ClipRect(
+            child: LyricStreamView(
+              lyrics: audio.parsedLyrics,
+              currentIndex: audio.currentLyricIndex,
+              offsetMs: audio.lyricOffsetMs,
+              onSeekToLyric: audio.seekToLyric,
+              onAdjustOffset: audio.adjustLyricOffset,
+              onResetOffset: audio.resetLyricOffset,
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  /// 窄屏单列布局：唱盘/歌词一键切换
+  Widget _buildCompactLayout(
+    AudioStageMode mode,
+    AudioService audio,
+    AudioTrack track,
+    ThemeData theme,
+  ) {
+    return Column(
+      children: [
+        Expanded(
+          child: mode == AudioStageMode.lyric
+              ? LyricStreamView(
+                  lyrics: audio.parsedLyrics,
+                  currentIndex: audio.currentLyricIndex,
+                  offsetMs: audio.lyricOffsetMs,
+                  onSeekToLyric: audio.seekToLyric,
+                  onAdjustOffset: audio.adjustLyricOffset,
+                  onResetOffset: audio.resetLyricOffset,
+                )
+              : Center(
+                  child: VinylTurntable(
+                    isPlaying: audio.isPlaying,
+                    coverUrl: track.coverUrl,
+                    size: 250,
                   ),
                 ),
-              ),
-            ),
-
-            const Spacer(),
-
-            // 2. 剧集标题与播讲者
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 24),
-              child: Column(
-                children: [
-                  Text(
-                    track.title,
-                    style: const TextStyle(
-                      fontSize: 20,
-                      fontWeight: FontWeight.bold,
-                    ),
-                    textAlign: TextAlign.center,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                  const SizedBox(height: 6),
-                  Text(
-                    track.artist,
-                    style: TextStyle(
-                      fontSize: 14,
-                      color: theme.hintColor,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-
-            const SizedBox(height: 24),
-
-            // 3. 播放进度条与时间显示
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 24),
-              child: Column(
-                children: [
-                  SliderTheme(
-                    data: SliderTheme.of(context).copyWith(
-                      trackHeight: 3.5,
-                      thumbShape:
-                          const RoundSliderThumbShape(enabledThumbRadius: 6),
-                      overlayShape:
-                          const RoundSliderOverlayShape(overlayRadius: 14),
-                    ),
-                    child: Slider(
-                      value: audio.position.inSeconds
-                          .clamp(0, audio.duration.inSeconds)
-                          .toDouble(),
-                      max: audio.duration.inSeconds > 0
-                          ? audio.duration.inSeconds.toDouble()
-                          : 1.0,
-                      onChanged: (val) {
-                        audio.seek(Duration(seconds: val.toInt()));
-                      },
-                    ),
-                  ),
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 8),
-                    child: Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        Text(
-                          _formatDuration(audio.position),
-                          style: TextStyle(fontSize: 12, color: theme.hintColor),
-                        ),
-                        Text(
-                          _formatDuration(audio.duration),
-                          style: TextStyle(fontSize: 12, color: theme.hintColor),
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
-            ),
-
-            const SizedBox(height: 16),
-
-            // 4. 播放控制中心
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 24),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-                children: [
-                  IconButton(
-                    icon: const Icon(Icons.replay_10_rounded, size: 30),
-                    tooltip: '快退 10 秒',
-                    onPressed: () {
-                      audio.seek(audio.position - const Duration(seconds: 10));
-                    },
-                  ),
-                  IconButton(
-                    icon: const Icon(Icons.skip_previous_rounded, size: 38),
-                    onPressed: () => audio.previous(),
-                  ),
-                  Container(
-                    width: 64,
-                    height: 64,
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      color: theme.colorScheme.primary,
-                    ),
-                    child: IconButton(
-                      icon: Icon(
-                        audio.isPlaying
-                            ? Icons.pause_rounded
-                            : Icons.play_arrow_rounded,
-                        size: 38,
-                        color: Colors.white,
-                      ),
-                      onPressed: () => audio.togglePlay(),
-                    ),
-                  ),
-                  IconButton(
-                    icon: const Icon(Icons.skip_next_rounded, size: 38),
-                    onPressed: () => audio.next(),
-                  ),
-                  IconButton(
-                    icon: const Icon(Icons.forward_10_rounded, size: 30),
-                    tooltip: '快进 10 秒',
-                    onPressed: () {
-                      audio.seek(audio.position + const Duration(seconds: 10));
-                    },
-                  ),
-                ],
-              ),
-            ),
-
-            const SizedBox(height: 32),
-          ],
         ),
+        _buildTrackInfo(track, audio, theme),
+        const SizedBox(height: 8),
+        _buildProgressBar(audio, theme),
+        const SizedBox(height: 4),
+        _buildControlButtons(audio, theme),
+        const SizedBox(height: 16),
+      ],
+    );
+  }
+
+  Widget _buildTrackInfo(AudioTrack track, AudioService audio, ThemeData theme) {
+    final cleanTitle = AudioMetadataCleaner.cleanTitle(
+      track.title,
+      fallbackTitle: track.artist != '未知歌手' ? track.artist : track.ruleTitle,
+    );
+    final cleanArtist = AudioMetadataCleaner.cleanArtist(
+      track.artist,
+      fallbackArtist: track.ruleTitle ?? '未知歌手',
+    );
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 16),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
+            cleanTitle,
+            style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+            textAlign: TextAlign.center,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
+          const SizedBox(height: 3),
+          Text(
+            cleanArtist,
+            style: TextStyle(fontSize: 13, color: theme.hintColor),
+            textAlign: TextAlign.center,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
+          if (audio.currentLyricLine.isNotEmpty) ...[
+            const SizedBox(height: 6),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+              decoration: BoxDecoration(
+                color: theme.colorScheme.primary.withOpacity(0.08),
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Text(
+                AudioMetadataCleaner.cleanTitle(audio.currentLyricLine),
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                  color: theme.colorScheme.primary,
+                ),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _buildProgressBar(AudioService audio, ThemeData theme) {
+    final currentSec = _isSeeking
+        ? _seekingSeconds
+        : audio.position.inSeconds.toDouble();
+    final totalSec = audio.duration.inSeconds > 0
+        ? audio.duration.inSeconds.toDouble()
+        : 1.0;
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 8),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          SliderTheme(
+            data: SliderTheme.of(context).copyWith(
+              trackHeight: 3.5,
+              thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 6),
+              overlayShape: const RoundSliderOverlayShape(overlayRadius: 14),
+            ),
+            child: Slider(
+              value: currentSec.clamp(0.0, totalSec),
+              max: totalSec,
+              onChangeStart: (val) {
+                setState(() {
+                  _isSeeking = true;
+                  _seekingSeconds = val;
+                });
+              },
+              onChanged: (val) {
+                setState(() => _seekingSeconds = val);
+              },
+              onChangeEnd: (val) {
+                audio.seek(Duration(seconds: val.toInt()));
+                setState(() => _isSeeking = false);
+              },
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 14),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Text(
+                  _formatDuration(Duration(seconds: currentSec.toInt())),
+                  style: TextStyle(fontSize: 12, color: theme.hintColor),
+                ),
+                Text(
+                  _formatDuration(audio.duration),
+                  style: TextStyle(fontSize: 12, color: theme.hintColor),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildControlButtons(AudioService audio, ThemeData theme) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+        children: [
+          IconButton(
+            icon: const Icon(Icons.replay_10_rounded, size: 26),
+            tooltip: '快退 10 秒',
+            onPressed: () => audio.seek(audio.position - const Duration(seconds: 10)),
+          ),
+          IconButton(
+            icon: const Icon(Icons.skip_previous_rounded, size: 34),
+            onPressed: () => audio.previous(),
+          ),
+          Container(
+            width: 58,
+            height: 58,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              color: theme.colorScheme.primary,
+              boxShadow: [
+                BoxShadow(
+                  color: theme.colorScheme.primary.withOpacity(0.3),
+                  blurRadius: 10,
+                  offset: const Offset(0, 4),
+                ),
+              ],
+            ),
+            child: IconButton(
+              icon: Icon(
+                audio.isPlaying ? Icons.pause_rounded : Icons.play_arrow_rounded,
+                size: 34,
+                color: theme.colorScheme.onPrimary,
+              ),
+              onPressed: () => audio.togglePlay(),
+            ),
+          ),
+          IconButton(
+            icon: const Icon(Icons.skip_next_rounded, size: 34),
+            onPressed: () => audio.next(),
+          ),
+          IconButton(
+            icon: const Icon(Icons.forward_10_rounded, size: 26),
+            tooltip: '快进 10 秒',
+            onPressed: () => audio.seek(audio.position + const Duration(seconds: 10)),
+          ),
+        ],
       ),
     );
   }

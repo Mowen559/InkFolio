@@ -17,6 +17,7 @@ import '../network/hybrid_cookie_bridge.dart';
 import '../player/hiker_web_proxy_service.dart';
 import '../player/local_media_proxy_service.dart';
 import '../player/m3u8_cleaner_service.dart';
+import 'bridge/engine_filesystem_bridge.dart';
 import 'hiker_debug_console.dart';
 import 'hiker_http_executor.dart';
 import 'hiker_network_bridge.dart';
@@ -101,7 +102,13 @@ class HikerIsolateRunner {
       try {
         return await rootBundle.loadString(name);
       } catch (_) {
-        return File(name).readAsString();
+        try {
+          final file = File(name);
+          if (file.existsSync()) {
+            return await file.readAsString();
+          }
+        } catch (_) {}
+        return '';
       }
     }
 
@@ -214,7 +221,7 @@ class HikerIsolateRunner {
           assets,
           replies.path,
           RuleKeyVaultService.instance.snapshot,
-          ruleFilesDirectory,
+          ruleFilesDirectory ?? EngineFileSystemBridge.persistentRootDirectory,
         ),
         debugName: 'hiker:${rule.title}',
         onError: messages.sendPort,
@@ -499,9 +506,19 @@ class HikerIsolateRunner {
     // A worker in a synchronous QuickJS callback cannot dispatch a ReceivePort
     // event. Publish the response atomically while the root isolate stays async.
     final staging = File(path.join(directory.path, '$id.tmp'));
+    final target = File(path.join(directory.path, '$id.json'));
     try {
-      await staging.writeAsString(jsonEncode(response));
-      await staging.rename(path.join(directory.path, '$id.json'));
+      try {
+        await staging.writeAsString(jsonEncode(response), flush: true);
+        if (target.existsSync()) {
+          try { target.deleteSync(); } catch (_) {}
+        }
+        await staging.rename(target.path);
+      } catch (_) {
+        // Windows 上跨进程锁或重命名竞争时回退：直接原子覆盖写入目标文件
+        await target.writeAsString(jsonEncode(response), flush: true);
+        try { if (staging.existsSync()) staging.deleteSync(); } catch (_) {}
+      }
     } on FileSystemException {
       // Cancellation may remove the reply directory while a reply is written.
     }
@@ -599,7 +616,7 @@ class HikerIsolateRunner {
   }
 }
 
-Future<void> _runHikerSession(
+void _runHikerSession(
   (
     SendPort,
     HikerRule,
@@ -610,6 +627,9 @@ Future<void> _runHikerSession(
   ) context,
 ) async {
   final (output, rule, assets, replyPath, vault, filesDirectory) = context;
+  if (filesDirectory != null && filesDirectory.isNotEmpty) {
+    EngineFileSystemBridge.setPersistentRootDirectory(filesDirectory);
+  }
   RuleKeyVaultService.instance.loadSnapshot(vault);
   final commands = ReceivePort();
   var hostId = 0;
@@ -637,6 +657,7 @@ Future<void> _runHikerSession(
       }
       sleep(const Duration(milliseconds: 15));
     }
+    debugPrint('[HikerIsolateRunner] askHost 等待宿主响应超时: op=$operation, id=$id, 耗时: ${watch.elapsedMilliseconds}ms');
     return null;
   }
 
@@ -737,11 +758,9 @@ Future<void> _runHikerSession(
             publishedCookies = args[10] as Map<String, String>;
             HikerNetworkBridge.restoreCookies(publishedCookies);
             final rawItems = (args.length > 11 && args[11] != null) ? args[11] as List : null;
-            final parsedItems = rawItems != null
-                ? rawItems
-                    .map((m) => RuleItem.fromJson(Map<String, dynamic>.from(m as Map)))
-                    .toList()
-                : null;
+            final parsedItems = rawItems
+                ?.map((m) => RuleItem.fromJson(Map<String, dynamic>.from(m as Map)))
+                .toList();
             await engine.initSandbox(
               currentUrl: args[0] as String,
               page: args[1] as int,
@@ -774,8 +793,9 @@ Future<void> _runHikerSession(
               if (publishedCookies[cookie.key] != cookie.value)
                 cookie.key: cookie.value,
           };
-          if (updatedCookies.isNotEmpty)
+          if (updatedCookies.isNotEmpty) {
             output.send(('cookies', updatedCookies));
+          }
           publishedCookies = currentCookies;
           final html = engine.preloadedHtml;
           output.send((

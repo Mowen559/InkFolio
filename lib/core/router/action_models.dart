@@ -1,4 +1,5 @@
-import 'dart:convert';
+import 'hiker_action_parser.dart' show HikerScriptAction, HikerRuleNavAction;
+export 'hiker_action_parser.dart' show HikerScriptAction, HikerRuleNavAction;
 
 /// 剥离自定义 Header 后缀后的纯净 URL 与请求头集合
 class HikerUrlWithHeaders {
@@ -30,46 +31,6 @@ class HikerPlaybackEntry {
 enum HikerActionKind {
   script,
   navigation,
-}
-
-/// 脚本动作模型 (@lazyRule, @rule, input://, select://, confirm://)
-class HikerScriptAction {
-  final String baseUrl;
-  final String code;
-  final String marker; // 'lazyRule' | 'rule' | 'webLazyRule' | 'input' | 'select' | 'confirm'
-  final Map<String, dynamic>? extra;
-  final bool isSelector;
-
-  String get executionCode => isSelector
-      ? 'return pd(request(input), ${jsonEncode(code)}, input);'
-      : code;
-
-  HikerScriptAction({
-    required this.baseUrl,
-    required this.code,
-    required this.marker,
-    this.extra,
-    this.isSelector = false,
-  });
-
-  @override
-  String toString() =>
-      'HikerScriptAction(marker: $marker, baseUrl: $baseUrl, code: ${code.length > 40 ? '${code.substring(0, 40)}...' : code})';
-}
-
-/// 二级页面内联规则模型 (@rule=)
-class HikerRuleNavAction {
-  final String targetUrl;
-  final String inlineRule;
-
-  const HikerRuleNavAction({
-    required this.targetUrl,
-    required this.inlineRule,
-  });
-
-  @override
-  String toString() =>
-      'HikerRuleNavAction(targetUrl: $targetUrl, inlineRule: ${inlineRule.length > 30 ? inlineRule.substring(0, 30) : inlineRule})';
 }
 
 /// 导航动作种类

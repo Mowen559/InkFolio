@@ -280,7 +280,6 @@ class HikerNetworkBridge {
         '$maxSec',
         '--connect-timeout',
         '$connSec',
-        '--ignore-content-length', // 忽略残缺 Content-Length 触发的 exitCode 18 (CURLE_PARTIAL_FILE)
       ];
       if (Platform.isWindows) {
         baseCurlArgs.add('--ssl-no-revoke');
@@ -413,8 +412,12 @@ class HikerNetworkBridge {
         }
 
         final stdoutStr = res?.stdout?.toString() ?? '';
-        final hasHttpHeader = stdoutStr.contains('\r\n\r\n') || stdoutStr.contains('\n\n');
-        final isExitOk = res != null && (res.exitCode == 0 || ((res.exitCode == 18 || res.exitCode == 28) && hasHttpHeader));
+        final hasHttpHeader = (stdoutStr.contains('\r\n\r\n') || stdoutStr.contains('\n\n')) &&
+            (stdoutStr.contains('HTTP/1.') || stdoutStr.contains('HTTP/2'));
+        final isExitOk = res != null &&
+            (res.exitCode == 0 ||
+                ((res.exitCode == 18 || res.exitCode == 28 || res.exitCode == 1 || res.exitCode == 56) &&
+                    hasHttpHeader));
 
         if (!isExitOk || stdoutStr.trim().isEmpty) {
           if (res != null) {
@@ -462,8 +465,18 @@ class HikerNetworkBridge {
         }
       }
 
-      final hasResultHttp = result != null && (result.stdout.toString().contains('\r\n\r\n') || result.stdout.toString().contains('\n\n'));
-      final isResultOk = result != null && (result.exitCode == 0 || ((result.exitCode == 18 || result.exitCode == 28) && hasResultHttp));
+      final hasResultHttp = result != null &&
+          (result.stdout.toString().contains('\r\n\r\n') ||
+              result.stdout.toString().contains('\n\n')) &&
+          (result.stdout.toString().contains('HTTP/1.') ||
+              result.stdout.toString().contains('HTTP/2'));
+      final isResultOk = result != null &&
+          (result.exitCode == 0 ||
+              ((result.exitCode == 18 ||
+                      result.exitCode == 28 ||
+                      result.exitCode == 1 ||
+                      result.exitCode == 56) &&
+                  hasResultHttp));
 
       if (isResultOk) {
         final rawOutput = result.stdout.toString();

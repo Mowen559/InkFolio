@@ -72,10 +72,14 @@ class HikerMediaRouter {
 
   static void openAudio(BuildContext context, AudioTrack track,
       {List<AudioTrack>? playlist}) {
+    AudioService.instance.isStageOpen = true;
     unawaited(AudioService.instance.playTrack(track, playlist: playlist));
     Navigator.of(context).push(MaterialPageRoute(
       builder: (_) => const AudioStagePage(),
       fullscreenDialog: true,
-    ));
+      settings: const RouteSettings(name: '/audio_stage'),
+    )).then((_) {
+      AudioService.instance.isStageOpen = false;
+    });
   }
 }

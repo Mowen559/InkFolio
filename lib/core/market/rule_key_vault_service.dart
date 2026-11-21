@@ -67,8 +67,8 @@ class RuleKeyVaultService {
 
   final Dio _dio = Dio(
     BaseOptions(
-      connectTimeout: const Duration(seconds: 6),
-      receiveTimeout: const Duration(seconds: 10),
+      connectTimeout: const Duration(milliseconds: 2500),
+      receiveTimeout: const Duration(milliseconds: 3500),
       responseType: ResponseType.plain,
     ),
   );
@@ -107,6 +107,7 @@ class RuleKeyVaultService {
 
   final Map<String, ServiceSecret> _services = {};
   bool _isSynced = false;
+  int _lastSyncAttempt = 0;
 
   RuleVaultSnapshot get snapshot =>
       (List.of(_evalPrivateKeys), Map.of(_services));
@@ -134,8 +135,12 @@ class RuleKeyVaultService {
   /// 异步从远端密钥库增量拉取并注入本地引擎
   Future<bool> syncVault({bool force = false}) async {
     if (_isSynced && !force) return true;
+    final now = DateTime.now().millisecondsSinceEpoch;
+    // 5 分钟冷却期，避免多 Isolate 连续触发全量镜像超时报警
+    if (!force && (now - _lastSyncAttempt) < 300000) return false;
+    _lastSyncAttempt = now;
 
-    final ts = DateTime.now().millisecondsSinceEpoch;
+    final ts = now;
     for (final base in keyVaultSources) {
       final sep = base.contains('?') ? '&' : '?';
       final url = '$base${sep}_t=$ts';

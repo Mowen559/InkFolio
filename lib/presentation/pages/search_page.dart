@@ -11,6 +11,10 @@ import '../../core/database/app_database.dart';
 import '../../core/device/device_profile.dart';
 import '../../core/network/http_client.dart';
 import '../components/col_type_resolver.dart';
+import 'search/search_scope.dart';
+import 'search/search_engine_controller.dart';
+
+export 'search/search_scope.dart';
 
 /// 移动端与 PC/TV 端海阔原生级多源聚合搜索中心 (Group Search Engine)
 /// 100% 对齐海阔 Android 原生架构：
@@ -18,73 +22,6 @@ import '../components/col_type_resolver.dart';
 /// 2. 【搜索足迹历史持久化】：本地 SQLite 严格记录历史搜索词，支持点击直搜与一键清空；
 /// 3. 【实时搜索联想词建议】：键入即时呈现百度联想热搜词；
 /// 4. 【全自适应 60 栅格卡片流】：与首页同构支持电影海报、方卡、文字等全 ColType 解析。
-/// 搜索范围类型枚举
-enum SearchScopeType {
-  all, // 全网多源聚合
-  group, // 整个分组的小程序聚合 (影视/小说/漫画/听书/工具/自定义分组)
-  single, // 单个小程序规则独占搜索
-}
-
-/// 搜索范围封装实体 (支持全网、按分组聚合、按单小程序独占搜索)
-class SearchScope {
-  final SearchScopeType type;
-  final String? groupName;
-  final HikerRule? rule;
-
-  const SearchScope._({required this.type, this.groupName, this.rule});
-
-  factory SearchScope.all() => const SearchScope._(type: SearchScopeType.all);
-  factory SearchScope.group(String group) => SearchScope._(type: SearchScopeType.group, groupName: group);
-  factory SearchScope.single(HikerRule rule) => SearchScope._(type: SearchScopeType.single, rule: rule);
-
-  String get label {
-    switch (type) {
-      case SearchScopeType.all:
-        return '全网聚合';
-      case SearchScopeType.group:
-        return '${groupName ?? '默认'}组';
-      case SearchScopeType.single:
-        final t = rule?.title ?? '单小程序';
-        return t.length > 5 ? '${t.substring(0, 4)}..' : t;
-    }
-  }
-
-  String get shortLabel {
-    switch (type) {
-      case SearchScopeType.all:
-        return '全网';
-      case SearchScopeType.group:
-        final g = groupName ?? '默认';
-        return g.length > 3 ? '${g.substring(0, 2)}..' : g;
-      case SearchScopeType.single:
-        final t = rule?.title ?? '单源';
-        return t.length > 3 ? '${t.substring(0, 2)}..' : t;
-    }
-  }
-
-  IconData get icon {
-    switch (type) {
-      case SearchScopeType.all:
-        return Icons.all_inclusive_rounded;
-      case SearchScopeType.group:
-        return Icons.folder_special_outlined;
-      case SearchScopeType.single:
-        return Icons.extension_outlined;
-    }
-  }
-
-  @override
-  bool operator ==(Object other) {
-    if (identical(this, other)) return true;
-    return other is SearchScope &&
-        other.type == type &&
-        other.groupName == groupName &&
-        other.rule?.id == rule?.id;
-  }
-
-  @override
-  int get hashCode => Object.hash(type, groupName, rule?.id);
-}
 
 class SearchPage extends StatefulWidget {
   final HikerRule? rule;
@@ -109,15 +46,10 @@ class _SearchPageState extends State<SearchPage> {
 
   final TextEditingController _searchController = TextEditingController();
   final FocusNode _searchFocusNode = FocusNode();
-  final _activeSearches = <HikerIsolateRunner>{};
-  int _searchEpoch = 0;
+  final SearchEngineController _engineController = SearchEngineController();
 
   void _cancelSearches() {
-    _searchEpoch++;
-    for (final engine in _activeSearches) {
-      engine.dispose();
-    }
-    _activeSearches.clear();
+    _engineController.cancelSearches();
   }
 
   List<HikerRule> _availableRules = [];
@@ -133,10 +65,11 @@ class _SearchPageState extends State<SearchPage> {
   Timer? _suggestionDebounce;
   int _suggestionRequestId = 0;
 
-  // 搜索结果：key 为 rule.id 或 'aggregate' 代表当前范围的聚合池
-  final Map<String, List<RuleItem>> _ruleResultsMap = {};
-  final Map<RuleItem, HikerRule> _itemRuleMap = HashMap<RuleItem, HikerRule>.identity();
+  // 搜索结果：委托给 SearchEngineController 管理
+  Map<String, List<RuleItem>> get _ruleResultsMap => _engineController.ruleResultsMap;
+  Map<RuleItem, HikerRule> get _itemRuleMap => _engineController.itemRuleMap;
   bool _isSearching = false;
+  bool _hasSearched = false;
   String _lastInputText = '';
   int _selectedRankCategoryIndex = 0;
 
@@ -227,6 +160,7 @@ class _SearchPageState extends State<SearchPage> {
   @override
   void dispose() {
     _cancelSearches();
+    _engineController.dispose();
     _suggestionDebounce?.cancel();
     _searchController.removeListener(_onSearchControllerChanged);
     _searchController.dispose();
@@ -256,33 +190,12 @@ class _SearchPageState extends State<SearchPage> {
   }
 
   /// 获取当前指定范围下的规则列表
-  List<HikerRule> _getScopeRules(SearchScope scope) {
-    switch (scope.type) {
-      case SearchScopeType.single:
-        return scope.rule != null ? [scope.rule!] : [];
-      case SearchScopeType.group:
-        final g = scope.groupName ?? '默认';
-        return _availableRules.where((r) {
-          final ruleGroup = (r.group ?? '').trim();
-          final effectiveGroup = ruleGroup.isEmpty ? '默认' : ruleGroup;
-          return effectiveGroup == g;
-        }).toList();
-      case SearchScopeType.all:
-        return _availableRules;
-    }
-  }
+  List<HikerRule> _getScopeRules(SearchScope scope) =>
+      _engineController.getScopeRules(scope, _availableRules);
 
   /// 过滤出具备搜索能力（拥有 search_url 或 search_find）的规则
-  List<HikerRule> _getSearchableRules(List<HikerRule> rules) {
-    final filtered = rules.where((r) {
-      return (r.searchUrl != null && r.searchUrl!.trim().isNotEmpty) ||
-          (r.searchFind != null && r.searchFind!.trim().isNotEmpty);
-    }).toList();
-    if (filtered.isEmpty && rules.isNotEmpty) {
-      return rules;
-    }
-    return filtered;
-  }
+  List<HikerRule> _getSearchableRules(List<HikerRule> rules) =>
+      _engineController.getSearchableRules(rules);
 
   /// 获取搜索输入框的动态占位提示
   String _getSearchHint() {
@@ -355,36 +268,25 @@ class _SearchPageState extends State<SearchPage> {
     } catch (_) {}
   }
 
-  Future<List<String>> _fetchBaiduSuggestions(String kw) async {
-    final uri =
-        'https://suggestion.baidu.com/su?wd=${Uri.encodeComponent(kw)}&action=opensearch&ie=utf-8';
-    final response = await AppHttpClient.instance.fetchText(uri, silent: true);
-    if (response.startsWith('[')) {
-      final raw = jsonDecode(response) as List;
-      if (raw.length >= 2 && raw[1] is List) {
-        return (raw[1] as List).map((e) => e.toString()).take(8).toList();
-      }
-    }
-    return const [];
-  }
+  Future<List<String>> _fetchBaiduSuggestions(String kw) =>
+      SearchEngineController.fetchBaiduSuggestions(kw);
 
   /// 执行搜索（支持全网多源聚合、按分组聚合搜索、单个小程序独占搜索）
   Future<void> _performSearch(String keyword) async {
     final clean = keyword.trim();
     if (clean.isEmpty) return;
     _cancelSearches();
-    final epoch = _searchEpoch;
+    final epoch = _engineController.currentEpoch;
 
     _suggestionDebounce?.cancel();
     _suggestionRequestId++;
     _searchFocusNode.unfocus();
     setState(() {
       _isSearching = true;
+      _hasSearched = true;
       _showSuggestions = false;
       _suggestions = [];
-      _ruleResultsMap.clear();
-      _itemRuleMap.clear();
-      _ruleResultsMap['aggregate'] = [];
+      _engineController.clearResults();
       _activeViewingRule = _currentScope.type == SearchScopeType.single ? _currentScope.rule : null;
     });
 
@@ -394,7 +296,7 @@ class _SearchPageState extends State<SearchPage> {
       _loadHistoryAndRules();
     }
 
-    if (!mounted || epoch != _searchEpoch) return;
+    if (!mounted || epoch != _engineController.currentEpoch) return;
     // 确定当前待搜索的规则池 (单小程序 vs 整个分组 vs 全网)
     final scopeRules = _getScopeRules(_currentScope);
     final targetRules = _getSearchableRules(scopeRules);
@@ -409,66 +311,20 @@ class _SearchPageState extends State<SearchPage> {
       return;
     }
 
-    // Stream completed sources with bounded QuickJS concurrency.
-    var nextRule = 0;
-    await Future.wait(targetRules.take(3).map((_) async {
-      while (mounted && epoch == _searchEpoch && nextRule < targetRules.length) {
-        await _searchSingleRule(targetRules[nextRule++], clean, epoch);
-      }
-    }));
+    await _engineController.executeConcurrentSearch(
+      targetRules: targetRules,
+      keyword: clean,
+      epoch: epoch,
+      isMounted: () => mounted,
+      onResultsUpdated: () {
+        if (mounted) setState(() {});
+      },
+    );
 
-    if (mounted && epoch == _searchEpoch) {
+    if (mounted && epoch == _engineController.currentEpoch) {
       setState(() {
         _isSearching = false;
       });
-    }
-  }
-
-  Future<void> _searchSingleRule(HikerRule rule, String keyword, int epoch) async {
-    final engine = HikerIsolateRunner(rule: rule, timeout: const Duration(seconds: 40));
-    _activeSearches.add(engine);
-    try {
-      String searchUrl = (rule.searchUrl ?? '').trim();
-      if (searchUrl.contains('**')) {
-        searchUrl = searchUrl.replaceAll('**', Uri.encodeComponent(keyword));
-      }
-      if (searchUrl.contains('fypage')) {
-        searchUrl = searchUrl.replaceAll('fypage', '1');
-      }
-      if (searchUrl.isEmpty) {
-        searchUrl = rule.url;
-      }
-
-      await engine.initSandbox(
-        currentUrl: searchUrl,
-        page: 1,
-        keyword: keyword,
-        input: keyword,
-        myType: 'search',
-      );
-
-      String searchCode = rule.searchFind ?? '';
-      if (searchCode.isEmpty) {
-        searchCode = "\$.require('search').searchOne(MY_RULE, MY_KEYWORD, 1)";
-      }
-
-      final items = await engine.executeCode(searchCode);
-      if (mounted && epoch == _searchEpoch && items.isNotEmpty) {
-        setState(() {
-          for (final it in items) {
-            _itemRuleMap[it] = rule;
-          }
-          _ruleResultsMap[rule.id] = items;
-          // 合并进当前聚合结果池
-          final allList = _ruleResultsMap['aggregate'] ?? [];
-          _ruleResultsMap['aggregate'] = List<RuleItem>.from(allList)..addAll(items);
-        });
-      }
-    } catch (e) {
-      debugPrint('[SearchPage] search rule "${rule.title}" error: $e');
-    } finally {
-      _activeSearches.remove(engine);
-      engine.dispose();
     }
   }
 
@@ -726,6 +582,13 @@ class _SearchPageState extends State<SearchPage> {
                     padding: EdgeInsets.zero,
                     onPressed: () {
                       _searchController.clear();
+                      _cancelSearches();
+                      _engineController.clearResults();
+                      setState(() {
+                        _isSearching = false;
+                        _hasSearched = false;
+                        _activeViewingRule = null;
+                      });
                       _dismissSuggestions(clearList: true);
                     },
                   ),
@@ -835,7 +698,9 @@ class _SearchPageState extends State<SearchPage> {
                       ? _buildSearchingState(theme)
                       : displayItems.isNotEmpty
                           ? _buildResultsGrid(displayItems, isTv, isExpanded)
-                          : _buildHistoryAndRecommendations(theme, isDark),
+                          : _hasSearched
+                              ? _buildEmptyState(theme, isDark)
+                              : _buildHistoryAndRecommendations(theme, isDark),
                 ),
               ],
             ),
@@ -1406,6 +1271,81 @@ class _SearchPageState extends State<SearchPage> {
             style: TextStyle(fontSize: 13, color: theme.hintColor),
           ),
         ],
+      ),
+    );
+  }
+
+  void _switchToGlobalScopeAndSearch() {
+    setState(() {
+      _currentScope = SearchScope.all();
+      _activeViewingRule = null;
+    });
+    final kw = _searchController.text.trim();
+    if (kw.isNotEmpty) {
+      _performSearch(kw);
+    }
+  }
+
+  Widget _buildEmptyState(ThemeData theme, bool isDark) {
+    final queryText = _searchController.text.trim();
+    final isScoped = _currentScope.type != SearchScopeType.all;
+
+    return Center(
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 32),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              padding: const EdgeInsets.all(20),
+              decoration: BoxDecoration(
+                color: theme.colorScheme.primary.withOpacity(0.08),
+                shape: BoxShape.circle,
+              ),
+              child: Icon(
+                Icons.search_off_rounded,
+                size: 48,
+                color: theme.colorScheme.primary,
+              ),
+            ),
+            const SizedBox(height: 16),
+            Text(
+              '未找到相关内容',
+              style: TextStyle(
+                fontSize: 17,
+                fontWeight: FontWeight.bold,
+                color: theme.colorScheme.onSurface,
+              ),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              '在「${_currentScope.label}」中未检索到与「$queryText」匹配的条目',
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                fontSize: 13,
+                color: theme.hintColor,
+              ),
+            ),
+            if (isScoped) ...[
+              const SizedBox(height: 24),
+              FilledButton.icon(
+                onPressed: _switchToGlobalScopeAndSearch,
+                icon: const Icon(Icons.travel_explore_rounded, size: 18),
+                label: const Text('一键切换为全网多源聚合搜索'),
+                style: FilledButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+                ),
+              ),
+            ] else ...[
+              const SizedBox(height: 16),
+              Text(
+                '建议精简关键词、检查错别字，或导入更多小程序规则源',
+                style: TextStyle(fontSize: 12, color: theme.hintColor.withOpacity(0.8)),
+              ),
+            ],
+          ],
+        ),
       ),
     );
   }

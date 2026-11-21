@@ -120,6 +120,49 @@ class _DetailPageState extends State<DetailPage> {
     }
   }
 
+  void _applyUiActions(List<HikerUiAction> actions) {
+    if (!mounted) return;
+    final newItems = HikerUiActions.applyActions(_detailItems, actions);
+    _updateDetailItems(newItems);
+  }
+
+  void _updateDetailItems(List<RuleItem> items) {
+    if (!mounted) return;
+    final clustered = EpisodeCluster.aggregateAndCollapseEpisodes(items);
+    final eps = <Map<String, String>>[];
+    int maxLines = 1;
+    for (final c in clustered) {
+      if (c.lineCount > maxLines) maxLines = c.lineCount;
+      eps.add({
+        'title': c.displayTitle,
+        'url': c.toFusedPlaybackPayload(),
+        'primaryUrl': c.primaryUrl,
+        'lineCount': c.lineCount.toString(),
+        'backupSources': jsonEncode(
+          c.sources.isNotEmpty
+              ? c.sources
+                  .where((s) => s.url.trim() != c.primaryUrl.trim())
+                  .map((s) => s.toJson())
+                  .toList()
+              : c.backupSources
+                  .where((b) => (b.url ?? '').trim() != c.primaryUrl.trim())
+                  .map((b) => {'name': b.title, 'url': b.url ?? ''})
+                  .toList(),
+        ),
+      });
+    }
+
+    setState(() {
+      _detailItems = items;
+      if (eps.isNotEmpty) {
+        _clusteredEpisodes = clustered;
+        _maxLineCount = maxLines;
+        _episodes = eps;
+      }
+      _isLoading = false;
+    });
+  }
+
   Future<void> _loadDetail() async {
     setState(() {
       _isLoading = true;
@@ -132,19 +175,13 @@ class _DetailPageState extends State<DetailPage> {
     _jsEngine = engine;
     engine.onInitialResult = (initialItems) {
       if (mounted && _jsEngine == engine) {
-        setState(() {
-          _detailItems = initialItems;
-          _isLoading = false;
-        });
+        _updateDetailItems(initialItems);
       }
     };
     engine.onUiAction = (action) {
       hasReceivedUiAction = true;
       if (mounted && _jsEngine == engine) {
-        setState(() {
-          _detailItems = HikerUiActions.applyActions(_detailItems, [action]);
-          _isLoading = false;
-        });
+        _applyUiActions([action]);
       }
     };
 
@@ -405,8 +442,8 @@ class _DetailPageState extends State<DetailPage> {
     bool resolvedVideo = false,
     Duration? initialPosition,
   }) {
-    // 防重复连续点击与多路由压栈守卫：彻底杜绝连击导致多次进入播放页面
-    if (_isOpeningMedia) return;
+    // 防重复连续点击与多路由压栈守卫：彻底杜绝连击导致多次进入播放页面（解析完成的回调允许重入通行）
+    if (_isOpeningMedia && !resolvedVideo) return;
     _isOpeningMedia = true;
 
     // 若通过通用瀑布流点击具体集数（默认 index=0），自动从已聚类选集中匹配真实索引，确保播放器选集高亮与连播精准
@@ -446,7 +483,8 @@ class _DetailPageState extends State<DetailPage> {
         ? HikerNavigation(kind: HikerNavKind.video, url: url)
         : HikerActionParser.parseNavigation(url, preferAudio: _isAudio);
     final isEpisode = _episodes.any(
-        (episode) => episode['url'] == url || episode['primaryUrl'] == url);
+            (episode) => episode['url'] == url || episode['primaryUrl'] == url) ||
+        _detailItems.any((it) => it.url == url && EpisodeCluster.isPlayableEpisode(it));
     final isDeferred = const {'lazyRule', 'lazy', 'webLazyRule'}
         .contains(HikerActionParser.parseScriptAction(url)?.marker);
     final playAsAudio = navigation.kind == HikerNavKind.audio ||
@@ -455,7 +493,9 @@ class _DetailPageState extends State<DetailPage> {
         !_isAudio &&
         !_isNovel &&
         !_isComic &&
-        (navigation.kind == HikerNavKind.browser || isDeferred);
+        (navigation.kind == HikerNavKind.browser ||
+            isDeferred ||
+            navigation.kind == HikerNavKind.unknown);
     final isNovel = navigation.kind == HikerNavKind.novel ||
         (navigation.kind == HikerNavKind.unknown && _isNovel && !playAsAudio);
     final isComic = navigation.kind == HikerNavKind.comic ||
@@ -487,17 +527,8 @@ class _DetailPageState extends State<DetailPage> {
         rule: widget.rule,
         onVarChanged: (k, v) => AppDatabase.instance.putVar(k, v),
         onRefresh: _loadDetail,
-        onUpdateItems: (items) {
-          if (mounted) setState(() => _detailItems = items);
-        },
-        onUiAction: (action) {
-          if (mounted) {
-            setState(() {
-              _detailItems =
-                  HikerUiActions.applyActions(_detailItems, [action]);
-            });
-          }
-        },
+        onUpdateItems: _updateDetailItems,
+        onUiAction: (action) => _applyUiActions([action]),
         onPlayVideo: (playUrl, playTitle) => _navigateToMedia(
             url: playUrl, title: playTitle, index: index, resolvedVideo: true),
         currentUrl: _cleanTargetUrl,
@@ -915,16 +946,8 @@ class _DetailPageState extends State<DetailPage> {
           rule: widget.rule,
           onVarChanged: (k, v) => AppDatabase.instance.putVar(k, v),
           onRefresh: _loadDetail,
-          onUpdateItems: (items) {
-            if (mounted) setState(() => _detailItems = items);
-          },
-          onUiAction: (action) {
-            if (mounted) {
-              setState(() {
-                _detailItems = HikerUiActions.applyActions(_detailItems, [action]);
-              });
-            }
-          },
+          onUpdateItems: _updateDetailItems,
+          onUiAction: (action) => _applyUiActions([action]),
           onPlayVideo: (url, title) =>
               _navigateToMedia(url: url, title: title, resolvedVideo: true),
           currentUrl: _cleanTargetUrl,
@@ -1368,21 +1391,8 @@ class _DetailPageState extends State<DetailPage> {
                               onVarChanged: (k, v) =>
                                   AppDatabase.instance.putVar(k, v),
                               onRefresh: _loadDetail,
-                              onUpdateItems: (items) {
-                                if (mounted) {
-                                  setState(() {
-                                    _detailItems = items;
-                                  });
-                                }
-                              },
-                              onUiAction: (action) {
-                                if (mounted) {
-                                  setState(() {
-                                    _detailItems = HikerUiActions.applyActions(
-                                        _detailItems, [action]);
-                                  });
-                                }
-                              },
+                              onUpdateItems: _updateDetailItems,
+                              onUiAction: (action) => _applyUiActions([action]),
                               onPlayVideo: (url, title) => _navigateToMedia(
                                   url: url, title: title, resolvedVideo: true),
                               currentUrl: _cleanTargetUrl,
@@ -1432,17 +1442,8 @@ class _DetailPageState extends State<DetailPage> {
                         onVarChanged: (k, v) =>
                             AppDatabase.instance.putVar(k, v),
                         onRefresh: _loadDetail,
-                        onUpdateItems: (items) {
-                          if (mounted) setState(() => _detailItems = items);
-                        },
-                        onUiAction: (action) {
-                          if (mounted) {
-                            setState(() {
-                              _detailItems = HikerUiActions.applyActions(
-                                  _detailItems, [action]);
-                            });
-                          }
-                        },
+                        onUpdateItems: _updateDetailItems,
+                        onUiAction: (action) => _applyUiActions([action]),
                         onPlayVideo: (url, title) => _navigateToMedia(
                             url: url, title: title, resolvedVideo: true),
                         currentUrl: _cleanTargetUrl,

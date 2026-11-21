@@ -335,11 +335,18 @@ class HikerHttpExecutor {
   }
 
   List<String> _buildCandidateUrls(String cleanUrl) {
-    final isGithub = cleanUrl.contains('raw.githubusercontent.com') ||
-        cleanUrl.contains('github.com') ||
-        cleanUrl.contains('gist.githubusercontent.com');
-    if (!isGithub) return [cleanUrl];
     var raw = cleanUrl;
+    // 自动解构剥离失效或嵌套的第三方代理前缀 (如 http://8.210.207.225:8888/https://raw.githubusercontent.com/...)
+    final nestedProxyMatch = RegExp(r'^https?://[^/]+/(https?://(?:raw\.)?github(?:usercontent)?\.com/.*)$', caseSensitive: false).firstMatch(raw);
+    if (nestedProxyMatch != null) {
+      raw = nestedProxyMatch.group(1)!;
+    }
+
+    final isGithub = raw.contains('raw.githubusercontent.com') ||
+        raw.contains('github.com') ||
+        raw.contains('gist.githubusercontent.com');
+    if (!isGithub) return [cleanUrl];
+
     for (final prefix in const [
       'https://ghproxy.net/',
       'https://mirror.ghproxy.com/',

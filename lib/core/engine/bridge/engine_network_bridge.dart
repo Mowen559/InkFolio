@@ -174,6 +174,11 @@ class EngineNetworkBridge {
           onCaptchaDetected(host, rawUrl);
         }
 
+        if (resp.isNotEmpty && !withHeaders && !withStatusCode && !onlyHeaders &&
+            (rawUrl.endsWith('.js') || rawUrl.contains('.js?') || rawUrl.contains('/raw/'))) {
+          resp = JsCodeSanitizer.healParameterRedefinitions(resp);
+        }
+
         return resp;
       } catch (e) {
         debugPrint('[EngineNetworkBridge] __native_fetch_sync error: $e');
@@ -342,7 +347,12 @@ class EngineNetworkBridge {
             onCaptchaDetected(host, url);
           }
 
-          final safeResponse = JsCodeSanitizer.sanitizeJsonForJs(jsonEncode(responseText));
+          var finalResponse = responseText;
+          if (finalResponse.isNotEmpty && (url.endsWith('.js') || url.contains('.js?') || url.contains('/raw/'))) {
+            finalResponse = JsCodeSanitizer.healParameterRedefinitions(finalResponse);
+          }
+
+          final safeResponse = JsCodeSanitizer.sanitizeJsonForJs(jsonEncode(finalResponse));
           jsRuntime.evaluate('global.__resolveRequest("$reqId", $safeResponse);');
         } catch (e) {
           final map = JsCodeSanitizer.safeMap(args);

@@ -49,6 +49,20 @@ class RuleItemFilter {
       return true;
     }
 
+    // 5. 表单字段序号、测试、解析、体检、网址、发布页、备用域名等表单控件
+    if (RegExp(r'[①②③④⑤⑥⑦⑧⑨⑩]').hasMatch(title) ||
+        RegExp(r'[①②③④⑤⑥⑦⑧⑨⑩]').hasMatch(desc) ||
+        title.contains('测试') ||
+        title.contains('体检') ||
+        title.contains('解析') ||
+        desc.contains('发布页') ||
+        desc.contains('备用域名') ||
+        desc.contains('站点地址') ||
+        desc.contains('搜索网址') ||
+        desc.contains('搜索体检')) {
+      return true;
+    }
+
     return false;
   }
 
@@ -62,13 +76,12 @@ class RuleItemFilter {
     final url = (it.url ?? '').trim().toLowerCase();
     final extraId = (it.extra['id'] ?? '').toString().toLowerCase();
 
-    // 1. 标题直接包含搜索关键词或图标
-    if (title.isEmpty ||
-        title == '搜索' ||
+    // 1. 标题直接包含搜索关键词或图标（排除体检、测试等复合工具表单标题）
+    if (title == '搜索' ||
         title == '搜' ||
         title == '🔍' ||
         title == '🔎' ||
-        title.contains('搜索') ||
+        (title.contains('搜索') && !title.contains('体检') && !title.contains('测试')) ||
         title.contains('搜片') ||
         title.contains('搜索框')) {
       return true;
@@ -114,8 +127,11 @@ class RuleItemFilter {
         entry == 'search' ||
         (path != null && (path == 'sou' || path.contains('search') || path.contains('sou')));
 
+    // 核心守卫：若页面包含多个 input 控件（多字段表单/工具），绝不可隐藏任何表单输入框！
+    final isMultiInputForm = items.where((e) => e.colType == ArticleColType.input).length > 1;
+
     return items.where((it) {
-      if (hideRuleSearch && isSearchContext && isExplicitSearchInput(it)) {
+      if (hideRuleSearch && isSearchContext && !isMultiInputForm && isExplicitSearchInput(it)) {
         return false;
       }
 

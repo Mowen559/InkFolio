@@ -2804,30 +2804,21 @@ class _PlayerPageState extends State<PlayerPage> {
                             onCustomKeyEvent: _handleProgressBarKeyEvent,
                             borderRadius: BorderRadius.circular(10),
                             scaleMultiplier: 1.0,
+                            showFocusBorder: false,
+                            showFocusShadow: false,
                             onTap: () {
                               _player.playOrPause();
                               _startHideTimer();
                             },
                             builder: (context, isFocused) {
-                              return Container(
-                                decoration: BoxDecoration(
-                                  borderRadius: BorderRadius.circular(10),
-                                  border: Border.all(
-                                    color: isFocused
-                                        ? Theme.of(context).colorScheme.primary.withOpacity(0.85)
-                                        : Colors.transparent,
-                                    width: 1.5,
-                                  ),
-                                  color: isFocused ? Colors.white.withOpacity(0.08) : Colors.transparent,
-                                ),
+                              return Padding(
                                 padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                                 child: Row(
                                   children: [
                                     Text(
                                       _formatDuration(_position),
                                       style: TextStyle(
-                                        color: isFocused ? Colors.white : Colors.white70,
-                                        fontWeight: isFocused ? FontWeight.bold : FontWeight.normal,
+                                        color: Colors.white70,
                                         fontSize: isSmallScreen ? 11.5 : 13,
                                       ),
                                     ),
@@ -2847,14 +2838,16 @@ class _PlayerPageState extends State<PlayerPage> {
                                             ),
                                           SliderTheme(
                                             data: SliderTheme.of(context).copyWith(
-                                              trackHeight: isFocused ? 5.0 : 3.0,
+                                              trackHeight: isFocused ? 4.0 : 3.0,
                                               thumbShape: RoundSliderThumbShape(
                                                 enabledThumbRadius: isFocused
-                                                    ? (isSmallScreen ? 8 : 10)
-                                                    : (isSmallScreen ? 5 : 6),
+                                                    ? (isSmallScreen ? 7.5 : 9.0)
+                                                    : (isSmallScreen ? 4.5 : 5.5),
+                                                elevation: isFocused ? 3.0 : 0.0,
+                                                pressedElevation: isFocused ? 5.0 : 2.0,
                                               ),
                                               overlayShape: RoundSliderOverlayShape(
-                                                overlayRadius: isFocused ? 18 : (isSmallScreen ? 10 : 12),
+                                                overlayRadius: isFocused ? 16 : 0,
                                               ),
                                               activeTrackColor: Theme.of(context).colorScheme.primary,
                                               secondaryActiveTrackColor: Colors.white54,

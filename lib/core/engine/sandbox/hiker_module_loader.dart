@@ -23,7 +23,14 @@ class HikerModuleLoader {
 
     final moduleLoaderScript = '''
       var global = (typeof globalThis !== 'undefined') ? globalThis : (typeof global !== 'undefined' ? global : this);
+      var window = (typeof window !== 'undefined') ? window : global;
       var \$ = (global && global.\$) ? global.\$ : {};
+      if (typeof global.log !== 'function') {
+        global.log = function(msg) {
+          if (typeof print === 'function') { print(msg); }
+          else if (typeof console !== 'undefined' && console.log) { console.log(msg); }
+        };
+      }
 
       global.getSecret = global.getSecret || function(serviceName) {
         try {
@@ -102,10 +109,20 @@ class HikerModuleLoader {
         if (!path) return function() { return []; };
 
         var pathStr = String(path || '');
+        log('[require call] ' + pathStr);
         if (pathStr === 'hiker://assets/crypto-java.js' && global.CryptoUtil) {
           return global.CryptoUtil;
         }
         var cleanPath = pathStr;
+        if (cleanPath.indexOf('http://') !== 0 && cleanPath.indexOf('https://') !== 0 && cleanPath.indexOf('hiker://') !== 0) {
+          if (cleanPath.indexOf('SrcJu') === 0) {
+            var juBase = (global.config && (global.config.聚阅 || global.config.依赖)) || (typeof global.getPublicItem === 'function' ? global.getPublicItem('聚阅', '') : '') || 'https://cnb.cool/src48597962/Juyue/-/git/raw/master/SrcJu.js';
+            var prefix = juBase.replace(/[^/]*\$/, '');
+            cleanPath = prefix + cleanPath;
+            pathStr = cleanPath;
+            path = cleanPath;
+          }
+        }
         var targetRuleTitle = '';
         var urlParams = {};
 
@@ -190,11 +207,90 @@ class HikerModuleLoader {
             return dummy;
           }
 
+          function _safeNormalizeDeclarations(source) {
+            if (!source || (source.indexOf('const') === -1 && source.indexOf('let') === -1)) {
+              return source;
+            }
+            var len = source.length;
+            var out = '';
+            var inSingle = false, inDouble = false, inTemplate = false;
+            var inLineComment = false, inBlockComment = false, inRegex = false;
+            var escape = false;
+            for (var i = 0; i < len; i++) {
+              var ch = source[i];
+              var next = (i + 1 < len) ? source[i + 1] : '';
+              if (escape) { escape = false; out += ch; continue; }
+              if (ch === '\\\\' && (inSingle || inDouble || inTemplate || inRegex)) {
+                escape = true; out += ch; continue;
+              }
+              if (inLineComment) {
+                if (ch === '\\n') inLineComment = false;
+                out += ch; continue;
+              }
+              if (inBlockComment) {
+                if (ch === '*' && next === '/') {
+                  inBlockComment = false; out += '*/'; i++; continue;
+                }
+                out += ch; continue;
+              }
+              if (inSingle) { if (ch === "'") inSingle = false; out += ch; continue; }
+              if (inDouble) { if (ch === '"') inDouble = false; out += ch; continue; }
+              if (inTemplate) { if (ch === '`') inTemplate = false; out += ch; continue; }
+              if (inRegex) { if (ch === '/') inRegex = false; out += ch; continue; }
+              if (ch === '/' && next === '/') { inLineComment = true; out += '//'; i++; continue; }
+              if (ch === '/' && next === '*') { inBlockComment = true; out += '/*'; i++; continue; }
+              if (ch === "'") { inSingle = true; out += ch; continue; }
+              if (ch === '"') { inDouble = true; out += ch; continue; }
+              if (ch === '`') { inTemplate = true; out += ch; continue; }
+              if (ch === '/') {
+                var prevIdx = out.length - 1;
+                while (prevIdx >= 0 && /\\s/.test(out[prevIdx])) prevIdx--;
+                var prevCh = prevIdx >= 0 ? out[prevIdx] : '';
+                if (prevIdx < 0 || /[=(:,;&|!?+*%\\-~^{}\\[\\]]/.test(prevCh) || (prevIdx >= 5 && /\\breturn\$/.test(out.slice(0, prevIdx + 1).trim()))) {
+                  inRegex = true; out += ch; continue;
+                }
+              }
+              var prevChar = (i > 0) ? source[i - 1] : ' ';
+              var isBoundary = !/[a-zA-Z0-9_\\\$]/.test(prevChar);
+              if (isBoundary) {
+                if (source.indexOf('const', i) === i) {
+                  var afterConst = source.slice(i + 5);
+                  var mConst = afterConst.match(/^(\\s+)([\\\$a-zA-Z{\\[])/);
+                  if (mConst) {
+                    out += 'var' + mConst[1];
+                    i += 5 + mConst[1].length - 1;
+                    continue;
+                  }
+                } else if (source.indexOf('let', i) === i) {
+                  var afterLet = source.slice(i + 3);
+                  var mLet = afterLet.match(/^(\\s+)([\\\$a-zA-Z{\\[])/);
+                  if (mLet) {
+                    out += 'var' + mLet[1];
+                    i += 3 + mLet[1].length - 1;
+                    continue;
+                  }
+                }
+              }
+              out += ch;
+            }
+            return out;
+          }
+
           function _evalModuleSource(rawCode, cacheKey, modOptions, label) {
+            log('[ModuleLoader _evalModuleSource] ' + label + ': ' + cacheKey);
             var code = String(rawCode || '').trim();
             if (code.indexOf('js:') === 0) {
               code = code.substring(3).trim();
             }
+            code = code.replace(/eval\\((['"])let\\s+/g, 'eval(\$1var ');
+            code = code.replace(/eval\\((['"])const\\s+/g, 'eval(\$1var ');
+            code = code.replace(/\\\\blet\\\\s+keyword\\\\s*=\\\\s*sskeyword/g, 'keyword = sskeyword');
+            code = _safeNormalizeDeclarations(code);
+            global.homeGroup = global.homeGroup || "";
+            global.homeSourceS = global.homeSourceS || {};
+            global.homeSourceId = global.homeSourceId || "";
+            global.homeSourceName = global.homeSourceName || "";
+            global.testSource = global.testSource || undefined;
             var initialExports = {};
             var module = { exports: initialExports };
             global.__moduleCache[cacheKey] = _createDummyModule();
@@ -208,10 +304,36 @@ class HikerModuleLoader {
             global.module = module;
             global.exports = module.exports;
 
+            // 聚阅等大型生态同源方法库自愈机制：若执行公共业务脚本前缺失 getJuconfig 或 getYiData，预加载同目录的 SrcJuMethod.js
+            if (typeof cacheKey === 'string' && (cacheKey.indexOf('SrcJuPublic.js') !== -1 || cacheKey.indexOf('SrcJu.js') !== -1)) {
+              if (typeof global.getJuconfig !== 'function' || typeof global.getYiData !== 'function') {
+                try {
+                  var methodUrl = cacheKey.replace(/[^/]*\$/, 'SrcJuMethod.js');
+                  if (methodUrl !== cacheKey) {
+                    global.require(methodUrl);
+                  }
+                } catch(mErr) {
+                  log('SrcJuMethod.js auto preload notice: ' + mErr);
+                }
+              }
+            }
+
+            var isEcosystemLib = (typeof cacheKey === 'string' && (cacheKey.indexOf('SrcJu') !== -1 || cacheKey.indexOf('hikerPop') !== -1));
+            var hasModuleKeyword = !isEcosystemLib && (/[\\\$]\\s*\\.\\s*exports\\b|module\\s*\\.\\s*exports\\b/.test(code));
             var wrapScript = "(function(module, exports, \$, require, setResult, setPreResult){\\n" + code + "\\n}).call(global, global.module, global.module.exports, global.\$, global.require, (typeof global.setResult === 'function' ? global.setResult : function(d){ global.d = d; }), (typeof global.setPreResult === 'function' ? global.setPreResult : function(d){ global.d_ = d; }));";
             var evaluatedRes;
             try {
-              evaluatedRes = eval.call(global, wrapScript);
+              if (isEcosystemLib) {
+                evaluatedRes = eval.call(global, code);
+              } else if (!hasModuleKeyword) {
+                try {
+                  evaluatedRes = eval.call(global, code);
+                } catch(_) {
+                  evaluatedRes = eval.call(global, wrapScript);
+                }
+              } else {
+                evaluatedRes = eval.call(global, wrapScript);
+              }
             } catch(e) {
               try {
                 evaluatedRes = eval.call(global, code);
@@ -381,8 +503,12 @@ class HikerModuleLoader {
 
           var mergedOptions = Object.assign({}, urlParams, (options && typeof options === "object") ? options : {});
 
-          if ((!targetRuleTitle || targetRuleTitle === MY_RULE.title) && global.__subPages && global.__subPages[cleanPath]) {
-            return _evalModuleSource(global.__subPages[cleanPath], cacheKey, mergedOptions, 'subPage');
+          var cleanNoExt = cleanPath.replace(/\\.js\$/, '');
+          if ((!targetRuleTitle || targetRuleTitle === MY_RULE.title) && global.__subPages) {
+            var matchedSub = global.__subPages[cleanPath] || global.__subPages[cleanNoExt];
+            if (matchedSub) {
+              return _evalModuleSource(matchedSub, cacheKey, mergedOptions, 'subPage');
+            }
           }
 
           try {
@@ -390,6 +516,12 @@ class HikerModuleLoader {
               rule: targetRuleTitle || '',
               path: cleanPath
             }));
+            if ((!crossCode || crossCode.trim().length === 0) && cleanNoExt !== cleanPath) {
+              crossCode = sendMessage('__native_getPageByRuleAndPath', JSON.stringify({
+                rule: targetRuleTitle || '',
+                path: cleanNoExt
+              }));
+            }
             if (crossCode && typeof crossCode === 'string' && crossCode.trim().length > 0) {
               return _evalModuleSource(crossCode, cacheKey, mergedOptions, 'crossRuleOrBuiltin');
             }
@@ -446,7 +578,7 @@ class HikerModuleLoader {
 
           if (pathStr.indexOf('http://') === 0 || pathStr.indexOf('https://') === 0) {
             try {
-              var netRaw = global.fetch(path);
+              var netRaw = global.fetch(cleanPath);
               var netCode = (netRaw !== null && netRaw !== undefined) ? String(netRaw) : '';
               if (netCode.trim().length > 0) {
                 return _evalModuleSource(netCode, cleanPath, options, 'network');

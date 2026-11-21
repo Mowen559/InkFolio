@@ -121,6 +121,17 @@ void main() {
           pageStack: [homeFrame, emptyFinishedFrame],
         ),
       );
+      // 二级详情栈帧彻底语义隔离，绝不呈现根目录小程序市场「视界辽阔 · 暂无数据」
+      expect(find.text('暂无选集 · 未获取到数据'), findsOneWidget);
+      expect(find.text('视界辽阔 · 暂无数据'), findsNothing);
+
+      // 根目录在无数据且无加载态时，呈现根目录空状态
+      await tester.pumpWidget(
+        wrapHomePortal(
+          globalLoading: false,
+          pageStack: [homeFrame.copyWith(items: const [])],
+        ),
+      );
       expect(find.text('视界辽阔 · 暂无数据'), findsOneWidget);
     });
 

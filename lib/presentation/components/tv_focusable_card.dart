@@ -18,6 +18,8 @@ class TvFocusable extends StatefulWidget {
   final BorderRadius? borderRadius;
   final double scaleMultiplier;
   final Color? focusBorderColor;
+  final bool showFocusBorder;
+  final bool showFocusShadow;
   final KeyEventResult Function(FocusNode node, KeyEvent event)? onCustomKeyEvent;
 
   const TvFocusable({
@@ -31,6 +33,8 @@ class TvFocusable extends StatefulWidget {
     this.borderRadius,
     this.scaleMultiplier = 1.06,
     this.focusBorderColor,
+    this.showFocusBorder = true,
+    this.showFocusShadow = true,
     this.onCustomKeyEvent,
   }) : assert(child != null || builder != null, 'Either child or builder must be provided');
 
@@ -152,7 +156,7 @@ class _TvFocusableState extends State<TvFocusable> with SingleTickerProviderStat
             child: Container(
               decoration: BoxDecoration(
                 borderRadius: radius,
-                boxShadow: _isFocused
+                boxShadow: (_isFocused && widget.showFocusShadow)
                     ? [
                         BoxShadow(
                           color: borderColor.withOpacity(0.45),
@@ -179,8 +183,8 @@ class _TvFocusableState extends State<TvFocusable> with SingleTickerProviderStat
                 widget.builder != null
                     ? widget.builder!(context, _isFocused)
                     : widget.child!,
-                // 聚焦时的高亮呼吸边框轮廓 (仅当未通过 builder 自行渲染边框时增强轮廓)
-                if (_isFocused)
+                // 聚焦时的高亮呼吸边框轮廓 (仅当启用聚焦边框时展示)
+                if (_isFocused && widget.showFocusBorder)
                   Positioned.fill(
                     child: Container(
                       decoration: BoxDecoration(

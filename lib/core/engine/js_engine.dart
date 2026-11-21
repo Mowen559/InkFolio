@@ -670,7 +670,7 @@ class HikerJsEngine {
 
     try {
       final evalRet = jsRuntime.evaluate('''
-        (function() {
+        (function(global) {
           var setResult = global.setResult || function(data) {
             global.d = Array.isArray(data) ? data : [data];
             sendMessage('__postResult', JSON.stringify(global.d));
@@ -722,6 +722,7 @@ class HikerJsEngine {
             if (typeof __ret === 'function') {
               try { __ret = __ret(); } catch (_) {}
             }
+            sendMessage('__native_log', '__ret 求值完成: 类型=' + typeof __ret + ', 值=' + String(__ret));
 
             if (global.__hasSetResult) {
               if (global.__uiActions && global.__uiActions.length > 0 && Array.isArray(global.d) && global.d.length > 0) {
@@ -768,7 +769,7 @@ class HikerJsEngine {
               }]);
             } catch(_) {}
           }
-        })();
+        })(typeof globalThis !== 'undefined' ? globalThis : (typeof window !== 'undefined' ? window : this));
       ''');
 
       if (evalRet.isError) {

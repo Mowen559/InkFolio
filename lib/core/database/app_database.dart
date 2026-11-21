@@ -8,6 +8,7 @@ import 'package:sqflite_common_ffi/sqflite_ffi.dart' show sqfliteFfiInit, databa
 import 'package:synchronized/synchronized.dart';
 import '../../domain/models/rule.dart';
 import '../../domain/models/rule_source.dart';
+import '../engine/builtin_meta_templates.dart';
 import '../engine/sandbox/hiker_storage_bridge.dart';
 
 /// 绉诲姩绔湰鍦版牳蹇?SQLite 鏁版嵁搴撲腑鏋?(鏀寔瑙勫垯銆侀殧绂诲彉閲忋€佸巻鍙茶褰曘€佹敹钘忓す涓庡叏绔悓姝ュ揩鐓?
@@ -427,6 +428,9 @@ class AppDatabase {
           }
         }
         _titleRuleCache[r.title] = r;
+        if (r.pages != null && r.pages!.isNotEmpty && (r.title.contains('模板') || r.group == '元模板' || r.type == 'tool')) {
+          BuiltinMetaTemplateRegistry.instance.registerTemplate(r);
+        }
         list.add(r);
       }
       return list;
@@ -455,6 +459,9 @@ class AppDatabase {
           }
         }
         _titleRuleCache[title] = rule;
+        if (rule.pages != null && rule.pages!.isNotEmpty && (rule.title.contains('模板') || rule.group == '元模板' || rule.type == 'tool')) {
+          BuiltinMetaTemplateRegistry.instance.registerTemplate(rule);
+        }
         return rule;
       }
       _titleRuleCache.remove(title);
@@ -464,6 +471,9 @@ class AppDatabase {
 
   Future<int> insertOrUpdateRule(HikerRule rule) async {
     _titleRuleCache[rule.title] = rule;
+    if (rule.pages != null && rule.pages!.isNotEmpty && (rule.title.contains('模板') || rule.group == '元模板' || rule.type == 'tool')) {
+      BuiltinMetaTemplateRegistry.instance.registerTemplate(rule);
+    }
     return runWithDb((db) async {
       if (_cachedRuleColumns == null || _cachedRuleColumns!.isEmpty) {
         await _ensureTableColumns(db);
@@ -736,6 +746,50 @@ class AppDatabase {
       }
       return result;
     });
+  }
+
+  /// 听书章节断点记忆：保存特定书籍特定章节的播放进度 (毫秒)
+  Future<void> saveAudiobookProgress(String bookId, int chapterIndex, int positionMs) async {
+    try {
+      final key = 'audiobook_pos_${bookId}_$chapterIndex';
+      final metaKey = 'audiobook_last_$bookId';
+      await putVar(key, positionMs.toString());
+      await putVar(metaKey, jsonEncode({
+        'chapterIndex': chapterIndex,
+        'positionMs': positionMs,
+        'updatedAt': DateTime.now().millisecondsSinceEpoch,
+      }));
+    } catch (e) {
+      debugPrint('[AppDatabase] 保存听书断点进度失败 (安全静默降级): $e');
+    }
+  }
+
+  /// 听书章节断点记忆：读取特定书籍特定章节的播放进度 (毫秒)
+  Future<int> getAudiobookProgress(String bookId, int chapterIndex) async {
+    try {
+      final key = 'audiobook_pos_${bookId}_$chapterIndex';
+      final val = await getVar(key);
+      if (val != null) {
+        return int.tryParse(val) ?? 0;
+      }
+    } catch (e) {
+      debugPrint('[AppDatabase] 读取听书断点进度失败: $e');
+    }
+    return 0;
+  }
+
+  /// 获取指定有声书最后一次收听的章节与进度
+  Future<Map<String, dynamic>?> getLastPlayedAudiobookChapter(String bookId) async {
+    try {
+      final metaKey = 'audiobook_last_$bookId';
+      final val = await getVar(metaKey);
+      if (val != null) {
+        return jsonDecode(val) as Map<String, dynamic>?;
+      }
+    } catch (e) {
+      debugPrint('[AppDatabase] 读取听书最后收听记录失败: $e');
+    }
+    return null;
   }
 
   /// 获取所有存储变量 (用于沙箱隔离命名空间多维度预热与跨作用域自愈)

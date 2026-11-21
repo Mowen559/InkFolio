@@ -14,6 +14,7 @@ import '../../core/engine/js_engine.dart';
 import '../../core/engine/hiker_isolate_runner.dart';
 import '../../core/engine/hiker_ui_actions.dart';
 import '../../core/engine/episode_cluster.dart';
+import '../../core/engine/rule_execution_diagnostics.dart';
 import '../../core/database/app_database.dart';
 import '../../core/device/device_profile.dart';
 import '../../core/router/hiker_action.dart';
@@ -875,6 +876,7 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
     if (_selectedFilterValue == option.value) return;
     setState(() {
       _selectedFilterValue = option.value;
+      _isRefreshing = true;
     });
     _executeCurrentRule(filter: option.value);
   }
@@ -886,6 +888,7 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
     setState(() {
       _selectedFilterMap = Map.from(values);
       _selectedFilterValue = combined;
+      _isRefreshing = true;
     });
     _executeCurrentRule(filter: combined);
   }
@@ -909,6 +912,8 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
     setState(() {
       _currentRule = rule;
       _currentPage = 1;
+      _isLoading = true;
+      _errorMessage = null;
       _homeSearchController.clear();
       // 只有在切换到不同规则时才清空整个栈；同规则自愈重试时保留已有结构，通过刷新指示器平滑过渡
       if (!isSameRule) {
@@ -990,12 +995,19 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
     };
     engine.onInitialResult = (initialItems) {
       if (mounted && _pageStack.isNotEmpty && _pageStack.last.sessionId == subpageFrame.sessionId) {
+        final displayable = RuleItemFilter.filterDisplayItems(
+          items: initialItems,
+          isRootHome: false,
+          hideRuleSearch: AppSettings.instance.hideRuleSearchInput,
+          entry: 'subpage',
+          path: subpageFrame.subpagePath,
+        );
         setState(() {
           _pageStack[_pageStack.length - 1] = _pageStack.last.copyWith(
             items: initialItems,
-            isLoading: initialItems.isEmpty,
+            isLoading: displayable.isEmpty,
           );
-          if (initialItems.isNotEmpty) {
+          if (displayable.isNotEmpty) {
             _isLoading = false;
           }
         });
@@ -1137,12 +1149,18 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
     };
     engine.onInitialResult = (initialItems) {
       if (mounted && _pageStack.isNotEmpty && _pageStack.last.sessionId == detailFrame.sessionId) {
+        final displayable = RuleItemFilter.filterDisplayItems(
+          items: initialItems,
+          isRootHome: false,
+          hideRuleSearch: AppSettings.instance.hideRuleSearchInput,
+          entry: 'detail',
+        );
         setState(() {
           _pageStack[_pageStack.length - 1] = _pageStack.last.copyWith(
             items: initialItems,
-            isLoading: initialItems.isEmpty,
+            isLoading: displayable.isEmpty,
           );
-          if (initialItems.isNotEmpty) {
+          if (displayable.isNotEmpty) {
             _isLoading = false;
           }
         });
@@ -1267,12 +1285,19 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
     };
     engine.onInitialResult = (initialItems) {
       if (mounted && _pageStack.isNotEmpty && _pageStack.last.sessionId == frame.sessionId) {
+        final displayable = RuleItemFilter.filterDisplayItems(
+          items: initialItems,
+          isRootHome: false,
+          hideRuleSearch: AppSettings.instance.hideRuleSearchInput,
+          entry: 'subpage',
+          path: frame.subpagePath,
+        );
         setState(() {
           _pageStack[_pageStack.length - 1] = _pageStack.last.copyWith(
             items: initialItems,
-            isLoading: initialItems.isEmpty,
+            isLoading: displayable.isEmpty,
           );
-          if (initialItems.isNotEmpty) {
+          if (displayable.isNotEmpty) {
             _isLoading = false;
           }
         });
@@ -1384,12 +1409,18 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
     };
     engine.onInitialResult = (initialItems) {
       if (mounted && _pageStack.isNotEmpty && _pageStack.last.sessionId == frame.sessionId) {
+        final displayable = RuleItemFilter.filterDisplayItems(
+          items: initialItems,
+          isRootHome: false,
+          hideRuleSearch: AppSettings.instance.hideRuleSearchInput,
+          entry: 'detail',
+        );
         setState(() {
           _pageStack[_pageStack.length - 1] = _pageStack.last.copyWith(
             items: initialItems,
-            isLoading: initialItems.isEmpty,
+            isLoading: displayable.isEmpty,
           );
-          if (initialItems.isNotEmpty) {
+          if (displayable.isNotEmpty) {
             _isLoading = false;
           }
         });
@@ -1750,8 +1781,8 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
     if (_pageStack.length <= 1) return;
     setState(() {
       _pageStack.removeLast();
-      _isLoading = false;
-      _errorMessage = null;
+      _isLoading = _pageStack.last.isLoading;
+      _errorMessage = _pageStack.last.errorMessage;
     });
 
     // 自动恢复先前的滚动位置
@@ -2070,8 +2101,8 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
                     while (_pageStack.length > 1) {
                       _pageStack.removeLast();
                     }
-                    _isLoading = false;
-                    _errorMessage = null;
+                    _isLoading = _pageStack.isNotEmpty ? _pageStack.last.isLoading : false;
+                    _errorMessage = _pageStack.isNotEmpty ? _pageStack.last.errorMessage : null;
                   });
                 },
                 borderRadius: BorderRadius.circular(20),
@@ -2153,17 +2184,56 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
 
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
+    final frameLoading = currentFrame?.isLoading ?? false;
+    final frameError = currentFrame?.errorMessage;
+    final effectiveLoading = _isLoading || frameLoading;
 
-    if (displayItems.isEmpty && !_isLoading) {
+    // 核心守卫 1: 当条目为空且处于加载中，全程维持 SpinKit 加载动画，绝不闪现空占位！
+    if (displayItems.isEmpty && effectiveLoading) {
       if (canPopStack) {
         return Column(
           children: [
             _buildStackNavHeader(currentFrame: currentFrame, theme: theme, isDark: isDark),
-            Expanded(child: _buildEmptyPortalState()),
+            Expanded(
+              child: _buildLoadingState(
+                message: switch (currentFrame?.entry) {
+                  'detail' || 'sdetail' => '正在加载详情内容与选集...',
+                  'subpage' => '正在载入子页面...',
+                  'search' => '正在检索匹配内容...',
+                  _ => '正在装配视界数据...',
+                },
+              ),
+            ),
           ],
         );
       }
-      return _buildEmptyPortalState();
+      return _buildLoadingState();
+    }
+
+    // 核心守卫 2: 当条目为空且存在明确错误时，展示错误重试卡片
+    if (displayItems.isEmpty && frameError != null) {
+      if (canPopStack) {
+        return Column(
+          children: [
+            _buildStackNavHeader(currentFrame: currentFrame, theme: theme, isDark: isDark),
+            Expanded(child: _buildErrorState(errorMessage: frameError, isSubpage: true)),
+          ],
+        );
+      }
+      return _buildErrorState(errorMessage: frameError, isSubpage: false);
+    }
+
+    // 核心守卫 3: 只有当加载完全就绪且确认无任何数据时，才进入空状态占位
+    if (displayItems.isEmpty && !effectiveLoading) {
+      if (canPopStack) {
+        return Column(
+          children: [
+            _buildStackNavHeader(currentFrame: currentFrame, theme: theme, isDark: isDark),
+            Expanded(child: _buildEmptyPortalState(isSubpage: true)),
+          ],
+        );
+      }
+      return _buildEmptyPortalState(isSubpage: false);
     }
 
     // 网页型应用生态沉浸秒开
@@ -2240,8 +2310,15 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
           ),
 
         Expanded(
-          child: (_isLoading && displayItems.isEmpty)
-              ? _buildLoadingState()
+          child: (effectiveLoading && displayItems.isEmpty)
+              ? _buildLoadingState(
+                  message: switch (currentFrame?.entry) {
+                    'detail' || 'sdetail' => '正在加载详情内容与选集...',
+                    'subpage' => '正在载入子页面...',
+                    'search' => '正在检索匹配内容...',
+                    _ => '正在装配视界数据...',
+                  },
+                )
               : Stack(
                   children: [
                     RefreshIndicator(
@@ -2459,6 +2536,7 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
         }
       },
       onPlayVideo: (url, title) {
+        if (!context.mounted) return;
         final topFrame = _pageStack.isNotEmpty ? _pageStack.last : null;
         final isDetailFrame = topFrame?.entry == 'detail';
         final seriesTitle = isDetailFrame ? (topFrame?.pageTitle ?? '') : '';
@@ -2469,6 +2547,7 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
         final playlist = topFrame != null
             ? EpisodeCluster.buildPlayerPlaylist(topFrame.items, item)
             : (episodes: const <Map<String, String>>[], initialIndex: 0);
+        debugPrint('[HomePage] onPlayVideo 启动播放器: url=$url, title=$displayTitle');
         Navigator.of(context).pushNamed(
           '/player',
           arguments: {
@@ -2519,7 +2598,7 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
     );
   }
 
-  Widget _buildEmptyPortalState() {
+  Widget _buildEmptyPortalState({bool isSubpage = false}) {
     final theme = Theme.of(context);
     return Center(
       child: SingleChildScrollView(
@@ -2543,7 +2622,7 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
               ),
               child: Center(
                 child: Icon(
-                  Icons.explore_outlined,
+                  isSubpage ? Icons.movie_filter_outlined : Icons.explore_outlined,
                   size: 42,
                   color: theme.colorScheme.primary,
                 ),
@@ -2551,7 +2630,7 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
             ),
             const SizedBox(height: 20),
             Text(
-              '视界辽阔 · 暂无数据',
+              isSubpage ? '暂无选集 · 未获取到数据' : '视界辽阔 · 暂无数据',
               style: TextStyle(
                 fontSize: 18,
                 fontWeight: FontWeight.bold,
@@ -2561,7 +2640,9 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
             ),
             const SizedBox(height: 8),
             Text(
-              '当前小程序未返回分类或条目\n您可以切换规则、从市场安装优质规则，或一键从电脑端同步',
+              isSubpage
+                  ? '当前条目未解析出有效内容或选集\n您可以尝试重新加载、检查规则，或查看诊断日志'
+                  : '当前小程序未返回分类或条目\n您可以切换规则、从市场安装优质规则，或一键从电脑端同步',
               textAlign: TextAlign.center,
               style: TextStyle(
                 fontSize: 13,
@@ -2574,34 +2655,52 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
               spacing: 12,
               runSpacing: 10,
               alignment: WrapAlignment.center,
-              children: [
-                FilledButton.icon(
-                  onPressed: () => _executeCurrentRule(forceRefresh: true),
-                  icon: const Icon(Icons.refresh_rounded, size: 18),
-                  label: const Text('重新加载'),
-                ),
-                OutlinedButton.icon(
-                  onPressed: () {
-                    Navigator.of(context).push(
-                      MaterialPageRoute(builder: (_) => const MarketPage()),
-                    );
-                  },
-                  icon: const Icon(Icons.storefront_rounded, size: 18),
-                  label: const Text('规则市场'),
-                ),
-                OutlinedButton.icon(
-                  onPressed: _showRulePickerSheet,
-                  icon: const Icon(Icons.swap_horiz_rounded, size: 18),
-                  label: const Text('切换规则'),
-                ),
-                TextButton.icon(
-                  onPressed: () {
-                    setState(() => _currentNavIndex = 3);
-                  },
-                  icon: const Icon(Icons.settings_rounded, size: 18),
-                  label: const Text('设置'),
-                ),
-              ],
+              children: isSubpage
+                  ? [
+                      FilledButton.icon(
+                        onPressed: _refreshCurrentFrame,
+                        icon: const Icon(Icons.refresh_rounded, size: 18),
+                        label: const Text('重新加载'),
+                      ),
+                      TextButton.icon(
+                        onPressed: () => RuleExecutionDiagnostics.showSheet(context, ruleTitle: _currentRule?.title),
+                        icon: const Icon(Icons.bug_report_outlined, size: 18),
+                        label: const Text('诊断日志'),
+                      ),
+                      OutlinedButton.icon(
+                        onPressed: _popFrame,
+                        icon: const Icon(Icons.arrow_back_rounded, size: 18),
+                        label: const Text('返回上一级'),
+                      ),
+                    ]
+                  : [
+                      FilledButton.icon(
+                        onPressed: () => _executeCurrentRule(forceRefresh: true),
+                        icon: const Icon(Icons.refresh_rounded, size: 18),
+                        label: const Text('重新加载'),
+                      ),
+                      OutlinedButton.icon(
+                        onPressed: () {
+                          Navigator.of(context).push(
+                            MaterialPageRoute(builder: (_) => const MarketPage()),
+                          );
+                        },
+                        icon: const Icon(Icons.storefront_rounded, size: 18),
+                        label: const Text('规则市场'),
+                      ),
+                      OutlinedButton.icon(
+                        onPressed: _showRulePickerSheet,
+                        icon: const Icon(Icons.swap_horiz_rounded, size: 18),
+                        label: const Text('切换规则'),
+                      ),
+                      TextButton.icon(
+                        onPressed: () {
+                          setState(() => _currentNavIndex = 3);
+                        },
+                        icon: const Icon(Icons.settings_rounded, size: 18),
+                        label: const Text('设置'),
+                      ),
+                    ],
             ),
           ],
         ),
@@ -2609,7 +2708,7 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
     );
   }
 
-  Widget _buildLoadingState() {
+  Widget _buildLoadingState({String? message}) {
     final theme = Theme.of(context);
     return Center(
       child: Column(
@@ -2621,7 +2720,7 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
           ),
           const SizedBox(height: 16),
           Text(
-            '正在装配视界数据...',
+            message ?? '正在装配视界数据...',
             style: TextStyle(fontSize: 13, color: theme.hintColor),
           ),
         ],
@@ -2629,7 +2728,7 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
     );
   }
 
-  Widget _buildErrorState() {
+  Widget _buildErrorState({String? errorMessage, bool isSubpage = false}) {
     final theme = Theme.of(context);
     return Center(
       child: SingleChildScrollView(
@@ -2653,7 +2752,7 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
             ),
             const SizedBox(height: 8),
             Text(
-              _errorMessage ?? '网络连接超时或规则沙箱求值失败',
+              errorMessage ?? _errorMessage ?? '网络连接超时或规则沙箱求值失败',
               textAlign: TextAlign.center,
               maxLines: 4,
               overflow: TextOverflow.ellipsis,
@@ -2664,17 +2763,35 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
               spacing: 12,
               runSpacing: 8,
               alignment: WrapAlignment.center,
-              children: [
-                FilledButton.icon(
-                  onPressed: () => _executeCurrentRule(forceRefresh: true),
-                  icon: const Icon(Icons.refresh_rounded, size: 18),
-                  label: const Text('重试'),
-                ),
-                OutlinedButton(
-                  onPressed: _showRulePickerSheet,
-                  child: const Text('切换规则'),
-                ),
-              ],
+              children: isSubpage
+                  ? [
+                      FilledButton.icon(
+                        onPressed: _refreshCurrentFrame,
+                        icon: const Icon(Icons.refresh_rounded, size: 18),
+                        label: const Text('重试'),
+                      ),
+                      TextButton.icon(
+                        onPressed: () => RuleExecutionDiagnostics.showSheet(context, ruleTitle: _currentRule?.title),
+                        icon: const Icon(Icons.bug_report_outlined, size: 18),
+                        label: const Text('诊断日志'),
+                      ),
+                      OutlinedButton.icon(
+                        onPressed: _popFrame,
+                        icon: const Icon(Icons.arrow_back_rounded, size: 18),
+                        label: const Text('返回上一级'),
+                      ),
+                    ]
+                  : [
+                      FilledButton.icon(
+                        onPressed: () => _executeCurrentRule(forceRefresh: true),
+                        icon: const Icon(Icons.refresh_rounded, size: 18),
+                        label: const Text('重试'),
+                      ),
+                      OutlinedButton(
+                        onPressed: _showRulePickerSheet,
+                        child: const Text('切换规则'),
+                      ),
+                    ],
             ),
           ],
         ),
@@ -2833,14 +2950,21 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
   /// 安全风控过盾与人机验证智能横幅
   Widget? _buildShieldBanner(BuildContext context, List<RuleItem> items) {
     if (items.isEmpty) return null;
+    if (_currentRule?.type == 'tool' || _currentRule?.group == '元模板' || _currentRule?.title.contains('模板') == true) {
+      return null;
+    }
     final hasMediaCards = items.any((it) =>
         it.colType.name.startsWith('movie') ||
         it.colType.name.startsWith('card') ||
         it.colType.name.startsWith('pic'));
     if (hasMediaCards) return null;
 
-    final shieldRegex = RegExp(r'(?:盾|Cookie失效|安全验证|重新验证|首次使用.*验证|拖动滑块|人机验证)', caseSensitive: false);
-    final matchIdx = items.indexWhere((it) => shieldRegex.hasMatch(it.title));
+    final shieldRegex = RegExp(r'(?:Cookie失效|安全验证|重新验证|首次使用.*验证|拖动滑块|人机验证)', caseSensitive: false);
+    final matchIdx = items.indexWhere((it) {
+      // 排除普通工具设置开关（如“过验证（自动过人机验证）已开启”）
+      if (it.title.contains('已开启') || it.title.contains('已关闭') || it.title.contains('开关')) return false;
+      return shieldRegex.hasMatch(it.title);
+    });
     if (matchIdx < 0) return null;
     final shieldItem = items[matchIdx];
 

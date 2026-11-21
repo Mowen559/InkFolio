@@ -37,6 +37,16 @@ class JsCodeSanitizer {
   /// 判断代码是否存在顶层 return 语句（不在内层 function/箭头函数中）
   static bool hasTopLevelReturn(String code) {
     if (!code.contains('return')) return false;
+    final trimmed = code.trim();
+    // 核心保护：若整段代码本身即为 IIFE 自执行闭包（如 (() => { ... })() 或 (function(){...})()），
+    // 其内部的 return 为该闭包函数的返回值，外部求值即可直接获得该值，绝非顶层裸 return，严禁二次包装吞没返回值
+    if (trimmed.startsWith('(') && (trimmed.endsWith(')()') || trimmed.endsWith(')'))) {
+      final isSelfCalling = RegExp(
+        r'^\s*\((?:async\s+)?(?:function\b|(?:\([^)]*\)|[A-Za-z_$][\w$]*)\s*=>)[\s\S]*\)\s*(?:\([^)]*\))?\s*;?\s*$',
+      ).hasMatch(trimmed);
+      if (isSelfCalling) return false;
+    }
+
     final len = code.length;
     int funcDepth = 0;
     bool pendingFnBody = false;
@@ -55,20 +65,50 @@ class JsCodeSanitizer {
         i++;
         continue;
       }
-      if (ch == '/' && i + 1 < len && code[i + 1] == '/') {
+      // 单行注释：必须未被反斜杠转义（排除正则中转义的 \/\/）
+      if (ch == '/' && i + 1 < len && code[i + 1] == '/' && (i == 0 || code[i - 1] != '\\')) {
         i += 2;
         while (i < len && code[i] != '\n') {
           i++;
         }
         continue;
       }
-      if (ch == '/' && i + 1 < len && code[i + 1] == '*') {
+      // 多行注释
+      if (ch == '/' && i + 1 < len && code[i + 1] == '*' && (i == 0 || code[i - 1] != '\\')) {
         i += 2;
         while (i + 1 < len && !(code[i] == '*' && code[i + 1] == '/')) {
           i++;
         }
         i += 2;
         continue;
+      }
+      // 正则表达式字面量跳过（前驱为操作符或起始标点，非除号场景）
+      if (ch == '/' && (i == 0 || code[i - 1] != '\\')) {
+        const regexPrevTokens = {
+          '', '(', '[', '{', ',', ';', ':', '=', '!', '?', '~', '&', '|',
+          '+', '-', '*', '/', '%', '^', '=>', 'return', 'typeof', 'void'
+        };
+        if (regexPrevTokens.contains(prevToken)) {
+          i++; // 跳过起始 /
+          while (i < len) {
+            if (code[i] == '\\') {
+              i += 2; // 转义跳过
+              continue;
+            }
+            if (code[i] == '/') {
+              i++; // 正则结束
+              // 跳过正则标志 (g, i, m, s, u, y)
+              while (i < len && isIdentPart(code.codeUnitAt(i))) {
+                i++;
+              }
+              break;
+            }
+            if (code[i] == '\n') break;
+            i++;
+          }
+          prevToken = 'regex';
+          continue;
+        }
       }
       if (ch == "'" || ch == '"' || ch == '`') {
         final quote = ch;
@@ -225,6 +265,11 @@ class JsCodeSanitizer {
       break;
     }
 
+    // 3. 自动将移动端 Rhino 特有的 eval("let x = ...") / eval('const x = ...') 转换为兼容外层作用域注入的 var 声明
+    trimmed = trimmed
+        .replaceAll(RegExp(r'eval\(([\x27\x22])let\s+'), r'eval($1var ')
+        .replaceAll(RegExp(r'eval\(([\x27\x22])const\s+'), r'eval($1var ');
+
     return trimmed;
   }
 
@@ -279,5 +324,138 @@ class JsCodeSanitizer {
     }
 
     return code;
+  }
+
+  /// 安全将顶层/外部作用域的 let 和 const 规范化为 var，对齐 Rhino 全局提升与跨文件作用域可见性
+  /// 同时精确跳过字符串字面量、注释和正则表达式，避免误伤
+  static String safeNormalizeDeclarations(String source) {
+    if (!source.contains('const') && !source.contains('let')) {
+      return source;
+    }
+    final len = source.length;
+    final sb = StringBuffer();
+    bool inSingle = false;
+    bool inDouble = false;
+    bool inTemplate = false;
+    bool inLineComment = false;
+    bool inBlockComment = false;
+    bool inRegex = false;
+    bool escape = false;
+
+    for (int i = 0; i < len; i++) {
+      final ch = source[i];
+      final next = (i + 1 < len) ? source[i + 1] : '';
+
+      if (escape) {
+        escape = false;
+        sb.write(ch);
+        continue;
+      }
+
+      if (ch == '\\' && (inSingle || inDouble || inTemplate || inRegex)) {
+        escape = true;
+        sb.write(ch);
+        continue;
+      }
+
+      if (inLineComment) {
+        if (ch == '\n') inLineComment = false;
+        sb.write(ch);
+        continue;
+      }
+
+      if (inBlockComment) {
+        if (ch == '*' && next == '/') {
+          inBlockComment = false;
+          sb.write('*/');
+          i++;
+          continue;
+        }
+        sb.write(ch);
+        continue;
+      }
+
+      if (inSingle) {
+        if (ch == "'") inSingle = false;
+        sb.write(ch);
+        continue;
+      }
+
+      if (inDouble) {
+        if (ch == '"') inDouble = false;
+        sb.write(ch);
+        continue;
+      }
+
+      if (inTemplate) {
+        if (ch == '`') inTemplate = false;
+        sb.write(ch);
+        continue;
+      }
+
+      if (inRegex) {
+        if (ch == '/') inRegex = false;
+        sb.write(ch);
+        continue;
+      }
+
+      if (ch == '/' && next == '/') {
+        inLineComment = true;
+        sb.write('//');
+        i++;
+        continue;
+      }
+
+      if (ch == '/' && next == '*') {
+        inBlockComment = true;
+        sb.write('/*');
+        i++;
+        continue;
+      }
+
+      if (ch == "'") { inSingle = true; sb.write(ch); continue; }
+      if (ch == '"') { inDouble = true; sb.write(ch); continue; }
+      if (ch == '`') { inTemplate = true; sb.write(ch); continue; }
+
+      if (ch == '/') {
+        final currentStr = sb.toString();
+        int prevIdx = currentStr.length - 1;
+        while (prevIdx >= 0 && RegExp(r'\s').hasMatch(currentStr[prevIdx])) {
+          prevIdx--;
+        }
+        final prevCh = prevIdx >= 0 ? currentStr[prevIdx] : '';
+        if (prevIdx < 0 || RegExp(r'[=(:,;&|!?+*%\-~^{}\[\]]').hasMatch(prevCh) || (prevIdx >= 5 && currentStr.substring(0, prevIdx + 1).trimRight().endsWith('return'))) {
+          inRegex = true;
+          sb.write(ch);
+          continue;
+        }
+      }
+
+      final prevChar = (i > 0) ? source[i - 1] : ' ';
+      final isBoundaryBefore = !RegExp(r'[a-zA-Z0-9_$.]').hasMatch(prevChar);
+      if (isBoundaryBefore) {
+        if (source.startsWith('const', i)) {
+          final afterConst = source.substring(i + 5);
+          final match = RegExp(r'^(\s+)([$_a-zA-Z{\[])').firstMatch(afterConst);
+          if (match != null) {
+            sb.write('var${match.group(1)}');
+            i += 5 + (match.group(1)?.length ?? 0) - 1;
+            continue;
+          }
+        } else if (source.startsWith('let', i)) {
+          final afterLet = source.substring(i + 3);
+          final match = RegExp(r'^(\s+)([$_a-zA-Z{\[])').firstMatch(afterLet);
+          if (match != null) {
+            sb.write('var${match.group(1)}');
+            i += 3 + (match.group(1)?.length ?? 0) - 1;
+            continue;
+          }
+        }
+      }
+
+      sb.write(ch);
+    }
+
+    return sb.toString();
   }
 }

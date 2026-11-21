@@ -24,14 +24,15 @@ typedef ActionClickDispatcher = Future<void> Function({
   Function(List<RuleItem> items)? onUpdateItems,
   Function(RuleItem oldItem, RuleItem newItem)? onReplaceSingleItem,
   Function(HikerUiAction action)? onUiAction,
-  void Function(RuleItem item, String path, String targetUrl,
+  Future<void> Function(RuleItem item, String path, String targetUrl,
           {String? inlineRule})?
       onForwardSubpage,
-  void Function(RuleItem item, String targetUrl, {String? inlineRule})?
+  Future<void> Function(RuleItem item, String targetUrl, {String? inlineRule})?
       onForwardDetail,
   void Function(String ruleTitle, String? category)? onSwitchRule,
   String? currentUrl,
   String? currentHtml,
+  List<RuleItem>? currentItems,
 });
 
 typedef ActionRuleNavHandler = Future<void> Function({
@@ -46,13 +47,14 @@ typedef ActionRuleNavHandler = Future<void> Function({
   Function(List<RuleItem> items)? onUpdateItems,
   Function(RuleItem oldItem, RuleItem newItem)? onReplaceSingleItem,
   Function(HikerUiAction action)? onUiAction,
-  void Function(RuleItem item, String path, String targetUrl,
+  Future<void> Function(RuleItem item, String path, String targetUrl,
           {String? inlineRule})?
       onForwardSubpage,
-  void Function(RuleItem item, String targetUrl, {String? inlineRule})?
+  Future<void> Function(RuleItem item, String targetUrl, {String? inlineRule})?
       onForwardDetail,
   String? currentUrl,
   String? currentHtml,
+  List<RuleItem>? currentItems,
 });
 
 typedef PageParamsExtractor = Map<String, dynamic> Function(
@@ -80,13 +82,14 @@ class ActionScriptHandler {
     Function(List<RuleItem> items)? onUpdateItems,
     Function(RuleItem oldItem, RuleItem newItem)? onReplaceSingleItem,
     Function(HikerUiAction action)? onUiAction,
-    void Function(RuleItem item, String path, String targetUrl,
+    Future<void> Function(RuleItem item, String path, String targetUrl,
             {String? inlineRule})?
         onForwardSubpage,
-    void Function(RuleItem item, String targetUrl, {String? inlineRule})?
+    Future<void> Function(RuleItem item, String targetUrl, {String? inlineRule})?
         onForwardDetail,
     required String currentUrl,
     String? currentHtml,
+    List<RuleItem>? currentItems,
   }) async {
     // 0. @rule= 动态二级子页面协议
     if (action.marker == 'rule') {
@@ -155,6 +158,7 @@ class ActionScriptHandler {
           onUiAction: onUiAction,
           onForwardSubpage: onForwardSubpage,
           onForwardDetail: onForwardDetail,
+          currentItems: currentItems,
         );
       }
       return;
@@ -195,6 +199,7 @@ class ActionScriptHandler {
             onUiAction: onUiAction,
             onForwardSubpage: onForwardSubpage,
             onForwardDetail: onForwardDetail,
+            currentItems: currentItems,
           );
         }
       }
@@ -230,6 +235,7 @@ class ActionScriptHandler {
           onUiAction: onUiAction,
           onForwardSubpage: onForwardSubpage,
           onForwardDetail: onForwardDetail,
+          currentItems: currentItems,
         );
       }
       return;
@@ -272,6 +278,7 @@ class ActionScriptHandler {
       onUiAction: onUiAction,
       onForwardSubpage: onForwardSubpage,
       onForwardDetail: onForwardDetail,
+      currentItems: currentItems,
     );
   }
 
@@ -294,11 +301,12 @@ class ActionScriptHandler {
     Function(List<RuleItem> items)? onUpdateItems,
     Function(RuleItem oldItem, RuleItem newItem)? onReplaceSingleItem,
     Function(HikerUiAction action)? onUiAction,
-    void Function(RuleItem item, String path, String targetUrl,
+    Future<void> Function(RuleItem item, String path, String targetUrl,
             {String? inlineRule})?
         onForwardSubpage,
-    void Function(RuleItem item, String targetUrl, {String? inlineRule})?
+    Future<void> Function(RuleItem item, String targetUrl, {String? inlineRule})?
         onForwardDetail,
+    List<RuleItem>? currentItems,
   }) async {
     final showLoading = !item.url.toString().contains('#noLoading#');
     BuildContext? dialogCtx;
@@ -336,12 +344,20 @@ class ActionScriptHandler {
         HikerIsolateRunner(rule: rule, timeout: const Duration(seconds: 40));
     bool didTriggerRefresh = false;
     bool didTriggerBack = false;
+    HikerUiAction? pendingSelectAction;
     engine.onRefresh = () {
       didTriggerRefresh = true;
       Future.microtask(() => onRefresh());
     };
     engine.onVarChanged = onVarChanged;
-    engine.onUiAction = onUiAction;
+    engine.onUiAction = (action) {
+      if (action.action == 'showSelectOptions') {
+        pendingSelectAction = action;
+        loadingWatchdog?.cancel();
+        closeLoading();
+      }
+      onUiAction?.call(action);
+    };
     engine.onBack = (refresh) {
       didTriggerBack = true;
       closeLoading();
@@ -364,12 +380,58 @@ class ActionScriptHandler {
           ...extractPageParams(null, currentUrl),
           ...extractPageParams(item, null),
         },
+        initialItems: currentItems,
       );
 
       jsResult = await engine.executeCode('js:$code', fromAction: true);
 
       loadingWatchdog?.cancel();
       closeLoading();
+
+      if (pendingSelectAction != null && context.mounted) {
+        final payload = pendingSelectAction!.payload;
+        if (payload is Map) {
+          final selectTitle = payload['title']?.toString() ?? '请选择';
+          final rawOptions = payload['options'];
+          final List<String> optionLabels = [];
+          if (rawOptions is List) {
+            for (final opt in rawOptions) {
+              if (opt is Map) {
+                optionLabels.add(opt['title']?.toString() ??
+                    opt['name']?.toString() ??
+                    opt.toString());
+              } else {
+                optionLabels.add(opt?.toString() ?? '');
+              }
+            }
+          }
+          if (optionLabels.isNotEmpty) {
+            final selected = await ActionDialogHelper.showSelectBottomSheet(
+              context,
+              title: selectTitle,
+              options: optionLabels,
+            );
+            if (selected != null && context.mounted) {
+              final callbackJs = payload['js']?.toString();
+              if (callbackJs != null && callbackJs.trim().isNotEmpty) {
+                final actionScript = '''(() => {
+                  var input = ${jsonEncode(selected.value)};
+                  var MY_INDEX = ${selected.index};
+                  return (function() {
+                    $callbackJs
+                  })();
+                })()''';
+                await engine.executeCode('js:$actionScript', fromAction: true);
+                if (context.mounted) {
+                  onRefresh();
+                }
+                return;
+              }
+            }
+            return;
+          }
+        }
+      }
 
       if (jsResult.isNotEmpty) {
         if (jsResult.length == 1) {

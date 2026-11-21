@@ -19,10 +19,13 @@ class HikerShimBridge {
     JavascriptRuntime jsRuntime, {
     ({String crypto, String shims, String template})? assets,
   }) async {
-    // 0. QuickJS 引擎原生 BigInt 垫片守卫
+    // 0. QuickJS 引擎原生 BigInt 垫片守卫与全域 global 规范化
     jsRuntime.evaluate('''
-      var global = (typeof globalThis !== 'undefined') ? globalThis : this;
-      var window = global;
+      var _g = (typeof globalThis !== 'undefined') ? globalThis : this;
+      _g.global = _g;
+      _g.window = _g;
+      var global = _g;
+      var window = _g;
       if (typeof BigInt === 'undefined') {
         global.BigInt = function(v) {
           if (typeof v === 'string') {

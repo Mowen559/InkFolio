@@ -29,6 +29,23 @@ class EngineRuleLookupBridge {
     return '';
   }
 
+  /// 从规则的 pages JSON 中查找指定 path 的完整 Page 字典对象
+  static Map<String, dynamic>? findPageFromJson(String? pagesJson, String pagePath) {
+    if (pagesJson == null || pagesJson.isEmpty) return null;
+    try {
+      final list = jsonDecode(pagesJson);
+      if (list is List) {
+        for (final p in list) {
+          if (p is Map &&
+              (p['path'] == pagePath || p['name'] == pagePath || p['title'] == pagePath)) {
+            return Map<String, dynamic>.from(p);
+          }
+        }
+      }
+    } catch (_) {}
+    return null;
+  }
+
   /// 同步解析 `hiker://` 协议资源（如微页面对象、本地文件内容等）
   static String? resolveHikerProtocolSync(
     String rawUrl, {
@@ -65,8 +82,29 @@ class EngineRuleLookupBridge {
       final effectiveRule = (targetRuleTitle != null && targetRuleTitle.isNotEmpty)
           ? targetRuleTitle
           : (currentRule.title.isNotEmpty ? currentRule.title : '模板·Q');
+
+      // 1. 优先从内存元模板注册表快速检索
       final metaObj = BuiltinMetaTemplateRegistry.instance.findPageObject(effectiveRule, cleanPath);
-      return metaObj != null ? jsonEncode(metaObj) : '';
+      if (metaObj != null) return jsonEncode(metaObj);
+
+      // 2. 检索已安装的规则缓存
+      final installed = AppDatabase.getCachedRuleByTitle(effectiveRule);
+      if (installed != null) {
+        final pageObj = findPageFromJson(installed.pages, cleanPath);
+        if (pageObj != null) return jsonEncode(pageObj);
+      }
+
+      // 3. 缺省回落到模板·Q
+      if (effectiveRule != '模板·Q') {
+        final fallbackObj = BuiltinMetaTemplateRegistry.instance.findPageObject('模板·Q', cleanPath);
+        if (fallbackObj != null) return jsonEncode(fallbackObj);
+        final fallbackRule = AppDatabase.getCachedRuleByTitle('模板·Q');
+        if (fallbackRule != null) {
+          final pageObj = findPageFromJson(fallbackRule.pages, cleanPath);
+          if (pageObj != null) return jsonEncode(pageObj);
+        }
+      }
+      return '';
     }
 
     if (rawUrl.startsWith('hiker://files/')) {
@@ -135,20 +173,26 @@ class EngineRuleLookupBridge {
         if (localCode.isNotEmpty) return localCode;
       }
 
-      if (ruleTitle.isNotEmpty && ruleTitle != currentRule.title) {
-        final cached = findInstalledRule?.call(ruleTitle) ?? AppDatabase.getCachedRuleByTitle(ruleTitle);
+      final effectiveRule = ruleTitle.isNotEmpty ? ruleTitle : '模板·Q';
+      if (effectiveRule != currentRule.title) {
+        final cached = findInstalledRule?.call(effectiveRule) ?? AppDatabase.getCachedRuleByTitle(effectiveRule);
         if (cached != null) {
           final cachedCode = findPageCodeFromJson(cached.pages, pagePath);
           if (cachedCode.isNotEmpty) return cachedCode;
         }
       }
 
-      final effectiveRule = ruleTitle.isNotEmpty ? ruleTitle : '模板·Q';
       final builtinCode = BuiltinMetaTemplateRegistry.instance.findPageCode(effectiveRule, pagePath);
       if (builtinCode != null && builtinCode.isNotEmpty) return builtinCode;
 
       if (effectiveRule != '模板·Q') {
-        return BuiltinMetaTemplateRegistry.instance.findPageCode('模板·Q', pagePath) ?? '';
+        final fallbackCode = BuiltinMetaTemplateRegistry.instance.findPageCode('模板·Q', pagePath);
+        if (fallbackCode != null && fallbackCode.isNotEmpty) return fallbackCode;
+        final fallbackRule = findInstalledRule?.call('模板·Q') ?? AppDatabase.getCachedRuleByTitle('模板·Q');
+        if (fallbackRule != null) {
+          final code = findPageCodeFromJson(fallbackRule.pages, pagePath);
+          if (code.isNotEmpty) return code;
+        }
       }
       return '';
     });
@@ -161,9 +205,36 @@ class EngineRuleLookupBridge {
       final pagePath = map['path']?.toString().trim() ?? '';
       if (pagePath.isEmpty) return '';
 
+      // 1. 本地当前规则
+      if (ruleTitle.isEmpty || ruleTitle == currentRule.title) {
+        final localPage = findPageFromJson(currentRule.pages, pagePath);
+        if (localPage != null) return jsonEncode(localPage);
+      }
+
+      // 2. 指定了跨规则名称或有效元模板
       final effectiveRule = ruleTitle.isNotEmpty ? ruleTitle : '模板·Q';
+      if (effectiveRule != currentRule.title) {
+        final cached = findInstalledRule?.call(effectiveRule) ?? AppDatabase.getCachedRuleByTitle(effectiveRule);
+        if (cached != null) {
+          final cachedPage = findPageFromJson(cached.pages, pagePath);
+          if (cachedPage != null) return jsonEncode(cachedPage);
+        }
+      }
+
+      // 3. 查内存注册表
       final pageObj = BuiltinMetaTemplateRegistry.instance.findPageObject(effectiveRule, pagePath);
-      return pageObj != null ? jsonEncode(pageObj) : '';
+      if (pageObj != null) return jsonEncode(pageObj);
+
+      if (effectiveRule != '模板·Q') {
+        final fallbackObj = BuiltinMetaTemplateRegistry.instance.findPageObject('模板·Q', pagePath);
+        if (fallbackObj != null) return jsonEncode(fallbackObj);
+        final fallbackRule = findInstalledRule?.call('模板·Q') ?? AppDatabase.getCachedRuleByTitle('模板·Q');
+        if (fallbackRule != null) {
+          final page = findPageFromJson(fallbackRule.pages, pagePath);
+          if (page != null) return jsonEncode(page);
+        }
+      }
+      return '';
     });
   }
 }

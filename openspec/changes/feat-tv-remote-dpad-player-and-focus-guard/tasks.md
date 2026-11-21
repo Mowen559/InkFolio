@@ -22,6 +22,7 @@
 - [x] 4.1 在 `lib/presentation/pages/home_page.dart` 中对二级详情（detail）、子页面（subpage）与搜索（search）栈帧创建及刷新时显式管理 `PageFrame.isLoading = true`，并在数据解析完成或报错时准确结束。
 - [x] 4.2 在 `lib/presentation/pages/home/home_portal_view.dart` 中为二级栈帧增加加载态守卫，在数据到达前的空窗期强制维持 SpinKit 加载动画，彻底消除“暂无数据”空占位图的闪烁；并为二级栈帧提供轻量级空状态文案与按钮。
 - [x] 4.3 运行单元测试与 OpenSpec 校验确认 100% 通过。
+- [x] 4.4 将 `lib/presentation/pages/home_page.dart` 内置的 `_buildHomePortal()` 与 `_buildEmptyPortalState()` 与加载态守卫规范深度对齐，在切规则（`_switchRule`）、切分类（`_onFilterSelected`）、切二级详情/子页面（`_forwardToDetail`/`_forwardToSubpage`）以及流式首屏（`onInitialResult` 校验 `displayable.isEmpty`）全程维持加载状态动画，根除页面间流转的空数据占位闪烁。
 
 ## 5. TV 播放器进度条遥控器寻焦与双层导航
 

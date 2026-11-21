@@ -69,7 +69,13 @@ Future<HikerUrlWithHeaders?> resolveHikerAudioSource(
     for (final entry in entries) {
       final source = await resolve(entry.rawUrl ?? entry.url,
           {...headers, ...entry.headers}, remaining - 1);
-      if (source != null) return source;
+      if (source != null) {
+        return HikerUrlWithHeaders(
+          url: source.url,
+          headers: source.headers,
+          lyric: source.lyric ?? entry.lyric,
+        );
+      }
     }
     if (entries.isNotEmpty) return null;
 

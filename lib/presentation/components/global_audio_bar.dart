@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../../core/audio/audio_service.dart';
 import '../../core/device/device_profile.dart';
+import '../../core/player/models/audio_metadata_cleaner.dart';
 import '../pages/audio_stage_page.dart';
 
 /// 全局常驻微型拟物化音频悬浮条 (GlobalAudioBar)
@@ -15,7 +16,7 @@ class GlobalAudioBar extends StatefulWidget {
 
 class _GlobalAudioBarState extends State<GlobalAudioBar>
     with SingleTickerProviderStateMixin, WidgetsBindingObserver {
-  late AnimationController _rotationController;
+  late final AnimationController _rotationController;
 
   @override
   void initState() {
@@ -44,42 +45,38 @@ class _GlobalAudioBarState extends State<GlobalAudioBar>
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
-      // 手机从桌面返回前台时，主动校准引擎状态并刷新悬浮条
       GlobalAudioService.instance.syncOnResume();
-      if (mounted) {
-        if (GlobalAudioService.instance.isPlaying) {
-          if (!_rotationController.isAnimating) {
-            _rotationController.repeat();
-          }
-        } else {
-          _rotationController.stop();
-        }
-        setState(() {});
-      }
+      _syncRotation();
     }
   }
 
   void _onAudioChange() {
     if (mounted) {
-      if (GlobalAudioService.instance.isPlaying) {
-        if (!_rotationController.isAnimating) {
-          _rotationController.repeat();
-        }
-      } else {
-        _rotationController.stop();
-      }
+      _syncRotation();
       setState(() {});
     }
   }
 
+  void _syncRotation() {
+    if (GlobalAudioService.instance.isPlaying) {
+      if (!_rotationController.isAnimating) _rotationController.repeat();
+    } else {
+      _rotationController.stop();
+    }
+  }
+
   void _openAudioStage() {
+    GlobalAudioService.instance.isStageOpen = true;
     final nav = widget.navigatorKey?.currentState ?? Navigator.of(context);
     nav.push(
       MaterialPageRoute(
         builder: (_) => const AudioStagePage(),
         fullscreenDialog: true,
+        settings: const RouteSettings(name: '/audio_stage'),
       ),
-    );
+    ).then((_) {
+      GlobalAudioService.instance.isStageOpen = false;
+    });
   }
 
   @override
@@ -87,12 +84,18 @@ class _GlobalAudioBarState extends State<GlobalAudioBar>
     final audio = GlobalAudioService.instance;
     final track = audio.currentTrack;
 
-    if (track == null) return const SizedBox.shrink();
+    if (track == null || audio.isStageOpen) return const SizedBox.shrink();
 
     final theme = Theme.of(context);
     final progress = audio.duration.inMilliseconds > 0
         ? audio.position.inMilliseconds / audio.duration.inMilliseconds
         : 0.0;
+
+    final cleanTitle = AudioMetadataCleaner.cleanTitle(track.title, fallbackTitle: track.artist);
+    final cleanArtist = AudioMetadataCleaner.cleanArtist(track.artist, fallbackArtist: track.ruleTitle);
+    final subtext = audio.currentLyricLine.isNotEmpty
+        ? AudioMetadataCleaner.cleanTitle(audio.currentLyricLine)
+        : cleanArtist;
 
     return GestureDetector(
       onTap: _openAudioStage,
@@ -100,7 +103,7 @@ class _GlobalAudioBarState extends State<GlobalAudioBar>
         margin: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
         decoration: BoxDecoration(
-          color: theme.colorScheme.surfaceVariant.withOpacity(0.92),
+          color: theme.colorScheme.surfaceContainerHighest.withOpacity(0.92),
           borderRadius: BorderRadius.circular(20),
           boxShadow: [
             BoxShadow(
@@ -149,14 +152,14 @@ class _GlobalAudioBarState extends State<GlobalAudioBar>
                 ),
                 const SizedBox(width: 12),
 
-                // 2. 标题与播讲者
+                // 2. 标题与单行实时歌词/歌手
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       Text(
-                        track.title,
+                        cleanTitle,
                         style: const TextStyle(
                           fontSize: 14,
                           fontWeight: FontWeight.bold,
@@ -165,20 +168,26 @@ class _GlobalAudioBarState extends State<GlobalAudioBar>
                         overflow: TextOverflow.ellipsis,
                       ),
                       const SizedBox(height: 2),
-                      Text(
-                        track.artist,
-                        style: TextStyle(
-                          fontSize: 12,
-                          color: theme.textTheme.bodySmall?.color?.withOpacity(0.7),
+                      AnimatedSwitcher(
+                        duration: const Duration(milliseconds: 200),
+                        child: Text(
+                          subtext,
+                          key: ValueKey(subtext),
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: audio.currentLyricLine.isNotEmpty
+                                ? theme.colorScheme.primary
+                                : theme.textTheme.bodySmall?.color?.withOpacity(0.7),
+                          ),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
                         ),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
                       ),
                     ],
                   ),
                 ),
 
-                // 3. 播放控制按钮
+                // 3. 控制按钮组
                 IconButton(
                   icon: Icon(
                     audio.isPlaying
@@ -202,7 +211,7 @@ class _GlobalAudioBarState extends State<GlobalAudioBar>
             ),
             const SizedBox(height: 6),
 
-            // 细线播放进度条
+            // 细线进度条
             ClipRRect(
               borderRadius: BorderRadius.circular(2),
               child: LinearProgressIndicator(
@@ -221,7 +230,7 @@ class _GlobalAudioBarState extends State<GlobalAudioBar>
   }
 }
 
-/// 挂载在 MaterialApp 根顶层的全局浮动音频胶囊 (全页面悬浮常驻 + 切后台自愈)
+/// 挂载在 MaterialApp 根顶层的全局浮动音频胶囊 (全页面悬浮常驻)
 class GlobalFloatingAudioOverlay extends StatelessWidget {
   final GlobalKey<NavigatorState> navigatorKey;
 
@@ -229,11 +238,16 @@ class GlobalFloatingAudioOverlay extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return ValueListenableBuilder<bool>(
-      valueListenable: DeviceProfile.playerFullscreenNotifier,
-      builder: (context, isFullscreen, _) {
-        // 全屏播放视频时绝对隐匿，不遮挡画面与控件
-        if (isFullscreen) return const SizedBox.shrink();
+    return ListenableBuilder(
+      listenable: Listenable.merge([
+        DeviceProfile.playerFullscreenNotifier,
+        GlobalAudioService.instance.isStageOpenNotifier,
+      ]),
+      builder: (context, _) {
+        if (DeviceProfile.playerFullscreenNotifier.value ||
+            GlobalAudioService.instance.isStageOpen) {
+          return const SizedBox.shrink();
+        }
 
         final media = MediaQuery.of(context);
         final isCompact = DeviceProfile.isCompact(context);

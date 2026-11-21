@@ -41,6 +41,17 @@ class HikerJsShims {
         String.prototype.catch = function() { return this; };
       }
 
+      // 全局 config 与 initConfig 核心配置规范 (海阔视界核心规范对齐)
+      global.config = global.config || {};
+      global.initConfig = function(cfg) {
+        if (cfg && typeof cfg === 'object') {
+          global.config = Object.assign(global.config || {}, cfg);
+        }
+        return global.config;
+      };
+      window.config = global.config;
+      window.initConfig = global.initConfig;
+
       // 1. 全局 CookieJar 容器 (以域名 host 为主键隔离)
       global._cookieJar = global._cookieJar || {};
 
@@ -978,32 +989,6 @@ class HikerJsShims {
         }
       };
 
-      if (typeof global.yiji === 'undefined' && (!global.MY_RULE || !global.MY_RULE.title || (global.MY_RULE.title.indexOf('白盒') === -1 && global.MY_RULE.title.indexOf('纯净') === -1))) {
-        global.yiji = function() {
-          if (typeof global.$ === 'function' && typeof global.$.require === 'function') {
-            try {
-              var m = global.$.require('jiekou');
-              if (m && typeof m['一级'] === 'function') {
-                var r1 = m['一级']();
-                if (Array.isArray(r1) && r1.length > 0) return r1;
-              }
-              if (m && typeof m.yiji === 'function') {
-                var r2 = m.yiji();
-                if (Array.isArray(r2) && r2.length > 0) return r2;
-              }
-            } catch(_) {}
-          }
-          return [
-            {
-              title: "““””<b><font color='#33CC99'>聚阅√</font></b> · 小说聚合中心",
-              desc: "优质全本小说 · 正版源极速聚合",
-              url: "hiker://empty",
-              col_type: "text_center_1"
-            }
-          ];
-        };
-        window.yiji = global.yiji;
-      }
 
       global.justTestSign = function() { return ''; };
       global.getPrivacyPasswordLen = function() { return 0; };
