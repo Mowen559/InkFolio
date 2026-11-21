@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_js/flutter_js.dart';
+import '../bridge/js_code_sanitizer.dart';
 
 /// 海阔视界模块加载器与动态求值中枢 (HikerModuleLoader)
 ///
@@ -17,7 +18,15 @@ class HikerModuleLoader {
     required Map<String, dynamic> rawPages,
     required List<String> evalPrivateKeys,
   }) {
-    final subPagesJson = _sanitizeJsonForJs(jsonEncode(subPages));
+    final sanitizedSubPages = subPages.map(
+      (k, v) => MapEntry(
+        k,
+        JsCodeSanitizer.healParameterRedefinitions(
+          JsCodeSanitizer.safeNormalizeDeclarations(v),
+        ),
+      ),
+    );
+    final subPagesJson = _sanitizeJsonForJs(jsonEncode(sanitizedSubPages));
     final rawPagesJson = _sanitizeJsonForJs(jsonEncode(rawPages));
     final dynamicVaultKeysJson = jsonEncode(evalPrivateKeys);
 
@@ -246,7 +255,7 @@ class HikerModuleLoader {
                 var prevIdx = out.length - 1;
                 while (prevIdx >= 0 && /\\s/.test(out[prevIdx])) prevIdx--;
                 var prevCh = prevIdx >= 0 ? out[prevIdx] : '';
-                if (prevIdx < 0 || /[=(:,;&|!?+*%\\-~^{}\\[\\]]/.test(prevCh) || (prevIdx >= 5 && /\\breturn\$/.test(out.slice(0, prevIdx + 1).trim()))) {
+                if (prevIdx < 0 || /[=(:,;&|!?+*%\\-~^]/.test(prevCh) || (prevIdx >= 5 && /\\breturn\$/.test(out.slice(0, prevIdx + 1).trim()))) {
                   inRegex = true; out += ch; continue;
                 }
               }
@@ -335,10 +344,36 @@ class HikerModuleLoader {
                 evaluatedRes = eval.call(global, wrapScript);
               }
             } catch(e) {
-              try {
-                evaluatedRes = eval.call(global, code);
-              } catch(e2) {
-                log((label || 'module') + ' eval error [' + cacheKey + ']: ' + (e2 && e2.stack ? (String(e2) + '\\n' + e2.stack) : String(e2)));
+              var errMsg = String(e || '');
+              var isSyntaxErr = errMsg.indexOf('SyntaxError') !== -1 || errMsg.indexOf('invalid redefinition') !== -1 || errMsg.indexOf('duplicate argument') !== -1;
+              if (isSyntaxErr) {
+                try {
+                  var aggressiveCode = code.replace(/\\b(let|const)\\s+([\$a-zA-Z0-9_{[])/g, 'var \$2');
+                  evaluatedRes = eval.call(global, aggressiveCode);
+                } catch(e3) {
+                  try {
+                    var aggressiveWrap = "(function(module, exports, \$, require, setResult, setPreResult){\\n" + aggressiveCode + "\\n}).call(global, global.module, global.module.exports, global.\$, global.require, (typeof global.setResult === 'function' ? global.setResult : function(d){ global.d = d; }), (typeof global.setPreResult === 'function' ? global.setPreResult : function(d){ global.d_ = d; }));";
+                    evaluatedRes = eval.call(global, aggressiveWrap);
+                  } catch(e4) {
+                    log((label || 'module') + ' eval error [' + cacheKey + ']: ' + (e4 && e4.stack ? (String(e4) + '\\n' + e4.stack) : String(e4)));
+                  }
+                }
+              } else {
+                try {
+                  evaluatedRes = eval.call(global, code);
+                } catch(e2) {
+                  var errMsg2 = String(e2 || '');
+                  if (errMsg2.indexOf('SyntaxError') !== -1 || errMsg2.indexOf('invalid redefinition') !== -1) {
+                    try {
+                      var aggressiveCode2 = code.replace(/\\b(let|const)\\s+([\$a-zA-Z0-9_{[])/g, 'var \$2');
+                      evaluatedRes = eval.call(global, aggressiveCode2);
+                    } catch(e5) {
+                      log((label || 'module') + ' eval error [' + cacheKey + ']: ' + (e5 && e5.stack ? (String(e5) + '\\n' + e5.stack) : String(e5)));
+                    }
+                  } else {
+                    log((label || 'module') + ' eval error [' + cacheKey + ']: ' + (e2 && e2.stack ? (String(e2) + '\\n' + e2.stack) : String(e2)));
+                  }
+                }
               }
             } finally {
               if (prevGlobalModule !== undefined) global.module = prevGlobalModule; else delete global.module;
