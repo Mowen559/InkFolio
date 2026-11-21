@@ -195,6 +195,7 @@ class JsCodeSanitizer {
       final params = paramStr
           .split(',')
           .map((p) => p.trim())
+          .map((p) => p.split('=').first.trim())
           .where((p) => RegExp(r'^[A-Za-z_$][\w$]*$').hasMatch(p))
           .toSet();
 
@@ -424,7 +425,7 @@ class JsCodeSanitizer {
           prevIdx--;
         }
         final prevCh = prevIdx >= 0 ? currentStr[prevIdx] : '';
-        if (prevIdx < 0 || RegExp(r'[=(:,;&|!?+*%\-~^{}\[\]]').hasMatch(prevCh) || (prevIdx >= 5 && currentStr.substring(0, prevIdx + 1).trimRight().endsWith('return'))) {
+        if (prevIdx < 0 || RegExp(r'[=(:,;&|!?+*%\-~^]').hasMatch(prevCh) || (prevIdx >= 5 && currentStr.substring(0, prevIdx + 1).trimRight().endsWith('return'))) {
           inRegex = true;
           sb.write(ch);
           continue;
