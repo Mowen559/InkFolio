@@ -4,6 +4,7 @@ import 'package:dio/dio.dart';
 import 'package:dio/io.dart';
 import 'package:cookie_jar/cookie_jar.dart';
 import 'package:dio_cookie_manager/dio_cookie_manager.dart';
+import 'hiker_virtual_protocol_resolver.dart';
 
 /// 移动端网络请求中枢 (统一管理 Header, CookieJar, Timeout, 证书穿透)
 class AppHttpClient {
@@ -123,6 +124,10 @@ class AppHttpClient {
     // 提纯海阔增强 URL 参数 (剥离 ;get;utf-8;{...} 并自动提纯 Headers 与 Method)
     final parsedHiker = parseHikerUrl(url);
     String requestUrl = parsedHiker.url;
+    if (HikerVirtualProtocolResolver.isVirtualProtocol(requestUrl)) {
+      final vRes = await HikerVirtualProtocolResolver.resolve(requestUrl);
+      if (vRes.handled) return vRes.body;
+    }
     String effectiveMethod = method != 'GET' ? method : parsedHiker.method;
     final effectiveHeaders = Map<String, dynamic>.from(headers ?? {});
     parsedHiker.headers.forEach((k, v) {

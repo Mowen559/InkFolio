@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import '../network/domain_mirror_registry.dart';
+import '../network/hiker_virtual_protocol_resolver.dart';
 import '../network/http_client.dart';
 import '../network/hybrid_cookie_bridge.dart';
 import '../network/resilient_dns_resolver.dart';
@@ -58,6 +59,21 @@ class MobileSyncHttpTransport {
       explicitHeaders: headers,
     );
     final cleanUrl = cleaned.cleanUrl;
+    if (HikerVirtualProtocolResolver.isVirtualProtocol(cleanUrl)) {
+      final vRes = await HikerVirtualProtocolResolver.resolve(cleanUrl, ruleTitle: ruleTitle);
+      if (vRes.handled) {
+        if (withHeaders) {
+          return jsonEncode({
+            'statusCode': vRes.statusCode,
+            'code': vRes.statusCode,
+            'headers': {},
+            'body': vRes.body,
+            'url': cleanUrl,
+          });
+        }
+        return vRes.body;
+      }
+    }
     final uri = Uri.tryParse(cleanUrl);
     if (uri == null || !const {'http', 'https'}.contains(uri.scheme.toLowerCase()) || uri.host.isEmpty) {
       return _emptyResult(withHeaders, cleanUrl);
