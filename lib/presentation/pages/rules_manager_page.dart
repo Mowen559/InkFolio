@@ -731,24 +731,69 @@ class _RulesManagerPageState extends State<RulesManagerPage> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: const Text('小程序与规则管理'),
-        actions: [
-          IconButton(
-            icon: const Icon(Icons.tune_rounded),
-            tooltip: '管理分组',
-            onPressed: _showGroupManagementDialog,
-          ),
-          IconButton(
-            icon: const Icon(Icons.cloud_download_outlined),
-            tooltip: '规则仓库',
-            onPressed: _openRuleRepo,
-          ),
-          IconButton(
-            icon: const Icon(Icons.add),
-            tooltip: '导入规则口令',
-            onPressed: _showImportDialog,
-          ),
-        ],
+        leading: _isBatchMode
+            ? IconButton(
+                icon: const Icon(Icons.close_rounded),
+                tooltip: '退出批量管理',
+                onPressed: () => setState(() {
+                  _isBatchMode = false;
+                  _selectedRuleIds.clear();
+                }),
+              )
+            : null,
+        title: _isBatchMode
+            ? Text(
+                '已选择 ${_selectedRuleIds.length} 项',
+                style: const TextStyle(fontSize: 17, fontWeight: FontWeight.bold),
+              )
+            : const Text('小程序与规则管理'),
+        actions: _isBatchMode
+            ? [
+                TextButton.icon(
+                  onPressed: _toggleSelectAll,
+                  icon: Icon(
+                    _filteredRules.isNotEmpty && _selectedRuleIds.containsAll(_filteredRules.map((r) => r.id))
+                        ? Icons.deselect_rounded
+                        : Icons.select_all_rounded,
+                    size: 18,
+                  ),
+                  label: Text(
+                    _filteredRules.isNotEmpty && _selectedRuleIds.containsAll(_filteredRules.map((r) => r.id))
+                        ? '取消全选'
+                        : '全选',
+                  ),
+                ),
+                IconButton(
+                  icon: const Icon(Icons.delete_sweep_rounded, color: Colors.redAccent),
+                  tooltip: '批量删除已选项',
+                  onPressed: _selectedRuleIds.isEmpty ? null : _deleteSelectedRules,
+                ),
+              ]
+            : [
+                IconButton(
+                  icon: const Icon(Icons.checklist_rounded),
+                  tooltip: '批量管理',
+                  onPressed: () => setState(() {
+                    _isBatchMode = true;
+                    _selectedRuleIds.clear();
+                  }),
+                ),
+                IconButton(
+                  icon: const Icon(Icons.tune_rounded),
+                  tooltip: '管理分组',
+                  onPressed: _showGroupManagementDialog,
+                ),
+                IconButton(
+                  icon: const Icon(Icons.cloud_download_outlined),
+                  tooltip: '规则仓库',
+                  onPressed: _openRuleRepo,
+                ),
+                IconButton(
+                  icon: const Icon(Icons.add),
+                  tooltip: '导入规则口令',
+                  onPressed: _showImportDialog,
+                ),
+              ],
       ),
       body: _isLoading
           ? const Center(child: CircularProgressIndicator())
@@ -876,8 +921,28 @@ class _RulesManagerPageState extends State<RulesManagerPage> {
                                         ? rule.group!.trim()
                                         : '默认';
 
+                                    final isSelected = _selectedRuleIds.contains(rule.id);
+
                                     return TvFocusable(
-                                      onTap: () => _selectAndApplyRule(rule),
+                                      onTap: _isBatchMode
+                                          ? () {
+                                              setState(() {
+                                                if (isSelected) {
+                                                  _selectedRuleIds.remove(rule.id);
+                                                } else {
+                                                  _selectedRuleIds.add(rule.id);
+                                                }
+                                              });
+                                            }
+                                          : () => _selectAndApplyRule(rule),
+                                      onLongPress: () {
+                                        if (!_isBatchMode) {
+                                          setState(() {
+                                            _isBatchMode = true;
+                                            _selectedRuleIds.add(rule.id);
+                                          });
+                                        }
+                                      },
                                       borderRadius: BorderRadius.circular(16),
                                       scaleMultiplier: 1.02,
                                       child: Card(
@@ -885,19 +950,40 @@ class _RulesManagerPageState extends State<RulesManagerPage> {
                                         shape: RoundedRectangleBorder(
                                           borderRadius: BorderRadius.circular(16),
                                           side: BorderSide(
-                                            color: isActive
+                                            color: (_isBatchMode && isSelected)
                                                 ? Theme.of(context).colorScheme.primary
-                                                : Theme.of(context).dividerColor.withOpacity(0.08),
-                                            width: isActive ? 1.5 : 0.8,
+                                                : (isActive
+                                                    ? Theme.of(context).colorScheme.primary
+                                                    : Theme.of(context).dividerColor.withOpacity(0.08)),
+                                            width: (_isBatchMode && isSelected) || isActive ? 1.5 : 0.8,
                                           ),
                                         ),
-                                        color: isActive
-                                            ? Theme.of(context).colorScheme.primary.withOpacity(0.06)
-                                            : null,
+                                        color: (_isBatchMode && isSelected)
+                                            ? Theme.of(context).colorScheme.primary.withOpacity(0.12)
+                                            : (isActive
+                                                ? Theme.of(context).colorScheme.primary.withOpacity(0.06)
+                                                : null),
                                         child: Padding(
                                           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
                                           child: Row(
                                             children: [
+                                              if (_isBatchMode) ...[
+                                                Checkbox(
+                                                  value: isSelected,
+                                                  activeColor: Theme.of(context).colorScheme.primary,
+                                                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(4)),
+                                                  onChanged: (val) {
+                                                    setState(() {
+                                                      if (val == true) {
+                                                        _selectedRuleIds.add(rule.id);
+                                                      } else {
+                                                        _selectedRuleIds.remove(rule.id);
+                                                      }
+                                                    });
+                                                  },
+                                                ),
+                                                const SizedBox(width: 4),
+                                              ],
                                               Container(
                                                 width: 42,
                                                 height: 42,
