@@ -24,6 +24,8 @@ class _RulesManagerPageState extends State<RulesManagerPage> {
   String? _copyingRuleId;
   List<String> _availableGroups = [];
   String _selectedGroup = '全部';
+  bool _isBatchMode = false;
+  final Set<String> _selectedRuleIds = {};
 
   @override
   void initState() {
@@ -246,6 +248,59 @@ class _RulesManagerPageState extends State<RulesManagerPage> {
       _loadRules();
       RuleImportService.changeNotifier.notifyRuleChanged();
     }
+  }
+
+  /// 批量删除选中的小程序
+  Future<void> _deleteSelectedRules() async {
+    if (_selectedRuleIds.isEmpty) return;
+
+    final count = _selectedRuleIds.length;
+    final confirm = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('批量删除确认'),
+        content: Text('确定要彻底删除已选中的 $count 个小程序吗？此操作无法撤销。'),
+        actions: [
+          TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: const Text('取消')),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: Colors.red),
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: Text('确认删除 ($count)', style: const TextStyle(color: Colors.white)),
+          ),
+        ],
+      ),
+    );
+
+    if (confirm == true) {
+      final toDeleteIds = Set<String>.from(_selectedRuleIds);
+      final deleted = await AppDatabase.instance.deleteRules(toDeleteIds);
+      setState(() {
+        _isBatchMode = false;
+        _selectedRuleIds.clear();
+      });
+      await _loadRules();
+      RuleImportService.changeNotifier.notifyRuleChanged();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            backgroundColor: Colors.teal.shade700,
+            content: Text('已成功批量删除 $deleted 个小程序'),
+          ),
+        );
+      }
+    }
+  }
+
+  /// 全选 / 取消全选当前分组小程序
+  void _toggleSelectAll() {
+    setState(() {
+      final filteredIds = _filteredRules.map((r) => r.id).toSet();
+      if (_selectedRuleIds.containsAll(filteredIds)) {
+        _selectedRuleIds.removeAll(filteredIds);
+      } else {
+        _selectedRuleIds.addAll(filteredIds);
+      }
+    });
   }
 
   Future<void> _selectAndApplyRule(HikerRule rule) async {
@@ -579,34 +634,64 @@ class _RulesManagerPageState extends State<RulesManagerPage> {
                                   padding: EdgeInsets.zero,
                                   constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
                                   onPressed: () async {
+                                    bool deleteWithRules = false;
                                     final confirm = await showDialog<bool>(
                                       context: context,
-                                      builder: (subCtx) => AlertDialog(
-                                        title: const Text('删除分组确认'),
-                                        content: Text(
-                                          '确定要删除分组「$group」吗？\n该分组下的 $count 个小程序将自动转移到「默认」分组，小程序数据不会被删除。',
+                                      builder: (subCtx) => StatefulBuilder(
+                                        builder: (dialogCtx, setSubState) => AlertDialog(
+                                          title: const Text('删除分组确认'),
+                                          content: Column(
+                                            mainAxisSize: MainAxisSize.min,
+                                            crossAxisAlignment: CrossAxisAlignment.start,
+                                            children: [
+                                              Text('确定要删除分组「$group」吗？'),
+                                              const SizedBox(height: 12),
+                                              CheckboxListTile(
+                                                contentPadding: EdgeInsets.zero,
+                                                value: deleteWithRules,
+                                                title: Text(
+                                                  '同时彻底删除该分组下的所有 $count 个小程序',
+                                                  style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: Colors.redAccent),
+                                                ),
+                                                subtitle: Text(
+                                                  deleteWithRules ? '⚠️ 选中的 $count 个小程序将被物理删除，无法恢复！' : '未勾选时，小程序将自动转移至「默认」分组保留。',
+                                                  style: TextStyle(fontSize: 11, color: Theme.of(context).hintColor),
+                                                ),
+                                                onChanged: (val) {
+                                                  setSubState(() => deleteWithRules = val ?? false);
+                                                },
+                                              ),
+                                            ],
+                                          ),
+                                          actions: [
+                                            TextButton(
+                                              onPressed: () => Navigator.of(subCtx).pop(false),
+                                              child: const Text('取消'),
+                                            ),
+                                            FilledButton(
+                                              style: FilledButton.styleFrom(backgroundColor: Colors.red),
+                                              onPressed: () => Navigator.of(subCtx).pop(true),
+                                              child: const Text('确认删除', style: TextStyle(color: Colors.white)),
+                                            ),
+                                          ],
                                         ),
-                                        actions: [
-                                          TextButton(
-                                            onPressed: () => Navigator.of(subCtx).pop(false),
-                                            child: const Text('取消'),
-                                          ),
-                                          FilledButton(
-                                            style: FilledButton.styleFrom(backgroundColor: Colors.red),
-                                            onPressed: () => Navigator.of(subCtx).pop(true),
-                                            child: const Text('确认删除', style: TextStyle(color: Colors.white)),
-                                          ),
-                                        ],
                                       ),
                                     );
                                     if (confirm == true) {
-                                      await AppDatabase.instance.deleteCustomRuleGroup(group);
+                                      await AppDatabase.instance.deleteCustomRuleGroup(group, deleteRules: deleteWithRules);
                                       await _loadRules();
                                       RuleImportService.changeNotifier.notifyRuleChanged();
                                       setDialogState(() {});
                                       if (mounted) {
                                         ScaffoldMessenger.of(context).showSnackBar(
-                                          SnackBar(content: Text('已删除分组「$group」，关联小程序已安全移至「默认」')),
+                                          SnackBar(
+                                            backgroundColor: deleteWithRules ? Colors.red.shade700 : null,
+                                            content: Text(
+                                              deleteWithRules
+                                                  ? '已删除分组「$group」并彻底清除了其下的 $count 个小程序'
+                                                  : '已删除分组「$group」，关联小程序已安全移至「默认」',
+                                            ),
+                                          ),
                                         );
                                       }
                                     }
