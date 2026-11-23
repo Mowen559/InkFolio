@@ -8,9 +8,6 @@ class LyricStreamView extends StatefulWidget {
   final int currentIndex;
   final int offsetMs;
   final ValueChanged<LyricLine>? onSeekToLyric;
-  final ValueChanged<int>? onAdjustOffset;
-  final VoidCallback? onResetOffset;
-  final bool showOffsetToolbar;
 
   const LyricStreamView({
     super.key,
@@ -18,9 +15,6 @@ class LyricStreamView extends StatefulWidget {
     required this.currentIndex,
     this.offsetMs = 0,
     this.onSeekToLyric,
-    this.onAdjustOffset,
-    this.onResetOffset,
-    this.showOffsetToolbar = false,
   });
 
   @override
@@ -153,54 +147,7 @@ class _LyricStreamViewState extends State<LyricStreamView> {
             ),
           ),
         ),
-
-        // 底部时间轴偏移微调条 (默认隐藏)
-        if (widget.showOffsetToolbar) _buildOffsetToolbar(theme),
       ],
-    );
-  }
-
-  Widget _buildOffsetToolbar(ThemeData theme) {
-    final offsetSec = (widget.offsetMs / 1000).toStringAsFixed(1);
-    final isOffsetActive = widget.offsetMs != 0;
-
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-      margin: const EdgeInsets.only(bottom: 6),
-      decoration: BoxDecoration(
-        color: theme.colorScheme.surfaceContainerHighest.withOpacity(0.4),
-        borderRadius: BorderRadius.circular(16),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          IconButton(
-            icon: const Icon(Icons.fast_rewind_rounded, size: 18),
-            tooltip: '歌词提前 0.5 秒',
-            onPressed: () => widget.onAdjustOffset?.call(-500),
-          ),
-          InkWell(
-            onTap: isOffsetActive ? widget.onResetOffset : null,
-            borderRadius: BorderRadius.circular(8),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
-              child: Text(
-                isOffsetActive ? '微调: ${offsetSec}s (点击归零)' : '歌词微调',
-                style: TextStyle(
-                  fontSize: 12,
-                  fontWeight: isOffsetActive ? FontWeight.bold : FontWeight.normal,
-                  color: isOffsetActive ? theme.colorScheme.primary : theme.hintColor,
-                ),
-              ),
-            ),
-          ),
-          IconButton(
-            icon: const Icon(Icons.fast_forward_rounded, size: 18),
-            tooltip: '歌词延后 0.5 秒',
-            onPressed: () => widget.onAdjustOffset?.call(500),
-          ),
-        ],
-      ),
     );
   }
 }

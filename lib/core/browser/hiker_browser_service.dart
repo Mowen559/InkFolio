@@ -586,11 +586,13 @@ class HikerBrowserService {
         if (completion.isCompleted || html.isEmpty) return;
         final current = await controller.getUrl() ?? target ?? WebUri(url.toString());
         String cookie = '';
-        try {
-          final cookies = await CookieManager.instance().getCookies(url: current);
-          cookie = cookies.map((item) => '${item.name}=${item.value}').join('; ');
-        } catch (_) {
-          // The page can render on platforms without a CookieManager bridge.
+        if (!Platform.isWindows) {
+          try {
+            final cookies = await CookieManager.instance().getCookies(url: current);
+            cookie = cookies.map((item) => '${item.name}=${item.value}').join('; ');
+          } catch (_) {
+            // The page can render on platforms without a CookieManager bridge.
+          }
         }
         if (completion.isCompleted) return;
         if (current.host.isNotEmpty) {
@@ -624,7 +626,7 @@ class HikerBrowserService {
         userAgent: effectiveUa,
         javaScriptEnabled: true,
         useOnLoadResource: checkJs.isNotEmpty,
-        useShouldInterceptRequest: options['observeMediaRequests'] == true,
+        useShouldInterceptRequest: !Platform.isWindows && options['observeMediaRequests'] == true,
         mediaPlaybackRequiresUserGesture: options['allowMediaAutoplay'] != true,
         allowsInlineMediaPlayback: true,
         contentBlockers: blockers,

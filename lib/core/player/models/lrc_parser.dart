@@ -1,4 +1,5 @@
 import 'lyric_line.dart';
+import 'audio_metadata_cleaner.dart';
 
 /// 工业级高兼容 LRC 歌词解析引擎
 class LrcParser {
@@ -21,7 +22,11 @@ class LrcParser {
       final matches = _timeTagRegex.allMatches(line).toList();
       if (matches.isEmpty) continue;
 
-      final text = line.replaceAll(_timeTagRegex, '').trim();
+      final rawText = line.replaceAll(_timeTagRegex, '').trim();
+      if (rawText.isEmpty) continue;
+      
+      // 深度清洗歌词行内嵌 HTML 与连续引号
+      final text = AudioMetadataCleaner.cleanTitle(rawText);
       if (text.isEmpty) continue;
       if (filterMeta && isLyricMetaText(text)) continue;
 

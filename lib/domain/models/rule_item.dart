@@ -35,8 +35,14 @@ class RuleItem {
   factory RuleItem.empty() => RuleItem(title: '');
 
   factory RuleItem.fromJson(Map<String, dynamic> json) {
+    // 提取可能的图片字段 (海阔规则可能使用 pic, pic_url, img, picture, cover)
+    final image = json['pic'] ?? json['pic_url'] ?? json['img'] ?? json['picture'] ?? json['cover'];
+    final hasImage = image != null &&
+        image.toString().trim().isNotEmpty &&
+        !image.toString().startsWith('hiker://images/null');
+
     final rawColType = json['col_type']?.toString();
-    final colType = ArticleColType.fromString(rawColType);
+    final colType = ArticleColType.fromString(rawColType, hasImage: hasImage);
 
     // 解析海阔复合尺寸与视觉修饰属性 (例如 movie_3{height: 120}、pic_1{16:9}、movie_3{0.5})
     double? customHeight;
@@ -91,9 +97,6 @@ class RuleItem {
     if (json['id'] != null && !extraMerged.containsKey('id')) {
       extraMerged['id'] = json['id'];
     }
-
-    // 提取可能的图片字段 (海阔规则可能使用 pic, pic_url, img, picture, cover)
-    final image = json['pic'] ?? json['pic_url'] ?? json['img'] ?? json['picture'] ?? json['cover'];
 
     // 刚性防御：反解未序列化的 HikerUrlBuilder 或 Map 结构
     String? finalUrl;

@@ -15,6 +15,7 @@ import '../../core/database/app_database.dart';
 import '../../core/device/device_profile.dart';
 import '../../core/download/download_service.dart';
 import '../../core/player/audio_service.dart';
+import '../../core/player/models/audio_metadata_cleaner.dart';
 import '../../core/player/video_pip_manager.dart';
 import '../components/col_type_resolver.dart';
 import '../components/hiker_image.dart';
@@ -298,7 +299,7 @@ class _DetailPageState extends State<DetailPage> {
               HikerRichText.getPlainText(widget.item.title).trim().isNotEmpty
                   ? HikerRichText.getPlainText(widget.item.title).trim()
                   : '立即播放',
-          'url': widget.item.url!,
+          'url': widget.item.url ?? '',
         });
       }
 
@@ -321,15 +322,7 @@ class _DetailPageState extends State<DetailPage> {
           widget.autoPlayEpisodeTitle!.isNotEmpty &&
           eps.isNotEmpty) {
         _hasAutoPlayedFromHistory = true;
-        final targetEp =
-            HikerRichText.getPlainText(widget.autoPlayEpisodeTitle!).trim();
-        var matchIdx = eps.indexWhere(
-          (ep) =>
-              HikerRichText.getPlainText(ep['title'] ?? '').trim() == targetEp,
-        );
-        if (matchIdx < 0 && eps.length == 1) {
-          matchIdx = 0;
-        }
+        final matchIdx = _findMatchingEpisodeIndex(eps, widget.autoPlayEpisodeTitle!);
         if (matchIdx >= 0) {
           final matched = eps[matchIdx];
           final epUrl = matched['url'] ?? '';
@@ -350,6 +343,23 @@ class _DetailPageState extends State<DetailPage> {
       }
     } catch (e) {
       if (!mounted || _jsEngine != engine) return;
+      final fallbackUrl = widget.item.url ?? '';
+      if (!_hasAutoPlayedFromHistory &&
+          widget.initialProgress != null &&
+          widget.initialProgress! > 3 &&
+          fallbackUrl.isNotEmpty) {
+        _hasAutoPlayedFromHistory = true;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted) return;
+          _navigateToMedia(
+            url: fallbackUrl,
+            title: widget.item.title,
+            index: 0,
+            initialPosition: Duration(seconds: widget.initialProgress!),
+          );
+        });
+        return;
+      }
       setState(() {
         _errorMessage = e.toString();
         _isLoading = false;
@@ -418,19 +428,58 @@ class _DetailPageState extends State<DetailPage> {
         RegExp(r'听书|有声书|音乐|电台').hasMatch(widget.item.title);
   }
 
+  int _findMatchingEpisodeIndex(List<Map<String, String>> eps, String targetTitle) {
+    if (eps.isEmpty) return -1;
+    final cleanTarget = HikerRichText.getPlainText(targetTitle).trim();
+    if (cleanTarget.isEmpty) return 0;
+
+    var idx = eps.indexWhere((ep) =>
+        HikerRichText.getPlainText(ep['title'] ?? '').trim() == cleanTarget);
+    if (idx >= 0) return idx;
+
+    final numRegex = RegExp(r'\d+');
+    final targetMatch = numRegex.firstMatch(cleanTarget);
+    if (targetMatch != null) {
+      final targetNum = int.tryParse(targetMatch.group(0)!);
+      if (targetNum != null) {
+        idx = eps.indexWhere((ep) {
+          final epClean = HikerRichText.getPlainText(ep['title'] ?? '').trim();
+          final epMatch = numRegex.firstMatch(epClean);
+          return epMatch != null && int.tryParse(epMatch.group(0)!) == targetNum;
+        });
+        if (idx >= 0) return idx;
+      }
+    }
+
+    idx = eps.indexWhere((ep) {
+      final epClean = HikerRichText.getPlainText(ep['title'] ?? '').trim();
+      return epClean.isNotEmpty &&
+          (epClean.contains(cleanTarget) || cleanTarget.contains(epClean));
+    });
+    if (idx >= 0) return idx;
+
+    if (eps.length == 1) return 0;
+    return -1;
+  }
+
   void _playFirstEpisode() {
     if (_isOpeningMedia) return;
+    final initialPos = widget.initialProgress != null && widget.initialProgress! > 3
+        ? Duration(seconds: widget.initialProgress!)
+        : null;
     if (_episodes.isNotEmpty) {
       _navigateToMedia(
-        url: _episodes.first['url']!,
-        title: '${widget.item.title} - ${_episodes.first['title']}',
+        url: _episodes.first['url'] ?? '',
+        title: '${widget.item.title} - ${_episodes.first['title'] ?? ''}',
         index: 0,
+        initialPosition: initialPos,
       );
     } else {
       _navigateToMedia(
         url: _cleanTargetUrl,
         title: widget.item.title,
         index: 0,
+        initialPosition: initialPos,
       );
     }
   }
@@ -570,8 +619,9 @@ class _DetailPageState extends State<DetailPage> {
         MaterialPageRoute(
           builder: (_) => NovelReaderPage(
             bookTitle: widget.item.title,
-            chapterTitle:
-                isEpisode ? _episodes[resolvedIndex]['title']! : title,
+            chapterTitle: (isEpisode && resolvedIndex < _episodes.length)
+                ? (_episodes[resolvedIndex]['title'] ?? title)
+                : title,
             initialContent: widget.item.desc ?? '正在载入正文...',
             chapters: _readerChapters(url, title, isEpisode),
             initialChapterIndex: isEpisode ? resolvedIndex : 0,
@@ -595,8 +645,9 @@ class _DetailPageState extends State<DetailPage> {
         MaterialPageRoute(
           builder: (_) => ComicReaderPage(
             comicTitle: widget.item.title,
-            episodeTitle:
-                isEpisode ? _episodes[resolvedIndex]['title']! : title,
+            episodeTitle: (isEpisode && resolvedIndex < _episodes.length)
+                ? (_episodes[resolvedIndex]['title'] ?? title)
+                : title,
             images: navigation.picUrls ?? const [],
             episodes: _readerChapters(url, title, isEpisode),
             initialEpisodeIndex: isEpisode ? resolvedIndex : 0,
@@ -618,8 +669,11 @@ class _DetailPageState extends State<DetailPage> {
       }
       final playlist = [
         for (var i = 0; i < _episodes.length; i++)
-          _audioTrack(_episodes[i]['url']!, _episodes[i]['title']!,
-              episodeIndex: i),
+          _audioTrack(
+            _episodes[i]['url'] ?? '',
+            _episodes[i]['title'] ?? '',
+            episodeIndex: i,
+          ),
       ];
       final track =
           isEpisode ? playlist[resolvedIndex] : _audioTrack(url, title);
@@ -701,8 +755,8 @@ class _DetailPageState extends State<DetailPage> {
             : null;
     return AudioTrack(
       id: url,
-      title: title,
-      artist: widget.item.title,
+      title: AudioMetadataCleaner.cleanTitle(title, fallbackTitle: widget.item.title),
+      artist: AudioMetadataCleaner.cleanArtist(widget.item.title, fallbackArtist: widget.rule.title),
       url: url,
       coverUrl: widget.item.img,
       ruleTitle: widget.rule.title,
@@ -1279,12 +1333,23 @@ class _DetailPageState extends State<DetailPage> {
                       key: ValueKey('hiker-detail-episode-$realIndex'),
                       onTap: _isOpeningMedia
                           ? null
-                          : () => _navigateToMedia(
-                                url: ep['url']!,
+                          : () {
+                              final autoEp = widget.autoPlayEpisodeTitle;
+                              final matchIdx = autoEp != null ? _findMatchingEpisodeIndex(_episodes, autoEp) : -1;
+                              final isTargetEp = matchIdx == realIndex;
+                              final initialPos = isTargetEp && widget.initialProgress != null && widget.initialProgress! > 3
+                                  ? Duration(seconds: widget.initialProgress!)
+                                  : null;
+                              final epUrl = ep['url'] ?? '';
+                              if (epUrl.isEmpty) return;
+                              _navigateToMedia(
+                                url: epUrl,
                                 title:
                                     '${HikerRichText.getPlainText(widget.item.title)} - $cleanTitle',
                                 index: realIndex,
-                              ),
+                                initialPosition: initialPos,
+                              );
+                            },
                       child: AnimatedContainer(
                         duration: const Duration(milliseconds: 180),
                         alignment: Alignment.center,

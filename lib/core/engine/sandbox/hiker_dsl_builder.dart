@@ -85,53 +85,146 @@ class HikerDslBuilder {
   static String getJsDslShim() {
     return r'''
     (function(global) {
-      function _buildHikerUrlBuilder(url, title, col, defIdx) {
-        var targetUrl = url !== undefined ? String(url) : '';
-        var targetTitle = title !== undefined ? String(title) : '';
+      function _serializeRule(rule, args) {
+        if (typeof rule === 'function') {
+          if (!args || args.length === 0) return '.js:(' + rule.toString() + ')()';
+          var serializedArgs = args.map(function(a) {
+            if (typeof a === 'function') return a.toString();
+            if (a && a.__hikerUrl && typeof a.toString === 'function') {
+              try {
+                var s = a.toString();
+                if (s && s !== '[object Object]') return JSON.stringify(s);
+              } catch (_) {}
+            }
+            try {
+              return JSON.stringify(a);
+            } catch (_) {
+              return 'null';
+            }
+          });
+          return '.js:(' + rule.toString() + ')(' + serializedArgs.join(', ') + ')';
+        }
+        var code = String(rule || '');
+        if (code.indexOf('.js:') !== 0 && code.indexOf('js:') !== 0) {
+          code = '.js:' + code;
+        }
+        return code;
+      }
+
+      function _buildHikerUrlBuilder() {
+        var args = Array.prototype.slice.call(arguments);
+        var url = '';
+        var title = '';
+        var columns = 1;
+        var defaultIndex = -1;
+
+        if (args.length >= 3 && (typeof args[1] === 'number' || (typeof args[1] === 'string' && /^\d+$/.test(args[1])))) {
+          url = args[0];
+          columns = Number(args[1]);
+          title = args[2] !== undefined ? args[2] : '';
+          defaultIndex = args[3] !== undefined ? Number(args[3]) : -1;
+        } else if (args.length === 2 && (typeof args[1] === 'number' || (typeof args[1] === 'string' && /^\d+$/.test(args[1])))) {
+          url = args[0];
+          columns = Number(args[1]);
+        } else {
+          url = args[0] !== undefined ? args[0] : '';
+          title = args[1] !== undefined ? args[1] : '';
+        }
+
+        var isEmptyArray = Array.isArray(url) && url.length === 0;
+        var normalizedUrl = Array.isArray(url)
+          ? url.map(function(it) {
+              return (it && typeof it === 'object') ? (it.title || it.name || '') : String(it !== undefined && it !== null ? it : '');
+            }).join(',')
+          : (url !== undefined && url !== null ? String(url) : '');
+        var normalizedTitle = title !== undefined && title !== null ? String(title) : '';
+
         var builder = {
           __hikerUrl: true,
-          url: targetUrl,
-          title: targetTitle,
-          columns: col || 1,
-          defaultIndex: defIdx !== undefined ? defIdx : -1,
+          url: normalizedUrl,
+          title: normalizedTitle,
+          columns: columns,
+          defaultIndex: defaultIndex,
           actions: [],
           lazyRule: function(rule) {
-            var args = Array.prototype.slice.call(arguments, 1);
-            var code = typeof rule === 'function'
-              ? '(' + rule.toString() + ')(' + args.map(function(a){ return JSON.stringify(a); }).join(',') + ')'
-              : String(rule || '');
-            if (code.indexOf('.js:') !== 0 && code.indexOf('js:') !== 0) {
-              code = '.js:' + code;
-            }
-            this.actions.push(['lazyRule', code]);
+            var a = Array.prototype.slice.call(arguments, 1);
+            this.actions.push(['lazyRule', _serializeRule(rule, a)]);
             return this;
           },
           rule: function(rule) {
-            var args = Array.prototype.slice.call(arguments, 1);
-            var code = typeof rule === 'function'
-              ? '(' + rule.toString() + ')(' + args.map(function(a){ return JSON.stringify(a); }).join(',') + ')'
-              : String(rule || '');
-            if (code.indexOf('.js:') !== 0 && code.indexOf('js:') !== 0) {
-              code = '.js:' + code;
-            }
-            this.actions.push(['rule', code]);
+            var a = Array.prototype.slice.call(arguments, 1);
+            this.actions.push(['rule', _serializeRule(rule, a)]);
             return this;
           },
-          select: function() { return this; },
-          confirm: function() { return this; },
-          input: function() { return this; },
-          x5Lazy: function() { return this; },
-          webLazy: function() { return this; },
+          select: function(rule) {
+            var a = Array.prototype.slice.call(arguments, 1);
+            this.actions.push(['select', _serializeRule(rule, a)]);
+            return this;
+          },
+          confirm: function(rule) {
+            var a = Array.prototype.slice.call(arguments, 1);
+            this.actions.push(['confirm', _serializeRule(rule, a)]);
+            return this;
+          },
+          input: function(rule) {
+            var a = Array.prototype.slice.call(arguments, 1);
+            this.actions.push(['input', _serializeRule(rule, a)]);
+            return this;
+          },
+          x5Lazy: function(rule) {
+            var a = Array.prototype.slice.call(arguments, 1);
+            this.actions.push(['x5Lazy', _serializeRule(rule, a)]);
+            return this;
+          },
+          webLazy: function(rule) {
+            var a = Array.prototype.slice.call(arguments, 1);
+            this.actions.push(['webLazy', _serializeRule(rule, a)]);
+            return this;
+          },
+          b64: function() { return this; },
           toString: function() {
-            var res = this.url;
+            if (this.actions.some(function(it) { return it[0] === 'select'; }) && (isEmptyArray || !String(this.url || '').trim())) {
+              return 'toast://未获取到可用资源链接，请稍后重试或切换其他来源';
+            }
+            var finalUrl = this.url;
             for (var i = 0; i < this.actions.length; i++) {
               var act = this.actions[i];
-              if (act[0] === 'lazyRule') res += '@lazyRule=' + act[1];
-              else if (act[0] === 'rule') res += '@rule=' + act[1];
+              var type = act[0];
+              var code = act[1];
+              if (type === 'rule') finalUrl += '@rule=' + code;
+              else if (type === 'lazyRule') finalUrl += '@lazyRule=' + code;
+              else if (type === 'x5Lazy') finalUrl = 'x5Rule://' + finalUrl + '@' + code;
+              else if (type === 'webLazy') finalUrl = 'webRule://' + finalUrl + '@' + code;
+              else if (type === 'input') {
+                var promptTitle = this.title || this.url || '';
+                var defVal = (this.title && this.url) ? '?' + encodeURIComponent(this.url) : '';
+                finalUrl = 'input://' + encodeURIComponent(promptTitle) + defVal + '@lazyRule=' + code;
+              } else if (type === 'confirm') {
+                var promptTitle = this.title || this.url || '';
+                finalUrl = 'confirm://' + encodeURIComponent(promptTitle) + '@lazyRule=' + code;
+              } else if (type === 'select') {
+                var promptTitle = this.title ? (encodeURIComponent(this.title) + '?') : '';
+                finalUrl = 'select://' + promptTitle + this.url + '@lazyRule=' + code;
+              } else {
+                finalUrl = type + '://' + finalUrl + '@' + code;
+              }
             }
-            return res;
-          }
+            return finalUrl;
+          },
+          toJSON: function() { return this.toString(); },
+          valueOf: function() { return this.toString(); }
         };
+
+        // 代理 String 原型常用方法
+        var strMethods = ['replace', 'indexOf', 'lastIndexOf', 'includes', 'split', 'startsWith', 'endsWith', 'substring', 'slice', 'trim', 'toLowerCase', 'toUpperCase'];
+        for (var m = 0; m < strMethods.length; m++) {
+          (function(method) {
+            builder[method] = function() {
+              var s = this.toString();
+              return s[method].apply(s, arguments);
+            };
+          })(strMethods[m]);
+        }
         return builder;
       }
 

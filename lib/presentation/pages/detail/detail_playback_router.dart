@@ -4,6 +4,7 @@ import '../../../core/engine/episode_cluster.dart';
 import '../../../core/engine/hiker_isolate_runner.dart';
 import '../../../core/engine/hiker_ui_actions.dart';
 import '../../../core/player/audio_service.dart';
+import '../../../core/player/models/audio_metadata_cleaner.dart';
 import '../../../core/router/hiker_action.dart';
 import '../../../core/router/hiker_action_parser.dart';
 import '../../../core/router/hiker_media_router.dart';
@@ -152,7 +153,9 @@ class DetailPlaybackRouter {
         MaterialPageRoute(
           builder: (_) => NovelReaderPage(
             bookTitle: rootItem.title,
-            chapterTitle: isEpisode ? _episodes[resolvedIndex]['title']! : title,
+            chapterTitle: (isEpisode && resolvedIndex < _episodes.length)
+                ? (_episodes[resolvedIndex]['title'] ?? title)
+                : title,
             initialContent: rootItem.desc ?? '正在载入正文...',
             chapters: _readerChapters(url, title, isEpisode),
             initialChapterIndex: isEpisode ? resolvedIndex : 0,
@@ -171,7 +174,9 @@ class DetailPlaybackRouter {
         MaterialPageRoute(
           builder: (_) => ComicReaderPage(
             comicTitle: rootItem.title,
-            episodeTitle: isEpisode ? _episodes[resolvedIndex]['title']! : title,
+            episodeTitle: (isEpisode && resolvedIndex < _episodes.length)
+                ? (_episodes[resolvedIndex]['title'] ?? title)
+                : title,
             images: navigation.picUrls ?? const [],
             episodes: _readerChapters(url, title, isEpisode),
             initialEpisodeIndex: isEpisode ? resolvedIndex : 0,
@@ -188,7 +193,11 @@ class DetailPlaybackRouter {
       _unlock();
       final playlist = [
         for (var i = 0; i < _episodes.length; i++)
-          _audioTrack(_episodes[i]['url']!, _episodes[i]['title']!, episodeIndex: i),
+          _audioTrack(
+            _episodes[i]['url'] ?? '',
+            _episodes[i]['title'] ?? '',
+            episodeIndex: i,
+          ),
       ];
       final track = isEpisode ? playlist[resolvedIndex] : _audioTrack(url, title);
       HikerMediaRouter.openAudio(context, track, playlist: playlist);
@@ -288,8 +297,8 @@ class DetailPlaybackRouter {
         : null;
     return AudioTrack(
       id: url,
-      title: title,
-      artist: rootItem.title,
+      title: AudioMetadataCleaner.cleanTitle(title, fallbackTitle: rootItem.title),
+      artist: AudioMetadataCleaner.cleanArtist(rootItem.title, fallbackArtist: rule.title),
       url: url,
       coverUrl: rootItem.img,
       ruleTitle: rule.title,

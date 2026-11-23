@@ -76,8 +76,10 @@ enum ArticleColType {
 
   const ArticleColType(this.code, this.spanCount);
 
-  static ArticleColType fromString(String? typeStr) {
-    if (typeStr == null || typeStr.isEmpty) return ArticleColType.movie3;
+  static ArticleColType fromString(String? typeStr, {bool hasImage = false}) {
+    if (typeStr == null || typeStr.isEmpty) {
+      return hasImage ? ArticleColType.movie3 : ArticleColType.text1;
+    }
     var normalized = typeStr.trim().toLowerCase().replaceAll('-', '_');
 
     // 剥离海阔复合尺寸与行内样式语法参数，例如 movie_3{height: 120}、pic_1{16:9}、movie_3{0.5}
@@ -175,6 +177,13 @@ enum ArticleColType {
         return ArticleColType.input;
 
       // 其它别名
+      case 'x5':
+      case 'x5_webview':
+      case 'x5_webview_single':
+      case 'x5_webview_single_no_js':
+      case 'webview':
+      case 'web_view':
+        return ArticleColType.x5WebviewSingle;
       case 'button':
       case 'buttons':
       case 'tag':

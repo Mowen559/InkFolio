@@ -453,17 +453,19 @@ class _SubpagePageState extends State<SubpagePage> {
         }
       },
       onPlayVideo: (videoUrl, title) {
+        final safeVideoUrl = videoUrl.trim();
+        final safeTitle = title.trim().isNotEmpty ? title.trim() : item.title;
         final fusedUrl = EpisodeCluster.resolveFusedVideoUrl(
           _items,
           item,
-          resolvedUrl: videoUrl,
+          resolvedUrl: safeVideoUrl,
         );
         final playlist = EpisodeCluster.buildPlayerPlaylist(_items, item);
         Navigator.of(context).push(
           MaterialPageRoute(
             builder: (_) => PlayerPage(
-              videoUrl: fusedUrl,
-              title: title,
+              videoUrl: fusedUrl.isNotEmpty ? fusedUrl : safeVideoUrl,
+              title: safeTitle.isNotEmpty ? safeTitle : '播放',
               ruleTitle: widget.rule.title,
               detailUrl: _activeUrl,
               episodes: playlist.episodes.isNotEmpty ? playlist.episodes : null,

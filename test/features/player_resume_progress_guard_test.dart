@@ -228,12 +228,29 @@ void main() {
       );
       expect(preserved, equals(920), reason: '同集意外 0 秒上报不可冲刷原有 920 秒进度');
 
+      // 模拟同集回溯时慢网起播 5 秒伪帧上报，数据库层仍必须自动保留原 920 秒断点
+      await appDb.recordHistory(
+        ruleTitle: '测试规则',
+        seriesTitle: '繁花',
+        episodeTitle: '第03集',
+        detailUrl: 'https://example.com/detail/fanhua',
+        videoUrl: 'https://example.com/fanhua_ep03_v3.m3u8',
+        progress: 5, // 仅播了 5 秒
+        duration: 2800,
+      );
+      final preserved5s = await appDb.getPlaybackProgress(
+        'https://example.com/fanhua_ep03_v3.m3u8',
+        detailUrl: 'https://example.com/detail/fanhua',
+        episodeTitle: '第03集',
+      );
+      expect(preserved5s, equals(920), reason: '同集意外 5 秒微小伪帧上报不可冲刷原有 920 秒长断点');
+
       // 切换到新剧集第04集时允许以 0 秒写入
       await appDb.recordHistory(
         ruleTitle: '测试规则',
         seriesTitle: '繁花',
         episodeTitle: '第04集',
-        detailUrl: 'https://example.com/detail/fanhua',
+        detailUrl: 'https://example.com/detail/fanhua@rule=test',
         videoUrl: 'https://example.com/fanhua_ep04.m3u8',
         progress: 0,
         duration: 2800,
@@ -243,7 +260,15 @@ void main() {
         detailUrl: 'https://example.com/detail/fanhua',
         episodeTitle: '第04集',
       );
-      expect(ep4, isNull, reason: '切换到新剧集后 0 秒进度应正常落库');
+      expect(ep4, isNull, reason: '切换到新剧集后 0 秒进度应正常落库且不被变体历史污染');
+
+      // 测试变体防跨集污染：指定查第05集，虽然存在第03集的变体历史，必须严格返回 null
+      final ep5Isolated = await appDb.getPlaybackProgress(
+        'https://example.com/fanhua_ep05.m3u8',
+        detailUrl: 'https://example.com/detail/fanhua',
+        episodeTitle: '第05集',
+      );
+      expect(ep5Isolated, isNull, reason: '指定集数未命中变体时严格返回 null，杜绝跨集套用');
     });
 
     test('5. 验证移动端播放器倍速音画同步与断点守护源码契约', () {
@@ -256,7 +281,8 @@ void main() {
       expect(configSource, contains("'audio-pitch-correction', 'yes'"));
 
       final pageSource = File('lib/presentation/pages/player_page.dart').readAsStringSync();
-      expect(pageSource, contains('_clearResumeGuard()'));
+      expect(pageSource, contains('_clearResumeGuard'));
+      expect(pageSource, contains('_initialResumeTarget'));
       expect(pageSource, contains('applyPlaybackRateWithAvSync(_player,'));
       expect(pageSource, contains('_firstShortDurationAt'));
     });

@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 import 'package:path/path.dart' as p;
+import 'bridge/engine_filesystem_bridge.dart';
 import '../util/hiker_url_resolver.dart';
 import '../network/http_client.dart';
 import '../network/hybrid_cookie_bridge.dart';
@@ -31,7 +32,6 @@ class HikerCleanedRequest {
 class HikerNetworkBridge {
   static final Map<String, int> _circuitBreakerHosts = {};
   static final Map<String, int> _hostFailureCounts = {};
-  static final Map<String, String> _domainCookies = {};
 
   /// 获取指定域名的 Cookie 镜像
   static Map<String, String> get cookieSnapshot => HybridCookieBridge.instance.snapshot;
@@ -70,31 +70,6 @@ class HikerNetworkBridge {
     final lower = host.toLowerCase();
     _circuitBreakerHosts.remove(lower);
     _hostFailureCounts.remove(lower);
-  }
-
-  /// 合并 Cookie 键值对
-  static String _mergeCookies(String oldCk, String newCk) {
-    final Map<String, String> map = {};
-    void parse(String s) {
-      if (s.isEmpty) return;
-      for (final seg in s.split(';')) {
-        final trimmed = seg.trim();
-        if (trimmed.isEmpty) continue;
-        final eq = trimmed.indexOf('=');
-        if (eq > 0) {
-          final k = trimmed.substring(0, eq).trim();
-          final v = trimmed.substring(eq + 1).trim();
-          final kLower = k.toLowerCase();
-          if (kLower != 'path' && kLower != 'domain' && kLower != 'expires' &&
-              kLower != 'max-age' && kLower != 'samesite' && kLower != 'secure' && kLower != 'httponly') {
-            map[k] = v;
-          }
-        }
-      }
-    }
-    parse(oldCk);
-    parse(newCk);
-    return map.entries.map((e) => '${e.key}=${e.value}').join('; ');
   }
 
   /// 提纯海阔视界复杂网络请求 URL (剥离客户端修饰符，解构 ;get;UTF-8;{headers} 扩展分段)
@@ -245,6 +220,40 @@ class HikerNetworkBridge {
       explicitHeaders: headers,
     );
     final cleanUrl = cleanedReq.cleanUrl;
+
+    // 对齐海阔原生引擎：本地文件协议 (file:// 或 hiker://files/) 绝不调用 curl 进程，直接读取本地文件或优雅回退
+    if (cleanUrl.startsWith('file://') || cleanUrl.startsWith('hiker://files/')) {
+      final target = EngineFileSystemBridge.resolveReadableHikerFile(
+        cleanUrl,
+        ruleFilesDirectory: cookieJarDirectory,
+      );
+      if (target != null && target.existsSync()) {
+        try {
+          final content = toHex
+              ? target.readAsBytesSync().map((b) => b.toRadixString(16).padLeft(2, '0')).join()
+              : target.readAsStringSync();
+          return wantMeta
+              ? jsonEncode({
+                  'statusCode': 200,
+                  'code': 200,
+                  'headers': {'content-type': 'text/plain; charset=utf-8'},
+                  'body': onlyHeaders ? '' : content,
+                  'url': cleanUrl,
+                })
+              : content;
+        } catch (_) {}
+      }
+      return wantMeta
+          ? jsonEncode({
+              'statusCode': 404,
+              'code': 404,
+              'headers': {},
+              'body': '',
+              'url': cleanUrl,
+            })
+          : '';
+    }
+
     final reqMethod = (onlyHeaders && (method == null || method.trim().isEmpty))
         ? 'HEAD'
         : cleanedReq.method;

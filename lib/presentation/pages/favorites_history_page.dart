@@ -67,8 +67,27 @@ class _FavoritesHistoryPageState extends State<FavoritesHistoryPage>
     final detailUrl = item['detail_url']?.toString() ?? '';
     final videoUrl = item['video_url']?.toString() ?? '';
     final picUrl = item['pic_url']?.toString();
+    final progressSec = (item['progress'] as num?)?.toInt() ?? 0;
 
-    // 参考 PC 端：优先通过规则详情页重新解析最新播放地址，规避鉴权参数过期导致的 403/加载受阻
+    // 核心体验：若历史中已有有效播放地址 (直链/m3u8/lazy)，直连播放器秒级起播并断点续播
+    if (videoUrl.isNotEmpty) {
+      final cleanSeries = series.contains(' - ') ? series.split(' - ').first : series;
+      final displayTitle = episode.isNotEmpty && !cleanSeries.contains(episode)
+          ? '$cleanSeries - $episode'
+          : cleanSeries;
+      Navigator.of(context).pushNamed(
+        '/player',
+        arguments: {
+          'videoUrl': videoUrl,
+          'title': displayTitle,
+          'ruleTitle': ruleTitle,
+          'detailUrl': detailUrl.isNotEmpty ? detailUrl : null,
+          if (progressSec > 3) 'initialPosition': Duration(seconds: progressSec),
+        },
+      ).then((_) => _loadData());
+      return;
+    }
+
     if (detailUrl.isNotEmpty && !_isDirectStreamUrl(detailUrl)) {
       final matchedRule = _rulesByTitle[ruleTitle] ??
           HikerRule(
@@ -84,7 +103,6 @@ class _FavoritesHistoryPageState extends State<FavoritesHistoryPage>
         img: picUrl,
         url: detailUrl,
       );
-      final progressSec = (item['progress'] as num?)?.toInt() ?? 0;
       Navigator.of(context).pushNamed(
         '/detail',
         arguments: {
@@ -96,20 +114,6 @@ class _FavoritesHistoryPageState extends State<FavoritesHistoryPage>
         },
       ).then((_) => _loadData());
       return;
-    }
-
-    if (videoUrl.isNotEmpty) {
-      final progressSec = (item['progress'] as num?)?.toInt() ?? 0;
-      Navigator.of(context).pushNamed(
-        '/player',
-        arguments: {
-          'videoUrl': videoUrl,
-          'title': episode.isNotEmpty && !series.contains(episode) ? '$series - $episode' : series,
-          'ruleTitle': ruleTitle,
-          'detailUrl': detailUrl,
-          if (progressSec > 3) 'initialPosition': Duration(seconds: progressSec),
-        },
-      ).then((_) => _loadData());
     }
   }
 
@@ -142,9 +146,9 @@ class _FavoritesHistoryPageState extends State<FavoritesHistoryPage>
   }
 
   String _formatTime(int seconds) {
-    final m = (seconds ~/ 60).toString().padLeft(2, '0');
-    final s = (seconds % 60).toString().padLeft(2, '0');
     final h = seconds ~/ 3600;
+    final m = ((seconds % 3600) ~/ 60).toString().padLeft(2, '0');
+    final s = (seconds % 60).toString().padLeft(2, '0');
     if (h > 0) {
       return '$h:$m:$s';
     }

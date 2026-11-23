@@ -15,6 +15,7 @@ import '../../core/player/player_config.dart';
 import '../../core/player/video_fast_loader_service.dart';
 import '../../core/player/multi_line_racing_engine.dart';
 import '../../core/player/danmaku_service.dart';
+import '../../core/player/danmaku_plugin_provider.dart';
 import '../../core/sync/cloud_handoff_service.dart';
 import '../../core/player/dlna_service.dart';
 import '../../core/player/video_pip_manager.dart';
@@ -66,20 +67,38 @@ class _PlayerPageState extends State<PlayerPage> {
 
   // 断点续播与进度同步守护锁 (规范 6.3: 规避未加载就绪提前跳转与 0 秒历史冲刷覆写)
   Duration? _pendingResumePosition;
+  Duration? _initialResumeTarget;
   bool _isResumePending = false;
   bool _hasAppliedResume = false;
   bool _isSeekingResume = false;
+  bool _isUserSeeking = false;
   DateTime? _firstShortDurationAt;
   DateTime? _resumePendingStartedAt;
+  DateTime? _resumeSeekSentAt;
+  int _resumeRetryCount = 0;
 
-  void _clearResumeGuard() {
+  void _clearResumeGuard({bool userInitiated = false}) {
     _isResumePending = false;
     _hasAppliedResume = true;
     _isSeekingResume = false;
     _pendingResumePosition = null;
+    _resumeRetryCount = 0;
+    _resumeSeekSentAt = null;
+    if (userInitiated) {
+      _initialResumeTarget = null;
+    }
     _firstShortDurationAt = null;
     _resumePendingStartedAt = null;
     _checkFirstFrameRendered();
+  }
+
+  void _userSeek(Duration target) {
+    _clearResumeGuard(userInitiated: true);
+    _isUserSeeking = true;
+    _player.seek(target);
+    Future.delayed(const Duration(milliseconds: 1200), () {
+      if (mounted) _isUserSeeking = false;
+    });
   }
 
   void _checkFirstFrameRendered([Duration? currentEnginePos]) {
@@ -88,15 +107,17 @@ class _PlayerPageState extends State<PlayerPage> {
       setState(() => _hasRenderedFirstFrame = true);
       return;
     }
-    if (_isResumePending) return;
 
     final pos = currentEnginePos ?? _position;
     final w = _player.state.width ?? 0;
 
-    if ((w > 0 && pos > Duration.zero) ||
+    // 画面完整加载判定：视频流宽高已解析 (>0) 且 脱离初次缓冲 (!_isBuffering) 且 时长已知 (>0)
+    // 或已有实际流媒体位置前进 (pos.inSeconds > 0)
+    if ((w > 0 && !_isBuffering && _duration > Duration.zero) ||
         pos.inSeconds > 0 ||
-        (_isPlaying && _duration > Duration.zero && !_isBuffering)) {
+        (_isPlaying && _duration > Duration.zero && !_isBuffering && w > 0)) {
       setState(() => _hasRenderedFirstFrame = true);
+      _checkAndApplyResumeIfReady(pos);
     }
   }
 
@@ -255,7 +276,7 @@ class _PlayerPageState extends State<PlayerPage> {
     }
   }
 
-  /// 校验流媒体元数据是否真正加载就绪，并精准完成断点对齐与解除保护锁 (规范 6.3)
+  /// 校验流媒体是否已完整加载出画就绪，并在解码管线稳态后显式执行精准跳转
   void _checkAndApplyResumeIfReady([Duration? currentEnginePos]) {
     if (!_isResumePending || _hasAppliedResume) return;
     final target = _pendingResumePosition;
@@ -264,10 +285,10 @@ class _PlayerPageState extends State<PlayerPage> {
       return;
     }
 
-    final effectivePos = currentEnginePos ?? _position;
-
-    // 视频尚未加载出有效元数据 (duration 仍为 0)，继续等待，绝不在未加载前盲目提前 seek
-    if (_duration <= Duration.zero) return;
+    // 铁律：画面未完全加载出画、仍在初次缓冲或时长未决前，绝对禁止提前向底层发送 seek，也绝不跳动进度指针
+    if (!_hasRenderedFirstFrame || _duration <= Duration.zero || _isBuffering) {
+      return;
+    }
 
     // 1. HLS 首切片早产时长自愈机制：若上报总时长小于目标断点，阶梯式主动探测并防死锁
     if (_duration.inSeconds <= target.inSeconds) {
@@ -282,55 +303,32 @@ class _PlayerPageState extends State<PlayerPage> {
           });
         }
       }
-      // 超过 6 秒且时长仍小于断点，确认为短片/未截取到完整时长，解除锁定避免 UI 永久卡死
-      if (elapsed >= const Duration(seconds: 6)) {
+      if (elapsed >= const Duration(seconds: 8)) {
         _clearResumeGuard();
       }
       return;
     }
     _firstShortDurationAt = null;
 
-    // 2. 检查底层当前播放位置是否已经成功定位到达目标断点附近 (允许 5 秒内的关键帧对齐误差)
-    final diff = (effectivePos.inSeconds - target.inSeconds).abs();
-    if (diff <= 5 || effectivePos.inSeconds >= target.inSeconds - 3) {
-      _clearResumeGuard();
-      if (mounted) {
-        _showOsd(
-          text: '已自动恢复到上次播放位置 ${_formatDuration(target)}',
-          icon: Icons.history_rounded,
-        );
-      }
-      return;
-    }
-
-    // 3. 超时自愈保险：若起播超过 5 秒且画面已正常前进，底层依然未跳至目标点，自动解除保护避免死锁
+    // 2. 超时自愈保险 (最多等待 10 秒)
     _resumePendingStartedAt ??= DateTime.now();
-    if (DateTime.now().difference(_resumePendingStartedAt!) >= const Duration(seconds: 5)) {
+    if (DateTime.now().difference(_resumePendingStartedAt!) >= const Duration(seconds: 10)) {
+      debugPrint('[PlayerPage] 断点恢复超时 10s，平稳解除守护锁 (目标: $target)');
       _clearResumeGuard();
       return;
     }
 
-    // 4. 底层原生 start 属性未被当前视频协议响应 (例如某些特定 HLS 流依然从 0 开始播)
-    // 触发主动 seek 补偿对齐，但绝不在此处提前将 _isResumePending 解除，必须等真正播到该位置确认后再解除
+    // 3. 核心机制：首帧出画后，等待 SurfaceView 与 MediaCodec 脱离 FLUSHING 稳态 (400ms)，
+    // 显式驱动一次精准 seek，彻底驱动真实画面从片头真正切换到断点！(等同于用户手动调整进度)
     if (_isSeekingResume) return;
     _isSeekingResume = true;
-    Future.delayed(const Duration(milliseconds: 500), () {
-      if (!mounted || !_isResumePending || _hasAppliedResume) {
-        _isSeekingResume = false;
-        return;
-      }
-      final curDiff = ((currentEnginePos ?? _position).inSeconds - target.inSeconds).abs();
-      if (curDiff <= 5 || (currentEnginePos ?? _position).inSeconds >= target.inSeconds - 3) {
-        _clearResumeGuard();
-        _showOsd(
-          text: '已自动恢复到上次播放位置 ${_formatDuration(target)}',
-          icon: Icons.history_rounded,
-        );
-        return;
-      }
-      // 安全触发一次主动 seek 补偿对齐
+    _resumeSeekSentAt = DateTime.now();
+    debugPrint('[PlayerPage] 画面出画就绪，稳态延迟 400ms 显式下发 seek 驱动真实画面: $target (重试: $_resumeRetryCount)');
+    Future.delayed(const Duration(milliseconds: 400), () {
+      if (!mounted || !_isResumePending || _hasAppliedResume) return;
       _player.seek(target).then((_) {
-        Future.delayed(const Duration(milliseconds: 1800), () {
+        debugPrint('[PlayerPage] seek 真实指令已成功送达底层 mpv: $target');
+        Future.delayed(const Duration(milliseconds: 1200), () {
           if (mounted && _isResumePending && !_hasAppliedResume) {
             _isSeekingResume = false;
           }
@@ -351,25 +349,51 @@ class _PlayerPageState extends State<PlayerPage> {
     _subscriptions.add(
       _player.stream.position.listen((pos) {
         if (mounted) {
-          // 断点恢复防冲刷铁律：若处于恢复中且目标点在 3 秒后，当前底层回报 0~2 秒伪帧一律过滤，绝不冲刷 UI 也不覆写数据库
+          _checkFirstFrameRendered(pos);
+
+          // 断点恢复防冲刷铁律：若处于恢复中且目标断点在 3 秒后
           if (_isResumePending && _pendingResumePosition != null) {
             final target = _pendingResumePosition!;
             final targetSec = target.inSeconds;
-            if (pos.inSeconds < targetSec - 3) {
-              _checkAndApplyResumeIfReady(pos);
-              setState(() => _position = pos);
-              return;
-            } else {
+
+            // 情况 A：底层时间戳真实到达目标断点附近 (>= targetSec - 3)
+            // 铁律：必须是在显式发出 seek 指令后收到的真实帧，彻底避免被起播静态伪属性欺骗
+            if (_resumeSeekSentAt != null && pos.inSeconds >= targetSec - 3) {
+              _initialResumeTarget = null;
               _clearResumeGuard();
+              setState(() => _position = pos);
               _showOsd(
                 text: '已自动恢复到上次播放位置 ${_formatDuration(target)}',
                 icon: Icons.history_rounded,
               );
+              return;
             }
+
+            // 情况 B：底层时间戳仍在片头 (< targetSec - 3) -> 严密拦截并自愈重试
+            // 1. 绝对坚决拦截底层片头帧！禁止更新 _position 冲刷 UI，禁止写入数据库
+            // 2. 检测底层画面是否仍滞留在片头，若已发出 seek 超过 1200ms 底层依然在片头，执行补偿重试
+            if (_resumeSeekSentAt != null &&
+                DateTime.now().difference(_resumeSeekSentAt!) >= const Duration(milliseconds: 1200) &&
+                !_isSeekingResume &&
+                _resumeRetryCount < 3) {
+              _resumeRetryCount++;
+              debugPrint('[PlayerPage] 底层画面仍滞留片头 (当前: $pos, 目标: $target)，执行第 $_resumeRetryCount 次补偿 seek');
+              _checkAndApplyResumeIfReady(pos);
+            }
+            return;
+          } else if (_initialResumeTarget != null && pos.inSeconds >= _initialResumeTarget!.inSeconds - 3) {
+            _initialResumeTarget = null;
           }
+
+          // 防回弹倒流绝对铁律：若非用户主动拖拽，且当前 UI 进度已有实质推进 (>5s)，
+          // 凡是比当前进度倒退 5 秒以上的时间戳一律坚决丢弃，彻底杜绝解码管线重置将 05:09 覆写回 00:04！
+          if (!_isUserSeeking && _position.inSeconds > 5 && pos.inSeconds < (_position.inSeconds - 5)) {
+            debugPrint('[PlayerPage] 过滤底层解码管线异常回弹倒流时间戳: $pos (保留当前进度: $_position)');
+            return;
+          }
+
           setState(() => _position = pos);
           _checkAndApplyResumeIfReady(pos);
-          _checkFirstFrameRendered(pos);
           if (!_isResumePending && (pos.inSeconds - lastSavedSec).abs() >= 5 && _duration.inSeconds > 0) {
             lastSavedSec = pos.inSeconds;
             _recordHistoryQuietly();
@@ -382,6 +406,7 @@ class _PlayerPageState extends State<PlayerPage> {
       _player.stream.duration.listen((dur) {
         if (mounted) {
           setState(() => _duration = dur);
+          _checkFirstFrameRendered();
           _checkAndApplyResumeIfReady();
         }
       }),
@@ -398,6 +423,7 @@ class _PlayerPageState extends State<PlayerPage> {
         if (mounted) {
           setState(() => _isBuffering = buffering);
           _checkFirstFrameRendered();
+          if (!buffering) _checkAndApplyResumeIfReady();
         }
       }),
     );
@@ -406,6 +432,7 @@ class _PlayerPageState extends State<PlayerPage> {
       _player.stream.width.listen((width) {
         if (mounted && width != null && width > 0) {
           _checkFirstFrameRendered();
+          _checkAndApplyResumeIfReady();
         }
       }),
     );
@@ -706,12 +733,16 @@ class _PlayerPageState extends State<PlayerPage> {
 
     if (!_isCurrentEpisode(request)) return;
     _firstShortDurationAt = null;
+    _resumePendingStartedAt = null;
+    _isSeekingResume = false;
     if (savedProgress != null && savedProgress > 3) {
       _pendingResumePosition = Duration(seconds: savedProgress);
+      _initialResumeTarget = _pendingResumePosition;
       _isResumePending = true;
       _hasAppliedResume = false;
     } else {
       _pendingResumePosition = null;
+      _initialResumeTarget = null;
       _isResumePending = false;
       _hasAppliedResume = false;
       _firstShortDurationAt = null;
@@ -726,13 +757,16 @@ class _PlayerPageState extends State<PlayerPage> {
     if (!_isCurrentEpisode(request)) return;
     _resolvingSource = false;
 
-    // 核心重构：将断点进度直接通过 Media(start: ...) 注入底层 mpv 引擎
-    // 杜绝因视频未加载出元数据就盲目 seek 导致失败或 0 秒覆写历史 (规范 6.3)
+    // 原生断点启动：若存在有效历史断点，直接通过 mpv 原生 start 参数拉取目标切片
+    // 从根本上规避起播先下载 0 秒分片再跳转的画面滞留与回滚 (规范 6.3)
+    final startOffset = (_pendingResumePosition != null && _pendingResumePosition!.inSeconds > 3)
+        ? _pendingResumePosition
+        : null;
     await _player.open(
       Media(
         openTarget,
         httpHeaders: _currentHeaders.isNotEmpty ? _currentHeaders : null,
-        start: _pendingResumePosition,
+        start: startOffset,
       ),
     );
     if (!_isCurrentEpisode(request)) return;
@@ -750,21 +784,23 @@ class _PlayerPageState extends State<PlayerPage> {
     }
   }
 
-  /// 后台静默加载弹幕 (Weeblify 镜像优先 + 官方签名通道热备)
+  /// 后台静默加载弹幕：Priority 1 (直链自带) -> Priority 2 (本地弹幕插件如《dm盒子》) -> Priority 3 (弹弹play双擎网关)
   Future<void> _loadDanmaku() async {
     final episodeIndex = _currentEpIndex;
     final epTitle = widget.episodes != null && _currentEpIndex < widget.episodes!.length
         ? widget.episodes![_currentEpIndex]['title'] ?? widget.title
         : widget.title;
 
-    final danmakus = await DanmakuService.instance.fetchDanmaku(
+    final currentUrl = _currentTrack?.url ?? widget.videoUrl;
+    final matchResult = await DanmakuPluginProvider.instance.loadDanmaku(
+      videoUrl: currentUrl,
       seriesTitle: widget.title,
       episodeTitle: epTitle,
     );
 
-    if (mounted && episodeIndex == _currentEpIndex && danmakus.isNotEmpty) {
-      setState(() => _danmakuList = danmakus);
-      _showOsd(text: '已装载 ${danmakus.length} 条弹幕', icon: Icons.comment);
+    if (mounted && episodeIndex == _currentEpIndex && matchResult != null && matchResult.items.isNotEmpty) {
+      setState(() => _danmakuList = matchResult.items);
+      _showOsd(text: '${matchResult.sourceLabel}已装载 ${matchResult.items.length} 条弹幕', icon: Icons.comment);
     }
   }
 
@@ -888,10 +924,9 @@ class _PlayerPageState extends State<PlayerPage> {
       return KeyEventResult.handled;
     }
     if (key == LogicalKeyboardKey.arrowLeft || key == LogicalKeyboardKey.mediaRewind) {
-      _clearResumeGuard();
       final target = _position - const Duration(seconds: 10);
       final clamped = target < Duration.zero ? Duration.zero : target;
-      _player.seek(clamped);
+      _userSeek(clamped);
       _showOsd(
         text: '${_formatDuration(clamped)} / ${_formatDuration(_duration)}',
         icon: Icons.fast_rewind,
@@ -900,10 +935,9 @@ class _PlayerPageState extends State<PlayerPage> {
       return KeyEventResult.handled;
     }
     if (key == LogicalKeyboardKey.arrowRight || key == LogicalKeyboardKey.mediaFastForward) {
-      _clearResumeGuard();
       final target = _position + const Duration(seconds: 10);
       final clamped = target > _duration ? _duration : target;
-      _player.seek(clamped);
+      _userSeek(clamped);
       _showOsd(
         text: '${_formatDuration(clamped)} / ${_formatDuration(_duration)}',
         icon: Icons.fast_forward,
@@ -1017,17 +1051,22 @@ class _PlayerPageState extends State<PlayerPage> {
   void _recordHistoryQuietly() {
     if (_isResumePending) return;
     // 防冲刷保护：若原本有历史断点，且当前播放进度远落后于断点，说明正处于重载或前序未对齐阶段，禁止写入
-    if (_pendingResumePosition != null && _position.inSeconds < (_pendingResumePosition!.inSeconds - 5)) {
+    final target = _pendingResumePosition ?? _initialResumeTarget;
+    if (target != null && target.inSeconds > 3 && _position.inSeconds < (target.inSeconds - 5)) {
       return;
     }
     if (_position.inSeconds > 3 && widget.detailUrl != null) {
       final epTitle = widget.episodes != null && _currentEpIndex < widget.episodes!.length
           ? widget.episodes![_currentEpIndex]['title'] ?? widget.title
           : widget.title;
+      String effectiveSeries = widget.title;
+      if (epTitle.isNotEmpty && effectiveSeries.endsWith(' - $epTitle')) {
+        effectiveSeries = effectiveSeries.substring(0, effectiveSeries.length - (' - $epTitle').length).trim();
+      }
 
       AppDatabase.instance.recordHistory(
         ruleTitle: widget.ruleTitle ?? '未知规则',
-        seriesTitle: widget.title,
+        seriesTitle: effectiveSeries.isNotEmpty ? effectiveSeries : widget.title,
         episodeTitle: epTitle,
         detailUrl: widget.detailUrl!,
         videoUrl: _currentTrack?.url ?? widget.videoUrl,
@@ -1427,8 +1466,7 @@ class _PlayerPageState extends State<PlayerPage> {
   void _handleDragEnd(DragEndDetails details) {
     if (_isRealDragging) {
       if (_dragMode == 'horizontal' && !_isLocked) {
-        _clearResumeGuard();
-        _player.seek(_seekTarget);
+        _userSeek(_seekTarget);
       }
       _startHideTimer();
     }
@@ -1448,16 +1486,14 @@ class _PlayerPageState extends State<PlayerPage> {
 
     if (dx < leftBound) {
       // 左侧双击：快退 10 秒
-      _clearResumeGuard();
       final target = _position - const Duration(seconds: 10);
-      _player.seek(target < Duration.zero ? Duration.zero : target);
+      _userSeek(target < Duration.zero ? Duration.zero : target);
       _showOsd(text: '快退 10 秒', icon: Icons.replay_10);
       _startHideTimer();
     } else if (dx > rightBound) {
       // 右侧双击：快进 10 秒
-      _clearResumeGuard();
       final target = _position + const Duration(seconds: 10);
-      _player.seek(target > _duration ? _duration : target);
+      _userSeek(target > _duration ? _duration : target);
       _showOsd(text: '快进 10 秒', icon: Icons.forward_10);
       _startHideTimer();
     } else {
@@ -1965,18 +2001,23 @@ class _PlayerPageState extends State<PlayerPage> {
     }
 
     // 脱机静默记录足迹 (规范 6.3: 处于断点恢复就绪对齐期间严禁记录，避免用户未完全加载即退出将历史覆写成 0 秒)
+    final resumeTarget = _pendingResumePosition ?? _initialResumeTarget;
     final canSave = !_isResumePending &&
         _position.inSeconds > 5 &&
-        (_pendingResumePosition == null || _position.inSeconds >= (_pendingResumePosition!.inSeconds - 5)) &&
+        (resumeTarget == null || _position.inSeconds >= (resumeTarget.inSeconds - 5)) &&
         widget.detailUrl != null;
     if (canSave) {
       final epTitle = widget.episodes != null && _currentEpIndex < widget.episodes!.length
           ? widget.episodes![_currentEpIndex]['title'] ?? widget.title
           : widget.title;
+      String effectiveSeries = widget.title;
+      if (epTitle.isNotEmpty && effectiveSeries.endsWith(' - $epTitle')) {
+        effectiveSeries = effectiveSeries.substring(0, effectiveSeries.length - (' - $epTitle').length).trim();
+      }
 
       AppDatabase.instance.recordHistory(
         ruleTitle: widget.ruleTitle ?? '未知规则',
-        seriesTitle: widget.title,
+        seriesTitle: effectiveSeries.isNotEmpty ? effectiveSeries : widget.title,
         episodeTitle: epTitle,
         detailUrl: widget.detailUrl!,
         videoUrl: _currentTrack?.url ?? widget.videoUrl,
@@ -1986,7 +2027,7 @@ class _PlayerPageState extends State<PlayerPage> {
 
       // 云端协同：仅上报微量高价值播放接力指针（~300字节），大历史与大文件留在本地与私有WebDAV
       CloudHandoffService.instance.reportPlaybackPointer(
-        seriesTitle: widget.title,
+        seriesTitle: effectiveSeries.isNotEmpty ? effectiveSeries : widget.title,
         episodeTitle: epTitle,
         ruleTitle: widget.ruleTitle ?? '未知规则',
         positionSeconds: _position.inSeconds,
@@ -2179,9 +2220,8 @@ class _PlayerPageState extends State<PlayerPage> {
                 // 🛡️ 控制栏处于展开状态时：方向键严格用于底栏按钮间导航，绝对禁止触发快退 10 秒
                 return;
               }
-              _clearResumeGuard();
               final target = _position - const Duration(seconds: 10);
-              _player.seek(target < Duration.zero ? Duration.zero : target);
+              _userSeek(target < Duration.zero ? Duration.zero : target);
               _showOsd(text: '快退 10 秒', icon: Icons.fast_rewind);
               _startHideTimer();
             }
@@ -2192,9 +2232,8 @@ class _PlayerPageState extends State<PlayerPage> {
                 // 🛡️ 控制栏处于展开状态时：方向键严格用于底栏按钮间导航，绝对禁止触发快进 10 秒
                 return;
               }
-              _clearResumeGuard();
               final target = _position + const Duration(seconds: 10);
-              _player.seek(target > _duration ? _duration : target);
+              _userSeek(target > _duration ? _duration : target);
               _showOsd(text: '快进 10 秒', icon: Icons.fast_forward);
               _startHideTimer();
             }
@@ -2816,7 +2855,9 @@ class _PlayerPageState extends State<PlayerPage> {
                                 child: Row(
                                   children: [
                                     Text(
-                                      _formatDuration(_position),
+                                      _formatDuration(_isResumePending && _pendingResumePosition != null
+                                          ? _pendingResumePosition!
+                                          : _position),
                                       style: TextStyle(
                                         color: Colors.white70,
                                         fontSize: isSmallScreen ? 11.5 : 13,
@@ -2858,20 +2899,27 @@ class _PlayerPageState extends State<PlayerPage> {
                                                   : Colors.transparent,
                                             ),
                                             child: Slider(
-                                              value: _position.inSeconds.clamp(0, _duration.inSeconds).toDouble(),
+                                              value: (_isResumePending && _pendingResumePosition != null
+                                                      ? _pendingResumePosition!.inSeconds
+                                                      : _position.inSeconds)
+                                                  .clamp(0, _duration.inSeconds > 0 ? _duration.inSeconds : 1)
+                                                  .toDouble(),
                                               secondaryTrackValue: _duration.inSeconds > 0
                                                   ? _bufferPosition.inSeconds.clamp(0, _duration.inSeconds).toDouble()
                                                   : 0.0,
                                               max: _duration.inSeconds > 0 ? _duration.inSeconds.toDouble() : 1.0,
                                               onChangeStart: (_) {
+                                                _isUserSeeking = true;
                                                 _hideControlsTimer?.cancel();
                                               },
                                               onChangeEnd: (_) {
                                                 _startHideTimer();
+                                                Future.delayed(const Duration(milliseconds: 1200), () {
+                                                  if (mounted) _isUserSeeking = false;
+                                                });
                                               },
                                               onChanged: (val) {
-                                                _clearResumeGuard();
-                                                _player.seek(Duration(seconds: val.toInt()));
+                                                _userSeek(Duration(seconds: val.toInt()));
                                               },
                                             ),
                                           ),
@@ -2921,8 +2969,7 @@ class _PlayerPageState extends State<PlayerPage> {
                                         constraints: const BoxConstraints(),
                                         tooltip: '快退 10 秒',
                                         onPressed: () {
-                                          _clearResumeGuard();
-                                          _player.seek(_position - const Duration(seconds: 10));
+                                          _userSeek(_position - const Duration(seconds: 10));
                                           _startHideTimer();
                                         },
                                       ),
@@ -2950,8 +2997,7 @@ class _PlayerPageState extends State<PlayerPage> {
                                         constraints: const BoxConstraints(),
                                         tooltip: '快进 10 秒',
                                         onPressed: () {
-                                          _clearResumeGuard();
-                                          _player.seek(_position + const Duration(seconds: 10));
+                                          _userSeek(_position + const Duration(seconds: 10));
                                           _startHideTimer();
                                         },
                                       ),
@@ -3046,8 +3092,7 @@ class _PlayerPageState extends State<PlayerPage> {
                                       onCustomKeyEvent: _handleControlBarKeyEvent,
                                       borderRadius: BorderRadius.circular(20),
                                       onTap: () {
-                                        _clearResumeGuard();
-                                        _player.seek(_position - const Duration(seconds: 10));
+                                        _userSeek(_position - const Duration(seconds: 10));
                                         _startHideTimer();
                                       },
                                       child: const Padding(
@@ -3079,8 +3124,7 @@ class _PlayerPageState extends State<PlayerPage> {
                                       onCustomKeyEvent: _handleControlBarKeyEvent,
                                       borderRadius: BorderRadius.circular(20),
                                       onTap: () {
-                                        _clearResumeGuard();
-                                        _player.seek(_position + const Duration(seconds: 10));
+                                        _userSeek(_position + const Duration(seconds: 10));
                                         _startHideTimer();
                                       },
                                       child: const Padding(

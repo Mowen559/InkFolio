@@ -100,21 +100,35 @@ class EngineNetworkBridge {
         final rawUrl = map['url']?.toString() ?? '';
         if (rawUrl.isEmpty) return '';
 
+        final toHex = map['toHex'] == true;
+        final withHeaders = map['withHeaders'] == true;
+        final withStatusCode = map['withStatusCode'] == true;
+        final onlyHeaders = map['onlyHeaders'] == true;
+
         final hikerResolved = EngineRuleLookupBridge.resolveHikerProtocolSync(
           rawUrl,
           currentRule: currentRule,
           parsedPageList: parsedPageList,
           ruleFilesDirectory: ruleFilesDirectory,
+          toHex: toHex,
         );
-        if (hikerResolved != null) return hikerResolved;
+        if (hikerResolved != null) {
+          if (withHeaders || withStatusCode || onlyHeaders) {
+            final statusCode = hikerResolved.isNotEmpty ? 200 : 404;
+            return jsonEncode({
+              'statusCode': statusCode,
+              'code': statusCode,
+              'headers': {'content-type': 'text/plain; charset=utf-8'},
+              'body': onlyHeaders ? '' : hikerResolved,
+              'url': rawUrl,
+            });
+          }
+          return hikerResolved;
+        }
 
         final reqHeaders = map['headers'] is Map ? Map<String, dynamic>.from(map['headers']) : null;
         final timeoutMs = (map['timeout'] is num) ? (map['timeout'] as num).toInt() : null;
-        final withHeaders = map['withHeaders'] == true;
-        final withStatusCode = map['withStatusCode'] == true;
-        final onlyHeaders = map['onlyHeaders'] == true;
         final followRedirects = map['redirect'] != false;
-        final toHex = map['toHex'] == true;
         final fallbackUa = currentRule.ua != null && currentRule.ua!.isNotEmpty
             ? currentRule.ua!
             : AppHttpClient.defaultUa;

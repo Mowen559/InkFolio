@@ -1,10 +1,21 @@
+import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 import 'package:dio/dio.dart';
-import '../network/http_client.dart';
+import 'package:dio/io.dart';
+import 'package:flutter/foundation.dart';
 import '../database/app_database.dart';
 import 'sync_models.dart';
 
 /// 跨端 WebDAV 同步中枢 (对齐 PC 端 HikerWebDavSyncManager)
+///
+/// 具备能力：
+/// 1. 智能 URL 解析与防重复拼接 (防止 /hiker/hiker 双重目录)
+/// 2. 独立纯净 Dio 通信客户端 (隔离 Cookie 污染，放宽证书)
+/// 3. 先探测后建木 (PROPFIND Depth:0 优先探测，适配坚果云/AList/NAS 目录权限)
+/// 4. 显式 Content-Length 与 UTF-8 编码，防止坚果云等前置网关报 411 Length Required
+/// 5. 双重拉取容错 (直接拉取 + PROPFIND Depth:1 目录备份清单智能自愈)
+/// 6. 跨端快照结构自适应 (兼容直接快照与 PC 端 data 嵌套结构)
 class WebDavSyncService {
   static final WebDavSyncService instance = WebDavSyncService._init();
 
@@ -15,97 +26,315 @@ class WebDavSyncService {
     return 'Basic ${base64Encode(utf8.encode(credentials))}';
   }
 
-  String _formatUrl(String baseUrl, String remoteDir, String file) {
+  /// 智能拼接 WebDAV 完整请求 URL，并自动消除重复目录片段与非法斜杠
+  String resolveUrl(String baseUrl, String remoteDir, [String? file]) {
     var base = baseUrl.trim();
-    if (base.endsWith('/')) {
+    while (base.endsWith('/')) {
       base = base.substring(0, base.length - 1);
     }
-    var dir = remoteDir.trim();
-    if (!dir.startsWith('/')) dir = '/$dir';
-    if (dir.endsWith('/')) dir = dir.substring(0, dir.length - 1);
 
-    return '$base$dir/$file';
+    var dir = remoteDir.trim();
+    while (dir.endsWith('/')) {
+      dir = dir.substring(0, dir.length - 1);
+    }
+    if (dir.isNotEmpty && !dir.startsWith('/')) {
+      dir = '/$dir';
+    }
+
+    // 防重叠目录：若 baseUrl 自身路径已以 remoteDir 结尾，则避免重复拼接 (如 .../dav/hiker + /hiker)
+    try {
+      final uri = Uri.parse(base);
+      final path = uri.path.replaceAll(RegExp(r'/+$'), '');
+      final dirNorm = dir.replaceAll(RegExp(r'/+$'), '');
+      if (dirNorm.isNotEmpty && (path.endsWith(dirNorm) || path == dirNorm)) {
+        dir = '';
+      }
+    } catch (_) {}
+
+    var full = '$base$dir';
+    if (file != null && file.isNotEmpty) {
+      if (!full.endsWith('/')) full = '$full/';
+      full = '$full$file';
+    }
+    return full;
   }
 
-  /// 测试 WebDAV 连接
-  Future<bool> testConnection(WebDavConfig config) async {
-    if (config.url.isEmpty) return false;
+  /// 构造独立专用的 WebDAV Dio 客户端
+  Dio _createDio(WebDavConfig config, {Duration timeout = const Duration(seconds: 15)}) {
+    final dio = Dio(
+      BaseOptions(
+        connectTimeout: timeout,
+        receiveTimeout: timeout,
+        sendTimeout: timeout,
+        headers: {
+          'Authorization': _getAuthHeader(config.username, config.password),
+          'User-Agent': 'DeepCloud-Mobile-WebDAV/1.0',
+          'Accept': '*/*',
+        },
+        validateStatus: (_) => true, // 自主捕获处理所有 HTTP 状态码，避免自动抛出 DioException
+        followRedirects: true,
+        maxRedirects: 5,
+      ),
+    );
 
-    try {
-      final dio = AppHttpClient.instance.dio;
-      final response = await dio.request(
-        config.url,
+    // 适配用户自建私有云 NAS / 局域网 WebDAV 自签证书
+    if (dio.httpClientAdapter is IOHttpClientAdapter) {
+      (dio.httpClientAdapter as IOHttpClientAdapter).createHttpClient = () {
+        final client = HttpClient();
+        client.badCertificateCallback = (cert, host, port) => true;
+        return client;
+      };
+    }
+
+    return dio;
+  }
+
+  /// 递归探测并确保远端目录存在 (先 PROPFIND 探测，不存在时才执行 MKCOL)
+  Future<void> _ensureRemoteDir(Dio dio, WebDavConfig config) async {
+    final dirUrl = resolveUrl(config.url, config.remoteDir);
+    // 若目标目录即为 WebDAV 根，直接视为存在
+    final rootUrl = config.url.trim().replaceAll(RegExp(r'/+$'), '');
+    if (dirUrl.replaceAll(RegExp(r'/+$'), '') == rootUrl) {
+      return;
+    }
+
+    final testDirUrl = dirUrl.endsWith('/') ? dirUrl : '$dirUrl/';
+
+    // 1. 先用 PROPFIND 检查目录是否已存在
+    final checkRes = await dio.request(
+      testDirUrl,
+      options: Options(
+        method: 'PROPFIND',
+        headers: {'Depth': '0'},
+      ),
+    );
+
+    if (checkRes.statusCode == 200 || checkRes.statusCode == 207) {
+      return; // 目录已存在，直接返回
+    }
+
+    // 2. 目录不存在，尝试 MKCOL 创建
+    final mkRes = await dio.request(
+      testDirUrl,
+      options: Options(method: 'MKCOL'),
+    );
+
+    if (mkRes.statusCode == 201 || mkRes.statusCode == 405) {
+      return; // 创建成功或已存在
+    }
+
+    if (mkRes.statusCode == 403) {
+      throw Exception(
+        '远端目录【${config.remoteDir}】不存在，且 WebDAV 服务端（如坚果云）禁止通过客户端自动创建根目录。请先在坚果云/网盘网页端手动创建该文件夹后再同步！',
+      );
+    }
+
+    // 若返回 409 Conflict，说明父级存在多层缺失，尝试拆解各级目录
+    if (mkRes.statusCode == 409) {
+      await _ensureMultiLevelDir(dio, config);
+    }
+  }
+
+  /// 逐级递归创建多层目录
+  Future<void> _ensureMultiLevelDir(Dio dio, WebDavConfig config) async {
+    final cleanDir = config.remoteDir.replaceAll(RegExp(r'^/+|/+$'), '');
+    final segments = cleanDir.split('/').where((s) => s.isNotEmpty).toList();
+    var currentSub = '';
+
+    for (final seg in segments) {
+      currentSub += '/$seg';
+      final currentUrl = resolveUrl(config.url, currentSub);
+      final testUrl = currentUrl.endsWith('/') ? currentUrl : '$currentUrl/';
+
+      final check = await dio.request(
+        testUrl,
         options: Options(
           method: 'PROPFIND',
-          headers: {
-            'Authorization': _getAuthHeader(config.username, config.password),
-            'Depth': '0',
-          },
-          sendTimeout: const Duration(seconds: 6),
-          receiveTimeout: const Duration(seconds: 6),
+          headers: {'Depth': '0'},
         ),
       );
 
-      return response.statusCode == 200 || response.statusCode == 207;
-    } catch (_) {
-      // 部分 WebDAV 服务器在根目录不支持 PROPFIND 时尝试 GET
-      try {
-        final dio = AppHttpClient.instance.dio;
-        final res = await dio.get(
-          config.url,
-          options: Options(
-            headers: {
-              'Authorization': _getAuthHeader(config.username, config.password),
-            },
-          ),
+      if (check.statusCode == 200 || check.statusCode == 207) {
+        continue;
+      }
+
+      final mk = await dio.request(
+        testUrl,
+        options: Options(method: 'MKCOL'),
+      );
+
+      if (mk.statusCode == 403) {
+        throw Exception(
+          '创建目录【$currentSub】被服务端拒绝 (HTTP 403)。如使用坚果云，请先在坚果云网页端手动创建顶层文件夹！',
         );
-        return res.statusCode == 200;
-      } catch (_) {
-        return false;
       }
     }
   }
 
-  /// 确保远端同步目录存在 (MKCOL)
-  Future<void> _ensureRemoteDir(WebDavConfig config) async {
-    try {
-      final dio = AppHttpClient.instance.dio;
-      var base = config.url.trim();
-      if (base.endsWith('/')) base = base.substring(0, base.length - 1);
-      var dir = config.remoteDir.trim();
-      if (!dir.startsWith('/')) dir = '/$dir';
+  /// 测试 WebDAV 连接 (保留原 bool 签名以便向后兼容)
+  Future<bool> testConnection(WebDavConfig config) async {
+    final res = await testConnectionDetailed(config);
+    return res.success;
+  }
 
-      await dio.request(
-        '$base$dir',
+  /// 详细测试 WebDAV 连通性、凭据有效性与目录写入权限
+  Future<WebDavConnectionResult> testConnectionDetailed(WebDavConfig config) async {
+    if (config.url.trim().isEmpty) {
+      return const WebDavConnectionResult(
+        success: false,
+        message: 'WebDAV 服务器地址不能为空',
+      );
+    }
+
+    final stopwatch = Stopwatch()..start();
+    final dio = _createDio(config, timeout: const Duration(seconds: 8));
+
+    try {
+      // 1. 探测 WebDAV 根路径连通性与认证
+      final rootUrl = config.url.trim();
+      var rootRes = await dio.request(
+        rootUrl,
         options: Options(
-          method: 'MKCOL',
-          headers: {
-            'Authorization': _getAuthHeader(config.username, config.password),
-          },
+          method: 'PROPFIND',
+          headers: {'Depth': '0'},
         ),
       );
-    } catch (_) {
-      // 目录已存在时通常返回 405 Method Not Allowed，忽略即可
+
+      // 部分服务器在根目录不支持 PROPFIND 时回退 GET
+      if (rootRes.statusCode != 200 && rootRes.statusCode != 207 && rootRes.statusCode != 401 && rootRes.statusCode != 403) {
+        final getRes = await dio.get(rootUrl);
+        if (getRes.statusCode == 200 || getRes.statusCode == 401 || getRes.statusCode == 403) {
+          rootRes = getRes;
+        }
+      }
+
+      if (rootRes.statusCode == 401) {
+        return const WebDavConnectionResult(
+          success: false,
+          statusCode: 401,
+          message: 'WebDAV 认证失败：用户名或应用密码错误（坚果云请使用专门的第三方应用密码）',
+        );
+      }
+
+      if (rootRes.statusCode == 403) {
+        return const WebDavConnectionResult(
+          success: false,
+          statusCode: 403,
+          message: 'WebDAV 拒绝访问 (HTTP 403)：请检查账号权限或坚果云流量配额',
+        );
+      }
+
+      final isRootOk = rootRes.statusCode == 200 || rootRes.statusCode == 207;
+      if (!isRootOk) {
+        return WebDavConnectionResult(
+          success: false,
+          statusCode: rootRes.statusCode,
+          message: 'WebDAV 响应异常 (HTTP ${rootRes.statusCode})，请确认输入的是有效的 WebDAV 服务地址',
+        );
+      }
+
+      // 2. 深度探测远端存储目录 (remoteDir)
+      final dirUrl = resolveUrl(config.url, config.remoteDir);
+      final testDirUrl = dirUrl.endsWith('/') ? dirUrl : '$dirUrl/';
+
+      final dirRes = await dio.request(
+        testDirUrl,
+        options: Options(
+          method: 'PROPFIND',
+          headers: {'Depth': '0'},
+        ),
+      );
+
+      stopwatch.stop();
+      final latency = stopwatch.elapsedMilliseconds;
+
+      if (dirRes.statusCode == 200 || dirRes.statusCode == 207) {
+        return WebDavConnectionResult(
+          success: true,
+          statusCode: dirRes.statusCode,
+          latencyMs: latency,
+          dirExists: true,
+          message: 'WebDAV 连接成功！远端存储目录【${config.remoteDir}】已就绪 (耗时: ${latency}ms)',
+        );
+      }
+
+      // 目标目录不存在 (404)，尝试自动创建
+      if (dirRes.statusCode == 404) {
+        final mkRes = await dio.request(
+          testDirUrl,
+          options: Options(method: 'MKCOL'),
+        );
+
+        if (mkRes.statusCode == 201 || mkRes.statusCode == 405) {
+          return WebDavConnectionResult(
+            success: true,
+            statusCode: mkRes.statusCode,
+            latencyMs: latency,
+            dirExists: true,
+            message: 'WebDAV 连接成功！已自动为您创建远端目录【${config.remoteDir}】',
+          );
+        }
+
+        if (mkRes.statusCode == 403) {
+          return WebDavConnectionResult(
+            success: false,
+            statusCode: 403,
+            latencyMs: latency,
+            dirExists: false,
+            message: 'WebDAV 凭证正确，但存储目录【${config.remoteDir}】不存在且服务端禁止自动创建。请登录坚果云/网盘网页端手动创建该文件夹后再同步！',
+          );
+        }
+      }
+
+      return WebDavConnectionResult(
+        success: true,
+        statusCode: rootRes.statusCode,
+        latencyMs: latency,
+        dirExists: false,
+        message: 'WebDAV 连接成功 (耗时: ${latency}ms)',
+      );
+    } catch (e) {
+      return WebDavConnectionResult(
+        success: false,
+        message: '无法连接到 WebDAV 服务器: $e',
+      );
     }
   }
 
   /// 上传全量快照至 WebDAV
   Future<SyncResult> pushBackup(WebDavConfig config) async {
-    try {
-      await _ensureRemoteDir(config);
+    if (config.url.trim().isEmpty) {
+      return SyncResult(success: false, message: '未配置 WebDAV 服务器地址');
+    }
 
+    final dio = _createDio(config);
+
+    try {
+      // 1. 确保远端同步目录存在
+      try {
+        await _ensureRemoteDir(dio, config);
+      } catch (dirError) {
+        return SyncResult(
+          success: false,
+          message: dirError.toString().replaceFirst('Exception: ', ''),
+        );
+      }
+
+      // 2. 提取本地 SQLite 全量数据
       final snapshot = await AppDatabase.instance.exportSnapshot();
       final jsonString = jsonEncode(snapshot);
-      final targetUrl = _formatUrl(config.url, config.remoteDir, 'deepcloud_sync_latest.json');
+      final bytes = utf8.encode(jsonString);
 
-      final dio = AppHttpClient.instance.dio;
+      // 3. 构造上传目标文件地址 (包含 latest 主指针与带时间戳历史备份)
+      final targetUrl = resolveUrl(config.url, config.remoteDir, 'deepcloud_sync_latest.json');
+
       final response = await dio.put(
         targetUrl,
-        data: jsonString,
+        data: bytes,
         options: Options(
           headers: {
-            'Authorization': _getAuthHeader(config.username, config.password),
             'Content-Type': 'application/json; charset=utf-8',
+            'Content-Length': '${bytes.length}',
           },
         ),
       );
@@ -115,6 +344,24 @@ class WebDavSyncService {
           response.statusCode == 204;
 
       if (success) {
+        // 静默再写一份带时间戳快照，方便远端时光机历史回溯
+        final now = DateTime.now();
+        String pad(int n) => n.toString().padLeft(2, '0');
+        final tsName = 'deepcloud_backup_${now.year}${pad(now.month)}${pad(now.day)}_${pad(now.hour)}${pad(now.minute)}${pad(now.second)}.json';
+        final historyUrl = resolveUrl(config.url, config.remoteDir, tsName);
+        unawaited(
+          dio.put(
+            historyUrl,
+            data: bytes,
+            options: Options(
+              headers: {
+                'Content-Type': 'application/json; charset=utf-8',
+                'Content-Length': '${bytes.length}',
+              },
+            ),
+          ),
+        );
+
         return SyncResult(
           success: true,
           message: '快照已成功推送到 WebDAV 云端',
@@ -122,12 +369,30 @@ class WebDavSyncService {
           historyCount: (snapshot['history'] as List?)?.length ?? 0,
           favoriteCount: (snapshot['favorites'] as List?)?.length ?? 0,
         );
-      } else {
+      }
+
+      if (response.statusCode == 401) {
+        return SyncResult(success: false, message: 'WebDAV 认证失败：用户名或密码错误');
+      }
+
+      if (response.statusCode == 403) {
         return SyncResult(
           success: false,
-          message: 'WebDAV 响应状态异常: ${response.statusCode}',
+          message: '上传被拒绝 (HTTP 403)：坚果云当月上传流量可能已用尽，或该目录无写入权限',
         );
       }
+
+      if (response.statusCode == 404) {
+        return SyncResult(
+          success: false,
+          message: '上传失败 (HTTP 404)：目标存储目录不存在。如使用坚果云，请先在坚果云网页端手动创建【${config.remoteDir}】文件夹！',
+        );
+      }
+
+      return SyncResult(
+        success: false,
+        message: 'WebDAV 响应状态异常 (HTTP ${response.statusCode})',
+      );
     } catch (e) {
       return SyncResult(
         success: false,
@@ -136,40 +401,33 @@ class WebDavSyncService {
     }
   }
 
-  /// 从 WebDAV 拉取最新快照并合流至本地数据库
+  /// 从 WebDAV 拉取最新快照并合流至本地数据库 (具备目录扫描自愈能力)
   Future<SyncResult> pullBackup(WebDavConfig config) async {
-    try {
-      final targetUrl = _formatUrl(config.url, config.remoteDir, 'deepcloud_sync_latest.json');
-      final dio = AppHttpClient.instance.dio;
+    if (config.url.trim().isEmpty) {
+      return SyncResult(success: false, message: '未配置 WebDAV 服务器地址');
+    }
 
+    final dio = _createDio(config);
+
+    try {
+      // 1. 优先尝试直接读取 deepcloud_sync_latest.json
+      final targetUrl = resolveUrl(config.url, config.remoteDir, 'deepcloud_sync_latest.json');
       final response = await dio.get<String>(
         targetUrl,
-        options: Options(
-          responseType: ResponseType.plain,
-          headers: {
-            'Authorization': _getAuthHeader(config.username, config.password),
-          },
-        ),
+        options: Options(responseType: ResponseType.plain),
       );
 
-      if (response.data == null || response.data!.isEmpty) {
-        return SyncResult(success: false, message: '远端同步快照为空');
+      if (response.statusCode == 200 && response.data != null && response.data!.isNotEmpty) {
+        return await _applySnapshot(response.data!);
       }
 
-      final dynamic decoded = jsonDecode(response.data!);
-      if (decoded is! Map<String, dynamic>) {
-        return SyncResult(success: false, message: '快照数据格式不合法');
+      if (response.statusCode == 401) {
+        return SyncResult(success: false, message: 'WebDAV 认证失败：用户名或密码错误');
       }
 
-      await AppDatabase.instance.importSnapshot(decoded);
-
-      return SyncResult(
-        success: true,
-        message: '已成功从 WebDAV 同步合流',
-        ruleCount: (decoded['rules'] as List?)?.length ?? 0,
-        historyCount: (decoded['history'] as List?)?.length ?? 0,
-        favoriteCount: (decoded['favorites'] as List?)?.length ?? 0,
-      );
+      // 2. 若 latest.json 返回 404 或无数据，启动远端目录扫描 (PROPFIND Depth: 1)
+      debugPrint('[WebDavSyncService] latest.json 未命中 (HTTP ${response.statusCode})，启动目录自愈扫描...');
+      return await _pullFromDirectoryListing(dio, config);
     } catch (e) {
       return SyncResult(
         success: false,
@@ -177,4 +435,148 @@ class WebDavSyncService {
       );
     }
   }
+
+  /// 扫描远端目录，寻找最新的可用备份文件下载并还原
+  Future<SyncResult> _pullFromDirectoryListing(Dio dio, WebDavConfig config) async {
+    final dirUrl = resolveUrl(config.url, config.remoteDir);
+    final testDirUrl = dirUrl.endsWith('/') ? dirUrl : '$dirUrl/';
+
+    final listRes = await dio.request(
+      testDirUrl,
+      options: Options(
+        method: 'PROPFIND',
+        headers: {'Depth': '1'},
+      ),
+    );
+
+    if (listRes.statusCode == 404) {
+      return SyncResult(
+        success: false,
+        message: '远端存储目录【${config.remoteDir}】不存在。请确认目录名称，或先点击「推送快照」上传数据。',
+      );
+    }
+
+    if (listRes.statusCode != 200 && listRes.statusCode != 207) {
+      return SyncResult(
+        success: false,
+        message: '获取远端备份列表失败 (HTTP ${listRes.statusCode})',
+      );
+    }
+
+    final xml = listRes.data?.toString() ?? '';
+    final backupFiles = _parsePropfindXml(xml, dirUrl);
+
+    if (backupFiles.isEmpty) {
+      return SyncResult(
+        success: false,
+        message: '远端存储目录中暂无任何备份文件，请先点击「推送快照」上传数据！',
+      );
+    }
+
+    // 找到最新的一个备份文件下载
+    final latestFile = backupFiles.first;
+    debugPrint('[WebDavSyncService] 扫描到最新备份文件: ${latestFile.fileName}');
+
+    final downloadUrl = resolveUrl(config.url, config.remoteDir, latestFile.fileName);
+    final dlRes = await dio.get<String>(
+      downloadUrl,
+      options: Options(responseType: ResponseType.plain),
+    );
+
+    if (dlRes.statusCode == 200 && dlRes.data != null && dlRes.data!.isNotEmpty) {
+      return await _applySnapshot(dlRes.data!);
+    }
+
+    return SyncResult(
+      success: false,
+      message: '下载备份文件【${latestFile.fileName}】失败 (HTTP ${dlRes.statusCode})',
+    );
+  }
+
+  /// 解析 PROPFIND Multistatus XML 提取备份文件清单
+  List<_WebDavFileEntry> _parsePropfindXml(String xml, String targetDir) {
+    final entries = <_WebDavFileEntry>[];
+    final responseRegex = RegExp(r'<([a-zA-Z0-9_-]+:)?response\b[^>]*>([\s\S]*?)<\/\1?response>', caseSensitive: false);
+    final hrefRegex = RegExp(r'<([a-zA-Z0-9_-]+:)?href\b[^>]*>(.*?)<\/\1?href>', caseSensitive: false);
+    final modRegex = RegExp(r'<([a-zA-Z0-9_-]+:)?getlastmodified\b[^>]*>(.*?)<\/\1?getlastmodified>', caseSensitive: false);
+
+    for (final match in responseRegex.allMatches(xml)) {
+      final block = match.group(2) ?? '';
+      final hrefMatch = hrefRegex.firstMatch(block);
+      if (hrefMatch == null) continue;
+
+      var href = Uri.decodeFull(hrefMatch.group(2)?.trim() ?? '');
+      href = href.replaceFirst(RegExp(r'^https?:\/\/[^\/]+', caseSensitive: false), '');
+
+      final fileName = href.replaceAll(RegExp(r'/+$'), '').split('/').last;
+      if (fileName.isEmpty) continue;
+
+      // 跳过目录自身
+      if (href.endsWith('/') && href.contains(targetDir)) continue;
+
+      // 匹配 .json 备份包
+      final lower = fileName.toLowerCase();
+      if (!lower.endsWith('.json')) continue;
+
+      DateTime lastModified = DateTime.fromMillisecondsSinceEpoch(0);
+      final modMatch = modRegex.firstMatch(block);
+      if (modMatch != null) {
+        try {
+          lastModified = HttpDate.parse(modMatch.group(2)!.trim());
+        } catch (_) {}
+      }
+
+      entries.add(_WebDavFileEntry(fileName: fileName, path: href, lastModified: lastModified));
+    }
+
+    // 按时间倒序排序 (最新文件排最前)
+    entries.sort((a, b) => b.lastModified.compareTo(a.lastModified));
+    return entries;
+  }
+
+  /// 解析并合流应用备份快照到 SQLite
+  Future<SyncResult> _applySnapshot(String rawJson) async {
+    final dynamic decoded = jsonDecode(rawJson);
+    Map<String, dynamic> snapshot;
+
+    if (decoded is Map<String, dynamic>) {
+      // 兼容 PC 端 BackupManager 的嵌套结构: { meta: {...}, data: { rules: [...], ... } }
+      if (decoded['data'] is Map<String, dynamic>) {
+        snapshot = Map<String, dynamic>.from(decoded['data'] as Map);
+      } else {
+        snapshot = decoded;
+      }
+    } else if (decoded is List) {
+      // 兼容纯规则数组
+      snapshot = {'rules': decoded};
+    } else {
+      return SyncResult(success: false, message: '快照数据格式不合法');
+    }
+
+    await AppDatabase.instance.importSnapshot(snapshot);
+
+    final ruleCount = (snapshot['rules'] as List?)?.length ?? 0;
+    final historyCount = (snapshot['history'] as List?)?.length ?? 0;
+    final favoriteCount = (snapshot['favorites'] as List?)?.length ?? 0;
+
+    return SyncResult(
+      success: true,
+      message: '已成功从 WebDAV 同步合流',
+      ruleCount: ruleCount,
+      historyCount: historyCount,
+      favoriteCount: favoriteCount,
+    );
+  }
+}
+
+class _WebDavFileEntry {
+  final String fileName;
+  final String path;
+  final DateTime lastModified;
+
+  _WebDavFileEntry({
+    required this.fileName,
+    required this.path,
+    required this.lastModified,
+  });
 }

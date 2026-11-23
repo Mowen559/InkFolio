@@ -210,8 +210,9 @@ Future<List<HikerPlaybackEntry>> resolveHikerVideoSource(
     final target = HikerActionParser.extractUrlAndHeaders(url,
         initialHeaders: entry.headers);
     final uri = Uri.tryParse(target.url);
-    if (uri == null || !const {'http', 'https', 'file'}.contains(uri.scheme))
+    if (uri == null || !const {'http', 'https', 'file'}.contains(uri.scheme)) {
       return const [];
+    }
     if (uri.scheme != 'file' && (isBrowser || _isVideoPage(raw))) {
       final sniffed = await HikerBrowserService.instance.sniffMediaUrl(
         targetUrl: target.url,

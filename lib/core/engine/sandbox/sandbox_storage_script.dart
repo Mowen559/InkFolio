@@ -249,9 +249,24 @@ class SandboxStorageScript {
           for (var k in obj) {
             if (obj.hasOwnProperty(k)) global.config[k] = obj[k];
           }
+          try {
+            sendMessage('__native_initConfig', JSON.stringify(global.config));
+          } catch (_) {}
         }
         return global.config;
       };
+
+      // 海阔视界选择主页源插件：在无外部原生插件环境下默认优雅降级为'原生组件'
+      var _origGetItem = getItem;
+      getItem = function(key, defVal) {
+        if (key === '选择主页源插件') {
+          var real = _origGetItem(key, '');
+          return (real && String(real).trim().length > 0) ? real : '原生组件';
+        }
+        return _origGetItem(key, defVal);
+      };
+      global.getItem = getItem;
+      window.getItem = getItem;
 
       // 挂载至全局 window 对象
       window.toast = global.toast;

@@ -111,8 +111,8 @@ class MediaWebviewTile {
 
     // 1. 优先检查 extra.height
     if (item.extra['height'] != null) {
-      final eh = double.tryParse(item.extra['height'].toString());
-      if (eh != null && eh > 40) {
+      final eh = double.tryParse(item.extra['height'].toString().replaceAll('px', '').replaceAll('dp', ''));
+      if (eh != null && eh > 0) {
         return math.min(eh, 1600.0);
       }
     }
@@ -151,17 +151,32 @@ class MediaWebviewTile {
         }
       }
 
-      // 2.3 desc 中的纯数字高度 (如 500)
+      // 2.3 desc 中的纯数字高度 (如 500, 40, 40px)
       for (final part in parts) {
-        final p = part.trim();
+        final p = part.trim().toLowerCase().replaceAll('px', '').replaceAll('dp', '');
         final parsed = double.tryParse(p);
-        if (parsed != null && parsed >= 50 && parsed <= 1600) {
+        if (parsed != null && parsed >= 10 && parsed <= 1600) {
           return parsed;
         }
       }
     }
 
-    // 3. 兜底安全保护
+    // 3. 智能语义兜底判断：
+    // 若标题包含“分类/导航/菜单/标签”或 URL 属于 data:text/html 等微型组件，在未明确指定高度时，默认按紧凑高度保底，避免过度拉伸破坏布局
+    final titleLower = item.title.trim().toLowerCase();
+    final urlLower = (item.url ?? '').trim().toLowerCase();
+    final isCompactNav = titleLower.contains('分类') ||
+        titleLower.contains('导航') ||
+        titleLower.contains('菜单') ||
+        titleLower.contains('标签') ||
+        urlLower.startsWith('data:text/html') ||
+        urlLower.startsWith('data:text/plain');
+
+    if (isCompactNav) {
+      return isDesktopOrLarge ? 56.0 : 48.0;
+    }
+
+    // 4. 普通整页内嵌网页兜底安全保护
     return isDesktopOrLarge
         ? math.min(680.0, screenHeight - 60.0)
         : math.min(480.0, screenHeight - 40.0);
@@ -173,10 +188,17 @@ class MediaWebviewTile {
     RuleItem item,
     Function(String streamUrl)? onPlayMedia,
   ) {
+    final rawDesc = (item.desc ?? '').trim();
+    if (rawDesc == '0' || item.extra['height'] == '0' || item.extra['height'] == 0) {
+      return const SizedBox.shrink();
+    }
     final itemHeight = resolveWebviewItemHeight(context, item);
 
     final rawUrl = (item.url ?? '').trim();
-    if (!rawUrl.startsWith('http')) {
+    // 只要有有效链接 (http/https/data:/file://) 或内联 HTML 或声明了 extra['js'] / extra['html']，均渲染真实 WebView
+    final hasHtmlOrJs = (item.extra['html'] != null && item.extra['html'].toString().isNotEmpty) ||
+        (item.extra['js'] != null && item.extra['js'].toString().isNotEmpty);
+    if (rawUrl.isEmpty && !hasHtmlOrJs) {
       return buildMediaBannerPlaceholder(context, item, () {});
     }
 

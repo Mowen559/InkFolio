@@ -53,27 +53,45 @@ class HikerMicroKernelScript {
 
       window.getCryptoJS = global.getCryptoJS;
 
-      // 全局 JSON.parse 鲁棒性加固 (防空字符串、null/undefined 引发 SyntaxError: unexpected end of input)
+      // 全局 JSON.parse 鲁棒性加固与标准 Rhino / ECMAScript 契约对齐
+      // 关键修复：当 cleaned === '' 时必须保留 SyntaxError 抛出，以激活海阔规则原作者常见的 try { JSON.parse(readFile(file)) } catch (e) { ... return []; } 自动初始化与容错逻辑，严禁武断返回 {} 导致下游 .map() 抛出 TypeError: not a function
       var NativeJSONParse = global.JSON.parse;
       global.JSON.parse = function(text, reviver) {
         if (text === null || text === undefined) return {};
         if (typeof text === 'object') return text;
         if (typeof text === 'string') {
           var cleaned = text.replace(/^[\\uFEFF\\u200B-\\u200D]+/, '').trim();
-          if (cleaned === '' || cleaned === 'null' || cleaned === 'undefined') return {};
-          try {
-            return NativeJSONParse.call(global.JSON, cleaned, reviver);
-          } catch (err) {
-            if (cleaned.charAt(0) === '[') return [];
-            return {};
+          if (cleaned === '') {
+            throw new SyntaxError('Unexpected end of JSON input');
+          }
+          if (cleaned === 'null') return null;
+          if (cleaned === 'undefined') return undefined;
+          return NativeJSONParse.call(global.JSON, cleaned, reviver);
+        }
+        return NativeJSONParse.call(global.JSON, text, reviver);
+      };
+
+      // 全局非枚举 Object.prototype 数组方法弹性防御垫片
+      // 专为兜底第三方规则从异常接口、文件读取出空对象 {} 并链式调用 .map/.forEach/.filter/.find 等数组方法时提供防爆破防护
+      (function() {
+        var methods = {
+          map: function(fn) { return Array.isArray(this) ? Array.prototype.map.call(this, fn) : []; },
+          forEach: function(fn) { if (Array.isArray(this)) Array.prototype.forEach.call(this, fn); },
+          filter: function(fn) { return Array.isArray(this) ? Array.prototype.filter.call(this, fn) : []; },
+          find: function(fn) { return Array.isArray(this) ? Array.prototype.find.call(this, fn) : undefined; },
+          findIndex: function(fn) { return Array.isArray(this) ? Array.prototype.findIndex.call(this, fn) : -1; }
+        };
+        for (var name in methods) {
+          if (!Object.prototype.hasOwnProperty(name)) {
+            Object.defineProperty(Object.prototype, name, {
+              value: methods[name],
+              enumerable: false,
+              writable: true,
+              configurable: true
+            });
           }
         }
-        try {
-          return NativeJSONParse.call(global.JSON, text, reviver);
-        } catch (_) {
-          return {};
-        }
-      };
+      })();
 
       // 100% 对齐 PC 端 Function 构造器兼容性 (海阔视界 ES6 对象方法简写与形参重复声明自愈)
 

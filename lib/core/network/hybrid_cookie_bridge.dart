@@ -202,6 +202,9 @@ class HybridCookieBridge {
       if (uri.host.isNotEmpty && userAgent != null && userAgent.trim().isNotEmpty) {
         saveHostUa(uri.host, userAgent);
       }
+      if (Platform.isWindows) {
+        return getCookie(uri.host);
+      }
       final cookies = await CookieManager.instance().getCookies(url: WebUri.uri(uri));
       if (cookies.isEmpty) return '';
       final str = cookies.map((c) => '${c.name}=${c.value}').join('; ');
@@ -284,6 +287,11 @@ class HybridCookieBridge {
 
   /// 跨端双向回写原生 WebView CookieManager
   Future<void> _syncToPlatformCookieManager(String host, String cookieStr) async {
+    // 关键防御：Windows 平台 flutter_inappwebview_windows 插件在无活动 WebView 视窗时，
+    // 其底层 C++ getWebView() 返回 nullptr，调用 CallDevToolsProtocolMethod 触发 0xc0000005 内存段错误闪退。
+    // Windows 平台网络栈完全由 Dart CookieJar 与本地文件自治，杜绝向原生 CookieManager 发起空视窗调用。
+    if (Platform.isWindows) return;
+
     try {
       final scheme = host.startsWith('localhost') || host.startsWith('127.0.0.1') ? 'http' : 'https';
       final webUri = WebUri('$scheme://$host');

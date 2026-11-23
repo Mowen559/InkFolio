@@ -1,16 +1,14 @@
 import 'dart:async';
-import 'dart:collection';
-import 'dart:convert';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_staggered_grid_view/flutter_staggered_grid_view.dart';
 import '../../domain/models/rule.dart';
 import '../../domain/models/rule_item.dart';
-import '../../core/engine/hiker_isolate_runner.dart';
 import '../../core/router/hiker_action.dart';
 import '../../core/database/app_database.dart';
 import '../../core/device/device_profile.dart';
-import '../../core/network/http_client.dart';
 import '../components/col_type_resolver.dart';
+import '../components/tv_focusable_card.dart';
 import 'search/search_scope.dart';
 import 'search/search_engine_controller.dart';
 
@@ -45,7 +43,8 @@ class _SearchPageState extends State<SearchPage> {
   static const Object _searchTapGroupId = 'search_input_and_suggestions';
 
   final TextEditingController _searchController = TextEditingController();
-  final FocusNode _searchFocusNode = FocusNode();
+  late final FocusNode _searchFocusNode;
+  late final FocusNode _actionFocusNode;
   final SearchEngineController _engineController = SearchEngineController();
 
   void _cancelSearches() {
@@ -131,7 +130,10 @@ class _SearchPageState extends State<SearchPage> {
     }
     _loadHistoryAndRules();
     _searchController.addListener(_onSearchControllerChanged);
+    _searchFocusNode = FocusNode(onKeyEvent: _handleSearchInputKeyEvent);
+    _actionFocusNode = FocusNode(onKeyEvent: _handleActionKeyEvent);
     _searchFocusNode.addListener(_onSearchFocusChanged);
+    _actionFocusNode.addListener(_onSearchFocusChanged);
 
     if (_searchController.text.isNotEmpty) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -143,18 +145,87 @@ class _SearchPageState extends State<SearchPage> {
   void _onSearchFocusChanged() {
     if (!mounted) return;
     setState(() {});
-    if (!_searchFocusNode.hasFocus) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!mounted) return;
-        final route = ModalRoute.of(context);
-        if (route != null && !route.isCurrent) return;
-        if (FocusManager.instance.primaryFocus == null) {
-          if (DeviceProfile.isTv(context)) {
-            _searchFocusNode.requestFocus();
-          }
-        }
-      });
+  }
+
+  KeyEventResult _handleSearchInputKeyEvent(FocusNode node, KeyEvent event) {
+    if (event is! KeyDownEvent) return KeyEventResult.ignored;
+    final key = event.logicalKey;
+
+    // 1. 向下键：逃逸到下方列表，绝不锁死
+    if (key == LogicalKeyboardKey.arrowDown) {
+      final moved = node.focusInDirection(TraversalDirection.down);
+      if (!moved) {
+        FocusScope.of(context).nextFocus();
+      }
+      return KeyEventResult.handled;
     }
+
+    // 2. 向上键：逃逸到上方返回按钮
+    if (key == LogicalKeyboardKey.arrowUp) {
+      final moved = node.focusInDirection(TraversalDirection.up);
+      if (!moved) {
+        FocusScope.of(context).previousFocus();
+      }
+      return KeyEventResult.handled;
+    }
+
+    // 3. 向右键：当光标处于末尾或文本为空时，转移至右侧操作胶囊
+    if (key == LogicalKeyboardKey.arrowRight) {
+      final textLen = _searchController.text.length;
+      final sel = _searchController.selection;
+      if (textLen == 0 || (sel.isValid && sel.baseOffset >= textLen)) {
+        _actionFocusNode.requestFocus();
+        return KeyEventResult.handled;
+      }
+    }
+
+    // 4. Escape / TV 返回键：取消编辑态并失焦
+    if (key == LogicalKeyboardKey.escape) {
+      _searchFocusNode.unfocus();
+      return KeyEventResult.handled;
+    }
+
+    return KeyEventResult.ignored;
+  }
+
+  KeyEventResult _handleActionKeyEvent(FocusNode node, KeyEvent event) {
+    if (event is! KeyDownEvent) return KeyEventResult.ignored;
+    final key = event.logicalKey;
+
+    // 1. 向左键：返回至左侧输入框
+    if (key == LogicalKeyboardKey.arrowLeft) {
+      _searchFocusNode.requestFocus();
+      return KeyEventResult.handled;
+    }
+
+    // 2. 向下键：逃逸到下方列表
+    if (key == LogicalKeyboardKey.arrowDown) {
+      final moved = node.focusInDirection(TraversalDirection.down);
+      if (!moved) {
+        FocusScope.of(context).nextFocus();
+      }
+      return KeyEventResult.handled;
+    }
+
+    // 3. 向上键：逃逸到上方返回按钮
+    if (key == LogicalKeyboardKey.arrowUp) {
+      final moved = node.focusInDirection(TraversalDirection.up);
+      if (!moved) {
+        FocusScope.of(context).previousFocus();
+      }
+      return KeyEventResult.handled;
+    }
+
+    // 4. 确定键：执行搜索
+    if (key == LogicalKeyboardKey.enter ||
+        key == LogicalKeyboardKey.select ||
+        key == LogicalKeyboardKey.space ||
+        key == LogicalKeyboardKey.numpadEnter) {
+      _performSearch(_searchController.text);
+      return KeyEventResult.handled;
+    }
+
+    return KeyEventResult.ignored;
   }
 
   @override
@@ -165,7 +236,9 @@ class _SearchPageState extends State<SearchPage> {
     _searchController.removeListener(_onSearchControllerChanged);
     _searchController.dispose();
     _searchFocusNode.removeListener(_onSearchFocusChanged);
+    _actionFocusNode.removeListener(_onSearchFocusChanged);
     _searchFocusNode.dispose();
+    _actionFocusNode.dispose();
     super.dispose();
   }
 
@@ -532,6 +605,20 @@ class _SearchPageState extends State<SearchPage> {
     return Scaffold(
       appBar: AppBar(
         titleSpacing: 0,
+        leading: canPop
+            ? Padding(
+                padding: const EdgeInsets.all(6),
+                child: TvFocusable(
+                  borderRadius: BorderRadius.circular(20),
+                  scaleMultiplier: isTv ? 1.15 : 1.05,
+                  showFocusBorder: isTv,
+                  onTap: () => Navigator.of(context).pop(),
+                  child: const Center(
+                    child: Icon(Icons.arrow_back_ios_new_rounded, size: 18),
+                  ),
+                ),
+              )
+            : null,
         title: TapRegion(
           groupId: _searchTapGroupId,
           child: Container(
@@ -597,83 +684,90 @@ class _SearchPageState extends State<SearchPage> {
           ),
         ),
         actions: [
-          // 整合式搜索与范围切换组合胶囊 (解决三者挤压，点击搜索直接执行，点击展开图标呼出选择器)
+          // 整合式搜索与范围切换组合胶囊 (支持 TV 空间寻焦，遥控按键直达，绝不锁死)
           Padding(
             padding: const EdgeInsets.only(right: 12),
-            child: Container(
-              height: 36,
-              decoration: BoxDecoration(
-                color: theme.colorScheme.primary,
-                borderRadius: BorderRadius.circular(18),
-                boxShadow: [
-                  BoxShadow(
-                    color: theme.colorScheme.primary.withOpacity(0.22),
-                    blurRadius: 5,
-                    offset: const Offset(0, 1.5),
-                  ),
-                ],
-              ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  // 1. 搜索触发区：点击执行搜索
-                  InkWell(
-                    onTap: () => _performSearch(_searchController.text),
-                    borderRadius: const BorderRadius.horizontal(left: Radius.circular(18)),
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 11),
-                      child: Text(
-                        '搜索',
-                        style: TextStyle(
-                          fontSize: 13,
-                          fontWeight: FontWeight.bold,
-                          color: theme.colorScheme.onPrimary,
+            child: TvFocusable(
+              focusNode: _actionFocusNode,
+              onTap: () => _performSearch(_searchController.text),
+              borderRadius: BorderRadius.circular(18),
+              scaleMultiplier: 1.06,
+              showFocusBorder: isTv,
+              child: Container(
+                height: 36,
+                decoration: BoxDecoration(
+                  color: theme.colorScheme.primary,
+                  borderRadius: BorderRadius.circular(18),
+                  boxShadow: [
+                    BoxShadow(
+                      color: theme.colorScheme.primary.withOpacity(0.22),
+                      blurRadius: 5,
+                      offset: const Offset(0, 1.5),
+                    ),
+                  ],
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    // 1. 搜索触发区：点击执行搜索
+                    InkWell(
+                      onTap: () => _performSearch(_searchController.text),
+                      borderRadius: const BorderRadius.horizontal(left: Radius.circular(18)),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 11),
+                        child: Text(
+                          '搜索',
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.bold,
+                            color: theme.colorScheme.onPrimary,
+                          ),
                         ),
                       ),
                     ),
-                  ),
 
-                  // 优雅细分割线
-                  Container(
-                    width: 1,
-                    height: 16,
-                    color: theme.colorScheme.onPrimary.withOpacity(0.28),
-                  ),
+                    // 优雅细分割线
+                    Container(
+                      width: 1,
+                      height: 16,
+                      color: theme.colorScheme.onPrimary.withOpacity(0.28),
+                    ),
 
-                  // 2. 展开切换范围弹窗区：展示当前范围并触发选择弹窗
-                  InkWell(
-                    onTap: _showScopeSelectorDialog,
-                    borderRadius: const BorderRadius.horizontal(right: Radius.circular(18)),
-                    child: Padding(
-                      padding: const EdgeInsets.fromLTRB(7, 0, 8, 0),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(
-                            _currentScope.icon,
-                            size: 13,
-                            color: theme.colorScheme.onPrimary.withOpacity(0.9),
-                          ),
-                          const SizedBox(width: 3),
-                          Text(
-                            _currentScope.shortLabel,
-                            style: TextStyle(
-                              fontSize: 11.5,
-                              fontWeight: FontWeight.w600,
+                    // 2. 展开切换范围弹窗区：展示当前范围并触发选择弹窗
+                    InkWell(
+                      onTap: _showScopeSelectorDialog,
+                      borderRadius: const BorderRadius.horizontal(right: Radius.circular(18)),
+                      child: Padding(
+                        padding: const EdgeInsets.fromLTRB(7, 0, 8, 0),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              _currentScope.icon,
+                              size: 13,
+                              color: theme.colorScheme.onPrimary.withOpacity(0.9),
+                            ),
+                            const SizedBox(width: 3),
+                            Text(
+                              _currentScope.shortLabel,
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w600,
+                                color: theme.colorScheme.onPrimary,
+                              ),
+                            ),
+                            const SizedBox(width: 1),
+                            Icon(
+                              Icons.arrow_drop_down_rounded,
+                              size: 18,
                               color: theme.colorScheme.onPrimary,
                             ),
-                          ),
-                          const SizedBox(width: 1),
-                          Icon(
-                            Icons.arrow_drop_down_rounded,
-                            size: 18,
-                            color: theme.colorScheme.onPrimary,
-                          ),
-                        ],
+                          ],
+                        ),
                       ),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
             ),
           ),

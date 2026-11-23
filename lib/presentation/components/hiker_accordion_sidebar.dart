@@ -57,9 +57,11 @@ class _HikerAccordionSidebarState extends State<HikerAccordionSidebar> {
     final grp = (rule.group ?? '').trim();
     if (grp.isNotEmpty && grp != '默认' && grp != '未分类') {
       if (grp == '影视' || grp == '视频') return '影视';
+      if (grp == '音乐') return '音乐';
       if (grp == '小说' || grp == '阅读') return '小说';
       if (grp == '漫画' || grp == '动漫') return '漫画';
       if (grp == '听书' || grp == '音频') return '听书';
+      if (grp == '模板') return '模板';
       if (grp == '工具') return '工具';
       return grp;
     }
@@ -70,6 +72,9 @@ class _HikerAccordionSidebarState extends State<HikerAccordionSidebar> {
     if (type.contains('video') || title.contains('影') || title.contains('视') || title.contains('看') || title.contains('剧')) {
       return '影视';
     }
+    if (type.contains('music') || title.contains('音乐') || title.contains('歌曲') || title.contains('歌词') || title.contains('fm') || title.contains('酷狗') || title.contains('网易云') || title.contains('酷我') || title.contains('咪咕') || title.contains('qq音乐')) {
+      return '音乐';
+    }
     if (type.contains('novel') || type.contains('book') || title.contains('小说') || title.contains('读') || title.contains('书')) {
       return '小说';
     }
@@ -78,6 +83,9 @@ class _HikerAccordionSidebarState extends State<HikerAccordionSidebar> {
     }
     if (type.contains('audio') || title.contains('音') || title.contains('听书') || title.contains('电台')) {
       return '听书';
+    }
+    if (type.contains('template') || title.contains('模板') || title.contains('template') || title.contains('接口')) {
+      return '模板';
     }
     if (type.contains('tool') || title.contains('工具') || title.contains('盒') || title.contains('仓库') || title.contains('盘')) {
       return '工具';
@@ -112,11 +120,25 @@ class _HikerAccordionSidebarState extends State<HikerAccordionSidebar> {
       return true;
     }).toList();
 
-    // 2. 按分组聚合
-    final Map<String, List<HikerRule>> grouped = {};
+    // 2. 按分组聚合并确保内置分组绝对排在最前边
+    final Map<String, List<HikerRule>> rawGrouped = {};
     for (final r in filteredRules) {
       final grp = _resolveGroupName(r);
-      grouped.putIfAbsent(grp, () => []).add(r);
+      rawGrouped.putIfAbsent(grp, () => []).add(r);
+    }
+
+    final Map<String, List<HikerRule>> grouped = {};
+    for (final std in ['影视', '音乐', '小说', '漫画', '听书', '模板', '工具']) {
+      if (rawGrouped.containsKey(std)) {
+        grouped[std] = rawGrouped.remove(std)!;
+      }
+    }
+    final remainingGroupKeys = rawGrouped.keys.where((k) => k != '未分组').toList()..sort();
+    for (final k in remainingGroupKeys) {
+      grouped[k] = rawGrouped.remove(k)!;
+    }
+    if (rawGrouped.containsKey('未分组')) {
+      grouped['未分组'] = rawGrouped.remove('未分组')!;
     }
 
     // 确保当前选中小程序所在的分组不被自动折叠
@@ -207,7 +229,7 @@ class _HikerAccordionSidebarState extends State<HikerAccordionSidebar> {
             ),
           ),
 
-          // B. 类别横向筛选胶囊栏 (支持标准硬性分组与自定义分组)
+          // B. 类别横向筛选胶囊栏 (支持标准硬性分组与自定义分组，内置分组绝对排在最前边)
           SizedBox(
             height: 34,
             child: ListView(
@@ -215,11 +237,11 @@ class _HikerAccordionSidebarState extends State<HikerAccordionSidebar> {
               padding: const EdgeInsets.symmetric(horizontal: 14),
               children: [
                 _buildCategoryPill('全部', widget.rules.length),
-                for (final std in ['影视', '小说', '漫画', '听书', '工具'])
+                for (final std in ['影视', '音乐', '小说', '漫画', '听书', '模板', '工具'])
                   if ((catCounts[std] ?? 0) > 0)
                     _buildCategoryPill(std, catCounts[std]!),
                 for (final entry in catCounts.entries)
-                  if (!['影视', '小说', '漫画', '听书', '工具', '未分组'].contains(entry.key) && entry.value > 0)
+                  if (!['影视', '音乐', '小说', '漫画', '听书', '模板', '工具', '未分组'].contains(entry.key) && entry.value > 0)
                     _buildCategoryPill(entry.key, entry.value),
                 if ((catCounts['未分组'] ?? 0) > 0)
                   _buildCategoryPill('未分组', catCounts['未分组']!),

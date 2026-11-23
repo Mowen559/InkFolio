@@ -259,14 +259,33 @@ class ActionScriptHandler {
       effectiveInput = '';
     }
 
+    // 🌟 核心对齐：对于 @lazyRule / @rule 脚本求值，条目沙箱 MY_URL 必须优先指向该条目自身 baseUrl
+    final String rawBaseUrl = (action.baseUrl.isNotEmpty &&
+            action.baseUrl != 'hiker://empty' &&
+            !action.baseUrl.startsWith('select://') &&
+            !action.baseUrl.startsWith('input://') &&
+            !action.baseUrl.startsWith('confirm://'))
+        ? action.baseUrl
+        : currentUrl;
+
+    // 剥离 # 锚点（确保 MY_URL 是纯净的网络资源 URL）
+    String cleanCurrentUrl = rawBaseUrl;
+    if (cleanCurrentUrl.contains('#') && !cleanCurrentUrl.contains('#/')) {
+      cleanCurrentUrl = cleanCurrentUrl.split('#')[0].trim();
+    }
+
+    // 🌟 核心隔离：若当前执行条目的目标 URL 与父页面 URL 不同，
+    // 严禁透传父页面的预取 HTML（currentHtml），防止条目 fetch(MY_URL) 误拿父页面的分类/列表 HTML 导致属性未定义崩溃
+    final String? effectiveHtml = (cleanCurrentUrl != currentUrl) ? null : currentHtml;
+
     await executeScriptAndDispatch(
       context: context,
       code: action.executionCode,
       inputVal: effectiveInput,
       rule: rule,
       item: item,
-      currentUrl: currentUrl,
-      currentHtml: currentHtml,
+      currentUrl: cleanCurrentUrl,
+      currentHtml: effectiveHtml,
       dispatchClick: dispatchClick,
       extractPageParams: extractPageParams,
       onVarChanged: onVarChanged,
@@ -417,9 +436,15 @@ class ActionScriptHandler {
                 final actionScript = '''(() => {
                   var input = ${jsonEncode(selected.value)};
                   var MY_INDEX = ${selected.index};
-                  return (function() {
-                    $callbackJs
-                  })();
+                  try {
+                    return (function() {
+                      return ($callbackJs);
+                    })();
+                  } catch (_) {
+                    return (function() {
+                      $callbackJs
+                    })();
+                  }
                 })()''';
                 await engine.executeCode('js:$actionScript', fromAction: true);
                 if (context.mounted) {
@@ -502,7 +527,9 @@ class ActionScriptHandler {
                         targetTitle == targetUrl ||
                         targetTitle.startsWith(RegExp(r'^(?:[\[{]|\w+://)')))
                 ? firstItem.copyWith(
-                    title: item.title, img: firstItem.img ?? item.img)
+                    title: item.title.isNotEmpty ? item.title : (targetTitle.isNotEmpty ? targetTitle : '播放'),
+                    img: firstItem.img ?? item.img,
+                  )
                 : firstItem;
             if (context.mounted) {
               await dispatchClick(
@@ -585,8 +612,9 @@ class ActionScriptHandler {
 
       await Future.delayed(const Duration(milliseconds: 80));
       onRefresh();
-    } catch (e) {
+    } catch (e, st) {
       closeLoading();
+      debugPrint('[ActionScriptHandler] 脚本执行异常: $e\n$st');
       if (context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text('脚本执行异常: $e')),

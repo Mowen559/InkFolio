@@ -52,8 +52,9 @@ class EngineRuleLookupBridge {
     required HikerRule currentRule,
     required List<Map<String, String>> parsedPageList,
     required String? ruleFilesDirectory,
+    bool toHex = false,
   }) {
-    if (!rawUrl.startsWith('hiker://')) return null;
+    if (!rawUrl.startsWith('hiker://') && !rawUrl.startsWith('file://')) return null;
     if (rawUrl == 'hiker://empty') return '';
 
     if (rawUrl.startsWith('hiker://page/')) {
@@ -107,13 +108,16 @@ class EngineRuleLookupBridge {
       return '';
     }
 
-    if (rawUrl.startsWith('hiker://files/')) {
-      final target = EngineFileSystemBridge.resolveHikerFile(
+    if (rawUrl.startsWith('hiker://files/') || rawUrl.startsWith('file://')) {
+      final target = EngineFileSystemBridge.resolveReadableHikerFile(
         rawUrl,
         ruleFilesDirectory: ruleFilesDirectory,
       );
       if (target != null && target.existsSync()) {
         try {
+          if (toHex) {
+            return target.readAsBytesSync().map((b) => b.toRadixString(16).padLeft(2, '0')).join();
+          }
           return target.readAsStringSync();
         } catch (_) {}
       }

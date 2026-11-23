@@ -501,10 +501,15 @@ class RuleImportService {
       }
 
       if (motherRule == null) {
-        return RuleImportResult(
-          success: false,
-          message: '此接口依赖母体小程序「$targetRule」，请先在规则管理中导入「$targetRule」母体小程序后再导入此接口。',
-        );
+        if (targetRule.contains('聚阅')) {
+          motherRule = _createJuyueTemplateHostRule();
+          await AppDatabase.instance.insertOrUpdateRule(motherRule);
+        } else {
+          return RuleImportResult(
+            success: false,
+            message: '此接口依赖母体小程序「$targetRule」，请先在规则管理中导入「$targetRule」母体小程序后再导入此接口。',
+          );
+        }
       }
 
       // 4. 执行母体入库逻辑 (双轨机制：云盘君简专属直通快速入库 + 通用母体沙箱执行)
@@ -753,6 +758,7 @@ class RuleImportService {
       }
 
       int newCount = 0;
+      int standaloneCount = 0;
       for (final rawItem in items) {
         if (rawItem is! Map) continue;
         final item = Map<String, dynamic>.from(rawItem);
@@ -763,16 +769,58 @@ class RuleImportService {
           item['id'] = '${DateTime.now().millisecondsSinceEpoch}_$newCount';
         }
 
-        // 写入每个接口的扩展代码文件
-        if (item['extstr'] != null && item['url'] != null) {
+        // 写入每个接口的扩展代码文件（支持 extstr / parse / erparse / content / code）
+        final codeContent = item['extstr']?.toString() ??
+            item['parse']?.toString() ??
+            item['erparse']?.toString() ??
+            item['content']?.toString() ??
+            item['code']?.toString();
+
+        if (codeContent != null && codeContent.trim().isNotEmpty) {
+          // 自动通过通用模板将子源解耦为独立规则并归入「聚阅」分组
+          final rawName = item['name'].toString().trim();
+          final subType = item['type']?.toString().trim() ?? '影视';
+          final isNovel = subType == '小说';
+          final standaloneTitle = '聚阅 · $rawName';
+          final standaloneRule = HikerRule(
+            id: HikerRule.generateStableId(standaloneTitle),
+            title: standaloneTitle,
+            author: item['author']?.toString() ?? '聚阅模板',
+            version: item['version']?.toString() ?? '1.0.0',
+            group: '聚阅',
+            url: item['host']?.toString() ?? 'hiker://empty',
+            colType: isNovel ? 'text_2' : 'movie_3',
+            type: subType,
+            className: subType,
+            searchUrl: 'hiker://empty?s=**',
+            findRule: _buildJuyueTemplatedFindRule(codeContent),
+            searchFind: _buildJuyueTemplatedSearchRule(codeContent),
+            detailFindRule: _buildJuyueTemplatedDetailRule(codeContent, subType),
+            sourceJson: jsonEncode({
+              'name': rawName,
+              'type': subType,
+              'host': item['host']?.toString() ?? '',
+              'extstr': codeContent,
+            }),
+          );
+          await AppDatabase.instance.insertOrUpdateRule(standaloneRule);
+          standaloneCount++;
+
+          if (item['url'] == null || item['url'].toString().trim().isEmpty) {
+            item['url'] = 'hiker://files/rules/Src/Juyue/jiekou/${item['id']}.txt';
+          }
           try {
             final extFile = EngineFileSystemBridge.resolveHikerFile(item['url'].toString());
             if (extFile != null) {
               extFile.parent.createSync(recursive: true);
-              extFile.writeAsStringSync(item['extstr'].toString());
+              extFile.writeAsStringSync(codeContent);
             }
           } catch (_) {}
           item.remove('extstr');
+          item.remove('parse');
+          item.remove('erparse');
+          item.remove('content');
+          item.remove('code');
         }
         item.remove('oldid');
         item.remove('oldversion');
@@ -794,11 +842,23 @@ class RuleImportService {
         jkFile.writeAsStringSync(newJkContent);
       }
 
+      // 双轨同构落盘：同时镜像同步至聚阅√ 存储目录 (Src/Ju/jiekou.json) 保证互通
+      try {
+        final juFile = EngineFileSystemBridge.resolveHikerFile('hiker://files/rules/Src/Ju/jiekou.json');
+        if (juFile != null) {
+          juFile.parent.createSync(recursive: true);
+          juFile.writeAsStringSync(newJkContent);
+        }
+      } catch (_) {}
+
       // 双轨落盘：同步至 SQLite 变量与 storage0 保证切源与书架即时识别
-      for (final ruleTitle in [motherRule.title, '聚阅']) {
+      for (final ruleTitle in [motherRule.title, '聚阅', '聚阅√']) {
         await AppDatabase.instance.putVar('$ruleTitle@hiker://files/rules/Src/Juyue/jiekou.json', newJkContent);
+        await AppDatabase.instance.putVar('$ruleTitle@hiker://files/rules/Src/Ju/jiekou.json', newJkContent);
         await AppDatabase.instance.putVar('storage0:my:$ruleTitle:jkdatalist', newJkContent);
         await AppDatabase.instance.putVar('my:$ruleTitle:切源时间', DateTime.now().millisecondsSinceEpoch.toString());
+        // 顺带清理可能残留的搜索黑名单与搜索标记，让新导入或修复后的源立即解禁生效
+        await AppDatabase.instance.deleteVar('storage0:my:$ruleTitle:SrcJu_nosousuolist');
       }
 
       // 6. 自动激活导入的第一个有效站源为主页源
@@ -830,7 +890,17 @@ class RuleImportService {
             cfgFile.parent.createSync(recursive: true);
             cfgFile.writeAsStringSync(cfgContent);
           }
-          await AppDatabase.instance.putVar('${motherRule.title}@hiker://files/rules/Src/Juyue/config.json', cfgContent);
+          try {
+            final juCfgFile = EngineFileSystemBridge.resolveHikerFile('hiker://files/rules/Src/Ju/config.json');
+            if (juCfgFile != null) {
+              juCfgFile.parent.createSync(recursive: true);
+              juCfgFile.writeAsStringSync(cfgContent);
+            }
+          } catch (_) {}
+          for (final ruleTitle in [motherRule.title, '聚阅', '聚阅√']) {
+            await AppDatabase.instance.putVar('$ruleTitle@hiker://files/rules/Src/Juyue/config.json', cfgContent);
+            await AppDatabase.instance.putVar('$ruleTitle@hiker://files/rules/Src/Ju/config.json', cfgContent);
+          }
         }
       } catch (cfgErr) {
         debugPrint('[RuleImportService] 聚阅主配置更新 notice: $cfgErr');
@@ -839,11 +909,174 @@ class RuleImportService {
       return RuleImportResult(
         success: true,
         rules: [motherRule],
-        message: '成功导入「$title」到母体「${motherRule.title}」！共入库 ${items.length} 条站源，已自动完成主源激活！',
+        message: standaloneCount > 0
+            ? '已通过聚阅模板解耦生成 $standaloneCount 个独立小程序！已归入「聚阅」分组。'
+            : '成功导入「$title」到母体「${motherRule.title}」！共入库 ${items.length} 条站源。',
       );
     } catch (e) {
       debugPrint('[RuleImportService] 聚阅直通入库异常: $e');
       return null;
     }
   }
+
+  static const String _juyueCommonShims = '''
+(function(g) {
+  g.rc = g.rc || function(u, h) { return typeof fetchCache === 'function' ? fetchCache(u, h || 24) : ''; };
+  g.dtfl = g.dtfl || function() { return '/* dtfl */'; };
+  g.urla = g.urla || function(p, h) { return !p || /^https?:\\/\\//i.test(p) ? p : (h ? h.replace(/\\/+\$/, '') + '/' + p.replace(/^\\/+/, '') : p); };
+  g.color = g.color || function(t, c) { return '<font color="' + (c || '#59D2FA') + '">' + (t || '') + '</font>'; };
+  g.smallR = g.smallR || function(t, c) { return '<small><font color="' + (c || '#999999') + '">' + (t || '') + '</font></small>'; };
+  g.ss = g.ss || function(t, c) { return g.color(t, c); };
+  g.dynamicClass = g.dynamicClass || function() {
+    var c = { 开启折叠: () => c, 源名称: () => c, 页码: () => c, 界面: () => c, 源码: () => c, 状态: () => c, 创建动态分类: () => c };
+    return c;
+  };
+})(globalThis);
+''';
+
+  static String _buildJuyueBootstrap(String code) {
+    return '''
+$_juyueCommonShims
+function _resolveJuSource() {
+  if (globalThis._juSourceInstance) return globalThis._juSourceInstance;
+  var p = {}; var ep = {};
+  try {
+    var res = (new Function('var parse = null; var erparse = null;\\n' + ${jsonEncode(code)} + '\\nreturn { parse: (typeof parse !== "undefined" ? parse : null), erparse: (typeof erparse !== "undefined" ? erparse : null) };'))();
+    if (res && res.parse) p = res.parse;
+    if (res && res.erparse) ep = res.erparse;
+  } catch (_) {
+    try { eval(${jsonEncode(code)}); if (typeof parse !== 'undefined' && parse) p = parse; } catch (e) {}
+  }
+  globalThis._juSourceInstance = Object.assign({}, p, ep);
+  return globalThis._juSourceInstance;
+}
+''';
+  }
+
+  static String _buildJuyueTemplatedFindRule(String code) {
+    return '''js:
+${_buildJuyueBootstrap(code)}
+var s = _resolveJuSource();
+var d = [];
+if (typeof s['主页'] === 'function') {
+  d = s['主页']() || [];
+} else if (typeof s.home === 'function') {
+  d = s.home() || [];
+}
+setResult(d);
+''';
+  }
+
+  static String _buildJuyueTemplatedSearchRule(String code) {
+    return '''js:
+${_buildJuyueBootstrap(code)}
+var s = _resolveJuSource();
+var kw = (typeof KEYWORD !== 'undefined') ? KEYWORD : ((typeof MY_KEYWORD !== 'undefined') ? MY_KEYWORD : '');
+var page = (typeof MY_PAGE !== 'undefined') ? MY_PAGE : 1;
+globalThis.name = kw; globalThis.page = page; globalThis.KEYWORD = kw; globalThis.MY_PAGE = page;
+var d = [];
+if (typeof s['搜索'] === 'function') {
+  d = s['搜索'](kw, page) || [];
+} else if (typeof s.search === 'function') {
+  d = s.search(kw, page) || [];
+}
+setResult(d);
+''';
+  }
+
+  static String _buildJuyueTemplatedDetailRule(String code, String subType) {
+    return '''js:
+${_buildJuyueBootstrap(code)}
+var s = _resolveJuSource();
+var surl = (typeof MY_URL !== 'undefined') ? MY_URL : '';
+globalThis.surl = surl; globalThis.url = surl; globalThis.MY_URL = surl;
+var res = (typeof s['二级'] === 'function') ? s['二级'](surl) : (typeof s.detail === 'function' ? s.detail(surl) : null);
+if (!res) {
+  setResult([]);
+} else if (Array.isArray(res)) {
+  setResult(res);
+} else {
+  var d = [];
+  var title = res.detail1 || (typeof MY_PARAMS !== 'undefined' ? MY_PARAMS.title : '') || MY_RULE.title;
+  var cover = res.img || (typeof MY_PARAMS !== 'undefined' ? MY_PARAMS.img : '') || '';
+  var desc = res.detail2 || res.desc || '';
+  d.push({ title: title, desc: desc, pic_url: cover, url: cover || 'hiker://empty', col_type: 'pic_1_card' });
+  var isNovel = '$subType' === '小说' || res.type === '小说';
+  var lines = res.line || ['播放列表'];
+  var rawLists = Array.isArray(res.list) ? (Array.isArray(res.list[0]) ? res.list : [res.list]) : [];
+  rawLists.forEach(function(list, idx) {
+    if (lines[idx]) d.push({ title: lines[idx], col_type: 'text_1' });
+    (list || []).forEach(function(ep) {
+      var itemUrl = ep.url;
+      if (isNovel) {
+        itemUrl = itemUrl + '#readTheme#';
+      } else if (!itemUrl.includes('@lazyRule=')) {
+        itemUrl = itemUrl + '@lazyRule=' + \$.toString(function(input) {
+          globalThis.input = input; globalThis.url = input;
+          var src = _resolveJuSource();
+          return (typeof src['解析'] === 'function') ? src['解析'](input) : input;
+        });
+      }
+      d.push({ title: ep.title, url: itemUrl, col_type: isNovel ? 'text_2' : 'text_3' });
+    });
+  });
+  setResult(d);
+}
+''';
+  }
+
+  static HikerRule _createJuyueTemplateHostRule() {
+    return HikerRule(
+      id: HikerRule.generateStableId('聚阅'),
+      title: '聚阅',
+      author: 'DeepCloud',
+      version: '20261123',
+      group: '聚阅',
+      url: 'hiker://empty',
+      colType: 'text_1',
+      findRule: '''js:(function(){
+        var d = [];
+        d.push({
+          title: '““””<b><font color="#13B66A">聚阅 · 规则模板中枢</font></b>',
+          desc: '海阔视界聚阅子源解耦与模板运行容器',
+          col_type: 'text_center_1',
+          url: 'hiker://empty'
+        });
+        d.push({
+          title: '💡 使用说明',
+          desc: '复制任意聚阅口令，在主界面点击导入，系统将自动批量解耦为独立小程序并归入【聚阅】分组。',
+          col_type: 'text_1',
+          url: 'hiker://empty'
+        });
+        d.push({
+          title: '✨ 原生分组',
+          desc: '无需在此套娃看片，请返回主界面点击顶部【聚阅】分组，直接使用各个独立小程序！',
+          col_type: 'text_1',
+          url: 'hiker://empty'
+        });
+        setResult(d);
+      })()''',
+      searchUrl: 'hiker://empty?s=**',
+      searchFind: '''js:setResult([{ title: '请在外部【聚阅】分组直接使用系统聚搜', col_type: 'text_1' }]);''',
+      pages: jsonEncode([
+        {
+          'name': 'import',
+          'path': 'import',
+          'rule': "js:(function(){ return 'toast://请直接在软件主界面粘贴口令，系统将自动批量解耦！'; })();"
+        }
+      ]),
+    );
+  }
+
+  @visibleForTesting
+  static HikerRule createJuyueTemplateHostRuleForTest() => _createJuyueTemplateHostRule();
+
+  @visibleForTesting
+  static String buildJuyueTemplatedFindRuleForTest(String code) => _buildJuyueTemplatedFindRule(code);
+
+  @visibleForTesting
+  static String buildJuyueTemplatedSearchRuleForTest(String code) => _buildJuyueTemplatedSearchRule(code);
+
+  @visibleForTesting
+  static String buildJuyueTemplatedDetailRuleForTest(String code, String subType) => _buildJuyueTemplatedDetailRule(code, subType);
 }

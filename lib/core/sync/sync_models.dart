@@ -10,7 +10,7 @@ class WebDavConfig {
     this.url = '',
     this.username = '',
     this.password = '',
-    this.remoteDir = '/hiker',
+    this.remoteDir = '/deepcloud',
     this.autoSyncOnStartup = false,
   });
 
@@ -26,7 +26,9 @@ class WebDavConfig {
         url: map['url'] ?? '',
         username: map['username'] ?? '',
         password: map['password'] ?? '',
-        remoteDir: map['remoteDir'] ?? '/hiker',
+        remoteDir: (map['remoteDir'] == null || map['remoteDir'] == '/hiker')
+            ? '/deepcloud'
+            : map['remoteDir'],
         autoSyncOnStartup: map['autoSyncOnStartup'] == true,
       );
 }
@@ -49,3 +51,21 @@ class SyncResult {
     DateTime? syncTime,
   }) : syncTime = syncTime ?? DateTime.now();
 }
+
+/// WebDAV 连通性测试详细报告
+class WebDavConnectionResult {
+  final bool success;
+  final String message;
+  final int? statusCode;
+  final int? latencyMs;
+  final bool dirExists;
+
+  const WebDavConnectionResult({
+    required this.success,
+    required this.message,
+    this.statusCode,
+    this.latencyMs,
+    this.dirExists = false,
+  });
+}
+

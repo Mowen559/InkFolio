@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../../domain/models/rule.dart';
 import '../../presentation/pages/audio_stage_page.dart';
 import '../player/audio_service.dart';
+import '../player/models/audio_metadata_cleaner.dart';
 import 'hiker_action_parser.dart';
 
 class HikerMediaRouter {
@@ -29,8 +30,8 @@ class HikerMediaRouter {
         context,
         AudioTrack(
           id: media.url,
-          title: title,
-          artist: ruleTitle ?? '音频',
+          title: AudioMetadataCleaner.cleanTitle(title, fallbackTitle: ruleTitle),
+          artist: AudioMetadataCleaner.cleanArtist(ruleTitle, fallbackArtist: '音频'),
           url: media.url,
           coverUrl: coverUrl,
           ruleTitle: ruleTitle,

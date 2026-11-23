@@ -30,6 +30,32 @@ class DanmakuItem {
       text: text,
     );
   }
+
+  /// 解析海阔 / B站标准 XML 弹幕格式
+  /// 格式如: `<d p="12.345,1,25,16777215,...">弹幕内容</d>`
+  static List<DanmakuItem> parseXmlDanmaku(String xmlText) {
+    if (xmlText.isEmpty || !xmlText.contains('<d')) return const [];
+    final items = <DanmakuItem>[];
+    final pattern = RegExp(r'<d\s+p="([^"]+)">([^<]*)</d>', caseSensitive: false);
+    for (final match in pattern.allMatches(xmlText)) {
+      final pStr = match.group(1);
+      final text = match.group(2)?.trim() ?? '';
+      if (pStr == null || text.isEmpty) continue;
+
+      final parts = pStr.split(',');
+      final time = parts.isNotEmpty ? (double.tryParse(parts[0]) ?? 0.0) : 0.0;
+      final mode = parts.length > 1 ? (int.tryParse(parts[1]) ?? 1) : 1;
+      final colorVal = parts.length > 3 ? (int.tryParse(parts[3]) ?? 0xFFFFFF) : 0xFFFFFF;
+
+      items.add(DanmakuItem(
+        time: time,
+        mode: mode,
+        color: Color(0xFF000000 | colorVal),
+        text: text,
+      ));
+    }
+    return items;
+  }
 }
 
 /// 弹弹play (DDP) 弹幕双擎网关与免鉴权镜像调度中枢

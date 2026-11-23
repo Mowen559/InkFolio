@@ -11,6 +11,7 @@ import 'models/music_track.dart';
 import 'models/lyric_line.dart';
 import 'models/lrc_parser.dart';
 import 'models/audio_metadata_cleaner.dart';
+import 'lyric_plugin_provider.dart';
 
 export 'models/music_track.dart';
 export 'models/lyric_line.dart';
@@ -242,9 +243,23 @@ class AudioService extends ChangeNotifier {
     setLyric(trimmed, sourceLabel: '源站歌词');
   }
 
-  /// 在线多源歌词静默匹配兜底 (对齐 Electron，零鉴权、断网静默忽略)
+  /// 多源歌词检索流水线：Priority 2 (本地歌词插件如《歌词适配》) -> Priority 3 (Lrclib 公共 API)
   Future<void> _fetchOnlineLyricFallback(String title, String artist) async {
     if (title.isEmpty || title == '未知音频') return;
+
+    // 1. 优先尝试本地已安装的歌词插件规则 (如《歌词适配》等)
+    try {
+      final pluginRes = await LyricPluginProvider.instance.matchLyric(
+        title: title,
+        artist: artist,
+      );
+      if (pluginRes != null && pluginRes.content.isNotEmpty) {
+        setLyric(pluginRes.content, sourceLabel: pluginRes.sourceLabel);
+        return;
+      }
+    } catch (_) {}
+
+    // 2. 插件未命中或未安装时，静默使用开放 API (lrclib) 兜底
     try {
       final client = HttpClient();
       client.connectionTimeout = const Duration(seconds: 3);

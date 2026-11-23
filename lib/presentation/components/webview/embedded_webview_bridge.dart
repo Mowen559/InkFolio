@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
@@ -327,7 +328,7 @@ class EmbeddedWebviewBridge {
   }) async {
     try {
       final targetUri = uri ?? await controller.getUrl();
-      if (targetUri == null || targetUri.host.isEmpty) return false;
+      if (targetUri == null || targetUri.host.isEmpty || Platform.isWindows) return false;
 
       final cookies = await CookieManager.instance().getCookies(url: targetUri);
       final cookieStr = cookies.map((c) => '${c.name}=${c.value}').join('; ').trim();

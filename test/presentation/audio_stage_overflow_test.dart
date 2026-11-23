@@ -43,5 +43,66 @@ void main() {
     );
 
     await tester.pumpAndSettle();
+
+    // 严苛断言 1：界面上绝对不能残留任何原始 HTML 标签或引导动作词
+    expect(find.textContaining('<small>'), findsNothing);
+    expect(find.textContaining('<b>'), findsNothing);
+    expect(find.textContaining('<font'), findsNothing);
+    expect(find.textContaining('▶ 点击播放'), findsNothing);
+
+    // 严苛断言 2：界面上绝对不能再存在“歌词微调”按钮
+    expect(find.textContaining('歌词微调'), findsNothing);
+  });
+
+  testWidgets('多分辨率与极端小窗口下的 AudioStagePage 弹性无溢出渲染', (tester) async {
+    final testSizes = [
+      const Size(720, 480), // isWide 临界点
+      const Size(800, 600), // 小型桌面窗口
+      const Size(1366, 768), // 常见笔记本
+      const Size(390, 844), // iPhone 紧凑竖屏
+      const Size(844, 390), // 手机横屏模式
+    ];
+
+    final audio = AudioService();
+    audio.setLyric('[00:00.00]测试歌词第一行\n[00:05.00]测试歌词第二行');
+    await audio.playTrack(const AudioTrack(
+      id: 'test_track_2',
+      title: '"""""<small><b><font color="#FFFFFF">▶ 点击播放</font></b></small> 晴天 - 周杰伦',
+      artist: '周杰伦',
+      url: 'https://example.com/audio2.mp3',
+    ));
+
+    final rootKey = GlobalKey<NavigatorState>();
+
+    for (final size in testSizes) {
+      tester.view.physicalSize = size;
+      tester.view.devicePixelRatio = 1.0;
+
+      await tester.pumpWidget(
+        MaterialApp(
+          navigatorKey: rootKey,
+          builder: (context, child) => DeviceSimulatorWrapper(
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                child ?? const SizedBox.shrink(),
+                GlobalFloatingAudioOverlay(navigatorKey: rootKey),
+              ],
+            ),
+          ),
+          home: const AudioStagePage(),
+        ),
+      );
+
+      await tester.pumpAndSettle();
+
+      // 无论何种分辨率下，均不得产生 RenderFlex 溢出异常
+      expect(tester.takeException(), isNull);
+      expect(find.textContaining('<small>'), findsNothing);
+      expect(find.textContaining('歌词微调'), findsNothing);
+    }
+
+    tester.view.resetPhysicalSize();
+    tester.view.resetDevicePixelRatio();
   });
 }

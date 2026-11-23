@@ -247,7 +247,7 @@ class _DeepCloudTitleBarState extends State<DeepCloudTitleBar> {
     );
   }
 
-  /// 构建返回上一级操作按钮 (支持 TV 遥控器焦点与触控)
+  /// 构建返回上一级操作按钮 (全端统一支持 TV 遥控器与键盘焦点、触控)
   Widget _buildBackButton(BuildContext context, bool isTv, bool isCompact, [bool onHero = false]) {
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
@@ -275,25 +275,14 @@ class _DeepCloudTitleBarState extends State<DeepCloudTitleBar> {
       ),
     );
 
-    if (isTv) {
-      return TvFocusable(
-        onTap: widget.onBackTap,
-        borderRadius: BorderRadius.circular(8),
-        scaleMultiplier: 1.15,
-        child: btn,
-      );
-    }
-
     return Tooltip(
       message: '返回上一级',
-      child: Material(
-        color: Colors.transparent,
+      child: TvFocusable(
+        onTap: widget.onBackTap,
         borderRadius: BorderRadius.circular(8),
-        child: InkWell(
-          borderRadius: BorderRadius.circular(8),
-          onTap: widget.onBackTap,
-          child: btn,
-        ),
+        scaleMultiplier: isTv ? 1.15 : 1.05,
+        showFocusBorder: true,
+        child: btn,
       ),
     );
   }
@@ -347,25 +336,14 @@ class _DeepCloudTitleBarState extends State<DeepCloudTitleBar> {
 
     final tapHandler = widget.onMenuTap ?? widget.onBrandTap;
 
-    if (isTv) {
-      return TvFocusable(
-        onTap: tapHandler,
-        borderRadius: BorderRadius.circular(8),
-        scaleMultiplier: 1.15,
-        child: btn,
-      );
-    }
-
     return Tooltip(
       message: widget.brandTooltip ?? '负一屏 · 小程序列表',
-      child: Material(
-        color: Colors.transparent,
+      child: TvFocusable(
+        onTap: tapHandler,
         borderRadius: BorderRadius.circular(8),
-        child: InkWell(
-          borderRadius: BorderRadius.circular(8),
-          onTap: tapHandler,
-          child: btn,
-        ),
+        scaleMultiplier: isTv ? 1.15 : 1.05,
+        showFocusBorder: true,
+        child: btn,
       ),
     );
   }
@@ -430,26 +408,14 @@ class _DeepCloudTitleBarState extends State<DeepCloudTitleBar> {
       Navigator.of(context).pushNamed('/search');
     };
 
-    if (isTv) {
-      return Align(
-        alignment: Alignment.centerLeft,
-        child: TvFocusable(
-          onTap: tapHandler,
-          borderRadius: BorderRadius.circular(16),
-          child: searchBox,
-        ),
-      );
-    }
-
     return Align(
       alignment: Alignment.centerLeft,
-      child: Material(
-        color: Colors.transparent,
-        child: InkWell(
-          borderRadius: BorderRadius.circular(16),
-          onTap: tapHandler,
-          child: searchBox,
-        ),
+      child: TvFocusable(
+        onTap: tapHandler,
+        borderRadius: BorderRadius.circular(16),
+        scaleMultiplier: isTv ? 1.05 : 1.02,
+        showFocusBorder: true,
+        child: searchBox,
       ),
     );
   }
@@ -530,24 +496,13 @@ class _DeepCloudTitleBarState extends State<DeepCloudTitleBar> {
           );
 
           void handleTap() => widget.onNavSelected?.call(item.index);
-          if (isTv) {
-            return Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 1),
-              child: TvFocusable(
-                onTap: handleTap,
-                borderRadius: BorderRadius.circular(16),
-                scaleMultiplier: 1.06,
-                child: pill,
-              ),
-            );
-          }
-
-          return Material(
-            color: Colors.transparent,
-            borderRadius: BorderRadius.circular(16),
-            child: InkWell(
-              borderRadius: BorderRadius.circular(16),
+          return Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 1),
+            child: TvFocusable(
               onTap: handleTap,
+              borderRadius: BorderRadius.circular(16),
+              scaleMultiplier: isTv ? 1.06 : 1.02,
+              showFocusBorder: true,
               child: pill,
             ),
           );
@@ -638,21 +593,12 @@ class _DeepCloudTitleBarState extends State<DeepCloudTitleBar> {
       ),
     );
 
-    if (isTv) {
-      return TvFocusable(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(16),
-        child: btn,
-      );
-    }
-
-    return Material(
-      color: Colors.transparent,
-      child: InkWell(
-        borderRadius: BorderRadius.circular(16),
-        onTap: onTap,
-        child: btn,
-      ),
+    return TvFocusable(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(16),
+      scaleMultiplier: isTv ? 1.15 : 1.05,
+      showFocusBorder: isTv,
+      child: btn,
     );
   }
 

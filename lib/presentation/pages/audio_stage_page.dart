@@ -1,10 +1,13 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import '../../core/audio/audio_service.dart';
+import '../../core/device/device_profile.dart';
 import '../../core/player/models/audio_metadata_cleaner.dart';
 import '../components/audio/vinyl_turntable.dart';
 import '../components/audio/lyric_stream_view.dart';
 import '../components/audio/playlist_drawer.dart';
 import '../components/audio/sleep_timer_dialog.dart';
+import '../components/tv_focusable_card.dart';
 
 enum AudioStageMode { record, lyric, split }
 
@@ -30,7 +33,9 @@ class _AudioStagePageState extends State<AudioStagePage> {
 
   @override
   void dispose() {
-    GlobalAudioService.instance.isStageOpen = false;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      GlobalAudioService.instance.isStageOpen = false;
+    });
     GlobalAudioService.instance.removeListener(_onAudioUpdate);
     super.dispose();
   }
@@ -102,65 +107,156 @@ class _AudioStagePageState extends State<AudioStagePage> {
     final isWide = size.width >= 720;
     final activeMode = isWide ? AudioStageMode.split : _stageMode;
 
+    final isTv = DeviceProfile.isTv(context);
+    final isDark = theme.brightness == Brightness.dark;
+
     final cleanTrackTitle = AudioMetadataCleaner.cleanTitle(
       track.title,
       fallbackTitle: track.artist != '未知歌手' ? track.artist : track.ruleTitle,
     );
 
-    return Scaffold(
-      appBar: AppBar(
-        title: Text(cleanTrackTitle, maxLines: 1, overflow: TextOverflow.ellipsis),
-        actions: [
-          if (!isWide)
-            IconButton(
-              icon: Icon(
-                activeMode == AudioStageMode.record
-                    ? Icons.lyrics_rounded
-                    : Icons.album_rounded,
+    return Focus(
+      autofocus: false,
+      onKeyEvent: (node, event) {
+        if (event is! KeyDownEvent) return KeyEventResult.ignored;
+        final key = event.logicalKey;
+
+        // 1. 遥控器确定/播放暂停键 (MediaPlayPause / MediaPlay / MediaPause / Space)
+        if (key == LogicalKeyboardKey.mediaPlayPause || key == LogicalKeyboardKey.space) {
+          audio.togglePlay();
+          return KeyEventResult.handled;
+        } else if (key == LogicalKeyboardKey.mediaPlay) {
+          if (!audio.isPlaying) audio.togglePlay();
+          return KeyEventResult.handled;
+        } else if (key == LogicalKeyboardKey.mediaPause) {
+          if (audio.isPlaying) audio.togglePlay();
+          return KeyEventResult.handled;
+        }
+        // 2. 遥控器切歌键
+        else if (key == LogicalKeyboardKey.mediaTrackNext) {
+          audio.next();
+          return KeyEventResult.handled;
+        } else if (key == LogicalKeyboardKey.mediaTrackPrevious) {
+          audio.previous();
+          return KeyEventResult.handled;
+        }
+        // 3. 遥控器快进快退键
+        else if (key == LogicalKeyboardKey.mediaFastForward) {
+          audio.seek(audio.position + const Duration(seconds: 10));
+          return KeyEventResult.handled;
+        } else if (key == LogicalKeyboardKey.mediaRewind) {
+          audio.seek(audio.position - const Duration(seconds: 10));
+          return KeyEventResult.handled;
+        }
+        // 4. 遥控器菜单键 (Menu / ContextMenu) 直达播放队列抽屉
+        else if (key == LogicalKeyboardKey.contextMenu) {
+          PlaylistDrawer.show(context, audio);
+          return KeyEventResult.handled;
+        }
+
+        return KeyEventResult.ignored;
+      },
+      child: Scaffold(
+        appBar: AppBar(
+          leading: Padding(
+            padding: const EdgeInsets.all(6),
+            child: TvFocusable(
+              borderRadius: BorderRadius.circular(20),
+              scaleMultiplier: isTv ? 1.15 : 1.05,
+              showFocusBorder: isTv,
+              onTap: () => Navigator.of(context).pop(),
+              child: Container(
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: isDark ? Colors.white.withOpacity(0.08) : Colors.black.withOpacity(0.05),
+                ),
+                child: const Icon(Icons.close_rounded, size: 22),
               ),
-              tooltip: activeMode == AudioStageMode.record ? '查看歌词' : '查看唱盘',
-              onPressed: () {
-                setState(() {
-                  _stageMode = activeMode == AudioStageMode.record
-                      ? AudioStageMode.lyric
-                      : AudioStageMode.record;
-                });
-              },
             ),
-          TextButton(
-            onPressed: () => _showPlaybackRateModal(context, audio),
-            child: Text(
-              '${audio.playbackRate}x',
-              style: TextStyle(
-                fontWeight: FontWeight.bold,
-                color: theme.colorScheme.primary,
+          ),
+          title: Text(cleanTrackTitle, maxLines: 1, overflow: TextOverflow.ellipsis),
+          actions: [
+            if (!isWide)
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 2),
+                child: TvFocusable(
+                  borderRadius: BorderRadius.circular(16),
+                  scaleMultiplier: 1.15,
+                  onTap: () {
+                    setState(() {
+                      _stageMode = activeMode == AudioStageMode.record
+                          ? AudioStageMode.lyric
+                          : AudioStageMode.record;
+                    });
+                  },
+                  child: Padding(
+                    padding: const EdgeInsets.all(6),
+                    child: Icon(
+                      activeMode == AudioStageMode.record
+                          ? Icons.lyrics_rounded
+                          : Icons.album_rounded,
+                    ),
+                  ),
+                ),
+              ),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 2),
+              child: TvFocusable(
+                borderRadius: BorderRadius.circular(12),
+                scaleMultiplier: 1.12,
+                onTap: () => _showPlaybackRateModal(context, audio),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                  child: Text(
+                    '${audio.playbackRate}x',
+                    style: TextStyle(
+                      fontWeight: FontWeight.bold,
+                      color: theme.colorScheme.primary,
+                    ),
+                  ),
+                ),
               ),
             ),
-          ),
-          IconButton(
-            icon: Icon(
-              audio.sleepTimerMinutes > 0 || audio.stopAfterCurrent
-                  ? Icons.timer_rounded
-                  : Icons.timer_outlined,
-              color: (audio.sleepTimerMinutes > 0 || audio.stopAfterCurrent)
-                  ? Colors.amber
-                  : null,
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 2),
+              child: TvFocusable(
+                borderRadius: BorderRadius.circular(16),
+                scaleMultiplier: 1.15,
+                onTap: () => SleepTimerDialog.show(context, audio),
+                child: Padding(
+                  padding: const EdgeInsets.all(6),
+                  child: Icon(
+                    audio.sleepTimerMinutes > 0 || audio.stopAfterCurrent
+                        ? Icons.timer_rounded
+                        : Icons.timer_outlined,
+                    color: (audio.sleepTimerMinutes > 0 || audio.stopAfterCurrent)
+                        ? Colors.amber
+                        : null,
+                  ),
+                ),
+              ),
             ),
-            tooltip: '定时停止',
-            onPressed: () => SleepTimerDialog.show(context, audio),
-          ),
-          IconButton(
-            icon: const Icon(Icons.queue_music_rounded),
-            tooltip: '播放队列',
-            onPressed: () => PlaylistDrawer.show(context, audio),
-          ),
-          const SizedBox(width: 6),
-        ],
-      ),
-      body: SafeArea(
-        child: isWide
-            ? _buildWideSplitLayout(audio, track, theme)
-            : _buildCompactLayout(activeMode, audio, track, theme),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 2),
+              child: TvFocusable(
+                borderRadius: BorderRadius.circular(16),
+                scaleMultiplier: 1.15,
+                onTap: () => PlaylistDrawer.show(context, audio),
+                child: const Padding(
+                  padding: EdgeInsets.all(6),
+                  child: Icon(Icons.queue_music_rounded),
+                ),
+              ),
+            ),
+            const SizedBox(width: 8),
+          ],
+        ),
+        body: SafeArea(
+          child: isWide
+              ? _buildWideSplitLayout(audio, track, theme)
+              : _buildCompactLayout(activeMode, audio, track, theme),
+        ),
       ),
     );
   }
@@ -214,8 +310,6 @@ class _AudioStagePageState extends State<AudioStagePage> {
               currentIndex: audio.currentLyricIndex,
               offsetMs: audio.lyricOffsetMs,
               onSeekToLyric: audio.seekToLyric,
-              onAdjustOffset: audio.adjustLyricOffset,
-              onResetOffset: audio.resetLyricOffset,
             ),
           ),
         ),
@@ -239,8 +333,6 @@ class _AudioStagePageState extends State<AudioStagePage> {
                   currentIndex: audio.currentLyricIndex,
                   offsetMs: audio.lyricOffsetMs,
                   onSeekToLyric: audio.seekToLyric,
-                  onAdjustOffset: audio.adjustLyricOffset,
-                  onResetOffset: audio.resetLyricOffset,
                 )
               : Center(
                   child: VinylTurntable(
@@ -374,53 +466,95 @@ class _AudioStagePageState extends State<AudioStagePage> {
   }
 
   Widget _buildControlButtons(AudioService audio, ThemeData theme) {
+    final isTv = DeviceProfile.isTv(context);
+
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-        children: [
-          IconButton(
-            icon: const Icon(Icons.replay_10_rounded, size: 26),
-            tooltip: '快退 10 秒',
-            onPressed: () => audio.seek(audio.position - const Duration(seconds: 10)),
-          ),
-          IconButton(
-            icon: const Icon(Icons.skip_previous_rounded, size: 34),
-            onPressed: () => audio.previous(),
-          ),
-          Container(
-            width: 58,
-            height: 58,
-            decoration: BoxDecoration(
-              shape: BoxShape.circle,
-              color: theme.colorScheme.primary,
-              boxShadow: [
-                BoxShadow(
-                  color: theme.colorScheme.primary.withOpacity(0.3),
-                  blurRadius: 10,
-                  offset: const Offset(0, 4),
-                ),
-              ],
-            ),
-            child: IconButton(
-              icon: Icon(
-                audio.isPlaying ? Icons.pause_rounded : Icons.play_arrow_rounded,
-                size: 34,
-                color: theme.colorScheme.onPrimary,
+      child: FittedBox(
+        fit: BoxFit.scaleDown,
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            // 1. 快退 10 秒
+            TvFocusable(
+              borderRadius: BorderRadius.circular(20),
+              scaleMultiplier: 1.15,
+              onTap: () => audio.seek(audio.position - const Duration(seconds: 10)),
+              child: const Padding(
+                padding: EdgeInsets.all(8),
+                child: Icon(Icons.replay_10_rounded, size: 24),
               ),
-              onPressed: () => audio.togglePlay(),
             ),
-          ),
-          IconButton(
-            icon: const Icon(Icons.skip_next_rounded, size: 34),
-            onPressed: () => audio.next(),
-          ),
-          IconButton(
-            icon: const Icon(Icons.forward_10_rounded, size: 26),
-            tooltip: '快进 10 秒',
-            onPressed: () => audio.seek(audio.position + const Duration(seconds: 10)),
-          ),
-        ],
+            const SizedBox(width: 8),
+
+            // 2. 上一曲
+            TvFocusable(
+              borderRadius: BorderRadius.circular(22),
+              scaleMultiplier: 1.15,
+              onTap: () => audio.previous(),
+              child: const Padding(
+                padding: EdgeInsets.all(8),
+                child: Icon(Icons.skip_previous_rounded, size: 30),
+              ),
+            ),
+            const SizedBox(width: 12),
+
+            // 3. 核心播放/暂停大圆钮 (TV 端默认自动聚焦 autoFocus: isTv)
+            TvFocusable(
+              autoFocus: isTv,
+              borderRadius: BorderRadius.circular(30),
+              scaleMultiplier: 1.10,
+              onTap: () => audio.togglePlay(),
+              child: Container(
+                width: 58,
+                height: 58,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: theme.colorScheme.primary,
+                  boxShadow: [
+                    BoxShadow(
+                      color: theme.colorScheme.primary.withOpacity(0.35),
+                      blurRadius: 12,
+                      offset: const Offset(0, 4),
+                    ),
+                  ],
+                ),
+                child: Center(
+                  child: Icon(
+                    audio.isPlaying ? Icons.pause_rounded : Icons.play_arrow_rounded,
+                    size: 34,
+                    color: theme.colorScheme.onPrimary,
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(width: 12),
+
+            // 4. 下一曲
+            TvFocusable(
+              borderRadius: BorderRadius.circular(22),
+              scaleMultiplier: 1.15,
+              onTap: () => audio.next(),
+              child: const Padding(
+                padding: EdgeInsets.all(8),
+                child: Icon(Icons.skip_next_rounded, size: 30),
+              ),
+            ),
+            const SizedBox(width: 8),
+
+            // 5. 快进 10 秒
+            TvFocusable(
+              borderRadius: BorderRadius.circular(20),
+              scaleMultiplier: 1.15,
+              onTap: () => audio.seek(audio.position + const Duration(seconds: 10)),
+              child: const Padding(
+                padding: EdgeInsets.all(8),
+                child: Icon(Icons.forward_10_rounded, size: 24),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }

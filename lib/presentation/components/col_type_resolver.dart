@@ -3,7 +3,7 @@ import 'dart:math' as math;
 import 'dart:ui' as ui;
 import 'package:flutter/gestures.dart' show PointerScrollEvent;
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart' show Clipboard, ClipboardData;
+import 'package:flutter/services.dart';
 import 'package:flutter_staggered_grid_view/flutter_staggered_grid_view.dart';
 import '../../domain/models/rule_item.dart';
 import '../../domain/models/col_type.dart';
@@ -2244,9 +2244,9 @@ class ColTypeResolver {
     final isDesktopOrLarge = screenHeight >= 700;
 
     // 1. 优先检查 extra.height
-    if (item.extra != null && item.extra!['height'] != null) {
-      final eh = double.tryParse(item.extra!['height'].toString());
-      if (eh != null && eh > 40) {
+    if (item.extra['height'] != null) {
+      final eh = double.tryParse(item.extra['height'].toString().replaceAll('px', '').replaceAll('dp', ''));
+      if (eh != null && eh > 0) {
         return math.min(eh, 1600.0);
       }
     }
@@ -2286,17 +2286,32 @@ class ColTypeResolver {
         }
       }
 
-      // 2.3 desc 中的纯数字高度 (如 500)
+      // 2.3 desc 中的纯数字高度 (如 500, 40, 40px)
       for (final part in parts) {
-        final p = part.trim();
+        final p = part.trim().toLowerCase().replaceAll('px', '').replaceAll('dp', '');
         final parsed = double.tryParse(p);
-        if (parsed != null && parsed >= 50 && parsed <= 1600) {
+        if (parsed != null && parsed >= 10 && parsed <= 1600) {
           return parsed;
         }
       }
     }
 
-    // 3. 兜底安全保护：桌面大屏保底 680px，移动端保底 480px，彻底废除矮小截断
+    // 3. 智能语义兜底判断：
+    // 若标题包含“分类/导航/菜单/标签”或 URL 属于 data:text/html 等微型组件，在未明确指定高度时，默认按紧凑高度保底，避免过度拉伸破坏布局
+    final titleLower = item.title.trim().toLowerCase();
+    final urlLower = (item.url ?? '').trim().toLowerCase();
+    final isCompactNav = titleLower.contains('分类') ||
+        titleLower.contains('导航') ||
+        titleLower.contains('菜单') ||
+        titleLower.contains('标签') ||
+        urlLower.startsWith('data:text/html') ||
+        urlLower.startsWith('data:text/plain');
+
+    if (isCompactNav) {
+      return isDesktopOrLarge ? 56.0 : 48.0;
+    }
+
+    // 4. 普通整页内嵌网页兜底安全保护：桌面大屏保底 680px，移动端保底 480px，彻底废除矮小截断
     return isDesktopOrLarge
         ? math.min(680.0, screenHeight - 60.0)
         : math.min(480.0, screenHeight - 40.0);
@@ -2307,6 +2322,10 @@ class ColTypeResolver {
     RuleItem item,
     Function(String streamUrl)? onPlayMedia,
   ) {
+    final rawDesc = (item.desc ?? '').trim();
+    if (rawDesc == '0' || item.extra['height'] == '0' || item.extra['height'] == 0) {
+      return const SizedBox.shrink();
+    }
     final itemHeight = resolveWebviewItemHeight(context, item);
 
     final rawUrl = (item.url ?? '').trim();
@@ -2321,7 +2340,11 @@ class ColTypeResolver {
       }
       return const SizedBox.shrink();
     }
-    if (!rawUrl.startsWith('http')) {
+
+    // 只要有有效链接 (http/https/data:/file://) 或内联 HTML 或声明了 extra['js'] / extra['html']，均渲染真实 WebView
+    final hasHtmlOrJs = (item.extra['html'] != null && item.extra['html'].toString().isNotEmpty) ||
+        (item.extra['js'] != null && item.extra['js'].toString().isNotEmpty);
+    if (rawUrl.isEmpty && !hasHtmlOrJs) {
       return _buildMediaBannerPlaceholder(context, item, () {});
     }
 
@@ -2361,6 +2384,7 @@ class _InteractiveInputWidget extends StatefulWidget {
 class _InteractiveInputWidgetState extends State<_InteractiveInputWidget> {
   late TextEditingController _controller;
   late final FocusNode _focusNode;
+  late final FocusNode _submitFocusNode;
   Timer? _onChangeDebounce;
 
   @override
@@ -2370,24 +2394,96 @@ class _InteractiveInputWidgetState extends State<_InteractiveInputWidget> {
         widget.item.input ??
         '';
     _controller = TextEditingController(text: defaultVal);
-    _focusNode = FocusNode();
+    _focusNode = FocusNode(onKeyEvent: _handleInputKeyEvent);
+    _submitFocusNode = FocusNode(onKeyEvent: _handleSubmitKeyEvent);
     _focusNode.addListener(_onFocusChange);
+    _submitFocusNode.addListener(_onFocusChange);
   }
 
   void _onFocusChange() {
     if (!mounted) return;
     setState(() {});
-    // TV 失焦自愈守卫：软键盘被关闭后若当前屏幕无聚焦组件，微任务自动补位重新获取焦点
-    if (!_focusNode.hasFocus) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!mounted) return;
-        if (FocusManager.instance.primaryFocus == null) {
-          if (DeviceProfile.isTv(context)) {
-            _focusNode.requestFocus();
-          }
-        }
-      });
+  }
+
+  KeyEventResult _handleInputKeyEvent(FocusNode node, KeyEvent event) {
+    if (event is! KeyDownEvent) return KeyEventResult.ignored;
+    final key = event.logicalKey;
+
+    // 1. 向下键：移动到下方列表，绝不发生锁死
+    if (key == LogicalKeyboardKey.arrowDown) {
+      final moved = node.focusInDirection(TraversalDirection.down);
+      if (!moved) {
+        FocusScope.of(context).nextFocus();
+      }
+      return KeyEventResult.handled;
     }
+
+    // 2. 向上键：顺畅移动到上方通顶标题栏（顶栏组件）
+    if (key == LogicalKeyboardKey.arrowUp) {
+      final moved = node.focusInDirection(TraversalDirection.up);
+      if (!moved) {
+        FocusScope.of(context).previousFocus();
+      }
+      return KeyEventResult.handled;
+    }
+
+    // 3. 向右键：当光标处于末尾或文本为空时，焦点转移至右侧提交按钮
+    if (key == LogicalKeyboardKey.arrowRight) {
+      final textLen = _controller.text.length;
+      final sel = _controller.selection;
+      if (textLen == 0 || (sel.isValid && sel.baseOffset >= textLen)) {
+        _submitFocusNode.requestFocus();
+        return KeyEventResult.handled;
+      }
+    }
+
+    // 4. TV 遥控器返回键 / Escape：取消编辑态并失焦
+    if (key == LogicalKeyboardKey.escape) {
+      _focusNode.unfocus();
+      return KeyEventResult.handled;
+    }
+
+    return KeyEventResult.ignored;
+  }
+
+  KeyEventResult _handleSubmitKeyEvent(FocusNode node, KeyEvent event) {
+    if (event is! KeyDownEvent) return KeyEventResult.ignored;
+    final key = event.logicalKey;
+
+    // 1. 向左键：返回至左侧输入框
+    if (key == LogicalKeyboardKey.arrowLeft) {
+      _focusNode.requestFocus();
+      return KeyEventResult.handled;
+    }
+
+    // 2. 向下键：逃逸到下方列表
+    if (key == LogicalKeyboardKey.arrowDown) {
+      final moved = node.focusInDirection(TraversalDirection.down);
+      if (!moved) {
+        FocusScope.of(context).nextFocus();
+      }
+      return KeyEventResult.handled;
+    }
+
+    // 3. 向上键：顺畅移动到上方通顶标题栏
+    if (key == LogicalKeyboardKey.arrowUp) {
+      final moved = node.focusInDirection(TraversalDirection.up);
+      if (!moved) {
+        FocusScope.of(context).previousFocus();
+      }
+      return KeyEventResult.handled;
+    }
+
+    // 4. 确定键 / Enter / Space：触发提交
+    if (key == LogicalKeyboardKey.enter ||
+        key == LogicalKeyboardKey.select ||
+        key == LogicalKeyboardKey.space ||
+        key == LogicalKeyboardKey.numpadEnter) {
+      _triggerSubmit();
+      return KeyEventResult.handled;
+    }
+
+    return KeyEventResult.ignored;
   }
 
   @override
@@ -2404,7 +2500,9 @@ class _InteractiveInputWidgetState extends State<_InteractiveInputWidget> {
   @override
   void dispose() {
     _focusNode.removeListener(_onFocusChange);
+    _submitFocusNode.removeListener(_onFocusChange);
     _focusNode.dispose();
+    _submitFocusNode.dispose();
     _onChangeDebounce?.cancel();
     _controller.dispose();
     super.dispose();
@@ -2477,6 +2575,7 @@ class _InteractiveInputWidgetState extends State<_InteractiveInputWidget> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
+    final isTv = DeviceProfile.isTv(context);
 
     final onChangeStr = widget.item.extra['onChange']?.toString() ?? '';
     final bool isCaptcha = onChangeStr.contains('cap') ||
@@ -2583,17 +2682,26 @@ class _InteractiveInputWidgetState extends State<_InteractiveInputWidget> {
               widget.item.extra['title_visible'] != false)
             Padding(
               padding: const EdgeInsets.only(right: 6),
-              child: FilledButton(
-                onPressed: _triggerSubmit,
-                style: FilledButton.styleFrom(
+              child: TvFocusable(
+                focusNode: _submitFocusNode,
+                onTap: _triggerSubmit,
+                borderRadius: BorderRadius.circular(12),
+                scaleMultiplier: isTv ? 1.08 : 1.02,
+                showFocusBorder: isTv,
+                child: Container(
                   padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-                  shape: RoundedRectangleBorder(
+                  decoration: BoxDecoration(
+                    color: theme.colorScheme.primary,
                     borderRadius: BorderRadius.circular(12),
                   ),
-                ),
-                child: Text(
-                  actionText,
-                  style: const TextStyle(fontSize: 13, fontWeight: FontWeight.bold),
+                  child: Text(
+                    actionText,
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.bold,
+                      color: theme.colorScheme.onPrimary,
+                    ),
+                  ),
                 ),
               ),
             ),

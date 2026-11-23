@@ -41,7 +41,8 @@ class _WebDavSubpageState extends State<WebDavSubpage> {
     _urlController.text = cfg.url;
     _userController.text = cfg.username;
     _passController.text = cfg.password;
-    _dirController.text = cfg.remoteDir;
+    _dirController.text =
+        (cfg.remoteDir.isEmpty || cfg.remoteDir == '/hiker') ? '/deepcloud' : cfg.remoteDir;
     _autoSync = cfg.autoSyncOnStartup;
   }
 
@@ -50,9 +51,7 @@ class _WebDavSubpageState extends State<WebDavSubpage> {
       url: _urlController.text.trim(),
       username: _userController.text.trim(),
       password: _passController.text.trim(),
-      remoteDir: _dirController.text.trim().isEmpty
-          ? '/hiker'
-          : _dirController.text.trim(),
+      remoteDir: _dirController.text.trim(),
       autoSyncOnStartup: _autoSync,
     );
     await SyncManager.instance.saveWebDavConfig(cfg);
@@ -67,14 +66,15 @@ class _WebDavSubpageState extends State<WebDavSubpage> {
       remoteDir: _dirController.text.trim(),
     );
 
-    final ok = await WebDavSyncService.instance.testConnection(cfg);
+    final res = await WebDavSyncService.instance.testConnectionDetailed(cfg);
     setState(() => _isTestingConnection = false);
 
     if (mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text(ok ? 'WebDAV 服务连接测试成功' : 'WebDAV 连接失败，请检查参数与密码'),
-          backgroundColor: ok ? Colors.green : Colors.red,
+          content: Text(res.message),
+          backgroundColor: res.success ? Colors.green : Colors.red,
+          duration: const Duration(seconds: 4),
         ),
       );
     }
@@ -165,7 +165,7 @@ class _WebDavSubpageState extends State<WebDavSubpage> {
                       controller: _dirController,
                       decoration: const InputDecoration(
                         labelText: '远端存储目录',
-                        hintText: '/deepcloud',
+                        hintText: '/deepcloud (若 WebDAV 地址已包含目录可留空)',
                         border: OutlineInputBorder(),
                         isDense: true,
                         prefixIcon: Icon(Icons.folder_outlined),

@@ -46,6 +46,9 @@ class HikerJsShims {
       global.initConfig = function(cfg) {
         if (cfg && typeof cfg === 'object') {
           global.config = Object.assign(global.config || {}, cfg);
+          try {
+            sendMessage('__native_initConfig', JSON.stringify(global.config));
+          } catch (_) {}
         }
         return global.config;
       };
@@ -187,8 +190,9 @@ class HikerJsShims {
           return (typeof ruleInfo === 'string' && ruleInfo.length > 0) ? ruleInfo : '';
         }
 
-        // 核心同步拦截 3: hiker://files/ 本地沙箱文件读取 (对齐原生 fetch('hiker://files/...'))
-        if (url.indexOf('hiker://files/') === 0) {
+        // 核心同步拦截 3: hiker://files/ 与 file:// 本地沙箱文件读取 (对齐原生 fetch('hiker://files/...') 与 fetch('file:///...'))
+        if ((url.indexOf('hiker://files/') === 0 || url.indexOf('file://') === 0) &&
+            (!options || (typeof options === 'object' && !options.withHeaders && !options.withStatusCode && !options.onlyHeaders && !options.toHex))) {
           if (typeof global.readFile === 'function') {
             try { return String(global.readFile(url) || ''); } catch (_) {}
           }
@@ -560,8 +564,13 @@ class HikerJsShims {
         var payload = (titleOrOpts && typeof titleOrOpts === 'object')
           ? titleOrOpts
           : { title: String(titleOrOpts || '请选择'), options: Array.isArray(options) ? options : [], callback: typeof callback === 'function' ? callback.toString() : String(callback || '') };
+        var actionObj = { action: 'showSelectOptions', payload: payload };
         try {
-          sendMessage('__native_uiAction', JSON.stringify({ action: 'showSelectOptions', payload: payload }));
+          if (!Array.isArray(global.__uiActions)) global.__uiActions = [];
+          global.__uiActions.push(actionObj);
+        } catch (_) {}
+        try {
+          sendMessage('__native_uiAction', JSON.stringify(actionObj));
         } catch (_) {}
       };
       global.backToHome = function() {

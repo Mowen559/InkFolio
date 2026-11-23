@@ -27,6 +27,7 @@ import '../components/hiker_item_context_menu.dart';
 import '../components/hiker_rich_text.dart';
 import '../components/hiker_banner_carousel.dart';
 import '../components/immersive_hero_layout.dart';
+import '../components/tv_focusable_card.dart';
 import 'rules_manager_page.dart';
 import 'search_page.dart';
 import 'sync_page.dart';
@@ -2045,20 +2046,71 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
 
   /// 栈帧沉浸式页内返回导航栏 (全端统一替代顶栏面包屑与冗余操作区)
   Widget _buildStackNavHeader({PageFrame? currentFrame, required ThemeData theme, required bool isDark}) {
+    // 方案 A 统一顶栏互斥守卫：TV 端或 PC 桌面端已由统一通顶顶栏 DeepCloudTitleBar 接管返回与标题，
+    // 此时绝对隐匿页内重复标题栏，100% 消除双层返回栏重叠与视觉挤压！
+    final isTv = DeviceProfile.isTv(context);
+    final isDesktop = DeviceProfile.isDesktop(context);
+    if (isTv || isDesktop) {
+      return const SizedBox.shrink();
+    }
+
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 10, 16, 4),
       child: Row(
         children: [
-          Material(
-            color: isDark
-                ? theme.colorScheme.surfaceContainerHigh.withOpacity(0.55)
-                : theme.colorScheme.surfaceContainerLow,
+          TvFocusable(
+            onTap: _popFrame,
             borderRadius: BorderRadius.circular(20),
-            child: InkWell(
-              onTap: _popFrame,
+            scaleMultiplier: 1.08,
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+              decoration: BoxDecoration(
+                color: isDark
+                    ? theme.colorScheme.surfaceContainerHigh.withOpacity(0.55)
+                    : theme.colorScheme.surfaceContainerLow,
+                borderRadius: BorderRadius.circular(20),
+                border: Border.all(
+                  color: theme.colorScheme.outlineVariant.withOpacity(0.35),
+                  width: 0.8,
+                ),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(
+                    Icons.arrow_back_ios_new_rounded,
+                    size: 15,
+                    color: theme.colorScheme.onSurface,
+                  ),
+                  const SizedBox(width: 6),
+                  Text(
+                    '返回',
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                      color: theme.colorScheme.onSurface,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          if (_pageStack.length > 2) ...[
+            const SizedBox(width: 8),
+            TvFocusable(
+              onTap: () {
+                setState(() {
+                  while (_pageStack.length > 1) {
+                    _pageStack.removeLast();
+                  }
+                  _isLoading = _pageStack.isNotEmpty ? _pageStack.last.isLoading : false;
+                  _errorMessage = _pageStack.isNotEmpty ? _pageStack.last.errorMessage : null;
+                });
+              },
               borderRadius: BorderRadius.circular(20),
+              scaleMultiplier: 1.08,
               child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
                 decoration: BoxDecoration(
                   borderRadius: BorderRadius.circular(20),
                   border: Border.all(
@@ -2070,70 +2122,20 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     Icon(
-                      Icons.arrow_back_ios_new_rounded,
-                      size: 15,
+                      Icons.home_outlined,
+                      size: 16,
                       color: theme.colorScheme.onSurface,
                     ),
-                    const SizedBox(width: 6),
+                    const SizedBox(width: 4),
                     Text(
-                      '返回',
+                      '主页',
                       style: TextStyle(
                         fontSize: 13,
-                        fontWeight: FontWeight.w600,
+                        fontWeight: FontWeight.w500,
                         color: theme.colorScheme.onSurface,
                       ),
                     ),
                   ],
-                ),
-              ),
-            ),
-          ),
-          if (_pageStack.length > 2) ...[
-            const SizedBox(width: 8),
-            Material(
-              color: isDark
-                  ? theme.colorScheme.surfaceContainerHigh.withOpacity(0.45)
-                  : theme.colorScheme.surfaceContainerLow,
-              borderRadius: BorderRadius.circular(20),
-              child: InkWell(
-                onTap: () {
-                  setState(() {
-                    while (_pageStack.length > 1) {
-                      _pageStack.removeLast();
-                    }
-                    _isLoading = _pageStack.isNotEmpty ? _pageStack.last.isLoading : false;
-                    _errorMessage = _pageStack.isNotEmpty ? _pageStack.last.errorMessage : null;
-                  });
-                },
-                borderRadius: BorderRadius.circular(20),
-                child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
-                  decoration: BoxDecoration(
-                    borderRadius: BorderRadius.circular(20),
-                    border: Border.all(
-                      color: theme.colorScheme.outlineVariant.withOpacity(0.35),
-                      width: 0.8,
-                    ),
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(
-                        Icons.home_outlined,
-                        size: 16,
-                        color: theme.colorScheme.onSurface,
-                      ),
-                      const SizedBox(width: 4),
-                      Text(
-                        '主页',
-                        style: TextStyle(
-                          fontSize: 13,
-                          fontWeight: FontWeight.w500,
-                          color: theme.colorScheme.onSurface,
-                        ),
-                      ),
-                    ],
-                  ),
                 ),
               ),
             ),
@@ -2238,7 +2240,13 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
 
     // 网页型应用生态沉浸秒开
     final isSingleWebview = displayItems.length == 1 && displayItems.first.colType == ArticleColType.x5WebviewSingle;
-    final isFloatWebview = displayItems.any((it) =>
+    final hasContentItems = displayItems.any((it) =>
+        it.colType != ArticleColType.x5WebviewSingle &&
+        it.colType != ArticleColType.scrollButton &&
+        it.colType != ArticleColType.flexButton &&
+        it.colType != ArticleColType.input &&
+        it.colType != ArticleColType.blankBlock);
+    final isFloatWebview = !hasContentItems && displayItems.any((it) =>
         it.colType == ArticleColType.x5WebviewSingle &&
         it.desc != null &&
         (it.desc!.contains('float') ||

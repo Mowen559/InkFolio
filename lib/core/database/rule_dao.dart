@@ -168,9 +168,11 @@ class RuleDao {
 
   static const List<String> builtinStandardGroups = [
     '影视',
+    '音乐',
     '小说',
     '漫画',
     '听书',
+    '模板',
     '工具',
     '默认',
   ];
@@ -272,7 +274,7 @@ class RuleDao {
     } catch (_) {}
 
     final ordered = <String>[];
-    for (final std in ['影视', '小说', '漫画', '听书', '工具']) {
+    for (final std in ['影视', '音乐', '小说', '漫画', '听书', '模板', '工具']) {
       ordered.add(std);
       groupSet.remove(std);
     }

@@ -158,6 +158,17 @@ class HikerIsolateRunner {
       ...variables,
       ...HikerStorageBridge.snapshot,
     };
+    for (final e in mergedVariables.entries) {
+      if (e.key.startsWith('__public__@') || e.key.startsWith('__public__:')) {
+        _publicItemMemory[e.key] = e.value;
+      }
+    }
+    Map<String, dynamic> initialRuleConfig = {};
+    if (rule.title.isNotEmpty) {
+      try {
+        initialRuleConfig = await AppDatabase.instance.getRuleConfig(rule.title);
+      } catch (_) {}
+    }
     (_vaultSync ??= RuleKeyVaultService.instance
             .syncVault()
             .whenComplete(() => _vaultSync = null))
@@ -177,6 +188,7 @@ class HikerIsolateRunner {
           ? HikerNetworkBridge.cookieSnapshot
           : <String, String>{},
       initialItems?.map((e) => e.toJson()).toList(),
+      initialRuleConfig,
     ]);
   }
 
@@ -316,20 +328,24 @@ class HikerIsolateRunner {
       case 'back':
         onBack?.call(payload as bool);
       case 'title':
-        onPageTitleChanged?.call(payload as String);
+        final t = payload == null ? '' : payload.toString().trim();
+        if (t.isNotEmpty) onPageTitleChanged?.call(t);
       case 'picture':
-        onPagePicUrlChanged?.call(payload as String);
+        final p = payload == null ? '' : payload.toString().trim();
+        if (p.isNotEmpty) onPagePicUrlChanged?.call(p);
       case 'x5':
-        final (action, data) = payload as (String, String);
-        if (action == 'refreshUrl') {
-          HikerX5EventBus.instance.emitRefreshUrl(data, ruleTitle: rule.title);
-        } else if (action == 'refreshDesc') {
-          HikerX5EventBus.instance.emitRefreshDesc(data, ruleTitle: rule.title);
+        if (payload is (String, String)) {
+          final (action, data) = payload;
+          if (action == 'refreshUrl') {
+            HikerX5EventBus.instance.emitRefreshUrl(data, ruleTitle: rule.title);
+          } else if (action == 'refreshDesc') {
+            HikerX5EventBus.instance.emitRefreshDesc(data, ruleTitle: rule.title);
+          }
         }
       case 'log':
         HikerDebugConsole.instance.record(
           ruleTitle: rule.title,
-          message: payload as String,
+          message: payload == null ? '' : payload.toString(),
         );
       case 'cookies':
         if (ruleFilesDirectory == null) {
@@ -357,6 +373,15 @@ class HikerIsolateRunner {
           debugPrint('[HikerIsolateRunner] 变量保存失败：$error');
         });
         if (value != null) onVarChanged?.call(key, value);
+      case 'rule_config':
+        final configMap = payload as Map<String, dynamic>;
+        _writes = _storageWrites = _storageWrites.then((_) async {
+          if (rule.title.isNotEmpty) {
+            await AppDatabase.instance.saveRuleConfig(rule.title, configMap);
+          }
+        }).catchError((Object error) {
+          debugPrint('[HikerIsolateRunner] 配置落库失败：$error');
+        });
       case 'host':
         final request = _handleHost(payload as (int, String, Object));
         _hostRequests.add(request);
@@ -434,15 +459,25 @@ class HikerIsolateRunner {
           preloadedCookie: cookie,
         );
       } else if (kind == 'get_cookie') {
-        final targetUrl = payload as String;
-        final host = Uri.tryParse(targetUrl)?.host.toLowerCase() ?? '';
+        final targetUrl = payload.toString();
+        final uri = Uri.tryParse(targetUrl);
+        final host = uri != null ? uri.host.toLowerCase() : '';
         response = host.isNotEmpty
             ? HybridCookieBridge.instance
                 .getMergedCookieForHost(host, ruleTitle: rule.title)
             : '';
       } else if (kind == 'set_cookie') {
-        final (targetUrl, cookie) = payload as (String, String);
-        final host = Uri.tryParse(targetUrl)?.host.toLowerCase() ?? '';
+        String targetUrl = '';
+        String cookie = '';
+        if (payload is (String, String)) {
+          targetUrl = payload.$1;
+          cookie = payload.$2;
+        } else if (payload is List && payload.length >= 2) {
+          targetUrl = payload[0]?.toString() ?? '';
+          cookie = payload[1]?.toString() ?? '';
+        }
+        final uri = Uri.tryParse(targetUrl);
+        final host = uri != null ? uri.host.toLowerCase() : '';
         if (host.isNotEmpty && cookie.isNotEmpty) {
           HybridCookieBridge.instance
               .saveCookie(host, cookie, ruleTitle: rule.title);
@@ -452,16 +487,17 @@ class HikerIsolateRunner {
         final (op, key, value) = payload as (String, String, String?);
         final storageKey = '__public__@$key';
         if (op == 'set') {
-          _publicItemMemory[storageKey] = value ?? '';
-          try {
-            await AppDatabase.instance.putVar(storageKey, value ?? '');
-          } catch (_) {}
+          final val = value ?? '';
+          _publicItemMemory[storageKey] = val;
+          _writes = _storageWrites = _storageWrites.then((_) async {
+            await AppDatabase.instance.putVar(storageKey, val);
+          }).catchError((_) {});
           response = 'ok';
         } else if (op == 'clear') {
           _publicItemMemory.remove(storageKey);
-          try {
+          _writes = _storageWrites = _storageWrites.then((_) async {
             await AppDatabase.instance.clearVar(storageKey);
-          } catch (_) {}
+          }).catchError((_) {});
           response = 'ok';
         } else {
           String? found = _publicItemMemory[storageKey];
@@ -540,13 +576,13 @@ class HikerIsolateRunner {
     _workerCommands?.send(('dispose', const <Object?>[]));
     if (_messages == null) _markWorkerStopped();
 
-    // 核心安全熔断：若 Worker 在 500ms 内未正常退出，强制杀死 Isolate 杜绝僵尸线程与内存泄漏
+    // 核心安全熔断：若 Worker 在 500ms 内未正常退出，安全终止 Isolate (避免 immediate 强杀导致 QuickJS C 堆损坏与闪退)
     final isolateToKill = _workerIsolate;
     if (isolateToKill != null && !_workerStopped.isCompleted) {
       Timer(const Duration(milliseconds: 500), () {
         if (!_workerStopped.isCompleted) {
           try {
-            isolateToKill.kill(priority: Isolate.immediate);
+            isolateToKill.kill(priority: Isolate.beforeNextEvent);
           } catch (_) {}
           _markWorkerStopped();
         }
@@ -657,6 +693,10 @@ void _runHikerSession(
       }
       sleep(const Duration(milliseconds: 15));
     }
+    if (!Directory(replyPath).existsSync()) {
+      // 宿主会话已被取消/销毁，立即静默中断执行，杜绝僵尸重试与误报超时
+      throw StateError('HikerIsolateRunner session cancelled');
+    }
     debugPrint('[HikerIsolateRunner] askHost 等待宿主响应超时: op=$operation, id=$id, 耗时: ${watch.elapsedMilliseconds}ms');
     return null;
   }
@@ -713,8 +753,11 @@ void _runHikerSession(
       askHost('set_cookie', (url, cookie), const Duration(seconds: 3));
     },
     publicItemHandler: (op, key, value) {
-      final res = askHost('public_item', (op, key, value), const Duration(seconds: 3));
+      final res = askHost('public_item', (op, key, value), const Duration(seconds: 10));
       return res?.toString() ?? '';
+    },
+    onRuleConfigUpdated: (config) {
+      output.send(('rule_config', config));
     },
     webProxyHandler: (op, id, config) {
       final res = askHost('web_proxy', (op, id, config), const Duration(seconds: 3));
@@ -755,35 +798,54 @@ void _runHikerSession(
         Object? result;
         switch (kind) {
           case 'init':
-            publishedCookies = args[10] as Map<String, String>;
+            publishedCookies = (args.length > 10 && args[10] is Map)
+                ? (args[10] as Map).map((k, v) => MapEntry(k?.toString() ?? '', v?.toString() ?? ''))
+                : <String, String>{};
             HikerNetworkBridge.restoreCookies(publishedCookies);
             final rawItems = (args.length > 11 && args[11] != null) ? args[11] as List : null;
             final parsedItems = rawItems
                 ?.map((m) => RuleItem.fromJson(Map<String, dynamic>.from(m as Map)))
                 .toList();
+            final initialConfig = (args.length > 12 && args[12] is Map)
+                ? Map<String, dynamic>.from(args[12] as Map)
+                : null;
             await engine.initSandbox(
-              currentUrl: args[0] as String,
-              page: args[1] as int,
-              keyword: args[2] as String,
-              input: args[3] as String,
-              myCate: args[4] as String,
-              myIndex: args[5] as int?,
-              initialHtml: args[6] as String?,
-              initialPageParams: args[7] as Map<String, dynamic>?,
-              myType: args[8] as String,
-              initialVariables: args[9] as Map<String, String>,
+              currentUrl: args.isNotEmpty && args[0] != null ? args[0].toString() : '',
+              page: (args.length > 1 && args[1] is int) ? (args[1] as int) : 1,
+              keyword: (args.length > 2 && args[2] != null) ? args[2].toString() : '',
+              input: (args.length > 3 && args[3] != null) ? args[3].toString() : '',
+              myCate: (args.length > 4 && args[4] != null) ? args[4].toString() : '',
+              myIndex: (args.length > 5 && args[5] is int) ? (args[5] as int) : null,
+              initialHtml: (args.length > 6 && args[6] != null) ? args[6].toString() : null,
+              initialPageParams: (args.length > 7 && args[7] is Map)
+                  ? Map<String, dynamic>.from(args[7] as Map)
+                  : null,
+              myType: (args.length > 8 && args[8] != null) ? args[8].toString() : 'home',
+              initialVariables: (args.length > 9 && args[9] is Map)
+                  ? (args[9] as Map).map((k, v) => MapEntry(k?.toString() ?? '', v?.toString() ?? ''))
+                  : <String, String>{},
               initialItems: parsedItems,
+              initialRuleConfig: initialConfig,
             );
+            if (initialConfig != null && initialConfig.isNotEmpty) {
+              engine.jsRuntime.evaluate('''
+                global.config = Object.assign({}, ${jsonEncode(initialConfig)}, global.config || {});
+                window.config = global.config;
+              ''');
+            }
           case 'home':
             result = await engine.executeHome();
           case 'code':
-            result = await engine.executeCode(args[0] as String, fromAction: args[1] as bool);
+            result = await engine.executeCode(
+              args.isNotEmpty && args[0] != null ? args[0].toString() : '',
+              fromAction: (args.length > 1 && args[1] is bool) ? (args[1] as bool) : false,
+            );
           case 'page':
-            result = engine.getSubPage(args.first as String);
+            result = engine.getSubPage(args.isNotEmpty && args.first != null ? args.first.toString() : '');
           case 'pageCode':
-            result = engine.getSubPageRule(args.first as String);
+            result = engine.getSubPageRule(args.isNotEmpty && args.first != null ? args.first.toString() : '');
           case 'lifecycle':
-            engine.dispatchLifecycleEvent(args.first as String);
+            engine.dispatchLifecycleEvent(args.isNotEmpty && args.first != null ? args.first.toString() : '');
             continue;
         }
         if (kind == 'init' || kind == 'home' || kind == 'code') {

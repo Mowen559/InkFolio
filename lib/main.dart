@@ -206,7 +206,7 @@ class DeepCloudMobileApp extends StatelessWidget {
         }
 
         if (settings.name == '/player') {
-          final args = settings.arguments as Map<String, dynamic>;
+          final args = (settings.arguments as Map<String, dynamic>?) ?? {};
           Duration? initPos;
           if (args['initialPosition'] is Duration) {
             initPos = args['initialPosition'] as Duration;
@@ -215,11 +215,16 @@ class DeepCloudMobileApp extends StatelessWidget {
           }
           return MaterialPageRoute(
             builder: (_) => PlayerPage(
-              videoUrl: args['videoUrl'] as String,
-              title: args['title'] as String,
-              ruleTitle: args['ruleTitle'] as String?,
-              detailUrl: args['detailUrl'] as String?,
-              episodes: (args['episodes'] as List?)?.cast<Map<String, String>>(),
+              videoUrl: (args['videoUrl'] as String?) ?? '',
+              title: (args['title'] as String?) ?? '播放',
+              ruleTitle: args['ruleTitle']?.toString(),
+              detailUrl: args['detailUrl']?.toString(),
+              episodes: (args['episodes'] as List?)?.map((e) {
+                if (e is Map) {
+                  return e.map((k, v) => MapEntry(k.toString(), v?.toString() ?? ''));
+                }
+                return <String, String>{};
+              }).toList(),
               initialEpisodeIndex: (args['initialEpisodeIndex'] as int?) ?? 0,
               initialPosition: initPos,
               restoredSession: args['restoredSession'] as VideoPipSession?,

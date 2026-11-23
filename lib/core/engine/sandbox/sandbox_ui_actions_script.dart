@@ -218,6 +218,32 @@ class SandboxUiActionsScript {
       global.batchExecute = batchExecute;
       global.be = batchExecute;
       global.syncExecute = batchExecute;
+      window.batchExecute = batchExecute;
+      window.be = batchExecute;
+      window.syncExecute = batchExecute;
+      if (typeof globalThis !== 'undefined') {
+        globalThis.batchExecute = batchExecute;
+        globalThis.be = batchExecute;
+        globalThis.syncExecute = batchExecute;
+      }
+
+      function showSelectOptions(opts) {
+        if (!opts || typeof opts !== 'object') return '';
+        var payload = { action: 'showSelectOptions', payload: opts };
+        try {
+          if (!Array.isArray(global.__uiActions)) global.__uiActions = [];
+          global.__uiActions.push(payload);
+        } catch (_) {}
+        try {
+          sendMessage('__native_uiAction', JSON.stringify(payload));
+        } catch (_) {}
+        return '';
+      }
+      global.showSelectOptions = showSelectOptions;
+      window.showSelectOptions = showSelectOptions;
+      if (typeof globalThis !== 'undefined') {
+        globalThis.showSelectOptions = showSelectOptions;
+      }
 
       // 增强 Function.prototype.toString 兼容 Rhino / 旧版 V8 元编程
       (function() {

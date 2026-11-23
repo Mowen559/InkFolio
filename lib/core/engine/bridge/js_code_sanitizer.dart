@@ -271,7 +271,23 @@ class JsCodeSanitizer {
         .replaceAll(RegExp(r'eval\(([\x27\x22])let\s+'), r'eval($1var ')
         .replaceAll(RegExp(r'eval\(([\x27\x22])const\s+'), r'eval($1var ');
 
+    // 4. 自动修复未加外层圆括号的非标解构箭头函数：[a, b] => -> ([a, b]) =>
+    if (trimmed.contains('=>')) {
+      trimmed = healDestructuringArrowFunctions(trimmed);
+    }
+
     return trimmed;
+  }
+
+  /// 自动修复海阔视界生态中未加外层圆括号的非标解构箭头函数（如 `[a, b] =>` 或 `{a, b} =>`）
+  /// QuickJS/V8 严格遵循 ES6 规范，要求形参解构必须被圆括号包裹（如 `([a, b]) =>`），
+  /// 否则 QuickJS 会将其误判为数组/对象字面量，遇到紧接着的 `=>` 抛出 `SyntaxError: expecting ','`。
+  static String healDestructuringArrowFunctions(String source) {
+    if (!source.contains('=>')) return source;
+    return source.replaceAllMapped(
+      RegExp(r'(\[[a-zA-Z0-9_$,\s]+\]|\{[a-zA-Z0-9_$,:\s]+\})\s*=>'),
+      (m) => '(${m.group(1)}) =>',
+    );
   }
 
   /// 针对海阔视界特异性二级微页面规则做 AST 语法兼容修复

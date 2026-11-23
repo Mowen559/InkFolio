@@ -13,7 +13,14 @@ class ActionDialogHelper {
     try {
       final clean = baseUrl.replaceFirst(RegExp(r'^(?:input|select|confirm):\/\/'), '');
       final queryIdx = clean.indexOf('?');
-      final promptPart = queryIdx != -1 ? clean.substring(0, queryIdx) : clean;
+      if (queryIdx == -1) {
+        // 无问号但包含选项分隔符时，属于纯选项 URL (select://opt1,opt2)，使用默认提示词
+        if (clean.contains(',') || clean.contains('&&')) {
+          return defaultPrompt;
+        }
+        return clean.trim().isNotEmpty ? clean.trim() : defaultPrompt;
+      }
+      final promptPart = clean.substring(0, queryIdx);
       String dec = promptPart;
       try {
         dec = Uri.decodeComponent(promptPart);
@@ -45,14 +52,27 @@ class ActionDialogHelper {
     }
   }
 
-  /// 提取 select 选项列表
+  /// 提取 select 选项列表 (支持带问号参数 select://title?opts 与直连 select://opts，兼容 , 与 && 分隔)
   static List<String> extractSelectOptions(String baseUrl) {
     try {
-      final queryIdx = baseUrl.indexOf('?');
-      if (queryIdx == -1) return [];
-      final optsPart = baseUrl.substring(queryIdx + 1);
-      final decodedOpts = Uri.decodeComponent(optsPart);
-      return decodedOpts.split(',').where((s) => s.trim().isNotEmpty).toList();
+      final clean = baseUrl
+          .split('@')[0]
+          .split('#')[0]
+          .replaceFirst(RegExp(r'^select:\/\/'), '');
+      final queryIdx = clean.indexOf('?');
+      final optsPart = queryIdx != -1 ? clean.substring(queryIdx + 1) : clean;
+      String decodedOpts;
+      try {
+        decodedOpts = Uri.decodeComponent(optsPart);
+      } catch (_) {
+        decodedOpts = optsPart;
+      }
+      final separator = decodedOpts.contains('&&') ? '&&' : ',';
+      return decodedOpts
+          .split(separator)
+          .map((s) => s.trim())
+          .where((s) => s.isNotEmpty)
+          .toList();
     } catch (_) {
       return [];
     }

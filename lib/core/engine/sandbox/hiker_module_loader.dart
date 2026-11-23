@@ -21,7 +21,7 @@ class HikerModuleLoader {
     final sanitizedSubPages = subPages.map(
       (k, v) => MapEntry(
         k,
-        JsCodeSanitizer.healParameterRedefinitions(
+        JsCodeSanitizer.healDestructuringArrowFunctions(
           JsCodeSanitizer.safeNormalizeDeclarations(v),
         ),
       ),
@@ -114,7 +114,25 @@ class HikerModuleLoader {
 
       var _requireDepth = 0;
 
-      global.require = function(path, options) {
+      function propagateExportsToParent(exported, parentExports, parentModule, isInlineRequire) {
+        if (!exported) return;
+        if (typeof exported === 'function') {
+          if (isInlineRequire && parentModule && parentModule.exports && typeof parentModule.exports === 'object' && Object.keys(parentModule.exports).length === 0) {
+            parentModule.exports = exported;
+          }
+          return;
+        }
+        if (typeof exported === 'object' && Object.keys(exported).length > 0) {
+          if (parentExports && typeof parentExports === 'object' && isInlineRequire) {
+            Object.assign(parentExports, exported);
+          }
+          if (isInlineRequire && parentModule && parentModule.exports && typeof parentModule.exports === 'object' && Object.keys(parentModule.exports).length === 0) {
+            parentModule.exports = exported;
+          }
+        }
+      }
+
+      function _requireInContext(path, options, isInlineRequire) {
         if (!path) return function() { return []; };
 
         var pathStr = String(path || '');
@@ -123,11 +141,17 @@ class HikerModuleLoader {
           return global.CryptoUtil;
         }
         var cleanPath = pathStr;
-        if (cleanPath.indexOf('http://') !== 0 && cleanPath.indexOf('https://') !== 0 && cleanPath.indexOf('hiker://') !== 0) {
-          if (cleanPath.indexOf('SrcJu') === 0) {
-            var juBase = (global.config && (global.config.聚阅 || global.config.依赖)) || (typeof global.getPublicItem === 'function' ? global.getPublicItem('聚阅', '') : '') || 'https://cnb.cool/src48597962/Juyue/-/git/raw/master/SrcJu.js';
+        if (cleanPath.indexOf('http://') !== 0 && cleanPath.indexOf('https://') !== 0 && cleanPath.indexOf('hiker://') !== 0 && cleanPath.indexOf('file://') !== 0) {
+          var juBase = (global.config && (global.config.聚阅 || global.config.依赖)) ||
+                       (typeof global.getPublicItem === 'function' ? global.getPublicItem('聚阅', '') : '') ||
+                       (global.__currentLoadingModuleUrl && String(global.__currentLoadingModuleUrl).indexOf('://') !== -1 ? String(global.__currentLoadingModuleUrl) : '') ||
+                       'https://cnb.cool/src48597962/Juyue/-/git/raw/master/SrcJu.js';
+          if (juBase && typeof juBase === 'string' && (cleanPath.indexOf('.js') !== -1 || cleanPath.indexOf('Src') === 0 || cleanPath.indexOf('jiexi/') === 0 || cleanPath.indexOf('plugins/') === 0)) {
             var prefix = juBase.replace(/[^/]*\$/, '');
-            cleanPath = prefix + cleanPath;
+            var relPath = cleanPath;
+            if (relPath.indexOf('./') === 0) relPath = relPath.substring(2);
+            else if (relPath.indexOf('/') === 0) relPath = relPath.substring(1);
+            cleanPath = prefix + relPath;
             pathStr = cleanPath;
             path = cleanPath;
           }
@@ -172,6 +196,7 @@ class HikerModuleLoader {
               return _createDummyModule();
             }
           }
+          propagateExportsToParent(_cached, \$.exports, global.module, isInlineRequire);
           return _cached;
         }
 
@@ -205,6 +230,7 @@ class HikerModuleLoader {
                 return new Proxy(dummy, {
                   get: function(target, prop) {
                     if (prop in target) return target[prop];
+                    if (typeof global[prop] !== 'undefined') return global[prop];
                     return function() { return []; };
                   },
                   apply: function(target, thisArg, argArray) {
@@ -225,6 +251,7 @@ class HikerModuleLoader {
             var inSingle = false, inDouble = false, inTemplate = false;
             var inLineComment = false, inBlockComment = false, inRegex = false;
             var escape = false;
+            var braceDepth = 0;
             for (var i = 0; i < len; i++) {
               var ch = source[i];
               var next = (i + 1 < len) ? source[i + 1] : '';
@@ -259,13 +286,18 @@ class HikerModuleLoader {
                   inRegex = true; out += ch; continue;
                 }
               }
+              if (ch === '{') {
+                braceDepth++;
+              } else if (ch === '}') {
+                if (braceDepth > 0) braceDepth--;
+              }
               var prevChar = (i > 0) ? source[i - 1] : ' ';
               var isBoundary = !/[a-zA-Z0-9_\\\$]/.test(prevChar);
-              if (isBoundary) {
+              if (isBoundary && braceDepth === 0) {
                 if (source.indexOf('const', i) === i) {
                   var afterConst = source.slice(i + 5);
                   var mConst = afterConst.match(/^(\\s+)([\\\$a-zA-Z{\\[])/);
-                  if (mConst) {
+                  if (mConst && !/^\\s+(?:setResult|setPreResult|setHomeResult)\\b/.test(afterConst)) {
                     out += 'var' + mConst[1];
                     i += 5 + mConst[1].length - 1;
                     continue;
@@ -273,7 +305,7 @@ class HikerModuleLoader {
                 } else if (source.indexOf('let', i) === i) {
                   var afterLet = source.slice(i + 3);
                   var mLet = afterLet.match(/^(\\s+)([\\\$a-zA-Z{\\[])/);
-                  if (mLet) {
+                  if (mLet && !/^\\s+(?:setResult|setPreResult|setHomeResult)\\b/.test(afterLet)) {
                     out += 'var' + mLet[1];
                     i += 3 + mLet[1].length - 1;
                     continue;
@@ -285,8 +317,10 @@ class HikerModuleLoader {
             return out;
           }
 
-          function _evalModuleSource(rawCode, cacheKey, modOptions, label) {
+          function _evalModuleSource(rawCode, cacheKey, modOptions, label, isInlineRequire) {
             log('[ModuleLoader _evalModuleSource] ' + label + ': ' + cacheKey);
+            var prevLoadingUrl = global.__currentLoadingModuleUrl;
+            global.__currentLoadingModuleUrl = cacheKey;
             var code = String(rawCode || '').trim();
             if (code.indexOf('js:') === 0) {
               code = code.substring(3).trim();
@@ -294,7 +328,12 @@ class HikerModuleLoader {
             code = code.replace(/eval\\((['"])let\\s+/g, 'eval(\$1var ');
             code = code.replace(/eval\\((['"])const\\s+/g, 'eval(\$1var ');
             code = code.replace(/\\\\blet\\\\s+keyword\\\\s*=\\\\s*sskeyword/g, 'keyword = sskeyword');
+            code = code.replace(/[，]/g, ',')
+                       .replace(/[；]/g, ';')
+                       .replace(/[：]/g, ':')
+                       .replace(/[　]/g, ' ');
             code = _safeNormalizeDeclarations(code);
+            code = code.replace(/(\\[[\$a-zA-Z0-9_,\\s]+\\]|\\{[\$a-zA-Z0-9_,:\\s]+\\})\\s*=>/g, '(\$1) =>');
             global.homeGroup = global.homeGroup || "";
             global.homeSourceS = global.homeSourceS || {};
             global.homeSourceId = global.homeSourceId || "";
@@ -344,11 +383,27 @@ class HikerModuleLoader {
                 evaluatedRes = eval.call(global, wrapScript);
               }
             } catch(e) {
+              var logContextLines = function(err) {
+                try {
+                  var mLine = String(err || '').match(/:(\\\\d+)(?::\\\\d+)?/);
+                  if (mLine && mLine[1]) {
+                    var lNum = parseInt(mLine[1], 10);
+                    var srcL = (code || '').split('\\\\n');
+                    var sIdx = Math.max(0, lNum - 6);
+                    var eIdx = Math.min(srcL.length, lNum + 6);
+                    log('[Module Syntax Diagnostics: ' + cacheKey + ' around line ' + lNum + ']');
+                    for (var li = sIdx; li < eIdx; li++) {
+                      log((li + 1 === lNum ? ' >> ' : '    ') + (li + 1) + ': ' + srcL[li]);
+                    }
+                  }
+                } catch (_) {}
+              };
               var errMsg = String(e || '');
-              var isSyntaxErr = errMsg.indexOf('SyntaxError') !== -1 || errMsg.indexOf('invalid redefinition') !== -1 || errMsg.indexOf('duplicate argument') !== -1;
+              var isSyntaxErr = errMsg.indexOf('SyntaxError') !== -1 || errMsg.indexOf('invalid redefinition') !== -1 || errMsg.indexOf('duplicate argument') !== -1 || errMsg.indexOf('expecting') !== -1;
               if (isSyntaxErr) {
                 try {
-                  var aggressiveCode = code.replace(/\\b(let|const)\\s+([\$a-zA-Z0-9_{[])/g, 'var \$2');
+                  var aggressiveCode = code.replace(/\\b(let|const)\\s+([\$a-zA-Z0-9_{[])/g, 'var \$2')
+                                           .replace(/(\\[[\$a-zA-Z0-9_,\\s]+\\]|\\{[\$a-zA-Z0-9_,:\\s]+\\})\\s*=>/g, '(\$1) =>');
                   evaluatedRes = eval.call(global, aggressiveCode);
                 } catch(e3) {
                   try {
@@ -356,6 +411,7 @@ class HikerModuleLoader {
                     evaluatedRes = eval.call(global, aggressiveWrap);
                   } catch(e4) {
                     log((label || 'module') + ' eval error [' + cacheKey + ']: ' + (e4 && e4.stack ? (String(e4) + '\\n' + e4.stack) : String(e4)));
+                    logContextLines(e4);
                   }
                 }
               } else {
@@ -363,15 +419,18 @@ class HikerModuleLoader {
                   evaluatedRes = eval.call(global, code);
                 } catch(e2) {
                   var errMsg2 = String(e2 || '');
-                  if (errMsg2.indexOf('SyntaxError') !== -1 || errMsg2.indexOf('invalid redefinition') !== -1) {
+                  if (errMsg2.indexOf('SyntaxError') !== -1 || errMsg2.indexOf('invalid redefinition') !== -1 || errMsg2.indexOf('expecting') !== -1) {
                     try {
-                      var aggressiveCode2 = code.replace(/\\b(let|const)\\s+([\$a-zA-Z0-9_{[])/g, 'var \$2');
+                      var aggressiveCode2 = code.replace(/\\b(let|const)\\s+([\$a-zA-Z0-9_{[])/g, 'var \$2')
+                                               .replace(/(\\[[\$a-zA-Z0-9_,\\s]+\\]|\\{[\$a-zA-Z0-9_,:\\s]+\\})\\s*=>/g, '(\$1) =>');
                       evaluatedRes = eval.call(global, aggressiveCode2);
                     } catch(e5) {
                       log((label || 'module') + ' eval error [' + cacheKey + ']: ' + (e5 && e5.stack ? (String(e5) + '\\n' + e5.stack) : String(e5)));
+                      logContextLines(e5);
                     }
                   } else {
                     log((label || 'module') + ' eval error [' + cacheKey + ']: ' + (e2 && e2.stack ? (String(e2) + '\\n' + e2.stack) : String(e2)));
+                    logContextLines(e2);
                   }
                 }
               }
@@ -456,6 +515,7 @@ class HikerModuleLoader {
                       };
                     }
                     if (prop in target) return original;
+                    if (typeof global[prop] !== 'undefined') return global[prop];
                     if (typeof prop === 'string' && (prop === 'home' || prop === 'search' || prop === 'latestvideo' || prop === 'findvideo' || prop === 'cate' || prop === 'microvod' || prop === 'music' || prop === 'live' || prop === 'update' || prop === 'novelerji' || prop === 'rule' || prop === 'lazyRule' || prop === 'isauthor' || prop === 'detail' || prop === 'recommend' || prop === 'videoerji')) {
                       return dummyFallback[prop] || function() { return []; };
                     }
@@ -473,6 +533,7 @@ class HikerModuleLoader {
               } catch (_) {}
             }
 
+            propagateExportsToParent(res, prevExports, prevGlobalModule, isInlineRequire);
             \$.exports = prevExports;
             \$.importParam = prevImportParam;
             if (res && typeof res === 'object' && typeof res.show === 'function' && (cacheKey.indexOf('x5ui') !== -1 || typeof res.sdata === 'object')) {
@@ -533,6 +594,7 @@ class HikerModuleLoader {
                 }
               }
             }
+            global.__currentLoadingModuleUrl = prevLoadingUrl;
             return res;
           }
 
@@ -542,7 +604,7 @@ class HikerModuleLoader {
           if ((!targetRuleTitle || targetRuleTitle === MY_RULE.title) && global.__subPages) {
             var matchedSub = global.__subPages[cleanPath] || global.__subPages[cleanNoExt];
             if (matchedSub) {
-              return _evalModuleSource(matchedSub, cacheKey, mergedOptions, 'subPage');
+              return _evalModuleSource(matchedSub, cacheKey, mergedOptions, 'subPage', isInlineRequire);
             }
           }
 
@@ -558,7 +620,7 @@ class HikerModuleLoader {
               }));
             }
             if (crossCode && typeof crossCode === 'string' && crossCode.trim().length > 0) {
-              return _evalModuleSource(crossCode, cacheKey, mergedOptions, 'crossRuleOrBuiltin');
+              return _evalModuleSource(crossCode, cacheKey, mergedOptions, 'crossRuleOrBuiltin', isInlineRequire);
             }
           } catch (crossErr) {
             log('跨规则/内置元模板加载异常 [' + (targetRuleTitle || 'default') + '@' + cleanPath + ']: ' + crossErr);
@@ -602,7 +664,7 @@ class HikerModuleLoader {
               }
 
               if (localCode.trim().length > 0) {
-                return _evalModuleSource(localCode, cleanPath, options, 'localFile');
+                return _evalModuleSource(localCode, cleanPath, options, 'localFile', isInlineRequire);
               } else {
                 log('require local file empty or missing: ' + pathStr);
               }
@@ -615,9 +677,19 @@ class HikerModuleLoader {
             try {
               var netRaw = global.fetch(cleanPath);
               var netCode = (netRaw !== null && netRaw !== undefined) ? String(netRaw) : '';
-              if (netCode.trim().length > 0) {
-                return _evalModuleSource(netCode, cleanPath, options, 'network');
+              var trimmedNet = netCode.trim();
+              var isBadResponse = trimmedNet.length === 0 ||
+                                  trimmedNet.indexOf('<!DOCTYPE') !== -1 ||
+                                  trimmedNet.indexOf('<html') !== -1 ||
+                                  trimmedNet.indexOf('404: Not Found') !== -1 ||
+                                  trimmedNet.indexOf('403 Forbidden') !== -1 ||
+                                  trimmedNet.indexOf('Invalid input.') !== -1 ||
+                                  (trimmedNet.length < 50 && !/[;{}=]/.test(trimmedNet) && trimmedNet.indexOf('function') === -1 && trimmedNet.indexOf('var') === -1 && trimmedNet.indexOf('let') === -1 && trimmedNet.indexOf('const') === -1);
+              if (isBadResponse) {
+                log('require network response invalid or error text [' + cleanPath + ']: ' + trimmedNet.substring(0, 80));
+                return _createDummyModule();
               }
+              return _evalModuleSource(netCode, cleanPath, options, 'network', isInlineRequire);
             } catch(e) {
               log('require network error: ' + e);
             }
@@ -629,11 +701,31 @@ class HikerModuleLoader {
         }
       };
 
-      \$.require = global.require;
-      global.\$.require = global.require;
+      global.require = function(path, options) {
+        return _requireInContext(path, options, true);
+      };
+      \$.require = function(path, options) {
+        return _requireInContext(path, options, false);
+      };
+      global.\$.require = \$.require;
+
+      global.requirejs = global.require;
+      \$.requirejs = \$.require;
+      global.\$.requirejs = \$.require;
+
+      \$.importRequire = function(key, importParam) {
+        var exported = _requireInContext(key, importParam, true);
+        if (exported && typeof exported === 'object') {
+          Object.assign(global, exported);
+          if (typeof window !== 'undefined') Object.assign(window, exported);
+        }
+        return exported;
+      };
+      global.importRequire = \$.importRequire;
+      global.\$.importRequire = \$.importRequire;
 
       global.rc = global.requireCache = function(url, time) {
-        return global.require(url);
+        return _requireInContext(url, undefined, false);
       };
       \$.rc = \$.requireCache = global.rc;
       global.\$.rc = global.rc;

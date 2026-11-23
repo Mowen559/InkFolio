@@ -12,7 +12,6 @@ import 'hiker_media_router.dart';
 import 'action_script_handler.dart';
 import '../../presentation/pages/subpage_page.dart';
 import '../../presentation/pages/detail_page.dart';
-import 'action_models.dart' show HikerSelectResult;
 import '../../presentation/pages/novel_reader_page.dart';
 import '../../presentation/pages/txt_reader_page.dart';
 import '../../presentation/pages/comic_reader_page.dart';
@@ -23,8 +22,6 @@ import '../database/app_database.dart';
 import '../download/download_service.dart';
 import '../../presentation/components/hiker_file_editor_dialog.dart';
 import '../../presentation/components/hiker_rich_text.dart';
-import '../../presentation/components/hiker_image.dart';
-import '../../presentation/components/hiker_select_dialog.dart';
 
 /// 海阔视界自定义协议与用户交互分发总枢 (HikerActionDispatcher)
 /// 完整复刻 PC 端同构路由协议：
@@ -342,7 +339,15 @@ class HikerActionDispatcher {
     final clean = url.split(';').first.split('#').first.trim().toLowerCase();
     if (!clean.startsWith('http://') && !clean.startsWith('https://')) return false;
     if (clean.contains('127.0.0.1') || clean.contains('localhost')) return false;
-    if (RegExp(r'\.(m3u8|mp4|flv|mkv|webm|mov|ts|mp3|aac|flac|m4a)(\?|$)').hasMatch(clean)) {
+    if (RegExp(r'(?:\.|\/|=)(?:m3u8|mp4|flv|mkv|webm|mov|ts|mp3|aac|flac|m4a)(?:[?#&";%@]|$)').hasMatch(clean) ||
+        clean.contains('.m3u8') ||
+        clean.contains('.mp4') ||
+        clean.contains('.flv') ||
+        clean.contains('.mkv') ||
+        clean.contains('.webm') ||
+        clean.contains('.ts') ||
+        clean.contains('.mov') ||
+        clean.contains('/hls/')) {
       return false;
     }
     return true;

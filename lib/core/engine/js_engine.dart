@@ -10,9 +10,7 @@ import '../database/app_database.dart';
 import '../market/rule_key_vault_service.dart';
 import '../network/http_client.dart';
 import '../network/hybrid_cookie_bridge.dart';
-import '../player/m3u8_cleaner_service.dart';
 import '../util/hiker_url_resolver.dart';
-import 'hiker_x5_event_bus.dart';
 import 'bridge/engine_filesystem_bridge.dart';
 import 'bridge/engine_network_bridge.dart';
 import 'bridge/engine_rule_lookup_bridge.dart';
@@ -80,6 +78,8 @@ class HikerJsEngine {
   final void Function(String url, String cookie)? cookieSaveHandler;
   final String Function(String op, String key, String? value)? publicItemHandler;
   final String Function(String op, String id, dynamic config)? webProxyHandler;
+  final Map<String, dynamic>? initialRuleConfig;
+  final void Function(Map<String, dynamic> config)? onRuleConfigUpdated;
 
   final ({String crypto, String shims, String template})? assets;
   final String? ruleFilesDirectory;
@@ -109,6 +109,8 @@ class HikerJsEngine {
     this.cookieSaveHandler,
     this.publicItemHandler,
     this.webProxyHandler,
+    this.initialRuleConfig,
+    this.onRuleConfigUpdated,
     this.onPageTitleChanged,
     this.onPagePicUrlChanged,
     this.onUiAction,
@@ -172,9 +174,14 @@ class HikerJsEngine {
       'rule': ruleCode ?? '',
     });
 
-    final safeCode = ruleCode != null
+    String? safeCode = ruleCode != null
         ? JsCodeSanitizer.transformSubPageRule(path, name, ruleCode)
         : null;
+    if (safeCode != null) {
+      safeCode = JsCodeSanitizer.healDestructuringArrowFunctions(
+        JsCodeSanitizer.safeNormalizeDeclarations(safeCode),
+      );
+    }
     final safeItem = Map<String, dynamic>.from(item);
     if (safeCode != null) safeItem['rule'] = safeCode;
 
@@ -207,6 +214,7 @@ class HikerJsEngine {
     String myType = 'home',
     Map<String, String>? initialVariables,
     List<RuleItem>? initialItems,
+    Map<String, dynamic>? initialRuleConfig,
   }) async {
     if (initialVariables == null) {
       unawaited(RuleKeyVaultService.instance.syncVault());
@@ -367,6 +375,22 @@ class HikerJsEngine {
     // Step 2: 注入通用核心垫片
     await HikerShimBridge.injectUniversalShims(jsRuntime, assets: assets);
 
+    // 预载小程序持久化配置字典至 global.config
+    try {
+      final persistedConfig = initialRuleConfig ??
+          this.initialRuleConfig ??
+          (persistVariable == null && rule.title.isNotEmpty
+              ? await AppDatabase.instance.getRuleConfig(rule.title)
+              : null);
+      if (persistedConfig != null && persistedConfig.isNotEmpty) {
+        final cfgObj = jsonEncode(persistedConfig);
+        jsRuntime.evaluate('''
+          global.config = Object.assign({}, $cfgObj, global.config || {});
+          window.config = global.config;
+        ''');
+      }
+    } catch (_) {}
+
     // Step 3: 必须在 preRule 之前注入模块加载器，确保 preRule 内可直接正常调用 require / $.require / evalPrivateJS
     HikerModuleLoader.inject(
       jsRuntime,
@@ -500,15 +524,30 @@ class HikerJsEngine {
       return '';
     });
 
-    if (publicItemHandler != null) {
-      jsRuntime.onMessage('__native_publicItem', (dynamic args) {
+    final effectivePublicHandler = publicItemHandler ?? HikerStorageBridge.defaultPublicItemHandler;
+    jsRuntime.onMessage('__native_publicItem', (dynamic args) {
+      if (_isDisposed) return '';
+      final map = JsCodeSanitizer.safeMap(args);
+      final op = map?['op']?.toString() ?? '';
+      final key = map?['key']?.toString() ?? '';
+      final val = (map?['value'] ?? map?['val'] ?? map?['def'])?.toString();
+      return effectivePublicHandler(op, key, val);
+    });
+
+    jsRuntime.onMessage('__native_initConfig', (dynamic args) {
+      if (_isDisposed) return null;
+      try {
         final map = JsCodeSanitizer.safeMap(args);
-        final op = map?['op']?.toString() ?? '';
-        final key = map?['key']?.toString() ?? '';
-        final val = (map?['value'] ?? map?['val'] ?? map?['def'])?.toString();
-        return publicItemHandler!(op, key, val);
-      });
-    }
+        if (map != null && rule.title.isNotEmpty) {
+          if (onRuleConfigUpdated != null) {
+            onRuleConfigUpdated!(map);
+          } else {
+            unawaited(AppDatabase.instance.saveRuleConfig(rule.title, map));
+          }
+        }
+      } catch (_) {}
+      return null;
+    });
 
     if (webProxyHandler != null) {
       jsRuntime.onMessage('__native_webProxy', (dynamic args) {
@@ -671,15 +710,27 @@ class HikerJsEngine {
     try {
       final evalRet = jsRuntime.evaluate('''
         (function(global) {
-          var setResult = global.setResult || function(data) {
-            global.d = Array.isArray(data) ? data : [data];
-            sendMessage('__postResult', JSON.stringify(global.d));
-          };
-          var setPreResult = global.setPreResult || function(data) {
-            global.d_ = Array.isArray(data) ? data : [data];
-            sendMessage('__postResult', JSON.stringify(global.d_));
-          };
-          var setHomeResult = global.setHomeResult || setResult;
+          if (typeof global.setResult !== 'function') {
+            global.setResult = function(data) {
+              global.d = Array.isArray(data) ? data : [data];
+              sendMessage('__postResult', JSON.stringify(global.d));
+            };
+          }
+          if (typeof global.setPreResult !== 'function') {
+            global.setPreResult = function(data) {
+              global.d_ = Array.isArray(data) ? data : [data];
+              sendMessage('__postResult', JSON.stringify(global.d_));
+            };
+          }
+          if (typeof global.setHomeResult !== 'function') global.setHomeResult = global.setResult;
+          var setResult = global.setResult;
+          var setPreResult = global.setPreResult;
+          var setHomeResult = global.setHomeResult;
+          if (typeof window !== 'undefined') {
+            window.setResult = global.setResult;
+            window.setPreResult = global.setPreResult;
+            window.setHomeResult = global.setHomeResult;
+          }
           var setPageParams = global.setPageParams || function() {};
           var getPageParams = global.getPageParams || function(k, d) { return d; };
           var setPageTitle = global.setPageTitle || function() {};

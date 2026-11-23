@@ -1,4 +1,5 @@
 import '../../../domain/models/rule.dart';
+import 'audio_metadata_cleaner.dart';
 
 /// 播放循环模式
 enum AudioLoopMode {
@@ -103,10 +104,13 @@ class AudioTrack {
   }
 
   factory AudioTrack.fromMap(Map<String, dynamic> map) {
+    final rawTitle = map['title']?.toString() ?? '未知曲目';
+    final rawArtist = map['artist']?.toString() ?? '未知歌手';
+    final rawRuleTitle = map['ruleTitle']?.toString();
     return AudioTrack(
       id: map['id']?.toString() ?? '',
-      title: map['title']?.toString() ?? '未知曲目',
-      artist: map['artist']?.toString() ?? '未知歌手',
+      title: AudioMetadataCleaner.cleanTitle(rawTitle, fallbackTitle: rawArtist != '未知歌手' ? rawArtist : rawRuleTitle),
+      artist: AudioMetadataCleaner.cleanArtist(rawArtist, fallbackArtist: rawRuleTitle ?? '未知歌手'),
       album: map['album']?.toString(),
       url: map['url']?.toString() ?? '',
       coverUrl: map['coverUrl']?.toString(),

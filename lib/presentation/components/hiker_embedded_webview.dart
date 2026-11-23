@@ -1,11 +1,13 @@
 import 'dart:async';
 import 'dart:collection';
+import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import '../../core/browser/hiker_ad_blocker.dart';
 import '../../core/database/app_database.dart';
+import '../../core/engine/bridge/engine_filesystem_bridge.dart';
 import '../../core/engine/hiker_debug_console.dart';
 import '../../core/engine/hiker_isolate_runner.dart';
 import '../../core/engine/hiker_x5_event_bus.dart';
@@ -87,15 +89,81 @@ class _HikerEmbeddedWebviewState extends State<HikerEmbeddedWebview> {
       return;
     }
     if (event.kind == HikerX5EventKind.refreshUrl && event.payload.trim().isNotEmpty) {
-      _webViewController?.loadUrl(
-        urlRequest: URLRequest(url: WebUri(event.payload.trim())),
-      );
+      final payload = event.payload.trim();
+      if (_isDataOrHtml(payload)) {
+        final html = _extractHtmlContent(payload);
+        _webViewController?.loadData(
+          data: html,
+          mimeType: 'text/html',
+          encoding: 'utf-8',
+          baseUrl: WebUri('about:blank'),
+        );
+      } else {
+        _webViewController?.loadUrl(
+          urlRequest: URLRequest(url: WebUri(payload)),
+        );
+      }
     } else if (event.kind == HikerX5EventKind.refreshDesc) {
       final parsedHeight = _parseX5DescHeight(event.payload);
       if (parsedHeight != null) {
         setState(() => _dynamicHeight = parsedHeight);
       }
     }
+  }
+
+  static bool _isDataOrHtml(String raw) {
+    final lower = raw.trim().toLowerCase();
+    return lower.startsWith('data:text/html') ||
+        lower.startsWith('data:text/plain') ||
+        lower.startsWith('data:application/xhtml+xml') ||
+        lower.startsWith('data:image/svg+xml') ||
+        lower.startsWith('<!doctype') ||
+        lower.startsWith('<html') ||
+        lower.startsWith('<div') ||
+        lower.startsWith('<body');
+  }
+
+  static String _extractHtmlContent(String raw) {
+    final trimmed = raw.trim();
+    if (!trimmed.toLowerCase().startsWith('data:')) {
+      return trimmed;
+    }
+    final commaIndex = trimmed.indexOf(',');
+    if (commaIndex == -1) return trimmed;
+
+    final meta = trimmed.substring(0, commaIndex).toLowerCase();
+    final payload = trimmed.substring(commaIndex + 1);
+
+    if (meta.contains('base64')) {
+      try {
+        final normalized = payload.replaceAll(RegExp(r'\s+'), '');
+        return utf8.decode(base64Decode(normalized), allowMalformed: true);
+      } catch (_) {
+        return payload;
+      }
+    }
+
+    try {
+      return Uri.decodeComponent(payload);
+    } catch (_) {
+      try {
+        return Uri.decodeQueryComponent(payload);
+      } catch (_) {
+        return payload;
+      }
+    }
+  }
+
+  static String? _resolveLocalFileContent(String raw) {
+    if (raw.startsWith('hiker://files/') || raw.startsWith('file://')) {
+      try {
+        final file = EngineFileSystemBridge.resolveReadableHikerFile(raw);
+        if (file != null && file.existsSync()) {
+          return file.readAsStringSync();
+        }
+      } catch (_) {}
+    }
+    return null;
   }
 
   double? _parseX5DescHeight(String desc) {
@@ -311,12 +379,63 @@ class _HikerEmbeddedWebviewState extends State<HikerEmbeddedWebview> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final effectiveUa = _resolveEffectiveUa();
+    final rawUrl = widget.url.trim();
+
+    // 0. 解析 URL 或数据源内容
+    InAppWebViewInitialData? initialData;
+    URLRequest? initialUrlRequest;
+
+    final extraHtml = widget.extra?['html']?.toString();
+
+    if (_isDataOrHtml(rawUrl)) {
+      final html = _extractHtmlContent(rawUrl);
+      initialData = InAppWebViewInitialData(
+        data: html,
+        mimeType: 'text/html',
+        encoding: 'utf-8',
+        baseUrl: WebUri('about:blank'),
+      );
+    } else if (rawUrl.startsWith('hiker://files/') || rawUrl.startsWith('file://')) {
+      final localHtml = _resolveLocalFileContent(rawUrl);
+      if (localHtml != null && localHtml.isNotEmpty) {
+        initialData = InAppWebViewInitialData(
+          data: localHtml,
+          mimeType: 'text/html',
+          encoding: 'utf-8',
+          baseUrl: WebUri('about:blank'),
+        );
+      } else {
+        initialUrlRequest = URLRequest(url: WebUri(rawUrl));
+      }
+    } else if (extraHtml != null && extraHtml.trim().isNotEmpty) {
+      initialData = InAppWebViewInitialData(
+        data: extraHtml.trim(),
+        mimeType: 'text/html',
+        encoding: 'utf-8',
+        baseUrl: WebUri('about:blank'),
+      );
+    } else if (rawUrl.startsWith('http://') || rawUrl.startsWith('https://')) {
+      initialUrlRequest = URLRequest(url: WebUri(rawUrl));
+    } else {
+      // 容错兜底：若有 extra.js 则注入空页面作为执行容器，否则隐藏
+      final hasExtraJs = widget.extra?['js'] != null && widget.extra!['js'].toString().trim().isNotEmpty;
+      if (!hasExtraJs) {
+        return const SizedBox.shrink();
+      }
+      initialData = InAppWebViewInitialData(
+        data: '<html><head><meta charset="utf-8"></head><body></body></html>',
+        mimeType: 'text/html',
+        encoding: 'utf-8',
+        baseUrl: WebUri('about:blank'),
+      );
+    }
 
     Widget webContent = Stack(
       children: [
         // 核心 WebView
         InAppWebView(
-          initialUrlRequest: URLRequest(url: WebUri(widget.url)),
+          initialData: initialData,
+          initialUrlRequest: initialUrlRequest,
           initialUserScripts: _buildInitialUserScripts(),
           initialSettings: InAppWebViewSettings(
             userAgent: effectiveUa,
@@ -325,7 +444,8 @@ class _HikerEmbeddedWebviewState extends State<HikerEmbeddedWebview> {
             isInspectable: kDebugMode,
             allowsInlineMediaPlayback: true,
             mediaPlaybackRequiresUserGesture: false,
-            useShouldInterceptRequest: true,
+            // 关键修复：Windows 平台 WebView2 C++ 插件在处理自定义 WebResourceResponse 空流时存在空指针 Access Violation (0xc0000005) 崩溃，Windows 平台禁用请求拦截，采用 onLoadResource 纯感知
+            useShouldInterceptRequest: !Platform.isWindows,
           ),
           onWebViewCreated: (controller) {
             _webViewController = controller;
@@ -545,7 +665,22 @@ class _HikerEmbeddedWebviewState extends State<HikerEmbeddedWebview> {
             if (uri != null) {
               final scheme = uri.scheme.toLowerCase();
               if (scheme != 'http' && scheme != 'https' && scheme != 'about' && scheme != 'data') {
-                debugPrint('[HikerEmbeddedWebview] 拦截非标准网页协议外跳: $uri');
+                final rawTarget = uri.toString();
+                debugPrint('[HikerEmbeddedWebview] 捕获海阔动作跳转协议: $rawTarget');
+                String decodedTarget = rawTarget;
+                try {
+                  decodedTarget = Uri.decodeComponent(rawTarget);
+                } catch (_) {}
+
+                if (decodedTarget.contains('@lazyRule=') ||
+                    decodedTarget.contains('.js:') ||
+                    decodedTarget.startsWith('hiker://') ||
+                    decodedTarget.startsWith('select://') ||
+                    decodedTarget.startsWith('input://') ||
+                    decodedTarget.startsWith('confirm://') ||
+                    decodedTarget.startsWith('toast://')) {
+                  unawaited(_evaluateFbaLazyRule(decodedTarget));
+                }
                 return NavigationActionPolicy.CANCEL;
               }
             }
@@ -560,6 +695,7 @@ class _HikerEmbeddedWebviewState extends State<HikerEmbeddedWebview> {
             }
           },
           shouldInterceptRequest: (controller, request) async {
+            if (Platform.isWindows) return null;
             final reqUrl = request.url.toString();
             if (HikerAdBlocker.instance.shouldBlock(reqUrl)) {
               return WebResourceResponse(

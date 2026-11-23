@@ -283,7 +283,7 @@ class HeadlessMediaSniffer {
         userAgent: effectiveUa,
         javaScriptEnabled: true,
         useOnLoadResource: checkJs.isNotEmpty,
-        useShouldInterceptRequest: options['observeMediaRequests'] == true,
+        useShouldInterceptRequest: !Platform.isWindows && options['observeMediaRequests'] == true,
         mediaPlaybackRequiresUserGesture: options['allowMediaAutoplay'] != true,
         allowsInlineMediaPlayback: true,
         contentBlockers: blockers,
@@ -479,6 +479,7 @@ class HeadlessMediaSniffer {
   }
 
   static Future<String> _readCookiesSafe(WebUri current) async {
+    if (Platform.isWindows) return '';
     try {
       final cookies = await CookieManager.instance().getCookies(url: current);
       return cookies.map((item) => '${item.name}=${item.value}').join('; ');

@@ -1,10 +1,12 @@
 import 'dart:async';
 import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import '../../core/device/device_profile.dart';
 import '../../domain/models/rule_item.dart';
 import 'hiker_image.dart';
 import 'immersive_hero_layout.dart';
+import 'tv_focusable_card.dart';
 
 /// 动漫/影视电影级 Hero 轮播海报大舞台 (HikerBannerCarousel)
 /// 100% 对齐 deepcloud-ui 的 BannerCarousel.tsx 流媒体沉浸式设计：
@@ -27,6 +29,8 @@ class HikerBannerCarousel extends StatefulWidget {
   final List<ImmersiveNavItem> overlayNavItems;
   /// 点击悬浮分类导航项回调
   final ValueChanged<ImmersiveNavItem>? onOverlayNavTap;
+  /// TV 端遥控器焦点控制器
+  final FocusNode? focusNode;
 
   const HikerBannerCarousel({
     super.key,
@@ -39,6 +43,7 @@ class HikerBannerCarousel extends StatefulWidget {
     this.topSafePadding = 0,
     this.overlayNavItems = const [],
     this.onOverlayNavTap,
+    this.focusNode,
   });
 
   @override
@@ -192,15 +197,55 @@ class _HikerBannerCarouselState extends State<HikerBannerCarousel> {
                 : (screenHeight * 0.48).clamp(340.0, 460.0))
             : (isWideScreen ? (availableWidth * 0.36).clamp(320.0, 480.0) : 230.0);
         final double carouselHeight = widget.height ?? widget.item.customHeight ?? defaultHeight;
+        final radius = isImmersive ? BorderRadius.zero : BorderRadius.circular(16);
 
-        return MouseRegion(
-          onEnter: (_) => setState(() => _isPaused = true),
-          onExit: (_) => setState(() => _isPaused = false),
-          child: Container(
-            margin: isImmersive ? EdgeInsets.zero : const EdgeInsets.symmetric(vertical: 8, horizontal: 2),
-            height: carouselHeight,
-            width: double.infinity,
-            child: Stack(
+        return TvFocusable(
+          focusNode: widget.focusNode,
+          borderRadius: radius,
+          scaleMultiplier: isImmersive ? 1.0 : (isTv ? 1.015 : 1.0),
+          showFocusBorder: !isImmersive,
+          showFocusShadow: !isImmersive,
+          focusBorderColor: isImmersive ? Colors.white : theme.colorScheme.primary,
+          onTap: () => widget.onItemClick(currentSlide),
+          onCustomKeyEvent: (node, event) {
+            if (event is! KeyDownEvent) return KeyEventResult.ignored;
+
+            // 1. 遥控器左右键在轮播海报间平滑切片
+            if (event.logicalKey == LogicalKeyboardKey.arrowRight) {
+              if (slides.length > 1) {
+                _nextSlide();
+                return KeyEventResult.handled;
+              }
+            } else if (event.logicalKey == LogicalKeyboardKey.arrowLeft) {
+              if (slides.length > 1) {
+                if (hasLeftNav && _currentIndex == 0) {
+                  return KeyEventResult.ignored;
+                }
+                _prevSlide();
+                return KeyEventResult.handled;
+              }
+            } else if (event.logicalKey == LogicalKeyboardKey.arrowUp) {
+              final found = node.focusInDirection(TraversalDirection.up);
+              if (found) return KeyEventResult.handled;
+              FocusScope.of(context).previousFocus();
+              return KeyEventResult.handled;
+            } else if (event.logicalKey == LogicalKeyboardKey.arrowDown) {
+              final found = node.focusInDirection(TraversalDirection.down);
+              if (found) return KeyEventResult.handled;
+              FocusScope.of(context).nextFocus();
+              return KeyEventResult.handled;
+            }
+            return KeyEventResult.ignored;
+          },
+          builder: (context, isFocused) {
+            return MouseRegion(
+              onEnter: (_) => setState(() => _isPaused = true),
+              onExit: (_) => setState(() => _isPaused = false),
+              child: Container(
+                margin: isImmersive ? EdgeInsets.zero : const EdgeInsets.symmetric(vertical: 8, horizontal: 2),
+                height: carouselHeight,
+                width: double.infinity,
+                child: Stack(
               clipBehavior: Clip.none,
               children: [
                 // 🌟 1. Ambient Glow 底层环境光晕发散 (仅非全通顶卡片模式显示)
@@ -482,28 +527,35 @@ class _HikerBannerCarouselState extends State<HikerBannerCarousel> {
 
                               const SizedBox(height: 12),
 
-                              // 毛玻璃胶囊播放按钮（暗色半透明磨砂底，浅色/深色背景皆高对比）
+                              // 毛玻璃胶囊播放按钮（暗色半透明磨砂底，浅色/深色背景皆高对比，TV 聚焦时高亮联动）
                               GestureDetector(
                                 onTap: () => widget.onItemClick(currentSlide),
-                                child: Container(
+                                child: AnimatedContainer(
+                                  duration: const Duration(milliseconds: 180),
                                   padding: EdgeInsets.symmetric(
                                     horizontal: isWideScreen ? 20 : 16,
                                     vertical: isWideScreen ? 9 : 8,
                                   ),
                                   decoration: BoxDecoration(
                                     color: isImmersive
-                                        ? Colors.black.withOpacity(0.42)
-                                        : theme.colorScheme.primary,
+                                        ? (isFocused ? Colors.white.withOpacity(0.32) : Colors.black.withOpacity(0.42))
+                                        : (isFocused ? theme.colorScheme.primary : theme.colorScheme.primary),
                                     borderRadius: BorderRadius.circular(24),
-                                    border: isImmersive
-                                        ? Border.all(color: Colors.white.withOpacity(0.32), width: 0.9)
-                                        : null,
+                                    border: Border.all(
+                                      color: isFocused
+                                          ? Colors.white
+                                          : (isImmersive ? Colors.white.withOpacity(0.32) : Colors.transparent),
+                                      width: isFocused ? 2.0 : 0.9,
+                                    ),
                                     boxShadow: [
                                       BoxShadow(
-                                        color: isImmersive
-                                            ? Colors.black.withOpacity(0.38)
-                                            : theme.colorScheme.primary.withOpacity(0.4),
-                                        blurRadius: 12,
+                                        color: isFocused
+                                            ? (isImmersive ? Colors.white.withOpacity(0.4) : theme.colorScheme.primary.withOpacity(0.75))
+                                            : (isImmersive
+                                                ? Colors.black.withOpacity(0.38)
+                                                : theme.colorScheme.primary.withOpacity(0.4)),
+                                        blurRadius: isFocused ? 16 : 12,
+                                        spreadRadius: isFocused ? 2 : 0,
                                         offset: const Offset(0, 3),
                                       ),
                                     ],
@@ -526,6 +578,24 @@ class _HikerBannerCarouselState extends State<HikerBannerCarousel> {
                                           letterSpacing: 0.2,
                                         ),
                                       ),
+                                      if (isFocused && isTv && slides.length > 1) ...[
+                                        const SizedBox(width: 6),
+                                        Container(
+                                          padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1.5),
+                                          decoration: BoxDecoration(
+                                            color: Colors.white.withOpacity(0.25),
+                                            borderRadius: BorderRadius.circular(10),
+                                          ),
+                                          child: Text(
+                                            '◀ 左右切片 ▶',
+                                            style: TextStyle(
+                                              fontSize: 9.5,
+                                              fontWeight: FontWeight.w600,
+                                              color: Colors.white.withOpacity(0.95),
+                                            ),
+                                          ),
+                                        ),
+                                      ],
                                     ],
                                   ),
                                 ),
@@ -569,14 +639,19 @@ class _HikerBannerCarouselState extends State<HikerBannerCarousel> {
                                               decoration: BoxDecoration(
                                                 borderRadius: BorderRadius.circular(10),
                                                 border: Border.all(
-                                                  color: isSelected ? Colors.white : Colors.white.withOpacity(0.22),
-                                                  width: isSelected ? 2.2 : 1.0,
+                                                  color: isSelected
+                                                      ? (isFocused ? Colors.white : Colors.white.withOpacity(0.9))
+                                                      : Colors.white.withOpacity(0.22),
+                                                  width: isSelected ? (isFocused ? 2.8 : 2.2) : 1.0,
                                                 ),
                                                 boxShadow: isSelected
                                                     ? [
                                                         BoxShadow(
-                                                          color: Colors.black.withOpacity(0.45),
-                                                          blurRadius: 10,
+                                                          color: isFocused
+                                                              ? Colors.white.withOpacity(0.4)
+                                                              : Colors.black.withOpacity(0.45),
+                                                          blurRadius: isFocused ? 14 : 10,
+                                                          spreadRadius: isFocused ? 1.5 : 0,
                                                           offset: const Offset(0, 4),
                                                         ),
                                                       ]
@@ -711,5 +786,7 @@ class _HikerBannerCarouselState extends State<HikerBannerCarousel> {
         );
       },
     );
+  },
+);
   }
 }

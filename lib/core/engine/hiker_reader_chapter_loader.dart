@@ -26,8 +26,15 @@ class HikerReaderChapterLoader {
       _ => rawTarget,
     };
     final input = target == 'hiker://empty' ? '' : target;
-    final pageUrl =
-        action != null || target.isEmpty ? detailUrl ?? rule.url : target;
+    String pageUrl;
+    if (action != null && action.baseUrl.isNotEmpty && action.baseUrl.startsWith('http')) {
+      pageUrl = action.baseUrl;
+      if (pageUrl.contains('#') && !pageUrl.contains('#/')) {
+        pageUrl = pageUrl.split('#')[0].trim();
+      }
+    } else {
+      pageUrl = (action != null || target.isEmpty) ? (detailUrl ?? rule.url) : target;
+    }
     final runner = _runner = HikerIsolateRunner(rule: rule);
     try {
       await runner.initSandbox(

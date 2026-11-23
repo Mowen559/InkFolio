@@ -342,7 +342,13 @@ class HomePortalView extends StatelessWidget {
 
   Widget? _buildEmbeddedWebviewIfMatch(List<RuleItem> items) {
     final isSingleWebview = items.length == 1 && items.first.colType == ArticleColType.x5WebviewSingle;
-    final isFloatWebview = items.any((it) =>
+    final hasContentItems = items.any((it) =>
+        it.colType != ArticleColType.x5WebviewSingle &&
+        it.colType != ArticleColType.scrollButton &&
+        it.colType != ArticleColType.flexButton &&
+        it.colType != ArticleColType.input &&
+        it.colType != ArticleColType.blankBlock);
+    final isFloatWebview = !hasContentItems && items.any((it) =>
         it.colType == ArticleColType.x5WebviewSingle &&
         it.desc != null &&
         (it.desc!.contains('float') ||

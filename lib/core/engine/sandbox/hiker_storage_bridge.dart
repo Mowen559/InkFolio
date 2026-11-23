@@ -94,6 +94,24 @@ class HikerStorageBridge {
   /// 清空内存缓存 (通常用于单测或特定隔离沙箱)
   static void clearMemoryCache() => _globalVarCache.clear();
 
+  /// 全局公共变量 (getPublicItem / setPublicItem) 默认单例处理器
+  static String defaultPublicItemHandler(String op, String key, String? val) {
+    final cleanKey = key.trim();
+    if (cleanKey.isEmpty) return '';
+    final storageKey = '__public__:$cleanKey';
+    if (op == 'get') {
+      return getMyVar(storageKey, val ?? '');
+    } else if (op == 'set') {
+      final valueToSet = val ?? '';
+      putMyVar(key: storageKey, value: valueToSet);
+      return valueToSet;
+    } else if (op == 'clear') {
+      clearMyVar(key: storageKey);
+      return '';
+    }
+    return '';
+  }
+
   /// 注册原生存储通道到 QuickJS 运行时
   static void registerChannels(
     JavascriptRuntime jsRuntime, {

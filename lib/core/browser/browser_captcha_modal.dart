@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:collection';
+import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import '../database/app_database.dart';
@@ -248,11 +249,19 @@ class BrowserCaptchaModal {
       final currUri = await controller.getUrl();
       if (currUri == null) return null;
 
-      final cookies = await CookieManager.instance().getCookies(url: currUri);
-      final hasCfClearance = cookies.any((c) =>
-          c.name == 'cf_clearance' ||
-          c.name == '__cf_bm' ||
-          c.name.contains('verify_back_url'));
+      final bool hasCfClearance;
+      if (Platform.isWindows) {
+        final docCookie = (await controller.evaluateJavascript(source: 'document.cookie'))?.toString() ?? '';
+        hasCfClearance = docCookie.contains('cf_clearance') ||
+            docCookie.contains('__cf_bm') ||
+            docCookie.contains('verify_back_url');
+      } else {
+        final cookies = await CookieManager.instance().getCookies(url: currUri);
+        hasCfClearance = cookies.any((c) =>
+            c.name == 'cf_clearance' ||
+            c.name == '__cf_bm' ||
+            c.name.contains('verify_back_url'));
+      }
 
       final pageTitle = await controller.getTitle() ?? '';
       final isStillShieldTitle = pageTitle.contains('Just a moment') ||
@@ -282,12 +291,21 @@ class BrowserCaptchaModal {
         return false;
       }
 
-      final cookies = await CookieManager.instance().getCookies(url: uri);
-      final hasPassedCookie = cookies.any((c) =>
-          c.name.contains('cf_clearance') ||
-          c.name.contains('__cf_bm') ||
-          c.name.contains('verify_back_url') ||
-          c.name.contains('captcha_login_sign'));
+      final bool hasPassedCookie;
+      if (Platform.isWindows) {
+        final docCookie = (await controller.evaluateJavascript(source: 'document.cookie'))?.toString() ?? '';
+        hasPassedCookie = docCookie.contains('cf_clearance') ||
+            docCookie.contains('__cf_bm') ||
+            docCookie.contains('verify_back_url') ||
+            docCookie.contains('captcha_login_sign');
+      } else {
+        final cookies = await CookieManager.instance().getCookies(url: uri);
+        hasPassedCookie = cookies.any((c) =>
+            c.name.contains('cf_clearance') ||
+            c.name.contains('__cf_bm') ||
+            c.name.contains('verify_back_url') ||
+            c.name.contains('captcha_login_sign'));
+      }
       final isVerifyPage = pageTitle.contains('系统安全验证') ||
           uri.toString().contains('challenge') ||
           uri.toString().contains('captcha');

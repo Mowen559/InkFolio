@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:path/path.dart';
+import 'package:path_provider/path_provider.dart';
 import 'package:sqflite/sqflite.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart' show sqfliteFfiInit, databaseFactoryFfi;
 import 'package:synchronized/synchronized.dart';
@@ -51,15 +52,9 @@ class AppDatabase {
     final oldDb = _database;
     _database = null;
     _cachedRuleColumns = null;
-    if (oldDb != null) {
+    if (oldDb != null && oldDb.isOpen) {
       try {
         await oldDb.close();
-      } catch (_) {}
-    }
-    if (Platform.isWindows || Platform.isLinux) {
-      try {
-        sqfliteFfiInit();
-        databaseFactory = databaseFactoryFfi;
       } catch (_) {}
     }
   }
@@ -114,12 +109,57 @@ class AppDatabase {
     }
   }
 
+  Future<String> _resolveDatabaseFilePath(String filePath) async {
+    if (Platform.isWindows || Platform.isLinux || Platform.isMacOS) {
+      try {
+        final supportDir = await getApplicationSupportDirectory();
+        final dbDir = Directory(join(supportDir.path, 'databases'));
+        if (!dbDir.existsSync()) {
+          dbDir.createSync(recursive: true);
+        }
+        final targetPath = join(dbDir.path, filePath);
+        final targetFile = File(targetPath);
+
+        // 平滑合并迁移：若目标数据库不存在或数据极少，检测开发环境候选数据库并无感迁移
+        final targetSize = targetFile.existsSync() ? targetFile.lengthSync() : 0;
+        if (targetSize < 200 * 1024) {
+          final candidates = [
+            File(join(Directory.current.path, 'build', 'windows', 'x64', 'runner', 'Debug', '.dart_tool', 'sqflite_common_ffi', 'databases', filePath)),
+            File(join(Directory.current.path, '.dart_tool', 'sqflite_common_ffi', 'databases', filePath)),
+            File(join(Directory.current.path, 'deepcloud-client', 'build', 'windows', 'x64', 'runner', 'Debug', '.dart_tool', 'sqflite_common_ffi', 'databases', filePath)),
+            File(join(Directory.current.path, 'deepcloud-client', '.dart_tool', 'sqflite_common_ffi', 'databases', filePath)),
+          ];
+          File? bestCandidate;
+          int bestSize = targetSize;
+          for (final c in candidates) {
+            if (c.existsSync() && c.lengthSync() > bestSize) {
+              bestCandidate = c;
+              bestSize = c.lengthSync();
+            }
+          }
+          if (bestCandidate != null) {
+            debugPrint('[AppDatabase] 检测到历史数据库 (${bestCandidate.path}, $bestSize 字节)，自动迁移导入...');
+            try {
+              bestCandidate.copySync(targetPath);
+            } catch (e) {
+              debugPrint('[AppDatabase] 数据库迁移复制异常: $e');
+            }
+          }
+        }
+        return targetPath;
+      } catch (e) {
+        debugPrint('[AppDatabase] 获取桌面支持目录失败，回退默认路径: $e');
+      }
+    }
+    final dbPath = await getDatabasesPath();
+    return join(dbPath, filePath);
+  }
+
   Future<Database> _initDB(String filePath) async {
     // 确保 FFI 引擎就绪
     ensureFfiInitialized();
 
-    final dbPath = await getDatabasesPath();
-    final path = join(dbPath, filePath);
+    final path = await _resolveDatabaseFilePath(filePath);
 
     return await openDatabase(
       path,
@@ -127,6 +167,11 @@ class AppDatabase {
       onCreate: _createDB,
       onUpgrade: _onUpgrade,
       onOpen: (db) async {
+        try {
+          await db.execute('PRAGMA journal_mode = WAL;');
+          await db.execute('PRAGMA busy_timeout = 5000;');
+          await db.execute('PRAGMA synchronous = NORMAL;');
+        } catch (_) {}
         await _ensureTableColumns(db);
         try {
           await db.execute('''
@@ -559,9 +604,11 @@ class AppDatabase {
   /// 系统内置硬性标准分组列表 (受保护，禁止删除)
   static const List<String> builtinStandardGroups = [
     '影视',
+    '音乐',
     '小说',
     '漫画',
     '听书',
+    '模板',
     '工具',
     '默认',
   ];
@@ -673,9 +720,9 @@ class AppDatabase {
       }
     } catch (_) {}
 
-    // 3. 组织排序：标准硬性分组在前 (影视、小说、漫画、听书、工具)，其它按名称排序，'默认'兜底
+    // 3. 组织排序：内置硬性标准分组排在最前边 (影视、音乐、小说、漫画、听书、模板、工具)，其它按名称排序，'默认'兜底
     final ordered = <String>[];
-    for (final std in ['影视', '小说', '漫画', '听书', '工具']) {
+    for (final std in ['影视', '音乐', '小说', '漫画', '听书', '模板', '工具']) {
       ordered.add(std);
       groupSet.remove(std);
     }
@@ -726,6 +773,40 @@ class AppDatabase {
       }
       return null;
     });
+  }
+
+  /// 别名兼容：deleteVar
+  Future<void> deleteVar(String key) => clearVar(key);
+
+  /// 获取特定小程序规则的持久化 config 配置字典
+  Future<Map<String, dynamic>> getRuleConfig(String ruleTitle) async {
+    final title = ruleTitle.trim();
+    if (title.isEmpty) return {};
+    try {
+      final key = '__rule_config__:$title';
+      final str = await getVar(key);
+      if (str != null && str.trim().isNotEmpty) {
+        final decoded = jsonDecode(str);
+        if (decoded is Map) {
+          return Map<String, dynamic>.from(decoded);
+        }
+      }
+    } catch (e) {
+      debugPrint('[AppDatabase] getRuleConfig 失败: $e');
+    }
+    return {};
+  }
+
+  /// 保存特定小程序规则的持久化 config 配置字典
+  Future<void> saveRuleConfig(String ruleTitle, Map<String, dynamic> config) async {
+    final title = ruleTitle.trim();
+    if (title.isEmpty) return;
+    try {
+      final key = '__rule_config__:$title';
+      await putVar(key, jsonEncode(config));
+    } catch (e) {
+      debugPrint('[AppDatabase] saveRuleConfig 失败: $e');
+    }
   }
 
   /// 鑾峰彇鎸囧畾鍓嶇紑鐨勬墍鏈夊彉閲?(鐢ㄤ簬 JS 娌欑蹇€熼鐑紦瀛?
@@ -849,7 +930,7 @@ class AppDatabase {
       int effectiveProgress = progress;
       int effectiveDuration = duration;
       if (detailUrl.isNotEmpty) {
-        if (!allowResetProgress && progress <= 3) {
+        if (!allowResetProgress) {
           final existing = await db.query(
             'hk_history',
             columns: ['progress', 'duration', 'episode_title'],
@@ -861,13 +942,20 @@ class AppDatabase {
             final oldProgress = existing.first['progress'] as int? ?? 0;
             final oldDuration = existing.first['duration'] as int? ?? 0;
             final oldEp = existing.first['episode_title']?.toString() ?? '';
-            final sameEpisode = episodeTitle.isEmpty ||
-                oldEp.isEmpty ||
-                _cleanTitleText(oldEp) == _cleanTitleText(episodeTitle);
-            if (sameEpisode && oldProgress > 5) {
-              effectiveProgress = oldProgress;
+            final sameEpisode = _isSameEpisode(oldEp, episodeTitle);
+            if (sameEpisode) {
+              // 高水位断点保护：若新上报进度小于旧断点，说明正处于回溯、刚进片头或网络断流退出，恒定保留原断点
+              if (progress < oldProgress && oldProgress > 3) {
+                effectiveProgress = oldProgress;
+              }
               if (effectiveDuration <= 0 && oldDuration > 0) {
                 effectiveDuration = oldDuration;
+              }
+            } else {
+              // 跨集防冲刷：若切到了新集数但新集数播放进度 <= 5 秒就退出，且旧集数有有效进度，保留旧断点与集数
+              if (progress <= 5 && oldProgress > 5) {
+                effectiveProgress = oldProgress;
+                episodeTitle = oldEp;
               }
             }
           }
@@ -1368,13 +1456,16 @@ class AppDatabase {
             whereArgs: [detailUrl],
             orderBy: 'update_time DESC',
           );
-          final cleanTarget = _cleanTitleText(episodeTitle);
           for (final row in allEpisodes) {
             final rowEp = row['episode_title']?.toString() ?? '';
-            if (_cleanTitleText(rowEp) == cleanTarget) {
+            if (_isSameEpisode(rowEp, episodeTitle)) {
               final p = row['progress'] as int?;
               if (p != null && p > 3) return p;
             }
+          }
+          if (allEpisodes.length == 1) {
+            final p = allEpisodes.first['progress'] as int?;
+            if (p != null && p > 3) return p;
           }
         }
 
@@ -1390,14 +1481,18 @@ class AppDatabase {
         );
         if (variants.isNotEmpty) {
           if (hasEp) {
-            final cleanTarget = _cleanTitleText(episodeTitle);
             for (final row in variants) {
               final rowEp = row['episode_title']?.toString() ?? '';
-              if (_cleanTitleText(rowEp) == cleanTarget) {
+              if (_isSameEpisode(rowEp, episodeTitle)) {
                 final p = row['progress'] as int?;
                 if (p != null && p > 3) return p;
               }
             }
+            if (variants.length == 1) {
+              final p = variants.first['progress'] as int?;
+              if (p != null && p > 3) return p;
+            }
+            return null;
           }
           final p = variants.first['progress'] as int?;
           if (p != null && p > 3) return p;
@@ -1405,6 +1500,26 @@ class AppDatabase {
       }
       return null;
     });
+  }
+
+  static bool _isSameEpisode(String a, String b) {
+    if (a.isEmpty || b.isEmpty) return true;
+    final cleanA = _cleanTitleText(a).trim();
+    final cleanB = _cleanTitleText(b).trim();
+    if (cleanA == cleanB) return true;
+    if (cleanA.contains(cleanB) || cleanB.contains(cleanA)) return true;
+
+    final numRegex = RegExp(r'\d+');
+    final matchA = numRegex.firstMatch(cleanA);
+    final matchB = numRegex.firstMatch(cleanB);
+    if (matchA != null && matchB != null) {
+      final numA = int.tryParse(matchA.group(0)!);
+      final numB = int.tryParse(matchB.group(0)!);
+      if (numA != null && numB != null && numA == numB) {
+        return true;
+      }
+    }
+    return false;
   }
 
   static String _cleanTitleText(String text) {

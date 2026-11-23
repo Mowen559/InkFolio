@@ -3,6 +3,7 @@ import '../../core/audio/audio_service.dart';
 import '../../core/device/device_profile.dart';
 import '../../core/player/models/audio_metadata_cleaner.dart';
 import '../pages/audio_stage_page.dart';
+import 'tv_focusable_card.dart';
 
 /// 全局常驻微型拟物化音频悬浮条 (GlobalAudioBar)
 class GlobalAudioBar extends StatefulWidget {
@@ -75,7 +76,9 @@ class _GlobalAudioBarState extends State<GlobalAudioBar>
         settings: const RouteSettings(name: '/audio_stage'),
       ),
     ).then((_) {
-      GlobalAudioService.instance.isStageOpen = false;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        GlobalAudioService.instance.isStageOpen = false;
+      });
     });
   }
 
@@ -97,11 +100,17 @@ class _GlobalAudioBarState extends State<GlobalAudioBar>
         ? AudioMetadataCleaner.cleanTitle(audio.currentLyricLine)
         : cleanArtist;
 
-    return GestureDetector(
+    final isTv = DeviceProfile.isTv(context);
+
+    return TvFocusable(
       onTap: _openAudioStage,
+      borderRadius: BorderRadius.circular(20),
+      scaleMultiplier: isTv ? 1.03 : 1.0,
+      showFocusBorder: isTv,
       child: Container(
         margin: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        constraints: const BoxConstraints(maxHeight: 68.0),
         decoration: BoxDecoration(
           color: theme.colorScheme.surfaceContainerHighest.withOpacity(0.92),
           borderRadius: BorderRadius.circular(20),
@@ -187,25 +196,45 @@ class _GlobalAudioBarState extends State<GlobalAudioBar>
                   ),
                 ),
 
-                // 3. 控制按钮组
-                IconButton(
-                  icon: Icon(
-                    audio.isPlaying
-                        ? Icons.pause_circle_filled_rounded
-                        : Icons.play_circle_filled_rounded,
-                    size: 32,
-                    color: theme.colorScheme.primary,
+                // 3. 控制按钮组 (支持 TV 空间寻焦)
+                TvFocusable(
+                  onTap: () => audio.togglePlay(),
+                  borderRadius: BorderRadius.circular(16),
+                  scaleMultiplier: 1.15,
+                  child: Padding(
+                    padding: const EdgeInsets.all(2),
+                    child: Icon(
+                      audio.isPlaying
+                          ? Icons.pause_circle_filled_rounded
+                          : Icons.play_circle_filled_rounded,
+                      size: 30,
+                      color: theme.colorScheme.primary,
+                    ),
                   ),
-                  onPressed: () => audio.togglePlay(),
                 ),
-                IconButton(
-                  icon: const Icon(Icons.skip_next_rounded, size: 26),
-                  onPressed: () => audio.next(),
+                const SizedBox(width: 6),
+                TvFocusable(
+                  onTap: () => audio.next(),
+                  borderRadius: BorderRadius.circular(16),
+                  scaleMultiplier: 1.15,
+                  child: const Padding(
+                    padding: EdgeInsets.all(2),
+                    child: Icon(Icons.skip_next_rounded, size: 24),
+                  ),
                 ),
-                IconButton(
-                  icon: const Icon(Icons.close_rounded, size: 20),
-                  tooltip: '关闭音频',
-                  onPressed: () => audio.stop(),
+                const SizedBox(width: 4),
+                Semantics(
+                  label: '关闭音频',
+                  button: true,
+                  child: TvFocusable(
+                    onTap: () => audio.stop(),
+                    borderRadius: BorderRadius.circular(14),
+                    scaleMultiplier: 1.15,
+                    child: const Padding(
+                      padding: EdgeInsets.all(3),
+                      child: Icon(Icons.close_rounded, size: 18),
+                    ),
+                  ),
                 ),
               ],
             ),
@@ -264,7 +293,11 @@ class GlobalFloatingAudioOverlay extends StatelessWidget {
             color: Colors.transparent,
             elevation: 10,
             borderRadius: BorderRadius.circular(20),
-            child: GlobalAudioBar(navigatorKey: navigatorKey),
+            clipBehavior: Clip.antiAlias,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxHeight: 84.0),
+              child: GlobalAudioBar(navigatorKey: navigatorKey),
+            ),
           ),
         );
       },
