@@ -79,7 +79,7 @@ class _TvFocusableState extends State<TvFocusable> with SingleTickerProviderStat
         _animationController.forward();
         // TV 遥控器核心优化：焦点项平滑居中滚动至视口内，杜绝边缘截断与寻焦脱靶
         WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (mounted && _effectiveFocusNode.hasFocus) {
+          if (mounted && _effectiveFocusNode.hasFocus && Scrollable.maybeOf(context) != null) {
             Scrollable.ensureVisible(
               context,
               alignment: 0.5,

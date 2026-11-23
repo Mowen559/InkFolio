@@ -44,12 +44,20 @@ class DlnaDmrService {
 
     try {
       // 1. 启动轻量 UPnP HTTP 服务 (端口 19896)
-      _httpServer = await HttpServer.bind(InternetAddress.anyIPv4, _httpPort);
-      _httpServer!.listen((req) => _handleHttpRequest(req, friendlyName));
-      debugPrint('[DLNA DMR] 电视投屏接收 HTTP 引擎就绪: 0.0.0.0:$_httpPort');
+      try {
+        _httpServer = await HttpServer.bind(InternetAddress.anyIPv4, _httpPort);
+        _httpServer!.listen((req) => _handleHttpRequest(req, friendlyName));
+        debugPrint('[DLNA DMR] 电视投屏接收 HTTP 引擎就绪: 0.0.0.0:$_httpPort');
+      } catch (httpErr) {
+        debugPrint('[DLNA DMR] HTTP 端口绑定静默降级: $httpErr');
+      }
 
       // 2. 绑定 SSDP 组播套接字响应局域网扫描
-      await _initSsdpResponder(friendlyName);
+      try {
+        await _initSsdpResponder(friendlyName);
+      } catch (ssdpErr) {
+        debugPrint('[DLNA DMR] SSDP 组播绑定静默降级: $ssdpErr');
+      }
 
       _isRunning = true;
     } catch (e) {
