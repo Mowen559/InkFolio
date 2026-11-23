@@ -695,46 +695,55 @@ class AppDatabase {
     });
   }
 
-  /// 批量删除小程序规则 (事务内极速删除并批量记录墓碑与清理缓存)
+  /// 批量删除小程序规则 (单条 SQL 高效批处理并记录多端同步墓碑)
   Future<int> deleteRules(Iterable<String> ids) async {
     final idList = ids.where((id) => id.trim().isNotEmpty).toList();
     if (idList.isEmpty) return 0;
 
     _titleRuleCache.removeWhere((_, r) => idList.contains(r.id));
     return runWithDb((db) async {
-      int totalDeleted = 0;
+      int count = 0;
       await db.transaction((txn) async {
-        for (final id in idList) {
-          String title = '';
-          try {
-            final existing = await txn.query('hk_rules', columns: ['title'], where: 'id = ?', whereArgs: [id], limit: 1);
-            if (existing.isNotEmpty) {
-              title = existing.first['title']?.toString() ?? '';
-            }
-          } catch (_) {}
+        final placeholders = List.filled(idList.length, '?').join(',');
+        final existing = await txn.query(
+          'hk_rules',
+          columns: ['id', 'title'],
+          where: 'id IN ($placeholders)',
+          whereArgs: idList,
+        );
 
-          final count = await txn.delete('hk_rules', where: 'id = ?', whereArgs: [id]);
-          if (count > 0) {
-            totalDeleted += count;
-            try {
-              final now = DateTime.now().millisecondsSinceEpoch;
-              final devId = await getDeviceId();
-              await txn.insert('hk_sync_tombstones', {
-                'id': 'hk_rules_${id}_$now',
+        count = await txn.delete(
+          'hk_rules',
+          where: 'id IN ($placeholders)',
+          whereArgs: idList,
+        );
+
+        if (count > 0) {
+          final now = DateTime.now().millisecondsSinceEpoch;
+          final devId = await getDeviceId();
+          for (final row in existing) {
+            final entityId = row['id']?.toString() ?? '';
+            final title = row['title']?.toString() ?? '';
+            await txn.insert(
+              'hk_sync_tombstones',
+              {
+                'id': 'hk_rules_${entityId}_$now',
                 'table_name': 'hk_rules',
-                'entity_id': id,
+                'entity_id': entityId,
                 'entity_title': title,
-                'device_id': devId,
                 'deleted_at': now,
-              }, conflictAlgorithm: ConflictAlgorithm.replace);
-            } catch (_) {}
+                'device_id': devId,
+              },
+              conflictAlgorithm: ConflictAlgorithm.replace,
+            );
           }
         }
       });
-      if (totalDeleted > 0) {
+
+      if (count > 0) {
         onUserDataChanged?.call();
       }
-      return totalDeleted;
+      return count;
     });
   }
 

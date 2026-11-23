@@ -589,7 +589,7 @@ class _RulesManagerPageState extends State<RulesManagerPage> {
                           margin: const EdgeInsets.only(bottom: 8),
                           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
                           decoration: BoxDecoration(
-                            color: Theme.of(context).colorScheme.surfaceVariant.withOpacity(0.35),
+                            color: Theme.of(context).colorScheme.surfaceContainerHighest.withOpacity(0.35),
                             borderRadius: BorderRadius.circular(12),
                           ),
                           child: Row(
@@ -1074,7 +1074,7 @@ class _RulesManagerPageState extends State<RulesManagerPage> {
                                                           child: Container(
                                                             padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                                                             decoration: BoxDecoration(
-                                                              color: Theme.of(context).colorScheme.surfaceVariant,
+                                                              color: Theme.of(context).colorScheme.surfaceContainerHighest,
                                                               borderRadius: BorderRadius.circular(6),
                                                             ),
                                                             child: Text(
@@ -1092,41 +1092,43 @@ class _RulesManagerPageState extends State<RulesManagerPage> {
                                                   ],
                                                 ),
                                               ),
-                                              // 调整分组按钮
-                                              IconButton(
-                                                icon: const Icon(Icons.drive_file_move_outlined, size: 19),
-                                                tooltip: '调整分组',
-                                                visualDensity: VisualDensity.compact,
-                                                constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
-                                                padding: EdgeInsets.zero,
-                                                onPressed: () => _showChangeGroupDialog(rule),
-                                              ),
-                                              // 复制短口令按钮
-                                              IconButton(
-                                                icon: _copyingRuleId == rule.id
-                                                    ? const SizedBox(
-                                                        width: 16,
-                                                        height: 16,
-                                                        child: CircularProgressIndicator(strokeWidth: 2),
-                                                      )
-                                                    : const Icon(Icons.copy_rounded, size: 18),
-                                                tooltip: '复制短口令',
-                                                visualDensity: VisualDensity.compact,
-                                                constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
-                                                padding: EdgeInsets.zero,
-                                                onPressed: _copyingRuleId == rule.id
-                                                    ? null
-                                                    : () => _copyRuleShortCommand(rule),
-                                              ),
-                                              // 删除规则按钮
-                                              IconButton(
-                                                icon: const Icon(Icons.delete_outline_rounded, color: Colors.redAccent, size: 19),
-                                                tooltip: '删除规则',
-                                                visualDensity: VisualDensity.compact,
-                                                constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
-                                                padding: EdgeInsets.zero,
-                                                onPressed: () => _deleteRule(rule),
-                                              ),
+                                              if (!_isBatchMode) ...[
+                                                // 调整分组按钮
+                                                IconButton(
+                                                  icon: const Icon(Icons.drive_file_move_outlined, size: 19),
+                                                  tooltip: '调整分组',
+                                                  visualDensity: VisualDensity.compact,
+                                                  constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
+                                                  padding: EdgeInsets.zero,
+                                                  onPressed: () => _showChangeGroupDialog(rule),
+                                                ),
+                                                // 复制短口令按钮
+                                                IconButton(
+                                                  icon: _copyingRuleId == rule.id
+                                                      ? const SizedBox(
+                                                          width: 16,
+                                                          height: 16,
+                                                          child: CircularProgressIndicator(strokeWidth: 2),
+                                                        )
+                                                      : const Icon(Icons.copy_rounded, size: 18),
+                                                  tooltip: '复制短口令',
+                                                  visualDensity: VisualDensity.compact,
+                                                  constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
+                                                  padding: EdgeInsets.zero,
+                                                  onPressed: _copyingRuleId == rule.id
+                                                      ? null
+                                                      : () => _copyRuleShortCommand(rule),
+                                                ),
+                                                // 删除规则按钮
+                                                IconButton(
+                                                  icon: const Icon(Icons.delete_outline_rounded, color: Colors.redAccent, size: 19),
+                                                  tooltip: '删除规则',
+                                                  visualDensity: VisualDensity.compact,
+                                                  constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
+                                                  padding: EdgeInsets.zero,
+                                                  onPressed: () => _deleteRule(rule),
+                                                ),
+                                              ],
                                             ],
                                           ),
                                         ),
@@ -1139,6 +1141,46 @@ class _RulesManagerPageState extends State<RulesManagerPage> {
                     ),
                   ],
                 ),
+      bottomNavigationBar: _isBatchMode
+          ? SafeArea(
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
+                decoration: BoxDecoration(
+                  color: Theme.of(context).colorScheme.surface,
+                  boxShadow: [
+                    BoxShadow(
+                      color: Colors.black.withOpacity(0.08),
+                      blurRadius: 10,
+                      offset: const Offset(0, -3),
+                    ),
+                  ],
+                ),
+                child: Row(
+                  children: [
+                    Text(
+                      '已选择 ${_selectedRuleIds.length} 个小程序',
+                      style: const TextStyle(fontSize: 14, fontWeight: FontWeight.bold),
+                    ),
+                    const Spacer(),
+                    OutlinedButton(
+                      onPressed: () => setState(() {
+                        _isBatchMode = false;
+                        _selectedRuleIds.clear();
+                      }),
+                      child: const Text('取消'),
+                    ),
+                    const SizedBox(width: 12),
+                    FilledButton.icon(
+                      style: FilledButton.styleFrom(backgroundColor: Colors.redAccent),
+                      onPressed: _selectedRuleIds.isEmpty ? null : _deleteSelectedRules,
+                      icon: const Icon(Icons.delete_sweep_rounded, size: 18),
+                      label: Text('彻底删除 (${_selectedRuleIds.length})'),
+                    ),
+                  ],
+                ),
+              ),
+            )
+          : null,
     );
   }
 }
