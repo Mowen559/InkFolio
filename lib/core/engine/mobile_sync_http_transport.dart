@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import '../network/domain_mirror_registry.dart';
 import '../network/http_client.dart';
 import '../network/hybrid_cookie_bridge.dart';
 import '../network/resilient_dns_resolver.dart';
@@ -112,12 +113,18 @@ class MobileSyncHttpTransport {
 
       bestResp = resp;
       if (!isHtmlErrorForJs && (resp.bytes.isNotEmpty || !followRedirects || resp.statusCode < 400)) {
+        if (!isGithub && candidateUri.host.toLowerCase() != host) {
+          DomainMirrorRegistry.promoteMirror(host, candidateUri.host);
+        }
         break;
       }
     }
 
     if (bestResp == null) {
-      if (!isGithub) _recordFailure(host);
+      if (!isGithub) {
+        _recordFailure(host);
+        DomainMirrorRegistry.recordFailure(host);
+      }
       RuleExecutionDiagnostics.record(
         category: 'HTTP',
         ruleTitle: ruleTitle,
@@ -246,7 +253,9 @@ class MobileSyncHttpTransport {
       url.contains('gist.githubusercontent.com');
 
   static List<String> _buildCandidateUrls(String cleanUrl, {required bool isGithub}) {
-    if (!isGithub) return [cleanUrl];
+    if (!isGithub) {
+      return DomainMirrorRegistry.resolveCandidateUrls(cleanUrl);
+    }
     var raw = cleanUrl;
     for (final prefix in _githubProxyPrefixes) {
       if (raw.startsWith(prefix)) {

@@ -20,7 +20,7 @@ class AppDatabase {
   static bool _ffiInitialized = false;
 
   /// 全局数据库操作互斥锁 (解决 Windows FFI 环境下多协程/多沙箱并发访问 native C 句柄产生 SQLITE_MISUSE (21))
-  final Lock _dbLock = Lock();
+  final Lock _dbLock = Lock(reentrant: true);
 
   /// 供外部共享调用安全的数据库同步门禁
   Future<T> withLock<T>(Future<T> Function() action) => _dbLock.synchronized(action);
@@ -553,7 +553,7 @@ class AppDatabase {
           }
         }
         _titleRuleCache[r.title] = r;
-        if (r.pages != null && r.pages!.isNotEmpty && (r.title.contains('模板') || r.group == '元模板' || r.type == 'tool')) {
+        if (r.pages != null && r.pages!.isNotEmpty && (r.title.contains('模板') || r.title.contains('聚阅') || r.group == '元模板' || r.type == 'tool')) {
           BuiltinMetaTemplateRegistry.instance.registerTemplate(r);
         }
         list.add(r);
@@ -584,7 +584,7 @@ class AppDatabase {
           }
         }
         _titleRuleCache[title] = rule;
-        if (rule.pages != null && rule.pages!.isNotEmpty && (rule.title.contains('模板') || rule.group == '元模板' || rule.type == 'tool')) {
+        if (rule.pages != null && rule.pages!.isNotEmpty && (rule.title.contains('模板') || rule.title.contains('聚阅') || rule.group == '元模板' || rule.type == 'tool')) {
           BuiltinMetaTemplateRegistry.instance.registerTemplate(rule);
         }
         return rule;
@@ -611,7 +611,7 @@ class AppDatabase {
 
   Future<int> insertOrUpdateRule(HikerRule rule) async {
     _titleRuleCache[rule.title] = rule;
-    if (rule.pages != null && rule.pages!.isNotEmpty && (rule.title.contains('模板') || rule.group == '元模板' || rule.type == 'tool')) {
+    if (rule.pages != null && rule.pages!.isNotEmpty && (rule.title.contains('模板') || rule.title.contains('聚阅') || rule.group == '元模板' || rule.type == 'tool')) {
       BuiltinMetaTemplateRegistry.instance.registerTemplate(rule);
     }
     return runWithDb((db) async {
@@ -672,23 +672,53 @@ class AppDatabase {
   }
 
   Future<int> deleteRule(String id) async {
-    _titleRuleCache.removeWhere((_, r) => r.id == id);
+    _titleRuleCache.removeWhere((_, r) => r.id == id || r.title == id);
+    final devId = await getDeviceId();
     return runWithDb((db) async {
       String title = '';
+      String actualId = id;
       try {
-        final existing = await db.query('hk_rules', columns: ['title'], where: 'id = ?', whereArgs: [id], limit: 1);
+        final existing = await db.query(
+          'hk_rules',
+          columns: ['id', 'title'],
+          where: 'id = ? OR title = ?',
+          whereArgs: [id, id],
+          limit: 1,
+        );
         if (existing.isNotEmpty) {
+          actualId = existing.first['id']?.toString() ?? id;
           title = existing.first['title']?.toString() ?? '';
         }
       } catch (_) {}
 
-      final count = await db.delete(
+      int count = await db.delete(
         'hk_rules',
         where: 'id = ?',
-        whereArgs: [id],
+        whereArgs: [actualId],
       );
+      if (count == 0 && title.isNotEmpty) {
+        count = await db.delete(
+          'hk_rules',
+          where: 'title = ?',
+          whereArgs: [title],
+        );
+      }
       if (count > 0) {
-        await recordTombstone('hk_rules', id, entityTitle: title);
+        final now = DateTime.now().millisecondsSinceEpoch;
+        try {
+          await db.insert(
+            'hk_sync_tombstones',
+            {
+              'id': 'hk_rules_${actualId}_$now',
+              'table_name': 'hk_rules',
+              'entity_id': actualId,
+              'entity_title': title,
+              'deleted_at': now,
+              'device_id': devId,
+            },
+            conflictAlgorithm: ConflictAlgorithm.replace,
+          );
+        } catch (_) {}
         onUserDataChanged?.call();
       }
       return count;
@@ -700,7 +730,8 @@ class AppDatabase {
     final idList = ids.where((id) => id.trim().isNotEmpty).toList();
     if (idList.isEmpty) return 0;
 
-    _titleRuleCache.removeWhere((_, r) => idList.contains(r.id));
+    _titleRuleCache.removeWhere((_, r) => idList.contains(r.id) || idList.contains(r.title));
+    final devId = await getDeviceId();
     return runWithDb((db) async {
       int count = 0;
       await db.transaction((txn) async {
@@ -708,19 +739,18 @@ class AppDatabase {
         final existing = await txn.query(
           'hk_rules',
           columns: ['id', 'title'],
-          where: 'id IN ($placeholders)',
-          whereArgs: idList,
+          where: 'id IN ($placeholders) OR title IN ($placeholders)',
+          whereArgs: [...idList, ...idList],
         );
 
         count = await txn.delete(
           'hk_rules',
-          where: 'id IN ($placeholders)',
-          whereArgs: idList,
+          where: 'id IN ($placeholders) OR title IN ($placeholders)',
+          whereArgs: [...idList, ...idList],
         );
 
         if (count > 0) {
           final now = DateTime.now().millisecondsSinceEpoch;
-          final devId = await getDeviceId();
           for (final row in existing) {
             final entityId = row['id']?.toString() ?? '';
             final title = row['title']?.toString() ?? '';
@@ -1232,13 +1262,28 @@ class AppDatabase {
   }
 
   Future<void> removeFavorite(String id) async {
+    final devId = await getDeviceId();
     return runWithDb((db) async {
       await db.delete(
         'hk_favorites',
         where: 'id = ?',
         whereArgs: [id],
       );
-      await recordTombstone('hk_favorites', id);
+      final now = DateTime.now().millisecondsSinceEpoch;
+      try {
+        await db.insert(
+          'hk_sync_tombstones',
+          {
+            'id': 'hk_favorites_${id}_$now',
+            'table_name': 'hk_favorites',
+            'entity_id': id,
+            'entity_title': '',
+            'deleted_at': now,
+            'device_id': devId,
+          },
+          conflictAlgorithm: ConflictAlgorithm.replace,
+        );
+      } catch (_) {}
       onUserDataChanged?.call();
     });
   }
@@ -1334,14 +1379,21 @@ class AppDatabase {
   // --- 5.1 多端增量变更集 (Delta ChangeSet) ---
   // ==========================================
 
+  static String? _cachedDeviceId;
+
   /// 获取或生成本地唯一稳定设备指纹 ID
   Future<String> getDeviceId() async {
+    if (_cachedDeviceId != null && _cachedDeviceId!.isNotEmpty) {
+      return _cachedDeviceId!;
+    }
     final cached = await getVar('sys_device_id');
     if (cached != null && cached.isNotEmpty) {
+      _cachedDeviceId = cached;
       return cached;
     }
     final newId = 'dev_${DateTime.now().millisecondsSinceEpoch}_${(1000 + (DateTime.now().microsecond % 9000))}';
     await putVar('sys_device_id', newId);
+    _cachedDeviceId = newId;
     return newId;
   }
 
@@ -1350,12 +1402,14 @@ class AppDatabase {
     String tableName,
     String entityId, {
     String entityTitle = '',
+    DatabaseExecutor? executor,
+    String? deviceId,
   }) async {
     try {
       final now = DateTime.now().millisecondsSinceEpoch;
-      final devId = await getDeviceId();
-      final db = await database;
-      await db.insert(
+      final devId = deviceId ?? await getDeviceId();
+      final exec = executor ?? (await database);
+      await exec.insert(
         'hk_sync_tombstones',
         {
           'id': '${tableName}_${entityId}_$now',

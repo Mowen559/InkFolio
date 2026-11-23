@@ -226,17 +226,66 @@ class HikerCryptoBridge {
     };
   }
 
+  /// AES-GCM 加密
+  static List<int> aesGcmEncrypt({
+    required Uint8List key,
+    required Uint8List iv,
+    required Uint8List plaintext,
+    Uint8List? aad,
+  }) {
+    final cipher = pc.GCMBlockCipher(pc.AESEngine());
+    final params = pc.AEADParameters(pc.KeyParameter(key), 128, iv, aad ?? Uint8List(0));
+    cipher.init(true, params);
+    final ciphertextWithTag = cipher.process(plaintext);
+    return List<int>.from(ciphertextWithTag);
+  }
+
   /// AES-GCM 解密
   static List<int> aesGcmDecrypt({
     required Uint8List key,
     required Uint8List iv,
     required Uint8List ciphertextWithTag,
+    Uint8List? aad,
   }) {
     final cipher = pc.GCMBlockCipher(pc.AESEngine());
-    final params = pc.AEADParameters(pc.KeyParameter(key), 128, iv, Uint8List(0));
+    final params = pc.AEADParameters(pc.KeyParameter(key), 128, iv, aad ?? Uint8List(0));
     cipher.init(false, params);
     final plain = cipher.process(ciphertextWithTag);
     return List<int>.from(plain);
+  }
+
+  /// ChaCha20-Poly1305 加密
+  static List<int> chacha20Poly1305Encrypt({
+    required Uint8List key,
+    required Uint8List nonce,
+    required Uint8List plaintext,
+    Uint8List? aad,
+  }) {
+    if (key.length != 32) {
+      final padded = Uint8List(32);
+      if (key.length > 32) {
+        padded.setRange(0, 32, key.sublist(0, 32));
+      } else {
+        padded.setRange(0, key.length, key);
+      }
+      key = padded;
+    }
+    if (nonce.length != 12) {
+      final padded = Uint8List(12);
+      if (nonce.length > 12) {
+        padded.setRange(0, 12, nonce.sublist(0, 12));
+      } else {
+        padded.setRange(0, nonce.length, nonce);
+      }
+      nonce = padded;
+    }
+    final encipher = pc.ChaCha20Poly1305(pc.ChaCha7539Engine(), pc.Poly1305());
+    final params = pc.AEADParameters(pc.KeyParameter(key), 128, nonce, aad ?? Uint8List(0));
+    encipher.init(true, params);
+    final out = Uint8List(plaintext.length + 16);
+    final len = encipher.processBytes(plaintext, 0, plaintext.length, out, 0);
+    encipher.doFinal(out, len);
+    return List<int>.from(out);
   }
 
   /// ChaCha20-Poly1305 解密
@@ -356,25 +405,80 @@ class HikerCryptoBridge {
       }
     });
 
+    jsRuntime.onMessage('__native_aes_gcm_encrypt', (dynamic args) {
+      try {
+        final map = _safeMap(args);
+        if (map == null) return '[]';
+        final keyHex = map['keyHex']?.toString() ?? '';
+        final ivHex = map['ivHex']?.toString() ?? '';
+        final ptB64 = (map['dataB64'] ?? map['ptB64'])?.toString() ?? '';
+        final aadHex = map['aadHex']?.toString();
+
+        final keyBytes = _hexToUint8List(keyHex);
+        final ivBytes = _hexToUint8List(ivHex);
+        final ptBytes = Uint8List.fromList(base64.decode(ptB64));
+        final aadBytes = aadHex != null && aadHex.isNotEmpty ? _hexToUint8List(aadHex) : null;
+        final ct = aesGcmEncrypt(
+          key: keyBytes,
+          iv: ivBytes,
+          plaintext: ptBytes,
+          aad: aadBytes,
+        );
+        return jsonEncode(ct);
+      } catch (e) {
+        debugPrint('[HikerCryptoBridge] aesGcmEncrypt err: $e');
+        return '[]';
+      }
+    });
+
     jsRuntime.onMessage('__native_aes_gcm_decrypt', (dynamic args) {
       try {
         final map = _safeMap(args);
         if (map == null) return '[]';
         final keyHex = map['keyHex']?.toString() ?? '';
         final ivHex = map['ivHex']?.toString() ?? '';
-        final ctB64 = map['ctB64']?.toString() ?? '';
+        final ctB64 = (map['dataB64'] ?? map['ctB64'])?.toString() ?? '';
+        final aadHex = map['aadHex']?.toString();
 
         final keyBytes = _hexToUint8List(keyHex);
         final ivBytes = _hexToUint8List(ivHex);
         final ctBytes = Uint8List.fromList(base64.decode(ctB64));
+        final aadBytes = aadHex != null && aadHex.isNotEmpty ? _hexToUint8List(aadHex) : null;
         final plain = aesGcmDecrypt(
           key: keyBytes,
           iv: ivBytes,
           ciphertextWithTag: ctBytes,
+          aad: aadBytes,
         );
         return jsonEncode(plain);
       } catch (e) {
         debugPrint('[HikerCryptoBridge] aesGcmDecrypt err: $e');
+        return '[]';
+      }
+    });
+
+    jsRuntime.onMessage('__native_chacha20_poly1305_encrypt', (dynamic args) {
+      try {
+        final map = _safeMap(args);
+        if (map == null) return '[]';
+        final keyHex = map['keyHex']?.toString() ?? '';
+        final nonceHex = map['nonceHex']?.toString() ?? '';
+        final ptB64 = (map['dataB64'] ?? map['ptB64'])?.toString() ?? '';
+        final aadHex = map['aadHex']?.toString();
+
+        final keyBytes = _hexToUint8List(keyHex);
+        final nonceBytes = _hexToUint8List(nonceHex);
+        final ptBytes = Uint8List.fromList(base64.decode(ptB64));
+        final aadBytes = aadHex != null && aadHex.isNotEmpty ? _hexToUint8List(aadHex) : null;
+        final ct = chacha20Poly1305Encrypt(
+          key: keyBytes,
+          nonce: nonceBytes,
+          plaintext: ptBytes,
+          aad: aadBytes,
+        );
+        return jsonEncode(ct);
+      } catch (e) {
+        debugPrint('[HikerCryptoBridge] chacha20Poly1305Encrypt err: $e');
         return '[]';
       }
     });
@@ -385,7 +489,7 @@ class HikerCryptoBridge {
         if (map == null) return '[]';
         final keyHex = map['keyHex']?.toString() ?? '';
         final nonceHex = map['nonceHex']?.toString() ?? '';
-        final ctB64 = map['ctB64']?.toString() ?? '';
+        final ctB64 = (map['dataB64'] ?? map['ctB64'])?.toString() ?? '';
         final aadHex = map['aadHex']?.toString();
 
         final keyBytes = _hexToUint8List(keyHex);
@@ -848,19 +952,24 @@ class HikerCryptoBridge {
         getInstance: function(algo, provider) {
           var normAlgo = String(algo || '').toUpperCase();
           if (normAlgo.indexOf('GCM') !== -1) {
-            var _gKey = null, _gIv = null;
+            var _gMode = 2, _gKey = null, _gIv = null, _gAad = null;
             return {
               init: function(mode, keySpec, paramSpec) {
+                _gMode = (typeof mode === 'number') ? mode : 2;
                 _gKey = (keySpec && keySpec.getEncoded) ? keySpec.getEncoded() : (keySpec ? (keySpec.key || keySpec) : null);
                 _gIv = (paramSpec && paramSpec.getIV) ? paramSpec.getIV() : (paramSpec ? (paramSpec.iv || paramSpec) : null);
               },
-              doFinal: function(ctTag) {
+              updateAAD: function(aad) { _gAad = aad; },
+              doFinal: function(data) {
+                var isEncrypt = (_gMode === 1);
                 var payload = JSON.stringify({
                   keyHex: _bytesToHex(_gKey),
                   ivHex: _bytesToHex(_gIv),
-                  ctB64: _bytesToB64(ctTag)
+                  dataB64: _bytesToB64(data),
+                  aadHex: _bytesToHex(_gAad)
                 });
-                var raw = sendMessage('__native_aes_gcm_decrypt', payload);
+                var channel = isEncrypt ? '__native_aes_gcm_encrypt' : '__native_aes_gcm_decrypt';
+                var raw = sendMessage(channel, payload);
                 var arr = [];
                 try { arr = JSON.parse(raw); } catch (_) {}
                 return (typeof Buffer !== 'undefined') ? Buffer.from(arr) : ((typeof Uint8Array !== 'undefined') ? new Uint8Array(arr) : arr);
@@ -868,21 +977,24 @@ class HikerCryptoBridge {
             };
           }
           if (normAlgo.indexOf('CHACHA20') !== -1) {
-            var _cKey = null, _cNonce = null, _cAad = null;
+            var _cMode = 2, _cKey = null, _cNonce = null, _cAad = null;
             return {
               init: function(mode, keySpec, paramSpec) {
+                _cMode = (typeof mode === 'number') ? mode : 2;
                 _cKey = (keySpec && keySpec.getEncoded) ? keySpec.getEncoded() : (keySpec ? (keySpec.key || keySpec) : null);
                 _cNonce = (paramSpec && paramSpec.getIV) ? paramSpec.getIV() : (paramSpec ? (paramSpec.iv || paramSpec) : null);
               },
               updateAAD: function(aad) { _cAad = aad; },
-              doFinal: function(ctTag) {
+              doFinal: function(data) {
+                var isEncrypt = (_cMode === 1);
                 var payload = JSON.stringify({
                   keyHex: _bytesToHex(_cKey),
                   nonceHex: _bytesToHex(_cNonce),
-                  ctB64: _bytesToB64(ctTag),
+                  dataB64: _bytesToB64(data),
                   aadHex: _bytesToHex(_cAad)
                 });
-                var raw = sendMessage('__native_chacha20_poly1305_decrypt', payload);
+                var channel = isEncrypt ? '__native_chacha20_poly1305_encrypt' : '__native_chacha20_poly1305_decrypt';
+                var raw = sendMessage(channel, payload);
                 var arr = [];
                 try { arr = JSON.parse(raw); } catch (_) {}
                 return (typeof Buffer !== 'undefined') ? Buffer.from(arr) : ((typeof Uint8Array !== 'undefined') ? new Uint8Array(arr) : arr);

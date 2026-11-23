@@ -87,5 +87,53 @@ void main() {
       expect(after.length, 1);
       expect(after.first.id, 'other_rule');
     });
+
+    test('3. deleteRule 单条删除支持按 ID 与标题兜底删除，并正确记录 tombstone 墓碑', () async {
+      await appDb.insertOrUpdateRule(
+        HikerRule(
+          id: 'single_test_id',
+          title: '单条测试规则',
+          url: 'hiker://empty',
+        ),
+      );
+
+      final rulesBefore = await appDb.getAllRules();
+      expect(rulesBefore.any((r) => r.id == 'single_test_id'), isTrue);
+
+      // 执行单条删除
+      final deleted = await appDb.deleteRule('single_test_id');
+      expect(deleted, 1);
+
+      final rulesAfter = await appDb.getAllRules();
+      expect(rulesAfter.any((r) => r.id == 'single_test_id'), isFalse);
+
+      // 验证 tombstone 墓碑是否写入
+      final db = await appDb.database;
+      final tombstones = await db.query(
+        'hk_sync_tombstones',
+        where: 'table_name = ? AND entity_id = ?',
+        whereArgs: ['hk_rules', 'single_test_id'],
+      );
+      expect(tombstones.isNotEmpty, isTrue);
+      expect(tombstones.first['entity_title'], '单条测试规则');
+    });
+
+    test('4. deleteRule 支持按 title 容错兜底删除', () async {
+      await appDb.insertOrUpdateRule(
+        HikerRule(
+          id: 'rule_with_diff_id',
+          title: '按标题兜底删除的目标规则',
+          url: 'hiker://empty',
+        ),
+      );
+
+      expect((await appDb.getAllRules()).any((r) => r.title == '按标题兜底删除的目标规则'), isTrue);
+
+      // 传入 title 进行删除
+      final deleted = await appDb.deleteRule('按标题兜底删除的目标规则');
+      expect(deleted, 1);
+
+      expect((await appDb.getAllRules()).any((r) => r.title == '按标题兜底删除的目标规则'), isFalse);
+    });
   });
 }

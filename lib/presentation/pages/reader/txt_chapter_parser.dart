@@ -1,6 +1,7 @@
 import 'dart:io';
 import '../../../core/network/http_client.dart';
 import '../../../core/network/response_charset_decoder.dart';
+import 'watermark_cleaner.dart';
 
 /// Txt 文本章节实体
 class TxtChapter {
@@ -60,7 +61,8 @@ class TxtChapterParser {
   }
 
   /// 正则智能扫描章节目录；未匹配到章节标题时按每 5000 字自动切片
-  static List<TxtChapter> splitChapters(String text) {
+  static List<TxtChapter> splitChapters(String rawText) {
+    final text = WatermarkCleaner.clean(rawText);
     final matches = _chapterRegex.allMatches(text).toList();
     final List<TxtChapter> chList = [];
 

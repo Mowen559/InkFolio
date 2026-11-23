@@ -331,7 +331,8 @@ class HikerModuleLoader {
             code = code.replace(/[，]/g, ',')
                        .replace(/[；]/g, ';')
                        .replace(/[：]/g, ':')
-                       .replace(/[　]/g, ' ');
+                       .replace(/[　]/g, ' ')
+                       .replace(/[\u200B-\u200D\uFEFF]/g, '');
             code = _safeNormalizeDeclarations(code);
             code = code.replace(/(\\[[\$a-zA-Z0-9_,\\s]+\\]|\\{[\$a-zA-Z0-9_,:\\s]+\\})\\s*=>/g, '(\$1) =>');
             global.homeGroup = global.homeGroup || "";
@@ -679,11 +680,15 @@ class HikerModuleLoader {
               var netCode = (netRaw !== null && netRaw !== undefined) ? String(netRaw) : '';
               var trimmedNet = netCode.trim();
               var isBadResponse = trimmedNet.length === 0 ||
-                                  trimmedNet.indexOf('<!DOCTYPE') !== -1 ||
-                                  trimmedNet.indexOf('<html') !== -1 ||
-                                  trimmedNet.indexOf('404: Not Found') !== -1 ||
-                                  trimmedNet.indexOf('403 Forbidden') !== -1 ||
-                                  trimmedNet.indexOf('Invalid input.') !== -1 ||
+                                  trimmedNet.indexOf('<!DOCTYPE') === 0 ||
+                                  trimmedNet.indexOf('<html') === 0 ||
+                                  (trimmedNet.length < 2000 && (
+                                    trimmedNet.indexOf('<!DOCTYPE') !== -1 ||
+                                    trimmedNet.indexOf('<html') !== -1 ||
+                                    trimmedNet.indexOf('404: Not Found') !== -1 ||
+                                    trimmedNet.indexOf('403 Forbidden') !== -1 ||
+                                    trimmedNet.indexOf('Invalid input.') !== -1
+                                  )) ||
                                   (trimmedNet.length < 50 && !/[;{}=]/.test(trimmedNet) && trimmedNet.indexOf('function') === -1 && trimmedNet.indexOf('var') === -1 && trimmedNet.indexOf('let') === -1 && trimmedNet.indexOf('const') === -1);
               if (isBadResponse) {
                 log('require network response invalid or error text [' + cleanPath + ']: ' + trimmedNet.substring(0, 80));

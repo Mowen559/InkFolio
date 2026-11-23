@@ -7,6 +7,7 @@ import '../../domain/models/rule.dart';
 import '../engine/js_engine.dart';
 import '../engine/sandbox/hiker_crypto_bridge.dart';
 import '../engine/bridge/engine_filesystem_bridge.dart';
+import 'rule_merge_strategy.dart';
 
 /// 规则导入处理结果
 class RuleImportResult {
@@ -149,7 +150,11 @@ class RuleImportService {
 
     // 0. 优先探测规则扩展接口口令 (@import= 钩子，例如 聚阅接口、云盘君搜索引擎等)
     if (text.contains('@import=')) {
-      return await _handleRuleInterfaceImport(text);
+      final res = await _handleRuleInterfaceImport(text);
+      if (res.success && res.rules.isNotEmpty) {
+        await AppDatabase.instance.setActiveRuleId(res.rules.first.id);
+      }
+      return res;
     }
 
     try {
@@ -158,14 +163,18 @@ class RuleImportService {
         return RuleImportResult(success: false, message: '未能识别出有效的海阔小程序规则');
       }
 
-      // 批量持久化入库
+      // 批量持久化入库（执行非破坏性增量合流，保全本地分组与用户定制）
+      final mergedRules = <HikerRule>[];
       for (final rule in parsedRules) {
-        await AppDatabase.instance.insertOrUpdateRule(rule);
+        final existing = await AppDatabase.instance.getRuleByTitle(rule.title);
+        final effectiveRule = RuleMergeStrategy.merge(incoming: rule, existing: existing);
+        await AppDatabase.instance.insertOrUpdateRule(effectiveRule);
+        mergedRules.add(effectiveRule);
       }
 
       // 导入成功后自动将新导入的小程序置为当前活跃规则，实现无缝即时切换
-      if (parsedRules.isNotEmpty) {
-        await AppDatabase.instance.setActiveRuleId(parsedRules.first.id);
+      if (mergedRules.isNotEmpty) {
+        await AppDatabase.instance.setActiveRuleId(mergedRules.first.id);
       }
 
       // 通知全局监听者（例如 HomePage 顶栏与规则列表）实时响应
@@ -261,9 +270,10 @@ class RuleImportService {
       debugPrint('[RuleImportService] 请求 cmd.im 云剪贴板: $apiUrl');
       final resp = await AppHttpClient.instance.fetchText(apiUrl, timeoutMs: 12000);
       if (resp.isNotEmpty) {
-        // 尝试从网页中提取 pre/code 标签或直接解包
-        final preMatch = RegExp(r'<pre[^>]*>([\s\S]*?)<\/pre>', caseSensitive: false).firstMatch(resp);
-        final rawContent = preMatch != null ? preMatch.group(1)! : resp;
+        // 尝试从网页中提取 test_box / pre / code 标签或直接解包
+        final boxMatch = RegExp(r'<(?:div|pre)[^>]*class=["\x27]test_box["\x27][^>]*>([\s\S]*?)<\/(?:div|pre)>', caseSensitive: false).firstMatch(resp) ??
+                         RegExp(r'<pre[^>]*>([\s\S]*?)<\/pre>', caseSensitive: false).firstMatch(resp);
+        final rawContent = boxMatch != null ? boxMatch.group(1)! : resp;
         return await resolveRulesFromText(rawContent.trim(), depth: depth + 1);
       }
       throw Exception('无法从 cmd.im 获取有效规则内容');
@@ -579,8 +589,8 @@ class RuleImportService {
           title: title,
         );
         if (juyueRes != null && juyueRes.success) {
-          handledDirect = true;
-          directMessage = juyueRes.message;
+          changeNotifier.notifyRuleChanged();
+          return juyueRes;
         }
       }
 
@@ -633,8 +643,9 @@ class RuleImportService {
       final codeId = m5.group(1)!.split('/').where((s) => s.isNotEmpty).last;
       final html = await AppHttpClient.instance.fetchText('https://cmd.im/$codeId', timeoutMs: 12000);
       if (html.isNotEmpty) {
-        final preMatch = RegExp(r'<pre[^>]*>([\s\S]*?)<\/pre>', caseSensitive: false).firstMatch(html);
-        return (preMatch != null ? preMatch.group(1)! : html).trim();
+        final boxMatch = RegExp(r'<(?:div|pre)[^>]*class=["\x27]test_box["\x27][^>]*>([\s\S]*?)<\/(?:div|pre)>', caseSensitive: false).firstMatch(html) ??
+                         RegExp(r'<pre[^>]*>([\s\S]*?)<\/pre>', caseSensitive: false).firstMatch(html);
+        return (boxMatch != null ? boxMatch.group(1)! : html).trim();
       }
     }
 
@@ -761,6 +772,7 @@ class RuleImportService {
 
       int newCount = 0;
       int standaloneCount = 0;
+      final List<HikerRule> standaloneRules = [];
       for (final rawItem in items) {
         if (rawItem is! Map) continue;
         final item = Map<String, dynamic>.from(rawItem);
@@ -784,13 +796,20 @@ class RuleImportService {
           final subType = item['type']?.toString().trim() ?? '影视';
           final isNovel = subType == '小说';
           final standaloneTitle = '聚阅 · $rawName';
+          String itemHost = item['host']?.toString().trim() ?? '';
+          if (itemHost.isEmpty) {
+            final mHost = RegExp(r'''(?:['"]?host['"]?\s*:\s*['"]([^'"]+)['"]|['"]?永久地址['"]?\s*:\s*['"]([^'"]+)['"])''').firstMatch(codeContent);
+            if (mHost != null) {
+              itemHost = (mHost.group(1) ?? mHost.group(2) ?? '').trim();
+            }
+          }
           final standaloneRule = HikerRule(
             id: HikerRule.generateStableId(standaloneTitle),
             title: standaloneTitle,
             author: item['author']?.toString() ?? '聚阅模板',
             version: item['version']?.toString() ?? '1.0.0',
             group: '聚阅',
-            url: item['host']?.toString() ?? 'hiker://empty',
+            url: itemHost.isNotEmpty ? itemHost : 'hiker://empty',
             colType: isNovel ? 'text_2' : 'movie_3',
             type: subType,
             className: subType,
@@ -801,11 +820,12 @@ class RuleImportService {
             sourceJson: jsonEncode({
               'name': rawName,
               'type': subType,
-              'host': item['host']?.toString() ?? '',
+              'host': itemHost,
               'extstr': codeContent,
             }),
           );
           await AppDatabase.instance.insertOrUpdateRule(standaloneRule);
+          standaloneRules.add(standaloneRule);
           standaloneCount++;
 
           if (item['url'] == null || item['url'].toString().trim().isEmpty) {
@@ -910,7 +930,7 @@ class RuleImportService {
 
       return RuleImportResult(
         success: true,
-        rules: [motherRule],
+        rules: standaloneRules.isNotEmpty ? standaloneRules : [motherRule],
         message: standaloneCount > 0
             ? '已通过聚阅模板解耦生成 $standaloneCount 个独立小程序！已归入「聚阅」分组。'
             : '成功导入「$title」到母体「${motherRule.title}」！共入库 ${items.length} 条站源。',
@@ -935,7 +955,7 @@ class RuleImportService {
 
   static const String _juyueTemplatePageScript = r'''js:(function() {
   var g = globalThis;
-  g.rc = g.rc || function(u, h) { return typeof g.fetchCache === 'function' ? g.fetchCache(u, h || 24) : ''; };
+  g.rc = g.rc || (typeof g.require === 'function' ? g.require : function(u, h) { return typeof g.fetchCache === 'function' ? g.fetchCache(u, h || 24) : ''; });
   g.dtfl = g.dtfl || function() { return '/* dtfl */'; };
   g.urla = g.urla || function(p, h) { return !p || /^https?:\/\//i.test(p) ? p : (h ? h.replace(/\/+$/, '') + '/' + p.replace(/^\/+/, '') : p); };
   g.color = g.color || function(t, c) { return '<font color="' + (c || '#59D2FA') + '">' + (t || '') + '</font>'; };
@@ -988,10 +1008,19 @@ class RuleImportService {
   };
 
   function _resolveCurrentSource() {
-    if (globalThis._juCurrentSource) return globalThis._juCurrentSource;
+    var currentRuleTitle = (typeof MY_RULE !== 'undefined') ? (MY_RULE.title || '') : '';
+    if (globalThis._juCurrentSource && globalThis._juCurrentRuleTitle === currentRuleTitle) {
+      return globalThis._juCurrentSource;
+    }
     var raw = (typeof MY_RULE !== 'undefined' && MY_RULE._sourcePayload) ? MY_RULE._sourcePayload : {};
-    if (!raw.extstr && typeof MY_RULE !== 'undefined' && MY_RULE.source_json) {
-      try { raw = JSON.parse(MY_RULE.source_json); } catch(_) {}
+    if (!raw.extstr && typeof MY_RULE !== 'undefined') {
+      var sj = MY_RULE.source_json || MY_RULE.sourceJson;
+      if (sj) {
+        try { raw = (typeof sj === 'object') ? sj : JSON.parse(sj); } catch(_) {}
+      }
+    }
+    if (!raw.extstr && raw.url && typeof globalThis.readFile === 'function') {
+      try { raw.extstr = globalThis.readFile(raw.url); } catch(_) {}
     }
     function _safeEval(c) {
       if (!c || typeof c !== 'string' || !c.trim()) return {};
@@ -1006,19 +1035,24 @@ class RuleImportService {
         var res = fn();
         if (res && res.parse) p = Object.assign({}, res.parse, p);
         if (res && res.erparse) ep = Object.assign({}, res.erparse, ep);
-      } catch (_) {
+      } catch (fnErr) {
         try {
-          eval(clean);
-          if (typeof parse !== 'undefined' && parse) p = Object.assign({}, parse, p);
-          if (typeof erparse !== 'undefined' && erparse) ep = Object.assign({}, erparse, ep);
-        } catch (e) {}
+          var parseTarget = null, erparseTarget = null;
+          eval(clean.replace(/\bvar\s+parse\s*=/g, 'parseTarget =').replace(/\bvar\s+erparse\s*=/g, 'erparseTarget ='));
+          if (parseTarget) p = Object.assign({}, parseTarget, p);
+          if (erparseTarget) ep = Object.assign({}, erparseTarget, ep);
+        } catch (evalErr) {
+          if (typeof log === 'function') log('聚阅模板子源 extstr 解析提示: ' + (fnErr ? fnErr.message : '') + ' / ' + (evalErr ? evalErr.message : ''));
+        }
       }
     }
     var pub = typeof raw.public === 'object' && raw.public ? raw.public : _safeEval(raw.public);
     globalThis.公共 = pub;
+    globalThis._juCurrentRuleTitle = currentRuleTitle;
     globalThis._juCurrentSource = Object.assign({}, p, ep, { 公共: pub });
     return globalThis._juCurrentSource;
   }
+  globalThis._resolveCurrentSource = _resolveCurrentSource;
 
   var engine = {
     home: function() {
@@ -1032,6 +1066,14 @@ class RuleImportService {
           d = s['分类'](first, 1) || [];
         } else if (typeof s['频道'] === 'object' && s['频道']) {
           d = [{ title: (s['作者'] || '聚阅') + ' · 频道首页', url: 'hiker://empty', col_type: 'text_center_1' }];
+        } else {
+          var ruleName = (typeof MY_RULE !== 'undefined' && MY_RULE.title) ? MY_RULE.title : '当前小程序';
+          d = [{
+            title: '““””<b><font color="#13B66A">' + ruleName + '</font></b>',
+            desc: '该源未提供独立首页，请使用顶部搜索框检索内容',
+            col_type: 'text_center_1',
+            url: 'hiker://empty'
+          }];
         }
       } catch (e) {
         d = [{ title: '主页加载异常: ' + e.message, desc: '请下拉刷新重试', url: 'hiker://empty', col_type: 'text_center_1' }];
@@ -1080,11 +1122,7 @@ class RuleImportService {
               if (isNovel) {
                 itemUrl = itemUrl + '#readTheme#';
               } else if (!itemUrl.includes('@lazyRule=')) {
-                itemUrl = itemUrl + '@lazyRule=' + $.toString(function(input) {
-                  globalThis.input = input; globalThis.url = input;
-                  var src = _resolveCurrentSource();
-                  return (typeof src['解析'] === 'function') ? src['解析'](input) : input;
-                });
+                itemUrl = itemUrl + '@lazyRule=.js:$.require("hiker://page/template?rule=聚阅").lazy(input);';
               }
               d.push({ title: ep.title, url: itemUrl, col_type: isNovel ? 'text_2' : 'text_3' });
             });
@@ -1093,6 +1131,17 @@ class RuleImportService {
         }
       } catch (e) {
         setResult([{ title: '详情解析异常: ' + e.message, desc: surl, url: 'hiker://empty', col_type: 'text_center_1' }]);
+      }
+    },
+    lazy: function(input) {
+      var s = _resolveCurrentSource();
+      var rawInput = (typeof input !== 'undefined' && input) ? input : ((typeof globalThis.input !== 'undefined') ? globalThis.input : '');
+      try {
+        if (typeof s['解析'] === 'function') return s['解析'](rawInput);
+        if (typeof s.lazy === 'function') return s.lazy(rawInput);
+        return rawInput;
+      } catch (e) {
+        return 'toast://解析失败: ' + (e.message || String(e));
       }
     }
   };

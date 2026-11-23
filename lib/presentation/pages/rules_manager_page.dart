@@ -244,9 +244,30 @@ class _RulesManagerPageState extends State<RulesManagerPage> {
     );
 
     if (confirm == true) {
-      await AppDatabase.instance.deleteRule(rule.id);
-      _loadRules();
+      final targetId = rule.id.trim().isNotEmpty ? rule.id : rule.title;
+      final deleted = await AppDatabase.instance.deleteRule(targetId);
+      if (_selectedRuleIds.contains(rule.id)) {
+        setState(() => _selectedRuleIds.remove(rule.id));
+      }
+      await _loadRules();
       RuleImportService.changeNotifier.notifyRuleChanged();
+      if (mounted) {
+        if (deleted > 0) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              backgroundColor: Colors.teal.shade700,
+              content: Text('已删除小程序「${rule.title}」'),
+            ),
+          );
+        } else {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              backgroundColor: Colors.red.shade700,
+              content: Text('未找到对应规则记录「${rule.title}」'),
+            ),
+          );
+        }
+      }
     }
   }
 

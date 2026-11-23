@@ -54,8 +54,11 @@ class EmbeddedWebviewScripts {
           clearVar: function(k) { call('hikerBridgeClearVar', String(k || '')); },
           clearMyVar: function(k) { call('hikerBridgeClearVar', String(k || '')); },
           openMedia: function(url) { call('hikerBridgeOpenMedia', String(url || '')); },
+          open: function(url) { call('hikerBridgeOpen', String(url || '')); },
+          evalPrivateJs: function(code) { return call('hikerBridgeEvalPrivateJs', String(code || '')); },
           getCookie: function() { return document.cookie || ''; }
         };
+        window.hiker = bridge;
         window.fy_bridge_app = bridge;
         window.fba = bridge;
         if (!window.back) window.back = bridge.back;

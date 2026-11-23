@@ -36,6 +36,7 @@ class EmbeddedWebviewBridge {
     required void Function(String url) onOpenMedia,
     void Function(bool refresh)? onBackRequested,
     Future<void> Function(String targetUrl)? onRefreshWebView,
+    Future<String> Function(String code)? onEvalPrivateJs,
   }) {
     _registerFileHandlers(controller);
     _registerVarHandlers(controller);
@@ -106,6 +107,39 @@ class EmbeddedWebviewBridge {
       callback: (args) {
         final url = args.isNotEmpty ? args[0].toString().trim() : '';
         if (url.isNotEmpty) onOpenMedia(url);
+      },
+    );
+
+    controller.addJavaScriptHandler(
+      handlerName: 'hikerBridgeOpen',
+      callback: (args) {
+        final url = args.isNotEmpty ? args[0].toString().trim() : '';
+        if (url.isEmpty) return;
+        if (url.startsWith('toast://')) {
+          final msg = Uri.decodeComponent(url.substring(8));
+          if (isMounted()) {
+            ScaffoldMessenger.of(contextProvider()).showSnackBar(
+              SnackBar(content: Text(msg), duration: const Duration(seconds: 2)),
+            );
+          }
+        } else if (url.startsWith('copy://')) {
+          final text = Uri.decodeComponent(url.substring(7));
+          Clipboard.setData(ClipboardData(text: text));
+        } else if (url.startsWith('http://') || url.startsWith('https://')) {
+          controller.loadUrl(urlRequest: URLRequest(url: WebUri(url)));
+        }
+      },
+    );
+
+    controller.addJavaScriptHandler(
+      handlerName: 'hikerBridgeEvalPrivateJs',
+      callback: (args) async {
+        final code = args.isNotEmpty ? args[0].toString() : '';
+        if (code.trim().isEmpty) return '';
+        if (onEvalPrivateJs != null) {
+          return await onEvalPrivateJs(code);
+        }
+        return '';
       },
     );
   }
