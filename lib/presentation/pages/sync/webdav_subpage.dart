@@ -114,7 +114,7 @@ class _WebDavSubpageState extends State<WebDavSubpage> {
                     ),
                     const SizedBox(height: 8),
                     Text(
-                      '支持坚果云、自建 Nextcloud、群晖/威联通 NAS 或 AList 挂载的个人网盘。',
+                      '支持坚果云、自建 Nextcloud、群晖/威联通 NAS 或 AList。已全面支持多端轻量增量合流与时光机追溯。',
                       style: TextStyle(fontSize: 13, color: theme.hintColor),
                     ),
                     const SizedBox(height: 16),

@@ -567,6 +567,205 @@ class WebDavSyncService {
       favoriteCount: favoriteCount,
     );
   }
+
+  /// 推送增量变更集至 WebDAV (/deepcloud/deltas/delta_<device>_<timestamp>.json)
+  Future<SyncResult> pushDelta(WebDavConfig config, {int? sinceTimestamp}) async {
+    if (config.url.trim().isEmpty) {
+      return SyncResult(success: false, message: '未配置 WebDAV 服务器地址');
+    }
+
+    final dio = _createDio(config);
+
+    try {
+      // 1. 确保远端主目录存在
+      try {
+        await _ensureRemoteDir(dio, config);
+      } catch (dirError) {
+        return SyncResult(
+          success: false,
+          message: dirError.toString().replaceFirst('Exception: ', ''),
+        );
+      }
+
+      // 2. 确保 /deepcloud/deltas/ 目录存在
+      final deltasDirUrl = resolveUrl(config.url, '${config.remoteDir}/deltas');
+      try {
+        final probe = await dio.request(
+          deltasDirUrl.endsWith('/') ? deltasDirUrl : '$deltasDirUrl/',
+          options: Options(method: 'PROPFIND', headers: {'Depth': '0'}),
+        );
+        if (probe.statusCode != 200 && probe.statusCode != 207) {
+          await dio.request(deltasDirUrl, options: Options(method: 'MKCOL'));
+        }
+      } catch (_) {}
+
+      // 3. 提取本地增量
+      final lastSyncTime = sinceTimestamp ??
+          (int.tryParse(await AppDatabase.instance.getVar('sys_last_sync_timestamp') ?? '0') ?? 0);
+      final delta = await AppDatabase.instance.exportDelta(sinceTimestamp: lastSyncTime);
+
+      if (delta.isEmpty) {
+        return SyncResult(
+          success: true,
+          message: '本地暂无新增或修改的数据变更，无需上传',
+        );
+      }
+
+      // 4. 上传增量文件
+      final deltaFileName = 'delta_${delta.deviceId}_${delta.timestamp}.json';
+      final deltaUrl = resolveUrl(config.url, '${config.remoteDir}/deltas', deltaFileName);
+      final jsonBytes = utf8.encode(jsonEncode(delta.toMap()));
+
+      final response = await dio.put(
+        deltaUrl,
+        data: jsonBytes,
+        options: Options(
+          headers: {
+            'Content-Type': 'application/json; charset=utf-8',
+            'Content-Length': '${jsonBytes.length}',
+          },
+        ),
+      );
+
+      final isSuccess = response.statusCode == 200 ||
+          response.statusCode == 201 ||
+          response.statusCode == 204;
+
+      if (!isSuccess) {
+        return SyncResult(
+          success: false,
+          message: '增量补丁上传异常 (HTTP ${response.statusCode})',
+        );
+      }
+
+      // 5. 记录本地已同步时间戳
+      await AppDatabase.instance.putVar('sys_last_sync_timestamp', delta.timestamp.toString());
+
+      // 6. 异步刷新全量 latest.json (作为基底保底与单机回退)
+      unawaited(pushBackup(config));
+
+      final totalCount = delta.rules.upserts.length +
+          delta.history.upserts.length +
+          delta.favorites.upserts.length;
+
+      return SyncResult(
+        success: true,
+        message: '增量变更已成功推送到 WebDAV (同步 $totalCount 项变更)',
+        ruleCount: delta.rules.upserts.length,
+        historyCount: delta.history.upserts.length,
+        favoriteCount: delta.favorites.upserts.length,
+      );
+    } catch (e) {
+      return SyncResult(success: false, message: '增量推送失败: $e');
+    }
+  }
+
+  /// 从 WebDAV 拉取并应用所有新增的增量补丁 (自愈拉取多端变更)
+  Future<SyncResult> pullDelta(WebDavConfig config, {int? sinceTimestamp}) async {
+    if (config.url.trim().isEmpty) {
+      return SyncResult(success: false, message: '未配置 WebDAV 服务器地址');
+    }
+
+    final dio = _createDio(config);
+
+    try {
+      final lastSyncTime = sinceTimestamp ??
+          (int.tryParse(await AppDatabase.instance.getVar('sys_last_sync_timestamp') ?? '0') ?? 0);
+
+      // 若从未同步过 (lastSyncTime == 0)，先执行一次全量快照拉取
+      if (lastSyncTime == 0) {
+        final fullRes = await pullBackup(config);
+        await AppDatabase.instance.putVar(
+          'sys_last_sync_timestamp',
+          DateTime.now().millisecondsSinceEpoch.toString(),
+        );
+        return fullRes;
+      }
+
+      // 扫描 /deepcloud/deltas/
+      final deltasDirUrl = resolveUrl(config.url, '${config.remoteDir}/deltas');
+      final testDirUrl = deltasDirUrl.endsWith('/') ? deltasDirUrl : '$deltasDirUrl/';
+
+      final listRes = await dio.request(
+        testDirUrl,
+        options: Options(
+          method: 'PROPFIND',
+          headers: {'Depth': '1'},
+        ),
+      );
+
+      // 若 deltas 目录不存在，回退到全量快照拉取
+      if (listRes.statusCode != 200 && listRes.statusCode != 207) {
+        return await pullBackup(config);
+      }
+
+      // 解析 deltas 列表
+      final body = listRes.data?.toString() ?? '';
+      final myDeviceId = await AppDatabase.instance.getDeviceId();
+      final matches = RegExp(r'delta_(.+)_(\d+)\.json', caseSensitive: false).allMatches(body);
+
+      final deltaItems = <Map<String, dynamic>>[];
+      for (final m in matches) {
+        final devId = m.group(1) ?? '';
+        final ts = int.tryParse(m.group(2) ?? '0') ?? 0;
+        final fileName = m.group(0)!;
+        // 忽略本设备生成的增量，且只拉取大于本地 lastSyncTime 的增量
+        if (devId != myDeviceId && ts > lastSyncTime) {
+          deltaItems.add({
+            'fileName': fileName,
+            'timestamp': ts,
+            'deviceId': devId,
+          });
+        }
+      }
+
+      if (deltaItems.isEmpty) {
+        return SyncResult(
+          success: true,
+          message: '多端已是对齐最新状态，无新增变更补丁',
+        );
+      }
+
+      // 按时间戳升序排序逐个应用
+      deltaItems.sort((a, b) => (a['timestamp'] as int).compareTo(b['timestamp'] as int));
+
+      int totalMerged = 0;
+      int maxTs = lastSyncTime;
+
+      for (final item in deltaItems) {
+        final fName = item['fileName'] as String;
+        final fileUrl = resolveUrl(config.url, '${config.remoteDir}/deltas', fName);
+        final fileRes = await dio.get<String>(
+          fileUrl,
+          options: Options(responseType: ResponseType.plain),
+        );
+        if (fileRes.statusCode == 200 && fileRes.data != null && fileRes.data!.isNotEmpty) {
+          try {
+            final json = jsonDecode(fileRes.data!) as Map<String, dynamic>;
+            final delta = DeltaChangeSet.fromMap(json);
+            final count = await AppDatabase.instance.applyDelta(delta);
+            totalMerged += count;
+            if (delta.timestamp > maxTs) {
+              maxTs = delta.timestamp;
+            }
+          } catch (_) {}
+        }
+      }
+
+      // 更新本地最新同步时间戳
+      if (maxTs > lastSyncTime) {
+        await AppDatabase.instance.putVar('sys_last_sync_timestamp', maxTs.toString());
+      }
+
+      return SyncResult(
+        success: true,
+        message: '增量合流完成：已融合 $totalMerged 项多端变更',
+        ruleCount: totalMerged,
+      );
+    } catch (e) {
+      return SyncResult(success: false, message: '增量拉取失败: $e');
+    }
+  }
 }
 
 class _WebDavFileEntry {

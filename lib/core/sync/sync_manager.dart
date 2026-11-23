@@ -134,24 +134,28 @@ class SyncManager extends ChangeNotifier {
     });
   }
 
-  /// 推送至 WebDAV
-  Future<SyncResult> pushToWebDav() async {
+  /// 推送至 WebDAV (默认增量补丁优先，forceFull=true 执行全量快照推送)
+  Future<SyncResult> pushToWebDav({bool forceFull = false}) async {
     _isSyncing = true;
     notifyListeners();
 
-    final result = await WebDavSyncService.instance.pushBackup(_webDavConfig);
+    final result = forceFull
+        ? await WebDavSyncService.instance.pushBackup(_webDavConfig)
+        : await WebDavSyncService.instance.pushDelta(_webDavConfig);
     _lastSyncResult = result;
     _isSyncing = false;
     notifyListeners();
     return result;
   }
 
-  /// 从 WebDAV 拉取
-  Future<SyncResult> pullFromWebDav() async {
+  /// 从 WebDAV 拉取 (默认增量合流优先，forceFull=true 执行全量快照拉取)
+  Future<SyncResult> pullFromWebDav({bool forceFull = false}) async {
     _isSyncing = true;
     notifyListeners();
 
-    final result = await WebDavSyncService.instance.pullBackup(_webDavConfig);
+    final result = forceFull
+        ? await WebDavSyncService.instance.pullBackup(_webDavConfig)
+        : await WebDavSyncService.instance.pullDelta(_webDavConfig);
     _lastSyncResult = result;
     _isSyncing = false;
     notifyListeners();

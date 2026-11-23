@@ -53,8 +53,8 @@ class RuleImportService {
       return true;
     }
 
-    // 2. 海阔视界标准分享口令 ￥home_rule_v2￥ 等
-    if (RegExp(r'￥[a-zA-Z0-9_]+￥').hasMatch(text) ||
+    // 2. 海阔视界标准分享口令 ￥home_rule_v2￥ 等 (兼容全角￥与半角¥及空格)
+    if (RegExp(r'[￥¥]\s*[a-zA-Z0-9_]+\s*[￥¥]').hasMatch(text) ||
         text.contains('海阔视界规则分享') ||
         (text.contains('海阔视界') && text.contains('小程序【')) ||
         text.contains('base64://@') ||
@@ -131,8 +131,8 @@ class RuleImportService {
     if (text.contains('云5oooole') || text.contains('cmd.im')) return '云剪切板 5';
     if (text.contains('云2oooole') || text.contains('netcut') || text.contains('textdb')) return '云剪切板 2';
     if (RegExp(r'云[0-9]+[o0]+le').hasMatch(text)) return '云口令';
-    if (text.contains('￥home_rule_v2￥')) return '标准小程序 V2';
-    if (text.contains('￥home_rule￥')) return '标准小程序';
+    if (RegExp(r'[￥¥]\s*home_rule_v2\s*[￥¥]').hasMatch(text)) return '标准小程序 V2';
+    if (RegExp(r'[￥¥]\s*home_rule\s*[￥¥]').hasMatch(text)) return '标准小程序';
     if (text.contains('base64://')) return 'Base64 离线口令';
     if (text.contains('@import=')) return '扩展接口口令';
     if (text.startsWith('http://') || text.startsWith('https://')) return '网络直链';
@@ -292,10 +292,10 @@ class RuleImportService {
       throw Exception('无法从 NetCut 云剪贴板获取有效规则内容');
     }
 
-    // 5. 探测 ￥ 分享口令（如 ￥home_rule_v2￥...）
-    final hikerTokenMatch = RegExp(r'￥([a-zA-Z0-9_]+)￥([\s\S]+)').firstMatch(current);
+    // 5. 探测 ￥/¥ 分享口令（如 ￥home_rule_v2￥、¥home_rule_v2 ¥ 等）
+    final hikerTokenMatch = RegExp(r'[￥¥]\s*([a-zA-Z0-9_]+)\s*[￥¥]\s*([\s\S]+)').firstMatch(current);
     if (hikerTokenMatch != null) {
-      final tag = hikerTokenMatch.group(1)!;
+      final tag = hikerTokenMatch.group(1)!.trim();
       final payload = hikerTokenMatch.group(2)!.trim();
 
       if (tag == 'home_rule_url') {
@@ -319,8 +319,10 @@ class RuleImportService {
     ).firstMatch(current);
 
     if (b64Match != null) {
-      final b64Str = b64Match.group(1)!.replaceAll(RegExp(r'\s+'), '');
-      final decodedText = _safeDecodeBase64(b64Str);
+      final rawB64 = b64Match.group(1)!.replaceAll(RegExp(r'\s+'), '');
+      // 清洗结尾可能存在的非 Base64 字符
+      final b64Clean = rawB64.replaceAll(RegExp(r'[^a-zA-Z0-9+/=_\-]'), '');
+      final decodedText = _safeDecodeBase64(b64Clean);
       if (decodedText != null && decodedText.isNotEmpty) {
         return await resolveRulesFromText(decodedText, depth: depth + 1);
       }
@@ -679,8 +681,8 @@ class RuleImportService {
     required String title,
   }) async {
     try {
-      // 1. 提取密文
-      final parts = contentPart.split('￥').map((p) => p.trim()).where((p) => p.isNotEmpty).toList();
+      // 1. 提取密文 (兼容全角￥与半角¥)
+      final parts = contentPart.split(RegExp(r'[￥¥]')).map((p) => p.trim()).where((p) => p.isNotEmpty).toList();
       String cipherPart = '';
       for (final part in parts) {
         if (part == '聚阅接口' || part == '聚阅' || part.length < 10) continue;
@@ -919,111 +921,185 @@ class RuleImportService {
     }
   }
 
-  static const String _juyueCommonShims = '''
-(function(g) {
-  g.rc = g.rc || function(u, h) { return typeof fetchCache === 'function' ? fetchCache(u, h || 24) : ''; };
+  static String _buildJuyueTemplatedFindRule(String code) {
+    return r'js:$.require("hiker://page/template?rule=聚阅").home();';
+  }
+
+  static String _buildJuyueTemplatedSearchRule(String code) {
+    return r'js:$.require("hiker://page/template?rule=聚阅").search();';
+  }
+
+  static String _buildJuyueTemplatedDetailRule(String code, String subType) {
+    return 'js:\$.require("hiker://page/template?rule=聚阅").detail("$subType");';
+  }
+
+  static const String _juyueTemplatePageScript = r'''js:(function() {
+  var g = globalThis;
+  g.rc = g.rc || function(u, h) { return typeof g.fetchCache === 'function' ? g.fetchCache(u, h || 24) : ''; };
   g.dtfl = g.dtfl || function() { return '/* dtfl */'; };
-  g.urla = g.urla || function(p, h) { return !p || /^https?:\\/\\//i.test(p) ? p : (h ? h.replace(/\\/+\$/, '') + '/' + p.replace(/^\\/+/, '') : p); };
+  g.urla = g.urla || function(p, h) { return !p || /^https?:\/\//i.test(p) ? p : (h ? h.replace(/\/+$/, '') + '/' + p.replace(/^\/+/, '') : p); };
   g.color = g.color || function(t, c) { return '<font color="' + (c || '#59D2FA') + '">' + (t || '') + '</font>'; };
   g.smallR = g.smallR || function(t, c) { return '<small><font color="' + (c || '#999999') + '">' + (t || '') + '</font></small>'; };
+  g.small = g.small || function(t, c) { return '<small><font color="' + (c || '#999999') + '">' + (t || '') + '</font></small>'; };
+  g.strong = g.strong || function(t) { return '<strong>' + (t || '') + '</strong>'; };
   g.ss = g.ss || function(t, c) { return g.color(t, c); };
+  g.toerji = g.toerji || function(u) { return u || ''; };
+  g.updateJu = g.updateJu || function() {};
+  g.classTop = g.classTop || function() {};
+  g.gfd = g.gfd || function(u) { return u || ''; };
+  g.getdTemp = g.getdTemp || function() { return ''; };
+  g.safePath = g.safePath || function(p) { return p || ''; };
+  g.sortArray = g.sortArray || function(arr) { return arr || []; };
+  g.fetchPC = g.fetchPC || function(u, opt) { return typeof g.fetch === 'function' ? g.fetch(u, opt) : (typeof g.request === 'function' ? g.request(u, opt) : ''); };
+  g.proxyPic = g.proxyPic || function(p) { return p || ''; };
+  g.rulePage = g.rulePage || function() { return ''; };
+  g.page = (typeof g.MY_PAGE !== 'undefined') ? g.MY_PAGE : 1;
+  g.cpage = (typeof g.MY_PAGE !== 'undefined') ? g.MY_PAGE : 1;
+
+  if (typeof g.storage0 === 'object' && g.storage0) {
+    g.storage0.getMyVar = g.storage0.getMyVar || function(k, d) { return typeof g.getMyVar === 'function' ? g.getMyVar(k, d) : (g.getItem ? g.getItem(k, d) : d); };
+    g.storage0.putMyVar = g.storage0.putMyVar || function(k, v) { if (typeof g.putMyVar === 'function') g.putMyVar(k, v); else if (g.setItem) g.setItem(k, v); };
+  } else {
+    g.storage0 = {
+      getItem: function(k, d) { return typeof g.getMyVar === 'function' ? g.getMyVar(k, d) : d; },
+      setItem: function(k, v) { if (typeof g.putMyVar === 'function') g.putMyVar(k, v); },
+      getMyVar: function(k, d) { return typeof g.getMyVar === 'function' ? g.getMyVar(k, d) : d; },
+      putMyVar: function(k, v) { if (typeof g.putMyVar === 'function') g.putMyVar(k, v); }
+    };
+  }
+
+  g.jkdata = g.jkdata || {
+    name: (typeof g.MY_RULE !== 'undefined' && g.MY_RULE.title) ? g.MY_RULE.title.replace(/^聚阅\s*·\s*/, '') : '',
+    title: (typeof g.MY_RULE !== 'undefined' && g.MY_RULE.title) ? g.MY_RULE.title : ''
+  };
+
+  if (typeof g.$ === 'function') {
+    g.$.toString = g.$.toString || function(fn) { return fn ? fn.toString() : ''; };
+    g.$.require = g.$.require || function() { return {}; };
+    if (g.$.fn) {
+      g.$.fn.lazyRule = g.$.fn.lazyRule || function() { return ''; };
+      g.$.fn.rule = g.$.fn.rule || function() { return ''; };
+    }
+  }
+
   g.dynamicClass = g.dynamicClass || function() {
     var c = { 开启折叠: () => c, 源名称: () => c, 页码: () => c, 界面: () => c, 源码: () => c, 状态: () => c, 创建动态分类: () => c };
     return c;
   };
-})(globalThis);
-''';
 
-  static String _buildJuyueBootstrap(String code) {
-    return '''
-$_juyueCommonShims
-function _resolveJuSource() {
-  if (globalThis._juSourceInstance) return globalThis._juSourceInstance;
-  var p = {}; var ep = {};
-  try {
-    var res = (new Function('var parse = null; var erparse = null;\\n' + ${jsonEncode(code)} + '\\nreturn { parse: (typeof parse !== "undefined" ? parse : null), erparse: (typeof erparse !== "undefined" ? erparse : null) };'))();
-    if (res && res.parse) p = res.parse;
-    if (res && res.erparse) ep = res.erparse;
-  } catch (_) {
-    try { eval(${jsonEncode(code)}); if (typeof parse !== 'undefined' && parse) p = parse; } catch (e) {}
-  }
-  globalThis._juSourceInstance = Object.assign({}, p, ep);
-  return globalThis._juSourceInstance;
-}
-''';
-  }
-
-  static String _buildJuyueTemplatedFindRule(String code) {
-    return '''js:
-${_buildJuyueBootstrap(code)}
-var s = _resolveJuSource();
-var d = [];
-if (typeof s['主页'] === 'function') {
-  d = s['主页']() || [];
-} else if (typeof s.home === 'function') {
-  d = s.home() || [];
-}
-setResult(d);
-''';
-  }
-
-  static String _buildJuyueTemplatedSearchRule(String code) {
-    return '''js:
-${_buildJuyueBootstrap(code)}
-var s = _resolveJuSource();
-var kw = (typeof KEYWORD !== 'undefined') ? KEYWORD : ((typeof MY_KEYWORD !== 'undefined') ? MY_KEYWORD : '');
-var page = (typeof MY_PAGE !== 'undefined') ? MY_PAGE : 1;
-globalThis.name = kw; globalThis.page = page; globalThis.KEYWORD = kw; globalThis.MY_PAGE = page;
-var d = [];
-if (typeof s['搜索'] === 'function') {
-  d = s['搜索'](kw, page) || [];
-} else if (typeof s.search === 'function') {
-  d = s.search(kw, page) || [];
-}
-setResult(d);
-''';
-  }
-
-  static String _buildJuyueTemplatedDetailRule(String code, String subType) {
-    return '''js:
-${_buildJuyueBootstrap(code)}
-var s = _resolveJuSource();
-var surl = (typeof MY_URL !== 'undefined') ? MY_URL : '';
-globalThis.surl = surl; globalThis.url = surl; globalThis.MY_URL = surl;
-var res = (typeof s['二级'] === 'function') ? s['二级'](surl) : (typeof s.detail === 'function' ? s.detail(surl) : null);
-if (!res) {
-  setResult([]);
-} else if (Array.isArray(res)) {
-  setResult(res);
-} else {
-  var d = [];
-  var title = res.detail1 || (typeof MY_PARAMS !== 'undefined' ? MY_PARAMS.title : '') || MY_RULE.title;
-  var cover = res.img || (typeof MY_PARAMS !== 'undefined' ? MY_PARAMS.img : '') || '';
-  var desc = res.detail2 || res.desc || '';
-  d.push({ title: title, desc: desc, pic_url: cover, url: cover || 'hiker://empty', col_type: 'pic_1_card' });
-  var isNovel = '$subType' === '小说' || res.type === '小说';
-  var lines = res.line || ['播放列表'];
-  var rawLists = Array.isArray(res.list) ? (Array.isArray(res.list[0]) ? res.list : [res.list]) : [];
-  rawLists.forEach(function(list, idx) {
-    if (lines[idx]) d.push({ title: lines[idx], col_type: 'text_1' });
-    (list || []).forEach(function(ep) {
-      var itemUrl = ep.url;
-      if (isNovel) {
-        itemUrl = itemUrl + '#readTheme#';
-      } else if (!itemUrl.includes('@lazyRule=')) {
-        itemUrl = itemUrl + '@lazyRule=' + \$.toString(function(input) {
-          globalThis.input = input; globalThis.url = input;
-          var src = _resolveJuSource();
-          return (typeof src['解析'] === 'function') ? src['解析'](input) : input;
-        });
+  function _resolveCurrentSource() {
+    if (globalThis._juCurrentSource) return globalThis._juCurrentSource;
+    var raw = (typeof MY_RULE !== 'undefined' && MY_RULE._sourcePayload) ? MY_RULE._sourcePayload : {};
+    if (!raw.extstr && typeof MY_RULE !== 'undefined' && MY_RULE.source_json) {
+      try { raw = JSON.parse(MY_RULE.source_json); } catch(_) {}
+    }
+    function _safeEval(c) {
+      if (!c || typeof c !== 'string' || !c.trim()) return {};
+      try { return eval('(' + c + ')'); } catch (e) { try { return eval(c); } catch (_) { return {}; } }
+    }
+    var p = typeof raw.parse === 'object' && raw.parse ? raw.parse : _safeEval(raw.parse);
+    var ep = typeof raw.erparse === 'object' && raw.erparse ? raw.erparse : _safeEval(raw.erparse);
+    if (raw.extstr) {
+      var clean = String(raw.extstr).replace(/\blet\s+/g, 'var ').replace(/\bconst\s+/g, 'var ');
+      try {
+        var fn = new Function(clean + '\nreturn { parse: (typeof parse !== "undefined" ? parse : null), erparse: (typeof erparse !== "undefined" ? erparse : null) };');
+        var res = fn();
+        if (res && res.parse) p = Object.assign({}, res.parse, p);
+        if (res && res.erparse) ep = Object.assign({}, res.erparse, ep);
+      } catch (_) {
+        try {
+          eval(clean);
+          if (typeof parse !== 'undefined' && parse) p = Object.assign({}, parse, p);
+          if (typeof erparse !== 'undefined' && erparse) ep = Object.assign({}, erparse, ep);
+        } catch (e) {}
       }
-      d.push({ title: ep.title, url: itemUrl, col_type: isNovel ? 'text_2' : 'text_3' });
-    });
-  });
-  setResult(d);
-}
-''';
+    }
+    var pub = typeof raw.public === 'object' && raw.public ? raw.public : _safeEval(raw.public);
+    globalThis.公共 = pub;
+    globalThis._juCurrentSource = Object.assign({}, p, ep, { 公共: pub });
+    return globalThis._juCurrentSource;
   }
+
+  var engine = {
+    home: function() {
+      var s = _resolveCurrentSource();
+      var d = [];
+      try {
+        if (typeof s['主页'] === 'function') d = s['主页']() || [];
+        else if (typeof s.home === 'function') d = s.home() || [];
+        else if (s['静态分类'] && typeof s['分类'] === 'function') {
+          var first = typeof s['静态分类'] === 'string' ? (s['静态分类'].split('#')[0] || '') : '';
+          d = s['分类'](first, 1) || [];
+        } else if (typeof s['频道'] === 'object' && s['频道']) {
+          d = [{ title: (s['作者'] || '聚阅') + ' · 频道首页', url: 'hiker://empty', col_type: 'text_center_1' }];
+        }
+      } catch (e) {
+        d = [{ title: '主页加载异常: ' + e.message, desc: '请下拉刷新重试', url: 'hiker://empty', col_type: 'text_center_1' }];
+      }
+      setResult(d);
+      return d;
+    },
+    search: function() {
+      var s = _resolveCurrentSource();
+      var kw = (typeof KEYWORD !== 'undefined') ? KEYWORD : ((typeof MY_KEYWORD !== 'undefined') ? MY_KEYWORD : '');
+      var page = (typeof MY_PAGE !== 'undefined') ? MY_PAGE : 1;
+      globalThis.name = kw; globalThis.page = page; globalThis.KEYWORD = kw; globalThis.MY_PAGE = page;
+      var d = [];
+      try {
+        if (typeof s['搜索'] === 'function') d = s['搜索'](kw, page) || [];
+        else if (typeof s.search === 'function') d = s.search(kw, page) || [];
+      } catch (e) {
+        d = [{ title: '搜索异常: ' + e.message, desc: '关键词: ' + kw, url: 'hiker://empty', col_type: 'text_center_1' }];
+      }
+      setResult(d);
+      return d;
+    },
+    detail: function(subType) {
+      var s = _resolveCurrentSource();
+      var surl = (typeof MY_URL !== 'undefined') ? MY_URL : '';
+      globalThis.surl = surl; globalThis.url = surl; globalThis.MY_URL = surl;
+      try {
+        var res = (typeof s['二级'] === 'function') ? s['二级'](surl) : (typeof s.detail === 'function' ? s.detail(surl) : null);
+        if (!res) {
+          setResult([]);
+        } else if (Array.isArray(res)) {
+          setResult(res);
+        } else {
+          var d = [];
+          var title = res.detail1 || (typeof MY_PARAMS !== 'undefined' ? MY_PARAMS.title : '') || MY_RULE.title;
+          var cover = res.img || (typeof MY_PARAMS !== 'undefined' ? MY_PARAMS.img : '') || '';
+          var desc = res.detail2 || res.desc || '';
+          d.push({ title: title, desc: desc, pic_url: cover, url: cover || 'hiker://empty', col_type: 'pic_1_card' });
+          var isNovel = subType === '小说' || res.type === '小说';
+          var lines = res.line || ['播放列表'];
+          var rawLists = Array.isArray(res.list) ? (Array.isArray(res.list[0]) ? res.list : [res.list]) : [];
+          rawLists.forEach(function(list, idx) {
+            if (lines[idx]) d.push({ title: lines[idx], col_type: 'text_1' });
+            (list || []).forEach(function(ep) {
+              var itemUrl = ep.url;
+              if (isNovel) {
+                itemUrl = itemUrl + '#readTheme#';
+              } else if (!itemUrl.includes('@lazyRule=')) {
+                itemUrl = itemUrl + '@lazyRule=' + $.toString(function(input) {
+                  globalThis.input = input; globalThis.url = input;
+                  var src = _resolveCurrentSource();
+                  return (typeof src['解析'] === 'function') ? src['解析'](input) : input;
+                });
+              }
+              d.push({ title: ep.title, url: itemUrl, col_type: isNovel ? 'text_2' : 'text_3' });
+            });
+          });
+          setResult(d);
+        }
+      } catch (e) {
+        setResult([{ title: '详情解析异常: ' + e.message, desc: surl, url: 'hiker://empty', col_type: 'text_center_1' }]);
+      }
+    }
+  };
+
+  $.exports = engine;
+  return engine;
+})();''';
 
   static HikerRule _createJuyueTemplateHostRule() {
     return HikerRule(
@@ -1063,6 +1139,11 @@ if (!res) {
           'name': 'import',
           'path': 'import',
           'rule': "js:(function(){ return 'toast://请直接在软件主界面粘贴口令，系统将自动批量解耦！'; })();"
+        },
+        {
+          'name': 'template',
+          'path': 'template',
+          'rule': _juyueTemplatePageScript,
         }
       ]),
     );

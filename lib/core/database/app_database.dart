@@ -11,6 +11,7 @@ import '../../domain/models/rule.dart';
 import '../../domain/models/rule_source.dart';
 import '../engine/builtin_meta_templates.dart';
 import '../engine/sandbox/hiker_storage_bridge.dart';
+import '../sync/sync_models.dart';
 
 /// 绉诲姩绔湰鍦版牳蹇?SQLite 鏁版嵁搴撲腑鏋?(鏀寔瑙勫垯銆侀殧绂诲彉閲忋€佸巻鍙茶褰曘€佹敹钘忓す涓庡叏绔悓姝ュ揩鐓?
 class AppDatabase {
@@ -208,6 +209,7 @@ class AppDatabase {
   /// 自动对齐与自愈数据库表结构，确保任何缺失字段（如 type、class_name 等）无损补全
   static Future<void> _ensureTableColumns(Database db) async {
     try {
+      // 1. hk_rules 表扩展
       final List<Map<String, dynamic>> columns =
           await db.rawQuery('PRAGMA table_info(hk_rules)');
       final existingCols =
@@ -239,6 +241,9 @@ class AppDatabase {
         'ua': 'TEXT',
         'source_json': 'TEXT',
         'create_time': 'INTEGER',
+        'updated_at': 'INTEGER DEFAULT 0',
+        'is_deleted': 'INTEGER DEFAULT 0',
+        'device_id': "TEXT DEFAULT ''",
       };
 
       for (final entry in expectedCols.entries) {
@@ -249,6 +254,81 @@ class AppDatabase {
           } catch (_) {}
         }
       }
+
+      // 2. hk_history 增量字段扩展
+      try {
+        final List<Map<String, dynamic>> histCols =
+            await db.rawQuery('PRAGMA table_info(hk_history)');
+        final existingHistCols =
+            histCols.map((c) => c['name']?.toString().toLowerCase()).toSet();
+        const expectedHistCols = {
+          'updated_at': 'INTEGER DEFAULT 0',
+          'is_deleted': 'INTEGER DEFAULT 0',
+          'device_id': "TEXT DEFAULT ''",
+        };
+        for (final entry in expectedHistCols.entries) {
+          if (!existingHistCols.contains(entry.key.toLowerCase())) {
+            try {
+              await db.execute('ALTER TABLE hk_history ADD COLUMN "${entry.key}" ${entry.value}');
+            } catch (_) {}
+          }
+        }
+      } catch (_) {}
+
+      // 3. hk_favorites 增量字段扩展
+      try {
+        final List<Map<String, dynamic>> favCols =
+            await db.rawQuery('PRAGMA table_info(hk_favorites)');
+        final existingFavCols =
+            favCols.map((c) => c['name']?.toString().toLowerCase()).toSet();
+        const expectedFavCols = {
+          'updated_at': 'INTEGER DEFAULT 0',
+          'is_deleted': 'INTEGER DEFAULT 0',
+          'device_id': "TEXT DEFAULT ''",
+        };
+        for (final entry in expectedFavCols.entries) {
+          if (!existingFavCols.contains(entry.key.toLowerCase())) {
+            try {
+              await db.execute('ALTER TABLE hk_favorites ADD COLUMN "${entry.key}" ${entry.value}');
+            } catch (_) {}
+          }
+        }
+      } catch (_) {}
+
+      // 4. hk_storage 增量字段扩展
+      try {
+        final List<Map<String, dynamic>> storageCols =
+            await db.rawQuery('PRAGMA table_info(hk_storage)');
+        final existingStorageCols =
+            storageCols.map((c) => c['name']?.toString().toLowerCase()).toSet();
+        const expectedStorageCols = {
+          'updated_at': 'INTEGER DEFAULT 0',
+          'is_deleted': 'INTEGER DEFAULT 0',
+          'device_id': "TEXT DEFAULT ''",
+        };
+        for (final entry in expectedStorageCols.entries) {
+          if (!existingStorageCols.contains(entry.key.toLowerCase())) {
+            try {
+              await db.execute('ALTER TABLE hk_storage ADD COLUMN "${entry.key}" ${entry.value}');
+            } catch (_) {}
+          }
+        }
+      } catch (_) {}
+
+      // 5. 创建多端同步墓碑表
+      try {
+        await db.execute('''
+          CREATE TABLE IF NOT EXISTS hk_sync_tombstones (
+            id TEXT PRIMARY KEY,
+            table_name TEXT NOT NULL,
+            entity_id TEXT NOT NULL,
+            entity_title TEXT DEFAULT '',
+            deleted_at INTEGER NOT NULL,
+            device_id TEXT DEFAULT ''
+          )
+        ''');
+        await db.execute('CREATE INDEX IF NOT EXISTS idx_tombstone_time ON hk_sync_tombstones(deleted_at)');
+      } catch (_) {}
     } catch (_) {}
   }
 
@@ -514,6 +594,21 @@ class AppDatabase {
     });
   }
 
+  Future<HikerRule?> getRuleById(String id) async {
+    return runWithDb((db) async {
+      final maps = await db.query(
+        'hk_rules',
+        where: 'id = ?',
+        whereArgs: [id],
+        limit: 1,
+      );
+      if (maps.isNotEmpty) {
+        return HikerRule.fromMap(maps.first);
+      }
+      return null;
+    });
+  }
+
   Future<int> insertOrUpdateRule(HikerRule rule) async {
     _titleRuleCache[rule.title] = rule;
     if (rule.pages != null && rule.pages!.isNotEmpty && (rule.title.contains('模板') || rule.group == '元模板' || rule.type == 'tool')) {
@@ -579,11 +674,67 @@ class AppDatabase {
   Future<int> deleteRule(String id) async {
     _titleRuleCache.removeWhere((_, r) => r.id == id);
     return runWithDb((db) async {
-      return await db.delete(
+      String title = '';
+      try {
+        final existing = await db.query('hk_rules', columns: ['title'], where: 'id = ?', whereArgs: [id], limit: 1);
+        if (existing.isNotEmpty) {
+          title = existing.first['title']?.toString() ?? '';
+        }
+      } catch (_) {}
+
+      final count = await db.delete(
         'hk_rules',
         where: 'id = ?',
         whereArgs: [id],
       );
+      if (count > 0) {
+        await recordTombstone('hk_rules', id, entityTitle: title);
+        onUserDataChanged?.call();
+      }
+      return count;
+    });
+  }
+
+  /// 批量删除小程序规则 (事务内极速删除并批量记录墓碑与清理缓存)
+  Future<int> deleteRules(Iterable<String> ids) async {
+    final idList = ids.where((id) => id.trim().isNotEmpty).toList();
+    if (idList.isEmpty) return 0;
+
+    _titleRuleCache.removeWhere((_, r) => idList.contains(r.id));
+    return runWithDb((db) async {
+      int totalDeleted = 0;
+      await db.transaction((txn) async {
+        for (final id in idList) {
+          String title = '';
+          try {
+            final existing = await txn.query('hk_rules', columns: ['title'], where: 'id = ?', whereArgs: [id], limit: 1);
+            if (existing.isNotEmpty) {
+              title = existing.first['title']?.toString() ?? '';
+            }
+          } catch (_) {}
+
+          final count = await txn.delete('hk_rules', where: 'id = ?', whereArgs: [id]);
+          if (count > 0) {
+            totalDeleted += count;
+            try {
+              final now = DateTime.now().millisecondsSinceEpoch;
+              final devId = await getDeviceId();
+              await txn.insert('hk_sync_tombstones', {
+                'id': 'hk_rules_${id}_$now',
+                'table_name': 'hk_rules',
+                'entity_id': id,
+                'entity_title': title,
+                'device_id': devId,
+                'deleted_at': now,
+              }, conflictAlgorithm: ConflictAlgorithm.replace);
+            } catch (_) {}
+          }
+        }
+      });
+      if (totalDeleted > 0) {
+        onUserDataChanged?.call();
+      }
+      return totalDeleted;
     });
   }
 
@@ -671,24 +822,33 @@ class AppDatabase {
     return false;
   }
 
-  /// 删除用户自定义分组 (原子迁移关联小程序至'默认'分组，绝不删除小程序数据)
-  Future<bool> deleteCustomRuleGroup(String groupName) async {
+  /// 删除用户自定义分组 (可选原子迁移关联小程序至'默认'分组，或物理批量删除规则)
+  Future<bool> deleteCustomRuleGroup(String groupName, {bool deleteRules = false}) async {
     final name = groupName.trim();
     if (builtinStandardGroups.contains(name) || name == '全部') {
       return false; // 内置硬性标准分组受保护禁止删除
     }
     final db = await database;
-    // 1. 将属于该分组的小程序规则安全重置为'默认'
-    await db.update(
-      'hk_rules',
-      {'rule_group': '默认'},
-      where: 'rule_group = ?',
-      whereArgs: [name],
-    );
-    // 2. 同步更新内存规则缓存
-    for (final entry in _titleRuleCache.entries) {
-      if (entry.value.group == name) {
-        _titleRuleCache[entry.key] = entry.value.copyWith(group: '默认');
+    if (deleteRules) {
+      // 物理批量彻底删除该分组下的小程序
+      final rulesInGroup = await db.query('hk_rules', columns: ['id'], where: 'rule_group = ?', whereArgs: [name]);
+      final ids = rulesInGroup.map((r) => r['id'].toString()).toList();
+      if (ids.isNotEmpty) {
+        await this.deleteRules(ids);
+      }
+    } else {
+      // 1. 将属于该分组的小程序规则安全重置为'默认'
+      await db.update(
+        'hk_rules',
+        {'rule_group': '默认'},
+        where: 'rule_group = ?',
+        whereArgs: [name],
+      );
+      // 2. 同步更新内存规则缓存
+      for (final entry in _titleRuleCache.entries) {
+        if (entry.value.group == name) {
+          _titleRuleCache[entry.key] = entry.value.copyWith(group: '默认');
+        }
       }
     }
     // 3. 从自定义列表中移除并持久化
@@ -1069,6 +1229,7 @@ class AppDatabase {
         where: 'id = ?',
         whereArgs: [id],
       );
+      await recordTombstone('hk_favorites', id);
       onUserDataChanged?.call();
     });
   }
@@ -1145,7 +1306,7 @@ class AppDatabase {
         }
       }
 
-      // 4. 鍚堝苟鍘嗗彶
+      // 4. 合并历史
       if (snapshot['history'] is List) {
         for (final h in snapshot['history']) {
           if (h is Map) {
@@ -1158,6 +1319,322 @@ class AppDatabase {
         }
       }
     });
+  }
+
+  // ==========================================
+  // --- 5.1 多端增量变更集 (Delta ChangeSet) ---
+  // ==========================================
+
+  /// 获取或生成本地唯一稳定设备指纹 ID
+  Future<String> getDeviceId() async {
+    final cached = await getVar('sys_device_id');
+    if (cached != null && cached.isNotEmpty) {
+      return cached;
+    }
+    final newId = 'dev_${DateTime.now().millisecondsSinceEpoch}_${(1000 + (DateTime.now().microsecond % 9000))}';
+    await putVar('sys_device_id', newId);
+    return newId;
+  }
+
+  /// 记录实体删除墓碑
+  Future<void> recordTombstone(
+    String tableName,
+    String entityId, {
+    String entityTitle = '',
+  }) async {
+    try {
+      final now = DateTime.now().millisecondsSinceEpoch;
+      final devId = await getDeviceId();
+      final db = await database;
+      await db.insert(
+        'hk_sync_tombstones',
+        {
+          'id': '${tableName}_${entityId}_$now',
+          'table_name': tableName,
+          'entity_id': entityId,
+          'entity_title': entityTitle,
+          'deleted_at': now,
+          'device_id': devId,
+        },
+        conflictAlgorithm: ConflictAlgorithm.replace,
+      );
+    } catch (_) {}
+  }
+
+  /// 导出自 sinceTimestamp 以来的增量变更集
+  Future<DeltaChangeSet> exportDelta({required int sinceTimestamp}) async {
+    final db = await database;
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final devId = await getDeviceId();
+
+    // 1. 规则增量
+    final rawRules = await db.query(
+      'hk_rules',
+      where: '(updated_at > ? OR (updated_at = 0 AND create_time > ?)) AND (is_deleted = 0 OR is_deleted IS NULL)',
+      whereArgs: [sinceTimestamp, sinceTimestamp],
+    );
+    final ruleDeletesRaw = await db.query(
+      'hk_sync_tombstones',
+      where: 'table_name = ? AND deleted_at > ?',
+      whereArgs: ['hk_rules', sinceTimestamp],
+    );
+    final ruleDeletes = ruleDeletesRaw
+        .map((r) => {
+              'id': r['entity_id'],
+              'title': r['entity_title'],
+              'deleted_at': r['deleted_at'],
+            })
+        .toList();
+
+    // 2. 历史增量
+    final rawHistory = await db.query(
+      'hk_history',
+      where: '(updated_at > ? OR (updated_at = 0 AND update_time > ?)) AND (is_deleted = 0 OR is_deleted IS NULL)',
+      whereArgs: [sinceTimestamp, sinceTimestamp],
+      orderBy: 'update_time DESC',
+      limit: 100,
+    );
+    final historyDeletesRaw = await db.query(
+      'hk_sync_tombstones',
+      where: 'table_name = ? AND deleted_at > ?',
+      whereArgs: ['hk_history', sinceTimestamp],
+    );
+    final historyDeletes = historyDeletesRaw
+        .map((r) => {
+              'id': r['entity_id'],
+              'deleted_at': r['deleted_at'],
+            })
+        .toList();
+
+    // 3. 收藏增量
+    final rawFavorites = await db.query(
+      'hk_favorites',
+      where: '(updated_at > ? OR (updated_at = 0 AND create_time > ?)) AND (is_deleted = 0 OR is_deleted IS NULL)',
+      whereArgs: [sinceTimestamp, sinceTimestamp],
+    );
+    final favDeletesRaw = await db.query(
+      'hk_sync_tombstones',
+      where: 'table_name = ? AND deleted_at > ?',
+      whereArgs: ['hk_favorites', sinceTimestamp],
+    );
+    final favDeletes = favDeletesRaw
+        .map((r) => {
+              'id': r['entity_id'],
+              'deleted_at': r['deleted_at'],
+            })
+        .toList();
+
+    // 4. 沙箱存储增量
+    final rawStorage = await db.query(
+      'hk_storage',
+      where: 'updated_at > ? OR (updated_at = 0 AND update_time > ?)',
+      whereArgs: [sinceTimestamp, sinceTimestamp],
+    );
+
+    return DeltaChangeSet(
+      schemaVersion: 2,
+      deviceId: devId,
+      clientType: 'mobile',
+      sinceTimestamp: sinceTimestamp,
+      timestamp: now,
+      rules: DeltaEntityGroup(upserts: rawRules, deletes: ruleDeletes),
+      history: DeltaEntityGroup(upserts: rawHistory, deletes: historyDeletes),
+      favorites: DeltaEntityGroup(upserts: rawFavorites, deletes: favDeletes),
+      storage: DeltaEntityGroup(upserts: rawStorage, deletes: const []),
+    );
+  }
+
+  /// 应用外部增量变更包 (LWW 时间戳仲裁 + 墓碑物理删除 + 播放进度防倒退)
+  Future<int> applyDelta(DeltaChangeSet delta) async {
+    final myDeviceId = await getDeviceId();
+    // 忽略来自本设备的环路增量包
+    if (delta.deviceId.isNotEmpty && delta.deviceId == myDeviceId) {
+      return 0;
+    }
+
+    final db = await database;
+    int mergedCount = 0;
+
+    await db.transaction((txn) async {
+      final now = DateTime.now().millisecondsSinceEpoch;
+
+      // --- 1. 处理墓碑删除 (Deletes) ---
+      // 1.1 规则墓碑
+      for (final del in delta.rules.deletes) {
+        final entityId = del['id']?.toString();
+        if (entityId != null && entityId.isNotEmpty) {
+          final count = await txn.delete(
+            'hk_rules',
+            where: 'id = ?',
+            whereArgs: [entityId],
+          );
+          if (count > 0) mergedCount += count;
+          await txn.insert(
+            'hk_sync_tombstones',
+            {
+              'id': 'hk_rules_${entityId}_$now',
+              'table_name': 'hk_rules',
+              'entity_id': entityId,
+              'entity_title': del['title']?.toString() ?? '',
+              'deleted_at': (del['deleted_at'] as num?)?.toInt() ?? now,
+              'device_id': delta.deviceId,
+            },
+            conflictAlgorithm: ConflictAlgorithm.replace,
+          );
+        }
+      }
+
+      // 1.2 收藏墓碑
+      for (final del in delta.favorites.deletes) {
+        final entityId = del['id']?.toString();
+        if (entityId != null && entityId.isNotEmpty) {
+          final count = await txn.delete(
+            'hk_favorites',
+            where: 'id = ?',
+            whereArgs: [entityId],
+          );
+          if (count > 0) mergedCount += count;
+          await txn.insert(
+            'hk_sync_tombstones',
+            {
+              'id': 'hk_favorites_${entityId}_$now',
+              'table_name': 'hk_favorites',
+              'entity_id': entityId,
+              'entity_title': '',
+              'deleted_at': (del['deleted_at'] as num?)?.toInt() ?? now,
+              'device_id': delta.deviceId,
+            },
+            conflictAlgorithm: ConflictAlgorithm.replace,
+          );
+        }
+      }
+
+      // 1.3 历史墓碑
+      for (final del in delta.history.deletes) {
+        final entityId = del['id']?.toString();
+        if (entityId != null && entityId.isNotEmpty) {
+          final count = await txn.delete(
+            'hk_history',
+            where: 'id = ?',
+            whereArgs: [entityId],
+          );
+          if (count > 0) mergedCount += count;
+        }
+      }
+
+      // --- 2. 处理增量新增/更新 (Upserts) ---
+      // 2.1 规则合流 (以 updated_at 细粒度比较，新覆盖旧；同时若已被墓碑删除则跳过)
+      for (final r in delta.rules.upserts) {
+        final ruleId = r['id']?.toString();
+        if (ruleId == null || ruleId.isEmpty) continue;
+
+        final tombstones = await txn.query(
+          'hk_sync_tombstones',
+          where: 'table_name = ? AND entity_id = ?',
+          whereArgs: ['hk_rules', ruleId],
+          limit: 1,
+        );
+        final remoteUpdated = (r['updated_at'] as num?)?.toInt() ?? (r['create_time'] as num?)?.toInt() ?? 0;
+        if (tombstones.isNotEmpty) {
+          final tombDeletedAt = (tombstones.first['deleted_at'] as num?)?.toInt() ?? 0;
+          if (tombDeletedAt >= remoteUpdated) {
+            continue;
+          }
+        }
+
+        final local = await txn.query(
+          'hk_rules',
+          columns: ['id', 'updated_at', 'create_time'],
+          where: 'id = ?',
+          whereArgs: [ruleId],
+          limit: 1,
+        );
+        if (local.isNotEmpty) {
+          final localUpdated = (local.first['updated_at'] as num?)?.toInt() ?? (local.first['create_time'] as num?)?.toInt() ?? 0;
+          if (localUpdated >= remoteUpdated && remoteUpdated > 0) {
+            continue;
+          }
+        }
+
+        await txn.insert(
+          'hk_rules',
+          Map<String, dynamic>.from(r),
+          conflictAlgorithm: ConflictAlgorithm.replace,
+        );
+        mergedCount++;
+      }
+
+      // 2.2 收藏合流 (检查墓碑，无墓碑则写入)
+      for (final f in delta.favorites.upserts) {
+        final favId = f['id']?.toString();
+        if (favId == null || favId.isEmpty) continue;
+        final tombstones = await txn.query(
+          'hk_sync_tombstones',
+          where: 'table_name = ? AND entity_id = ?',
+          whereArgs: ['hk_favorites', favId],
+          limit: 1,
+        );
+        final remoteUpdated = (f['updated_at'] as num?)?.toInt() ?? (f['create_time'] as num?)?.toInt() ?? 0;
+        if (tombstones.isNotEmpty) {
+          final tombDeletedAt = (tombstones.first['deleted_at'] as num?)?.toInt() ?? 0;
+          if (tombDeletedAt >= remoteUpdated) {
+            continue;
+          }
+        }
+
+        await txn.insert(
+          'hk_favorites',
+          Map<String, dynamic>.from(f),
+          conflictAlgorithm: ConflictAlgorithm.replace,
+        );
+        mergedCount++;
+      }
+
+      // 2.3 历史记录合流 (播放进度防倒退保护)
+      for (final h in delta.history.upserts) {
+        final ruleTitle = h['rule_title']?.toString() ?? '';
+        final detailUrl = h['detail_url']?.toString() ?? '';
+        if (ruleTitle.isEmpty || detailUrl.isEmpty) continue;
+
+        final remoteProgress = (h['progress'] as num?)?.toInt() ?? 0;
+        final remoteUpdated = (h['updated_at'] as num?)?.toInt() ?? (h['update_time'] as num?)?.toInt() ?? 0;
+
+        final existing = await txn.query(
+          'hk_history',
+          where: 'rule_title = ? AND detail_url = ?',
+          whereArgs: [ruleTitle, detailUrl],
+          limit: 1,
+        );
+
+        if (existing.isNotEmpty) {
+          final localProgress = (existing.first['progress'] as num?)?.toInt() ?? 0;
+          final localUpdated = (existing.first['updated_at'] as num?)?.toInt() ?? (existing.first['update_time'] as num?)?.toInt() ?? 0;
+
+          if (localProgress > remoteProgress && (remoteUpdated - localUpdated).abs() < 12 * 3600 * 1000) {
+            final merged = Map<String, dynamic>.from(h);
+            merged['progress'] = localProgress;
+            await txn.delete('hk_history', where: 'rule_title = ? AND detail_url = ?', whereArgs: [ruleTitle, detailUrl]);
+            await txn.insert('hk_history', merged, conflictAlgorithm: ConflictAlgorithm.replace);
+            mergedCount++;
+            continue;
+          }
+        }
+
+        await txn.delete('hk_history', where: 'rule_title = ? AND detail_url = ?', whereArgs: [ruleTitle, detailUrl]);
+        await txn.insert('hk_history', Map<String, dynamic>.from(h), conflictAlgorithm: ConflictAlgorithm.replace);
+        mergedCount++;
+      }
+
+      // 2.4 沙箱存储合流
+      for (final s in delta.storage.upserts) {
+        final key = s['storage_key']?.toString();
+        if (key == null || key.isEmpty) continue;
+        await txn.insert('hk_storage', Map<String, dynamic>.from(s), conflictAlgorithm: ConflictAlgorithm.replace);
+        mergedCount++;
+      }
+    });
+
+    return mergedCount;
   }
 
   // ==========================================

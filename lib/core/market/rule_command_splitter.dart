@@ -26,9 +26,9 @@ class ParsedJsonBatch {
 class RuleCommandSplitter {
   RuleCommandSplitter._();
 
-  static final RegExp _tokenTagReg = RegExp(r'￥([a-zA-Z0-9_]+)￥');
+  static final RegExp _tokenTagReg = RegExp(r'[￥¥]\s*([a-zA-Z0-9_]+)\s*[￥¥]');
   static final RegExp _base64TokenReg = RegExp(
-    r'(?:base64:\/\/|rule:\/\/)(?:@[^@\r\n]+@)?[a-zA-Z0-9+/=_\-]+',
+    r'(?:base64:\/\/|rule:\/\/)(?:@[^@\r\n]+@)?[a-zA-Z0-9+/=_\-\s]+',
     caseSensitive: false,
   );
 
