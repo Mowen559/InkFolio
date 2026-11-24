@@ -1138,7 +1138,25 @@ class AppDatabase {
     return runWithDb((db) async {
       int effectiveProgress = progress;
       int effectiveDuration = duration;
+
+      // 1. 智能完播判定：若播放达到 92% 或最后 15 秒内，判定为本集已完播，断点重置为 0 从头播放
+      if (effectiveDuration > 30) {
+        final ratio = effectiveProgress / effectiveDuration;
+        if (ratio >= 0.92 || (effectiveDuration - effectiveProgress) <= 15) {
+          effectiveProgress = 0;
+        }
+      }
+
       if (detailUrl.isNotEmpty) {
+        // 2. 单集独立进度持久化（保证多集之间各自断点互不覆盖、永不串集）
+        if (episodeTitle.isNotEmpty) {
+          final cleanEp = _cleanTitleText(episodeTitle);
+          final epKey = 'play_pos:$detailUrl#$cleanEp';
+          if (effectiveProgress > 3 || allowResetProgress || effectiveProgress == 0) {
+            await putVar(epKey, '$effectiveProgress|$effectiveDuration|${DateTime.now().millisecondsSinceEpoch}');
+          }
+        }
+
         if (!allowResetProgress) {
           final existing = await db.query(
             'hk_history',
@@ -1153,18 +1171,13 @@ class AppDatabase {
             final oldEp = existing.first['episode_title']?.toString() ?? '';
             final sameEpisode = _isSameEpisode(oldEp, episodeTitle);
             if (sameEpisode) {
-              // 高水位断点保护：若新上报进度小于旧断点，说明正处于回溯、刚进片头或网络断流退出，恒定保留原断点
-              if (progress < oldProgress && oldProgress > 3) {
+              // 仅在刚起播 0~3 秒（播放未就绪/刚进入）时保护原断点不被 0 冲刷；
+              // 播放超过 3 秒后，无论是继续播放还是拖动快退重温，均精准信任最新进度！
+              if (progress <= 3 && oldProgress > 3) {
                 effectiveProgress = oldProgress;
               }
               if (effectiveDuration <= 0 && oldDuration > 0) {
                 effectiveDuration = oldDuration;
-              }
-            } else {
-              // 跨集防冲刷：若切到了新集数但新集数播放进度 <= 5 秒就退出，且旧集数有有效进度，保留旧断点与集数
-              if (progress <= 5 && oldProgress > 5) {
-                effectiveProgress = oldProgress;
-                episodeTitle = oldEp;
               }
             }
           }
@@ -1191,6 +1204,21 @@ class AppDatabase {
         conflictAlgorithm: ConflictAlgorithm.replace,
       );
       onUserDataChanged?.call();
+    });
+  }
+
+  /// 获取整部剧的最后观看历史足迹 (包含集数、进度、总时长)
+  Future<Map<String, dynamic>?> getDetailHistory(String ruleTitle, String detailUrl) async {
+    return runWithDb((db) async {
+      if (detailUrl.isEmpty) return null;
+      final res = await db.query(
+        'hk_history',
+        where: 'detail_url = ? OR detail_url LIKE ?',
+        whereArgs: [detailUrl, '${detailUrl.split("@rule=")[0]}%'],
+        orderBy: 'update_time DESC',
+        limit: 1,
+      );
+      return res.isNotEmpty ? res.first : null;
     });
   }
 
@@ -1229,6 +1257,23 @@ class AppDatabase {
     return runWithDb((db) async {
       await db.delete('hk_history');
       onUserDataChanged?.call();
+    });
+  }
+
+  /// 清除指定小程序的全部历史足迹
+  Future<void> deleteHistoryByRule(String ruleTitle) async {
+    return runWithDb((db) async {
+      await db.delete('hk_history', where: 'rule_title = ?', whereArgs: [ruleTitle]);
+      onUserDataChanged?.call();
+    });
+  }
+
+  /// 一键清理全部 0 秒 / 0% 未起播的无效僵尸历史
+  Future<int> clearZeroProgressHistory() async {
+    return runWithDb((db) async {
+      final count = await db.delete('hk_history', where: 'progress <= 0 AND duration <= 0');
+      onUserDataChanged?.call();
+      return count;
     });
   }
 
@@ -1993,6 +2038,22 @@ class AppDatabase {
     String? episodeTitle,
   }) async {
     return runWithDb((db) async {
+      // 🚀 0. 优先从单集独立断点缓存中精准获取（各集独立互不干扰）
+      if (detailUrl != null && detailUrl.isNotEmpty && episodeTitle != null && episodeTitle.isNotEmpty) {
+        final cleanEp = _cleanTitleText(episodeTitle);
+        final epKey = 'play_pos:$detailUrl#$cleanEp';
+        final cached = await getVar(epKey);
+        if (cached != null && cached.isNotEmpty) {
+          final parts = cached.split('|');
+          final pos = int.tryParse(parts[0]);
+          if (pos != null) {
+            // 如果完播归零，返回 0 或 null
+            if (pos == 0) return 0;
+            if (pos > 3) return pos;
+          }
+        }
+      }
+
       if (videoUrl.isNotEmpty) {
         final res = await db.query(
           'hk_history',
@@ -2040,10 +2101,6 @@ class AppDatabase {
               if (p != null && p > 3) return p;
             }
           }
-          if (allEpisodes.length == 1) {
-            final p = allEpisodes.first['progress'] as int?;
-            if (p != null && p > 3) return p;
-          }
         }
 
         // 容错匹配：如果 detailUrl 包含 @rule= 或数据库历史中保存了带 @rule= 的变体链接
@@ -2065,10 +2122,6 @@ class AppDatabase {
                 if (p != null && p > 3) return p;
               }
             }
-            if (variants.length == 1) {
-              final p = variants.first['progress'] as int?;
-              if (p != null && p > 3) return p;
-            }
             return null;
           }
           final p = variants.first['progress'] as int?;
@@ -2080,22 +2133,30 @@ class AppDatabase {
   }
 
   static bool _isSameEpisode(String a, String b) {
-    if (a.isEmpty || b.isEmpty) return true;
     final cleanA = _cleanTitleText(a).trim();
     final cleanB = _cleanTitleText(b).trim();
+    if (cleanA.isEmpty || cleanB.isEmpty) return false;
     if (cleanA == cleanB) return true;
-    if (cleanA.contains(cleanB) || cleanB.contains(cleanA)) return true;
 
+    // 提取标题中的纯集数数字并严格核对
     final numRegex = RegExp(r'\d+');
     final matchA = numRegex.firstMatch(cleanA);
     final matchB = numRegex.firstMatch(cleanB);
     if (matchA != null && matchB != null) {
       final numA = int.tryParse(matchA.group(0)!);
       final numB = int.tryParse(matchB.group(0)!);
-      if (numA != null && numB != null && numA == numB) {
+      if (numA != null && numB != null) {
+        return numA == numB;
+      }
+    }
+
+    // 无数字时若其中一个完全包含另一个且长度差在 2 字符内 (如带有前后缀括号)
+    if (cleanA.contains(cleanB) || cleanB.contains(cleanA)) {
+      if ((cleanA.length - cleanB.length).abs() <= 2) {
         return true;
       }
     }
+
     return false;
   }
 

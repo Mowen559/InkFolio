@@ -228,17 +228,9 @@ class HikerDslBuilder {
         return builder;
       }
 
-      var _existingDollar = (typeof global['$'] === 'function') ? global['$'] : null;
-      var _existingToString = global['$'] && global['$'].toString;
-      var _existingRequire = (global['$'] && global['$'].require) || global.require;
+      var _oldDollarObj = global['$'];
 
       var hikerDollar = function() {
-        if (_existingDollar) {
-          try {
-            var r = _existingDollar.apply(global, arguments);
-            if (r) return r;
-          } catch(_) {}
-        }
         return _buildHikerUrlBuilder.apply(null, arguments);
       };
 
@@ -258,28 +250,107 @@ class HikerDslBuilder {
       };
 
       hikerDollar.toString = function() {
-        if (typeof _existingToString === 'function') {
-          return _existingToString.apply(global, arguments);
+        if (arguments.length === 0) {
+          return 'function $() { [native code] }';
         }
         var args = Array.prototype.slice.call(arguments);
         var fn = args[0];
         if (typeof fn === 'function') {
-          var passArgs = args.slice(1).map(function(a) { return JSON.stringify(a); }).join(',');
+          var passArgs = args.slice(1).map(function(a) {
+            if (typeof a === 'function') return a.toString();
+            try { return JSON.stringify(a); } catch(_) { return 'null'; }
+          }).join(',');
           return '(' + fn.toString() + ')(' + passArgs + ')';
         }
-        return String(fn || '');
+        return String(fn !== undefined && fn !== null ? fn : '');
       };
 
-      var _oldDollarObj = global['$'];
+      hikerDollar.fn = hikerDollar.fn || {};
+      hikerDollar.fn.lazyRule = hikerDollar.fn.lazyRule || function(r) { return this; };
+      hikerDollar.fn.rule = hikerDollar.fn.rule || function(r) { return this; };
+
       if (_oldDollarObj && (typeof _oldDollarObj === 'object' || typeof _oldDollarObj === 'function')) {
         for (var k in _oldDollarObj) {
-          if (Object.prototype.hasOwnProperty.call(_oldDollarObj, k)) {
+          if (k !== 'toString' && k !== 'rule' && k !== 'lazyRule' && Object.prototype.hasOwnProperty.call(_oldDollarObj, k)) {
             hikerDollar[k] = _oldDollarObj[k];
           }
         }
       }
 
-      hikerDollar.require = _existingRequire || global.require;
+      // 🌟 补齐海阔视界标准 $ 工具命名空间能力 (聚阅/源系列核心依赖)
+      hikerDollar.stringify = function(obj) {
+        try {
+          return JSON.stringify(obj);
+        } catch(e) {
+          return String(obj);
+        }
+      };
+
+      hikerDollar.parse = function(str) {
+        try {
+          return JSON.parse(str);
+        } catch(e) {
+          return null;
+        }
+      };
+
+      hikerDollar.type = function(obj) {
+        if (obj === null) return 'null';
+        if (obj === undefined) return 'undefined';
+        if (Array.isArray(obj)) return 'array';
+        return typeof obj;
+      };
+
+      hikerDollar.itype = hikerDollar.type;
+
+      hikerDollar.extend = function() {
+        var target = arguments[0] || {};
+        for (var i = 1; i < arguments.length; i++) {
+          var src = arguments[i];
+          if (src && typeof src === 'object') {
+            for (var key in src) {
+              if (Object.prototype.hasOwnProperty.call(src, key)) {
+                target[key] = src[key];
+              }
+            }
+          }
+        }
+        return target;
+      };
+
+      hikerDollar.each = function(obj, fn) {
+        if (!obj || typeof fn !== 'function') return;
+        if (Array.isArray(obj)) {
+          for (var i = 0; i < obj.length; i++) {
+            if (fn.call(obj[i], i, obj[i]) === false) break;
+          }
+        } else {
+          for (var k in obj) {
+            if (Object.prototype.hasOwnProperty.call(obj, k)) {
+              if (fn.call(obj[k], k, obj[k]) === false) break;
+            }
+          }
+        }
+      };
+
+      hikerDollar.map = function(arr, fn) {
+        if (!Array.isArray(arr) || typeof fn !== 'function') return [];
+        return arr.map(fn);
+      };
+
+      hikerDollar.addCaseObj = hikerDollar.addCaseObj || function(obj) {
+        return obj || {};
+      };
+
+      hikerDollar.danmudata = hikerDollar.danmudata || function(d) {
+        return d || {};
+      };
+
+      hikerDollar.sskeyword = hikerDollar.sskeyword || function(k) {
+        return k || '';
+      };
+
+      hikerDollar.require = (_oldDollarObj && _oldDollarObj.require) || global.require;
       hikerDollar.exports = (_oldDollarObj && _oldDollarObj.exports) || hikerDollar.exports || {};
 
       global['$'] = hikerDollar;

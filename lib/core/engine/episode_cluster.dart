@@ -422,9 +422,15 @@ class EpisodeCluster {
   /// 
   /// [playableOrAllItems]: 可以是纯选集列表，也可以是包含上下文标题的完整详情页 items 列表
   /// 当多个线路的所有集数被混在一起输出时，按自然语言集数收敛折叠，并将所属线路信息打包为 backupSources 与 sources
-  static List<ClusteredEpisode> aggregateAndCollapseEpisodes(List<RuleItem> playableOrAllItems) {
+  static List<ClusteredEpisode> aggregateAndCollapseEpisodes(
+    List<RuleItem> playableOrAllItems, {
+    bool enabled = true,
+  }) {
     if (playableOrAllItems.isEmpty) return [];
-    final fused = MultiLineAggregator.aggregateAndCollapseEpisodes(playableOrAllItems);
+    final fused = MultiLineAggregator.aggregateAndCollapseEpisodes(
+      playableOrAllItems,
+      enabled: enabled,
+    );
     return fused.map((f) => ClusteredEpisode(
       episodeIndex: f.episodeIndex,
       episodeKey: f.episodeKey,

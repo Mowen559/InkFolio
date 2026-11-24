@@ -212,26 +212,45 @@ class HikerEnvDslScript {
       }
 
       \$.toString = function() {
-
-        var args = Array.prototype.slice.call(arguments);
-
-        var fn = args[0];
-
-        if (typeof fn === 'function') {
-
-          var passArgs = args.slice(1).map(function(a) {
-
-            return JSON.stringify(a);
-
-          }).join(',');
-
-          return '(' + fn.toString() + ')(' + passArgs + ')';
-
+        if (arguments.length === 0) {
+          return 'function \$() { [native code] }';
         }
-
-        return String(fn || '');
-
+        var args = Array.prototype.slice.call(arguments);
+        var fn = args[0];
+        if (typeof fn === 'function') {
+          var passArgs = args.slice(1).map(function(a) {
+            if (typeof a === 'function') return a.toString();
+            try { return JSON.stringify(a); } catch(_) { return 'null'; }
+          }).join(',');
+          return '(' + fn.toString() + ')(' + passArgs + ')';
+        }
+        return String(fn !== undefined && fn !== null ? fn : '');
       };
+
+      \$.fn = \$.fn || {};
+      \$.fn.lazyRule = \$.fn.lazyRule || function(r) { return this; };
+      \$.fn.rule = \$.fn.rule || function(r) { return this; };
+
+      \$.stringify = function(obj) {
+        try { return JSON.stringify(obj); } catch(e) { return String(obj); }
+      };
+
+      \$.parse = function(str) {
+        try { return JSON.parse(str); } catch(e) { return null; }
+      };
+
+      \$.type = function(obj) {
+        if (obj === null) return 'null';
+        if (obj === undefined) return 'undefined';
+        if (Array.isArray(obj)) return 'array';
+        return typeof obj;
+      };
+
+      \$.itype = \$.type;
+
+      \$.addCaseObj = \$.addCaseObj || function(obj) { return obj || {}; };
+      \$.danmudata = \$.danmudata || function(d) { return d || {}; };
+      \$.sskeyword = \$.sskeyword || function(k) { return k || ''; };
 
       \$.exports = \$.exports || {};
 

@@ -182,6 +182,16 @@ class EngineSystemBridge {
       return null;
     });
 
+    jsRuntime.onMessage('__native_addBookCase', (dynamic args) {
+      if (isDisposed()) return null;
+      return null;
+    });
+
+    jsRuntime.onMessage('__native_setMark', (dynamic args) {
+      if (isDisposed()) return null;
+      return null;
+    });
+
     jsRuntime.onMessage('__native_codec', (dynamic args) {
       final map = JsCodeSanitizer.safeMap(args);
       if (isDisposed() || map == null) return '';

@@ -5,7 +5,6 @@ import 'package:flutter/services.dart';
 import '../../domain/models/reader_theme.dart';
 import '../../core/network/http_client.dart';
 import '../../core/database/app_database.dart';
-import '../components/tv_focusable_card.dart';
 
 /// Txt 文本章节实体
 class TxtChapter {

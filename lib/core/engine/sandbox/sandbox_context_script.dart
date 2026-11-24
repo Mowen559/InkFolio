@@ -272,6 +272,26 @@ class SandboxContextScript {
         }
       }
 
+      function addBookCase(caseObj, refresh) {
+        try {
+          var send = (typeof sendMessage !== 'undefined') ? sendMessage : (global.sendMessage || null);
+          if (typeof send === 'function') {
+            send('__native_addBookCase', typeof caseObj === 'string' ? caseObj : JSON.stringify(caseObj || {}));
+          }
+        } catch (_) {}
+        return true;
+      }
+
+      function setMark(markData) {
+        try {
+          var send = (typeof sendMessage !== 'undefined') ? sendMessage : (global.sendMessage || null);
+          if (typeof send === 'function') {
+            send('__native_setMark', typeof markData === 'string' ? markData : JSON.stringify(markData || {}));
+          }
+        } catch (_) {}
+        return true;
+      }
+
       global.setPageParams = setPageParams;
       global.getPageParams = getPageParams;
       global.setPageTitle = setPageTitle;
@@ -289,6 +309,152 @@ class SandboxContextScript {
       global.isLogin = isLogin;
       global.putVar2 = putVar2;
       global.evalScript = evalScript;
+      global.addBookCase = addBookCase;
+      global.setMark = setMark;
+
+      // 聚阅/顺佬 X5 封面二级新样式依赖垫片
+      var header = function(isX5, opt) {
+        var p = opt || {};
+        var name = p['片名'] || (typeof global.MY_PARAMS !== 'undefined' && global.MY_PARAMS ? global.MY_PARAMS.title : '') || '';
+        var img = p['图片'] || (typeof global.MY_PARAMS !== 'undefined' && global.MY_PARAMS ? global.MY_PARAMS.img : '') || '';
+        return [{
+          title: name,
+          desc: (p['类型'] || '') + ' ' + (p['状态'] || '') + ' ' + (p['年份'] || ''),
+          pic_url: img,
+          url: img ? ('hiker://files/rules/dzHouse/html/二级X5样式.html?title=' + encodeURIComponent(name) + '&img=' + encodeURIComponent(img)) : 'hiker://empty',
+          col_type: 'x5_webview_single',
+          extra: {
+            id: 'detailid',
+            gradient: true,
+            height: 380,
+            showToolbar: false
+          }
+        }];
+      };
+      global.header = header;
+
+      var requireCache = function(u, h) {
+        return typeof global.require === 'function' ? global.require(u, h) : (typeof global.fetchCache === 'function' ? global.fetchCache(u, h) : '');
+      };
+      global.requireCache = requireCache;
+
+      var getIcon = function(img, isDark, color) {
+        return img || '';
+      };
+      global.getIcon = getIcon;
+
+      var getThemeList = function() {
+        var iconPlaceholder = 'https://picsum.photos/40/40';
+        return {
+          '二级图标': [
+            { img: iconPlaceholder, color: '#3399cc' },
+            { img: iconPlaceholder, color: '#3399cc' },
+            { img: iconPlaceholder, color: '#3399cc' },
+            { img: iconPlaceholder, color: '#3399cc' }
+          ]
+        };
+      };
+      global.getThemeList = getThemeList;
+
+      var juItem2 = {
+        get: function(k, d) { return typeof global.getMyVar === 'function' ? global.getMyVar('ju2_' + k, d || '') : (d || ''); },
+        set: function(k, v) { if (typeof global.putMyVar === 'function') global.putMyVar('ju2_' + k, String(v)); },
+        clear: function(k) { if (typeof global.clearMyVar === 'function') global.clearMyVar('ju2_' + k); }
+      };
+      global.juItem2 = juItem2;
+
+      var checkAndReverseArray = function(arr) {
+        return Array.isArray(arr) ? arr : [];
+      };
+      global.checkAndReverseArray = checkAndReverseArray;
+
+      // 海阔全局 DOM 类操作桩函数
+      var deleteItemByCls = function(cls) {
+        safeSendMessage('__native_uiAction', JSON.stringify({ action: 'deleteItemByCls', cls: String(cls || '') }));
+      };
+      global.deleteItemByCls = deleteItemByCls;
+      var findItemsByCls = function(cls) { return []; };
+      global.findItemsByCls = findItemsByCls;
+      var addItemAfter = function(targetId, items) {
+        safeSendMessage('__native_uiAction', JSON.stringify({ action: 'addItemAfter', targetId: String(targetId || ''), items: items }));
+      };
+      global.addItemAfter = addItemAfter;
+      var updateItem = function(id, patch) {
+        safeSendMessage('__native_uiAction', JSON.stringify({ action: 'updateItem', id: String(id || ''), patch: patch }));
+      };
+      global.updateItem = updateItem;
+
+      var decodeUnicodeEscapes = function(str) {
+        if (!str || typeof str !== 'string') return '';
+        return str.replace(/\\u([0-9a-fA-F]{4})/g, function(match, p1) {
+          return String.fromCharCode(parseInt(p1, 16));
+        });
+      };
+      global.decodeUnicodeEscapes = decodeUnicodeEscapes;
+
+      var objconvertjs = function(obj) {
+        if (!obj || typeof obj !== 'object') return '';
+        var str = 'let parse = {\\n';
+        for (var key in obj) {
+          if (Object.prototype.hasOwnProperty.call(obj, key)) {
+            var value = obj[key];
+            var valStr;
+            if (typeof value === 'function') {
+              valStr = decodeUnicodeEscapes(value.toString());
+            } else {
+              try {
+                valStr = JSON.stringify(value, null, 2);
+              } catch(e) {
+                valStr = '""';
+              }
+            }
+            str += '  ' + JSON.stringify(key) + ': ' + valStr + ',\\n';
+          }
+        }
+        str = str.replace(/,\\n\$/, '\\n');
+        str += '};';
+        return str;
+      };
+      global.objconvertjs = objconvertjs;
+
+      var getObjCode = function(jkdata, key) {
+        try {
+          if (typeof global.__realGetObjCode === 'function') {
+            return global.__realGetObjCode(jkdata, key);
+          }
+          if (jkdata && typeof jkdata === 'object') {
+            var rawRule = jkdata.extstr || '';
+            if (!rawRule && jkdata.url && typeof global.readFile === 'function') {
+              rawRule = global.readFile(jkdata.url) || '';
+            }
+            if (rawRule) {
+              try {
+                var fn = new Function('juItem', 'juFile', 'jkdata', 'var list = []; var parse = {}; ' + rawRule + '; return parse;');
+                var parsed = fn(function(){ return {}; }, function(){ return {}; }, jkdata);
+                if (parsed && typeof parsed === 'object' && Object.keys(parsed).length > 0) {
+                  return parsed;
+                }
+              } catch (_) {}
+            }
+          }
+          if (typeof require === 'function') {
+            var juHome = (typeof config !== 'undefined' && (config.聚阅 || config.依赖)) ||
+                         (typeof getPublicItem === 'function' ? (getPublicItem('聚阅', '') || getPublicItem('依赖', '')) : '') || '';
+            var modPath = juHome ? (juHome.replace(/[^/]*\$/, '') + 'SrcJuMethod.js') : 'SrcJuMethod.js';
+            var mod = require(modPath);
+            if (typeof global.__realGetObjCode === 'function') {
+              return global.__realGetObjCode(jkdata, key);
+            }
+            if (mod && typeof mod.getObjCode === 'function') {
+              global.__realGetObjCode = mod.getObjCode;
+              return mod.getObjCode(jkdata, key);
+            }
+          }
+        } catch (_) {}
+        return {};
+      };
+      global.getObjCode = getObjCode;
+      window.getObjCode = getObjCode;
 
       window.setPageParams = setPageParams;
       window.getPageParams = getPageParams;
@@ -307,6 +473,21 @@ class SandboxContextScript {
       window.isLogin = isLogin;
       window.putVar2 = putVar2;
       window.evalScript = evalScript;
+      window.addBookCase = addBookCase;
+      window.setMark = setMark;
+      window.header = header;
+      window.requireCache = requireCache;
+      window.getIcon = getIcon;
+      window.getThemeList = getThemeList;
+      window.juItem2 = juItem2;
+      window.checkAndReverseArray = checkAndReverseArray;
+      window.deleteItemByCls = deleteItemByCls;
+      window.findItemsByCls = findItemsByCls;
+      window.addItemAfter = addItemAfter;
+      window.updateItem = updateItem;
+      window.decodeUnicodeEscapes = decodeUnicodeEscapes;
+      window.objconvertjs = objconvertjs;
+      window.getObjCode = getObjCode;
 
       var html = $htmlJson;
       var d = [];

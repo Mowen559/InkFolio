@@ -8,6 +8,7 @@ import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import '../../core/browser/hiker_ad_blocker.dart';
 import '../../core/database/app_database.dart';
 import '../../core/engine/bridge/engine_filesystem_bridge.dart';
+import '../../core/engine/sandbox/hiker_dsl_builder.dart';
 import '../../core/engine/hiker_debug_console.dart';
 import '../../core/engine/hiker_isolate_runner.dart';
 import '../../core/engine/hiker_x5_event_bus.dart';
@@ -186,8 +187,296 @@ class _HikerEmbeddedWebviewState extends State<HikerEmbeddedWebview> {
     return null;
   }
 
+  /// 构建在 AT_DOCUMENT_START 阶段注入的海阔原生桥接与主题 DSL 垫片
+  String _buildBridgeEnvironmentScript() {
+    final rawUrl = widget.url.trim();
+    final qIndex = rawUrl.indexOf('?');
+    final injectedSearch = qIndex != -1 ? rawUrl.substring(qIndex) : '';
+    final rootFile = EngineFileSystemBridge.resolveHikerFile('hiker://files/');
+    var localHikerFilesUri = rootFile != null ? Uri.file(rootFile.path).toString() : '';
+    if (localHikerFilesUri.isNotEmpty && !localHikerFilesUri.endsWith('/')) {
+      localHikerFilesUri += '/';
+    }
+    final isPc = Platform.isWindows || Platform.isMacOS || Platform.isLinux;
+    final dslShim = HikerDslBuilder.getJsDslShim();
+
+    final safeSearchJson = jsonEncode(injectedSearch);
+    final safeFilesUriJson = jsonEncode(localHikerFilesUri);
+
+    final themeSource = '''
+(function(global) {
+  function request(url, param) {
+    if (!param) return (global.fy_bridge_app ? global.fy_bridge_app.fetch(url) : '');
+    return (global.fy_bridge_app ? global.fy_bridge_app.fetch(url, JSON.stringify(param)) : '');
+  }
+  global.request00 = request;
+  if (!global.request) global.request = request;
+
+  function log() {
+    console.log.apply(console, arguments);
+  }
+  global.log = log;
+
+  function hexify(color) {
+    var values = String(color || '')
+      .replace(/rgba?\\(/, '')
+      .replace(/\\)/, '')
+      .replace(/[\\s+]/g, '')
+      .split(',');
+    var a = parseFloat(values[3] || 1),
+        r = Math.floor(a * parseInt(values[0]) + (1 - a) * 255),
+        g = Math.floor(a * parseInt(values[1]) + (1 - a) * 255),
+        b = Math.floor(a * parseInt(values[2]) + (1 - a) * 255);
+    return '#' +
+      ('0' + r.toString(16)).slice(-2) +
+      ('0' + g.toString(16)).slice(-2) +
+      ('0' + b.toString(16)).slice(-2);
+  }
+  global.hexify = hexify;
+
+  $dslShim
+})(window);
+''';
+    final safeThemeJson = jsonEncode(themeSource);
+
+    return '''
+    (function(window) {
+      // 1. 全局 JS 错误捕获，避免静默失败
+      window.addEventListener('error', function(e) {
+        console.error('[HikerEmbeddedWebview][JSError] ' + (e.message || e) + ' at ' + (e.filename || '') + ':' + (e.lineno || ''));
+      });
+
+      // 2. URLSearchParams 兜底保护 (防止某些平台 WebView 丢失 file:// 协议上的 search 参数)
+      var fallbackSearch = $safeSearchJson;
+      if (fallbackSearch && (!window.location.search || window.location.search.length <= 1)) {
+        try {
+          var OrigURLSearchParams = window.URLSearchParams;
+          window.URLSearchParams = function(s) {
+            return new OrigURLSearchParams((s !== undefined && s !== null && s !== '') ? s : fallbackSearch);
+          };
+        } catch (_) {}
+      }
+
+      // 3. 构建或增强 window.fy_bridge_app
+      var rootFilesUri = $safeFilesUriJson;
+      var isPcPlatform = ${isPc ? 'true' : 'false'};
+
+      function _callHandler(name) {
+        var args = Array.prototype.slice.call(arguments, 1);
+        try {
+          if (window.flutter_inappwebview && typeof window.flutter_inappwebview.callHandler === 'function') {
+            return window.flutter_inappwebview.callHandler.apply(window.flutter_inappwebview, [name].concat(args));
+          }
+        } catch (_) {}
+        return Promise.resolve('');
+      }
+
+      var fba = window.fy_bridge_app || {};
+      fba.__initialized = true;
+
+      fba.isPc = function() {
+        return isPcPlatform ? 'true' : 'false';
+      };
+
+      fba.base64Encode = function(s) {
+        try {
+          return btoa(unescape(encodeURIComponent(String(s || ''))));
+        } catch (_) {
+          try { return btoa(String(s || '')); } catch (e) { return ''; }
+        }
+      };
+
+      fba.base64Decode = function(s) {
+        try {
+          return decodeURIComponent(escape(atob(String(s || ''))));
+        } catch (_) {
+          try { return atob(String(s || '')); } catch (e) { return ''; }
+        }
+      };
+
+      fba.parseLazyRule = function(ruleStr) {
+        if (!ruleStr) return '';
+        var s = String(ruleStr);
+        if (s.indexOf('getPath') !== -1 && (s.indexOf('hiker://files/') !== -1 || s.indexOf('hiker://files') !== -1)) {
+          return rootFilesUri;
+        }
+        try {
+          _callHandler('hikerBridgeParseLazyRule', s);
+        } catch (_) {}
+        return '';
+      };
+
+      fba.parseLazyRuleAsync = function(ruleStr, cbName) {
+        _callHandler('hikerBridgeParseLazyRule', String(ruleStr || '')).then(function(res) {
+          if (typeof cbName === 'function') {
+            cbName(res);
+          } else if (typeof cbName === 'string') {
+            try {
+              var fn = new Function('input', cbName);
+              fn(res);
+            } catch (_) {
+              if (typeof window[cbName] === 'function') window[cbName](res);
+            }
+          }
+        }).catch(function(err) {
+          console.error('[fba.parseLazyRuleAsync error]', err);
+        });
+      };
+
+      fba.fetch = function(url, params) {
+        try {
+          var u = String(url || '');
+          if (u.indexOf('hiker://files/') === 0) {
+            u = rootFilesUri + u.substring('hiker://files/'.length);
+          }
+          var xhr = new XMLHttpRequest();
+          xhr.open('GET', u, false);
+          xhr.send(null);
+          if (xhr.status === 200 || xhr.status === 0) {
+            return xhr.responseText;
+          }
+        } catch (_) {}
+        return '';
+      };
+
+      fba.getVar = function(k, def) {
+        if (window.__hiker_vars && window.__hiker_vars[k] !== undefined) {
+          return window.__hiker_vars[k];
+        }
+        _callHandler('hikerBridgeGetVar', String(k || ''), String(def || ''));
+        return def || '';
+      };
+
+      fba.putVar = function(k, v) {
+        if (!window.__hiker_vars) window.__hiker_vars = {};
+        window.__hiker_vars[k] = v;
+        _callHandler('hikerBridgePutVar', String(k || ''), String(v !== undefined && v !== null ? v : ''));
+      };
+
+      fba.clearVar = function(k) {
+        if (window.__hiker_vars) delete window.__hiker_vars[k];
+        _callHandler('hikerBridgeClearVar', String(k || ''));
+      };
+
+      fba.writeFile = function(path, content) {
+        var str = (content === null || content === undefined) ? '' : ((typeof content === 'object') ? JSON.stringify(content) : String(content));
+        _callHandler('hikerBridgeWriteFile', String(path || ''), str);
+      };
+
+      fba.toast = function(msg) {
+        _callHandler('hikerBridgeToast', String(msg || ''));
+      };
+
+      fba.back = function(refresh) {
+        _callHandler('hikerBridgeBack', refresh !== false);
+      };
+
+      fba.refreshPage = function() {
+        _callHandler('hikerBridgeBack', true);
+      };
+
+      fba.log = function(msg) {
+        console.log('[fy_bridge_app]', msg);
+        _callHandler('hikerBridgeLog', String(msg || ''));
+      };
+
+      fba.refreshX5WebView = function(url) {
+        _callHandler('hikerBridgeX5Action', 'refreshUrl', String(url || ''));
+      };
+
+      fba.refreshX5Desc = function(desc) {
+        _callHandler('hikerBridgeX5Action', 'refreshDesc', String(desc || ''));
+      };
+
+      fba.showPic = function(pic) {
+        console.log('[fy_bridge_app] showPic:', pic);
+      };
+
+      fba.getCookie = function() {
+        return document.cookie || '';
+      };
+
+      fba.playVideos = function(playlistJson) {
+        var str = (playlistJson === null || playlistJson === undefined) ? '[]' : ((typeof playlistJson === 'object') ? JSON.stringify(playlistJson) : String(playlistJson));
+        _callHandler('hikerBridgePlayVideos', str);
+      };
+
+      // 4. 构建 getInternalJs 返回的海阔主题 JS 核心源码
+      var internalThemeJs = $safeThemeJson;
+      fba.getInternalJs = function() {
+        return internalThemeJs;
+      };
+
+      window.fy_bridge_app = fba;
+      window.fba = fba;
+      if (!window.back) window.back = fba.back;
+      if (!window.refreshPage) window.refreshPage = fba.refreshPage;
+
+      // 立即在当前文档预先求值一次内部 theme JS，保证首屏脚本即可直接使用 \$\$\$、request、hexify
+      try {
+        new Function(internalThemeJs)();
+      } catch(e) {
+        console.error('[HikerThemeJs Pre-Eval Error]', e);
+      }
+    })(window);
+    ''';
+  }
+
   UnmodifiableListView<UserScript> _buildInitialUserScripts() {
     final scripts = <UserScript>[];
+
+    // 🌟 1. 全局滚动条彻底隐形与全透明背景（在文档最开端以 AT_DOCUMENT_START 注入，零秒生效无闪烁）
+    const cleanScrollbarCss = '''
+      * {
+        scrollbar-width: none !important;
+        -ms-overflow-style: none !important;
+      }
+      *::-webkit-scrollbar {
+        display: none !important;
+        width: 0 !important;
+        height: 0 !important;
+        background: transparent !important;
+      }
+      html, body {
+        scrollbar-width: none !important;
+        -ms-overflow-style: none !important;
+        background-color: transparent !important;
+        -webkit-tap-highlight-color: transparent !important;
+      }
+    ''';
+
+    scripts.add(
+      UserScript(
+        source: '''
+        (function() {
+          var css = `$cleanScrollbarCss`;
+          function injectCleanStyle() {
+            var s = document.getElementById('__dc_clean_style');
+            if (!s) {
+              s = document.createElement('style');
+              s.id = '__dc_clean_style';
+              s.innerHTML = css;
+              (document.head || document.documentElement).appendChild(s);
+            }
+          }
+          injectCleanStyle();
+          if (document.readyState === 'loading') {
+            document.addEventListener('DOMContentLoaded', injectCleanStyle);
+          }
+        })();
+        ''',
+        injectionTime: UserScriptInjectionTime.AT_DOCUMENT_START,
+      ),
+    );
+
+    // 🌟 2. 注入 fy_bridge_app 核心桥接与海阔 theme.js / $$$ 环境（文档初始时刻注入，避免 head 脚本未就绪）
+    scripts.add(
+      UserScript(
+        source: _buildBridgeEnvironmentScript(),
+        injectionTime: UserScriptInjectionTime.AT_DOCUMENT_START,
+      ),
+    );
+
     final preInject = widget.extra?['jsLoadingInject']?.toString().trim();
     if (preInject != null && preInject.isNotEmpty) {
       scripts.add(
@@ -359,76 +648,8 @@ class _HikerEmbeddedWebviewState extends State<HikerEmbeddedWebview> {
   }
 
   Future<void> _injectBridge(InAppWebViewController controller) async {
-    const bridgeScript = '''
-    (function() {
-      if (window.fy_bridge_app && window.fy_bridge_app.__initialized) return;
-      var bridge = {
-        __initialized: true,
-        writeFile: function(path, content) {
-          try {
-            var str = (content === null || content === undefined) ? '' : ((typeof content === 'object') ? JSON.stringify(content) : String(content));
-            window.flutter_inappwebview.callHandler('hikerBridgeWriteFile', String(path || ''), str);
-          } catch(_) {}
-        },
-        toast: function(msg) {
-          try { window.flutter_inappwebview.callHandler('hikerBridgeToast', String(msg || '')); } catch(_) {}
-        },
-        back: function(refresh) {
-          try { window.flutter_inappwebview.callHandler('hikerBridgeBack', refresh !== false); } catch(_) {}
-        },
-        refreshPage: function() {
-          try { window.flutter_inappwebview.callHandler('hikerBridgeBack', true); } catch(_) {}
-        },
-        putVar: function(k, v) {
-          try { window.flutter_inappwebview.callHandler('hikerBridgePutVar', String(k || ''), String(v ?? '')); } catch(_) {}
-        },
-        getVar: function(k, def) {
-          try { return window.flutter_inappwebview.callHandler('hikerBridgeGetVar', String(k || ''), String(def || '')); } catch(_) { return def || ''; }
-        },
-        clearVar: function(k) {
-          try { window.flutter_inappwebview.callHandler('hikerBridgeClearVar', String(k || '')); } catch(_) {}
-        },
-        log: function(msg) {
-          try { window.flutter_inappwebview.callHandler('hikerBridgeLog', String(msg || '')); } catch(_) {}
-        },
-        refreshX5WebView: function(url) {
-          try { window.flutter_inappwebview.callHandler('hikerBridgeX5Action', 'refreshUrl', String(url || '')); } catch(_) {}
-        },
-        refreshX5Desc: function(desc) {
-          try { window.flutter_inappwebview.callHandler('hikerBridgeX5Action', 'refreshDesc', String(desc || '')); } catch(_) {}
-        },
-        parseLazyRule: function(ruleStr) {
-          try { return window.flutter_inappwebview.callHandler('hikerBridgeParseLazyRule', String(ruleStr || '')); } catch(_) { return ''; }
-        },
-        parseLazyRuleAsync: function(ruleStr, cbName) {
-          try {
-            window.flutter_inappwebview.callHandler('hikerBridgeParseLazyRule', String(ruleStr || '')).then(function(res) {
-              if (typeof cbName === 'function') cbName(res);
-              else if (typeof cbName === 'string' && typeof window[cbName] === 'function') window[cbName](res);
-            });
-          } catch(_) {}
-        },
-        getInternalJs: function() { return ''; },
-        getCookie: function() {
-          return document.cookie || '';
-        },
-        playVideos: function(playlistJson) {
-          try {
-            var str = (playlistJson === null || playlistJson === undefined)
-                ? '[]'
-                : ((typeof playlistJson === 'object') ? JSON.stringify(playlistJson) : String(playlistJson));
-            window.flutter_inappwebview.callHandler('hikerBridgePlayVideos', str);
-          } catch(_) {}
-        }
-      };
-      window.fy_bridge_app = bridge;
-      window.fba = bridge;
-      if (!window.back) window.back = bridge.back;
-      if (!window.refreshPage) window.refreshPage = bridge.refreshPage;
-    })();
-    ''';
     try {
-      await controller.evaluateJavascript(source: bridgeScript);
+      await controller.evaluateJavascript(source: _buildBridgeEnvironmentScript());
     } catch (_) {}
   }
 
@@ -504,9 +725,14 @@ class _HikerEmbeddedWebviewState extends State<HikerEmbeddedWebview> {
             verticalScrollBarEnabled: false,
             horizontalScrollBarEnabled: false,
             transparentBackground: true,
+            allowFileAccessFromFileURLs: true,
+            allowUniversalAccessFromFileURLs: true,
             // 关键修复：Windows 平台 WebView2 C++ 插件在处理自定义 WebResourceResponse 空流时存在空指针 Access Violation (0xc0000005) 崩溃，Windows 平台禁用请求拦截，采用 onLoadResource 纯感知
             useShouldInterceptRequest: !Platform.isWindows,
           ),
+          onConsoleMessage: (controller, consoleMessage) {
+            debugPrint('[HikerWebviewConsole][${consoleMessage.messageLevel}] ${consoleMessage.message}');
+          },
           onWebViewCreated: (controller) {
             _webViewController = controller;
 
@@ -772,7 +998,7 @@ class _HikerEmbeddedWebviewState extends State<HikerEmbeddedWebview> {
             final uri = navigationAction.request.url;
             if (uri != null) {
               final scheme = uri.scheme.toLowerCase();
-              if (scheme != 'http' && scheme != 'https' && scheme != 'about' && scheme != 'data') {
+              if (scheme != 'http' && scheme != 'https' && scheme != 'about' && scheme != 'data' && scheme != 'file') {
                 final rawTarget = uri.toString();
                 debugPrint('[HikerEmbeddedWebview] 捕获海阔动作跳转协议: $rawTarget');
                 String decodedTarget = rawTarget;
@@ -795,6 +1021,20 @@ class _HikerEmbeddedWebviewState extends State<HikerEmbeddedWebview> {
             return NavigationActionPolicy.ALLOW;
           },
           onReceivedError: (controller, request, error) {
+            // 1. 只有主框架导航失败才可能视为页面故障，忽略子资源、静态图片或 iframe 报错
+            if (request.isForMainFrame != true) return;
+
+            // 2. 忽略主动取消或中断的非致命错误
+            final desc = error.description.toLowerCase();
+            if (desc.contains('stopped') ||
+                desc.contains('abort') ||
+                desc.contains('cancel') ||
+                desc.contains('net::err_aborted') ||
+                desc.contains('connection was stopped') ||
+                desc.contains('reset')) {
+              return;
+            }
+
             if (mounted) {
               setState(() {
                 _hasError = true;
@@ -1009,30 +1249,41 @@ class _HikerEmbeddedWebviewState extends State<HikerEmbeddedWebview> {
 
     final shouldShowToolbar = widget.showToolbar || (widget.extra?['showToolbar'] == true);
 
-    // 如果指定了高度或动态调整了高度，则固定容器
+    // 如果指定了高度或动态调整了高度，则固定容器并应用流媒体级圆角卡片质感
     final effectiveHeight = _dynamicHeight ?? widget.height;
     if (effectiveHeight != null) {
       if (effectiveHeight <= 0) return const SizedBox.shrink();
-      final isCompactCard = !shouldShowToolbar && effectiveHeight <= 500;
+      final isDark = theme.brightness == Brightness.dark;
+      final decoration = BoxDecoration(
+        color: isDark ? const Color(0xFF141416) : theme.cardColor,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(
+          color: isDark ? Colors.white.withOpacity(0.08) : Colors.black.withOpacity(0.06),
+          width: 0.8,
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withOpacity(isDark ? 0.32 : 0.08),
+            blurRadius: 14,
+            offset: const Offset(0, 4),
+          ),
+        ],
+      );
       return Container(
         height: effectiveHeight,
-        decoration: isCompactCard
-            ? null
-            : BoxDecoration(
-                borderRadius: BorderRadius.circular(16),
-                border: Border.all(
-                  color: theme.dividerColor.withOpacity(0.12),
-                ),
-              ),
-        clipBehavior: Clip.antiAlias,
-        child: shouldShowToolbar
-            ? Column(
-                children: [
-                  miniToolbar,
-                  Expanded(child: webContent),
-                ],
-              )
-            : webContent,
+        margin: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
+        decoration: decoration,
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(16),
+          child: shouldShowToolbar
+              ? Column(
+                  children: [
+                    miniToolbar,
+                    Expanded(child: webContent),
+                  ],
+                )
+              : webContent,
+        ),
       );
     }
 

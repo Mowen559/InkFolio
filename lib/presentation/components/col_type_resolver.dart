@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 import 'package:flutter/gestures.dart' show PointerScrollEvent;
@@ -41,6 +42,13 @@ class ColTypeResolver {
     }
 
     if (baseSpan == 20) {
+      // 图标按钮行 (icon_small_3 等) 始终维持 3 列均分整行，避免在大屏被压缩成 8 列并在右侧留下巨幅空白
+      final isIconGroup = colType == ArticleColType.icon3Small ||
+          colType == ArticleColType.icon3RoundFill ||
+          colType == ArticleColType.icon3Fill;
+      if (isIconGroup) {
+        return gridCrossAxisCount ~/ 3;
+      }
       if (availableWidth >= 1300) return gridCrossAxisCount ~/ 8;  // 8列
       if (availableWidth >= 1000) return gridCrossAxisCount ~/ 6;  // 6列
       if (availableWidth >= 700) return gridCrossAxisCount ~/ 5;   // 5列
@@ -142,6 +150,24 @@ class ColTypeResolver {
       // 遇到其它普通项，先清空之前的聚类缓冲区
       flushScrollButtons();
       flushFlexButtons();
+
+      // 🌟 连续空白块智能收敛折叠 (Collapse Consecutive Blank Blocks)
+      // 海阔视界 Android 原生中 item_blank_block.xml 高度仅为 1dp，许多规则（如聚阅等）为了在旧设备上换行或对齐，
+      // 会循环推入 10~20 个连续 blank_block。彻底折叠跳过无意义 blankBlock，避免在流体网格中叠加产生巨大空白深坑。
+      bool isBlankType(ArticleColType t) =>
+          t == ArticleColType.blankBlock ||
+          t == ArticleColType.lineBlank ||
+          t == ArticleColType.bigBlankBlock ||
+          t == ArticleColType.bigBigBlankBlock;
+
+      if (isBlankType(item.colType)) {
+        int nextIdx = i + 1;
+        while (nextIdx < items.length && isBlankType(items[nextIdx].colType)) {
+          nextIdx++;
+        }
+        i = nextIdx;
+        continue;
+      }
 
       // 🌟 智能连续推荐海报聚合 (Smart Multi-Poster Carousel Fusion)
       // 若连续出现 2~8 个单列焦点大图，将其智能融合成流媒体 Hero 级 BannerCarousel
@@ -330,9 +356,9 @@ class ColTypeResolver {
       case ArticleColType.blankBlock:
         return _buildBlankItem();
       case ArticleColType.bigBlankBlock:
-        return const SizedBox(height: 20);
+        return const SizedBox(height: 4);
       case ArticleColType.bigBigBlankBlock:
-        return const SizedBox(height: 40);
+        return const SizedBox(height: 8);
 
       // --- header/footer 类 ---
       case ArticleColType.header:
@@ -2154,7 +2180,7 @@ class ColTypeResolver {
   static Widget _buildLineItem(BuildContext context) {
     final theme = Theme.of(context);
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 8),
+      padding: const EdgeInsets.symmetric(vertical: 2, horizontal: 8),
       child: Divider(
         height: 1,
         thickness: 0.8,
@@ -2164,7 +2190,7 @@ class ColTypeResolver {
   }
 
   static Widget _buildBlankItem() {
-    return const SizedBox(height: 12);
+    return const SizedBox.shrink();
   }
 
   // =========================================================================
@@ -2335,7 +2361,7 @@ class ColTypeResolver {
         urlLower.contains('slide');
 
     if (isCarouselOrBanner) {
-      return isDesktopOrLarge ? 280.0 : 210.0;
+      return isDesktopOrLarge ? 320.0 : 230.0;
     }
 
     // 若明确为分类/导航/菜单/标签微型组件，在未明确指定高度时按紧凑高度保底
@@ -2378,6 +2404,27 @@ class ColTypeResolver {
       return const SizedBox.shrink();
     }
 
+    // 拦截海阔/聚阅 X5 二级海报 Webview 与本地海报网页，升级为极致原生大屏电影海报 Banner
+    final decodedUrl = _safeDecodePercent(rawUrl);
+
+    final isPosterBanner = decodedUrl.contains('二级X5样式') ||
+        rawUrl.contains('%E4%BA%8C%E7%BA%A7X5%E6%A0%B7%E5%BC%8F') ||
+        decodedUrl.contains('haibao') ||
+        decodedUrl.contains('header.html') ||
+        decodedUrl.contains('dzHouse') ||
+        decodedUrl.contains('weisyr') ||
+        item.extra['id'] == 'detailid' ||
+        item.extra['id'] == 'x5新样式' ||
+        item.extra['isPosterBanner'] == true ||
+        (item.desc != null && item.desc!.contains('list&&'));
+
+    if (isPosterBanner) {
+      final posterItem = _extractPosterItemFromWebUrl(item, rawUrl);
+      if (posterItem != null) {
+        return _buildLargeHeroPosterBanner(context, posterItem, () {});
+      }
+    }
+
     // 只要有有效链接 (http/https/data:/file://) 或内联 HTML 或声明了 extra['js'] / extra['html']，均渲染真实 WebView
     final hasHtmlOrJs = (item.extra['html'] != null && item.extra['html'].toString().isNotEmpty) ||
         (item.extra['js'] != null && item.extra['js'].toString().isNotEmpty);
@@ -2407,8 +2454,331 @@ class ColTypeResolver {
     }
 
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 4),
+      padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 8),
       child: webviewWidget,
+    );
+  }
+
+  /// 容错型百分号解码器（遭遇非法编码百分号时不抛异常，尽最大努力提取中文与纯文本）
+  static String _safeDecodePercent(String input) {
+    if (input.isEmpty) return '';
+    try {
+      return Uri.decodeFull(input);
+    } catch (_) {}
+    try {
+      return Uri.decodeComponent(input);
+    } catch (_) {}
+    final buffer = StringBuffer();
+    int i = 0;
+    while (i < input.length) {
+      if (input[i] == '%' && i + 2 < input.length) {
+        final hex = input.substring(i + 1, i + 3);
+        final val = int.tryParse(hex, radix: 16);
+        if (val != null) {
+          final bytes = <int>[val];
+          i += 3;
+          while (i < input.length && input[i] == '%' && i + 2 < input.length) {
+            final nextHex = input.substring(i + 1, i + 3);
+            final nextVal = int.tryParse(nextHex, radix: 16);
+            if (nextVal != null) {
+              bytes.add(nextVal);
+              i += 3;
+            } else {
+              break;
+            }
+          }
+          try {
+            buffer.write(utf8.decode(bytes));
+          } catch (_) {
+            buffer.write(String.fromCharCodes(bytes));
+          }
+          continue;
+        }
+      }
+      buffer.write(input[i]);
+      i++;
+    }
+    return buffer.toString();
+  }
+
+  @visibleForTesting
+  static RuleItem? extractPosterItemFromWebUrl(RuleItem original, String rawUrl) =>
+      _extractPosterItemFromWebUrl(original, rawUrl);
+
+  static RuleItem? _extractPosterItemFromWebUrl(RuleItem original, String rawUrl) {
+    try {
+      String text = rawUrl;
+      if (text.contains('url=')) {
+        text = text.substring(text.indexOf('url=') + 4);
+      }
+      if (text.contains('&case=')) {
+        text = text.substring(0, text.indexOf('&case='));
+      }
+      text = _safeDecodePercent(text.replaceAll('@AND@', '&').replaceAll('@HASH@', '#'));
+
+      final startBrace = text.indexOf('{');
+      final endBrace = text.lastIndexOf('}');
+      if (startBrace != -1 && endBrace > startBrace) {
+        final jsonStr = text.substring(startBrace, endBrace + 1);
+        final map = jsonDecode(jsonStr);
+        if (map is Map) {
+          final rawTitle = map['片名']?.toString() ?? map['title']?.toString() ?? original.title;
+          final title = HikerRichText.getPlainText(rawTitle).trim();
+          final img = map['图片']?.toString() ?? map['img']?.toString() ?? map['pic']?.toString() ?? original.img;
+          final year = HikerRichText.getPlainText(map['年份']?.toString() ?? '').trim();
+          
+          final rawType = map['类型']?.toString() ?? '';
+          final rawStatus = map['状态']?.toString() ?? '';
+          final rawExtra = map['附加']?.toString() ?? '';
+
+          // 智能分流：识别长文本与导演/主演/简介信息，避免将长段落误当作单行 Badge 标签
+          final isTypeLong = rawType.length > 15 || rawType.contains('导演') || rawType.contains('主演') || rawType.contains('<');
+          final isStatusLong = rawStatus.length > 20 || rawStatus.contains('导演') || rawStatus.contains('主演') || rawStatus.contains('<');
+
+          // 短标签供 Badge 展示
+          final cleanType = isTypeLong ? '' : HikerRichText.getPlainText(rawType).trim();
+          final cleanStatus = isStatusLong
+              ? ''
+              : HikerRichText.getPlainText(rawStatus.replaceAll(RegExp(r'<br\s*/?>', caseSensitive: false), ' ')).trim();
+
+          // 将长文本与富文本元数据安全归并至 desc，供 HikerRichText 渲染为美观的富文本
+          final descCandidates = <String>[];
+          if (rawExtra.trim().isNotEmpty) descCandidates.add(rawExtra.trim());
+          if (isTypeLong && rawType.trim().isNotEmpty) descCandidates.add(rawType.trim());
+          if (isStatusLong && rawStatus.trim().isNotEmpty) descCandidates.add(rawStatus.trim());
+
+          String desc = descCandidates.join('\n');
+          if (desc.isEmpty) {
+            desc = [year, cleanType, cleanStatus].where((s) => s.isNotEmpty).join(' · ');
+          }
+
+          return RuleItem(
+            title: title.isNotEmpty ? title : original.title,
+            desc: desc.isNotEmpty ? desc : original.desc,
+            img: (img != null && img.isNotEmpty) ? img : original.img,
+            url: original.url,
+            colType: ArticleColType.movie1VerticalPicBlur,
+            extra: {
+              ...original.extra,
+              'year': year,
+              'type': cleanType,
+              'status': cleanStatus,
+              'rawDesc': desc,
+              'isHeroBanner': true,
+            },
+          );
+        }
+      }
+    } catch (e) {
+      debugPrint('[PosterExtract] error: $e');
+    }
+    if ((original.img != null && original.img!.isNotEmpty) || original.title.isNotEmpty) {
+      return RuleItem(
+        title: original.title,
+        desc: original.desc,
+        img: original.img,
+        url: original.url,
+        colType: ArticleColType.movie1VerticalPicBlur,
+        extra: {
+          ...original.extra,
+          'isHeroBanner': true,
+        },
+      );
+    }
+    return null;
+  }
+
+  static Widget _buildLargeHeroPosterBanner(BuildContext context, RuleItem item, VoidCallback onTap) {
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    final screenWidth = MediaQuery.of(context).size.width;
+    final isWide = screenWidth >= 640;
+
+    final posterHeight = isWide ? 220.0 : 160.0;
+    final coverWidth = isWide ? 140.0 : 105.0;
+    final coverHeight = isWide ? 196.0 : 147.0;
+
+    final year = item.extra['year']?.toString() ?? '';
+    final type = item.extra['type']?.toString() ?? '';
+    final status = item.extra['status']?.toString() ?? '';
+    final displayDesc = (item.extra['rawDesc'] != null && item.extra['rawDesc'].toString().trim().isNotEmpty)
+        ? item.extra['rawDesc'].toString()
+        : (item.desc ?? '');
+
+    Widget content = TvFocusable(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(16),
+      scaleMultiplier: 1.01,
+      child: Container(
+        height: posterHeight,
+        margin: const EdgeInsets.symmetric(vertical: 8, horizontal: 8),
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(16),
+          boxShadow: [
+            BoxShadow(
+              color: Colors.black.withOpacity(isDark ? 0.45 : 0.18),
+              blurRadius: 16,
+              offset: const Offset(0, 6),
+            )
+          ],
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: Stack(
+          children: [
+            Positioned.fill(
+              child: item.img != null && item.img!.isNotEmpty && !item.img!.startsWith('hiker://')
+                  ? ImageFiltered(
+                      imageFilter: ui.ImageFilter.blur(sigmaX: 35, sigmaY: 35),
+                      child: Transform.scale(
+                        scale: 1.3,
+                        child: HikerImage(
+                          imageUrl: item.img,
+                          fit: BoxFit.cover,
+                        ),
+                      ),
+                    )
+                  : Container(color: isDark ? Colors.black87 : Colors.blueGrey.shade900),
+            ),
+            Positioned.fill(
+              child: Container(
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                    colors: [
+                      Colors.black.withOpacity(0.70),
+                      Colors.black.withOpacity(0.88),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+            Padding(
+              padding: EdgeInsets.symmetric(horizontal: isWide ? 20 : 12, vertical: isWide ? 14 : 10),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.center,
+                children: [
+                  Container(
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(color: Colors.white.withOpacity(0.15), width: 1),
+                      boxShadow: [
+                        BoxShadow(
+                          color: Colors.black.withOpacity(0.6),
+                          blurRadius: 12,
+                          offset: const Offset(0, 4),
+                        ),
+                      ],
+                    ),
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(10),
+                      child: SizedBox(
+                        width: coverWidth,
+                        height: coverHeight,
+                        child: HikerImage(
+                          imageUrl: item.img,
+                          fit: BoxFit.cover,
+                        ),
+                      ),
+                    ),
+                  ),
+                  SizedBox(width: isWide ? 20 : 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        HikerRichText(
+                          text: item.title,
+                          style: TextStyle(
+                            fontSize: isWide ? 22 : 17,
+                            fontWeight: FontWeight.bold,
+                            color: Colors.white,
+                            letterSpacing: -0.3,
+                            shadows: const [
+                              Shadow(color: Colors.black87, blurRadius: 4, offset: Offset(0, 1)),
+                            ],
+                          ),
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        const SizedBox(height: 10),
+                        Wrap(
+                          spacing: 6,
+                          runSpacing: 4,
+                          children: [
+                            if (status.isNotEmpty) ...[
+                              for (final st in status.split(RegExp(r'\s*[·•.]\s*')))
+                                if (st.trim().isNotEmpty && st.trim() != year)
+                                  _buildPosterBadge(context, st.trim(), isHighlight: st.contains('⭐') || st.contains('集') || st.contains('完结')),
+                            ],
+                            if (year.isNotEmpty && !status.contains(year))
+                              _buildPosterBadge(context, year),
+                            if (type.isNotEmpty)
+                              _buildPosterBadge(context, type),
+                          ],
+                        ),
+                        if (displayDesc.isNotEmpty) ...[
+                          const SizedBox(height: 8),
+                          HikerRichText(
+                            text: displayDesc,
+                            style: TextStyle(
+                              fontSize: isWide ? 13 : 11.5,
+                              color: Colors.white.withOpacity(0.82),
+                              height: 1.35,
+                            ),
+                            maxLines: isWide ? 4 : 3,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+
+    if (isWide) {
+      content = Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 1100),
+          child: content,
+        ),
+      );
+    }
+    return content;
+  }
+
+  static Widget _buildPosterBadge(BuildContext context, String text, {bool isHighlight = false}) {
+    final cleanText = HikerRichText.getPlainText(text).trim();
+    if (cleanText.isEmpty || cleanText.length > 15 || cleanText.contains('导演') || cleanText.contains('主演')) {
+      return const SizedBox.shrink();
+    }
+    final theme = Theme.of(context);
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2.5),
+      decoration: BoxDecoration(
+        color: isHighlight
+            ? theme.colorScheme.primary.withOpacity(0.85)
+            : Colors.white.withOpacity(0.18),
+        borderRadius: BorderRadius.circular(6),
+        border: Border.all(
+          color: isHighlight ? theme.colorScheme.primary : Colors.white.withOpacity(0.25),
+          width: 0.6,
+        ),
+      ),
+      child: Text(
+        cleanText,
+        style: TextStyle(
+          fontSize: 11,
+          fontWeight: isHighlight ? FontWeight.bold : FontWeight.w500,
+          color: Colors.white,
+        ),
+      ),
     );
   }
 }

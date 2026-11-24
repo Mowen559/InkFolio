@@ -294,8 +294,27 @@ class MultiLineAggregator {
   }
 
   /// 多线路聚合并收敛为唯一单线路选集
-  static List<FusedEpisodeItem> aggregateAndCollapseEpisodes(List<RuleItem> items) {
+  static List<FusedEpisodeItem> aggregateAndCollapseEpisodes(
+    List<RuleItem> items, {
+    bool enabled = true,
+  }) {
     if (items.isEmpty) return [];
+
+    // 若用户未启用聚合 (可选项)，直接提取当前有效选集独立展示，杜绝强行合并导致参差不齐
+    if (!enabled) {
+      final playableOnly = items.where(isPlayableEpisode).toList();
+      return List.generate(playableOnly.length, (idx) {
+        final p = playableOnly[idx];
+        final norm = extractUniversalEpisodeKey(p.title, idx);
+        return FusedEpisodeItem(
+          episodeIndex: idx,
+          episodeKey: norm.key,
+          displayTitle: SeriesAnalyzer.cleanEpisodeTitle(p.title),
+          primaryUrl: (p.url ?? '').trim(),
+          primaryItem: p,
+        );
+      });
+    }
 
     // 1. 扫描提炼线路区间 (sections)
     final sections = <({String title, int score, int headerIndex, List<RuleItem> episodes})>[];
@@ -307,7 +326,7 @@ class MultiLineAggregator {
     void flush() {
       if (currentTitle != null && currentEpisodes.isNotEmpty) {
         sections.add((
-          title: currentTitle!,
+          title: currentTitle,
           score: currentScore,
           headerIndex: currentHeaderIdx,
           episodes: List.from(currentEpisodes),

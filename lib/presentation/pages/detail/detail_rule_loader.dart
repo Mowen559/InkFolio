@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'package:flutter/material.dart';
+import '../../../core/config/app_settings.dart';
 import '../../../core/engine/episode_cluster.dart';
 import '../../../core/engine/hiker_isolate_runner.dart';
 import '../../../core/engine/hiker_ui_actions.dart';
@@ -174,7 +175,8 @@ class DetailRuleLoader {
   }
 
   (List<ClusteredEpisode>, List<Map<String, String>>, int) _buildClusteredEpisodes(List<RuleItem> items) {
-    final clustered = EpisodeCluster.aggregateAndCollapseEpisodes(items);
+    final enabled = AppSettings.instance.enableMultiLineAggregation;
+    final clustered = EpisodeCluster.aggregateAndCollapseEpisodes(items, enabled: enabled);
     final eps = <Map<String, String>>[];
     int maxLines = 1;
 

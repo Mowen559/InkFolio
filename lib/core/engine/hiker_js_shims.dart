@@ -1155,12 +1155,13 @@ class HikerJsShims {
 
       global.java = global.java || {};
       global.java.lang = global.java.lang || {};
-      global.java.lang.System = {
-        getProperty: function(k) {
+      global.java.lang.System = global.java.lang.System || {};
+      if (typeof global.java.lang.System.getProperty !== 'function') {
+        global.java.lang.System.getProperty = function(k) {
           if (k === 'os.arch') return 'arm64';
           return '';
-        }
-      };
+        };
+      }
       global.java.lang.Thread = {
         currentThread: function() {
           return {
@@ -1280,13 +1281,16 @@ class HikerJsShims {
         this.getEntry = function() { return null; };
         this.close = function() {};
       };
-      global.java.util.Base64 = {
-        getDecoder: function() {
-          return {
-            decode: function(b64) { return b64; }
+      if (!global.java.util.Base64 || typeof global.java.util.Base64.getEncoder !== 'function') {
+        global.java.util.Base64 = global.java.util.Base64 || {};
+        if (typeof global.java.util.Base64.getDecoder !== 'function') {
+          global.java.util.Base64.getDecoder = function() {
+            return {
+              decode: function(b64) { return b64; }
+            };
           };
         }
-      };
+      }
 
       if (typeof global.getCurrentActivity !== 'function') {
         global.getCurrentActivity = function() {

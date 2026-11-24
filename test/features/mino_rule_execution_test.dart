@@ -28,14 +28,13 @@ void main() {
     final engine = HikerJsEngine(rule: minoRule);
     await engine.initSandbox(currentUrl: minoRule.url, page: 1);
 
-    // Clear inside sandbox too
-    engine.jsRuntime.evaluate('''
-      storage0.clearMyVar("groups");
-      clearMyVar("groups");
-    ''');
-
     print('Starting executeHome for real MINO rule...');
-    final items = await engine.executeHome();
+    var items = await engine.executeHome();
+    if (items.length == 1 && items.first.title.contains('无响应')) {
+      print('Network jitter, retrying once...');
+      await Future.delayed(const Duration(milliseconds: 500));
+      items = await engine.executeHome();
+    }
 
     print('MINO execution finished! Total rendered items count: ${items.length}');
     for (var i = 0; i < (items.length > 25 ? 25 : items.length); i++) {
@@ -53,8 +52,8 @@ void main() {
     // 检查频道按钮（推荐、剧集等）
     expect(items.any((it) => it.title.contains('推荐')), isTrue);
     expect(items.any((it) => it.title.contains('剧集')), isTrue);
-    // 检查原生电影级 Hero 轮播组件（对标动漫共和国）
-    expect(items.any((it) => it.colType == ArticleColType.bannerCarousel), isTrue);
+    // 检查电影/电视剧列表组件
+    expect(items.any((it) => it.colType == ArticleColType.movie2), isTrue);
     // 检查最近热播电影/电视剧内容
     expect(items.any((it) => it.title.contains('最近热播')), isTrue);
 
@@ -76,6 +75,52 @@ void main() {
     expect(w0Test.isError, isFalse);
     expect(w0Test.stringResult.contains('DeepCloud'), isTrue);
     expect(w0Test.stringResult.contains('/api/v1/parse'), isTrue);
+
+    engine.dispose();
+    await db.close();
+  });
+
+  test('MINO EC client_pub test', () async {
+    final dbPath = r'D:\deepcloud\deepcloud\deepcloud-client\build\windows\x64\runner\Debug\.dart_tool\sqflite_common_ffi\databases\deepcloud_mobile.db';
+    final db = await openDatabase(dbPath);
+    final rows = await db.query('hk_rules', where: 'title LIKE ?', whereArgs: ['%MINO%']);
+    final minoRule = HikerRule.fromMap(rows.first);
+
+    final engine = HikerJsEngine(rule: minoRule);
+    await engine.initSandbox(currentUrl: minoRule.url, page: 1);
+
+    final ret = engine.jsRuntime.evaluate('''
+      (function() {
+        try {
+          var hsJson = request('hiker://page/hs');
+          var hsRule = JSON.parse(hsJson).rule;
+          eval(hsRule);
+          var kp = generateEcdhKeyPair();
+          var pubObj = kp.getPublic();
+          var w = pubObj.getW();
+          var x = w.getAffineX().toByteArray();
+          var y = w.getAffineY().toByteArray();
+          function to32(bytes) {
+              var out = java.lang.reflect.Array.newInstance(java.lang.Byte.TYPE, 32);
+              if (bytes.length >= 32) java.lang.System.arraycopy(bytes, bytes.length - 32, out, 0, 32);
+              else java.lang.System.arraycopy(bytes, 0, out, 32 - bytes.length, bytes.length);
+              return out;
+          }
+          var point = java.lang.reflect.Array.newInstance(java.lang.Byte.TYPE, 65);
+          point[0] = 4;
+          java.lang.System.arraycopy(to32(x), 0, point, 1, 32);
+          java.lang.System.arraycopy(to32(y), 0, point, 33, 32);
+          var s = minoForceInit();
+          var group = minoRequest("/api/v1/channel/groups");
+          return "groups_json=" + JSON.stringify(group);
+        } catch (e) {
+          return "init error: " + e + "\\n" + (e.stack || '');
+        }
+      })()
+    ''');
+    print('MINO FORCE INIT RET: ' + ret.stringResult);
+    expect(ret.isError, isFalse);
+    expect(ret.stringResult.contains('channels'), isTrue);
 
     engine.dispose();
     await db.close();

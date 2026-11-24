@@ -951,6 +951,13 @@ class RuleImportService {
   g.page = (typeof g.MY_PAGE !== 'undefined') ? g.MY_PAGE : 1;
   g.cpage = (typeof g.MY_PAGE !== 'undefined') ? g.MY_PAGE : 1;
 
+  g.md5 = g.md5 || function(v) {
+    try {
+      if (typeof g.CryptoJS !== 'undefined' && g.CryptoJS.MD5) return g.CryptoJS.MD5(String(v != null ? v : '')).toString();
+    } catch(_) {}
+    return String(v != null ? v : '');
+  };
+
   if (typeof g.storage0 === 'object' && g.storage0) {
     g.storage0.getMyVar = g.storage0.getMyVar || function(k, d) { return typeof g.getMyVar === 'function' ? g.getMyVar(k, d) : (g.getItem ? g.getItem(k, d) : d); };
     g.storage0.putMyVar = g.storage0.putMyVar || function(k, v) { if (typeof g.putMyVar === 'function') g.putMyVar(k, v); else if (g.setItem) g.setItem(k, v); };
@@ -969,12 +976,47 @@ class RuleImportService {
   };
 
   if (typeof g.$ === 'function') {
-    g.$.toString = g.$.toString || function(fn) { return fn ? fn.toString() : ''; };
-    g.$.require = g.$.require || function() { return {}; };
-    if (g.$.fn) {
-      g.$.fn.lazyRule = g.$.fn.lazyRule || function() { return ''; };
-      g.$.fn.rule = g.$.fn.rule || function() { return ''; };
+    var _orig$ = g.$;
+    g.$ = function() {
+      var res = (typeof _orig$ === 'function') ? _orig$.apply(null, arguments) : null;
+      if (res && typeof res === 'object') {
+        if (typeof res.rule !== 'function') {
+          res.rule = function(r) { return String(this.url || this) + '@rule=' + (typeof r === 'function' ? '.js:(' + r.toString() + ')()' : String(r || '')); };
+        }
+        if (typeof res.lazyRule !== 'function') {
+          res.lazyRule = function(r) { return String(this.url || this) + '@lazyRule=' + (typeof r === 'function' ? '.js:(' + r.toString() + ')()' : String(r || '')); };
+        }
+        return res;
+      }
+      var urlStr = (arguments[0] !== undefined && arguments[0] !== null) ? String(arguments[0]) : '';
+      return {
+        url: urlStr,
+        rule: function(r) { return urlStr + '@rule=' + (typeof r === 'function' ? '.js:(' + r.toString() + ')()' : String(r || '')); },
+        lazyRule: function(r) { return urlStr + '@lazyRule=' + (typeof r === 'function' ? '.js:(' + r.toString() + ')()' : String(r || '')); },
+        toString: function() { return urlStr; }
+      };
+    };
+    for (var k in _orig$) {
+      if (k !== 'toString' && k !== 'rule' && k !== 'lazyRule') {
+        g.$[k] = _orig$[k];
+      }
     }
+    g.$.toString = function(fn) {
+      if (arguments.length === 0) return 'function $() { [native code] }';
+      if (!fn) return '';
+      if (typeof fn === 'function') {
+        var args = Array.prototype.slice.call(arguments, 1);
+        var passArgs = args.map(function(a) {
+          try { return JSON.stringify(a); } catch(_) { return 'null'; }
+        }).join(',');
+        return '(' + fn.toString() + ')(' + passArgs + ')';
+      }
+      return String(fn);
+    };
+    g.$.require = g.$.require || function() { return {}; };
+    g.$.fn = g.$.fn || {};
+    g.$.fn.lazyRule = g.$.fn.lazyRule || function() { return ''; };
+    g.$.fn.rule = g.$.fn.rule || function() { return ''; };
   }
 
   g.dynamicClass = g.dynamicClass || function() {

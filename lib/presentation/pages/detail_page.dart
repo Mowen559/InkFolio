@@ -8,6 +8,7 @@ import '../../core/engine/js_engine.dart';
 import '../../core/engine/hiker_isolate_runner.dart';
 import '../../core/engine/hiker_ui_actions.dart';
 import '../../core/engine/episode_cluster.dart';
+import '../../core/config/app_settings.dart';
 import '../../core/router/hiker_action.dart';
 import '../../core/router/hiker_action_parser.dart';
 import '../../core/router/hiker_media_router.dart';
@@ -129,7 +130,10 @@ class _DetailPageState extends State<DetailPage> {
 
   void _updateDetailItems(List<RuleItem> items) {
     if (!mounted) return;
-    final clustered = EpisodeCluster.aggregateAndCollapseEpisodes(items);
+    final clustered = EpisodeCluster.aggregateAndCollapseEpisodes(
+      items,
+      enabled: AppSettings.instance.enableMultiLineAggregation,
+    );
     final eps = <Map<String, String>>[];
     int maxLines = 1;
     for (final c in clustered) {
@@ -259,7 +263,10 @@ class _DetailPageState extends State<DetailPage> {
 
       if (!mounted || _jsEngine != engine) return;
       // 智能提取选集列表 (使用 EpisodeCluster 上下文多线路聚合与收敛)
-      final clustered = EpisodeCluster.aggregateAndCollapseEpisodes(items);
+      final clustered = EpisodeCluster.aggregateAndCollapseEpisodes(
+        items,
+        enabled: AppSettings.instance.enableMultiLineAggregation,
+      );
       final eps = <Map<String, String>>[];
       int maxLines = 1;
 
@@ -1248,35 +1255,57 @@ class _DetailPageState extends State<DetailPage> {
                           ),
                           if (_maxLineCount > 1) ...[
                             const SizedBox(width: 8),
-                            Container(
-                              padding: const EdgeInsets.symmetric(
-                                  horizontal: 7, vertical: 2),
-                              decoration: BoxDecoration(
-                                color:
-                                    theme.colorScheme.primary.withOpacity(0.12),
-                                borderRadius: BorderRadius.circular(6),
-                                border: Border.all(
-                                  color: theme.colorScheme.primary
-                                      .withOpacity(0.3),
-                                  width: 0.8,
-                                ),
-                              ),
-                              child: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Icon(Icons.bolt,
-                                      size: 13,
-                                      color: theme.colorScheme.primary),
-                                  const SizedBox(width: 2),
-                                  Text(
-                                    '已聚合 $_maxLineCount 条线路 (秒播)',
-                                    style: TextStyle(
-                                      fontSize: 11,
-                                      fontWeight: FontWeight.bold,
-                                      color: theme.colorScheme.primary,
-                                    ),
+                            InkWell(
+                              onTap: () {
+                                final newVal = !AppSettings.instance.enableMultiLineAggregation;
+                                AppSettings.instance.setEnableMultiLineAggregation(newVal);
+                                setState(() {
+                                  _updateDetailItems(_detailItems);
+                                });
+                              },
+                              borderRadius: BorderRadius.circular(6),
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(
+                                    horizontal: 7, vertical: 2),
+                                decoration: BoxDecoration(
+                                  color: AppSettings.instance.enableMultiLineAggregation
+                                      ? theme.colorScheme.primary.withOpacity(0.12)
+                                      : theme.colorScheme.surfaceVariant.withOpacity(0.5),
+                                  borderRadius: BorderRadius.circular(6),
+                                  border: Border.all(
+                                    color: AppSettings.instance.enableMultiLineAggregation
+                                        ? theme.colorScheme.primary.withOpacity(0.3)
+                                        : theme.dividerColor.withOpacity(0.3),
+                                    width: 0.8,
                                   ),
-                                ],
+                                ),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Icon(
+                                      AppSettings.instance.enableMultiLineAggregation
+                                          ? Icons.bolt
+                                          : Icons.layers_outlined,
+                                      size: 13,
+                                      color: AppSettings.instance.enableMultiLineAggregation
+                                          ? theme.colorScheme.primary
+                                          : theme.colorScheme.onSurfaceVariant,
+                                    ),
+                                    const SizedBox(width: 2),
+                                    Text(
+                                      AppSettings.instance.enableMultiLineAggregation
+                                          ? '聚合线路 ($_maxLineCount线)'
+                                          : '单线原始',
+                                      style: TextStyle(
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.bold,
+                                        color: AppSettings.instance.enableMultiLineAggregation
+                                            ? theme.colorScheme.primary
+                                            : theme.colorScheme.onSurfaceVariant,
+                                      ),
+                                    ),
+                                  ],
+                                ),
                               ),
                             ),
                           ],

@@ -21,13 +21,29 @@ class HikerModuleLoader {
     final sanitizedSubPages = subPages.map(
       (k, v) => MapEntry(
         k,
-        JsCodeSanitizer.healDestructuringArrowFunctions(
-          JsCodeSanitizer.safeNormalizeDeclarations(v),
+        JsCodeSanitizer.sanitizeCodeBeforeEval(
+          JsCodeSanitizer.healDestructuringArrowFunctions(
+            JsCodeSanitizer.safeNormalizeDeclarations(v),
+          ),
         ),
       ),
     );
+    final sanitizedRawPages = rawPages.map((k, v) {
+      if (v is Map) {
+        final mod = Map<String, dynamic>.from(v);
+        if (mod['rule'] is String) {
+          mod['rule'] = JsCodeSanitizer.sanitizeCodeBeforeEval(
+            JsCodeSanitizer.healDestructuringArrowFunctions(
+              JsCodeSanitizer.safeNormalizeDeclarations(mod['rule'] as String),
+            ),
+          );
+        }
+        return MapEntry(k, mod);
+      }
+      return MapEntry(k, v);
+    });
     final subPagesJson = _sanitizeJsonForJs(jsonEncode(sanitizedSubPages));
-    final rawPagesJson = _sanitizeJsonForJs(jsonEncode(rawPages));
+    final rawPagesJson = _sanitizeJsonForJs(jsonEncode(sanitizedRawPages));
     final dynamicVaultKeysJson = jsonEncode(evalPrivateKeys);
 
     final moduleLoaderScript = '''
@@ -341,10 +357,17 @@ class HikerModuleLoader {
             global.homeSourceName = global.homeSourceName || "";
             global.testSource = global.testSource || undefined;
             var initialExports = {};
-            var module = { exports: initialExports };
+            var module = {
+              exports: initialExports,
+              id: cacheKey,
+              filename: cacheKey,
+              uri: cacheKey,
+              modulePath: cacheKey
+            };
             global.__moduleCache[cacheKey] = _createDummyModule();
             var prevExports = \$.exports;
             \$.exports = module.exports;
+            \$.modulePath = cacheKey;
             var prevImportParam = \$.importParam;
             \$.importParam = (modOptions && typeof modOptions === "object") ? modOptions : {};
 
@@ -589,9 +612,16 @@ class HikerModuleLoader {
 
             if (res && typeof res === 'object') {
               for (var k in res) {
-                if (res.hasOwnProperty(k) && typeof global[k] === 'undefined') {
+                if (res.hasOwnProperty(k)) {
                   if (k === 'home' || k === 'search' || k === 'detail' || k === 'er' || k === 'sdetail' || k === 'searchFind') continue;
-                  global[k] = res[k];
+                  if (typeof global[k] === 'undefined' || isEcosystemLib || k === 'getObjCode' || k === 'getJuconfig' || k === 'getYiData') {
+                    global[k] = res[k];
+                    if (typeof window !== 'undefined') window[k] = res[k];
+                    if (k === 'getObjCode') {
+                      global.__realGetObjCode = res[k];
+                      if (typeof window !== 'undefined') window.__realGetObjCode = res[k];
+                    }
+                  }
                 }
               }
             }

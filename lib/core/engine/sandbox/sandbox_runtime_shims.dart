@@ -93,6 +93,34 @@ class SandboxRuntimeShims {
       var _b64Chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/=';
       function _b64Encode(str) {
         if (str === null || str === undefined) return '';
+        if (Array.isArray(str) || (typeof Uint8Array !== 'undefined' && str instanceof Uint8Array) || (typeof Int8Array !== 'undefined' && str instanceof Int8Array)) {
+          var res = '';
+          var len = str.length;
+          var k = 0;
+          for (; k + 2 < len; k += 3) {
+            var b1 = str[k] & 0xff;
+            var b2 = str[k + 1] & 0xff;
+            var b3 = str[k + 2] & 0xff;
+            res += _b64Chars.charAt(b1 >> 2);
+            res += _b64Chars.charAt(((b1 & 3) << 4) | (b2 >> 4));
+            res += _b64Chars.charAt(((b2 & 15) << 2) | (b3 >> 6));
+            res += _b64Chars.charAt(b3 & 63);
+          }
+          if (k < len) {
+            var b1 = str[k] & 0xff;
+            res += _b64Chars.charAt(b1 >> 2);
+            if (k + 1 < len) {
+              var b2 = str[k + 1] & 0xff;
+              res += _b64Chars.charAt(((b1 & 3) << 4) | (b2 >> 4));
+              res += _b64Chars.charAt((b2 & 15) << 2);
+              res += '=';
+            } else {
+              res += _b64Chars.charAt((b1 & 3) << 4);
+              res += '==';
+            }
+          }
+          return res;
+        }
         var utf8Str = unescape(encodeURIComponent(String(str)));
         var output = '';
         var i = 0;

@@ -24,11 +24,20 @@ class FavoriteHistoryDao {
   }) async {
     final db = await _getDb();
     if (detailUrl.isNotEmpty) {
-      await db.delete(
-        'hk_history',
-        where: 'rule_title = ? AND detail_url = ?',
-        whereArgs: [ruleTitle, detailUrl],
-      );
+      final cleanEp = _cleanTitleText(episodeTitle);
+      if (cleanEp.isNotEmpty) {
+        await db.delete(
+          'hk_history',
+          where: 'rule_title = ? AND detail_url = ? AND episode_title = ?',
+          whereArgs: [ruleTitle, detailUrl, episodeTitle],
+        );
+      } else {
+        await db.delete(
+          'hk_history',
+          where: 'rule_title = ? AND detail_url = ?',
+          whereArgs: [ruleTitle, detailUrl],
+        );
+      }
     }
     await db.insert(
       'hk_history',
@@ -147,6 +156,52 @@ class FavoriteHistoryDao {
     String? episodeTitle,
   }) async {
     final db = await _getDb();
+    final hasEp = episodeTitle != null && episodeTitle.trim().isNotEmpty;
+
+    // 1. 若明确指定了选集标题，必须严格且仅匹配该选集（防止跨集串台，未看的新集必须从 0 开始）
+    if (hasEp) {
+      final cleanTarget = _cleanTitleText(episodeTitle);
+      if (detailUrl != null && detailUrl.isNotEmpty) {
+        final res = await db.query(
+          'hk_history',
+          columns: ['progress', 'duration', 'episode_title'],
+          where: 'detail_url = ?',
+          whereArgs: [detailUrl],
+          orderBy: 'update_time DESC',
+        );
+        for (final row in res) {
+          final rowEp = row['episode_title']?.toString() ?? '';
+          if (rowEp == episodeTitle || _cleanTitleText(rowEp) == cleanTarget) {
+            final p = row['progress'] as int?;
+            if (p != null && p > 3) return p;
+          }
+        }
+      }
+
+      // 若 detailUrl 未命中，且 videoUrl 为真实独立视频直链（非通用解析脚本），精准匹配
+      if (videoUrl.isNotEmpty && !videoUrl.contains('@lazyRule=') && !videoUrl.contains('lazyRule=')) {
+        final res = await db.query(
+          'hk_history',
+          columns: ['progress', 'duration', 'episode_title'],
+          where: 'video_url = ?',
+          whereArgs: [videoUrl],
+          orderBy: 'update_time DESC',
+          limit: 1,
+        );
+        if (res.isNotEmpty) {
+          final rowEp = res.first['episode_title']?.toString() ?? '';
+          if (rowEp.isEmpty || rowEp == episodeTitle || _cleanTitleText(rowEp) == cleanTarget) {
+            final p = res.first['progress'] as int?;
+            if (p != null && p > 3) return p;
+          }
+        }
+      }
+
+      // 指定了选集但当前集无记录，严格返回 null（从 0 开始，严禁继承其它集进度）
+      return null;
+    }
+
+    // 2. 单体电影或未分集媒体（无 episodeTitle）：依 videoUrl 或 detailUrl 恢复
     if (videoUrl.isNotEmpty) {
       final res = await db.query(
         'hk_history',
@@ -163,38 +218,17 @@ class FavoriteHistoryDao {
     }
 
     if (detailUrl != null && detailUrl.isNotEmpty) {
-      final hasEp = episodeTitle != null && episodeTitle.isNotEmpty;
       final res = await db.query(
         'hk_history',
-        columns: ['progress', 'duration', 'episode_title'],
-        where: hasEp
-            ? 'detail_url = ? AND episode_title = ?'
-            : 'detail_url = ?',
-        whereArgs: hasEp ? [detailUrl, episodeTitle] : [detailUrl],
+        columns: ['progress', 'duration'],
+        where: 'detail_url = ?',
+        whereArgs: [detailUrl],
         orderBy: 'update_time DESC',
         limit: 1,
       );
       if (res.isNotEmpty) {
         final p = res.first['progress'] as int?;
         if (p != null && p > 3) return p;
-      }
-
-      if (hasEp) {
-        final allEpisodes = await db.query(
-          'hk_history',
-          columns: ['progress', 'duration', 'episode_title'],
-          where: 'detail_url = ?',
-          whereArgs: [detailUrl],
-          orderBy: 'update_time DESC',
-        );
-        final cleanTarget = _cleanTitleText(episodeTitle);
-        for (final row in allEpisodes) {
-          final rowEp = row['episode_title']?.toString() ?? '';
-          if (_cleanTitleText(rowEp) == cleanTarget) {
-            final p = row['progress'] as int?;
-            if (p != null && p > 3) return p;
-          }
-        }
       }
     }
     return null;

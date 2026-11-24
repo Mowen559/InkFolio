@@ -202,6 +202,9 @@ class _PlayerPageState extends State<PlayerPage> {
   final FocusNode _nextEpFocusNode = FocusNode();
   final FocusNode _rewindFocusNode = FocusNode();
   final FocusNode _fastForwardFocusNode = FocusNode();
+  final FocusNode _topBackFocusNode = FocusNode(debugLabel: 'topBack');
+  final FocusNode _topPipFocusNode = FocusNode(debugLabel: 'topPip');
+  final FocusNode _topCastFocusNode = FocusNode(debugLabel: 'topCast');
   static const MethodChannel _windowChannel = MethodChannel('deepcloud/window');
   bool _isFullscreen = false;
   bool _handedOffToPip = false;
@@ -892,6 +895,100 @@ class _PlayerPageState extends State<PlayerPage> {
     _startHideTimer();
   }
 
+  KeyEventResult _handleTopBarKeyEvent(FocusNode node, KeyEvent event) {
+    if (event is! KeyDownEvent) return KeyEventResult.ignored;
+    final key = event.logicalKey;
+
+    if (key == LogicalKeyboardKey.arrowDown) {
+      // 遥控器核心导航：顶部栏向下移动进入播放进度条
+      _progressBarFocusNode.requestFocus();
+      _startHideTimer(const Duration(seconds: 8));
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.arrowUp) {
+      // 顶部栏已是最顶层，拦截向上键防止穿透，保持当前控件聚焦，绝不误触关闭控制栏
+      _startHideTimer(const Duration(seconds: 8));
+      return KeyEventResult.handled;
+    }
+
+    // 🚀 顶部栏横向定向寻焦闭环（彻底解决跨越大标题无法选到返回键的问题）
+    if (key == LogicalKeyboardKey.arrowRight) {
+      if (node == _topBackFocusNode) {
+        // 从左上角返回按钮跨越中间大标题，跳跃聚焦到右侧第一个可用按钮
+        if (_topPipFocusNode.canRequestFocus) {
+          _topPipFocusNode.requestFocus();
+        } else if (_topCastFocusNode.canRequestFocus) {
+          _topCastFocusNode.requestFocus();
+        } else if (_danmakuFocusNode.canRequestFocus) {
+          _danmakuFocusNode.requestFocus();
+        } else {
+          _moreSettingsFocusNode.requestFocus();
+        }
+        _startHideTimer(const Duration(seconds: 8));
+        return KeyEventResult.handled;
+      } else if (node == _topPipFocusNode) {
+        _topCastFocusNode.requestFocus();
+        _startHideTimer(const Duration(seconds: 8));
+        return KeyEventResult.handled;
+      } else if (node == _topCastFocusNode) {
+        _danmakuFocusNode.requestFocus();
+        _startHideTimer(const Duration(seconds: 8));
+        return KeyEventResult.handled;
+      } else if (node == _danmakuFocusNode) {
+        _fitFocusNode.requestFocus();
+        _startHideTimer(const Duration(seconds: 8));
+        return KeyEventResult.handled;
+      } else if (node == _fitFocusNode) {
+        _moreSettingsFocusNode.requestFocus();
+        _startHideTimer(const Duration(seconds: 8));
+        return KeyEventResult.handled;
+      } else if (node == _moreSettingsFocusNode) {
+        // 最右侧按钮按向右键：环形回到左上角返回按钮
+        _topBackFocusNode.requestFocus();
+        _startHideTimer(const Duration(seconds: 8));
+        return KeyEventResult.handled;
+      }
+    }
+
+    if (key == LogicalKeyboardKey.arrowLeft) {
+      if (node == _moreSettingsFocusNode) {
+        _fitFocusNode.requestFocus();
+        _startHideTimer(const Duration(seconds: 8));
+        return KeyEventResult.handled;
+      } else if (node == _fitFocusNode) {
+        _danmakuFocusNode.requestFocus();
+        _startHideTimer(const Duration(seconds: 8));
+        return KeyEventResult.handled;
+      } else if (node == _danmakuFocusNode) {
+        _topCastFocusNode.requestFocus();
+        _startHideTimer(const Duration(seconds: 8));
+        return KeyEventResult.handled;
+      } else if (node == _topCastFocusNode) {
+        if (_topPipFocusNode.canRequestFocus) {
+          _topPipFocusNode.requestFocus();
+        } else {
+          // 小窗未渲染时：直接跨越大标题聚焦左上角返回按钮
+          _topBackFocusNode.requestFocus();
+        }
+        _startHideTimer(const Duration(seconds: 8));
+        return KeyEventResult.handled;
+      } else if (node == _topPipFocusNode) {
+        // 从小窗按钮按向左键：跨越大标题，直接聚焦左上角返回按钮！
+        _topBackFocusNode.requestFocus();
+        _startHideTimer(const Duration(seconds: 8));
+        return KeyEventResult.handled;
+      } else if (node == _topBackFocusNode) {
+        // 在左上角返回按钮按向左键：环形跳转到最右侧的更多设置按钮
+        _moreSettingsFocusNode.requestFocus();
+        _startHideTimer(const Duration(seconds: 8));
+        return KeyEventResult.handled;
+      }
+    }
+
+    _startHideTimer(const Duration(seconds: 8));
+    return KeyEventResult.ignored;
+  }
+
   KeyEventResult _handleControlBarKeyEvent(FocusNode node, KeyEvent event) {
     if (event is! KeyDownEvent) return KeyEventResult.ignored;
     if (event.logicalKey == LogicalKeyboardKey.arrowUp) {
@@ -914,8 +1011,26 @@ class _PlayerPageState extends State<PlayerPage> {
     final key = event.logicalKey;
 
     if (key == LogicalKeyboardKey.arrowUp) {
-      _unfocusControls();
-      setState(() => _showControls = false);
+      // 遥控器核心导航：从进度条向上导航进入头顶顶部栏
+      final percent = (_duration.inMilliseconds > 0)
+          ? (_position.inMilliseconds / _duration.inMilliseconds)
+          : 0.0;
+      if (percent < 0.5) {
+        // 播放进度在前 50%（屏幕左侧）：向上直接聚焦左上角返回按钮！
+        _topBackFocusNode.requestFocus();
+      } else {
+        // 播放进度在后 50%（屏幕右侧）：向上聚焦右侧第一个可用按钮
+        if (_topPipFocusNode.canRequestFocus) {
+          _topPipFocusNode.requestFocus();
+        } else if (_topCastFocusNode.canRequestFocus) {
+          _topCastFocusNode.requestFocus();
+        } else if (_danmakuFocusNode.canRequestFocus) {
+          _danmakuFocusNode.requestFocus();
+        } else {
+          _topBackFocusNode.requestFocus();
+        }
+      }
+      _startHideTimer(const Duration(seconds: 8));
       return KeyEventResult.handled;
     }
     if (key == LogicalKeyboardKey.arrowDown) {
@@ -1062,6 +1177,16 @@ class _PlayerPageState extends State<PlayerPage> {
       String effectiveSeries = widget.title;
       if (epTitle.isNotEmpty && effectiveSeries.endsWith(' - $epTitle')) {
         effectiveSeries = effectiveSeries.substring(0, effectiveSeries.length - (' - $epTitle').length).trim();
+      }
+      final rTitle = widget.ruleTitle ?? '';
+      if (rTitle.isNotEmpty) {
+        if (effectiveSeries.toLowerCase() == rTitle.toLowerCase() && epTitle.isNotEmpty && epTitle.toLowerCase() != rTitle.toLowerCase()) {
+          effectiveSeries = epTitle;
+        } else if (effectiveSeries.startsWith('$rTitle · ')) {
+          effectiveSeries = effectiveSeries.substring('$rTitle · '.length).trim();
+        } else if (effectiveSeries.startsWith('$rTitle - ')) {
+          effectiveSeries = effectiveSeries.substring('$rTitle - '.length).trim();
+        }
       }
 
       AppDatabase.instance.recordHistory(
@@ -1715,6 +1840,7 @@ class _PlayerPageState extends State<PlayerPage> {
       _bufferPosition = Duration.zero;
       _danmakuList = [];
       _pendingResumePosition = null;
+      _initialResumeTarget = null;
       _isResumePending = false;
       _hasAppliedResume = false;
       _firstShortDurationAt = null;
@@ -1995,6 +2121,9 @@ class _PlayerPageState extends State<PlayerPage> {
     _nextEpFocusNode.dispose();
     _rewindFocusNode.dispose();
     _fastForwardFocusNode.dispose();
+    _topBackFocusNode.dispose();
+    _topPipFocusNode.dispose();
+    _topCastFocusNode.dispose();
 
     if (!kIsWeb && Platform.isAndroid) {
       _windowChannel.invokeMethod('resetBrightness').catchError((_) {});
@@ -2013,6 +2142,16 @@ class _PlayerPageState extends State<PlayerPage> {
       String effectiveSeries = widget.title;
       if (epTitle.isNotEmpty && effectiveSeries.endsWith(' - $epTitle')) {
         effectiveSeries = effectiveSeries.substring(0, effectiveSeries.length - (' - $epTitle').length).trim();
+      }
+      final rTitle = widget.ruleTitle ?? '';
+      if (rTitle.isNotEmpty) {
+        if (effectiveSeries.toLowerCase() == rTitle.toLowerCase() && epTitle.isNotEmpty && epTitle.toLowerCase() != rTitle.toLowerCase()) {
+          effectiveSeries = epTitle;
+        } else if (effectiveSeries.startsWith('$rTitle · ')) {
+          effectiveSeries = effectiveSeries.substring('$rTitle · '.length).trim();
+        } else if (effectiveSeries.startsWith('$rTitle - ')) {
+          effectiveSeries = effectiveSeries.substring('$rTitle - '.length).trim();
+        }
       }
 
       AppDatabase.instance.recordHistory(
@@ -2245,12 +2384,44 @@ class _PlayerPageState extends State<PlayerPage> {
                 _currentEpIndex + 1 < widget.episodes!.length) {
               _switchEpisode(_currentEpIndex + 1);
             }
-            // 7. 音量增大 (ArrowUp)
+            // 7. 向上键 (ArrowUp)：遥控器空间寻焦与音量控制
             else if (key == LogicalKeyboardKey.arrowUp) {
               if (_showControls) {
-                // 🛡️ 控制栏展开时：按向上键收起控制栏退出交互，回归观影态，绝不触发音量调节
-                _unfocusControls();
-                setState(() => _showControls = false);
+                // 🛡️ 控制栏处于展开状态时：向上键严格用于空间寻焦向顶部栏移动！
+                // 只有当焦点已经在顶部栏任意按钮上时，用户再次按向上键才退出控制栏回归观影态。
+                final isAlreadyOnTopBar = _topBackFocusNode.hasFocus ||
+                    _topPipFocusNode.hasFocus ||
+                    _topCastFocusNode.hasFocus ||
+                    _danmakuFocusNode.hasFocus ||
+                    _fitFocusNode.hasFocus ||
+                    _moreSettingsFocusNode.hasFocus;
+
+                if (isAlreadyOnTopBar) {
+                  // 已经在顶部栏按向上键：拦截保持，绝不误关控制栏
+                  _startHideTimer(const Duration(seconds: 8));
+                } else if (_progressBarFocusNode.hasFocus) {
+                  // 焦点在进度条上：向上键使焦点平滑升入头顶顶部栏
+                  final percent = (_duration.inMilliseconds > 0)
+                      ? (_position.inMilliseconds / _duration.inMilliseconds)
+                      : 0.0;
+                  if (percent < 0.5) {
+                    // 播放进度在前 50%（屏幕左侧）：向上直接聚焦左上角返回按钮！
+                    _topBackFocusNode.requestFocus();
+                  } else if (_topPipFocusNode.canRequestFocus) {
+                    _topPipFocusNode.requestFocus();
+                  } else if (_topCastFocusNode.canRequestFocus) {
+                    _topCastFocusNode.requestFocus();
+                  } else if (_danmakuFocusNode.canRequestFocus) {
+                    _danmakuFocusNode.requestFocus();
+                  } else {
+                    _topBackFocusNode.requestFocus();
+                  }
+                  _startHideTimer(const Duration(seconds: 8));
+                } else {
+                  // 焦点在底栏：向上键进入进度条
+                  _progressBarFocusNode.requestFocus();
+                  _startHideTimer(const Duration(seconds: 8));
+                }
                 return;
               }
               final newVol = (_volume + 10.0).clamp(0.0, 100.0);
@@ -2259,14 +2430,30 @@ class _PlayerPageState extends State<PlayerPage> {
               _showOsd(text: '音量 ${newVol.toInt()}%', icon: Icons.volume_up);
               _startHideTimer();
             }
-            // 8. 音量减小 / 控制栏呼出与下潜 (ArrowDown)
+            // 8. 向下键 (ArrowDown)：呼出控制栏或向下寻焦
             else if (key == LogicalKeyboardKey.arrowDown) {
               if (!_showControls) {
                 // TV 端经典交互：播放中按向下键呼出控制栏并聚焦底栏
                 _focusControls(defaultNode: _playPauseFocusNode);
+                return;
+              }
+              // 控制栏已展开状态下：
+              if (_topBackFocusNode.hasFocus ||
+                  _topPipFocusNode.hasFocus ||
+                  _topCastFocusNode.hasFocus ||
+                  _danmakuFocusNode.hasFocus ||
+                  _fitFocusNode.hasFocus ||
+                  _moreSettingsFocusNode.hasFocus) {
+                // 焦点在顶部栏：向下键回落到播放进度条
+                _progressBarFocusNode.requestFocus();
+                _startHideTimer(const Duration(seconds: 8));
+              } else if (_progressBarFocusNode.hasFocus) {
+                // 焦点在进度条：向下键回落到底栏播放暂停按钮
+                _playPauseFocusNode.requestFocus();
+                _startHideTimer(const Duration(seconds: 8));
               } else {
-                // 控制栏已展开状态下：按向下键使焦点下沉至底部控制栏按钮组，绝不触发音量调节
-                _focusControls(defaultNode: _playPauseFocusNode);
+                _playPauseFocusNode.requestFocus();
+                _startHideTimer(const Duration(seconds: 8));
               }
             }
             // 9. 静音 / 弹幕 / 全屏
@@ -2558,11 +2745,15 @@ class _PlayerPageState extends State<PlayerPage> {
                     child: SafeArea(
                       child: Row(
                         children: [
-                          IconButton(
-                            icon: const Icon(Icons.arrow_back, color: Colors.white),
-                            padding: const EdgeInsets.all(4),
-                            constraints: const BoxConstraints(),
-                            onPressed: () => Navigator.of(context).pop(),
+                          TvFocusable(
+                            focusNode: _topBackFocusNode,
+                            onCustomKeyEvent: _handleTopBarKeyEvent,
+                            borderRadius: BorderRadius.circular(8),
+                            onTap: () => Navigator.of(context).pop(),
+                            child: const Padding(
+                              padding: EdgeInsets.all(6),
+                              child: Icon(Icons.arrow_back, color: Colors.white, size: 22),
+                            ),
                           ),
                           const SizedBox(width: 8),
                           Expanded(
@@ -2594,31 +2785,23 @@ class _PlayerPageState extends State<PlayerPage> {
                             ),
                           ),
                           if (isSmallScreen) ...[
-                            // 小屏幕/竖屏：保留核心 DLNA投屏、弹幕开关与播放设置更多菜单
-                            IconButton(
-                              icon: Stack(
-                                clipBehavior: Clip.none,
-                                children: [
-                                  const Icon(Icons.cast, color: Colors.white, size: 22),
-                                  if (DlnaService.instance.isCasting)
-                                    Positioned(
-                                      top: -2,
-                                      right: -2,
-                                      child: Container(
-                                        width: 7,
-                                        height: 7,
-                                        decoration: const BoxDecoration(
-                                          shape: BoxShape.circle,
-                                          color: Colors.greenAccent,
-                                        ),
-                                      ),
-                                    ),
-                                ],
+                            // 小屏幕/竖屏：小窗、DLNA投屏、弹幕开关与播放设置更多菜单
+                            TvFocusable(
+                              focusNode: _topPipFocusNode,
+                              onCustomKeyEvent: _handleTopBarKeyEvent,
+                              borderRadius: BorderRadius.circular(8),
+                              onTap: _enterInAppMiniWindow,
+                              child: const Padding(
+                                padding: EdgeInsets.all(6),
+                                child: Icon(Icons.picture_in_picture_alt_rounded, color: Colors.white, size: 20),
                               ),
-                              padding: const EdgeInsets.all(6),
-                              constraints: const BoxConstraints(),
-                              tooltip: DlnaService.instance.isCasting ? '投屏控制' : 'DLNA 投屏',
-                              onPressed: () {
+                            ),
+                            const SizedBox(width: 4),
+                            TvFocusable(
+                              focusNode: _topCastFocusNode,
+                              onCustomKeyEvent: _handleTopBarKeyEvent,
+                              borderRadius: BorderRadius.circular(8),
+                              onTap: () {
                                 CastControlSheet.show(
                                   context,
                                   videoUrl: _resolvedPlayUrl ?? _currentTrack?.url ?? widget.videoUrl,
@@ -2628,71 +2811,99 @@ class _PlayerPageState extends State<PlayerPage> {
                                   },
                                 );
                               },
-                            ),
-                            const SizedBox(width: 6),
-                            IconButton(
-                              icon: Icon(
-                                _danmakuEnabled ? Icons.comment : Icons.comments_disabled_outlined,
-                                color: _danmakuEnabled ? Colors.white : Colors.white54,
-                                size: 22,
+                              child: Padding(
+                                padding: const EdgeInsets.all(6),
+                                child: Stack(
+                                  clipBehavior: Clip.none,
+                                  children: [
+                                    const Icon(Icons.cast, color: Colors.white, size: 20),
+                                    if (DlnaService.instance.isCasting)
+                                      Positioned(
+                                        top: -2,
+                                        right: -2,
+                                        child: Container(
+                                          width: 7,
+                                          height: 7,
+                                          decoration: const BoxDecoration(
+                                            shape: BoxShape.circle,
+                                            color: Colors.greenAccent,
+                                          ),
+                                        ),
+                                      ),
+                                  ],
+                                ),
                               ),
-                              padding: const EdgeInsets.all(6),
-                              constraints: const BoxConstraints(),
-                              tooltip: '弹幕开关',
-                              onPressed: () {
+                            ),
+                            const SizedBox(width: 4),
+                            TvFocusable(
+                              focusNode: _danmakuFocusNode,
+                              onCustomKeyEvent: _handleTopBarKeyEvent,
+                              borderRadius: BorderRadius.circular(8),
+                              onTap: () {
                                 setState(() => _danmakuEnabled = !_danmakuEnabled);
                                 _showOsd(
                                   text: _danmakuEnabled ? '弹幕已开启' : '弹幕已关闭',
                                   icon: _danmakuEnabled ? Icons.comment : Icons.comments_disabled,
                                 );
                               },
+                              child: Padding(
+                                padding: const EdgeInsets.all(6),
+                                child: Icon(
+                                  _danmakuEnabled ? Icons.comment : Icons.comments_disabled_outlined,
+                                  color: _danmakuEnabled ? Colors.white : Colors.white54,
+                                  size: 20,
+                                ),
+                              ),
                             ),
-                            const SizedBox(width: 6),
-                            IconButton(
-                              icon: const Icon(Icons.more_vert_rounded, color: Colors.white, size: 22),
-                              padding: const EdgeInsets.all(6),
-                              constraints: const BoxConstraints(),
-                              tooltip: '播放设置',
-                              onPressed: () => _showPlayerMoreSettingsSheet(context),
+                            const SizedBox(width: 4),
+                            TvFocusable(
+                              focusNode: _fitFocusNode,
+                              onCustomKeyEvent: _handleTopBarKeyEvent,
+                              borderRadius: BorderRadius.circular(8),
+                              onTap: _cycleFitMode,
+                              child: const Padding(
+                                padding: EdgeInsets.all(6),
+                                child: Icon(Icons.aspect_ratio, color: Colors.white, size: 20),
+                              ),
+                            ),
+                            const SizedBox(width: 4),
+                            TvFocusable(
+                              focusNode: _moreSettingsFocusNode,
+                              onCustomKeyEvent: _handleTopBarKeyEvent,
+                              borderRadius: BorderRadius.circular(8),
+                              onTap: () => _showPlayerMoreSettingsSheet(context),
+                              child: const Padding(
+                                padding: EdgeInsets.all(6),
+                                child: Icon(Icons.more_horiz_rounded, color: Colors.white, size: 20),
+                              ),
                             ),
                           ] else ...[
-                            // 大屏幕/宽屏全屏：平铺展开所有功能按钮
-                            IconButton(
-                              icon: const Icon(Icons.picture_in_picture_alt_rounded, color: Colors.white),
-                              tooltip: '应用内小窗',
-                              onPressed: _enterInAppMiniWindow,
+                            // 大屏幕/宽屏全屏：头顶工具栏全面接入 TvFocusable 遥控器双向空间寻焦
+                            TvFocusable(
+                              focusNode: _topPipFocusNode,
+                              onCustomKeyEvent: _handleTopBarKeyEvent,
+                              borderRadius: BorderRadius.circular(8),
+                              onTap: _enterInAppMiniWindow,
+                              child: const Padding(
+                                padding: EdgeInsets.all(6),
+                                child: Icon(Icons.picture_in_picture_alt_rounded, color: Colors.white, size: 20),
+                              ),
                             ),
-                            if (_systemPipSupported)
+                            if (_systemPipSupported) ...[
+                              const SizedBox(width: 4),
                               IconButton(
-                                icon: const Icon(Icons.picture_in_picture_rounded, color: Colors.white),
+                                icon: const Icon(Icons.picture_in_picture_rounded, color: Colors.white, size: 20),
                                 tooltip: '系统画中画 (切出桌面)',
                                 onPressed: () => VideoPipManager.instance.enterSystemPip(),
                               ),
+                            ],
+                            const SizedBox(width: 4),
                             // DLNA 大屏投屏
-                            IconButton(
-                              icon: Stack(
-                                clipBehavior: Clip.none,
-                                children: [
-                                  const Icon(Icons.cast, color: Colors.white),
-                                  if (DlnaService.instance.isCasting)
-                                    Positioned(
-                                      top: -2,
-                                      right: -2,
-                                      child: Container(
-                                        width: 8,
-                                        height: 8,
-                                        decoration: const BoxDecoration(
-                                          shape: BoxShape.circle,
-                                          color: Colors.greenAccent,
-                                        ),
-                                      ),
-                                    ),
-                                ],
-                              ),
-                              tooltip: DlnaService.instance.isCasting
-                                  ? '投屏控制'
-                                  : 'DLNA 投屏',
-                              onPressed: () {
+                            TvFocusable(
+                              focusNode: _topCastFocusNode,
+                              onCustomKeyEvent: _handleTopBarKeyEvent,
+                              borderRadius: BorderRadius.circular(8),
+                              onTap: () {
                                 CastControlSheet.show(
                                   context,
                                   videoUrl: _resolvedPlayUrl ?? _currentTrack?.url ?? widget.videoUrl,
@@ -2702,104 +2913,75 @@ class _PlayerPageState extends State<PlayerPage> {
                                   },
                                 );
                               },
-                            ),
-                            // 弹幕开关与偏好设置
-                            IconButton(
-                              icon: Icon(
-                                _danmakuEnabled ? Icons.comment : Icons.comments_disabled_outlined,
-                                color: _danmakuEnabled ? Colors.white : Colors.white54,
+                              child: Padding(
+                                padding: const EdgeInsets.all(6),
+                                child: Stack(
+                                  clipBehavior: Clip.none,
+                                  children: [
+                                    const Icon(Icons.cast, color: Colors.white, size: 20),
+                                    if (DlnaService.instance.isCasting)
+                                      Positioned(
+                                        top: -2,
+                                        right: -2,
+                                        child: Container(
+                                          width: 8,
+                                          height: 8,
+                                          decoration: const BoxDecoration(
+                                            shape: BoxShape.circle,
+                                            color: Colors.greenAccent,
+                                          ),
+                                        ),
+                                      ),
+                                  ],
+                                ),
                               ),
-                              tooltip: '弹幕开关',
-                              onPressed: () {
+                            ),
+                            const SizedBox(width: 4),
+                            // 弹幕开关 (头顶)
+                            TvFocusable(
+                              focusNode: _danmakuFocusNode,
+                              onCustomKeyEvent: _handleTopBarKeyEvent,
+                              borderRadius: BorderRadius.circular(8),
+                              onTap: () {
                                 setState(() => _danmakuEnabled = !_danmakuEnabled);
                                 _showOsd(
                                   text: _danmakuEnabled ? '弹幕已开启' : '弹幕已关闭',
                                   icon: _danmakuEnabled ? Icons.comment : Icons.comments_disabled,
                                 );
+                                _startHideTimer();
                               },
-                            ),
-                            IconButton(
-                              icon: const Icon(Icons.tune_rounded, color: Colors.white, size: 20),
-                              tooltip: '弹幕设置',
-                              onPressed: _showDanmakuSettingsSheet,
-                            ),
-                            // M3U8 Master 码率感知与画质切换 (规范 6.3)
-                            if (_m3u8Tracks.isNotEmpty)
-                              PopupMenuButton<M3u8Track>(
-                                icon: Container(
-                                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                                  decoration: BoxDecoration(
-                                    color: Colors.white24,
-                                    borderRadius: BorderRadius.circular(6),
-                                  ),
-                                  child: Text(
-                                    _currentTrack?.label ?? '画质',
-                                    style: const TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.bold),
-                                  ),
-                                ),
-                                tooltip: '画质清晰度',
-                                onSelected: _switchTrack,
-                                itemBuilder: (_) => _m3u8Tracks.map((t) {
-                                  final isCur = t.url == _currentTrack?.url;
-                                  return PopupMenuItem(
-                                    value: t,
-                                    child: Row(
-                                      children: [
-                                        if (isCur) ...[
-                                          const Icon(Icons.check, size: 16, color: Colors.indigo),
-                                          const SizedBox(width: 6),
-                                        ],
-                                        Text(
-                                          t.label,
-                                          style: TextStyle(
-                                            fontWeight: isCur ? FontWeight.bold : FontWeight.normal,
-                                            color: isCur ? Colors.indigo : null,
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                  );
-                                }).toList(),
-                              ),
-                            // 画面裁切比例
-                            PopupMenuButton<BoxFit>(
-                              icon: const Icon(Icons.aspect_ratio, color: Colors.white),
-                              tooltip: '画面比例',
-                              onSelected: (fit) => setState(() => _fitMode = fit),
-                              itemBuilder: (_) => const [
-                                PopupMenuItem(value: BoxFit.contain, child: Text('默认比例保持黑边')),
-                                PopupMenuItem(value: BoxFit.cover, child: Text('铺满裁剪消除黑边')),
-                                PopupMenuItem(value: BoxFit.fill, child: Text('强制拉伸')),
-                              ],
-                            ),
-                            // 播放倍速
-                            PopupMenuButton<double>(
-                              icon: Container(
-                                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                                decoration: BoxDecoration(
-                                  border: Border.all(color: Colors.white70),
-                                  borderRadius: BorderRadius.circular(6),
-                                ),
-                                child: Text(
-                                  '$_playbackRate倍速',
-                                  style: const TextStyle(color: Colors.white, fontSize: 11),
+                              child: Padding(
+                                padding: const EdgeInsets.all(6),
+                                child: Icon(
+                                  _danmakuEnabled ? Icons.comment : Icons.comments_disabled_outlined,
+                                  color: _danmakuEnabled ? Colors.white : Colors.white54,
+                                  size: 20,
                                 ),
                               ),
-                              tooltip: '播放倍速',
-                              onSelected: (rate) {
-                                setState(() => _playbackRate = rate);
-                                unawaited(applyPlaybackRateWithAvSync(_player, rate));
-                                _showOsd(text: '${rate}x 倍速', icon: Icons.speed);
-                              },
-                              itemBuilder: (_) => const [
-                                PopupMenuItem(value: 0.5, child: Text('0.5倍速 慢放')),
-                                PopupMenuItem(value: 0.75, child: Text('0.75倍速')),
-                                PopupMenuItem(value: 1.0, child: Text('1.0倍速 正常')),
-                                PopupMenuItem(value: 1.25, child: Text('1.25倍速')),
-                                PopupMenuItem(value: 1.5, child: Text('1.5倍速')),
-                                PopupMenuItem(value: 2.0, child: Text('2.0倍速 极速')),
-                                PopupMenuItem(value: 3.0, child: Text('3.0倍速 飞驰')),
-                              ],
+                            ),
+                            const SizedBox(width: 4),
+                            // 画面比例 (头顶)
+                            TvFocusable(
+                              focusNode: _fitFocusNode,
+                              onCustomKeyEvent: _handleTopBarKeyEvent,
+                              borderRadius: BorderRadius.circular(8),
+                              onTap: _cycleFitMode,
+                              child: const Padding(
+                                padding: EdgeInsets.all(6),
+                                child: Icon(Icons.aspect_ratio, color: Colors.white, size: 20),
+                              ),
+                            ),
+                            const SizedBox(width: 4),
+                            // 更多播放设置 (头顶)
+                            TvFocusable(
+                              focusNode: _moreSettingsFocusNode,
+                              onCustomKeyEvent: _handleTopBarKeyEvent,
+                              borderRadius: BorderRadius.circular(8),
+                              onTap: () => _showPlayerMoreSettingsSheet(context),
+                              child: const Padding(
+                                padding: EdgeInsets.all(6),
+                                child: Icon(Icons.more_horiz_rounded, color: Colors.white, size: 20),
+                              ),
                             ),
                           ],
                         ],
@@ -2815,10 +2997,8 @@ class _PlayerPageState extends State<PlayerPage> {
                   bottom: 0,
                   left: 0,
                   right: 0,
-                  child: FocusScope(
-                    autofocus: true,
-                    child: Listener(
-                      behavior: HitTestBehavior.translucent,
+                  child: Listener(
+                    behavior: HitTestBehavior.translucent,
                     onPointerDown: (_) => _hideControlsTimer?.cancel(),
                     onPointerUp: (_) => _startHideTimer(),
                     onPointerCancel: (_) => _startHideTimer(),
@@ -3224,39 +3404,6 @@ class _PlayerPageState extends State<PlayerPage> {
                                           ],
                                           const SizedBox(width: 8),
                                           TvFocusable(
-                                            focusNode: _fitFocusNode,
-                                            onCustomKeyEvent: _handleControlBarKeyEvent,
-                                            borderRadius: BorderRadius.circular(8),
-                                            onTap: _cycleFitMode,
-                                            child: const Padding(
-                                              padding: EdgeInsets.all(6),
-                                              child: Icon(Icons.aspect_ratio, color: Colors.white, size: 20),
-                                            ),
-                                          ),
-                                          const SizedBox(width: 8),
-                                          TvFocusable(
-                                            focusNode: _danmakuFocusNode,
-                                            onCustomKeyEvent: _handleControlBarKeyEvent,
-                                            borderRadius: BorderRadius.circular(8),
-                                            onTap: () {
-                                              setState(() => _danmakuEnabled = !_danmakuEnabled);
-                                              _showOsd(
-                                                text: _danmakuEnabled ? '弹幕已开启' : '弹幕已关闭',
-                                                icon: _danmakuEnabled ? Icons.comment : Icons.comments_disabled,
-                                              );
-                                              _startHideTimer();
-                                            },
-                                            child: Padding(
-                                              padding: const EdgeInsets.all(6),
-                                              child: Icon(
-                                                _danmakuEnabled ? Icons.comment : Icons.comments_disabled_outlined,
-                                                color: _danmakuEnabled ? Colors.white : Colors.white54,
-                                                size: 20,
-                                              ),
-                                            ),
-                                          ),
-                                          const SizedBox(width: 8),
-                                          TvFocusable(
                                             focusNode: _moreSettingsFocusNode,
                                             onCustomKeyEvent: _handleControlBarKeyEvent,
                                             borderRadius: BorderRadius.circular(8),
@@ -3292,7 +3439,6 @@ class _PlayerPageState extends State<PlayerPage> {
                   ),
                 ),
               ),
-            ),
 
               // 8. 剧集选集滑出面板 (支持正倒序、长剧集 50 集分段导航、当前集自动定位与富文本净化)
               if (_showEpisodeDrawer && widget.episodes != null)
@@ -3449,6 +3595,59 @@ class _PlayerPageState extends State<PlayerPage> {
                   ),
                 ),
               ],
+              // 多线路切换栏（独立清晰视口，绝对不被挤压遮挡）
+              Builder(builder: (ctx) {
+                final curEp = allEps[_currentEpIndex];
+                final rawBackups = curEp['backupSources'];
+                List<Map<String, String>> lines = [];
+                if (rawBackups != null && rawBackups.isNotEmpty) {
+                  try {
+                    final list = jsonDecode(rawBackups);
+                    if (list is List) {
+                      lines = [
+                        {'name': '默认线路', 'url': curEp['primaryUrl'] ?? curEp['url'] ?? ''},
+                        for (final b in list)
+                          if (b is Map)
+                            {'name': (b['name'] ?? b['title'] ?? '备用线路').toString(), 'url': (b['url'] ?? '').toString()}
+                      ];
+                    }
+                  } catch (_) {}
+                }
+                if (lines.length <= 1) return const SizedBox.shrink();
+
+                return Padding(
+                  padding: const EdgeInsets.only(top: 8, bottom: 6),
+                  child: SizedBox(
+                    height: 36,
+                    child: ListView.separated(
+                      scrollDirection: Axis.horizontal,
+                      physics: const BouncingScrollPhysics(),
+                      itemCount: lines.length,
+                      separatorBuilder: (_, __) => const SizedBox(width: 8),
+                      itemBuilder: (ctx, lIdx) {
+                        final line = lines[lIdx];
+                        final isSelected = (_currentBackupIndex == 0 && lIdx == 0) || (_currentBackupIndex == lIdx);
+                        return ChoiceChip(
+                          avatar: Icon(Icons.bolt, size: 14, color: isSelected ? Colors.amberAccent : Colors.white54),
+                          label: Text(line['name'] ?? '线路 ${lIdx + 1}', style: const TextStyle(fontSize: 12)),
+                          selected: isSelected,
+                          materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                          visualDensity: VisualDensity.compact,
+                          labelPadding: const EdgeInsets.symmetric(horizontal: 6),
+                          onSelected: (_) {
+                            final targetUrl = line['url'] ?? '';
+                            if (targetUrl.isNotEmpty) {
+                              setState(() => _currentBackupIndex = lIdx);
+                              _showOsd(text: '已切换线路: ${line['name']}', icon: Icons.shuffle);
+                              _initPlayer(targetUrl, inheritPosition: _position);
+                            }
+                          },
+                        );
+                      },
+                    ),
+                  ),
+                );
+              }),
               if (rangeCount > 1) ...[
                 const SizedBox(height: 6),
                 SizedBox(

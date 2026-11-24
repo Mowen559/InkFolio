@@ -79,22 +79,23 @@ class HikerNetworkBridge {
     Map<String, dynamic>? explicitHeaders,
   }) {
     String cleanUrl = rawUrl.trim();
-    // 1. 剥离所有客户端修饰符 (#autoCache#, #noHistory#, #fypage# 等)
-    cleanUrl = cleanUrl
-        .replaceAll(
-          RegExp(r'#(?:autoCache|noHistory|noRecordHistory|immersiveTheme|noLoading|isVideo=true|isVideo|fypage)#[^#]*$|#[^#]*#', caseSensitive: false),
-          '',
-        )
-        .trim();
-    if (cleanUrl.contains('#') && !cleanUrl.contains('#/')) {
-      cleanUrl = cleanUrl.split('#')[0].trim();
+    // 0. 剥离海阔客户端伪协议前缀 (video://, web://, x5://, hiker://video?url= 等)
+    final lower = cleanUrl.toLowerCase();
+    if (lower.startsWith('video://')) {
+      cleanUrl = cleanUrl.substring(8).trim();
+    } else if (lower.startsWith('web://')) {
+      cleanUrl = cleanUrl.substring(6).trim();
+    } else if (lower.startsWith('x5://')) {
+      cleanUrl = cleanUrl.substring(5).trim();
+    } else if (lower.startsWith('hiker://video?url=')) {
+      cleanUrl = Uri.tryParse(cleanUrl)?.queryParameters['url'] ?? cleanUrl.substring(18).trim();
     }
 
     String method = (explicitMethod ?? 'GET').trim().toUpperCase();
     final headers = Map<String, dynamic>.from(explicitHeaders ?? {});
     String? charset;
 
-    // 2. 解析海阔分号扩展语法 (;get;UTF-8;{headers})
+    // 1. 先解析海阔分号扩展语法 (;get;UTF-8;{headers})，避免分号参数被修饰符剥离截断
     if (cleanUrl.contains(';')) {
       final parts = cleanUrl.split(';');
       cleanUrl = parts[0].trim();
@@ -149,6 +150,17 @@ class HikerNetworkBridge {
           }
         }
       }
+    }
+
+    // 2. 剥离主 URL 上的客户端修饰符 (#autoCache#, #noHistory#, #fypage# 等)
+    cleanUrl = cleanUrl
+        .replaceAll(
+          RegExp(r'#(?:autoCache|noHistory|noRecordHistory|immersiveTheme|noLoading|isVideo=true|isVideo|fypage)#[^#]*$|#[^#]*#', caseSensitive: false),
+          '',
+        )
+        .trim();
+    if (cleanUrl.contains('#') && !cleanUrl.contains('#/')) {
+      cleanUrl = cleanUrl.split('#')[0].trim();
     }
 
     // 3. 终极宏清洗：安全剥离未替换的海阔占位符 (fyarea, fysort, fyyear 等)

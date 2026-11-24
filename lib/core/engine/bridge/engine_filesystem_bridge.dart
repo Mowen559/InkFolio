@@ -62,6 +62,10 @@ class EngineFileSystemBridge {
   /// 带旧临时目录兼容回读的文件解析（仅用于只读查询，确保老版本升级零丢文件）
   static File? resolveReadableHikerFile(String rawPath, {String? ruleFilesDirectory}) {
     var sanitized = rawPath.trim();
+    final qIdx = sanitized.indexOf('?');
+    if (qIdx != -1) sanitized = sanitized.substring(0, qIdx);
+    final hashIdx = sanitized.indexOf('#');
+    if (hashIdx != -1) sanitized = sanitized.substring(0, hashIdx);
     try {
       sanitized = Uri.decodeFull(sanitized);
     } catch (_) {}

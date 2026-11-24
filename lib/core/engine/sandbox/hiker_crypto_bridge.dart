@@ -614,9 +614,10 @@ class HikerCryptoBridge {
         if (!arr) return [];
         var len = to - from;
         var isTyped = (typeof Uint8Array !== 'undefined' && (arr instanceof Uint8Array || arr instanceof Int8Array));
-        var out = isTyped ? new arr.constructor(len) : new Array(len);
+        var out = isTyped ? new arr.constructor(len) : new Int8Array(len);
         for (var i = 0; i < len; i++) {
-          out[i] = arr[from + i];
+          var val = typeof arr.charCodeAt === 'function' ? arr.charCodeAt(from + i) : arr[from + i];
+          out[i] = (val != null ? val : 0) & 0xff;
         }
         return out;
       };
