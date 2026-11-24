@@ -4,6 +4,8 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import '../../core/device/device_profile.dart';
 import '../../core/window/window_service.dart';
+import '../../core/audio/audio_service.dart';
+import '../pages/audio_stage_page.dart';
 import 'tv_focusable_card.dart';
 
 /// 顶栏全局导航项（PC / TV 统一顶栏方案 A，替代左侧独立白柱）
@@ -518,6 +520,34 @@ class _DeepCloudTitleBarState extends State<DeepCloudTitleBar> {
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
+        // 0. 全局后台音频播放律动入口 (随时呼出大舞台，彻底杜绝控制迷失)
+        ListenableBuilder(
+          listenable: GlobalAudioService.instance,
+          builder: (context, _) {
+            final audio = GlobalAudioService.instance;
+            if (audio.currentTrack == null) return const SizedBox.shrink();
+            return _buildIconButton(
+              context: context,
+              icon: audio.isPlaying ? Icons.music_note_rounded : Icons.graphic_eq_rounded,
+              tooltip: '正在播放: ${audio.currentTrack!.title}',
+              isTv: isTv,
+              onHero: onHero,
+              onTap: () {
+                audio.isStageOpen = true;
+                Navigator.of(context).push(
+                  MaterialPageRoute(
+                    builder: (_) => const AudioStagePage(),
+                    fullscreenDialog: true,
+                    settings: const RouteSettings(name: '/audio_stage'),
+                  ),
+                ).whenComplete(() {
+                  audio.isStageOpen = false;
+                });
+              },
+            );
+          },
+        ),
+
         // 1. 刷新按钮
         _buildIconButton(
           context: context,

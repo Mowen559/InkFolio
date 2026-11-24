@@ -120,6 +120,7 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
     duration: const Duration(milliseconds: 240),
   );
 
+  DateTime? _lastPopTime;
   HikerIsolateRunner? _jsEngine;
 
   @override
@@ -1873,14 +1874,34 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
       animation: _minusOneController,
       builder: (context, child) {
         return PopScope(
-          canPop: _currentNavIndex != 0 || (!canPopStack && !_isMinusOneOpen),
-          onPopInvoked: (didPop) {
+          canPop: false,
+          onPopInvokedWithResult: (didPop, _) {
             if (didPop) return;
-            if (_currentNavIndex == 0 && _isMinusOneOpen) {
+            if (_isMinusOneOpen) {
               _closeMinusOnePanel();
-            } else if (_currentNavIndex == 0 && canPopStack) {
-              _popFrame();
+              return;
             }
+            if (_currentNavIndex != 0) {
+              setState(() => _currentNavIndex = 0);
+              return;
+            }
+            if (canPopStack) {
+              _popFrame();
+              return;
+            }
+            final now = DateTime.now();
+            if (_lastPopTime == null || now.difference(_lastPopTime!) > const Duration(seconds: 2)) {
+              _lastPopTime = now;
+              ScaffoldMessenger.of(context).showSnackBar(
+                const SnackBar(
+                  content: Text('再按一次返回键退出墨海云笈'),
+                  duration: Duration(seconds: 2),
+                  behavior: SnackBarBehavior.floating,
+                ),
+              );
+              return;
+            }
+            SystemNavigator.pop();
           },
           child: Stack(
             fit: StackFit.expand,

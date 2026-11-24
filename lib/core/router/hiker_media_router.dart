@@ -79,7 +79,7 @@ class HikerMediaRouter {
       builder: (_) => const AudioStagePage(),
       fullscreenDialog: true,
       settings: const RouteSettings(name: '/audio_stage'),
-    )).then((_) {
+    )).whenComplete(() {
       AudioService.instance.isStageOpen = false;
     });
   }

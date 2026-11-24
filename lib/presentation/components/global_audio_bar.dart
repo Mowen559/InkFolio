@@ -75,10 +75,8 @@ class _GlobalAudioBarState extends State<GlobalAudioBar>
         fullscreenDialog: true,
         settings: const RouteSettings(name: '/audio_stage'),
       ),
-    ).then((_) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        GlobalAudioService.instance.isStageOpen = false;
-      });
+    ).whenComplete(() {
+      GlobalAudioService.instance.isStageOpen = false;
     });
   }
 
@@ -259,11 +257,18 @@ class _GlobalAudioBarState extends State<GlobalAudioBar>
   }
 }
 
-/// 挂载在 MaterialApp 根顶层的全局浮动音频胶囊 (全页面悬浮常驻)
-class GlobalFloatingAudioOverlay extends StatelessWidget {
+/// 挂载在 MaterialApp 根顶层的全局浮动音频胶囊 (全页面悬浮常驻，支持手势拖拽与防遮挡自适应)
+class GlobalFloatingAudioOverlay extends StatefulWidget {
   final GlobalKey<NavigatorState> navigatorKey;
 
   const GlobalFloatingAudioOverlay({super.key, required this.navigatorKey});
+
+  @override
+  State<GlobalFloatingAudioOverlay> createState() => _GlobalFloatingAudioOverlayState();
+}
+
+class _GlobalFloatingAudioOverlayState extends State<GlobalFloatingAudioOverlay> {
+  double _userDragOffsetY = 0.0;
 
   @override
   Widget build(BuildContext context) {
@@ -271,32 +276,48 @@ class GlobalFloatingAudioOverlay extends StatelessWidget {
       listenable: Listenable.merge([
         DeviceProfile.playerFullscreenNotifier,
         GlobalAudioService.instance.isStageOpenNotifier,
+        GlobalAudioService.instance,
       ]),
       builder: (context, _) {
+        final audio = GlobalAudioService.instance;
         if (DeviceProfile.playerFullscreenNotifier.value ||
-            GlobalAudioService.instance.isStageOpen) {
+            audio.isStageOpen ||
+            audio.currentTrack == null) {
           return const SizedBox.shrink();
         }
 
         final media = MediaQuery.of(context);
         final isCompact = DeviceProfile.isCompact(context);
-        final bottomOffset = isCompact
-            ? (media.padding.bottom + 58.0)
-            : (media.padding.bottom + 12.0);
+        final baseBottom = isCompact
+            ? (media.padding.bottom + 88.0)
+            : (media.padding.bottom + 16.0);
+
+        final maxDragUp = (media.size.height - baseBottom - 100.0).clamp(0.0, 500.0);
+        final effectiveBottom = (baseBottom + _userDragOffsetY).clamp(
+          media.padding.bottom + 12.0,
+          baseBottom + maxDragUp,
+        );
 
         return Positioned(
-          left: isCompact ? 4.0 : null,
-          right: isCompact ? 4.0 : 16.0,
-          bottom: bottomOffset,
+          left: isCompact ? 8.0 : null,
+          right: isCompact ? 8.0 : 16.0,
+          bottom: effectiveBottom,
           width: isCompact ? null : 380.0,
-          child: Material(
-            color: Colors.transparent,
-            elevation: 10,
-            borderRadius: BorderRadius.circular(20),
-            clipBehavior: Clip.antiAlias,
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxHeight: 84.0),
-              child: GlobalAudioBar(navigatorKey: navigatorKey),
+          child: GestureDetector(
+            onVerticalDragUpdate: (details) {
+              setState(() {
+                _userDragOffsetY -= details.delta.dy;
+              });
+            },
+            child: Material(
+              color: Colors.transparent,
+              elevation: 10,
+              borderRadius: BorderRadius.circular(20),
+              clipBehavior: Clip.antiAlias,
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxHeight: 84.0),
+                child: GlobalAudioBar(navigatorKey: widget.navigatorKey),
+              ),
             ),
           ),
         );

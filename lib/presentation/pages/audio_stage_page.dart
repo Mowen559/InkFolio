@@ -33,9 +33,7 @@ class _AudioStagePageState extends State<AudioStagePage> {
 
   @override
   void dispose() {
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      GlobalAudioService.instance.isStageOpen = false;
-    });
+    GlobalAudioService.instance.isStageOpen = false;
     GlobalAudioService.instance.removeListener(_onAudioUpdate);
     super.dispose();
   }
@@ -96,9 +94,17 @@ class _AudioStagePageState extends State<AudioStagePage> {
     final track = audio.currentTrack;
 
     if (track == null) {
-      return Scaffold(
-        appBar: AppBar(),
-        body: const Center(child: Text('当前暂无正在播放的音频')),
+      return PopScope(
+        canPop: true,
+        onPopInvokedWithResult: (didPop, _) {
+          if (didPop) {
+            GlobalAudioService.instance.isStageOpen = false;
+          }
+        },
+        child: Scaffold(
+          appBar: AppBar(),
+          body: const Center(child: Text('当前暂无正在播放的音频')),
+        ),
       );
     }
 
@@ -115,7 +121,14 @@ class _AudioStagePageState extends State<AudioStagePage> {
       fallbackTitle: track.artist != '未知歌手' ? track.artist : track.ruleTitle,
     );
 
-    return Focus(
+    return PopScope(
+      canPop: true,
+      onPopInvokedWithResult: (didPop, _) {
+        if (didPop) {
+          GlobalAudioService.instance.isStageOpen = false;
+        }
+      },
+      child: Focus(
       autofocus: false,
       onKeyEvent: (node, event) {
         if (event is! KeyDownEvent) return KeyEventResult.ignored;
@@ -257,6 +270,7 @@ class _AudioStagePageState extends State<AudioStagePage> {
               ? _buildWideSplitLayout(audio, track, theme)
               : _buildCompactLayout(activeMode, audio, track, theme),
         ),
+      ),
       ),
     );
   }
