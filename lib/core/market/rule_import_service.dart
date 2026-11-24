@@ -502,26 +502,29 @@ class RuleImportService {
         title = titleCandidate + countBadge;
       }
 
-      // 3. 校验母体小程序是否存在
+      // 3. 校验母体小程序是否存在（精准全字匹配优先，防止把历史残留的「聚阅 · xxx」子源误判为母体）
       final allRules = await AppDatabase.instance.getAllRules();
       HikerRule? motherRule;
       for (final r in allRules) {
-        if (r.title == targetRule || r.title.contains(targetRule) || targetRule.contains(r.title)) {
+        if (r.title == targetRule) {
           motherRule = r;
           break;
         }
       }
+      if (motherRule == null) {
+        for (final r in allRules) {
+          if (r.title.contains(targetRule) || targetRule.contains(r.title)) {
+            motherRule = r;
+            break;
+          }
+        }
+      }
 
       if (motherRule == null) {
-        if (targetRule.contains('聚阅')) {
-          motherRule = _createJuyueTemplateHostRule();
-          await AppDatabase.instance.insertOrUpdateRule(motherRule);
-        } else {
-          return RuleImportResult(
-            success: false,
-            message: '此接口依赖母体小程序「$targetRule」，请先在规则管理中导入「$targetRule」母体小程序后再导入此接口。',
-          );
-        }
+        return RuleImportResult(
+          success: false,
+          message: '此接口依赖母体小程序「$targetRule」，请先在规则管理中导入「$targetRule」单体小程序后再导入此接口。',
+        );
       }
 
       // 4. 执行母体入库逻辑 (双轨机制：云盘君简专属直通快速入库 + 通用母体沙箱执行)
@@ -771,8 +774,6 @@ class RuleImportService {
       }
 
       int newCount = 0;
-      int standaloneCount = 0;
-      final List<HikerRule> standaloneRules = [];
       for (final rawItem in items) {
         if (rawItem is! Map) continue;
         final item = Map<String, dynamic>.from(rawItem);
@@ -791,43 +792,7 @@ class RuleImportService {
             item['code']?.toString();
 
         if (codeContent != null && codeContent.trim().isNotEmpty) {
-          // 自动通过通用模板将子源解耦为独立规则并归入「聚阅」分组
-          final rawName = item['name'].toString().trim();
-          final subType = item['type']?.toString().trim() ?? '影视';
-          final isNovel = subType == '小说';
-          final standaloneTitle = '聚阅 · $rawName';
-          String itemHost = item['host']?.toString().trim() ?? '';
-          if (itemHost.isEmpty) {
-            final mHost = RegExp(r'''(?:['"]?host['"]?\s*:\s*['"]([^'"]+)['"]|['"]?永久地址['"]?\s*:\s*['"]([^'"]+)['"])''').firstMatch(codeContent);
-            if (mHost != null) {
-              itemHost = (mHost.group(1) ?? mHost.group(2) ?? '').trim();
-            }
-          }
-          final standaloneRule = HikerRule(
-            id: HikerRule.generateStableId(standaloneTitle),
-            title: standaloneTitle,
-            author: item['author']?.toString() ?? '聚阅模板',
-            version: item['version']?.toString() ?? '1.0.0',
-            group: '聚阅',
-            url: itemHost.isNotEmpty ? itemHost : 'hiker://empty',
-            colType: isNovel ? 'text_2' : 'movie_3',
-            type: subType,
-            className: subType,
-            searchUrl: 'hiker://empty?s=**',
-            findRule: _buildJuyueTemplatedFindRule(codeContent),
-            searchFind: _buildJuyueTemplatedSearchRule(codeContent),
-            detailFindRule: _buildJuyueTemplatedDetailRule(codeContent, subType),
-            sourceJson: jsonEncode({
-              'name': rawName,
-              'type': subType,
-              'host': itemHost,
-              'extstr': codeContent,
-            }),
-          );
-          await AppDatabase.instance.insertOrUpdateRule(standaloneRule);
-          standaloneRules.add(standaloneRule);
-          standaloneCount++;
-
+          // 【方案A · 原生单体模式】：聚阅子接口作为单体小程序的内部数据资产入库，彻底关闭自动拆分生成独立小程序
           if (item['url'] == null || item['url'].toString().trim().isEmpty) {
             item['url'] = 'hiker://files/rules/Src/Juyue/jiekou/${item['id']}.txt';
           }
@@ -928,12 +893,22 @@ class RuleImportService {
         debugPrint('[RuleImportService] 聚阅主配置更新 notice: $cfgErr');
       }
 
+      // 方案A：自动清理历史自动拆分遗留的「聚阅 · xxx」碎片孤儿规则，恢复清爽的规则列表
+      try {
+        final existingRules = await AppDatabase.instance.getAllRules();
+        for (final r in existingRules) {
+          if (r.title.startsWith('聚阅 · ') && r.group == '聚阅') {
+            await AppDatabase.instance.deleteRule(r.id);
+          }
+        }
+      } catch (cleanErr) {
+        debugPrint('[RuleImportService] 清理历史聚阅碎片规则 notice: $cleanErr');
+      }
+
       return RuleImportResult(
         success: true,
-        rules: standaloneRules.isNotEmpty ? standaloneRules : [motherRule],
-        message: standaloneCount > 0
-            ? '已通过聚阅模板解耦生成 $standaloneCount 个独立小程序！已归入「聚阅」分组。'
-            : '成功导入「$title」到母体「${motherRule.title}」！共入库 ${items.length} 条站源。',
+        rules: [motherRule],
+        message: '成功导入「$title」到单体「${motherRule.title}」！共入库 ${items.length} 条站源，可在聚阅内直接切源浏览。',
       );
     } catch (e) {
       debugPrint('[RuleImportService] 聚阅直通入库异常: $e');
