@@ -12,6 +12,7 @@ import 'core/network/hybrid_cookie_bridge.dart';
 import 'core/sync/sync_manager.dart';
 import 'core/auth/cloud_auth_service.dart';
 import 'core/device/device_profile.dart';
+import 'core/engine/python/python_runtime_loader.dart';
 import 'core/player/dlna_dmr_service.dart';
 import 'core/player/video_pip_manager.dart';
 import 'presentation/theme/app_theme.dart';
@@ -75,6 +76,7 @@ void main() async {
     cookieDir.createSync(recursive: true);
     EngineFileSystemBridge.setPersistentRootDirectory(filesDir.path);
     HybridCookieBridge.persistentCookieDirectory = cookieDir.path;
+    PythonRuntimeLoader.ensureChaquopyVirtualStubs(baseFilesDir: filesDir.path);
   } catch (e) {
     debugPrint('Persistent sandbox directory init failed: $e');
   }
@@ -128,6 +130,16 @@ void _initServicesAsync() async {
     await DeviceProfile.init();
   } catch (e, stack) {
     debugPrint('DeviceProfile.init failed: $e\n$stack');
+  }
+
+  // 5. 异步预热端侧 Python 运行时与 Chaquopy 兼容脚手架
+  try {
+    final supportDir = await getApplicationSupportDirectory();
+    final filesDir = p.join(supportDir.path, 'deepcloud_hiker_files');
+    await PythonRuntimeLoader.getRuntimePath();
+    await PythonRuntimeLoader.ensureChaquopyVirtualStubs(baseFilesDir: filesDir);
+  } catch (e) {
+    debugPrint('PythonRuntimeLoader prewarm error: $e');
   }
 
   // 6. 仅在显式声明为客厅大屏 TV 电视模式时，才按需启动 DLNA DMR 接收端服务 (手机移动端绝不盲目争抢局域网 1900 熟知端口)

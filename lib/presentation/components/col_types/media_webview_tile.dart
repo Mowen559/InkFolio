@@ -162,15 +162,29 @@ class MediaWebviewTile {
     }
 
     // 3. 智能语义兜底判断：
-    // 若标题包含“分类/导航/菜单/标签”或 URL 属于 data:text/html 等微型组件，在未明确指定高度时，默认按紧凑高度保底，避免过度拉伸破坏布局
     final titleLower = item.title.trim().toLowerCase();
     final urlLower = (item.url ?? '').trim().toLowerCase();
+
+    // 优先识别轮播/幻灯片/播单横幅组件 (如热门播单、推荐轮播图等)，按 16:9 / 2:1 黄金视觉高度呈现
+    final isCarouselOrBanner = titleLower.contains('轮播') ||
+        titleLower.contains('播单') ||
+        titleLower.contains('幻灯') ||
+        titleLower.contains('推荐') ||
+        titleLower.contains('banner') ||
+        titleLower.contains('slider') ||
+        urlLower.contains('swiper') ||
+        urlLower.contains('carousel') ||
+        urlLower.contains('slide');
+
+    if (isCarouselOrBanner) {
+      return isDesktopOrLarge ? 280.0 : 210.0;
+    }
+
+    // 若明确为分类/导航/菜单/标签微型组件，在未明确指定高度时按紧凑高度保底
     final isCompactNav = titleLower.contains('分类') ||
         titleLower.contains('导航') ||
         titleLower.contains('菜单') ||
-        titleLower.contains('标签') ||
-        urlLower.startsWith('data:text/html') ||
-        urlLower.startsWith('data:text/plain');
+        titleLower.contains('标签');
 
     if (isCompactNav) {
       return isDesktopOrLarge ? 56.0 : 48.0;
@@ -202,15 +216,30 @@ class MediaWebviewTile {
       return buildMediaBannerPlaceholder(context, item, () {});
     }
 
+    final screenWidth = MediaQuery.of(context).size.width;
+    final isWideScreen = screenWidth >= 600;
+
+    Widget webviewWidget = HikerEmbeddedWebview(
+      url: rawUrl,
+      height: itemHeight,
+      ruleTitle: item.title,
+      extra: item.extra,
+      onMediaDetected: onPlayMedia,
+      showToolbar: false,
+    );
+
+    if (isWideScreen) {
+      webviewWidget = Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 980),
+          child: webviewWidget,
+        ),
+      );
+    }
+
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 4),
-      child: HikerEmbeddedWebview(
-        url: rawUrl,
-        height: itemHeight,
-        ruleTitle: item.title,
-        extra: item.extra,
-        onMediaDetected: onPlayMedia,
-      ),
+      child: webviewWidget,
     );
   }
 }

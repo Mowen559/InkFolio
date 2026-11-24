@@ -247,6 +247,22 @@ class RuleSubcommandImporter {
         engine.dispose();
       }
 
+      // 真实落盘与数据写入守卫：校验是否真正生成了非空规则文件或数据库持久化
+      if (motherRule.title.contains('云盘君')) {
+        const savePath = 'hiker://files/rules/LoyDgIk/aliSimpleRules.json';
+        final sandboxFile = EngineFileSystemBridge.resolveHikerFile(savePath, ruleFilesDirectory: ruleFilesDirectory);
+        final varVal = await AppDatabase.instance.getVar('${motherRule.title}@$savePath');
+        final fileWritten = sandboxFile != null && await sandboxFile.exists() && (await sandboxFile.length()) > 0;
+        final varWritten = varVal != null && varVal.trim().isNotEmpty && varVal.trim() != '[]';
+        if (!fileWritten && !varWritten) {
+          return SubcommandImportOutcome(
+            success: false,
+            affectedMother: motherRule,
+            message: '导入未生效：未能生成子规则文件（可能因外链已失效或解析异常）',
+          );
+        }
+      }
+
       return SubcommandImportOutcome(
         success: true,
         affectedMother: motherRule,

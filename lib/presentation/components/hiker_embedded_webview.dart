@@ -13,7 +13,10 @@ import '../../core/engine/hiker_isolate_runner.dart';
 import '../../core/engine/hiker_x5_event_bus.dart';
 import '../../core/network/http_client.dart';
 import '../../core/network/hybrid_cookie_bridge.dart';
+import '../../core/player/audio_service.dart';
+import '../../core/player/models/audio_metadata_cleaner.dart';
 import '../../core/router/hiker_action_parser.dart';
+import '../../core/router/hiker_media_router.dart';
 import '../../domain/models/rule.dart';
 
 /// 海阔视界原生全端内嵌 Web 容器 (HikerEmbeddedWebview)
@@ -29,6 +32,9 @@ class HikerEmbeddedWebview extends StatefulWidget {
   final String? ruleTitle;
   final Map<String, dynamic>? extra;
   final Function(String streamUrl)? onMediaDetected;
+  final bool showToolbar;
+  final VoidCallback? onBack;
+  final void Function(String playlistJson)? onPlayVideos;
 
   const HikerEmbeddedWebview({
     super.key,
@@ -37,6 +43,9 @@ class HikerEmbeddedWebview extends StatefulWidget {
     this.ruleTitle,
     this.extra,
     this.onMediaDetected,
+    this.showToolbar = false,
+    this.onBack,
+    this.onPlayVideos,
   });
 
   @override
@@ -304,8 +313,48 @@ class _HikerEmbeddedWebviewState extends State<HikerEmbeddedWebview> {
         _detectedMediaUrl = mediaUrl;
       });
     }
-    if (widget.onMediaDetected != null) {
-      widget.onMediaDetected!(mediaUrl);
+    // 关键架构守卫：后台静默嗅探到流时仅更新底部感知胶囊，绝不能自动触发全局起播路由，
+    // 避免网页多次切片拉取或并发资源探测触发连续弹出好几个播放器窗口。
+    // 起播动作必须由用户显式点击底部胶囊“立即起播”发起。
+  }
+
+  void _handleBridgePlayVideos(String rawJson) {
+    if (widget.onPlayVideos != null) {
+      widget.onPlayVideos!(rawJson);
+      return;
+    }
+    try {
+      final decoded = jsonDecode(rawJson);
+      if (decoded is List && decoded.isNotEmpty) {
+        AudioTrack? currentTrack;
+        final List<AudioTrack> playlist = [];
+        for (final item in decoded) {
+          if (item is Map) {
+            final title = item['title']?.toString() ?? '未知音频';
+            final url = item['url']?.toString() ?? '';
+            final isUse = item['use'] == true;
+            if (url.isNotEmpty) {
+              final track = AudioTrack(
+                id: url,
+                title: AudioMetadataCleaner.cleanTitle(title, fallbackTitle: widget.ruleTitle),
+                artist: AudioMetadataCleaner.cleanArtist(widget.ruleTitle, fallbackArtist: '心理FM'),
+                url: url,
+                ruleTitle: widget.ruleTitle,
+              );
+              playlist.add(track);
+              if (isUse) {
+                currentTrack = track;
+              }
+            }
+          }
+        }
+        currentTrack ??= playlist.isNotEmpty ? playlist.first : null;
+        if (currentTrack != null && mounted) {
+          HikerMediaRouter.openAudio(context, currentTrack, playlist: playlist);
+        }
+      }
+    } catch (e) {
+      debugPrint('[HikerEmbeddedWebview] playVideos parse error: $e');
     }
   }
 
@@ -362,6 +411,14 @@ class _HikerEmbeddedWebviewState extends State<HikerEmbeddedWebview> {
         getInternalJs: function() { return ''; },
         getCookie: function() {
           return document.cookie || '';
+        },
+        playVideos: function(playlistJson) {
+          try {
+            var str = (playlistJson === null || playlistJson === undefined)
+                ? '[]'
+                : ((typeof playlistJson === 'object') ? JSON.stringify(playlistJson) : String(playlistJson));
+            window.flutter_inappwebview.callHandler('hikerBridgePlayVideos', str);
+          } catch(_) {}
         }
       };
       window.fy_bridge_app = bridge;
@@ -444,6 +501,9 @@ class _HikerEmbeddedWebviewState extends State<HikerEmbeddedWebview> {
             isInspectable: kDebugMode,
             allowsInlineMediaPlayback: true,
             mediaPlaybackRequiresUserGesture: false,
+            verticalScrollBarEnabled: false,
+            horizontalScrollBarEnabled: false,
+            transparentBackground: true,
             // 关键修复：Windows 平台 WebView2 C++ 插件在处理自定义 WebResourceResponse 空流时存在空指针 Access Violation (0xc0000005) 崩溃，Windows 平台禁用请求拦截，采用 onLoadResource 纯感知
             useShouldInterceptRequest: !Platform.isWindows,
           ),
@@ -500,9 +560,19 @@ class _HikerEmbeddedWebviewState extends State<HikerEmbeddedWebview> {
             controller.addJavaScriptHandler(
               handlerName: 'hikerBridgeBack',
               callback: (args) {
-                if (mounted) {
+                if (widget.onBack != null) {
+                  widget.onBack!();
+                } else if (mounted) {
                   Navigator.of(context).maybePop();
                 }
+              },
+            );
+
+            controller.addJavaScriptHandler(
+              handlerName: 'hikerBridgePlayVideos',
+              callback: (args) {
+                final raw = args.isNotEmpty ? args[0].toString() : '[]';
+                _handleBridgePlayVideos(raw);
               },
             );
 
@@ -635,6 +705,44 @@ class _HikerEmbeddedWebviewState extends State<HikerEmbeddedWebview> {
 
             // 1. 确保 fy_bridge_app 桥接已完全就绪
             await _injectBridge(controller);
+
+            // 1.1 注入滚动条消除样式与卡片透明度自适应
+            try {
+              final isCard = widget.height != null && widget.height! <= 550;
+              final overflowRule = isCard ? 'overflow: hidden !important;' : '';
+              await controller.evaluateJavascript(source: '''
+              (function() {
+                var s = document.getElementById('__dc_clean_style');
+                if (!s) {
+                  s = document.createElement('style');
+                  s.id = '__dc_clean_style';
+                  s.innerHTML = '::-webkit-scrollbar { display: none !important; width: 0 !important; height: 0 !important; } html, body { $overflowRule background-color: transparent !important; }';
+                  document.head ? document.head.appendChild(s) : document.documentElement.appendChild(s);
+                }
+              })();
+              ''');
+
+              // 1.2 针对内嵌卡片自适应高度探测与平滑扩展
+              if (isCard) {
+                final dynamic actualHeight = await controller.evaluateJavascript(source: '''
+                (function() {
+                  try {
+                    var b = document.body, h = document.documentElement;
+                    return Math.max(b ? b.scrollHeight : 0, h ? h.scrollHeight : 0);
+                  } catch(_) { return 0; }
+                })();
+                ''');
+                if (actualHeight is num && actualHeight > 0) {
+                  final targetHeight = actualHeight.toDouble();
+                  final curHeight = _dynamicHeight ?? widget.height ?? 0;
+                  if (targetHeight > curHeight && targetHeight <= 600) {
+                    if (mounted) {
+                      setState(() => _dynamicHeight = targetHeight);
+                    }
+                  }
+                }
+              }
+            } catch (_) {}
 
             // 2. 自动注入并执行规则声明的 extra['js'] 脚本 (如阿里云盘 token 提取轮询等)
             final extraJs = widget.extra?['js']?.toString();
@@ -887,39 +995,51 @@ class _HikerEmbeddedWebviewState extends State<HikerEmbeddedWebview> {
             onPressed: _toggleUaMode,
           ),
           const SizedBox(width: 6),
-          Text(
-            widget.url,
-            style: TextStyle(fontSize: 11, color: theme.hintColor),
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
+          Flexible(
+            child: Text(
+              widget.url,
+              style: TextStyle(fontSize: 11, color: theme.hintColor),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
           ),
         ],
       ),
     );
 
+    final shouldShowToolbar = widget.showToolbar || (widget.extra?['showToolbar'] == true);
+
     // 如果指定了高度或动态调整了高度，则固定容器
     final effectiveHeight = _dynamicHeight ?? widget.height;
     if (effectiveHeight != null) {
       if (effectiveHeight <= 0) return const SizedBox.shrink();
+      final isCompactCard = !shouldShowToolbar && effectiveHeight <= 500;
       return Container(
         height: effectiveHeight,
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(16),
-          border: Border.all(
-            color: theme.dividerColor.withOpacity(0.12),
-          ),
-        ),
+        decoration: isCompactCard
+            ? null
+            : BoxDecoration(
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(
+                  color: theme.dividerColor.withOpacity(0.12),
+                ),
+              ),
         clipBehavior: Clip.antiAlias,
-        child: Column(
-          children: [
-            miniToolbar,
-            Expanded(child: webContent),
-          ],
-        ),
+        child: shouldShowToolbar
+            ? Column(
+                children: [
+                  miniToolbar,
+                  Expanded(child: webContent),
+                ],
+              )
+            : webContent,
       );
     }
 
     // 未指定高度时，充满父空间 (沉浸式全屏)
+    if (!shouldShowToolbar) {
+      return webContent;
+    }
     return Column(
       children: [
         miniToolbar,

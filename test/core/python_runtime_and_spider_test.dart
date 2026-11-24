@@ -1,0 +1,181 @@
+import 'dart:io';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:path/path.dart' as p;
+import 'package:path_provider_platform_interface/path_provider_platform_interface.dart';
+import 'package:deepcloud_mobile/core/engine/python/python_runtime_loader.dart';
+import 'package:deepcloud_mobile/core/engine/python/tvbox_spider_adapter.dart';
+import 'package:deepcloud_mobile/core/engine/python/hiker_python_runner.dart';
+import 'package:deepcloud_mobile/core/engine/js_engine.dart';
+import 'package:deepcloud_mobile/domain/models/rule.dart';
+
+class FakePathProviderPlatform extends PathProviderPlatform {
+  final String dirPath;
+  FakePathProviderPlatform(this.dirPath);
+
+  @override
+  Future<String?> getApplicationSupportPath() async => dirPath;
+
+  @override
+  Future<String?> getTemporaryPath() async => dirPath;
+}
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  late Directory tempDir;
+
+  setUpAll(() {
+    tempDir = Directory.systemTemp.createTempSync('dc_python_test_');
+    PathProviderPlatform.instance = FakePathProviderPlatform(tempDir.path);
+  });
+
+  tearDownAll(() {
+    try {
+      tempDir.deleteSync(recursive: true);
+    } catch (_) {}
+  });
+
+  group('TvBoxSpiderAdapter 契约规范与归一化测试', () {
+    test('normalizeHomeContent 规范化字段格式', () {
+      final raw = {
+        'class': [{'type_id': '1', 'type_name': '电影'}],
+        'list': [{'vod_id': '101', 'vod_name': '测试影视'}],
+        'filters': {'1': [{'key': 'year', 'name': '年份'}]}
+      };
+      final normalized = TvBoxSpiderAdapter.normalizeHomeContent(raw);
+      expect(normalized['class'], isA<List>());
+      expect((normalized['class'] as List).length, equals(1));
+      expect(normalized['list'], isA<List>());
+      expect((normalized['list'] as List).length, equals(1));
+      expect(normalized['filters'], isA<Map>());
+    });
+
+    test('normalizeSearchContent 规范化字段格式', () {
+      final raw = {
+        'list': [{'vod_id': '201', 'vod_name': '搜索结果'}]
+      };
+      final normalized = TvBoxSpiderAdapter.normalizeSearchContent(raw);
+      expect(normalized['list'], isA<List>());
+      expect((normalized['list'] as List).first['vod_id'], equals('201'));
+    });
+
+    test('createErrorFallback 生成兜底条目', () {
+      final fallback = TvBoxSpiderAdapter.createErrorFallback(
+        method: TvBoxSpiderAdapter.methodHomeContent,
+        errorMessage: 'Connection refused',
+      );
+      expect(fallback['class'], isNotEmpty);
+      expect(fallback['list'], isNotEmpty);
+      expect(fallback['list'][0]['vod_id'], equals('err_notice'));
+    });
+  });
+
+  group('PythonRuntimeLoader 双源运行时初始化测试', () {
+    test('正确生成 base/spider.py 与 pyspider_entry.py 脚手架', () async {
+      final runtimePath = await PythonRuntimeLoader.getRuntimePath();
+      expect(runtimePath, isNotEmpty);
+      expect(Directory(runtimePath).existsSync(), isTrue);
+
+      final baseSpider = File(p.join(runtimePath, 'base', 'spider.py'));
+      expect(baseSpider.existsSync(), isTrue);
+      expect(baseSpider.readAsStringSync(), contains('class BaseSpider'));
+
+      final entryScript = File(p.join(runtimePath, 'pyspider_entry.py'));
+      expect(entryScript.existsSync(), isTrue);
+      expect(entryScript.readAsStringSync(), contains('def _load_and_run'));
+    });
+  });
+
+  group('TVBox Python Spider 端到端调度与 QuickJS 垫片测试', () {
+    late File mockSpiderFile;
+
+    setUp(() {
+      final spiderDir = Directory(p.join(tempDir.path, 'test_spiders'))..createSync(recursive: true);
+      mockSpiderFile = File(p.join(spiderDir.path, 'mock_spider.py'));
+      mockSpiderFile.writeAsStringSync('''# -*- coding: utf-8 -*-
+from base.spider import Spider
+
+class MySpider(Spider):
+    def init(self, extend=""):
+        pass
+
+    def homeContent(self, filter):
+        return {
+            "class": [{"type_id": "tv", "type_name": "电视剧"}],
+            "list": [{"vod_id": "test_vod_1", "vod_name": "黑神话：悟空", "vod_pic": "https://img.test/pic.jpg"}]
+        }
+
+    def searchContent(self, key, quick, pg="1"):
+        return {
+            "list": [{"vod_id": "test_search_1", "vod_name": f"结果: {key}", "vod_remarks": "超清"}]
+        }
+''');
+    });
+
+    test('通过 HikerPythonRunner.dispatch 调度 homeContent 和 searchContent', () async {
+      final homeRes = await HikerPythonRunner.dispatch({
+        'action': 'invoke',
+        'pyPath': mockSpiderFile.path,
+        'method': 'homeContent',
+        'args': [true],
+      });
+
+      expect(homeRes, isNotNull);
+      final homeMap = TvBoxSpiderAdapter.safeMap(homeRes);
+      expect(homeMap['class'], isNotEmpty);
+      expect(homeMap['list'], isNotEmpty);
+      expect(homeMap['list'][0]['vod_name'], equals('黑神话：悟空'));
+
+      final searchRes = await HikerPythonRunner.dispatch({
+        'action': 'invoke',
+        'pyPath': mockSpiderFile.path,
+        'method': 'searchContent',
+        'args': ['仙剑', false],
+      });
+
+      expect(searchRes, isNotNull);
+      final searchMap = TvBoxSpiderAdapter.safeMap(searchRes);
+      expect(searchMap['list'], isNotEmpty);
+      expect(searchMap['list'][0]['vod_name'], contains('结果: 仙剑'));
+    });
+
+    test('QuickJS 沙箱内通过 PythonHiker 垫片无缝调用 Spider', () async {
+      final rule = HikerRule(
+        id: '9999',
+        title: 'PythonSpider测试源',
+        author: 'DeepCloud',
+        url: 'hiker://empty',
+        version: '1',
+      );
+
+      final jsEngine = HikerJsEngine(rule: rule);
+      await jsEngine.initSandbox(currentUrl: 'hiker://empty');
+
+      final escapedPath = mockSpiderFile.path.replaceAll('\\', '/');
+
+      final resultItems = await jsEngine.executeCode('''
+        var spider = PythonHiker.runPy("$escapedPath");
+        var home = PythonHiker.callFunc(spider, "homeContent", true);
+        var items = [];
+        if (home && home.list) {
+          for (var i = 0; i < home.list.length; i++) {
+            var v = home.list[i];
+            items.push({
+              title: v.vod_name,
+              url: "hiker://detail/" + v.vod_id,
+              pic_url: v.vod_pic,
+              col_type: "movie_1"
+            });
+          }
+        }
+        setResult(items);
+      ''');
+
+      expect(resultItems, isNotEmpty);
+      expect(resultItems.first.title, equals('黑神话：悟空'));
+      expect(resultItems.first.url, equals('hiker://detail/test_vod_1'));
+
+      jsEngine.dispose();
+    });
+  });
+}

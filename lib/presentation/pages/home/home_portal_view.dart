@@ -262,7 +262,11 @@ class HomePortalView extends StatelessWidget {
       context,
       message: _loadingMessageFor(currentFrame),
     );
-    if (canPopStack) {
+    final isImmersiveSubpage = canPopStack && (
+      (currentFrame?.targetUrl ?? '').contains('#immersiveTheme#') ||
+      (currentFrame?.subpagePath ?? '').toLowerCase().contains('player')
+    );
+    if (canPopStack && !isImmersiveSubpage) {
       return Column(
         children: [
           HomeNavigationStack(
@@ -291,7 +295,11 @@ class HomePortalView extends StatelessWidget {
       onRetry: onRetry,
       onSwitchRule: onSwitchRule,
     );
-    if (canPopStack) {
+    final isImmersiveSubpage = canPopStack && (
+      (currentFrame?.targetUrl ?? '').contains('#immersiveTheme#') ||
+      (currentFrame?.subpagePath ?? '').toLowerCase().contains('player')
+    );
+    if (canPopStack && !isImmersiveSubpage) {
       return Column(
         children: [
           HomeNavigationStack(
@@ -341,6 +349,11 @@ class HomePortalView extends StatelessWidget {
   }
 
   Widget? _buildEmbeddedWebviewIfMatch(List<RuleItem> items) {
+    final currentFrame = pageStack.isNotEmpty ? pageStack.last : null;
+    final isImmersiveSubpage = pageStack.length > 1 && (
+      (currentFrame?.targetUrl ?? '').contains('#immersiveTheme#') ||
+      (currentFrame?.subpagePath ?? '').toLowerCase().contains('player')
+    );
     final isSingleWebview = items.length == 1 && items.first.colType == ArticleColType.x5WebviewSingle;
     final hasContentItems = items.any((it) =>
         it.colType != ArticleColType.x5WebviewSingle &&
@@ -360,13 +373,19 @@ class HomePortalView extends StatelessWidget {
         ? items.first
         : items.cast<RuleItem?>().firstWhere((it) => it?.colType == ArticleColType.x5WebviewSingle,
             orElse: () => null);
+    final webUrl = (webItem?.url ?? '').trim();
+    final hasWebSource = webUrl.isNotEmpty ||
+        (webItem?.extra['html'] != null && webItem!.extra['html'].toString().trim().isNotEmpty) ||
+        (webItem?.extra['js'] != null && webItem!.extra['js'].toString().trim().isNotEmpty);
 
-    if ((isSingleWebview || isFloatWebview) && webItem != null && (webItem.url ?? '').trim().startsWith('http')) {
+    final isImmersivePage = isSingleWebview || isFloatWebview || isImmersiveSubpage;
+    if (isImmersivePage && webItem != null && hasWebSource) {
       return HikerEmbeddedWebview(
-        url: (webItem.url ?? '').trim(),
+        url: webUrl,
         ruleTitle: currentRule?.title ?? webItem.title,
         extra: webItem.extra,
         onMediaDetected: onPlayMedia,
+        onBack: onPopFrame,
       );
     }
     return null;

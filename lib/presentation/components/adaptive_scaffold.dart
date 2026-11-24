@@ -41,6 +41,8 @@ class AdaptiveScaffold extends StatelessWidget {
   final bool isScrolledOverHero;
   /// PC / TV 端启用统一顶栏导航（方案 A：取消左侧独立白柱，将全局导航收编至顶栏，100% 释放巨幕宽度）
   final bool useTopBarNavigation;
+  /// 是否显示底部/侧边导航栏（子页面或全屏沉浸播放器时可关闭）
+  final bool showNavigationBar;
 
   const AdaptiveScaffold({
     super.key,
@@ -64,6 +66,7 @@ class AdaptiveScaffold extends StatelessWidget {
     this.extendBodyBehindTitleBar = false,
     this.isScrolledOverHero = false,
     this.useTopBarNavigation = false,
+    this.showNavigationBar = true,
   });
 
   List<TitleBarNavItem> _toTitleBarNavItems() {
@@ -110,43 +113,45 @@ class AdaptiveScaffold extends StatelessWidget {
         drawer: drawer,
         body: body,
         floatingActionButton: floatingActionButton,
-        bottomNavigationBar: LayoutBuilder(
-          builder: (context, constraints) {
-            // 极端紧凑高度与软键盘挤压保护：若可用垂直高度极度受限，优雅降级，彻底杜绝 RenderFlex overflow
-            if (constraints.maxHeight < 50) {
-              return const SizedBox.shrink();
-            }
-            return SingleChildScrollView(
-              physics: const NeverScrollableScrollPhysics(),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Container(
-                    decoration: BoxDecoration(
-                      border: Border(
-                        top: BorderSide(
-                          color: Theme.of(context).dividerColor.withOpacity(0.08),
-                          width: 0.8,
+        bottomNavigationBar: showNavigationBar
+            ? LayoutBuilder(
+                builder: (context, constraints) {
+                  // 极端紧凑高度与软键盘挤压保护：若可用垂直高度极度受限，优雅降级，彻底杜绝 RenderFlex overflow
+                  if (constraints.maxHeight < 50) {
+                    return const SizedBox.shrink();
+                  }
+                  return SingleChildScrollView(
+                    physics: const NeverScrollableScrollPhysics(),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Container(
+                          decoration: BoxDecoration(
+                            border: Border(
+                              top: BorderSide(
+                                color: Theme.of(context).dividerColor.withOpacity(0.08),
+                                width: 0.8,
+                              ),
+                            ),
+                          ),
+                          child: NavigationBar(
+                            selectedIndex: currentIndex,
+                            onDestinationSelected: onNavigationChanged,
+                            destinations: destinations.map((item) {
+                              return NavigationDestination(
+                                icon: Icon(item.icon),
+                                selectedIcon: Icon(item.selectedIcon),
+                                label: item.label,
+                              );
+                            }).toList(),
+                          ),
                         ),
-                      ),
+                      ],
                     ),
-                    child: NavigationBar(
-                      selectedIndex: currentIndex,
-                      onDestinationSelected: onNavigationChanged,
-                      destinations: destinations.map((item) {
-                        return NavigationDestination(
-                          icon: Icon(item.icon),
-                          selectedIcon: Icon(item.selectedIcon),
-                          label: item.label,
-                        );
-                      }).toList(),
-                    ),
-                  ),
-                ],
-              ),
-            );
-          },
-        ),
+                  );
+                },
+              )
+            : null,
       );
     }
 

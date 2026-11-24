@@ -434,17 +434,27 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
     _isExecutingRule = true;
 
     final cacheKey = '${targetRule.id}_$activeCate';
+    final ruleFingerprint = targetRule.computeFingerprint();
 
-    // 1. SWR 零秒首帧直出
+    // 1. SWR 零秒首帧直出 (携带规则指纹，规则源码/版本变更时旧缓存自动失效)
     bool hasRenderedFromCache = false;
     if (!forceRefresh) {
-      final cachedRecord = await AppDatabase.instance.getRuleCache(cacheKey);
+      final cachedRecord = await AppDatabase.instance.getRuleCache(
+        cacheKey,
+        expectedFingerprint: ruleFingerprint,
+      );
       if (myEpoch != _executionEpoch || !mounted) return;
       if (cachedRecord != null && cachedRecord['items_json'] != null) {
         try {
           final rawList = jsonDecode(cachedRecord['items_json'] as String) as List;
           final cachedItems = rawList.map((e) => RuleItem.fromJson(Map<String, dynamic>.from(e))).toList();
-          final hasTransient = cachedItems.any((it) => it.title.contains('秒后继续') || it.url == 'toast://请认真阅读以上内容' || it.title.contains('规则执行异常'));
+          final hasTransient = cachedItems.any((it) =>
+              it.title.contains('秒后继续') ||
+              it.url == 'toast://请认真阅读以上内容' ||
+              it.title.contains('规则执行异常') ||
+              it.title == '暂无内容' ||
+              it.title.contains('Python 爬虫执行失败') ||
+              it.title.contains('运行异常'));
           // 污染缓存检测：若缓存内出现多个重复的 input 控件，说明此前被旧版本错误的触底加载追加污染，必须立即清除
           final duplicateInputs = cachedItems.where((it) => it.colType == ArticleColType.input).length > 1;
           if (hasTransient || duplicateInputs) {
@@ -614,9 +624,15 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
       });
       debugPrint('[HomePage][Epoch $myEpoch][${targetRule.title}] 规则执行成功完成，渲染 ${items.length} 个条目');
 
-      // 仅当条目为稳定内容且非空时存入 L1 缓存表供下次 0ms 瞬间直出
+      // 仅当条目为稳定内容且非空时存入 L1 缓存表供下次 0ms 瞬间直出 (附带规则内容指纹)
       final currentSnapshot = _pageStack.isNotEmpty ? _pageStack.first.items : items;
-      final isTransientNotice = currentSnapshot.any((it) => it.title.contains('秒后继续') || it.url == 'toast://请认真阅读以上内容' || it.title.contains('规则执行异常'));
+      final isTransientNotice = currentSnapshot.any((it) =>
+          it.title.contains('秒后继续') ||
+          it.url == 'toast://请认真阅读以上内容' ||
+          it.title.contains('规则执行异常') ||
+          it.title == '暂无内容' ||
+          it.title.contains('Python 爬虫执行失败') ||
+          it.title.contains('运行异常'));
       if (currentSnapshot.isNotEmpty && !isTransientNotice) {
         final itemsJson = jsonEncode(currentSnapshot.map((e) => e.toJson()).toList());
         unawaited(() async {
@@ -625,6 +641,7 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
               cacheKey,
               targetRule.title,
               itemsJson,
+              fingerprint: ruleFingerprint,
             );
           } catch (cacheErr) {
             debugPrint('[HomePage] 写入 L1 缓存异常 (静默降级，不阻断主链路): $cacheErr');
@@ -644,6 +661,24 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
           _isLoading = false;
           _isRefreshing = false;
         });
+      } else if (hasRenderedFromCache && mounted && myEpoch == _executionEpoch) {
+        setState(() {
+          _isLoading = false;
+          _isRefreshing = false;
+        });
+        debugPrint('[HomePage][${targetRule.title}] SWR 后台异步更新异常: $e');
+        try {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text('后台更新未完成 ($e)，当前展示本地快照'),
+              duration: const Duration(seconds: 3),
+              action: SnackBarAction(
+                label: '重试',
+                onPressed: () => _executeCurrentRule(forceRefresh: true),
+              ),
+            ),
+          );
+        } catch (_) {}
       }
     } finally {
       _isExecutingRule = false;
@@ -1824,6 +1859,12 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
     ];
 
     final canPopStack = _pageStack.length > 1;
+    final currentFrame = _pageStack.isNotEmpty ? _pageStack.last : null;
+    final isImmersiveSubpage = canPopStack && (
+      (currentFrame?.targetUrl ?? '').contains('#immersiveTheme#') ||
+      (currentFrame?.subpagePath ?? '').toLowerCase().contains('player') ||
+      (currentFrame?.items.length == 1 && currentFrame!.items.first.colType == ArticleColType.x5WebviewSingle)
+    );
     final isPureHome = _currentNavIndex == 0 && !canPopStack;
     final currentHomeItems = _pageStack.isNotEmpty ? _pageStack.last.items : const <RuleItem>[];
     final hasPureHomeImmersiveHero = isPureHome &&
@@ -1848,7 +1889,7 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
         break;
       case 0:
       default:
-        bodyWidget = _buildResponsiveViewport(allowTopBleed: hasPureHomeImmersiveHero);
+        bodyWidget = _buildResponsiveViewport(allowTopBleed: hasPureHomeImmersiveHero || isImmersiveSubpage);
         break;
     }
 
@@ -1945,13 +1986,14 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
       },
       child: AdaptiveScaffold(
         currentIndex: _currentNavIndex,
-        showTitleBar: isPureHome,
-        showSearch: isPureHome,
-        showMenuButton: isPureHome,
+        showTitleBar: isPureHome && !isImmersiveSubpage,
+        showSearch: isPureHome && !isImmersiveSubpage,
+        showMenuButton: isPureHome && !isImmersiveSubpage,
+        showNavigationBar: !isImmersiveSubpage,
         useTopBarNavigation: true,
-        extendBodyBehindTitleBar: hasPureHomeImmersiveHero,
+        extendBodyBehindTitleBar: hasPureHomeImmersiveHero || isImmersiveSubpage,
         isScrolledOverHero: _scrolledPastHero,
-        title: isPureHome ? null : currentTitle,
+        title: (isPureHome || isImmersiveSubpage) ? null : currentTitle,
         onBackTap: (_currentNavIndex == 0 && canPopStack) ? _popFrame : null,
         onNavigationChanged: (idx) {
           setState(() => _currentNavIndex = idx);
@@ -2197,6 +2239,12 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
     final isRootHome = !canPopStack && (currentFrame == null || currentFrame.entry == 'home');
     final hideRuleSearch = AppSettings.instance.hideRuleSearchInput;
 
+    final isImmersiveSubpage = canPopStack && (
+      (currentFrame?.targetUrl ?? '').contains('#immersiveTheme#') ||
+      (currentFrame?.subpagePath ?? '').toLowerCase().contains('player') ||
+      (currentItems.length == 1 && currentItems.first.colType == ArticleColType.x5WebviewSingle)
+    );
+
     final displayItems = RuleItemFilter.filterDisplayItems(
       items: currentItems,
       isRootHome: isRootHome,
@@ -2213,7 +2261,7 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
 
     // 核心守卫 1: 当条目为空且处于加载中，全程维持 SpinKit 加载动画，绝不闪现空占位！
     if (displayItems.isEmpty && effectiveLoading) {
-      if (canPopStack) {
+      if (canPopStack && !isImmersiveSubpage) {
         return Column(
           children: [
             _buildStackNavHeader(currentFrame: currentFrame, theme: theme, isDark: isDark),
@@ -2235,7 +2283,7 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
 
     // 核心守卫 2: 当条目为空且存在明确错误时，展示错误重试卡片
     if (displayItems.isEmpty && frameError != null) {
-      if (canPopStack) {
+      if (canPopStack && !isImmersiveSubpage) {
         return Column(
           children: [
             _buildStackNavHeader(currentFrame: currentFrame, theme: theme, isDark: isDark),
@@ -2248,7 +2296,7 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
 
     // 核心守卫 3: 只有当加载完全就绪且确认无任何数据时，才进入空状态占位
     if (displayItems.isEmpty && !effectiveLoading) {
-      if (canPopStack) {
+      if (canPopStack && !isImmersiveSubpage) {
         return Column(
           children: [
             _buildStackNavHeader(currentFrame: currentFrame, theme: theme, isDark: isDark),
@@ -2278,13 +2326,25 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
     final webItem = isSingleWebview
         ? displayItems.first
         : displayItems.cast<RuleItem?>().firstWhere((it) => it?.colType == ArticleColType.x5WebviewSingle, orElse: () => null);
-    if ((isSingleWebview || isFloatWebview) && webItem != null && (webItem.url ?? '').trim().startsWith('http')) {
+    final webUrl = (webItem?.url ?? '').trim();
+    final hasWebSource = webUrl.isNotEmpty ||
+        (webItem?.extra['html'] != null && webItem!.extra['html'].toString().trim().isNotEmpty) ||
+        (webItem?.extra['js'] != null && webItem!.extra['js'].toString().trim().isNotEmpty);
+    final isImmersivePage = isSingleWebview || isFloatWebview || isImmersiveSubpage;
+    if (isImmersivePage && webItem != null && hasWebSource) {
       return HikerEmbeddedWebview(
-        url: (webItem.url ?? '').trim(),
+        url: webUrl,
         ruleTitle: _currentRule?.title ?? webItem.title,
         extra: webItem.extra,
         onMediaDetected: (streamUrl) {
           _handlePlayMedia(streamUrl, _currentRule?.title ?? webItem.title);
+        },
+        onBack: () {
+          if (_pageStack.length > 1) {
+            _popFrame();
+          } else {
+            Navigator.of(context).maybePop();
+          }
         },
       );
     }
@@ -2315,8 +2375,8 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
 
     return Column(
       children: [
-        // 沉浸式页内返回按钮（全端统一替代顶栏面包屑与冗余操作区）
-        if (canPopStack)
+        // 沉浸式页内返回按钮（全端统一替代顶栏面包屑与冗余操作区，沉浸式子页面自闭环绝不插入挤压）
+        if (canPopStack && !isImmersiveSubpage)
           _buildStackNavHeader(currentFrame: currentFrame, theme: theme, isDark: isDark),
 
         // 安全风控过盾与人机验证智能横幅
@@ -2392,7 +2452,7 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
                               child: Center(
                                 child: ConstrainedBox(
                                   constraints: BoxConstraints(
-                                    maxWidth: isTv ? 1680 : double.infinity,
+                                    maxWidth: isTv ? 1680 : (isExpanded ? 1180 : double.infinity),
                                   ),
                                   child: LayoutBuilder(
                                     builder: (ctx, constraints) {

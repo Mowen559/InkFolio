@@ -180,9 +180,13 @@ class AppDatabase {
               cache_key TEXT PRIMARY KEY,
               rule_title TEXT NOT NULL,
               items_json TEXT NOT NULL,
-              updated_at INTEGER NOT NULL
+              updated_at INTEGER NOT NULL,
+              fingerprint TEXT
             )
           ''');
+          try {
+            await db.execute('ALTER TABLE hk_rule_cache ADD COLUMN fingerprint TEXT;');
+          } catch (_) {}
           await db.execute('''
             CREATE TABLE IF NOT EXISTS hk_search_history (
               keyword TEXT PRIMARY KEY,
@@ -418,7 +422,8 @@ class AppDatabase {
         cache_key TEXT PRIMARY KEY,
         rule_title TEXT NOT NULL,
         items_json TEXT NOT NULL,
-        updated_at INTEGER NOT NULL
+        updated_at INTEGER NOT NULL,
+        fingerprint TEXT
       )
     ''');
 
@@ -614,6 +619,8 @@ class AppDatabase {
     if (rule.pages != null && rule.pages!.isNotEmpty && (rule.title.contains('模板') || rule.title.contains('聚阅') || rule.group == '元模板' || rule.type == 'tool')) {
       BuiltinMetaTemplateRegistry.instance.registerTemplate(rule);
     }
+    unawaited(clearRuleCache(rule.id));
+    unawaited(clearRuleCache(rule.title));
     return runWithDb((db) async {
       if (_cachedRuleColumns == null || _cachedRuleColumns!.isEmpty) {
         await _ensureTableColumns(db);
@@ -719,6 +726,8 @@ class AppDatabase {
             conflictAlgorithm: ConflictAlgorithm.replace,
           );
         } catch (_) {}
+        unawaited(clearRuleCache(actualId));
+        if (title.isNotEmpty) unawaited(clearRuleCache(title));
         onUserDataChanged?.call();
       }
       return count;
@@ -974,8 +983,9 @@ class AppDatabase {
     });
   }
 
-  /// 别名兼容：deleteVar
+  /// 别名兼容：deleteVar 与 clearMyVar
   Future<void> deleteVar(String key) => clearVar(key);
+  Future<void> clearMyVar(String key) => clearVar(key);
 
   /// 获取特定小程序规则的持久化 config 配置字典
   Future<Map<String, dynamic>> getRuleConfig(String ruleTitle) async {
@@ -1808,22 +1818,25 @@ class AppDatabase {
   // --- 6. 瑙勫垯 SWR 闆剁棣栧抚楂橀€熺紦瀛?---
   // ==========================================
 
-  /// 淇濆瓨瑙勫垯鎵ц缁撴灉蹇収 (鐢ㄤ簬 SWR 闆剁棣栧抚鐩村嚭)
+  /// 保存规则执行结果快照 (用于 SWR 零秒首帧直出，并持久化规则指纹用于变动失效检测)
   Future<void> saveRuleCache(
     String cacheKey,
     String ruleTitle,
-    String itemsJson,
-  ) async {
+    String itemsJson, {
+    String? fingerprint,
+  }) async {
     return runWithDb((db) async {
+      final values = <String, dynamic>{
+        'cache_key': cacheKey,
+        'rule_title': ruleTitle,
+        'items_json': itemsJson,
+        'updated_at': DateTime.now().millisecondsSinceEpoch,
+        'fingerprint': fingerprint ?? '',
+      };
       try {
         await db.insert(
           'hk_rule_cache',
-          {
-            'cache_key': cacheKey,
-            'rule_title': ruleTitle,
-            'items_json': itemsJson,
-            'updated_at': DateTime.now().millisecondsSinceEpoch,
-          },
+          values,
           conflictAlgorithm: ConflictAlgorithm.replace,
         );
       } catch (e) {
@@ -1835,17 +1848,16 @@ class AppDatabase {
               cache_key TEXT PRIMARY KEY,
               rule_title TEXT NOT NULL,
               items_json TEXT NOT NULL,
-              updated_at INTEGER NOT NULL
+              updated_at INTEGER NOT NULL,
+              fingerprint TEXT
             )
           ''');
+          try {
+            await db.execute('ALTER TABLE hk_rule_cache ADD COLUMN fingerprint TEXT;');
+          } catch (_) {}
           await db.insert(
             'hk_rule_cache',
-            {
-              'cache_key': cacheKey,
-              'rule_title': ruleTitle,
-              'items_json': itemsJson,
-              'updated_at': DateTime.now().millisecondsSinceEpoch,
-            },
+            values,
             conflictAlgorithm: ConflictAlgorithm.replace,
           );
         } catch (_) {}
@@ -1853,8 +1865,12 @@ class AppDatabase {
     });
   }
 
-  /// 鑾峰彇瑙勫垯鎵ц缁撴灉蹇収
-  Future<Map<String, dynamic>?> getRuleCache(String cacheKey) async {
+  /// 获取规则执行结果快照 (内置指纹变动比对与 TTL 4小时自动失效)
+  Future<Map<String, dynamic>?> getRuleCache(
+    String cacheKey, {
+    String? expectedFingerprint,
+    Duration maxAge = const Duration(hours: 4),
+  }) async {
     return runWithDb((db) async {
       final res = await db.query(
         'hk_rule_cache',
@@ -1862,18 +1878,39 @@ class AppDatabase {
         whereArgs: [cacheKey],
         limit: 1,
       );
-      if (res.isNotEmpty) return res.first;
-      return null;
+      if (res.isEmpty) return null;
+      final record = res.first;
+      final updatedAt = record['updated_at'] as int? ?? 0;
+      final age = DateTime.now().millisecondsSinceEpoch - updatedAt;
+
+      // 1. TTL 过期检测 (默认超过 4 小时判定失效)
+      if (age > maxAge.inMilliseconds) {
+        debugPrint('[AppDatabase] 规则快照已超过保质期 ($age ms)，自动失效');
+        unawaited(clearRuleCache(cacheKey));
+        return null;
+      }
+
+      // 2. 指纹变动检测 (规则源码/版本发生变化，旧缓存立即物理作废)
+      if (expectedFingerprint != null && expectedFingerprint.isNotEmpty) {
+        final cachedFp = record['fingerprint']?.toString();
+        if (cachedFp != null && cachedFp.isNotEmpty && cachedFp != expectedFingerprint) {
+          debugPrint('[AppDatabase] 规则指纹已变更 ($cachedFp -> $expectedFingerprint)，旧缓存立即失效');
+          unawaited(clearRuleCache(cacheKey));
+          return null;
+        }
+      }
+
+      return record;
     });
   }
 
-  /// 清除指定规则的快照缓存
-  Future<void> clearRuleCache(String ruleTitle) async {
+  /// 清除指定规则或键名的快照缓存 (支持 cacheKey、ruleTitle 或 ruleId 前缀全量模糊抹除)
+  Future<void> clearRuleCache(String keyOrTitleOrRuleId) async {
     return runWithDb((db) async {
       await db.delete(
         'hk_rule_cache',
-        where: 'rule_title = ?',
-        whereArgs: [ruleTitle],
+        where: 'cache_key = ? OR rule_title = ? OR cache_key LIKE ?',
+        whereArgs: [keyOrTitleOrRuleId, keyOrTitleOrRuleId, '$keyOrTitleOrRuleId%'],
       );
     });
   }

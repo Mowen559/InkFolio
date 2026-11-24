@@ -53,7 +53,20 @@ class HomeRuleStateManager {
   HikerRule? get currentRule => currentRuleProvider();
 
   void dispose() {
+    final rule = currentRule;
+    if (rule != null) {
+      _purgeTransientSearchState(rule.title);
+    }
     jsEngine?.dispose();
+  }
+
+  /// 消除瞬态搜索关键词残留，确保进入首页或切换规则时不自动触发旧搜索
+  Future<void> _purgeTransientSearchState(String ruleTitle) async {
+    const transientKeys = ['s', 'refs', 'sou', 'searchTerms', 'keyword', 'word'];
+    for (final k in transientKeys) {
+      await AppDatabase.instance.clearVar('$ruleTitle@$k');
+      await AppDatabase.instance.clearVar(k);
+    }
   }
 
   /// 判断当前规则是否具备外壳自动分页能力
@@ -176,12 +189,21 @@ class HomeRuleStateManager {
     final int myEpoch = ++executionEpoch;
     isExecutingRule = true;
 
-    final cacheKey = '${targetRule.id}_$activeCate';
+    // 前置清除瞬态搜索状态，确保重进首页或刷新时绝不残留旧搜索关键词
+    await _purgeTransientSearchState(targetRule.title);
 
-    // 3. SWR 零秒首帧直出
+    final cacheKey = '${targetRule.id}_$activeCate';
+    final ruleFingerprint = targetRule.computeFingerprint();
+
+    // 3. SWR 零秒首帧直出 (附带指纹比对)
     bool hasRenderedFromCache = false;
     if (!forceRefresh) {
-      hasRenderedFromCache = await _tryRenderFromCache(cacheKey, myEpoch, activeCate);
+      hasRenderedFromCache = await _tryRenderFromCache(
+        cacheKey,
+        myEpoch,
+        activeCate,
+        expectedFingerprint: ruleFingerprint,
+      );
     }
     if (myEpoch != executionEpoch) return;
 
@@ -290,16 +312,37 @@ class HomeRuleStateManager {
     };
   }
 
-  Future<bool> _tryRenderFromCache(String cacheKey, int myEpoch, String activeCate) async {
-    final cachedRecord = await AppDatabase.instance.getRuleCache(cacheKey);
+  Future<bool> _tryRenderFromCache(
+    String cacheKey,
+    int myEpoch,
+    String activeCate, {
+    String? expectedFingerprint,
+  }) async {
+    final cachedRecord = await AppDatabase.instance.getRuleCache(
+      cacheKey,
+      expectedFingerprint: expectedFingerprint,
+    );
     if (myEpoch != executionEpoch) return false;
     if (cachedRecord != null && cachedRecord['items_json'] != null) {
       try {
         final rawList = jsonDecode(cachedRecord['items_json'] as String) as List;
         final cachedItems = rawList.map((e) => RuleItem.fromJson(Map<String, dynamic>.from(e))).toList();
-        final hasTransient = cachedItems.any((it) => it.title.contains('秒后继续') || it.url == 'toast://请认真阅读以上内容');
+        final hasTransient = cachedItems.any((it) =>
+            it.title.contains('秒后继续') ||
+            it.url == 'toast://请认真阅读以上内容' ||
+            it.title.contains('规则执行异常') ||
+            it.title == '暂无内容' ||
+            it.title.contains('Python 爬虫执行失败') ||
+            it.title.contains('运行异常'));
         final duplicateInputs = cachedItems.where((it) => it.colType == ArticleColType.input).length > 1;
-        if (hasTransient || duplicateInputs) {
+        // 隔离搜索态缓存：若快照包含动态搜索中状态、搜索分页或搜索结果特征，禁止直出为首页
+        final isSearchSnapshot = cachedItems.any((it) =>
+            (it.title.contains('加载第') && it.title.contains('页中，进度：')) ||
+            (it.url ?? '').contains('ypj-page') ||
+            it.title.contains('搜索历史') ||
+            it.title.contains('条相关影片') ||
+            it.title.contains('相关结果'));
+        if (hasTransient || duplicateInputs || isSearchSnapshot) {
           await AppDatabase.instance.clearRuleCache(cacheKey);
         } else if (cachedItems.isNotEmpty) {
           setState(() {
@@ -363,11 +406,22 @@ class HomeRuleStateManager {
 
   void _saveValidCache(HikerRule targetRule, String cacheKey, List<RuleItem> items) async {
     final currentSnapshot = pageStack.isNotEmpty ? pageStack.first.items : items;
-    final isTransient = currentSnapshot.any((it) => it.title.contains('秒后继续') || it.url == 'toast://请认真阅读以上内容');
+    final isTransient = currentSnapshot.any((it) =>
+        it.title.contains('秒后继续') ||
+        it.url == 'toast://请认真阅读以上内容' ||
+        it.title == '暂无内容' ||
+        it.title.contains('规则执行异常') ||
+        it.title.contains('Python 爬虫执行失败') ||
+        it.title.contains('运行异常'));
     if (currentSnapshot.isNotEmpty && !isTransient) {
       final itemsJson = jsonEncode(currentSnapshot.map((e) => e.toJson()).toList());
       try {
-        await AppDatabase.instance.saveRuleCache(cacheKey, targetRule.title, itemsJson);
+        await AppDatabase.instance.saveRuleCache(
+          cacheKey,
+          targetRule.title,
+          itemsJson,
+          fingerprint: targetRule.computeFingerprint(),
+        );
       } catch (e) {
         debugPrint('[HomeRuleStateManager] 写入 L1 缓存降级: $e');
       }

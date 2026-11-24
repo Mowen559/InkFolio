@@ -1175,8 +1175,10 @@ class _DetailPageState extends State<DetailPage> {
               orElse: () => widget.item,
             ));
       final targetWebUrl = (webItem.url ?? _cleanTargetUrl).trim();
-      if (targetWebUrl.startsWith('http://') ||
-          targetWebUrl.startsWith('https://')) {
+      final hasWebSource = targetWebUrl.isNotEmpty ||
+          (webItem.extra['html'] != null && webItem.extra['html'].toString().trim().isNotEmpty) ||
+          (webItem.extra['js'] != null && webItem.extra['js'].toString().trim().isNotEmpty);
+      if (hasWebSource) {
         return HikerEmbeddedWebview(
           url: targetWebUrl,
           ruleTitle: _pageTitle ?? widget.item.title,
@@ -1185,6 +1187,7 @@ class _DetailPageState extends State<DetailPage> {
             streamUrl,
             _pageTitle ?? widget.item.title,
           ),
+          onBack: () => Navigator.of(context).maybePop(),
         );
       }
     }

@@ -195,6 +195,11 @@ class HomeMediaHandler {
   }
 
   void _navigateToPlayer(RuleItem item, String url, String title, HikerRule rule) {
+    if (HikerMediaRouter.prefersAudio(rule)) {
+      handlePlayMedia(url, title);
+      return;
+    }
+
     final topFrame = pageStack.isNotEmpty ? pageStack.last : null;
     final isDetailFrame = topFrame?.entry == 'detail';
     final seriesTitle = isDetailFrame ? (topFrame?.pageTitle ?? '') : '';

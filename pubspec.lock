@@ -2,13 +2,13 @@
 # See https://dart.dev/tools/pub/glossary#lockfile
 packages:
   archive:
-    dependency: transitive
+    dependency: "direct main"
     description:
       name: archive
-      sha256: de5ac590b8155e4e676088d714bd41ea620449a6adc0f7950c5073874b287ddb
+      sha256: cb6a278ef2dbb298455e1a713bda08524a175630ec643a242c399c932a0a1f7d
       url: "https://pub.flutter-io.cn"
     source: hosted
-    version: "4.6.0"
+    version: "3.6.1"
   args:
     dependency: transitive
     description:
@@ -376,6 +376,14 @@ packages:
     description: flutter
     source: sdk
     version: "0.0.0"
+  glob:
+    dependency: transitive
+    description:
+      name: glob
+      sha256: "218aeb56050c714f62a3182775320dfa04602b55074873e24e31bbd39bda96fb"
+      url: "https://pub.flutter-io.cn"
+    source: hosted
+    version: "2.2.0"
   html:
     dependency: "direct main"
     description:
@@ -404,10 +412,10 @@ packages:
     dependency: transitive
     description:
       name: image
-      sha256: "89ed75b2f8231fe676808c5564f9590d728024ded7ac782a7ed8474f1c95b72a"
+      sha256: f31d52537dc417fdcde36088fdf11d191026fd5e4fae742491ebd40e5a8bea7d
       url: "https://pub.flutter-io.cn"
     source: hosted
-    version: "4.12.0"
+    version: "4.3.0"
   js:
     dependency: transitive
     description:
@@ -640,14 +648,6 @@ packages:
       url: "https://pub.flutter-io.cn"
     source: hosted
     version: "3.9.1"
-  posix:
-    dependency: transitive
-    description:
-      name: posix
-      sha256: "613646d076944f3acc125830af935b48d4b8a57a388691547bbfd25b434f4d63"
-      url: "https://pub.flutter-io.cn"
-    source: hosted
-    version: "6.5.4"
   provider:
     dependency: "direct main"
     description:
@@ -696,6 +696,62 @@ packages:
       url: "https://pub.flutter-io.cn"
     source: hosted
     version: "2.1.2"
+  serious_python:
+    dependency: "direct main"
+    description:
+      name: serious_python
+      sha256: c0aa5966b362a2e83a4180079fe1f5390d617680fba484cd6b867e2753d6bfce
+      url: "https://pub.flutter-io.cn"
+    source: hosted
+    version: "0.9.4"
+  serious_python_android:
+    dependency: transitive
+    description:
+      name: serious_python_android
+      sha256: "030134cf6b1435943a2a95aa06a1238c2141acf4536077357753dc9a903fc8e0"
+      url: "https://pub.flutter-io.cn"
+    source: hosted
+    version: "0.9.4"
+  serious_python_darwin:
+    dependency: transitive
+    description:
+      name: serious_python_darwin
+      sha256: c72b86c4a3a5fb4bbe92a26fc3f7fd1ee98fb5da984d57791182e0a65c17af75
+      url: "https://pub.flutter-io.cn"
+    source: hosted
+    version: "0.9.4"
+  serious_python_linux:
+    dependency: transitive
+    description:
+      name: serious_python_linux
+      sha256: "3a1a81911d88c064707c24c5438fef7930de5de8534766caf30ed1174566ebf8"
+      url: "https://pub.flutter-io.cn"
+    source: hosted
+    version: "0.9.4"
+  serious_python_platform_interface:
+    dependency: transitive
+    description:
+      name: serious_python_platform_interface
+      sha256: "0768690382b7a8bd3b04cbb1f36c942a96101867a01bc826bbc7d76e01c844c7"
+      url: "https://pub.flutter-io.cn"
+    source: hosted
+    version: "0.9.4"
+  serious_python_windows:
+    dependency: transitive
+    description:
+      name: serious_python_windows
+      sha256: "0b2721365e034201fdb96a5a337695527e299a8f19b72d287c8f193e9c610d49"
+      url: "https://pub.flutter-io.cn"
+    source: hosted
+    version: "0.9.4"
+  shelf:
+    dependency: transitive
+    description:
+      name: shelf
+      sha256: ad29c505aee705f41a4d8963641f91ac4cee3c8fad5947e033390a7bd8180fa4
+      url: "https://pub.flutter-io.cn"
+    source: hosted
+    version: "1.4.1"
   sky_engine:
     dependency: transitive
     description: flutter
@@ -821,6 +877,14 @@ packages:
       url: "https://pub.flutter-io.cn"
     source: hosted
     version: "0.7.2"
+  toml:
+    dependency: transitive
+    description:
+      name: toml
+      sha256: "9968de24e45b632bf1a654fe1ac7b6fe5261c349243df83fd262397799c45a2d"
+      url: "https://pub.flutter-io.cn"
+    source: hosted
+    version: "0.15.0"
   typed_data:
     dependency: transitive
     description:

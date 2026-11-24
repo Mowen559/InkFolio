@@ -1,0 +1,5 @@
+schema: 1.0.0
+goal: 提供 Chaquopy 全端虚拟化垫片支持旧版 Python 小程序
+affected_areas:
+  - engine/chaquopy-virtualization
+  - engine/hiker-sandbox

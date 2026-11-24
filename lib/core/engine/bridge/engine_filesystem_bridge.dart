@@ -1,5 +1,6 @@
 import 'dart:io';
 import 'package:flutter_js/flutter_js.dart';
+import 'package:path/path.dart' as p;
 import '../../player/hiker_web_proxy_service.dart';
 import 'js_code_sanitizer.dart';
 
@@ -27,6 +28,16 @@ class EngineFileSystemBridge {
   static File? resolveHikerFile(String rawPath, {String? ruleFilesDirectory}) {
     var rel = rawPath.trim();
     if (rel.isEmpty) return null;
+    try {
+      rel = Uri.decodeFull(rel);
+    } catch (_) {}
+    if (Platform.isWindows && RegExp(r'^/[a-zA-Z]:').hasMatch(rel)) {
+      rel = rel.substring(1);
+    }
+    try {
+      final direct = File(rel);
+      if (direct.existsSync() || Directory(rel).existsSync()) return direct;
+    } catch (_) {}
     if (rel.startsWith('hiker://files/')) {
       rel = rel.substring('hiker://files/'.length);
     } else if (rel.startsWith('file://')) {
@@ -50,13 +61,38 @@ class EngineFileSystemBridge {
 
   /// 带旧临时目录兼容回读的文件解析（仅用于只读查询，确保老版本升级零丢文件）
   static File? resolveReadableHikerFile(String rawPath, {String? ruleFilesDirectory}) {
-    final primary = resolveHikerFile(rawPath, ruleFilesDirectory: ruleFilesDirectory);
-    if (primary != null && primary.existsSync()) return primary;
+    var sanitized = rawPath.trim();
+    try {
+      sanitized = Uri.decodeFull(sanitized);
+    } catch (_) {}
+    if (Platform.isWindows && RegExp(r'^/[a-zA-Z]:').hasMatch(sanitized)) {
+      sanitized = sanitized.substring(1);
+    }
+    try {
+      final direct = File(sanitized);
+      if (direct.existsSync() || Directory(sanitized).existsSync()) return direct;
+    } catch (_) {}
+    final primary = resolveHikerFile(sanitized, ruleFilesDirectory: ruleFilesDirectory);
+    if (primary != null) {
+      try {
+        if (primary.existsSync() || Directory(primary.path).existsSync()) return primary;
+      } catch (_) {}
+    }
     if (ruleFilesDirectory == null && _persistentRootDirectory != null) {
       final legacy = resolveHikerFile(rawPath, ruleFilesDirectory: _legacyTempRootDirectory);
-      if (legacy != null && legacy.existsSync()) return legacy;
+      if (legacy != null) {
+        try {
+          if (legacy.existsSync() || Directory(legacy.path).existsSync()) return legacy;
+        } catch (_) {}
+      }
     }
     return primary;
+  }
+
+  /// 将虚拟路径 (hiker://files/... 或 file://...) 解析为操作系统物理绝对路径
+  static String resolveAbsolutePath(String rawPath, {String? ruleFilesDirectory}) {
+    final file = resolveReadableHikerFile(rawPath, ruleFilesDirectory: ruleFilesDirectory);
+    return file?.path ?? rawPath;
   }
 
   /// 注册文件系统 Native 通道
@@ -97,8 +133,13 @@ class EngineFileSystemBridge {
 
     jsRuntime.onMessage('__native_fileExist', (dynamic args) {
       if (isDisposed()) return false;
-      final target = resolveReadableHikerFile(args?.toString() ?? '', ruleFilesDirectory: ruleFilesDirectory);
-      return target != null && target.existsSync();
+      try {
+        final target = resolveReadableHikerFile(args?.toString() ?? '', ruleFilesDirectory: ruleFilesDirectory);
+        if (target == null) return false;
+        return target.existsSync() || Directory(target.path).existsSync();
+      } catch (_) {
+        return false;
+      }
     });
 
     jsRuntime.onMessage('__native_deleteFile', (dynamic args) {
@@ -136,6 +177,71 @@ class EngineFileSystemBridge {
         return HikerWebProxyService.copyFilesSafe(src.path, dst.path);
       } catch (_) {
         return false;
+      }
+    });
+
+    jsRuntime.onMessage('__native_listDir', (dynamic args) {
+      if (isDisposed()) return <dynamic>[];
+      try {
+        var rawPath = args?.toString().trim() ?? '';
+        if (rawPath.isEmpty) return <dynamic>[];
+        try {
+          rawPath = Uri.decodeFull(rawPath);
+        } catch (_) {}
+        if (Platform.isWindows && RegExp(r'^/[a-zA-Z]:').hasMatch(rawPath)) {
+          rawPath = rawPath.substring(1);
+        }
+
+        // 桌面仿真器环境自愈：如果传入了 Android 虚拟存储路径 /storage/emulated/0
+        if (Platform.isWindows || Platform.isMacOS || Platform.isLinux) {
+          if (rawPath.startsWith('/storage/emulated/0')) {
+            final home = Platform.environment['USERPROFILE'] ?? Platform.environment['HOME'] ?? '';
+            rawPath = rawPath.replaceFirst('/storage/emulated/0', home);
+          }
+        }
+
+        Directory? dir;
+        final directDir = Directory(rawPath);
+        if (directDir.existsSync()) {
+          dir = directDir;
+        } else {
+          final resolved = resolveReadableHikerFile(rawPath, ruleFilesDirectory: ruleFilesDirectory);
+          if (resolved != null && Directory(resolved.path).existsSync()) {
+            dir = Directory(resolved.path);
+          }
+        }
+
+        if (dir == null || !dir.existsSync()) {
+          return <dynamic>[];
+        }
+
+        final list = <Map<String, dynamic>>[];
+        final entities = dir.listSync(followLinks: false);
+        for (final entity in entities) {
+          final isD = entity is Directory;
+          final isF = entity is File;
+          final name = p.basename(entity.path);
+          int size = 0;
+          int mtime = 0;
+          if (isF) {
+            try {
+              final stat = entity.statSync();
+              size = stat.size;
+              mtime = stat.modified.millisecondsSinceEpoch;
+            } catch (_) {}
+          }
+          list.add({
+            'name': name,
+            'path': entity.path,
+            'isDirectory': isD,
+            'isFile': isF,
+            'size': size,
+            'mtime': mtime,
+          });
+        }
+        return list;
+      } catch (_) {
+        return <dynamic>[];
       }
     });
   }

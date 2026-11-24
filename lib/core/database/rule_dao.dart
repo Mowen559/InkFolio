@@ -295,18 +295,21 @@ class RuleDao {
   Future<void> saveRuleCache(
     String cacheKey,
     String ruleTitle,
-    String itemsJson,
-  ) async {
+    String itemsJson, {
+    String? fingerprint,
+  }) async {
+    final values = <String, dynamic>{
+      'cache_key': cacheKey,
+      'rule_title': ruleTitle,
+      'items_json': itemsJson,
+      'updated_at': DateTime.now().millisecondsSinceEpoch,
+      'fingerprint': fingerprint ?? '',
+    };
     try {
       final db = await _getDb();
       await db.insert(
         'hk_rule_cache',
-        {
-          'cache_key': cacheKey,
-          'rule_title': ruleTitle,
-          'items_json': itemsJson,
-          'updated_at': DateTime.now().millisecondsSinceEpoch,
-        },
+        values,
         conflictAlgorithm: ConflictAlgorithm.replace,
       );
     } catch (_) {
@@ -317,24 +320,27 @@ class RuleDao {
             cache_key TEXT PRIMARY KEY,
             rule_title TEXT NOT NULL,
             items_json TEXT NOT NULL,
-            updated_at INTEGER NOT NULL
+            updated_at INTEGER NOT NULL,
+            fingerprint TEXT
           )
         ''');
+        try {
+          await db.execute('ALTER TABLE hk_rule_cache ADD COLUMN fingerprint TEXT;');
+        } catch (_) {}
         await db.insert(
           'hk_rule_cache',
-          {
-            'cache_key': cacheKey,
-            'rule_title': ruleTitle,
-            'items_json': itemsJson,
-            'updated_at': DateTime.now().millisecondsSinceEpoch,
-          },
+          values,
           conflictAlgorithm: ConflictAlgorithm.replace,
         );
       } catch (_) {}
     }
   }
 
-  Future<Map<String, dynamic>?> getRuleCache(String cacheKey) async {
+  Future<Map<String, dynamic>?> getRuleCache(
+    String cacheKey, {
+    String? expectedFingerprint,
+    Duration maxAge = const Duration(hours: 4),
+  }) async {
     final db = await _getDb();
     final res = await db.query(
       'hk_rule_cache',
@@ -342,16 +348,33 @@ class RuleDao {
       whereArgs: [cacheKey],
       limit: 1,
     );
-    if (res.isNotEmpty) return res.first;
-    return null;
+    if (res.isEmpty) return null;
+    final record = res.first;
+    final updatedAt = record['updated_at'] as int? ?? 0;
+    final age = DateTime.now().millisecondsSinceEpoch - updatedAt;
+
+    if (age > maxAge.inMilliseconds) {
+      unawaited(clearRuleCache(cacheKey));
+      return null;
+    }
+
+    if (expectedFingerprint != null && expectedFingerprint.isNotEmpty) {
+      final cachedFp = record['fingerprint']?.toString();
+      if (cachedFp != null && cachedFp.isNotEmpty && cachedFp != expectedFingerprint) {
+        unawaited(clearRuleCache(cacheKey));
+        return null;
+      }
+    }
+
+    return record;
   }
 
-  Future<void> clearRuleCache(String ruleTitle) async {
+  Future<void> clearRuleCache(String keyOrTitleOrRuleId) async {
     final db = await _getDb();
     await db.delete(
       'hk_rule_cache',
-      where: 'rule_title = ?',
-      whereArgs: [ruleTitle],
+      where: 'cache_key = ? OR rule_title = ? OR cache_key LIKE ?',
+      whereArgs: [keyOrTitleOrRuleId, keyOrTitleOrRuleId, '$keyOrTitleOrRuleId%'],
     );
   }
 

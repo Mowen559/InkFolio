@@ -1731,6 +1731,56 @@ class ColTypeResolver {
       final strippedUrl = cleanUrl.replaceAll(RegExp(r'#[a-zA-Z0-9_-]+#'), '');
       final isActionable = cleanUrl.isNotEmpty && strippedUrl != 'hiker://empty';
 
+      final cleanTitle = HikerRichText.getPlainText(item.title)
+          .replaceAll(RegExp(r'^[\u2018\u2019\u201c\u201d\x22\x27\s]+|[\u2018\u2019\u201c\u201d\x22\x27\s]+$'), '')
+          .trim();
+      final hasTitle = cleanTitle.isNotEmpty;
+      final hasDesc = item.desc != null && item.desc!.trim().isNotEmpty;
+      final descText = hasDesc ? HikerRichText.getPlainText(item.desc!).trim() : '';
+
+      Widget contentWidget;
+      if (isSectionHeader) {
+        contentWidget = Text(
+          displayTitle.isNotEmpty ? displayTitle : rawText,
+          style: TextStyle(
+            fontSize: 15.5,
+            fontWeight: FontWeight.bold,
+            letterSpacing: -0.2,
+            color: theme.textTheme.titleMedium?.color,
+          ),
+        );
+      } else {
+        contentWidget = Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (hasTitle)
+              HikerRichText(
+                text: item.title,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 14,
+                  fontWeight: isSelected ? FontWeight.bold : FontWeight.w600,
+                  letterSpacing: -0.1,
+                  color: theme.textTheme.titleMedium?.color,
+                ),
+              ),
+            if (hasTitle && hasDesc) const SizedBox(height: 3),
+            if (hasDesc)
+              Text(
+                descText,
+                style: TextStyle(
+                  fontSize: hasTitle ? 12.0 : 13.0,
+                  color: hasTitle ? theme.hintColor : theme.textTheme.bodyMedium?.color?.withOpacity(0.85),
+                  height: 1.35,
+                ),
+                softWrap: true,
+              ),
+          ],
+        );
+      }
+
       return TvFocusable(
         onTap: onTap,
         onLongPress: onLongPress != null ? () => onLongPress(item) : null,
@@ -1742,7 +1792,7 @@ class ColTypeResolver {
             horizontal: isSectionHeader ? 4 : 10,
             vertical: isSectionHeader ? 8 : 10,
           ),
-          decoration: (!isSectionHeader && isActionable)
+          decoration: (!isSectionHeader && (isActionable || hasDesc))
               ? BoxDecoration(
                   color: theme.cardColor.withOpacity(isDark ? 0.7 : 0.9),
                   borderRadius: BorderRadius.circular(10),
@@ -1775,37 +1825,10 @@ class ColTypeResolver {
                   ),
                 ),
               Expanded(
-                child: isSectionHeader
-                    ? Text(
-                        displayTitle.isNotEmpty ? displayTitle : rawText,
-                        style: TextStyle(
-                          fontSize: 15.5,
-                          fontWeight: FontWeight.bold,
-                          letterSpacing: -0.2,
-                          color: theme.textTheme.titleMedium?.color,
-                        ),
-                      )
-                    : HikerRichText(
-                        text: item.title,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 14,
-                          fontWeight: isSelected ? FontWeight.bold : FontWeight.w600,
-                          letterSpacing: -0.1,
-                          color: theme.textTheme.titleMedium?.color,
-                        ),
-                      ),
+                child: contentWidget,
               ),
-              if (item.desc != null && item.desc!.isNotEmpty) ...[
-                const SizedBox(width: 8),
-                Text(
-                  HikerRichText.getPlainText(item.desc!),
-                  style: TextStyle(fontSize: 11.5, color: theme.hintColor),
-                ),
-              ],
               if (!isSectionHeader && isActionable) ...[
-                const SizedBox(width: 4),
+                const SizedBox(width: 6),
                 Icon(Icons.chevron_right_rounded, size: 17, color: theme.hintColor.withOpacity(0.7)),
               ],
             ],
@@ -2297,15 +2320,29 @@ class ColTypeResolver {
     }
 
     // 3. 智能语义兜底判断：
-    // 若标题包含“分类/导航/菜单/标签”或 URL 属于 data:text/html 等微型组件，在未明确指定高度时，默认按紧凑高度保底，避免过度拉伸破坏布局
     final titleLower = item.title.trim().toLowerCase();
     final urlLower = (item.url ?? '').trim().toLowerCase();
+
+    // 优先识别轮播/幻灯片/播单横幅组件 (如热门播单、推荐轮播图等)，按 16:9 / 2:1 黄金视觉高度呈现
+    final isCarouselOrBanner = titleLower.contains('轮播') ||
+        titleLower.contains('播单') ||
+        titleLower.contains('幻灯') ||
+        titleLower.contains('推荐') ||
+        titleLower.contains('banner') ||
+        titleLower.contains('slider') ||
+        urlLower.contains('swiper') ||
+        urlLower.contains('carousel') ||
+        urlLower.contains('slide');
+
+    if (isCarouselOrBanner) {
+      return isDesktopOrLarge ? 280.0 : 210.0;
+    }
+
+    // 若明确为分类/导航/菜单/标签微型组件，在未明确指定高度时按紧凑高度保底
     final isCompactNav = titleLower.contains('分类') ||
         titleLower.contains('导航') ||
         titleLower.contains('菜单') ||
-        titleLower.contains('标签') ||
-        urlLower.startsWith('data:text/html') ||
-        urlLower.startsWith('data:text/plain');
+        titleLower.contains('标签');
 
     if (isCompactNav) {
       return isDesktopOrLarge ? 56.0 : 48.0;
@@ -2348,15 +2385,30 @@ class ColTypeResolver {
       return _buildMediaBannerPlaceholder(context, item, () {});
     }
 
+    final screenWidth = MediaQuery.of(context).size.width;
+    final isWideScreen = screenWidth >= 600;
+
+    Widget webviewWidget = HikerEmbeddedWebview(
+      url: rawUrl,
+      height: itemHeight,
+      ruleTitle: item.title,
+      extra: item.extra,
+      onMediaDetected: onPlayMedia,
+      showToolbar: false,
+    );
+
+    if (isWideScreen) {
+      webviewWidget = Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 980),
+          child: webviewWidget,
+        ),
+      );
+    }
+
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 4),
-      child: HikerEmbeddedWebview(
-        url: rawUrl,
-        height: itemHeight,
-        ruleTitle: item.title,
-        extra: item.extra,
-        onMediaDetected: onPlayMedia,
-      ),
+      child: webviewWidget,
     );
   }
 }

@@ -23,6 +23,7 @@ import 'hiker_http_executor.dart';
 import 'hiker_network_bridge.dart';
 import 'hiker_ui_actions.dart';
 import 'hiker_x5_event_bus.dart';
+import 'python/hiker_python_runner.dart';
 import 'sandbox/hiker_storage_bridge.dart';
 import 'js_engine.dart';
 
@@ -532,6 +533,9 @@ class HikerIsolateRunner {
           final slice = all.take(count > 0 ? count : 10);
           response = jsonEncode(slice.map((r) => {'title': r.title, 'author': r.author, 'url': r.url}).toList());
         }
+      } else if (kind == 'python_rpc') {
+        final payloadMap = Map<String, dynamic>.from(payload as Map);
+        response = await HikerPythonRunner.dispatch(payloadMap);
       }
     } catch (error) {
       if (kind == 'webview') webViewFailures++;
@@ -763,6 +767,8 @@ void _runHikerSession(
       final res = askHost('web_proxy', (op, id, config), const Duration(seconds: 3));
       return res?.toString() ?? '';
     },
+    pythonRpcHandler: (payload) =>
+        askHost('python_rpc', payload, const Duration(seconds: 12)),
     webViewFetch: (url, options) {
       final response = askHost(
           'webview',

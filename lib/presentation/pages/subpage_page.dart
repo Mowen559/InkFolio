@@ -324,12 +324,17 @@ class _SubpagePageState extends State<SubpagePage> {
     final webItem = isSingleWebview
         ? _items.first
         : _items.cast<RuleItem?>().firstWhere((it) => it?.colType == ArticleColType.x5WebviewSingle, orElse: () => null);
-    if ((isSingleWebview || isFloatWebview) && webItem != null && (webItem.url ?? '').trim().startsWith('http')) {
+    final webUrl = (webItem?.url ?? '').trim();
+    final hasWebSource = webUrl.isNotEmpty ||
+        (webItem?.extra['html'] != null && webItem!.extra['html'].toString().trim().isNotEmpty) ||
+        (webItem?.extra['js'] != null && webItem!.extra['js'].toString().trim().isNotEmpty);
+    if ((isSingleWebview || isFloatWebview) && webItem != null && hasWebSource) {
       return HikerEmbeddedWebview(
-        url: (webItem.url ?? '').trim(),
+        url: webUrl,
         ruleTitle: _pageTitle,
         extra: webItem.extra,
         onMediaDetected: _playDetectedMedia,
+        onBack: () => Navigator.of(context).maybePop(),
       );
     }
 

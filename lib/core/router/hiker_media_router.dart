@@ -9,9 +9,12 @@ import '../player/models/audio_metadata_cleaner.dart';
 import 'hiker_action_parser.dart';
 
 class HikerMediaRouter {
+  static int _lastOpenTimestamp = 0;
+  static String? _lastOpenUrl;
+
   static bool prefersAudio(HikerRule? rule) =>
       rule != null &&
-      RegExp(r'audio|music|radio|audiobook|听书|有声|音乐|电台|播客',
+      RegExp(r'audio|music|radio|fm|audiobook|听书|有声|音乐|电台|播客|广播|酷炫',
               caseSensitive: false)
           .hasMatch('${rule.type} ${rule.colType} ${rule.title}');
 
@@ -25,7 +28,20 @@ class HikerMediaRouter {
     void Function(String url, String title)? onVideo,
   }) {
     if (!context.mounted) return;
-    if (media.kind == HikerNavKind.audio) {
+
+    // 关键防抖互斥门禁：拦截 600ms 窗口内的并发重复起播请求，彻底消除多次弹窗
+    final now = DateTime.now().millisecondsSinceEpoch;
+    if (now - _lastOpenTimestamp < 600 && (_lastOpenUrl == media.url || _lastOpenUrl != null && now - _lastOpenTimestamp < 350)) {
+      debugPrint('[HikerMediaRouter] 拦截短时间重复并发起播: ${media.url}');
+      return;
+    }
+    _lastOpenTimestamp = now;
+    _lastOpenUrl = media.url;
+
+    final isAudioPref = media.kind == HikerNavKind.audio ||
+        prefersAudio(HikerRule(id: '', title: ruleTitle ?? '', url: ''));
+
+    if (isAudioPref) {
       openAudio(
         context,
         AudioTrack(
@@ -66,13 +82,25 @@ class HikerMediaRouter {
         onVideo: onVideo);
   }
 
-  static HikerNavigation classifyDetected(String url, {HikerRule? rule}) =>
-      HikerActionParser.parseMediaNavigation(url,
-          preferAudio: prefersAudio(rule)) ??
-      HikerNavigation(kind: HikerNavKind.video, url: url);
+  static HikerNavigation classifyDetected(String url, {HikerRule? rule}) {
+    final parsed = HikerActionParser.parseMediaNavigation(
+      url,
+      preferAudio: prefersAudio(rule),
+    );
+    if (parsed != null) return parsed;
+    if (prefersAudio(rule)) {
+      return HikerNavigation(kind: HikerNavKind.audio, url: url);
+    }
+    return HikerNavigation(kind: HikerNavKind.video, url: url);
+  }
 
   static void openAudio(BuildContext context, AudioTrack track,
       {List<AudioTrack>? playlist}) {
+    if (AudioService.instance.isStageOpen) {
+      // 舞台已开启时就地切歌，不再重复 push 新的 AudioStagePage 路由
+      unawaited(AudioService.instance.playTrack(track, playlist: playlist));
+      return;
+    }
     AudioService.instance.isStageOpen = true;
     unawaited(AudioService.instance.playTrack(track, playlist: playlist));
     Navigator.of(context).push(MaterialPageRoute(

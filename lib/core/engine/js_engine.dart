@@ -18,6 +18,7 @@ import 'bridge/engine_system_bridge.dart';
 import 'bridge/js_code_sanitizer.dart';
 import 'builtin_meta_templates.dart';
 import 'hiker_ui_actions.dart';
+import 'python/hiker_python_runner.dart';
 import 'sandbox/hiker_crypto_bridge.dart';
 import 'sandbox/hiker_dom_bridge.dart';
 import 'sandbox/hiker_module_loader.dart';
@@ -78,6 +79,7 @@ class HikerJsEngine {
   final void Function(String url, String cookie)? cookieSaveHandler;
   final String Function(String op, String key, String? value)? publicItemHandler;
   final String Function(String op, String id, dynamic config)? webProxyHandler;
+  final dynamic Function(Map<String, dynamic> payload)? pythonRpcHandler;
   final Map<String, dynamic>? initialRuleConfig;
   final void Function(Map<String, dynamic> config)? onRuleConfigUpdated;
 
@@ -109,6 +111,7 @@ class HikerJsEngine {
     this.cookieSaveHandler,
     this.publicItemHandler,
     this.webProxyHandler,
+    this.pythonRpcHandler,
     this.initialRuleConfig,
     this.onRuleConfigUpdated,
     this.onPageTitleChanged,
@@ -560,6 +563,21 @@ class HikerJsEngine {
         return webProxyHandler!(op, id, cfg);
       });
     }
+
+    jsRuntime.onMessage('__native_py_rpc', (dynamic args) {
+      if (_isDisposed) return null;
+      try {
+        final map = JsCodeSanitizer.safeMap(args);
+        if (map == null) return null;
+        final res = pythonRpcHandler != null
+            ? pythonRpcHandler!(map)
+            : HikerPythonRunner.dispatchSync(map);
+        return jsonEncode(res);
+      } catch (e) {
+        debugPrint('[HikerJsEngine] __native_py_rpc error: $e');
+        return null;
+      }
+    });
 
     _registerPostResultChannel();
   }

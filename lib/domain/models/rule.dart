@@ -58,6 +58,12 @@ class HikerRule {
     this.sourceJson,
   });
 
+  /// 计算规则核心代码与版本的内容指纹 (用于 SWR 缓存精准感知代码变动与自动失效)
+  String computeFingerprint() {
+    final raw = '$version|${findRule?.hashCode ?? 0}|${preRule?.hashCode ?? 0}|${pages?.hashCode ?? 0}|${url.hashCode}';
+    return md5.convert(utf8.encode(raw)).toString().substring(0, 12);
+  }
+
   factory HikerRule.fromJson(Map<String, dynamic> json) {
     return HikerRule._fromPackage(json, importing: true);
   }
