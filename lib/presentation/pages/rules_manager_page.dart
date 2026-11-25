@@ -11,6 +11,7 @@ import 'rules/rule_batch_views.dart';
 import 'rules/rule_group_dialogs.dart';
 import 'rules/rule_import_dialog.dart';
 import 'rules/rule_manager_card.dart';
+import 'rules/rule_single_share_sheet.dart';
 
 /// 小程序规则管理与海阔口令导入导出 (支持标准分组、自定义分组管理与批量管理)
 class RulesManagerPage extends StatefulWidget {
@@ -311,7 +312,11 @@ class _RulesManagerPageState extends State<RulesManagerPage> {
                                           if (mounted) setState(() => _selectedGroup = g);
                                         },
                                       ),
-                                      onCopyShortCommand: () => _copyRuleShortCommand(rule),
+                                      onCopyShortCommand: () => RuleSingleShareSheet.show(
+                                        context: context,
+                                        rule: rule,
+                                        onCopyCloudShortCommand: () => _copyRuleShortCommand(rule),
+                                      ),
                                       onDelete: () => RuleImportDialog.confirmAndDeleteRule(
                                         context: context,
                                         rule: rule,

@@ -40,6 +40,7 @@ class FavoriteHistoryDao {
     final db = await _getDb();
     int effectiveProgress = progress;
     int effectiveDuration = duration;
+    String? effectivePicUrl = (picUrl != null && picUrl.trim().isNotEmpty) ? picUrl.trim() : null;
     final normalizedType = (mediaType ?? '').trim().toLowerCase();
     final trimmedDetail = detailUrl.trim();
     final hasRealDetail = trimmedDetail.isNotEmpty && trimmedDetail != 'hiker://empty';
@@ -54,15 +55,19 @@ class FavoriteHistoryDao {
     }
 
     if (hasRealDetail && !isStandaloneAudio) {
-      if (!allowResetProgress) {
-        final existing = await db.query(
-          'hk_history',
-          columns: ['progress', 'duration', 'episode_title'],
-          where: 'rule_title = ? AND detail_url = ?',
-          whereArgs: [ruleTitle, detailUrl],
-          limit: 1,
-        );
-        if (existing.isNotEmpty) {
+      final existing = await db.query(
+        'hk_history',
+        columns: ['progress', 'duration', 'episode_title', 'pic_url'],
+        where: 'rule_title = ? AND detail_url = ?',
+        whereArgs: [ruleTitle, detailUrl],
+        limit: 1,
+      );
+      if (existing.isNotEmpty) {
+        final oldPic = existing.first['pic_url']?.toString().trim() ?? '';
+        if (effectivePicUrl == null && oldPic.isNotEmpty) {
+          effectivePicUrl = oldPic;
+        }
+        if (!allowResetProgress) {
           final oldProgress = existing.first['progress'] as int? ?? 0;
           final oldDuration = existing.first['duration'] as int? ?? 0;
           final oldEp = existing.first['episode_title']?.toString() ?? '';
@@ -109,7 +114,7 @@ class FavoriteHistoryDao {
         'episode_title': episodeTitle,
         'detail_url': detailUrl,
         'video_url': videoUrl,
-        'pic_url': picUrl,
+        'pic_url': effectivePicUrl,
         'media_type': normalizedType,
         'source_url': sourceUrl ?? '',
         'extra_json': extraJson ?? '',

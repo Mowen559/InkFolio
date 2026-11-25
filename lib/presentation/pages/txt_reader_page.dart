@@ -1,30 +1,16 @@
 import 'dart:io';
-import 'dart:convert';
+import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import '../../domain/models/reader_theme.dart';
-import '../../core/network/http_client.dart';
 import '../../core/database/app_database.dart';
+import '../../core/reader/txt_content_processor.dart';
+import '../../core/reader/txt_tts_controller.dart';
+import '../../domain/models/reader_theme.dart';
+import 'reader/txt_chapter_drawer.dart';
 
-/// Txt 文本章节实体
-class TxtChapter {
-  final int index;
-  final String title;
-  final int startOffset;
-  final int endOffset;
-  final String content;
+export '../../core/reader/txt_content_processor.dart' show TxtChapter;
 
-  TxtChapter({
-    required this.index,
-    required this.title,
-    required this.startOffset,
-    required this.endOffset,
-    required this.content,
-  });
-}
-
-/// 移动端与 TV 端专业级 Txt 大文本阅读器 (TxtReaderPage)
-/// 支持 GBK/UTF-8 自动识别、正则智能分章、卷轴/左右翻页双模式、护眼多主题与进度持久化
+/// 移动端与桌面端专业级 Txt 大文本阅读器 (支持 UTF-8/UTF-16/GBK 零乱码、目录检索、百分比跳转与离线听书)
 class TxtReaderPage extends StatefulWidget {
   final String title;
   final String? filePath;
@@ -46,63 +32,45 @@ class TxtReaderPage extends StatefulWidget {
 class _TxtReaderPageState extends State<TxtReaderPage> {
   bool _isLoading = true;
   String? _errorMessage;
-
   List<TxtChapter> _chapters = [];
   int _currentChapterIndex = 0;
-
-  // 翻页模式：true 为左右仿真翻页，false 为上下卷轴滚动
   bool _isPageFlipMode = false;
-
-  // 主题与排版状态
   ReaderThemeMode _themeMode = ReaderThemeMode.parchment;
   double _fontSize = 18.0;
-  double _lineHeight = 1.7;
+  final double _lineHeight = 1.72;
   bool _showControls = false;
 
-  // 控制器
   final ScrollController _scrollController = ScrollController();
-  late PageController _pageController;
-
-  final FocusNode _keyboardFocusNode = FocusNode();
+  late final PageController _pageController;
+  final TxtTtsController _ttsController = TxtTtsController();
 
   @override
   void initState() {
     super.initState();
     _pageController = PageController();
+    _ttsController.addListener(_onTtsStateChanged);
+    _ttsController.onChapterCompleted = () {
+      if (!mounted) return;
+      if (_currentChapterIndex + 1 < _chapters.length) {
+        _switchChapter(_currentChapterIndex + 1, continueTts: true);
+      }
+    };
     _loadAndParseText();
-
-    // 默认进入沉浸式全屏
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
+  }
+
+  void _onTtsStateChanged() {
+    if (mounted) setState(() {});
   }
 
   @override
   void dispose() {
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+    _ttsController.removeListener(_onTtsStateChanged);
+    _ttsController.dispose();
     _scrollController.dispose();
     _pageController.dispose();
-    _keyboardFocusNode.dispose();
     super.dispose();
-  }
-
-  /// 智能探测并解码文本
-  String _decodeBytesSafely(List<int> bytes) {
-    // 1. 优先尝试标准 UTF-8 解码
-    try {
-      final utf8Str = utf8.decode(bytes);
-      // 检查是否包含大量替换字符（乱码）
-      if (!utf8Str.contains('\uFFFD')) {
-        return utf8Str;
-      }
-    } catch (_) {}
-
-    // 2. 尝试 Latin1 / ASCII
-    try {
-      // 3. GBK / GB2312 智能降级解码
-      // 当在 Dart 纯原生环境且未引入 gbk 包时，使用安全替换或 UTF-8 loose 模式
-      return utf8.decode(bytes, allowMalformed: true);
-    } catch (_) {
-      return String.fromCharCodes(bytes);
-    }
   }
 
   Future<void> _loadAndParseText() async {
@@ -110,177 +78,121 @@ class _TxtReaderPageState extends State<TxtReaderPage> {
       _isLoading = true;
       _errorMessage = null;
     });
-
     try {
       String rawText = widget.initialText ?? '';
-
       if (rawText.isEmpty && widget.filePath != null && widget.filePath!.isNotEmpty) {
         final file = File(widget.filePath!);
-        if (await file.exists()) {
-          final bytes = await file.readAsBytes();
-          rawText = _decodeBytesSafely(bytes);
-        } else {
-          throw Exception('本地文本文件不存在: ${widget.filePath}');
-        }
+        if (!await file.exists()) throw Exception('本地文本文件不存在: ${widget.filePath}');
+        rawText = TxtContentProcessor.decodeBytesSmart(await file.readAsBytes());
       } else if (rawText.isEmpty && widget.url != null && widget.url!.isNotEmpty) {
-        rawText = await AppHttpClient.instance.fetchText(
+        final resp = await Dio().get<List<int>>(
           widget.url!,
-          timeoutMs: 15000,
+          options: Options(responseType: ResponseType.bytes, receiveTimeout: const Duration(seconds: 20)),
         );
+        rawText = TxtContentProcessor.decodeBytesSmart(resp.data ?? const []);
       }
 
-      if (rawText.isEmpty) {
-        throw Exception('读取到的文本内容为空');
-      }
-
-      // 正则智能分章算法
-      _splitChapters(rawText);
-
-      // 读取历史进度
+      if (rawText.trim().isEmpty) throw Exception('读取到的文本内容为空');
+      _chapters = TxtContentProcessor.splitChapters(rawText);
       await _restoreReadingProgress();
-
-      setState(() {
-        _isLoading = false;
-      });
+      if (mounted) setState(() => _isLoading = false);
     } catch (e) {
-      setState(() {
-        _errorMessage = e.toString();
-        _isLoading = false;
-      });
+      if (mounted) {
+        setState(() {
+          _errorMessage = '$e';
+          _isLoading = false;
+        });
+      }
     }
   }
 
-  /// 正则智能扫描章节目录
-  void _splitChapters(String text) {
-    final chapterRegex = RegExp(
-      r'(?:^|\r?\n)\s*(第[0-9一二三四五六七八九十百千万零两]+[章回节卷集部篇幕话][^\r\n]{0,35})',
-      multiLine: true,
-    );
-
-    final matches = chapterRegex.allMatches(text).toList();
-    final List<TxtChapter> chList = [];
-
-    if (matches.isEmpty) {
-      // 未匹配到章节标题，按每 5000 字自动分段切片
-      const int chunkSize = 5000;
-      int chunkCount = (text.length / chunkSize).ceil();
-      for (int i = 0; i < chunkCount; i++) {
-        int start = i * chunkSize;
-        int end = (i + 1) * chunkSize;
-        if (end > text.length) end = text.length;
-
-        chList.add(TxtChapter(
-          index: i,
-          title: '第 ${i + 1} 部分',
-          startOffset: start,
-          endOffset: end,
-          content: text.substring(start, end).trim(),
-        ));
-      }
-    } else {
-      // 头部序言/引子 (如果第一章前面有正文)
-      if (matches.first.start > 50) {
-        chList.add(TxtChapter(
-          index: 0,
-          title: '序言 / 引子',
-          startOffset: 0,
-          endOffset: matches.first.start,
-          content: text.substring(0, matches.first.start).trim(),
-        ));
-      }
-
-      for (int i = 0; i < matches.length; i++) {
-        final m = matches[i];
-        final title = m.group(1)?.trim() ?? '第 ${i + 1} 章';
-        final start = m.start;
-        final end = (i + 1 < matches.length) ? matches[i + 1].start : text.length;
-
-        chList.add(TxtChapter(
-          index: chList.length,
-          title: title,
-          startOffset: start,
-          endOffset: end,
-          content: text.substring(start, end).trim(),
-        ));
-      }
-    }
-
-    _chapters = chList;
-  }
-
-  /// 恢复持久化的阅读进度
   Future<void> _restoreReadingProgress() async {
-    final savedIndexStr = await AppDatabase.instance.getVar('txt_pos@${widget.title}');
-    if (savedIndexStr != null && savedIndexStr.isNotEmpty) {
-      final idx = int.tryParse(savedIndexStr) ?? 0;
-      if (idx >= 0 && idx < _chapters.length) {
-        _currentChapterIndex = idx;
-      }
-    }
+    final saved = await AppDatabase.instance.getVar('txt_pos@${widget.title}');
+    final idx = int.tryParse(saved ?? '') ?? 0;
+    if (idx >= 0 && idx < _chapters.length) _currentChapterIndex = idx;
   }
 
-  /// 保存当前进度
   void _saveProgress(int index) {
-    if (index >= 0 && index < _chapters.length) {
-      AppDatabase.instance.putVar('txt_pos@${widget.title}', index.toString());
-      AppDatabase.instance.addHistory(
-        ruleTitle: 'Txt阅读',
-        seriesTitle: widget.title,
-        episodeTitle: _chapters[index].title,
-        detailUrl: widget.url ?? widget.filePath ?? '',
-        videoUrl: 'txt://',
-        progress: index,
-        duration: _chapters.length,
-      );
-    }
+    if (index < 0 || index >= _chapters.length) return;
+    AppDatabase.instance.putVar('txt_pos@${widget.title}', index.toString());
+    AppDatabase.instance.addHistory(
+      ruleTitle: 'Txt阅读',
+      seriesTitle: widget.title,
+      episodeTitle: _chapters[index].title,
+      detailUrl: widget.url ?? widget.filePath ?? '',
+      videoUrl: 'txt://',
+      mediaType: 'novel',
+      progress: index,
+      duration: _chapters.length,
+    );
   }
 
-  void _switchChapter(int index) {
+  void _switchChapter(int index, {bool continueTts = false}) {
     if (index < 0 || index >= _chapters.length) return;
-    setState(() {
-      _currentChapterIndex = index;
-    });
+    final wasSpeaking = _ttsController.isSpeaking || continueTts;
+    setState(() => _currentChapterIndex = index);
     _saveProgress(index);
 
     if (_isPageFlipMode) {
-      if (_pageController.hasClients) {
-        _pageController.jumpToPage(index);
-      }
-    } else {
-      if (_scrollController.hasClients) {
-        _scrollController.jumpTo(0);
-      }
+      if (_pageController.hasClients) _pageController.jumpToPage(index);
+    } else if (_scrollController.hasClients) {
+      _scrollController.jumpTo(0);
+    }
+
+    if (wasSpeaking) {
+      _ttsController.startChapter(_chapters[index]);
+    }
+  }
+
+  Future<void> _promptPercentageJump() async {
+    if (_chapters.isEmpty) return;
+    final currentPct = ((_currentChapterIndex + 1) / _chapters.length * 100).toStringAsFixed(1);
+    final ctrl = TextEditingController(text: currentPct);
+    final targetPct = await showDialog<double>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('按百分比跳转进度'),
+        content: TextField(
+          controller: ctrl,
+          autofocus: true,
+          keyboardType: const TextInputType.numberWithOptions(decimal: true),
+          decoration: const InputDecoration(
+            labelText: '输入目标百分比 (0 ~ 100)',
+            suffixText: '%',
+            border: OutlineInputBorder(),
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('取消')),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, double.tryParse(ctrl.text.trim())),
+            child: const Text('跳转'),
+          ),
+        ],
+      ),
+    );
+    if (targetPct != null && mounted) {
+      final idx = ((targetPct.clamp(0.0, 100.0) / 100.0) * (_chapters.length - 1)).round();
+      _switchChapter(idx);
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    final themeConfig = ReaderThemeConfig.fromMode(_themeMode);
-
+    final theme = ReaderThemeConfig.fromMode(_themeMode);
     return Scaffold(
-      backgroundColor: themeConfig.background,
-      drawer: _buildChapterDrawer(themeConfig),
-      body: _isLoading
-          ? _buildLoadingView(themeConfig)
-          : _errorMessage != null
-              ? _buildErrorView(themeConfig)
-              : _buildReaderContent(themeConfig),
-    );
-  }
-
-  Widget _buildLoadingView(ReaderThemeConfig theme) {
-    return Center(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          CircularProgressIndicator(color: theme.textColor),
-          const SizedBox(height: 16),
-          Text(
-            '正在智能识别与分章载入...',
-            style: TextStyle(color: theme.textColor.withOpacity(0.7), fontSize: 14),
-          ),
-        ],
+      backgroundColor: theme.background,
+      drawer: TxtChapterDrawer(
+        chapters: _chapters,
+        currentChapterIndex: _currentChapterIndex,
+        theme: theme,
+        onSelectChapter: _switchChapter,
       ),
+      body: _isLoading
+          ? Center(child: CircularProgressIndicator(color: theme.textColor))
+          : _errorMessage != null
+              ? _buildErrorView(theme)
+              : _buildReaderContent(theme),
     );
   }
 
@@ -292,27 +204,12 @@ class _TxtReaderPageState extends State<TxtReaderPage> {
           mainAxisSize: MainAxisSize.min,
           children: [
             Icon(Icons.error_outline_rounded, size: 48, color: theme.textColor),
-            const SizedBox(height: 16),
-            Text(
-              '加载文本失败',
-              style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: theme.textColor),
-            ),
+            const SizedBox(height: 12),
+            Text('加载文本失败', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: theme.textColor)),
             const SizedBox(height: 8),
-            Text(
-              _errorMessage ?? '未知异常',
-              textAlign: TextAlign.center,
-              style: TextStyle(fontSize: 13, color: theme.textColor.withOpacity(0.6)),
-            ),
-            const SizedBox(height: 24),
-            ElevatedButton.icon(
-              style: ElevatedButton.styleFrom(
-                backgroundColor: theme.barColor,
-                foregroundColor: theme.textColor,
-              ),
-              onPressed: _loadAndParseText,
-              icon: const Icon(Icons.refresh),
-              label: const Text('重试'),
-            ),
+            Text(_errorMessage ?? '未知异常', textAlign: TextAlign.center, style: TextStyle(fontSize: 13, color: theme.textColor.withAlpha(160))),
+            const SizedBox(height: 20),
+            ElevatedButton.icon(onPressed: _loadAndParseText, icon: const Icon(Icons.refresh), label: const Text('重试')),
           ],
         ),
       ),
@@ -321,116 +218,107 @@ class _TxtReaderPageState extends State<TxtReaderPage> {
 
   Widget _buildReaderContent(ReaderThemeConfig theme) {
     final chapter = _chapters.isNotEmpty ? _chapters[_currentChapterIndex] : null;
-
     return Stack(
       children: [
-        // 核心文本渲染区 (点击屏幕正中触发控制栏)
         GestureDetector(
           behavior: HitTestBehavior.opaque,
           onTapUp: (details) {
-            final size = MediaQuery.of(context).size;
-            final tapY = details.globalPosition.dy;
-            final tapX = details.globalPosition.dx;
-
-            // 点击中央 40% 区域唤起控制栏
-            if (tapY > size.height * 0.3 && tapY < size.height * 0.7 &&
-                tapX > size.width * 0.25 && tapX < size.width * 0.75) {
+            final size = MediaQuery.sizeOf(context);
+            final x = details.globalPosition.dx, y = details.globalPosition.dy;
+            if (y > size.height * 0.3 && y < size.height * 0.7 && x > size.width * 0.25 && x < size.width * 0.75) {
               setState(() => _showControls = !_showControls);
             } else if (_isPageFlipMode) {
-              // 左右翻页触控区
-              if (tapX < size.width * 0.3) {
-                if (_currentChapterIndex > 0) _switchChapter(_currentChapterIndex - 1);
-              } else if (tapX > size.width * 0.7) {
-                if (_currentChapterIndex < _chapters.length - 1) _switchChapter(_currentChapterIndex + 1);
-              }
+              if (x < size.width * 0.3 && _currentChapterIndex > 0) _switchChapter(_currentChapterIndex - 1);
+              if (x > size.width * 0.7 && _currentChapterIndex < _chapters.length - 1) _switchChapter(_currentChapterIndex + 1);
             }
           },
           child: _isPageFlipMode ? _buildPageView(theme) : _buildScrollView(theme, chapter),
         ),
-
-        // 顶部控制栏
+        if (_ttsController.isSpeaking && !_showControls)
+          Positioned(
+            left: 16,
+            right: 16,
+            bottom: MediaQuery.paddingOf(context).bottom + 14,
+            child: _buildTtsMiniBar(theme, chapter),
+          ),
         AnimatedPositioned(
           duration: const Duration(milliseconds: 220),
-          top: _showControls ? 0 : -100,
+          top: _showControls ? 0 : -110,
           left: 0,
           right: 0,
           child: _buildTopBar(theme, chapter),
         ),
-
-        // 底部控制面板与设置浮层
         AnimatedPositioned(
           duration: const Duration(milliseconds: 220),
-          bottom: _showControls ? 0 : -220,
+          bottom: _showControls ? 0 : -240,
           left: 0,
           right: 0,
-          child: _buildBottomPanel(theme),
+          child: _buildBottomPanel(theme, chapter),
         ),
       ],
     );
   }
 
-  /// 卷轴平滑滚动视图
+  Widget _buildTtsMiniBar(ReaderThemeConfig theme, TxtChapter? chapter) {
+    return Material(
+      elevation: 6,
+      borderRadius: BorderRadius.circular(24),
+      color: theme.barColor.withAlpha(242),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+        child: Row(
+          children: [
+            Icon(Icons.headphones_rounded, size: 18, color: theme.textColor),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                '正在朗读 (${_ttsController.progressLabel}): ${_ttsController.currentSegment}',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontSize: 12.5, color: theme.textColor),
+              ),
+            ),
+            TextButton(
+              style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
+              onPressed: () => _ttsController.cycleRate(chapter),
+              child: Text('${_ttsController.speechRate}x', style: TextStyle(color: theme.textColor, fontWeight: FontWeight.bold)),
+            ),
+            IconButton(
+              visualDensity: VisualDensity.compact,
+              tooltip: '停止朗读',
+              icon: const Icon(Icons.stop_circle_outlined, color: Colors.redAccent, size: 20),
+              onPressed: () => _ttsController.stop(),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _buildScrollView(ReaderThemeConfig theme, TxtChapter? chapter) {
     return SingleChildScrollView(
       controller: _scrollController,
-      padding: EdgeInsets.fromLTRB(
-        22,
-        MediaQuery.of(context).padding.top + 28,
-        22,
-        MediaQuery.of(context).padding.bottom + 48,
-      ),
+      padding: EdgeInsets.fromLTRB(22, MediaQuery.paddingOf(context).top + 28, 22, MediaQuery.paddingOf(context).bottom + 64),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           if (chapter != null) ...[
-            Text(
-              chapter.title,
-              style: TextStyle(
-                fontSize: _fontSize + 6,
-                fontWeight: FontWeight.bold,
-                color: theme.textColor,
-                height: 1.4,
-              ),
-            ),
-            const SizedBox(height: 24),
-            SelectableText(
-              chapter.content,
-              style: TextStyle(
-                fontSize: _fontSize,
-                height: _lineHeight,
-                color: theme.textColor.withOpacity(0.92),
-                letterSpacing: 0.5,
-              ),
-            ),
+            Text(chapter.title, style: TextStyle(fontSize: _fontSize + 5, fontWeight: FontWeight.bold, color: theme.textColor, height: 1.4)),
+            const SizedBox(height: 22),
+            SelectableText(chapter.content, style: TextStyle(fontSize: _fontSize, height: _lineHeight, color: theme.textColor.withAlpha(235), letterSpacing: 0.4)),
           ],
-          const SizedBox(height: 36),
-          // 上一章 / 下一章快捷跳转按钮
+          const SizedBox(height: 32),
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
               OutlinedButton.icon(
-                style: OutlinedButton.styleFrom(
-                  foregroundColor: theme.textColor,
-                  side: BorderSide(color: theme.textColor.withOpacity(0.3)),
-                ),
-                onPressed: _currentChapterIndex > 0
-                    ? () => _switchChapter(_currentChapterIndex - 1)
-                    : null,
+                onPressed: _currentChapterIndex > 0 ? () => _switchChapter(_currentChapterIndex - 1) : null,
                 icon: const Icon(Icons.arrow_back_ios_rounded, size: 14),
                 label: const Text('上一章'),
               ),
-              Text(
-                '${_currentChapterIndex + 1} / ${_chapters.length}',
-                style: TextStyle(color: theme.textColor.withOpacity(0.6), fontSize: 13),
-              ),
+              Text('${_currentChapterIndex + 1} / ${_chapters.length}', style: TextStyle(color: theme.textColor.withAlpha(150), fontSize: 13)),
               OutlinedButton.icon(
-                style: OutlinedButton.styleFrom(
-                  foregroundColor: theme.textColor,
-                  side: BorderSide(color: theme.textColor.withOpacity(0.3)),
-                ),
-                onPressed: _currentChapterIndex < _chapters.length - 1
-                    ? () => _switchChapter(_currentChapterIndex + 1)
-                    : null,
+                onPressed: _currentChapterIndex < _chapters.length - 1 ? () => _switchChapter(_currentChapterIndex + 1) : null,
                 icon: const Icon(Icons.arrow_forward_ios_rounded, size: 14),
                 label: const Text('下一章'),
               ),
@@ -441,7 +329,6 @@ class _TxtReaderPageState extends State<TxtReaderPage> {
     );
   }
 
-  /// 左右仿真翻页视图
   Widget _buildPageView(ReaderThemeConfig theme) {
     return PageView.builder(
       controller: _pageController,
@@ -450,37 +337,16 @@ class _TxtReaderPageState extends State<TxtReaderPage> {
         setState(() => _currentChapterIndex = idx);
         _saveProgress(idx);
       },
-      itemBuilder: (ctx, index) {
+      itemBuilder: (_, index) {
         final ch = _chapters[index];
         return SingleChildScrollView(
-          padding: EdgeInsets.fromLTRB(
-            22,
-            MediaQuery.of(context).padding.top + 28,
-            22,
-            MediaQuery.of(context).padding.bottom + 48,
-          ),
+          padding: EdgeInsets.fromLTRB(22, MediaQuery.paddingOf(context).top + 28, 22, MediaQuery.paddingOf(context).bottom + 54),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(
-                ch.title,
-                style: TextStyle(
-                  fontSize: _fontSize + 6,
-                  fontWeight: FontWeight.bold,
-                  color: theme.textColor,
-                  height: 1.4,
-                ),
-              ),
-              const SizedBox(height: 24),
-              SelectableText(
-                ch.content,
-                style: TextStyle(
-                  fontSize: _fontSize,
-                  height: _lineHeight,
-                  color: theme.textColor.withOpacity(0.92),
-                  letterSpacing: 0.5,
-                ),
-              ),
+              Text(ch.title, style: TextStyle(fontSize: _fontSize + 5, fontWeight: FontWeight.bold, color: theme.textColor, height: 1.4)),
+              const SizedBox(height: 22),
+              SelectableText(ch.content, style: TextStyle(fontSize: _fontSize, height: _lineHeight, color: theme.textColor.withAlpha(235), letterSpacing: 0.4)),
             ],
           ),
         );
@@ -489,77 +355,47 @@ class _TxtReaderPageState extends State<TxtReaderPage> {
   }
 
   Widget _buildTopBar(ReaderThemeConfig theme, TxtChapter? chapter) {
+    final speaking = _ttsController.isSpeaking;
     return Container(
-      padding: EdgeInsets.only(
-        top: MediaQuery.of(context).padding.top + 6,
-        left: 12,
-        right: 16,
-        bottom: 10,
-      ),
-      decoration: BoxDecoration(
-        color: theme.barColor.withOpacity(0.96),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withOpacity(0.08),
-            blurRadius: 8,
-            offset: const Offset(0, 2),
-          ),
-        ],
-      ),
+      padding: EdgeInsets.only(top: MediaQuery.paddingOf(context).top + 6, left: 10, right: 12, bottom: 10),
+      color: theme.barColor.withAlpha(245),
       child: Row(
         children: [
           IconButton(
             icon: Icon(Icons.arrow_back_ios_new_rounded, color: theme.textColor, size: 20),
             onPressed: () => Navigator.of(context).pop(),
           ),
-          const SizedBox(width: 6),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               mainAxisSize: MainAxisSize.min,
               children: [
-                Text(
-                  widget.title,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 16,
-                    fontWeight: FontWeight.bold,
-                    color: theme.textColor,
-                  ),
-                ),
+                Text(widget.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.bold, color: theme.textColor)),
                 if (chapter != null)
-                  Text(
-                    chapter.title,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: 12,
-                      color: theme.textColor.withOpacity(0.7),
-                    ),
-                  ),
+                  Text(chapter.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12, color: theme.textColor.withAlpha(175))),
               ],
             ),
           ),
-          // 翻页模式切换 (左右 vs 卷轴)
           IconButton(
-            tooltip: _isPageFlipMode ? '切换为卷轴连续滑动' : '切换为左右翻页',
-            icon: Icon(
-              _isPageFlipMode ? Icons.view_day_outlined : Icons.menu_book_outlined,
-              color: theme.textColor,
-              size: 22,
-            ),
+            tooltip: speaking ? '停止听书朗读' : '开始离线听书朗读',
+            icon: Icon(speaking ? Icons.stop_circle_rounded : Icons.headphones_rounded, color: speaking ? Colors.redAccent : theme.textColor, size: 22),
             onPressed: () {
-              setState(() {
-                _isPageFlipMode = !_isPageFlipMode;
-              });
+              if (speaking) {
+                _ttsController.stop();
+              } else if (chapter != null) {
+                _ttsController.startChapter(chapter);
+              }
             },
           ),
-          // 目录抽屉
+          IconButton(
+            tooltip: _isPageFlipMode ? '切换为卷轴滚动' : '切换为左右翻页',
+            icon: Icon(_isPageFlipMode ? Icons.view_day_outlined : Icons.menu_book_outlined, color: theme.textColor, size: 22),
+            onPressed: () => setState(() => _isPageFlipMode = !_isPageFlipMode),
+          ),
           Builder(
             builder: (ctx) => IconButton(
-              tooltip: '章节目录',
-              icon: Icon(Icons.list_alt_rounded, color: theme.textColor, size: 24),
+              tooltip: '章节目录与搜索',
+              icon: Icon(Icons.list_alt_rounded, color: theme.textColor, size: 23),
               onPressed: () => Scaffold.of(ctx).openDrawer(),
             ),
           ),
@@ -568,78 +404,60 @@ class _TxtReaderPageState extends State<TxtReaderPage> {
     );
   }
 
-  Widget _buildBottomPanel(ReaderThemeConfig theme) {
+  Widget _buildBottomPanel(ReaderThemeConfig theme, TxtChapter? chapter) {
+    final pct = _chapters.isEmpty ? 0.0 : ((_currentChapterIndex + 1) / _chapters.length * 100);
     return Container(
-      padding: EdgeInsets.only(
-        top: 14,
-        left: 18,
-        right: 18,
-        bottom: MediaQuery.of(context).padding.bottom + 12,
-      ),
+      padding: EdgeInsets.fromLTRB(18, 12, 18, MediaQuery.paddingOf(context).bottom + 12),
       decoration: BoxDecoration(
-        color: theme.barColor.withOpacity(0.96),
-        borderRadius: const BorderRadius.vertical(top: Radius.circular(22)),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withOpacity(0.12),
-            blurRadius: 16,
-            offset: const Offset(0, -4),
-          ),
-        ],
+        color: theme.barColor.withAlpha(246),
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(20)),
       ),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          // 1. 进度滑动条
           Row(
             children: [
-              Text(
-                '第 ${_currentChapterIndex + 1} 章',
-                style: TextStyle(fontSize: 13, color: theme.textColor.withOpacity(0.8)),
-              ),
+              Text('第 ${_currentChapterIndex + 1} 章', style: TextStyle(fontSize: 12.5, color: theme.textColor.withAlpha(200))),
               Expanded(
                 child: Slider(
-                  value: _currentChapterIndex.toDouble(),
+                  value: _currentChapterIndex.toDouble().clamp(0, (_chapters.isEmpty ? 1 : _chapters.length - 1).toDouble()),
                   min: 0,
                   max: (_chapters.isEmpty ? 1 : _chapters.length - 1).toDouble(),
-                  divisions: _chapters.length > 1 ? _chapters.length - 1 : 1,
                   activeColor: theme.textColor,
-                  inactiveColor: theme.textColor.withOpacity(0.2),
-                  onChanged: (val) {
-                    _switchChapter(val.toInt());
-                  },
+                  inactiveColor: theme.textColor.withAlpha(55),
+                  onChanged: (val) => _switchChapter(val.toInt()),
                 ),
               ),
-              Text(
-                '共 ${_chapters.length} 章',
-                style: TextStyle(fontSize: 13, color: theme.textColor.withOpacity(0.8)),
+              InkWell(
+                onTap: _promptPercentageJump,
+                borderRadius: BorderRadius.circular(8),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+                  child: Text(
+                    '${pct.toStringAsFixed(1)}%',
+                    style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.bold, color: theme.textColor, decoration: TextDecoration.underline),
+                  ),
+                ),
               ),
             ],
           ),
-          const SizedBox(height: 6),
-          // 2. 字号与行距设置
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
               Row(
                 children: [
-                  Text('字号: ', style: TextStyle(fontSize: 13, color: theme.textColor)),
+                  Text('字号 ', style: TextStyle(fontSize: 13, color: theme.textColor)),
                   IconButton(
-                    icon: Icon(Icons.text_decrease_rounded, color: theme.textColor, size: 20),
-                    onPressed: _fontSize > 14
-                        ? () => setState(() => _fontSize -= 1.0)
-                        : null,
+                    icon: Icon(Icons.text_decrease_rounded, color: theme.textColor, size: 19),
+                    onPressed: _fontSize > 14 ? () => setState(() => _fontSize -= 1.0) : null,
                   ),
                   Text('${_fontSize.toInt()}', style: TextStyle(fontWeight: FontWeight.bold, color: theme.textColor)),
                   IconButton(
-                    icon: Icon(Icons.text_increase_rounded, color: theme.textColor, size: 20),
-                    onPressed: _fontSize < 32
-                        ? () => setState(() => _fontSize += 1.0)
-                        : null,
+                    icon: Icon(Icons.text_increase_rounded, color: theme.textColor, size: 19),
+                    onPressed: _fontSize < 32 ? () => setState(() => _fontSize += 1.0) : null,
                   ),
                 ],
               ),
-              // 主题色点选
               Row(
                 children: ReaderThemeMode.values.map((mode) {
                   final cfg = ReaderThemeConfig.fromMode(mode);
@@ -647,15 +465,15 @@ class _TxtReaderPageState extends State<TxtReaderPage> {
                   return GestureDetector(
                     onTap: () => setState(() => _themeMode = mode),
                     child: Container(
-                      margin: const EdgeInsets.symmetric(horizontal: 5),
-                      width: 26,
-                      height: 26,
+                      margin: const EdgeInsets.symmetric(horizontal: 4),
+                      width: 25,
+                      height: 25,
                       decoration: BoxDecoration(
                         color: cfg.background,
                         shape: BoxShape.circle,
                         border: Border.all(
-                          color: isSelected ? Colors.blueAccent : theme.textColor.withOpacity(0.3),
-                          width: isSelected ? 2.5 : 1,
+                          color: isSelected ? Colors.blueAccent : theme.textColor.withAlpha(80),
+                          width: isSelected ? 2.4 : 1,
                         ),
                       ),
                     ),
@@ -665,69 +483,6 @@ class _TxtReaderPageState extends State<TxtReaderPage> {
             ],
           ),
         ],
-      ),
-    );
-  }
-
-  /// 章节目录抽屉
-  Widget _buildChapterDrawer(ReaderThemeConfig theme) {
-    return Drawer(
-      backgroundColor: theme.background,
-      child: SafeArea(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(18, 16, 18, 12),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Text(
-                    '目录 (共 ${_chapters.length} 章)',
-                    style: TextStyle(
-                      fontSize: 18,
-                      fontWeight: FontWeight.bold,
-                      color: theme.textColor,
-                    ),
-                  ),
-                  IconButton(
-                    icon: Icon(Icons.close_rounded, color: theme.textColor),
-                    onPressed: () => Navigator.of(context).pop(),
-                  ),
-                ],
-              ),
-            ),
-            const Divider(height: 1),
-            Expanded(
-              child: ListView.builder(
-                itemCount: _chapters.length,
-                itemBuilder: (ctx, index) {
-                  final ch = _chapters[index];
-                  final isSelected = index == _currentChapterIndex;
-                  return ListTile(
-                    dense: true,
-                    selected: isSelected,
-                    selectedTileColor: theme.barColor,
-                    title: Text(
-                      ch.title,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 14,
-                        fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
-                        color: isSelected ? theme.textColor : theme.textColor.withOpacity(0.75),
-                      ),
-                    ),
-                    onTap: () {
-                      Navigator.of(ctx).pop();
-                      _switchChapter(index);
-                    },
-                  );
-                },
-              ),
-            ),
-          ],
-        ),
       ),
     );
   }

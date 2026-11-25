@@ -1,4 +1,5 @@
 import 'dart:convert';
+import '../../domain/models/col_type.dart';
 import '../../domain/models/rule.dart';
 import '../../domain/models/rule_item.dart';
 
@@ -133,12 +134,36 @@ class HistoryEpisodeSnapshot {
   static Map<String, dynamic>? extractDetailExtra(Map<String, dynamic> extra) {
     final raw = extra['detailExtra'] ?? extra['pageParams'];
     if (raw is Map && raw.isNotEmpty) {
-      return Map<String, dynamic>.from(raw);
+      final cleaned = Map<String, dynamic>.from(raw)
+        ..remove('__coverUrl')
+        ..remove('__desc');
+      return cleaned.isNotEmpty ? cleaned : null;
     }
     return null;
   }
 
-  /// 构建恢复后的 `RuleItem`（带回原始 `extra` 参数）
+  static String? extractPersistedCoverUrl(Map<String, dynamic> extra, {String? rowPicUrl}) {
+    final direct = rowPicUrl?.trim() ?? '';
+    if (direct.isNotEmpty) return direct;
+    final rawDetail = extra['detailExtra'];
+    if (rawDetail is Map) {
+      final cover = rawDetail['__coverUrl']?.toString().trim() ?? '';
+      if (cover.isNotEmpty) return cover;
+    }
+    final fallback = extra['coverUrl']?.toString().trim() ?? '';
+    return fallback.isNotEmpty ? fallback : null;
+  }
+
+  static String? extractPersistedDesc(Map<String, dynamic> extra) {
+    final rawDetail = extra['detailExtra'];
+    if (rawDetail is Map) {
+      final desc = rawDetail['__desc']?.toString().trim() ?? '';
+      if (desc.isNotEmpty) return desc;
+    }
+    return null;
+  }
+
+  /// 构建恢复后的 `RuleItem`（带回原始封面、简介与 `extra` 参数）
   static RuleItem buildDetailRuleItem({
     required String title,
     required String detailUrl,
@@ -147,8 +172,10 @@ class HistoryEpisodeSnapshot {
   }) {
     return RuleItem(
       title: title,
-      img: picUrl,
+      desc: extractPersistedDesc(extra),
+      img: extractPersistedCoverUrl(extra, rowPicUrl: picUrl),
       url: detailUrl,
+      colType: ArticleColType.movie1VerticalPic,
       extra: extractDetailExtra(extra) ?? const {},
     );
   }

@@ -15,6 +15,7 @@ import 'core/config/app_settings.dart';
 import 'core/engine/bridge/engine_filesystem_bridge.dart';
 import 'core/network/http_client.dart';
 import 'core/network/hybrid_cookie_bridge.dart';
+import 'core/sync/lan_sync_service.dart';
 import 'core/sync/sync_manager.dart';
 import 'core/auth/cloud_auth_service.dart';
 import 'core/device/device_profile.dart';
@@ -129,7 +130,22 @@ void _initServicesAsync() async {
   await NativeAgentBridge.instance.notifyDartReady();
   NativeAgentBridge.instance.syncDynamicShortcuts();
 
-  // 2. 初始化全端同步管理器与 WebDAV 配置
+  // 2. 初始化全端同步管理器与局域网播放接力监听
+  LanSyncService.instance.onHandoffReceived = (payload) {
+    final target = payload.videoUrl.isNotEmpty ? payload.videoUrl : payload.sourceUrl;
+    if (target.isEmpty) return;
+    rootNavigatorKey.currentState?.pushNamed('/player', arguments: {
+      'videoUrl': target,
+      if (payload.sourceUrl.isNotEmpty) 'sourceUrl': payload.sourceUrl,
+      'title': payload.title,
+      if (payload.seriesTitle.isNotEmpty) 'seriesTitle': payload.seriesTitle,
+      if (payload.ruleTitle.isNotEmpty) 'ruleTitle': payload.ruleTitle,
+      if (payload.detailUrl.isNotEmpty) 'detailUrl': payload.detailUrl,
+      if (payload.episodes.isNotEmpty) 'episodes': payload.episodes,
+      'initialEpisodeIndex': payload.episodeIndex,
+      if (payload.positionSeconds > 3) 'initialPosition': Duration(seconds: payload.positionSeconds),
+    });
+  };
   try {
     await SyncManager.instance.init();
   } catch (e, stack) {

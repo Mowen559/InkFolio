@@ -1,6 +1,7 @@
 import 'package:deepcloud_mobile/core/history/history_display_formatter.dart';
 import 'package:deepcloud_mobile/core/history/history_episode_snapshot.dart';
 import 'package:deepcloud_mobile/core/history/history_replay_service.dart';
+import 'package:deepcloud_mobile/domain/models/col_type.dart';
 import 'package:deepcloud_mobile/domain/models/rule.dart';
 import 'package:deepcloud_mobile/domain/models/rule_item.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -113,6 +114,85 @@ void main() {
       );
       expect(movie.seriesTitle, '2012');
       expect(movie.episodeTitle, '正片');
+    });
+
+    test('restores persisted __coverUrl and __desc onto RuleItem while keeping sandbox extra clean', () {
+      final encoded = HistoryEpisodeSnapshot.encodeVideoExtra(
+        episodes: [
+          {'title': '正片', 'url': 'https://cdn.example.com/movie.m3u8'},
+        ],
+        episodeIndex: 0,
+        inlineRule: 'js:setResult([{title:"正片",url:"https://cdn.example.com/movie.m3u8"}]);',
+        detailExtra: {
+          'vodId': '9527',
+          '__coverUrl': 'https://img.example.com/poster.jpg',
+          '__desc': '高清科幻动作大片',
+        },
+      );
+      final extra = HistoryReplayService.parseExtraJson(encoded);
+
+      expect(HistoryEpisodeSnapshot.extractPersistedCoverUrl(extra), 'https://img.example.com/poster.jpg');
+      expect(HistoryEpisodeSnapshot.extractPersistedDesc(extra), '高清科幻动作大片');
+      expect(HistoryEpisodeSnapshot.extractDetailExtra(extra), {'vodId': '9527'});
+
+      final item = HistoryEpisodeSnapshot.buildDetailRuleItem(
+        title: '星际穿越',
+        detailUrl: 'hiker://empty',
+        extra: extra,
+      );
+      expect(item.img, 'https://img.example.com/poster.jpg');
+      expect(item.desc, '高清科幻动作大片');
+      expect(item.colType, ArticleColType.movie1VerticalPic);
+      expect(item.extra, {'vodId': '9527'});
+    });
+
+    test('HistoryReplayService mounts DetailPage (openDetailAutoPlay) for hiker://empty @rule= and snapshot records', () {
+      final rule = HikerRule(id: 'r-inline', title: '内联影视', url: 'https://inline.example.com');
+      final encoded = HistoryEpisodeSnapshot.encodeVideoExtra(
+        episodes: [
+          {'title': '第01集', 'url': 'ep1@lazyRule=.js:input'},
+          {'title': '第02集', 'url': 'ep2@lazyRule=.js:input'},
+        ],
+        episodeIndex: 1,
+        inlineRule: 'js:evalInlineDetail();',
+        detailExtra: {'id': '777', '__coverUrl': 'https://img.example.com/cover.png'},
+      );
+
+      final plan = HistoryReplayService.planReplay(
+        {
+          'rule_title': '内联影视',
+          'video_url': 'https://cdn.example.com/ep2.m3u8',
+          'source_url': 'ep2@lazyRule=.js:input',
+          'detail_url': 'hiker://empty',
+          'series_title': '沧元图',
+          'episode_title': '第02集',
+          'video_title': '沧元图 - 第02集',
+          'pic_url': '',
+          'progress': 185,
+          'extra_json': encoded,
+        },
+        matchedRule: rule,
+      );
+
+      expect(plan.strategy, HistoryReplayStrategy.openDetailAutoPlay);
+      expect(plan.detailUrl, 'hiker://empty');
+      expect(plan.picUrl, 'https://img.example.com/cover.png');
+
+      final detailArgs = HistoryEpisodeSnapshot.buildDetailRouteArgs(
+        matchedRule: plan.matchedRule,
+        ruleTitle: plan.ruleTitle,
+        seriesTitle: plan.seriesTitle,
+        detailUrl: plan.detailUrl,
+        episodeTitle: plan.episodeTitle,
+        progressSec: plan.progressSec,
+        sourceUrl: plan.sourceUrl,
+        picUrl: plan.picUrl,
+        extra: plan.extra,
+      );
+      expect(detailArgs['inlineRule'], 'js:evalInlineDetail();');
+      expect((detailArgs['fallbackEpisodes'] as List).length, 2);
+      expect(detailArgs['fallbackEpisodeIndex'], 1);
+      expect((detailArgs['item'] as RuleItem).img, 'https://img.example.com/cover.png');
     });
   });
 }

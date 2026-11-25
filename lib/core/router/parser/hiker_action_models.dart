@@ -1,15 +1,28 @@
 import 'dart:convert';
 
+/// 海阔外挂字幕条目模型
+class HikerSubtitleItem {
+  final String title;
+  final String url;
+
+  const HikerSubtitleItem({
+    required this.title,
+    required this.url,
+  });
+}
+
 /// 剥离海阔自定义 Header 后缀后的纯净 URL 与请求头集合
 class HikerUrlWithHeaders {
   final String url;
   final Map<String, String> headers;
   final String? lyric;
+  final List<HikerSubtitleItem> subtitles;
 
   const HikerUrlWithHeaders({
     required this.url,
     required this.headers,
     this.lyric,
+    this.subtitles = const [],
   });
 }
 
@@ -20,6 +33,7 @@ class HikerPlaybackEntry {
   final Map<String, String> headers;
   final String? rawUrl;
   final String? lyric;
+  final List<HikerSubtitleItem> subtitles;
 
   const HikerPlaybackEntry({
     required this.url,
@@ -27,6 +41,7 @@ class HikerPlaybackEntry {
     this.headers = const {},
     this.rawUrl,
     this.lyric,
+    this.subtitles = const [],
   });
 }
 

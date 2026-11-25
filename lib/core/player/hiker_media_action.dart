@@ -38,7 +38,7 @@ Future<String?> resolveHikerMediaAction(
         ...?pageParams,
       },
     );
-    final items = await runner.executeCode('js:' + action.executionCode,
+    final items = await runner.executeCode('js:${action.executionCode}',
         fromAction: true);
     final streams =
         items.where((item) => item.url?.trim().isNotEmpty ?? false).toList();
@@ -186,6 +186,7 @@ Future<List<HikerPlaybackEntry>> resolveHikerVideoSource(
               label: entry.label,
               url: input,
               headers: entry.headers,
+              subtitles: entry.subtitles,
             ),
             remaining - 1);
       }
@@ -198,6 +199,7 @@ Future<List<HikerPlaybackEntry>> resolveHikerVideoSource(
               url: variant.url,
               rawUrl: variant.rawUrl,
               headers: {...entry.headers, ...variant.headers},
+              subtitles: variant.subtitles.isNotEmpty ? variant.subtitles : entry.subtitles,
             ),
             remaining - 1));
       }
@@ -225,12 +227,16 @@ Future<List<HikerPlaybackEntry>> resolveHikerVideoSource(
               HikerPlaybackEntry(
                   label: entry.label,
                   url: sniffed.url,
-                  headers: sniffed.headers),
+                  headers: sniffed.headers,
+                  subtitles: entry.subtitles),
             ];
     }
     return [
       HikerPlaybackEntry(
-          label: entry.label, url: target.url, headers: target.headers)
+          label: entry.label,
+          url: target.url,
+          headers: target.headers,
+          subtitles: entry.subtitles)
     ];
   }
 

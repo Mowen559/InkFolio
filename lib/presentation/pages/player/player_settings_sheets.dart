@@ -156,6 +156,9 @@ class PlayerSettingsSheets {
     required BoxFit fitMode,
     required bool systemPipSupported,
     bool? danmakuEnabled,
+    int audioTrackCount = 0,
+    int subtitleTrackCount = 0,
+    VoidCallback? onOpenAvTracks,
     VoidCallback? onToggleDanmaku,
     required VoidCallback onOpenDownload,
     required ValueChanged<M3u8Track> onSelectTrack,
@@ -224,6 +227,21 @@ class PlayerSettingsSheets {
                           onOpenDownload();
                         },
                       ),
+                      if (onOpenAvTracks != null)
+                        ListTile(
+                          contentPadding: EdgeInsets.zero,
+                          leading: const Icon(Icons.subtitles_rounded),
+                          title: const Text('多音轨与外挂字幕', style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold)),
+                          subtitle: Text(
+                            '音轨 $audioTrackCount 条 · 字幕 $subtitleTrackCount 条 · 支持导入 .srt/.ass/.vtt',
+                            style: const TextStyle(fontSize: 11),
+                          ),
+                          trailing: const Icon(Icons.chevron_right, size: 20),
+                          onTap: () {
+                            Navigator.pop(ctx);
+                            onOpenAvTracks();
+                          },
+                        ),
                       const Divider(),
                       const SizedBox(height: 8),
 

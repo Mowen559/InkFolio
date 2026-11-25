@@ -12,6 +12,11 @@ extension _PlayerSourceHealPart on _PlayerPageState {
         cancelled: request.future,
       );
       if (!_isCurrentEpisode(request)) return [];
+      for (final source in choices) {
+        if (source.subtitles.isNotEmpty) {
+          _pendingRuleSubtitles = [..._pendingRuleSubtitles, ...source.subtitles];
+        }
+      }
       return choices.map((source) {
         final headers = {...source.headers};
         if (!headers.keys.any((key) => key.toLowerCase() == 'user-agent')) {
@@ -52,6 +57,9 @@ extension _PlayerSourceHealPart on _PlayerPageState {
       Media(mediaUrl, httpHeaders: headers.isNotEmpty ? headers : null, start: startOffset),
     );
     if (!_isCurrentEpisode(request)) return false;
+    if (_pendingRuleSubtitles.isNotEmpty) {
+      unawaited(_avTrackController.mountRuleSubtitles(_pendingRuleSubtitles));
+    }
     await _applyPlaybackRate();
     if (!_isCurrentEpisode(request)) return false;
 
@@ -141,7 +149,29 @@ extension _PlayerSourceHealPart on _PlayerPageState {
   }
 
   Future<String?> _resolveInitialTrackUrl(String trimmedTarget, Completer<void> request) async {
+    final preloaded = EpisodePreloaderService.instance.peekFresh(
+      ruleTitle: widget.ruleTitle,
+      detailUrl: widget.detailUrl,
+      episodeIndex: _currentEpIndex,
+      rawUrl: trimmedTarget,
+    );
+    if (preloaded != null) {
+      _failedTrackUrls.clear();
+      _currentTrack = preloaded.primaryTrack;
+      _currentHeaders = preloaded.primaryTrack.headers;
+      _m3u8Tracks = List<M3u8Track>.from(preloaded.candidateTracks);
+      if (preloaded.subtitles.isNotEmpty) {
+        _pendingRuleSubtitles = List<HikerSubtitleItem>.from(preloaded.subtitles);
+      }
+      return preloaded.playUrl;
+    }
+
     final entries = hikerVideoChoices(trimmedTarget);
+    for (final e in entries) {
+      if (e.subtitles.isNotEmpty) {
+        _pendingRuleSubtitles = [..._pendingRuleSubtitles, ...e.subtitles];
+      }
+    }
 
     if (entries.length > 1) {
       final winner = await MultiLineRacingEngine.instance.raceMultiLinePlayback(
@@ -399,74 +429,37 @@ extension _PlayerSourceHealPart on _PlayerPageState {
     return false;
   }
 
-  Future<bool> _tryFailoverToBackup() async {
-    final request = _episodeRequest;
-    if (request == null || !_isCurrentEpisode(request)) return false;
-    if (_currentTrack != null) _failedTrackUrls.add(_currentTrack!.url);
-    for (final track in List<M3u8Track>.of(_m3u8Tracks)) {
-      if (!_failedTrackUrls.add(track.url)) continue;
-      _showOsd(text: '⚡ 当前画质受阻，已切换至 ${track.label}', icon: Icons.shuffle);
-      if (await _openAlternateTrack(track, request)) return true;
-      if (!_isCurrentEpisode(request)) return false;
-    }
+  Future<bool> _tryFailoverToBackup() => PlayerTrackController.tryFailoverToBackup(
+        episodeRequest: _episodeRequest,
+        currentTrack: _currentTrack,
+        m3u8Tracks: _m3u8Tracks,
+        failedTrackUrls: _failedTrackUrls,
+        episodes: widget.episodes,
+        currentEpIndex: _currentEpIndex,
+        currentBackupIndex: _currentBackupIndex,
+        resolvedPlayUrl: _resolvedPlayUrl,
+        position: _position,
+        pendingResumePosition: _pendingResumePosition,
+        isCurrentEpisode: _isCurrentEpisode,
+        openAlternateTrack: _openAlternateTrack,
+        initPlayer: _initPlayer,
+        onBackupIndexChanged: (nextIdx) => _currentBackupIndex = nextIdx,
+        showOsd: (text, icon) => _showOsd(text: text, icon: icon),
+      );
 
-    if (widget.episodes == null || _currentEpIndex < 0 || _currentEpIndex >= widget.episodes!.length) {
-      return false;
-    }
-    final ep = widget.episodes![_currentEpIndex];
-    if (ep['backupSources'] != null) {
-      try {
-        final rawBackups = jsonDecode(ep['backupSources']!) as List;
-        final backups = rawBackups.where((b) {
-          final u = b['url']?.toString().trim() ?? '';
-          return u.isNotEmpty && !_failedTrackUrls.contains(u) && u != _resolvedPlayUrl;
-        }).toList();
-        if (_currentBackupIndex < backups.length) {
-          final nextSource = backups[_currentBackupIndex];
-          final nextUrl = nextSource['url']?.toString() ?? '';
-          if (nextUrl.isNotEmpty) {
-            _currentBackupIndex++;
-            final sourceName = nextSource['name'] ?? nextSource['title'] ?? '备用线路';
-            _showOsd(text: '⚡ 主源受阻，已自动平滑切换至 $sourceName', icon: Icons.shuffle);
-            await Future.delayed(const Duration(milliseconds: 350));
-            if (!_isCurrentEpisode(request)) return false;
-            final currentPos = _position > Duration.zero ? _position : _pendingResumePosition;
-            _initPlayer(nextUrl, inheritPosition: currentPos);
-            return true;
-          }
-        }
-      } catch (_) {}
-    }
-    return false;
-  }
-
-  String _formatPlaybackError(String rawErr, String? playUrl) {
-    final trimmed = rawErr.trim();
-    final lower = trimmed.toLowerCase();
-    final urlLower = (playUrl ?? '').toLowerCase();
-    const htmlTokens = ['.html', '.htm', 'qkwplay'];
-    if (htmlTokens.any((t) => lower.contains(t) || urlLower.contains(t))) {
-      return '当前线路该集源站暂无直链数据，建议返回详情页切换至其他线路（推荐【全看秒播源】、【超清源】等）。';
-    }
-    if (lower.contains('source ip is forbidden') || lower.contains('ip is forbidden')) {
-      return '播放源拒绝访问：当前网络出口 IP 受限或受节点风控，请尝试关闭代理/梯子后重试。';
-    }
-    if (lower.contains('403') || lower.contains('forbidden')) {
-      return '播放源拒绝访问 (403)：鉴权已过期或受防盗链限制，请返回刷新详情页或切换其他片源。';
-    }
-    if (lower.contains('404') || lower.contains('not found')) {
-      return '视频资源不存在 (404)，请尝试切换其他线路或片源。';
-    }
-    if (lower.startsWith('failed to open')) {
-      return '源站视频文件不存在或临时直链已失效（加载受阻），建议重试加载或切换其他线路。';
-    }
-    if (lower.contains('timed out') || lower.contains('timeout') || lower.contains('connection')) {
-      return '网络连接超时或被重置，请检查网络或切换其他片源。';
-    }
-    return trimmed.isNotEmpty ? trimmed : '媒体流加载失败';
-  }
+  String _formatPlaybackError(String rawErr, String? playUrl) =>
+      PlayerTrackController.formatPlaybackError(rawErr, playUrl);
 
   void _retryCurrentEpisode() async {
+    final curRaw = (widget.episodes != null && _currentEpIndex < widget.episodes!.length)
+        ? (widget.episodes![_currentEpIndex]['url'] ?? widget.videoUrl)
+        : widget.videoUrl;
+    EpisodePreloaderService.instance.invalidate(
+      ruleTitle: widget.ruleTitle,
+      detailUrl: widget.detailUrl,
+      episodeIndex: _currentEpIndex,
+      rawUrl: curRaw,
+    );
     _hasRetriedLazyResolve = false;
     _currentBackupIndex = 0;
     _failedTrackUrls.clear();

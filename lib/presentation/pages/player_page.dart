@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
@@ -20,11 +19,13 @@ import '../../core/network/http_client.dart';
 import '../../core/player/danmaku_plugin_provider.dart';
 import '../../core/player/danmaku_service.dart';
 import '../../core/player/dlna_service.dart';
+import '../../core/player/episode_preloader_service.dart';
 import '../../core/player/hiker_media_action.dart';
 import '../../core/player/m3u8_quality_service.dart';
 import '../../core/player/magnet/magnet_manager.dart';
 import '../../core/player/multi_line_racing_engine.dart';
 import '../../core/player/pip_restore_guard.dart';
+import '../../core/player/player_av_track_controller.dart';
 import '../../core/player/player_config.dart';
 import '../../core/player/player_interaction_math.dart';
 import '../../core/player/player_playback_clock.dart';
@@ -33,6 +34,7 @@ import '../../core/player/video_fast_loader_service.dart';
 import '../../core/player/video_pip_manager.dart';
 import '../../core/router/hiker_action_parser.dart';
 import '../../core/sync/cloud_handoff_service.dart';
+import '../../core/sync/lan_sync_service.dart';
 import '../components/cast_control_sheet.dart';
 import '../components/danmaku_heatmap.dart';
 import '../components/danmaku_view.dart';
@@ -40,10 +42,12 @@ import '../components/hiker_rich_text.dart';
 import '../components/magnet_episode_sheet.dart';
 import '../components/tv_focusable_card.dart';
 import 'player/danmaku_match_sheet.dart';
+import 'player/player_av_tracks_sheet.dart';
 import 'player/player_episode_drawer.dart';
 import 'player/player_settings_sheets.dart';
 import 'player/player_skip_settings_section.dart';
 import 'player/player_state_views.dart';
+import 'player/player_track_controller.dart';
 import 'player/player_track_picker_sheet.dart';
 
 part 'player/player_bottom_bar_part.dart';
@@ -122,6 +126,8 @@ class _PlayerPageState extends State<PlayerPage> {
   Duration _duration = Duration.zero;
   final PlayerPlaybackClock _clock = PlayerPlaybackClock();
   final PlayerSkipEpisodeController _skipController = PlayerSkipEpisodeController();
+  final PlayerAvTrackController _avTrackController = PlayerAvTrackController();
+  List<HikerSubtitleItem> _pendingRuleSubtitles = const [];
   bool _isPlaying = true;
   double _playbackRate = 1.0;
   BoxFit _fitMode = BoxFit.contain;
@@ -229,15 +235,10 @@ class _PlayerPageState extends State<PlayerPage> {
 
   void _checkFirstFrameRendered([Duration? currentEnginePos]) {
     if (_hasRenderedFirstFrame || !mounted) return;
-    if (_playbackError != null) {
-      setState(() => _hasRenderedFirstFrame = true);
-      return;
-    }
+    if (_playbackError != null) { setState(() => _hasRenderedFirstFrame = true); return; }
     final pos = currentEnginePos ?? _position;
     final w = _player.state.width ?? 0;
-    if ((w > 0 && !_isBuffering && _duration > Duration.zero) ||
-        pos.inSeconds > 0 ||
-        (_isPlaying && _duration > Duration.zero && !_isBuffering && w > 0)) {
+    if ((w > 0 && !_isBuffering && _duration > Duration.zero) || pos.inSeconds > 0) {
       setState(() => _hasRenderedFirstFrame = true);
       _checkAndApplyResumeIfReady(pos);
     }
@@ -298,19 +299,17 @@ class _PlayerPageState extends State<PlayerPage> {
       _isInitialized = true;
       _hasRenderedFirstFrame = true;
       _episodeRequest = Completer<void>();
+      _avTrackController.attach(_player, () => _mutateState(() {}));
       _pipRestoreGuard.arm(anchorPos, wasPlaying: restored.wasPlaying);
       _attachPlayerListeners();
       _schedulePipContinuityCheck(wasPlaying: restored.wasPlaying);
       _startHideTimer();
     } else {
       VideoPipManager.instance.closePip();
-      _player = Player(
-        configuration: buildDeepCloudPlayerConfiguration(
-          title: widget.title.isNotEmpty ? widget.title : 'DeepCloud Player',
-        ),
-      );
+      _player = Player(configuration: buildDeepCloudPlayerConfiguration(title: widget.title.isNotEmpty ? widget.title : 'DeepCloud Player'));
       unawaited(configurePlayerDirectAndUa(_player));
       _controller = VideoController(_player);
+      _avTrackController.attach(_player, () => _mutateState(() {}));
       _initPlayer(widget.videoUrl);
     }
     _registerPlayerAgentHandle();
@@ -337,16 +336,9 @@ class _PlayerPageState extends State<PlayerPage> {
         timer.cancel();
         return;
       }
-      final driftTarget = _pipRestoreGuard.checkPostRestoreDrift(
-        _player.state.position,
-        duration: _duration,
-      );
-      if (driftTarget != null) {
-        unawaited(_player.seek(driftTarget));
-      }
-      if (wasPlaying && !_player.state.playing) {
-        unawaited(_player.play());
-      }
+      final driftTarget = _pipRestoreGuard.checkPostRestoreDrift(_player.state.position, duration: _duration);
+      if (driftTarget != null) unawaited(_player.seek(driftTarget));
+      if (wasPlaying && !_player.state.playing) unawaited(_player.play());
     });
   }
 
@@ -367,6 +359,7 @@ class _PlayerPageState extends State<PlayerPage> {
     _hideControlsTimer?.cancel();
     _osdTimer?.cancel();
     _pipRestoreVerifyTimer?.cancel();
+    _avTrackController.disposeSubscriptions();
     for (final sub in _subscriptions) {
       sub.cancel();
     }
@@ -462,6 +455,7 @@ class _PlayerPageState extends State<PlayerPage> {
                         controller: _controller, width: screenWidth, height: screenHeight,
                         fit: _fitMode, alignment: Alignment.center, fill: Colors.black,
                         controls: NoVideoControls, pauseUponEnteringBackgroundMode: false,
+                        subtitleViewConfiguration: _avTrackController.buildSubtitleViewConfig(),
                       ),
                     ),
                   ),

@@ -103,6 +103,7 @@ class MainActivity : FlutterActivity() {
         ThunderBridge.registerWith(flutterEngine.dartExecutor.binaryMessenger, this)
         AgentBridge.registerWith(flutterEngine.dartExecutor.binaryMessenger, this)
         AndroidMediaStoreBridge.registerWith(flutterEngine.dartExecutor.binaryMessenger, this)
+        AndroidTtsBridge.registerWith(flutterEngine.dartExecutor.binaryMessenger, this)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -150,6 +151,7 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onDestroy() {
+        AndroidTtsBridge.release()
         AndroidMediaStoreBridge.release()
         AgentBridge.release()
         super.onDestroy()

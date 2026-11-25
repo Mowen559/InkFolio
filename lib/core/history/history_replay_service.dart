@@ -355,18 +355,21 @@ class HistoryReplayService {
         extra: extra,
       );
     }
-    if (hasRealDetail && matchedRule != null) {
+    final hasSnapshotDetail = HistoryEpisodeSnapshot.extractInlineRule(extra) != null ||
+        HistoryEpisodeSnapshot.extractEpisodes(extra).isNotEmpty;
+    if ((hasRealDetail || hasSnapshotDetail) && matchedRule != null) {
+      final effectiveDetailUrl = detailUrl.isNotEmpty ? detailUrl : 'hiker://empty';
       return HistoryReplayPlan(
         kind: kind,
         strategy: HistoryReplayStrategy.openDetailAutoPlay,
-        targetUrl: detailUrl,
+        targetUrl: effectiveDetailUrl,
         displayTitle: displayTitle,
         seriesTitle: cleanSeries,
         episodeTitle: episode,
         ruleTitle: ruleTitle,
-        detailUrl: detailUrl,
+        detailUrl: effectiveDetailUrl,
         sourceUrl: sourceUrl,
-        picUrl: picUrl,
+        picUrl: HistoryEpisodeSnapshot.extractPersistedCoverUrl(extra, rowPicUrl: picUrl),
         progressSec: progressSec,
         matchedRule: matchedRule,
         extra: extra,

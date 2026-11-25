@@ -25,6 +25,7 @@ class DetailPlaybackRouter {
   final RuleItem rootItem;
   final String rawTargetUrl;
   final String cleanTargetUrl;
+  final String? effectiveInlineRule;
   final List<RuleItem> Function() detailItemsProvider;
   final List<Map<String, String>> Function() episodesProvider;
   final List<ClusteredEpisode> Function() clusteredEpisodesProvider;
@@ -47,6 +48,7 @@ class DetailPlaybackRouter {
     required this.rootItem,
     required this.rawTargetUrl,
     required this.cleanTargetUrl,
+    this.effectiveInlineRule,
     required this.detailItemsProvider,
     required this.episodesProvider,
     required this.clusteredEpisodesProvider,
@@ -253,6 +255,12 @@ class DetailPlaybackRouter {
         ? '$cleanRootTitle - $epTitle'
         : (title.trim().isNotEmpty ? title : cleanRootTitle);
 
+    final mergedDetailExtra = <String, dynamic>{
+      ...rootItem.extra,
+      if (rootItem.img != null && rootItem.img!.trim().isNotEmpty) '__coverUrl': rootItem.img!.trim(),
+      if (rootItem.desc != null && rootItem.desc!.trim().isNotEmpty) '__desc': rootItem.desc!.trim(),
+    };
+
     Navigator.of(context).pushNamed(
       '/player',
       arguments: {
@@ -264,7 +272,9 @@ class DetailPlaybackRouter {
         if (cleanRootTitle.isNotEmpty) 'seriesTitle': cleanRootTitle,
         'ruleTitle': rule.title,
         'detailUrl': rawTargetUrl.trim().isNotEmpty ? rawTargetUrl : cleanTargetUrl,
-        if (rootItem.extra.isNotEmpty) 'detailExtra': rootItem.extra,
+        if (effectiveInlineRule != null && effectiveInlineRule!.trim().isNotEmpty)
+          'detailInlineRule': effectiveInlineRule!.trim(),
+        if (mergedDetailExtra.isNotEmpty) 'detailExtra': mergedDetailExtra,
         'episodes': _episodes,
         'initialEpisodeIndex': resolvedIndex,
         if (initialPosition != null && initialPosition > Duration.zero)

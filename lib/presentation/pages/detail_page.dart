@@ -91,6 +91,7 @@ class _DetailPageState extends State<DetailPage> {
       rootItem: widget.item,
       rawTargetUrl: widget.targetUrl,
       cleanTargetUrl: _cleanTargetUrl,
+      effectiveInlineRule: _effectiveInlineRule,
       detailItemsProvider: () => _loader.detailItems,
       episodesProvider: () => _loader.episodes,
       clusteredEpisodesProvider: () => _loader.clusteredEpisodes,

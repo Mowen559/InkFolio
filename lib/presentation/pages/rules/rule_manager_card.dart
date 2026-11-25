@@ -300,8 +300,8 @@ class RuleManagerCard extends StatelessWidget {
                 IconButton(
                   icon: isCopying
                       ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
-                      : const Icon(Icons.copy_rounded, size: 18),
-                  tooltip: '复制短口令',
+                      : const Icon(Icons.ios_share_rounded, size: 18),
+                  tooltip: '分享口令 / 导出 .hkzip 小程序包',
                   visualDensity: VisualDensity.compact,
                   constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
                   padding: EdgeInsets.zero,

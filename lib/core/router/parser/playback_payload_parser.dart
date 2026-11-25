@@ -135,8 +135,62 @@ class PlaybackPayloadParser {
               headers: {...outerHeaders, ...e.headers},
               rawUrl: e.rawUrl,
               lyric: e.lyric,
+              subtitles: e.subtitles,
             ))
         .toList();
+  }
+
+  static List<HikerSubtitleItem> _extractSubtitles(dynamic raw) {
+    if (raw == null) return const [];
+    final out = <HikerSubtitleItem>[];
+    final seen = <String>{};
+
+    void addSub(String url, [String? title]) {
+      final u = url.trim();
+      if (u.isEmpty || !seen.add(u)) return;
+      final t = (title ?? '').trim();
+      out.add(HikerSubtitleItem(
+        title: t.isNotEmpty ? t : '外挂字幕 ${out.length + 1}',
+        url: u,
+      ));
+    }
+
+    if (raw is String) {
+      final text = raw.trim();
+      if (text.isEmpty) return const [];
+      for (final group in text.split(r'$$$')) {
+        final trimmed = group.trim();
+        if (trimmed.isEmpty) continue;
+        final dollarIdx = trimmed.indexOf(r'$');
+        if (dollarIdx > 0 && !trimmed.substring(0, dollarIdx).contains('://')) {
+          addSub(trimmed.substring(dollarIdx + 1), trimmed.substring(0, dollarIdx));
+        } else {
+          final hashIdx = trimmed.indexOf('#');
+          if (hashIdx > 0 && !trimmed.substring(0, hashIdx).contains('://')) {
+            addSub(trimmed.substring(hashIdx + 1), trimmed.substring(0, hashIdx));
+          } else {
+            addSub(trimmed);
+          }
+        }
+      }
+      return out;
+    }
+
+    if (raw is Map) {
+      final u = (raw['url'] ?? raw['src'] ?? raw['file'] ?? '').toString();
+      final t = (raw['name'] ?? raw['title'] ?? raw['label'] ?? raw['lang'] ?? '').toString();
+      addSub(u, t);
+      return out;
+    }
+
+    if (raw is List) {
+      for (final item in raw) {
+        for (final sub in _extractSubtitles(item)) {
+          addSub(sub.url, sub.title);
+        }
+      }
+    }
+    return out;
   }
 
   static List<HikerPlaybackEntry> _extractPlaybackEntries(
@@ -160,6 +214,9 @@ class PlaybackPayloadParser {
     final record = Map<String, dynamic>.from(value);
     final String? rootLyric =
         (record['lyric'] ?? record['lrc'])?.toString().trim();
+    final List<HikerSubtitleItem> rootSubtitles = _extractSubtitles(
+      record['subtitles'] ?? record['subtitle'] ?? record['subs'],
+    );
     for (final nestedKey in const ['data', 'result', 'play_info', 'playInfo']) {
       final nestedVal = record[nestedKey];
       if (nestedVal is Map || nestedVal is List) {
@@ -287,6 +344,7 @@ class PlaybackPayloadParser {
               headers: {...entryHeaders[i], ...child.headers},
               rawUrl: child.rawUrl,
               lyric: child.lyric ?? rootLyric,
+              subtitles: child.subtitles.isNotEmpty ? child.subtitles : rootSubtitles,
             ));
           }
         }
@@ -294,7 +352,11 @@ class PlaybackPayloadParser {
       }
       final source = scriptParser(raw) != null
           ? HikerUrlWithHeaders(
-              url: raw, headers: entryHeaders[i], lyric: rootLyric)
+              url: raw,
+              headers: entryHeaders[i],
+              lyric: rootLyric,
+              subtitles: rootSubtitles,
+            )
           : extractUrlAndHeaders(raw, initialHeaders: entryHeaders[i]);
       if (source.url.isEmpty || !seen.add(source.url)) continue;
       result.add(HikerPlaybackEntry(
@@ -303,6 +365,7 @@ class PlaybackPayloadParser {
         headers: source.headers,
         rawUrl: raw,
         lyric: source.lyric ?? rootLyric,
+        subtitles: source.subtitles.isNotEmpty ? source.subtitles : rootSubtitles,
       ));
     }
     return result;

@@ -129,6 +129,16 @@ extension _PlayerPlaybackPart on _PlayerPageState {
         );
         _checkAndApplyResumeIfReady(pos);
         _evaluateSkipIntroOutro(pos);
+        EpisodePreloaderService.instance.maybePreloadNextEpisode(
+          episodes: widget.episodes,
+          currentEpIndex: _currentEpIndex,
+          position: pos,
+          duration: _duration,
+          ruleTitle: widget.ruleTitle,
+          detailUrl: widget.detailUrl,
+          pageParams: widget.detailExtra,
+          rememberedOutroSeconds: _skipController.rule?.outroSeconds,
+        );
         if (!_isResumePending && (pos.inSeconds - lastSavedSec).abs() >= 5 && _duration.inSeconds > 0) {
           lastSavedSec = pos.inSeconds;
           _recordHistoryQuietly();
@@ -269,6 +279,8 @@ extension _PlayerPlaybackPart on _PlayerPageState {
     });
     _clock.reset();
     _skipController.resetForNewEpisode();
+    _avTrackController.resetForNewEpisode();
+    _pendingRuleSubtitles = const [];
 
     _showOsd(text: '正在切换: ${ep['title'] ?? '第${index + 1}集'}');
     AgentContextRegistry.instance.updateMetadata('player_active', episodeIndex: index);
@@ -346,29 +358,32 @@ extension _PlayerPlaybackPart on _PlayerPageState {
         detailExtra: widget.detailExtra,
       );
 
+  void _persistVideoHistory(String seriesTitle, String epTitle) {
+    AppDatabase.instance.recordHistory(
+      ruleTitle: widget.ruleTitle ?? '未知规则',
+      seriesTitle: seriesTitle,
+      episodeTitle: epTitle,
+      detailUrl: widget.detailUrl ?? '',
+      videoUrl: _currentTrack?.url ?? widget.videoUrl,
+      picUrl: widget.detailExtra?['__coverUrl']?.toString(),
+      mediaType: 'video',
+      sourceUrl: _resolveHistorySourceUrl(),
+      extraJson: _buildHistoryExtraJson(),
+      progress: _position.inSeconds,
+      duration: _duration.inSeconds,
+    );
+  }
+
   void _recordHistoryQuietly() {
     if (_isResumePending) return;
     final target = _pendingResumePosition ?? _initialResumeTarget;
-    if (target != null && target.inSeconds > 3 && _position.inSeconds < (target.inSeconds - 5)) {
-      return;
-    }
+    if (target != null && target.inSeconds > 3 && _position.inSeconds < (target.inSeconds - 5)) return;
     final hasIdentity = (widget.detailUrl != null && widget.detailUrl!.isNotEmpty) ||
         _resolveHistorySourceUrl().isNotEmpty ||
         widget.videoUrl.isNotEmpty;
     if (_position.inSeconds > 3 && hasIdentity) {
       final (seriesTitle, epTitle) = _extractEffectiveSeriesAndEpisode();
-      AppDatabase.instance.recordHistory(
-        ruleTitle: widget.ruleTitle ?? '未知规则',
-        seriesTitle: seriesTitle,
-        episodeTitle: epTitle,
-        detailUrl: widget.detailUrl ?? '',
-        videoUrl: _currentTrack?.url ?? widget.videoUrl,
-        mediaType: 'video',
-        sourceUrl: _resolveHistorySourceUrl(),
-        extraJson: _buildHistoryExtraJson(),
-        progress: _position.inSeconds,
-        duration: _duration.inSeconds,
-      );
+      _persistVideoHistory(seriesTitle, epTitle);
     }
   }
 
@@ -383,18 +398,7 @@ extension _PlayerPlaybackPart on _PlayerPageState {
         hasIdentity;
     if (!canSave) return;
     final (effectiveSeries, epTitle) = _extractEffectiveSeriesAndEpisode();
-    AppDatabase.instance.recordHistory(
-      ruleTitle: widget.ruleTitle ?? '未知规则',
-      seriesTitle: effectiveSeries,
-      episodeTitle: epTitle,
-      detailUrl: widget.detailUrl ?? '',
-      videoUrl: _currentTrack?.url ?? widget.videoUrl,
-      mediaType: 'video',
-      sourceUrl: _resolveHistorySourceUrl(),
-      extraJson: _buildHistoryExtraJson(),
-      progress: _position.inSeconds,
-      duration: _duration.inSeconds,
-    );
+    _persistVideoHistory(effectiveSeries, epTitle);
     CloudHandoffService.instance.reportPlaybackPointer(
       seriesTitle: effectiveSeries,
       episodeTitle: epTitle,

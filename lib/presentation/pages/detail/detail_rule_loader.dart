@@ -92,13 +92,15 @@ class DetailRuleLoader {
     if (episodes.isEmpty) return false;
     if (episodes.length == 1) {
       final epTitle = episodes.first['title'] ?? '';
-      if (epTitle == '搜索' || epTitle == '立即播放' || epTitle == '提交' || epTitle == '确定') {
+      if (epTitle == '搜索' || epTitle == '提交' || epTitle == '确定') {
         return false;
       }
       final hasCover = rootItem.img != null &&
           rootItem.img!.isNotEmpty &&
           !rootItem.img!.startsWith('hiker://');
-      return hasCover;
+      final fromHistoryOrSnapshot = (fallbackEpisodes != null && fallbackEpisodes!.isNotEmpty) ||
+          (autoPlayEpisodeTitle != null && autoPlayEpisodeTitle!.trim().isNotEmpty);
+      return hasCover || fromHistoryOrSnapshot;
     }
     return true;
   }
@@ -199,7 +201,19 @@ class DetailRuleLoader {
           ? liveEps
           : (fallbackEpisodes != null && fallbackEpisodes!.isNotEmpty
               ? List<Map<String, String>>.from(fallbackEpisodes!)
-              : liveEps);
+              : (fallbackVideoUrl != null &&
+                      fallbackVideoUrl!.trim().isNotEmpty &&
+                      (initialProgress != null || autoPlayEpisodeTitle != null)
+                  ? <Map<String, String>>[
+                      {
+                        'title': (autoPlayEpisodeTitle != null &&
+                                autoPlayEpisodeTitle!.trim().isNotEmpty)
+                            ? autoPlayEpisodeTitle!
+                            : '正片',
+                        'url': fallbackVideoUrl!,
+                      },
+                    ]
+                  : liveEps));
 
       setState(() {
         if (dynamicTitle != null && dynamicTitle.isNotEmpty) {
@@ -218,18 +232,20 @@ class DetailRuleLoader {
     } catch (e) {
       if (!isMounted() || jsEngine != engine) return;
       final savedEps = fallbackEpisodes;
-      if (!hasAutoPlayedFromHistory && savedEps != null && savedEps.isNotEmpty) {
-        hasAutoPlayedFromHistory = true;
+      if (savedEps != null && savedEps.isNotEmpty) {
         final safeIdx = fallbackEpisodeIndex.clamp(0, savedEps.length - 1);
         final targetEp = savedEps[safeIdx];
         final epUrl = (targetEp['url'] ?? '').trim().isNotEmpty
             ? targetEp['url']!
             : (fallbackVideoUrl ?? rootItem.url ?? '');
         setState(() {
+          if (detailItems.isEmpty) detailItems = [rootItem];
           episodes = List<Map<String, String>>.from(savedEps);
+          errorMessage = null;
           isLoading = false;
         });
-        if (epUrl.isNotEmpty) {
+        if (!hasAutoPlayedFromHistory && epUrl.isNotEmpty) {
+          hasAutoPlayedFromHistory = true;
           WidgetsBinding.instance.addPostFrameCallback((_) {
             if (!isMounted()) return;
             onAutoPlayMatched(
@@ -241,21 +257,37 @@ class DetailRuleLoader {
                   : null,
             );
           });
-          return;
         }
+        return;
       }
       final fallbackUrl = (fallbackVideoUrl ?? rootItem.url ?? '').trim();
-      if (!hasAutoPlayedFromHistory && initialProgress != null && initialProgress! > 3 && fallbackUrl.isNotEmpty) {
-        hasAutoPlayedFromHistory = true;
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (!isMounted()) return;
-          onAutoPlayMatched(
-            url: fallbackUrl,
-            title: rootItem.title,
-            index: 0,
-            initialPosition: Duration(seconds: initialProgress!),
-          );
+      if (fallbackUrl.isNotEmpty && (initialProgress != null || autoPlayEpisodeTitle != null)) {
+        final syntheticEp = <String, String>{
+          'title': (autoPlayEpisodeTitle != null && autoPlayEpisodeTitle!.trim().isNotEmpty)
+              ? autoPlayEpisodeTitle!.trim()
+              : '正片',
+          'url': fallbackUrl,
+        };
+        setState(() {
+          if (detailItems.isEmpty) detailItems = [rootItem];
+          episodes = [syntheticEp];
+          errorMessage = null;
+          isLoading = false;
         });
+        if (!hasAutoPlayedFromHistory) {
+          hasAutoPlayedFromHistory = true;
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (!isMounted()) return;
+            onAutoPlayMatched(
+              url: fallbackUrl,
+              title: rootItem.title,
+              index: 0,
+              initialPosition: initialProgress != null && initialProgress! > 3
+                  ? Duration(seconds: initialProgress!)
+                  : null,
+            );
+          });
+        }
         return;
       }
       setState(() {
@@ -293,10 +325,15 @@ class DetailRuleLoader {
       code = (await engine.getSubPageRule('erji')) ??
           (await engine.getSubPageRule('二级')) ??
           (await engine.getSubPageRule('detail')) ??
+          (await engine.getSubPageRule('ej')) ??
+          (await engine.getSubPageRule('vod')) ??
           '';
     }
     if (code.isEmpty && rule.pages != null) {
       code = _extractDetailRuleFromPagesJson(rule.pages!);
+    }
+    if (code.isEmpty && (rule.sdetailFindRule?.trim().isNotEmpty ?? false)) {
+      code = rule.sdetailFindRule!;
     }
     return (code, dynamicTitle);
   }
@@ -309,7 +346,12 @@ class DetailRuleLoader {
           if (p is Map) {
             final pName = p['name']?.toString() ?? '';
             final pPath = p['path']?.toString() ?? '';
-            if (pName.contains('二级') || pName.contains('详情') || pPath == 'erji' || pPath == 'detail') {
+            if (pName.contains('二级') ||
+                pName.contains('详情') ||
+                pPath == 'erji' ||
+                pPath == 'detail' ||
+                pPath == 'ej' ||
+                pPath == 'vod') {
               final r = p['rule']?.toString() ?? '';
               if (r.isNotEmpty) return r;
             }
@@ -374,7 +416,10 @@ class DetailRuleLoader {
     }
 
     hasAutoPlayedFromHistory = true;
-    final matchIdx = findMatchingEpisodeIndex(eps, autoPlayEpisodeTitle!);
+    var matchIdx = findMatchingEpisodeIndex(eps, autoPlayEpisodeTitle!);
+    if (matchIdx < 0 && fallbackEpisodeIndex >= 0 && fallbackEpisodeIndex < eps.length) {
+      matchIdx = fallbackEpisodeIndex;
+    }
     if (matchIdx >= 0) {
       final matched = eps[matchIdx];
       final epUrl = matched['url'] ?? '';

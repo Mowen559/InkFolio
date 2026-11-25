@@ -254,6 +254,14 @@ extension _PlayerDrawerAndSheetsPart on _PlayerPageState {
     );
   }
 
+  void _showAvTracksSheet(BuildContext context) {
+    PlayerAvTracksSheet.show(
+      context: context,
+      controller: _avTrackController,
+      onShowOsd: (msg, icon) => _showOsd(text: msg, icon: icon),
+    );
+  }
+
   void _showPlayerMoreSettingsSheet(BuildContext context) {
     PlayerSettingsSheets.showPlayerMoreSettings(
       context: context,
@@ -263,6 +271,9 @@ extension _PlayerDrawerAndSheetsPart on _PlayerPageState {
       fitMode: _fitMode,
       systemPipSupported: _systemPipSupported,
       danmakuEnabled: _danmakuEnabled,
+      audioTrackCount: _avTrackController.selectableAudioCount,
+      subtitleTrackCount: _avTrackController.selectableSubtitleCount,
+      onOpenAvTracks: () => _showAvTracksSheet(context),
       onToggleDanmaku: () {
         _mutateState(() => _danmakuEnabled = !_danmakuEnabled);
         _showOsd(
