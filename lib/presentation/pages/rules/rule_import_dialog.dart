@@ -150,6 +150,7 @@ class RuleImportDialog {
     required BuildContext context,
     required HikerRule rule,
     required Future<void> Function() onReloadRules,
+    void Function(String ruleId)? onRemovedRuleId,
   }) async {
     final confirm = await showDialog<bool>(
       context: context,
@@ -168,9 +169,58 @@ class RuleImportDialog {
     );
 
     if (confirm == true) {
-      await AppDatabase.instance.deleteRule(rule.id);
+      final targetId = rule.id.trim().isNotEmpty ? rule.id : rule.title;
+      final deleted = await AppDatabase.instance.deleteRule(targetId);
+      onRemovedRuleId?.call(rule.id);
       await onReloadRules();
       RuleImportService.changeNotifier.notifyRuleChanged();
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            backgroundColor: deleted > 0 ? Colors.teal.shade700 : Colors.red.shade700,
+            content: Text(deleted > 0 ? '已删除小程序「${rule.title}」' : '未找到对应规则记录「${rule.title}」'),
+          ),
+        );
+      }
     }
+  }
+
+  /// 批量删除选中的小程序
+  static Future<bool> confirmAndDeleteSelectedRules({
+    required BuildContext context,
+    required Set<String> selectedRuleIds,
+    required Future<void> Function() onReloadRules,
+  }) async {
+    if (selectedRuleIds.isEmpty) return false;
+    final count = selectedRuleIds.length;
+    final confirm = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('批量删除确认'),
+        content: Text('确定要彻底删除已选中的 $count 个小程序吗？此操作无法撤销。'),
+        actions: [
+          TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: const Text('取消')),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: Colors.red),
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: Text('确认删除 ($count)', style: const TextStyle(color: Colors.white)),
+          ),
+        ],
+      ),
+    );
+
+    if (confirm != true) return false;
+    final deleted = await AppDatabase.instance.deleteRules(Set<String>.from(selectedRuleIds));
+    await onReloadRules();
+    RuleImportService.changeNotifier.notifyRuleChanged();
+    if (context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          backgroundColor: Colors.teal.shade700,
+          content: Text('已成功批量删除 $deleted 个小程序'),
+        ),
+      );
+    }
+    return true;
   }
 }

@@ -1,0 +1,238 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+import 'package:flutter/foundation.dart';
+import 'package:path/path.dart' as path;
+import '../../../domain/models/rule.dart';
+import '../../browser/hiker_browser_service.dart';
+import '../../database/app_database.dart';
+import '../../market/rule_share_service.dart';
+import '../../network/hybrid_cookie_bridge.dart';
+import '../../player/hiker_web_proxy_service.dart';
+import '../../player/local_media_proxy_service.dart';
+import '../../player/m3u8_cleaner_service.dart';
+import '../hiker_http_executor.dart';
+import '../python/hiker_python_runner.dart';
+import 'isolate_assets_and_storage.dart';
+
+typedef IsolateWebViewFetcher = Future<String> Function(
+  String url,
+  Map<String, dynamic> options,
+);
+
+/// 宿主 Isolate RPC 请求处理器（处理 WebView 抓取、HTTP、Cookie、Proxy 等宿主能力）
+class IsolateHostRpcHandler {
+  IsolateHostRpcHandler._();
+
+  static Future<void> handle({
+    required (int, String, Object) request,
+    required HikerRule rule,
+    required IsolateWebViewFetcher? webViewFetcher,
+    required Future<void> cancelled,
+    required Directory? Function() getRepliesDir,
+    required bool Function() isDisposed,
+    required void Function() onWebViewRequest,
+    required void Function() onWebViewFailure,
+    required void Function(Future<void> write) trackWrite,
+  }) async {
+    final (id, kind, payload) = request;
+    Object? response;
+    try {
+      response = await _dispatchOperation(
+        kind: kind,
+        payload: payload,
+        rule: rule,
+        webViewFetcher: webViewFetcher,
+        cancelled: cancelled,
+        onWebViewRequest: onWebViewRequest,
+        onWebViewFailure: onWebViewFailure,
+        trackWrite: trackWrite,
+      );
+    } catch (error) {
+      if (kind == 'webview') onWebViewFailure();
+      debugPrint('[HikerIsolateRunner] $kind: $error');
+    }
+
+    final directory = getRepliesDir();
+    if (isDisposed() || directory == null) return;
+    await _writeReplyAtomically(directory, id, response);
+  }
+
+  static Future<Object?> _dispatchOperation({
+    required String kind,
+    required Object payload,
+    required HikerRule rule,
+    required IsolateWebViewFetcher? webViewFetcher,
+    required Future<void> cancelled,
+    required void Function() onWebViewRequest,
+    required void Function() onWebViewFailure,
+    required void Function(Future<void> write) trackWrite,
+  }) async {
+    switch (kind) {
+      case 'rule':
+        final title = payload as String;
+        final cached = AppDatabase.getCachedRuleByTitle(title) ??
+            await AppDatabase.instance.getRuleByTitle(title);
+        return cached?.toMap();
+
+      case 'webview':
+        onWebViewRequest();
+        final (url, options) = payload as (String, Map<String, dynamic>);
+        final content = webViewFetcher != null
+            ? (html: await webViewFetcher(url, options), url: '', cookie: '')
+            : await HikerBrowserService.instance.fetchCodeByWebView(
+                url,
+                options,
+                cancelled: cancelled,
+                fallbackUa: rule.ua,
+              );
+        if (content.html.isEmpty) onWebViewFailure();
+        return {
+          'html': content.html,
+          'url': content.url,
+          'cookie': content.cookie,
+        };
+
+      case 'm3u8_cache':
+        final (url, cleaned) = payload as (String, String);
+        if (!LocalMediaProxyService.instance.isRunning) {
+          try {
+            await LocalMediaProxyService.instance.start();
+          } catch (_) {}
+        }
+        return M3u8CleanerService.instance.registerPlaylist(url, cleaned);
+
+      case 'share_paste':
+        final (content, preferred) = payload as (String, String?);
+        return RuleShareService.instance
+            .uploadTextPaste(content, preferred: preferred);
+
+      case 'http_fetch':
+        final spec = Map<String, dynamic>.from(payload as Map);
+        return HikerHttpExecutor.instance.executeFetch(
+          rawUrl: spec['url']?.toString() ?? spec['rawUrl']?.toString() ?? '',
+          method: spec['method']?.toString(),
+          headers: spec['headers'] is Map
+              ? Map<String, dynamic>.from(spec['headers'] as Map)
+              : null,
+          body: spec['body'],
+          timeoutMs: spec['timeout'] is num
+              ? (spec['timeout'] as num).toInt()
+              : (spec['timeoutMs'] is num
+                  ? (spec['timeoutMs'] as num).toInt()
+                  : null),
+          withHeaders: spec['withHeaders'] == true,
+          withStatusCode: spec['withStatusCode'] == true,
+          onlyHeaders: spec['onlyHeaders'] == true,
+          redirect:
+              spec['redirect'] != false && spec['followRedirects'] != false,
+          toHex: spec['toHex'] == true,
+          fallbackUa: spec['fallbackUa']?.toString(),
+          ruleTitle: spec['ruleTitle']?.toString(),
+          preloadedCookie: spec['preloadedCookie']?.toString(),
+        );
+
+      case 'batch_fetch':
+        final (tasks, ua, title, cookie) =
+            payload as (List<Map<String, dynamic>>, String?, String?, String?);
+        return HikerHttpExecutor.instance.executeBatch(
+          tasks,
+          fallbackUa: ua,
+          ruleTitle: title,
+          preloadedCookie: cookie,
+        );
+
+      case 'get_cookie':
+        final host = Uri.tryParse(payload.toString())?.host.toLowerCase() ?? '';
+        return host.isNotEmpty
+            ? HybridCookieBridge.instance
+                .getMergedCookieForHost(host, ruleTitle: rule.title)
+            : '';
+
+      case 'set_cookie':
+        final (targetUrl, cookie) = _extractCookiePair(payload);
+        final host = Uri.tryParse(targetUrl)?.host.toLowerCase() ?? '';
+        if (host.isNotEmpty && cookie.isNotEmpty) {
+          HybridCookieBridge.instance
+              .saveCookie(host, cookie, ruleTitle: rule.title);
+        }
+        return true;
+
+      case 'public_item':
+        final (op, key, value) = payload as (String, String, String?);
+        return IsolateAssetsAndStorage.handlePublicItem(
+          op: op,
+          key: key,
+          value: value,
+          trackWrite: trackWrite,
+        );
+
+      case 'web_proxy':
+        final (op, id, config) = payload as (String, String, Object?);
+        if (op == 'add') return HikerWebProxyService.instance.addRule(id, config);
+        if (op == 'refresh') {
+          return HikerWebProxyService.instance.refreshRule(id, config);
+        }
+        if (op == 'remove') {
+          return HikerWebProxyService.instance.removeRule(id).toString();
+        }
+        if (op == 'clearM3u8') {
+          HikerWebProxyService.instance.clearM3u8Cache();
+          return 'true';
+        }
+        return '';
+
+      case 'rules_meta':
+        final (op, count) = payload as (String, int);
+        final all = await AppDatabase.instance.getAllRules();
+        if (op == 'count') return all.length.toString();
+        final slice = all.take(count > 0 ? count : 10);
+        return jsonEncode(slice
+            .map((r) => {'title': r.title, 'author': r.author, 'url': r.url})
+            .toList());
+
+      case 'python_rpc':
+        return HikerPythonRunner.dispatch(
+          Map<String, dynamic>.from(payload as Map),
+        );
+
+      default:
+        return null;
+    }
+  }
+
+  static (String, String) _extractCookiePair(Object payload) {
+    if (payload is (String, String)) return payload;
+    if (payload is List && payload.length >= 2) {
+      return (payload[0]?.toString() ?? '', payload[1]?.toString() ?? '');
+    }
+    return ('', '');
+  }
+
+  static Future<void> _writeReplyAtomically(
+    Directory directory,
+    int id,
+    Object? response,
+  ) async {
+    final staging = File(path.join(directory.path, '$id.tmp'));
+    final target = File(path.join(directory.path, '$id.json'));
+    try {
+      try {
+        await staging.writeAsString(jsonEncode(response), flush: true);
+        if (target.existsSync()) {
+          try {
+            target.deleteSync();
+          } catch (_) {}
+        }
+        await staging.rename(target.path);
+      } catch (_) {
+        await target.writeAsString(jsonEncode(response), flush: true);
+        try {
+          if (staging.existsSync()) staging.deleteSync();
+        } catch (_) {}
+      }
+    } on FileSystemException {
+      // Cancellation may remove the reply directory while a reply is written.
+    }
+  }
+}

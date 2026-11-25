@@ -2,6 +2,38 @@ part of '../player_page.dart';
 
 /// 播放器触控手势、TV 遥控器空间寻焦导航、键盘快捷键与 OSD 提示切片
 extension _PlayerControlsPart on _PlayerPageState {
+  bool get _isFocusOnTopBar =>
+      _topBackFocusNode.hasFocus ||
+      _topPipFocusNode.hasFocus ||
+      _topCastFocusNode.hasFocus ||
+      _danmakuFocusNode.hasFocus ||
+      _fitFocusNode.hasFocus ||
+      _moreSettingsFocusNode.hasFocus;
+
+  Duration _clampSeekTarget(Duration target) =>
+      target < Duration.zero ? Duration.zero : (target > _duration ? _duration : target);
+
+  void _seekRelative(int seconds, {String? osdText, required IconData icon}) {
+    final clamped = _clampSeekTarget(_position + Duration(seconds: seconds));
+    _userSeek(clamped);
+    _showOsd(
+      text: osdText ?? '${_formatDuration(clamped)} / ${_formatDuration(_duration)}',
+      icon: icon,
+    );
+  }
+
+  void _togglePlayPauseWithOsd({bool keepControlsAwake = false}) {
+    _player.playOrPause();
+    _showOsd(text: _isPlaying ? '暂停' : '播放', icon: _isPlaying ? Icons.pause : Icons.play_arrow);
+    if (keepControlsAwake) {
+      _startHideTimer(const Duration(seconds: 8));
+    } else if (!_isPlaying) {
+      _hideControlsTimer?.cancel();
+    } else {
+      _startHideTimer();
+    }
+  }
+
   void _startHideTimer([Duration duration = const Duration(seconds: 5)]) {
     _hideControlsTimer?.cancel();
     if (!_isPlaying || _showEpisodeDrawer) return;
@@ -11,9 +43,7 @@ extension _PlayerControlsPart on _PlayerPageState {
           _showControls = false;
           _focusOnControls = false;
         });
-        if (_keyboardFocusNode.canRequestFocus) {
-          _keyboardFocusNode.requestFocus();
-        }
+        if (_keyboardFocusNode.canRequestFocus) _keyboardFocusNode.requestFocus();
       }
     });
   }
@@ -36,15 +66,13 @@ extension _PlayerControlsPart on _PlayerPageState {
   }
 
   void _focusTopBarRightOrFallback({bool fallbackToBack = false}) {
-    if (_topPipFocusNode.canRequestFocus) {
-      _topPipFocusNode.requestFocus();
-    } else if (_topCastFocusNode.canRequestFocus) {
-      _topCastFocusNode.requestFocus();
-    } else if (_danmakuFocusNode.canRequestFocus) {
-      _danmakuFocusNode.requestFocus();
-    } else {
-      (fallbackToBack ? _topBackFocusNode : _moreSettingsFocusNode).requestFocus();
+    for (final node in [_topPipFocusNode, _topCastFocusNode, _danmakuFocusNode]) {
+      if (node.canRequestFocus) {
+        node.requestFocus();
+        return;
+      }
     }
+    (fallbackToBack ? _topBackFocusNode : _moreSettingsFocusNode).requestFocus();
   }
 
   KeyEventResult _handleTopBarKeyEvent(FocusNode node, KeyEvent event) {
@@ -61,37 +89,19 @@ extension _PlayerControlsPart on _PlayerPageState {
       return KeyEventResult.handled;
     }
 
-    if (key == LogicalKeyboardKey.arrowRight) {
-      if (node == _topBackFocusNode) {
-        _focusTopBarRightOrFallback();
-      } else if (node == _topPipFocusNode) {
-        _topCastFocusNode.requestFocus();
-      } else if (node == _topCastFocusNode) {
-        _danmakuFocusNode.requestFocus();
-      } else if (node == _danmakuFocusNode) {
-        _fitFocusNode.requestFocus();
-      } else if (node == _fitFocusNode) {
-        _moreSettingsFocusNode.requestFocus();
-      } else if (node == _moreSettingsFocusNode) {
-        _topBackFocusNode.requestFocus();
-      }
-      _startHideTimer(const Duration(seconds: 8));
-      return KeyEventResult.handled;
-    }
-
-    if (key == LogicalKeyboardKey.arrowLeft) {
-      if (node == _moreSettingsFocusNode) {
-        _fitFocusNode.requestFocus();
-      } else if (node == _fitFocusNode) {
-        _danmakuFocusNode.requestFocus();
-      } else if (node == _danmakuFocusNode) {
-        _topCastFocusNode.requestFocus();
-      } else if (node == _topCastFocusNode) {
-        (_topPipFocusNode.canRequestFocus ? _topPipFocusNode : _topBackFocusNode).requestFocus();
-      } else if (node == _topPipFocusNode) {
-        _topBackFocusNode.requestFocus();
-      } else if (node == _topBackFocusNode) {
-        _moreSettingsFocusNode.requestFocus();
+    if (key == LogicalKeyboardKey.arrowRight || key == LogicalKeyboardKey.arrowLeft) {
+      final nodes = <FocusNode>[
+        _topBackFocusNode,
+        if (_topPipFocusNode.canRequestFocus) _topPipFocusNode,
+        if (_topCastFocusNode.canRequestFocus) _topCastFocusNode,
+        _danmakuFocusNode,
+        _fitFocusNode,
+        _moreSettingsFocusNode,
+      ];
+      final idx = nodes.indexOf(node);
+      if (idx != -1) {
+        final step = key == LogicalKeyboardKey.arrowRight ? 1 : -1;
+        nodes[(idx + step + nodes.length) % nodes.length].requestFocus();
       }
       _startHideTimer(const Duration(seconds: 8));
       return KeyEventResult.handled;
@@ -136,18 +146,12 @@ extension _PlayerControlsPart on _PlayerPageState {
       return KeyEventResult.handled;
     }
     if (key == LogicalKeyboardKey.arrowLeft || key == LogicalKeyboardKey.mediaRewind) {
-      final target = _position - const Duration(seconds: 10);
-      final clamped = target < Duration.zero ? Duration.zero : target;
-      _userSeek(clamped);
-      _showOsd(text: '${_formatDuration(clamped)} / ${_formatDuration(_duration)}', icon: Icons.fast_rewind);
+      _seekRelative(-10, icon: Icons.fast_rewind);
       _startHideTimer(const Duration(seconds: 8));
       return KeyEventResult.handled;
     }
     if (key == LogicalKeyboardKey.arrowRight || key == LogicalKeyboardKey.mediaFastForward) {
-      final target = _position + const Duration(seconds: 10);
-      final clamped = target > _duration ? _duration : target;
-      _userSeek(clamped);
-      _showOsd(text: '${_formatDuration(clamped)} / ${_formatDuration(_duration)}', icon: Icons.fast_forward);
+      _seekRelative(10, icon: Icons.fast_forward);
       _startHideTimer(const Duration(seconds: 8));
       return KeyEventResult.handled;
     }
@@ -155,9 +159,7 @@ extension _PlayerControlsPart on _PlayerPageState {
         key == LogicalKeyboardKey.enter ||
         key == LogicalKeyboardKey.numpadEnter ||
         key == LogicalKeyboardKey.space) {
-      _player.playOrPause();
-      _showOsd(text: _isPlaying ? '暂停' : '播放', icon: _isPlaying ? Icons.pause : Icons.play_arrow);
-      _startHideTimer(const Duration(seconds: 8));
+      _togglePlayPauseWithOsd(keepControlsAwake: true);
       return KeyEventResult.handled;
     }
 
@@ -178,13 +180,7 @@ extension _PlayerControlsPart on _PlayerPageState {
       if (!_showControls) {
         _focusControls(defaultNode: _playPauseFocusNode);
       } else if (!_focusOnControls) {
-        _player.playOrPause();
-        _showOsd(text: _isPlaying ? '暂停' : '播放', icon: _isPlaying ? Icons.pause : Icons.play_arrow);
-        if (!_isPlaying) {
-          _hideControlsTimer?.cancel();
-        } else {
-          _startHideTimer();
-        }
+        _togglePlayPauseWithOsd();
       }
     } else if (key == LogicalKeyboardKey.mediaPlay) {
       _player.play();
@@ -198,15 +194,11 @@ extension _PlayerControlsPart on _PlayerPageState {
       if (widget.episodes != null && widget.episodes!.isNotEmpty) _openEpisodeDrawer();
     } else if (key == LogicalKeyboardKey.arrowLeft || key == LogicalKeyboardKey.mediaRewind) {
       if (_showControls) return;
-      final target = _position - const Duration(seconds: 10);
-      _userSeek(target < Duration.zero ? Duration.zero : target);
-      _showOsd(text: '快退 10 秒', icon: Icons.fast_rewind);
+      _seekRelative(-10, osdText: '快退 10 秒', icon: Icons.fast_rewind);
       _startHideTimer();
     } else if (key == LogicalKeyboardKey.arrowRight || key == LogicalKeyboardKey.mediaFastForward) {
       if (_showControls) return;
-      final target = _position + const Duration(seconds: 10);
-      _userSeek(target > _duration ? _duration : target);
-      _showOsd(text: '快进 10 秒', icon: Icons.fast_forward);
+      _seekRelative(10, osdText: '快进 10 秒', icon: Icons.fast_forward);
       _startHideTimer();
     } else if ((key == LogicalKeyboardKey.bracketLeft || key == LogicalKeyboardKey.mediaTrackPrevious) &&
         _currentEpIndex > 0) {
@@ -233,13 +225,7 @@ extension _PlayerControlsPart on _PlayerPageState {
 
   void _handleRootArrowUp() {
     if (_showControls) {
-      final isAlreadyOnTopBar = _topBackFocusNode.hasFocus ||
-          _topPipFocusNode.hasFocus ||
-          _topCastFocusNode.hasFocus ||
-          _danmakuFocusNode.hasFocus ||
-          _fitFocusNode.hasFocus ||
-          _moreSettingsFocusNode.hasFocus;
-      if (isAlreadyOnTopBar) {
+      if (_isFocusOnTopBar) {
         _startHideTimer(const Duration(seconds: 8));
       } else if (_progressBarFocusNode.hasFocus) {
         final percent = _duration.inMilliseconds > 0 ? (_position.inMilliseconds / _duration.inMilliseconds) : 0.0;
@@ -267,17 +253,7 @@ extension _PlayerControlsPart on _PlayerPageState {
       _focusControls(defaultNode: _playPauseFocusNode);
       return;
     }
-    final isOnTopBar = _topBackFocusNode.hasFocus ||
-        _topPipFocusNode.hasFocus ||
-        _topCastFocusNode.hasFocus ||
-        _danmakuFocusNode.hasFocus ||
-        _fitFocusNode.hasFocus ||
-        _moreSettingsFocusNode.hasFocus;
-    if (isOnTopBar) {
-      _progressBarFocusNode.requestFocus();
-    } else {
-      _playPauseFocusNode.requestFocus();
-    }
+    (_isFocusOnTopBar ? _progressBarFocusNode : _playPauseFocusNode).requestFocus();
     _startHideTimer(const Duration(seconds: 8));
   }
 
@@ -322,11 +298,8 @@ extension _PlayerControlsPart on _PlayerPageState {
       _startHideTimer();
       return;
     }
-    if (_isLocked) {
-      _mutateState(() => _showControls = !_showControls);
-      return;
-    }
     _mutateState(() => _showControls = !_showControls);
+    if (_isLocked) return;
     if (_showControls) {
       _startHideTimer();
     } else {
@@ -449,8 +422,7 @@ extension _PlayerControlsPart on _PlayerPageState {
     final deltaX = details.localPosition.dx - _dragStartX;
     final progressFactor = (deltaX.abs() > screenWidth * 0.3) ? 180 : 90;
     final secondsDelta = (deltaX / screenWidth * progressFactor).toInt();
-    final target = _position + Duration(seconds: secondsDelta);
-    _seekTarget = target < Duration.zero ? Duration.zero : (target > _duration ? _duration : target);
+    _seekTarget = _clampSeekTarget(_position + Duration(seconds: secondsDelta));
     final sign = secondsDelta >= 0 ? '+' : '';
     _showOsd(
       text: '[$sign$secondsDelta秒] ${_formatDuration(_seekTarget)} / ${_formatDuration(_duration)}',
@@ -474,23 +446,13 @@ extension _PlayerControlsPart on _PlayerPageState {
     final w = screenWidth ?? (mounted ? MediaQuery.of(context).size.width : 1080.0);
     final dx = _doubleTapDetails?.localPosition.dx ?? (w * 0.5);
     if (dx < w * 0.28) {
-      final target = _position - const Duration(seconds: 10);
-      _userSeek(target < Duration.zero ? Duration.zero : target);
-      _showOsd(text: '快退 10 秒', icon: Icons.replay_10);
+      _seekRelative(-10, osdText: '快退 10 秒', icon: Icons.replay_10);
       _startHideTimer();
     } else if (dx > w * 0.72) {
-      final target = _position + const Duration(seconds: 10);
-      _userSeek(target > _duration ? _duration : target);
-      _showOsd(text: '快进 10 秒', icon: Icons.forward_10);
+      _seekRelative(10, osdText: '快进 10 秒', icon: Icons.forward_10);
       _startHideTimer();
     } else {
-      _player.playOrPause();
-      _showOsd(text: _isPlaying ? '暂停' : '播放', icon: _isPlaying ? Icons.pause : Icons.play_arrow);
-      if (!_isPlaying) {
-        _hideControlsTimer?.cancel();
-      } else {
-        _startHideTimer();
-      }
+      _togglePlayPauseWithOsd();
     }
   }
 

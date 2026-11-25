@@ -24,7 +24,7 @@ class SandboxUiActionsScript {
         return clsStr.trim().split(/\\s+/).indexOf(targetCls) >= 0;
       }
 
-      function addItemBefore(targetId, items) {
+      var addItemBefore = function(targetId, items) {
         var list = (Array.isArray(items) ? items : [items]).filter(function(x) { return x !== null && x !== undefined; });
         if (list.length === 0) return;
         var tid = String(targetId);
@@ -39,9 +39,9 @@ class SandboxUiActionsScript {
         var payload = { action: 'addItemBefore', targetId: tid, payload: list };
         global.__uiActions.push(payload);
         sendMessage('__native_uiAction', JSON.stringify(payload));
-      }
+      };
 
-      function addItemAfter(targetId, items) {
+      var addItemAfter = function(targetId, items) {
         var list = (Array.isArray(items) ? items : [items]).filter(function(x) { return x !== null && x !== undefined; });
         if (list.length === 0) return;
         var tid = String(targetId);
@@ -56,10 +56,10 @@ class SandboxUiActionsScript {
         var payload = { action: 'addItemAfter', targetId: tid, payload: list };
         global.__uiActions.push(payload);
         sendMessage('__native_uiAction', JSON.stringify(payload));
-      }
+      };
 
       // 支持双参 updateItem(targetId, item) 与单参 updateItem(item) 两种原生重载
-      function updateItem(targetId, item) {
+      var updateItem = function(targetId, item) {
         if (arguments.length === 1 && targetId && typeof targetId === 'object') {
           item = targetId;
           targetId = item.id !== undefined ? item.id : (item.extra && item.extra.id !== undefined ? item.extra.id : '');
@@ -84,9 +84,9 @@ class SandboxUiActionsScript {
         var payload = { action: 'updateItem', targetId: tid, payload: item };
         global.__uiActions.push(payload);
         sendMessage('__native_uiAction', JSON.stringify(payload));
-      }
+      };
 
-      function deleteItem(targetId) {
+      var deleteItem = function(targetId) {
         var tid = String(targetId);
         if (Array.isArray(global.d)) {
           global.d = global.d.filter(function(it) { return !_matchItemId(it, tid); });
@@ -94,9 +94,9 @@ class SandboxUiActionsScript {
         var payload = { action: 'deleteItem', targetId: tid };
         global.__uiActions.push(payload);
         sendMessage('__native_uiAction', JSON.stringify(payload));
-      }
+      };
 
-      function deleteItemByCls(cls) {
+      var deleteItemByCls = function(cls) {
         var targetCls = String(cls || '').trim();
         if (!targetCls) return;
         if (Array.isArray(global.d)) {
@@ -105,7 +105,7 @@ class SandboxUiActionsScript {
         var payload = { action: 'deleteItemByCls', cls: targetCls };
         global.__uiActions.push(payload);
         sendMessage('__native_uiAction', JSON.stringify(payload));
-      }
+      };
 
       function findItem(targetId) {
         var tid = String(targetId);
@@ -132,11 +132,11 @@ class SandboxUiActionsScript {
         return false;
       }
 
-      function findItemsByCls(cls) {
+      var findItemsByCls = function(cls) {
         var targetCls = String(cls || '').trim();
         if (!targetCls || !Array.isArray(global.d)) return [];
         return global.d.filter(function(it) { return _matchItemCls(it, targetCls); });
-      }
+      };
 
       global.addItemBefore = addItemBefore;
       global.addItemAfter = addItemAfter;
@@ -147,6 +147,14 @@ class SandboxUiActionsScript {
       global.findItem = findItem;
       global.hasItem = hasItem;
       global.findItemsByCls = findItemsByCls;
+      if (typeof window !== 'undefined') {
+        window.addItemBefore = addItemBefore;
+        window.addItemAfter = addItemAfter;
+        window.updateItem = updateItem;
+        window.deleteItem = deleteItem;
+        window.deleteItemByCls = deleteItemByCls;
+        window.findItemsByCls = findItemsByCls;
+      }
 
       function searchContains(title, keyword, caseInsensitive) {
         if (!title || !keyword) return false;

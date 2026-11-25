@@ -129,7 +129,11 @@ class RuleManagerCard extends StatelessWidget {
   final HikerRule rule;
   final bool isActive;
   final bool isCopying;
+  final bool isBatchMode;
+  final bool isSelected;
   final VoidCallback onSelect;
+  final VoidCallback? onLongPress;
+  final ValueChanged<bool?>? onSelectionChanged;
   final VoidCallback onChangeGroup;
   final VoidCallback onCopyShortCommand;
   final VoidCallback onDelete;
@@ -139,7 +143,11 @@ class RuleManagerCard extends StatelessWidget {
     required this.rule,
     required this.isActive,
     required this.isCopying,
+    this.isBatchMode = false,
+    this.isSelected = false,
     required this.onSelect,
+    this.onLongPress,
+    this.onSelectionChanged,
     required this.onChangeGroup,
     required this.onCopyShortCommand,
     required this.onDelete,
@@ -149,9 +157,11 @@ class RuleManagerCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final groupLabel = (rule.group != null && rule.group!.trim().isNotEmpty) ? rule.group!.trim() : '默认';
+    final highlightBorder = (isBatchMode && isSelected) || isActive;
 
     return TvFocusable(
       onTap: onSelect,
+      onLongPress: onLongPress,
       borderRadius: BorderRadius.circular(16),
       scaleMultiplier: 1.02,
       child: Card(
@@ -159,15 +169,26 @@ class RuleManagerCard extends StatelessWidget {
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(16),
           side: BorderSide(
-            color: isActive ? theme.colorScheme.primary : theme.dividerColor.withOpacity(0.08),
-            width: isActive ? 1.5 : 0.8,
+            color: highlightBorder ? theme.colorScheme.primary : theme.dividerColor.withOpacity(0.08),
+            width: highlightBorder ? 1.5 : 0.8,
           ),
         ),
-        color: isActive ? theme.colorScheme.primary.withOpacity(0.06) : null,
+        color: (isBatchMode && isSelected)
+            ? theme.colorScheme.primary.withOpacity(0.12)
+            : (isActive ? theme.colorScheme.primary.withOpacity(0.06) : null),
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
           child: Row(
             children: [
+              if (isBatchMode) ...[
+                Checkbox(
+                  value: isSelected,
+                  activeColor: theme.colorScheme.primary,
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(4)),
+                  onChanged: onSelectionChanged,
+                ),
+                const SizedBox(width: 4),
+              ],
               Container(
                 width: 42,
                 height: 42,
@@ -267,32 +288,34 @@ class RuleManagerCard extends StatelessWidget {
                   ],
                 ),
               ),
-              IconButton(
-                icon: const Icon(Icons.drive_file_move_outlined, size: 19),
-                tooltip: '调整分组',
-                visualDensity: VisualDensity.compact,
-                constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
-                padding: EdgeInsets.zero,
-                onPressed: onChangeGroup,
-              ),
-              IconButton(
-                icon: isCopying
-                    ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
-                    : const Icon(Icons.copy_rounded, size: 18),
-                tooltip: '复制短口令',
-                visualDensity: VisualDensity.compact,
-                constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
-                padding: EdgeInsets.zero,
-                onPressed: isCopying ? null : onCopyShortCommand,
-              ),
-              IconButton(
-                icon: const Icon(Icons.delete_outline_rounded, color: Colors.redAccent, size: 19),
-                tooltip: '删除规则',
-                visualDensity: VisualDensity.compact,
-                constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
-                padding: EdgeInsets.zero,
-                onPressed: onDelete,
-              ),
+              if (!isBatchMode) ...[
+                IconButton(
+                  icon: const Icon(Icons.drive_file_move_outlined, size: 19),
+                  tooltip: '调整分组',
+                  visualDensity: VisualDensity.compact,
+                  constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
+                  padding: EdgeInsets.zero,
+                  onPressed: onChangeGroup,
+                ),
+                IconButton(
+                  icon: isCopying
+                      ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
+                      : const Icon(Icons.copy_rounded, size: 18),
+                  tooltip: '复制短口令',
+                  visualDensity: VisualDensity.compact,
+                  constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
+                  padding: EdgeInsets.zero,
+                  onPressed: isCopying ? null : onCopyShortCommand,
+                ),
+                IconButton(
+                  icon: const Icon(Icons.delete_outline_rounded, color: Colors.redAccent, size: 19),
+                  tooltip: '删除规则',
+                  visualDensity: VisualDensity.compact,
+                  constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
+                  padding: EdgeInsets.zero,
+                  onPressed: onDelete,
+                ),
+              ],
             ],
           ),
         ),

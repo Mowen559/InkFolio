@@ -1,8 +1,7 @@
-import 'dart:convert';
 import 'package:flutter/material.dart';
 import '../../components/hiker_rich_text.dart';
 import '../../components/tv_focusable_card.dart';
-import '../downloads_page.dart';
+import 'player_episode_drawer_widgets.dart';
 
 /// 播放器剧集选集抽屉与批量离线缓存组件 (PlayerEpisodeDrawer)
 class PlayerEpisodeDrawer extends StatelessWidget {
@@ -94,7 +93,13 @@ class PlayerEpisodeDrawer extends StatelessWidget {
               children: [
                 _buildHeader(context, total, safeRange, activeRange, rangeCount),
                 if (isBatchDownloadMode) _buildBatchNotice(),
-                if (onSwitchBackupLine != null) _buildBackupLineBar(),
+                if (onSwitchBackupLine != null)
+                  PlayerEpisodeBackupBar(
+                    episodes: episodes,
+                    currentEpIndex: currentEpIndex,
+                    currentBackupIndex: currentBackupIndex,
+                    onSwitchBackupLine: onSwitchBackupLine!,
+                  ),
                 if (rangeCount > 1) _buildRangeTabs(total, rangeCount, safeRange),
                 const Divider(color: Colors.white24),
                 Expanded(
@@ -106,7 +111,7 @@ class PlayerEpisodeDrawer extends StatelessWidget {
                       childAspectRatio: screenWidth < 450 ? 2.5 : 2.1,
                     ),
                     itemCount: endOffset - startOffset,
-                    itemBuilder: (ctx, localIdx) {
+                    itemBuilder: (_, localIdx) {
                       final displayIdx = startOffset + localIdx;
                       final realIdx = isEpisodesReversed ? (total - 1 - displayIdx) : displayIdx;
                       final ep = episodes[realIdx];
@@ -120,64 +125,16 @@ class PlayerEpisodeDrawer extends StatelessWidget {
                     },
                   ),
                 ),
-                if (isBatchDownloadMode) _buildBatchBottomBar(context, total),
+                if (isBatchDownloadMode)
+                  PlayerEpisodeBatchBottomBar(
+                    selectedCount: selectedDownloadIndices.length,
+                    total: total,
+                    isEnqueueingBatch: isEnqueueingBatch,
+                    onStartBatchDownload: onStartBatchDownload,
+                  ),
               ],
             ),
           ),
-        ),
-      ),
-    );
-  }
-
-  Widget _buildBackupLineBar() {
-    if (currentEpIndex < 0 || currentEpIndex >= episodes.length) return const SizedBox.shrink();
-    final curEp = episodes[currentEpIndex];
-    if (curEp is! Map) return const SizedBox.shrink();
-    final rawBackups = curEp['backupSources']?.toString();
-    if (rawBackups == null || rawBackups.isEmpty) return const SizedBox.shrink();
-
-    List<Map<String, String>> lines = [];
-    try {
-      final list = jsonDecode(rawBackups);
-      if (list is List) {
-        lines = [
-          {'name': '默认线路', 'url': (curEp['primaryUrl'] ?? curEp['url'] ?? '').toString()},
-          for (final b in list)
-            if (b is Map)
-              {'name': (b['name'] ?? b['title'] ?? '备用线路').toString(), 'url': (b['url'] ?? '').toString()},
-        ];
-      }
-    } catch (_) {}
-    if (lines.length <= 1) return const SizedBox.shrink();
-
-    return Padding(
-      padding: const EdgeInsets.only(top: 8, bottom: 6),
-      child: SizedBox(
-        height: 36,
-        child: ListView.separated(
-          scrollDirection: Axis.horizontal,
-          physics: const BouncingScrollPhysics(),
-          itemCount: lines.length,
-          separatorBuilder: (_, __) => const SizedBox(width: 8),
-          itemBuilder: (ctx, lIdx) {
-            final line = lines[lIdx];
-            final isSelected = (currentBackupIndex == 0 && lIdx == 0) || (currentBackupIndex == lIdx);
-            final lineName = line['name'] ?? '线路 ${lIdx + 1}';
-            final lineUrl = line['url'] ?? '';
-            return ChoiceChip(
-              avatar: Icon(Icons.bolt, size: 14, color: isSelected ? Colors.amberAccent : Colors.white54),
-              label: Text(lineName, style: const TextStyle(fontSize: 12)),
-              selected: isSelected,
-              materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-              visualDensity: VisualDensity.compact,
-              labelPadding: const EdgeInsets.symmetric(horizontal: 6),
-              onSelected: (_) {
-                if (lineUrl.isNotEmpty) {
-                  onSwitchBackupLine?.call(lIdx, lineName, lineUrl);
-                }
-              },
-            );
-          },
         ),
       ),
     );
@@ -234,10 +191,7 @@ class PlayerEpisodeDrawer extends StatelessWidget {
             tooltip: '批量选择离线下载',
             onPressed: onEnterBatchDownloadMode,
           ),
-          IconButton(
-            icon: const Icon(Icons.close, color: Colors.white70),
-            onPressed: onClose,
-          ),
+          IconButton(icon: const Icon(Icons.close, color: Colors.white70), onPressed: onClose),
         ] else ...[
           TextButton(
             style: TextButton.styleFrom(
@@ -303,7 +257,7 @@ class PlayerEpisodeDrawer extends StatelessWidget {
               children: [
                 for (int rIdx = 0; rIdx < rangeCount; rIdx++) ...[
                   if (rIdx > 0) const SizedBox(width: 6),
-                  Builder(builder: (ctx) {
+                  Builder(builder: (_) {
                     final s = rIdx * episodePageSize;
                     final e = (s + episodePageSize).clamp(0, total);
                     final label = isEpisodesReversed ? '${total - s}-${total - e + 1}' : '${s + 1}-$e';
@@ -334,6 +288,7 @@ class PlayerEpisodeDrawer extends StatelessWidget {
     final status = downloadStatusMap[rawTitle] ?? downloadStatusMap[title];
     final isDownloaded = status == 'completed';
     final isDownloading = status == 'downloading' || status == 'pending';
+    final primary = Theme.of(context).colorScheme.primary;
 
     return TvFocusable(
       onTap: () => onToggleDownloadItem(realIdx),
@@ -342,17 +297,13 @@ class PlayerEpisodeDrawer extends StatelessWidget {
         padding: const EdgeInsets.symmetric(horizontal: 6),
         decoration: BoxDecoration(
           color: isSelected
-              ? Theme.of(context).colorScheme.primary.withOpacity(0.2)
-              : (isDownloaded
-                  ? Colors.green.withOpacity(0.12)
-                  : (isDownloading ? Colors.orange.withOpacity(0.12) : Colors.white12)),
+              ? primary.withOpacity(0.2)
+              : (isDownloaded ? Colors.green.withOpacity(0.12) : (isDownloading ? Colors.orange.withOpacity(0.12) : Colors.white12)),
           borderRadius: BorderRadius.circular(8),
           border: Border.all(
             color: isSelected
-                ? Theme.of(context).colorScheme.primary
-                : (isDownloaded
-                    ? Colors.green.withOpacity(0.4)
-                    : (isDownloading ? Colors.orange.withOpacity(0.4) : Colors.transparent)),
+                ? primary
+                : (isDownloaded ? Colors.green.withOpacity(0.4) : (isDownloading ? Colors.orange.withOpacity(0.4) : Colors.transparent)),
             width: 1.2,
           ),
         ),
@@ -363,10 +314,10 @@ class PlayerEpisodeDrawer extends StatelessWidget {
               height: 16,
               margin: const EdgeInsets.only(right: 6),
               decoration: BoxDecoration(
-                color: isSelected ? Theme.of(context).colorScheme.primary : Colors.transparent,
+                color: isSelected ? primary : Colors.transparent,
                 shape: BoxShape.circle,
                 border: Border.all(
-                  color: isSelected ? Theme.of(context).colorScheme.primary : (isDownloaded ? Colors.green : Colors.white38),
+                  color: isSelected ? primary : (isDownloaded ? Colors.green : Colors.white38),
                   width: 1.2,
                 ),
               ),
@@ -378,9 +329,7 @@ class PlayerEpisodeDrawer extends StatelessWidget {
               child: Text(
                 title,
                 style: TextStyle(
-                  color: isSelected
-                      ? Colors.white
-                      : (isDownloaded ? Colors.green : (isDownloading ? Colors.orange : Colors.white70)),
+                  color: isSelected ? Colors.white : (isDownloaded ? Colors.green : (isDownloading ? Colors.orange : Colors.white70)),
                   fontWeight: isSelected || isPlaying ? FontWeight.bold : FontWeight.normal,
                   fontSize: 11.5,
                 ),
@@ -389,15 +338,9 @@ class PlayerEpisodeDrawer extends StatelessWidget {
               ),
             ),
             if (isDownloaded || isDownloading)
-              Text(
-                isDownloaded ? '已存' : '缓存中',
-                style: TextStyle(fontSize: 9, color: isDownloaded ? Colors.green : Colors.orange),
-              )
+              Text(isDownloaded ? '已存' : '缓存中', style: TextStyle(fontSize: 9, color: isDownloaded ? Colors.green : Colors.orange))
             else if (isPlaying)
-              Text(
-                '正播',
-                style: TextStyle(fontSize: 9, color: Theme.of(context).colorScheme.primary),
-              ),
+              Text('正播', style: TextStyle(fontSize: 9, color: primary)),
           ],
         ),
       ),
@@ -437,63 +380,6 @@ class PlayerEpisodeDrawer extends StatelessWidget {
             ),
           ],
         ),
-      ),
-    );
-  }
-
-  Widget _buildBatchBottomBar(BuildContext context, int total) {
-    return Container(
-      margin: const EdgeInsets.only(top: 8),
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-      decoration: BoxDecoration(
-        color: Colors.white.withOpacity(0.06),
-        borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: Colors.white12),
-      ),
-      child: Row(
-        children: [
-          Expanded(
-            child: Text(
-              '已选 ${selectedDownloadIndices.length} / $total 集',
-              style: TextStyle(
-                color: Theme.of(context).colorScheme.primary,
-                fontSize: 12,
-                fontWeight: FontWeight.bold,
-              ),
-            ),
-          ),
-          TextButton.icon(
-            style: TextButton.styleFrom(
-              foregroundColor: Colors.white70,
-              visualDensity: VisualDensity.compact,
-              padding: const EdgeInsets.symmetric(horizontal: 6),
-            ),
-            icon: const Icon(Icons.folder_open_rounded, size: 15),
-            label: const Text('下载列表', style: TextStyle(fontSize: 11)),
-            onPressed: () {
-              Navigator.push(context, MaterialPageRoute(builder: (_) => const DownloadsPage()));
-            },
-          ),
-          const SizedBox(width: 6),
-          FilledButton.icon(
-            style: FilledButton.styleFrom(
-              visualDensity: VisualDensity.compact,
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-            ),
-            onPressed: (selectedDownloadIndices.isEmpty || isEnqueueingBatch) ? null : onStartBatchDownload,
-            icon: isEnqueueingBatch
-                ? const SizedBox(
-                    width: 12,
-                    height: 12,
-                    child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
-                  )
-                : const Icon(Icons.download_rounded, size: 15),
-            label: Text(
-              isEnqueueingBatch ? '加入中...' : '开始下载 (${selectedDownloadIndices.length})',
-              style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.bold),
-            ),
-          ),
-        ],
       ),
     );
   }

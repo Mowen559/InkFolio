@@ -1,0 +1,20 @@
+#!/usr/bin/env sh
+set -e
+
+echo "[deepcloud-client Pre-Commit] 检查子模块暂存区防巨石文件规范..."
+if command -v node >/dev/null 2>&1 && [ -f "../scripts/check-file-size.js" ]; then
+  node ../scripts/check-file-size.js --client-staged --quiet
+else
+  for f in $(git diff --cached --name-only --diff-filter=ACMR | grep '^lib/.*\.dart$' || true); do
+    case "$f" in
+      *.g.dart|*.freezed.dart|*.mocks.dart) continue ;;
+    esac
+    if [ -f "$f" ]; then
+      lines=$(wc -l < "$f")
+      if [ "$lines" -gt 500 ]; then
+        echo "❌ [deepcloud-client] $f 为 $lines 行，超过 500 行上限！请按领域拆分子模块或 part 切片。"
+        exit 1
+      fi
+    fi
+  done
+fi

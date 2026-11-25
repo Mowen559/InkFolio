@@ -1,0 +1,292 @@
+/// 模块路径解析、远端/本地加载与 require/$.extend/$.setLib API 脚本
+class ModuleResolverApiScript {
+  ModuleResolverApiScript._();
+
+  static String build() {
+    return '''
+      function _requireInContext(path, options, isInlineRequire) {
+        if (!path) return function() { return []; };
+
+        var pathStr = String(path || '');
+        log('[require call] ' + pathStr);
+        if (pathStr === 'hiker://assets/crypto-java.js' && global.CryptoUtil) {
+          return global.CryptoUtil;
+        }
+        var cleanPath = pathStr;
+        if (cleanPath.indexOf('http://') !== 0 && cleanPath.indexOf('https://') !== 0 && cleanPath.indexOf('hiker://') !== 0 && cleanPath.indexOf('file://') !== 0) {
+          var juBase = (global.config && (global.config.聚阅 || global.config.依赖)) ||
+                       (typeof global.getPublicItem === 'function' ? global.getPublicItem('聚阅', '') : '') ||
+                       (global.__currentLoadingModuleUrl && String(global.__currentLoadingModuleUrl).indexOf('://') !== -1 ? String(global.__currentLoadingModuleUrl) : '') ||
+                       'https://cnb.cool/src48597962/Juyue/-/git/raw/master/SrcJu.js';
+          if (juBase && typeof juBase === 'string' && (cleanPath.indexOf('.js') !== -1 || cleanPath.indexOf('Src') === 0 || cleanPath.indexOf('jiexi/') === 0 || cleanPath.indexOf('plugins/') === 0)) {
+            var prefix = juBase.replace(/[^/]*\$/, '');
+            var relPath = cleanPath;
+            if (relPath.indexOf('./') === 0) relPath = relPath.substring(2);
+            else if (relPath.indexOf('/') === 0) relPath = relPath.substring(1);
+            cleanPath = prefix + relPath;
+            pathStr = cleanPath;
+            path = cleanPath;
+          }
+        }
+        var targetRuleTitle = '';
+        var urlParams = {};
+
+        if (pathStr.indexOf('hiker://page/') === 0) {
+          var pagePart = pathStr.substring(13);
+          var qIdx = pagePart.indexOf('?');
+          if (qIdx !== -1) {
+            cleanPath = pagePart.substring(0, qIdx);
+            var qStr = pagePart.substring(qIdx + 1);
+            var pairs = qStr.split('&');
+            for (var pi = 0; pi < pairs.length; pi++) {
+              var pair = pairs[pi].split('=');
+              if (pair.length >= 2) {
+                try {
+                  var k = decodeURIComponent(pair[0]);
+                  var v = decodeURIComponent(pair.slice(1).join('='));
+                  urlParams[k] = v;
+                  if (k === 'rule') targetRuleTitle = v;
+                } catch(_) {}
+              }
+            }
+          } else {
+            cleanPath = pagePart;
+          }
+        } else {
+          var normalQIdx = pathStr.indexOf('?');
+          if (normalQIdx !== -1) {
+            cleanPath = pathStr.substring(0, normalQIdx);
+          }
+        }
+
+        var cacheKey = targetRuleTitle ? (targetRuleTitle + '@' + cleanPath) : cleanPath;
+
+        if (global.__moduleCache[cacheKey]) {
+          var _cached = global.__moduleCache[cacheKey];
+          if (_cached && typeof _cached === 'object') {
+            if (Object.keys(_cached).length === 0 && typeof _cached.home !== 'function') {
+              return _createDummyModule();
+            }
+          }
+          propagateExportsToParent(_cached, \$.exports, global.module, isInlineRequire);
+          return _cached;
+        }
+
+        if (_requireDepth > 35) {
+          log('[Watchdog] require 递归调用深度超限: ' + cleanPath);
+          return function() { return []; };
+        }
+
+        _requireDepth++;
+
+        try {
+          var mergedOptions = Object.assign({}, urlParams, (options && typeof options === "object") ? options : {});
+
+          var cleanNoExt = cleanPath.replace(/\\.js\$/, '');
+          if ((!targetRuleTitle || targetRuleTitle === MY_RULE.title) && global.__subPages) {
+            var matchedSub = global.__subPages[cleanPath] || global.__subPages[cleanNoExt];
+            if (matchedSub) {
+              return _evalModuleSource(matchedSub, cacheKey, mergedOptions, 'subPage', isInlineRequire);
+            }
+          }
+
+          try {
+            var crossCode = sendMessage('__native_getPageByRuleAndPath', JSON.stringify({
+              rule: targetRuleTitle || '',
+              path: cleanPath
+            }));
+            if ((!crossCode || crossCode.trim().length === 0) && cleanNoExt !== cleanPath) {
+              crossCode = sendMessage('__native_getPageByRuleAndPath', JSON.stringify({
+                rule: targetRuleTitle || '',
+                path: cleanNoExt
+              }));
+            }
+            if (crossCode && typeof crossCode === 'string' && crossCode.trim().length > 0) {
+              return _evalModuleSource(crossCode, cacheKey, mergedOptions, 'crossRuleOrBuiltin', isInlineRequire);
+            }
+          } catch (crossErr) {
+            log('跨规则/内置元模板加载异常 [' + (targetRuleTitle || 'default') + '@' + cleanPath + ']: ' + crossErr);
+          }
+
+          if (pathStr.indexOf('hiker://files/') === 0 || pathStr.indexOf('file://') === 0) {
+            try {
+              var localRaw = typeof global.readFile === 'function' ? global.readFile(pathStr) : '';
+              var localCode = (localRaw !== null && localRaw !== undefined) ? String(localRaw) : '';
+              var isBadHtml = localCode.indexOf('<!DOCTYPE') !== -1 ||
+                              localCode.indexOf('<html') !== -1 ||
+                              localCode.indexOf('404: Not Found') !== -1 ||
+                              localCode.indexOf('403 Forbidden') !== -1;
+
+              if ((localCode.trim().length === 0 || isBadHtml) &&
+                  !global.__preRuleMissingFileRetried &&
+                  typeof global.__preRuleSource === 'string' &&
+                  global.__preRuleSource.trim().length > 0) {
+
+                if (isBadHtml && typeof global.writeFile === 'function') {
+                  global.writeFile(pathStr, '');
+                }
+                global.__preRuleMissingFileRetried = true;
+                log('require local file missing, triggering preRule self-heal retry: ' + pathStr);
+                var origGetItem = global.getItem;
+                try {
+                  if (typeof origGetItem === 'function') {
+                    global.getItem = function(k, def) {
+                      if (k === 'time' || k === 'updateTime' || k === 'lastUpdate') return '0';
+                      return origGetItem.apply(global, arguments);
+                    };
+                  }
+                  (0, eval)(global.__preRuleSource);
+                } catch (preRetryErr) {
+                  log('preRule self-heal retry error: ' + preRetryErr);
+                } finally {
+                  if (typeof origGetItem === 'function') global.getItem = origGetItem;
+                }
+                var retryRaw = typeof global.readFile === 'function' ? global.readFile(pathStr) : '';
+                localCode = (retryRaw !== null && retryRaw !== undefined) ? String(retryRaw) : '';
+              }
+
+              if (localCode.trim().length > 0) {
+                return _evalModuleSource(localCode, cleanPath, options, 'localFile', isInlineRequire);
+              } else {
+                log('require local file empty or missing: ' + pathStr);
+              }
+            } catch(le) {
+              log('require local file error: ' + le);
+            }
+          }
+
+          if (pathStr.indexOf('http://') === 0 || pathStr.indexOf('https://') === 0) {
+            try {
+              var netRaw = global.fetch(cleanPath);
+              var netCode = (netRaw !== null && netRaw !== undefined) ? String(netRaw) : '';
+              var trimmedNet = netCode.trim();
+              var isBadResponse = trimmedNet.length === 0 ||
+                                  trimmedNet.indexOf('<!DOCTYPE') === 0 ||
+                                  trimmedNet.indexOf('<html') === 0 ||
+                                  (trimmedNet.length < 2000 && (
+                                    trimmedNet.indexOf('<!DOCTYPE') !== -1 ||
+                                    trimmedNet.indexOf('<html') !== -1 ||
+                                    trimmedNet.indexOf('404: Not Found') !== -1 ||
+                                    trimmedNet.indexOf('403 Forbidden') !== -1 ||
+                                    trimmedNet.indexOf('Invalid input.') !== -1
+                                  )) ||
+                                  (trimmedNet.length < 50 && !/[;{}=]/.test(trimmedNet) && trimmedNet.indexOf('function') === -1 && trimmedNet.indexOf('var') === -1 && trimmedNet.indexOf('let') === -1 && trimmedNet.indexOf('const') === -1);
+              if (isBadResponse) {
+                log('require network response invalid or error text [' + cleanPath + ']: ' + trimmedNet.substring(0, 80));
+                return _createDummyModule();
+              }
+              return _evalModuleSource(netCode, cleanPath, options, 'network', isInlineRequire);
+            } catch(e) {
+              log('require network error: ' + e);
+            }
+          }
+
+          return _createDummyModule();
+        } finally {
+          _requireDepth--;
+        }
+      };
+
+      global.require = function(path, options) {
+        return _requireInContext(path, options, true);
+      };
+      \$.require = function(path, options) {
+        return _requireInContext(path, options, false);
+      };
+      global.\$.require = \$.require;
+
+      global.requirejs = global.require;
+      \$.requirejs = \$.require;
+      global.\$.requirejs = \$.require;
+
+      \$.importRequire = function(key, importParam) {
+        var exported = _requireInContext(key, importParam, true);
+        if (exported && typeof exported === 'object') {
+          Object.assign(global, exported);
+          if (typeof window !== 'undefined') Object.assign(window, exported);
+        }
+        return exported;
+      };
+      global.importRequire = \$.importRequire;
+      global.\$.importRequire = \$.importRequire;
+
+      global.rc = global.requireCache = function(url, time) {
+        return _requireInContext(url, undefined, false);
+      };
+      \$.rc = \$.requireCache = global.rc;
+      global.\$.rc = global.rc;
+      global.\$.requireCache = global.rc;
+
+      var _rootUrlPath = '';
+      \$.setRoot = function(val) {
+        _rootUrlPath = String(val || '');
+        if (_rootUrlPath && !_rootUrlPath.endsWith('/')) _rootUrlPath += '/';
+        return _rootUrlPath;
+      };
+      global.\$.setRoot = \$.setRoot;
+      \$.getRoot = function() { return _rootUrlPath; };
+      global.\$.getRoot = \$.getRoot;
+
+      \$.setLib = function(obj) {
+        if (obj && typeof obj === 'object') {
+          global.config = global.config || {};
+          global.config.lib = Object.assign(global.config.lib || {}, obj);
+          \$.config = global.config;
+          global.\$.config = global.config;
+        }
+      };
+      global.\$.setLib = \$.setLib;
+
+      var _extFn = (global.\$ && global.\$.extend) || global.extend || (typeof hikerExtend !== 'undefined' ? hikerExtend : undefined);
+      if (!_extFn) {
+        _extFn = function() {
+          var target = arguments[0] || {};
+          var deep = false;
+          var i = 1;
+          if (typeof target === 'boolean') {
+            deep = target;
+            target = arguments[1] || {};
+            i = 2;
+          }
+          if (i === arguments.length) {
+            target = (typeof global !== 'undefined' && global['\$']) ? global['\$'] : (this || {});
+            i--;
+          }
+          var isObject = function(item) {
+            return item && typeof item === 'object' && !Array.isArray(item);
+          };
+          for (; i < arguments.length; i++) {
+            var source = arguments[i];
+            if (!source) continue;
+            for (var key in source) {
+              if (Object.prototype.hasOwnProperty.call(source, key)) {
+                if (deep && isObject(source[key])) {
+                  if (!target[key] || typeof target[key] !== 'object') {
+                    target[key] = Array.isArray(source[key]) ? [] : {};
+                  }
+                  _extFn(true, target[key], source[key]);
+                } else if (source[key] !== undefined) {
+                  target[key] = source[key];
+                }
+              }
+            }
+          }
+          return target;
+        };
+      }
+      \$.extend = _extFn;
+      global.\$.extend = _extFn;
+
+      if (global.\$ && global.\$.type) \$.type = global.\$.type;
+      if (global.\$ && global.\$.dateFormat) {
+        \$.dateFormat = global.\$.dateFormat;
+        \$.formatDate = global.\$.dateFormat;
+        global.dateFormat = global.\$.dateFormat;
+      }
+
+      global.\$\$\$ = global.\$;
+      window.\$ = global.\$;
+      window.\$\$\$ = global.\$;
+    ''';
+  }
+}

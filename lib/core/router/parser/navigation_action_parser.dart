@@ -1,0 +1,267 @@
+import 'dart:convert';
+import 'hiker_action_models.dart';
+import 'playback_payload_parser.dart';
+
+/// 非脚本导航协议（Toast/复制/搜索/文件/浏览器/阅读器/规则切换）解析器
+class NavigationActionParser {
+  NavigationActionParser._();
+
+  static String decoded(dynamic value) {
+    if (value == null) return '';
+    final str = value.toString();
+    try {
+      return Uri.decodeComponent(str);
+    } catch (_) {
+      return str;
+    }
+  }
+
+  static HikerNavigation? parseReaderNavigation(String rawUrl) {
+    final url = rawUrl.trim();
+    final target =
+        url.split(RegExp(r'@(?:rule|lazyRule|lazy|webLazyRule)=')).first;
+    final novel =
+        RegExp(r'^(?:read://|hiker://read(?:\?|$))', caseSensitive: false);
+    final comic =
+        RegExp(r'^(?:comic://|hiker://comic(?:\?|$))', caseSensitive: false);
+    final tags = RegExp(r'#(?:readTheme|autoReader)#', caseSensitive: false);
+    if (comic.hasMatch(target)) {
+      return HikerNavigation(
+        kind: HikerNavKind.comic,
+        url: target.replaceFirst(comic, ''),
+        rawUrl: url,
+      );
+    }
+    if (novel.hasMatch(target) ||
+        (RegExp(r'^(?:https?|hiker)://', caseSensitive: false)
+                .hasMatch(target) &&
+            tags.hasMatch(target))) {
+      return HikerNavigation(
+        kind: HikerNavKind.novel,
+        url: target.replaceFirst(novel, '').replaceAll(tags, ''),
+        rawUrl: url,
+      );
+    }
+    return null;
+  }
+
+  static HikerNavigation parseNavigation(
+    String rawUrl, {
+    bool preferAudio = false,
+  }) {
+    final url = rawUrl.trim();
+
+    if (url.startsWith('toast://')) {
+      return HikerNavigation(
+        kind: HikerNavKind.toast,
+        url: decoded(url.substring('toast://'.length)),
+      );
+    }
+    if (url.startsWith('copy://')) {
+      return HikerNavigation(
+        kind: HikerNavKind.copy,
+        url: decoded(url.substring('copy://'.length)),
+      );
+    }
+    if (url.startsWith('share://')) {
+      return HikerNavigation(
+        kind: HikerNavKind.share,
+        url: decoded(url.substring('share://'.length)),
+      );
+    }
+    if (url.startsWith('pics://')) {
+      final raw = url.substring('pics://'.length).trim();
+      final list = raw
+          .split(RegExp(r'&&(?=[^{}]*(?:\{|$))'))
+          .map((s) => s.trim())
+          .where((s) => s.isNotEmpty)
+          .toList();
+      return HikerNavigation(
+        kind: HikerNavKind.pics,
+        url: url,
+        picUrls: list,
+      );
+    }
+    if (url.startsWith('back://') || url == 'back') {
+      return HikerNavigation(kind: HikerNavKind.back, url: url);
+    }
+
+    if (url.startsWith('hiker://search')) {
+      return _parseSearch(url);
+    }
+    if (url.startsWith('editFile://')) {
+      return HikerNavigation(
+        kind: HikerNavKind.editFile,
+        url: url,
+        filePath: decoded(url.substring('editFile://'.length)),
+      );
+    }
+    if (url.startsWith('openFile://')) {
+      return HikerNavigation(
+        kind: HikerNavKind.openFile,
+        url: url,
+        filePath: decoded(url.substring('openFile://'.length)),
+      );
+    }
+    if (url.startsWith('download://')) {
+      return HikerNavigation(
+        kind: HikerNavKind.download,
+        url: decoded(url.substring('download://'.length)),
+      );
+    }
+    if (RegExp(r'^(?:magnet:\?xt=|ed2k:\/\/|thunder:\/\/)',
+                caseSensitive: false)
+            .hasMatch(url) ||
+        url.contains('.torrent')) {
+      return HikerNavigation(kind: HikerNavKind.magnet, url: url);
+    }
+
+    if (url.startsWith('web://')) {
+      return HikerNavigation(
+        kind: HikerNavKind.webview,
+        url: url.substring('web://'.length),
+        rawUrl: url,
+      );
+    }
+    if (url.startsWith('hiker://webview')) {
+      return _parseWebview(url);
+    }
+    if (RegExp(r'^(?:x5Rule|x5Lazy|webRule):\/\/').hasMatch(url)) {
+      return HikerNavigation(
+        kind: HikerNavKind.browser,
+        url: url.replaceFirst(RegExp(r'^(?:x5Rule|x5Lazy|webRule):\/\/'), ''),
+      );
+    }
+    if (url.startsWith('captcha://') || url.startsWith('challenge://')) {
+      final target = url.startsWith('captcha://')
+          ? url.substring('captcha://'.length)
+          : url.substring('challenge://'.length);
+      return HikerNavigation(
+        kind: HikerNavKind.captcha,
+        url: decoded(target.trim()),
+        rawUrl: url,
+      );
+    }
+
+    final reader = parseReaderNavigation(url);
+    if (reader != null) return reader;
+
+    if (url.startsWith('hiker://page/')) {
+      return HikerNavigation(kind: HikerNavKind.page, url: url);
+    }
+    if (url.startsWith('rule://')) {
+      return _parseRuleUri(url);
+    }
+    if (url.startsWith('hiker://home@')) {
+      return HikerNavigation(
+        kind: HikerNavKind.rule,
+        url: url,
+        ruleTitle: decoded(url.substring('hiker://home@'.length)),
+      );
+    }
+    if (url.startsWith('hiker://collection')) {
+      return HikerNavigation(kind: HikerNavKind.collection, url: url);
+    }
+    if (url.startsWith('hiker://filter?')) {
+      final uri =
+          Uri.tryParse('http://dummy${url.substring("hiker://filter".length)}');
+      return HikerNavigation(
+        kind: HikerNavKind.filter,
+        url: url,
+        filterKind: uri?.queryParameters['kind'] ?? '',
+        filterValue: uri?.queryParameters['value'] ?? '',
+      );
+    }
+    if (url.startsWith('txt://') ||
+        url.toLowerCase().split('?')[0].endsWith('.txt')) {
+      final clean =
+          url.startsWith('txt://') ? url.substring('txt://'.length) : url;
+      return HikerNavigation(kind: HikerNavKind.txt, url: clean);
+    }
+
+    return PlaybackPayloadParser.parseMediaNavigation(
+          url,
+          preferAudio: preferAudio,
+        ) ??
+        HikerNavigation(kind: HikerNavKind.unknown, url: url);
+  }
+
+  static HikerNavigation _parseSearch(String url) {
+    final suffix = url.substring('hiker://search'.length);
+    if (suffix.startsWith('?')) {
+      final uri = Uri.tryParse('http://dummy$suffix');
+      final kw = uri?.queryParameters['s'] ??
+          uri?.queryParameters['wd'] ??
+          uri?.queryParameters['keyword'] ??
+          uri?.queryParameters['searchTerms'] ??
+          '';
+      final rule = uri?.queryParameters['rule'] ?? '';
+      return HikerNavigation(
+        kind: HikerNavKind.search,
+        url: url,
+        keyword: kw,
+        ruleTitle: rule,
+      );
+    }
+    final parts = suffix.replaceFirst(RegExp(r'^[@/]+'), '').split('@');
+    return HikerNavigation(
+      kind: HikerNavKind.search,
+      url: url,
+      keyword: parts.isNotEmpty ? decoded(parts[0]) : '',
+      ruleTitle: parts.length > 1 ? decoded(parts[1]) : '',
+    );
+  }
+
+  static HikerNavigation _parseWebview(String url) {
+    final suffix = url.substring('hiker://webview'.length);
+    String target = '';
+    String? postRun;
+    if (suffix.startsWith('?')) {
+      final uri = Uri.tryParse('http://dummy$suffix');
+      target = uri?.queryParameters['url'] ?? '';
+      postRun = uri?.queryParameters['postRun'];
+    } else if (suffix.startsWith('://')) {
+      target = suffix.substring(3);
+    } else {
+      target = suffix;
+    }
+    return HikerNavigation(
+      kind: HikerNavKind.webview,
+      url: decoded(target),
+      postRun: postRun != null ? decoded(postRun) : null,
+      rawUrl: url,
+    );
+  }
+
+  static HikerNavigation _parseRuleUri(String url) {
+    final rawText = decoded(url.substring('rule://'.length));
+    if (rawText.startsWith('{') && rawText.endsWith('}')) {
+      try {
+        final payload = jsonDecode(rawText);
+        if (payload is Map<String, dynamic>) {
+          return HikerNavigation(
+            kind: HikerNavKind.rulePayload,
+            url: url,
+            payload: payload,
+          );
+        }
+      } catch (_) {}
+    }
+    if (RegExp(r'^(?:海阔视界|云盘君|规则|插件|海阔)').hasMatch(rawText) ||
+        rawText.contains('￥') ||
+        rawText.length > 50) {
+      return HikerNavigation(
+        kind: HikerNavKind.ruleToken,
+        url: url,
+        token: rawText,
+      );
+    }
+    final parts = rawText.split('@');
+    return HikerNavigation(
+      kind: HikerNavKind.rule,
+      url: url,
+      ruleTitle: parts[0].trim(),
+      filterValue: parts.length > 1 ? parts[1].trim() : null,
+    );
+  }
+}

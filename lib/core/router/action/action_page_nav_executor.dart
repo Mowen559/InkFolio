@@ -1,0 +1,327 @@
+import 'package:flutter/material.dart';
+import '../../../domain/models/col_type.dart';
+import '../../../domain/models/rule.dart';
+import '../../../domain/models/rule_item.dart';
+import '../../../presentation/components/hiker_file_editor_dialog.dart';
+import '../../../presentation/components/hiker_rich_text.dart';
+import '../../../presentation/pages/detail_page.dart';
+import '../../../presentation/pages/downloads_page.dart';
+import '../../../presentation/pages/favorites_history_page.dart';
+import '../../../presentation/pages/search_page.dart';
+import '../../../presentation/pages/subpage_page.dart';
+import '../../browser/hiker_browser_service.dart';
+import '../../database/app_database.dart';
+import '../../download/download_service.dart';
+import '../../engine/hiker_ui_actions.dart';
+import '../hiker_action_parser.dart';
+import '../hiker_media_router.dart';
+import 'action_media_nav_executor.dart';
+import 'action_params_and_prompt.dart';
+
+/// 页面路由、系统功能与未知详情兜底分发执行器
+class ActionPageNavExecutor {
+  ActionPageNavExecutor._();
+
+  static Future<void> execute({
+    required BuildContext context,
+    required HikerNavigation nav,
+    required RuleItem item,
+    required HikerRule rule,
+    required Function(String key, String value) onVarChanged,
+    required VoidCallback onRefresh,
+    required Function(String videoUrl, String title) onPlayVideo,
+    Function(List<RuleItem> items)? onUpdateItems,
+    Function(RuleItem oldItem, RuleItem newItem)? onReplaceSingleItem,
+    Function(HikerUiAction action)? onUiAction,
+    Future<void> Function(RuleItem item, String path, String targetUrl,
+            {String? inlineRule})?
+        onForwardSubpage,
+    Future<void> Function(RuleItem item, String targetUrl,
+            {String? inlineRule})?
+        onForwardDetail,
+    void Function(String ruleTitle, String? category)? onSwitchRule,
+    String? currentUrl,
+    String? currentHtml,
+  }) async {
+    final handled = await ActionMediaNavExecutor.tryExecute(
+      context: context,
+      nav: nav,
+      item: item,
+      rule: rule,
+      onPlayVideo: onPlayVideo,
+      currentUrl: currentUrl,
+    );
+    if (handled || !context.mounted) return;
+
+    switch (nav.kind) {
+      case HikerNavKind.webview:
+      case HikerNavKind.browser:
+        HikerBrowserService.instance.openInAppBrowser(
+          context,
+          url: nav.url,
+          title: item.title.isNotEmpty ? item.title : '网页浏览',
+          onMediaDetected: (stream) => HikerMediaRouter.openDetected(
+            context,
+            stream,
+            title: item.title,
+            rule: rule,
+            detailUrl: nav.url,
+            onVideo: (url, title) => onPlayVideo(url, title),
+          ),
+        );
+        break;
+
+      case HikerNavKind.captcha:
+        await HikerBrowserService.instance.openCaptchaModal(
+          context,
+          url: nav.url,
+          ruleTitle: rule.title,
+          ua: rule.ua,
+          onVerified: onRefresh,
+        );
+        break;
+
+      case HikerNavKind.page:
+        if (nav.url.startsWith('hiker://page/fypage')) {
+          try {
+            final uri = Uri.parse(
+                nav.url.replaceFirst('hiker://page/fypage', 'http://dummy'));
+            if (uri.queryParameters.containsKey('tab')) {
+              onVarChanged('navtitle', uri.queryParameters['tab']!);
+            }
+            if (uri.queryParameters.containsKey('c')) {
+              onVarChanged('homeCat', uri.queryParameters['c']!);
+            }
+          } catch (_) {}
+          onRefresh();
+          return;
+        }
+        final path = nav.url
+            .replaceFirst(RegExp(r'^hiker:\/\/page\/'), '')
+            .split('?')[0]
+            .split('#')[0]
+            .trim();
+        if (onForwardSubpage != null) {
+          onForwardSubpage(item, path, nav.url);
+          return;
+        }
+        Navigator.of(context).push(
+          MaterialPageRoute(
+            builder: (_) => SubpagePage(
+              rule: rule,
+              subpagePath: path,
+              initialTitle: item.title.isNotEmpty ? item.title : null,
+              targetUrl: nav.url,
+              parentItem: item,
+              parentHtml: currentHtml,
+            ),
+          ),
+        );
+        break;
+
+      case HikerNavKind.back:
+        Navigator.maybePop(context);
+        break;
+
+      case HikerNavKind.search:
+        Navigator.of(context).push(
+          MaterialPageRoute(
+            builder: (_) => SearchPage(initialKeyword: nav.keyword),
+          ),
+        );
+        break;
+
+      case HikerNavKind.download:
+        await _handleDownload(context, nav, item, rule);
+        break;
+
+      case HikerNavKind.editFile:
+      case HikerNavKind.openFile:
+        final targetPath = (nav.filePath ?? nav.url).trim();
+        if (targetPath.isNotEmpty && context.mounted) {
+          final saved = await HikerFileEditorDialog.show(
+            context,
+            filePath: targetPath,
+            ruleTitle: rule.title,
+            readOnly: nav.kind == HikerNavKind.openFile,
+          );
+          if (saved) onRefresh();
+        }
+        break;
+
+      case HikerNavKind.collection:
+        if (context.mounted) {
+          Navigator.of(context).push(
+            MaterialPageRoute(builder: (_) => const FavoritesHistoryPage()),
+          );
+        }
+        break;
+
+      case HikerNavKind.filter:
+        final filterVal = (nav.filterValue ?? '').trim();
+        final filterKind = (nav.filterKind ?? 'fyclass').trim();
+        if (filterKind.isNotEmpty) {
+          onVarChanged('${rule.title}@$filterKind', filterVal);
+        }
+        if (onSwitchRule != null && filterVal.isNotEmpty) {
+          onSwitchRule(rule.title, filterVal);
+        } else {
+          onRefresh();
+        }
+        break;
+
+      case HikerNavKind.rule:
+      case HikerNavKind.rulePayload:
+      case HikerNavKind.ruleToken:
+        final targetRuleTitle = nav.ruleTitle ?? '';
+        if (targetRuleTitle.isNotEmpty) {
+          if (onSwitchRule != null) {
+            onSwitchRule(targetRuleTitle, nav.filterValue);
+          } else {
+            AppDatabase.instance.getRuleByTitle(targetRuleTitle).then((target) {
+              if (target != null && context.mounted) {
+                AppDatabase.instance.setActiveRuleId(target.id);
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(content: Text('已切换至规则: ${target.title}')),
+                );
+                onRefresh();
+              }
+            });
+          }
+        }
+        break;
+
+      case HikerNavKind.unknown:
+      default:
+        await _handleUnknownNav(
+          context: context,
+          nav: nav,
+          item: item,
+          rule: rule,
+          onPlayVideo: onPlayVideo,
+          onForwardDetail: onForwardDetail,
+        );
+        break;
+    }
+  }
+
+  static Future<void> _handleDownload(
+    BuildContext context,
+    HikerNavigation nav,
+    RuleItem item,
+    HikerRule rule,
+  ) async {
+    final downloadUrl = nav.url.trim();
+    if (downloadUrl.isEmpty) return;
+    final taskId = '${rule.id}_${downloadUrl.hashCode}';
+    final title = HikerRichText.getPlainText(item.title).trim();
+    await DownloadService.instance.enqueueTask(
+      id: taskId,
+      ruleTitle: rule.title,
+      seriesTitle: rule.title,
+      episodeTitle: title.isNotEmpty ? title : '离线任务',
+      videoUrl: downloadUrl,
+    );
+    if (context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('已加入下载队列: ${title.isNotEmpty ? title : downloadUrl}'),
+          action: SnackBarAction(
+            label: '查看',
+            onPressed: () {
+              if (context.mounted) {
+                Navigator.of(context).push(
+                  MaterialPageRoute(builder: (_) => const DownloadsPage()),
+                );
+              }
+            },
+          ),
+        ),
+      );
+    }
+  }
+
+  static Future<void> _handleUnknownNav({
+    required BuildContext context,
+    required HikerNavigation nav,
+    required RuleItem item,
+    required HikerRule rule,
+    required Function(String videoUrl, String title) onPlayVideo,
+    Future<void> Function(RuleItem item, String targetUrl,
+            {String? inlineRule})?
+        onForwardDetail,
+  }) async {
+    if (item.colType == ArticleColType.input ||
+        item.colType == ArticleColType.blankBlock ||
+        item.colType == ArticleColType.line ||
+        item.colType == ArticleColType.lineBlank) {
+      debugPrint(
+          '[HikerAction] 忽略组件型条目的未知导航跳转: ${item.colType} -> ${nav.url}');
+      return;
+    }
+
+    final cleanNavUrl = nav.url.trim();
+    final looksLikeJs = cleanNavUrl.startsWith('(') ||
+        cleanNavUrl.startsWith('js:') ||
+        cleanNavUrl.startsWith('.js:') ||
+        cleanNavUrl.contains('\n') ||
+        RegExp(
+          r'^(?:function|async\s+function|var|let|const|return|putMyVar|clearMyVar|refreshPage)\b',
+        ).hasMatch(cleanNavUrl);
+    final hasDetailRule =
+        rule.hasDetailRule || (item.url?.contains('##') ?? false);
+    if (ActionParamsAndPrompt.isNoOpEmptyUrl(cleanNavUrl) ||
+        (cleanNavUrl.startsWith('hiker://') && !hasDetailRule) ||
+        looksLikeJs) {
+      debugPrint('[HikerAction] 拦截纯 JS 或非详情页 URL 进入详情页: $cleanNavUrl');
+      return;
+    }
+
+    final isWebpageCol = item.colType == ArticleColType.x5WebviewSingle;
+    final isHttpUrl =
+        nav.url.startsWith('http://') || nav.url.startsWith('https://');
+
+    if (isWebpageCol || (isHttpUrl && !hasDetailRule)) {
+      HikerBrowserService.instance.openInAppBrowser(
+        context,
+        url: nav.url,
+        title: item.title.isNotEmpty ? item.title : '网页应用',
+        onMediaDetected: (stream) => HikerMediaRouter.openDetected(
+          context,
+          stream,
+          title: item.title,
+          rule: rule,
+          detailUrl: nav.url,
+          onVideo: (url, title) => onPlayVideo(url, title),
+        ),
+      );
+      return;
+    }
+
+    String detailTargetUrl = nav.url;
+    String? detailInlineRule;
+    if (detailTargetUrl.contains('@rule=')) {
+      final parts = detailTargetUrl.split('@rule=');
+      detailTargetUrl = parts[0].trim();
+      detailInlineRule = parts.sublist(1).join('@rule=').trim();
+    }
+
+    if (onForwardDetail != null) {
+      await onForwardDetail(item, detailTargetUrl, inlineRule: detailInlineRule);
+      return;
+    }
+
+    if (context.mounted) {
+      Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (_) => DetailPage(
+            rule: rule,
+            item: item,
+            targetUrl: detailTargetUrl,
+            inlineRule: detailInlineRule,
+          ),
+        ),
+      );
+    }
+  }
+}

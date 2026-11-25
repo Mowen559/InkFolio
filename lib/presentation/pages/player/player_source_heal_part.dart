@@ -34,6 +34,31 @@ extension _PlayerSourceHealPart on _PlayerPageState {
     }
   }
 
+  Future<bool> _configureAndOpenMedia(
+    String mediaUrl,
+    Map<String, String> headers,
+    Duration? startOffset,
+    Completer<void> request,
+  ) async {
+    await configurePlayerDirectAndUa(
+      _player,
+      userAgent: headers['User-Agent'] ?? headers['user-agent'],
+      playbackRate: _playbackRate,
+    );
+    if (!_isCurrentEpisode(request)) return false;
+    _resolvingSource = false;
+
+    await _player.open(
+      Media(mediaUrl, httpHeaders: headers.isNotEmpty ? headers : null, start: startOffset),
+    );
+    if (!_isCurrentEpisode(request)) return false;
+    await _applyPlaybackRate();
+    if (!_isCurrentEpisode(request)) return false;
+
+    if (_duration > Duration.zero) _checkAndApplyResumeIfReady();
+    return true;
+  }
+
   Future<void> _initPlayer(String targetUrl, {Duration? inheritPosition}) async {
     _episodeRequest?.complete();
     final request = _episodeRequest = Completer<void>();
@@ -80,29 +105,11 @@ extension _PlayerSourceHealPart on _PlayerPageState {
     if (!_isCurrentEpisode(request)) return;
 
     _setupResumeGuard(savedProgress);
-
-    await configurePlayerDirectAndUa(
-      _player,
-      userAgent: _currentHeaders['User-Agent'] ?? _currentHeaders['user-agent'],
-      playbackRate: _playbackRate,
-    );
-
-    if (!_isCurrentEpisode(request)) return;
-    _resolvingSource = false;
-
     final startOffset = (_pendingResumePosition != null && _pendingResumePosition!.inSeconds > 3)
         ? _pendingResumePosition
         : null;
-    await _player.open(
-      Media(openTarget, httpHeaders: _currentHeaders.isNotEmpty ? _currentHeaders : null, start: startOffset),
-    );
-    if (!_isCurrentEpisode(request)) return;
-    await _applyPlaybackRate();
-    if (!_isCurrentEpisode(request)) return;
+    if (!await _configureAndOpenMedia(openTarget, _currentHeaders, startOffset, request)) return;
 
-    if (_duration > Duration.zero) {
-      _checkAndApplyResumeIfReady();
-    }
     if (mounted) {
       _mutateState(() => _isInitialized = true);
       _startHideTimer();
@@ -110,8 +117,7 @@ extension _PlayerSourceHealPart on _PlayerPageState {
   }
 
   void _handleMagnetTarget(String trimmedTarget, Completer<void> request, Duration? inheritPosition) {
-    final supportedDrivers = MagnetStreamingManager.instance.getSupportedDrivers();
-    if (supportedDrivers.isEmpty) {
+    if (MagnetStreamingManager.instance.getSupportedDrivers().isEmpty) {
       _mutateState(() {
         _resolvingSource = false;
         _isBuffering = false;
@@ -225,20 +231,15 @@ extension _PlayerSourceHealPart on _PlayerPageState {
   }
 
   String _normalizeFileTarget(String cleanUrl) {
-    String openTarget = cleanUrl.trim();
-    if (openTarget.startsWith('file://')) {
-      try {
-        final uri = Uri.parse(openTarget);
-        if (uri.scheme == 'file' && uri.authority.isEmpty) {
-          openTarget = uri.toFilePath(windows: Platform.isWindows);
-        } else {
-          openTarget = openTarget.replaceFirst(RegExp(r'^file://+'), '');
-        }
-      } catch (_) {
-        openTarget = openTarget.replaceFirst(RegExp(r'^file://+'), '');
+    final openTarget = cleanUrl.trim();
+    if (!openTarget.startsWith('file://')) return openTarget;
+    try {
+      final uri = Uri.parse(openTarget);
+      if (uri.scheme == 'file' && uri.authority.isEmpty) {
+        return uri.toFilePath(windows: Platform.isWindows);
       }
-    }
-    return openTarget;
+    } catch (_) {}
+    return openTarget.replaceFirst(RegExp(r'^file://+'), '');
   }
 
   void _prewarmM3u8SegmentsIfNeeded(String openTarget) {
@@ -255,9 +256,7 @@ extension _PlayerSourceHealPart on _PlayerPageState {
 
   Future<int?> _lookupSavedResumeSeconds(String targetUrl, String openTarget, Duration? inheritPosition) async {
     try {
-      if (inheritPosition != null && inheritPosition > Duration.zero) {
-        return inheritPosition.inSeconds;
-      }
+      if (inheritPosition != null && inheritPosition > Duration.zero) return inheritPosition.inSeconds;
       if (_currentEpIndex == widget.initialEpisodeIndex &&
           widget.initialPosition != null &&
           widget.initialPosition! > Duration.zero) {
@@ -288,17 +287,11 @@ extension _PlayerSourceHealPart on _PlayerPageState {
     _firstShortDurationAt = null;
     _resumePendingStartedAt = null;
     _isSeekingResume = false;
-    if (savedProgress != null && savedProgress > 3) {
-      _pendingResumePosition = Duration(seconds: savedProgress);
-      _initialResumeTarget = _pendingResumePosition;
-      _isResumePending = true;
-      _hasAppliedResume = false;
-    } else {
-      _pendingResumePosition = null;
-      _initialResumeTarget = null;
-      _isResumePending = false;
-      _hasAppliedResume = false;
-    }
+    _hasAppliedResume = false;
+    final hasResume = savedProgress != null && savedProgress > 3;
+    _pendingResumePosition = hasResume ? Duration(seconds: savedProgress) : null;
+    _initialResumeTarget = _pendingResumePosition;
+    _isResumePending = hasResume;
   }
 
   Future<void> _loadDanmaku() async {
@@ -350,21 +343,7 @@ extension _PlayerSourceHealPart on _PlayerPageState {
         _hasAppliedResume = false;
       }
     });
-    await configurePlayerDirectAndUa(
-      _player,
-      userAgent: _currentHeaders['User-Agent'] ?? _currentHeaders['user-agent'],
-      playbackRate: _playbackRate,
-    );
-    if (!_isCurrentEpisode(request)) return false;
-    _resolvingSource = false;
-    await _player.open(
-      Media(resolved.url, httpHeaders: resolved.headers, start: curPos > Duration.zero ? curPos : null),
-    );
-    if (!_isCurrentEpisode(request)) return false;
-    await _applyPlaybackRate();
-    if (!_isCurrentEpisode(request)) return false;
-    if (_duration > Duration.zero) _checkAndApplyResumeIfReady();
-    return true;
+    return _configureAndOpenMedia(resolved.url, resolved.headers, curPos > Duration.zero ? curPos : null, request);
   }
 
   /// 遭遇播放流受阻时，前置清理短效防盗链缓存并重新求值 lazyRule 刷新凭据
@@ -387,9 +366,7 @@ extension _PlayerSourceHealPart on _PlayerPageState {
 
     if (HikerActionParser.parseScriptAction(evalTarget) == null) return false;
 
-    if (mounted) {
-      _showOsd(text: '⚡ 检测到播放受阻，正在自动刷新凭证...', icon: Icons.refresh_rounded);
-    }
+    if (mounted) _showOsd(text: '⚡ 检测到播放受阻，正在自动刷新凭证...', icon: Icons.refresh_rounded);
 
     try {
       final request = _episodeRequest;
@@ -460,8 +437,8 @@ extension _PlayerSourceHealPart on _PlayerPageState {
     final trimmed = rawErr.trim();
     final lower = trimmed.toLowerCase();
     final urlLower = (playUrl ?? '').toLowerCase();
-    if (lower.contains('.html') || lower.contains('.htm') || lower.contains('qkwplay') ||
-        urlLower.contains('.html') || urlLower.contains('.htm') || urlLower.contains('qkwplay')) {
+    const htmlTokens = ['.html', '.htm', 'qkwplay'];
+    if (htmlTokens.any((t) => lower.contains(t) || urlLower.contains(t))) {
       return '当前线路该集源站暂无直链数据，建议返回详情页切换至其他线路（推荐【全看秒播源】、【超清源】等）。';
     }
     if (lower.contains('source ip is forbidden') || lower.contains('ip is forbidden')) {

@@ -1,0 +1,253 @@
+import 'dart:async';
+import 'dart:convert';
+import 'package:flutter/foundation.dart';
+import 'package:flutter_js/flutter_js.dart';
+import '../../../domain/models/col_type.dart';
+import '../../../domain/models/rule.dart';
+import '../../../domain/models/rule_item.dart';
+import '../bridge/js_code_sanitizer.dart';
+import '../sandbox/hiker_selector_executor.dart';
+import 'js_engine_runtime_factory.dart';
+
+/// QuickJS 规则脚本与 preRule 执行调度器
+class JsEngineCodeExecutor {
+  JsEngineCodeExecutor._();
+
+  static Future<bool> executePreRule({
+    required JavascriptRuntime jsRuntime,
+    required HikerRule rule,
+    required bool preRuleExecuted,
+    bool force = false,
+  }) async {
+    if (preRuleExecuted && !force) return true;
+    if (rule.preRule == null || rule.preRule!.trim().isEmpty) return true;
+
+    final preCode = JsCodeSanitizer.cleanJsCodePrefix(rule.preRule!);
+    if (preCode.isEmpty) return true;
+
+    try {
+      final sanitized = JsCodeSanitizer.sanitizeJsonForJs(jsonEncode(preCode));
+      jsRuntime.evaluate('''
+        global.__preRuleSource = $sanitized;
+        try {
+          (0, eval)($sanitized);
+        } catch(e) {
+          try {
+            var errMsg = (e && (e.stack || e.message)) ? (e.stack || e.message) : String(e);
+            sendMessage('__native_log', 'preRule 执行异常: ' + errMsg);
+          } catch(_) {}
+        }
+        null;
+      ''');
+      return true;
+    } catch (e) {
+      debugPrint('[HikerJsEngine] preRule 执行异常: $e');
+      return preRuleExecuted;
+    }
+  }
+
+  static Future<List<RuleItem>> executeCode({
+    required JavascriptRuntime jsRuntime,
+    required HikerRule rule,
+    required String rawCode,
+    required String preloadedHtml,
+    required String preloadedUrl,
+    required List<Map<String, String>> parsedPageList,
+    required List<RuleItem> resultItems,
+    required Completer<List<RuleItem>> Function() resetResultCompleter,
+    required void Function() clearCollectedUiActions,
+    required bool Function()? isCancelled,
+    bool fromAction = false,
+  }) async {
+    final codeStr = rawCode.trim();
+    if (HikerSelectorExecutor.isSelectorRule(codeStr)) {
+      return await HikerSelectorExecutor(
+        rule: rule,
+        preloadedHtml: preloadedHtml,
+        preloadedUrl: preloadedUrl,
+        jsRuntime: jsRuntime,
+      ).execute(codeStr);
+    }
+
+    var code = JsCodeSanitizer.cleanJsCodePrefix(codeStr);
+    if (code.isEmpty) return [];
+
+    resultItems.clear();
+    clearCollectedUiActions();
+    final completer = resetResultCompleter();
+
+    JsEngineRuntimeFactory.clearModuleCaches(jsRuntime);
+    code = JsCodeSanitizer.healParameterRedefinitions(code);
+    code = JsCodeSanitizer.sanitizeCodeBeforeEval(code);
+    if (code.isEmpty) return [];
+
+    final bool hasTopReturn = JsCodeSanitizer.hasTopLevelReturn(code);
+    final String evalExpr = hasTopReturn
+        ? '(function() {\n$code\n})()'
+        : 'eval.call(global, ${JsCodeSanitizer.sanitizeJsonForJs(jsonEncode(code))})';
+
+    final fallbackPageListJson =
+        JsCodeSanitizer.sanitizeJsonForJs(jsonEncode(jsonEncode(parsedPageList)));
+
+    try {
+      final evalRet = jsRuntime.evaluate(_buildEvalWrapper(
+        evalExpr: evalExpr,
+        fallbackPageListJson: fallbackPageListJson,
+        fromAction: fromAction,
+      ));
+
+      if (evalRet.isError) {
+        final errText = evalRet.stringResult.trim().isNotEmpty
+            ? evalRet.stringResult.trim()
+            : '脚本编译或执行异常';
+        debugPrint('[HikerJsEngine][${rule.title}] EVAL ERROR: $errText');
+        if (resultItems.isEmpty) {
+          resultItems.add(RuleItem(
+            title: '⚠️ 规则执行异常',
+            colType: ArticleColType.longText,
+            desc: errText.length > 600
+                ? '${errText.substring(0, 600)}...'
+                : errText,
+            url: 'hiker://empty',
+          ));
+        }
+        if (!completer.isCompleted) {
+          completer.complete(resultItems);
+        }
+      }
+
+      if (isCancelled?.call() ?? false) return [];
+      await completer.future.timeout(
+        const Duration(seconds: 12),
+        onTimeout: () => resultItems,
+      );
+
+      await Future.delayed(const Duration(milliseconds: 30));
+      return List<RuleItem>.from(resultItems);
+    } catch (e) {
+      debugPrint('[HikerJsEngine][${rule.title}] executeCode 捕获顶层异常: $e');
+      return resultItems;
+    }
+  }
+
+  static String _buildEvalWrapper({
+    required String evalExpr,
+    required String fallbackPageListJson,
+    required bool fromAction,
+  }) {
+    return '''
+      (function(global) {
+        if (typeof global.setResult !== 'function') {
+          global.setResult = function(data) {
+            global.d = Array.isArray(data) ? data : [data];
+            sendMessage('__postResult', JSON.stringify(global.d));
+          };
+        }
+        if (typeof global.setPreResult !== 'function') {
+          global.setPreResult = function(data) {
+            global.d_ = Array.isArray(data) ? data : [data];
+            sendMessage('__postResult', JSON.stringify(global.d_));
+          };
+        }
+        if (typeof global.setHomeResult !== 'function') global.setHomeResult = global.setResult;
+        var setResult = global.setResult;
+        var setPreResult = global.setPreResult;
+        var setHomeResult = global.setHomeResult;
+        if (typeof window !== 'undefined') {
+          window.setResult = global.setResult;
+          window.setPreResult = global.setPreResult;
+          window.setHomeResult = global.setHomeResult;
+        }
+        var setPageParams = global.setPageParams || function() {};
+        var getPageParams = global.getPageParams || function(k, d) { return d; };
+        var setPageTitle = global.setPageTitle || function() {};
+        var setPagePicUrl = global.setPagePicUrl || function() {};
+        var back = global.back || function(refresh) {
+          sendMessage('__native_back', JSON.stringify({ refresh: !!refresh }));
+        };
+        var refreshPage = global.refreshPage || function(isEmpty) {
+          sendMessage('__native_refreshPage', JSON.stringify({ isEmpty: !!isEmpty }));
+        };
+
+        try {
+          var g = (typeof globalThis !== 'undefined') ? globalThis : (typeof global !== 'undefined' ? global : this);
+          if (!g.MY_RULE || typeof g.MY_RULE !== 'object') g.MY_RULE = {};
+          if (!Array.isArray(g.MY_RULE.pageList) || g.MY_RULE.pageList.length === 0) {
+            try {
+              var __fbList = JSON.parse($fallbackPageListJson);
+              g.MY_RULE.pageList = Array.isArray(__fbList) ? __fbList : [];
+            } catch (_) {
+              if (!Array.isArray(g.MY_RULE.pageList)) g.MY_RULE.pageList = [];
+            }
+          }
+          if (!Array.isArray(g.MY_RULE.pages)) g.MY_RULE.pages = g.MY_RULE.pageList;
+          global.MY_RULE = g.MY_RULE;
+
+          if (!g.MY_TYPE) g.MY_TYPE = 'home';
+          var MY_TYPE = g.MY_TYPE;
+          var KEY = (typeof g.KEY !== 'undefined') ? g.KEY : (typeof g.input !== 'undefined' ? g.input : '');
+          var MY_URL = (typeof g.MY_URL !== 'undefined') ? g.MY_URL : '';
+          var MY_PAGE = (typeof g.MY_PAGE !== 'undefined') ? g.MY_PAGE : 1;
+          var MY_HOME = (typeof g.MY_HOME !== 'undefined') ? g.MY_HOME : '';
+          var input = (typeof g.input !== 'undefined') ? g.input : '';
+          var params = (typeof g.MY_PARAMS !== 'undefined') ? g.MY_PARAMS : {};
+
+          global.__hasSetResult = false;
+          global.__uiActions = [];
+          d = [];
+
+          var __ret = $evalExpr;
+          if (typeof __ret === 'function') {
+            try { __ret = __ret(); } catch (_) {}
+          }
+          sendMessage('__native_log', '__ret 求值完成: 类型=' + typeof __ret + ', 值=' + String(__ret));
+
+          if (global.__hasSetResult) {
+            if (global.__uiActions && global.__uiActions.length > 0 && Array.isArray(global.d) && global.d.length > 0) {
+              sendMessage('__postResult', JSON.stringify(global.d));
+            }
+            return;
+          }
+
+          // 核心对齐：如果 __ret 为 HikerUrlBuilder（具有 __hikerUrl 或 actions 链），自动解包为其 DSL 序列化字符串
+          if (__ret && typeof __ret === 'object' && (__ret.__hikerUrl || (Array.isArray(__ret.actions) && typeof __ret.url === 'string')) && typeof __ret.toString === 'function') {
+            try {
+              __ret = String(__ret.toString());
+            } catch (_) {}
+          }
+
+          var usePageItems = !$fromAction || global.__uiActions.length === 0;
+          if (Array.isArray(__ret) && __ret.length > 0) {
+            setResult(__ret);
+          } else if (usePageItems && Array.isArray(d) && d.length > 0) {
+            setResult(d);
+          } else if (usePageItems && Array.isArray(global.d) && global.d.length > 0) {
+            setResult(global.d);
+          } else if (__ret && typeof __ret === 'object' && ((Array.isArray(__ret.urls) && __ret.urls.length > 0) ||
+              ($fromAction && typeof __ret.url === 'string' && __ret.headers))) {
+            var __payloadStr = JSON.stringify(__ret);
+            setResult([{ title: __payloadStr, url: __payloadStr, col_type: 'text_1' }]);
+          } else if (__ret && typeof __ret === 'object' && (Array.isArray(__ret.data) || Array.isArray(__ret.list) || __ret.title || __ret.url)) {
+            setResult(__ret);
+          } else if (typeof __ret === 'string' && __ret.length > 0 && __ret.trim() !== 'hiker://empty') {
+            setResult([{ title: __ret, url: __ret, col_type: 'text_1' }]);
+          } else {
+            sendMessage('__postResult', '[]');
+          }
+        } catch(e) {
+          try {
+            var errMsg = (e && (e.message || (typeof e === 'string' ? e : ''))) || String(e || '脚本执行异常');
+            var errStack = (e && e.stack) ? ('\\n' + String(e.stack).slice(0, 600)) : '';
+            var errDesc = (e && e.lineNumber) ? ('位置: 第 ' + e.lineNumber + ' 行') : '请检查网络连接或规则脚本';
+            sendMessage('__native_log', '执行报错: ' + errMsg + errStack);
+            setResult([{
+              title: '⚠️ 规则执行异常: ' + errMsg,
+              col_type: 'long_text',
+              desc: errDesc + errStack
+            }]);
+          } catch(_) {}
+        }
+      })(typeof globalThis !== 'undefined' ? globalThis : (typeof window !== 'undefined' ? window : this));
+    ''';
+  }
+}

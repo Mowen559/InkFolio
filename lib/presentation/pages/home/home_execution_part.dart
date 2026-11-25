@@ -21,9 +21,7 @@ extension _HomeExecutionPart on _HomePageState {
           it.colType == ArticleColType.text2;
       if (isPageButton && (title.contains('下一页') || title.toLowerCase().contains('next page'))) {
         final url = (it.url ?? '').trim();
-        if (url.isNotEmpty && url != 'hiker://empty') {
-          return it;
-        }
+        if (url.isNotEmpty && url != 'hiker://empty') return it;
       }
     }
     return null;
@@ -39,6 +37,57 @@ extension _HomeExecutionPart on _HomePageState {
         it.title.contains('运行异常'));
   }
 
+  List<RuleItem>? _decodeCachedItems(Map<String, dynamic>? record) {
+    final raw = record?['items_json'];
+    if (raw is! String || raw.isEmpty) return null;
+    try {
+      final rawList = jsonDecode(raw) as List;
+      return rawList.map((e) => RuleItem.fromJson(Map<String, dynamic>.from(e))).toList();
+    } catch (_) {
+      return null;
+    }
+  }
+
+  void _applyHomeFrameItems(List<RuleItem> items, String activeCate) {
+    _mutateState(() {
+      _currentPage = 1;
+      _hasMore = true;
+      _setOrUpdateHomeFrame(items, activeCate);
+      _isLoading = false;
+      _isRefreshing = false;
+      _errorMessage = null;
+    });
+  }
+
+  (String, String) _resolveHomeTargetUrl(
+    HikerRule targetRule,
+    String activeCate,
+    String? filter, {
+    int page = 1,
+    bool forceSelectedMap = false,
+  }) {
+    String defaultCate = '';
+    if (targetRule.classUrl != null && targetRule.classUrl!.isNotEmpty) {
+      final parts = targetRule.classUrl!.split('@@')[0].split('&');
+      if (parts.isNotEmpty) defaultCate = parts[0].trim();
+    }
+    final useSelectedMap = forceSelectedMap || filter == null || filter == _selectedFilterValue;
+    final filterSelection = HikerUrlResolver.resolveFilterSelection(
+      fallbackFilter: activeCate,
+      selectedMap: useSelectedMap ? _selectedFilterMap : const {},
+      defaultCategory: defaultCate,
+    );
+    final targetUrl = HikerUrlResolver.resolveHikerUrl(
+      targetRule.url,
+      page: page,
+      category: filterSelection.category,
+      allFilter: filterSelection.allFilter,
+      defaultCategory: defaultCate,
+      extraParams: filterSelection.extraParams,
+    );
+    return (targetUrl, filterSelection.category);
+  }
+
   /// 规则首页执行与加载 (构建或重置栈底首页栈帧)
   Future<void> _executeCurrentRule({
     String? filter,
@@ -50,16 +99,12 @@ extension _HomeExecutionPart on _HomePageState {
 
     final activeCate = filter ?? _selectedFilterValue;
     final now = DateTime.now();
+    final sameTarget = _activeExecutingRuleId == targetRule.id && _activeExecutingCate == activeCate;
 
-    if (_lastExecutionTime != null && now.difference(_lastExecutionTime!).inMilliseconds < 300) {
-      if (_activeExecutingRuleId == targetRule.id && _activeExecutingCate == activeCate) {
-        return;
-      }
-    }
-
-    if (_isExecutingRule && !forceRefresh && _activeExecutingRuleId == targetRule.id && _activeExecutingCate == activeCate) {
+    if (sameTarget && _lastExecutionTime != null && now.difference(_lastExecutionTime!).inMilliseconds < 300) {
       return;
     }
+    if (_isExecutingRule && !forceRefresh && sameTarget) return;
 
     _lastExecutionTime = now;
     _activeExecutingRuleId = targetRule.id;
@@ -72,29 +117,17 @@ extension _HomeExecutionPart on _HomePageState {
 
     bool hasRenderedFromCache = false;
     if (!forceRefresh) {
-      final cachedRecord = await AppDatabase.instance.getRuleCache(
-        cacheKey,
-        expectedFingerprint: ruleFingerprint,
-      );
+      final cachedRecord = await AppDatabase.instance.getRuleCache(cacheKey, expectedFingerprint: ruleFingerprint);
       if (myEpoch != _executionEpoch || !mounted) return;
-      if (cachedRecord != null && cachedRecord['items_json'] != null) {
-        try {
-          final rawList = jsonDecode(cachedRecord['items_json'] as String) as List;
-          final cachedItems = rawList.map((e) => RuleItem.fromJson(Map<String, dynamic>.from(e))).toList();
-          final duplicateInputs = cachedItems.where((it) => it.colType == ArticleColType.input).length > 1;
-          if (_isTransientCacheItems(cachedItems) || duplicateInputs) {
-            await AppDatabase.instance.clearRuleCache(cacheKey);
-          } else if (cachedItems.isNotEmpty && mounted) {
-            _mutateState(() {
-              _currentPage = 1;
-              _hasMore = true;
-              _setOrUpdateHomeFrame(cachedItems, activeCate);
-              _isLoading = false;
-              _errorMessage = null;
-            });
-            hasRenderedFromCache = true;
-          }
-        } catch (_) {}
+      final cachedItems = _decodeCachedItems(cachedRecord);
+      if (cachedItems != null) {
+        final duplicateInputs = cachedItems.where((it) => it.colType == ArticleColType.input).length > 1;
+        if (_isTransientCacheItems(cachedItems) || duplicateInputs) {
+          await AppDatabase.instance.clearRuleCache(cacheKey);
+        } else if (cachedItems.isNotEmpty && mounted) {
+          _applyHomeFrameItems(cachedItems, activeCate);
+          hasRenderedFromCache = true;
+        }
       }
     }
 
@@ -112,11 +145,7 @@ extension _HomeExecutionPart on _HomePageState {
       });
     }
 
-    if (forceRefresh) {
-      unawaited(_jsEngine?.dispatchLifecycleEvent('onRefresh'));
-    } else {
-      unawaited(_jsEngine?.dispatchLifecycleEvent('onClose'));
-    }
+    unawaited(_jsEngine?.dispatchLifecycleEvent(forceRefresh ? 'onRefresh' : 'onClose'));
     _jsEngine?.dispose();
 
     final engine = HikerIsolateRunner(rule: targetRule);
@@ -125,13 +154,7 @@ extension _HomeExecutionPart on _HomePageState {
 
     try {
       final (targetUrl, primaryCate) = _resolveHomeTargetUrl(targetRule, activeCate, filter);
-      await engine.initSandbox(
-        currentUrl: targetUrl,
-        page: 1,
-        input: targetUrl,
-        myCate: primaryCate,
-      );
-
+      await engine.initSandbox(currentUrl: targetUrl, page: 1, input: targetUrl, myCate: primaryCate);
       if (myEpoch != _executionEpoch || !mounted) return;
 
       final items = await engine.executeHome();
@@ -142,15 +165,8 @@ extension _HomeExecutionPart on _HomePageState {
         return;
       }
 
-      _mutateState(() {
-        _currentPage = 1;
-        _hasMore = true;
-        _setOrUpdateHomeFrame(items, activeCate);
-        _isLoading = false;
-        _isRefreshing = false;
-      });
+      _applyHomeFrameItems(items, activeCate);
       debugPrint('[HomePage][Epoch $myEpoch][${targetRule.title}] 规则执行成功完成，渲染 ${items.length} 个条目');
-
       _persistHomeCacheSnapshot(targetRule, cacheKey, ruleFingerprint, items);
       _checkAndAutoPromptCaptcha(targetRule, items, engine.detectedCaptchaUrl);
     } catch (e) {
@@ -162,23 +178,13 @@ extension _HomeExecutionPart on _HomePageState {
       _isExecutingRule = false;
       _activeExecutingRuleId = null;
       _activeExecutingCate = null;
-      if (myEpoch != _executionEpoch) {
-        engine.dispose();
-      }
+      if (myEpoch != _executionEpoch) engine.dispose();
     }
   }
 
   void _wireHomeEngineCallbacks(HikerIsolateRunner engine, String activeCate, int myEpoch) {
     engine.onInitialResult = (initialItems) {
-      if (mounted && myEpoch == _executionEpoch) {
-        _mutateState(() {
-          _currentPage = 1;
-          _hasMore = true;
-          _setOrUpdateHomeFrame(initialItems, activeCate);
-          _isLoading = false;
-          _isRefreshing = false;
-        });
-      }
+      if (mounted && myEpoch == _executionEpoch) _applyHomeFrameItems(initialItems, activeCate);
     };
     engine.onUiAction = (action) {
       if (mounted && myEpoch == _executionEpoch && _pageStack.isNotEmpty) {
@@ -194,36 +200,10 @@ extension _HomeExecutionPart on _HomePageState {
       if (!mounted || myEpoch != _executionEpoch) return;
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted && !_isExecutingRule && myEpoch == _executionEpoch) {
-          _executeCurrentRule(
-            filter: _selectedFilterValue,
-            forceRefresh: true,
-            isUserInitiated: false,
-          );
+          _executeCurrentRule(filter: _selectedFilterValue, forceRefresh: true, isUserInitiated: false);
         }
       });
     };
-  }
-
-  (String, String) _resolveHomeTargetUrl(HikerRule targetRule, String activeCate, String? filter) {
-    String defaultCate = '';
-    if (targetRule.classUrl != null && targetRule.classUrl!.isNotEmpty) {
-      final parts = targetRule.classUrl!.split('@@')[0].split('&');
-      if (parts.isNotEmpty) defaultCate = parts[0].trim();
-    }
-    final filterSelection = HikerUrlResolver.resolveFilterSelection(
-      fallbackFilter: activeCate,
-      selectedMap: (filter == null || filter == _selectedFilterValue) ? _selectedFilterMap : const {},
-      defaultCategory: defaultCate,
-    );
-    final targetUrl = HikerUrlResolver.resolveHikerUrl(
-      targetRule.url,
-      page: 1,
-      category: filterSelection.category,
-      allFilter: filterSelection.allFilter,
-      defaultCategory: defaultCate,
-      extraParams: filterSelection.extraParams,
-    );
-    return (targetUrl, filterSelection.category);
   }
 
   Future<void> _handleEmptyHomeResult(
@@ -237,21 +217,10 @@ extension _HomeExecutionPart on _HomePageState {
       _checkAndAutoPromptCaptcha(targetRule, const [], detectedCaptchaUrl);
     }
     final cachedRecord = await AppDatabase.instance.getRuleCache(cacheKey);
-    if (cachedRecord != null && cachedRecord['items_json'] != null) {
-      try {
-        final rawList = jsonDecode(cachedRecord['items_json'] as String) as List;
-        final cachedItems = rawList.map((e) => RuleItem.fromJson(Map<String, dynamic>.from(e))).toList();
-        if (cachedItems.isNotEmpty && mounted) {
-          _mutateState(() {
-            _currentPage = 1;
-            _hasMore = true;
-            _setOrUpdateHomeFrame(cachedItems, activeCate);
-            _isLoading = false;
-            _isRefreshing = false;
-          });
-          return;
-        }
-      } catch (_) {}
+    final cachedItems = _decodeCachedItems(cachedRecord);
+    if (cachedItems != null && cachedItems.isNotEmpty && mounted) {
+      _applyHomeFrameItems(cachedItems, activeCate);
+      return;
     }
     if (hasExistingContent) {
       _mutateState(() {
@@ -260,13 +229,7 @@ extension _HomeExecutionPart on _HomePageState {
       });
       return;
     }
-    _mutateState(() {
-      _currentPage = 1;
-      _hasMore = true;
-      _setOrUpdateHomeFrame(const [], activeCate);
-      _isLoading = false;
-      _isRefreshing = false;
-    });
+    _applyHomeFrameItems(const [], activeCate);
   }
 
   void _persistHomeCacheSnapshot(
@@ -281,12 +244,7 @@ extension _HomeExecutionPart on _HomePageState {
     final itemsJson = jsonEncode(currentSnapshot.map((e) => e.toJson()).toList());
     unawaited(() async {
       try {
-        await AppDatabase.instance.saveRuleCache(
-          cacheKey,
-          targetRule.title,
-          itemsJson,
-          fingerprint: ruleFingerprint,
-        );
+        await AppDatabase.instance.saveRuleCache(cacheKey, targetRule.title, itemsJson, fingerprint: ruleFingerprint);
       } catch (cacheErr) {
         debugPrint('[HomePage] 写入 L1 缓存异常 (静默降级): $cacheErr');
       }
@@ -306,25 +264,22 @@ extension _HomeExecutionPart on _HomePageState {
         _isLoading = false;
         _isRefreshing = false;
       });
-    } else {
-      _mutateState(() {
-        _isLoading = false;
-        _isRefreshing = false;
-      });
-      debugPrint('[HomePage][${targetRule.title}] SWR 后台异步更新异常: $e');
-      try {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('后台更新未完成 ($e)，当前展示本地快照'),
-            duration: const Duration(seconds: 3),
-            action: SnackBarAction(
-              label: '重试',
-              onPressed: () => _executeCurrentRule(forceRefresh: true),
-            ),
-          ),
-        );
-      } catch (_) {}
+      return;
     }
+    _mutateState(() {
+      _isLoading = false;
+      _isRefreshing = false;
+    });
+    debugPrint('[HomePage][${targetRule.title}] SWR 后台异步更新异常: $e');
+    try {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('后台更新未完成 ($e)，当前展示本地快照'),
+          duration: const Duration(seconds: 3),
+          action: SnackBarAction(label: '重试', onPressed: () => _executeCurrentRule(forceRefresh: true)),
+        ),
+      );
+    } catch (_) {}
   }
 
   /// 设置或就地刷新栈底首页栈帧
@@ -357,24 +312,12 @@ extension _HomeExecutionPart on _HomePageState {
     _mutateState(() => _isLoadingMore = true);
 
     try {
-      final activeCate = _selectedFilterValue;
-      String defaultCate = '';
-      if (_currentRule!.classUrl != null && _currentRule!.classUrl!.isNotEmpty) {
-        final parts = _currentRule!.classUrl!.split('@@')[0].split('&');
-        if (parts.isNotEmpty) defaultCate = parts[0].trim();
-      }
-      final filterSelection = HikerUrlResolver.resolveFilterSelection(
-        fallbackFilter: activeCate,
-        selectedMap: _selectedFilterMap,
-        defaultCategory: defaultCate,
-      );
-      final targetUrl = HikerUrlResolver.resolveHikerUrl(
-        _currentRule!.url,
+      final (targetUrl, primaryCate) = _resolveHomeTargetUrl(
+        _currentRule!,
+        _selectedFilterValue,
+        null,
         page: nextPage,
-        category: filterSelection.category,
-        allFilter: filterSelection.allFilter,
-        defaultCategory: defaultCate,
-        extraParams: filterSelection.extraParams,
+        forceSelectedMap: true,
       );
 
       final nextItems = await HikerIsolateRunner.execute(
@@ -382,7 +325,7 @@ extension _HomeExecutionPart on _HomePageState {
         currentUrl: targetUrl,
         page: nextPage,
         input: targetUrl,
-        myCate: filterSelection.category,
+        myCate: primaryCate,
         initialPageParams: targetFrame.pageParams,
       );
 
@@ -392,17 +335,14 @@ extension _HomeExecutionPart on _HomePageState {
         return;
       }
 
-      final filteredNextItems = nextItems.where((it) {
-        return it.colType != ArticleColType.scrollButton &&
-            it.colType != ArticleColType.flexButton &&
-            it.colType != ArticleColType.input &&
-            it.colType != ArticleColType.x5WebviewSingle;
-      }).toList();
+      final filteredNextItems = nextItems.where((it) =>
+          it.colType != ArticleColType.scrollButton &&
+          it.colType != ArticleColType.flexButton &&
+          it.colType != ArticleColType.input &&
+          it.colType != ArticleColType.x5WebviewSingle).toList();
 
       final existingKeys = targetFrame.items.map((e) => '${e.title}_${e.url ?? ""}').toSet();
-      final deduplicated = filteredNextItems
-          .where((it) => !existingKeys.contains('${it.title}_${it.url ?? ""}'))
-          .toList();
+      final deduplicated = filteredNextItems.where((it) => !existingKeys.contains('${it.title}_${it.url ?? ""}')).toList();
 
       final hasSubstantiveNewItems = deduplicated.any((it) =>
           it.colType != ArticleColType.line &&
@@ -461,9 +401,7 @@ extension _HomeExecutionPart on _HomePageState {
           nextItems = await nextEngine.executeHome();
         } else if (targetFrame.entry == 'subpage' && targetFrame.subpagePath != null) {
           final code = await nextEngine.getSubPageRule(targetFrame.subpagePath!);
-          if (code != null && code.isNotEmpty) {
-            nextItems = await nextEngine.executeCode(code);
-          }
+          if (code != null && code.isNotEmpty) nextItems = await nextEngine.executeCode(code);
         }
       } finally {
         nextEngine.dispose();
@@ -471,37 +409,29 @@ extension _HomeExecutionPart on _HomePageState {
 
       if (mounted && nextItems.isNotEmpty && _pageStack.isNotEmpty && _pageStack.last.sessionId == targetFrame.sessionId) {
         final newBodyItems = nextItems.where((it) {
-          final isHeaderControl = (it.colType == ArticleColType.scrollButton && !it.title.contains('页')) ||
-              it.colType == ArticleColType.input;
+          final isHeaderControl =
+              (it.colType == ArticleColType.scrollButton && !it.title.contains('页')) || it.colType == ArticleColType.input;
           return !isHeaderControl;
         }).toList();
 
-        final existingList = List<RuleItem>.from(targetFrame.items);
-        existingList.removeWhere((it) {
-          final isPager = (it.colType == ArticleColType.scrollButton ||
-                  it.colType == ArticleColType.flexButton ||
-                  it.colType == ArticleColType.text1 ||
-                  it.colType == ArticleColType.text2) &&
-              (it.title.contains('下一页') || it.title.contains('上一页'));
-          return isPager;
-        });
+        final existingList = List<RuleItem>.from(targetFrame.items)
+          ..removeWhere((it) {
+            final isPager = (it.colType == ArticleColType.scrollButton ||
+                    it.colType == ArticleColType.flexButton ||
+                    it.colType == ArticleColType.text1 ||
+                    it.colType == ArticleColType.text2) &&
+                (it.title.contains('下一页') || it.title.contains('上一页'));
+            return isPager;
+          });
 
-        final existingKeys = existingList
-            .where((e) => e.colType.name.startsWith('movie') || e.colType.name.startsWith('card') || e.colType.name.startsWith('pic'))
-            .map((e) => '${e.title}_${e.url ?? ""}')
-            .toSet();
-
-        final deduplicatedNew = newBodyItems.where((it) {
-          if (it.colType.name.startsWith('movie') || it.colType.name.startsWith('card') || it.colType.name.startsWith('pic')) {
-            return !existingKeys.contains('${it.title}_${it.url ?? ""}');
-          }
-          return true;
-        }).toList();
+        bool isMediaCard(RuleItem it) =>
+            it.colType.name.startsWith('movie') || it.colType.name.startsWith('card') || it.colType.name.startsWith('pic');
+        final existingKeys = existingList.where(isMediaCard).map((e) => '${e.title}_${e.url ?? ""}').toSet();
+        final deduplicatedNew =
+            newBodyItems.where((it) => !isMediaCard(it) || !existingKeys.contains('${it.title}_${it.url ?? ""}')).toList();
 
         final combined = existingList..addAll(deduplicatedNew.isNotEmpty ? deduplicatedNew : newBodyItems);
-        _mutateState(() {
-          _pageStack[_pageStack.length - 1] = targetFrame.copyWith(items: combined);
-        });
+        _mutateState(() => _pageStack[_pageStack.length - 1] = targetFrame.copyWith(items: combined));
       }
     } catch (e) {
       debugPrint('[HomePage] _triggerAutoNextPage error: $e');

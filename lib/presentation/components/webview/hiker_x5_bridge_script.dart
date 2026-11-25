@@ -1,0 +1,283 @@
+import 'dart:collection';
+import 'dart:convert';
+import 'dart:io';
+import 'package:flutter_inappwebview/flutter_inappwebview.dart';
+import '../../../core/engine/bridge/engine_filesystem_bridge.dart';
+import '../../../core/engine/sandbox/hiker_dsl_builder.dart';
+
+/// 海阔视界 X5 WebView 桥接脚本资产与 UserScript 构建器
+class HikerX5BridgeScript {
+  HikerX5BridgeScript._();
+
+  static const String _cleanScrollbarCss = '''
+      * {
+        scrollbar-width: none !important;
+        -ms-overflow-style: none !important;
+      }
+      *::-webkit-scrollbar {
+        display: none !important;
+        width: 0 !important;
+        height: 0 !important;
+        background: transparent !important;
+      }
+      html, body {
+        scrollbar-width: none !important;
+        -ms-overflow-style: none !important;
+        background-color: transparent !important;
+        -webkit-tap-highlight-color: transparent !important;
+      }
+    ''';
+
+  static String cleanScrollbarOnStopScript(bool isCard) {
+    final overflowRule = isCard ? 'overflow: hidden !important;' : '';
+    return '''
+      (function() {
+        var s = document.getElementById('__dc_clean_style');
+        if (!s) {
+          s = document.createElement('style');
+          s.id = '__dc_clean_style';
+          s.innerHTML = '::-webkit-scrollbar { display: none !important; width: 0 !important; height: 0 !important; } html, body { $overflowRule background-color: transparent !important; }';
+          document.head ? document.head.appendChild(s) : document.documentElement.appendChild(s);
+        }
+      })();
+    ''';
+  }
+
+  static const String scrollHeightProbeScript = '''
+    (function() {
+      try {
+        var b = document.body, h = document.documentElement;
+        return Math.max(b ? b.scrollHeight : 0, h ? h.scrollHeight : 0);
+      } catch(_) { return 0; }
+    })();
+  ''';
+
+  static String wrapExtraJs(String extraJs) => '''
+    (function() {
+      try {
+        $extraJs
+      } catch(e) {
+        console.error('[HikerExtraJs] 执行异常: ' + e);
+      }
+    })();
+  ''';
+
+  /// 构建在 AT_DOCUMENT_START 阶段注入的海阔原生桥接与主题 DSL 垫片
+  static String buildBridgeEnvironmentScript(String rawUrl) {
+    final trimmedUrl = rawUrl.trim();
+    final qIndex = trimmedUrl.indexOf('?');
+    final injectedSearch = qIndex != -1 ? trimmedUrl.substring(qIndex) : '';
+    final rootFile = EngineFileSystemBridge.resolveHikerFile('hiker://files/');
+    var localHikerFilesUri = rootFile != null ? Uri.file(rootFile.path).toString() : '';
+    if (localHikerFilesUri.isNotEmpty && !localHikerFilesUri.endsWith('/')) {
+      localHikerFilesUri += '/';
+    }
+    final isPc = Platform.isWindows || Platform.isMacOS || Platform.isLinux;
+    final dslShim = HikerDslBuilder.getJsDslShim();
+
+    final safeSearchJson = jsonEncode(injectedSearch);
+    final safeFilesUriJson = jsonEncode(localHikerFilesUri);
+
+    final themeSource = '''
+(function(global) {
+  function request(url, param) {
+    if (!param) return (global.fy_bridge_app ? global.fy_bridge_app.fetch(url) : '');
+    return (global.fy_bridge_app ? global.fy_bridge_app.fetch(url, JSON.stringify(param)) : '');
+  }
+  global.request00 = request;
+  if (!global.request) global.request = request;
+
+  function log() {
+    console.log.apply(console, arguments);
+  }
+  global.log = log;
+
+  function hexify(color) {
+    var values = String(color || '')
+      .replace(/rgba?\\(/, '')
+      .replace(/\\)/, '')
+      .replace(/[\\s+]/g, '')
+      .split(',');
+    var a = parseFloat(values[3] || 1),
+        r = Math.floor(a * parseInt(values[0]) + (1 - a) * 255),
+        g = Math.floor(a * parseInt(values[1]) + (1 - a) * 255),
+        b = Math.floor(a * parseInt(values[2]) + (1 - a) * 255);
+    return '#' +
+      ('0' + r.toString(16)).slice(-2) +
+      ('0' + g.toString(16)).slice(-2) +
+      ('0' + b.toString(16)).slice(-2);
+  }
+  global.hexify = hexify;
+
+  $dslShim
+})(window);
+''';
+    final safeThemeJson = jsonEncode(themeSource);
+
+    return '''
+    (function(window) {
+      window.addEventListener('error', function(e) {
+        console.error('[HikerEmbeddedWebview][JSError] ' + (e.message || e) + ' at ' + (e.filename || '') + ':' + (e.lineno || ''));
+      });
+
+      var fallbackSearch = $safeSearchJson;
+      if (fallbackSearch && (!window.location.search || window.location.search.length <= 1)) {
+        try {
+          var OrigURLSearchParams = window.URLSearchParams;
+          window.URLSearchParams = function(s) {
+            return new OrigURLSearchParams((s !== undefined && s !== null && s !== '') ? s : fallbackSearch);
+          };
+        } catch (_) {}
+      }
+
+      var rootFilesUri = $safeFilesUriJson;
+      var isPcPlatform = ${isPc ? 'true' : 'false'};
+
+      function _callHandler(name) {
+        var args = Array.prototype.slice.call(arguments, 1);
+        try {
+          if (window.flutter_inappwebview && typeof window.flutter_inappwebview.callHandler === 'function') {
+            return window.flutter_inappwebview.callHandler.apply(window.flutter_inappwebview, [name].concat(args));
+          }
+        } catch (_) {}
+        return Promise.resolve('');
+      }
+
+      var fba = window.fy_bridge_app || {};
+      fba.__initialized = true;
+      fba.isPc = function() { return isPcPlatform ? 'true' : 'false'; };
+      fba.base64Encode = function(s) {
+        try { return btoa(unescape(encodeURIComponent(String(s || '')))); }
+        catch (_) { try { return btoa(String(s || '')); } catch (e) { return ''; } }
+      };
+      fba.base64Decode = function(s) {
+        try { return decodeURIComponent(escape(atob(String(s || '')))); }
+        catch (_) { try { return atob(String(s || '')); } catch (e) { return ''; } }
+      };
+      fba.parseLazyRule = function(ruleStr) {
+        if (!ruleStr) return '';
+        var s = String(ruleStr);
+        if (s.indexOf('getPath') !== -1 && (s.indexOf('hiker://files/') !== -1 || s.indexOf('hiker://files') !== -1)) {
+          return rootFilesUri;
+        }
+        try { _callHandler('hikerBridgeParseLazyRule', s); } catch (_) {}
+        return '';
+      };
+      fba.parseLazyRuleAsync = function(ruleStr, cbName) {
+        _callHandler('hikerBridgeParseLazyRule', String(ruleStr || '')).then(function(res) {
+          if (typeof cbName === 'function') {
+            cbName(res);
+          } else if (typeof cbName === 'string') {
+            try { new Function('input', cbName)(res); }
+            catch (_) { if (typeof window[cbName] === 'function') window[cbName](res); }
+          }
+        }).catch(function(err) {
+          console.error('[fba.parseLazyRuleAsync error]', err);
+        });
+      };
+      fba.fetch = function(url, params) {
+        try {
+          var u = String(url || '');
+          if (u.indexOf('hiker://files/') === 0) {
+            u = rootFilesUri + u.substring('hiker://files/'.length);
+          }
+          var xhr = new XMLHttpRequest();
+          xhr.open('GET', u, false);
+          xhr.send(null);
+          if (xhr.status === 200 || xhr.status === 0) return xhr.responseText;
+        } catch (_) {}
+        return '';
+      };
+      fba.getVar = function(k, def) {
+        if (window.__hiker_vars && window.__hiker_vars[k] !== undefined) return window.__hiker_vars[k];
+        _callHandler('hikerBridgeGetVar', String(k || ''), String(def || ''));
+        return def || '';
+      };
+      fba.putVar = function(k, v) {
+        if (!window.__hiker_vars) window.__hiker_vars = {};
+        window.__hiker_vars[k] = v;
+        _callHandler('hikerBridgePutVar', String(k || ''), String(v !== undefined && v !== null ? v : ''));
+      };
+      fba.clearVar = function(k) {
+        if (window.__hiker_vars) delete window.__hiker_vars[k];
+        _callHandler('hikerBridgeClearVar', String(k || ''));
+      };
+      fba.writeFile = function(path, content) {
+        var str = (content === null || content === undefined) ? '' : ((typeof content === 'object') ? JSON.stringify(content) : String(content));
+        _callHandler('hikerBridgeWriteFile', String(path || ''), str);
+      };
+      fba.toast = function(msg) { _callHandler('hikerBridgeToast', String(msg || '')); };
+      fba.back = function(refresh) { _callHandler('hikerBridgeBack', refresh !== false); };
+      fba.refreshPage = function() { _callHandler('hikerBridgeBack', true); };
+      fba.log = function(msg) {
+        console.log('[fy_bridge_app]', msg);
+        _callHandler('hikerBridgeLog', String(msg || ''));
+      };
+      fba.refreshX5WebView = function(url) { _callHandler('hikerBridgeX5Action', 'refreshUrl', String(url || '')); };
+      fba.refreshX5Desc = function(desc) { _callHandler('hikerBridgeX5Action', 'refreshDesc', String(desc || '')); };
+      fba.showPic = function(pic) { console.log('[fy_bridge_app] showPic:', pic); };
+      fba.getCookie = function() { return document.cookie || ''; };
+      fba.playVideos = function(playlistJson) {
+        var str = (playlistJson === null || playlistJson === undefined) ? '[]' : ((typeof playlistJson === 'object') ? JSON.stringify(playlistJson) : String(playlistJson));
+        _callHandler('hikerBridgePlayVideos', str);
+      };
+
+      var internalThemeJs = $safeThemeJson;
+      fba.getInternalJs = function() { return internalThemeJs; };
+
+      window.fy_bridge_app = fba;
+      window.fba = fba;
+      if (!window.back) window.back = fba.back;
+      if (!window.refreshPage) window.refreshPage = fba.refreshPage;
+
+      try { new Function(internalThemeJs)(); }
+      catch(e) { console.error('[HikerThemeJs Pre-Eval Error]', e); }
+    })(window);
+    ''';
+  }
+
+  /// 生成 WebView 初始 AT_DOCUMENT_START 脚本集合
+  static UnmodifiableListView<UserScript> buildInitialUserScripts({
+    required String rawUrl,
+    Map<String, dynamic>? extra,
+  }) {
+    final scripts = <UserScript>[
+      UserScript(
+        source: '''
+        (function() {
+          var css = `$_cleanScrollbarCss`;
+          function injectCleanStyle() {
+            var s = document.getElementById('__dc_clean_style');
+            if (!s) {
+              s = document.createElement('style');
+              s.id = '__dc_clean_style';
+              s.innerHTML = css;
+              (document.head || document.documentElement).appendChild(s);
+            }
+          }
+          injectCleanStyle();
+          if (document.readyState === 'loading') {
+            document.addEventListener('DOMContentLoaded', injectCleanStyle);
+          }
+        })();
+        ''',
+        injectionTime: UserScriptInjectionTime.AT_DOCUMENT_START,
+      ),
+      UserScript(
+        source: buildBridgeEnvironmentScript(rawUrl),
+        injectionTime: UserScriptInjectionTime.AT_DOCUMENT_START,
+      ),
+    ];
+
+    final preInject = extra?['jsLoadingInject']?.toString().trim();
+    if (preInject != null && preInject.isNotEmpty) {
+      scripts.add(
+        UserScript(
+          source: preInject,
+          injectionTime: UserScriptInjectionTime.AT_DOCUMENT_START,
+        ),
+      );
+    }
+    return UnmodifiableListView<UserScript>(scripts);
+  }
+}

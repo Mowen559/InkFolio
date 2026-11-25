@@ -1,0 +1,306 @@
+/// JS 层 ECDH、MessageDigest、Mac、Cipher 与 BouncyCastle 密码学垫片脚本
+class HikerCryptoJavaCipherShim {
+  HikerCryptoJavaCipherShim._();
+
+  static String build() {
+    return r'''
+      // 5. ECDH (KeyPairGenerator, KeyAgreement, KeyFactory, ECPoint, ECPublicKeySpec)
+      var realSpec = {
+        ECGenParameterSpec: function(name) { this.name = name; },
+        ECPoint: function(x, y) {
+          this.x = x;
+          this.y = y;
+          this.getAffineX = function() { return this.x; };
+          this.getAffineY = function() { return this.y; };
+        },
+        ECPublicKeySpec: function(point, params) { this.point = point; this.params = params; }
+      };
+      global.java.security.spec = realSpec;
+
+      global.java.security.KeyPairGenerator = {
+        getInstance: function(algo) {
+          return {
+            initialize: function(params) {},
+            generateKeyPair: function() {
+              var raw = sendMessage('__native_ecdh_generateKeyPair', '');
+              var data = {};
+              try { data = JSON.parse(raw); } catch (_) {}
+              var xArr = new Int8Array(data.xBytes || []);
+              var yArr = new Int8Array(data.yBytes || []);
+              var privHex = data.privateKeyHex || '';
+              return {
+                getPublic: function() {
+                  return {
+                    getW: function() {
+                      return {
+                        getAffineX: function() { return { toByteArray: function() { return xArr; } }; },
+                        getAffineY: function() { return { toByteArray: function() { return yArr; } }; }
+                      };
+                    }
+                  };
+                },
+                getPrivate: function() {
+                  return {
+                    privateKeyHex: privHex,
+                    getParams: function() { return {}; }
+                  };
+                }
+              };
+            }
+          };
+        }
+      };
+
+      global.java.security.KeyFactory = {
+        getInstance: function(algo) {
+          return {
+            generatePublic: function(spec) {
+              return { spec: spec };
+            }
+          };
+        }
+      };
+
+      global.javax.crypto.KeyAgreement = {
+        getInstance: function(algo) {
+          var _priv = null;
+          var _pub = null;
+          return {
+            init: function(priv) { _priv = priv; },
+            doPhase: function(pub, lastPhase) { _pub = pub; },
+            generateSecret: function() {
+              var privHex = (_priv && _priv.privateKeyHex) ? _priv.privateKeyHex : '';
+              var serverPubB64 = '';
+              if (_pub && _pub.serverPubB64) {
+                serverPubB64 = _pub.serverPubB64;
+              } else if (_pub && _pub.spec && _pub.spec.point) {
+                var pt = _pub.spec.point;
+                var xObj = pt.x || (typeof pt.getAffineX === 'function' ? pt.getAffineX() : null);
+                var yObj = pt.y || (typeof pt.getAffineY === 'function' ? pt.getAffineY() : null);
+                var xHex = xObj ? (typeof xObj.toString === 'function' ? xObj.toString(16) : String(xObj)) : '';
+                var yHex = yObj ? (typeof yObj.toString === 'function' ? yObj.toString(16) : String(yObj)) : '';
+                if (xHex.length % 2 !== 0) xHex = '0' + xHex;
+                if (yHex.length % 2 !== 0) yHex = '0' + yHex;
+                while (xHex.length < 64) xHex = '0' + xHex;
+                while (yHex.length < 64) yHex = '0' + yHex;
+                if (xHex.length > 64) xHex = xHex.slice(-64);
+                if (yHex.length > 64) yHex = yHex.slice(-64);
+                var ptBytes = new Uint8Array(65);
+                ptBytes[0] = 4;
+                for (var i = 0; i < 32; i++) {
+                  ptBytes[1 + i] = parseInt(xHex.substr(i * 2, 2), 16);
+                  ptBytes[33 + i] = parseInt(yHex.substr(i * 2, 2), 16);
+                }
+                serverPubB64 = _rawBytesToBase64(ptBytes);
+              }
+              var payload = JSON.stringify({ privateKeyHex: privHex, serverPubB64: serverPubB64 });
+              var raw = sendMessage('__native_ecdh_computeSecret', payload);
+              var res = {};
+              try { res = JSON.parse(raw); } catch (_) {}
+              return new Int8Array(res.secretBytes || []);
+            }
+          };
+        }
+      };
+
+      // 6. MessageDigest (SHA-256 返回 byte[] / Int8Array)
+      global.java.security.MessageDigest = {
+        getInstance: function(algo) {
+          var _buf = [];
+          return {
+            update: function(data) {
+              if (!data) return;
+              for (var i = 0; i < data.length; i++) _buf.push(data[i] & 0xff);
+            },
+            digest: function(input) {
+              var data = input || _buf;
+              _buf = [];
+              var hexIn = _bytesToHex(data);
+              if (typeof CryptoJS !== 'undefined' && CryptoJS.SHA256) {
+                var words = CryptoJS.enc.Hex.parse(hexIn);
+                var hashHex = CryptoJS.SHA256(words).toString(CryptoJS.enc.Hex);
+                var out = new Int8Array(hashHex.length / 2);
+                for (var i = 0; i < hashHex.length; i += 2) {
+                  var b = parseInt(hashHex.substr(i, 2), 16);
+                  out[i / 2] = b > 127 ? b - 256 : b;
+                }
+                return out;
+              }
+              return new Int8Array(32);
+            }
+          };
+        }
+      };
+
+      // 7. Mac (HmacSHA256 返回 byte[] / Int8Array)
+      global.javax.crypto.Mac = {
+        getInstance: function(algo) {
+          var _keyBytes = null;
+          return {
+            init: function(keySpec) {
+              _keyBytes = (keySpec && keySpec.getEncoded) ? keySpec.getEncoded() : (keySpec ? (keySpec.key || keySpec) : null);
+            },
+            doFinal: function(dataBytes) {
+              var keyHex = _bytesToHex(_keyBytes);
+              var dataHex = _bytesToHex(dataBytes);
+              if (typeof CryptoJS !== 'undefined' && CryptoJS.HmacSHA256) {
+                var keyWords = CryptoJS.enc.Hex.parse(keyHex);
+                var dataWords = CryptoJS.enc.Hex.parse(dataHex);
+                var hmacHex = CryptoJS.HmacSHA256(dataWords, keyWords).toString(CryptoJS.enc.Hex);
+                var out = new Int8Array(hmacHex.length / 2);
+                for (var i = 0; i < hmacHex.length; i += 2) {
+                  var b = parseInt(hmacHex.substr(i, 2), 16);
+                  out[i / 2] = b > 127 ? b - 256 : b;
+                }
+                return out;
+              }
+              return new Int8Array(32);
+            }
+          };
+        }
+      };
+
+      // 7. SecretKeySpec & IvParameterSpec & GCMParameterSpec 兼容
+      var realCryptoSpec = {
+        SecretKeySpec: function(key, algo) {
+          this.key = key;
+          this.algo = algo;
+          this.getEncoded = function() { return this.key; };
+        },
+        IvParameterSpec: function(iv) {
+          this.iv = iv;
+          this.getIV = function() { return this.iv; };
+        },
+        GCMParameterSpec: function(tLen, iv) {
+          this.tLen = tLen;
+          this.iv = iv;
+          this.getIV = function() { return this.iv; };
+          this.getTLen = function() { return this.tLen; };
+        }
+      };
+      global.javax.crypto.spec = realCryptoSpec;
+
+      // 8. Cipher (AES/GCM/NoPadding, ChaCha20-Poly1305)
+      var _origCipher = global.javax.crypto.Cipher;
+      global.javax.crypto.Cipher = {
+        DECRYPT_MODE: 2,
+        ENCRYPT_MODE: 1,
+        getInstance: function(algo, provider) {
+          var normAlgo = String(algo || '').toUpperCase();
+          if (normAlgo.indexOf('GCM') !== -1) {
+            var _gMode = 2, _gKey = null, _gIv = null, _gAad = null;
+            return {
+              init: function(mode, keySpec, paramSpec) {
+                _gMode = (typeof mode === 'number') ? mode : 2;
+                _gKey = (keySpec && keySpec.getEncoded) ? keySpec.getEncoded() : (keySpec ? (keySpec.key || keySpec) : null);
+                _gIv = (paramSpec && paramSpec.getIV) ? paramSpec.getIV() : (paramSpec ? (paramSpec.iv || paramSpec) : null);
+              },
+              updateAAD: function(aad) { _gAad = aad; },
+              doFinal: function(data) {
+                var isEncrypt = (_gMode === 1);
+                var payload = JSON.stringify({
+                  keyHex: _bytesToHex(_gKey),
+                  ivHex: _bytesToHex(_gIv),
+                  dataB64: _bytesToB64(data),
+                  aadHex: _bytesToHex(_gAad)
+                });
+                var channel = isEncrypt ? '__native_aes_gcm_encrypt' : '__native_aes_gcm_decrypt';
+                var raw = sendMessage(channel, payload);
+                var arr = [];
+                try { arr = JSON.parse(raw); } catch (_) {}
+                return (typeof Buffer !== 'undefined') ? Buffer.from(arr) : ((typeof Uint8Array !== 'undefined') ? new Uint8Array(arr) : arr);
+              }
+            };
+          }
+          if (normAlgo.indexOf('CHACHA20') !== -1) {
+            var _cMode = 2, _cKey = null, _cNonce = null, _cAad = null;
+            return {
+              init: function(mode, keySpec, paramSpec) {
+                _cMode = (typeof mode === 'number') ? mode : 2;
+                _cKey = (keySpec && keySpec.getEncoded) ? keySpec.getEncoded() : (keySpec ? (keySpec.key || keySpec) : null);
+                _cNonce = (paramSpec && paramSpec.getIV) ? paramSpec.getIV() : (paramSpec ? (paramSpec.iv || paramSpec) : null);
+              },
+              updateAAD: function(aad) { _cAad = aad; },
+              doFinal: function(data) {
+                var isEncrypt = (_cMode === 1);
+                var payload = JSON.stringify({
+                  keyHex: _bytesToHex(_cKey),
+                  nonceHex: _bytesToHex(_cNonce),
+                  dataB64: _bytesToB64(data),
+                  aadHex: _bytesToHex(_cAad)
+                });
+                var channel = isEncrypt ? '__native_chacha20_poly1305_encrypt' : '__native_chacha20_poly1305_decrypt';
+                var raw = sendMessage(channel, payload);
+                var arr = [];
+                try { arr = JSON.parse(raw); } catch (_) {}
+                return (typeof Buffer !== 'undefined') ? Buffer.from(arr) : ((typeof Uint8Array !== 'undefined') ? new Uint8Array(arr) : arr);
+              }
+            };
+          }
+          if (_origCipher && typeof _origCipher.getInstance === 'function') {
+            return _origCipher.getInstance(algo, provider);
+          }
+          return { init: function() {}, doFinal: function() { return (typeof Uint8Array !== 'undefined') ? new Uint8Array(0) : []; } };
+        }
+      };
+
+      // 9. BouncyCastle ChaCha20Poly1305 垫片
+      if (!global.Packages.org) global.Packages.org = {};
+      if (!global.Packages.org.bouncycastle) global.Packages.org.bouncycastle = {};
+      if (!global.Packages.org.bouncycastle.jce) global.Packages.org.bouncycastle.jce = {};
+      if (!global.Packages.org.bouncycastle.jce.provider) global.Packages.org.bouncycastle.jce.provider = {};
+      global.Packages.org.bouncycastle.jce.provider.BouncyCastleProvider = function() {};
+
+      if (!global.Packages.org.bouncycastle.crypto) global.Packages.org.bouncycastle.crypto = {};
+      if (!global.Packages.org.bouncycastle.crypto.modes) global.Packages.org.bouncycastle.crypto.modes = {};
+      if (!global.Packages.org.bouncycastle.crypto.params) global.Packages.org.bouncycastle.crypto.params = {};
+      global.Packages.org.bouncycastle.crypto.params.KeyParameter = function(key) { this.key = key; };
+      global.Packages.org.bouncycastle.crypto.params.AEADParameters = function(keyParam, macSize, nonce, aad) {
+        this.key = keyParam ? keyParam.key : null;
+        this.nonce = nonce;
+        this.aad = aad;
+      };
+      global.Packages.org.bouncycastle.crypto.modes.ChaCha20Poly1305 = function() {
+        var _pKey = null, _pNonce = null, _pAad = null;
+        return {
+          init: function(forEncryption, params) {
+            if (params) {
+              _pKey = params.key;
+              _pNonce = params.nonce;
+              _pAad = params.aad;
+            }
+          },
+          processBytes: function(inArr, inOff, len, outArr, outOff) {
+            var ct = inArr.slice ? inArr.slice(inOff, inOff + len) : inArr;
+            var payload = JSON.stringify({
+              keyHex: _bytesToHex(_pKey),
+              nonceHex: _bytesToHex(_pNonce),
+              ctB64: _bytesToB64(ct),
+              aadHex: _bytesToHex(_pAad)
+            });
+            var raw = sendMessage('__native_chacha20_poly1305_decrypt', payload);
+            var arr = [];
+            try { arr = JSON.parse(raw); } catch (_) {}
+            for (var i = 0; i < arr.length; i++) {
+              outArr[outOff + i] = arr[i];
+            }
+            return arr.length;
+          },
+          doFinal: function(outArr, outOff) {
+            return 0;
+          }
+        };
+      };
+
+      // 10. Packages 双向挂载与顶层全局同步
+      global.Packages.java = global.java;
+      global.Packages.javax = global.javax;
+      global.Cipher = global.javax.crypto.Cipher;
+      global.Mac = global.javax.crypto.Mac;
+      global.MessageDigest = global.java.security.MessageDigest;
+      global.SecretKeySpec = global.javax.crypto.spec.SecretKeySpec;
+      global.IvParameterSpec = global.javax.crypto.spec.IvParameterSpec;
+      global.GCMParameterSpec = global.javax.crypto.spec.GCMParameterSpec;
+    ''';
+  }
+}

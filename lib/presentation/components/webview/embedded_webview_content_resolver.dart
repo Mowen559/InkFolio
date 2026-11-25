@@ -1,0 +1,343 @@
+import 'dart:convert';
+import 'package:flutter/material.dart';
+import 'package:flutter_inappwebview/flutter_inappwebview.dart';
+import '../../../core/engine/bridge/engine_filesystem_bridge.dart';
+import '../../../core/engine/hiker_debug_console.dart';
+import '../../../core/engine/hiker_isolate_runner.dart';
+import '../../../core/database/app_database.dart';
+import '../../../core/engine/hiker_x5_event_bus.dart';
+import '../../../core/player/audio_service.dart';
+import '../../../core/player/models/audio_metadata_cleaner.dart';
+import '../../../core/router/hiker_action_parser.dart';
+import '../../../core/router/hiker_media_router.dart';
+import '../../../domain/models/rule.dart';
+
+/// 内嵌 WebView 内容源解析、LazyRule 求值与播放列表路由辅助器
+class EmbeddedWebviewContentResolver {
+  EmbeddedWebviewContentResolver._();
+
+  static bool isDataOrHtml(String raw) {
+    final lower = raw.trim().toLowerCase();
+    return lower.startsWith('data:text/html') ||
+        lower.startsWith('data:text/plain') ||
+        lower.startsWith('data:application/xhtml+xml') ||
+        lower.startsWith('data:image/svg+xml') ||
+        lower.startsWith('<!doctype') ||
+        lower.startsWith('<html') ||
+        lower.startsWith('<div') ||
+        lower.startsWith('<body');
+  }
+
+  static String extractHtmlContent(String raw) {
+    final trimmed = raw.trim();
+    if (!trimmed.toLowerCase().startsWith('data:')) return trimmed;
+    final commaIndex = trimmed.indexOf(',');
+    if (commaIndex == -1) return trimmed;
+
+    final meta = trimmed.substring(0, commaIndex).toLowerCase();
+    final payload = trimmed.substring(commaIndex + 1);
+
+    if (meta.contains('base64')) {
+      try {
+        final normalized = payload.replaceAll(RegExp(r'\s+'), '');
+        return utf8.decode(base64Decode(normalized), allowMalformed: true);
+      } catch (_) {
+        return payload;
+      }
+    }
+
+    try {
+      return Uri.decodeComponent(payload);
+    } catch (_) {
+      try {
+        return Uri.decodeQueryComponent(payload);
+      } catch (_) {
+        return payload;
+      }
+    }
+  }
+
+  static String? resolveLocalFileContent(String raw) {
+    if (raw.startsWith('hiker://files/') || raw.startsWith('file://')) {
+      try {
+        final file = EngineFileSystemBridge.resolveReadableHikerFile(raw);
+        if (file != null && file.existsSync()) {
+          return file.readAsStringSync();
+        }
+      } catch (_) {}
+    }
+    return null;
+  }
+
+  static double? parseX5DescHeight(String desc) {
+    for (final raw in desc.split('&&')) {
+      final trimmed = raw.trim().toLowerCase();
+      if (trimmed == '0') return 0;
+      final n = double.tryParse(trimmed.replaceAll('px', '').replaceAll('dp', ''));
+      if (n != null && n >= 0) return n;
+    }
+    return null;
+  }
+
+  /// 解析初始页面数据或请求配置
+  static ({
+    InAppWebViewInitialData? initialData,
+    URLRequest? initialUrlRequest,
+    bool shouldRender,
+  }) resolveInitialSource(
+    String rawUrl,
+    Map<String, dynamic>? extra, {
+    Map<String, String>? headers,
+  }) {
+    final trimmed = rawUrl.trim();
+    final extraHtml = extra?['html']?.toString();
+
+    if (isDataOrHtml(trimmed)) {
+      return (
+        initialData: InAppWebViewInitialData(
+          data: extractHtmlContent(trimmed),
+          mimeType: 'text/html',
+          encoding: 'utf-8',
+          baseUrl: WebUri('about:blank'),
+        ),
+        initialUrlRequest: null,
+        shouldRender: true,
+      );
+    }
+    if (trimmed.startsWith('hiker://files/') || trimmed.startsWith('file://')) {
+      final localHtml = resolveLocalFileContent(trimmed);
+      if (localHtml != null && localHtml.isNotEmpty) {
+        return (
+          initialData: InAppWebViewInitialData(
+            data: localHtml,
+            mimeType: 'text/html',
+            encoding: 'utf-8',
+            baseUrl: WebUri('about:blank'),
+          ),
+          initialUrlRequest: null,
+          shouldRender: true,
+        );
+      }
+      return (
+        initialData: null,
+        initialUrlRequest: URLRequest(url: WebUri(trimmed)),
+        shouldRender: true,
+      );
+    }
+    if (extraHtml != null && extraHtml.trim().isNotEmpty) {
+      return (
+        initialData: InAppWebViewInitialData(
+          data: extraHtml.trim(),
+          mimeType: 'text/html',
+          encoding: 'utf-8',
+          baseUrl: WebUri('about:blank'),
+        ),
+        initialUrlRequest: null,
+        shouldRender: true,
+      );
+    }
+    if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
+      return (
+        initialData: null,
+        initialUrlRequest: URLRequest(
+          url: WebUri(trimmed),
+          headers: (headers != null && headers.isNotEmpty) ? headers : null,
+        ),
+        shouldRender: true,
+      );
+    }
+    final hasExtraJs = extra?['js'] != null && extra!['js'].toString().trim().isNotEmpty;
+    if (!hasExtraJs) {
+      return (initialData: null, initialUrlRequest: null, shouldRender: false);
+    }
+    return (
+      initialData: InAppWebViewInitialData(
+        data: '<html><head><meta charset="utf-8"></head><body></body></html>',
+        mimeType: 'text/html',
+        encoding: 'utf-8',
+        baseUrl: WebUri('about:blank'),
+      ),
+      initialUrlRequest: null,
+      shouldRender: true,
+    );
+  }
+
+  static Future<String> evaluateFbaLazyRule(
+    String lazyExpr, {
+    required String currentUrl,
+    String? ruleTitle,
+  }) async {
+    final action = HikerActionParser.parseScriptAction(lazyExpr);
+    final code = action?.executionCode ?? lazyExpr;
+    if (code.trim().isEmpty) return '';
+    HikerRule? rule;
+    if (ruleTitle != null && ruleTitle.isNotEmpty) {
+      rule = await AppDatabase.instance.getRuleByTitle(ruleTitle);
+    }
+    final activeRule = rule ??
+        HikerRule(
+          id: 'x5_bridge',
+          title: ruleTitle ?? 'x5',
+          url: currentUrl,
+        );
+    final runner = HikerIsolateRunner(rule: activeRule, timeout: const Duration(seconds: 25));
+    try {
+      await runner.initSandbox(
+        currentUrl: currentUrl,
+        input: action?.baseUrl ?? currentUrl,
+      );
+      final items = await runner.executeCode('js:$code', fromAction: true);
+      if (items.isEmpty) return '';
+      return items.first.url?.isNotEmpty == true ? items.first.url! : items.first.title;
+    } catch (e) {
+      HikerDebugConsole.instance.record(
+        ruleTitle: activeRule.title,
+        message: 'fba.parseLazyRule error: $e',
+        level: 'error',
+      );
+      return '';
+    } finally {
+      runner.dispose();
+    }
+  }
+
+  static void handleBridgePlayVideos(
+    BuildContext context,
+    String rawJson, {
+    String? ruleTitle,
+    bool isMounted = true,
+    void Function(String)? onPlayVideos,
+  }) {
+    if (onPlayVideos != null) {
+      onPlayVideos(rawJson);
+      return;
+    }
+    try {
+      final decoded = jsonDecode(rawJson);
+      if (decoded is List && decoded.isNotEmpty) {
+        AudioTrack? currentTrack;
+        final List<AudioTrack> playlist = [];
+        for (final item in decoded) {
+          if (item is Map) {
+            final title = item['title']?.toString() ?? '未知音频';
+            final url = item['url']?.toString() ?? '';
+            final isUse = item['use'] == true;
+            if (url.isNotEmpty) {
+              final track = AudioTrack(
+                id: url,
+                title: AudioMetadataCleaner.cleanTitle(title, fallbackTitle: ruleTitle),
+                artist: AudioMetadataCleaner.cleanArtist(ruleTitle, fallbackArtist: '心理FM'),
+                url: url,
+                ruleTitle: ruleTitle,
+              );
+              playlist.add(track);
+              if (isUse) currentTrack = track;
+            }
+          }
+        }
+        currentTrack ??= playlist.isNotEmpty ? playlist.first : null;
+        if (currentTrack != null && isMounted) {
+          HikerMediaRouter.openAudio(context, currentTrack, playlist: playlist);
+        }
+      }
+    } catch (e) {
+      debugPrint('[HikerEmbeddedWebview] playVideos parse error: $e');
+    }
+  }
+
+  static bool shouldIgnoreMainFrameError(String description) {
+    final desc = description.toLowerCase();
+    return desc.contains('stopped') ||
+        desc.contains('abort') ||
+        desc.contains('cancel') ||
+        desc.contains('net::err_aborted') ||
+        desc.contains('connection was stopped') ||
+        desc.contains('reset');
+  }
+
+  static bool shouldEvaluateHikerAction(String decodedTarget) {
+    return decodedTarget.contains('@lazyRule=') ||
+        decodedTarget.contains('.js:') ||
+        decodedTarget.startsWith('hiker://') ||
+        decodedTarget.startsWith('select://') ||
+        decodedTarget.startsWith('input://') ||
+        decodedTarget.startsWith('confirm://') ||
+        decodedTarget.startsWith('toast://');
+  }
+
+  /// 处理非 HTTP(S) 动作协议跳转拦截
+  static NavigationActionPolicy handleOverrideUrlLoading(
+    WebUri? uri, {
+    required String currentUrl,
+    String? ruleTitle,
+  }) {
+    if (uri == null) return NavigationActionPolicy.ALLOW;
+    final scheme = uri.scheme.toLowerCase();
+    if (scheme == 'http' || scheme == 'https' || scheme == 'about' || scheme == 'data' || scheme == 'file') {
+      return NavigationActionPolicy.ALLOW;
+    }
+    final rawTarget = uri.toString();
+    debugPrint('[HikerEmbeddedWebview] 捕获海阔动作跳转协议: $rawTarget');
+    var decodedTarget = rawTarget;
+    try {
+      decodedTarget = Uri.decodeComponent(rawTarget);
+    } catch (_) {}
+    if (shouldEvaluateHikerAction(decodedTarget)) {
+      evaluateFbaLazyRule(decodedTarget, currentUrl: currentUrl, ruleTitle: ruleTitle);
+    }
+    return NavigationActionPolicy.CANCEL;
+  }
+
+  /// 注册海阔 X5 扩展 JS 桥接处理器
+  static void registerX5ExtraHandlers(
+    InAppWebViewController controller, {
+    required BuildContext Function() contextProvider,
+    required bool Function() isMounted,
+    required String currentUrl,
+    String? ruleTitle,
+    void Function(String playlistJson)? onPlayVideos,
+  }) {
+    controller.addJavaScriptHandler(
+      handlerName: 'hikerBridgePlayVideos',
+      callback: (args) {
+        final raw = args.isNotEmpty ? args[0].toString() : '[]';
+        handleBridgePlayVideos(
+          contextProvider(),
+          raw,
+          ruleTitle: ruleTitle,
+          isMounted: isMounted(),
+          onPlayVideos: onPlayVideos,
+        );
+      },
+    );
+    controller.addJavaScriptHandler(
+      handlerName: 'hikerBridgeLog',
+      callback: (args) {
+        HikerDebugConsole.instance.record(
+          ruleTitle: ruleTitle ?? 'X5WebView',
+          message: args.isNotEmpty ? args[0].toString() : '',
+        );
+      },
+    );
+    controller.addJavaScriptHandler(
+      handlerName: 'hikerBridgeX5Action',
+      callback: (args) {
+        final action = args.isNotEmpty ? args[0].toString() : '';
+        final payload = args.length > 1 ? args[1].toString() : '';
+        if (action == 'refreshUrl') {
+          HikerX5EventBus.instance.emitRefreshUrl(payload, ruleTitle: ruleTitle);
+        } else if (action == 'refreshDesc') {
+          HikerX5EventBus.instance.emitRefreshDesc(payload, ruleTitle: ruleTitle);
+        }
+      },
+    );
+    controller.addJavaScriptHandler(
+      handlerName: 'hikerBridgeParseLazyRule',
+      callback: (args) => evaluateFbaLazyRule(
+        args.isNotEmpty ? args[0].toString() : '',
+        currentUrl: currentUrl,
+        ruleTitle: ruleTitle,
+      ),
+    );
+  }
+}
