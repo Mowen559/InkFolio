@@ -51,6 +51,7 @@ dependencies:
   media_kit_libs_windows_video: ^1.0.11
   media_kit_libs_android_video: ^1.2.4
   media_kit_libs_ios_video: ^1.1.4
+  media_kit_libs_macos_video: ^1.1.4
 
   # 移动端全功能内嵌浏览器与无头嗅探过盾内核
   flutter_inappwebview: ^6.1.5

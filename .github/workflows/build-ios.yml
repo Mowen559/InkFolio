@@ -1,4 +1,4 @@
-name: Build iOS IPA
+name: Build iOS IPA (Manual Debug Only)
 
 on:
   workflow_dispatch:
@@ -7,15 +7,6 @@ on:
         description: 'Flutter SDK Version'
         required: false
         default: '3.24.5'
-  push:
-    branches:
-      - main
-      - feature/*
-    paths:
-      - '.github/workflows/build-ios.yml'
-      - 'pubspec.yaml'
-      - 'ios/**'
-      - 'lib/**'
 
 jobs:
   build-ios:

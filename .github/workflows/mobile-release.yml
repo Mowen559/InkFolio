@@ -1,17 +1,40 @@
-name: Build Flutter Mobile & Desktop Apps
+name: Build & Publish SeaCloud Multi-Platform Apps
 
 on:
-  workflow_dispatch:
   push:
     tags:
       - 'v*'
 
 jobs:
   # =========================================================================
-  # 1. Android 端自动化编译 (生成手机与 TV 架构 APK)
+  # 0. 解析标签元数据（带 - 后缀如 v1.0.3-beta 自动标记为 Pre-release）
+  # =========================================================================
+  prepare:
+    name: Resolve Tag Metadata
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.meta.outputs.tag }}
+      prerelease: ${{ steps.meta.outputs.prerelease }}
+    steps:
+      - name: Resolve Tag & Prerelease Flag
+        id: meta
+        shell: bash
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          IS_PRE="false"
+          if [[ "$TAG" == *-* ]]; then
+            IS_PRE="true"
+          fi
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "prerelease=${IS_PRE}" >> "$GITHUB_OUTPUT"
+          echo "Tag=${TAG}, Prerelease=${IS_PRE}"
+
+  # =========================================================================
+  # 1. Android 端自动化编译 (兼容版 armeabi-v7a + 高版本 arm64-v8a + 通用包)
   # =========================================================================
   build-android:
-    name: Build Android APKs
+    name: Build Android APKs (Compat & High-Arch)
+    needs: [prepare]
     runs-on: ubuntu-latest
     steps:
       - name: Checkout Code
@@ -39,19 +62,30 @@ jobs:
       - name: Build Universal APK (Release)
         run: flutter build apk --release
 
+      - name: Package & Rename Android APKs
+        shell: bash
+        run: |
+          TAG="${{ needs.prepare.outputs.tag }}"
+          mkdir -p dist-android
+          cp build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk "dist-android/seacloud-android-compat-armeabi-v7a-${TAG}.apk"
+          cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk "dist-android/seacloud-android-arm64-${TAG}.apk"
+          cp build/app/outputs/flutter-apk/app-release.apk "dist-android/seacloud-android-universal-${TAG}.apk"
+          ls -lh dist-android
+
       - name: Upload Android Artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: deepcloud-android-apks
-          path: |
-            build/app/outputs/flutter-apk/*.apk
+          name: seacloud-android
+          path: dist-android/*.apk
           if-no-files-found: error
 
   # =========================================================================
-  # 2. iOS 端自动化编译 (运行于 macOS Runner，生成免签/归档包)
+  # 2. iOS 端自动化编译 (可通过仓库 Variable DISABLE_IOS=true 临时跳过)
   # =========================================================================
   build-ios:
     name: Build iOS IPA
+    needs: [prepare]
+    if: ${{ vars.DISABLE_IOS != 'true' }}
     runs-on: macos-latest
     steps:
       - name: Checkout Code
@@ -69,27 +103,74 @@ jobs:
           flutter pub get
           cd ios && pod install && cd ..
 
-      - name: Build iOS (No Codesign for Testing)
+      - name: Build iOS (No Codesign)
         run: flutter build ios --release --no-codesign
 
       - name: Package Payload to IPA
         run: |
-          mkdir -p build/ios/iphoneos/Payload
+          TAG="${{ needs.prepare.outputs.tag }}"
+          mkdir -p build/ios/iphoneos/Payload dist-ios
           cp -r build/ios/iphoneos/Runner.app build/ios/iphoneos/Payload/
-          cd build/ios/iphoneos && zip -r DeepCloud-iOS-unsigned.ipa Payload && cd ../../..
+          (cd build/ios/iphoneos && zip -r -9 "${GITHUB_WORKSPACE}/dist-ios/seacloud-ios-unsigned-${TAG}.ipa" Payload)
+          ls -lh dist-ios
 
       - name: Upload iOS Artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: deepcloud-ios-ipa
-          path: build/ios/iphoneos/*.ipa
-          if-no-files-found: warn
+          name: seacloud-ios
+          path: dist-ios/*.ipa
+          if-no-files-found: error
 
   # =========================================================================
-  # 3. Windows PC 端自动化编译
+  # 3. macOS 桌面端自动化编译 (可通过仓库 Variable DISABLE_MACOS=true 临时跳过)
+  # =========================================================================
+  build-macos:
+    name: Build macOS Desktop
+    needs: [prepare]
+    if: ${{ vars.DISABLE_MACOS != 'true' }}
+    runs-on: macos-latest
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Setup Flutter SDK
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.24.5'
+          channel: 'stable'
+          cache: true
+
+      - name: Install Dependencies
+        run: flutter pub get
+
+      - name: Build macOS Application (Release)
+        run: flutter build macos --release
+
+      - name: Package macOS App Archive
+        run: |
+          TAG="${{ needs.prepare.outputs.tag }}"
+          mkdir -p dist-macos
+          APP_PATH=$(find build/macos/Build/Products/Release -maxdepth 1 -name "*.app" | head -n 1)
+          if [ -z "$APP_PATH" ]; then
+            echo "::error::未找到编译生成的 .app 产物"
+            exit 1
+          fi
+          ditto -c -k --sequesterRsrc --keepParent "$APP_PATH" "dist-macos/seacloud-macos-${TAG}.zip"
+          ls -lh dist-macos
+
+      - name: Upload macOS Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: seacloud-macos
+          path: dist-macos/*.zip
+          if-no-files-found: error
+
+  # =========================================================================
+  # 4. Windows PC 端自动化编译
   # =========================================================================
   build-windows:
     name: Build Windows Desktop
+    needs: [prepare]
     runs-on: windows-latest
     steps:
       - name: Checkout Code
@@ -109,12 +190,163 @@ jobs:
         run: flutter build windows --release
 
       - name: Compress Release Archive
+        shell: pwsh
         run: |
-          Compress-Archive -Path "build\windows\x64\runner\Release\*" -DestinationPath "deepcloud-windows-x64.zip" -Force
+          $tag = "${{ needs.prepare.outputs.tag }}"
+          New-Item -ItemType Directory -Force -Path dist-windows | Out-Null
+          Compress-Archive -Path "build\windows\x64\runner\Release\*" -DestinationPath "dist-windows\seacloud-windows-x64-$tag.zip" -Force
 
       - name: Upload Windows Artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: deepcloud-windows-desktop
-          path: deepcloud-windows-x64.zip
+          name: seacloud-windows
+          path: dist-windows/*.zip
           if-no-files-found: error
+
+  # =========================================================================
+  # 5. 鸿蒙 OHOS 端自动化编译 (开关：在仓库 Variables 设置 ENABLE_OHOS=true 开启)
+  # =========================================================================
+  build-ohos:
+    name: Build HarmonyOS (OHOS)
+    needs: [prepare]
+    if: ${{ vars.ENABLE_OHOS == 'true' }}
+    runs-on: ${{ vars.OHOS_RUNNER_LABEL || 'self-hosted' }}
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Verify OHOS & Flutter Toolchain
+        shell: bash
+        run: |
+          command -v flutter >/dev/null || { echo "::error::未找到 Flutter-OHOS SDK"; exit 1; }
+          command -v ohpm >/dev/null || { echo "::error::未找到 ohpm，请在构建机安装 DevEco Command Line Tools"; exit 1; }
+          flutter --version
+
+      - name: Install Dependencies & Build HAP
+        shell: bash
+        run: |
+          flutter pub get
+          flutter build hap --release
+
+      - name: Collect OHOS Packages
+        shell: bash
+        run: |
+          TAG="${{ needs.prepare.outputs.tag }}"
+          mkdir -p dist-ohos
+          HAP_FILE=$(find ohos -type f -name "*.hap" | head -n 1)
+          if [ -n "$HAP_FILE" ]; then
+            cp "$HAP_FILE" "dist-ohos/seacloud-ohos-${TAG}.hap"
+          fi
+          APP_FILE=$(find ohos -type f -name "*.app" | head -n 1)
+          if [ -n "$APP_FILE" ]; then
+            cp "$APP_FILE" "dist-ohos/seacloud-ohos-${TAG}.app"
+          fi
+          ls -lh dist-ohos
+
+      - name: Upload OHOS Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: seacloud-ohos
+          path: dist-ohos/*
+          if-no-files-found: error
+
+  # =========================================================================
+  # 6. 汇总并跨仓库发布到 Mowen559/seacloud Releases
+  # =========================================================================
+  publish:
+    name: Publish to Mowen559/seacloud
+    needs: [prepare, build-android, build-ios, build-windows, build-macos, build-ohos]
+    if: >-
+      always() &&
+      needs.prepare.result == 'success' &&
+      needs.build-android.result == 'success' &&
+      needs.build-windows.result == 'success' &&
+      (needs.build-macos.result == 'success' || needs.build-macos.result == 'skipped') &&
+      (needs.build-ios.result == 'success' || needs.build-ios.result == 'skipped') &&
+      (needs.build-ohos.result == 'success' || needs.build-ohos.result == 'skipped')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Source History
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 50
+          fetch-tags: true
+
+      - name: Validate Cross-Repo Token
+        env:
+          TOKEN: ${{ secrets.SEACLOUD_RELEASE_TOKEN }}
+        run: |
+          if [ -z "$TOKEN" ]; then
+            echo "::error::缺少跨仓库发布密钥 SEACLOUD_RELEASE_TOKEN。请在 Mowen559/deepcloud-client 的 Settings -> Secrets and variables -> Actions 中配置具备 Mowen559/seacloud Contents 读写权限的 PAT。"
+            exit 1
+          fi
+
+      - name: Download All Platform Artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Generate Release Body & Checksums
+        shell: bash
+        run: |
+          TAG="${{ needs.prepare.outputs.tag }}"
+          SHORT_SHA="${GITHUB_SHA::7}"
+          PREV_TAG=$(git describe --tags --abbrev=0 HEAD^ 2>/dev/null || true)
+          TAG_NOTES=$(git tag -l --format='%(contents)' "$TAG" 2>/dev/null || true)
+          SRC_BRANCHES=$(git branch -r --contains "$GITHUB_SHA" 2>/dev/null | sed 's|^[ *]*origin/||' | paste -sd ', ' - || true)
+
+          {
+            echo "## SeaCloud ${TAG}"
+            echo ""
+            echo "SeaCloud 是基于统一架构的中立低代码规则执行容器与跨平台应用测试平台。"
+            echo ""
+            echo "- **源码仓库**：\`${{ github.repository }}\`"
+            echo "- **触发标签**：\`${TAG}\` (\`${SHORT_SHA}\`)"
+            if [ -n "$SRC_BRANCHES" ]; then
+              echo "- **所属分支**：\`${SRC_BRANCHES}\`"
+            fi
+            echo "- **构建时间 (UTC)**：$(date -u '+%Y-%m-%d %H:%M:%S')"
+            echo ""
+
+            if [ -n "$TAG_NOTES" ]; then
+              echo "### 📝 版本说明"
+              echo ""
+              echo "$TAG_NOTES"
+              echo ""
+            fi
+
+            echo "### 🔄 源码变更记录"
+            echo ""
+            if [ -n "$PREV_TAG" ]; then
+              git log "${PREV_TAG}..HEAD" --no-merges --pretty=format:"- %s (\`%h\`)" -n 20 || true
+            else
+              git log --no-merges --pretty=format:"- %s (\`%h\`)" -n 15 || true
+            fi
+            echo ""
+            echo ""
+            echo "### 📦 发行资产与校验信息"
+            echo ""
+            for f in release-assets/*; do
+              [ -f "$f" ] || continue
+              fname=$(basename "$f")
+              fhash=$(sha256sum "$f" | awk '{print $1}')
+              fsize=$(awk -v s="$(stat -c%s "$f")" 'BEGIN { printf "%.1f MB", s/1048576 }')
+              echo "- \`${fname}\` (${fsize}): \`${fhash}\`"
+            done
+          } > release-body.md
+
+          cat release-body.md
+
+      - name: Create Release in seacloud
+        uses: softprops/action-gh-release@v2
+        with:
+          repository: Mowen559/seacloud
+          token: ${{ secrets.SEACLOUD_RELEASE_TOKEN }}
+          tag_name: ${{ needs.prepare.outputs.tag }}
+          name: "SeaCloud ${{ needs.prepare.outputs.tag }}"
+          body_path: release-body.md
+          prerelease: ${{ needs.prepare.outputs.prerelease == 'true' }}
+          fail_on_unmatched_files: true
+          files: |
+            release-assets/*
