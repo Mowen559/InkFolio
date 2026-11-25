@@ -3,16 +3,17 @@ import 'package:flutter/material.dart';
 import '../../../domain/models/rule_item.dart';
 import '../hiker_rich_text.dart';
 import '../hiker_embedded_webview.dart';
+import '../hiker_banner_carousel.dart';
 import '../tv_focusable_card.dart';
+import 'hero_poster_banner_tile.dart';
 
 /// 媒体与内嵌 Web 容器组件构建器 (MediaWebviewTile)
 ///
 /// 专职负责：
-/// 1. video 原生起播占位卡；
-/// 2. x5_webview_single 动态自适应视口高度计算 (screen, screen-xxx, 100%, float, 显式像素)；
-/// 3. 内嵌 WebView 与原生多媒体嗅探起播通道挂载。
+/// 1. `video` 流媒体占位播放卡片；
+/// 2. `x5_webview_single` 内嵌网页（支持 screen-150 / 100% / float 高度自适应、SlideX 轮播与海报拦截）。
 class MediaWebviewTile {
-  /// 构建视频流媒体占位横幅卡片
+  /// 构建流媒体播放占位横幅 (video)
   static Widget buildMediaBannerPlaceholder(BuildContext context, RuleItem item, VoidCallback onTap) {
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
@@ -28,7 +29,7 @@ class MediaWebviewTile {
           gradient: LinearGradient(
             colors: isDark
                 ? [
-                    theme.colorScheme.surfaceVariant.withOpacity(0.4),
+                    theme.colorScheme.surfaceContainerHighest.withOpacity(0.4),
                     theme.colorScheme.surface.withOpacity(0.6),
                   ]
                 : [
@@ -124,11 +125,9 @@ class MediaWebviewTile {
       // 2.1 优先解析 screen / screen-xxx 视口表达式
       final screenRegex = RegExp(r'^screen(?:-(\d+))?$', caseSensitive: false);
       for (final part in parts) {
-        final p = part.trim();
-        final match = screenRegex.firstMatch(p);
+        final match = screenRegex.firstMatch(part.trim());
         if (match != null) {
-          final offsetStr = match.group(1);
-          final offset = offsetStr != null ? double.tryParse(offsetStr) ?? 0.0 : 0.0;
+          final offset = match.group(1) != null ? (double.tryParse(match.group(1)!) ?? 0.0) : 0.0;
           final deduction = offset > 0 ? offset : (isDesktopOrLarge ? 90.0 : 60.0);
           final computed = screenHeight - deduction - 24.0;
           final minBound = isDesktopOrLarge
@@ -138,7 +137,7 @@ class MediaWebviewTile {
         }
       }
 
-      // 2.2 显式全屏/弹性关键字 (100%, float, full, flex, -1, fill)
+      // 2.2 显式全屏/弹性关键字
       for (final part in parts) {
         final p = part.trim().toLowerCase();
         if (p == '100%' || p == 'float' || p == 'full' || p == 'flex' || p == '-1' || p == 'fill') {
@@ -153,19 +152,17 @@ class MediaWebviewTile {
 
       // 2.3 desc 中的纯数字高度 (如 500, 40, 40px)
       for (final part in parts) {
-        final p = part.trim().toLowerCase().replaceAll('px', '').replaceAll('dp', '');
-        final parsed = double.tryParse(p);
+        final parsed = double.tryParse(part.trim().toLowerCase().replaceAll('px', '').replaceAll('dp', ''));
         if (parsed != null && parsed >= 10 && parsed <= 1600) {
           return parsed;
         }
       }
     }
 
-    // 3. 智能语义兜底判断：
+    // 3. 智能语义兜底判断
     final titleLower = item.title.trim().toLowerCase();
     final urlLower = (item.url ?? '').trim().toLowerCase();
 
-    // 优先识别轮播/幻灯片/播单横幅组件 (如热门播单、推荐轮播图等)，按 16:9 / 2:1 黄金视觉高度呈现
     final isCarouselOrBanner = titleLower.contains('轮播') ||
         titleLower.contains('播单') ||
         titleLower.contains('幻灯') ||
@@ -177,10 +174,9 @@ class MediaWebviewTile {
         urlLower.contains('slide');
 
     if (isCarouselOrBanner) {
-      return isDesktopOrLarge ? 280.0 : 210.0;
+      return isDesktopOrLarge ? 320.0 : 230.0;
     }
 
-    // 若明确为分类/导航/菜单/标签微型组件，在未明确指定高度时按紧凑高度保底
     final isCompactNav = titleLower.contains('分类') ||
         titleLower.contains('导航') ||
         titleLower.contains('菜单') ||
@@ -190,13 +186,12 @@ class MediaWebviewTile {
       return isDesktopOrLarge ? 56.0 : 48.0;
     }
 
-    // 4. 普通整页内嵌网页兜底安全保护
     return isDesktopOrLarge
         ? math.min(680.0, screenHeight - 60.0)
         : math.min(480.0, screenHeight - 40.0);
   }
 
-  /// 构建内嵌 WebView 卡片 (x5_webview_single)
+  /// 构建内嵌 X5 WebView 容器
   static Widget buildEmbeddedWebviewItem(
     BuildContext context,
     RuleItem item,
@@ -209,16 +204,44 @@ class MediaWebviewTile {
     final itemHeight = resolveWebviewItemHeight(context, item);
 
     final rawUrl = (item.url ?? '').trim();
-    // 只要有有效链接 (http/https/data:/file://) 或内联 HTML 或声明了 extra['js'] / extra['html']，均渲染真实 WebView
+    if (rawUrl.contains('SlideX.html') || item.extra['slides'] is List) {
+      final rawSlides = item.extra['slides'];
+      if (rawSlides is List && rawSlides.isNotEmpty) {
+        return HikerBannerCarousel(
+          item: item,
+          onItemClick: (it) {},
+          onPlayMedia: onPlayMedia,
+        );
+      }
+      return const SizedBox.shrink();
+    }
+
+    final decodedUrl = HeroPosterBannerTile.safeDecodePercent(rawUrl);
+    final isPosterBanner = decodedUrl.contains('二级X5样式') ||
+        rawUrl.contains('%E4%BA%8C%E7%BA%A7X5%E6%A0%B7%E5%BC%8F') ||
+        decodedUrl.contains('haibao') ||
+        decodedUrl.contains('header.html') ||
+        decodedUrl.contains('dzHouse') ||
+        decodedUrl.contains('weisyr') ||
+        item.extra['id'] == 'detailid' ||
+        item.extra['id'] == 'x5新样式' ||
+        item.extra['isPosterBanner'] == true ||
+        (item.desc != null && item.desc!.contains('list&&'));
+
+    if (isPosterBanner) {
+      final posterItem = HeroPosterBannerTile.extractPosterItemFromWebUrl(item, rawUrl);
+      if (posterItem != null) {
+        return HeroPosterBannerTile.buildLargeHeroPosterBanner(context, posterItem, () {});
+      }
+    }
+
     final hasHtmlOrJs = (item.extra['html'] != null && item.extra['html'].toString().isNotEmpty) ||
         (item.extra['js'] != null && item.extra['js'].toString().isNotEmpty);
     if (rawUrl.isEmpty && !hasHtmlOrJs) {
       return buildMediaBannerPlaceholder(context, item, () {});
     }
 
-    final screenWidth = MediaQuery.of(context).size.width;
-    final isWideScreen = screenWidth >= 600;
-
+    final isWideScreen = MediaQuery.of(context).size.width >= 600;
     Widget webviewWidget = HikerEmbeddedWebview(
       url: rawUrl,
       height: itemHeight,
@@ -238,7 +261,7 @@ class MediaWebviewTile {
     }
 
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 4),
+      padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 8),
       child: webviewWidget,
     );
   }
