@@ -49,7 +49,7 @@ jobs:
       - name: Setup Flutter SDK
         uses: subosito/flutter-action@v2
         with:
-          flutter-version: '3.24.5'
+          flutter-version: '3.27.4'
           channel: 'stable'
           cache: true
 
@@ -102,7 +102,7 @@ jobs:
       - name: Setup Flutter SDK
         uses: subosito/flutter-action@v2
         with:
-          flutter-version: '3.24.5'
+          flutter-version: '3.27.4'
           channel: 'stable'
           cache: true
 
@@ -159,7 +159,7 @@ jobs:
       - name: Setup Flutter SDK
         uses: subosito/flutter-action@v2
         with:
-          flutter-version: '3.24.5'
+          flutter-version: '3.27.4'
           channel: 'stable'
           cache: true
 
@@ -202,7 +202,7 @@ jobs:
       - name: Setup Flutter SDK
         uses: subosito/flutter-action@v2
         with:
-          flutter-version: '3.24.5'
+          flutter-version: '3.27.4'
           channel: 'stable'
           cache: true
 
@@ -291,9 +291,6 @@ jobs:
     steps:
       - name: Checkout Source History
         uses: actions/checkout@v4
-        with:
-          fetch-depth: 50
-          fetch-tags: true
 
       - name: Validate Cross-Repo Token
         env:
@@ -313,6 +310,7 @@ jobs:
       - name: Generate Release Body & Checksums
         shell: bash
         run: |
+          git fetch --depth=50 --tags --force 2>/dev/null || true
           TAG="${{ needs.prepare.outputs.tag }}"
           SHORT_SHA="${GITHUB_SHA::7}"
           PREV_TAG=$(git describe --tags --abbrev=0 HEAD^ 2>/dev/null || true)
