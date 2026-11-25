@@ -1,4 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:sqflite_common_ffi/sqflite_ffi.dart';
+import 'package:deepcloud_mobile/core/engine/isolate/isolate_assets_and_storage.dart';
+import 'package:deepcloud_mobile/core/router/hiker_action.dart';
 import 'package:deepcloud_mobile/domain/models/rule.dart';
 import 'package:deepcloud_mobile/domain/models/rule_item.dart';
 import 'package:deepcloud_mobile/domain/models/col_type.dart';
@@ -61,6 +64,30 @@ void main() {
 
       final isMovieDetail = !isWebpageCol && (hasDetailRule || !isHttpUrl);
       expect(isMovieDetail, isTrue);
+    });
+
+    test('5. 子页面标题优先使用 extra.pageTitle，且变量写入推进 variableWriteRevision', () async {
+      sqfliteFfiInit();
+      databaseFactory = databaseFactoryFfi;
+
+      final cardWithExtra = RuleItem(
+        title: '💾 本地音乐 · 已入库 0 首',
+        url: 'hiker://page/localmusic?v=1',
+        extra: const {'pageTitle': '本地音乐'},
+      );
+      final cardWithoutExtra = RuleItem(
+        title: '📷 一键扫描手机音乐',
+        url: 'hiker://page/localmusic?act=scan',
+      );
+      final emptyCard = RuleItem(title: '', url: 'hiker://page/localmusic');
+
+      expect(HikerActionDispatcher.resolvePageTitle(cardWithExtra, 'localmusic'), equals('本地音乐'));
+      expect(HikerActionDispatcher.resolvePageTitle(cardWithoutExtra, 'localmusic'), equals('📷 一键扫描手机音乐'));
+      expect(HikerActionDispatcher.resolvePageTitle(emptyCard, 'localmusic'), equals('localmusic'));
+
+      final revBefore = IsolateAssetsAndStorage.variableWriteRevision;
+      await IsolateAssetsAndStorage.enqueueVarWrite('wdmusic_local_c', '2', 'MY音乐');
+      expect(IsolateAssetsAndStorage.variableWriteRevision, greaterThan(revBefore));
     });
   });
 }

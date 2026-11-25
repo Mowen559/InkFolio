@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:path/path.dart' as path;
 import '../../../domain/models/rule.dart';
 import '../../browser/hiker_browser_service.dart';
@@ -23,6 +24,9 @@ typedef IsolateWebViewFetcher = Future<String> Function(
 /// 宿主 Isolate RPC 请求处理器（处理 WebView 抓取、HTTP、Cookie、Proxy 等宿主能力）
 class IsolateHostRpcHandler {
   IsolateHostRpcHandler._();
+
+  static const MethodChannel _mediaStoreChannel =
+      MethodChannel('deepcloud/media_store');
 
   static Future<void> handle({
     required (int, String, Object) request,
@@ -196,8 +200,26 @@ class IsolateHostRpcHandler {
           Map<String, dynamic>.from(payload as Map),
         );
 
+      case 'media_store_audio':
+        return _queryAndroidMediaStoreAudio();
+
       default:
         return null;
+    }
+  }
+
+  static Future<List<Map<String, dynamic>>> _queryAndroidMediaStoreAudio() async {
+    if (kIsWeb || !Platform.isAndroid) return const <Map<String, dynamic>>[];
+    try {
+      final raw = await _mediaStoreChannel.invokeMethod<List<dynamic>>('queryAudioFiles');
+      if (raw == null) return const <Map<String, dynamic>>[];
+      return raw
+          .whereType<Map>()
+          .map((item) => Map<String, dynamic>.from(item))
+          .toList();
+    } catch (e) {
+      debugPrint('[IsolateHostRpcHandler] queryAudioFiles error: $e');
+      return const <Map<String, dynamic>>[];
     }
   }
 

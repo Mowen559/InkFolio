@@ -243,11 +243,25 @@ class DetailPlaybackRouter {
       }
     }
 
+    final cleanRootTitle = HikerRichText.getPlainText(rootItem.title).trim();
+    final epTitle = (isEpisode && resolvedIndex < _episodes.length)
+        ? HikerRichText.getPlainText(_episodes[resolvedIndex]['title'] ?? '').trim()
+        : HikerRichText.getPlainText(title).trim();
+    final effectivePlayerTitle = (cleanRootTitle.isNotEmpty &&
+            epTitle.isNotEmpty &&
+            !epTitle.contains(cleanRootTitle))
+        ? '$cleanRootTitle - $epTitle'
+        : (title.trim().isNotEmpty ? title : cleanRootTitle);
+
     Navigator.of(context).pushNamed(
       '/player',
       arguments: {
         'videoUrl': navigation.kind == HikerNavKind.video ? navigation.url : url,
-        'title': title,
+        'sourceUrl': (isEpisode && resolvedIndex < _episodes.length)
+            ? (_episodes[resolvedIndex]['url'] ?? url)
+            : url,
+        'title': effectivePlayerTitle,
+        if (cleanRootTitle.isNotEmpty) 'seriesTitle': cleanRootTitle,
         'ruleTitle': rule.title,
         'detailUrl': cleanTargetUrl,
         'episodes': _episodes,
@@ -339,6 +353,7 @@ class DetailPlaybackRouter {
       ruleTitle: rule.title,
       rule: rule,
       detailUrl: cleanTargetUrl,
+      sourceUrl: url,
       pageParams: HikerActionDispatcher.extractPageParams(
         item,
         cleanTargetUrl,

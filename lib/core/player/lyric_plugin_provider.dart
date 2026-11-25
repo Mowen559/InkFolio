@@ -1,7 +1,9 @@
+import 'dart:io';
 import 'package:flutter/foundation.dart';
 import '../database/app_database.dart';
 import '../../domain/models/rule.dart';
 import '../../domain/models/rule_item.dart';
+import '../engine/bridge/engine_filesystem_bridge.dart';
 import '../engine/hiker_isolate_runner.dart';
 import '../network/http_client.dart';
 
@@ -133,5 +135,19 @@ class LyricPluginProvider {
   bool _isLrcText(String text) {
     if (text.isEmpty || text.length < 8) return false;
     return RegExp(r'\[\d{1,2}:\d{2}(?:\.\d{1,3})?\]').hasMatch(text);
+  }
+
+  /// 读取 `hiker://files/`、`file://` 或本地绝对路径歌词文件
+  static Future<String?> readLocalLyricFile(String pathOrUri) async {
+    try {
+      final file = pathOrUri.startsWith('hiker://files/')
+          ? (EngineFileSystemBridge.resolveReadableHikerFile(pathOrUri) ??
+              EngineFileSystemBridge.resolveHikerFile(pathOrUri))
+          : File(pathOrUri.startsWith('file://') ? pathOrUri.substring(7) : pathOrUri);
+      if (file != null && await file.exists()) {
+        return await file.readAsString();
+      }
+    } catch (_) {}
+    return null;
   }
 }

@@ -16,6 +16,9 @@ class IsolateAssetsAndStorage {
   static Future<HikerBundleAssets>? assetsFuture;
   static final Map<String, String> publicItemMemory = {};
 
+  /// 规则变量变更单调版本号（用于父页面在子页面写回 setItem/putMyVar 后自动失效缓存并静默刷新）
+  static int variableWriteRevision = 0;
+
   static Future<void> waitForPendingWrites({Duration? timeout}) {
     final future = _storageWrites;
     return timeout != null
@@ -29,6 +32,7 @@ class IsolateAssetsAndStorage {
     String? value, [
     String? ruleTitle,
   ]) {
+    variableWriteRevision++;
     HikerStorageBridge.updateVarMemoryCache(key, value ?? '', ruleTitle ?? '');
     final scopedKey = _resolveScopedKey(key, ruleTitle);
     _storageWrites = _storageWrites.then((_) async {
@@ -75,6 +79,7 @@ class IsolateAssetsAndStorage {
   }) async {
     final storageKey = '__public__@$key';
     if (op == 'set') {
+      variableWriteRevision++;
       final val = value ?? '';
       publicItemMemory[storageKey] = val;
       final write = _storageWrites = _storageWrites.then((_) async {
@@ -84,6 +89,7 @@ class IsolateAssetsAndStorage {
       return 'ok';
     }
     if (op == 'clear') {
+      variableWriteRevision++;
       publicItemMemory.remove(storageKey);
       final write = _storageWrites = _storageWrites.then((_) async {
         await AppDatabase.instance.clearVar(storageKey);

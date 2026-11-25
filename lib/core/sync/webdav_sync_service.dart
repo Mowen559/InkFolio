@@ -59,25 +59,30 @@ class WebDavSyncService {
     return full;
   }
 
-  /// 构造独立专用的 WebDAV Dio 客户端
-  Dio _createDio(WebDavConfig config, {Duration timeout = const Duration(seconds: 15)}) {
+  static const Duration defaultConnectTimeout = Duration(seconds: 20);
+  static const Duration defaultTransferTimeout = Duration(seconds: 120);
+
+  /// 构造独立专用的 WebDAV Dio 客户端（连接超时与大文件收发超时解耦，适配坚果云限速通道）
+  Dio _createDio(
+    WebDavConfig config, {
+    Duration connectTimeout = defaultConnectTimeout,
+    Duration transferTimeout = defaultTransferTimeout,
+  }) {
     final dio = Dio(
       BaseOptions(
-        connectTimeout: timeout,
-        receiveTimeout: timeout,
-        sendTimeout: timeout,
+        connectTimeout: connectTimeout,
+        receiveTimeout: transferTimeout,
+        sendTimeout: transferTimeout,
         headers: {
           'Authorization': _getAuthHeader(config.username, config.password),
           'User-Agent': 'DeepCloud-Mobile-WebDAV/1.0',
           'Accept': '*/*',
         },
-        validateStatus: (_) => true, // 自主捕获处理所有 HTTP 状态码，避免自动抛出 DioException
+        validateStatus: (_) => true,
         followRedirects: true,
         maxRedirects: 5,
       ),
     );
-
-    // 适配用户自建私有云 NAS / 局域网 WebDAV 自签证书
     if (dio.httpClientAdapter is IOHttpClientAdapter) {
       (dio.httpClientAdapter as IOHttpClientAdapter).createHttpClient = () {
         final client = HttpClient();
@@ -85,8 +90,45 @@ class WebDavSyncService {
         return client;
       };
     }
-
     return dio;
+  }
+
+  /// 64KB 分块流式上传 JSON 字节流并显式携带 Content-Length（防大快照卡死与 411）
+  Future<Response<dynamic>> _putJsonBytes(Dio dio, String url, List<int> bytes) {
+    final data = Uint8List.fromList(bytes);
+    const chunkSize = 64 * 1024;
+    final stream = Stream<List<int>>.fromIterable(() sync* {
+      for (var offset = 0; offset < data.length; offset += chunkSize) {
+        final end = (offset + chunkSize < data.length) ? offset + chunkSize : data.length;
+        yield data.sublist(offset, end);
+      }
+    }());
+    return dio.put(
+      url,
+      data: stream,
+      options: Options(
+        headers: {
+          'Content-Type': 'application/json; charset=utf-8',
+          'Content-Length': '${data.length}',
+        },
+      ),
+    );
+  }
+
+  String _formatTransferError(Object e, {int? byteLength}) {
+    if (e is DioException) {
+      final sizeHint = byteLength != null ? '（数据包约 ${(byteLength / 1024).toStringAsFixed(0)}KB）' : '';
+      if (e.type == DioExceptionType.sendTimeout) {
+        return '上传超时$sizeHint：请检查网络上行速度或坚果云是否触发限流';
+      }
+      if (e.type == DioExceptionType.receiveTimeout) {
+        return '服务端响应超时$sizeHint：请稍后重试';
+      }
+      if (e.type == DioExceptionType.connectionTimeout) {
+        return '连接 WebDAV 服务器超时，请检查服务器地址与网络状态';
+      }
+    }
+    return e.toString();
   }
 
   /// 递归探测并确保远端目录存在 (先 PROPFIND 探测，不存在时才执行 MKCOL)
@@ -187,7 +229,11 @@ class WebDavSyncService {
     }
 
     final stopwatch = Stopwatch()..start();
-    final dio = _createDio(config, timeout: const Duration(seconds: 8));
+    final dio = _createDio(
+      config,
+      connectTimeout: const Duration(seconds: 12),
+      transferTimeout: const Duration(seconds: 15),
+    );
 
     try {
       // 1. 探测 WebDAV 根路径连通性与认证
@@ -322,82 +368,37 @@ class WebDavSyncService {
 
       // 2. 提取本地 SQLite 全量数据
       final snapshot = await AppDatabase.instance.exportSnapshot();
-      final jsonString = jsonEncode(snapshot);
-      final bytes = utf8.encode(jsonString);
+      final bytes = utf8.encode(jsonEncode(snapshot));
 
       // 3. 构造上传目标文件地址 (包含 latest 主指针与带时间戳历史备份)
       final targetUrl = resolveUrl(config.url, config.remoteDir, 'deepcloud_sync_latest.json');
+      final response = await _putJsonBytes(dio, targetUrl, bytes);
 
-      final response = await dio.put(
-        targetUrl,
-        data: bytes,
-        options: Options(
-          headers: {
-            'Content-Type': 'application/json; charset=utf-8',
-            'Content-Length': '${bytes.length}',
-          },
-        ),
-      );
-
-      final success = response.statusCode == 200 ||
-          response.statusCode == 201 ||
-          response.statusCode == 204;
+      final success = response.statusCode == 200 || response.statusCode == 201 || response.statusCode == 204;
 
       if (success) {
-        // 静默再写一份带时间戳快照，方便远端时光机历史回溯
         final now = DateTime.now();
         String pad(int n) => n.toString().padLeft(2, '0');
         final tsName = 'deepcloud_backup_${now.year}${pad(now.month)}${pad(now.day)}_${pad(now.hour)}${pad(now.minute)}${pad(now.second)}.json';
         final historyUrl = resolveUrl(config.url, config.remoteDir, tsName);
-        unawaited(
-          dio.put(
-            historyUrl,
-            data: bytes,
-            options: Options(
-              headers: {
-                'Content-Type': 'application/json; charset=utf-8',
-                'Content-Length': '${bytes.length}',
-              },
-            ),
-          ),
-        );
+        unawaited(Future.delayed(const Duration(seconds: 2), () => _putJsonBytes(dio, historyUrl, bytes).catchError((_) => response)));
 
+        final kb = (bytes.length / 1024).toStringAsFixed(0);
         return SyncResult(
           success: true,
-          message: '快照已成功推送到 WebDAV 云端',
+          message: '全量快照已推送到 WebDAV（${kb}KB，规则 ${(snapshot['rules'] as List?)?.length ?? 0} 条）',
           ruleCount: (snapshot['rules'] as List?)?.length ?? 0,
           historyCount: (snapshot['history'] as List?)?.length ?? 0,
           favoriteCount: (snapshot['favorites'] as List?)?.length ?? 0,
         );
       }
 
-      if (response.statusCode == 401) {
-        return SyncResult(success: false, message: 'WebDAV 认证失败：用户名或密码错误');
-      }
-
-      if (response.statusCode == 403) {
-        return SyncResult(
-          success: false,
-          message: '上传被拒绝 (HTTP 403)：坚果云当月上传流量可能已用尽，或该目录无写入权限',
-        );
-      }
-
-      if (response.statusCode == 404) {
-        return SyncResult(
-          success: false,
-          message: '上传失败 (HTTP 404)：目标存储目录不存在。如使用坚果云，请先在坚果云网页端手动创建【${config.remoteDir}】文件夹！',
-        );
-      }
-
-      return SyncResult(
-        success: false,
-        message: 'WebDAV 响应状态异常 (HTTP ${response.statusCode})',
-      );
+      if (response.statusCode == 401) return SyncResult(success: false, message: 'WebDAV 认证失败：用户名或密码错误');
+      if (response.statusCode == 403) return SyncResult(success: false, message: '上传被拒绝 (HTTP 403)：坚果云当月上传流量可能已用尽，或该目录无写入权限');
+      if (response.statusCode == 404) return SyncResult(success: false, message: '上传失败 (HTTP 404)：目标存储目录不存在。如使用坚果云，请先在坚果云网页端手动创建【${config.remoteDir}】文件夹！');
+      return SyncResult(success: false, message: 'WebDAV 响应状态异常 (HTTP ${response.statusCode})');
     } catch (e) {
-      return SyncResult(
-        success: false,
-        message: '上传备份失败: $e',
-      );
+      return SyncResult(success: false, message: '上传备份失败: ${_formatTransferError(e)}');
     }
   }
 
@@ -611,43 +612,21 @@ class WebDavSyncService {
         );
       }
 
-      // 4. 上传增量文件
+      // 4. 分块流式上传增量文件
       final deltaFileName = 'delta_${delta.deviceId}_${delta.timestamp}.json';
       final deltaUrl = resolveUrl(config.url, '${config.remoteDir}/deltas', deltaFileName);
       final jsonBytes = utf8.encode(jsonEncode(delta.toMap()));
+      final response = await _putJsonBytes(dio, deltaUrl, jsonBytes);
 
-      final response = await dio.put(
-        deltaUrl,
-        data: jsonBytes,
-        options: Options(
-          headers: {
-            'Content-Type': 'application/json; charset=utf-8',
-            'Content-Length': '${jsonBytes.length}',
-          },
-        ),
-      );
-
-      final isSuccess = response.statusCode == 200 ||
-          response.statusCode == 201 ||
-          response.statusCode == 204;
-
+      final isSuccess = response.statusCode == 200 || response.statusCode == 201 || response.statusCode == 204;
       if (!isSuccess) {
-        return SyncResult(
-          success: false,
-          message: '增量补丁上传异常 (HTTP ${response.statusCode})',
-        );
+        return SyncResult(success: false, message: '增量补丁上传异常 (HTTP ${response.statusCode})');
       }
 
-      // 5. 记录本地已同步时间戳
       await AppDatabase.instance.putVar('sys_last_sync_timestamp', delta.timestamp.toString());
+      unawaited(Future.delayed(const Duration(seconds: 3), () => pushBackup(config)));
 
-      // 6. 异步刷新全量 latest.json (作为基底保底与单机回退)
-      unawaited(pushBackup(config));
-
-      final totalCount = delta.rules.upserts.length +
-          delta.history.upserts.length +
-          delta.favorites.upserts.length;
-
+      final totalCount = delta.rules.upserts.length + delta.history.upserts.length + delta.favorites.upserts.length;
       return SyncResult(
         success: true,
         message: '增量变更已成功推送到 WebDAV (同步 $totalCount 项变更)',
@@ -656,7 +635,7 @@ class WebDavSyncService {
         favoriteCount: delta.favorites.upserts.length,
       );
     } catch (e) {
-      return SyncResult(success: false, message: '增量推送失败: $e');
+      return SyncResult(success: false, message: '增量推送失败: ${_formatTransferError(e)}');
     }
   }
 

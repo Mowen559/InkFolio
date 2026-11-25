@@ -7,9 +7,14 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
+import '../../core/agent/agent_context_registry.dart';
+import '../../core/agent/agent_fuzzy_matcher.dart';
+import '../../core/agent/agent_media_bridge.dart';
+import '../../core/agent/native_agent_bridge.dart';
 import '../../core/database/app_database.dart';
 import '../../core/device/device_profile.dart';
 import '../../core/download/download_service.dart';
+import '../../core/history/history_display_formatter.dart';
 import '../../core/network/http_client.dart';
 import '../../core/player/danmaku_plugin_provider.dart';
 import '../../core/player/danmaku_service.dart';
@@ -43,7 +48,9 @@ part 'player/player_source_heal_part.dart';
 /// 移动端与电视端全功能流媒体大舞台 (遵循规范 6.3 码率置顶与弹幕双擎网关)
 class PlayerPage extends StatefulWidget {
   final String videoUrl;
+  final String? sourceUrl;
   final String title;
+  final String? seriesTitle;
   final String? ruleTitle;
   final String? detailUrl;
   final List<Map<String, String>>? episodes;
@@ -54,7 +61,9 @@ class PlayerPage extends StatefulWidget {
   const PlayerPage({
     super.key,
     required this.videoUrl,
+    this.sourceUrl,
     required this.title,
+    this.seriesTitle,
     this.ruleTitle,
     this.detailUrl,
     this.episodes,
@@ -275,6 +284,7 @@ class _PlayerPageState extends State<PlayerPage> {
       _initPlayer(widget.videoUrl);
       _loadDanmaku();
     }
+    _registerPlayerAgentHandle();
   }
 
   void _onSystemPipChanged() {
@@ -285,6 +295,7 @@ class _PlayerPageState extends State<PlayerPage> {
 
   @override
   void dispose() {
+    _unregisterPlayerAgentHandle();
     _episodeRequest?.complete();
     VideoPipManager.instance.isInSystemPip.removeListener(_onSystemPipChanged);
     VideoPipManager.instance.setAutoPipOnLeave(false);

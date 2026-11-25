@@ -89,11 +89,23 @@ class NavigationActionParser {
     if (url.startsWith('hiker://search')) {
       return _parseSearch(url);
     }
+    if (url.startsWith('fileSelect://')) {
+      return HikerNavigation(
+        kind: HikerNavKind.fileSelect,
+        url: url,
+        callbackJs: url.substring('fileSelect://'.length).trim(),
+      );
+    }
     if (url.startsWith('editFile://')) {
+      final body = url.substring('editFile://'.length);
+      final jsIdx = body.indexOf('@js=');
+      final rawPath = jsIdx >= 0 ? body.substring(0, jsIdx) : body;
+      final cbJs = jsIdx >= 0 ? body.substring(jsIdx + 4).trim() : null;
       return HikerNavigation(
         kind: HikerNavKind.editFile,
         url: url,
-        filePath: decoded(url.substring('editFile://'.length)),
+        filePath: decoded(rawPath.trim()),
+        callbackJs: (cbJs != null && cbJs.isNotEmpty) ? cbJs : null,
       );
     }
     if (url.startsWith('openFile://')) {

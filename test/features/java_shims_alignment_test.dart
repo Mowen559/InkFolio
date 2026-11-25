@@ -1,5 +1,7 @@
+import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
+import 'package:deepcloud_mobile/core/engine/bridge/engine_filesystem_bridge.dart';
 import 'package:deepcloud_mobile/core/engine/js_engine.dart';
 import 'package:deepcloud_mobile/domain/models/rule.dart';
 
@@ -116,6 +118,154 @@ void main() {
 
     expect(items.length, equals(1));
     expect(items.first.title, equals('JavaShimsPass2'));
+    engine.dispose();
+  });
+
+  test('3. 桌面端 java.io.File 虚拟路径映射、目录递归遍历与 fileStat 元数据对齐', () async {
+    final tempHome = Directory.systemTemp.createTempSync('deepcloud_scan_home_');
+    final musicDir = Directory('${tempHome.path}${Platform.pathSeparator}Music')
+      ..createSync(recursive: true);
+    final nestedDir = Directory('${musicDir.path}${Platform.pathSeparator}Albums')
+      ..createSync(recursive: true);
+    final downloadsDir = Directory('${tempHome.path}${Platform.pathSeparator}Downloads')
+      ..createSync(recursive: true);
+
+    final track1 = File('${musicDir.path}${Platform.pathSeparator}demo1.mp3')
+      ..writeAsBytesSync([1, 2, 3, 4, 5]);
+    final track2 = File('${nestedDir.path}${Platform.pathSeparator}demo2.flac')
+      ..writeAsBytesSync([1, 2, 3, 4, 5, 6, 7]);
+    final track3 = File('${downloadsDir.path}${Platform.pathSeparator}dl_song.m4a')
+      ..writeAsBytesSync([1, 2, 3]);
+
+    final prevOverride = EngineFileSystemBridge.debugDesktopHomeOverride;
+    EngineFileSystemBridge.debugDesktopHomeOverride = tempHome.path;
+    try {
+      final rule = HikerRule(
+        id: 'test_java_file_scan_3',
+        title: 'JavaFileScanTest',
+        url: 'hiker://empty',
+        findRule: 'js:setResult([]);',
+      );
+      final engine = HikerJsEngine(rule: rule);
+      await engine.initSandbox(currentUrl: 'hiker://empty', page: 1);
+
+      final items = await engine.executeCode('''
+        js:
+        var d = [];
+        var found = [];
+        function walk(dir, dep) {
+          if (dep > 4) return;
+          var f = new java.io.File(dir);
+          if (!f.exists() || !f.isDirectory() || f.isFile()) return;
+          var arr = f.listFiles() || [];
+          for (var i = 0; i < arr.length; i++) {
+            var ch = arr[i];
+            if (ch.isDirectory()) {
+              walk(ch.getAbsolutePath(), dep + 1);
+            } else if (/\\.(mp3|flac|m4a)\$/i.test(ch.getAbsolutePath())) {
+              found.push({
+                path: ch.getAbsolutePath(),
+                name: ch.getName(),
+                size: ch.length()
+              });
+            }
+          }
+        }
+        walk('/storage/emulated/0/音乐', 0);
+        walk('/storage/emulated/0/Download', 0);
+
+        var pkgFile = new Packages.java.io.File('/sdcard/Music/demo1.mp3');
+        var statOk = pkgFile.exists() && pkgFile.isFile() && !pkgFile.isDirectory() && pkgFile.length() === 5;
+        var slashOk = found.every(function(x) { return x.path.indexOf('\\\\') === -1 && x.path.indexOf('/') !== -1; });
+        var dlDst = downloadFile('file:///sdcard/Music/demo1.mp3', 'hiker://files/cache/dl_copy.mp3', {});
+        var dlOk = dlDst === 'hiker://files/cache/dl_copy.mp3' && fileExist('hiker://files/cache/dl_copy.mp3');
+
+        if (statOk && slashOk && dlOk && found.length === 3) {
+          for (var j = 0; j < found.length; j++) {
+            d.push({
+              title: found[j].name + ':' + found[j].size,
+              url: 'file://' + found[j].path,
+              col_type: 'text_1'
+            });
+          }
+        }
+        setResult(d);
+      ''');
+
+      expect(items.length, equals(3));
+      final titles = items.map((e) => e.title).toSet();
+      expect(titles, containsAll(['demo1.mp3:5', 'demo2.flac:7', 'dl_song.m4a:3']));
+      expect(track1.existsSync(), isTrue);
+      expect(track2.existsSync(), isTrue);
+      expect(track3.existsSync(), isTrue);
+      engine.dispose();
+    } finally {
+      EngineFileSystemBridge.debugDesktopHomeOverride = prevOverride;
+      if (tempHome.existsSync()) {
+        tempHome.deleteSync(recursive: true);
+      }
+    }
+  });
+
+  test('4. Android MediaStore.Audio.Media + getContext().getContentResolver().query Cursor 桥接', () async {
+    final rule = HikerRule(
+      id: 'test_mediastore_audio_4',
+      title: 'MediaStoreAudioTest',
+      url: 'hiker://empty',
+      findRule: 'js:setResult([]);',
+    );
+    final capturedUris = <String>[];
+    final engine = HikerJsEngine(
+      rule: rule,
+      mediaStoreAudioHandler: (uri) {
+        capturedUris.add(uri);
+        return [
+          {
+            '_data': '/storage/emulated/0/Music/night.mp3',
+            '_size': 4096000,
+            '_display_name': 'night.mp3',
+            'title': 'Night',
+            'artist': 'DeepCloud',
+          },
+          {
+            '_data': '/storage/emulated/0/Download/lossless.flac',
+            '_size': 28311552,
+            '_display_name': 'lossless.flac',
+            'title': 'Lossless',
+            'artist': 'Studio',
+          },
+        ];
+      },
+    );
+    await engine.initSandbox(currentUrl: 'hiker://empty', page: 1);
+
+    final items = await engine.executeCode('''
+      js:
+      var d = [];
+      var ctx = typeof getContext === 'function' ? getContext() : context;
+      var uri = android.provider.MediaStore.Audio.Media.EXTERNAL_CONTENT_URI;
+      var pkgUri = Packages.android.provider.MediaStore.Audio.Media.EXTERNAL_CONTENT_URI;
+      var cur = ctx.getContentResolver().query(uri, ['_data', '_size', '_display_name'], null, null, null);
+      if (uri === pkgUri && cur && cur.getCount() === 2) {
+        var nameIdx = cur.getColumnIndex('_display_name');
+        while (cur.moveToNext()) {
+          d.push({
+            title: cur.getString(nameIdx) + ':' + cur.getString(1),
+            url: 'file://' + cur.getString(0),
+            desc: String(cur.getLong(1)),
+            col_type: 'text_1'
+          });
+        }
+        cur.close();
+      }
+      setResult(d);
+    ''');
+
+    expect(capturedUris, contains('content://media/external/audio/media'));
+    expect(items.length, equals(2));
+    expect(items[0].title, equals('night.mp3:4096000'));
+    expect(items[0].url, equals('file:///storage/emulated/0/Music/night.mp3'));
+    expect(items[1].title, equals('lossless.flac:28311552'));
     engine.dispose();
   });
 }

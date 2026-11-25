@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 import '../database/app_database.dart';
+import '../history/history_display_formatter.dart';
 import 'danmaku_service.dart';
 import 'm3u8_quality_service.dart';
 
@@ -101,15 +102,27 @@ class VideoPipManager extends ChangeNotifier {
       final pos = s.player.state.position.inSeconds;
       final dur = s.player.state.duration.inSeconds;
       if (pos > 3 && s.detailUrl != null && s.detailUrl!.isNotEmpty) {
-        final epTitle = s.episodes != null && s.currentEpIndex < s.episodes!.length
-            ? s.episodes![s.currentEpIndex]['title'] ?? s.title
-            : s.title;
+        final rawEp = s.episodes != null && s.currentEpIndex < s.episodes!.length
+            ? s.episodes![s.currentEpIndex]['title']
+            : null;
+        final epSourceUrl = s.episodes != null && s.currentEpIndex < s.episodes!.length
+            ? (s.episodes![s.currentEpIndex]['url'] ?? '')
+            : '';
+        final parsed = HistoryDisplayFormatter.extractSeriesAndEpisode(
+          rawTitle: s.title,
+          episodeTitle: rawEp,
+          ruleTitle: s.ruleTitle,
+          episodeIndex: s.currentEpIndex,
+          episodeCount: s.episodes?.length ?? 0,
+        );
         unawaited(AppDatabase.instance.recordHistory(
           ruleTitle: s.ruleTitle ?? '未知规则',
-          seriesTitle: s.title,
-          episodeTitle: epTitle,
+          seriesTitle: parsed.seriesTitle,
+          episodeTitle: parsed.episodeTitle,
           detailUrl: s.detailUrl!,
           videoUrl: s.currentTrack?.url ?? s.videoUrl,
+          mediaType: 'video',
+          sourceUrl: epSourceUrl,
           progress: pos,
           duration: dur,
         ));

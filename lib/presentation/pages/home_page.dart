@@ -4,6 +4,8 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_staggered_grid_view/flutter_staggered_grid_view.dart';
+import '../../core/agent/agent_context_registry.dart';
+import '../../core/agent/agent_fuzzy_matcher.dart';
 import '../../core/browser/hiker_browser_service.dart';
 import '../../core/config/app_settings.dart';
 import '../../core/database/app_database.dart';
@@ -11,6 +13,7 @@ import '../../core/device/device_profile.dart';
 import '../../core/engine/episode_cluster.dart';
 import '../../core/engine/hiker_isolate_runner.dart';
 import '../../core/engine/hiker_ui_actions.dart';
+import '../../core/engine/isolate/isolate_assets_and_storage.dart';
 import '../../core/engine/js_engine.dart';
 import '../../core/market/rule_clipboard_detector.dart';
 import '../../core/market/rule_import_service.dart';
@@ -109,6 +112,49 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
     WidgetsBinding.instance.addPostFrameCallback((_) {
       RuleClipboardDetector.instance.checkAndPrompt(context);
     });
+    _registerHomeAgentHandle();
+  }
+
+  void _registerHomeAgentHandle() {
+    AgentContextRegistry.instance.register(AgentPageHandle(
+      token: 'home_root',
+      route: '/',
+      ruleTitle: _currentRule?.title,
+      scrollControllerProvider: () => _scrollController,
+      onBack: () async {
+        if (_isMinusOneOpen) {
+          _closeMinusOnePanel();
+          return true;
+        }
+        if (_currentNavIndex != 0) {
+          setState(() => _currentNavIndex = 0);
+          return true;
+        }
+        if (_pageStack.length > 1) {
+          _popFrame();
+          return true;
+        }
+        return false;
+      },
+      onSwitchRule: (ruleName) async {
+        final ranked = AgentFuzzyMatcher.rankCandidates(
+          items: _rules,
+          query: ruleName,
+          titleOf: (r) => r.title,
+        );
+        if (ranked.isEmpty) return false;
+        if (_currentNavIndex != 0) setState(() => _currentNavIndex = 0);
+        _switchRule(ranked.first.item);
+        return true;
+      },
+      onResetToHome: () async {
+        if (_currentNavIndex != 0) setState(() => _currentNavIndex = 0);
+        while (_pageStack.length > 1) {
+          _popFrame();
+        }
+        return true;
+      },
+    ));
   }
 
   @override
@@ -164,6 +210,7 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
 
   @override
   void dispose() {
+    AgentContextRegistry.instance.unregister('home_root');
     WidgetsBinding.instance.removeObserver(this);
     _scrollController.removeListener(_onScroll);
     RuleImportService.changeNotifier.removeListener(_onRuleListChanged);
@@ -226,8 +273,10 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
     };
 
     final String? currentTitle = switch (_currentNavIndex) {
-      0 when canPopStack && _pageStack.isNotEmpty => _pageStack.last.parentItem?.title ??
-          (_pageStack.last.pageTitle.isNotEmpty ? _pageStack.last.pageTitle : _currentRule?.title),
+      0 when canPopStack && _pageStack.isNotEmpty =>
+          _pageStack.last.pageTitle.isNotEmpty
+              ? _pageStack.last.pageTitle
+              : (_pageStack.last.parentItem?.title ?? _currentRule?.title),
       1 => '全网搜索',
       2 => '我的收藏与足迹',
       3 => '多端协同与设置',

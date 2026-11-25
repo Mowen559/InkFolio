@@ -65,6 +65,7 @@ class HikerJsEngine {
   final String Function(String op, String key, String? value)? publicItemHandler;
   final String Function(String op, String id, dynamic config)? webProxyHandler;
   final dynamic Function(Map<String, dynamic> payload)? pythonRpcHandler;
+  final List<Map<String, dynamic>> Function(String uri)? mediaStoreAudioHandler;
   final Map<String, dynamic>? initialRuleConfig;
   final void Function(Map<String, dynamic> config)? onRuleConfigUpdated;
 
@@ -97,6 +98,7 @@ class HikerJsEngine {
     this.publicItemHandler,
     this.webProxyHandler,
     this.pythonRpcHandler,
+    this.mediaStoreAudioHandler,
     this.initialRuleConfig,
     this.onRuleConfigUpdated,
     this.onPageTitleChanged,
@@ -185,6 +187,7 @@ class HikerJsEngine {
       publicItemHandler: publicItemHandler,
       webProxyHandler: webProxyHandler,
       pythonRpcHandler: pythonRpcHandler,
+      mediaStoreAudioHandler: mediaStoreAudioHandler,
       onRuleConfigUpdated: onRuleConfigUpdated,
       collectedUiActions: collectedUiActions,
       onUiAction: onUiAction,

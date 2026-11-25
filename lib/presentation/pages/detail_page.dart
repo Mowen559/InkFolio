@@ -1,5 +1,7 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
+import '../../core/agent/agent_context_registry.dart';
+import '../../core/agent/agent_fuzzy_matcher.dart';
 import '../../core/browser/hiker_browser_service.dart';
 import '../../core/config/app_settings.dart';
 import '../../core/database/app_database.dart';
@@ -97,11 +99,51 @@ class _DetailPageState extends State<DetailPage> {
 
     _checkFavorite();
     _loader.loadDetail();
+    _registerDetailAgentHandle();
+  }
+
+  void _registerDetailAgentHandle() {
+    AgentContextRegistry.instance.register(AgentPageHandle(
+      token: 'detail_$_cleanTargetUrl',
+      route: '/detail',
+      ruleTitle: widget.rule.title,
+      seriesTitle: widget.item.title,
+      detailUrl: _cleanTargetUrl,
+      isFavorite: _isFavorite,
+      onToggleFavorite: (mode) async {
+        final target = mode == 'add' ? true : (mode == 'remove' ? false : !_isFavorite);
+        if (target != _isFavorite) await _toggleFavorite();
+        return _isFavorite;
+      },
+      onPlayEpisode: (epQuery) async => _playEpisodeByQuery(epQuery),
+    ));
+  }
+
+  bool _playEpisodeByQuery(String epQuery) {
+    final eps = _loader.episodes;
+    if (eps.isEmpty || _router.isOpeningMedia) return false;
+    final norm = AgentFuzzyMatcher.normalizeEpisode(epQuery);
+    final idx = norm.isLatestOrLast
+        ? eps.length - 1
+        : norm.oneBasedIndex != null
+            ? (norm.oneBasedIndex! - 1).clamp(0, eps.length - 1)
+            : norm.relativeOffset != 0
+                ? (norm.relativeOffset > 0 ? 1 : 0).clamp(0, eps.length - 1)
+                : _loader.findMatchingEpisodeIndex(eps, epQuery);
+    if (idx < 0 || idx >= eps.length) return false;
+    final ep = eps[idx];
+    final epUrl = ep['url'] ?? '';
+    if (epUrl.isEmpty) return false;
+    _router.navigateToMedia(url: epUrl, title: '${widget.item.title} - ${ep['title'] ?? ''}', index: idx);
+    return true;
   }
 
   Future<void> _checkFavorite() async {
     final fav = await AppDatabase.instance.isFavorite(_cleanTargetUrl);
-    if (mounted) setState(() => _isFavorite = fav);
+    if (mounted) {
+      setState(() => _isFavorite = fav);
+      AgentContextRegistry.instance.updateMetadata('detail_$_cleanTargetUrl', isFavorite: fav);
+    }
   }
 
   Future<void> _toggleFavorite() async {
@@ -109,6 +151,7 @@ class _DetailPageState extends State<DetailPage> {
       await AppDatabase.instance.removeFavorite(_cleanTargetUrl);
       if (mounted) {
         setState(() => _isFavorite = false);
+        AgentContextRegistry.instance.updateMetadata('detail_$_cleanTargetUrl', isFavorite: false);
         ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('已从收藏夹移除')));
       }
     } else {
@@ -121,6 +164,7 @@ class _DetailPageState extends State<DetailPage> {
       );
       if (mounted) {
         setState(() => _isFavorite = true);
+        AgentContextRegistry.instance.updateMetadata('detail_$_cleanTargetUrl', isFavorite: true);
         ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('❤️ 已成功加入收藏夹')));
       }
     }
@@ -150,6 +194,7 @@ class _DetailPageState extends State<DetailPage> {
 
   @override
   void dispose() {
+    AgentContextRegistry.instance.unregister('detail_$_cleanTargetUrl');
     unawaited(_loader.jsEngine?.dispatchLifecycleEvent('onClose'));
     _loader.dispose();
     super.dispose();
@@ -172,10 +217,14 @@ class _DetailPageState extends State<DetailPage> {
               Navigator.of(context).push(MaterialPageRoute(builder: (_) => const DownloadsPage()));
             },
           ),
-          IconButton(
-            icon: Icon(_isFavorite ? Icons.favorite : Icons.favorite_border, color: _isFavorite ? Colors.red : null),
-            tooltip: _isFavorite ? '取消收藏' : '加入收藏',
-            onPressed: _toggleFavorite,
+          Semantics(
+            label: _isFavorite ? '取消收藏' : '收藏这部剧',
+            button: true,
+            child: IconButton(
+              icon: Icon(_isFavorite ? Icons.favorite : Icons.favorite_border, color: _isFavorite ? Colors.red : null),
+              tooltip: _isFavorite ? '取消收藏' : '加入收藏',
+              onPressed: _toggleFavorite,
+            ),
           ),
           IconButton(
             icon: const Icon(Icons.security_outlined),

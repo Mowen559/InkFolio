@@ -44,6 +44,7 @@ class JsEngineChannelRegistrar {
     required String Function(String op, String key, String? value)? publicItemHandler,
     required String Function(String op, String id, dynamic config)? webProxyHandler,
     required dynamic Function(Map<String, dynamic> payload)? pythonRpcHandler,
+    required List<Map<String, dynamic>> Function(String uri)? mediaStoreAudioHandler,
     required void Function(Map<String, dynamic> config)? onRuleConfigUpdated,
     required List<HikerUiAction> collectedUiActions,
     required void Function(HikerUiAction)? onUiAction,
@@ -72,6 +73,7 @@ class JsEngineChannelRegistrar {
       jsRuntime,
       ruleFilesDirectory: ruleFilesDirectory,
       isDisposed: isDisposed,
+      mediaStoreAudioHandler: mediaStoreAudioHandler,
     );
 
     EngineRuleLookupBridge.registerChannels(

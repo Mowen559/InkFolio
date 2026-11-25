@@ -184,6 +184,13 @@ extension _PlayerPlaybackPart on _PlayerPageState {
           _isPlaying = playing;
           if (playing) _playbackError = null;
         });
+        NativeAgentBridge.instance.updateMediaSession(
+          title: widget.title,
+          subtitle: widget.ruleTitle ?? '',
+          isPlaying: playing,
+          positionMs: _position.inMilliseconds,
+          durationMs: _duration.inMilliseconds,
+        );
         _checkFirstFrameRendered();
         if (!playing) {
           _hideControlsTimer?.cancel();
@@ -239,26 +246,35 @@ extension _PlayerPlaybackPart on _PlayerPageState {
   }
 
   (String, String) _extractEffectiveSeriesAndEpisode() {
-    final epTitle = widget.episodes != null && _currentEpIndex < widget.episodes!.length
-        ? widget.episodes![_currentEpIndex]['title'] ?? widget.title
-        : widget.title;
-    String effectiveSeries = widget.title;
-    if (epTitle.isNotEmpty && effectiveSeries.endsWith(' - $epTitle')) {
-      effectiveSeries = effectiveSeries.substring(0, effectiveSeries.length - (' - $epTitle').length).trim();
+    final eps = widget.episodes;
+    final curEpTitle = (eps != null && _currentEpIndex >= 0 && _currentEpIndex < eps.length)
+        ? eps[_currentEpIndex]['title']
+        : null;
+    final initEpTitle = (eps != null &&
+            widget.initialEpisodeIndex >= 0 &&
+            widget.initialEpisodeIndex < eps.length)
+        ? eps[widget.initialEpisodeIndex]['title']
+        : null;
+    final parsed = HistoryDisplayFormatter.extractSeriesAndEpisode(
+      rawTitle: widget.title,
+      explicitSeriesTitle: widget.seriesTitle,
+      episodeTitle: curEpTitle,
+      initialEpisodeTitle: initEpTitle,
+      ruleTitle: widget.ruleTitle,
+      episodeIndex: _currentEpIndex,
+      episodeCount: eps?.length ?? 0,
+    );
+    return (parsed.seriesTitle, parsed.episodeTitle);
+  }
+
+  String _resolveHistorySourceUrl() {
+    if (widget.episodes != null && _currentEpIndex >= 0 && _currentEpIndex < widget.episodes!.length) {
+      final epUrl = widget.episodes![_currentEpIndex]['url']?.trim() ?? '';
+      if (epUrl.isNotEmpty) return epUrl;
     }
-    final rTitle = widget.ruleTitle ?? '';
-    if (rTitle.isNotEmpty) {
-      if (effectiveSeries.toLowerCase() == rTitle.toLowerCase() &&
-          epTitle.isNotEmpty &&
-          epTitle.toLowerCase() != rTitle.toLowerCase()) {
-        effectiveSeries = epTitle;
-      } else if (effectiveSeries.startsWith('$rTitle · ')) {
-        effectiveSeries = effectiveSeries.substring('$rTitle · '.length).trim();
-      } else if (effectiveSeries.startsWith('$rTitle - ')) {
-        effectiveSeries = effectiveSeries.substring('$rTitle - '.length).trim();
-      }
-    }
-    return (effectiveSeries.isNotEmpty ? effectiveSeries : widget.title, epTitle);
+    final explicit = widget.sourceUrl?.trim() ?? '';
+    if (explicit.isNotEmpty) return explicit;
+    return needsHikerVideoResolution(widget.videoUrl) ? widget.videoUrl : '';
   }
 
   void _recordHistoryQuietly() {
@@ -267,14 +283,19 @@ extension _PlayerPlaybackPart on _PlayerPageState {
     if (target != null && target.inSeconds > 3 && _position.inSeconds < (target.inSeconds - 5)) {
       return;
     }
-    if (_position.inSeconds > 3 && widget.detailUrl != null) {
+    final hasIdentity = (widget.detailUrl != null && widget.detailUrl!.isNotEmpty) ||
+        _resolveHistorySourceUrl().isNotEmpty ||
+        widget.videoUrl.isNotEmpty;
+    if (_position.inSeconds > 3 && hasIdentity) {
       final (seriesTitle, epTitle) = _extractEffectiveSeriesAndEpisode();
       AppDatabase.instance.recordHistory(
         ruleTitle: widget.ruleTitle ?? '未知规则',
         seriesTitle: seriesTitle,
         episodeTitle: epTitle,
-        detailUrl: widget.detailUrl!,
+        detailUrl: widget.detailUrl ?? '',
         videoUrl: _currentTrack?.url ?? widget.videoUrl,
+        mediaType: 'video',
+        sourceUrl: _resolveHistorySourceUrl(),
         progress: _position.inSeconds,
         duration: _duration.inSeconds,
       );
@@ -283,18 +304,23 @@ extension _PlayerPlaybackPart on _PlayerPageState {
 
   void _saveDisposeProgressAndHandoff() {
     final resumeTarget = _pendingResumePosition ?? _initialResumeTarget;
+    final hasIdentity = (widget.detailUrl != null && widget.detailUrl!.isNotEmpty) ||
+        _resolveHistorySourceUrl().isNotEmpty ||
+        widget.videoUrl.isNotEmpty;
     final canSave = !_isResumePending &&
         _position.inSeconds > 5 &&
         (resumeTarget == null || _position.inSeconds >= (resumeTarget.inSeconds - 5)) &&
-        widget.detailUrl != null;
+        hasIdentity;
     if (!canSave) return;
     final (effectiveSeries, epTitle) = _extractEffectiveSeriesAndEpisode();
     AppDatabase.instance.recordHistory(
       ruleTitle: widget.ruleTitle ?? '未知规则',
       seriesTitle: effectiveSeries,
       episodeTitle: epTitle,
-      detailUrl: widget.detailUrl!,
+      detailUrl: widget.detailUrl ?? '',
       videoUrl: _currentTrack?.url ?? widget.videoUrl,
+      mediaType: 'video',
+      sourceUrl: _resolveHistorySourceUrl(),
       progress: _position.inSeconds,
       duration: _duration.inSeconds,
     );
@@ -307,5 +333,67 @@ extension _PlayerPlaybackPart on _PlayerPageState {
       videoUrl: _currentTrack?.url ?? widget.videoUrl,
       detailUrl: widget.detailUrl,
     );
+  }
+
+  void _registerPlayerAgentHandle() {
+    AgentMediaBridge.activeVideoMediaHandler = _handleVideoMediaCommand;
+    AgentContextRegistry.instance.register(AgentPageHandle(
+      token: 'player_active',
+      route: '/player',
+      ruleTitle: widget.ruleTitle,
+      seriesTitle: widget.title,
+      detailUrl: widget.detailUrl,
+      episodeIndex: _currentEpIndex,
+      episodeCount: widget.episodes?.length,
+      onBack: () async => !_handleBackAction(),
+      onPlayEpisode: (ep) async => _handleAgentPlayEpisode(ep),
+    ));
+  }
+
+  void _unregisterPlayerAgentHandle() {
+    if (identical(AgentMediaBridge.activeVideoMediaHandler, _handleVideoMediaCommand)) {
+      AgentMediaBridge.activeVideoMediaHandler = null;
+    }
+    AgentContextRegistry.instance.unregister('player_active');
+  }
+
+  bool _handleAgentPlayEpisode(String epQuery) {
+    final eps = widget.episodes;
+    if (eps == null || eps.isEmpty) return false;
+    final norm = AgentFuzzyMatcher.normalizeEpisode(epQuery);
+    int targetIdx = _currentEpIndex;
+    if (norm.isLatestOrLast) {
+      targetIdx = eps.length - 1;
+    } else if (norm.oneBasedIndex != null) {
+      targetIdx = norm.oneBasedIndex! - 1;
+    } else if (norm.relativeOffset != 0) {
+      targetIdx = _currentEpIndex + norm.relativeOffset;
+    }
+    if (targetIdx < 0 || targetIdx >= eps.length) return false;
+    _switchEpisode(targetIdx);
+    AgentContextRegistry.instance.updateMetadata('player_active', episodeIndex: targetIdx);
+    return true;
+  }
+
+  Future<bool> _handleVideoMediaCommand(String cmd, Map<String, dynamic> args) async {
+    if (!mounted) return false;
+    switch (cmd) {
+      case 'play':
+        await _player.play();
+        return true;
+      case 'pause':
+        await _player.pause();
+        return true;
+      case 'next':
+        return _handleAgentPlayEpisode('next');
+      case 'prev':
+        return _handleAgentPlayEpisode('prev');
+      case 'seekTo':
+        final posMs = (args['positionMs'] as num?)?.toInt() ?? 0;
+        _userSeek(Duration(milliseconds: posMs));
+        return true;
+      default:
+        return false;
+    }
   }
 }

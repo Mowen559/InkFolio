@@ -14,62 +14,48 @@ extension _HomePortalPart on _HomePageState {
       padding: const EdgeInsets.fromLTRB(16, 10, 16, 4),
       child: Row(
         children: [
-          TvFocusable(
-            onTap: _popFrame,
-            borderRadius: BorderRadius.circular(20),
-            scaleMultiplier: 1.08,
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
-              decoration: BoxDecoration(
-                color: isDark
-                    ? theme.colorScheme.surfaceContainerHigh.withOpacity(0.55)
-                    : theme.colorScheme.surfaceContainerLow,
-                borderRadius: BorderRadius.circular(20),
-                border: Border.all(color: theme.colorScheme.outlineVariant.withOpacity(0.35), width: 0.8),
-              ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
+          Semantics(
+            label: '返回上一级',
+            button: true,
+            child: TvFocusable(
+              onTap: _popFrame,
+              borderRadius: BorderRadius.circular(20),
+              scaleMultiplier: 1.08,
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+                decoration: BoxDecoration(
+                  color: isDark ? theme.colorScheme.surfaceContainerHigh.withOpacity(0.55) : theme.colorScheme.surfaceContainerLow,
+                  borderRadius: BorderRadius.circular(20),
+                  border: Border.all(color: theme.colorScheme.outlineVariant.withOpacity(0.35), width: 0.8),
+                ),
+                child: Row(mainAxisSize: MainAxisSize.min, children: [
                   Icon(Icons.arrow_back_ios_new_rounded, size: 15, color: theme.colorScheme.onSurface),
                   const SizedBox(width: 6),
-                  Text(
-                    '返回',
-                    style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: theme.colorScheme.onSurface),
-                  ),
-                ],
+                  Text('返回', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: theme.colorScheme.onSurface)),
+                ]),
               ),
             ),
           ),
           if (_pageStack.length > 2) ...[
             const SizedBox(width: 8),
-            TvFocusable(
-              onTap: () {
-                _mutateState(() {
-                  while (_pageStack.length > 1) {
-                    _pageStack.removeLast();
-                  }
-                  _isLoading = _pageStack.isNotEmpty ? _pageStack.last.isLoading : false;
-                  _errorMessage = _pageStack.isNotEmpty ? _pageStack.last.errorMessage : null;
-                });
-              },
-              borderRadius: BorderRadius.circular(20),
-              scaleMultiplier: 1.08,
-              child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
-                decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(20),
-                  border: Border.all(color: theme.colorScheme.outlineVariant.withOpacity(0.35), width: 0.8),
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
+            Semantics(
+              label: '回到首页',
+              button: true,
+              child: TvFocusable(
+                onTap: _popToRootFrame,
+                borderRadius: BorderRadius.circular(20),
+                scaleMultiplier: 1.08,
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(20),
+                    border: Border.all(color: theme.colorScheme.outlineVariant.withOpacity(0.35), width: 0.8),
+                  ),
+                  child: Row(mainAxisSize: MainAxisSize.min, children: [
                     Icon(Icons.home_outlined, size: 16, color: theme.colorScheme.onSurface),
                     const SizedBox(width: 4),
-                    Text(
-                      '主页',
-                      style: TextStyle(fontSize: 13, fontWeight: FontWeight.w500, color: theme.colorScheme.onSurface),
-                    ),
-                  ],
+                    Text('主页', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w500, color: theme.colorScheme.onSurface)),
+                  ]),
                 ),
               ),
             ),

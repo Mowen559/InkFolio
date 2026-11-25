@@ -178,9 +178,12 @@ class DetailEpisodeGrid extends StatelessWidget {
     final isHighlighted = HikerRichText.isHighlighted(epTitle);
     final isOpening = isOpeningMedia && openingEpisodeIndex == realIndex;
 
-    return TvFocusable(
-      key: ValueKey('hiker-detail-episode-$realIndex'),
-      onTap: isOpeningMedia ? null : () => onSelectEpisode(ep, realIndex),
+    return Semantics(
+      label: '播放$cleanTitle',
+      button: true,
+      child: TvFocusable(
+        key: ValueKey('hiker-detail-episode-$realIndex'),
+        onTap: isOpeningMedia ? null : () => onSelectEpisode(ep, realIndex),
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 180),
         alignment: Alignment.center,
@@ -231,6 +234,7 @@ class DetailEpisodeGrid extends StatelessWidget {
                   color: isHighlighted ? Colors.white : theme.colorScheme.primary,
                 ),
               ),
+      ),
       ),
     );
   }

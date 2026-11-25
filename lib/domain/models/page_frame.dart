@@ -25,6 +25,7 @@ class PageFrame {
   final String? inlineRule;
   final bool isLoading;
   final String? errorMessage;
+  final int varRevision;
 
   const PageFrame({
     required this.sessionId,
@@ -45,6 +46,7 @@ class PageFrame {
     this.inlineRule,
     this.isLoading = false,
     this.errorMessage,
+    this.varRevision = 0,
   });
 
   PageFrame copyWith({
@@ -67,6 +69,7 @@ class PageFrame {
     bool? isLoading,
     String? errorMessage,
     bool clearError = false,
+    int? varRevision,
   }) {
     return PageFrame(
       sessionId: sessionId ?? this.sessionId,
@@ -87,6 +90,7 @@ class PageFrame {
       inlineRule: inlineRule ?? this.inlineRule,
       isLoading: isLoading ?? this.isLoading,
       errorMessage: clearError ? null : (errorMessage ?? this.errorMessage),
+      varRevision: varRevision ?? this.varRevision,
     );
   }
 }

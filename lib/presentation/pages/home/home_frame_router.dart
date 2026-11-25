@@ -60,7 +60,7 @@ class HomeFrameRouter {
     final (effectiveUrl, effectiveInline) = _extractEffectiveUrlAndRule(targetUrl, inlineRule);
     final inheritedParams = pageStack.isNotEmpty ? pageStack.last.pageParams : null;
     final pageParams = HikerActionDispatcher.extractPageParams(item, effectiveUrl, inheritedParams);
-    final pageTitle = item.title.isNotEmpty ? item.title : path;
+    final pageTitle = HikerActionDispatcher.resolvePageTitle(item, path);
 
     final subpageFrame = PageFrame(
       sessionId: 'subpage_${DateTime.now().millisecondsSinceEpoch}',
@@ -109,7 +109,7 @@ class HomeFrameRouter {
       entry: 'detail',
       targetUrl: effectiveUrl,
       inlineRule: effectiveInline,
-      pageTitle: item.title,
+      pageTitle: HikerActionDispatcher.resolvePageTitle(item, effectiveUrl),
       parentItem: item,
       pageParams: pageParams,
       items: const [],

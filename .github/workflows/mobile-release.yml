@@ -1,41 +1,107 @@
-name: Build & Publish SeaCloud Multi-Platform Apps
+name: Build & Publish 墨海云笈 Multi-Platform Apps
 
 on:
   push:
     tags:
       - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag_name:
+        description: '发布标签名（留空则自动生成 dev-日期-短SHA）'
+        required: false
+        default: ''
+      publish_release:
+        description: '是否发布到 Mowen559/seacloud Releases（直接上传裸 APK，不打包成 zip）'
+        type: boolean
+        default: true
+      build_android:
+        description: '构建 Android 独立 APK（arm64-v8a / armeabi-v7a / universal）'
+        type: boolean
+        default: true
+      build_windows:
+        description: '构建 Windows 桌面端'
+        type: boolean
+        default: true
+      build_macos:
+        description: '构建 macOS 桌面端'
+        type: boolean
+        default: false
+      build_ios:
+        description: '构建 iOS 未签名 IPA'
+        type: boolean
+        default: false
+
+concurrency:
+  group: mohaiyunji-release-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
   # =========================================================================
-  # 0. 解析标签元数据（带 - 后缀如 v1.0.3-beta 自动标记为 Pre-release）
+  # 0. 解析标签与构建开关
   # =========================================================================
   prepare:
-    name: Resolve Tag Metadata
+    name: Resolve Release Metadata
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     outputs:
       tag: ${{ steps.meta.outputs.tag }}
       prerelease: ${{ steps.meta.outputs.prerelease }}
+      is_tag_push: ${{ steps.meta.outputs.is_tag_push }}
+      publish_release: ${{ steps.meta.outputs.publish_release }}
+      build_android: ${{ steps.meta.outputs.build_android }}
+      build_windows: ${{ steps.meta.outputs.build_windows }}
+      build_macos: ${{ steps.meta.outputs.build_macos }}
+      build_ios: ${{ steps.meta.outputs.build_ios }}
     steps:
-      - name: Resolve Tag & Prerelease Flag
+      - name: Resolve Tag & Flags
         id: meta
         shell: bash
         run: |
-          TAG="${GITHUB_REF_NAME}"
+          if [ "${GITHUB_EVENT_NAME}" = "workflow_dispatch" ]; then
+            RAW_TAG="${{ github.event.inputs.tag_name }}"
+            if [ -n "$RAW_TAG" ]; then
+              TAG="$RAW_TAG"
+            else
+              TAG="v0.0.0-dev-$(date -u '+%Y%m%d')-${GITHUB_SHA::7}"
+            fi
+            IS_TAG="false"
+            PUB="${{ github.event.inputs.publish_release }}"
+            B_AND="${{ github.event.inputs.build_android }}"
+            B_WIN="${{ github.event.inputs.build_windows }}"
+            B_MAC="${{ github.event.inputs.build_macos }}"
+            B_IOS="${{ github.event.inputs.build_ios }}"
+          else
+            TAG="${GITHUB_REF_NAME}"
+            IS_TAG="true"
+            PUB="true"
+            B_AND="true"
+            B_WIN="true"
+            B_MAC="true"
+            B_IOS="true"
+          fi
           IS_PRE="false"
           if [[ "$TAG" == *-* ]]; then
             IS_PRE="true"
           fi
           echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
           echo "prerelease=${IS_PRE}" >> "$GITHUB_OUTPUT"
-          echo "Tag=${TAG}, Prerelease=${IS_PRE}"
+          echo "is_tag_push=${IS_TAG}" >> "$GITHUB_OUTPUT"
+          echo "publish_release=${PUB}" >> "$GITHUB_OUTPUT"
+          echo "build_android=${B_AND}" >> "$GITHUB_OUTPUT"
+          echo "build_windows=${B_WIN}" >> "$GITHUB_OUTPUT"
+          echo "build_macos=${B_MAC}" >> "$GITHUB_OUTPUT"
+          echo "build_ios=${B_IOS}" >> "$GITHUB_OUTPUT"
+          echo "Tag=${TAG}, Prerelease=${IS_PRE}, Publish=${PUB}"
 
   # =========================================================================
-  # 1. Android 端自动化编译 (兼容版 armeabi-v7a + 高版本 arm64-v8a + 通用包)
+  # 1. Android 端稳定编译（正式统一签名 + 独立裸 APK，严禁打包为压缩包）
   # =========================================================================
   build-android:
-    name: Build Android APKs (Compat & High-Arch)
+    name: Build Android APKs (墨海云笈)
     needs: [prepare]
+    if: ${{ needs.prepare.outputs.build_android == 'true' }}
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     steps:
       - name: Checkout Code
         uses: actions/checkout@v4
@@ -46,6 +112,11 @@ jobs:
           distribution: 'temurin'
           java-version: '17'
 
+      - name: Setup Gradle Cache
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-home-cache-cleanup: true
+
       - name: Setup Flutter SDK
         uses: subosito/flutter-action@v2
         with:
@@ -53,8 +124,14 @@ jobs:
           channel: 'stable'
           cache: true
 
-      - name: Install Dependencies
-        run: flutter pub get
+      - name: Install Dependencies (with Retry)
+        shell: bash
+        run: |
+          for i in 1 2 3; do
+            flutter pub get && break
+            echo "flutter pub get 失败，第 $i 次重试..."
+            sleep 5
+          done
 
       - name: Prepare serious_python Android Site-Packages Dir
         shell: bash
@@ -64,37 +141,97 @@ jobs:
                    "${GITHUB_WORKSPACE}/.ci-python-site-packages/x86_64"
           echo "SERIOUS_PYTHON_SITE_PACKAGES=${GITHUB_WORKSPACE}/.ci-python-site-packages" >> "$GITHUB_ENV"
 
+      - name: Decode & Enforce Unified Release Keystore
+        shell: bash
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PWD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PWD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ -z "$KEYSTORE_B64" ] || [ -z "$KEYSTORE_PWD" ] || [ -z "$KEY_ALIAS" ] || [ -z "$KEY_PWD" ]; then
+            echo "::error::缺少 Android 正式签名密钥 Secrets！为确保 GitHub 打包与本地电脑签名永久对齐，请在仓库 Secrets 配置 ANDROID_KEYSTORE_BASE64、ANDROID_KEYSTORE_PASSWORD、ANDROID_KEY_ALIAS、ANDROID_KEY_PASSWORD。"
+            exit 1
+          fi
+          KEYSTORE_PATH="${RUNNER_TEMP}/mohaiyunji-release.jks"
+          printf '%s' "$KEYSTORE_B64" | tr -d '\r\n ' | base64 --decode > "$KEYSTORE_PATH"
+          if [ ! -s "$KEYSTORE_PATH" ]; then
+            echo "::error::ANDROID_KEYSTORE_BASE64 解码为空，请检查 Secret 内容"
+            exit 1
+          fi
+          echo "ANDROID_KEYSTORE_PATH=${KEYSTORE_PATH}" >> "$GITHUB_ENV"
+          echo "ANDROID_KEYSTORE_PASSWORD=${KEYSTORE_PWD}" >> "$GITHUB_ENV"
+          echo "ANDROID_KEY_ALIAS=${KEY_ALIAS}" >> "$GITHUB_ENV"
+          echo "ANDROID_KEY_PASSWORD=${KEY_PWD}" >> "$GITHUB_ENV"
+          echo "REQUIRE_RELEASE_SIGNING=true" >> "$GITHUB_ENV"
+          echo "✅ 已加载正式 Release 签名密钥，已开启 REQUIRE_RELEASE_SIGNING=true 强校验"
+
       - name: Build Split ABI APKs (Release)
         run: flutter build apk --split-per-abi --target-platform android-arm,android-arm64 --release
 
       - name: Build Universal APK (Release)
         run: flutter build apk --release
 
-      - name: Package & Rename Android APKs
+      - name: Verify APK Signature & Rename Direct APKs
         shell: bash
         run: |
           TAG="${{ needs.prepare.outputs.tag }}"
-          mkdir -p dist-android
-          cp build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk "dist-android/seacloud-android-compat-armeabi-v7a-${TAG}.apk"
-          cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk "dist-android/seacloud-android-arm64-${TAG}.apk"
-          cp build/app/outputs/flutter-apk/app-release.apk "dist-android/seacloud-android-universal-${TAG}.apk"
-          ls -lh dist-android
+          mkdir -p dist-android-arm64 dist-android-armv7 dist-android-universal dist-android-meta
+          cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk "dist-android-arm64/MoHaiYunJi-Android-arm64-v8a-${TAG}.apk"
+          cp build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk "dist-android-armv7/MoHaiYunJi-Android-armeabi-v7a-${TAG}.apk"
+          cp build/app/outputs/flutter-apk/app-release.apk "dist-android-universal/MoHaiYunJi-Android-universal-${TAG}.apk"
 
-      - name: Upload Android Artifacts
+          APKSIGNER=$(find "${ANDROID_HOME:-/usr/local/lib/android/sdk}/build-tools" -name "apksigner" 2>/dev/null | sort -V | tail -n 1)
+          if [ -n "$APKSIGNER" ]; then
+            "$APKSIGNER" verify --print-certs "dist-android-arm64/MoHaiYunJi-Android-arm64-v8a-${TAG}.apk" | tee dist-android-meta/android-signing-info.txt
+            "$APKSIGNER" verify "dist-android-armv7/MoHaiYunJi-Android-armeabi-v7a-${TAG}.apk"
+            "$APKSIGNER" verify "dist-android-universal/MoHaiYunJi-Android-universal-${TAG}.apk"
+            SHA256_CERT=$(grep -i "certificate SHA-256 digest" dist-android-meta/android-signing-info.txt | head -n 1 | awk -F': ' '{print $2}')
+            echo "${SHA256_CERT}" > dist-android-meta/android-signing-sha256.txt
+            echo "✅ 签名校验通过，证书 SHA-256: ${SHA256_CERT}"
+          fi
+          ls -lh dist-android-arm64 dist-android-armv7 dist-android-universal
+
+      - name: Upload Android arm64-v8a APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: seacloud-android
-          path: dist-android/*.apk
+          name: MoHaiYunJi-Android-arm64-v8a
+          path: dist-android-arm64/*.apk
+          compression-level: 0
           if-no-files-found: error
 
+      - name: Upload Android armeabi-v7a APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: MoHaiYunJi-Android-armeabi-v7a
+          path: dist-android-armv7/*.apk
+          compression-level: 0
+          if-no-files-found: error
+
+      - name: Upload Android Universal APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: MoHaiYunJi-Android-universal
+          path: dist-android-universal/*.apk
+          compression-level: 0
+          if-no-files-found: error
+
+      - name: Upload Android Signing Metadata
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-signing-meta
+          path: dist-android-meta/android-signing-sha256.txt
+          if-no-files-found: ignore
+
   # =========================================================================
-  # 2. iOS 端自动化编译 (可通过仓库 Variable DISABLE_IOS=true 临时跳过)
+  # 2. iOS 端自动化编译 (可通过仓库 Variable DISABLE_IOS=true 跳过)
   # =========================================================================
   build-ios:
-    name: Build iOS IPA
+    name: Build iOS IPA (墨海云笈)
     needs: [prepare]
-    if: ${{ vars.DISABLE_IOS != 'true' }}
+    if: ${{ needs.prepare.outputs.build_ios == 'true' && vars.DISABLE_IOS != 'true' }}
     runs-on: macos-latest
+    timeout-minutes: 45
     steps:
       - name: Checkout Code
         uses: actions/checkout@v4
@@ -113,7 +250,7 @@ jobs:
           mkdir -p "${SERIOUS_PYTHON_SITE_PACKAGES}/iphoneos.arm64" \
                    "${SERIOUS_PYTHON_SITE_PACKAGES}/iphonesimulator.arm64" \
                    "${SERIOUS_PYTHON_SITE_PACKAGES}/iphonesimulator.x86_64"
-          flutter pub get
+          for i in 1 2 3; do flutter pub get && break; sleep 5; done
           flutter build ios --config-only --no-codesign
           cd ios && pod install && cd ..
 
@@ -134,24 +271,25 @@ jobs:
           TAG="${{ needs.prepare.outputs.tag }}"
           mkdir -p build/ios/iphoneos/Payload dist-ios
           cp -r build/ios_derived/Build/Products/Release-iphoneos/Runner.app build/ios/iphoneos/Payload/
-          (cd build/ios/iphoneos && zip -r -9 "${GITHUB_WORKSPACE}/dist-ios/seacloud-ios-unsigned-${TAG}.ipa" Payload)
+          (cd build/ios/iphoneos && zip -r -9 "${GITHUB_WORKSPACE}/dist-ios/MoHaiYunJi-iOS-unsigned-${TAG}.ipa" Payload)
           ls -lh dist-ios
 
       - name: Upload iOS Artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: seacloud-ios
+          name: MoHaiYunJi-iOS
           path: dist-ios/*.ipa
           if-no-files-found: error
 
   # =========================================================================
-  # 3. macOS 桌面端自动化编译 (可通过仓库 Variable DISABLE_MACOS=true 临时跳过)
+  # 3. macOS 桌面端自动化编译 (可通过仓库 Variable DISABLE_MACOS=true 跳过)
   # =========================================================================
   build-macos:
-    name: Build macOS Desktop
+    name: Build macOS Desktop (墨海云笈)
     needs: [prepare]
-    if: ${{ vars.DISABLE_MACOS != 'true' }}
+    if: ${{ needs.prepare.outputs.build_macos == 'true' && vars.DISABLE_MACOS != 'true' }}
     runs-on: macos-latest
+    timeout-minutes: 45
     steps:
       - name: Checkout Code
         uses: actions/checkout@v4
@@ -164,7 +302,7 @@ jobs:
           cache: true
 
       - name: Install Dependencies
-        run: flutter pub get
+        run: for i in 1 2 3; do flutter pub get && break; sleep 5; done
 
       - name: Build macOS Application (Release)
         run: flutter build macos --release
@@ -178,13 +316,13 @@ jobs:
             echo "::error::未找到编译生成的 .app 产物"
             exit 1
           fi
-          ditto -c -k --sequesterRsrc --keepParent "$APP_PATH" "dist-macos/seacloud-macos-${TAG}.zip"
+          ditto -c -k --sequesterRsrc --keepParent "$APP_PATH" "dist-macos/MoHaiYunJi-macOS-${TAG}.zip"
           ls -lh dist-macos
 
       - name: Upload macOS Artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: seacloud-macos
+          name: MoHaiYunJi-macOS
           path: dist-macos/*.zip
           if-no-files-found: error
 
@@ -192,9 +330,11 @@ jobs:
   # 4. Windows PC 端自动化编译
   # =========================================================================
   build-windows:
-    name: Build Windows Desktop
+    name: Build Windows Desktop (墨海云笈)
     needs: [prepare]
+    if: ${{ needs.prepare.outputs.build_windows == 'true' }}
     runs-on: windows-2022
+    timeout-minutes: 45
     steps:
       - name: Checkout Code
         uses: actions/checkout@v4
@@ -207,7 +347,14 @@ jobs:
           cache: true
 
       - name: Install Dependencies
-        run: flutter pub get
+        shell: pwsh
+        run: |
+          for ($i = 1; $i -le 3; $i++) {
+            flutter pub get
+            if ($LASTEXITCODE -eq 0) { break }
+            Start-Sleep -Seconds 5
+          }
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Build Windows Application (Release)
         run: flutter build windows --release
@@ -217,23 +364,24 @@ jobs:
         run: |
           $tag = "${{ needs.prepare.outputs.tag }}"
           New-Item -ItemType Directory -Force -Path dist-windows | Out-Null
-          Compress-Archive -Path "build\windows\x64\runner\Release\*" -DestinationPath "dist-windows\seacloud-windows-x64-$tag.zip" -Force
+          Compress-Archive -Path "build\windows\x64\runner\Release\*" -DestinationPath "dist-windows\MoHaiYunJi-Windows-x64-$tag.zip" -Force
 
       - name: Upload Windows Artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: seacloud-windows
+          name: MoHaiYunJi-Windows
           path: dist-windows/*.zip
           if-no-files-found: error
 
   # =========================================================================
-  # 5. 鸿蒙 OHOS 端自动化编译 (开关：在仓库 Variables 设置 ENABLE_OHOS=true 开启)
+  # 5. 鸿蒙 OHOS 端自动化编译 (开关：仓库 Variables 设置 ENABLE_OHOS=true)
   # =========================================================================
   build-ohos:
     name: Build HarmonyOS (OHOS)
     needs: [prepare]
     if: ${{ vars.ENABLE_OHOS == 'true' }}
     runs-on: ${{ vars.OHOS_RUNNER_LABEL || 'self-hosted' }}
+    timeout-minutes: 45
     steps:
       - name: Checkout Code
         uses: actions/checkout@v4
@@ -258,36 +406,38 @@ jobs:
           mkdir -p dist-ohos
           HAP_FILE=$(find ohos -type f -name "*.hap" | head -n 1)
           if [ -n "$HAP_FILE" ]; then
-            cp "$HAP_FILE" "dist-ohos/seacloud-ohos-${TAG}.hap"
+            cp "$HAP_FILE" "dist-ohos/MoHaiYunJi-OHOS-${TAG}.hap"
           fi
           APP_FILE=$(find ohos -type f -name "*.app" | head -n 1)
           if [ -n "$APP_FILE" ]; then
-            cp "$APP_FILE" "dist-ohos/seacloud-ohos-${TAG}.app"
+            cp "$APP_FILE" "dist-ohos/MoHaiYunJi-OHOS-${TAG}.app"
           fi
           ls -lh dist-ohos
 
       - name: Upload OHOS Artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: seacloud-ohos
+          name: MoHaiYunJi-OHOS
           path: dist-ohos/*
           if-no-files-found: error
 
   # =========================================================================
-  # 6. 汇总并跨仓库发布到 Mowen559/seacloud Releases
+  # 6. 汇总并跨仓库发布到 Mowen559/seacloud Releases（Android 直接发布裸 APK）
   # =========================================================================
   publish:
-    name: Publish to Mowen559/seacloud
+    name: Publish 墨海云笈 to Mowen559/seacloud
     needs: [prepare, build-android, build-ios, build-windows, build-macos, build-ohos]
     if: >-
       always() &&
       needs.prepare.result == 'success' &&
-      needs.build-android.result == 'success' &&
-      needs.build-windows.result == 'success' &&
-      (needs.build-macos.result == 'success' || needs.build-macos.result == 'skipped') &&
-      (needs.build-ios.result == 'success' || needs.build-ios.result == 'skipped') &&
-      (needs.build-ohos.result == 'success' || needs.build-ohos.result == 'skipped')
+      needs.prepare.outputs.publish_release == 'true' &&
+      (needs.build-android.result == 'success' ||
+       needs.build-windows.result == 'success' ||
+       needs.build-macos.result == 'success' ||
+       needs.build-ios.result == 'success' ||
+       needs.build-ohos.result == 'success')
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - name: Checkout Source History
         uses: actions/checkout@v4
@@ -316,18 +466,33 @@ jobs:
           PREV_TAG=$(git describe --tags --abbrev=0 HEAD^ 2>/dev/null || true)
           TAG_NOTES=$(git tag -l --format='%(contents)' "$TAG" 2>/dev/null || true)
           SRC_BRANCHES=$(git branch -r --contains "$GITHUB_SHA" 2>/dev/null | sed 's|^[ *]*origin/||' | paste -sd ', ' - || true)
+          SIGN_SHA256=""
+          if [ -f release-assets/android-signing-sha256.txt ]; then
+            SIGN_SHA256=$(cat release-assets/android-signing-sha256.txt | tr -d '\r\n ')
+            rm -f release-assets/android-signing-sha256.txt
+          fi
 
           {
-            echo "## SeaCloud ${TAG}"
+            echo "## 墨海云笈 ${TAG}"
             echo ""
-            echo "SeaCloud 是基于统一架构的中立低代码规则执行容器与跨平台应用测试平台。"
+            echo "墨海云笈是基于统一架构的中立低代码规则执行容器与跨平台应用测试平台。"
             echo ""
+            echo "- **应用安装名**：墨海云笈"
             echo "- **源码仓库**：\`${{ github.repository }}\`"
             echo "- **触发标签**：\`${TAG}\` (\`${SHORT_SHA}\`)"
             if [ -n "$SRC_BRANCHES" ]; then
               echo "- **所属分支**：\`${SRC_BRANCHES}\`"
             fi
+            if [ -n "$SIGN_SHA256" ]; then
+              echo "- **Android 正式签名证书 SHA-256**：\`${SIGN_SHA256}\`"
+            fi
             echo "- **构建时间 (UTC)**：$(date -u '+%Y-%m-%d %H:%M:%S')"
+            echo ""
+
+            echo "### 📱 Android 选包说明（直接下载独立 APK，无需解压）"
+            echo "- **现代主流手机（推荐）**：\`MoHaiYunJi-Android-arm64-v8a-${TAG}.apk\`"
+            echo "- **老旧 32 位手机 / 机顶盒**：\`MoHaiYunJi-Android-armeabi-v7a-${TAG}.apk\`"
+            echo "- **不确定架构通用包**：\`MoHaiYunJi-Android-universal-${TAG}.apk\`"
             echo ""
 
             if [ -n "$TAG_NOTES" ]; then
@@ -359,13 +524,13 @@ jobs:
 
           cat release-body.md
 
-      - name: Create Release in seacloud
+      - name: Create Release in seacloud (Direct Raw APKs)
         uses: softprops/action-gh-release@v2
         with:
           repository: Mowen559/seacloud
           token: ${{ secrets.SEACLOUD_RELEASE_TOKEN }}
           tag_name: ${{ needs.prepare.outputs.tag }}
-          name: "SeaCloud ${{ needs.prepare.outputs.tag }}"
+          name: "墨海云笈 ${{ needs.prepare.outputs.tag }}"
           body_path: release-body.md
           prerelease: ${{ needs.prepare.outputs.prerelease == 'true' }}
           fail_on_unmatched_files: true

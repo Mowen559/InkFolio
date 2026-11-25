@@ -1,4 +1,4 @@
-name: Build iOS IPA (Manual Debug Only)
+name: Build 墨海云笈 iOS IPA (Manual)
 
 on:
   workflow_dispatch:
@@ -6,12 +6,13 @@ on:
       flutter_version:
         description: 'Flutter SDK Version'
         required: false
-        default: '3.24.5'
+        default: '3.29.3'
 
 jobs:
   build-ios:
     name: Build iOS IPA (Unsigned)
     runs-on: macos-latest
+    timeout-minutes: 45
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v4
@@ -19,14 +20,20 @@ jobs:
       - name: Setup Flutter SDK
         uses: subosito/flutter-action@v2
         with:
-          flutter-version: ${{ github.event.inputs.flutter_version || '3.24.5' }}
+          flutter-version: ${{ github.event.inputs.flutter_version || '3.29.3' }}
           channel: 'stable'
           cache: true
 
       - name: Install Dependencies
+        env:
+          SERIOUS_PYTHON_SITE_PACKAGES: ${{ github.workspace }}/.ci-python-site-packages
         run: |
-          flutter pub get
+          mkdir -p "${SERIOUS_PYTHON_SITE_PACKAGES}/iphoneos.arm64" \
+                   "${SERIOUS_PYTHON_SITE_PACKAGES}/iphonesimulator.arm64" \
+                   "${SERIOUS_PYTHON_SITE_PACKAGES}/iphonesimulator.x86_64"
+          for i in 1 2 3; do flutter pub get && break; sleep 5; done
           flutter build ios --config-only --no-codesign
+          cd ios && pod install && cd ..
 
       - name: Build iOS App (Release, No Codesign)
         run: flutter build ios --release --no-codesign
@@ -36,13 +43,13 @@ jobs:
           cd build/ios/iphoneos
           mkdir -p Payload
           cp -r Runner.app Payload/
-          zip -r -9 DeepCloud-iOS-unsigned.ipa Payload
+          zip -r -9 MoHaiYunJi-iOS-unsigned.ipa Payload
           cd ../../..
 
       - name: Upload iOS IPA Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: DeepCloud-iOS-unsigned-ipa
-          path: build/ios/iphoneos/DeepCloud-iOS-unsigned.ipa
+          name: MoHaiYunJi-iOS-unsigned-ipa
+          path: build/ios/iphoneos/MoHaiYunJi-iOS-unsigned.ipa
           retention-days: 14
           if-no-files-found: error

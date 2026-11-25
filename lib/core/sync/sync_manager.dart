@@ -55,7 +55,7 @@ class SyncManager extends ChangeNotifier {
     }
   }
 
-  /// 保存 WebDAV 配置（已登录且 syncToCloud=true 时同步加密托管至云端，并异步将本地历史同步到 WebDAV）
+  /// 保存 WebDAV 配置（已登录且 syncToCloud=true 时同步加密托管至云端，不触发盲目并发上传）
   Future<void> saveWebDavConfig(WebDavConfig config, {bool syncToCloud = true}) async {
     _webDavConfig = config;
     await AppDatabase.instance.putVar('sys_webdav_config', jsonEncode(config.toMap()));
@@ -64,8 +64,18 @@ class SyncManager extends ChangeNotifier {
     final auth = CloudAuthService.instance;
     if (syncToCloud && auth.isLoggedIn && auth.token != null && config.url.isNotEmpty) {
       unawaited(_pushWebDavConfigToCloud(config));
-      unawaited(pushToWebDav());
     }
+  }
+
+  /// 清除本机 WebDAV 凭据与同步游标（退出云端登录时调用，不删本地规则与历史）
+  Future<void> clearLocalWebDavConfig() async {
+    _pushDebounceTimer?.cancel();
+    _pushDebounceTimer = null;
+    _webDavConfig = const WebDavConfig();
+    _lastSyncResult = null;
+    await AppDatabase.instance.putVar('sys_webdav_config', '');
+    await AppDatabase.instance.putVar('sys_last_sync_timestamp', '');
+    notifyListeners();
   }
 
   Future<void> _pushWebDavConfigToCloud(WebDavConfig config) async {

@@ -275,18 +275,22 @@ class SandboxUiActionsScript {
       })();
 
       global.startProxyServer = function(proxyRule) { return "http://127.0.0.1:18000/proxy"; };
-      global.downloadFile = function(url, path, headers) { return ''; };
-      global.getPath = function(path) {
-        var p = String(path || '');
-        if (!p) return '';
-        if (p.indexOf('hiker://files/') === 0 || p.indexOf('file://') !== 0) {
-          try {
-            var resolved = sendMessage('__native_getPath', p);
-            if (typeof resolved === 'string' && resolved.length > 0) return resolved;
-          } catch (_) {}
-        }
-        return p;
-      };
+      if (typeof global.downloadFile !== 'function') {
+        global.downloadFile = function(url, path, headers) { return ''; };
+      }
+      if (typeof global.getPath !== 'function') {
+        global.getPath = function(path) {
+          var p = String(path || '');
+          if (!p) return '';
+          if (p.indexOf('hiker://files/') === 0 || p.indexOf('file://') !== 0) {
+            try {
+              var resolved = sendMessage('__native_getPath', p);
+              if (typeof resolved === 'string' && resolved.length > 0) return resolved;
+            } catch (_) {}
+          }
+          return p;
+        };
+      }
 
       function showLoading(text) { sendMessage('__native_showLoading', String(text || '正在加载...')); }
       function hideLoading() { sendMessage('__native_hideLoading', ''); }

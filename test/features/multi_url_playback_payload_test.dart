@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:deepcloud_mobile/core/router/action_media_parser.dart';
 import 'package:deepcloud_mobile/core/router/hiker_action.dart';
 import 'package:deepcloud_mobile/core/router/hiker_action_parser.dart';
 
@@ -68,6 +69,41 @@ void main() {
 
       expect(entries[1].label, equals('标清'));
       expect(entries[1].url, equals('https://cdn.example.com/sd.m3u8'));
+    });
+
+    test('4. 带 #isMusic=true# 等海阔修饰符后缀的 JSON 音频载荷绝不误判为 JS eval', () {
+      const musicPayload =
+          '{"urls":["https://stream.example.com/track?vkey=abc#frag"],"lyric":"hiker://files/cache/wdlrc_1.lrc"}#isMusic=true#';
+
+      // 不应识别为 JS 脚本（避免传入 QuickJS eval 抛出 expecting ";"）
+      expect(HikerActionParser.parseScriptAction(musicPayload), isNull);
+
+      // 外层 #isMusic=true# 即使链接无扩展名、preferAudio=false 也必须识别为音频
+      final nav = HikerActionParser.parseNavigation(musicPayload, preferAudio: false);
+      expect(nav.kind, equals(HikerNavKind.audio));
+
+      // ActionMediaParser 与 PlaybackPayloadParser 均可无损解包 URL 与 lyric（同一模型实例）
+      final entries = HikerActionParser.parsePlaybackPayload(musicPayload);
+      expect(entries.length, equals(1));
+      expect(entries.first.url, equals('https://stream.example.com/track?vkey=abc#frag'));
+      expect(entries.first.lyric, equals('hiker://files/cache/wdlrc_1.lrc'));
+      final mediaEntries = ActionMediaParser.parsePlaybackPayload(musicPayload);
+      expect(mediaEntries.single.url, equals(entries.single.url));
+      expect(mediaEntries.single.lyric, equals(entries.single.lyric));
+      expect(ActionMediaParser.parseMediaNavigation(musicPayload)?.kind, equals(HikerNavKind.audio));
+
+      // 带前置 #noLoading# 及后置 ;{Referer} 的 JSON 视频载荷也应正确识别与合并请求头
+      const videoWithModifiers =
+          '#noLoading#{"urls":["https://cdn.example.com/v.m3u8"]};{Referer@https://ref.example.com/}#isVideo=true#';
+      expect(HikerActionParser.parseScriptAction(videoWithModifiers), isNull);
+      expect(HikerActionParser.parseNavigation(videoWithModifiers).kind, equals(HikerNavKind.video));
+      final vEntries = HikerActionParser.parsePlaybackPayload(videoWithModifiers);
+      expect(vEntries.single.url, equals('https://cdn.example.com/v.m3u8'));
+      expect(vEntries.single.headers['Referer'], equals('https://ref.example.com/'));
+
+      // 合法 JS 代码块后缀仍应保留为 eval，不被误当作 JSON
+      final jsCode = HikerActionParser.parseScriptAction('{ "a": 1 }; alert(1)');
+      expect(jsCode, isNotNull);
     });
   });
 }

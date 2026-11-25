@@ -53,6 +53,10 @@ class HikerActionParser {
       PlaybackPayloadParser.extractUrlAndHeaders(rawUrl,
           initialHeaders: initialHeaders);
 
+  /// 判断 URL 是否以标准 URI Scheme 开头
+  static bool isUriScheme(String rawUrl) =>
+      ActionPipelineSplitter.isUriScheme(rawUrl);
+
   /// 判断 URL 是否为含有 input 变量的直接 JS 拼接表达式
   static bool isDirectInputJsUrl(String rawUrl) =>
       ActionPipelineSplitter.isDirectInputJsUrl(rawUrl);

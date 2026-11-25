@@ -4,6 +4,7 @@ part of '../player_page.dart';
 extension _PlayerControlsPart on _PlayerPageState {
   bool get _isFocusOnTopBar =>
       _topBackFocusNode.hasFocus ||
+      _qualityFocusNode.hasFocus ||
       _topPipFocusNode.hasFocus ||
       _topCastFocusNode.hasFocus ||
       _danmakuFocusNode.hasFocus ||
@@ -66,7 +67,7 @@ extension _PlayerControlsPart on _PlayerPageState {
   }
 
   void _focusTopBarRightOrFallback({bool fallbackToBack = false}) {
-    for (final node in [_topPipFocusNode, _topCastFocusNode, _danmakuFocusNode]) {
+    for (final node in [_qualityFocusNode, _topPipFocusNode, _topCastFocusNode, _danmakuFocusNode]) {
       if (node.canRequestFocus) {
         node.requestFocus();
         return;
@@ -92,6 +93,7 @@ extension _PlayerControlsPart on _PlayerPageState {
     if (key == LogicalKeyboardKey.arrowRight || key == LogicalKeyboardKey.arrowLeft) {
       final nodes = <FocusNode>[
         _topBackFocusNode,
+        if (_qualityFocusNode.canRequestFocus) _qualityFocusNode,
         if (_topPipFocusNode.canRequestFocus) _topPipFocusNode,
         if (_topCastFocusNode.canRequestFocus) _topCastFocusNode,
         _danmakuFocusNode,

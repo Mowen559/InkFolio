@@ -1,7 +1,54 @@
+import java.util.Properties
+
 plugins {
     id "com.android.application"
     id "kotlin-android"
     id "dev.flutter.flutter-gradle-plugin"
+}
+
+def keystoreProperties = new Properties()
+def keystorePropertiesFile = rootProject.file('key.properties')
+if (keystorePropertiesFile.exists()) {
+    keystorePropertiesFile.withInputStream { stream ->
+        keystoreProperties.load(stream)
+    }
+}
+
+def envOrProp = { String envName, String propName ->
+    def envVal = System.getenv(envName)
+    if (envVal != null && !envVal.trim().isEmpty()) {
+        return envVal.trim()
+    }
+    def propVal = keystoreProperties.getProperty(propName)
+    return (propVal != null && !propVal.trim().isEmpty()) ? propVal.trim() : null
+}
+
+def releaseStoreFilePath = envOrProp('ANDROID_KEYSTORE_PATH', 'storeFile')
+def releaseStorePassword = envOrProp('ANDROID_KEYSTORE_PASSWORD', 'storePassword')
+def releaseKeyAlias = envOrProp('ANDROID_KEY_ALIAS', 'keyAlias')
+def releaseKeyPassword = envOrProp('ANDROID_KEY_PASSWORD', 'keyPassword')
+
+File resolvedReleaseStoreFile = null
+if (releaseStoreFilePath != null) {
+    def candidate = new File(releaseStoreFilePath)
+    resolvedReleaseStoreFile = candidate.isAbsolute()
+            ? candidate
+            : rootProject.file(releaseStoreFilePath)
+}
+
+def hasReleaseSigning = resolvedReleaseStoreFile != null &&
+        resolvedReleaseStoreFile.exists() &&
+        releaseStorePassword != null &&
+        releaseKeyAlias != null &&
+        releaseKeyPassword != null
+
+def requireReleaseSigning = 'true'.equalsIgnoreCase(System.getenv('REQUIRE_RELEASE_SIGNING') ?: '')
+if (requireReleaseSigning && !hasReleaseSigning) {
+    throw new GradleException(
+        "缺少 Android Release 正式签名配置！请在 GitHub Secrets 配置 " +
+        "ANDROID_KEYSTORE_BASE64 / ANDROID_KEYSTORE_PASSWORD / ANDROID_KEY_ALIAS / ANDROID_KEY_PASSWORD，" +
+        "或在本地配置 android/key.properties。"
+    )
 }
 
 android {
@@ -32,9 +79,26 @@ android {
         }
     }
 
+    signingConfigs {
+        if (hasReleaseSigning) {
+            release {
+                storeFile = resolvedReleaseStoreFile
+                storePassword = releaseStorePassword
+                keyAlias = releaseKeyAlias
+                keyPassword = releaseKeyPassword
+            }
+        }
+    }
+
     buildTypes {
         release {
-            signingConfig = signingConfigs.debug
+            def forceDebugSigning = 'true'.equalsIgnoreCase(System.getenv('USE_DEBUG_SIGNING') ?: '') && !requireReleaseSigning
+            if (hasReleaseSigning && !forceDebugSigning) {
+                signingConfig = signingConfigs.release
+            } else {
+                logger.warn("[MoHaiYunJi] 当前使用本地 debug 签名（仅限过渡测试/备份期，GitHub 正式发布强制使用正式签名）")
+                signingConfig = signingConfigs.debug
+            }
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
         }
     }

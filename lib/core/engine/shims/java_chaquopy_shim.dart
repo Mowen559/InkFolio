@@ -49,22 +49,34 @@ class HikerJavaChaquopyShim {
       };
 
       global.java = global.java || {};
+      global.Packages.java = global.java;
       global.java.io = global.java.io || {};
       global.java.io.File = function(pathStr, subName) {
         var full = pathStr || '';
         if (subName) {
           full = String(full).replace(/[\/\\]+$/, '') + '/' + subName;
         }
-        full = String(full).replace(/^\/([a-zA-Z]:)/, '$1');
+        full = String(full).replace(/^\/([a-zA-Z]:)/, '$1').replace(/\\/g, '/');
         try { full = decodeURIComponent(full); } catch (_) {}
         this.path = full;
+        var _queryStat = function() {
+          if (typeof global.sendMessage === 'function') {
+            try {
+              var raw = global.sendMessage('__native_fileStat', full);
+              var st = typeof raw === 'string' ? JSON.parse(raw) : raw;
+              if (st && typeof st === 'object') return st;
+            } catch (_) {}
+          }
+          var ex = Boolean(global.fileExist(full));
+          return { exists: ex, isDirectory: ex, isFile: ex, size: 0, mtime: 0 };
+        };
         this.exists = function() {
           if (/[\/\\]chaquopy[\/\\]/i.test(full) || /[\/\\]chaquopy$/i.test(full)) {
             if (/chaquopy\.apk$|classes\.dex$|arm64-v8a$|libs_py$|chaquopy_rt\.jar$/i.test(full)) {
               return true;
             }
           }
-          return Boolean(global.fileExist(full));
+          return Boolean(_queryStat().exists);
         };
         this.getName = function() {
           var p = String(full).replace(/[\/\\]+$/, '');
@@ -81,19 +93,19 @@ class HikerJavaChaquopyShim {
           if (/arm64-v8a$|libs_py$|chaquopy$/i.test(full)) {
             return true;
           }
-          return Boolean(global.fileExist(full));
+          return Boolean(_queryStat().isDirectory);
         };
         this.isFile = function() {
           if (/chaquopy\.apk$|classes\.dex$|chaquopy_rt\.jar$/i.test(full)) {
             return true;
           }
-          return Boolean(global.fileExist(full));
+          return Boolean(_queryStat().isFile);
         };
         this.length = function() {
-          return 0;
+          return Number(_queryStat().size || 0);
         };
         this.lastModified = function() {
-          return Date.now();
+          return Number(_queryStat().mtime || 0);
         };
         this.mkdirs = function() {
           return true;
@@ -108,6 +120,7 @@ class HikerJavaChaquopyShim {
           if (!Array.isArray(list)) return [];
           return list.map(function(item) {
             var subFile = new global.java.io.File(item.path);
+            subFile.exists = function() { return true; };
             subFile.isDirectory = function() { return Boolean(item.isDirectory); };
             subFile.isFile = function() { return Boolean(item.isFile); };
             subFile.length = function() { return Number(item.size || 0); };
@@ -161,20 +174,100 @@ class HikerJavaChaquopyShim {
         }
       }
 
+      global.android = global.android || {};
+      global.android.provider = global.android.provider || {};
+      global.android.provider.MediaStore = global.android.provider.MediaStore || {};
+      global.android.provider.MediaStore.Audio = global.android.provider.MediaStore.Audio || {};
+      global.android.provider.MediaStore.Audio.Media = global.android.provider.MediaStore.Audio.Media || {
+        EXTERNAL_CONTENT_URI: 'content://media/external/audio/media',
+        INTERNAL_CONTENT_URI: 'content://media/internal/audio/media',
+        DATA: '_data',
+        SIZE: '_size',
+        DISPLAY_NAME: '_display_name',
+        TITLE: 'title',
+        ARTIST: 'artist',
+        ALBUM: 'album',
+        DURATION: 'duration',
+        MIME_TYPE: 'mime_type',
+        DATE_MODIFIED: 'date_modified'
+      };
+      global.Packages.android = global.android;
+
+      var _createMediaStoreCursor = function(rows, projection) {
+        var cols = (Array.isArray(projection) && projection.length > 0)
+          ? projection.map(function(c) { return String(c); })
+          : ['_data', '_size', '_display_name', 'title', 'artist', 'album', 'duration', 'mime_type', 'date_modified'];
+        var list = Array.isArray(rows) ? rows : [];
+        var pos = -1;
+        var closed = false;
+        var _valAt = function(idx) {
+          if (closed || pos < 0 || pos >= list.length || idx < 0 || idx >= cols.length) return null;
+          var row = list[pos] || {};
+          var key = cols[idx];
+          if (row[key] !== undefined && row[key] !== null) return row[key];
+          if (key === '_data') return row.path !== undefined ? row.path : null;
+          if (key === '_size') return row.size !== undefined ? row.size : null;
+          if (key === '_display_name') return row.name !== undefined ? row.name : null;
+          return null;
+        };
+        return {
+          moveToNext: function() { if (closed) return false; pos += 1; return pos < list.length; },
+          moveToFirst: function() { if (closed || list.length === 0) return false; pos = 0; return true; },
+          moveToPosition: function(p) { if (closed || p < 0 || p >= list.length) return false; pos = p; return true; },
+          getPosition: function() { return pos; },
+          getCount: function() { return list.length; },
+          getColumnCount: function() { return cols.length; },
+          getColumnNames: function() { return cols.slice(); },
+          getColumnIndex: function(name) { return cols.indexOf(String(name || '')); },
+          getColumnIndexOrThrow: function(name) { return cols.indexOf(String(name || '')); },
+          isNull: function(idx) { var v = _valAt(idx); return v === null || v === undefined; },
+          getString: function(idx) { var v = _valAt(idx); return (v === null || v === undefined) ? '' : String(v); },
+          getLong: function(idx) { var v = Number(_valAt(idx)); return isNaN(v) ? 0 : Math.floor(v); },
+          getInt: function(idx) { var v = Number(_valAt(idx)); return isNaN(v) ? 0 : Math.floor(v); },
+          getDouble: function(idx) { var v = Number(_valAt(idx)); return isNaN(v) ? 0 : v; },
+          isClosed: function() { return closed; },
+          close: function() { closed = true; }
+        };
+      };
+
+      var _virtualContentResolver = {
+        query: function(uri, projection) {
+          var uriStr = String(uri || '');
+          var rows = [];
+          if (typeof global.sendMessage === 'function' && (!uriStr || /audio|media/i.test(uriStr))) {
+            try {
+              var raw = global.sendMessage('__native_queryMediaStoreAudio', JSON.stringify({ uri: uriStr }));
+              var parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
+              if (Array.isArray(parsed)) rows = parsed;
+            } catch (_) {}
+          }
+          return _createMediaStoreCursor(rows, projection);
+        }
+      };
+
+      var _virtualContext = {
+        getContentResolver: function() { return _virtualContentResolver; },
+        getApplicationContext: function() { return _virtualContext; },
+        getBaseContext: function() { return _virtualContext; },
+        getAssets: function() {
+          return { open: function() { return { close: function() {} }; } };
+        },
+        getClass: function() { return { getName: function() { return 'VirtualContext'; } }; }
+      };
+
+      if (typeof global.context === 'undefined' || !global.context) {
+        global.context = _virtualContext;
+      }
+      if (typeof global.getContext !== 'function') {
+        global.getContext = function() { return _virtualContext; };
+      }
       if (typeof global.getCurrentActivity !== 'function') {
         global.getCurrentActivity = function() {
           return {
-            getBaseContext: function() {
-              return {
-                getAssets: function() {
-                  return { open: function() { return { close: function() {} }; } };
-                },
-                getClass: function() { return { getName: function() { return 'VirtualContext'; } }; }
-              };
-            },
-            getAssets: function() {
-              return { open: function() { return { close: function() {} }; } };
-            }
+            getBaseContext: function() { return _virtualContext; },
+            getApplicationContext: function() { return _virtualContext; },
+            getContentResolver: function() { return _virtualContentResolver; },
+            getAssets: function() { return _virtualContext.getAssets(); }
           };
         };
       }
@@ -328,6 +421,9 @@ class HikerJavaChaquopyShim {
       window.Packages = global.Packages;
       window.org = global.org;
       window.java = global.java;
+      window.android = global.android;
+      window.context = global.context;
+      window.getContext = global.getContext;
       window.getCurrentActivity = global.getCurrentActivity;
 
       window.fixM3u8 = global.fixM3u8;

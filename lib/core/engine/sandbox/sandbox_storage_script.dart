@@ -222,6 +222,17 @@ class SandboxStorageScript {
         var u = String(url || '').trim();
         if (!u) return '';
         var dst = String(savePath || ('hiker://files/cache/dl_' + Date.now() + '.bin'));
+        var isTextLike = /\\.(?:js|json|txt|lrc|css|html|xml)(?:[?#]|\$)/i.test(u) || /\\.(?:js|json|txt|lrc|css|html|xml)\$/i.test(dst);
+        if (!isTextLike) {
+          try {
+            var nativeDst = sendMessage('__native_downloadFile', JSON.stringify({
+              url: u,
+              path: dst,
+              headers: (headers && typeof headers === 'object') ? headers : {}
+            }));
+            if (typeof nativeDst === 'string' && nativeDst.length > 0) return nativeDst;
+          } catch (_) {}
+        }
         var content = (typeof global.fetch === 'function') ? global.fetch(u, headers ? { headers: headers } : {}) : '';
         if (content) {
           if (typeof global.writeFile === 'function') {

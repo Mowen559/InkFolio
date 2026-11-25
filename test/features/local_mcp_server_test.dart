@@ -1,0 +1,109 @@
+import 'dart:convert';
+import 'dart:io';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:deepcloud_mobile/core/agent/agent_context_registry.dart';
+import 'package:deepcloud_mobile/core/agent/agent_query_handlers.dart';
+import 'package:deepcloud_mobile/core/agent/app_command_bus.dart';
+import 'package:deepcloud_mobile/core/agent/local_agent_mcp_server.dart';
+import 'package:deepcloud_mobile/core/agent/pending_action_queue.dart';
+import 'package:deepcloud_mobile/domain/models/rule.dart';
+
+void main() {
+  group('LocalAgentMcpServer', () {
+    late AppCommandBus bus;
+    late LocalAgentMcpServer server;
+
+    setUp(() {
+      final registry = AgentContextRegistry.forTesting();
+      registry.register(const AgentPageHandle(
+        token: 'home',
+        route: '/',
+        ruleTitle: '测试规则',
+      ));
+      bus = AppCommandBus(
+        registry: registry,
+        queue: PendingActionQueue.forTesting(),
+        dataSource: AgentDataSource(
+          loadRules: () async => [HikerRule(id: 'r1', title: '测试规则', url: 'https://example.com')],
+          loadHistory: ({int limit = 50}) async => const [],
+          loadFavorites: () async => const [],
+          executeHeadlessSearch: ({required rules, required keyword, required limit}) async => const [],
+        ),
+      );
+      server = LocalAgentMcpServer(bus: bus);
+    });
+
+    tearDown(() async {
+      await server.stop();
+    });
+
+    Future<({int statusCode, String body})> postJson(
+      int port,
+      String path,
+      Map<String, dynamic> body, {
+      String? bearerToken,
+    }) async {
+      final client = HttpClient();
+      try {
+        final req = await client.post('127.0.0.1', port, path);
+        req.headers.contentType = ContentType.json;
+        if (bearerToken != null) {
+          req.headers.set(HttpHeaders.authorizationHeader, 'Bearer $bearerToken');
+        }
+        req.write(jsonEncode(body));
+        final resp = await req.close();
+        final respBody = await utf8.decoder.bind(resp).join();
+        return (statusCode: resp.statusCode, body: respBody);
+      } finally {
+        client.close(force: true);
+      }
+    }
+
+    test('binds to 127.0.0.1 by default and serves MCP tools/list & tools/call', () async {
+      await server.start(allowLan: false, preferredPort: 18310);
+      expect(server.isRunning, isTrue);
+      expect(server.bindAddress, '127.0.0.1');
+
+      final listResp = await postJson(server.port, '/mcp', {
+        'jsonrpc': '2.0',
+        'id': 1,
+        'method': 'tools/list',
+      });
+      expect(listResp.statusCode, 200);
+      final listBody = jsonDecode(listResp.body) as Map<String, dynamic>;
+      final tools = listBody['result']['tools'] as List;
+      expect(tools.length, 12);
+
+      final callResp = await postJson(server.port, '/mcp', {
+        'jsonrpc': '2.0',
+        'id': 2,
+        'method': 'tools/call',
+        'params': {'name': 'get_app_context', 'arguments': {}},
+      });
+      expect(callResp.statusCode, 200);
+      final callBody = jsonDecode(callResp.body) as Map<String, dynamic>;
+      expect(callBody['result']['structuredContent']['data']['ruleTitle'], '测试规则');
+    });
+
+    test('enforces Bearer token authentication (401 vs 200) when LAN mode is enabled', () async {
+      await server.start(allowLan: true, pairingToken: 'secret-token-123', preferredPort: 18320);
+      expect(server.bindAddress, '0.0.0.0');
+
+      final unauthResp = await postJson(server.port, '/api/agent/invoke', {
+        'tool': 'get_app_context',
+      });
+      expect(unauthResp.statusCode, 401);
+
+      final authResp = await postJson(
+        server.port,
+        '/api/agent/invoke',
+        {'tool': 'get_app_context'},
+        bearerToken: 'secret-token-123',
+      );
+      expect(authResp.statusCode, 200);
+      final body = jsonDecode(authResp.body) as Map<String, dynamic>;
+      expect(body['status'], 'OK');
+      expect(body['data']['ruleTitle'], '测试规则');
+    });
+  });
+}

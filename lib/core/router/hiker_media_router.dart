@@ -24,7 +24,10 @@ class HikerMediaRouter {
     required String title,
     String? coverUrl,
     String? ruleTitle,
+    HikerRule? rule,
     String? detailUrl,
+    String? sourceUrl,
+    Map<String, dynamic>? pageParams,
     void Function(String url, String title)? onVideo,
   }) {
     if (!context.mounted) return;
@@ -38,20 +41,24 @@ class HikerMediaRouter {
     _lastOpenTimestamp = now;
     _lastOpenUrl = media.url;
 
+    final effectiveRuleTitle = ruleTitle ?? rule?.title;
     final isAudioPref = media.kind == HikerNavKind.audio ||
-        prefersAudio(HikerRule(id: '', title: ruleTitle ?? '', url: ''));
+        prefersAudio(rule ?? HikerRule(id: '', title: effectiveRuleTitle ?? '', url: ''));
 
     if (isAudioPref) {
       openAudio(
         context,
         AudioTrack(
-          id: media.url,
-          title: AudioMetadataCleaner.cleanTitle(title, fallbackTitle: ruleTitle),
-          artist: AudioMetadataCleaner.cleanArtist(ruleTitle, fallbackArtist: '音频'),
+          id: (sourceUrl != null && sourceUrl.trim().isNotEmpty) ? sourceUrl : media.url,
+          title: AudioMetadataCleaner.cleanTitle(title, fallbackTitle: effectiveRuleTitle),
+          artist: AudioMetadataCleaner.cleanArtist(effectiveRuleTitle, fallbackArtist: '音频'),
           url: media.url,
           coverUrl: coverUrl,
-          ruleTitle: ruleTitle,
+          ruleTitle: effectiveRuleTitle,
           detailUrl: detailUrl,
+          sourceUrl: sourceUrl,
+          rule: rule,
+          pageParams: pageParams,
         ),
       );
     } else if (onVideo != null) {
@@ -60,8 +67,9 @@ class HikerMediaRouter {
       Navigator.of(context).pushNamed('/player', arguments: {
         'videoUrl': media.url,
         'title': title,
-        'ruleTitle': ruleTitle,
+        'ruleTitle': effectiveRuleTitle,
         'detailUrl': detailUrl,
+        if (sourceUrl != null && sourceUrl.trim().isNotEmpty) 'sourceUrl': sourceUrl,
       });
     }
   }
@@ -94,16 +102,42 @@ class HikerMediaRouter {
     return HikerNavigation(kind: HikerNavKind.video, url: url);
   }
 
-  static void openAudio(BuildContext context, AudioTrack track,
-      {List<AudioTrack>? playlist}) {
+  static void openAudio(
+    BuildContext context,
+    AudioTrack track, {
+    List<AudioTrack>? playlist,
+    Duration? initialPosition,
+  }) {
+    unawaited(openAudioWithNavigator(
+      Navigator.of(context),
+      track,
+      playlist: playlist,
+      initialPosition: initialPosition,
+    ));
+  }
+
+  static Future<void> openAudioWithNavigator(
+    NavigatorState navigator,
+    AudioTrack track, {
+    List<AudioTrack>? playlist,
+    Duration? initialPosition,
+  }) async {
     if (AudioService.instance.isStageOpen) {
       // 舞台已开启时就地切歌，不再重复 push 新的 AudioStagePage 路由
-      unawaited(AudioService.instance.playTrack(track, playlist: playlist));
+      unawaited(AudioService.instance.playTrack(
+        track,
+        playlist: playlist,
+        initialPosition: initialPosition,
+      ));
       return;
     }
     AudioService.instance.isStageOpen = true;
-    unawaited(AudioService.instance.playTrack(track, playlist: playlist));
-    Navigator.of(context).push(MaterialPageRoute(
+    unawaited(AudioService.instance.playTrack(
+      track,
+      playlist: playlist,
+      initialPosition: initialPosition,
+    ));
+    await navigator.push(MaterialPageRoute(
       builder: (_) => const AudioStagePage(),
       fullscreenDialog: true,
       settings: const RouteSettings(name: '/audio_stage'),

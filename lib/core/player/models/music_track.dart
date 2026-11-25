@@ -25,6 +25,7 @@ class AudioTrack {
   final int? chapterIndex;
   final String? ruleTitle;
   final String? detailUrl;
+  final String? sourceUrl;
   final HikerRule? rule;
   final Map<String, dynamic>? pageParams;
 
@@ -43,6 +44,7 @@ class AudioTrack {
     this.chapterIndex,
     this.ruleTitle,
     this.detailUrl,
+    this.sourceUrl,
     this.rule,
     this.pageParams,
   });
@@ -62,6 +64,7 @@ class AudioTrack {
     int? chapterIndex,
     String? ruleTitle,
     String? detailUrl,
+    String? sourceUrl,
     HikerRule? rule,
     Map<String, dynamic>? pageParams,
   }) {
@@ -80,6 +83,7 @@ class AudioTrack {
       chapterIndex: chapterIndex ?? this.chapterIndex,
       ruleTitle: ruleTitle ?? this.ruleTitle,
       detailUrl: detailUrl ?? this.detailUrl,
+      sourceUrl: sourceUrl ?? this.sourceUrl,
       rule: rule ?? this.rule,
       pageParams: pageParams ?? this.pageParams,
     );
@@ -100,6 +104,7 @@ class AudioTrack {
       'chapterIndex': chapterIndex,
       'ruleTitle': ruleTitle,
       'detailUrl': detailUrl,
+      'sourceUrl': sourceUrl,
     };
   }
 
@@ -121,6 +126,7 @@ class AudioTrack {
       chapterIndex: map['chapterIndex'] as int?,
       ruleTitle: map['ruleTitle']?.toString(),
       detailUrl: map['detailUrl']?.toString(),
+      sourceUrl: map['sourceUrl']?.toString(),
     );
   }
 }

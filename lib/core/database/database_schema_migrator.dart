@@ -41,6 +41,12 @@ class DatabaseSchemaMigrator {
     'device_id': "TEXT DEFAULT ''",
   };
 
+  static const Map<String, String> _expectedHistoryColumns = {
+    'media_type': "TEXT DEFAULT ''",
+    'source_url': "TEXT DEFAULT ''",
+    'extra_json': "TEXT DEFAULT ''",
+  };
+
   /// 解析桌面与移动端数据库文件路径（支持桌面端历史开发库无感迁移）
   static Future<String> resolveDatabaseFilePath(String filePath) async {
     if (Platform.isWindows || Platform.isLinux || Platform.isMacOS) {
@@ -154,6 +160,7 @@ class DatabaseSchemaMigrator {
       for (final table in const ['hk_history', 'hk_favorites', 'hk_storage']) {
         await _ensureMissingColumns(db, table, _syncAuditColumns);
       }
+      await _ensureMissingColumns(db, 'hk_history', _expectedHistoryColumns);
 
       try {
         await db.execute('''
@@ -234,6 +241,9 @@ class DatabaseSchemaMigrator {
         detail_url TEXT,
         video_url TEXT,
         pic_url TEXT,
+        media_type TEXT DEFAULT '',
+        source_url TEXT DEFAULT '',
+        extra_json TEXT DEFAULT '',
         progress INTEGER,
         duration INTEGER,
         update_time INTEGER

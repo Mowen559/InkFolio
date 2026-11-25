@@ -4,6 +4,12 @@ import 'package:flutter/material.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
+import 'core/agent/agent_action_handlers.dart';
+import 'core/agent/agent_context_registry.dart';
+import 'core/agent/agent_media_bridge.dart';
+import 'core/agent/agent_server_lifecycle.dart';
+import 'core/agent/app_command_bus.dart';
+import 'core/agent/native_agent_bridge.dart';
 import 'core/database/app_database.dart';
 import 'core/config/app_settings.dart';
 import 'core/engine/bridge/engine_filesystem_bridge.dart';
@@ -13,6 +19,7 @@ import 'core/sync/sync_manager.dart';
 import 'core/auth/cloud_auth_service.dart';
 import 'core/device/device_profile.dart';
 import 'core/engine/python/python_runtime_loader.dart';
+import 'core/player/audio_service.dart';
 import 'core/player/dlna_dmr_service.dart';
 import 'core/player/video_pip_manager.dart';
 import 'presentation/theme/app_theme.dart';
@@ -96,6 +103,11 @@ void main() async {
   }
 
   // 零等待瞬间拉起 UI 首帧，确保窗口瞬间在屏幕上呈现
+  NativeAgentBridge.instance.init();
+  registerDefaultAgentActions(bus: AppCommandBus.instance, navigatorKey: rootNavigatorKey);
+  AgentMediaBridge.attachToAudioService();
+  AudioService.instance.addListener(AgentMediaBridge.syncAudioNowPlaying);
+  AgentContextRegistry.instance.isMediaPlayingProvider = () => AudioService.instance.isPlaying;
   runApp(const DeepCloudMobileApp());
 
   // 后台并发预热核心服务，绝不阻塞 UI 渲染视窗
@@ -110,6 +122,12 @@ void _initServicesAsync() async {
   } catch (e, stack) {
     debugPrint('AppDatabase.init failed: $e\n$stack');
   }
+  await AgentServerLifecycle.instance.attach(
+    isMediaPlaying: () => AudioService.instance.isPlaying || AgentMediaBridge.activeVideoMediaHandler != null,
+  );
+  await AppCommandBus.instance.markSystemReady();
+  await NativeAgentBridge.instance.notifyDartReady();
+  NativeAgentBridge.instance.syncDynamicShortcuts();
 
   // 2. 初始化全端同步管理器与 WebDAV 配置
   try {
@@ -146,7 +164,7 @@ void _initServicesAsync() async {
   if (DeviceProfile.overrideMode == FormFactorOverride.tv) {
     try {
       DlnaDmrService.instance.start(
-        friendlyName: 'DeepCloud 客厅电视',
+        friendlyName: '墨海云笈 客厅电视',
         onPlay: (videoUrl, title) {
           rootNavigatorKey.currentState?.pushNamed('/player', arguments: {
             'videoUrl': videoUrl,
@@ -228,7 +246,9 @@ class DeepCloudMobileApp extends StatelessWidget {
           return MaterialPageRoute(
             builder: (_) => PlayerPage(
               videoUrl: (args['videoUrl'] as String?) ?? '',
+              sourceUrl: args['sourceUrl']?.toString(),
               title: (args['title'] as String?) ?? '播放',
+              seriesTitle: args['seriesTitle']?.toString(),
               ruleTitle: args['ruleTitle']?.toString(),
               detailUrl: args['detailUrl']?.toString(),
               episodes: (args['episodes'] as List?)?.map((e) {
@@ -249,6 +269,7 @@ class DeepCloudMobileApp extends StatelessWidget {
           return MaterialPageRoute(
             builder: (_) => SearchPage(
               rule: args?['rule'] as HikerRule?,
+              initialKeyword: args?['initialKeyword'] as String?,
             ),
           );
         }

@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import '../../core/database/app_database.dart';
 import '../../core/device/device_profile.dart';
+import '../../core/history/history_display_formatter.dart';
+import '../../core/history/history_replay_service.dart';
 import '../../domain/models/rule_item.dart';
 import '../../domain/models/rule.dart';
 import '../components/hiker_image.dart';
@@ -60,71 +62,6 @@ class _FavoritesHistoryPageState extends State<FavoritesHistoryPage>
     }).toList();
   }
 
-  /// 智能清洗与纠偏历史记录的主标题与副标题（消除反向嵌套、重复前缀与无意义占位符）
-  static Map<String, String> _cleanHistoryDisplayTitle({
-    required String series,
-    required String episode,
-    required String rule,
-  }) {
-    String cleanSeries = series.trim();
-    String cleanEpisode = episode.trim();
-    final cleanRule = rule.trim();
-
-    cleanSeries = cleanSeries.replaceAll(RegExp(r'<[^>]+>'), '').replaceAll('"', '').replaceAll('“', '').replaceAll('”', '').trim();
-    cleanEpisode = cleanEpisode.replaceAll(RegExp(r'<[^>]+>'), '').replaceAll('"', '').replaceAll('“', '').replaceAll('”', '').trim();
-
-    // 1. 若 series 包含小程序前缀，例如 "聚阅 · 听友fm"，剥离前缀
-    if (cleanRule.isNotEmpty) {
-      if (cleanSeries.startsWith('$cleanRule · ')) {
-        cleanSeries = cleanSeries.substring('$cleanRule · '.length).trim();
-      } else if (cleanSeries.startsWith('$cleanRule - ')) {
-        cleanSeries = cleanSeries.substring('$cleanRule - '.length).trim();
-      } else if (cleanSeries.startsWith('$cleanRule:')) {
-        cleanSeries = cleanSeries.substring('$cleanRule:'.length).trim();
-      }
-    }
-
-    // 1b. 若 episode 自身已经包含了 " · $cleanRule" 或 " · $cleanSeries"，剥离重复后缀
-    if (cleanRule.isNotEmpty && cleanEpisode.endsWith(' · $cleanRule')) {
-      cleanEpisode = cleanEpisode.substring(0, cleanEpisode.length - (' · $cleanRule').length).trim();
-    }
-    if (cleanSeries.isNotEmpty && cleanEpisode.endsWith(' · $cleanSeries')) {
-      cleanEpisode = cleanEpisode.substring(0, cleanEpisode.length - (' · $cleanSeries').length).trim();
-    }
-
-    // 2. 核心纠偏：若 series 和 rule 一模一样（如 "初心娱乐" vs "夜曲 · 初心娱乐" 或 "溜声音乐"）
-    // 说明原存储误把小程序名当成了 seriesTitle，而把真正的歌曲/剧名当成了 episodeTitle，自动归正
-    if (cleanSeries.toLowerCase() == cleanRule.toLowerCase() && cleanEpisode.isNotEmpty && cleanEpisode.toLowerCase() != cleanRule.toLowerCase()) {
-      cleanSeries = cleanEpisode;
-      cleanEpisode = '';
-    }
-
-    // 3. 若 series 与 episode 完全一样（如 "选集播放1" 与 "选集播放1" 或 "201" 与 "201"）
-    if (cleanSeries == cleanEpisode) {
-      cleanEpisode = '';
-    }
-
-    // 4. 若 series 结尾已经包含了 " - $episode"
-    if (cleanEpisode.isNotEmpty && cleanSeries.endsWith(' - $cleanEpisode')) {
-      cleanSeries = cleanSeries.substring(0, cleanSeries.length - (' - $cleanEpisode').length).trim();
-    }
-
-    // 5. 组装副标题
-    String subTitle = '';
-    if (cleanEpisode.isNotEmpty && cleanRule.isNotEmpty) {
-      subTitle = '$cleanEpisode · $cleanRule';
-    } else if (cleanEpisode.isNotEmpty) {
-      subTitle = cleanEpisode;
-    } else if (cleanRule.isNotEmpty) {
-      subTitle = cleanRule;
-    }
-
-    return {
-      'series': cleanSeries.isNotEmpty ? cleanSeries : (cleanEpisode.isNotEmpty ? cleanEpisode : '未知影片'),
-      'subtitle': subTitle,
-    };
-  }
-
   Future<void> _loadData() async {
     setState(() => _isLoading = true);
     final favs = await AppDatabase.instance.getAllFavorites();
@@ -145,68 +82,14 @@ class _FavoritesHistoryPageState extends State<FavoritesHistoryPage>
     }
   }
 
-  bool _isDirectStreamUrl(String url) {
-    final lower = url.trim().toLowerCase();
-    return RegExp(r'\.(m3u8|mp4|mkv|flv|ts|mp3|m4a|aac|flac|ogg)(\?|#|$)').hasMatch(lower) ||
-        lower.startsWith('file://') ||
-        lower.startsWith('content://');
-  }
-
-  void _openHistoryItem(Map<String, dynamic> item) {
-    final series = item['series_title']?.toString() ?? '未知影片';
-    final episode = item['episode_title']?.toString() ?? '';
+  Future<void> _openHistoryItem(Map<String, dynamic> item) async {
     final ruleTitle = item['rule_title']?.toString() ?? '';
-    final detailUrl = item['detail_url']?.toString() ?? '';
-    final videoUrl = item['video_url']?.toString() ?? '';
-    final picUrl = item['pic_url']?.toString();
-    final progressSec = (item['progress'] as num?)?.toInt() ?? 0;
-
-    // 核心体验：若历史中已有有效播放地址 (直链/m3u8/lazy)，直连播放器秒级起播并断点续播
-    if (videoUrl.isNotEmpty) {
-      final cleanSeries = series.contains(' - ') ? series.split(' - ').first : series;
-      final displayTitle = episode.isNotEmpty && !cleanSeries.contains(episode)
-          ? '$cleanSeries - $episode'
-          : cleanSeries;
-      Navigator.of(context).pushNamed(
-        '/player',
-        arguments: {
-          'videoUrl': videoUrl,
-          'title': displayTitle,
-          'ruleTitle': ruleTitle,
-          'detailUrl': detailUrl.isNotEmpty ? detailUrl : null,
-          if (progressSec > 3) 'initialPosition': Duration(seconds: progressSec),
-        },
-      ).then((_) => _loadData());
-      return;
-    }
-
-    if (detailUrl.isNotEmpty && !_isDirectStreamUrl(detailUrl)) {
-      final matchedRule = _rulesByTitle[ruleTitle] ??
-          HikerRule(
-            id: 'hist_${detailUrl.hashCode}',
-            title: ruleTitle.isNotEmpty ? ruleTitle : '默认',
-            author: '',
-            version: '1.0',
-            url: detailUrl,
-          );
-      final cleanSeries = series.contains(' - ') ? series.split(' - ').first : series;
-      final ruleItem = RuleItem(
-        title: cleanSeries,
-        img: picUrl,
-        url: detailUrl,
-      );
-      Navigator.of(context).pushNamed(
-        '/detail',
-        arguments: {
-          'rule': matchedRule,
-          'item': ruleItem,
-          'targetUrl': detailUrl,
-          if (episode.isNotEmpty) 'autoPlayEpisodeTitle': episode,
-          if (progressSec > 3) 'initialProgress': progressSec,
-        },
-      ).then((_) => _loadData());
-      return;
-    }
+    await HistoryReplayService.replayWithContext(
+      context,
+      item,
+      matchedRule: _rulesByTitle[ruleTitle],
+    );
+    if (mounted) _loadData();
   }
 
   Future<void> _removeFavorite(String id) async {
@@ -563,22 +446,27 @@ class _FavoritesHistoryPageState extends State<FavoritesHistoryPage>
                   separatorBuilder: (_, __) => const SizedBox(height: 8),
                   itemBuilder: (ctx, idx) {
                     final item = displayList[idx];
-                    final rawSeries = item['series_title']?.toString() ?? '未知影片';
-                    final rawEpisode = item['episode_title']?.toString() ?? '';
                     final rawRule = item['rule_title']?.toString() ?? '';
                     final progress = (item['progress'] as int?) ?? 0;
                     final duration = (item['duration'] as int?) ?? 0;
 
-                    final cleaned = _cleanHistoryDisplayTitle(
-                      series: rawSeries,
-                      episode: rawEpisode,
-                      rule: rawRule,
-                    );
-                    final series = cleaned['series']!;
-                    final subTitle = cleaned['subtitle']!;
-
                     final percent = duration > 0 ? ((progress / duration) * 100).toInt() : 0;
                     final isZeroProgress = progress <= 0 && duration <= 0;
+                    final mediaKind = HistoryReplayService.resolveMediaKind(
+                      item,
+                      matchedRule: _rulesByTitle[rawRule],
+                    );
+                    final display = HistoryDisplayFormatter.format(item, kind: mediaKind);
+                    final isAudioKind = mediaKind == HistoryMediaKind.audio || mediaKind == HistoryMediaKind.audiobook;
+                    final itemIcon = mediaKind == HistoryMediaKind.audiobook
+                        ? Icons.headphones_rounded
+                        : (mediaKind == HistoryMediaKind.audio
+                            ? Icons.music_note_rounded
+                            : Icons.play_circle_outline_rounded);
+                    final actionLabel = mediaKind == HistoryMediaKind.audiobook
+                        ? '继续听书'
+                        : (mediaKind == HistoryMediaKind.audio ? '继续听歌' : '继续观看');
+                    final colorScheme = Theme.of(context).colorScheme;
 
                     return TvFocusable(
                       onTap: () => _openHistoryItem(item),
@@ -594,11 +482,11 @@ class _FavoritesHistoryPageState extends State<FavoritesHistoryPage>
                                 height: 42,
                                 decoration: BoxDecoration(
                                   shape: BoxShape.circle,
-                                  color: Theme.of(context).colorScheme.primaryContainer.withOpacity(0.4),
+                                  color: colorScheme.primaryContainer.withOpacity(0.4),
                                 ),
                                 child: Icon(
-                                  Icons.play_circle_outline_rounded,
-                                  color: Theme.of(context).colorScheme.primary,
+                                  itemIcon,
+                                  color: colorScheme.primary,
                                   size: 26,
                                 ),
                               ),
@@ -607,44 +495,95 @@ class _FavoritesHistoryPageState extends State<FavoritesHistoryPage>
                                 child: Column(
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
-                                    Text(
-                                      series,
-                                      style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
+                                    // 首要信息：剧集名字 + 独立醒目集数胶囊（不因剧名长被挤掉）
+                                    Row(
+                                      children: [
+                                        Flexible(
+                                          child: Text(
+                                            display.title,
+                                            style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                          ),
+                                        ),
+                                        if (display.episodeBadge.isNotEmpty) ...[
+                                          const SizedBox(width: 6),
+                                          Container(
+                                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
+                                            decoration: BoxDecoration(
+                                              color: colorScheme.primaryContainer.withOpacity(0.75),
+                                              borderRadius: BorderRadius.circular(6),
+                                            ),
+                                            child: Text(
+                                              display.episodeBadge,
+                                              style: TextStyle(
+                                                fontSize: 11,
+                                                fontWeight: FontWeight.w600,
+                                                color: colorScheme.onPrimaryContainer,
+                                              ),
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                            ),
+                                          ),
+                                        ],
+                                      ],
                                     ),
-                                    if (subTitle.isNotEmpty) ...[
-                                      const SizedBox(height: 4),
+                                    if (display.artistSubtitle.isNotEmpty) ...[
+                                      const SizedBox(height: 3),
                                       Text(
-                                        subTitle,
-                                        style: const TextStyle(fontSize: 12, color: Colors.grey),
+                                        display.artistSubtitle,
+                                        style: TextStyle(
+                                          fontSize: 12,
+                                          color: Theme.of(context).textTheme.bodyMedium?.color?.withOpacity(0.78),
+                                        ),
                                         maxLines: 1,
                                         overflow: TextOverflow.ellipsis,
                                       ),
                                     ],
                                     const SizedBox(height: 4),
-                                    Text(
-                                      isZeroProgress
-                                          ? '点击开始播放'
-                                          : '已观看至 ${_formatTime(progress)} / ${_formatTime(duration)} ($percent%)',
-                                      style: TextStyle(
-                                        fontSize: 11,
-                                        color: isZeroProgress
-                                            ? Colors.grey
-                                            : Theme.of(context).colorScheme.primary,
-                                        fontWeight: FontWeight.w600,
-                                      ),
+                                    Row(
+                                      children: [
+                                        Flexible(
+                                          child: Text(
+                                            isZeroProgress
+                                                ? (display.episodeBadge.isNotEmpty
+                                                    ? '${isAudioKind ? '上次听到' : '上次看到'} ${display.episodeBadge}'
+                                                    : (isAudioKind ? '点击播放音频' : '点击开始播放'))
+                                                : '${isAudioKind ? '已收听至' : '已观看至'} ${_formatTime(progress)} / ${_formatTime(duration)} ($percent%)',
+                                            style: TextStyle(
+                                              fontSize: 11.5,
+                                              color: isZeroProgress ? Colors.grey : colorScheme.primary,
+                                              fontWeight: FontWeight.w600,
+                                            ),
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                          ),
+                                        ),
+                                        if (display.ruleLabel.isNotEmpty) ...[
+                                          const SizedBox(width: 8),
+                                          Text(
+                                            display.ruleLabel,
+                                            style: TextStyle(
+                                              fontSize: 10.5,
+                                              color: Theme.of(context).hintColor.withOpacity(0.72),
+                                            ),
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                          ),
+                                        ],
+                                      ],
                                     ),
                                   ],
                                 ),
                               ),
+                              const SizedBox(width: 8),
                               FilledButton.tonal(
                                 style: FilledButton.styleFrom(
                                   padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
                                   visualDensity: VisualDensity.compact,
                                 ),
                                 onPressed: () => _openHistoryItem(item),
-                                child: const Text('继续观看'),
+                                child: Text(actionLabel),
                               ),
                             ],
                           ),

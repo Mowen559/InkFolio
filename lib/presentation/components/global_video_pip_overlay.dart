@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 import '../../core/database/app_database.dart';
+import '../../core/history/history_display_formatter.dart';
 import '../../core/device/device_profile.dart';
 import '../../core/player/video_pip_manager.dart';
 
@@ -79,15 +80,27 @@ class _GlobalVideoPipOverlayState extends State<GlobalVideoPipOverlay> {
           setState(() => _position = pos);
           if ((pos.inSeconds - lastSavedSec).abs() >= 5 && _duration.inSeconds > 0 && session.detailUrl != null) {
             lastSavedSec = pos.inSeconds;
-            final epTitle = session.episodes != null && session.currentEpIndex < session.episodes!.length
-                ? session.episodes![session.currentEpIndex]['title'] ?? session.title
-                : session.title;
+            final rawEp = session.episodes != null && session.currentEpIndex < session.episodes!.length
+                ? session.episodes![session.currentEpIndex]['title']
+                : null;
+            final epSourceUrl = session.episodes != null && session.currentEpIndex < session.episodes!.length
+                ? (session.episodes![session.currentEpIndex]['url'] ?? '')
+                : '';
+            final parsed = HistoryDisplayFormatter.extractSeriesAndEpisode(
+              rawTitle: session.title,
+              episodeTitle: rawEp,
+              ruleTitle: session.ruleTitle,
+              episodeIndex: session.currentEpIndex,
+              episodeCount: session.episodes?.length ?? 0,
+            );
             AppDatabase.instance.recordHistory(
               ruleTitle: session.ruleTitle ?? '未知规则',
-              seriesTitle: session.title,
-              episodeTitle: epTitle,
+              seriesTitle: parsed.seriesTitle,
+              episodeTitle: parsed.episodeTitle,
               detailUrl: session.detailUrl!,
               videoUrl: session.currentTrack?.url ?? session.videoUrl,
+              mediaType: 'video',
+              sourceUrl: epSourceUrl,
               progress: pos.inSeconds,
               duration: _duration.inSeconds,
             );

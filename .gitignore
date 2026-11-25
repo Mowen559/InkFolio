@@ -45,6 +45,10 @@ lib/generated_plugin_registrant.dart
 **/android/gradlew
 **/android/gradlew.bat
 **/android/local.properties
+**/android/key.properties
+**/android/keystore/
+*.jks
+*.keystore
 **/android/**/GeneratedPluginRegistrant.java
 
 # iOS/macOS related

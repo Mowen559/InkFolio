@@ -100,7 +100,9 @@ class ActionNavigationHandler {
           title: item.title,
           coverUrl: item.img,
           ruleTitle: rule.title,
+          rule: rule,
           detailUrl: currentUrl,
+          sourceUrl: item.url,
           onVideo: (url, title) => onPlayVideo(url, title),
         );
         break;

@@ -10,8 +10,10 @@ import 'sync/cloud_auth_subpage.dart';
 import 'sync/lan_sync_subpage.dart';
 import 'sync/rule_sources_subpage.dart';
 import 'sync/webdav_subpage.dart';
+import 'sync/agent_bridge_subpage.dart';
 import 'sync/app_info_dialog.dart';
 import 'sync/feedback_dialog.dart';
+import '../../core/agent/local_agent_mcp_server.dart';
 import '../../core/device/app_device_info_service.dart';
 import '../../core/util/cache_manager_service.dart';
 
@@ -184,6 +186,8 @@ class _SyncPageState extends State<SyncPage> {
         _buildRuleSourcesTile(theme, isDark),
         SizedBox(height: isTv ? 14 : 12),
         _buildLanSyncTile(theme, isDark),
+        SizedBox(height: isTv ? 14 : 12),
+        _buildAgentBridgeTile(),
         SizedBox(height: isTv ? 24 : 20),
         _buildSectionHeader(theme, '界面与浏览偏好', isTv: isTv),
         SizedBox(height: isTv ? 12 : 10),
@@ -360,6 +364,23 @@ class _SyncPageState extends State<SyncPage> {
     );
   }
 
+  Widget _buildAgentBridgeTile() {
+    final running = LocalAgentMcpServer.instance.isRunning;
+    final allowLan = AppSettings.instance.enableLanAgentBridge;
+    return _buildNavTile(
+      context: context,
+      icon: Icons.smart_toy_outlined,
+      iconColor: Colors.deepPurple,
+      title: 'AI 助手与 MCP 网关',
+      subtitle: running
+          ? '${allowLan ? "局域网已开放" : "仅本机回环"} (端口 ${LocalAgentMcpServer.instance.port})'
+          : '配置本地 MCP 端点、局域网开关与配对令牌',
+      badgeText: allowLan ? '局域网' : (running ? '本机活跃' : '待机'),
+      badgeColor: allowLan ? Colors.deepPurple : (running ? Colors.green : Colors.grey),
+      targetPage: const AgentBridgeSubpage(),
+    );
+  }
+
   Widget _buildInfoBanner(ThemeData theme, bool isDark, {bool isTv = false}) {
     return Container(
       padding: EdgeInsets.all(isTv ? 16 : 12),
@@ -371,21 +392,12 @@ class _SyncPageState extends State<SyncPage> {
           width: isTv ? 1.5 : 1.0,
         ),
       ),
-      child: Row(
-        children: [
-          Icon(Icons.shield_outlined, size: isTv ? 24 : 20, color: theme.colorScheme.primary),
-          SizedBox(width: isTv ? 14 : 10),
-          Expanded(
-            child: Text(
-              '纯白盒架构与端侧自治：全模块已完全解耦，点击任一项可进入深度设置。',
-              style: TextStyle(
-                fontSize: isTv ? 14 : 12,
-                color: theme.colorScheme.onSurface.withAlpha(190),
-              ),
-            ),
-          ),
-        ],
-      ),
+      child: Row(children: [
+        Icon(Icons.shield_outlined, size: isTv ? 24 : 20, color: theme.colorScheme.primary),
+        SizedBox(width: isTv ? 14 : 10),
+        Expanded(child: Text('纯白盒架构与端侧自治：全模块已完全解耦，点击任一项可进入深度设置。',
+          style: TextStyle(fontSize: isTv ? 14 : 12, color: theme.colorScheme.onSurface.withAlpha(190)))),
+      ]),
     );
   }
 
@@ -411,49 +423,23 @@ class _SyncPageState extends State<SyncPage> {
         if (onTap != null) {
           onTap();
         } else if (targetPage != null) {
-          await Navigator.push(
-            context,
-            MaterialPageRoute(builder: (_) => targetPage),
-          );
+          await Navigator.push(context, MaterialPageRoute(builder: (_) => targetPage));
           _refreshState();
         }
       },
       builder: (context, isFocused) {
-        // 高对比度视觉反馈：获焦时明显区分背景色与边框色
         final cardBg = isFocused
-            ? (isDark
-                ? theme.colorScheme.primary.withAlpha(55)
-                : theme.colorScheme.primaryContainer.withAlpha(160))
+            ? (isDark ? theme.colorScheme.primary.withAlpha(55) : theme.colorScheme.primaryContainer.withAlpha(160))
             : (isDark ? theme.colorScheme.surface : Colors.white);
-
         final cardBorder = isFocused
-            ? Border.all(
-                color: theme.colorScheme.primary,
-                width: isTv ? 2.5 : 2.0,
-              )
-            : Border.all(
-                color: isDark ? Colors.white12 : Colors.grey.withAlpha(50),
-                width: 1.0,
-              );
-
-        final titleColor = isFocused
-            ? (isDark ? Colors.white : theme.colorScheme.primary)
-            : theme.colorScheme.onSurface;
-
-        final chevronColor = isFocused
-            ? theme.colorScheme.primary
-            : theme.colorScheme.onSurface.withAlpha(100);
+            ? Border.all(color: theme.colorScheme.primary, width: isTv ? 2.5 : 2.0)
+            : Border.all(color: isDark ? Colors.white12 : Colors.grey.withAlpha(50), width: 1.0);
+        final titleColor = isFocused ? (isDark ? Colors.white : theme.colorScheme.primary) : theme.colorScheme.onSurface;
+        final chevronColor = isFocused ? theme.colorScheme.primary : theme.colorScheme.onSurface.withAlpha(100);
 
         return Container(
-          padding: EdgeInsets.symmetric(
-            horizontal: isTv ? 20 : 16,
-            vertical: isTv ? 16 : 14,
-          ),
-          decoration: BoxDecoration(
-            color: cardBg,
-            borderRadius: BorderRadius.circular(14),
-            border: cardBorder,
-          ),
+          padding: EdgeInsets.symmetric(horizontal: isTv ? 20 : 16, vertical: isTv ? 16 : 14),
+          decoration: BoxDecoration(color: cardBg, borderRadius: BorderRadius.circular(14), border: cardBorder),
           child: Row(
             children: [
               Container(
@@ -469,65 +455,32 @@ class _SyncPageState extends State<SyncPage> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Row(
-                      children: [
-                        Flexible(
-                          child: Text(
-                            title,
-                            style: TextStyle(
-                              fontSize: isTv ? 17 : 15,
-                              fontWeight: isFocused ? FontWeight.bold : FontWeight.w600,
-                              color: titleColor,
-                            ),
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        Container(
-                          padding: EdgeInsets.symmetric(
-                            horizontal: isTv ? 8 : 6,
-                            vertical: isTv ? 3 : 2,
-                          ),
-                          decoration: BoxDecoration(
-                            color: badgeColor.withAlpha(isFocused ? 45 : 25),
-                            borderRadius: BorderRadius.circular(isTv ? 6 : 4),
-                            border: Border.all(
-                              color: badgeColor.withAlpha(isFocused ? 120 : 70),
-                              width: isFocused ? 1.5 : 1.0,
-                            ),
-                          ),
-                          child: Text(
-                            badgeText,
-                            style: TextStyle(
-                              fontSize: isTv ? 11 : 10,
-                              fontWeight: FontWeight.bold,
-                              color: badgeColor,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                    SizedBox(height: isTv ? 6 : 4),
-                    Text(
-                      subtitle,
-                      style: TextStyle(
-                        fontSize: isTv ? 13 : 12,
-                        color: isFocused
-                            ? theme.colorScheme.onSurface.withAlpha(190)
-                            : theme.colorScheme.onSurface.withAlpha(140),
+                    Row(children: [
+                      Flexible(
+                        child: Text(title,
+                          style: TextStyle(fontSize: isTv ? 17 : 15, fontWeight: isFocused ? FontWeight.bold : FontWeight.w600, color: titleColor),
+                          overflow: TextOverflow.ellipsis),
                       ),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
+                      const SizedBox(width: 8),
+                      Container(
+                        padding: EdgeInsets.symmetric(horizontal: isTv ? 8 : 6, vertical: isTv ? 3 : 2),
+                        decoration: BoxDecoration(
+                          color: badgeColor.withAlpha(isFocused ? 45 : 25),
+                          borderRadius: BorderRadius.circular(isTv ? 6 : 4),
+                          border: Border.all(color: badgeColor.withAlpha(isFocused ? 120 : 70), width: isFocused ? 1.5 : 1.0),
+                        ),
+                        child: Text(badgeText, style: TextStyle(fontSize: isTv ? 11 : 10, fontWeight: FontWeight.bold, color: badgeColor)),
+                      ),
+                    ]),
+                    SizedBox(height: isTv ? 6 : 4),
+                    Text(subtitle,
+                      style: TextStyle(fontSize: isTv ? 13 : 12, color: isFocused ? theme.colorScheme.onSurface.withAlpha(190) : theme.colorScheme.onSurface.withAlpha(140)),
+                      maxLines: 1, overflow: TextOverflow.ellipsis),
                   ],
                 ),
               ),
               const SizedBox(width: 8),
-              Icon(
-                Icons.chevron_right,
-                size: isTv ? 24 : 20,
-                color: chevronColor,
-              ),
+              Icon(Icons.chevron_right, size: isTv ? 24 : 20, color: chevronColor),
             ],
           ),
         );

@@ -135,6 +135,37 @@ extension _PlayerOverlaysPart on _PlayerPageState {
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
+        if (_m3u8Tracks.isNotEmpty) ...[
+          TvFocusable(
+            focusNode: _qualityFocusNode,
+            onCustomKeyEvent: _handleTopBarKeyEvent,
+            borderRadius: BorderRadius.circular(8),
+            onTap: () => _handleTopBarTrackTap(context),
+            onLongPress: _cycleQualityTrack,
+            child: Container(
+              constraints: BoxConstraints(maxWidth: isSmallScreen ? 84 : 120),
+              padding: EdgeInsets.symmetric(
+                horizontal: isSmallScreen ? 7 : 9,
+                vertical: isSmallScreen ? 4 : 5,
+              ),
+              decoration: BoxDecoration(
+                color: Colors.white24,
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: Text(
+                _currentTrack?.label ?? '默认线路',
+                style: TextStyle(
+                  color: Colors.white,
+                  fontSize: isSmallScreen ? 11 : 12,
+                  fontWeight: FontWeight.bold,
+                ),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+          ),
+          const SizedBox(width: 4),
+        ],
         TvFocusable(
           focusNode: _topPipFocusNode,
           onCustomKeyEvent: _handleTopBarKeyEvent,
@@ -230,6 +261,69 @@ extension _PlayerOverlaysPart on _PlayerPageState {
         ),
       ],
     );
+  }
+
+  void _handleTopBarTrackTap(BuildContext context) {
+    if (_m3u8Tracks.isEmpty) return;
+    if (_m3u8Tracks.length == 1) {
+      _showOsd(
+        text: '当前线路: ${_currentTrack?.label ?? _m3u8Tracks.first.label}',
+        icon: Icons.hd_rounded,
+      );
+      _startHideTimer();
+      return;
+    }
+    _hideControlsTimer?.cancel();
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) {
+        final theme = Theme.of(ctx);
+        return Container(
+          decoration: BoxDecoration(
+            color: theme.cardColor,
+            borderRadius: const BorderRadius.vertical(top: Radius.circular(20)),
+          ),
+          padding: const EdgeInsets.fromLTRB(20, 14, 20, 20),
+          child: SafeArea(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text('切换线路 / 清晰度', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+                const SizedBox(height: 10),
+                ..._m3u8Tracks.map((track) {
+                  final isCurrent = track.url == _currentTrack?.url;
+                  return ListTile(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    leading: Icon(
+                      isCurrent ? Icons.check_circle_rounded : Icons.radio_button_unchecked_rounded,
+                      color: isCurrent ? theme.colorScheme.primary : null,
+                      size: 20,
+                    ),
+                    title: Text(
+                      track.label,
+                      style: TextStyle(
+                        fontWeight: isCurrent ? FontWeight.bold : FontWeight.normal,
+                        color: isCurrent ? theme.colorScheme.primary : null,
+                      ),
+                    ),
+                    onTap: () {
+                      Navigator.pop(ctx);
+                      _switchTrack(track);
+                      _startHideTimer();
+                    },
+                  );
+                }),
+              ],
+            ),
+          ),
+        );
+      },
+    ).whenComplete(() {
+      if (mounted) _startHideTimer();
+    });
   }
 
   List<Widget> _buildPlayerOverlayWidgets(

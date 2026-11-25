@@ -5,6 +5,7 @@ import 'dart:math';
 import 'package:flutter/foundation.dart';
 import 'package:media_kit/media_kit.dart' hide AudioTrack;
 import '../database/app_database.dart';
+import '../history/history_replay_service.dart';
 import 'hiker_media_action.dart';
 import 'player_config.dart';
 import 'models/music_track.dart';
@@ -133,7 +134,7 @@ class AudioService extends ChangeNotifier {
   }
 
   /// 播放指定曲目 (支持单曲与批量替换列表)
-  Future<void> playTrack(AudioTrack track, {List<AudioTrack>? playlist}) async {
+  Future<void> playTrack(AudioTrack track, {List<AudioTrack>? playlist, Duration? initialPosition}) async {
     init();
 
     // 智能深度清洗曲目名称与歌手，剔除海阔原始 HTML 标签、多重引号与引导语
@@ -200,7 +201,11 @@ class AudioService extends ChangeNotifier {
       }
 
       await _recordHistory(cleanTrack);
-      await _restoreAudiobookBreakpoint(cleanTrack);
+      if (initialPosition != null && initialPosition.inSeconds > 3) {
+        await seek(initialPosition);
+      } else {
+        await _restoreAudiobookBreakpoint(cleanTrack);
+      }
     } catch (e) {
       if (request == _playRequest) debugPrint('[AudioService] 播放音轨失败: $e');
     } finally {
@@ -228,15 +233,9 @@ class AudioService extends ChangeNotifier {
       return;
     }
 
-    if (trimmed.startsWith('file://') || trimmed.startsWith('/')) {
-      try {
-        final path = trimmed.startsWith('file://') ? trimmed.substring(7) : trimmed;
-        final file = File(path);
-        if (await file.exists()) {
-          final lrcText = await file.readAsString();
-          setLyric(lrcText, sourceLabel: '本地歌词');
-        }
-      } catch (_) {}
+    if (trimmed.startsWith('hiker://files/') || trimmed.startsWith('file://') || trimmed.startsWith('/')) {
+      final lrcText = await LyricPluginProvider.readLocalLyricFile(trimmed);
+      if (lrcText != null) setLyric(lrcText, sourceLabel: '本地歌词');
       return;
     }
 
@@ -595,14 +594,13 @@ class AudioService extends ChangeNotifier {
   }
 
   Future<void> _recordHistory(AudioTrack track) {
+    final m = HistoryReplayService.buildAudioHistoryMetadata(track);
     return AppDatabase.instance.addHistory(
-      ruleTitle: track.ruleTitle ?? '音频',
-      seriesTitle: track.artist,
-      episodeTitle: track.title,
-      detailUrl: track.detailUrl ?? '',
-      videoUrl: track.url,
-      progress: 0,
-      duration: _duration.inSeconds,
+      ruleTitle: track.ruleTitle ?? '音频', seriesTitle: track.artist,
+      episodeTitle: track.title, detailUrl: track.detailUrl ?? '',
+      videoUrl: track.url, picUrl: track.coverUrl, mediaType: m.mediaType,
+      sourceUrl: m.sourceUrl, extraJson: m.extraJson,
+      progress: _position.inSeconds, duration: _duration.inSeconds,
     );
   }
 

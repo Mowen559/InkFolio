@@ -330,7 +330,10 @@ class CloudAuthService extends ChangeNotifier {
             jsonEncode({'id': _userId, 'username': _username}),
           );
 
-          await pullWebDavConfigFromCloud();
+          final pulled = await pullWebDavConfigFromCloud();
+          if (!pulled && SyncManager.instance.webDavConfig.url.trim().isNotEmpty) {
+            unawaited(pushWebDavConfigToCloud(SyncManager.instance.webDavConfig));
+          }
           notifyListeners();
           return true;
         }
@@ -449,7 +452,7 @@ class CloudAuthService extends ChangeNotifier {
     }
   }
 
-  /// 退出云端登录 (保持本地脱机媒体与规则不动，保障脱机自治)
+  /// 退出云端登录 (同步清除本机登录态与 WebDAV 凭据，保留本地脱机规则与足迹)
   Future<void> logout() async {
     _token = null;
     _refreshToken = null;
@@ -461,6 +464,7 @@ class CloudAuthService extends ChangeNotifier {
     await AppDatabase.instance.putVar('cloud_token', '');
     await AppDatabase.instance.putVar('cloud_refresh_token', '');
     await AppDatabase.instance.putVar('cloud_user_info', '');
+    await SyncManager.instance.clearLocalWebDavConfig();
     notifyListeners();
   }
 }

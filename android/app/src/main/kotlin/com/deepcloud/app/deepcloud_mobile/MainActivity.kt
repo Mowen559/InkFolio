@@ -1,12 +1,15 @@
 package com.deepcloud.app.deepcloud_mobile
 
 import android.app.PictureInPictureParams
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.os.Build
+import android.os.Bundle
 import android.provider.Settings
 import android.util.Rational
 import android.view.WindowManager
+import com.deepcloud.app.deepcloud_mobile.agent.AgentBridge
 import com.deepcloud.app.deepcloud_mobile.thunder.ThunderBridge
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
@@ -93,6 +96,36 @@ class MainActivity : FlutterActivity() {
         }
 
         ThunderBridge.registerWith(flutterEngine.dartExecutor.binaryMessenger, this)
+        AgentBridge.registerWith(flutterEngine.dartExecutor.binaryMessenger, this)
+        AndroidMediaStoreBridge.registerWith(flutterEngine.dartExecutor.binaryMessenger, this)
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        AgentBridge.handleIncomingIntent(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        AgentBridge.handleIncomingIntent(intent)
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray
+    ) {
+        if (AndroidMediaStoreBridge.onRequestPermissionsResult(this, requestCode, grantResults)) {
+            return
+        }
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+    }
+
+    override fun onDestroy() {
+        AndroidMediaStoreBridge.release()
+        AgentBridge.release()
+        super.onDestroy()
     }
 
     private fun tryEnterSystemPip(width: Int, height: Int): Boolean {

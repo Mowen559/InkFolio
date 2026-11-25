@@ -30,6 +30,9 @@ class FavoriteHistoryDao {
     required String detailUrl,
     required String videoUrl,
     String? picUrl,
+    String? mediaType,
+    String? sourceUrl,
+    String? extraJson,
     int progress = 0,
     int duration = 0,
     bool allowResetProgress = false,
@@ -37,6 +40,10 @@ class FavoriteHistoryDao {
     final db = await _getDb();
     int effectiveProgress = progress;
     int effectiveDuration = duration;
+    final normalizedType = (mediaType ?? '').trim().toLowerCase();
+    final trimmedDetail = detailUrl.trim();
+    final hasRealDetail = trimmedDetail.isNotEmpty && trimmedDetail != 'hiker://empty';
+    final isStandaloneAudio = normalizedType == 'audio' && !hasRealDetail;
 
     // 1. 智能完播判定：若播放达到 92% 或最后 15 秒内，断点重置为 0
     if (effectiveDuration > 30) {
@@ -46,7 +53,7 @@ class FavoriteHistoryDao {
       }
     }
 
-    if (detailUrl.isNotEmpty) {
+    if (hasRealDetail && !isStandaloneAudio) {
       if (!allowResetProgress) {
         final existing = await db.query(
           'hk_history',
@@ -85,6 +92,13 @@ class FavoriteHistoryDao {
         where: 'rule_title = ? AND detail_url = ?',
         whereArgs: [ruleTitle, detailUrl],
       );
+    } else if (episodeTitle.isNotEmpty || seriesTitle.isNotEmpty) {
+      // 单曲音频或无独立详情页的直出条目：按规则+主副标题去重，既不互相覆盖也不重复堆叠
+      await db.delete(
+        'hk_history',
+        where: 'rule_title = ? AND series_title = ? AND episode_title = ?',
+        whereArgs: [ruleTitle, seriesTitle, episodeTitle],
+      );
     }
 
     await db.insert(
@@ -96,6 +110,9 @@ class FavoriteHistoryDao {
         'detail_url': detailUrl,
         'video_url': videoUrl,
         'pic_url': picUrl,
+        'media_type': normalizedType,
+        'source_url': sourceUrl ?? '',
+        'extra_json': extraJson ?? '',
         'progress': effectiveProgress,
         'duration': effectiveDuration,
         'update_time': DateTime.now().millisecondsSinceEpoch,
@@ -127,6 +144,9 @@ class FavoriteHistoryDao {
     required String detailUrl,
     required String videoUrl,
     String? picUrl,
+    String? mediaType,
+    String? sourceUrl,
+    String? extraJson,
     int progress = 0,
     int duration = 0,
   }) =>
@@ -137,6 +157,9 @@ class FavoriteHistoryDao {
         detailUrl: detailUrl,
         videoUrl: videoUrl,
         picUrl: picUrl,
+        mediaType: mediaType,
+        sourceUrl: sourceUrl,
+        extraJson: extraJson,
         progress: progress,
         duration: duration,
       );

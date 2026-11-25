@@ -240,6 +240,16 @@ HikerJsEngine _buildWorkerEngine({
         askHost('web_proxy', (op, id, config), const Duration(seconds: 3))?.toString() ?? '',
     pythonRpcHandler: (payload) =>
         askHost('python_rpc', payload, const Duration(seconds: 12)),
+    mediaStoreAudioHandler: (uri) {
+      final res = askHost('media_store_audio', uri, const Duration(seconds: 45));
+      if (res is List) {
+        return res
+            .whereType<Map>()
+            .map((e) => Map<String, dynamic>.from(e))
+            .toList();
+      }
+      return const <Map<String, dynamic>>[];
+    },
     webViewFetch: (url, options) {
       final response = askHost(
         'webview',

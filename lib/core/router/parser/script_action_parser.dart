@@ -7,15 +7,74 @@ import 'hiker_action_models.dart';
 class ScriptActionParser {
   ScriptActionParser._();
 
-  static bool isJsonPayload(String text) {
-    if (!text.startsWith('{') && !text.startsWith('[')) return false;
-    try {
-      final decoded = jsonDecode(text);
-      return decoded is Map || decoded is List;
-    } catch (_) {
-      return false;
+  static final RegExp _leadingTagsRegex = RegExp(r'^(?:#[^#]+#)+');
+  static final RegExp _trailingTagRegex = RegExp(r'#[^#]+#');
+  static final RegExp _headerSuffixRegex = RegExp(
+    r'^(?:[;@]\s*(?:\{|%7B)|[;@]\s*(?:Headers|User-Agent|Referer|Origin|Cookie|Authorization|Accept|Host)\s*[@=])',
+    caseSensitive: false,
+  );
+
+  /// 提取带可选前/后缀海阔修饰符（如 `#isMusic=true#`、`;{Referer@...}`）的顶层 JSON 对象或数组
+  static ({dynamic decoded, String jsonSlice, String suffix})?
+      extractJsonPayload(String rawText) {
+    final clean = rawText.trim().replaceFirst(_leadingTagsRegex, '').trim();
+    if (!clean.startsWith('{') && !clean.startsWith('[')) return null;
+
+    final openChar = clean[0];
+    final closeChar = openChar == '{' ? '}' : ']';
+    int depth = 0;
+    bool inString = false;
+    bool escaped = false;
+    int endIndex = -1;
+
+    for (int i = 0; i < clean.length; i++) {
+      final ch = clean[i];
+      if (escaped) {
+        escaped = false;
+        continue;
+      }
+      if (inString) {
+        if (ch == r'\') {
+          escaped = true;
+        } else if (ch == '"') {
+          inString = false;
+        }
+        continue;
+      }
+      if (ch == '"') {
+        inString = true;
+      } else if (ch == openChar) {
+        depth++;
+      } else if (ch == closeChar) {
+        depth--;
+        if (depth == 0) {
+          endIndex = i;
+          break;
+        }
+      }
     }
+    if (endIndex < 0) return null;
+
+    final jsonSlice = clean.substring(0, endIndex + 1);
+    final suffix = clean.substring(endIndex + 1).trim();
+    if (suffix.isNotEmpty) {
+      final nonTagRemainder = suffix.replaceAll(_trailingTagRegex, '').trim();
+      if (nonTagRemainder.isNotEmpty &&
+          !_headerSuffixRegex.hasMatch(nonTagRemainder)) {
+        return null;
+      }
+    }
+
+    try {
+      final decoded = jsonDecode(jsonSlice);
+      if (decoded is Map || decoded is List) {
+        return (decoded: decoded, jsonSlice: jsonSlice, suffix: suffix);
+      }
+    } catch (_) {}
+    return null;
   }
+
+  static bool isJsonPayload(String text) => extractJsonPayload(text) != null;
 
   static bool _isValidRulePrefix(String prefix) {
     final isProtocolUrl = prefix.startsWith('http://') ||

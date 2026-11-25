@@ -83,11 +83,16 @@ class PlayerTopBar extends StatelessWidget {
           child: SafeArea(
             child: Row(
               children: [
-                IconButton(
-                  icon: const Icon(Icons.arrow_back, color: Colors.white),
-                  padding: const EdgeInsets.all(4),
-                  constraints: const BoxConstraints(),
-                  onPressed: onBack,
+                Semantics(
+                  label: '返回上一页',
+                  button: true,
+                  child: IconButton(
+                    icon: const Icon(Icons.arrow_back, color: Colors.white),
+                    tooltip: '返回',
+                    padding: const EdgeInsets.all(4),
+                    constraints: const BoxConstraints(),
+                    onPressed: onBack,
+                  ),
                 ),
                 const SizedBox(width: 8),
                 Expanded(
@@ -119,7 +124,8 @@ class PlayerTopBar extends StatelessWidget {
                   ),
                 ),
                 if (isSmallScreen) ...[
-                  // 窄屏 / 竖屏：保留核心 DLNA 投屏、弹幕快速开关与更多菜单
+                  // 窄屏 / 竖屏：保留线路切换、核心 DLNA 投屏、弹幕快速开关与更多菜单
+                  if (m3u8Tracks.isNotEmpty) _buildTrackPopupMenu(),
                   _buildCastButton(context, size: 22),
                   const SizedBox(width: 6),
                   _buildDanmakuToggleButton(size: 22),
@@ -221,7 +227,7 @@ class PlayerTopBar extends StatelessWidget {
           borderRadius: BorderRadius.circular(6),
         ),
         child: Text(
-          currentTrack?.label ?? '画质',
+          currentTrack?.label ?? '默认线路',
           style: const TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.bold),
         ),
       ),

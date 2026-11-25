@@ -293,6 +293,7 @@ extension _HomeExecutionPart on _HomePageState {
       items: items,
       selectedCategory: activeCate,
       pageParams: _jsEngine?.rule.id == _currentRule?.id ? _jsEngine?.pageParams : null,
+      varRevision: IsolateAssetsAndStorage.variableWriteRevision,
     );
     if (_pageStack.isEmpty) {
       _pageStack.add(homeFrame);

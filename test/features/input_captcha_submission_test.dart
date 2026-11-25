@@ -28,6 +28,11 @@ void main() {
     expect(HikerActionParser.isDirectInputJsUrl('hiker://empty'), isFalse);
     expect(HikerActionParser.isDirectInputJsUrl('toast://hello'), isFalse);
     expect(HikerActionParser.isDirectInputJsUrl('https://example.com/?q=**'), isFalse);
+    expect(HikerActionParser.isDirectInputJsUrl('magnet:?xt=urn:btih:abc&dn=input_track'), isFalse);
+    expect(HikerActionParser.isDirectInputJsUrl('video://cdn.example.com/input.mp4'), isFalse);
+    expect(HikerActionParser.isDirectInputJsUrl('fileSelect://picker'), isFalse);
+    expect(HikerActionParser.isDirectInputJsUrl('my_input_value'), isFalse);
+    expect(HikerActionParser.parseScriptAction('magnet:?xt=urn:btih:abc&dn=input_track'), isNull);
 
     final multiStmt = HikerActionParser.splitActionPipeline(
       "putMyVar('cap', input); refreshPage();",

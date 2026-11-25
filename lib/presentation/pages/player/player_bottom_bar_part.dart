@@ -352,20 +352,6 @@ extension _PlayerBottomBarPart on _PlayerPageState {
                       child: Text('${_playbackRate}x', style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.bold)),
                     ),
                   ),
-                  if (_m3u8Tracks.isNotEmpty) ...[
-                    const SizedBox(width: 8),
-                    TvFocusable(
-                      focusNode: _qualityFocusNode,
-                      onCustomKeyEvent: _handleControlBarKeyEvent,
-                      borderRadius: BorderRadius.circular(8),
-                      onTap: _cycleQualityTrack,
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
-                        decoration: BoxDecoration(color: Colors.white24, borderRadius: BorderRadius.circular(8)),
-                        child: Text(_currentTrack?.label ?? '画质', style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.bold)),
-                      ),
-                    ),
-                  ],
                   const SizedBox(width: 8),
                   TvFocusable(
                     focusNode: _moreSettingsFocusNode,

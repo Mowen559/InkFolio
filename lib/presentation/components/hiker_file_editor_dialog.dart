@@ -1,48 +1,38 @@
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:path/path.dart' as p;
 import '../../core/database/app_database.dart';
+import '../../core/engine/bridge/engine_filesystem_bridge.dart';
 import '../../core/engine/hiker_debug_console.dart';
 import '../../core/engine/js_engine.dart';
 
 /// 海阔视界沙箱文件在线编辑器与查看器 (服务于 editFile://、openFile:// 与规则调试)
 class HikerFileEditorDialog {
-  static File _resolveSandboxFile(String rawPath) {
-    var rel = rawPath.trim();
-    if (rel.startsWith('hiker://files/')) {
-      rel = rel.substring('hiker://files/'.length);
-    } else if (rel.startsWith('file://')) {
-      rel = rel.replaceFirst(RegExp(r'^file://+'), '');
-    }
-    rel = rel.replaceAll('\\', '/').replaceFirst(RegExp(r'^/+'), '');
-    final segments = rel
-        .split('/')
-        .where((s) => s.isNotEmpty && s != '.' && s != '..')
-        .toList();
-    final rootDir = Directory(
-      p.join(Directory.systemTemp.path, 'deepcloud_hiker_files'),
-    );
-    final safePath = segments.isEmpty ? 'untitled.txt' : p.joinAll(segments);
-    return File(p.join(rootDir.path, safePath));
-  }
+  static File? _resolveReadableFile(String rawPath) =>
+      EngineFileSystemBridge.resolveReadableHikerFile(rawPath) ??
+      EngineFileSystemBridge.resolveHikerFile(rawPath);
 
-  /// 读取海阔文件（优先规则命名空间变量 -> 全局变量 -> 本地沙箱磁盘）
+  static File? _resolveWritableFile(String rawPath) =>
+      EngineFileSystemBridge.resolveHikerFile(rawPath);
+
+  /// 读取海阔文件（磁盘优先对齐沙箱 writeFile，回退规则命名空间变量与全局变量）
   static Future<String> readHikerFile(String filePath, {String? ruleTitle}) async {
+    final file = _resolveReadableFile(filePath);
+    if (file != null && await file.exists()) {
+      try {
+        return await file.readAsString();
+      } catch (_) {}
+    }
     if (ruleTitle != null && ruleTitle.isNotEmpty) {
       final scoped = await AppDatabase.instance.getVar('$ruleTitle@$filePath');
       if (scoped != null) return scoped;
     }
     final globalVal = await AppDatabase.instance.getVar(filePath);
     if (globalVal != null) return globalVal;
-    final file = _resolveSandboxFile(filePath);
-    if (await file.exists()) {
-      return await file.readAsString();
-    }
     return '';
   }
 
-  /// 持久化写入海阔文件（同步写入 SQLite 变量、内存缓存与本地沙箱磁盘）
+  /// 持久化写入海阔文件（同步写入本地持久化沙箱磁盘、SQLite 变量与内存缓存）
   static Future<void> writeHikerFile(
     String filePath,
     String content, {
@@ -56,9 +46,11 @@ class HikerFileEditorDialog {
     await AppDatabase.instance.putVar(filePath, content);
     HikerJsEngine.updateVarMemoryCache(filePath, content);
     try {
-      final file = _resolveSandboxFile(filePath);
-      await file.parent.create(recursive: true);
-      await file.writeAsString(content);
+      final file = _resolveWritableFile(filePath);
+      if (file != null) {
+        await file.parent.create(recursive: true);
+        await file.writeAsString(content);
+      }
     } catch (_) {}
   }
 

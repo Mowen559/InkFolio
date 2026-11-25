@@ -3,7 +3,7 @@ import '../../../core/sync/sync_manager.dart';
 import '../../../core/sync/sync_models.dart';
 import '../../../core/sync/webdav_sync_service.dart';
 
-/// WebDAV 私有云时光机设置子页面
+/// WebDAV 私有云时光机设置子页面（单列舒展表单 + 保存即校验有效性）
 class WebDavSubpage extends StatefulWidget {
   const WebDavSubpage({super.key});
 
@@ -18,17 +18,23 @@ class _WebDavSubpageState extends State<WebDavSubpage> {
   final _dirController = TextEditingController();
 
   bool _autoSync = false;
-  bool _isTestingConnection = false;
+  bool _obscurePassword = true;
+  bool _isSavingAndTesting = false;
   bool _isSyncing = false;
+  String? _statusMessage;
+  bool _statusSuccess = false;
+  String _lastSyncedSignature = '';
 
   @override
   void initState() {
     super.initState();
     _loadConfig();
+    SyncManager.instance.addListener(_onSyncManagerChanged);
   }
 
   @override
   void dispose() {
+    SyncManager.instance.removeListener(_onSyncManagerChanged);
     _urlController.dispose();
     _userController.dispose();
     _passController.dispose();
@@ -36,8 +42,11 @@ class _WebDavSubpageState extends State<WebDavSubpage> {
     super.dispose();
   }
 
-  void _loadConfig() {
-    final cfg = SyncManager.instance.webDavConfig;
+  String _signatureOf(WebDavConfig cfg) =>
+      '${cfg.url}|${cfg.username}|${cfg.password}|${cfg.remoteDir}|${cfg.autoSyncOnStartup}';
+
+  void _applyConfigToFields(WebDavConfig cfg) {
+    _lastSyncedSignature = _signatureOf(cfg);
     _urlController.text = cfg.url;
     _userController.text = cfg.username;
     _passController.text = cfg.password;
@@ -46,50 +55,124 @@ class _WebDavSubpageState extends State<WebDavSubpage> {
     _autoSync = cfg.autoSyncOnStartup;
   }
 
-  Future<void> _saveConfig() async {
-    final cfg = WebDavConfig(
+  void _loadConfig() {
+    _applyConfigToFields(SyncManager.instance.webDavConfig);
+  }
+
+  void _onSyncManagerChanged() {
+    if (!mounted) return;
+    final cfg = SyncManager.instance.webDavConfig;
+    if (_signatureOf(cfg) == _lastSyncedSignature) return;
+    setState(() {
+      _applyConfigToFields(cfg);
+    });
+  }
+
+  WebDavConfig _buildCurrentConfig() {
+    return WebDavConfig(
       url: _urlController.text.trim(),
       username: _userController.text.trim(),
       password: _passController.text.trim(),
       remoteDir: _dirController.text.trim(),
       autoSyncOnStartup: _autoSync,
     );
-    await SyncManager.instance.saveWebDavConfig(cfg);
   }
 
-  Future<void> _testWebDav() async {
-    setState(() => _isTestingConnection = true);
-    final cfg = WebDavConfig(
-      url: _urlController.text.trim(),
-      username: _userController.text.trim(),
-      password: _passController.text.trim(),
-      remoteDir: _dirController.text.trim(),
-    );
+  Future<WebDavConfig> _persistConfig() async {
+    final cfg = _buildCurrentConfig();
+    _lastSyncedSignature = _signatureOf(cfg);
+    await SyncManager.instance.saveWebDavConfig(cfg);
+    return cfg;
+  }
 
+  Future<void> _saveAndVerifyWebDav() async {
+    FocusScope.of(context).unfocus();
+    setState(() {
+      _isSavingAndTesting = true;
+      _statusMessage = null;
+    });
+
+    final cfg = await _persistConfig();
     final res = await WebDavSyncService.instance.testConnectionDetailed(cfg);
-    setState(() => _isTestingConnection = false);
 
-    if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(res.message),
-          backgroundColor: res.success ? Colors.green : Colors.red,
-          duration: const Duration(seconds: 4),
-        ),
-      );
-    }
+    if (!mounted) return;
+    final msg = res.success
+        ? '配置已保存 · ${res.message}'
+        : '配置已保存，但连接验证未通过：${res.message}';
+    setState(() {
+      _isSavingAndTesting = false;
+      _statusSuccess = res.success;
+      _statusMessage = msg;
+    });
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(msg),
+        backgroundColor: res.success ? Colors.green : Colors.orange.shade800,
+        duration: const Duration(seconds: 4),
+      ),
+    );
+  }
+
+  Future<void> _handlePushBackup() async {
+    FocusScope.of(context).unfocus();
+    final messenger = ScaffoldMessenger.of(context);
+    setState(() {
+      _isSyncing = true;
+      _statusMessage = null;
+    });
+    await _persistConfig();
+    // 显式点击「推送快照」执行全量快照上传，确保全部本地规则/历史/收藏均可靠落盘远端
+    final res = await SyncManager.instance.pushToWebDav(forceFull: true);
+    if (!mounted) return;
+    setState(() {
+      _isSyncing = false;
+      _statusSuccess = res.success;
+      _statusMessage = res.message;
+    });
+    messenger.showSnackBar(
+      SnackBar(
+        content: Text(res.message),
+        backgroundColor: res.success ? Colors.green : Colors.red,
+        duration: const Duration(seconds: 5),
+      ),
+    );
+  }
+
+  Future<void> _handlePullBackup() async {
+    FocusScope.of(context).unfocus();
+    final messenger = ScaffoldMessenger.of(context);
+    setState(() {
+      _isSyncing = true;
+      _statusMessage = null;
+    });
+    await _persistConfig();
+    final res = await SyncManager.instance.pullFromWebDav(forceFull: true);
+    if (!mounted) return;
+    setState(() {
+      _isSyncing = false;
+      _statusSuccess = res.success;
+      _statusMessage = res.message;
+    });
+    messenger.showSnackBar(
+      SnackBar(
+        content: Text(res.message),
+        backgroundColor: res.success ? Colors.green : Colors.red,
+        duration: const Duration(seconds: 5),
+      ),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final busy = _isSavingAndTesting || _isSyncing;
 
     return Scaffold(
       appBar: AppBar(
         title: const Text('WebDAV 私有云时光机'),
       ),
       body: SingleChildScrollView(
-        padding: const EdgeInsets.all(16),
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
         child: Center(
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 600),
@@ -98,7 +181,7 @@ class _WebDavSubpageState extends State<WebDavSubpage> {
               child: Padding(
                 padding: const EdgeInsets.all(20),
                 child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     Row(
                       children: [
@@ -107,70 +190,73 @@ class _WebDavSubpageState extends State<WebDavSubpage> {
                         const Expanded(
                           child: Text(
                             '私有云端配置',
-                            style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                            style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold),
                           ),
                         ),
                       ],
                     ),
                     const SizedBox(height: 8),
                     Text(
-                      '支持坚果云、自建 Nextcloud、群晖/威联通 NAS 或 AList。已全面支持多端轻量增量合流与时光机追溯。',
-                      style: TextStyle(fontSize: 13, color: theme.hintColor),
+                      '支持坚果云、自建 Nextcloud、群晖/威联通 NAS 或 AList。保存时会自动验证连通性并持久记录配置。',
+                      style: TextStyle(fontSize: 13, color: theme.hintColor, height: 1.4),
                     ),
-                    const SizedBox(height: 16),
+                    const SizedBox(height: 20),
+                    // 1. 服务器地址独占一行
                     TextField(
                       controller: _urlController,
+                      keyboardType: TextInputType.url,
+                      textInputAction: TextInputAction.next,
                       decoration: const InputDecoration(
                         labelText: 'WebDAV 服务器地址',
                         hintText: 'https://dav.jianguoyun.com/dav/',
                         border: OutlineInputBorder(),
-                        isDense: true,
                         prefixIcon: Icon(Icons.link_rounded),
                       ),
-                      onChanged: (_) => _saveConfig(),
                     ),
-                    const SizedBox(height: 12),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: TextField(
-                            controller: _userController,
-                            decoration: const InputDecoration(
-                              labelText: '用户名/账号',
-                              border: OutlineInputBorder(),
-                              isDense: true,
-                              prefixIcon: Icon(Icons.person_outline),
-                            ),
-                            onChanged: (_) => _saveConfig(),
-                          ),
-                        ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: TextField(
-                            controller: _passController,
-                            obscureText: true,
-                            decoration: const InputDecoration(
-                              labelText: '密码/应用密码',
-                              border: OutlineInputBorder(),
-                              isDense: true,
-                              prefixIcon: Icon(Icons.lock_outline),
-                            ),
-                            onChanged: (_) => _saveConfig(),
-                          ),
-                        ),
-                      ],
+                    const SizedBox(height: 16),
+                    // 2. 账号独占一行
+                    TextField(
+                      controller: _userController,
+                      keyboardType: TextInputType.emailAddress,
+                      textInputAction: TextInputAction.next,
+                      decoration: const InputDecoration(
+                        labelText: '用户名 / 账号',
+                        hintText: '例如坚果云注册邮箱',
+                        border: OutlineInputBorder(),
+                        prefixIcon: Icon(Icons.person_outline_rounded),
+                      ),
                     ),
-                    const SizedBox(height: 12),
+                    const SizedBox(height: 16),
+                    // 3. 密码独占一行（带明文/密文切换）
+                    TextField(
+                      controller: _passController,
+                      obscureText: _obscurePassword,
+                      textInputAction: TextInputAction.next,
+                      decoration: InputDecoration(
+                        labelText: '密码 / 第三方应用密码',
+                        hintText: '坚果云请填写专门生成的应用密码',
+                        border: const OutlineInputBorder(),
+                        prefixIcon: const Icon(Icons.lock_outline_rounded),
+                        suffixIcon: IconButton(
+                          tooltip: _obscurePassword ? '显示密码' : '隐藏密码',
+                          icon: Icon(
+                            _obscurePassword ? Icons.visibility_outlined : Icons.visibility_off_outlined,
+                          ),
+                          onPressed: () => setState(() => _obscurePassword = !_obscurePassword),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 16),
+                    // 4. 远端存储目录独占一行
                     TextField(
                       controller: _dirController,
+                      textInputAction: TextInputAction.done,
                       decoration: const InputDecoration(
                         labelText: '远端存储目录',
-                        hintText: '/deepcloud (若 WebDAV 地址已包含目录可留空)',
+                        hintText: '/deepcloud (若地址已包含目录可留空)',
                         border: OutlineInputBorder(),
-                        isDense: true,
                         prefixIcon: Icon(Icons.folder_outlined),
                       ),
-                      onChanged: (_) => _saveConfig(),
                     ),
                     const SizedBox(height: 12),
                     SwitchListTile(
@@ -178,74 +264,79 @@ class _WebDavSubpageState extends State<WebDavSubpage> {
                       title: const Text('启动应用时静默自动从 WebDAV 拉取', style: TextStyle(fontSize: 14)),
                       subtitle: const Text('保持本地与私有云规则库最新状态', style: TextStyle(fontSize: 12)),
                       value: _autoSync,
-                      onChanged: (val) {
-                        setState(() => _autoSync = val);
-                        _saveConfig();
-                      },
+                      onChanged: busy
+                          ? null
+                          : (val) {
+                              setState(() => _autoSync = val);
+                              _persistConfig();
+                            },
                     ),
-                    const SizedBox(height: 16),
-                    Wrap(
-                      spacing: 10,
-                      runSpacing: 10,
+                    if (_statusMessage != null) ...[
+                      const SizedBox(height: 8),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                        decoration: BoxDecoration(
+                          color: (_statusSuccess ? Colors.green : Colors.red).withOpacity(0.1),
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(
+                            color: (_statusSuccess ? Colors.green : Colors.red).withOpacity(0.35),
+                          ),
+                        ),
+                        child: Text(
+                          _statusMessage!,
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            color: _statusSuccess ? Colors.green.shade800 : Colors.red.shade800,
+                            height: 1.4,
+                          ),
+                        ),
+                      ),
+                    ],
+                    const SizedBox(height: 18),
+                    // 主操作：保存并校验连接有效性
+                    FilledButton.icon(
+                      style: FilledButton.styleFrom(
+                        minimumSize: const Size.fromHeight(46),
+                      ),
+                      icon: _isSavingAndTesting
+                          ? const SizedBox(
+                              width: 18,
+                              height: 18,
+                              child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                            )
+                          : const Icon(Icons.save_outlined, size: 20),
+                      label: Text(_isSavingAndTesting ? '正在保存并校验连接...' : '保存配置（自动验证连接）'),
+                      onPressed: busy ? null : _saveAndVerifyWebDav,
+                    ),
+                    const SizedBox(height: 12),
+                    Row(
                       children: [
-                        OutlinedButton.icon(
-                          icon: _isTestingConnection
-                              ? const SizedBox(
-                                  width: 16,
-                                  height: 16,
-                                  child: CircularProgressIndicator(strokeWidth: 2),
-                                )
-                              : const Icon(Icons.network_check_rounded, size: 18),
-                          label: const Text('测试连接'),
-                          onPressed: _isTestingConnection ? null : _testWebDav,
+                        Expanded(
+                          child: FilledButton.tonalIcon(
+                            style: FilledButton.styleFrom(
+                              minimumSize: const Size.fromHeight(44),
+                            ),
+                            icon: _isSyncing
+                                ? const SizedBox(
+                                    width: 16,
+                                    height: 16,
+                                    child: CircularProgressIndicator(strokeWidth: 2),
+                                  )
+                                : const Icon(Icons.upload_rounded, size: 18),
+                            label: const Text('推送快照'),
+                            onPressed: busy ? null : _handlePushBackup,
+                          ),
                         ),
-                        FilledButton.icon(
-                          icon: _isSyncing
-                              ? const SizedBox(
-                                  width: 16,
-                                  height: 16,
-                                  child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
-                                )
-                              : const Icon(Icons.upload_rounded, size: 18),
-                          label: const Text('推送快照'),
-                          onPressed: _isSyncing
-                              ? null
-                              : () async {
-                                  final messenger = ScaffoldMessenger.of(context);
-                                  setState(() => _isSyncing = true);
-                                  await _saveConfig();
-                                  final res = await SyncManager.instance.pushToWebDav();
-                                  if (mounted) {
-                                    setState(() => _isSyncing = false);
-                                    messenger.showSnackBar(
-                                      SnackBar(
-                                        content: Text(res.message),
-                                        backgroundColor: res.success ? Colors.green : Colors.red,
-                                      ),
-                                    );
-                                  }
-                                },
-                        ),
-                        FilledButton.tonalIcon(
-                          icon: const Icon(Icons.download_rounded, size: 18),
-                          label: const Text('拉取恢复'),
-                          onPressed: _isSyncing
-                              ? null
-                              : () async {
-                                  final messenger = ScaffoldMessenger.of(context);
-                                  setState(() => _isSyncing = true);
-                                  await _saveConfig();
-                                  final res = await SyncManager.instance.pullFromWebDav();
-                                  if (mounted) {
-                                    setState(() => _isSyncing = false);
-                                    messenger.showSnackBar(
-                                      SnackBar(
-                                        content: Text(res.message),
-                                        backgroundColor: res.success ? Colors.green : Colors.red,
-                                      ),
-                                    );
-                                  }
-                                },
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: OutlinedButton.icon(
+                            style: OutlinedButton.styleFrom(
+                              minimumSize: const Size.fromHeight(44),
+                            ),
+                            icon: const Icon(Icons.download_rounded, size: 18),
+                            label: const Text('拉取恢复'),
+                            onPressed: busy ? null : _handlePullBackup,
+                          ),
                         ),
                       ],
                     ),

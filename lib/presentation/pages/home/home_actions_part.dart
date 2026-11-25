@@ -80,6 +80,7 @@ extension _HomeActionsPart on _HomePageState {
     if (isSameRule && _isExecutingRule) return;
 
     AppDatabase.instance.setActiveRuleId(rule.id);
+    AgentContextRegistry.instance.updateMetadata('home_root', ruleTitle: rule.title);
     _mutateState(() {
       _currentRule = rule;
       _currentPage = 1;
@@ -260,8 +261,14 @@ extension _HomeActionsPart on _HomePageState {
       onPlayVideo: (url, title) {
         if (!context.mounted) return;
         final topFrame = _pageStack.isNotEmpty ? _pageStack.last : null;
-        final isDetailFrame = topFrame?.entry == 'detail';
-        final seriesTitle = isDetailFrame ? (topFrame?.pageTitle ?? '') : '';
+        final isDetailFrame = topFrame?.entry == 'detail' || _pageStack.length > 1;
+        final rawFrameTitle = HikerRichText.getPlainText(topFrame?.pageTitle ?? '').trim();
+        final currentRuleName = (_currentRule?.title ?? '').trim();
+        final seriesTitle = (isDetailFrame &&
+                rawFrameTitle.isNotEmpty &&
+                rawFrameTitle.toLowerCase() != currentRuleName.toLowerCase())
+            ? rawFrameTitle
+            : '';
         final cleanEp = HikerRichText.getPlainText(title).trim();
         final displayTitle = (seriesTitle.isNotEmpty && cleanEp.isNotEmpty && !cleanEp.contains(seriesTitle))
             ? '$seriesTitle - $cleanEp'
@@ -274,7 +281,9 @@ extension _HomeActionsPart on _HomePageState {
           '/player',
           arguments: {
             'videoUrl': url,
+            if ((item.url ?? '').trim().isNotEmpty) 'sourceUrl': item.url,
             'title': displayTitle,
+            if (seriesTitle.isNotEmpty) 'seriesTitle': seriesTitle,
             'ruleTitle': _currentRule?.title,
             'detailUrl': isDetailFrame ? topFrame!.targetUrl : item.url,
             if (playlist.episodes.isNotEmpty) 'episodes': playlist.episodes,

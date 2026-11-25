@@ -82,6 +82,7 @@ enum HikerNavKind {
   search,
   editFile,
   openFile,
+  fileSelect,
   download,
   magnet,
   webview,
@@ -116,6 +117,7 @@ class HikerNavigation {
   final String? filterKind;
   final String? filterValue;
   final String? filePath;
+  final String? callbackJs;
   final Map<String, dynamic>? payload;
   final String? token;
   final String? rawUrl;
@@ -130,6 +132,7 @@ class HikerNavigation {
     this.filterKind,
     this.filterValue,
     this.filePath,
+    this.callbackJs,
     this.payload,
     this.token,
     this.rawUrl,

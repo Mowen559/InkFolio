@@ -1,3 +1,5 @@
+import 'dart:convert';
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import '../../../domain/models/col_type.dart';
 import '../../../domain/models/rule.dart';
@@ -12,7 +14,10 @@ import '../../../presentation/pages/subpage_page.dart';
 import '../../browser/hiker_browser_service.dart';
 import '../../database/app_database.dart';
 import '../../download/download_service.dart';
+import '../../engine/bridge/js_code_sanitizer.dart';
 import '../../engine/hiker_ui_actions.dart';
+import '../action_script_handler.dart';
+import '../hiker_action.dart';
 import '../hiker_action_parser.dart';
 import '../hiker_media_router.dart';
 import 'action_media_nav_executor.dart';
@@ -110,7 +115,7 @@ class ActionPageNavExecutor {
             builder: (_) => SubpagePage(
               rule: rule,
               subpagePath: path,
-              initialTitle: item.title.isNotEmpty ? item.title : null,
+              initialTitle: HikerActionDispatcher.resolvePageTitle(item, path),
               targetUrl: nav.url,
               parentItem: item,
               parentHtml: currentHtml,
@@ -135,6 +140,25 @@ class ActionPageNavExecutor {
         await _handleDownload(context, nav, item, rule);
         break;
 
+      case HikerNavKind.fileSelect:
+        await _handleFileSelect(
+          context: context,
+          nav: nav,
+          item: item,
+          rule: rule,
+          onVarChanged: onVarChanged,
+          onRefresh: onRefresh,
+          onPlayVideo: onPlayVideo,
+          onUpdateItems: onUpdateItems,
+          onReplaceSingleItem: onReplaceSingleItem,
+          onUiAction: onUiAction,
+          onForwardSubpage: onForwardSubpage,
+          onForwardDetail: onForwardDetail,
+          currentUrl: currentUrl,
+          currentHtml: currentHtml,
+        );
+        break;
+
       case HikerNavKind.editFile:
       case HikerNavKind.openFile:
         final targetPath = (nav.filePath ?? nav.url).trim();
@@ -145,7 +169,32 @@ class ActionPageNavExecutor {
             ruleTitle: rule.title,
             readOnly: nav.kind == HikerNavKind.openFile,
           );
-          if (saved) onRefresh();
+          if (saved && context.mounted) {
+            final cb = nav.callbackJs?.trim() ?? '';
+            if (nav.kind == HikerNavKind.editFile && cb.isNotEmpty) {
+              await ActionScriptHandler.executeScriptAndDispatch(
+                context: context,
+                code: JsCodeSanitizer.cleanJsCodePrefix(cb),
+                inputVal: targetPath,
+                rule: rule,
+                item: item,
+                currentUrl: currentUrl ?? rule.url,
+                currentHtml: currentHtml,
+                dispatchClick: HikerActionDispatcher.dispatchClick,
+                extractPageParams: HikerActionDispatcher.extractPageParams,
+                onVarChanged: onVarChanged,
+                onRefresh: onRefresh,
+                onPlayVideo: onPlayVideo,
+                onUpdateItems: onUpdateItems,
+                onReplaceSingleItem: onReplaceSingleItem,
+                onUiAction: onUiAction,
+                onForwardSubpage: onForwardSubpage,
+                onForwardDetail: onForwardDetail,
+              );
+            } else {
+              onRefresh();
+            }
+          }
         }
         break;
 
@@ -203,6 +252,54 @@ class ActionPageNavExecutor {
         );
         break;
     }
+  }
+
+  static Future<void> _handleFileSelect({
+    required BuildContext context,
+    required HikerNavigation nav,
+    required RuleItem item,
+    required HikerRule rule,
+    required Function(String key, String value) onVarChanged,
+    required VoidCallback onRefresh,
+    required Function(String videoUrl, String title) onPlayVideo,
+    Function(List<RuleItem> items)? onUpdateItems,
+    Function(RuleItem oldItem, RuleItem newItem)? onReplaceSingleItem,
+    Function(HikerUiAction action)? onUiAction,
+    Future<void> Function(RuleItem item, String path, String targetUrl,
+            {String? inlineRule})?
+        onForwardSubpage,
+    Future<void> Function(RuleItem item, String targetUrl,
+            {String? inlineRule})?
+        onForwardDetail,
+    String? currentUrl,
+    String? currentHtml,
+  }) async {
+    final picked = await FilePicker.pickFiles();
+    final rawPath = picked?.files.singleOrNull?.path?.trim() ?? '';
+    if (rawPath.isEmpty || !context.mounted) return;
+    final normalizedPath = rawPath.replaceAll(r'\', '/');
+    final cleanCode = JsCodeSanitizer.cleanJsCodePrefix(nav.callbackJs ?? '');
+    if (cleanCode.isEmpty) return;
+    final wrappedCode = 'var MY_PATH = ${jsonEncode(normalizedPath)};\n$cleanCode';
+    await ActionScriptHandler.executeScriptAndDispatch(
+      context: context,
+      code: wrappedCode,
+      inputVal: normalizedPath,
+      rule: rule,
+      item: item,
+      currentUrl: currentUrl ?? rule.url,
+      currentHtml: currentHtml,
+      dispatchClick: HikerActionDispatcher.dispatchClick,
+      extractPageParams: HikerActionDispatcher.extractPageParams,
+      onVarChanged: onVarChanged,
+      onRefresh: onRefresh,
+      onPlayVideo: onPlayVideo,
+      onUpdateItems: onUpdateItems,
+      onReplaceSingleItem: onReplaceSingleItem,
+      onUiAction: onUiAction,
+      onForwardSubpage: onForwardSubpage,
+      onForwardDetail: onForwardDetail,
+    );
   }
 
   static Future<void> _handleDownload(

@@ -19,16 +19,27 @@ class PlaybackPayloadParser {
   static final _videoProtocol =
       RegExp(r'^(?:video://|hiker://video\??)', caseSensitive: false);
 
+  static RegExp get audioMarkerExposed => _audioMarker;
+  static RegExp get videoMarkerExposed => _videoMarker;
+  static RegExp get audioProtocolExposed => _audioProtocol;
+  static RegExp get videoProtocolExposed => _videoProtocol;
+
   static HikerNavigation? parseMediaNavigation(
     String rawUrl, {
     bool preferAudio = false,
+    HikerScriptAction? Function(String)? scriptActionParser,
   }) {
     final url = rawUrl.trim();
-    final entries = parsePlaybackPayload(url);
+    final entries =
+        parsePlaybackPayload(url, scriptActionParser: scriptActionParser);
     if (entries.isNotEmpty) {
       final first = entries.first;
-      final kind =
-          _parseSingleMedia(first.rawUrl ?? first.url, preferAudio)?.kind;
+      final kind = _parseSingleMedia(first.rawUrl ?? first.url, preferAudio)?.kind ??
+          (_videoProtocol.hasMatch(url) || _videoMarker.hasMatch(url)
+              ? HikerNavKind.video
+              : (_audioProtocol.hasMatch(url) || _audioMarker.hasMatch(url)
+                  ? HikerNavKind.audio
+                  : null));
       return HikerNavigation(
         kind: kind ?? (preferAudio ? HikerNavKind.audio : HikerNavKind.video),
         url: url,
@@ -104,27 +115,43 @@ class PlaybackPayloadParser {
   static List<HikerPlaybackEntry> parsePlaybackPayload(
     String rawPayload, {
     String fallbackTitle = '默认线路',
+    HikerScriptAction? Function(String)? scriptActionParser,
   }) {
-    final trimmed = rawPayload.trim();
-    if (!trimmed.startsWith('{') && !trimmed.startsWith('[')) return const [];
-    try {
-      return _extractPlaybackEntries(
-        jsonDecode(trimmed),
-        fallbackTitle: fallbackTitle,
-      );
-    } catch (_) {
-      return const [];
-    }
+    final extracted = ScriptActionParser.extractJsonPayload(rawPayload);
+    if (extracted == null) return const [];
+    final entries = _extractPlaybackEntries(
+      extracted.decoded,
+      fallbackTitle: fallbackTitle,
+      scriptActionParser: scriptActionParser,
+    );
+    if (entries.isEmpty || extracted.suffix.isEmpty) return entries;
+    final outerHeaders =
+        extractUrlAndHeaders('http://hiker.suffix${extracted.suffix}').headers;
+    if (outerHeaders.isEmpty) return entries;
+    return entries
+        .map((e) => HikerPlaybackEntry(
+              label: e.label,
+              url: e.url,
+              headers: {...outerHeaders, ...e.headers},
+              rawUrl: e.rawUrl,
+              lyric: e.lyric,
+            ))
+        .toList();
   }
 
   static List<HikerPlaybackEntry> _extractPlaybackEntries(
     dynamic value, {
     required String fallbackTitle,
+    HikerScriptAction? Function(String)? scriptActionParser,
   }) {
     if (value is List) {
       final out = <HikerPlaybackEntry>[];
       for (final item in value) {
-        out.addAll(_extractPlaybackEntries(item, fallbackTitle: fallbackTitle));
+        out.addAll(_extractPlaybackEntries(
+          item,
+          fallbackTitle: fallbackTitle,
+          scriptActionParser: scriptActionParser,
+        ));
       }
       return out;
     }
@@ -136,8 +163,11 @@ class PlaybackPayloadParser {
     for (final nestedKey in const ['data', 'result', 'play_info', 'playInfo']) {
       final nestedVal = record[nestedKey];
       if (nestedVal is Map || nestedVal is List) {
-        final nested =
-            _extractPlaybackEntries(nestedVal, fallbackTitle: fallbackTitle);
+        final nested = _extractPlaybackEntries(
+          nestedVal,
+          fallbackTitle: fallbackTitle,
+          scriptActionParser: scriptActionParser,
+        );
         if (nested.isNotEmpty) return nested;
       }
     }
@@ -241,10 +271,15 @@ class PlaybackPayloadParser {
 
     final seen = <String>{};
     final result = <HikerPlaybackEntry>[];
+    final scriptParser = scriptActionParser ?? ScriptActionParser.parseScriptAction;
     for (int i = 0; i < urls.length; i++) {
       final raw = urls[i].trim();
       if (raw.startsWith('{') || raw.startsWith('[')) {
-        for (final child in parsePlaybackPayload(raw, fallbackTitle: labels[i])) {
+        for (final child in parsePlaybackPayload(
+          raw,
+          fallbackTitle: labels[i],
+          scriptActionParser: scriptActionParser,
+        )) {
           if (seen.add(child.url)) {
             result.add(HikerPlaybackEntry(
               label: child.label,
@@ -257,7 +292,7 @@ class PlaybackPayloadParser {
         }
         continue;
       }
-      final source = ScriptActionParser.parseScriptAction(raw) != null
+      final source = scriptParser(raw) != null
           ? HikerUrlWithHeaders(
               url: raw, headers: entryHeaders[i], lyric: rootLyric)
           : extractUrlAndHeaders(raw, initialHeaders: entryHeaders[i]);

@@ -185,12 +185,13 @@ extension _HomeNavigationPart on _HomePageState {
       final resultItems = await engine.executeCode(code);
       if (mounted && _pageStack.isNotEmpty && _pageStack.last.sessionId == targetFrame.sessionId) {
         final currentItems = _pageStack.last.items;
-        final finalItems = currentItems.isNotEmpty ? currentItems : resultItems;
+        final finalItems = resultItems.isNotEmpty ? resultItems : currentItems;
         _mutateState(() {
           _pageStack[_pageStack.length - 1] = _pageStack.last.copyWith(
             items: finalItems,
             pageParams: engine.pageParams,
             isLoading: false,
+            varRevision: IsolateAssetsAndStorage.variableWriteRevision,
           );
           _isLoading = false;
         });
@@ -226,7 +227,7 @@ extension _HomeNavigationPart on _HomePageState {
       entry: 'subpage',
       targetUrl: effectiveUrl,
       inlineRule: effectiveInline,
-      pageTitle: item.title.isNotEmpty ? item.title : path,
+      pageTitle: HikerActionDispatcher.resolvePageTitle(item, path),
       subpagePath: path,
       parentItem: item,
       pageParams: pageParams,
@@ -267,7 +268,7 @@ extension _HomeNavigationPart on _HomePageState {
       entry: 'detail',
       targetUrl: effectiveUrl,
       inlineRule: effectiveInline,
-      pageTitle: item.title,
+      pageTitle: HikerActionDispatcher.resolvePageTitle(item, effectiveUrl),
       parentItem: item,
       pageParams: pageParams,
       items: const [],
@@ -430,7 +431,18 @@ extension _HomeNavigationPart on _HomePageState {
     }
   }
 
-  /// 弹出当前视口栈顶，退回上一层视口，并恢复滚动位置
+  void _refreshFrameIfVariablesChanged() {
+    if (_pageStack.isEmpty) return;
+    if (_pageStack.last.varRevision == IsolateAssetsAndStorage.variableWriteRevision) return;
+    if (_pageStack.length == 1 && _currentRule != null) {
+      unawaited(AppDatabase.instance.clearRuleCache('${_currentRule!.id}_$_selectedFilterValue'));
+    }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _refreshCurrentFrame();
+    });
+  }
+
+  /// 弹出当前视口栈顶，退回上一层视口，并在子页变更过规则变量时静默刷新
   void _popFrame() {
     if (_pageStack.length <= 1) return;
     _mutateState(() {
@@ -446,6 +458,20 @@ extension _HomeNavigationPart on _HomePageState {
           _scrollController.jumpTo(prevScroll);
         }
       });
+      _refreshFrameIfVariablesChanged();
     }
+  }
+
+  /// 一键回到规则根首页栈帧，并在变量变更后自动失效缓存刷新
+  void _popToRootFrame() {
+    if (_pageStack.length <= 1) return;
+    _mutateState(() {
+      while (_pageStack.length > 1) {
+        _pageStack.removeLast();
+      }
+      _isLoading = _pageStack.isNotEmpty ? _pageStack.last.isLoading : false;
+      _errorMessage = _pageStack.isNotEmpty ? _pageStack.last.errorMessage : null;
+    });
+    _refreshFrameIfVariablesChanged();
   }
 }

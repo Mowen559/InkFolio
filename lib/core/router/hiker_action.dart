@@ -20,6 +20,15 @@ import 'hiker_media_router.dart';
 /// 4. 二级子页面协议 (hiker://page/{path}) 独立路由与参数继承
 /// 5. 影视流媒体、有声听书、漫画图集、小说阅读与 Txt 大文本容器智能分发
 class HikerActionDispatcher {
+  /// 解析子页面/详情页优先展示标题（优先 extra['pageTitle']，其次条目标题，最后回退默认名）
+  static String resolvePageTitle(RuleItem? item, String fallback) {
+    final extraTitle = item?.extra['pageTitle']?.toString().trim() ?? '';
+    if (extraTitle.isNotEmpty) return extraTitle;
+    final itemTitle = item?.title.trim() ?? '';
+    if (itemTitle.isNotEmpty) return itemTitle;
+    return fallback;
+  }
+
   /// 提取并深度聚合页面级参数 (PageParams / MY_PARAMS)
   static Map<String, dynamic> extractPageParams(
     RuleItem? item,
@@ -186,7 +195,8 @@ class HikerActionDispatcher {
         reader == null ? HikerActionParser.parseScriptAction(rawUrl) : null;
     if (scriptAction == null &&
         reader == null &&
-        (item.colType == ArticleColType.input ||
+        ((item.colType == ArticleColType.input &&
+                !HikerActionParser.isUriScheme(rawUrl)) ||
             HikerActionParser.isDirectInputJsUrl(rawUrl))) {
       scriptAction = HikerScriptAction(
         baseUrl: 'hiker://empty',

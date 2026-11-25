@@ -89,6 +89,27 @@ void main() {
       // 漫画
       expect(HikerActionParser.parseNavigation('comic://https://manhua.com/chapter/10').kind, equals(HikerNavKind.comic));
     });
+
+    test('正确解析 fileSelect:// 与 editFile://...@js= 虚拟文件协议且不被 splitActionPipeline 误切', () {
+      const fileSelectUrl = 'fileSelect://js:var p=String(input||""); return "toast://"+p;';
+      expect(HikerActionParser.splitActionPipeline(fileSelectUrl), equals([fileSelectUrl]));
+      expect(HikerActionParser.parseScriptAction(fileSelectUrl), isNull);
+      final fsNav = HikerActionParser.parseNavigation(fileSelectUrl);
+      expect(fsNav.kind, equals(HikerNavKind.fileSelect));
+      expect(fsNav.callbackJs, equals('js:var p=String(input||""); return "toast://"+p;'));
+
+      const bareFileSelect = 'fileSelect://var p=input; toast(p);';
+      expect(HikerActionParser.splitActionPipeline(bareFileSelect), equals([bareFileSelect]));
+      expect(HikerActionParser.parseNavigation(bareFileSelect).kind, equals(HikerNavKind.fileSelect));
+
+      const editWithJs = 'editFile://hiker://files/rules/demo.json@js=var x=input; toast(x);';
+      expect(HikerActionParser.splitActionPipeline(editWithJs), equals([editWithJs]));
+      expect(HikerActionParser.parseScriptAction(editWithJs), isNull);
+      final editNav = HikerActionParser.parseNavigation(editWithJs);
+      expect(editNav.kind, equals(HikerNavKind.editFile));
+      expect(editNav.filePath, equals('hiker://files/rules/demo.json'));
+      expect(editNav.callbackJs, equals('var x=input; toast(x);'));
+    });
   });
 
   group('Txt 大文本智能分章算法与护眼主题测试', () {

@@ -122,12 +122,29 @@ class JsEngineCodeExecutor {
         onTimeout: () => resultItems,
       );
 
+      if (resultItems.any((it) => it.title.startsWith('⚠️'))) {
+        debugPrint('[HikerJsEngine][${rule.title}] 异常脚本摘要: ${_safeCodePreview(code)}');
+      }
+
       await Future.delayed(const Duration(milliseconds: 30));
       return List<RuleItem>.from(resultItems);
     } catch (e) {
       debugPrint('[HikerJsEngine][${rule.title}] executeCode 捕获顶层异常: $e');
       return resultItems;
     }
+  }
+
+  static String _safeCodePreview(String code) {
+    final singleLine = code.replaceAll(RegExp(r'\s+'), ' ').trim();
+    if (singleLine.contains('evalPrivate') ||
+        RegExp(r'(?:PRIVATE_JS_KEY|getSecret|CryptoJS|aesDecode)', caseSensitive: false)
+            .hasMatch(singleLine)) {
+      return '[sanitized-sensitive-script]';
+    }
+    final masked = singleLine
+        .replaceAll(RegExp(r'[A-Za-z0-9+/]{28,}={0,2}'), '***')
+        .replaceAll(RegExp(r'\b[0-9a-fA-F]{16,64}\b'), '***');
+    return masked.length > 100 ? '${masked.substring(0, 100)}...' : masked;
   }
 
   static String _buildEvalWrapper({

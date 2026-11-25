@@ -25,7 +25,9 @@ class ActionPipelineSplitter {
     final cleanHead = url.replaceFirst(RegExp(r'^(?:#[^#]+#)+'), '').trim();
     if (cleanHead.startsWith('js:') ||
         cleanHead.startsWith('.js:') ||
-        cleanHead.startsWith('javascript:')) {
+        cleanHead.startsWith('javascript:') ||
+        cleanHead.startsWith('fileSelect://') ||
+        (cleanHead.startsWith('editFile://') && cleanHead.contains('@js='))) {
       return [url];
     }
 
@@ -171,21 +173,22 @@ class ActionPipelineSplitter {
     return results;
   }
 
-  /// 判断 URL 是否为含有 input 变量的直接 JS 拼接表达式
+  static final RegExp _uriSchemePrefix = RegExp(
+    r'^(?:[a-zA-Z][a-zA-Z0-9+.-]*:\/\/|magnet:\?)',
+    caseSensitive: false,
+  );
+  static final RegExp _inputWordBoundary = RegExp(
+    r'(?:^|[^A-Za-z0-9_$])input(?:$|[^A-Za-z0-9_$])',
+  );
+
+  /// 判断 URL 是否以标准 URI Scheme 开头（避免将非 JS 协议误判为脚本）
+  static bool isUriScheme(String rawUrl) =>
+      _uriSchemePrefix.hasMatch(rawUrl.trim());
+
+  /// 判断 URL 是否为含有独立 `input` 变量的直接 JS 拼接表达式
   static bool isDirectInputJsUrl(String rawUrl) {
     final trimmed = rawUrl.trim();
-    if (trimmed.isEmpty) return false;
-    if (trimmed.startsWith('hiker://') ||
-        trimmed.startsWith('http://') ||
-        trimmed.startsWith('https://') ||
-        trimmed.startsWith('file://') ||
-        trimmed.startsWith('toast://') ||
-        trimmed.startsWith('copy://') ||
-        trimmed.startsWith('input://') ||
-        trimmed.startsWith('select://') ||
-        trimmed.startsWith('confirm://')) {
-      return false;
-    }
-    return trimmed.contains('input');
+    if (trimmed.isEmpty || isUriScheme(trimmed)) return false;
+    return _inputWordBoundary.hasMatch(trimmed);
   }
 }
