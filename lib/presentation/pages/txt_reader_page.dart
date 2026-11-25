@@ -47,7 +47,6 @@ class _TxtReaderPageState extends State<TxtReaderPage> {
   bool _isLoading = true;
   String? _errorMessage;
 
-  String _fullText = '';
   List<TxtChapter> _chapters = [];
   int _currentChapterIndex = 0;
 
@@ -133,8 +132,6 @@ class _TxtReaderPageState extends State<TxtReaderPage> {
       if (rawText.isEmpty) {
         throw Exception('读取到的文本内容为空');
       }
-
-      _fullText = rawText;
 
       // 正则智能分章算法
       _splitChapters(rawText);

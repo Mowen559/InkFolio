@@ -96,7 +96,7 @@ setResult([{title: pdfh(first, 'main&&Text') + '/' + pdfh(second, 'main&&Text')}
         request.response.cookies.add(Cookie('page_session', 'from-home'));
         request.response.write('stored');
       } else {
-        request.response.write(request.headers.value('cookie') ?? '');
+        request.response.write((request.headers['cookie'] ?? const <String>[]).join('; '));
       }
       await request.response.close();
     });

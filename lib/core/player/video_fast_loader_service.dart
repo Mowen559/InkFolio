@@ -3,7 +3,6 @@ import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 import '../network/http_client.dart';
 import '../router/hiker_action_parser.dart';
-import 'hiker_media_action.dart';
 import 'm3u8_quality_service.dart';
 import 'multi_line_racing_engine.dart';
 export 'multi_line_racing_engine.dart' show MultiLineRaceWinner;

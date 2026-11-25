@@ -26,7 +26,8 @@ class AgentServerLifecycle with WidgetsBindingObserver {
   });
 
   bool get isForeground => _isForeground;
-  bool get shouldKeepAlive => _isForeground || (isMediaPlayingProvider?.call() ?? false);
+  bool get shouldKeepAlive =>
+      settings.enableAgentMcpServer && (_isForeground || (isMediaPlayingProvider?.call() ?? false));
 
   /// 绑定应用与设置监听，并按当前状态立即同步服务启停
   Future<void> attach({bool Function()? isMediaPlaying}) async {

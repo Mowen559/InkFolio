@@ -1,6 +1,4 @@
-import 'package:flutter/foundation.dart';
 import 'magnet/magnet_models.dart';
-import 'magnet/magnet_driver.dart';
 import 'magnet/magnet_manager.dart';
 
 export 'magnet/magnet_models.dart';

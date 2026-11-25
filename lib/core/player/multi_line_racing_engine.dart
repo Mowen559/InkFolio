@@ -20,6 +20,12 @@ class MultiLineRaceWinner {
     this.candidateTracks = const [],
     this.isMultiLine = false,
   });
+
+  /// 是否已直接产出可起播直链（非未求值脚本/lazyRule），可直接短路起播免除重复解析
+  bool get isDirectlyPlayable {
+    final trimmed = playUrl.trim();
+    return isMultiLine && trimmed.isNotEmpty && !needsHikerVideoResolution(trimmed);
+  }
 }
 
 /// 高并发多线路秒播赛马调度引擎 (MultiLineRacingEngine)

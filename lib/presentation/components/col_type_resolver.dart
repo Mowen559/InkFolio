@@ -4,6 +4,7 @@ import '../../domain/models/rule_item.dart';
 import '../../domain/models/col_type.dart';
 import 'hiker_banner_carousel.dart';
 import 'hiker_hero_banner_card.dart';
+import 'hiker_rich_text.dart';
 import 'col_types/action_button_group.dart';
 import 'col_types/hero_poster_banner_tile.dart';
 import 'col_types/icon_card_tile.dart';
@@ -27,11 +28,36 @@ class ColTypeResolver {
     return fallback;
   }
 
-  static int _resolveResponsiveSpan(ArticleColType colType, double? availableWidth) {
+  static final RegExp _shortEpisodePattern = RegExp(
+    r'^\d+$|^第\s*\d+\s*[集话期]$|^EP\s*\d+$|^[A-Za-z]?\d+[\s\-]*$',
+    caseSensitive: false,
+  );
+
+  /// 响应式栅格列宽计算（在移动端窄屏对较长文本的 text_4/text_5 线路按钮自动收窄列数，防挤压点不到）
+  @visibleForTesting
+  static int resolveResponsiveSpan(
+    ArticleColType colType,
+    double? availableWidth, {
+    String? title,
+  }) {
     const int scale = 42;
     final baseSpan = colType.spanCount;
     if (baseSpan >= 60) return gridCrossAxisCount;
-    if (availableWidth == null || availableWidth < 600) return baseSpan * scale;
+    if (availableWidth == null || availableWidth < 600) {
+      if (availableWidth != null &&
+          availableWidth < 480 &&
+          (colType == ArticleColType.text4 || colType == ArticleColType.text5)) {
+        final plain = HikerRichText.getPlainText(title ?? '').trim();
+        final isShortEpisode = plain.length <= 4 || _shortEpisodePattern.hasMatch(plain);
+        if (!isShortEpisode) {
+          if (availableWidth < 390 && plain.length >= 9) {
+            return gridCrossAxisCount ~/ 2;
+          }
+          return gridCrossAxisCount ~/ 3;
+        }
+      }
+      return baseSpan * scale;
+    }
 
     if (baseSpan == 20) {
       final isIconGroup = colType == ArticleColType.icon3Small ||
@@ -148,7 +174,7 @@ class ColTypeResolver {
 
       tiles.add(
         StaggeredGridTile.fit(
-          crossAxisCellCount: _resolveResponsiveSpan(item.colType, availableWidth),
+          crossAxisCellCount: resolveResponsiveSpan(item.colType, availableWidth, title: item.title),
           child: RepaintBoundary(
             child: buildItemWidget(
               context: context,

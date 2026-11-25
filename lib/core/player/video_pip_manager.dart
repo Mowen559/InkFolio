@@ -1,11 +1,13 @@
 import 'dart:async';
 import 'dart:io';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/painting.dart';
 import 'package:flutter/services.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 import '../database/app_database.dart';
 import '../history/history_display_formatter.dart';
+import '../history/history_episode_snapshot.dart';
 import 'danmaku_service.dart';
 import 'm3u8_quality_service.dart';
 
@@ -14,9 +16,13 @@ class VideoPipSession {
   final Player player;
   final VideoController controller;
   final String videoUrl;
+  final String? sourceUrl;
   final String title;
+  final String? seriesTitle;
   final String? ruleTitle;
   final String? detailUrl;
+  final String? detailInlineRule;
+  final Map<String, dynamic>? detailExtra;
   final List<Map<String, String>>? episodes;
   final int currentEpIndex;
   final List<M3u8Track> m3u8Tracks;
@@ -25,15 +31,26 @@ class VideoPipSession {
   final double playbackRate;
   final List<DanmakuItem> danmakuList;
   final bool danmakuEnabled;
+  final double danmakuOpacity;
+  final double danmakuFontSize;
   final String? resolvedPlayUrl;
+  final Duration lastPosition;
+  final Duration bufferPosition;
+  final bool wasPlaying;
+  final BoxFit fitMode;
+  final double volume;
 
   VideoPipSession({
     required this.player,
     required this.controller,
     required this.videoUrl,
+    this.sourceUrl,
     required this.title,
+    this.seriesTitle,
     this.ruleTitle,
     this.detailUrl,
+    this.detailInlineRule,
+    this.detailExtra,
     this.episodes,
     this.currentEpIndex = 0,
     this.m3u8Tracks = const [],
@@ -42,8 +59,51 @@ class VideoPipSession {
     this.playbackRate = 1.0,
     this.danmakuList = const [],
     this.danmakuEnabled = true,
+    this.danmakuOpacity = 0.85,
+    this.danmakuFontSize = 15.0,
     this.resolvedPlayUrl,
+    this.lastPosition = Duration.zero,
+    this.bufferPosition = Duration.zero,
+    this.wasPlaying = true,
+    this.fitMode = BoxFit.contain,
+    this.volume = 80.0,
   });
+
+  /// 返回携带最新播放快照的会话副本（用于小窗还原大屏时的零漂移锚点）
+  VideoPipSession copyWithSnapshot({
+    Duration? lastPosition,
+    Duration? bufferPosition,
+    bool? wasPlaying,
+  }) {
+    return VideoPipSession(
+      player: player,
+      controller: controller,
+      videoUrl: videoUrl,
+      sourceUrl: sourceUrl,
+      title: title,
+      seriesTitle: seriesTitle,
+      ruleTitle: ruleTitle,
+      detailUrl: detailUrl,
+      detailInlineRule: detailInlineRule,
+      detailExtra: detailExtra,
+      episodes: episodes,
+      currentEpIndex: currentEpIndex,
+      m3u8Tracks: m3u8Tracks,
+      currentTrack: currentTrack,
+      currentHeaders: currentHeaders,
+      playbackRate: playbackRate,
+      danmakuList: danmakuList,
+      danmakuEnabled: danmakuEnabled,
+      danmakuOpacity: danmakuOpacity,
+      danmakuFontSize: danmakuFontSize,
+      resolvedPlayUrl: resolvedPlayUrl,
+      lastPosition: lastPosition ?? this.lastPosition,
+      bufferPosition: bufferPosition ?? this.bufferPosition,
+      wasPlaying: wasPlaying ?? this.wasPlaying,
+      fitMode: fitMode,
+      volume: volume,
+    );
+  }
 }
 
 /// 跨端视频小窗与 Android 原生画中画 (PiP) 中枢
@@ -107,9 +167,10 @@ class VideoPipManager extends ChangeNotifier {
             : null;
         final epSourceUrl = s.episodes != null && s.currentEpIndex < s.episodes!.length
             ? (s.episodes![s.currentEpIndex]['url'] ?? '')
-            : '';
+            : (s.sourceUrl ?? '');
         final parsed = HistoryDisplayFormatter.extractSeriesAndEpisode(
           rawTitle: s.title,
+          explicitSeriesTitle: s.seriesTitle,
           episodeTitle: rawEp,
           ruleTitle: s.ruleTitle,
           episodeIndex: s.currentEpIndex,
@@ -123,6 +184,12 @@ class VideoPipManager extends ChangeNotifier {
           videoUrl: s.currentTrack?.url ?? s.videoUrl,
           mediaType: 'video',
           sourceUrl: epSourceUrl,
+          extraJson: HistoryEpisodeSnapshot.encodeVideoExtra(
+            episodes: s.episodes,
+            episodeIndex: s.currentEpIndex,
+            inlineRule: s.detailInlineRule,
+            detailExtra: s.detailExtra,
+          ),
           progress: pos,
           duration: dur,
         ));

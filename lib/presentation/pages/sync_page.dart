@@ -13,6 +13,8 @@ import 'sync/webdav_subpage.dart';
 import 'sync/agent_bridge_subpage.dart';
 import 'sync/app_info_dialog.dart';
 import 'sync/feedback_dialog.dart';
+import 'rules/hiker_file_export_helper.dart';
+import 'rules/hiker_file_import_helper.dart';
 import '../../core/agent/local_agent_mcp_server.dart';
 import '../../core/device/app_device_info_service.dart';
 import '../../core/util/cache_manager_service.dart';
@@ -195,6 +197,10 @@ class _SyncPageState extends State<SyncPage> {
         SizedBox(height: isTv ? 24 : 20),
         _buildSectionHeader(theme, '存储与缓存管理', isTv: isTv),
         SizedBox(height: isTv ? 12 : 10),
+        _buildHikerImportTile(),
+        SizedBox(height: isTv ? 14 : 12),
+        _buildHikerExportTile(),
+        SizedBox(height: isTv ? 14 : 12),
         _buildCacheTile(theme, isDark),
         SizedBox(height: isTv ? 24 : 20),
         _buildSectionHeader(theme, '关于与支持', isTv: isTv),
@@ -215,13 +221,7 @@ class _SyncPageState extends State<SyncPage> {
         centerTitle: false,
       ),
       body: isTv
-          ? Align(
-              alignment: Alignment.topCenter,
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 1080),
-                child: content,
-              ),
-            )
+          ? Align(alignment: Alignment.topCenter, child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 1080), child: content))
           : content,
     );
   }
@@ -335,23 +335,30 @@ class _SyncPageState extends State<SyncPage> {
     );
   }
 
+  Widget _buildHikerImportTile() => _buildNavTile(
+        context: context, icon: Icons.folder_zip_outlined, iconColor: Colors.green.shade700,
+        title: '海阔小程序包与备份导入', subtitle: '兼容导入 .hkzip / .hkpkg / .hiker 及海阔完整备份 .zip / .db',
+        badgeText: '离线迁移', badgeColor: Colors.green.shade700,
+        onTap: () => HikerFileImportHelper.pickAndImportFile(context: context, onImported: _refreshState),
+      );
+
+  Widget _buildHikerExportTile() => _buildNavTile(
+        context: context, icon: Icons.archive_outlined, iconColor: Colors.teal.shade700,
+        title: '海阔兼容备份压缩包导出', subtitle: '打包 hiker_53.db、rules/data/libs/shared_prefs，兼容原版海阔与 PC 端互导',
+        badgeText: '导出 .zip', badgeColor: Colors.teal.shade700,
+        onTap: () => HikerFileExportHelper.exportAndSaveBackup(context: context),
+      );
+
   Widget _buildCacheTile(ThemeData theme, bool isDark) {
     final isScanning = _isScanningCache;
     final isClearing = _isClearingCache;
     final report = _cacheReport;
-
-    final badgeText = isClearing
-        ? '清理中...'
-        : (isScanning
-            ? '扫描中...'
-            : (report != null ? report.formattedTotal : '0 B'));
-
+    final badgeText = isClearing ? '清理中...' : (isScanning ? '扫描中...' : (report?.formattedTotal ?? '0 B'));
     final subtitle = isScanning
         ? '正在计算图片、页面快照与临时文件体积...'
         : (report == null
             ? '统计海报图片、规则页面离线快照与临时分片'
             : '图片 ${report.formattedImageCache} · 快照 ${report.ruleCacheEntries} 条 · 临时分片 ${report.formattedTempFiles}');
-
     return _buildNavTile(
       context: context,
       icon: Icons.cleaning_services_rounded,
@@ -365,41 +372,42 @@ class _SyncPageState extends State<SyncPage> {
   }
 
   Widget _buildAgentBridgeTile() {
+    final enabled = AppSettings.instance.enableAgentMcpServer;
     final running = LocalAgentMcpServer.instance.isRunning;
     final allowLan = AppSettings.instance.enableLanAgentBridge;
     return _buildNavTile(
       context: context,
       icon: Icons.smart_toy_outlined,
-      iconColor: Colors.deepPurple,
+      iconColor: enabled ? Colors.deepPurple : Colors.grey,
       title: 'AI 助手与 MCP 网关',
-      subtitle: running
-          ? '${allowLan ? "局域网已开放" : "仅本机回环"} (端口 ${LocalAgentMcpServer.instance.port})'
-          : '配置本地 MCP 端点、局域网开关与配对令牌',
-      badgeText: allowLan ? '局域网' : (running ? '本机活跃' : '待机'),
-      badgeColor: allowLan ? Colors.deepPurple : (running ? Colors.green : Colors.grey),
+      subtitle: !enabled
+          ? 'MCP 模式已完全关闭（未监听端口）'
+          : (running
+              ? '${allowLan ? "局域网已开放" : "仅本机回环"} (端口 ${LocalAgentMcpServer.instance.port})'
+              : '配置本地 MCP 端点、局域网开关与配对令牌'),
+      badgeText: !enabled ? '已关闭' : (allowLan ? '局域网' : (running ? '本机活跃' : '待机')),
+      badgeColor: !enabled ? Colors.grey : (allowLan ? Colors.deepPurple : (running ? Colors.green : Colors.grey)),
       targetPage: const AgentBridgeSubpage(),
     );
   }
 
-  Widget _buildInfoBanner(ThemeData theme, bool isDark, {bool isTv = false}) {
-    return Container(
-      padding: EdgeInsets.all(isTv ? 16 : 12),
-      decoration: BoxDecoration(
-        color: isDark ? Colors.blue.withAlpha(25) : Colors.blue.withAlpha(15),
-        borderRadius: BorderRadius.circular(isTv ? 14 : 10),
-        border: Border.all(
-          color: isDark ? Colors.blue.withAlpha(60) : Colors.blue.withAlpha(40),
-          width: isTv ? 1.5 : 1.0,
+  Widget _buildInfoBanner(ThemeData theme, bool isDark, {bool isTv = false}) => Container(
+        padding: EdgeInsets.all(isTv ? 16 : 12),
+        decoration: BoxDecoration(
+          color: isDark ? Colors.blue.withAlpha(25) : Colors.blue.withAlpha(15),
+          borderRadius: BorderRadius.circular(isTv ? 14 : 10),
+          border: Border.all(
+            color: isDark ? Colors.blue.withAlpha(60) : Colors.blue.withAlpha(40),
+            width: isTv ? 1.5 : 1.0,
+          ),
         ),
-      ),
-      child: Row(children: [
-        Icon(Icons.shield_outlined, size: isTv ? 24 : 20, color: theme.colorScheme.primary),
-        SizedBox(width: isTv ? 14 : 10),
-        Expanded(child: Text('纯白盒架构与端侧自治：全模块已完全解耦，点击任一项可进入深度设置。',
-          style: TextStyle(fontSize: isTv ? 14 : 12, color: theme.colorScheme.onSurface.withAlpha(190)))),
-      ]),
-    );
-  }
+        child: Row(children: [
+          Icon(Icons.shield_outlined, size: isTv ? 24 : 20, color: theme.colorScheme.primary),
+          SizedBox(width: isTv ? 14 : 10),
+          Expanded(child: Text('纯白盒架构与端侧自治：全模块已完全解耦，点击任一项可进入深度设置。',
+            style: TextStyle(fontSize: isTv ? 14 : 12, color: theme.colorScheme.onSurface.withAlpha(190)))),
+        ]),
+      );
 
   Widget _buildNavTile({
     required BuildContext context,
@@ -490,14 +498,12 @@ class _SyncPageState extends State<SyncPage> {
 
   Widget _buildCloudAuthTile(ThemeData theme, bool isDark) {
     final isLoggedIn = CloudAuthService.instance.isLoggedIn;
-    final username = CloudAuthService.instance.username;
-
     return _buildNavTile(
       context: context,
       icon: Icons.cloud_outlined,
       iconColor: Colors.blue,
       title: '云端通行证',
-      subtitle: isLoggedIn ? '已登录: ${username ?? "用户"}' : '未登录 (点击登录或注册账号)',
+      subtitle: isLoggedIn ? '已登录: ${CloudAuthService.instance.username ?? "用户"}' : '未登录 (点击登录或注册账号)',
       badgeText: isLoggedIn ? '已连接' : '未登录',
       badgeColor: isLoggedIn ? Colors.green : Colors.grey,
       targetPage: const CloudAuthSubpage(),
@@ -505,14 +511,14 @@ class _SyncPageState extends State<SyncPage> {
   }
 
   Widget _buildWebDavTile(ThemeData theme, bool isDark) {
-    final hasConfig = SyncManager.instance.webDavConfig.url.isNotEmpty;
-
+    final url = SyncManager.instance.webDavConfig.url;
+    final hasConfig = url.isNotEmpty;
     return _buildNavTile(
       context: context,
       icon: Icons.storage_outlined,
       iconColor: Colors.orange,
       title: 'WebDAV 私有时光机',
-      subtitle: hasConfig ? '已配置: ${SyncManager.instance.webDavConfig.url}' : '未配置私有云 (支持坚果云/AList/群晖)',
+      subtitle: hasConfig ? '已配置: $url' : '未配置私有云 (支持坚果云/AList/群晖)',
       badgeText: hasConfig ? '已配置' : '未开启',
       badgeColor: hasConfig ? Colors.orange : Colors.grey,
       targetPage: const WebDavSubpage(),
@@ -520,26 +526,22 @@ class _SyncPageState extends State<SyncPage> {
   }
 
   Widget _buildRuleSourcesTile(ThemeData theme, bool isDark) {
-    final hasActive = _activeRuleSourceName != null;
-    final subtitle = _ruleSourceCount == 0
-        ? '纯白盒中立沙箱 (点击添加规则仓库)'
-        : '共 $_ruleSourceCount 个仓库 · 当前: ${_activeRuleSourceName ?? "未指定"}';
-
     return _buildNavTile(
       context: context,
       icon: Icons.hub_outlined,
       iconColor: Colors.indigo,
       title: '规则仓库与订阅源',
-      subtitle: subtitle,
+      subtitle: _ruleSourceCount == 0
+          ? '纯白盒中立沙箱 (点击添加规则仓库)'
+          : '共 $_ruleSourceCount 个仓库 · 当前: ${_activeRuleSourceName ?? "未指定"}',
       badgeText: _ruleSourceCount > 0 ? '$_ruleSourceCount 个仓库' : '未配置',
-      badgeColor: hasActive ? Colors.indigo : Colors.grey,
+      badgeColor: _activeRuleSourceName != null ? Colors.indigo : Colors.grey,
       targetPage: const RuleSourcesSubpage(),
     );
   }
 
   Widget _buildLanSyncTile(ThemeData theme, bool isDark) {
     final isRunning = LanSyncService.instance.isRunning;
-
     return _buildNavTile(
       context: context,
       icon: Icons.wifi_tethering,
@@ -552,34 +554,27 @@ class _SyncPageState extends State<SyncPage> {
     );
   }
 
-  Widget _buildAppInfoTile(ThemeData theme, bool isDark) {
-    final version = _deviceInfo?.clientVersion ?? 'v1.0.0';
-    final subtitle = _deviceInfo != null
-        ? '${_deviceInfo!.osName} ${_deviceInfo!.osVersion} · ${_deviceInfo!.deviceBrand} ${_deviceInfo!.deviceModel}'
-        : '点击查看当前应用版本、运行环境与手机品牌型号';
+  Widget _buildAppInfoTile(ThemeData theme, bool isDark) => _buildNavTile(
+        context: context,
+        icon: Icons.info_outline,
+        iconColor: Colors.blueAccent,
+        title: '应用与设备信息',
+        subtitle: _deviceInfo != null
+            ? '${_deviceInfo!.osName} ${_deviceInfo!.osVersion} · ${_deviceInfo!.deviceBrand} ${_deviceInfo!.deviceModel}'
+            : '点击查看当前应用版本、运行环境与手机品牌型号',
+        badgeText: _deviceInfo?.clientVersion ?? 'v1.0.0',
+        badgeColor: Colors.blueAccent,
+        onTap: () => AppInfoDialog.show(context),
+      );
 
-    return _buildNavTile(
-      context: context,
-      icon: Icons.info_outline,
-      iconColor: Colors.blueAccent,
-      title: '应用与设备信息',
-      subtitle: subtitle,
-      badgeText: version,
-      badgeColor: Colors.blueAccent,
-      onTap: () => AppInfoDialog.show(context),
-    );
-  }
-
-  Widget _buildFeedbackTile(ThemeData theme, bool isDark) {
-    return _buildNavTile(
-      context: context,
-      icon: Icons.feedback_outlined,
-      iconColor: Colors.pinkAccent,
-      title: '问题反馈与建议',
-      subtitle: '对齐发版仓库，提交缺陷工单与功能需求',
-      badgeText: '官方工单',
-      badgeColor: Colors.pinkAccent,
-      onTap: () => FeedbackDialog.show(context),
-    );
-  }
+  Widget _buildFeedbackTile(ThemeData theme, bool isDark) => _buildNavTile(
+        context: context,
+        icon: Icons.feedback_outlined,
+        iconColor: Colors.pinkAccent,
+        title: '问题反馈与建议',
+        subtitle: '对齐发版仓库，提交缺陷工单与功能需求',
+        badgeText: '官方工单',
+        badgeColor: Colors.pinkAccent,
+        onTap: () => FeedbackDialog.show(context),
+      );
 }

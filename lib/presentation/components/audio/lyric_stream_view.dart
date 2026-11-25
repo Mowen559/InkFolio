@@ -7,14 +7,18 @@ class LyricStreamView extends StatefulWidget {
   final List<LyricLine> lyrics;
   final int currentIndex;
   final int offsetMs;
+  final String? lyricSource;
   final ValueChanged<LyricLine>? onSeekToLyric;
+  final VoidCallback? onOpenLyricMatcher;
 
   const LyricStreamView({
     super.key,
     required this.lyrics,
     required this.currentIndex,
     this.offsetMs = 0,
+    this.lyricSource,
     this.onSeekToLyric,
+    this.onOpenLyricMatcher,
   });
 
   @override
@@ -93,6 +97,14 @@ class _LyricStreamViewState extends State<LyricStreamView> {
                 letterSpacing: 1.2,
               ),
             ),
+            if (widget.onOpenLyricMatcher != null) ...[
+              const SizedBox(height: 14),
+              OutlinedButton.icon(
+                onPressed: widget.onOpenLyricMatcher,
+                icon: const Icon(Icons.manage_search_rounded, size: 17),
+                label: const Text('搜索 / 导入歌词'),
+              ),
+            ],
           ],
         ),
       );
@@ -100,6 +112,24 @@ class _LyricStreamViewState extends State<LyricStreamView> {
 
     return Column(
       children: [
+        if (widget.onOpenLyricMatcher != null)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.end,
+              children: [
+                ActionChip(
+                  visualDensity: VisualDensity.compact,
+                  avatar: Icon(Icons.tune_rounded, size: 15, color: theme.colorScheme.primary),
+                  label: Text(
+                    '${widget.lyricSource ?? '歌词已匹配'}${widget.offsetMs != 0 ? ' (${widget.offsetMs > 0 ? '+' : ''}${(widget.offsetMs / 1000).toStringAsFixed(1)}s)' : ''}',
+                    style: const TextStyle(fontSize: 11.5),
+                  ),
+                  onPressed: widget.onOpenLyricMatcher,
+                ),
+              ],
+            ),
+          ),
         // 歌词流视图
         Expanded(
           child: NotificationListener<ScrollNotification>(

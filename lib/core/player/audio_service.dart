@@ -13,6 +13,7 @@ import 'models/lyric_line.dart';
 import 'models/lrc_parser.dart';
 import 'models/audio_metadata_cleaner.dart';
 import 'lyric_plugin_provider.dart';
+import 'lyrics/lyric_match_engine.dart';
 
 export 'models/music_track.dart';
 export 'models/lyric_line.dart';
@@ -192,12 +193,12 @@ class AudioService extends ChangeNotifier {
       if (request != _playRequest) return;
       _openedRequest = request;
 
-      // 1. 尝试从海阔媒体源携带的 lyric 中提取并加载歌词
+      // 1. 尝试从海阔媒体源携带的 lyric 中提取并加载歌词（带 request 竞态保护）
       if (source.lyric != null && source.lyric!.trim().isNotEmpty) {
-        unawaited(_loadLyricSource(source.lyric!, source.headers));
+        unawaited(_loadLyricSource(source.lyric!, source.headers, request: request, trackId: cleanTrack.id));
       } else if (cleanTrack.lyric == null || cleanTrack.lyric!.isEmpty) {
-        // 2. 规则未附带歌词时，异步启动多源歌词检索（静默兜底，对齐 Electron）
-        unawaited(_fetchOnlineLyricFallback(cleanTitle, cleanArtist));
+        // 2. 规则未附带歌词时，异步启动全链路多源自动识别（本地伴生 LRC -> 缓存 -> 插件 -> 五源并发）
+        unawaited(_fetchOnlineLyricFallback(cleanTrack, resolvedUrl: source.url, request: request));
       }
 
       await _recordHistory(cleanTrack);
@@ -214,67 +215,61 @@ class AudioService extends ChangeNotifier {
   }
 
   /// 异步拉取海阔规则附带的歌词（支持 HTTP/HTTPS URL、本地文件与纯 LRC 文本）
-  Future<void> _loadLyricSource(String lyricRaw, Map<String, String>? headers) async {
+  Future<void> _loadLyricSource(String lyricRaw, Map<String, String>? headers, {required int request, required String trackId}) async {
     final trimmed = lyricRaw.trim();
     if (trimmed.isEmpty) return;
+    bool isStillActive() => request == _playRequest && _currentTrack?.id == trackId;
 
     if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
       try {
-        final client = HttpClient();
-        client.connectionTimeout = const Duration(seconds: 4);
+        final client = HttpClient()..connectionTimeout = const Duration(seconds: 4);
         final req = await client.getUrl(Uri.parse(trimmed));
         headers?.forEach((k, v) => req.headers.set(k, v));
         final res = await req.close();
         if (res.statusCode == 200) {
           final lrcText = await res.transform(utf8.decoder).join();
-          setLyric(lrcText, sourceLabel: '源站附带歌词');
+          if (isStillActive()) setLyric(lrcText, sourceLabel: '源站附带歌词');
         }
       } catch (_) {}
       return;
     }
 
     if (trimmed.startsWith('hiker://files/') || trimmed.startsWith('file://') || trimmed.startsWith('/')) {
-      final lrcText = await LyricPluginProvider.readLocalLyricFile(trimmed);
-      if (lrcText != null) setLyric(lrcText, sourceLabel: '本地歌词');
+      final lrcText = trimmed.startsWith('hiker://files/')
+          ? await LyricPluginProvider.readLocalLyricFile(trimmed)
+          : await LyricMatchEngine.readLrcFileWithEncodingFallback(trimmed);
+      if (lrcText != null && isStillActive()) setLyric(lrcText, sourceLabel: '本地歌词');
       return;
     }
 
-    setLyric(trimmed, sourceLabel: '源站歌词');
+    if (isStillActive()) setLyric(trimmed, sourceLabel: '源站歌词');
   }
 
-  /// 多源歌词检索流水线：Priority 2 (本地歌词插件如《歌词适配》) -> Priority 3 (Lrclib 公共 API)
-  Future<void> _fetchOnlineLyricFallback(String title, String artist) async {
-    if (title.isEmpty || title == '未知音频') return;
+  /// 全链路自动歌词识别流水线（伴生 LRC -> 缓存 -> 本地插件 -> 五源并发时长门控精配）
+  Future<void> _fetchOnlineLyricFallback(
+    AudioTrack track, {
+    required String resolvedUrl,
+    required int request,
+  }) async {
+    if (track.title.isEmpty || track.title == '未知音频') return;
+    bool isStillActive() => request == _playRequest && _currentTrack?.id == track.id;
 
-    // 1. 优先尝试本地已安装的歌词插件规则 (如《歌词适配》等)
+    // 短暂等待解码器上报真实时长，供时长门控精准排除 Live/伴奏错配
+    if ((track.duration?.inSeconds ?? 0) <= 0 && _duration.inSeconds <= 0) {
+      await Future.delayed(const Duration(milliseconds: 350));
+      if (!isStillActive()) return;
+    }
+    final durationSec = _duration.inSeconds > 0
+        ? _duration.inSeconds
+        : ((track.duration?.inSeconds ?? 0) > 0 ? track.duration!.inSeconds : null);
+
     try {
-      final pluginRes = await LyricPluginProvider.instance.matchLyric(
-        title: title,
-        artist: artist,
+      final outcome = await LyricMatchEngine.instance.autoMatch(
+        title: track.title, artist: track.artist, album: track.album,
+        durationSec: durationSec, mediaUrl: resolvedUrl, isAudiobook: track.isAudiobook,
       );
-      if (pluginRes != null && pluginRes.content.isNotEmpty) {
-        setLyric(pluginRes.content, sourceLabel: pluginRes.sourceLabel);
-        return;
-      }
-    } catch (_) {}
-
-    // 2. 插件未命中或未安装时，静默使用开放 API (lrclib) 兜底
-    try {
-      final client = HttpClient();
-      client.connectionTimeout = const Duration(seconds: 3);
-      final uri = Uri.https('lrclib.net', '/api/get', {
-        'track_name': title,
-        if (artist.isNotEmpty && artist != '未知歌手') 'artist_name': artist,
-      });
-      final req = await client.getUrl(uri);
-      final res = await req.close();
-      if (res.statusCode == 200) {
-        final jsonStr = await res.transform(utf8.decoder).join();
-        final map = jsonDecode(jsonStr);
-        final syncedLyrics = map['syncedLyrics'] as String?;
-        if (syncedLyrics != null && syncedLyrics.trim().isNotEmpty) {
-          setLyric(syncedLyrics, sourceLabel: '在线智能匹配');
-        }
+      if (isStillActive() && outcome.matched && outcome.lyric.isNotEmpty) {
+        setLyric(outcome.lyric, sourceLabel: outcome.sourceLabel);
       }
     } catch (_) {}
   }

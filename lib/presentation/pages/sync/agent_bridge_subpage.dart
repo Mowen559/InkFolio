@@ -1,10 +1,12 @@
+import 'dart:async';
+import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../../core/agent/agent_models.dart';
 import '../../../core/agent/local_agent_mcp_server.dart';
 import '../../../core/config/app_settings.dart';
 
-/// 轻量 AI 智能体与局域网接入设置子页面
+/// 轻量 AI 智能体与局域网 MCP 接入设置子页面
 class AgentBridgeSubpage extends StatefulWidget {
   const AgentBridgeSubpage({super.key});
 
@@ -13,11 +15,15 @@ class AgentBridgeSubpage extends StatefulWidget {
 }
 
 class _AgentBridgeSubpageState extends State<AgentBridgeSubpage> {
+  String? _selectedLanIp;
+  bool _refreshingIp = false;
+
   @override
   void initState() {
     super.initState();
     AppSettings.instance.addListener(_refresh);
     LocalAgentMcpServer.instance.addListener(_refresh);
+    unawaited(_refreshLanIps());
   }
 
   @override
@@ -28,20 +34,62 @@ class _AgentBridgeSubpageState extends State<AgentBridgeSubpage> {
   }
 
   void _refresh() {
-    if (mounted) setState(() {});
+    if (!mounted) return;
+    final ips = LocalAgentMcpServer.instance.lanIps;
+    if (_selectedLanIp != null && !ips.contains(_selectedLanIp)) {
+      _selectedLanIp = ips.isNotEmpty ? ips.first : null;
+    }
+    setState(() {});
+  }
+
+  Future<void> _refreshLanIps() async {
+    if (_refreshingIp) return;
+    if (mounted) setState(() => _refreshingIp = true);
+    try {
+      final ips = await LocalAgentMcpServer.instance.refreshLanIps();
+      if (mounted) {
+        setState(() {
+          if (_selectedLanIp == null || !ips.contains(_selectedLanIp)) {
+            _selectedLanIp = ips.isNotEmpty ? ips.first : null;
+          }
+        });
+      }
+    } finally {
+      if (mounted) setState(() => _refreshingIp = false);
+    }
   }
 
   Future<void> _copyText(String label, String text) async {
     await Clipboard.setData(ClipboardData(text: text));
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text('已复制$label'), duration: const Duration(seconds: 2)),
+      SnackBar(content: Text('已复制$label：$text'), duration: const Duration(seconds: 2)),
+    );
+  }
+
+  Future<void> _copyMcpJsonConfig(String endpoint, String token) async {
+    final config = const JsonEncoder.withIndent('  ').convert({
+      'mcpServers': {
+        'mohaiyunji': {
+          'url': endpoint,
+          if (token.isNotEmpty) 'headers': {'Authorization': 'Bearer $token'},
+        },
+      },
+    });
+    await Clipboard.setData(ClipboardData(text: config));
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text('已复制完整 MCP JSON 配置（含局域网地址与 Bearer Token）'),
+        duration: Duration(seconds: 2),
+      ),
     );
   }
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final mcpEnabled = AppSettings.instance.enableAgentMcpServer;
     final allowLan = AppSettings.instance.enableLanAgentBridge;
     final token = AppSettings.instance.agentPairingToken;
     final server = LocalAgentMcpServer.instance;
@@ -51,19 +99,36 @@ class _AgentBridgeSubpageState extends State<AgentBridgeSubpage> {
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
-          _buildStatusCard(theme, server, allowLan),
-          const SizedBox(height: 16),
           Card(
             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
             child: SwitchListTile(
-              title: const Text('允许局域网 AI 接入', style: TextStyle(fontWeight: FontWeight.w600)),
-              subtitle: const Text('关闭时仅监听 127.0.0.1 本机回环；开启后开放局域网并强制 Bearer Token 鉴权'),
-              value: allowLan,
-              onChanged: (val) => AppSettings.instance.setEnableLanAgentBridge(val),
+              title: const Text('启用本地 MCP 模式', style: TextStyle(fontWeight: FontWeight.w600)),
+              subtitle: const Text('关闭后立即停用 MCP 服务并释放所有监听端口；需要外部 AI 接入时再开启'),
+              value: mcpEnabled,
+              onChanged: (val) => AppSettings.instance.setEnableAgentMcpServer(val),
             ),
           ),
           const SizedBox(height: 12),
-          if (allowLan) _buildTokenCard(theme, token),
+          _buildStatusCard(theme, server, mcpEnabled: mcpEnabled, allowLan: allowLan, token: token),
+          if (mcpEnabled) ...[
+            const SizedBox(height: 12),
+            Card(
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+              child: SwitchListTile(
+                title: const Text('允许局域网 AI 接入', style: TextStyle(fontWeight: FontWeight.w600)),
+                subtitle: const Text('关闭时仅监听 127.0.0.1 本机回环；开启后开放局域网并强制 Bearer Token 鉴权'),
+                value: allowLan,
+                onChanged: (val) async {
+                  await AppSettings.instance.setEnableLanAgentBridge(val);
+                  if (val) await _refreshLanIps();
+                },
+              ),
+            ),
+            if (allowLan) ...[
+              const SizedBox(height: 12),
+              _buildTokenCard(theme, token),
+            ],
+          ],
           const SizedBox(height: 16),
           _buildToolsSummaryCard(theme),
         ],
@@ -71,9 +136,49 @@ class _AgentBridgeSubpageState extends State<AgentBridgeSubpage> {
     );
   }
 
-  Widget _buildStatusCard(ThemeData theme, LocalAgentMcpServer server, bool allowLan) {
+  Widget _buildStatusCard(
+    ThemeData theme,
+    LocalAgentMcpServer server, {
+    required bool mcpEnabled,
+    required bool allowLan,
+    required String token,
+  }) {
+    if (!mcpEnabled) {
+      return Card(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Row(
+            children: [
+              Icon(Icons.power_settings_new_rounded, color: theme.hintColor),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text('MCP 模式已完全关闭', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
+                    const SizedBox(height: 4),
+                    Text(
+                      '当前未启动本地或局域网监听端口，不占用后台网络资源。',
+                      style: TextStyle(fontSize: 12, color: theme.hintColor),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
     final running = server.isRunning;
-    final endpoint = 'http://${allowLan ? "<本机局域网IP>" : "127.0.0.1"}:${server.port}/mcp';
+    final lanIps = server.lanIps;
+    final activeLanIp = (_selectedLanIp != null && lanIps.contains(_selectedLanIp))
+        ? _selectedLanIp
+        : server.primaryLanIp;
+    final hasLanIp = activeLanIp != null && activeLanIp.isNotEmpty;
+    final endpoint = server.buildEndpointUrl(lanIp: activeLanIp, allowLanOverride: allowLan);
+
     return Card(
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
       child: Padding(
@@ -88,27 +193,78 @@ class _AgentBridgeSubpageState extends State<AgentBridgeSubpage> {
                   color: running ? Colors.green : theme.hintColor,
                 ),
                 const SizedBox(width: 8),
-                Text(
-                  running ? '本地 MCP 服务运行中 (${server.bindAddress}:${server.port})' : 'MCP 服务待机中',
-                  style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
+                Expanded(
+                  child: Text(
+                    running ? '本地 MCP 服务运行中 (${server.bindAddress}:${server.port})' : 'MCP 服务待机中',
+                    style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
+                  ),
                 ),
+                if (allowLan)
+                  IconButton(
+                    icon: _refreshingIp
+                        ? const SizedBox(
+                            width: 16,
+                            height: 16,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Icon(Icons.refresh_rounded, size: 18),
+                    tooltip: '重新检测局域网 IP',
+                    onPressed: _refreshingIp ? null : _refreshLanIps,
+                  ),
               ],
             ),
             const SizedBox(height: 8),
-            Text('协议端点: $endpoint', style: const TextStyle(fontFamily: 'monospace', fontSize: 12)),
+            SelectableText(
+              '协议端点: $endpoint',
+              style: const TextStyle(fontFamily: 'monospace', fontSize: 12.5, fontWeight: FontWeight.w600),
+            ),
+            if (allowLan && !hasLanIp) ...[
+              const SizedBox(height: 6),
+              Text(
+                '暂未检测到局域网 IPv4（请确认已连接 Wi-Fi 或同一局域网后点击右上角刷新）。',
+                style: TextStyle(fontSize: 12, color: Colors.orange.shade800),
+              ),
+            ],
+            if (allowLan && lanIps.length > 1) ...[
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 8,
+                runSpacing: 4,
+                children: lanIps.map((ip) {
+                  final selected = ip == activeLanIp;
+                  return ChoiceChip(
+                    label: Text(ip, style: const TextStyle(fontFamily: 'monospace', fontSize: 11.5)),
+                    selected: selected,
+                    onSelected: (_) => setState(() => _selectedLanIp = ip),
+                  );
+                }).toList(),
+              ),
+            ],
             const SizedBox(height: 6),
             Text(
               '支持按需保活（前台或音视频播放期间活跃，退回普通后台自动释放端口）。',
               style: TextStyle(fontSize: 12, color: theme.hintColor),
             ),
-            const SizedBox(height: 8),
-            Align(
-              alignment: Alignment.centerRight,
-              child: TextButton.icon(
-                onPressed: () => _copyText(' MCP 端点', endpoint),
-                icon: const Icon(Icons.copy, size: 16),
-                label: const Text('复制端点'),
-              ),
+            const SizedBox(height: 10),
+            Wrap(
+              alignment: WrapAlignment.end,
+              spacing: 8,
+              runSpacing: 6,
+              children: [
+                if (allowLan && hasLanIp)
+                  OutlinedButton.icon(
+                    onPressed: () => _copyMcpJsonConfig(endpoint, token),
+                    icon: const Icon(Icons.code_rounded, size: 16),
+                    label: const Text('复制 MCP 配置'),
+                  ),
+                FilledButton.tonalIcon(
+                  onPressed: (allowLan && !hasLanIp)
+                      ? null
+                      : () => _copyText(allowLan ? '局域网 MCP 端点' : '本机 MCP 端点', endpoint),
+                  icon: const Icon(Icons.copy, size: 16),
+                  label: Text(allowLan ? '复制局域网地址' : '复制端点'),
+                ),
+              ],
             ),
           ],
         ),

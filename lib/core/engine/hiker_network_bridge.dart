@@ -429,7 +429,7 @@ class HikerNetworkBridge {
             stdoutEncoding: const Utf8Codec(allowMalformed: true),
           );
         } catch (procErr, procStack) {
-          print('[HikerNetworkBridge] Process.runSync 崩溃: $procErr\n$procStack');
+          stderr.writeln('[HikerNetworkBridge] Process.runSync 崩溃: $procErr\n$procStack');
         }
 
         final stdoutStr = res?.stdout?.toString() ?? '';
@@ -442,7 +442,7 @@ class HikerNetworkBridge {
 
         if (!isExitOk || stdoutStr.trim().isEmpty) {
           if (res != null) {
-            print('[HikerNetworkBridge] curl 失败 exitCode: ${res.exitCode}, candidate: $candidate, stderr: ${res.stderr}');
+            stderr.writeln('[HikerNetworkBridge] curl 失败 exitCode: ${res.exitCode}, candidate: $candidate, stderr: ${res.stderr}');
           }
           final noProxyArgs = ['--noproxy', '*', ...curlArgs];
           ProcessResult? directRes;

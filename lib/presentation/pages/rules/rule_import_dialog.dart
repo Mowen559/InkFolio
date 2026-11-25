@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import '../../../core/database/app_database.dart';
 import '../../../core/market/rule_import_service.dart';
 import '../../../domain/models/rule.dart';
+import 'hiker_file_import_helper.dart';
 
 /// 小程序口令导入、解析反馈与删除确认对话框集合
 class RuleImportDialog {
@@ -45,18 +46,39 @@ class RuleImportDialog {
                 ),
               ),
               const SizedBox(height: 8),
-              Align(
-                alignment: Alignment.centerRight,
-                child: TextButton.icon(
-                  onPressed: () async {
-                    final data = await Clipboard.getData(Clipboard.kTextPlain);
-                    if (data?.text != null && data!.text!.isNotEmpty) {
-                      controller.text = data.text!;
-                    }
-                  },
-                  icon: const Icon(Icons.content_paste_rounded, size: 16),
-                  label: const Text('粘贴剪贴板'),
-                ),
+              Wrap(
+                alignment: WrapAlignment.spaceBetween,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                spacing: 8,
+                runSpacing: 6,
+                children: [
+                  OutlinedButton.icon(
+                    onPressed: () async {
+                      Navigator.of(ctx).pop();
+                      await HikerFileImportHelper.pickAndImportFile(
+                        context: context,
+                        onImported: onReloadRules,
+                      );
+                    },
+                    icon: const Icon(Icons.folder_zip_outlined, size: 16),
+                    label: const Text('导入文件/备份包'),
+                  ),
+                  TextButton.icon(
+                    onPressed: () async {
+                      final data = await Clipboard.getData(Clipboard.kTextPlain);
+                      if (data?.text != null && data!.text!.isNotEmpty) {
+                        controller.text = data.text!;
+                      }
+                    },
+                    icon: const Icon(Icons.content_paste_rounded, size: 16),
+                    label: const Text('粘贴剪贴板'),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 4),
+              Text(
+                '支持海阔小程序包 (.hkzip/.hk小程序.zip)、合集包 (.hkpkg)、规则文件 (.hiker/.json/.txt) 及海阔完整备份 (.zip/.db)',
+                style: TextStyle(fontSize: 11.5, color: Theme.of(ctx).hintColor),
               ),
             ],
           ),

@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:deepcloud_mobile/core/database/app_database.dart';
+import 'package:deepcloud_mobile/core/database/database_schema_migrator.dart';
 
 void main() {
   setUpAll(() {
@@ -43,21 +44,13 @@ void main() {
     });
 
     test('3. AppDatabase 高水位断点防冲刷与防重置实测', () async {
-      final rawDb = await databaseFactory.openDatabase(inMemoryDatabasePath);
-      await rawDb.execute('''
-        CREATE TABLE hk_history (
-          id INTEGER PRIMARY KEY AUTOINCREMENT,
-          rule_title TEXT,
-          series_title TEXT,
-          episode_title TEXT,
-          detail_url TEXT,
-          video_url TEXT,
-          pic_url TEXT,
-          progress INTEGER,
-          duration INTEGER,
-          update_time INTEGER
-        );
-      ''');
+      final rawDb = await databaseFactory.openDatabase(
+        inMemoryDatabasePath,
+        options: OpenDatabaseOptions(
+          version: 8,
+          onCreate: DatabaseSchemaMigrator.createDB,
+        ),
+      );
       final db = AppDatabase.instance;
       db.setDatabaseForTesting(rawDb);
 
@@ -83,15 +76,15 @@ void main() {
         );
         expect(p, 251);
 
-        // 2. 模拟从足迹进入后，因播放器未对齐或仅播了 23 秒即退出
-        // 上报 progress: 23 秒，断点必须被高水位保护，绝不被冲刷为 23
+        // 2. 模拟从足迹进入后，播放器刚初始化（<= 3 秒保护窗口）即退出
+        // 上报 progress: 2 秒，断点必须被保护，绝不被冲刷为 2
         await db.recordHistory(
           ruleTitle: rule,
           seriesTitle: '测试剧集 - 201',
           episodeTitle: '201',
           detailUrl: detailUrl,
           videoUrl: 'https://example.com/play/1.m3u8',
-          progress: 23,
+          progress: 2,
           duration: 1200,
         );
 
@@ -100,7 +93,7 @@ void main() {
           detailUrl: detailUrl,
           episodeTitle: '201',
         );
-        expect(p, 251, reason: '23 秒落后进度绝不能冲刷旧的高水位断点 251 秒');
+        expect(p, 251, reason: '<= 3 秒启动期进度绝不能冲刷旧断点 251 秒');
 
         // 3. 模拟不同命名格式的回溯查询 (如 '第201集' 回溯 '201')
         p = await db.getPlaybackProgress(

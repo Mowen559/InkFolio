@@ -2,12 +2,12 @@ import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/material.dart';
 import '../../domain/models/rule.dart';
-import '../../domain/models/rule_item.dart';
 import '../player/hiker_media_action.dart';
 import '../player/models/audio_metadata_cleaner.dart';
 import '../player/models/music_track.dart';
 import '../router/hiker_action_parser.dart';
 import '../router/hiker_media_router.dart';
+import 'history_episode_snapshot.dart';
 
 /// 播放足迹媒体分类
 enum HistoryMediaKind { video, audio, audiobook, novel, comic }
@@ -454,23 +454,20 @@ class HistoryReplayService {
 
       case HistoryReplayStrategy.openDetailAutoPlay:
         if (plan.detailUrl.isEmpty) return false;
-        final effectiveRule = plan.matchedRule ??
-            HikerRule(
-              id: 'hist_${plan.detailUrl.hashCode}',
-              title: plan.ruleTitle.isNotEmpty ? plan.ruleTitle : '默认',
-              author: '',
-              version: '1.0',
-              url: plan.detailUrl,
-            );
         await navigator.pushNamed(
           '/detail',
-          arguments: {
-            'rule': effectiveRule,
-            'item': RuleItem(title: plan.seriesTitle, img: plan.picUrl, url: plan.detailUrl),
-            'targetUrl': plan.detailUrl,
-            if (plan.episodeTitle.isNotEmpty) 'autoPlayEpisodeTitle': plan.episodeTitle,
-            if (plan.progressSec > 3) 'initialProgress': plan.progressSec,
-          },
+          arguments: HistoryEpisodeSnapshot.buildDetailRouteArgs(
+            matchedRule: plan.matchedRule,
+            ruleTitle: plan.ruleTitle,
+            seriesTitle: plan.seriesTitle,
+            detailUrl: plan.detailUrl,
+            episodeTitle: plan.episodeTitle,
+            progressSec: plan.progressSec,
+            sourceUrl: plan.sourceUrl,
+            picUrl: plan.picUrl,
+            videoUrl: row['video_url']?.toString(),
+            extra: plan.extra,
+          ),
         );
         return true;
 
@@ -480,15 +477,17 @@ class HistoryReplayService {
         if (plan.targetUrl.trim().isEmpty) return false;
         await navigator.pushNamed(
           '/player',
-          arguments: {
-            'videoUrl': plan.targetUrl,
-            'title': plan.displayTitle,
-            if (plan.seriesTitle.isNotEmpty) 'seriesTitle': plan.seriesTitle,
-            'ruleTitle': plan.ruleTitle,
-            'detailUrl': plan.detailUrl.isNotEmpty ? plan.detailUrl : null,
-            if (plan.sourceUrl.isNotEmpty) 'sourceUrl': plan.sourceUrl,
-            if (initPos != null) 'initialPosition': initPos,
-          },
+          arguments: HistoryEpisodeSnapshot.buildPlayerRouteArgs(
+            targetUrl: plan.targetUrl,
+            displayTitle: plan.displayTitle,
+            seriesTitle: plan.seriesTitle,
+            ruleTitle: plan.ruleTitle,
+            detailUrl: plan.detailUrl,
+            episodeTitle: plan.episodeTitle,
+            sourceUrl: plan.sourceUrl,
+            initialPosition: initPos,
+            extra: plan.extra,
+          ),
         );
         return true;
     }

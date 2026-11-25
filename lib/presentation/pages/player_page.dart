@@ -1,8 +1,8 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:ui' show PointerDeviceKind;
 import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:media_kit/media_kit.dart';
@@ -15,6 +15,7 @@ import '../../core/database/app_database.dart';
 import '../../core/device/device_profile.dart';
 import '../../core/download/download_service.dart';
 import '../../core/history/history_display_formatter.dart';
+import '../../core/history/history_episode_snapshot.dart';
 import '../../core/network/http_client.dart';
 import '../../core/player/danmaku_plugin_provider.dart';
 import '../../core/player/danmaku_service.dart';
@@ -23,7 +24,11 @@ import '../../core/player/hiker_media_action.dart';
 import '../../core/player/m3u8_quality_service.dart';
 import '../../core/player/magnet/magnet_manager.dart';
 import '../../core/player/multi_line_racing_engine.dart';
+import '../../core/player/pip_restore_guard.dart';
 import '../../core/player/player_config.dart';
+import '../../core/player/player_interaction_math.dart';
+import '../../core/player/player_playback_clock.dart';
+import '../../core/player/player_skip_intro_outro.dart';
 import '../../core/player/video_fast_loader_service.dart';
 import '../../core/player/video_pip_manager.dart';
 import '../../core/router/hiker_action_parser.dart';
@@ -34,13 +39,17 @@ import '../components/danmaku_view.dart';
 import '../components/hiker_rich_text.dart';
 import '../components/magnet_episode_sheet.dart';
 import '../components/tv_focusable_card.dart';
+import 'player/danmaku_match_sheet.dart';
 import 'player/player_episode_drawer.dart';
 import 'player/player_settings_sheets.dart';
+import 'player/player_skip_settings_section.dart';
 import 'player/player_state_views.dart';
+import 'player/player_track_picker_sheet.dart';
 
 part 'player/player_bottom_bar_part.dart';
 part 'player/player_controls_part.dart';
 part 'player/player_drawer_and_sheets_part.dart';
+part 'player/player_gestures_part.dart';
 part 'player/player_overlays_part.dart';
 part 'player/player_playback_part.dart';
 part 'player/player_source_heal_part.dart';
@@ -53,6 +62,8 @@ class PlayerPage extends StatefulWidget {
   final String? seriesTitle;
   final String? ruleTitle;
   final String? detailUrl;
+  final String? detailInlineRule;
+  final Map<String, dynamic>? detailExtra;
   final List<Map<String, String>>? episodes;
   final int initialEpisodeIndex;
   final Duration? initialPosition;
@@ -66,6 +77,8 @@ class PlayerPage extends StatefulWidget {
     this.seriesTitle,
     this.ruleTitle,
     this.detailUrl,
+    this.detailInlineRule,
+    this.detailExtra,
     this.episodes,
     this.initialEpisodeIndex = 0,
     this.initialPosition,
@@ -93,6 +106,8 @@ class _PlayerPageState extends State<PlayerPage> {
   DateTime? _resumePendingStartedAt;
   DateTime? _resumeSeekSentAt;
   int _resumeRetryCount = 0;
+  final PipRestoreGuard _pipRestoreGuard = PipRestoreGuard();
+  Timer? _pipRestoreVerifyTimer;
 
   bool _showControls = true;
   bool _isLocked = false;
@@ -105,6 +120,8 @@ class _PlayerPageState extends State<PlayerPage> {
 
   Duration _position = Duration.zero;
   Duration _duration = Duration.zero;
+  final PlayerPlaybackClock _clock = PlayerPlaybackClock();
+  final PlayerSkipEpisodeController _skipController = PlayerSkipEpisodeController();
   bool _isPlaying = true;
   double _playbackRate = 1.0;
   BoxFit _fitMode = BoxFit.contain;
@@ -123,6 +140,10 @@ class _PlayerPageState extends State<PlayerPage> {
   TapDownDetails? _doubleTapDetails;
   Duration _seekTarget = Duration.zero;
   bool _isLongPressing2x = false;
+  bool _isScrubbingSlider = false;
+  Duration? _scrubPreviewPosition;
+  double? _hoverProgressFraction;
+  Duration? _hoverProgressPosition;
 
   late int _currentEpIndex;
   int _currentBackupIndex = 0;
@@ -153,33 +174,26 @@ class _PlayerPageState extends State<PlayerPage> {
   bool _hasRetriedLazyResolve = false;
 
   List<DanmakuItem> _danmakuList = [];
+  String? _danmakuSourceLabel;
   bool _danmakuEnabled = true;
   double _danmakuOpacity = 0.85;
   double _danmakuFontSize = 15.0;
 
   final FocusNode _keyboardFocusNode = FocusNode();
   bool _focusOnControls = false;
-  final FocusNode _progressBarFocusNode = FocusNode();
-  final FocusNode _playPauseFocusNode = FocusNode();
-  final FocusNode _episodesFocusNode = FocusNode();
-  final FocusNode _speedFocusNode = FocusNode();
-  final FocusNode _qualityFocusNode = FocusNode();
-  final FocusNode _fitFocusNode = FocusNode();
-  final FocusNode _danmakuFocusNode = FocusNode();
-  final FocusNode _moreSettingsFocusNode = FocusNode();
-  final FocusNode _prevEpFocusNode = FocusNode();
-  final FocusNode _nextEpFocusNode = FocusNode();
-  final FocusNode _rewindFocusNode = FocusNode();
-  final FocusNode _fastForwardFocusNode = FocusNode();
+  final FocusNode _progressBarFocusNode = FocusNode(), _playPauseFocusNode = FocusNode();
+  final FocusNode _episodesFocusNode = FocusNode(), _speedFocusNode = FocusNode();
+  final FocusNode _qualityFocusNode = FocusNode(), _fitFocusNode = FocusNode();
+  final FocusNode _danmakuFocusNode = FocusNode(), _moreSettingsFocusNode = FocusNode();
+  final FocusNode _prevEpFocusNode = FocusNode(), _nextEpFocusNode = FocusNode();
+  final FocusNode _rewindFocusNode = FocusNode(), _fastForwardFocusNode = FocusNode();
   final FocusNode _topBackFocusNode = FocusNode(debugLabel: 'topBack');
   final FocusNode _topPipFocusNode = FocusNode(debugLabel: 'topPip');
   final FocusNode _topCastFocusNode = FocusNode(debugLabel: 'topCast');
 
   static const MethodChannel _windowChannel = MethodChannel('deepcloud/window');
-  bool _isFullscreen = false;
-  bool _handedOffToPip = false;
-  bool _inSystemPip = false;
-  bool _systemPipSupported = false;
+  bool _isFullscreen = false, _handedOffToPip = false, _inSystemPip = false, _systemPipSupported = false;
+  bool _lastMobileLandscapeImmersive = false;
 
   void _mutateState(VoidCallback fn) {
     if (mounted) setState(fn);
@@ -202,8 +216,11 @@ class _PlayerPageState extends State<PlayerPage> {
   }
 
   void _userSeek(Duration target) {
+    _pipRestoreGuard.disarm();
     _clearResumeGuard(userInitiated: true);
     _isUserSeeking = true;
+    _position = target;
+    _clock.updatePosition(target, totalDuration: _duration, danmakuActive: _danmakuEnabled && _danmakuList.isNotEmpty, controlsVisible: _showControls, canAutoNext: false, force: true);
     _player.seek(target);
     Future.delayed(const Duration(milliseconds: 1200), () {
       if (mounted) _isUserSeeking = false;
@@ -231,11 +248,11 @@ class _PlayerPageState extends State<PlayerPage> {
     super.initState();
     _currentEpIndex = widget.initialEpisodeIndex;
 
-    SystemChrome.setPreferredOrientations([
-      DeviceOrientation.landscapeLeft,
-      DeviceOrientation.landscapeRight,
-      DeviceOrientation.portraitUp,
-    ]);
+    SystemChrome.setPreferredOrientations(const [DeviceOrientation.landscapeLeft, DeviceOrientation.landscapeRight, DeviceOrientation.portraitUp]);
+    if (!kIsWeb && (Platform.isAndroid || Platform.isIOS)) {
+      SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+      SystemChrome.setSystemUIOverlayStyle(const SystemUiOverlayStyle(statusBarColor: Colors.transparent, systemNavigationBarColor: Colors.transparent));
+    }
 
     VideoPipManager.instance.ensureChannelInitialized();
     VideoPipManager.instance.isInSystemPip.addListener(_onSystemPipChanged);
@@ -264,13 +281,26 @@ class _PlayerPageState extends State<PlayerPage> {
       _playbackRate = restored.playbackRate;
       _danmakuList = List<DanmakuItem>.from(restored.danmakuList);
       _danmakuEnabled = restored.danmakuEnabled;
+      _danmakuOpacity = restored.danmakuOpacity;
+      _danmakuFontSize = restored.danmakuFontSize;
+      _fitMode = restored.fitMode;
+      _volume = restored.volume;
       _resolvedPlayUrl = restored.resolvedPlayUrl;
-      _position = _player.state.position;
+      final livePos = _player.state.position;
+      final anchorPos = livePos.inSeconds > 0 ? livePos : restored.lastPosition;
+      _position = anchorPos;
+      _bufferPosition = _player.state.buffer > Duration.zero
+          ? _player.state.buffer
+          : restored.bufferPosition;
       _duration = _player.state.duration;
-      _isPlaying = _player.state.playing;
+      _clock.syncVisibleControls(currentPosition: _position, currentDuration: _duration, currentBuffer: _bufferPosition);
+      _isPlaying = restored.wasPlaying || _player.state.playing;
       _isInitialized = true;
+      _hasRenderedFirstFrame = true;
       _episodeRequest = Completer<void>();
+      _pipRestoreGuard.arm(anchorPos, wasPlaying: restored.wasPlaying);
       _attachPlayerListeners();
+      _schedulePipContinuityCheck(wasPlaying: restored.wasPlaying);
       _startHideTimer();
     } else {
       VideoPipManager.instance.closePip();
@@ -282,15 +312,42 @@ class _PlayerPageState extends State<PlayerPage> {
       unawaited(configurePlayerDirectAndUa(_player));
       _controller = VideoController(_player);
       _initPlayer(widget.videoUrl);
-      _loadDanmaku();
     }
     _registerPlayerAgentHandle();
+    unawaited(_loadSeriesSkipRule());
   }
 
   void _onSystemPipChanged() {
-    if (mounted) {
-      setState(() => _inSystemPip = VideoPipManager.instance.isInSystemPip.value);
+    if (!mounted) return;
+    final wasInPip = _inSystemPip;
+    final nowInPip = VideoPipManager.instance.isInSystemPip.value;
+    if (wasInPip && !nowInPip && _position.inSeconds >= 3) {
+      _pipRestoreGuard.arm(_position, wasPlaying: _isPlaying);
+      _schedulePipContinuityCheck(wasPlaying: _isPlaying);
     }
+    setState(() => _inSystemPip = nowInPip);
+  }
+
+  void _schedulePipContinuityCheck({required bool wasPlaying}) {
+    _pipRestoreVerifyTimer?.cancel();
+    var attempts = 0;
+    _pipRestoreVerifyTimer = Timer.periodic(const Duration(milliseconds: 350), (timer) {
+      attempts++;
+      if (!mounted || !_pipRestoreGuard.isArmed || attempts > 8) {
+        timer.cancel();
+        return;
+      }
+      final driftTarget = _pipRestoreGuard.checkPostRestoreDrift(
+        _player.state.position,
+        duration: _duration,
+      );
+      if (driftTarget != null) {
+        unawaited(_player.seek(driftTarget));
+      }
+      if (wasPlaying && !_player.state.playing) {
+        unawaited(_player.play());
+      }
+    });
   }
 
   @override
@@ -300,36 +357,26 @@ class _PlayerPageState extends State<PlayerPage> {
     VideoPipManager.instance.isInSystemPip.removeListener(_onSystemPipChanged);
     VideoPipManager.instance.setAutoPipOnLeave(false);
     DeviceProfile.playerFullscreenNotifier.value = false;
-    if (_isFullscreen) {
+    if (_isFullscreen || _lastMobileLandscapeImmersive) {
       if (!kIsWeb && (Platform.isAndroid || Platform.isIOS)) {
         SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
-      } else if (!kIsWeb && Platform.isWindows) {
+      } else if (!kIsWeb && Platform.isWindows && _isFullscreen) {
         _windowChannel.invokeMethod('setFullscreen', {'fullscreen': false}).catchError((_) {});
       }
     }
     _hideControlsTimer?.cancel();
     _osdTimer?.cancel();
+    _pipRestoreVerifyTimer?.cancel();
     for (final sub in _subscriptions) {
       sub.cancel();
     }
     _subscriptions.clear();
+    _clock.dispose();
     for (final node in [
-      _keyboardFocusNode,
-      _progressBarFocusNode,
-      _playPauseFocusNode,
-      _episodesFocusNode,
-      _speedFocusNode,
-      _qualityFocusNode,
-      _fitFocusNode,
-      _danmakuFocusNode,
-      _moreSettingsFocusNode,
-      _prevEpFocusNode,
-      _nextEpFocusNode,
-      _rewindFocusNode,
-      _fastForwardFocusNode,
-      _topBackFocusNode,
-      _topPipFocusNode,
-      _topCastFocusNode,
+      _keyboardFocusNode, _progressBarFocusNode, _playPauseFocusNode, _episodesFocusNode,
+      _speedFocusNode, _qualityFocusNode, _fitFocusNode, _danmakuFocusNode,
+      _moreSettingsFocusNode, _prevEpFocusNode, _nextEpFocusNode, _rewindFocusNode,
+      _fastForwardFocusNode, _topBackFocusNode, _topPipFocusNode, _topCastFocusNode,
     ]) {
       node.dispose();
     }
@@ -355,27 +402,43 @@ class _PlayerPageState extends State<PlayerPage> {
     final screenHeight = media.size.height;
     final isTv = DeviceProfile.isTv(context);
     final isSmallScreen = screenWidth < 600;
+    if (!kIsWeb && (Platform.isAndroid || Platform.isIOS) && !_inSystemPip) {
+      final shouldImmerse = _isFullscreen || screenWidth > screenHeight;
+      if (shouldImmerse != _lastMobileLandscapeImmersive) {
+        _lastMobileLandscapeImmersive = shouldImmerse;
+        SystemChrome.setEnabledSystemUIMode(shouldImmerse ? SystemUiMode.immersiveSticky : SystemUiMode.edgeToEdge);
+      }
+    }
 
     return PopScope(
       canPop: !_showEpisodeDrawer && !_showControls && !_isFullscreen,
       onPopInvokedWithResult: (didPop, result) {
-        if (!didPop && _handleBackAction() && mounted) {
-          Navigator.maybePop(context);
-        }
+        if (!didPop && _handleBackAction() && mounted) Navigator.maybePop(context);
       },
       child: Scaffold(
         backgroundColor: Colors.black,
+        extendBody: true,
+        extendBodyBehindAppBar: true,
+        resizeToAvoidBottomInset: false,
         body: KeyboardListener(
           focusNode: _keyboardFocusNode,
           autofocus: true,
           onKeyEvent: _handleRootKeyEvent,
-          child: MouseRegion(
-            onHover: (event) {
-              if (event.kind != PointerDeviceKind.mouse || _isLocked || _showEpisodeDrawer) return;
-              if (!_showControls) setState(() => _showControls = true);
-              _startHideTimer();
-            },
-            child: GestureDetector(
+          child: Listener(
+            onPointerSignal: _handlePointerSignal,
+            child: MouseRegion(
+              cursor: (_isFullscreen && !_showControls && !_showEpisodeDrawer)
+                  ? SystemMouseCursors.none
+                  : SystemMouseCursors.basic,
+              onHover: (event) {
+                if (event.kind != PointerDeviceKind.mouse || _isLocked || _showEpisodeDrawer) return;
+                if (!_showControls) {
+                  _clock.syncVisibleControls(currentPosition: _position, currentDuration: _duration, currentBuffer: _bufferPosition);
+                  setState(() => _showControls = true);
+                }
+                _startHideTimer();
+              },
+              child: GestureDetector(
               behavior: HitTestBehavior.opaque,
               key: const ValueKey('hiker-video-surface'),
               onTap: _toggleControls,
@@ -393,11 +456,13 @@ class _PlayerPageState extends State<PlayerPage> {
               child: Stack(
                 fit: StackFit.expand,
                 children: [
-                  Center(
-                    child: Video(
-                      controller: _controller,
-                      fit: _fitMode,
-                      controls: NoVideoControls,
+                  Positioned.fill(
+                    child: RepaintBoundary(
+                      child: Video(
+                        controller: _controller, width: screenWidth, height: screenHeight,
+                        fit: _fitMode, alignment: Alignment.center, fill: Colors.black,
+                        controls: NoVideoControls, pauseUponEnteringBackgroundMode: false,
+                      ),
                     ),
                   ),
                   IgnorePointer(
@@ -410,11 +475,8 @@ class _PlayerPageState extends State<PlayerPage> {
                     ),
                   ),
                   DanmakuView(
-                    danmakuList: _danmakuList,
-                    currentPosition: _position,
-                    enabled: _danmakuEnabled,
-                    opacity: _danmakuOpacity,
-                    fontSize: _danmakuFontSize,
+                    danmakuList: _danmakuList, positionListenable: _clock.position,
+                    enabled: _danmakuEnabled, opacity: _danmakuOpacity, fontSize: _danmakuFontSize,
                   ),
                   IgnorePointer(
                     child: Container(
@@ -427,6 +489,7 @@ class _PlayerPageState extends State<PlayerPage> {
                 ],
               ),
             ),
+          ),
           ),
         ),
       ),

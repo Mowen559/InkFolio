@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:deepcloud_mobile/core/database/app_database.dart';
+import 'package:deepcloud_mobile/core/database/database_schema_migrator.dart';
 import 'package:deepcloud_mobile/core/player/audio_service.dart';
 
 void main() {
@@ -13,21 +14,13 @@ void main() {
     late Database rawDb;
 
     setUp(() async {
-      rawDb = await databaseFactory.openDatabase(inMemoryDatabasePath);
-      await rawDb.execute('''
-        CREATE TABLE hk_history (
-          id INTEGER PRIMARY KEY AUTOINCREMENT,
-          rule_title TEXT,
-          series_title TEXT,
-          episode_title TEXT,
-          detail_url TEXT,
-          video_url TEXT,
-          pic_url TEXT,
-          progress INTEGER,
-          duration INTEGER,
-          update_time INTEGER
-        );
-      ''');
+      rawDb = await databaseFactory.openDatabase(
+        inMemoryDatabasePath,
+        options: OpenDatabaseOptions(
+          version: 8,
+          onCreate: DatabaseSchemaMigrator.createDB,
+        ),
+      );
       appDb = AppDatabase.instance;
       appDb.setDatabaseForTesting(rawDb);
     });

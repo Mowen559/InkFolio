@@ -25,6 +25,7 @@ class HistoryDisplayFormatter {
     r'^(.*?)(?:\s*[-·—]\s*|\s+)((?:第\s*\d+\s*[集话期回卷章节]|EP\s*\d+|E\s*\d+|P\s*\d+|OVA\s*\d*|SP\s*\d*|全集|正片|HD|BD|抢先版|未删减版).*)$',
     caseSensitive: false,
   );
+  static final RegExp _separatorNumericSuffixRegex = RegExp(r'^(.*?)\s*[-·—]\s*(0*\d{1,4})$');
   static final RegExp _episodeLikeOnlyRegex = RegExp(
     r'^(?:第\s*\d+\s*[集话期回卷章节]|EP\s*\d+|E\s*\d+|P\s*\d+|0*\d{1,4}|正片|全集|选集播放\d*)$',
     caseSensitive: false,
@@ -73,6 +74,18 @@ class HistoryDisplayFormatter {
           series = head;
           if (cleanEp.isEmpty || cleanEp == fallbackTitle) {
             cleanEp = tail;
+          }
+        }
+      } else {
+        final numTail = _separatorNumericSuffixRegex.firstMatch(series);
+        if (numTail != null) {
+          final head = (numTail.group(1) ?? '').trim();
+          final tail = (numTail.group(2) ?? '').trim();
+          if (head.isNotEmpty) {
+            series = head;
+            if (cleanEp.isEmpty || cleanEp == fallbackTitle) {
+              cleanEp = tail;
+            }
           }
         }
       }

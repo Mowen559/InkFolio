@@ -1,6 +1,3 @@
-import 'dart:io';
-import 'package:flutter/foundation.dart';
-
 /// 种子文件项模型
 class TorrentFileItem {
   final int fileIndex;

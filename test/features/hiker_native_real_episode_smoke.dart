@@ -31,7 +31,8 @@ List<T> _widgets<T extends Widget>() {
   return matches;
 }
 
-String? _label(Widget child) {
+String? _label(Widget? child) {
+  if (child == null) return null;
   if (child is Text) return child.data;
   if (child is Container) {
     final nested = child.child;

@@ -28,7 +28,6 @@ class DlnaDmrService {
 
   String _currentUri = '';
   String _currentTitle = '移动端投屏媒体';
-  String _transportState = 'STOPPED';
 
   bool get isRunning => _isRunning;
 
@@ -164,18 +163,15 @@ class DlnaDmrService {
       }
     } else if (soapBody.contains('Play')) {
       action = 'Play';
-      _transportState = 'PLAYING';
       if (_currentUri.isNotEmpty && onPlayReceived != null) {
         onPlayReceived!(_currentUri, _currentTitle);
       }
       onControlReceived?.call('play', null);
     } else if (soapBody.contains('Pause')) {
       action = 'Pause';
-      _transportState = 'PAUSED_PLAYBACK';
       onControlReceived?.call('pause', null);
     } else if (soapBody.contains('Stop')) {
       action = 'Stop';
-      _transportState = 'STOPPED';
       onControlReceived?.call('stop', null);
     }
 

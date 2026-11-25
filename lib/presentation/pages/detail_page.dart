@@ -22,6 +22,9 @@ class DetailPage extends StatefulWidget {
   final String? inlineRule;
   final String? autoPlayEpisodeTitle;
   final int? initialProgress;
+  final List<Map<String, String>>? fallbackEpisodes;
+  final int fallbackEpisodeIndex;
+  final String? fallbackVideoUrl;
 
   const DetailPage({
     super.key,
@@ -31,6 +34,9 @@ class DetailPage extends StatefulWidget {
     this.inlineRule,
     this.autoPlayEpisodeTitle,
     this.initialProgress,
+    this.fallbackEpisodes,
+    this.fallbackEpisodeIndex = 0,
+    this.fallbackVideoUrl,
   });
 
   @override
@@ -66,6 +72,9 @@ class _DetailPageState extends State<DetailPage> {
       effectiveInlineRule: _effectiveInlineRule,
       autoPlayEpisodeTitle: widget.autoPlayEpisodeTitle,
       initialProgress: widget.initialProgress,
+      fallbackEpisodes: widget.fallbackEpisodes,
+      fallbackEpisodeIndex: widget.fallbackEpisodeIndex,
+      fallbackVideoUrl: widget.fallbackVideoUrl,
       setState: (fn) {
         if (mounted) setState(fn);
       },

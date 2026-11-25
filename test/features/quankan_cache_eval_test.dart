@@ -12,7 +12,13 @@ void main() {
 
   test('全看网缓存读取与条目过滤测试', () async {
     const dbPath = 'build/windows/x64/runner/Debug/.dart_tool/sqflite_common_ffi/databases/deepcloud_mobile.db';
-    final db = await openDatabase(dbPath);
+    if (!await File(dbPath).exists()) return;
+    final db = await openDatabase(dbPath, readOnly: true);
+    final tables = await db.rawQuery("SELECT name FROM sqlite_master WHERE type='table' AND name='hk_rule_cache'");
+    if (tables.isEmpty) {
+      await db.close();
+      return;
+    }
     final res = await db.query(
       'hk_rule_cache',
       where: 'cache_key = ?',

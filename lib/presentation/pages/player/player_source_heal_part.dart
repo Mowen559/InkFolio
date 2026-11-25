@@ -72,6 +72,7 @@ extension _PlayerSourceHealPart on _PlayerPageState {
       _isBuffering = true;
       _bufferPosition = Duration.zero;
     });
+    _clock.updateBuffer(Duration.zero, controlsVisible: _showControls, force: true);
     _attachPlayerListeners();
     if (_player.state.playlist.medias.isNotEmpty) await _player.stop();
     if (!_isCurrentEpisode(request)) return;
@@ -100,6 +101,7 @@ extension _PlayerSourceHealPart on _PlayerPageState {
     final openTarget = _normalizeFileTarget(analyzedUrl);
     _resolvedPlayUrl = openTarget;
     _prewarmM3u8SegmentsIfNeeded(openTarget);
+    unawaited(_loadDanmaku());
 
     final savedProgress = await _lookupSavedResumeSeconds(targetUrl, openTarget, inheritPosition);
     if (!_isCurrentEpisode(request)) return;
@@ -148,17 +150,23 @@ extension _PlayerSourceHealPart on _PlayerPageState {
         detailUrl: widget.detailUrl,
       );
       if (!_isCurrentEpisode(request)) return null;
-      if (winner.isMultiLine && winner.playUrl.isNotEmpty) {
+      if (winner.isDirectlyPlayable) {
+        final headers = Map<String, String>.from(winner.headers);
+        if (!headers.keys.any((key) => key.toLowerCase() == 'user-agent')) {
+          headers['User-Agent'] = AppHttpClient.platformDefaultUa;
+        }
         final winnerTrack = M3u8Track(
           label: winner.lineName,
           url: winner.playUrl,
           bandwidth: 0,
           isDefault: true,
-          headers: winner.headers,
+          headers: headers,
         );
+        _failedTrackUrls.clear();
         _currentTrack = winnerTrack;
-        _currentHeaders = winner.headers;
+        _currentHeaders = headers;
         _m3u8Tracks = [winnerTrack, ...winner.candidateTracks.where((t) => t.url != winnerTrack.url)];
+        return winnerTrack.url;
       }
     }
 
@@ -177,12 +185,9 @@ extension _PlayerSourceHealPart on _PlayerPageState {
     _currentHeaders = {};
 
     if (tracks.length > 1 && tracks.every((track) => !needsHikerVideoResolution(track.url))) {
-      final normalized = <M3u8Track>[];
-      for (final track in tracks) {
-        normalized.addAll(await _resolveTrack(track, request));
-        if (!_isCurrentEpisode(request)) return null;
-      }
-      tracks = normalized;
+      final resolvedBatches = await Future.wait(tracks.map((track) => _resolveTrack(track, request)));
+      if (!_isCurrentEpisode(request)) return null;
+      tracks = [for (final batch in resolvedBatches) ...batch];
       if (tracks.length > 1) {
         final first = await VideoFastLoaderService.instance.raceFastestTrack(tracks);
         if (!_isCurrentEpisode(request)) return null;
@@ -296,18 +301,20 @@ extension _PlayerSourceHealPart on _PlayerPageState {
 
   Future<void> _loadDanmaku() async {
     final episodeIndex = _currentEpIndex;
-    final epTitle = widget.episodes != null && _currentEpIndex < widget.episodes!.length
-        ? widget.episodes![_currentEpIndex]['title'] ?? widget.title
-        : widget.title;
+    final (effectiveSeries, effectiveEp) = _extractEffectiveSeriesAndEpisode();
 
     final matchResult = await DanmakuPluginProvider.instance.loadDanmaku(
-      videoUrl: _currentTrack?.url ?? widget.videoUrl,
-      seriesTitle: widget.title,
-      episodeTitle: epTitle,
+      videoUrl: _resolvedPlayUrl ?? _currentTrack?.url ?? widget.videoUrl,
+      seriesTitle: effectiveSeries,
+      episodeTitle: effectiveEp,
+      extra: widget.detailExtra,
     );
 
     if (mounted && episodeIndex == _currentEpIndex && matchResult != null && matchResult.items.isNotEmpty) {
-      _mutateState(() => _danmakuList = matchResult.items);
+      _mutateState(() {
+        _danmakuList = matchResult.items;
+        _danmakuSourceLabel = matchResult.sourceLabel;
+      });
       _showOsd(text: '${matchResult.sourceLabel}已装载 ${matchResult.items.length} 条弹幕', icon: Icons.comment);
     }
   }

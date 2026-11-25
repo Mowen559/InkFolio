@@ -4,6 +4,7 @@ import '../../core/audio/audio_service.dart';
 import '../../core/device/device_profile.dart';
 import '../../core/player/models/audio_metadata_cleaner.dart';
 import '../components/audio/vinyl_turntable.dart';
+import '../components/audio/lyric_match_sheet.dart';
 import '../components/audio/lyric_stream_view.dart';
 import '../components/audio/playlist_drawer.dart';
 import '../components/audio/sleep_timer_dialog.dart';
@@ -323,7 +324,9 @@ class _AudioStagePageState extends State<AudioStagePage> {
               lyrics: audio.parsedLyrics,
               currentIndex: audio.currentLyricIndex,
               offsetMs: audio.lyricOffsetMs,
+              lyricSource: track.lyricSource,
               onSeekToLyric: audio.seekToLyric,
+              onOpenLyricMatcher: () => LyricMatchSheet.show(context, audio),
             ),
           ),
         ),
@@ -332,12 +335,7 @@ class _AudioStagePageState extends State<AudioStagePage> {
   }
 
   /// 窄屏单列布局：唱盘/歌词一键切换
-  Widget _buildCompactLayout(
-    AudioStageMode mode,
-    AudioService audio,
-    AudioTrack track,
-    ThemeData theme,
-  ) {
+  Widget _buildCompactLayout(AudioStageMode mode, AudioService audio, AudioTrack track, ThemeData theme) {
     return Column(
       children: [
         Expanded(
@@ -346,15 +344,11 @@ class _AudioStagePageState extends State<AudioStagePage> {
                   lyrics: audio.parsedLyrics,
                   currentIndex: audio.currentLyricIndex,
                   offsetMs: audio.lyricOffsetMs,
+                  lyricSource: track.lyricSource,
                   onSeekToLyric: audio.seekToLyric,
+                  onOpenLyricMatcher: () => LyricMatchSheet.show(context, audio),
                 )
-              : Center(
-                  child: VinylTurntable(
-                    isPlaying: audio.isPlaying,
-                    coverUrl: track.coverUrl,
-                    size: 250,
-                  ),
-                ),
+              : Center(child: VinylTurntable(isPlaying: audio.isPlaying, coverUrl: track.coverUrl, size: 250)),
         ),
         _buildTrackInfo(track, audio, theme),
         const SizedBox(height: 8),

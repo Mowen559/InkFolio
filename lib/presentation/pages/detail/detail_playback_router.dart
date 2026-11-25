@@ -263,7 +263,8 @@ class DetailPlaybackRouter {
         'title': effectivePlayerTitle,
         if (cleanRootTitle.isNotEmpty) 'seriesTitle': cleanRootTitle,
         'ruleTitle': rule.title,
-        'detailUrl': cleanTargetUrl,
+        'detailUrl': rawTargetUrl.trim().isNotEmpty ? rawTargetUrl : cleanTargetUrl,
+        if (rootItem.extra.isNotEmpty) 'detailExtra': rootItem.extra,
         'episodes': _episodes,
         'initialEpisodeIndex': resolvedIndex,
         if (initialPosition != null && initialPosition > Duration.zero)

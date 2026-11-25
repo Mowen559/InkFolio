@@ -224,13 +224,23 @@ class DeepCloudMobileApp extends StatelessWidget {
           final args = settings.arguments as Map<String, dynamic>;
           final rawProgress = args['initialProgress'];
           final initialProgress = rawProgress is num ? rawProgress.toInt() : null;
+          final fallbackEps = (args['fallbackEpisodes'] as List?)?.map((e) {
+            if (e is Map) {
+              return e.map((k, v) => MapEntry(k.toString(), v?.toString() ?? ''));
+            }
+            return <String, String>{};
+          }).toList();
           return MaterialPageRoute(
             builder: (_) => DetailPage(
               rule: args['rule'] as HikerRule,
               item: args['item'] as RuleItem,
               targetUrl: args['targetUrl'] as String,
+              inlineRule: args['inlineRule']?.toString(),
               autoPlayEpisodeTitle: args['autoPlayEpisodeTitle'] as String?,
               initialProgress: initialProgress,
+              fallbackEpisodes: fallbackEps,
+              fallbackEpisodeIndex: (args['fallbackEpisodeIndex'] as int?) ?? 0,
+              fallbackVideoUrl: args['fallbackVideoUrl']?.toString(),
             ),
           );
         }
@@ -243,25 +253,38 @@ class DeepCloudMobileApp extends StatelessWidget {
           } else if (args['initialPosition'] is int) {
             initPos = Duration(seconds: args['initialPosition'] as int);
           }
-          return MaterialPageRoute(
-            builder: (_) => PlayerPage(
-              videoUrl: (args['videoUrl'] as String?) ?? '',
-              sourceUrl: args['sourceUrl']?.toString(),
-              title: (args['title'] as String?) ?? '播放',
-              seriesTitle: args['seriesTitle']?.toString(),
-              ruleTitle: args['ruleTitle']?.toString(),
-              detailUrl: args['detailUrl']?.toString(),
-              episodes: (args['episodes'] as List?)?.map((e) {
-                if (e is Map) {
-                  return e.map((k, v) => MapEntry(k.toString(), v?.toString() ?? ''));
-                }
-                return <String, String>{};
-              }).toList(),
-              initialEpisodeIndex: (args['initialEpisodeIndex'] as int?) ?? 0,
-              initialPosition: initPos,
-              restoredSession: args['restoredSession'] as VideoPipSession?,
-            ),
-          );
+          final restoredSession = args['restoredSession'] as VideoPipSession?;
+          final rawDetailExtra = args['detailExtra'];
+          Widget buildPlayerPage(BuildContext _) => PlayerPage(
+                videoUrl: (args['videoUrl'] as String?) ?? '',
+                sourceUrl: args['sourceUrl']?.toString(),
+                title: (args['title'] as String?) ?? '播放',
+                seriesTitle: args['seriesTitle']?.toString(),
+                ruleTitle: args['ruleTitle']?.toString(),
+                detailUrl: args['detailUrl']?.toString(),
+                detailInlineRule: args['detailInlineRule']?.toString(),
+                detailExtra: rawDetailExtra is Map ? Map<String, dynamic>.from(rawDetailExtra) : null,
+                episodes: (args['episodes'] as List?)?.map((e) {
+                  if (e is Map) {
+                    return e.map((k, v) => MapEntry(k.toString(), v?.toString() ?? ''));
+                  }
+                  return <String, String>{};
+                }).toList(),
+                initialEpisodeIndex: (args['initialEpisodeIndex'] as int?) ?? 0,
+                initialPosition: initPos,
+                restoredSession: restoredSession,
+              );
+          if (restoredSession != null) {
+            return PageRouteBuilder(
+              settings: settings,
+              transitionDuration: const Duration(milliseconds: 160),
+              reverseTransitionDuration: const Duration(milliseconds: 160),
+              pageBuilder: (ctx, _, __) => buildPlayerPage(ctx),
+              transitionsBuilder: (_, animation, __, child) =>
+                  FadeTransition(opacity: animation, child: child),
+            );
+          }
+          return MaterialPageRoute(builder: buildPlayerPage);
         }
 
         if (settings.name == '/search') {

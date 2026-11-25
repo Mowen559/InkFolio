@@ -286,6 +286,12 @@ extension _HomeActionsPart on _HomePageState {
             if (seriesTitle.isNotEmpty) 'seriesTitle': seriesTitle,
             'ruleTitle': _currentRule?.title,
             'detailUrl': isDetailFrame ? topFrame!.targetUrl : item.url,
+            if (isDetailFrame && (topFrame!.inlineRule ?? '').trim().isNotEmpty)
+              'detailInlineRule': topFrame.inlineRule,
+            if (isDetailFrame &&
+                ((topFrame!.pageParams != null && topFrame.pageParams!.isNotEmpty) ||
+                    (topFrame.parentItem != null && topFrame.parentItem!.extra.isNotEmpty)))
+              'detailExtra': topFrame.pageParams ?? topFrame.parentItem!.extra,
             if (playlist.episodes.isNotEmpty) 'episodes': playlist.episodes,
             if (playlist.episodes.isNotEmpty) 'initialEpisodeIndex': playlist.initialIndex,
           },

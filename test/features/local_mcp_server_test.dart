@@ -105,5 +105,29 @@ void main() {
       expect(body['status'], 'OK');
       expect(body['data']['ruleTitle'], '测试规则');
     });
+
+    test('ranks RFC1918 LAN IPs and builds full LAN MCP endpoint without placeholder', () async {
+      final ranked = LocalAgentMcpServer.rankLanIps([
+        '169.254.12.34',
+        '127.0.0.1',
+        '172.20.10.2',
+        '10.0.0.8',
+        '192.168.1.88',
+        '192.168.1.88',
+        '0.0.0.0',
+      ]);
+      expect(ranked, ['192.168.1.88', '10.0.0.8', '172.20.10.2']);
+
+      await server.start(allowLan: true, pairingToken: 'secret-token-123', preferredPort: 18330);
+      expect(server.mcpEndpoint.contains('<本机局域网IP>'), isFalse);
+      expect(
+        server.buildEndpointUrl(lanIp: '192.168.1.88', allowLanOverride: true),
+        'http://192.168.1.88:${server.port}/mcp',
+      );
+      expect(
+        server.buildEndpointUrl(allowLanOverride: false),
+        'http://127.0.0.1:${server.port}/mcp',
+      );
+    });
   });
 }

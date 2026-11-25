@@ -66,8 +66,6 @@ class _DownloadsPageState extends State<DownloadsPage>
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-
     return Scaffold(
       appBar: AppBar(
         title: const Text('离线缓存'),
@@ -149,7 +147,6 @@ class _DownloadsPageState extends State<DownloadsPage>
 
     final isCompleted = liveStatus == 'completed';
     final isDownloading = liveStatus == 'downloading';
-    final isPaused = liveStatus == 'paused';
     final isFailed = liveStatus == 'failed';
 
     return TvFocusableCard(

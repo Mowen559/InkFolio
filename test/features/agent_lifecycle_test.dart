@@ -58,5 +58,26 @@ void main() {
       await lifecycle.notifyMediaActivityChanged();
       expect(server.isRunning, isFalse);
     });
+
+    test('completely disables MCP server when master toggle is turned off', () async {
+      await AppSettings.instance.setEnableAgentMcpServer(true);
+      await lifecycle.handleLifecycleState(AppLifecycleState.resumed);
+      expect(server.isRunning, isTrue);
+
+      // 关闭总开关后立即停服，且即使在前台或播放媒体期间也不再拉起
+      await AppSettings.instance.setEnableAgentMcpServer(false);
+      await lifecycle.syncServerState();
+      expect(server.isRunning, isFalse);
+
+      isPlaying = true;
+      await lifecycle.handleLifecycleState(AppLifecycleState.resumed);
+      await lifecycle.notifyMediaActivityChanged();
+      expect(server.isRunning, isFalse);
+
+      // 重新开启后恢复正常启动
+      await AppSettings.instance.setEnableAgentMcpServer(true);
+      await lifecycle.syncServerState();
+      expect(server.isRunning, isTrue);
+    });
   });
 }

@@ -43,6 +43,7 @@ class ScrollButtonBar extends StatefulWidget {
 
 class _ScrollButtonBarState extends State<ScrollButtonBar> {
   late final ScrollController _controller;
+  bool _expanded = false;
 
   @override
   void initState() {
@@ -127,7 +128,7 @@ class _ScrollButtonBarState extends State<ScrollButtonBar> {
     );
   }
 
-  Widget _buildPillItem(ThemeData theme, RuleItem it) {
+  Widget _buildPillItem(ThemeData theme, RuleItem it, {double maxWidth = 210}) {
     final s = _resolvePillStyle(theme, it);
     final leadingIcon = s.isTagOnly
         ? (s.rawTitle == '线路' ? Icons.alt_route_rounded : Icons.view_list_rounded)
@@ -136,9 +137,10 @@ class _ScrollButtonBarState extends State<ScrollButtonBar> {
     return TvFocusable(
       onTap: s.isTagOnly ? () {} : () => widget.onItemTap(it),
       borderRadius: BorderRadius.circular(20),
-      scaleMultiplier: s.isTagOnly ? 1.0 : 1.05,
+      scaleMultiplier: s.isTagOnly ? 1.0 : 1.04,
       child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+        constraints: BoxConstraints(minHeight: 36, maxWidth: maxWidth),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
         alignment: Alignment.center,
         decoration: BoxDecoration(
           color: s.bgColor,
@@ -153,21 +155,23 @@ class _ScrollButtonBarState extends State<ScrollButtonBar> {
               Icon(leadingIcon, size: 14, color: s.textColor),
               const SizedBox(width: 4),
             ],
-            Text(
-              s.rawTitle.replaceAll(RegExp(r'^[✓✔]\s*'), ''),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                fontSize: 12.5,
-                fontWeight: (s.isSelected || s.isTagOnly) ? FontWeight.bold : FontWeight.w500,
-                color: s.textColor,
-                fontFamilyFallback: const [
-                  'Microsoft YaHei',
-                  'PingFang SC',
-                  'Segoe UI Symbol',
-                  'Segoe UI Emoji',
-                  'Noto Sans CJK SC',
-                ],
+            Flexible(
+              child: Text(
+                s.rawTitle.replaceAll(RegExp(r'^[✓✔]\s*'), ''),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 12.5,
+                  fontWeight: (s.isSelected || s.isTagOnly) ? FontWeight.bold : FontWeight.w500,
+                  color: s.textColor,
+                  fontFamilyFallback: const [
+                    'Microsoft YaHei',
+                    'PingFang SC',
+                    'Segoe UI Symbol',
+                    'Segoe UI Emoji',
+                    'Noto Sans CJK SC',
+                  ],
+                ),
               ),
             ),
           ],
@@ -176,41 +180,123 @@ class _ScrollButtonBarState extends State<ScrollButtonBar> {
     );
   }
 
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return Container(
-      width: double.infinity,
-      margin: const EdgeInsets.symmetric(vertical: 4),
-      height: 40,
-      child: Listener(
-        onPointerSignal: (pointerSignal) {
-          if (pointerSignal is PointerScrollEvent && pointerSignal.scrollDelta.dy != 0 && _controller.hasClients) {
-            final target = (_controller.offset + pointerSignal.scrollDelta.dy)
-                .clamp(0.0, _controller.position.maxScrollExtent);
-            _controller.jumpTo(target);
-          }
-        },
-        child: ScrollConfiguration(
-          behavior: ScrollConfiguration.of(context).copyWith(
-            dragDevices: {
-              ui.PointerDeviceKind.touch,
-              ui.PointerDeviceKind.mouse,
-              ui.PointerDeviceKind.trackpad,
-              ui.PointerDeviceKind.stylus,
-            },
+  Widget _buildExpandToggle(ThemeData theme) {
+    final isDark = theme.brightness == Brightness.dark;
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        key: const ValueKey('scroll-button-expand-toggle'),
+        onTap: () => setState(() => _expanded = !_expanded),
+        borderRadius: BorderRadius.circular(18),
+        child: Container(
+          constraints: const BoxConstraints(minHeight: 36),
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+          decoration: BoxDecoration(
+            color: theme.colorScheme.primary.withOpacity(isDark ? 0.18 : 0.10),
+            borderRadius: BorderRadius.circular(18),
+            border: Border.all(color: theme.colorScheme.primary.withOpacity(0.35), width: 0.9),
           ),
-          child: ListView.separated(
-            controller: _controller,
-            scrollDirection: Axis.horizontal,
-            physics: const BouncingScrollPhysics(),
-            padding: const EdgeInsets.symmetric(horizontal: 4),
-            itemCount: widget.group.length,
-            separatorBuilder: (_, __) => const SizedBox(width: 8),
-            itemBuilder: (_, idx) => _buildPillItem(theme, widget.group[idx]),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                _expanded ? '收起' : '全部(${widget.group.length})',
+                style: TextStyle(
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w600,
+                  color: theme.colorScheme.primary,
+                ),
+              ),
+              const SizedBox(width: 2),
+              Icon(
+                _expanded ? Icons.expand_less_rounded : Icons.expand_more_rounded,
+                size: 15,
+                color: theme.colorScheme.primary,
+              ),
+            ],
           ),
         ),
       ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return LayoutBuilder(
+      builder: (ctx, constraints) {
+        final availW = constraints.maxWidth.isFinite ? constraints.maxWidth : MediaQuery.sizeOf(ctx).width;
+        final canExpandOnMobile = availW < 600 && widget.group.length >= 6;
+        final pillMaxW = (availW * 0.62).clamp(132.0, 220.0);
+
+        if (canExpandOnMobile && _expanded) {
+          return Container(
+            width: double.infinity,
+            margin: const EdgeInsets.symmetric(vertical: 4),
+            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Align(
+                  alignment: Alignment.centerRight,
+                  child: _buildExpandToggle(theme),
+                ),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 10,
+                  children: widget.group.map((it) => _buildPillItem(theme, it, maxWidth: pillMaxW)).toList(),
+                ),
+              ],
+            ),
+          );
+        }
+
+        return Container(
+          width: double.infinity,
+          margin: const EdgeInsets.symmetric(vertical: 4),
+          height: 44,
+          child: Row(
+            children: [
+              Expanded(
+                child: Listener(
+                  onPointerSignal: (pointerSignal) {
+                    if (pointerSignal is PointerScrollEvent && pointerSignal.scrollDelta.dy != 0 && _controller.hasClients) {
+                      final target = (_controller.offset + pointerSignal.scrollDelta.dy)
+                          .clamp(0.0, _controller.position.maxScrollExtent);
+                      _controller.jumpTo(target);
+                    }
+                  },
+                  child: ScrollConfiguration(
+                    behavior: ScrollConfiguration.of(context).copyWith(
+                      dragDevices: {
+                        ui.PointerDeviceKind.touch,
+                        ui.PointerDeviceKind.mouse,
+                        ui.PointerDeviceKind.trackpad,
+                        ui.PointerDeviceKind.stylus,
+                      },
+                    ),
+                    child: ListView.separated(
+                      controller: _controller,
+                      scrollDirection: Axis.horizontal,
+                      physics: const BouncingScrollPhysics(),
+                      padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 3),
+                      itemCount: widget.group.length,
+                      separatorBuilder: (_, __) => const SizedBox(width: 8),
+                      itemBuilder: (_, idx) => _buildPillItem(theme, widget.group[idx], maxWidth: pillMaxW),
+                    ),
+                  ),
+                ),
+              ),
+              if (canExpandOnMobile) ...[
+                const SizedBox(width: 6),
+                _buildExpandToggle(theme),
+              ],
+            ],
+          ),
+        );
+      },
     );
   }
 }

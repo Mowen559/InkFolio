@@ -34,7 +34,7 @@ class ActionButtonGroup {
     return ScrollButtonBar(group: group, onItemTap: onItemTap);
   }
 
-  /// 构建自适应弹性流式按钮组 (flex_button 聚合)
+  /// 构建自适应弹性流式按钮组 (flex_button 聚合，移动端保障最小触控高度与宽度上限，防堆积挤压)
   static Widget buildFlexButtonGroup(
     BuildContext context,
     List<RuleItem> group,
@@ -43,50 +43,57 @@ class ActionButtonGroup {
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
 
-    return Container(
-      width: double.infinity,
-      margin: const EdgeInsets.symmetric(vertical: 4),
-      alignment: Alignment.centerLeft,
-      child: Wrap(
-        spacing: 8,
-        runSpacing: 8,
-        children: group.map((it) {
-          final isSelected = HikerRichText.isHighlighted(it.title);
-          final btnBgColor = isSelected
-              ? theme.colorScheme.primary.withOpacity(0.14)
-              : (isDark ? const Color(0xFF1E293B) : const Color(0xFFF1F5F9));
-          final borderColor = isSelected
-              ? theme.colorScheme.primary
-              : (isDark ? const Color(0xFF334155) : const Color(0xFFE2E8F0));
-          final textColor = isSelected
-              ? theme.colorScheme.primary
-              : (isDark ? const Color(0xFFCBD5E1) : const Color(0xFF334155));
+    return LayoutBuilder(
+      builder: (ctx, constraints) {
+        final availW = constraints.maxWidth.isFinite ? constraints.maxWidth : MediaQuery.sizeOf(ctx).width;
+        final maxPillWidth = (availW - 4).clamp(112.0, 320.0);
+        return Container(
+          width: double.infinity,
+          margin: const EdgeInsets.symmetric(vertical: 4),
+          alignment: Alignment.centerLeft,
+          child: Wrap(
+            spacing: 8,
+            runSpacing: 10,
+            children: group.map((it) {
+              final isSelected = HikerRichText.isHighlighted(it.title);
+              final btnBgColor = isSelected
+                  ? theme.colorScheme.primary.withOpacity(0.14)
+                  : (isDark ? const Color(0xFF1E293B) : const Color(0xFFF1F5F9));
+              final borderColor = isSelected
+                  ? theme.colorScheme.primary
+                  : (isDark ? const Color(0xFF334155) : const Color(0xFFE2E8F0));
+              final textColor = isSelected
+                  ? theme.colorScheme.primary
+                  : (isDark ? const Color(0xFFCBD5E1) : const Color(0xFF334155));
 
-          return TvFocusable(
-            onTap: () => onItemTap(it),
-            borderRadius: BorderRadius.circular(12),
-            scaleMultiplier: 1.05,
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-              decoration: BoxDecoration(
-                color: btnBgColor,
+              return TvFocusable(
+                onTap: () => onItemTap(it),
                 borderRadius: BorderRadius.circular(12),
-                border: Border.all(color: borderColor, width: isSelected ? 1.4 : 0.8),
-              ),
-              child: HikerRichText(
-                text: it.title,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontSize: 12.5,
-                  fontWeight: isSelected ? FontWeight.bold : FontWeight.w500,
-                  color: textColor,
+                scaleMultiplier: 1.04,
+                child: Container(
+                  constraints: BoxConstraints(minHeight: 38, maxWidth: maxPillWidth),
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+                  decoration: BoxDecoration(
+                    color: btnBgColor,
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: borderColor, width: isSelected ? 1.4 : 0.8),
+                  ),
+                  child: HikerRichText(
+                    text: it.title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: isSelected ? FontWeight.bold : FontWeight.w500,
+                      color: textColor,
+                    ),
+                  ),
                 ),
-              ),
-            ),
-          );
-        }).toList(),
-      ),
+              );
+            }).toList(),
+          ),
+        );
+      },
     );
   }
 

@@ -115,7 +115,47 @@ Future<void> applyPlaybackRateWithAvSync(
   await player.setRate(safeRate);
 }
 
-/// 针对 [Player] 实例注入直连属性、防盗链桌面 User-Agent 与音画同步基线
+/// 构建面向秒播起播、抗弱网断流与低内存占用的 libmpv 流媒体调优参数表
+Map<String, String> buildDeepCloudStreamingProperties({
+  required bool isMobile,
+}) {
+  return <String, String>{
+    'cache': 'yes',
+    'cache-secs': isMobile ? '25' : '45',
+    'demuxer-readahead-secs': isMobile ? '20' : '35',
+    'demuxer-max-bytes': isMobile ? '40MiB' : '96MiB',
+    'demuxer-max-back-bytes': isMobile ? '12MiB' : '32MiB',
+    'demuxer-lavf-probesize': '524288',
+    'demuxer-lavf-analyzeduration': '1.5',
+    'vd-lavc-fast': 'yes',
+    'vd-lavc-threads': '0',
+    'network-timeout': '15',
+    'tls-verify': 'no',
+    'stream-lavf-o': 'reconnect=1,reconnect_streamed=1,reconnect_delay_max=3',
+    'video-align-x': '0',
+    'video-align-y': '0',
+    'keepaspect': 'yes',
+  };
+}
+
+/// 针对 [Player] 实例逐项安全注入流媒体缓存、起播探测与弱网重连优化属性
+Future<void> configurePlayerStreamingPerformance(
+  Player player, {
+  bool? isMobile,
+}) async {
+  final mobile = isMobile ?? (!kIsWeb && (Platform.isAndroid || Platform.isIOS));
+  final props = buildDeepCloudStreamingProperties(isMobile: mobile);
+  final platform = player.platform as dynamic;
+  for (final entry in props.entries) {
+    try {
+      await platform.setProperty(entry.key, entry.value);
+    } catch (_) {
+      // 个别平台/版本 libmpv 可能不支持某些扩展参数，逐项静默降级不影响其余优化生效
+    }
+  }
+}
+
+/// 针对 [Player] 实例注入直连属性、防盗链桌面 User-Agent、流媒体性能调优与音画同步基线
 Future<void> configurePlayerDirectAndUa(
   Player player, {
   String? userAgent,
@@ -135,21 +175,24 @@ Future<void> configurePlayerDirectAndUa(
     debugPrint('[PlayerConfig] 设置 mpv user-agent / http-proxy 失败: $e');
   }
 
+  await configurePlayerStreamingPerformance(player);
   await configurePlayerAvSync(player, rate: playbackRate);
 }
 
 /// Builds a [PlayerConfiguration] with proxy-safe HLS/FFmpeg protocol whitelist
-/// and optimized streaming buffer for instant playback.
+/// and platform-aware streaming buffer for instant playback.
 PlayerConfiguration buildDeepCloudPlayerConfiguration({
   String title = 'DeepCloud Player',
-  int bufferSize = 64 * 1024 * 1024,
+  int? bufferSize,
   MPVLogLevel logLevel = MPVLogLevel.error,
   bool muted = false,
 }) {
   applyNativeDirectConnectionEnvironment();
+  final isMobile = !kIsWeb && (Platform.isAndroid || Platform.isIOS);
+  final effectiveBufferSize = bufferSize ?? (isMobile ? 40 * 1024 * 1024 : 64 * 1024 * 1024);
   return PlayerConfiguration(
     title: title,
-    bufferSize: bufferSize,
+    bufferSize: effectiveBufferSize,
     logLevel: logLevel,
     muted: muted,
     protocolWhitelist: kDeepCloudProtocolWhitelist,

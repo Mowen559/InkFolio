@@ -3,10 +3,7 @@ part of '../player_page.dart';
 /// 播放器加载遮罩、异常卡片与顶部渐变控制栏 UI 视图切片
 extension _PlayerOverlaysPart on _PlayerPageState {
   Widget _buildLoadingStage() {
-    final epTitle = widget.episodes != null && _currentEpIndex >= 0 && _currentEpIndex < widget.episodes!.length
-        ? widget.episodes![_currentEpIndex]['title'] ?? widget.title
-        : widget.title;
-    final cleanTitle = HikerRichText.getPlainText(epTitle).trim();
+    final cleanTitle = HikerRichText.getPlainText(_displayFullTitle).trim();
     return Container(
       color: Colors.black,
       alignment: Alignment.center,
@@ -68,38 +65,48 @@ extension _PlayerOverlaysPart on _PlayerPageState {
     );
   }
 
-  Widget _buildTopBar(bool isSmallScreen) {
+  Widget _buildTopBar(bool isSmallScreen, double screenWidth) {
     return Positioned(
       top: 0,
       left: 0,
       right: 0,
-      child: Listener(
-        behavior: HitTestBehavior.translucent,
-        onPointerDown: (_) => _hideControlsTimer?.cancel(),
-        onPointerUp: (_) => _startHideTimer(),
-        onPointerCancel: (_) => _startHideTimer(),
-        child: Container(
-          padding: EdgeInsets.symmetric(horizontal: isSmallScreen ? 12 : 16, vertical: isSmallScreen ? 8 : 12),
-          decoration: const BoxDecoration(
-            gradient: LinearGradient(
-              colors: [Colors.black87, Colors.transparent],
-              begin: Alignment.topCenter,
-              end: Alignment.bottomCenter,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: _startHideTimer,
+        onDoubleTap: () {},
+        child: Listener(
+          behavior: HitTestBehavior.translucent,
+          onPointerDown: (_) => _hideControlsTimer?.cancel(),
+          onPointerUp: (_) => _startHideTimer(),
+          onPointerCancel: (_) => _startHideTimer(),
+          child: Container(
+            padding: EdgeInsets.symmetric(horizontal: isSmallScreen ? 12 : 16, vertical: isSmallScreen ? 8 : 12),
+            decoration: const BoxDecoration(
+              gradient: LinearGradient(
+                colors: [Colors.black87, Colors.transparent],
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+              ),
             ),
-          ),
-          child: SafeArea(
-            child: Row(
-              children: [
-                TvFocusable(
-                  focusNode: _topBackFocusNode,
-                  onCustomKeyEvent: _handleTopBarKeyEvent,
-                  borderRadius: BorderRadius.circular(8),
-                  onTap: () => Navigator.of(context).pop(),
-                  child: const Padding(
-                    padding: EdgeInsets.all(6),
-                    child: Icon(Icons.arrow_back, color: Colors.white, size: 22),
+            child: SafeArea(
+              child: Row(
+                children: [
+                  TvFocusable(
+                    focusNode: _topBackFocusNode,
+                    onCustomKeyEvent: _handleTopBarKeyEvent,
+                    borderRadius: BorderRadius.circular(8),
+                    onTap: () {
+                      if (_isFullscreen) {
+                        _setFullscreen(false);
+                      } else {
+                        Navigator.of(context).pop();
+                      }
+                    },
+                    child: const Padding(
+                      padding: EdgeInsets.all(6),
+                      child: Icon(Icons.arrow_back, color: Colors.white, size: 22),
+                    ),
                   ),
-                ),
                 const SizedBox(width: 8),
                 Expanded(
                   child: Column(
@@ -107,14 +114,14 @@ extension _PlayerOverlaysPart on _PlayerPageState {
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       Text(
-                        widget.title,
+                        _displaySeriesTitle,
                         style: TextStyle(color: Colors.white, fontSize: isSmallScreen ? 15 : 16, fontWeight: FontWeight.bold),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                       ),
-                      if (widget.episodes != null && _currentEpIndex < widget.episodes!.length)
+                      if (_displayEpisodeSubtitle.isNotEmpty)
                         Text(
-                          _cleanEpTitle(widget.episodes![_currentEpIndex], _currentEpIndex),
+                          _displayEpisodeSubtitle,
                           style: TextStyle(color: Colors.white70, fontSize: isSmallScreen ? 10.5 : 11),
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
@@ -122,16 +129,18 @@ extension _PlayerOverlaysPart on _PlayerPageState {
                     ],
                   ),
                 ),
-                _buildTopBarActions(isSmallScreen),
+                _buildTopBarActions(isSmallScreen, screenWidth),
               ],
             ),
           ),
         ),
       ),
+      ),
     );
   }
 
-  Widget _buildTopBarActions(bool isSmallScreen) {
+  Widget _buildTopBarActions(bool isSmallScreen, double screenWidth) {
+    final isCompactTopBar = screenWidth < 460;
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -143,24 +152,38 @@ extension _PlayerOverlaysPart on _PlayerPageState {
             onTap: () => _handleTopBarTrackTap(context),
             onLongPress: _cycleQualityTrack,
             child: Container(
-              constraints: BoxConstraints(maxWidth: isSmallScreen ? 84 : 120),
+              constraints: BoxConstraints(
+                minHeight: 34,
+                maxWidth: isCompactTopBar ? 114 : (isSmallScreen ? 106 : 136),
+              ),
               padding: EdgeInsets.symmetric(
-                horizontal: isSmallScreen ? 7 : 9,
-                vertical: isSmallScreen ? 4 : 5,
+                horizontal: isSmallScreen ? 8 : 10,
+                vertical: 5,
               ),
               decoration: BoxDecoration(
                 color: Colors.white24,
                 borderRadius: BorderRadius.circular(8),
               ),
-              child: Text(
-                _currentTrack?.label ?? '默认线路',
-                style: TextStyle(
-                  color: Colors.white,
-                  fontSize: isSmallScreen ? 11 : 12,
-                  fontWeight: FontWeight.bold,
-                ),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Flexible(
+                    child: Text(
+                      _currentTrack?.label ?? '默认线路',
+                      style: TextStyle(
+                        color: Colors.white,
+                        fontSize: isSmallScreen ? 11.5 : 12,
+                        fontWeight: FontWeight.bold,
+                      ),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                  if (_m3u8Tracks.length > 1) ...[
+                    const SizedBox(width: 2),
+                    const Icon(Icons.keyboard_arrow_down_rounded, color: Colors.white70, size: 15),
+                  ],
+                ],
               ),
             ),
           ),
@@ -192,7 +215,7 @@ extension _PlayerOverlaysPart on _PlayerPageState {
           onTap: () => CastControlSheet.show(
             context,
             videoUrl: _resolvedPlayUrl ?? _currentTrack?.url ?? widget.videoUrl,
-            title: widget.title,
+            title: _displayFullTitle,
             onCastStarted: () => _player.pause(),
           ),
           child: Padding(
@@ -215,39 +238,41 @@ extension _PlayerOverlaysPart on _PlayerPageState {
             ),
           ),
         ),
-        const SizedBox(width: 4),
-        TvFocusable(
-          focusNode: _danmakuFocusNode,
-          onCustomKeyEvent: _handleTopBarKeyEvent,
-          borderRadius: BorderRadius.circular(8),
-          onTap: () {
-            _mutateState(() => _danmakuEnabled = !_danmakuEnabled);
-            _showOsd(
-              text: _danmakuEnabled ? '弹幕已开启' : '弹幕已关闭',
-              icon: _danmakuEnabled ? Icons.comment : Icons.comments_disabled,
-            );
-            if (!isSmallScreen) _startHideTimer();
-          },
-          child: Padding(
-            padding: const EdgeInsets.all(6),
-            child: Icon(
-              _danmakuEnabled ? Icons.comment : Icons.comments_disabled_outlined,
-              color: _danmakuEnabled ? Colors.white : Colors.white54,
-              size: 20,
+        if (!isCompactTopBar) ...[
+          const SizedBox(width: 4),
+          TvFocusable(
+            focusNode: _danmakuFocusNode,
+            onCustomKeyEvent: _handleTopBarKeyEvent,
+            borderRadius: BorderRadius.circular(8),
+            onTap: () {
+              _mutateState(() => _danmakuEnabled = !_danmakuEnabled);
+              _showOsd(
+                text: _danmakuEnabled ? '弹幕已开启' : '弹幕已关闭',
+                icon: _danmakuEnabled ? Icons.comment : Icons.comments_disabled,
+              );
+              if (!isSmallScreen) _startHideTimer();
+            },
+            child: Padding(
+              padding: const EdgeInsets.all(6),
+              child: Icon(
+                _danmakuEnabled ? Icons.comment : Icons.comments_disabled_outlined,
+                color: _danmakuEnabled ? Colors.white : Colors.white54,
+                size: 20,
+              ),
             ),
           ),
-        ),
-        const SizedBox(width: 4),
-        TvFocusable(
-          focusNode: _fitFocusNode,
-          onCustomKeyEvent: _handleTopBarKeyEvent,
-          borderRadius: BorderRadius.circular(8),
-          onTap: _cycleFitMode,
-          child: const Padding(
-            padding: EdgeInsets.all(6),
-            child: Icon(Icons.aspect_ratio, color: Colors.white, size: 20),
+          const SizedBox(width: 4),
+          TvFocusable(
+            focusNode: _fitFocusNode,
+            onCustomKeyEvent: _handleTopBarKeyEvent,
+            borderRadius: BorderRadius.circular(8),
+            onTap: _cycleFitMode,
+            child: const Padding(
+              padding: EdgeInsets.all(6),
+              child: Icon(Icons.aspect_ratio, color: Colors.white, size: 20),
+            ),
           ),
-        ),
+        ],
         const SizedBox(width: 4),
         TvFocusable(
           focusNode: _moreSettingsFocusNode,
@@ -274,52 +299,13 @@ extension _PlayerOverlaysPart on _PlayerPageState {
       return;
     }
     _hideControlsTimer?.cancel();
-    showModalBottomSheet<void>(
+    PlayerTrackPickerSheet.show(
       context: context,
-      backgroundColor: Colors.transparent,
-      builder: (ctx) {
-        final theme = Theme.of(ctx);
-        return Container(
-          decoration: BoxDecoration(
-            color: theme.cardColor,
-            borderRadius: const BorderRadius.vertical(top: Radius.circular(20)),
-          ),
-          padding: const EdgeInsets.fromLTRB(20, 14, 20, 20),
-          child: SafeArea(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text('切换线路 / 清晰度', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
-                const SizedBox(height: 10),
-                ..._m3u8Tracks.map((track) {
-                  final isCurrent = track.url == _currentTrack?.url;
-                  return ListTile(
-                    dense: true,
-                    contentPadding: EdgeInsets.zero,
-                    leading: Icon(
-                      isCurrent ? Icons.check_circle_rounded : Icons.radio_button_unchecked_rounded,
-                      color: isCurrent ? theme.colorScheme.primary : null,
-                      size: 20,
-                    ),
-                    title: Text(
-                      track.label,
-                      style: TextStyle(
-                        fontWeight: isCurrent ? FontWeight.bold : FontWeight.normal,
-                        color: isCurrent ? theme.colorScheme.primary : null,
-                      ),
-                    ),
-                    onTap: () {
-                      Navigator.pop(ctx);
-                      _switchTrack(track);
-                      _startHideTimer();
-                    },
-                  );
-                }),
-              ],
-            ),
-          ),
-        );
+      tracks: _m3u8Tracks,
+      currentTrack: _currentTrack,
+      onSelectTrack: (track) {
+        _switchTrack(track);
+        _startHideTimer();
       },
     ).whenComplete(() {
       if (mounted) _startHideTimer();
@@ -350,19 +336,22 @@ extension _PlayerOverlaysPart on _PlayerPageState {
             _startHideTimer();
           },
         ),
-      if (_showControls && !_isLocked && !_inSystemPip) _buildTopBar(isSmallScreen),
+      if (_showControls && !_isLocked && !_inSystemPip) _buildTopBar(isSmallScreen, screenWidth),
       if (_showControls && !_isLocked && _isInitialized && !_inSystemPip)
         _buildBottomBar(isSmallScreen, screenWidth, isTv),
       if (_showEpisodeDrawer && widget.episodes != null) _buildEpisodeDrawer(screenWidth),
       if (_isInitialized &&
           !_isLocked &&
           !_dismissAutoNext &&
-          _duration.inSeconds > 30 &&
-          (_duration - _position).inSeconds <= 15 &&
-          (_duration - _position).inSeconds > 0 &&
           widget.episodes != null &&
           _currentEpIndex < widget.episodes!.length - 1)
-        _buildAutoNextEpisodeOverlay(),
+        ValueListenableBuilder<int>(
+          valueListenable: _clock.autoNextRemainingSeconds,
+          builder: (_, remainingSecs, __) {
+            if (remainingSecs <= 0) return const SizedBox.shrink();
+            return _buildAutoNextEpisodeOverlay(remainingSecs);
+          },
+        ),
     ];
   }
 }

@@ -227,29 +227,35 @@ class PlayerStateViews {
     );
   }
 
-  /// 5. 屏幕锁定控制按钮
+  /// 5. 屏幕锁定控制按钮（避开横屏挖孔屏安全区）
   static Widget buildLockControl({
     required double screenHeight,
     required bool isLocked,
     required VoidCallback onToggleLock,
   }) {
     return Positioned(
-      left: 20,
+      left: 0,
       top: screenHeight / 2 - 24,
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: () {},
-        child: IconButton(
-          style: IconButton.styleFrom(
-            backgroundColor: Colors.black54,
-            padding: const EdgeInsets.all(12),
+      child: SafeArea(
+        top: false,
+        bottom: false,
+        right: false,
+        minimum: const EdgeInsets.only(left: 16),
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: () {},
+          child: IconButton(
+            style: IconButton.styleFrom(
+              backgroundColor: Colors.black54,
+              padding: const EdgeInsets.all(12),
+            ),
+            icon: Icon(
+              isLocked ? Icons.lock : Icons.lock_open,
+              color: isLocked ? Colors.orange : Colors.white,
+              size: 24,
+            ),
+            onPressed: onToggleLock,
           ),
-          icon: Icon(
-            isLocked ? Icons.lock : Icons.lock_open,
-            color: isLocked ? Colors.orange : Colors.white,
-            size: 24,
-          ),
-          onPressed: onToggleLock,
         ),
       ),
     );

@@ -20,6 +20,9 @@ class DetailRuleLoader {
   final String? effectiveInlineRule;
   final String? autoPlayEpisodeTitle;
   final int? initialProgress;
+  final List<Map<String, String>>? fallbackEpisodes;
+  final int fallbackEpisodeIndex;
+  final String? fallbackVideoUrl;
   final void Function(VoidCallback fn) setState;
   final bool Function() isMounted;
   final void Function({
@@ -46,6 +49,9 @@ class DetailRuleLoader {
     required this.effectiveInlineRule,
     required this.autoPlayEpisodeTitle,
     this.initialProgress,
+    this.fallbackEpisodes,
+    this.fallbackEpisodeIndex = 0,
+    this.fallbackVideoUrl,
     required this.setState,
     required this.isMounted,
     required this.onAutoPlayMatched,
@@ -188,7 +194,12 @@ class DetailRuleLoader {
 
       if (!isMounted() || jsEngine != engine) return;
 
-      final (clustered, eps, maxLines) = _buildClusteredEpisodes(items);
+      final (clustered, liveEps, maxLines) = _buildClusteredEpisodes(items);
+      final eps = liveEps.isNotEmpty
+          ? liveEps
+          : (fallbackEpisodes != null && fallbackEpisodes!.isNotEmpty
+              ? List<Map<String, String>>.from(fallbackEpisodes!)
+              : liveEps);
 
       setState(() {
         if (dynamicTitle != null && dynamicTitle.isNotEmpty) {
@@ -206,7 +217,34 @@ class DetailRuleLoader {
       _triggerHistoryAutoPlayIfNeeded(eps);
     } catch (e) {
       if (!isMounted() || jsEngine != engine) return;
-      final fallbackUrl = rootItem.url ?? '';
+      final savedEps = fallbackEpisodes;
+      if (!hasAutoPlayedFromHistory && savedEps != null && savedEps.isNotEmpty) {
+        hasAutoPlayedFromHistory = true;
+        final safeIdx = fallbackEpisodeIndex.clamp(0, savedEps.length - 1);
+        final targetEp = savedEps[safeIdx];
+        final epUrl = (targetEp['url'] ?? '').trim().isNotEmpty
+            ? targetEp['url']!
+            : (fallbackVideoUrl ?? rootItem.url ?? '');
+        setState(() {
+          episodes = List<Map<String, String>>.from(savedEps);
+          isLoading = false;
+        });
+        if (epUrl.isNotEmpty) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (!isMounted()) return;
+            onAutoPlayMatched(
+              url: epUrl,
+              title: '${rootItem.title} - ${targetEp['title'] ?? ''}',
+              index: safeIdx,
+              initialPosition: initialProgress != null && initialProgress! > 3
+                  ? Duration(seconds: initialProgress!)
+                  : null,
+            );
+          });
+          return;
+        }
+      }
+      final fallbackUrl = (fallbackVideoUrl ?? rootItem.url ?? '').trim();
       if (!hasAutoPlayedFromHistory && initialProgress != null && initialProgress! > 3 && fallbackUrl.isNotEmpty) {
         hasAutoPlayedFromHistory = true;
         WidgetsBinding.instance.addPostFrameCallback((_) {

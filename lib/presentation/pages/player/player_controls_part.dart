@@ -50,7 +50,10 @@ extension _PlayerControlsPart on _PlayerPageState {
   }
 
   void _focusControls({FocusNode? defaultNode}) {
-    if (!_showControls) _mutateState(() => _showControls = true);
+    if (!_showControls) {
+      _clock.syncVisibleControls(currentPosition: _position, currentDuration: _duration, currentBuffer: _bufferPosition);
+      _mutateState(() => _showControls = true);
+    }
     _mutateState(() => _focusOnControls = true);
     _startHideTimer(const Duration(seconds: 8));
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -195,11 +198,11 @@ extension _PlayerControlsPart on _PlayerPageState {
     } else if (key == LogicalKeyboardKey.contextMenu) {
       if (widget.episodes != null && widget.episodes!.isNotEmpty) _openEpisodeDrawer();
     } else if (key == LogicalKeyboardKey.arrowLeft || key == LogicalKeyboardKey.mediaRewind) {
-      if (_showControls) return;
+      if (_showControls && _focusOnControls) return;
       _seekRelative(-10, osdText: '快退 10 秒', icon: Icons.fast_rewind);
       _startHideTimer();
     } else if (key == LogicalKeyboardKey.arrowRight || key == LogicalKeyboardKey.mediaFastForward) {
-      if (_showControls) return;
+      if (_showControls && _focusOnControls) return;
       _seekRelative(10, osdText: '快进 10 秒', icon: Icons.fast_forward);
       _startHideTimer();
     } else if ((key == LogicalKeyboardKey.bracketLeft || key == LogicalKeyboardKey.mediaTrackPrevious) &&
@@ -252,6 +255,16 @@ extension _PlayerControlsPart on _PlayerPageState {
 
   void _handleRootArrowDown() {
     if (!_showControls) {
+      if (!DeviceProfile.isTv(context)) {
+        final newVol = (_volume - 10.0).clamp(0.0, 100.0);
+        _mutateState(() {
+          _volume = newVol;
+          _isMuted = newVol <= 0;
+        });
+        _player.setVolume(newVol);
+        _showOsd(text: '音量 ${newVol.toInt()}%', icon: newVol <= 0 ? Icons.volume_off : Icons.volume_down);
+        return;
+      }
       _focusControls(defaultNode: _playPauseFocusNode);
       return;
     }
@@ -300,10 +313,12 @@ extension _PlayerControlsPart on _PlayerPageState {
       _startHideTimer();
       return;
     }
+    if (!_showControls) {
+      _clock.syncVisibleControls(currentPosition: _position, currentDuration: _duration, currentBuffer: _bufferPosition);
+    }
     _mutateState(() => _showControls = !_showControls);
-    if (_isLocked) return;
     if (_showControls) {
-      _startHideTimer();
+      _startHideTimer(_isLocked ? const Duration(seconds: 3) : const Duration(seconds: 5));
     } else {
       _hideControlsTimer?.cancel();
     }
@@ -373,110 +388,5 @@ extension _PlayerControlsPart on _PlayerPageState {
       return false;
     }
     return true;
-  }
-
-  void _handleVerticalDragStart(DragStartDetails details, double screenWidth) {
-    if (_isLocked) return;
-    _dragStartY = details.localPosition.dy;
-    _verticalAccumulatedDelta = 0.0;
-    _isRealDragging = false;
-    _dragMode = details.localPosition.dx < screenWidth / 2 ? 'left' : 'right';
-  }
-
-  void _handleVerticalDragUpdate(DragUpdateDetails details, double screenHeight) {
-    if (_isLocked || _dragMode == 'none') return;
-    _verticalAccumulatedDelta += (details.primaryDelta ?? 0.0).abs();
-    if (_verticalAccumulatedDelta < 12.0) return;
-    _isRealDragging = true;
-    final deltaY = _dragStartY - details.localPosition.dy;
-    final ratio = deltaY / (screenHeight * 0.75);
-
-    if (_dragMode == 'left') {
-      final newBrightness = (_brightness + ratio).clamp(0.01, 1.0);
-      _mutateState(() => _brightness = newBrightness);
-      if (!kIsWeb && Platform.isAndroid) {
-        _PlayerPageState._windowChannel.invokeMethod('setBrightness', {'brightness': newBrightness}).catchError((_) {});
-      }
-      _showOsd(text: '亮度 ${(newBrightness * 100).toInt()}%', icon: Icons.brightness_6);
-    } else if (_dragMode == 'right') {
-      final newVol = (_volume + ratio * 100.0).clamp(0.0, 100.0);
-      _volume = newVol;
-      _player.setVolume(newVol);
-      _showOsd(text: '音量 ${newVol.toInt()}%', icon: newVol == 0 ? Icons.volume_off : Icons.volume_up);
-    }
-    _dragStartY = details.localPosition.dy;
-  }
-
-  void _handleHorizontalDragStart(DragStartDetails details) {
-    if (_isLocked) return;
-    _dragMode = 'horizontal';
-    _dragStartX = details.localPosition.dx;
-    _horizontalAccumulatedDelta = 0.0;
-    _isRealDragging = false;
-    _seekTarget = _position;
-  }
-
-  void _handleHorizontalDragUpdate(DragUpdateDetails details, double screenWidth) {
-    if (_isLocked || _dragMode != 'horizontal') return;
-    _horizontalAccumulatedDelta += (details.primaryDelta ?? 0.0).abs();
-    if (_horizontalAccumulatedDelta < 12.0) return;
-    _isRealDragging = true;
-    final deltaX = details.localPosition.dx - _dragStartX;
-    final progressFactor = (deltaX.abs() > screenWidth * 0.3) ? 180 : 90;
-    final secondsDelta = (deltaX / screenWidth * progressFactor).toInt();
-    _seekTarget = _clampSeekTarget(_position + Duration(seconds: secondsDelta));
-    final sign = secondsDelta >= 0 ? '+' : '';
-    _showOsd(
-      text: '[$sign$secondsDelta秒] ${_formatDuration(_seekTarget)} / ${_formatDuration(_duration)}',
-      icon: secondsDelta >= 0 ? Icons.fast_forward : Icons.fast_rewind,
-    );
-  }
-
-  void _handleDragEnd(DragEndDetails details) {
-    if (_isRealDragging) {
-      if (_dragMode == 'horizontal' && !_isLocked) _userSeek(_seekTarget);
-      _startHideTimer();
-    }
-    _dragMode = 'none';
-    _isRealDragging = false;
-    _verticalAccumulatedDelta = 0.0;
-    _horizontalAccumulatedDelta = 0.0;
-  }
-
-  void _handleDoubleTap([double? screenWidth]) {
-    if (_isLocked) return;
-    final w = screenWidth ?? (mounted ? MediaQuery.of(context).size.width : 1080.0);
-    final dx = _doubleTapDetails?.localPosition.dx ?? (w * 0.5);
-    if (dx < w * 0.28) {
-      _seekRelative(-10, osdText: '快退 10 秒', icon: Icons.replay_10);
-      _startHideTimer();
-    } else if (dx > w * 0.72) {
-      _seekRelative(10, osdText: '快进 10 秒', icon: Icons.forward_10);
-      _startHideTimer();
-    } else {
-      _togglePlayPauseWithOsd();
-    }
-  }
-
-  void _handleLongPressStart(LongPressStartDetails details) {
-    if (_isLocked) return;
-    _isLongPressing2x = true;
-    unawaited(_applyPlaybackRate(2.0));
-    _showOsd(text: '2.0X 倍速播放中', icon: Icons.speed);
-  }
-
-  void _handleLongPressEnd(LongPressEndDetails details) {
-    if (_isLongPressing2x) {
-      _isLongPressing2x = false;
-      unawaited(_applyPlaybackRate());
-      _showOsd(text: '恢复播放 (${_playbackRate}X)', icon: Icons.play_arrow);
-    }
-  }
-
-  void _handleLongPressCancel() {
-    if (_isLongPressing2x) {
-      _isLongPressing2x = false;
-      unawaited(_applyPlaybackRate());
-    }
   }
 }

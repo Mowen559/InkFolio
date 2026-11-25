@@ -39,6 +39,9 @@ extension _PlayerDrawerAndSheetsPart on _PlayerPageState {
             ? [DeviceOrientation.landscapeLeft, DeviceOrientation.landscapeRight]
             : [DeviceOrientation.landscapeLeft, DeviceOrientation.landscapeRight, DeviceOrientation.portraitUp],
       );
+      if (Platform.isAndroid) {
+        _PlayerPageState._windowChannel.invokeMethod('setFullscreen', {'fullscreen': fullscreen}).catchError((_) {});
+      }
     } else if (!kIsWeb && Platform.isWindows) {
       try {
         await _PlayerPageState._windowChannel.invokeMethod('setFullscreen', {'fullscreen': fullscreen});
@@ -62,9 +65,13 @@ extension _PlayerDrawerAndSheetsPart on _PlayerPageState {
         player: _player,
         controller: _controller,
         videoUrl: widget.videoUrl,
-        title: widget.title,
+        sourceUrl: _resolveHistorySourceUrl().isNotEmpty ? _resolveHistorySourceUrl() : widget.sourceUrl,
+        title: _displayFullTitle,
+        seriesTitle: _displaySeriesTitle,
         ruleTitle: widget.ruleTitle,
         detailUrl: widget.detailUrl,
+        detailInlineRule: widget.detailInlineRule,
+        detailExtra: widget.detailExtra,
         episodes: widget.episodes,
         currentEpIndex: _currentEpIndex,
         m3u8Tracks: _m3u8Tracks,
@@ -73,7 +80,14 @@ extension _PlayerDrawerAndSheetsPart on _PlayerPageState {
         playbackRate: _playbackRate,
         danmakuList: _danmakuList,
         danmakuEnabled: _danmakuEnabled,
+        danmakuOpacity: _danmakuOpacity,
+        danmakuFontSize: _danmakuFontSize,
         resolvedPlayUrl: _resolvedPlayUrl,
+        lastPosition: _player.state.position.inSeconds > 0 ? _player.state.position : _position,
+        bufferPosition: _bufferPosition,
+        wasPlaying: _isPlaying,
+        fitMode: _fitMode,
+        volume: _volume,
       ),
     );
     if (mounted) Navigator.of(context).pop();
@@ -213,9 +227,30 @@ extension _PlayerDrawerAndSheetsPart on _PlayerPageState {
       danmakuEnabled: _danmakuEnabled,
       fontSize: _danmakuFontSize,
       opacity: _danmakuOpacity,
+      danmakuSourceLabel: _danmakuSourceLabel,
+      danmakuCount: _danmakuList.length,
       onEnabledChanged: (val) => _mutateState(() => _danmakuEnabled = val),
       onFontSizeChanged: (val) => _mutateState(() => _danmakuFontSize = val),
       onOpacityChanged: (val) => _mutateState(() => _danmakuOpacity = val),
+      onOpenDanmakuMatcher: () {
+        final (effectiveSeries, effectiveEp) = _extractEffectiveSeriesAndEpisode();
+        DanmakuMatchSheet.show(
+          context: context,
+          seriesTitle: effectiveSeries,
+          episodeTitle: effectiveEp,
+          videoUrl: _resolvedPlayUrl ?? _currentTrack?.url ?? widget.videoUrl,
+          currentSourceLabel: _danmakuSourceLabel,
+          currentCount: _danmakuList.length,
+          onDanmakuLoaded: (res) {
+            _mutateState(() {
+              _danmakuList = res.items;
+              _danmakuSourceLabel = res.sourceLabel;
+              _danmakuEnabled = true;
+            });
+            _showOsd(text: '${res.sourceLabel}已装载 ${res.items.length} 条弹幕', icon: Icons.comment);
+          },
+        );
+      },
     );
   }
 
@@ -227,6 +262,14 @@ extension _PlayerDrawerAndSheetsPart on _PlayerPageState {
       playbackRate: _playbackRate,
       fitMode: _fitMode,
       systemPipSupported: _systemPipSupported,
+      danmakuEnabled: _danmakuEnabled,
+      onToggleDanmaku: () {
+        _mutateState(() => _danmakuEnabled = !_danmakuEnabled);
+        _showOsd(
+          text: _danmakuEnabled ? '弹幕已开启' : '弹幕已关闭',
+          icon: _danmakuEnabled ? Icons.comment : Icons.comments_disabled,
+        );
+      },
       onOpenDownload: () => _handleDownloadAction(context),
       onSelectTrack: _switchTrack,
       onSelectPlaybackRate: (rate) {
@@ -238,6 +281,14 @@ extension _PlayerDrawerAndSheetsPart on _PlayerPageState {
       onOpenDanmakuSettings: _showDanmakuSettingsSheet,
       onEnterInAppPip: _enterInAppMiniWindow,
       onEnterSystemPip: () => VideoPipManager.instance.enterSystemPip(),
+      seriesName: _displaySeriesTitle,
+      skipRule: _skipController.rule,
+      currentPosition: _position,
+      totalDuration: _duration,
+      onSkipRuleChanged: (nextRule) {
+        if (nextRule?.hasIntro == true) _skipController.markIntroHandledThisEpisode();
+        unawaited(_updateSeriesSkipRule(nextRule));
+      },
     );
   }
 
@@ -280,11 +331,11 @@ extension _PlayerDrawerAndSheetsPart on _PlayerPageState {
     );
   }
 
-  Widget _buildAutoNextEpisodeOverlay() {
+  Widget _buildAutoNextEpisodeOverlay([int? remainingOverride]) {
     final nextIdx = _currentEpIndex + 1;
     final nextEp = widget.episodes![nextIdx];
     final nextTitle = _cleanEpTitle(nextEp, nextIdx);
-    final remainingSecs = (_duration - _position).inSeconds;
+    final remainingSecs = remainingOverride ?? (_duration - _position).inSeconds;
 
     if (remainingSecs <= 1) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -300,5 +351,100 @@ extension _PlayerDrawerAndSheetsPart on _PlayerPageState {
       onPlayNext: () => _switchEpisode(nextIdx),
       onDismiss: () => _mutateState(() => _dismissAutoNext = true),
     );
+  }
+
+  Future<void> _loadSeriesSkipRule() async {
+    final loaded = await PlayerSkipRepository.loadRule(
+      seriesTitle: _displaySeriesTitle,
+      detailUrl: widget.detailUrl,
+      fallbackVideoUrl: widget.videoUrl,
+    );
+    if (mounted) _mutateState(() => _skipController.rule = loaded);
+  }
+
+  Future<void> _updateSeriesSkipRule(SeriesSkipRule? next) async {
+    if (next == null || !next.hasAnyRule) {
+      await PlayerSkipRepository.clearRule(seriesTitle: _displaySeriesTitle, detailUrl: widget.detailUrl, fallbackVideoUrl: widget.videoUrl);
+      if (mounted) {
+        _mutateState(() => _skipController.rule = null);
+        _showOsd(text: '已清除本剧片头片尾记忆', icon: Icons.clear_all_rounded);
+      }
+      return;
+    }
+    final saved = await PlayerSkipRepository.saveRule(next, detailUrl: widget.detailUrl, fallbackVideoUrl: widget.videoUrl);
+    if (mounted) _mutateState(() => _skipController.rule = saved);
+  }
+
+  void _markCurrentAsIntro() {
+    final secs = _position.inSeconds;
+    if (secs <= 0) return;
+    _skipController.markIntroHandledThisEpisode();
+    final base = _skipController.rule;
+    unawaited(_updateSeriesSkipRule(SeriesSkipRule(
+      seriesKey: base?.seriesKey ?? '',
+      seriesName: _displaySeriesTitle,
+      introSeconds: secs,
+      outroSeconds: base?.outroSeconds,
+      autoSkipIntro: true,
+      autoSkipOutro: base?.autoSkipOutro ?? true,
+      updatedAt: DateTime.now().millisecondsSinceEpoch,
+    )));
+    _showOsd(text: '已记忆片头点 ${_formatDuration(_position)}，后续分集自动跳过', icon: Icons.fast_forward_rounded);
+    _startHideTimer();
+  }
+
+  void _markCurrentAsOutroAndSkip() {
+    final remaining = (_duration - _position).inSeconds;
+    if (_duration.inSeconds > 15 && remaining >= 3 && remaining < (_duration.inSeconds * 0.5).floor()) {
+      _skipController.markOutroHandledThisEpisode();
+      final base = _skipController.rule;
+      unawaited(_updateSeriesSkipRule(SeriesSkipRule(
+        seriesKey: base?.seriesKey ?? '',
+        seriesName: _displaySeriesTitle,
+        introSeconds: base?.introSeconds,
+        outroSeconds: remaining,
+        autoSkipIntro: base?.autoSkipIntro ?? true,
+        autoSkipOutro: true,
+        updatedAt: DateTime.now().millisecondsSinceEpoch,
+      )));
+    }
+    if (widget.episodes != null && _currentEpIndex + 1 < widget.episodes!.length) {
+      _showOsd(text: '已跳过并记忆片尾，连播下一集', icon: Icons.skip_next_rounded);
+      _switchEpisode(_currentEpIndex + 1);
+    } else {
+      _showOsd(text: '已记忆本剧片尾点 (剩余 ${_formatDuration(Duration(seconds: remaining > 0 ? remaining : 0))})', icon: Icons.bookmark_added_rounded);
+    }
+  }
+
+  void _evaluateSkipIntroOutro(Duration pos) {
+    final introTarget = _skipController.evaluateAutoSkipIntro(
+      position: pos,
+      duration: _duration,
+      hasResumePosition: _initialResumeTarget != null && _initialResumeTarget!.inSeconds > 3,
+      isUserSeeking: _isUserSeeking,
+      isResumePending: _isResumePending,
+      isResolvingSource: _resolvingSource,
+      hasRenderedFirstFrame: _hasRenderedFirstFrame,
+    );
+    if (introTarget != null) {
+      _position = introTarget;
+      unawaited(_player.seek(introTarget));
+      _showOsd(text: '已自动跳过片头 ${_formatDuration(introTarget)}', icon: Icons.fast_forward_rounded);
+      return;
+    }
+    if (_skipController.evaluateAutoSkipOutro(
+      position: pos,
+      duration: _duration,
+      isUserSeeking: _isUserSeeking,
+      isResumePending: _isResumePending,
+      isResolvingSource: _resolvingSource,
+    )) {
+      if (widget.episodes != null && _currentEpIndex + 1 < widget.episodes!.length) {
+        _showOsd(text: '已自动跳过片尾，连播下一集', icon: Icons.skip_next_rounded);
+        _switchEpisode(_currentEpIndex + 1);
+      } else {
+        _showOsd(text: '已到达记忆片尾点', icon: Icons.done_all_rounded);
+      }
+    }
   }
 }

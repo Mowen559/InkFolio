@@ -22,6 +22,7 @@ class LocalAgentMcpServer extends ChangeNotifier {
   bool _allowLan = false;
   String _pairingToken = '';
   bool _starting = false;
+  List<String> _lanIps = const [];
 
   LocalAgentMcpServer({required this.bus});
 
@@ -29,7 +30,66 @@ class LocalAgentMcpServer extends ChangeNotifier {
   int get port => _port;
   bool get allowLan => _allowLan;
   String get bindAddress => _allowLan ? '0.0.0.0' : '127.0.0.1';
-  String get mcpEndpoint => 'http://${_allowLan ? "<本机局域网IP>" : "127.0.0.1"}:$_port/mcp';
+  List<String> get lanIps => List.unmodifiable(_lanIps);
+  String? get primaryLanIp => _lanIps.isNotEmpty ? _lanIps.first : null;
+  String get mcpEndpoint => buildEndpointUrl();
+
+  /// 构建可直接访问并复制的完整 MCP 端点地址（局域网模式下返回真实局域网 IPv4）
+  String buildEndpointUrl({String? lanIp, bool? allowLanOverride}) {
+    final useLan = allowLanOverride ?? _allowLan;
+    if (!useLan) return 'http://127.0.0.1:$_port/mcp';
+    final chosen = (lanIp != null && lanIp.trim().isNotEmpty) ? lanIp.trim() : primaryLanIp;
+    final host = (chosen != null && chosen.isNotEmpty) ? chosen : '127.0.0.1';
+    return 'http://$host:$_port/mcp';
+  }
+
+  /// 对网卡 IPv4 候选列表去重、过滤回环与链路本地地址，并按常见局域网段优先级排序
+  static List<String> rankLanIps(Iterable<String> rawIps) {
+    final unique = <String>{};
+    for (final raw in rawIps) {
+      final ip = raw.trim();
+      if (ip.isEmpty || ip == '0.0.0.0' || ip.startsWith('127.') || ip.startsWith('169.254.')) {
+        continue;
+      }
+      unique.add(ip);
+    }
+    int priority(String ip) {
+      if (ip.startsWith('192.168.')) return 0;
+      if (ip.startsWith('10.')) return 1;
+      final parts = ip.split('.');
+      if (parts.length == 4 && parts[0] == '172') {
+        final second = int.tryParse(parts[1]) ?? -1;
+        if (second >= 16 && second <= 31) return 2;
+      }
+      return 3;
+    }
+
+    final sorted = unique.toList()
+      ..sort((a, b) {
+        final cmp = priority(a).compareTo(priority(b));
+        return cmp != 0 ? cmp : a.compareTo(b);
+      });
+    return sorted;
+  }
+
+  /// 探测并缓存本机可用局域网 IPv4 地址列表
+  Future<List<String>> refreshLanIps() async {
+    final found = <String>[];
+    try {
+      final interfaces = await NetworkInterface.list(
+        includeLoopback: false,
+        type: InternetAddressType.IPv4,
+      );
+      for (final nic in interfaces) {
+        for (final addr in nic.addresses) {
+          if (!addr.isLoopback) found.add(addr.address);
+        }
+      }
+    } catch (_) {}
+    _lanIps = rankLanIps(found);
+    notifyListeners();
+    return lanIps;
+  }
 
   /// 启动或平滑重载（配置变化时安全重绑）
   Future<void> start({
@@ -39,6 +99,9 @@ class LocalAgentMcpServer extends ChangeNotifier {
   }) async {
     if (_starting) return;
     if (_server != null && _allowLan == allowLan && _pairingToken == pairingToken) {
+      if (allowLan && _lanIps.isEmpty) {
+        await refreshLanIps();
+      }
       return;
     }
 
@@ -67,7 +130,11 @@ class LocalAgentMcpServer extends ChangeNotifier {
       bound.listen(_handleRequest, onError: (e) {
         debugPrint('[LocalAgentMcpServer] HTTP 连接异常: $e');
       });
-      notifyListeners();
+      if (allowLan) {
+        await refreshLanIps();
+      } else {
+        notifyListeners();
+      }
     } finally {
       _starting = false;
     }

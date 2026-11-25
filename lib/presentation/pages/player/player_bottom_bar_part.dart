@@ -7,35 +7,58 @@ extension _PlayerBottomBarPart on _PlayerPageState {
       bottom: 0,
       left: 0,
       right: 0,
-      child: Listener(
-        behavior: HitTestBehavior.translucent,
-        onPointerDown: (_) => _hideControlsTimer?.cancel(),
-        onPointerUp: (_) => _startHideTimer(),
-        onPointerCancel: (_) => _startHideTimer(),
-        child: Container(
-          padding: EdgeInsets.symmetric(horizontal: isSmallScreen ? 14 : 24, vertical: isSmallScreen ? 8 : 12),
-          decoration: const BoxDecoration(
-            gradient: LinearGradient(
-              colors: [Colors.transparent, Colors.black87],
-              begin: Alignment.topCenter,
-              end: Alignment.bottomCenter,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: _startHideTimer,
+        onDoubleTap: () {},
+        child: Listener(
+          behavior: HitTestBehavior.translucent,
+          onPointerDown: (_) => _hideControlsTimer?.cancel(),
+          onPointerUp: (_) => _startHideTimer(),
+          onPointerCancel: (_) => _startHideTimer(),
+          child: Container(
+            padding: EdgeInsets.symmetric(horizontal: isSmallScreen ? 14 : 24, vertical: isSmallScreen ? 8 : 12),
+            decoration: const BoxDecoration(
+              gradient: LinearGradient(
+                colors: [Colors.transparent, Colors.black87],
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+              ),
             ),
-          ),
-          child: SafeArea(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                _buildProgressSlider(isSmallScreen),
-                if (isSmallScreen)
-                  _buildSmallBottomControls(screenWidth)
-                else
-                  _buildLargeBottomControls(isTv),
-              ],
+            child: SafeArea(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  ValueListenableBuilder<Duration>(
+                    valueListenable: _clock.position,
+                    builder: (_, __, ___) => PlayerSkipQuickBar(
+                      position: _effectiveDisplayPosition(),
+                      duration: _duration,
+                      rule: _skipController.rule,
+                      hasNextEpisode: widget.episodes != null && _currentEpIndex + 1 < widget.episodes!.length,
+                      onMarkIntroNow: _markCurrentAsIntro,
+                      onSkipOutroAndRemember: _markCurrentAsOutroAndSkip,
+                    ),
+                  ),
+                  _buildProgressSlider(isSmallScreen),
+                  if (isSmallScreen)
+                    _buildSmallBottomControls(screenWidth)
+                  else
+                    _buildLargeBottomControls(isTv),
+                ],
+              ),
             ),
           ),
         ),
       ),
     );
+  }
+
+  Duration _effectiveDisplayPosition() {
+    if (_isScrubbingSlider && _scrubPreviewPosition != null) return _scrubPreviewPosition!;
+    if (_dragMode == 'horizontal' && _isRealDragging) return _seekTarget;
+    if (_isResumePending && _pendingResumePosition != null) return _pendingResumePosition!;
+    return _position;
   }
 
   Widget _buildProgressSlider(bool isSmallScreen) {
@@ -46,86 +69,155 @@ extension _PlayerBottomBarPart on _PlayerPageState {
       scaleMultiplier: 1.0,
       showFocusBorder: false,
       showFocusShadow: false,
-      onTap: () {
-        _player.playOrPause();
-        _startHideTimer();
-      },
+      // 注意：绝不绑定 onTap -> playOrPause，避免 PC 鼠标点击与手机点击进度条跳转时误触暂停
       builder: (context, isFocused) {
-        return Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-          child: Row(
-            children: [
-              Text(
-                _formatDuration(_isResumePending && _pendingResumePosition != null ? _pendingResumePosition! : _position),
-                style: TextStyle(color: Colors.white70, fontSize: isSmallScreen ? 11.5 : 13),
-              ),
-              Expanded(
-                child: Stack(
-                  alignment: Alignment.center,
-                  children: [
-                    if (_danmakuList.isNotEmpty && _duration.inSeconds > 0)
-                      Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 14),
-                        child: DanmakuHeatmap(
-                          danmakuList: _danmakuList,
-                          duration: _duration,
-                          height: isSmallScreen ? 18 : 22,
-                          waveColor: Theme.of(context).colorScheme.primary.withOpacity(0.45),
-                        ),
-                      ),
-                    SliderTheme(
-                      data: SliderTheme.of(context).copyWith(
-                        trackHeight: isFocused ? 4.0 : 3.0,
-                        thumbShape: RoundSliderThumbShape(
-                          enabledThumbRadius: isFocused ? (isSmallScreen ? 7.5 : 9.0) : (isSmallScreen ? 4.5 : 5.5),
-                          elevation: isFocused ? 3.0 : 0.0,
-                          pressedElevation: isFocused ? 5.0 : 2.0,
-                        ),
-                        overlayShape: RoundSliderOverlayShape(overlayRadius: isFocused ? 16 : 0),
-                        activeTrackColor: Theme.of(context).colorScheme.primary,
-                        secondaryActiveTrackColor: Colors.white54,
-                        inactiveTrackColor: Colors.white24,
-                        thumbColor: Colors.white,
-                        overlayColor: isFocused
-                            ? Theme.of(context).colorScheme.primary.withOpacity(0.35)
-                            : Colors.transparent,
-                      ),
-                      child: Slider(
-                        value: (_isResumePending && _pendingResumePosition != null
-                                ? _pendingResumePosition!.inSeconds
-                                : _position.inSeconds)
-                            .clamp(0, _duration.inSeconds > 0 ? _duration.inSeconds : 1)
-                            .toDouble(),
-                        secondaryTrackValue: _duration.inSeconds > 0
-                            ? _bufferPosition.inSeconds.clamp(0, _duration.inSeconds).toDouble()
-                            : 0.0,
-                        max: _duration.inSeconds > 0 ? _duration.inSeconds.toDouble() : 1.0,
-                        onChangeStart: (_) {
-                          _isUserSeeking = true;
-                          _hideControlsTimer?.cancel();
-                        },
-                        onChangeEnd: (_) {
-                          _startHideTimer();
-                          Future.delayed(const Duration(milliseconds: 1200), () {
-                            if (mounted) _isUserSeeking = false;
-                          });
-                        },
-                        onChanged: (val) => _userSeek(Duration(seconds: val.toInt())),
-                      ),
+        return ListenableBuilder(
+          listenable: Listenable.merge([_clock.position, _clock.duration, _clock.buffer]),
+          builder: (context, _) {
+            final displayPos = _effectiveDisplayPosition();
+            final maxSecs = _duration.inSeconds > 0 ? _duration.inSeconds.toDouble() : 1.0;
+            final sliderVal = displayPos.inSeconds.clamp(0, _duration.inSeconds > 0 ? _duration.inSeconds : 1).toDouble();
+            return Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+              child: Row(
+                children: [
+                  Text(
+                    _formatDuration(displayPos),
+                    style: TextStyle(color: Colors.white70, fontSize: isSmallScreen ? 11.5 : 13),
+                  ),
+                  Expanded(
+                    child: LayoutBuilder(
+                      builder: (context, constraints) {
+                        final trackWidth = constraints.maxWidth;
+                        return MouseRegion(
+                          cursor: SystemMouseCursors.click,
+                          onHover: (event) {
+                            if (_duration <= Duration.zero || trackWidth <= 0) return;
+                            final hoverPos = PlayerInteractionMath.durationFromProgressOffset(
+                              dx: event.localPosition.dx,
+                              trackWidth: trackWidth,
+                              totalDuration: _duration,
+                            );
+                            _mutateState(() {
+                              _hoverProgressFraction = (event.localPosition.dx / trackWidth).clamp(0.0, 1.0);
+                              _hoverProgressPosition = hoverPos;
+                            });
+                          },
+                          onExit: (_) {
+                            if (_hoverProgressPosition != null) {
+                              _mutateState(() {
+                                _hoverProgressFraction = null;
+                                _hoverProgressPosition = null;
+                              });
+                            }
+                          },
+                          child: Stack(
+                            clipBehavior: Clip.none,
+                            alignment: Alignment.center,
+                            children: [
+                              if (_hoverProgressPosition != null && _hoverProgressFraction != null && !_isScrubbingSlider)
+                                Positioned(
+                                  top: -26,
+                                  left: (_hoverProgressFraction! * trackWidth - 28).clamp(0.0, (trackWidth - 56).clamp(0.0, double.infinity)),
+                                  child: IgnorePointer(
+                                    child: Container(
+                                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                      decoration: BoxDecoration(
+                                        color: Colors.black87,
+                                        borderRadius: BorderRadius.circular(6),
+                                        border: Border.all(color: Colors.white24),
+                                      ),
+                                      child: Text(
+                                        _formatDuration(_hoverProgressPosition!),
+                                        style: const TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.w600),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              if (_danmakuList.isNotEmpty && _duration.inSeconds > 0)
+                                Padding(
+                                  padding: const EdgeInsets.symmetric(horizontal: 14),
+                                  child: DanmakuHeatmap(
+                                    danmakuList: _danmakuList,
+                                    duration: _duration,
+                                    height: isSmallScreen ? 18 : 22,
+                                    waveColor: Theme.of(context).colorScheme.primary.withOpacity(0.45),
+                                  ),
+                                ),
+                              SliderTheme(
+                                data: SliderTheme.of(context).copyWith(
+                                  trackHeight: (isFocused || _isScrubbingSlider || _hoverProgressPosition != null) ? 4.5 : 3.0,
+                                  thumbShape: RoundSliderThumbShape(
+                                    enabledThumbRadius: (isFocused || _isScrubbingSlider)
+                                        ? (isSmallScreen ? 7.5 : 8.5)
+                                        : (isSmallScreen ? 5.0 : 6.0),
+                                    elevation: isFocused ? 3.0 : 0.0,
+                                    pressedElevation: isFocused ? 5.0 : 2.0,
+                                  ),
+                                  overlayShape: RoundSliderOverlayShape(overlayRadius: (isFocused || _isScrubbingSlider) ? 16 : 12),
+                                  activeTrackColor: Theme.of(context).colorScheme.primary,
+                                  secondaryActiveTrackColor: Colors.white54,
+                                  inactiveTrackColor: Colors.white24,
+                                  thumbColor: Colors.white,
+                                  overlayColor: Theme.of(context).colorScheme.primary.withOpacity(0.28),
+                                ),
+                                child: Slider(
+                                  value: sliderVal,
+                                  secondaryTrackValue: _duration.inSeconds > 0
+                                      ? _bufferPosition.inSeconds.clamp(0, _duration.inSeconds).toDouble()
+                                      : 0.0,
+                                  max: maxSecs,
+                                  onChangeStart: (val) {
+                                    final target = Duration(seconds: val.round());
+                                    _isUserSeeking = true;
+                                    _hideControlsTimer?.cancel();
+                                    _mutateState(() {
+                                      _isScrubbingSlider = true;
+                                      _scrubPreviewPosition = target;
+                                    });
+                                  },
+                                  onChanged: (val) {
+                                    final target = Duration(seconds: val.round());
+                                    _mutateState(() {
+                                      _isScrubbingSlider = true;
+                                      _scrubPreviewPosition = target;
+                                    });
+                                    _showOsd(
+                                      text: '${_formatDuration(target)} / ${_formatDuration(_duration)}',
+                                      icon: target >= _position ? Icons.fast_forward : Icons.fast_rewind,
+                                    );
+                                  },
+                                  onChangeEnd: (val) {
+                                    final target = Duration(seconds: val.round());
+                                    _mutateState(() {
+                                      _isScrubbingSlider = false;
+                                      _scrubPreviewPosition = null;
+                                      _position = target;
+                                    });
+                                    _userSeek(target);
+                                    _startHideTimer();
+                                  },
+                                ),
+                              ),
+                              PlayerSkipProgressMarkers(duration: _duration, rule: _skipController.rule),
+                            ],
+                          ),
+                        );
+                      },
                     ),
-                  ],
-                ),
+                  ),
+                  Text(
+                    _formatDuration(_duration),
+                    style: TextStyle(
+                      color: isFocused ? Colors.white : Colors.white70,
+                      fontWeight: isFocused ? FontWeight.bold : FontWeight.normal,
+                      fontSize: isSmallScreen ? 11.5 : 13,
+                    ),
+                  ),
+                ],
               ),
-              Text(
-                _formatDuration(_duration),
-                style: TextStyle(
-                  color: isFocused ? Colors.white : Colors.white70,
-                  fontWeight: isFocused ? FontWeight.bold : FontWeight.normal,
-                  fontSize: isSmallScreen ? 11.5 : 13,
-                ),
-              ),
-            ],
-          ),
+            );
+          },
         );
       },
     );
@@ -238,9 +330,9 @@ extension _PlayerBottomBarPart on _PlayerPageState {
   }
 
   Widget _buildLargeBottomControls(bool isTv) {
+    final isDesktop = !kIsWeb && (Platform.isWindows || Platform.isMacOS || Platform.isLinux);
     return Row(
       children: [
-        const Expanded(child: SizedBox.shrink()),
         Row(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -308,8 +400,21 @@ extension _PlayerBottomBarPart on _PlayerPageState {
                 ),
               ),
             ],
+            if (isDesktop) ...[
+              const SizedBox(width: 8),
+              IconButton(
+                icon: Icon(
+                  (_isMuted || _volume <= 0) ? Icons.volume_off_rounded : Icons.volume_up_rounded,
+                  color: Colors.white,
+                  size: 22,
+                ),
+                tooltip: (_isMuted || _volume <= 0) ? '取消静音 (M)' : '静音 (M · 滚轮调音量)',
+                onPressed: _toggleMute,
+              ),
+            ],
           ],
         ),
+        const SizedBox(width: 8),
         Expanded(
           child: Align(
             alignment: Alignment.centerRight,
@@ -351,14 +456,6 @@ extension _PlayerBottomBarPart on _PlayerPageState {
                       decoration: BoxDecoration(border: Border.all(color: Colors.white70), borderRadius: BorderRadius.circular(8)),
                       child: Text('${_playbackRate}x', style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.bold)),
                     ),
-                  ),
-                  const SizedBox(width: 8),
-                  TvFocusable(
-                    focusNode: _moreSettingsFocusNode,
-                    onCustomKeyEvent: _handleControlBarKeyEvent,
-                    borderRadius: BorderRadius.circular(8),
-                    onTap: () => _showPlayerMoreSettingsSheet(context),
-                    child: const Padding(padding: EdgeInsets.all(6), child: Icon(Icons.more_horiz_rounded, color: Colors.white, size: 22)),
                   ),
                   if (!isTv) ...[
                     const SizedBox(width: 8),

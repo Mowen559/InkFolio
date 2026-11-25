@@ -12,12 +12,14 @@ class AppSettings extends ChangeNotifier {
   static const String keyHideRuleSearchInput = '__setting_hide_rule_search_input__';
   static const String keyAutoDetectClipboard = '__setting_auto_detect_clipboard__';
   static const String keyEnableMultiLineAggregation = '__setting_enable_multiline_aggregation__';
+  static const String keyEnableAgentMcpServer = '__setting_enable_agent_mcp_server__';
   static const String keyEnableLanAgentBridge = '__setting_enable_lan_agent_bridge__';
   static const String keyAgentPairingToken = '__setting_agent_pairing_token__';
 
   bool _hideRuleSearchInput = true; // 默认开启隐藏小程序自带搜索框
   bool _autoDetectClipboard = true; // 默认开启剪切板口令检测
   bool _enableMultiLineAggregation = false; // 遵照用户意向，多线路聚合作为可选项（默认不强行合并）
+  bool _enableAgentMcpServer = true; // 本地 MCP 网关总开关（支持完全关闭并释放端口）
   bool _enableLanAgentBridge = false; // 默认严禁开放局域网端口，仅监听 127.0.0.1
   String _agentPairingToken = '';
   bool _isInitialized = false;
@@ -26,6 +28,7 @@ class AppSettings extends ChangeNotifier {
   bool get autoDetectClipboard => _autoDetectClipboard;
   bool get enableMultiLineAggregation => _enableMultiLineAggregation;
   set enableMultiLineAggregation(bool val) => setEnableMultiLineAggregation(val);
+  bool get enableAgentMcpServer => _enableAgentMcpServer;
   bool get enableLanAgentBridge => _enableLanAgentBridge;
   String get agentPairingToken => _agentPairingToken;
   bool get isInitialized => _isInitialized;
@@ -49,6 +52,9 @@ class AppSettings extends ChangeNotifier {
       final valAgg = await AppDatabase.instance.getVar(keyEnableMultiLineAggregation);
       _enableMultiLineAggregation = valAgg != null && (valAgg == '1' || valAgg == 'true');
 
+      final valMcp = await AppDatabase.instance.getVar(keyEnableAgentMcpServer);
+      _enableAgentMcpServer = valMcp == null ? true : (valMcp == '1' || valMcp == 'true');
+
       final valLan = await AppDatabase.instance.getVar(keyEnableLanAgentBridge);
       _enableLanAgentBridge = valLan != null && (valLan == '1' || valLan == 'true');
 
@@ -63,11 +69,22 @@ class AppSettings extends ChangeNotifier {
       _hideRuleSearchInput = true;
       _autoDetectClipboard = true;
       _enableMultiLineAggregation = false;
+      _enableAgentMcpServer = true;
       _enableLanAgentBridge = false;
       if (_agentPairingToken.isEmpty) _agentPairingToken = generateSecurePairingToken();
     }
     _isInitialized = true;
     notifyListeners();
+  }
+
+  /// 设置是否启用本地 MCP 网关总开关（关闭后完全停服并释放端口）
+  Future<void> setEnableAgentMcpServer(bool enabled) async {
+    if (_enableAgentMcpServer == enabled) return;
+    _enableAgentMcpServer = enabled;
+    notifyListeners();
+    try {
+      await AppDatabase.instance.putVar(keyEnableAgentMcpServer, enabled ? '1' : '0');
+    } catch (_) {}
   }
 
   /// 设置是否允许局域网 AI 接入（默认 false，仅限本机回环）

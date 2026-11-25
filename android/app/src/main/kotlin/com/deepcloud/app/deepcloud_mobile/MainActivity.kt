@@ -9,6 +9,7 @@ import android.os.Bundle
 import android.provider.Settings
 import android.util.Rational
 import android.view.WindowManager
+import androidx.core.view.WindowCompat
 import com.deepcloud.app.deepcloud_mobile.agent.AgentBridge
 import com.deepcloud.app.deepcloud_mobile.thunder.ThunderBridge
 import io.flutter.embedding.android.FlutterActivity
@@ -75,6 +76,10 @@ class MainActivity : FlutterActivity() {
                     window.attributes = lp
                     result.success(true)
                 }
+                "setFullscreen" -> {
+                    applyDisplayCutoutSymmetry()
+                    result.success(true)
+                }
                 else -> result.notImplemented()
             }
         }
@@ -102,7 +107,29 @@ class MainActivity : FlutterActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        applyDisplayCutoutSymmetry()
         AgentBridge.handleIncomingIntent(intent)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        applyDisplayCutoutSymmetry()
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        applyDisplayCutoutSymmetry()
+    }
+
+    private fun applyDisplayCutoutSymmetry() {
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            val lp = window.attributes
+            if (lp.layoutInDisplayCutoutMode != WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES) {
+                lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                window.attributes = lp
+            }
+        }
     }
 
     override fun onNewIntent(intent: Intent) {

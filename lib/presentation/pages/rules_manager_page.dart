@@ -6,6 +6,7 @@ import '../../core/market/rule_import_service.dart';
 import '../../core/market/rule_share_service.dart';
 import '../../domain/models/rule.dart';
 import 'market_page.dart';
+import 'rules/hiker_file_import_helper.dart';
 import 'rules/rule_batch_views.dart';
 import 'rules/rule_group_dialogs.dart';
 import 'rules/rule_import_dialog.dart';
@@ -221,6 +222,14 @@ class _RulesManagerPageState extends State<RulesManagerPage> {
                   icon: const Icon(Icons.cloud_download_outlined),
                   tooltip: '规则仓库',
                   onPressed: _openRuleRepo,
+                ),
+                IconButton(
+                  icon: const Icon(Icons.folder_zip_outlined),
+                  tooltip: '导入小程序包 / 海阔备份压缩包',
+                  onPressed: () => HikerFileImportHelper.pickAndImportFile(
+                    context: context,
+                    onImported: _loadRules,
+                  ),
                 ),
                 IconButton(
                   icon: const Icon(Icons.add),

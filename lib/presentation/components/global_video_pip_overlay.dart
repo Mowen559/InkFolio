@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 import '../../core/database/app_database.dart';
 import '../../core/history/history_display_formatter.dart';
+import '../../core/history/history_episode_snapshot.dart';
 import '../../core/device/device_profile.dart';
 import '../../core/player/video_pip_manager.dart';
 
@@ -101,6 +102,12 @@ class _GlobalVideoPipOverlayState extends State<GlobalVideoPipOverlay> {
               videoUrl: session.currentTrack?.url ?? session.videoUrl,
               mediaType: 'video',
               sourceUrl: epSourceUrl,
+              extraJson: HistoryEpisodeSnapshot.encodeVideoExtra(
+                episodes: session.episodes,
+                episodeIndex: session.currentEpIndex,
+                inlineRule: session.detailInlineRule,
+                detailExtra: session.detailExtra,
+              ),
               progress: pos.inSeconds,
               duration: _duration.inSeconds,
             );
@@ -123,15 +130,29 @@ class _GlobalVideoPipOverlayState extends State<GlobalVideoPipOverlay> {
   }
 
   void _restoreToFullPlayer() {
-    final session = VideoPipManager.instance.takeSession();
-    if (session == null) return;
+    final rawSession = VideoPipManager.instance.takeSession();
+    if (rawSession == null) return;
+    final livePos = rawSession.player.state.position;
+    final effectivePos = livePos.inSeconds > 0 ? livePos : _position;
+    final effectiveBuf = rawSession.player.state.buffer > Duration.zero
+        ? rawSession.player.state.buffer
+        : rawSession.bufferPosition;
+    final session = rawSession.copyWithSnapshot(
+      lastPosition: effectivePos,
+      bufferPosition: effectiveBuf,
+      wasPlaying: rawSession.player.state.playing || _isPlaying,
+    );
     widget.navigatorKey.currentState?.pushNamed(
       '/player',
       arguments: {
         'videoUrl': session.videoUrl,
+        'sourceUrl': session.sourceUrl,
         'title': session.title,
+        'seriesTitle': session.seriesTitle,
         'ruleTitle': session.ruleTitle,
         'detailUrl': session.detailUrl,
+        if (session.detailInlineRule != null) 'detailInlineRule': session.detailInlineRule,
+        if (session.detailExtra != null) 'detailExtra': session.detailExtra,
         'episodes': session.episodes,
         'initialEpisodeIndex': session.currentEpIndex,
         'restoredSession': session,
@@ -200,6 +221,7 @@ class _GlobalVideoPipOverlayState extends State<GlobalVideoPipOverlay> {
                     controller: session.controller,
                     fit: BoxFit.contain,
                     controls: NoVideoControls,
+                    pauseUponEnteringBackgroundMode: false,
                   ),
                   if (_showControls)
                     Container(
@@ -222,15 +244,34 @@ class _GlobalVideoPipOverlayState extends State<GlobalVideoPipOverlay> {
                             child: Row(
                               children: [
                                 Expanded(
-                                  child: Text(
-                                    session.title,
-                                    style: const TextStyle(
-                                      color: Colors.white,
-                                      fontSize: 11,
-                                      fontWeight: FontWeight.w600,
-                                    ),
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
+                                  child: Builder(
+                                    builder: (_) {
+                                      final eps = session.episodes;
+                                      final curEp = (eps != null && session.currentEpIndex >= 0 && session.currentEpIndex < eps.length)
+                                          ? eps[session.currentEpIndex]['title']
+                                          : null;
+                                      final parsed = HistoryDisplayFormatter.extractSeriesAndEpisode(
+                                        rawTitle: session.title,
+                                        explicitSeriesTitle: session.seriesTitle,
+                                        episodeTitle: curEp,
+                                        ruleTitle: session.ruleTitle,
+                                        episodeIndex: session.currentEpIndex,
+                                        episodeCount: eps?.length ?? 0,
+                                      );
+                                      final pipTitle = (parsed.episodeTitle.isNotEmpty && parsed.episodeTitle != parsed.seriesTitle)
+                                          ? '${parsed.seriesTitle} - ${parsed.episodeTitle}'
+                                          : parsed.seriesTitle;
+                                      return Text(
+                                        pipTitle,
+                                        style: const TextStyle(
+                                          color: Colors.white,
+                                          fontSize: 11,
+                                          fontWeight: FontWeight.w600,
+                                        ),
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                      );
+                                    },
                                   ),
                                 ),
                                 InkWell(

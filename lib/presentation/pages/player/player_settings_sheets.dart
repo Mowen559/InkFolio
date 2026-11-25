@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 import '../../../core/player/m3u8_quality_service.dart';
+import '../../../core/player/player_skip_intro_outro.dart';
+import 'player_skip_settings_section.dart';
 
 /// 播放器设置抽屉与高级浮层组件 (PlayerSettingsSheets)
 ///
@@ -7,15 +9,18 @@ import '../../../core/player/m3u8_quality_service.dart';
 /// 1. 弹幕偏好设置底板 (字号大小、透明度、开关)；
 /// 2. 竖屏/窄屏播放与画质更多设置底板 (离线下载入口、清晰度轨道选择、倍速调节、画面裁剪比例、小窗/画中画快捷动作)。
 class PlayerSettingsSheets {
-  /// 弹幕设置浮层 (字号、透明度、开关)
+  /// 弹幕设置浮层 (字号、透明度、开关、匹配源与手动搜索入口)
   static void showDanmakuSettings({
     required BuildContext context,
     required bool danmakuEnabled,
     required double fontSize,
     required double opacity,
+    String? danmakuSourceLabel,
+    int danmakuCount = 0,
     required ValueChanged<bool> onEnabledChanged,
     required ValueChanged<double> onFontSizeChanged,
     required ValueChanged<double> onOpacityChanged,
+    VoidCallback? onOpenDanmakuMatcher,
   }) {
     showModalBottomSheet(
       context: context,
@@ -112,6 +117,26 @@ class PlayerSettingsSheets {
                         Text('${(currentOpacity * 100).toInt()}%', style: const TextStyle(fontSize: 12)),
                       ],
                     ),
+                    if (onOpenDanmakuMatcher != null) ...[
+                      const Divider(height: 18),
+                      ListTile(
+                        dense: true,
+                        contentPadding: EdgeInsets.zero,
+                        leading: const Icon(Icons.manage_search_rounded, size: 22),
+                        title: const Text('搜索 / 切换弹幕源或导入本地 XML', style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600)),
+                        subtitle: Text(
+                          danmakuCount > 0
+                              ? '当前已装载: ${danmakuSourceLabel ?? '弹幕库'} ($danmakuCount 条)'
+                              : '支持弹弹play、B站公开弹幕/BV号与本地 XML',
+                          style: const TextStyle(fontSize: 11.5),
+                        ),
+                        trailing: const Icon(Icons.chevron_right_rounded, size: 20),
+                        onTap: () {
+                          Navigator.pop(ctx);
+                          onOpenDanmakuMatcher();
+                        },
+                      ),
+                    ],
                   ],
                 ),
               ),
@@ -130,6 +155,8 @@ class PlayerSettingsSheets {
     required double playbackRate,
     required BoxFit fitMode,
     required bool systemPipSupported,
+    bool? danmakuEnabled,
+    VoidCallback? onToggleDanmaku,
     required VoidCallback onOpenDownload,
     required ValueChanged<M3u8Track> onSelectTrack,
     required ValueChanged<double> onSelectPlaybackRate,
@@ -137,6 +164,11 @@ class PlayerSettingsSheets {
     required VoidCallback onOpenDanmakuSettings,
     required VoidCallback onEnterInAppPip,
     required VoidCallback onEnterSystemPip,
+    String? seriesName,
+    SeriesSkipRule? skipRule,
+    Duration currentPosition = Duration.zero,
+    Duration totalDuration = Duration.zero,
+    ValueChanged<SeriesSkipRule?>? onSkipRuleChanged,
   }) {
     showModalBottomSheet(
       context: context,
@@ -145,11 +177,15 @@ class PlayerSettingsSheets {
       builder: (ctx) {
         double curRate = playbackRate;
         BoxFit curFit = fitMode;
+        bool curDanmaku = danmakuEnabled ?? true;
 
         return StatefulBuilder(
           builder: (context, setSheetState) {
             final theme = Theme.of(context);
-            return Container(
+            final maxSheetHeight = (MediaQuery.sizeOf(context).height * 0.82).clamp(280.0, 660.0);
+            return ConstrainedBox(
+              constraints: BoxConstraints(maxHeight: maxSheetHeight),
+              child: Container(
               decoration: BoxDecoration(
                 color: theme.cardColor,
                 borderRadius: const BorderRadius.vertical(top: Radius.circular(20)),
@@ -191,36 +227,53 @@ class PlayerSettingsSheets {
                       const Divider(),
                       const SizedBox(height: 8),
 
-                      // 1. 画质清晰度选择
+                      // 1. 线路 / 画质清晰度选择（多行弹性 Wrap + 限高滚动，杜绝移动端堆积裁切）
                       if (m3u8Tracks.isNotEmpty) ...[
                         Row(
                           children: [
-                            const Text('清晰度', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
-                            const Spacer(),
                             Text(
-                              currentTrack?.label ?? '默认',
-                              style: TextStyle(fontSize: 12, color: theme.colorScheme.primary),
+                              '线路 / 清晰度 (共 ${m3u8Tracks.length} 条)',
+                              style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+                            ),
+                            const Spacer(),
+                            Flexible(
+                              child: Text(
+                                currentTrack?.label ?? '默认',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(fontSize: 12, color: theme.colorScheme.primary),
+                              ),
                             ),
                           ],
                         ),
-                        const SizedBox(height: 8),
-                        SingleChildScrollView(
-                          scrollDirection: Axis.horizontal,
-                          child: Row(
-                            children: m3u8Tracks.map((t) {
-                              final isCur = t.url == currentTrack?.url;
-                              return Padding(
-                                padding: const EdgeInsets.only(right: 8),
-                                child: ChoiceChip(
-                                  label: Text(t.label, style: const TextStyle(fontSize: 12)),
+                        const SizedBox(height: 10),
+                        ConstrainedBox(
+                          constraints: const BoxConstraints(maxHeight: 196),
+                          child: SingleChildScrollView(
+                            physics: const BouncingScrollPhysics(),
+                            child: Wrap(
+                              spacing: 8,
+                              runSpacing: 8,
+                              children: m3u8Tracks.map((t) {
+                                final isCur = t.url == currentTrack?.url;
+                                return ChoiceChip(
+                                  label: ConstrainedBox(
+                                    constraints: const BoxConstraints(maxWidth: 210),
+                                    child: Text(
+                                      t.label,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(fontSize: 12.5),
+                                    ),
+                                  ),
                                   selected: isCur,
                                   onSelected: (_) {
                                     Navigator.pop(ctx);
                                     onSelectTrack(t);
                                   },
-                                ),
-                              );
-                            }).toList(),
+                                );
+                              }).toList(),
+                            ),
                           ),
                         ),
                         const SizedBox(height: 14),
@@ -310,10 +363,39 @@ class PlayerSettingsSheets {
                       const Divider(height: 1),
                       const SizedBox(height: 14),
 
-                      // 4. 高级与快捷操作
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceAround,
+                      // 4. 片头片尾记忆调节
+                      if (onSkipRuleChanged != null) ...[
+                        PlayerSkipSettingsSection(
+                          seriesName: seriesName ?? '当前影片',
+                          initialRule: skipRule,
+                          currentPosition: currentPosition,
+                          totalDuration: totalDuration,
+                          onRuleChanged: onSkipRuleChanged,
+                        ),
+                        const SizedBox(height: 14),
+                        const Divider(height: 1),
+                        const SizedBox(height: 14),
+                      ],
+
+                      // 5. 高级与快捷操作
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 6,
+                        alignment: WrapAlignment.spaceEvenly,
                         children: [
+                          if (onToggleDanmaku != null)
+                            TextButton.icon(
+                              onPressed: () {
+                                curDanmaku = !curDanmaku;
+                                onToggleDanmaku();
+                                setSheetState(() {});
+                              },
+                              icon: Icon(
+                                curDanmaku ? Icons.comment : Icons.comments_disabled_outlined,
+                                size: 18,
+                              ),
+                              label: Text(curDanmaku ? '关闭弹幕' : '开启弹幕'),
+                            ),
                           TextButton.icon(
                             onPressed: () {
                               Navigator.pop(ctx);
@@ -344,6 +426,7 @@ class PlayerSettingsSheets {
                     ],
                   ),
                 ),
+              ),
               ),
             );
           },
