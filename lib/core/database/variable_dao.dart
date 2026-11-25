@@ -1,18 +1,21 @@
+import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:sqflite/sqflite.dart';
+import '../engine/sandbox/hiker_storage_bridge.dart';
 
 /// 规则变量隔离持久化数据访问对象 (VariableDao)
-/// 负责 storage0、规则独立命名空间变量 (ruleTitle@key) 与系统全局配置变量
+/// 负责 storage0、规则独立命名空间变量 (ruleTitle@key)、规则 config 与听书断点记忆
 class VariableDao {
   final Future<Database> Function() _getDb;
   final VoidCallback? onUserDataChanged;
 
   const VariableDao(this._getDb, {this.onUserDataChanged});
 
-  /// 写入或更新变量 (key-value)
+  /// 写入或更新变量 (key-value)，并同步刷新内存缓存
   Future<void> putVar(String key, String value) async {
+    final db = await _getDb();
     try {
-      final db = await _getDb();
+      HikerStorageBridge.updateVarMemoryCache(key, value.toString());
       await db.insert(
         'hk_storage',
         {
@@ -24,7 +27,8 @@ class VariableDao {
       );
       onUserDataChanged?.call();
     } catch (e) {
-      debugPrint('[VariableDao] putVar $key 失败: $e');
+      debugPrint('[AppDatabase] putVar $key 失败: $e');
+      rethrow;
     }
   }
 
@@ -42,6 +46,78 @@ class VariableDao {
     return null;
   }
 
+  /// 获取特定小程序规则的持久化 config 配置字典
+  Future<Map<String, dynamic>> getRuleConfig(String ruleTitle) async {
+    final title = ruleTitle.trim();
+    if (title.isEmpty) return {};
+    try {
+      final str = await getVar('__rule_config__:$title');
+      if (str != null && str.trim().isNotEmpty) {
+        final decoded = jsonDecode(str);
+        if (decoded is Map) {
+          return Map<String, dynamic>.from(decoded);
+        }
+      }
+    } catch (e) {
+      debugPrint('[AppDatabase] getRuleConfig 失败: $e');
+    }
+    return {};
+  }
+
+  /// 保存特定小程序规则的持久化 config 配置字典
+  Future<void> saveRuleConfig(String ruleTitle, Map<String, dynamic> config) async {
+    final title = ruleTitle.trim();
+    if (title.isEmpty) return;
+    try {
+      await putVar('__rule_config__:$title', jsonEncode(config));
+    } catch (e) {
+      debugPrint('[AppDatabase] saveRuleConfig 失败: $e');
+    }
+  }
+
+  /// 听书章节断点记忆：保存特定书籍特定章节的播放进度 (毫秒)
+  Future<void> saveAudiobookProgress(String bookId, int chapterIndex, int positionMs) async {
+    try {
+      await putVar('audiobook_pos_${bookId}_$chapterIndex', positionMs.toString());
+      await putVar(
+        'audiobook_last_$bookId',
+        jsonEncode({
+          'chapterIndex': chapterIndex,
+          'positionMs': positionMs,
+          'updatedAt': DateTime.now().millisecondsSinceEpoch,
+        }),
+      );
+    } catch (e) {
+      debugPrint('[AppDatabase] 保存听书断点进度失败 (安全静默降级): $e');
+    }
+  }
+
+  /// 听书章节断点记忆：读取特定书籍特定章节的播放进度 (毫秒)
+  Future<int> getAudiobookProgress(String bookId, int chapterIndex) async {
+    try {
+      final val = await getVar('audiobook_pos_${bookId}_$chapterIndex');
+      if (val != null) {
+        return int.tryParse(val) ?? 0;
+      }
+    } catch (e) {
+      debugPrint('[AppDatabase] 读取听书断点进度失败: $e');
+    }
+    return 0;
+  }
+
+  /// 获取指定有声书最后一次收听的章节与进度
+  Future<Map<String, dynamic>?> getLastPlayedAudiobookChapter(String bookId) async {
+    try {
+      final val = await getVar('audiobook_last_$bookId');
+      if (val != null) {
+        return jsonDecode(val) as Map<String, dynamic>?;
+      }
+    } catch (e) {
+      debugPrint('[AppDatabase] 读取听书最后收听记录失败: $e');
+    }
+    return null;
+  }
+
   /// 获取指定前缀的所有变量 (用于 JS 沙箱快速预热缓存)
   Future<Map<String, String>> getVarsByPrefix(String prefix) async {
     final db = await _getDb();
@@ -50,21 +126,17 @@ class VariableDao {
       where: 'storage_key LIKE ?',
       whereArgs: ['$prefix%'],
     );
-    final result = <String, String>{};
-    for (final map in maps) {
-      final k = map['storage_key'] as String?;
-      final v = map['storage_value'] as String?;
-      if (k != null && v != null) {
-        result[k] = v;
-      }
-    }
-    return result;
+    return _rowsToStringMap(maps);
   }
 
   /// 获取所有存储变量 (用于沙箱隔离命名空间多维度预热与跨作用域自愈)
   Future<Map<String, String>> getAllVars() async {
     final db = await _getDb();
     final maps = await db.query('hk_storage');
+    return _rowsToStringMap(maps);
+  }
+
+  static Map<String, String> _rowsToStringMap(List<Map<String, dynamic>> maps) {
     final result = <String, String>{};
     for (final map in maps) {
       final k = map['storage_key'] as String?;
@@ -79,6 +151,7 @@ class VariableDao {
   /// 清除单个变量
   Future<void> clearVar(String key) async {
     final db = await _getDb();
+    HikerStorageBridge.updateVarMemoryCache(key, '');
     await db.delete(
       'hk_storage',
       where: 'storage_key = ?',

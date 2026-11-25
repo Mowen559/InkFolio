@@ -1,0 +1,309 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_staggered_grid_view/flutter_staggered_grid_view.dart';
+import '../../../core/device/device_profile.dart';
+import '../../../core/engine/episode_cluster.dart';
+import '../../../domain/models/col_type.dart';
+import '../../../domain/models/rule.dart';
+import '../../../domain/models/rule_item.dart';
+import '../../components/col_type_resolver.dart';
+import '../../components/hiker_embedded_webview.dart';
+import '../../components/hiker_rich_text.dart';
+import 'detail_episode_grid.dart';
+import 'detail_hero_header.dart';
+
+/// 详情页主体内容容器（支持嵌入式 WebView、剧集 Hero+选集矩阵与 60 栅格流体排版）
+class DetailBodyView extends StatelessWidget {
+  final HikerRule rule;
+  final RuleItem rootItem;
+  final String cleanTargetUrl;
+  final String? pageTitle;
+  final List<RuleItem> detailItems;
+  final List<Map<String, String>> episodes;
+  final List<ClusteredEpisode> clusteredEpisodes;
+  final int maxLineCount;
+  final bool isSeriesDetailMode;
+  final bool isFavorite;
+  final bool isNovel;
+  final bool isComic;
+  final bool isAudio;
+  final bool isEpisodesReversed;
+  final bool isOpeningMedia;
+  final int? openingEpisodeIndex;
+  final String? autoPlayEpisodeTitle;
+  final int? initialProgress;
+  final int Function(List<Map<String, String>> eps, String targetTitle) findMatchingEpisodeIndex;
+  final Future<void> Function() onRefresh;
+  final VoidCallback onToggleFavorite;
+  final VoidCallback onPlayFirstEpisode;
+  final VoidCallback onToggleReversed;
+  final VoidCallback onOpenBatchDownload;
+  final VoidCallback onToggleMultiLineAggregation;
+  final void Function({
+    required String url,
+    required String title,
+    required int index,
+    Duration? initialPosition,
+  }) onSelectEpisode;
+  final void Function(RuleItem item) onItemTap;
+  final void Function(String streamUrl, String title) onPlayDetectedMedia;
+  final void Function(RuleItem item) onItemLongPress;
+
+  const DetailBodyView({
+    super.key,
+    required this.rule,
+    required this.rootItem,
+    required this.cleanTargetUrl,
+    required this.pageTitle,
+    required this.detailItems,
+    required this.episodes,
+    required this.clusteredEpisodes,
+    required this.maxLineCount,
+    required this.isSeriesDetailMode,
+    required this.isFavorite,
+    required this.isNovel,
+    required this.isComic,
+    required this.isAudio,
+    required this.isEpisodesReversed,
+    required this.isOpeningMedia,
+    required this.openingEpisodeIndex,
+    required this.autoPlayEpisodeTitle,
+    required this.initialProgress,
+    required this.findMatchingEpisodeIndex,
+    required this.onRefresh,
+    required this.onToggleFavorite,
+    required this.onPlayFirstEpisode,
+    required this.onToggleReversed,
+    required this.onOpenBatchDownload,
+    required this.onToggleMultiLineAggregation,
+    required this.onSelectEpisode,
+    required this.onItemTap,
+    required this.onPlayDetectedMedia,
+    required this.onItemLongPress,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final webview = _buildEmbeddedWebviewIfMatched(context);
+    if (webview != null) return webview;
+
+    final isExpanded = DeviceProfile.isExpanded(context);
+    final isTv = DeviceProfile.isTv(context);
+
+    if (isSeriesDetailMode) {
+      return Center(
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            maxWidth: isTv ? 1400 : (isExpanded ? 1100 : double.infinity),
+          ),
+          child: ListView(
+            padding: const EdgeInsets.all(16),
+            children: [
+              DetailHeroHeader(
+                item: rootItem,
+                rule: rule,
+                isFavorite: isFavorite,
+                isNovel: isNovel,
+                isComic: isComic,
+                isAudio: isAudio,
+                isOpeningMedia: isOpeningMedia,
+                openingEpisodeIndex: openingEpisodeIndex,
+                episodes: episodes,
+                onToggleFavorite: onToggleFavorite,
+                onPlayFirstEpisode: onPlayFirstEpisode,
+              ),
+              const SizedBox(height: 20),
+              DetailEpisodeGrid(
+                episodes: episodes,
+                isEpisodesReversed: isEpisodesReversed,
+                maxLineCount: maxLineCount,
+                isNovel: isNovel,
+                isComic: isComic,
+                isAudio: isAudio,
+                isOpeningMedia: isOpeningMedia,
+                openingEpisodeIndex: openingEpisodeIndex,
+                onToggleReversed: onToggleReversed,
+                onOpenBatchDownload: onOpenBatchDownload,
+                onToggleMultiLineAggregation: onToggleMultiLineAggregation,
+                onSelectEpisode: (ep, realIndex) {
+                  final autoEp = autoPlayEpisodeTitle;
+                  final matchIdx = autoEp != null ? findMatchingEpisodeIndex(episodes, autoEp) : -1;
+                  final isTargetEp = matchIdx == realIndex;
+                  final initialPos = isTargetEp && initialProgress != null && initialProgress! > 3
+                      ? Duration(seconds: initialProgress!)
+                      : null;
+                  final epUrl = ep['url'] ?? '';
+                  if (epUrl.isEmpty) return;
+                  final cleanTitle = HikerRichText.getPlainText(ep['title'] ?? '${realIndex + 1}');
+                  onSelectEpisode(
+                    url: epUrl,
+                    title: '${HikerRichText.getPlainText(rootItem.title)} - $cleanTitle',
+                    index: realIndex,
+                    initialPosition: initialPos,
+                  );
+                },
+              ),
+              _buildRemainingGrid(context),
+            ],
+          ),
+        ),
+      );
+    }
+
+    return RefreshIndicator(
+      onRefresh: onRefresh,
+      child: SingleChildScrollView(
+        physics: const AlwaysScrollableScrollPhysics(),
+        padding: EdgeInsets.symmetric(horizontal: isExpanded ? 24 : 14, vertical: 10),
+        child: Center(
+          child: ConstrainedBox(
+            constraints: BoxConstraints(maxWidth: isTv ? 1680 : double.infinity),
+            child: LayoutBuilder(
+              builder: (lbCtx, constraints) {
+                return StaggeredGrid.count(
+                  crossAxisCount: ColTypeResolver.gridCrossAxisCount,
+                  mainAxisSpacing: 8,
+                  crossAxisSpacing: 8,
+                  children: ColTypeResolver.buildFlowTiles(
+                    context: context,
+                    items: detailItems,
+                    availableWidth: constraints.maxWidth,
+                    onItemTap: onItemTap,
+                    onPlayMedia: (streamUrl) => onPlayDetectedMedia(streamUrl, rootItem.title),
+                    onLongPress: onItemLongPress,
+                  ),
+                );
+              },
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget? _buildEmbeddedWebviewIfMatched(BuildContext context) {
+    final isSingleWebview =
+        detailItems.length == 1 && detailItems.first.colType == ArticleColType.x5WebviewSingle;
+    final isFloatWebview = detailItems.any((it) =>
+        it.colType == ArticleColType.x5WebviewSingle &&
+        it.desc != null &&
+        !it.desc!.contains('list&&') &&
+        it.desc!.contains('float'));
+    final isItemWebview = rootItem.colType == ArticleColType.x5WebviewSingle;
+
+    if (!isSingleWebview && !isFloatWebview && !isItemWebview) return null;
+
+    final webItem = isSingleWebview
+        ? detailItems.first
+        : detailItems.firstWhere(
+            (it) => it.colType == ArticleColType.x5WebviewSingle,
+            orElse: () => rootItem,
+          );
+    final targetWebUrl = (webItem.url ?? cleanTargetUrl).trim();
+    final hasWebSource = targetWebUrl.isNotEmpty ||
+        (webItem.extra['html'] != null && webItem.extra['html'].toString().trim().isNotEmpty) ||
+        (webItem.extra['js'] != null && webItem.extra['js'].toString().trim().isNotEmpty);
+    if (!hasWebSource) return null;
+
+    return HikerEmbeddedWebview(
+      url: targetWebUrl,
+      ruleTitle: pageTitle ?? rootItem.title,
+      extra: webItem.extra,
+      onMediaDetected: (streamUrl) => onPlayDetectedMedia(streamUrl, pageTitle ?? rootItem.title),
+      onBack: () => Navigator.of(context).maybePop(),
+    );
+  }
+
+  Widget _buildRemainingGrid(BuildContext context) {
+    final remainingItems = EpisodeCluster.filterDetailRemainingItems(detailItems, clusteredEpisodes);
+    if (remainingItems.isEmpty) return const SizedBox.shrink();
+
+    return LayoutBuilder(
+      builder: (lbCtx, constraints) {
+        return StaggeredGrid.count(
+          crossAxisCount: ColTypeResolver.gridCrossAxisCount,
+          mainAxisSpacing: 8,
+          crossAxisSpacing: 8,
+          children: ColTypeResolver.buildFlowTiles(
+            context: context,
+            items: remainingItems,
+            availableWidth: constraints.maxWidth,
+            onItemTap: onItemTap,
+            onPlayMedia: (streamUrl) => onPlayDetectedMedia(streamUrl, rootItem.title),
+            onLongPress: onItemLongPress,
+          ),
+        );
+      },
+    );
+  }
+
+  /// 构建正在解析播放直链的底部悬浮提示胶囊
+  static Widget buildOpeningMediaPill(BuildContext context) {
+    final primary = Theme.of(context).colorScheme.primary;
+    return Positioned(
+      bottom: 24,
+      left: 20,
+      right: 20,
+      child: Center(
+        child: TweenAnimationBuilder<double>(
+          tween: Tween(begin: 0.0, end: 1.0),
+          duration: const Duration(milliseconds: 220),
+          builder: (context, value, child) => Opacity(
+            opacity: value,
+            child: Transform.translate(offset: Offset(0, 10 * (1 - value)), child: child),
+          ),
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 11),
+            decoration: BoxDecoration(
+              color: Colors.black.withOpacity(0.88),
+              borderRadius: BorderRadius.circular(24),
+              border: Border.all(color: primary.withOpacity(0.55), width: 1.2),
+              boxShadow: [BoxShadow(color: primary.withOpacity(0.28), blurRadius: 16, spreadRadius: 2)],
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                SizedBox(
+                  width: 16,
+                  height: 16,
+                  child: CircularProgressIndicator(strokeWidth: 2.2, color: primary),
+                ),
+                const SizedBox(width: 10),
+                const Text(
+                  '正在解析播放直链，即将起播...',
+                  style: TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.w600),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// 触发详情页网页过盾人机验证弹窗
+  static void openCaptchaModal(
+    BuildContext context, {
+    required String cleanTargetUrl,
+    required HikerRule rule,
+    required Future<void> Function(String targetUrl) launchCaptcha,
+  }) {
+    String target = cleanTargetUrl.startsWith('http')
+        ? cleanTargetUrl
+        : (rule.url.startsWith('http') ? rule.url : '');
+    if (target.contains('##')) {
+      for (final p in target.split('##')) {
+        if (p.startsWith('http://') || p.startsWith('https://')) {
+          target = p;
+          break;
+        }
+      }
+    }
+    if (!target.startsWith('http')) {
+      final m = RegExp(r'https?://[a-zA-Z0-9.\-_]+').firstMatch(rule.findRule ?? '');
+      if (m != null) target = m.group(0)!;
+    }
+    if (target.startsWith('http')) {
+      launchCaptcha(target);
+    }
+  }
+}

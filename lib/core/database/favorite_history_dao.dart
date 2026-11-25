@@ -1,12 +1,23 @@
 import 'package:flutter/foundation.dart';
 import 'package:sqflite/sqflite.dart';
 
-/// 收藏、历史足迹、离线下载与搜索记录数据访问对象 (FavoriteHistoryDao)
+/// 收藏、播放足迹历史与断点续播查询 (hk_favorites / hk_history) 数据访问对象
 class FavoriteHistoryDao {
   final Future<Database> Function() _getDb;
   final VoidCallback? onUserDataChanged;
+  final Future<void> Function(String key, String value)? _putVar;
+  final Future<String?> Function(String key)? _getVar;
+  final Future<String> Function()? _getDeviceId;
 
-  const FavoriteHistoryDao(this._getDb, {this.onUserDataChanged});
+  const FavoriteHistoryDao(
+    this._getDb, {
+    this.onUserDataChanged,
+    Future<void> Function(String key, String value)? putVar,
+    Future<String?> Function(String key)? getVar,
+    Future<String> Function()? getDeviceId,
+  })  : _putVar = putVar,
+        _getVar = getVar,
+        _getDeviceId = getDeviceId;
 
   // ==========================================
   // --- 1. 播放足迹历史 ---
@@ -21,24 +32,61 @@ class FavoriteHistoryDao {
     String? picUrl,
     int progress = 0,
     int duration = 0,
+    bool allowResetProgress = false,
   }) async {
     final db = await _getDb();
-    if (detailUrl.isNotEmpty) {
-      final cleanEp = _cleanTitleText(episodeTitle);
-      if (cleanEp.isNotEmpty) {
-        await db.delete(
-          'hk_history',
-          where: 'rule_title = ? AND detail_url = ? AND episode_title = ?',
-          whereArgs: [ruleTitle, detailUrl, episodeTitle],
-        );
-      } else {
-        await db.delete(
-          'hk_history',
-          where: 'rule_title = ? AND detail_url = ?',
-          whereArgs: [ruleTitle, detailUrl],
-        );
+    int effectiveProgress = progress;
+    int effectiveDuration = duration;
+
+    // 1. 智能完播判定：若播放达到 92% 或最后 15 秒内，断点重置为 0
+    if (effectiveDuration > 30) {
+      final ratio = effectiveProgress / effectiveDuration;
+      if (ratio >= 0.92 || (effectiveDuration - effectiveProgress) <= 15) {
+        effectiveProgress = 0;
       }
     }
+
+    if (detailUrl.isNotEmpty) {
+      if (!allowResetProgress) {
+        final existing = await db.query(
+          'hk_history',
+          columns: ['progress', 'duration', 'episode_title'],
+          where: 'rule_title = ? AND detail_url = ?',
+          whereArgs: [ruleTitle, detailUrl],
+          limit: 1,
+        );
+        if (existing.isNotEmpty) {
+          final oldProgress = existing.first['progress'] as int? ?? 0;
+          final oldDuration = existing.first['duration'] as int? ?? 0;
+          final oldEp = existing.first['episode_title']?.toString() ?? '';
+          if (_isSameEpisode(oldEp, episodeTitle)) {
+            if (progress <= 3 && oldProgress > 3) {
+              effectiveProgress = oldProgress;
+            }
+            if (effectiveDuration <= 0 && oldDuration > 0) {
+              effectiveDuration = oldDuration;
+            }
+          }
+        }
+      }
+
+      // 2. 单集独立进度持久化（在保护逻辑完成后落库，各集断点互不覆盖）
+      final putVar = _putVar;
+      if (episodeTitle.isNotEmpty && putVar != null) {
+        final epKey = 'play_pos:$detailUrl#${_cleanTitleText(episodeTitle)}';
+        if (effectiveProgress > 3 || allowResetProgress || effectiveProgress == 0) {
+          try {
+            await putVar(epKey, '$effectiveProgress|$effectiveDuration|${DateTime.now().millisecondsSinceEpoch}');
+          } catch (_) {}
+        }
+      }
+      await db.delete(
+        'hk_history',
+        where: 'rule_title = ? AND detail_url = ?',
+        whereArgs: [ruleTitle, detailUrl],
+      );
+    }
+
     await db.insert(
       'hk_history',
       {
@@ -48,8 +96,8 @@ class FavoriteHistoryDao {
         'detail_url': detailUrl,
         'video_url': videoUrl,
         'pic_url': picUrl,
-        'progress': progress,
-        'duration': duration,
+        'progress': effectiveProgress,
+        'duration': effectiveDuration,
         'update_time': DateTime.now().millisecondsSinceEpoch,
       },
       conflictAlgorithm: ConflictAlgorithm.replace,
@@ -57,7 +105,21 @@ class FavoriteHistoryDao {
     onUserDataChanged?.call();
   }
 
-  /// 兼容别名方法 (小说/漫画/听书历史足迹记录)
+  /// 获取整部剧的最后观看历史足迹
+  Future<Map<String, dynamic>?> getDetailHistory(String ruleTitle, String detailUrl) async {
+    if (detailUrl.isEmpty) return null;
+    final db = await _getDb();
+    final res = await db.query(
+      'hk_history',
+      where: 'detail_url = ? OR detail_url LIKE ?',
+      whereArgs: [detailUrl, '${detailUrl.split("@rule=")[0]}%'],
+      orderBy: 'update_time DESC',
+      limit: 1,
+    );
+    return res.isNotEmpty ? res.first : null;
+  }
+
+  /// 兼容别名方法
   Future<void> addHistory({
     required String ruleTitle,
     required String seriesTitle,
@@ -81,17 +143,26 @@ class FavoriteHistoryDao {
 
   Future<List<Map<String, dynamic>>> getHistoryList({int limit = 50}) async {
     final db = await _getDb();
-    return await db.query(
-      'hk_history',
-      orderBy: 'update_time DESC',
-      limit: limit,
-    );
+    return await db.query('hk_history', orderBy: 'update_time DESC', limit: limit);
   }
 
   Future<void> clearAllHistory() async {
     final db = await _getDb();
     await db.delete('hk_history');
     onUserDataChanged?.call();
+  }
+
+  Future<void> deleteHistoryByRule(String ruleTitle) async {
+    final db = await _getDb();
+    await db.delete('hk_history', where: 'rule_title = ?', whereArgs: [ruleTitle]);
+    onUserDataChanged?.call();
+  }
+
+  Future<int> clearZeroProgressHistory() async {
+    final db = await _getDb();
+    final count = await db.delete('hk_history', where: 'progress <= 0 AND duration <= 0');
+    onUserDataChanged?.call();
+    return count;
   }
 
   // ==========================================
@@ -123,21 +194,30 @@ class FavoriteHistoryDao {
 
   Future<bool> isFavorite(String id) async {
     final db = await _getDb();
-    final maps = await db.query(
-      'hk_favorites',
-      where: 'id = ?',
-      whereArgs: [id],
-    );
+    final maps = await db.query('hk_favorites', where: 'id = ?', whereArgs: [id]);
     return maps.isNotEmpty;
   }
 
   Future<void> removeFavorite(String id) async {
+    final getDeviceId = _getDeviceId;
+    final devId = getDeviceId != null ? await getDeviceId() : '';
     final db = await _getDb();
-    await db.delete(
-      'hk_favorites',
-      where: 'id = ?',
-      whereArgs: [id],
-    );
+    await db.delete('hk_favorites', where: 'id = ?', whereArgs: [id]);
+    final now = DateTime.now().millisecondsSinceEpoch;
+    try {
+      await db.insert(
+        'hk_sync_tombstones',
+        {
+          'id': 'hk_favorites_${id}_$now',
+          'table_name': 'hk_favorites',
+          'entity_id': id,
+          'entity_title': '',
+          'deleted_at': now,
+          'device_id': devId,
+        },
+        conflictAlgorithm: ConflictAlgorithm.replace,
+      );
+    } catch (_) {}
     onUserDataChanged?.call();
   }
 
@@ -156,52 +236,22 @@ class FavoriteHistoryDao {
     String? episodeTitle,
   }) async {
     final db = await _getDb();
-    final hasEp = episodeTitle != null && episodeTitle.trim().isNotEmpty;
 
-    // 1. 若明确指定了选集标题，必须严格且仅匹配该选集（防止跨集串台，未看的新集必须从 0 开始）
-    if (hasEp) {
-      final cleanTarget = _cleanTitleText(episodeTitle);
-      if (detailUrl != null && detailUrl.isNotEmpty) {
-        final res = await db.query(
-          'hk_history',
-          columns: ['progress', 'duration', 'episode_title'],
-          where: 'detail_url = ?',
-          whereArgs: [detailUrl],
-          orderBy: 'update_time DESC',
-        );
-        for (final row in res) {
-          final rowEp = row['episode_title']?.toString() ?? '';
-          if (rowEp == episodeTitle || _cleanTitleText(rowEp) == cleanTarget) {
-            final p = row['progress'] as int?;
-            if (p != null && p > 3) return p;
+    // 0. 优先从单集独立断点缓存获取
+    final getVar = _getVar;
+    if (detailUrl != null && detailUrl.isNotEmpty && episodeTitle != null && episodeTitle.isNotEmpty && getVar != null) {
+      final epKey = 'play_pos:$detailUrl#${_cleanTitleText(episodeTitle)}';
+      try {
+        final cached = await getVar(epKey);
+        if (cached != null && cached.isNotEmpty) {
+          final pos = int.tryParse(cached.split('|')[0]);
+          if (pos != null) {
+            return pos > 3 ? pos : null;
           }
         }
-      }
-
-      // 若 detailUrl 未命中，且 videoUrl 为真实独立视频直链（非通用解析脚本），精准匹配
-      if (videoUrl.isNotEmpty && !videoUrl.contains('@lazyRule=') && !videoUrl.contains('lazyRule=')) {
-        final res = await db.query(
-          'hk_history',
-          columns: ['progress', 'duration', 'episode_title'],
-          where: 'video_url = ?',
-          whereArgs: [videoUrl],
-          orderBy: 'update_time DESC',
-          limit: 1,
-        );
-        if (res.isNotEmpty) {
-          final rowEp = res.first['episode_title']?.toString() ?? '';
-          if (rowEp.isEmpty || rowEp == episodeTitle || _cleanTitleText(rowEp) == cleanTarget) {
-            final p = res.first['progress'] as int?;
-            if (p != null && p > 3) return p;
-          }
-        }
-      }
-
-      // 指定了选集但当前集无记录，严格返回 null（从 0 开始，严禁继承其它集进度）
-      return null;
+      } catch (_) {}
     }
 
-    // 2. 单体电影或未分集媒体（无 episodeTitle）：依 videoUrl 或 detailUrl 恢复
     if (videoUrl.isNotEmpty) {
       final res = await db.query(
         'hk_history',
@@ -218,20 +268,95 @@ class FavoriteHistoryDao {
     }
 
     if (detailUrl != null && detailUrl.isNotEmpty) {
-      final res = await db.query(
+      return _queryDetailProgressFallback(db, detailUrl, episodeTitle);
+    }
+    return null;
+  }
+
+  Future<int?> _queryDetailProgressFallback(
+    Database db,
+    String detailUrl,
+    String? episodeTitle,
+  ) async {
+    final hasEp = episodeTitle != null && episodeTitle.isNotEmpty;
+    final res = await db.query(
+      'hk_history',
+      columns: ['progress', 'duration', 'episode_title'],
+      where: hasEp ? 'detail_url = ? AND episode_title = ?' : 'detail_url = ?',
+      whereArgs: hasEp ? [detailUrl, episodeTitle] : [detailUrl],
+      orderBy: 'update_time DESC',
+      limit: 1,
+    );
+    if (res.isNotEmpty) {
+      final p = res.first['progress'] as int?;
+      if (p != null && p > 3) return p;
+    }
+
+    if (hasEp) {
+      final allEpisodes = await db.query(
         'hk_history',
-        columns: ['progress', 'duration'],
+        columns: ['progress', 'duration', 'episode_title'],
         where: 'detail_url = ?',
         whereArgs: [detailUrl],
         orderBy: 'update_time DESC',
-        limit: 1,
       );
-      if (res.isNotEmpty) {
-        final p = res.first['progress'] as int?;
+      final matched = _findMatchingEpisodeProgress(allEpisodes, episodeTitle);
+      if (matched != null) return matched;
+    }
+
+    final pureDetailUrl = detailUrl.split('@rule=')[0].trim();
+    final variants = await db.query(
+      'hk_history',
+      columns: ['progress', 'duration', 'episode_title'],
+      where: 'detail_url = ? OR detail_url LIKE ?',
+      whereArgs: [pureDetailUrl, '$pureDetailUrl@rule=%'],
+      orderBy: 'update_time DESC',
+    );
+    if (variants.isNotEmpty) {
+      if (hasEp) return _findMatchingEpisodeProgress(variants, episodeTitle);
+      final p = variants.first['progress'] as int?;
+      if (p != null && p > 3) return p;
+    }
+    return null;
+  }
+
+  static int? _findMatchingEpisodeProgress(
+    List<Map<String, dynamic>> rows,
+    String targetEpisode,
+  ) {
+    for (final row in rows) {
+      final rowEp = row['episode_title']?.toString() ?? '';
+      if (_isSameEpisode(rowEp, targetEpisode)) {
+        final p = row['progress'] as int?;
         if (p != null && p > 3) return p;
       }
     }
     return null;
+  }
+
+  static bool _isSameEpisode(String a, String b) {
+    final cleanA = _cleanTitleText(a).trim();
+    final cleanB = _cleanTitleText(b).trim();
+    if (cleanA.isEmpty || cleanB.isEmpty) return false;
+    if (cleanA == cleanB) return true;
+
+    final numRegex = RegExp(r'\d+');
+    final matchA = numRegex.firstMatch(cleanA);
+    final matchB = numRegex.firstMatch(cleanB);
+    if (matchA != null && matchB != null) {
+      final numA = int.tryParse(matchA.group(0)!);
+      final numB = int.tryParse(matchB.group(0)!);
+      if (numA != null && numB != null) {
+        return numA == numB;
+      }
+    }
+
+    if (cleanA.contains(cleanB) || cleanB.contains(cleanA)) {
+      if ((cleanA.length - cleanB.length).abs() <= 2) {
+        return true;
+      }
+    }
+    return false;
   }
 
   static String _cleanTitleText(String text) {
@@ -241,143 +366,5 @@ class FavoriteHistoryDao {
         .replaceAll('”', '')
         .replaceAll('"', '')
         .trim();
-  }
-
-  // ==========================================
-  // --- 4. 离线缓存下载 (hk_downloads) ---
-  // ==========================================
-
-  Future<void> insertDownload(Map<String, dynamic> download) async {
-    final db = await _getDb();
-    await db.insert(
-      'hk_downloads',
-      download,
-      conflictAlgorithm: ConflictAlgorithm.replace,
-    );
-  }
-
-  Future<void> updateDownloadProgress(
-    String id,
-    double progress,
-    String status, {
-    String? localPath,
-  }) async {
-    final db = await _getDb();
-    final Map<String, dynamic> values = {
-      'progress': progress,
-      'status': status,
-    };
-    if (localPath != null) {
-      values['local_path'] = localPath;
-    }
-    await db.update(
-      'hk_downloads',
-      values,
-      where: 'id = ?',
-      whereArgs: [id],
-    );
-  }
-
-  Future<void> updateDownloadStatus(String id, String status) async {
-    final db = await _getDb();
-    await db.update(
-      'hk_downloads',
-      {'status': status},
-      where: 'id = ?',
-      whereArgs: [id],
-    );
-  }
-
-  Future<List<Map<String, dynamic>>> getAllDownloads() async {
-    final db = await _getDb();
-    return await db.query(
-      'hk_downloads',
-      orderBy: 'create_time DESC',
-    );
-  }
-
-  Future<Map<String, dynamic>?> getDownloadById(String id) async {
-    final db = await _getDb();
-    final res = await db.query(
-      'hk_downloads',
-      where: 'id = ?',
-      whereArgs: [id],
-      limit: 1,
-    );
-    if (res.isNotEmpty) return res.first;
-    return null;
-  }
-
-  Future<List<Map<String, dynamic>>> getDownloadsBySeries(
-    String ruleTitle,
-    String seriesTitle,
-  ) async {
-    final db = await _getDb();
-    return await db.query(
-      'hk_downloads',
-      where: 'rule_title = ? AND series_title = ?',
-      whereArgs: [ruleTitle, seriesTitle],
-      orderBy: 'create_time ASC',
-    );
-  }
-
-  Future<void> deleteDownload(String id) async {
-    final db = await _getDb();
-    await db.delete(
-      'hk_downloads',
-      where: 'id = ?',
-      whereArgs: [id],
-    );
-  }
-
-  Future<void> clearCompletedDownloads() async {
-    final db = await _getDb();
-    await db.delete(
-      'hk_downloads',
-      where: 'status = ?',
-      whereArgs: ['completed'],
-    );
-  }
-
-  // ==========================================
-  // --- 5. 搜索历史足迹持久化 ---
-  // ==========================================
-
-  Future<void> addSearchHistory(String keyword) async {
-    final clean = keyword.trim();
-    if (clean.isEmpty) return;
-    final db = await _getDb();
-    await db.insert(
-      'hk_search_history',
-      {
-        'keyword': clean,
-        'search_time': DateTime.now().millisecondsSinceEpoch,
-      },
-      conflictAlgorithm: ConflictAlgorithm.replace,
-    );
-  }
-
-  Future<List<String>> getSearchHistory({int limit = 25}) async {
-    final db = await _getDb();
-    final res = await db.query(
-      'hk_search_history',
-      orderBy: 'search_time DESC',
-      limit: limit,
-    );
-    return res.map((e) => e['keyword'] as String).toList();
-  }
-
-  Future<void> clearSearchHistory() async {
-    final db = await _getDb();
-    await db.delete('hk_search_history');
-  }
-
-  Future<void> removeSearchHistory(String keyword) async {
-    final db = await _getDb();
-    await db.delete(
-      'hk_search_history',
-      where: 'keyword = ?',
-      whereArgs: [keyword],
-    );
   }
 }

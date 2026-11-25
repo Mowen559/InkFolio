@@ -6,22 +6,28 @@ import '../../../core/engine/hiker_isolate_runner.dart';
 import '../../../core/engine/hiker_ui_actions.dart';
 import '../../../core/engine/js_engine.dart';
 import '../../../core/router/hiker_action.dart';
+import '../../../core/router/hiker_media_router.dart';
+import '../../../domain/models/col_type.dart';
 import '../../../domain/models/rule.dart';
 import '../../../domain/models/rule_item.dart';
 import '../../components/hiker_rich_text.dart';
 
 /// 影视详情页二级规则加载与选集聚类引擎
-///
-/// 专职负责二级规则多级查找链解析、沙箱求值、选集聚合收敛以及足迹续播自动触发。
 class DetailRuleLoader {
   final HikerRule rule;
   final RuleItem rootItem;
   final String cleanTargetUrl;
   final String? effectiveInlineRule;
   final String? autoPlayEpisodeTitle;
+  final int? initialProgress;
   final void Function(VoidCallback fn) setState;
   final bool Function() isMounted;
-  final void Function({required String url, required String title, int index}) onAutoPlayMatched;
+  final void Function({
+    required String url,
+    required String title,
+    int index,
+    Duration? initialPosition,
+  }) onAutoPlayMatched;
 
   List<RuleItem> detailItems = [];
   List<Map<String, String>> episodes = [];
@@ -39,6 +45,7 @@ class DetailRuleLoader {
     required this.cleanTargetUrl,
     required this.effectiveInlineRule,
     required this.autoPlayEpisodeTitle,
+    this.initialProgress,
     required this.setState,
     required this.isMounted,
     required this.onAutoPlayMatched,
@@ -46,6 +53,99 @@ class DetailRuleLoader {
 
   void dispose() {
     jsEngine?.dispose();
+  }
+
+  bool get isComic {
+    final col = rule.colType.toLowerCase();
+    final title = (rule.title + rootItem.title).toLowerCase();
+    return col.contains('comic') || title.contains('漫画') || title.contains('comic');
+  }
+
+  bool get isNovel {
+    final col = rule.colType.toLowerCase();
+    final ruleType = (rule.type ?? '').toLowerCase();
+    final title = (rule.title + rootItem.title).toLowerCase();
+    return ruleType == 'read' ||
+        col.contains('novel') ||
+        col.contains('book') ||
+        title.contains('小说') ||
+        title.contains('阅读');
+  }
+
+  bool get isAudio {
+    return HikerMediaRouter.prefersAudio(rule) ||
+        RegExp(r'听书|有声书|音乐|电台').hasMatch(rootItem.title);
+  }
+
+  bool get isSeriesDetailMode {
+    if (detailItems.any((it) => it.colType == ArticleColType.input)) return false;
+    final rawTitle = HikerRichText.getPlainText(pageTitle ?? rootItem.title).trim();
+    if (rawTitle == '搜索' || rawTitle.contains('设置') || rawTitle.contains('管理') || rawTitle == '我的') {
+      return false;
+    }
+    if (episodes.isEmpty) return false;
+    if (episodes.length == 1) {
+      final epTitle = episodes.first['title'] ?? '';
+      if (epTitle == '搜索' || epTitle == '立即播放' || epTitle == '提交' || epTitle == '确定') {
+        return false;
+      }
+      final hasCover = rootItem.img != null &&
+          rootItem.img!.isNotEmpty &&
+          !rootItem.img!.startsWith('hiker://');
+      return hasCover;
+    }
+    return true;
+  }
+
+  void applyUiActions(List<HikerUiAction> actions) {
+    if (!isMounted()) return;
+    final newItems = HikerUiActions.applyActions(detailItems, actions);
+    updateDetailItems(newItems);
+  }
+
+  void updateDetailItems(List<RuleItem> items) {
+    if (!isMounted()) return;
+    final (clustered, eps, maxLines) = _buildClusteredEpisodes(items, fallbackDirect: false);
+    setState(() {
+      detailItems = items;
+      if (eps.isNotEmpty) {
+        clusteredEpisodes = clustered;
+        maxLineCount = maxLines;
+        episodes = eps;
+      }
+      isLoading = false;
+    });
+  }
+
+  int findMatchingEpisodeIndex(List<Map<String, String>> eps, String targetTitle) {
+    if (eps.isEmpty) return -1;
+    final cleanTarget = HikerRichText.getPlainText(targetTitle).trim();
+    if (cleanTarget.isEmpty) return 0;
+
+    var idx = eps.indexWhere((ep) => HikerRichText.getPlainText(ep['title'] ?? '').trim() == cleanTarget);
+    if (idx >= 0) return idx;
+
+    final numRegex = RegExp(r'\d+');
+    final targetMatch = numRegex.firstMatch(cleanTarget);
+    if (targetMatch != null) {
+      final targetNum = int.tryParse(targetMatch.group(0)!);
+      if (targetNum != null) {
+        idx = eps.indexWhere((ep) {
+          final epClean = HikerRichText.getPlainText(ep['title'] ?? '').trim();
+          final epMatch = numRegex.firstMatch(epClean);
+          return epMatch != null && int.tryParse(epMatch.group(0)!) == targetNum;
+        });
+        if (idx >= 0) return idx;
+      }
+    }
+
+    idx = eps.indexWhere((ep) {
+      final epClean = HikerRichText.getPlainText(ep['title'] ?? '').trim();
+      return epClean.isNotEmpty && (epClean.contains(cleanTarget) || cleanTarget.contains(epClean));
+    });
+    if (idx >= 0) return idx;
+
+    return eps.length == 1 ? 0 : -1;
   }
 
   /// 执行详情页规则加载与选集聚类
@@ -62,19 +162,13 @@ class DetailRuleLoader {
 
     engine.onInitialResult = (initialItems) {
       if (isMounted() && jsEngine == engine) {
-        setState(() {
-          detailItems = initialItems;
-          isLoading = false;
-        });
+        updateDetailItems(initialItems);
       }
     };
     engine.onUiAction = (action) {
       hasReceivedUiAction = true;
       if (isMounted() && jsEngine == engine) {
-        setState(() {
-          detailItems = HikerUiActions.applyActions(detailItems, [action]);
-          isLoading = false;
-        });
+        applyUiActions([action]);
       }
     };
 
@@ -112,6 +206,20 @@ class DetailRuleLoader {
       _triggerHistoryAutoPlayIfNeeded(eps);
     } catch (e) {
       if (!isMounted() || jsEngine != engine) return;
+      final fallbackUrl = rootItem.url ?? '';
+      if (!hasAutoPlayedFromHistory && initialProgress != null && initialProgress! > 3 && fallbackUrl.isNotEmpty) {
+        hasAutoPlayedFromHistory = true;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!isMounted()) return;
+          onAutoPlayMatched(
+            url: fallbackUrl,
+            title: rootItem.title,
+            index: 0,
+            initialPosition: Duration(seconds: initialProgress!),
+          );
+        });
+        return;
+      }
       setState(() {
         errorMessage = e.toString();
         isLoading = false;
@@ -174,16 +282,17 @@ class DetailRuleLoader {
     return '';
   }
 
-  (List<ClusteredEpisode>, List<Map<String, String>>, int) _buildClusteredEpisodes(List<RuleItem> items) {
+  (List<ClusteredEpisode>, List<Map<String, String>>, int) _buildClusteredEpisodes(
+    List<RuleItem> items, {
+    bool fallbackDirect = true,
+  }) {
     final enabled = AppSettings.instance.enableMultiLineAggregation;
     final clustered = EpisodeCluster.aggregateAndCollapseEpisodes(items, enabled: enabled);
     final eps = <Map<String, String>>[];
     int maxLines = 1;
 
     for (final c in clustered) {
-      if (c.lineCount > maxLines) {
-        maxLines = c.lineCount;
-      }
+      if (c.lineCount > maxLines) maxLines = c.lineCount;
       eps.add({
         'title': c.displayTitle,
         'url': c.toFusedPlaybackPayload(),
@@ -191,10 +300,7 @@ class DetailRuleLoader {
         'lineCount': c.lineCount.toString(),
         'backupSources': jsonEncode(
           c.sources.isNotEmpty
-              ? c.sources
-                  .where((s) => s.url.trim() != c.primaryUrl.trim())
-                  .map((s) => s.toJson())
-                  .toList()
+              ? c.sources.where((s) => s.url.trim() != c.primaryUrl.trim()).map((s) => s.toJson()).toList()
               : c.backupSources
                   .where((b) => (b.url ?? '').trim() != c.primaryUrl.trim())
                   .map((b) => {'name': b.title, 'url': b.url ?? ''})
@@ -203,17 +309,19 @@ class DetailRuleLoader {
       });
     }
 
-    final hasDirectMedia = rootItem.url != null &&
-        (rootItem.url!.contains('.m3u8') ||
-            rootItem.url!.contains('.mp4') ||
-            rootItem.url!.contains('#isVideo=true#') ||
-            rootItem.url!.startsWith('video://'));
-    if (eps.isEmpty && hasDirectMedia) {
-      final plainTitle = HikerRichText.getPlainText(rootItem.title).trim();
-      eps.add({
-        'title': plainTitle.isNotEmpty ? plainTitle : '立即播放',
-        'url': rootItem.url!,
-      });
+    if (fallbackDirect && eps.isEmpty) {
+      final hasDirectMedia = rootItem.url != null &&
+          (rootItem.url!.contains('.m3u8') ||
+              rootItem.url!.contains('.mp4') ||
+              rootItem.url!.contains('#isVideo=true#') ||
+              rootItem.url!.startsWith('video://'));
+      if (hasDirectMedia) {
+        final plainTitle = HikerRichText.getPlainText(rootItem.title).trim();
+        eps.add({
+          'title': plainTitle.isNotEmpty ? plainTitle : '立即播放',
+          'url': rootItem.url!,
+        });
+      }
     }
 
     return (clustered, eps, maxLines);
@@ -228,13 +336,7 @@ class DetailRuleLoader {
     }
 
     hasAutoPlayedFromHistory = true;
-    final targetEp = HikerRichText.getPlainText(autoPlayEpisodeTitle!).trim();
-    var matchIdx = eps.indexWhere(
-      (ep) => HikerRichText.getPlainText(ep['title'] ?? '').trim() == targetEp,
-    );
-    if (matchIdx < 0 && eps.length == 1) {
-      matchIdx = 0;
-    }
+    final matchIdx = findMatchingEpisodeIndex(eps, autoPlayEpisodeTitle!);
     if (matchIdx >= 0) {
       final matched = eps[matchIdx];
       final epUrl = matched['url'] ?? '';
@@ -245,6 +347,9 @@ class DetailRuleLoader {
             url: epUrl,
             title: '${rootItem.title} - ${matched['title'] ?? ''}',
             index: matchIdx,
+            initialPosition: initialProgress != null && initialProgress! > 3
+                ? Duration(seconds: initialProgress!)
+                : null,
           );
         });
       }

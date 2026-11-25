@@ -5,23 +5,25 @@ import '../../../core/engine/hiker_isolate_runner.dart';
 import '../../../core/engine/hiker_ui_actions.dart';
 import '../../../core/player/audio_service.dart';
 import '../../../core/player/models/audio_metadata_cleaner.dart';
+import '../../../core/player/video_pip_manager.dart';
 import '../../../core/router/hiker_action.dart';
 import '../../../core/router/hiker_action_parser.dart';
 import '../../../core/router/hiker_media_router.dart';
 import '../../../domain/models/rule.dart';
 import '../../../domain/models/rule_item.dart';
+import '../../components/hiker_item_context_menu.dart';
 import '../../components/hiker_rich_text.dart';
 import '../comic_reader_page.dart';
 import '../novel_reader_page.dart';
 import '../txt_reader_page.dart';
 
-/// 影视详情页多模态媒体播放与阅读导航分流路由器
-///
-/// 专职负责视频、音频、TXT、小说、漫画多模态路由导航与防重入压栈守卫。
+/// 影视详情页多模态媒体播放、阅读导航分流与长按上下文菜单路由器
 class DetailPlaybackRouter {
   final BuildContext Function() contextProvider;
+  final bool Function() isMounted;
   final HikerRule rule;
   final RuleItem rootItem;
+  final String rawTargetUrl;
   final String cleanTargetUrl;
   final List<RuleItem> Function() detailItemsProvider;
   final List<Map<String, String>> Function() episodesProvider;
@@ -33,14 +35,17 @@ class DetailPlaybackRouter {
   final void Function(VoidCallback fn) setState;
   final VoidCallback onRefreshDetail;
   final void Function(List<RuleItem> items) onUpdateDetailItems;
+  final void Function(List<HikerUiAction> actions)? onUiActions;
 
   bool isOpeningMedia = false;
   int? openingEpisodeIndex;
 
   DetailPlaybackRouter({
     required this.contextProvider,
+    required this.isMounted,
     required this.rule,
     required this.rootItem,
+    required this.rawTargetUrl,
     required this.cleanTargetUrl,
     required this.detailItemsProvider,
     required this.episodesProvider,
@@ -52,6 +57,7 @@ class DetailPlaybackRouter {
     required this.setState,
     required this.onRefreshDetail,
     required this.onUpdateDetailItems,
+    this.onUiActions,
   });
 
   BuildContext get context => contextProvider();
@@ -71,18 +77,48 @@ class DetailPlaybackRouter {
     );
   }
 
+  void showDetailItemMenu(RuleItem item) {
+    HikerItemContextMenu.show(
+      context: context,
+      item: item,
+      rule: rule,
+      onExecuteAction: (synthetic) => dispatchItemClick(synthetic),
+    );
+  }
+
+  void dispatchItemClick(RuleItem item) {
+    HikerActionDispatcher.dispatchClick(
+      context: context,
+      item: item,
+      rule: rule,
+      onVarChanged: (k, v) => AppDatabase.instance.putVar(k, v),
+      onRefresh: onRefreshDetail,
+      onUpdateItems: onUpdateDetailItems,
+      onUiAction: (action) {
+        if (onUiActions != null) {
+          onUiActions!([action]);
+        } else {
+          onUpdateDetailItems(HikerUiActions.applyActions(_detailItems, [action]));
+        }
+      },
+      onPlayVideo: (url, title) => navigateToMedia(url: url, title: title, resolvedVideo: true),
+      currentUrl: cleanTargetUrl,
+    );
+  }
+
   void navigateToMedia({
     required String url,
     required String title,
     int index = 0,
     bool resolvedVideo = false,
+    Duration? initialPosition,
   }) {
-    if (isOpeningMedia) return;
+    if (isOpeningMedia && !resolvedVideo) return;
     isOpeningMedia = true;
 
     final resolvedIndex = _resolveEpisodeIndex(url, title, index);
     openingEpisodeIndex = resolvedIndex;
-    setState(() {});
+    if (isMounted()) setState(() {});
 
     _scheduleLockTimeout();
 
@@ -93,8 +129,8 @@ class DetailPlaybackRouter {
     final navigation = resolvedVideo
         ? HikerNavigation(kind: HikerNavKind.video, url: url)
         : HikerActionParser.parseNavigation(url, preferAudio: isAudio);
-    final isEpisode = _episodes.any(
-        (episode) => episode['url'] == url || episode['primaryUrl'] == url);
+    final isEpisode = _episodes.any((ep) => ep['url'] == url || ep['primaryUrl'] == url) ||
+        _detailItems.any((it) => it.url == url && EpisodeCluster.isPlayableEpisode(it));
     final isDeferred = const {'lazyRule', 'lazy', 'webLazyRule'}
         .contains(HikerActionParser.parseScriptAction(url)?.marker);
     final playAsAudio = navigation.kind == HikerNavKind.audio ||
@@ -103,14 +139,15 @@ class DetailPlaybackRouter {
         !isAudio &&
         !isNovel &&
         !isComic &&
-        (navigation.kind == HikerNavKind.browser || isDeferred);
+        (navigation.kind == HikerNavKind.browser ||
+            isDeferred ||
+            navigation.kind == HikerNavKind.unknown);
     final isNovelItem = navigation.kind == HikerNavKind.novel ||
         (navigation.kind == HikerNavKind.unknown && isNovel && !playAsAudio);
     final isComicItem = navigation.kind == HikerNavKind.comic ||
         navigation.kind == HikerNavKind.pics ||
         (navigation.kind == HikerNavKind.unknown && isComic && !playAsAudio);
 
-    // 0. 指令与交互协议分流
     if (!playAsAudio &&
         !isVideoEpisode &&
         !isNovelItem &&
@@ -129,7 +166,6 @@ class DetailPlaybackRouter {
       return;
     }
 
-    // 1. Txt 文本阅读器
     if (navigation.kind == HikerNavKind.txt) {
       _unlock();
       final path = navigation.url;
@@ -146,7 +182,6 @@ class DetailPlaybackRouter {
       return;
     }
 
-    // 2. 小说阅读器
     if (isNovelItem) {
       _unlock();
       Navigator.of(context).push(
@@ -167,7 +202,6 @@ class DetailPlaybackRouter {
       return;
     }
 
-    // 3. 漫画阅读器
     if (isComicItem) {
       _unlock();
       Navigator.of(context).push(
@@ -188,23 +222,27 @@ class DetailPlaybackRouter {
       return;
     }
 
-    // 4. 音频流
     if (playAsAudio) {
       _unlock();
       final playlist = [
         for (var i = 0; i < _episodes.length; i++)
-          _audioTrack(
-            _episodes[i]['url'] ?? '',
-            _episodes[i]['title'] ?? '',
-            episodeIndex: i,
-          ),
+          _audioTrack(_episodes[i]['url'] ?? '', _episodes[i]['title'] ?? '', episodeIndex: i),
       ];
       final track = isEpisode ? playlist[resolvedIndex] : _audioTrack(url, title);
       HikerMediaRouter.openAudio(context, track, playlist: playlist);
       return;
     }
 
-    // 5. 视频播放器 (默认流媒体通道)
+    VideoPipSession? pipSessionToRestore;
+    if (VideoPipManager.instance.hasActivePip) {
+      final curSession = VideoPipManager.instance.session;
+      if (curSession != null &&
+          (curSession.detailUrl == cleanTargetUrl || curSession.detailUrl == rawTargetUrl) &&
+          curSession.currentEpIndex == resolvedIndex) {
+        pipSessionToRestore = VideoPipManager.instance.takeSession();
+      }
+    }
+
     Navigator.of(context).pushNamed(
       '/player',
       arguments: {
@@ -214,10 +252,11 @@ class DetailPlaybackRouter {
         'detailUrl': cleanTargetUrl,
         'episodes': _episodes,
         'initialEpisodeIndex': resolvedIndex,
+        if (initialPosition != null && initialPosition > Duration.zero)
+          'initialPosition': initialPosition,
+        if (pipSessionToRestore != null) 'restoredSession': pipSessionToRestore,
       },
-    ).then((_) {
-      _unlock();
-    });
+    ).then((_) => _unlock());
   }
 
   int _resolveEpisodeIndex(String url, String title, int defaultIndex) {
@@ -235,17 +274,19 @@ class DetailPlaybackRouter {
 
   void _scheduleLockTimeout() {
     Future.delayed(const Duration(seconds: 4), () {
-      if (isOpeningMedia) {
+      if (isMounted() && isOpeningMedia) {
         _unlock();
       }
     });
   }
 
   void _unlock() {
-    setState(() {
-      isOpeningMedia = false;
-      openingEpisodeIndex = null;
-    });
+    if (isMounted()) {
+      setState(() {
+        isOpeningMedia = false;
+        openingEpisodeIndex = null;
+      });
+    }
   }
 
   void _dispatchProtocolAction(String url, String title, int index) {
@@ -255,18 +296,13 @@ class DetailPlaybackRouter {
       rule: rule,
       onVarChanged: (k, v) => AppDatabase.instance.putVar(k, v),
       onRefresh: onRefreshDetail,
-      onBack: (refresh) {
-        if (refresh) {
-          onRefreshDetail();
-        } else if (context.mounted && Navigator.of(context).canPop()) {
-          Navigator.of(context).pop();
-        }
-      },
       onUpdateItems: onUpdateDetailItems,
       onUiAction: (action) {
-        final current = _detailItems;
-        final updated = HikerUiActions.applyActions(current, [action]);
-        onUpdateDetailItems(updated);
+        if (onUiActions != null) {
+          onUiActions!([action]);
+        } else {
+          onUpdateDetailItems(HikerUiActions.applyActions(_detailItems, [action]));
+        }
       },
       onPlayVideo: (playUrl, playTitle) =>
           navigateToMedia(url: playUrl, title: playTitle, index: index, resolvedVideo: true),
@@ -285,8 +321,7 @@ class DetailPlaybackRouter {
       for (var i = 0; i < _episodes.length; i++)
         {
           ..._episodes[i],
-          if (i < _clusteredEpisodes.length)
-            'extra': _clusteredEpisodes[i].primaryItem.extra,
+          if (i < _clusteredEpisodes.length) 'extra': _clusteredEpisodes[i].primaryItem.extra,
         },
     ];
   }

@@ -3,24 +3,34 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:sqflite/sqflite.dart';
 import '../../domain/models/rule.dart';
-import '../../domain/models/rule_source.dart';
+import '../engine/builtin_meta_templates.dart';
+import 'database_schema_migrator.dart';
 
-/// 视界小程序规则与订阅源数据访问对象 (RuleDao)
-/// 负责规则增删改查、内存缓存、分组管理、订阅源管理与 SWR 快照
+/// 视界小程序规则数据访问对象 (RuleDao)
+/// 负责规则增删改查、内存缓存、元模板自动注册、墓碑同步与分组管理
 class RuleDao {
   final Future<Database> Function() _getDb;
   final Future<void> Function(Database db) _ensureTableColumns;
   final Future<void> Function(String key, String value) _putVar;
   final Future<String?> Function(String key) _getVar;
+  final Future<String> Function()? _getDeviceId;
+  final Future<void> Function(String keyOrId)? _clearRuleCache;
+  final VoidCallback? _onUserDataChanged;
 
   RuleDao(
     this._getDb, {
     required Future<void> Function(Database db) ensureTableColumns,
     required Future<void> Function(String key, String value) putVar,
     required Future<String?> Function(String key) getVar,
+    Future<String> Function()? getDeviceId,
+    Future<void> Function(String keyOrId)? clearRuleCache,
+    VoidCallback? onUserDataChanged,
   })  : _ensureTableColumns = ensureTableColumns,
         _putVar = putVar,
-        _getVar = getVar;
+        _getVar = getVar,
+        _getDeviceId = getDeviceId,
+        _clearRuleCache = clearRuleCache,
+        _onUserDataChanged = onUserDataChanged;
 
   static final Map<String, HikerRule> _titleRuleCache = {};
 
@@ -36,6 +46,28 @@ class RuleDao {
     return raw.replaceFirstMapped(duplicateBlockPattern, (_) => 'return out;\n}');
   }
 
+  static bool _shouldRegisterMetaTemplate(HikerRule r) {
+    return r.pages != null &&
+        r.pages!.isNotEmpty &&
+        (r.title.contains('模板') || r.title.contains('聚阅') || r.group == '元模板' || r.type == 'tool');
+  }
+
+  Future<HikerRule> _normalizeAndCacheRule(Database db, HikerRule rule) async {
+    var r = rule;
+    if (r.pages != null && r.pages!.contains('marks.length')) {
+      final cleanedPages = _cleanDuplicateHsCode(r.pages!);
+      if (cleanedPages != r.pages) {
+        r = r.copyWith(pages: cleanedPages);
+        unawaited(db.update('hk_rules', {'pages': cleanedPages}, where: 'id = ?', whereArgs: [r.id]));
+      }
+    }
+    _titleRuleCache[r.title] = r;
+    if (_shouldRegisterMetaTemplate(r)) {
+      BuiltinMetaTemplateRegistry.instance.registerTemplate(r);
+    }
+    return r;
+  }
+
   // ==========================================
   // --- 1. 规则 CRUD ---
   // ==========================================
@@ -45,64 +77,53 @@ class RuleDao {
     final result = await db.query('hk_rules', orderBy: 'create_time DESC');
     final list = <HikerRule>[];
     for (final json in result) {
-      var r = HikerRule.fromMap(json);
-      if (r.pages != null && r.pages!.contains('marks.length')) {
-        final cleanedPages = _cleanDuplicateHsCode(r.pages!);
-        if (cleanedPages != r.pages) {
-          r = r.copyWith(pages: cleanedPages);
-          unawaited(db.update(
-            'hk_rules',
-            {'pages': cleanedPages},
-            where: 'id = ?',
-            whereArgs: [r.id],
-          ));
-        }
-      }
-      _titleRuleCache[r.title] = r;
-      list.add(r);
+      list.add(await _normalizeAndCacheRule(db, HikerRule.fromMap(json)));
     }
     return list;
   }
 
   Future<HikerRule?> getRuleByTitle(String title) async {
     final db = await _getDb();
-    final maps = await db.query(
-      'hk_rules',
-      where: 'title = ?',
-      whereArgs: [title],
-    );
+    final maps = await db.query('hk_rules', where: 'title = ?', whereArgs: [title]);
     if (maps.isNotEmpty) {
-      var rule = HikerRule.fromMap(maps.first);
-      if (rule.pages != null && rule.pages!.contains('marks.length')) {
-        final cleanedPages = _cleanDuplicateHsCode(rule.pages!);
-        if (cleanedPages != rule.pages) {
-          rule = rule.copyWith(pages: cleanedPages);
-          unawaited(db.update(
-            'hk_rules',
-            {'pages': cleanedPages},
-            where: 'id = ?',
-            whereArgs: [rule.id],
-          ));
-        }
-      }
-      _titleRuleCache[title] = rule;
-      return rule;
+      return _normalizeAndCacheRule(db, HikerRule.fromMap(maps.first));
     }
     _titleRuleCache.remove(title);
     return null;
   }
 
+  Future<HikerRule?> getRuleById(String id) async {
+    final db = await _getDb();
+    final maps = await db.query('hk_rules', where: 'id = ?', whereArgs: [id], limit: 1);
+    return maps.isNotEmpty ? HikerRule.fromMap(maps.first) : null;
+  }
+
   Future<int> insertOrUpdateRule(HikerRule rule) async {
     _titleRuleCache[rule.title] = rule;
+    if (_shouldRegisterMetaTemplate(rule)) {
+      BuiltinMetaTemplateRegistry.instance.registerTemplate(rule);
+    }
+    final clearRuleCache = _clearRuleCache;
+    if (clearRuleCache != null) {
+      unawaited(clearRuleCache(rule.id));
+      unawaited(clearRuleCache(rule.title));
+    }
     final db = await _getDb();
-    await _ensureTableColumns(db);
+    if (DatabaseSchemaMigrator.cachedRuleColumns == null ||
+        DatabaseSchemaMigrator.cachedRuleColumns!.isEmpty) {
+      await _ensureTableColumns(db);
+    }
 
     final map = rule.toMap();
     map['create_time'] = DateTime.now().millisecondsSinceEpoch;
 
-    final columns = await db.rawQuery('PRAGMA table_info(hk_rules)');
-    final colNames =
-        columns.map((c) => c['name']?.toString()).whereType<String>().toSet();
+    final colNames = DatabaseSchemaMigrator.cachedRuleColumns ??
+        (await db.rawQuery('PRAGMA table_info(hk_rules)'))
+            .map((c) => c['name']?.toString())
+            .whereType<String>()
+            .toSet();
+    DatabaseSchemaMigrator.cachedRuleColumns = colNames;
+
     final cleanMap = <String, dynamic>{};
     for (final col in colNames) {
       if (map.containsKey(col)) {
@@ -119,25 +140,16 @@ class RuleDao {
     }
 
     try {
-      return await db.insert(
-        'hk_rules',
-        cleanMap,
-        conflictAlgorithm: ConflictAlgorithm.replace,
-      );
+      return await db.insert('hk_rules', cleanMap, conflictAlgorithm: ConflictAlgorithm.replace);
     } catch (e) {
-      final errStr = e.toString();
-      final match = RegExp(r'table hk_rules has no column named (\w+)')
-          .firstMatch(errStr);
+      final match = RegExp(r'table hk_rules has no column named (\w+)').firstMatch(e.toString());
       if (match != null) {
-        final missingCol = match.group(1);
+        final missingCol = match.group(1)!;
         try {
           await db.execute('ALTER TABLE hk_rules ADD COLUMN "$missingCol" TEXT');
-          cleanMap[missingCol!] = map[missingCol];
-          return await db.insert(
-            'hk_rules',
-            cleanMap,
-            conflictAlgorithm: ConflictAlgorithm.replace,
-          );
+          DatabaseSchemaMigrator.cachedRuleColumns?.add(missingCol);
+          cleanMap[missingCol] = map[missingCol];
+          return await db.insert('hk_rules', cleanMap, conflictAlgorithm: ConflictAlgorithm.replace);
         } catch (_) {}
       }
       rethrow;
@@ -145,13 +157,108 @@ class RuleDao {
   }
 
   Future<int> deleteRule(String id) async {
-    _titleRuleCache.removeWhere((_, r) => r.id == id);
+    _titleRuleCache.removeWhere((_, r) => r.id == id || r.title == id);
+    final getDeviceId = _getDeviceId;
+    final devId = getDeviceId != null ? await getDeviceId() : '';
     final db = await _getDb();
-    return await db.delete(
-      'hk_rules',
-      where: 'id = ?',
-      whereArgs: [id],
-    );
+
+    String title = '';
+    String actualId = id;
+    try {
+      final existing = await db.query(
+        'hk_rules',
+        columns: ['id', 'title'],
+        where: 'id = ? OR title = ?',
+        whereArgs: [id, id],
+        limit: 1,
+      );
+      if (existing.isNotEmpty) {
+        actualId = existing.first['id']?.toString() ?? id;
+        title = existing.first['title']?.toString() ?? '';
+      }
+    } catch (_) {}
+
+    int count = await db.delete('hk_rules', where: 'id = ?', whereArgs: [actualId]);
+    if (count == 0 && title.isNotEmpty) {
+      count = await db.delete('hk_rules', where: 'title = ?', whereArgs: [title]);
+    }
+    if (count > 0) {
+      await _insertRuleTombstone(db, actualId, title, devId);
+      final clearRuleCache = _clearRuleCache;
+      if (clearRuleCache != null) {
+        unawaited(clearRuleCache(actualId));
+        if (title.isNotEmpty) unawaited(clearRuleCache(title));
+      }
+      _onUserDataChanged?.call();
+    }
+    return count;
+  }
+
+  /// 批量删除小程序规则 (单条 SQL 高效批处理并记录多端同步墓碑)
+  Future<int> deleteRules(Iterable<String> ids) async {
+    final idList = ids.where((id) => id.trim().isNotEmpty).toList();
+    if (idList.isEmpty) return 0;
+
+    _titleRuleCache.removeWhere((_, r) => idList.contains(r.id) || idList.contains(r.title));
+    final getDeviceId = _getDeviceId;
+    final devId = getDeviceId != null ? await getDeviceId() : '';
+    final db = await _getDb();
+
+    int count = 0;
+    await db.transaction((txn) async {
+      final placeholders = List.filled(idList.length, '?').join(',');
+      final existing = await txn.query(
+        'hk_rules',
+        columns: ['id', 'title'],
+        where: 'id IN ($placeholders) OR title IN ($placeholders)',
+        whereArgs: [...idList, ...idList],
+      );
+
+      count = await txn.delete(
+        'hk_rules',
+        where: 'id IN ($placeholders) OR title IN ($placeholders)',
+        whereArgs: [...idList, ...idList],
+      );
+
+      if (count > 0) {
+        for (final row in existing) {
+          await _insertRuleTombstone(
+            txn,
+            row['id']?.toString() ?? '',
+            row['title']?.toString() ?? '',
+            devId,
+          );
+        }
+      }
+    });
+
+    if (count > 0) {
+      _onUserDataChanged?.call();
+    }
+    return count;
+  }
+
+  Future<void> _insertRuleTombstone(
+    DatabaseExecutor exec,
+    String entityId,
+    String title,
+    String devId,
+  ) async {
+    final now = DateTime.now().millisecondsSinceEpoch;
+    try {
+      await exec.insert(
+        'hk_sync_tombstones',
+        {
+          'id': 'hk_rules_${entityId}_$now',
+          'table_name': 'hk_rules',
+          'entity_id': entityId,
+          'entity_title': title,
+          'deleted_at': now,
+          'device_id': devId,
+        },
+        conflictAlgorithm: ConflictAlgorithm.replace,
+      );
+    } catch (_) {}
   }
 
   Future<void> setActiveRuleId(String ruleId) async {
@@ -182,7 +289,10 @@ class RuleDao {
   Future<int> updateRuleGroup(String ruleId, String newGroup) async {
     final cleanGroup = newGroup.trim().isEmpty ? '默认' : newGroup.trim();
     final db = await _getDb();
-    await _ensureTableColumns(db);
+    if (DatabaseSchemaMigrator.cachedRuleColumns == null ||
+        DatabaseSchemaMigrator.cachedRuleColumns!.isEmpty) {
+      await _ensureTableColumns(db);
+    }
     final count = await db.update(
       'hk_rules',
       {'rule_group': cleanGroup},
@@ -208,8 +318,7 @@ class RuleDao {
       if (decoded is List) {
         return decoded
             .map((e) => e.toString().trim())
-            .where((e) =>
-                e.isNotEmpty && !builtinStandardGroups.contains(e) && e != '全部')
+            .where((e) => e.isNotEmpty && !builtinStandardGroups.contains(e) && e != '全部')
             .toList();
       }
     } catch (_) {}
@@ -230,26 +339,28 @@ class RuleDao {
     return false;
   }
 
-  Future<bool> deleteCustomRuleGroup(String groupName) async {
+  Future<bool> deleteCustomRuleGroup(String groupName, {bool deleteRules = false}) async {
     final name = groupName.trim();
     if (builtinStandardGroups.contains(name) || name == '全部') {
       return false;
     }
     final db = await _getDb();
-    await db.update(
-      'hk_rules',
-      {'rule_group': '默认'},
-      where: 'rule_group = ?',
-      whereArgs: [name],
-    );
-    for (final entry in _titleRuleCache.entries) {
-      if (entry.value.group == name) {
-        _titleRuleCache[entry.key] = entry.value.copyWith(group: '默认');
+    if (deleteRules) {
+      final rulesInGroup = await db.query('hk_rules', columns: ['id'], where: 'rule_group = ?', whereArgs: [name]);
+      final ids = rulesInGroup.map((r) => r['id'].toString()).toList();
+      if (ids.isNotEmpty) {
+        await this.deleteRules(ids);
+      }
+    } else {
+      await db.update('hk_rules', {'rule_group': '默认'}, where: 'rule_group = ?', whereArgs: [name]);
+      for (final entry in _titleRuleCache.entries) {
+        if (entry.value.group == name) {
+          _titleRuleCache[entry.key] = entry.value.copyWith(group: '默认');
+        }
       }
     }
     final current = await getCustomRuleGroups();
-    final removed = current.remove(name);
-    if (removed) {
+    if (current.remove(name)) {
       await _putVar(_customGroupsStorageKey, jsonEncode(current));
     }
     return true;
@@ -258,13 +369,10 @@ class RuleDao {
   Future<List<String>> getAllRuleGroups() async {
     final db = await _getDb();
     final Set<String> groupSet = {...builtinStandardGroups};
-
-    final customGroups = await getCustomRuleGroups();
-    groupSet.addAll(customGroups);
+    groupSet.addAll(await getCustomRuleGroups());
 
     try {
-      final rows =
-          await db.rawQuery('SELECT DISTINCT rule_group FROM hk_rules');
+      final rows = await db.rawQuery('SELECT DISTINCT rule_group FROM hk_rules');
       for (final r in rows) {
         final g = r['rule_group']?.toString().trim();
         if (g != null && g.isNotEmpty && g != '全部') {
@@ -284,209 +392,6 @@ class RuleDao {
     final others = groupSet.toList()..sort();
     ordered.addAll(others);
     ordered.add('默认');
-
     return ordered;
-  }
-
-  // ==========================================
-  // --- 3. 规则 SWR 零秒首帧高速缓存 ---
-  // ==========================================
-
-  Future<void> saveRuleCache(
-    String cacheKey,
-    String ruleTitle,
-    String itemsJson, {
-    String? fingerprint,
-  }) async {
-    final values = <String, dynamic>{
-      'cache_key': cacheKey,
-      'rule_title': ruleTitle,
-      'items_json': itemsJson,
-      'updated_at': DateTime.now().millisecondsSinceEpoch,
-      'fingerprint': fingerprint ?? '',
-    };
-    try {
-      final db = await _getDb();
-      await db.insert(
-        'hk_rule_cache',
-        values,
-        conflictAlgorithm: ConflictAlgorithm.replace,
-      );
-    } catch (_) {
-      try {
-        final db = await _getDb();
-        await db.execute('''
-          CREATE TABLE IF NOT EXISTS hk_rule_cache (
-            cache_key TEXT PRIMARY KEY,
-            rule_title TEXT NOT NULL,
-            items_json TEXT NOT NULL,
-            updated_at INTEGER NOT NULL,
-            fingerprint TEXT
-          )
-        ''');
-        try {
-          await db.execute('ALTER TABLE hk_rule_cache ADD COLUMN fingerprint TEXT;');
-        } catch (_) {}
-        await db.insert(
-          'hk_rule_cache',
-          values,
-          conflictAlgorithm: ConflictAlgorithm.replace,
-        );
-      } catch (_) {}
-    }
-  }
-
-  Future<Map<String, dynamic>?> getRuleCache(
-    String cacheKey, {
-    String? expectedFingerprint,
-    Duration maxAge = const Duration(hours: 4),
-  }) async {
-    final db = await _getDb();
-    final res = await db.query(
-      'hk_rule_cache',
-      where: 'cache_key = ?',
-      whereArgs: [cacheKey],
-      limit: 1,
-    );
-    if (res.isEmpty) return null;
-    final record = res.first;
-    final updatedAt = record['updated_at'] as int? ?? 0;
-    final age = DateTime.now().millisecondsSinceEpoch - updatedAt;
-
-    if (age > maxAge.inMilliseconds) {
-      unawaited(clearRuleCache(cacheKey));
-      return null;
-    }
-
-    if (expectedFingerprint != null && expectedFingerprint.isNotEmpty) {
-      final cachedFp = record['fingerprint']?.toString();
-      if (cachedFp != null && cachedFp.isNotEmpty && cachedFp != expectedFingerprint) {
-        unawaited(clearRuleCache(cacheKey));
-        return null;
-      }
-    }
-
-    return record;
-  }
-
-  Future<void> clearRuleCache(String keyOrTitleOrRuleId) async {
-    final db = await _getDb();
-    await db.delete(
-      'hk_rule_cache',
-      where: 'cache_key = ? OR rule_title = ? OR cache_key LIKE ?',
-      whereArgs: [keyOrTitleOrRuleId, keyOrTitleOrRuleId, '$keyOrTitleOrRuleId%'],
-    );
-  }
-
-  // ==========================================
-  // --- 4. 规则订阅源 / 仓库多源持久化管理 ---
-  // ==========================================
-
-  Future<List<RuleSource>> getRuleSources() async {
-    try {
-      final db = await _getDb();
-      final List<Map<String, dynamic>> maps = await db.query(
-        'hk_rule_sources',
-        orderBy: 'is_active DESC, created_at DESC',
-      );
-      return maps.map((m) => RuleSource.fromMap(m)).toList();
-    } catch (e) {
-      debugPrint('[RuleDao] getRuleSources query error (auto-healing): $e');
-      try {
-        final db = await _getDb();
-        await db.execute('''
-          CREATE TABLE IF NOT EXISTS hk_rule_sources (
-            id TEXT PRIMARY KEY,
-            name TEXT NOT NULL,
-            url TEXT NOT NULL,
-            description TEXT,
-            is_active INTEGER DEFAULT 0,
-            created_at INTEGER
-          )
-        ''');
-        final List<Map<String, dynamic>> maps = await db.query(
-          'hk_rule_sources',
-          orderBy: 'is_active DESC, created_at DESC',
-        );
-        return maps.map((m) => RuleSource.fromMap(m)).toList();
-      } catch (_) {
-        return [];
-      }
-    }
-  }
-
-  Future<RuleSource?> getActiveRuleSource() async {
-    try {
-      final db = await _getDb();
-      final List<Map<String, dynamic>> maps = await db.query(
-        'hk_rule_sources',
-        where: 'is_active = 1',
-        limit: 1,
-      );
-      if (maps.isNotEmpty) {
-        return RuleSource.fromMap(maps.first);
-      }
-      return null;
-    } catch (e) {
-      debugPrint('[RuleDao] getActiveRuleSource query error: $e');
-      return null;
-    }
-  }
-
-  Future<void> addRuleSource(RuleSource source) async {
-    final db = await _getDb();
-    await db.transaction((txn) async {
-      if (source.isActive) {
-        await txn.update('hk_rule_sources', {'is_active': 0});
-      }
-      await txn.insert(
-        'hk_rule_sources',
-        source.toMap(),
-        conflictAlgorithm: ConflictAlgorithm.replace,
-      );
-    });
-  }
-
-  Future<void> updateRuleSource(RuleSource source) async {
-    final db = await _getDb();
-    await db.transaction((txn) async {
-      if (source.isActive) {
-        await txn.update(
-          'hk_rule_sources',
-          {'is_active': 0},
-          where: 'id != ?',
-          whereArgs: [source.id],
-        );
-      }
-      await txn.update(
-        'hk_rule_sources',
-        source.toMap(),
-        where: 'id = ?',
-        whereArgs: [source.id],
-      );
-    });
-  }
-
-  Future<void> deleteRuleSource(String id) async {
-    final db = await _getDb();
-    await db.delete('hk_rule_sources', where: 'id = ?', whereArgs: [id]);
-  }
-
-  Future<void> setActiveRuleSource(String id) async {
-    final db = await _getDb();
-    await db.transaction((txn) async {
-      await txn.update('hk_rule_sources', {'is_active': 0});
-      await txn.update(
-        'hk_rule_sources',
-        {'is_active': 1},
-        where: 'id = ?',
-        whereArgs: [id],
-      );
-    });
-  }
-
-  Future<void> clearAllRuleSources() async {
-    final db = await _getDb();
-    await db.delete('hk_rule_sources');
   }
 }

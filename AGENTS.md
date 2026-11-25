@@ -17,19 +17,19 @@
 > 2. **违规判定与执行阻断**：严禁“边写边想”或“先写代码后补文档”。任何未建立对应 OpenSpec 规范文档就擅自编写代码的行为，**一律定性为严重违规开发**（Code Without Spec Is Strict Violation）。AI Agent 或开发者一旦发现缺少对应 OpenSpec 规范，**必须立即终止编码行为**，先创建并校验规范后方可继续。
 > 3. **门禁校验硬约束**：编写代码前后必须执行 `openspec validate --specs`，确保 100% 校验通过无报错，未通过校验的契约不得用于指导编码。
 
-### 0.2 铁律二：极简代码行数与高内聚设计红线 (Minimal Code Footprint & Extreme Conciseness)
+### 0.2 铁律二：极简代码行数与防巨石文件硬性治理红线 (Minimal Code Footprint & Anti-Monolith Ratchet)
 
 > [!TIP]
 > **行数极简主义 (Code Minimalism) —— 少写一行代码，少一分缺陷风险！**
-> 1. **行数硬性阈值约束**：
->    - **单个函数 / 方法**：原则上严格控制在 **30 ~ 50 行** 以内。凡超过 50 行的方法必须按单一职责拆分（抽取纯函数、拆解私有辅助子方法或提炼状态逻辑）。
->    - **单个类 / 组件 / 页面文件**：原则上严格控制在 **200 ~ 300 行** 以内。绝对禁止千行“上帝类 (God Class)”或巨石组件（Monolithic Widget）；Widget 超过 300 行必须拆解原子子组件或抽取 Controller / ViewModel。
-> 2. **消除样板代码与降维表达**：
->    - 深度利用 Dart 3 现代化语法特性（Records, Patterns, Switch 表达式, Extension Methods, 级联操作符 `..`），用精炼语法替代传统样板代码。
->    - 坚决消除过度工程与无效包装：禁止为了设计模式而编写无业务价值的胶水透传代码。
-> 3. **坚持 DRY 与复用现有资产**：
->    - 严禁 Copy-Paste 重复逻辑或重复造轮子。
->    - 严禁提交被注释掉的无用废弃代码、未使用的包导入与开发调试残留，保持客户端代码库极致纯净。
+> 1. **分级行数阈值与硬阻断红线**：
+>    - **单个函数 / 方法**：原则上控制在 **30 ~ 50 行** 以内，超过 50 行必须拆分为单一职责的纯函数或私有子方法。
+>    - **新建 Dart 源码文件**：理想上限 **200 ~ 300 行**；**硬阻断红线 `500` 行**（`deepcloud-client/lib/` 纳入主仓 `npm run check:file-size` 与 CI 门禁监控，禁止新增或回弹 > 500 行的非生成文件）。
+> 2. **标准拆解范式与排除边界**：
+>    - **Database / 存储层**：`AppDatabase` 仅保留并发调度（`runWithDb`）、自愈与 DAO 门面，Schema 迁移与各领域 CRUD 必须独立拆分为专用 DAO / Migrator 文件。
+>    - **Pages / 复杂页面**：顶层页面（`*_page.dart`）保持在 ≤ 450 行作为状态声明与装配骨架；交互、网络/流协调与弹层按同目录子 Widget/Controller 或 `part` 切片拆解。
+>    - **排除文件**：`*.g.dart`、`*.freezed.dart`、`*.mocks.dart`、测试文件 `*_test.dart` 及 `assets/shims/*.bundle.js` 由工具链生成，禁止手动拆分。
+> 3. **消除样板代码与 DRY**：
+>    - 深度利用 Dart 3 现代化语法特性（Records, Patterns, Switch 表达式, Extension Methods, 级联操作符 `..`），禁止无业务价值的胶水透传、Copy-Paste 重复逻辑与废弃注释残留。
 
 ---
 

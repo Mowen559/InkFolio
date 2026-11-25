@@ -1,14 +1,9 @@
 import 'package:flutter/material.dart';
+import '../../../core/browser/hiker_browser_service.dart';
 import '../../../domain/models/rule.dart';
 import '../../../domain/models/rule_item.dart';
-import '../../../core/browser/hiker_browser_service.dart';
 
 /// 安全风控过盾与人机验证智能横幅 (HomeShieldBanner)
-///
-/// 专职负责：
-/// 1. 启发式检测当前条目列表是否命中安全反爬风控/验证盾；
-/// 2. 提取验证 URL 并唤起安全沙箱 WebView；
-/// 3. 过盾成功后自动触发规则无损刷新。
 class HomeShieldBanner extends StatelessWidget {
   final List<RuleItem> items;
   final HikerRule? currentRule;
@@ -23,31 +18,41 @@ class HomeShieldBanner extends StatelessWidget {
     required this.onVerified,
   });
 
+  static final RegExp _shieldRegex = RegExp(
+    r'(?:Cookie失效|安全验证|重新验证|首次使用.*验证|拖动滑块|人机验证)',
+    caseSensitive: false,
+  );
+
+  static bool _isShieldTitle(RuleItem it) {
+    if (it.title.contains('已开启') || it.title.contains('已关闭') || it.title.contains('开关')) {
+      return false;
+    }
+    return _shieldRegex.hasMatch(it.title);
+  }
+
   /// 判断当前条目集合是否需要展示过盾横幅
-  static bool shouldShow(List<RuleItem> items) {
+  static bool shouldShow(List<RuleItem> items, {HikerRule? currentRule}) {
     if (items.isEmpty) return false;
+    if (currentRule?.type == 'tool' ||
+        currentRule?.group == '元模板' ||
+        currentRule?.title.contains('模板') == true) {
+      return false;
+    }
     final hasMediaCards = items.any((it) =>
         it.colType.name.startsWith('movie') ||
         it.colType.name.startsWith('card') ||
         it.colType.name.startsWith('pic'));
     if (hasMediaCards) return false;
 
-    final shieldRegex = RegExp(
-      r'(?:盾|Cookie失效|安全验证|重新验证|首次使用.*验证|拖动滑块|人机验证)',
-      caseSensitive: false,
-    );
-    return items.any((it) => shieldRegex.hasMatch(it.title));
+    return items.any(_isShieldTitle);
   }
 
   @override
   Widget build(BuildContext context) {
-    if (!shouldShow(items)) return const SizedBox.shrink();
+    if (!shouldShow(items, currentRule: currentRule)) return const SizedBox.shrink();
 
-    final shieldRegex = RegExp(
-      r'(?:盾|Cookie失效|安全验证|重新验证|首次使用.*验证|拖动滑块|人机验证)',
-      caseSensitive: false,
-    );
-    final matchIdx = items.indexWhere((it) => shieldRegex.hasMatch(it.title));
+    final matchIdx = items.indexWhere(_isShieldTitle);
+    if (matchIdx < 0) return const SizedBox.shrink();
     final shieldItem = items[matchIdx];
 
     final theme = Theme.of(context);
@@ -104,28 +109,27 @@ class HomeShieldBanner extends StatelessWidget {
             icon: const Icon(Icons.verified_user_rounded, size: 14),
             label: const Text('过盾验证', style: TextStyle(fontSize: 11.5)),
             onPressed: () {
-              if (currentRule != null) {
-                String targetUrl = shieldItem.extra['captchaUrl']?.toString() ??
-                    detectedCaptchaUrl ??
-                    '';
-                if (targetUrl.isEmpty) {
-                  if (currentRule!.url.startsWith('http')) {
-                    targetUrl = currentRule!.url;
-                  } else {
-                    final reg = RegExp(r'https?://[^\s/$.?#].[^\s]*');
-                    final match = reg.firstMatch(currentRule!.sourceJson ?? '') ??
-                        reg.firstMatch(currentRule!.classUrl ?? '') ??
-                        reg.firstMatch(currentRule!.findRule ?? '');
-                    if (match != null) targetUrl = match.group(0)!;
-                  }
+              final rule = currentRule;
+              if (rule == null) return;
+              String targetUrl = shieldItem.extra['captchaUrl']?.toString() ?? detectedCaptchaUrl ?? '';
+              if (targetUrl.isEmpty) {
+                if (rule.url.startsWith('http')) {
+                  targetUrl = rule.url;
+                } else {
+                  final reg = RegExp(r'https?://[^\s/$.?#].[^\s]*');
+                  final match = reg.firstMatch(rule.sourceJson ?? '') ??
+                      reg.firstMatch(rule.classUrl ?? '') ??
+                      reg.firstMatch(rule.findRule ?? '');
+                  if (match != null) targetUrl = match.group(0)!;
                 }
-                HikerBrowserService.instance.openCaptchaModal(
-                  context,
-                  url: targetUrl,
-                  ruleTitle: currentRule!.title,
-                  onVerified: onVerified,
-                );
               }
+              HikerBrowserService.instance.openCaptchaModal(
+                context,
+                url: targetUrl,
+                ruleTitle: rule.title,
+                ua: rule.ua,
+                onVerified: onVerified,
+              );
             },
           ),
         ],
