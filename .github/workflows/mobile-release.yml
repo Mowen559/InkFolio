@@ -56,6 +56,14 @@ jobs:
       - name: Install Dependencies
         run: flutter pub get
 
+      - name: Prepare serious_python Android Site-Packages Dir
+        shell: bash
+        run: |
+          mkdir -p "${GITHUB_WORKSPACE}/.ci-python-site-packages/armeabi-v7a" \
+                   "${GITHUB_WORKSPACE}/.ci-python-site-packages/arm64-v8a" \
+                   "${GITHUB_WORKSPACE}/.ci-python-site-packages/x86_64"
+          echo "SERIOUS_PYTHON_SITE_PACKAGES=${GITHUB_WORKSPACE}/.ci-python-site-packages" >> "$GITHUB_ENV"
+
       - name: Build Split ABI APKs (Release)
         run: flutter build apk --split-per-abi --target-platform android-arm,android-arm64 --release
 
@@ -99,7 +107,12 @@ jobs:
           cache: true
 
       - name: Install Dependencies
+        env:
+          SERIOUS_PYTHON_SITE_PACKAGES: ${{ github.workspace }}/.ci-python-site-packages
         run: |
+          mkdir -p "${SERIOUS_PYTHON_SITE_PACKAGES}/iphoneos.arm64" \
+                   "${SERIOUS_PYTHON_SITE_PACKAGES}/iphonesimulator.arm64" \
+                   "${SERIOUS_PYTHON_SITE_PACKAGES}/iphonesimulator.x86_64"
           flutter pub get
           flutter build ios --config-only --no-codesign
           cd ios && pod install && cd ..
