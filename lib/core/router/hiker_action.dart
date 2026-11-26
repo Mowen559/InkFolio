@@ -248,6 +248,7 @@ class HikerActionDispatcher {
       onForwardSubpage: onForwardSubpage,
       onForwardDetail: onForwardDetail,
       onSwitchRule: onSwitchRule,
+      onBack: onBack,
       currentUrl: currentUrl,
       currentHtml: currentHtml,
     );

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../../../core/database/app_database.dart';
+import '../../../core/device/device_profile.dart';
 import '../../../core/engine/episode_cluster.dart';
 import '../../../core/engine/hiker_isolate_runner.dart';
 import '../../../core/engine/hiker_ui_actions.dart';
@@ -15,6 +16,7 @@ import '../../components/hiker_item_context_menu.dart';
 import '../../components/hiker_rich_text.dart';
 import '../comic_reader_page.dart';
 import '../novel_reader_page.dart';
+import '../player/inline_player_bridge.dart';
 import '../txt_reader_page.dart';
 
 /// 影视详情页多模态媒体播放、阅读导航分流与长按上下文菜单路由器
@@ -37,6 +39,7 @@ class DetailPlaybackRouter {
   final VoidCallback onRefreshDetail;
   final void Function(List<RuleItem> items) onUpdateDetailItems;
   final void Function(List<HikerUiAction> actions)? onUiActions;
+  final void Function(InlinePlaybackRequest request)? onInlinePlayVideo;
 
   bool isOpeningMedia = false;
   int? openingEpisodeIndex;
@@ -60,6 +63,7 @@ class DetailPlaybackRouter {
     required this.onRefreshDetail,
     required this.onUpdateDetailItems,
     this.onUiActions,
+    this.onInlinePlayVideo,
   });
 
   BuildContext get context => contextProvider();
@@ -261,17 +265,45 @@ class DetailPlaybackRouter {
       if (rootItem.desc != null && rootItem.desc!.trim().isNotEmpty) '__desc': rootItem.desc!.trim(),
     };
 
+    final resolvedDetailUrl = rawTargetUrl.trim().isNotEmpty ? rawTargetUrl : cleanTargetUrl;
+    final effectiveVideoUrl = navigation.kind == HikerNavKind.video ? navigation.url : url;
+    final effectiveSourceUrl = (isEpisode && resolvedIndex < _episodes.length)
+        ? (_episodes[resolvedIndex]['url'] ?? url)
+        : url;
+
+    if (onInlinePlayVideo != null && !DeviceProfile.isTv(context)) {
+      _unlock();
+      onInlinePlayVideo!(
+        InlinePlaybackRequest(
+          sessionKey: resolvedDetailUrl.isNotEmpty ? resolvedDetailUrl : cleanTargetUrl,
+          videoUrl: effectiveVideoUrl,
+          sourceUrl: effectiveSourceUrl,
+          title: effectivePlayerTitle,
+          seriesTitle: cleanRootTitle.isNotEmpty ? cleanRootTitle : null,
+          ruleTitle: rule.title,
+          detailUrl: resolvedDetailUrl,
+          detailInlineRule: (effectiveInlineRule != null && effectiveInlineRule!.trim().isNotEmpty)
+              ? effectiveInlineRule!.trim()
+              : null,
+          detailExtra: mergedDetailExtra.isNotEmpty ? mergedDetailExtra : null,
+          episodes: _episodes,
+          initialEpisodeIndex: resolvedIndex,
+          initialPosition: (initialPosition != null && initialPosition > Duration.zero) ? initialPosition : null,
+          restoredSession: pipSessionToRestore,
+        ),
+      );
+      return;
+    }
+
     Navigator.of(context).pushNamed(
       '/player',
       arguments: {
-        'videoUrl': navigation.kind == HikerNavKind.video ? navigation.url : url,
-        'sourceUrl': (isEpisode && resolvedIndex < _episodes.length)
-            ? (_episodes[resolvedIndex]['url'] ?? url)
-            : url,
+        'videoUrl': effectiveVideoUrl,
+        'sourceUrl': effectiveSourceUrl,
         'title': effectivePlayerTitle,
         if (cleanRootTitle.isNotEmpty) 'seriesTitle': cleanRootTitle,
         'ruleTitle': rule.title,
-        'detailUrl': rawTargetUrl.trim().isNotEmpty ? rawTargetUrl : cleanTargetUrl,
+        'detailUrl': resolvedDetailUrl,
         if (effectiveInlineRule != null && effectiveInlineRule!.trim().isNotEmpty)
           'detailInlineRule': effectiveInlineRule!.trim(),
         if (mergedDetailExtra.isNotEmpty) 'detailExtra': mergedDetailExtra,

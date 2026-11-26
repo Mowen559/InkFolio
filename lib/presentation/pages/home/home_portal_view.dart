@@ -262,11 +262,9 @@ class HomePortalView extends StatelessWidget {
       context,
       message: _loadingMessageFor(currentFrame),
     );
-    final isImmersiveSubpage = canPopStack && (
-      (currentFrame?.targetUrl ?? '').contains('#immersiveTheme#') ||
-      (currentFrame?.subpagePath ?? '').toLowerCase().contains('player')
-    );
-    if (canPopStack && !isImmersiveSubpage) {
+    final isPlayerSubpage = canPopStack &&
+        (currentFrame?.subpagePath ?? '').toLowerCase().contains('player');
+    if (canPopStack && !isPlayerSubpage) {
       return Column(
         children: [
           HomeNavigationStack(
@@ -295,11 +293,9 @@ class HomePortalView extends StatelessWidget {
       onRetry: onRetry,
       onSwitchRule: onSwitchRule,
     );
-    final isImmersiveSubpage = canPopStack && (
-      (currentFrame?.targetUrl ?? '').contains('#immersiveTheme#') ||
-      (currentFrame?.subpagePath ?? '').toLowerCase().contains('player')
-    );
-    if (canPopStack && !isImmersiveSubpage) {
+    final isPlayerSubpage = canPopStack &&
+        (currentFrame?.subpagePath ?? '').toLowerCase().contains('player');
+    if (canPopStack && !isPlayerSubpage) {
       return Column(
         children: [
           HomeNavigationStack(

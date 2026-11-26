@@ -20,6 +20,7 @@ import '../components/col_type_resolver.dart';
 import '../components/col_types/interactive_input_tile.dart';
 import '../components/hiker_embedded_webview.dart';
 import '../components/hiker_rich_text.dart';
+import '../components/player/immersive_back_button.dart';
 import 'player_page.dart';
 
 /// 海阔视界原生多端自适应子页面容器 (SubpagePage)
@@ -81,7 +82,7 @@ class _SubpagePageState extends State<SubpagePage> {
         DeviceOrientation.landscapeRight,
       ]);
     }
-    _jsEngine?.dispose();
+    _jsEngine?.recycleOrDispose();
     super.dispose();
   }
 
@@ -100,8 +101,8 @@ class _SubpagePageState extends State<SubpagePage> {
     });
 
     final savedParams = _jsEngine?.pageParams;
-    _jsEngine?.dispose();
-    final engine = HikerIsolateRunner(rule: widget.rule);
+    _jsEngine?.recycleOrDispose();
+    final engine = HikerIsolateRunner.acquire(rule: widget.rule);
     _jsEngine = engine;
 
     // 挂载动态 UI 动作与页面刷新回调
@@ -242,10 +243,16 @@ class _SubpagePageState extends State<SubpagePage> {
   @override
   Widget build(BuildContext context) {
     final flags = HikerPageFlags.parse(_activeUrl);
+    final isStandaloneWebview = !_isLoading &&
+        _errorMessage == null &&
+        _items.length == 1 &&
+        _items.first.colType == ArticleColType.x5WebviewSingle;
+    final body = _buildBody(context);
     return Scaffold(
       appBar: flags.hideAppBar
           ? null
           : AppBar(
+              leading: ImmersiveBackButton(onTap: () => Navigator.of(context).maybePop()),
               title: Text(
                 HikerRichText.getPlainText(_pageTitle),
                 style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 18),
@@ -259,7 +266,12 @@ class _SubpagePageState extends State<SubpagePage> {
                   ),
               ],
             ),
-      body: _buildBody(context),
+      body: ImmersiveBackButton.wrapWithFloatingBack(
+        enabled: flags.hideAppBar && !isStandaloneWebview,
+        protectBodySafeArea: true,
+        onTap: () => Navigator.of(context).maybePop(),
+        child: body,
+      ),
     );
   }
 

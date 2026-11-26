@@ -2,7 +2,7 @@ part of '../player_page.dart';
 
 /// 播放器底部进度条、弹幕热力图与自适应播放控制栏视图切片
 extension _PlayerBottomBarPart on _PlayerPageState {
-  Widget _buildBottomBar(bool isSmallScreen, double screenWidth, bool isTv) {
+  Widget _buildBottomBar(bool isSmallScreen, double screenWidth, bool isTv, {bool compact = false}) {
     return Positioned(
       bottom: 0,
       left: 0,
@@ -17,7 +17,9 @@ extension _PlayerBottomBarPart on _PlayerPageState {
           onPointerUp: (_) => _startHideTimer(),
           onPointerCancel: (_) => _startHideTimer(),
           child: Container(
-            padding: EdgeInsets.symmetric(horizontal: isSmallScreen ? 14 : 24, vertical: isSmallScreen ? 8 : 12),
+            padding: compact
+                ? const EdgeInsets.fromLTRB(10, 4, 10, 6)
+                : EdgeInsets.symmetric(horizontal: isSmallScreen ? 14 : 24, vertical: isSmallScreen ? 8 : 12),
             decoration: const BoxDecoration(
               gradient: LinearGradient(
                 colors: [Colors.transparent, Colors.black87],
@@ -26,23 +28,26 @@ extension _PlayerBottomBarPart on _PlayerPageState {
               ),
             ),
             child: SafeArea(
+              top: false,
+              bottom: !widget.embeddedMode,
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  ValueListenableBuilder<Duration>(
-                    valueListenable: _clock.position,
-                    builder: (_, __, ___) => PlayerSkipQuickBar(
-                      position: _effectiveDisplayPosition(),
-                      duration: _duration,
-                      rule: _skipController.rule,
-                      hasNextEpisode: widget.episodes != null && _currentEpIndex + 1 < widget.episodes!.length,
-                      onMarkIntroNow: _markCurrentAsIntro,
-                      onSkipOutroAndRemember: _markCurrentAsOutroAndSkip,
+                  if (!compact)
+                    ValueListenableBuilder<Duration>(
+                      valueListenable: _clock.position,
+                      builder: (_, __, ___) => PlayerSkipQuickBar(
+                        position: _effectiveDisplayPosition(),
+                        duration: _duration,
+                        rule: _skipController.rule,
+                        hasNextEpisode: _episodes != null && _currentEpIndex + 1 < _episodes!.length,
+                        onMarkIntroNow: _markCurrentAsIntro,
+                        onSkipOutroAndRemember: _markCurrentAsOutroAndSkip,
+                      ),
                     ),
-                  ),
                   _buildProgressSlider(isSmallScreen),
                   if (isSmallScreen)
-                    _buildSmallBottomControls(screenWidth)
+                    _buildSmallBottomControls(screenWidth, compact: compact)
                   else
                     _buildLargeBottomControls(isTv),
                 ],
@@ -223,25 +228,28 @@ extension _PlayerBottomBarPart on _PlayerPageState {
     );
   }
 
-  Widget _buildSmallBottomControls(double screenWidth) {
+  Widget _buildSmallBottomControls(double screenWidth, {bool compact = false}) {
+    final playSize = compact ? 32.0 : 40.0;
+    final stepSize = compact ? 22.0 : 24.0;
+    final epList = _episodes;
     return Row(
       mainAxisAlignment: MainAxisAlignment.spaceBetween,
       children: [
         Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            if (widget.episodes != null && widget.episodes!.length > 1)
+            if (epList != null && epList.length > 1)
               IconButton(
-                icon: Icon(Icons.skip_previous_rounded, color: _currentEpIndex > 0 ? Colors.white : Colors.white30, size: 26),
+                icon: Icon(Icons.skip_previous_rounded, color: _currentEpIndex > 0 ? Colors.white : Colors.white30, size: compact ? 23 : 26),
                 padding: const EdgeInsets.all(4),
                 constraints: const BoxConstraints(),
                 tooltip: '上一集',
                 onPressed: _currentEpIndex > 0 ? () => _switchEpisode(_currentEpIndex - 1) : null,
               ),
             if (screenWidth >= 380) ...[
-              const SizedBox(width: 8),
+              const SizedBox(width: 6),
               IconButton(
-                icon: const Icon(Icons.replay_10, color: Colors.white, size: 24),
+                icon: Icon(Icons.replay_10, color: Colors.white, size: stepSize),
                 padding: const EdgeInsets.all(4),
                 constraints: const BoxConstraints(),
                 tooltip: '快退 10 秒',
@@ -251,9 +259,9 @@ extension _PlayerBottomBarPart on _PlayerPageState {
                 },
               ),
             ],
-            const SizedBox(width: 8),
+            const SizedBox(width: 6),
             IconButton(
-              icon: Icon(_isPlaying ? Icons.pause_circle_filled : Icons.play_circle_filled, color: Colors.white, size: 40),
+              icon: Icon(_isPlaying ? Icons.pause_circle_filled : Icons.play_circle_filled, color: Colors.white, size: playSize),
               padding: EdgeInsets.zero,
               constraints: const BoxConstraints(),
               tooltip: _isPlaying ? '暂停' : '播放',
@@ -263,9 +271,9 @@ extension _PlayerBottomBarPart on _PlayerPageState {
               },
             ),
             if (screenWidth >= 380) ...[
-              const SizedBox(width: 8),
+              const SizedBox(width: 6),
               IconButton(
-                icon: const Icon(Icons.forward_10, color: Colors.white, size: 24),
+                icon: Icon(Icons.forward_10, color: Colors.white, size: stepSize),
                 padding: const EdgeInsets.all(4),
                 constraints: const BoxConstraints(),
                 tooltip: '快进 10 秒',
@@ -275,18 +283,18 @@ extension _PlayerBottomBarPart on _PlayerPageState {
                 },
               ),
             ],
-            if (widget.episodes != null && widget.episodes!.length > 1) ...[
-              const SizedBox(width: 8),
+            if (epList != null && epList.length > 1) ...[
+              const SizedBox(width: 6),
               IconButton(
                 icon: Icon(
                   Icons.skip_next_rounded,
-                  color: _currentEpIndex + 1 < widget.episodes!.length ? Colors.white : Colors.white30,
-                  size: 26,
+                  color: _currentEpIndex + 1 < epList.length ? Colors.white : Colors.white30,
+                  size: compact ? 23 : 26,
                 ),
                 padding: const EdgeInsets.all(4),
                 constraints: const BoxConstraints(),
                 tooltip: '下一集',
-                onPressed: _currentEpIndex + 1 < widget.episodes!.length ? () => _switchEpisode(_currentEpIndex + 1) : null,
+                onPressed: _currentEpIndex + 1 < epList.length ? () => _switchEpisode(_currentEpIndex + 1) : null,
               ),
             ],
           ],
@@ -294,7 +302,7 @@ extension _PlayerBottomBarPart on _PlayerPageState {
         Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            if (widget.episodes != null && widget.episodes!.isNotEmpty)
+            if (!widget.embeddedMode && epList != null && epList.isNotEmpty)
               if (screenWidth >= 480)
                 TextButton.icon(
                   style: TextButton.styleFrom(
@@ -304,7 +312,7 @@ extension _PlayerBottomBarPart on _PlayerPageState {
                     visualDensity: VisualDensity.compact,
                   ),
                   icon: const Icon(Icons.list, size: 16),
-                  label: Text('选集 (${widget.episodes!.length})', style: const TextStyle(fontSize: 12)),
+                  label: Text('选集 (${epList.length})', style: const TextStyle(fontSize: 12)),
                   onPressed: _openEpisodeDrawer,
                 )
               else
@@ -312,12 +320,12 @@ extension _PlayerBottomBarPart on _PlayerPageState {
                   icon: const Icon(Icons.format_list_bulleted_rounded, color: Colors.white, size: 24),
                   padding: const EdgeInsets.all(4),
                   constraints: const BoxConstraints(),
-                  tooltip: '选集 (${widget.episodes!.length})',
+                  tooltip: '选集 (${epList.length})',
                   onPressed: _openEpisodeDrawer,
                 ),
-            const SizedBox(width: 8),
+            const SizedBox(width: 6),
             IconButton(
-              icon: Icon(_isFullscreen ? Icons.fullscreen_exit : Icons.fullscreen, color: Colors.white, size: 26),
+              icon: Icon(_isFullscreen ? Icons.fullscreen_exit : Icons.fullscreen, color: Colors.white, size: compact ? 23 : 26),
               padding: const EdgeInsets.all(4),
               constraints: const BoxConstraints(),
               tooltip: _isFullscreen ? '退出全屏' : '全屏播放',
@@ -331,12 +339,13 @@ extension _PlayerBottomBarPart on _PlayerPageState {
 
   Widget _buildLargeBottomControls(bool isTv) {
     final isDesktop = !kIsWeb && (Platform.isWindows || Platform.isMacOS || Platform.isLinux);
+    final epList = _episodes;
     return Row(
       children: [
         Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            if (widget.episodes != null && widget.episodes!.length > 1)
+            if (epList != null && epList.length > 1)
               TvFocusable(
                 focusNode: _prevEpFocusNode,
                 onCustomKeyEvent: _handleControlBarKeyEvent,
@@ -383,18 +392,18 @@ extension _PlayerBottomBarPart on _PlayerPageState {
               },
               child: const Padding(padding: EdgeInsets.all(6), child: Icon(Icons.forward_10, color: Colors.white, size: 26)),
             ),
-            if (widget.episodes != null && widget.episodes!.length > 1) ...[
+            if (epList != null && epList.length > 1) ...[
               const SizedBox(width: 4),
               TvFocusable(
                 focusNode: _nextEpFocusNode,
                 onCustomKeyEvent: _handleControlBarKeyEvent,
                 borderRadius: BorderRadius.circular(20),
-                onTap: _currentEpIndex + 1 < widget.episodes!.length ? () => _switchEpisode(_currentEpIndex + 1) : null,
+                onTap: _currentEpIndex + 1 < epList.length ? () => _switchEpisode(_currentEpIndex + 1) : null,
                 child: Padding(
                   padding: const EdgeInsets.all(6),
                   child: Icon(
                     Icons.skip_next_rounded,
-                    color: _currentEpIndex + 1 < widget.episodes!.length ? Colors.white : Colors.white30,
+                    color: _currentEpIndex + 1 < epList.length ? Colors.white : Colors.white30,
                     size: 28,
                   ),
                 ),
@@ -424,7 +433,7 @@ extension _PlayerBottomBarPart on _PlayerPageState {
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  if (widget.episodes != null && widget.episodes!.isNotEmpty) ...[
+                  if (epList != null && epList.isNotEmpty) ...[
                     TvFocusable(
                       focusNode: _episodesFocusNode,
                       onCustomKeyEvent: _handleControlBarKeyEvent,
@@ -438,7 +447,7 @@ extension _PlayerBottomBarPart on _PlayerPageState {
                           children: [
                             const Icon(Icons.list, size: 16, color: Colors.white),
                             const SizedBox(width: 4),
-                            Text('选集 (${widget.episodes!.length})', style: const TextStyle(color: Colors.white, fontSize: 12)),
+                            Text('选集 (${epList.length})', style: const TextStyle(color: Colors.white, fontSize: 12)),
                           ],
                         ),
                       ),

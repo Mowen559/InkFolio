@@ -116,10 +116,16 @@ class TextLayoutTile {
     RuleItem item,
     VoidCallback onTap, [
     void Function(RuleItem)? onLongPress,
+    String? activePlaybackUrl,
   ]) {
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
-    final isSelected = HikerRichText.isHighlighted(item.title);
+    final cleanItemUrl = (item.url ?? '').trim();
+    final isPlayingMatch = activePlaybackUrl != null &&
+        activePlaybackUrl.isNotEmpty &&
+        cleanItemUrl.isNotEmpty &&
+        cleanItemUrl == activePlaybackUrl.trim();
+    final isSelected = isPlayingMatch || HikerRichText.isHighlighted(item.title);
     if (item.colType == ArticleColType.text1) {
       return _buildSingleColText(theme, isDark, isSelected, item, onTap, onLongPress);
     }
@@ -159,29 +165,41 @@ class TextLayoutTile {
             ),
           ],
         ),
-        child: isShortEpisode
-            ? Text(
-                cleanPlain,
-                textAlign: TextAlign.center,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontSize: 14.0,
-                  fontWeight: isItemActive ? FontWeight.bold : FontWeight.w600,
-                  color: isItemActive ? theme.colorScheme.primary : theme.textTheme.titleMedium?.color?.withOpacity(0.92),
-                ),
-              )
-            : HikerRichText(
-                text: item.title,
-                textAlign: TextAlign.center,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontSize: 13.5,
-                  fontWeight: isItemActive ? FontWeight.bold : FontWeight.w600,
-                  color: isItemActive ? theme.colorScheme.primary : theme.textTheme.titleMedium?.color?.withOpacity(0.9),
-                ),
-              ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            if (isPlayingMatch) ...[
+              Icon(Icons.equalizer_rounded, size: 14, color: theme.colorScheme.primary),
+              const SizedBox(width: 4),
+            ],
+            Flexible(
+              child: isShortEpisode
+                  ? Text(
+                      cleanPlain,
+                      textAlign: TextAlign.center,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 14.0,
+                        fontWeight: isItemActive ? FontWeight.bold : FontWeight.w600,
+                        color: isItemActive ? theme.colorScheme.primary : theme.textTheme.titleMedium?.color?.withOpacity(0.92),
+                      ),
+                    )
+                  : HikerRichText(
+                      text: item.title,
+                      textAlign: TextAlign.center,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 13.5,
+                        fontWeight: isItemActive ? FontWeight.bold : FontWeight.w600,
+                        color: isItemActive ? theme.colorScheme.primary : theme.textTheme.titleMedium?.color?.withOpacity(0.9),
+                      ),
+                    ),
+            ),
+          ],
+        ),
       ),
     );
   }

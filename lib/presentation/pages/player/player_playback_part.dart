@@ -63,7 +63,7 @@ extension _PlayerPlaybackPart on _PlayerPageState {
 
     _subscriptions.add(
       _player.stream.position.listen((pos) {
-        if (!mounted) return;
+        if (!mounted || _handedOffToPip) return;
         _checkFirstFrameRendered(pos);
 
         if (_isResumePending && _pendingResumePosition != null) {
@@ -125,13 +125,13 @@ extension _PlayerPlaybackPart on _PlayerPageState {
               !_isLocked &&
               !_dismissAutoNext &&
               !SleepTimerService.instance.stopAfterCurrent &&
-              widget.episodes != null &&
-              _currentEpIndex < widget.episodes!.length - 1,
+              _episodes != null &&
+              _currentEpIndex < _episodes!.length - 1,
         );
         _checkAndApplyResumeIfReady(pos);
         _evaluateSkipIntroOutro(pos);
         EpisodePreloaderService.instance.maybePreloadNextEpisode(
-          episodes: widget.episodes,
+          episodes: _episodes,
           currentEpIndex: _currentEpIndex,
           position: pos,
           duration: _duration,
@@ -149,7 +149,7 @@ extension _PlayerPlaybackPart on _PlayerPageState {
 
     _subscriptions.add(
       _player.stream.duration.listen((dur) {
-        if (!mounted) return;
+        if (!mounted || _handedOffToPip) return;
         final hadDuration = _duration > Duration.zero;
         _duration = dur;
         _clock.updateDuration(dur);
@@ -161,7 +161,7 @@ extension _PlayerPlaybackPart on _PlayerPageState {
 
     _subscriptions.add(
       _player.stream.buffer.listen((buf) {
-        if (!mounted) return;
+        if (!mounted || _handedOffToPip) return;
         _bufferPosition = buf;
         _clock.updateBuffer(buf, controlsVisible: _showControls);
       }),
@@ -169,7 +169,7 @@ extension _PlayerPlaybackPart on _PlayerPageState {
 
     _subscriptions.add(
       _player.stream.buffering.listen((buffering) {
-        if (!mounted) return;
+        if (!mounted || _handedOffToPip) return;
         _mutateState(() => _isBuffering = buffering);
         _checkFirstFrameRendered();
         if (!buffering) _checkAndApplyResumeIfReady();
@@ -178,7 +178,7 @@ extension _PlayerPlaybackPart on _PlayerPageState {
 
     _subscriptions.add(
       _player.stream.width.listen((width) {
-        if (mounted && width != null && width > 0) {
+        if (mounted && !_handedOffToPip && width != null && width > 0) {
           _checkFirstFrameRendered();
           _checkAndApplyResumeIfReady();
         }
@@ -187,7 +187,7 @@ extension _PlayerPlaybackPart on _PlayerPageState {
 
     _subscriptions.add(
       _player.stream.completed.listen((completed) {
-        if (completed && mounted && !_resolvingSource && !_dismissAutoNext) {
+        if (completed && mounted && !_handedOffToPip && !_resolvingSource && !_dismissAutoNext) {
           _pipRestoreGuard.disarm();
           _handleAutoPlayNext();
         }
@@ -197,7 +197,7 @@ extension _PlayerPlaybackPart on _PlayerPageState {
     _subscriptions.add(
       _player.stream.error.listen((err) async {
         final request = _episodeRequest;
-        if (_resolvingSource || _recoveringPlayback || request == null) return;
+        if (_handedOffToPip || _resolvingSource || _recoveringPlayback || request == null) return;
         if (_isPlaying && _duration > Duration.zero && _position.inSeconds > 0) {
           return;
         }
@@ -228,7 +228,7 @@ extension _PlayerPlaybackPart on _PlayerPageState {
 
     _subscriptions.add(
       _player.stream.playing.listen((playing) {
-        if (!mounted) return;
+        if (!mounted || _handedOffToPip) return;
         _mutateState(() {
           _isPlaying = playing;
           if (playing) _playbackError = null;
@@ -251,19 +251,22 @@ extension _PlayerPlaybackPart on _PlayerPageState {
   }
 
   bool _isCurrentEpisode(Completer<void> request) =>
-      mounted && identical(_episodeRequest, request) && !request.isCompleted;
+      mounted && !_handedOffToPip && identical(_episodeRequest, request) && !request.isCompleted;
 
-  void _switchEpisode(int index) {
+  void _switchEpisode(int index, {Duration? initialPosition}) {
     _pipRestoreGuard.disarm();
     _currentBackupIndex = 0;
     _hasRetriedLazyResolve = false;
-    if (widget.episodes == null || index < 0 || index >= widget.episodes!.length) return;
-    final ep = widget.episodes![index];
+    final eps = _episodes;
+    if (eps == null || index < 0 || index >= eps.length) return;
+    final ep = eps[index];
     final newUrl = ep['url'] ?? '';
     if (newUrl.isEmpty) return;
 
     _mutateState(() {
       _currentEpIndex = index;
+      _videoUrlOverride = newUrl;
+      _sourceUrlOverride = newUrl;
       _showEpisodeDrawer = false;
       _dismissAutoNext = false;
       _playbackError = null;
@@ -284,6 +287,7 @@ extension _PlayerPlaybackPart on _PlayerPageState {
     _pendingRuleSubtitles = const [];
 
     _showOsd(text: '正在切换: ${ep['title'] ?? '第${index + 1}集'}');
+    widget.onEpisodeChanged?.call(index);
     AgentContextRegistry.instance.updateMetadata('player_active', episodeIndex: index);
     NativeAgentBridge.instance.updateMediaSession(
       title: _displayFullTitle,
@@ -292,7 +296,7 @@ extension _PlayerPlaybackPart on _PlayerPageState {
       positionMs: 0,
       durationMs: 0,
     );
-    _initPlayer(newUrl);
+    _initPlayer(newUrl, inheritPosition: initialPosition);
   }
 
   void _handleAutoPlayNext() {
@@ -301,9 +305,10 @@ extension _PlayerPlaybackPart on _PlayerPageState {
       _showOsd(text: '睡眠定时生效：播完本集已自动暂停', icon: Icons.bedtime_rounded);
       return;
     }
-    if (widget.episodes != null && _currentEpIndex + 1 < widget.episodes!.length) {
+    final eps = _episodes;
+    if (eps != null && _currentEpIndex + 1 < eps.length) {
       final nextIdx = _currentEpIndex + 1;
-      final nextEp = widget.episodes![nextIdx];
+      final nextEp = eps[nextIdx];
       _showOsd(text: '即将自动连播: ${nextEp['title'] ?? '第${nextIdx + 1}集'}', icon: Icons.skip_next_rounded);
       _switchEpisode(nextIdx);
     } else {
@@ -326,7 +331,7 @@ extension _PlayerPlaybackPart on _PlayerPageState {
   }
 
   (String, String) _extractEffectiveSeriesAndEpisode() {
-    final eps = widget.episodes;
+    final eps = _episodes;
     final curEpTitle = (eps != null && _currentEpIndex >= 0 && _currentEpIndex < eps.length)
         ? eps[_currentEpIndex]['title']
         : null;
@@ -336,7 +341,7 @@ extension _PlayerPlaybackPart on _PlayerPageState {
         ? eps[widget.initialEpisodeIndex]['title']
         : null;
     final parsed = HistoryDisplayFormatter.extractSeriesAndEpisode(
-      rawTitle: widget.title,
+      rawTitle: _effectiveTitle,
       explicitSeriesTitle: widget.seriesTitle,
       episodeTitle: curEpTitle,
       initialEpisodeTitle: initEpTitle,
@@ -348,17 +353,18 @@ extension _PlayerPlaybackPart on _PlayerPageState {
   }
 
   String _resolveHistorySourceUrl() {
-    if (widget.episodes != null && _currentEpIndex >= 0 && _currentEpIndex < widget.episodes!.length) {
-      final epUrl = widget.episodes![_currentEpIndex]['url']?.trim() ?? '';
+    final eps = _episodes;
+    if (eps != null && _currentEpIndex >= 0 && _currentEpIndex < eps.length) {
+      final epUrl = eps[_currentEpIndex]['url']?.trim() ?? '';
       if (epUrl.isNotEmpty) return epUrl;
     }
-    final explicit = widget.sourceUrl?.trim() ?? '';
+    final explicit = _effectiveSourceUrl?.trim() ?? '';
     if (explicit.isNotEmpty) return explicit;
-    return needsHikerVideoResolution(widget.videoUrl) ? widget.videoUrl : '';
+    return needsHikerVideoResolution(_effectiveVideoUrl) ? _effectiveVideoUrl : '';
   }
 
   String _buildHistoryExtraJson() => HistoryEpisodeSnapshot.encodeVideoExtra(
-        episodes: widget.episodes,
+        episodes: _episodes,
         episodeIndex: _currentEpIndex,
         inlineRule: widget.detailInlineRule,
         detailExtra: widget.detailExtra,
@@ -370,7 +376,7 @@ extension _PlayerPlaybackPart on _PlayerPageState {
       seriesTitle: seriesTitle,
       episodeTitle: epTitle,
       detailUrl: widget.detailUrl ?? '',
-      videoUrl: _currentTrack?.url ?? widget.videoUrl,
+      videoUrl: _currentTrack?.url ?? _effectiveVideoUrl,
       picUrl: widget.detailExtra?['__coverUrl']?.toString(),
       mediaType: 'video',
       sourceUrl: _resolveHistorySourceUrl(),
@@ -386,7 +392,7 @@ extension _PlayerPlaybackPart on _PlayerPageState {
     if (target != null && target.inSeconds > 3 && _position.inSeconds < (target.inSeconds - 5)) return;
     final hasIdentity = (widget.detailUrl != null && widget.detailUrl!.isNotEmpty) ||
         _resolveHistorySourceUrl().isNotEmpty ||
-        widget.videoUrl.isNotEmpty;
+        _effectiveVideoUrl.isNotEmpty;
     if (_position.inSeconds > 3 && hasIdentity) {
       final (seriesTitle, epTitle) = _extractEffectiveSeriesAndEpisode();
       _persistVideoHistory(seriesTitle, epTitle);
@@ -397,7 +403,7 @@ extension _PlayerPlaybackPart on _PlayerPageState {
     final resumeTarget = _pendingResumePosition ?? _initialResumeTarget;
     final hasIdentity = (widget.detailUrl != null && widget.detailUrl!.isNotEmpty) ||
         _resolveHistorySourceUrl().isNotEmpty ||
-        widget.videoUrl.isNotEmpty;
+        _effectiveVideoUrl.isNotEmpty;
     final canSave = !_isResumePending &&
         _position.inSeconds > 5 &&
         (resumeTarget == null || _position.inSeconds >= (resumeTarget.inSeconds - 5)) &&
@@ -411,7 +417,7 @@ extension _PlayerPlaybackPart on _PlayerPageState {
       ruleTitle: widget.ruleTitle ?? '未知规则',
       positionSeconds: _position.inSeconds,
       durationSeconds: _duration.inSeconds,
-      videoUrl: _currentTrack?.url ?? widget.videoUrl,
+      videoUrl: _currentTrack?.url ?? _effectiveVideoUrl,
       detailUrl: widget.detailUrl,
     );
   }
@@ -425,7 +431,7 @@ extension _PlayerPlaybackPart on _PlayerPageState {
       seriesTitle: _displaySeriesTitle,
       detailUrl: widget.detailUrl,
       episodeIndex: _currentEpIndex,
-      episodeCount: widget.episodes?.length,
+      episodeCount: _episodes?.length,
       onBack: () async => !_handleBackAction(),
       onPlayEpisode: (ep) async => _handleAgentPlayEpisode(ep),
     ));
@@ -439,7 +445,7 @@ extension _PlayerPlaybackPart on _PlayerPageState {
   }
 
   bool _handleAgentPlayEpisode(String epQuery) {
-    final eps = widget.episodes;
+    final eps = _episodes;
     if (eps == null || eps.isEmpty) return false;
     final norm = AgentFuzzyMatcher.normalizeEpisode(epQuery);
     int targetIdx = _currentEpIndex;

@@ -5,14 +5,19 @@ import '../../core/agent/agent_fuzzy_matcher.dart';
 import '../../core/browser/hiker_browser_service.dart';
 import '../../core/config/app_settings.dart';
 import '../../core/database/app_database.dart';
+import '../../core/device/device_profile.dart';
 import '../../domain/models/rule.dart';
 import '../../domain/models/rule_item.dart';
 import '../components/hiker_rich_text.dart';
+import '../components/player/immersive_back_button.dart';
 import 'detail/detail_batch_download_sheet.dart';
 import 'detail/detail_body_view.dart';
 import 'detail/detail_playback_router.dart';
 import 'detail/detail_rule_loader.dart';
 import 'downloads_page.dart';
+import 'player/docked_player_stage.dart';
+import 'player/inline_player_bridge.dart';
+import 'player_page.dart';
 
 /// 移动端沉浸式影视二级详情页 (选集矩阵 + 收藏夹 + 换线切换)
 class DetailPage extends StatefulWidget {
@@ -48,6 +53,9 @@ class _DetailPageState extends State<DetailPage> {
   bool _isEpisodesReversed = false;
   late String _cleanTargetUrl;
   String? _effectiveInlineRule;
+  InlinePlaybackRequest? _inlinePlayback;
+  final InlinePlayerBridge _inlineBridge = InlinePlayerBridge();
+  int? _playingEpisodeIndex;
 
   late final DetailRuleLoader _loader;
   late final DetailPlaybackRouter _router;
@@ -105,6 +113,7 @@ class _DetailPageState extends State<DetailPage> {
       onRefreshDetail: _loader.loadDetail,
       onUpdateDetailItems: _loader.updateDetailItems,
       onUiActions: _loader.applyUiActions,
+      onInlinePlayVideo: _handleInlinePlayVideo,
     );
 
     _checkFavorite();
@@ -202,6 +211,53 @@ class _DetailPageState extends State<DetailPage> {
     }
   }
 
+  void _handleInlinePlayVideo(InlinePlaybackRequest req) {
+    if (!mounted) return;
+    if (_inlinePlayback != null && _inlineBridge.isAttached) {
+      _inlineBridge.switchEpisode(
+        req.initialEpisodeIndex,
+        req.videoUrl,
+        episodes: req.episodes,
+        title: req.title,
+        sourceUrl: req.sourceUrl,
+        initialPosition: req.initialPosition,
+      );
+      setState(() {
+        _inlinePlayback = req.copyWithEpisode(
+          videoUrl: req.videoUrl,
+          sourceUrl: req.sourceUrl,
+          title: req.title,
+          episodes: req.episodes,
+          initialEpisodeIndex: req.initialEpisodeIndex,
+          initialPosition: req.initialPosition,
+        );
+        _playingEpisodeIndex = req.initialEpisodeIndex;
+      });
+      return;
+    }
+    setState(() {
+      _inlinePlayback = req;
+      _playingEpisodeIndex = req.initialEpisodeIndex;
+    });
+  }
+
+  void _openDownloads() {
+    Navigator.of(context).push(MaterialPageRoute(builder: (_) => const DownloadsPage()));
+  }
+
+  void _openCaptchaModal() => DetailBodyView.openCaptchaModal(
+        context,
+        cleanTargetUrl: _cleanTargetUrl,
+        rule: widget.rule,
+        launchCaptcha: (target) => HikerBrowserService.instance.openCaptchaModal(
+          context,
+          url: target,
+          ruleTitle: widget.rule.title,
+          ua: widget.rule.ua,
+          onVerified: _loader.loadDetail,
+        ),
+      );
+
   @override
   void dispose() {
     AgentContextRegistry.instance.unregister('detail_$_cleanTargetUrl');
@@ -212,102 +268,151 @@ class _DetailPageState extends State<DetailPage> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(
-        title: Text(
-          HikerRichText.getPlainText(_loader.pageTitle ?? widget.item.title),
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-        ),
-        actions: [
-          IconButton(
-            icon: const Icon(Icons.download_for_offline_outlined),
-            tooltip: '离线管理',
-            onPressed: () {
-              Navigator.of(context).push(MaterialPageRoute(builder: (_) => const DownloadsPage()));
-            },
-          ),
-          Semantics(
-            label: _isFavorite ? '取消收藏' : '收藏这部剧',
-            button: true,
-            child: IconButton(
-              icon: Icon(_isFavorite ? Icons.favorite : Icons.favorite_border, color: _isFavorite ? Colors.red : null),
-              tooltip: _isFavorite ? '取消收藏' : '加入收藏',
-              onPressed: _toggleFavorite,
-            ),
-          ),
-          IconButton(
-            icon: const Icon(Icons.security_outlined),
-            tooltip: '网页过盾验证',
-            onPressed: () => DetailBodyView.openCaptchaModal(
-              context,
-              cleanTargetUrl: _cleanTargetUrl,
-              rule: widget.rule,
-              launchCaptcha: (target) => HikerBrowserService.instance.openCaptchaModal(
-                context,
-                url: target,
-                ruleTitle: widget.rule.title,
-                ua: widget.rule.ua,
-                onVerified: _loader.loadDetail,
-              ),
-            ),
-          ),
-          IconButton(
-            icon: const Icon(Icons.refresh),
-            tooltip: '刷新',
-            onPressed: _loader.loadDetail,
-          ),
-        ],
-      ),
-      body: Stack(
-        children: [
-          _loader.isLoading
-              ? const Center(child: CircularProgressIndicator())
-              : _loader.errorMessage != null
-                  ? Center(child: Text('详情加载失败: ${_loader.errorMessage}'))
-                  : DetailBodyView(
-                      rule: widget.rule,
-                      rootItem: widget.item,
-                      cleanTargetUrl: _cleanTargetUrl,
-                      pageTitle: _loader.pageTitle,
-                      detailItems: _loader.detailItems,
+    final inlineReq = _inlinePlayback;
+    final hasInlinePlayer = inlineReq != null && !DeviceProfile.isTv(context);
+
+    final contentStack = Stack(
+      children: [
+        _loader.isLoading
+            ? const Center(child: CircularProgressIndicator())
+            : _loader.errorMessage != null
+                ? Center(child: Text('详情加载失败: ${_loader.errorMessage}'))
+                : DetailBodyView(
+                    rule: widget.rule,
+                    rootItem: widget.item,
+                    cleanTargetUrl: _cleanTargetUrl,
+                    pageTitle: _loader.pageTitle,
+                    detailItems: _loader.detailItems,
+                    episodes: _loader.episodes,
+                    clusteredEpisodes: _loader.clusteredEpisodes,
+                    maxLineCount: _loader.maxLineCount,
+                    isSeriesDetailMode: _loader.isSeriesDetailMode,
+                    isFavorite: _isFavorite,
+                    isNovel: _loader.isNovel,
+                    isComic: _loader.isComic,
+                    isAudio: _loader.isAudio,
+                    isEpisodesReversed: _isEpisodesReversed,
+                    isOpeningMedia: _router.isOpeningMedia,
+                    openingEpisodeIndex: _router.openingEpisodeIndex,
+                    playingEpisodeIndex: _playingEpisodeIndex,
+                    isInlinePlayerActive: hasInlinePlayer,
+                    autoPlayEpisodeTitle: widget.autoPlayEpisodeTitle,
+                    initialProgress: widget.initialProgress,
+                    findMatchingEpisodeIndex: _loader.findMatchingEpisodeIndex,
+                    onRefresh: _loader.loadDetail,
+                    onToggleFavorite: _toggleFavorite,
+                    onPlayFirstEpisode: _playFirstEpisode,
+                    onOpenDownloads: _openDownloads,
+                    onOpenCaptcha: _openCaptchaModal,
+                    onToggleReversed: () => setState(() => _isEpisodesReversed = !_isEpisodesReversed),
+                    onOpenBatchDownload: () => DetailBatchDownloadSheet.show(
+                      context: context,
                       episodes: _loader.episodes,
-                      clusteredEpisodes: _loader.clusteredEpisodes,
-                      maxLineCount: _loader.maxLineCount,
-                      isSeriesDetailMode: _loader.isSeriesDetailMode,
-                      isFavorite: _isFavorite,
-                      isNovel: _loader.isNovel,
-                      isComic: _loader.isComic,
-                      isAudio: _loader.isAudio,
-                      isEpisodesReversed: _isEpisodesReversed,
-                      isOpeningMedia: _router.isOpeningMedia,
-                      openingEpisodeIndex: _router.openingEpisodeIndex,
-                      autoPlayEpisodeTitle: widget.autoPlayEpisodeTitle,
-                      initialProgress: widget.initialProgress,
-                      findMatchingEpisodeIndex: _loader.findMatchingEpisodeIndex,
-                      onRefresh: _loader.loadDetail,
-                      onToggleFavorite: _toggleFavorite,
-                      onPlayFirstEpisode: _playFirstEpisode,
-                      onToggleReversed: () => setState(() => _isEpisodesReversed = !_isEpisodesReversed),
-                      onOpenBatchDownload: () => DetailBatchDownloadSheet.show(
-                        context: context,
-                        episodes: _loader.episodes,
-                        ruleTitle: widget.rule.title,
-                        seriesTitle: widget.item.title,
-                      ),
-                      onToggleMultiLineAggregation: () {
-                        final newVal = !AppSettings.instance.enableMultiLineAggregation;
-                        AppSettings.instance.setEnableMultiLineAggregation(newVal);
-                        _loader.updateDetailItems(_loader.detailItems);
-                      },
-                      onSelectEpisode: ({required url, required title, required index, initialPosition}) =>
-                          _router.navigateToMedia(url: url, title: title, index: index, initialPosition: initialPosition),
-                      onItemTap: _router.dispatchItemClick,
-                      onPlayDetectedMedia: _router.playDetectedMedia,
-                      onItemLongPress: _router.showDetailItemMenu,
+                      ruleTitle: widget.rule.title,
+                      seriesTitle: widget.item.title,
                     ),
-          if (_router.isOpeningMedia) DetailBodyView.buildOpeningMediaPill(context),
-        ],
+                    onToggleMultiLineAggregation: () {
+                      final newVal = !AppSettings.instance.enableMultiLineAggregation;
+                      AppSettings.instance.setEnableMultiLineAggregation(newVal);
+                      _loader.updateDetailItems(_loader.detailItems);
+                    },
+                    onSelectEpisode: ({required url, required title, required index, initialPosition}) =>
+                        _router.navigateToMedia(url: url, title: title, index: index, initialPosition: initialPosition),
+                    onItemTap: _router.dispatchItemClick,
+                    onPlayDetectedMedia: _router.playDetectedMedia,
+                    onItemLongPress: _router.showDetailItemMenu,
+                  ),
+        if (_router.isOpeningMedia) DetailBodyView.buildOpeningMediaPill(context),
+      ],
+    );
+
+    return PopScope(
+      canPop: !hasInlinePlayer,
+      onPopInvokedWithResult: (didPop, _) {
+        if (didPop) return;
+        if (hasInlinePlayer && _inlineBridge.handleBack()) return;
+        Navigator.of(context).pop();
+      },
+      child: Scaffold(
+        appBar: hasInlinePlayer
+            ? null
+            : AppBar(
+                leading: ImmersiveBackButton(onTap: () => Navigator.of(context).maybePop()),
+                title: Text(
+                  HikerRichText.getPlainText(_loader.pageTitle ?? widget.item.title),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                actions: [
+                  IconButton(
+                    icon: const Icon(Icons.download_for_offline_outlined),
+                    tooltip: '离线管理',
+                    onPressed: _openDownloads,
+                  ),
+                  Semantics(
+                    label: _isFavorite ? '取消收藏' : '收藏这部剧',
+                    button: true,
+                    child: IconButton(
+                      icon: Icon(_isFavorite ? Icons.favorite : Icons.favorite_border, color: _isFavorite ? Colors.red : null),
+                      tooltip: _isFavorite ? '取消收藏' : '加入收藏',
+                      onPressed: _toggleFavorite,
+                    ),
+                  ),
+                  IconButton(
+                    icon: const Icon(Icons.security_outlined),
+                    tooltip: '网页过盾验证',
+                    onPressed: _openCaptchaModal,
+                  ),
+                  IconButton(
+                    icon: const Icon(Icons.refresh),
+                    tooltip: '刷新',
+                    onPressed: _loader.loadDetail,
+                  ),
+                ],
+              ),
+        body: hasInlinePlayer
+            ? Column(
+                children: [
+                  DockedPlayerStage(
+                    child: PlayerPage(
+                      key: ValueKey('detail_inline_${inlineReq.sessionKey}'),
+                      videoUrl: inlineReq.videoUrl,
+                      sourceUrl: inlineReq.sourceUrl,
+                      title: inlineReq.title,
+                      seriesTitle: inlineReq.seriesTitle,
+                      ruleTitle: inlineReq.ruleTitle,
+                      detailUrl: inlineReq.detailUrl,
+                      detailInlineRule: inlineReq.detailInlineRule,
+                      detailExtra: inlineReq.detailExtra,
+                      episodes: inlineReq.episodes,
+                      initialEpisodeIndex: inlineReq.initialEpisodeIndex,
+                      initialPosition: inlineReq.initialPosition,
+                      restoredSession: inlineReq.restoredSession,
+                      embeddedMode: true,
+                      inlineBridge: _inlineBridge,
+                      onEmbeddedBack: () => Navigator.of(context).maybePop(),
+                      onEmbeddedClose: () {
+                        if (mounted) {
+                          setState(() {
+                            _inlinePlayback = null;
+                            _playingEpisodeIndex = null;
+                          });
+                        }
+                      },
+                      onEpisodeChanged: (idx) {
+                        if (mounted) setState(() => _playingEpisodeIndex = idx);
+                      },
+                    ),
+                  ),
+                  Expanded(
+                    child: SafeArea(
+                      top: false,
+                      child: contentStack,
+                    ),
+                  ),
+                ],
+              )
+            : contentStack,
       ),
     );
   }

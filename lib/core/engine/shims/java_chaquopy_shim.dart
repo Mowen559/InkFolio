@@ -1,9 +1,12 @@
+import 'java_io_file_shim_script.dart';
+
 /// 海阔视界 JS 垫片：Dalvik / Java IO / Chaquopy 虚拟沙箱与 window 全局挂载
 class HikerJavaChaquopyShim {
   HikerJavaChaquopyShim._();
 
   static String build() {
-    return r'''
+    final ioFileShim = HikerJavaIoFileShimScript.build();
+    return '''
       // === Dalvik / Java 反射与 Chaquopy 全端虚拟沙箱垫片 ===
       global.Packages = global.Packages || {};
       global.Packages.dalvik = global.Packages.dalvik || {};
@@ -48,114 +51,9 @@ class HikerJavaChaquopyShim {
         }
       };
 
-      global.java = global.java || {};
-      global.Packages.java = global.java;
-      global.java.io = global.java.io || {};
-      global.java.io.File = function(pathStr, subName) {
-        var full = pathStr || '';
-        if (subName) {
-          full = String(full).replace(/[\/\\]+$/, '') + '/' + subName;
-        }
-        full = String(full).replace(/^\/([a-zA-Z]:)/, '$1').replace(/\\/g, '/');
-        try { full = decodeURIComponent(full); } catch (_) {}
-        this.path = full;
-        var _queryStat = function() {
-          if (typeof global.sendMessage === 'function') {
-            try {
-              var raw = global.sendMessage('__native_fileStat', full);
-              var st = typeof raw === 'string' ? JSON.parse(raw) : raw;
-              if (st && typeof st === 'object') return st;
-            } catch (_) {}
-          }
-          var ex = Boolean(global.fileExist(full));
-          return { exists: ex, isDirectory: ex, isFile: ex, size: 0, mtime: 0 };
-        };
-        this.exists = function() {
-          if (/[\/\\]chaquopy[\/\\]/i.test(full) || /[\/\\]chaquopy$/i.test(full)) {
-            if (/chaquopy\.apk$|classes\.dex$|arm64-v8a$|libs_py$|chaquopy_rt\.jar$/i.test(full)) {
-              return true;
-            }
-          }
-          return Boolean(_queryStat().exists);
-        };
-        this.getName = function() {
-          var p = String(full).replace(/[\/\\]+$/, '');
-          var idx = Math.max(p.lastIndexOf('/'), p.lastIndexOf('\\'));
-          return idx >= 0 ? p.substring(idx + 1) : p;
-        };
-        this.getAbsolutePath = function() {
-          return this.path;
-        };
-        this.toPath = function() {
-          return this.path;
-        };
-        this.isDirectory = function() {
-          if (/arm64-v8a$|libs_py$|chaquopy$/i.test(full)) {
-            return true;
-          }
-          return Boolean(_queryStat().isDirectory);
-        };
-        this.isFile = function() {
-          if (/chaquopy\.apk$|classes\.dex$|chaquopy_rt\.jar$/i.test(full)) {
-            return true;
-          }
-          return Boolean(_queryStat().isFile);
-        };
-        this.length = function() {
-          return Number(_queryStat().size || 0);
-        };
-        this.lastModified = function() {
-          return Number(_queryStat().mtime || 0);
-        };
-        this.mkdirs = function() {
-          return true;
-        };
-        this.listFiles = function() {
-          if (typeof global.sendMessage !== 'function') return [];
-          var rawList = global.sendMessage('__native_listDir', full);
-          var list = [];
-          try {
-            list = typeof rawList === 'string' ? JSON.parse(rawList) : rawList;
-          } catch (_) {}
-          if (!Array.isArray(list)) return [];
-          return list.map(function(item) {
-            var subFile = new global.java.io.File(item.path);
-            subFile.exists = function() { return true; };
-            subFile.isDirectory = function() { return Boolean(item.isDirectory); };
-            subFile.isFile = function() { return Boolean(item.isFile); };
-            subFile.length = function() { return Number(item.size || 0); };
-            subFile.lastModified = function() { return Number(item.mtime || 0); };
-            return subFile;
-          });
-        };
-      };
-
-      global.java.nio = global.java.nio || {};
-      global.java.nio.file = global.java.nio.file || {};
-      global.java.nio.file.StandardCopyOption = { REPLACE_EXISTING: 1 };
-      global.java.nio.file.Files = {
-        copy: function(src, dst, opt) {
-          var s = (typeof src === 'object' && src !== null && src.path) ? src.path : String(src);
-          var d = (typeof dst === 'object' && dst !== null && dst.path) ? dst.path : String(dst);
-          if (typeof global.sendMessage === 'function') {
-            global.sendMessage('__native_copyFiles', JSON.stringify({ src: s, dst: d }));
-          }
-          return true;
-        }
-      };
-
-      if (typeof global.readDir !== 'function') {
-        global.readDir = function(dirPath) {
-          if (typeof global.sendMessage !== 'function') return [];
-          var rawList = global.sendMessage('__native_listDir', String(dirPath || ''));
-          var list = [];
-          try {
-            list = typeof rawList === 'string' ? JSON.parse(rawList) : rawList;
-          } catch (_) {}
-          if (!Array.isArray(list)) return [];
-          return list.map(function(item) { return item.name; });
-        };
-      }
+      $ioFileShim
+    '''
+        r'''
 
       global.java.util = global.java.util || {};
       global.java.util.zip = global.java.util.zip || {};

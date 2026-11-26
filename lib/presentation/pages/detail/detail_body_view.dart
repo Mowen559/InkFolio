@@ -29,12 +29,16 @@ class DetailBodyView extends StatelessWidget {
   final bool isEpisodesReversed;
   final bool isOpeningMedia;
   final int? openingEpisodeIndex;
+  final int? playingEpisodeIndex;
+  final bool isInlinePlayerActive;
   final String? autoPlayEpisodeTitle;
   final int? initialProgress;
   final int Function(List<Map<String, String>> eps, String targetTitle) findMatchingEpisodeIndex;
   final Future<void> Function() onRefresh;
   final VoidCallback onToggleFavorite;
   final VoidCallback onPlayFirstEpisode;
+  final VoidCallback? onOpenDownloads;
+  final VoidCallback? onOpenCaptcha;
   final VoidCallback onToggleReversed;
   final VoidCallback onOpenBatchDownload;
   final VoidCallback onToggleMultiLineAggregation;
@@ -66,12 +70,16 @@ class DetailBodyView extends StatelessWidget {
     required this.isEpisodesReversed,
     required this.isOpeningMedia,
     required this.openingEpisodeIndex,
+    this.playingEpisodeIndex,
+    this.isInlinePlayerActive = false,
     required this.autoPlayEpisodeTitle,
     required this.initialProgress,
     required this.findMatchingEpisodeIndex,
     required this.onRefresh,
     required this.onToggleFavorite,
     required this.onPlayFirstEpisode,
+    this.onOpenDownloads,
+    this.onOpenCaptcha,
     required this.onToggleReversed,
     required this.onOpenBatchDownload,
     required this.onToggleMultiLineAggregation,
@@ -86,6 +94,11 @@ class DetailBodyView extends StatelessWidget {
     final webview = _buildEmbeddedWebviewIfMatched(context);
     if (webview != null) return webview;
 
+    final activePlaybackUrl = (playingEpisodeIndex != null &&
+            playingEpisodeIndex! >= 0 &&
+            playingEpisodeIndex! < episodes.length)
+        ? episodes[playingEpisodeIndex!]['url']
+        : null;
     final isExpanded = DeviceProfile.isExpanded(context);
     final isTv = DeviceProfile.isTv(context);
 
@@ -108,10 +121,14 @@ class DetailBodyView extends StatelessWidget {
                 isOpeningMedia: isOpeningMedia,
                 openingEpisodeIndex: openingEpisodeIndex,
                 episodes: episodes,
+                isInlinePlayerActive: isInlinePlayerActive,
                 onToggleFavorite: onToggleFavorite,
                 onPlayFirstEpisode: onPlayFirstEpisode,
+                onOpenDownloads: onOpenDownloads,
+                onOpenCaptcha: onOpenCaptcha,
+                onRefresh: onRefresh,
               ),
-              const SizedBox(height: 20),
+              const SizedBox(height: 16),
               DetailEpisodeGrid(
                 episodes: episodes,
                 isEpisodesReversed: isEpisodesReversed,
@@ -121,6 +138,7 @@ class DetailBodyView extends StatelessWidget {
                 isAudio: isAudio,
                 isOpeningMedia: isOpeningMedia,
                 openingEpisodeIndex: openingEpisodeIndex,
+                playingEpisodeIndex: playingEpisodeIndex,
                 onToggleReversed: onToggleReversed,
                 onOpenBatchDownload: onOpenBatchDownload,
                 onToggleMultiLineAggregation: onToggleMultiLineAggregation,
@@ -142,7 +160,7 @@ class DetailBodyView extends StatelessWidget {
                   );
                 },
               ),
-              _buildRemainingGrid(context),
+              _buildRemainingGrid(context, activePlaybackUrl),
             ],
           ),
         ),
@@ -167,6 +185,7 @@ class DetailBodyView extends StatelessWidget {
                     context: context,
                     items: detailItems,
                     availableWidth: constraints.maxWidth,
+                    activePlaybackUrl: activePlaybackUrl,
                     onItemTap: onItemTap,
                     onPlayMedia: (streamUrl) => onPlayDetectedMedia(streamUrl, rootItem.title),
                     onLongPress: onItemLongPress,
@@ -213,7 +232,7 @@ class DetailBodyView extends StatelessWidget {
     );
   }
 
-  Widget _buildRemainingGrid(BuildContext context) {
+  Widget _buildRemainingGrid(BuildContext context, String? activePlaybackUrl) {
     final remainingItems = EpisodeCluster.filterDetailRemainingItems(detailItems, clusteredEpisodes);
     if (remainingItems.isEmpty) return const SizedBox.shrink();
 
@@ -227,6 +246,7 @@ class DetailBodyView extends StatelessWidget {
             context: context,
             items: remainingItems,
             availableWidth: constraints.maxWidth,
+            activePlaybackUrl: activePlaybackUrl,
             onItemTap: onItemTap,
             onPlayMedia: (streamUrl) => onPlayDetectedMedia(streamUrl, rootItem.title),
             onLongPress: onItemLongPress,

@@ -1,3 +1,4 @@
+import 'dart:collection';
 import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_js/flutter_js.dart';
@@ -12,14 +13,28 @@ import 'module_loader/module_resolver_api_script.dart';
 /// 1. 挂载 $.require / require 通用模块加载机制（CommonJS, Proxy 弹性代理兜底）；
 /// 2. 挂载 evalPrivateJS 私钥矩阵动态解密执行机制；
 /// 3. 挂载 $.extend, $.setLib, $.setRoot 核心工具函数；
-/// 4. 彻底防止循环依赖递归栈溢出。
+/// 4. 通过已清洗代码 LRU 缓存避免重复全量正则扫描。
 class HikerModuleLoader {
+  static const int _maxSanitizeCache = 128;
+  static final LinkedHashMap<String, String> _sanitizedCache =
+      LinkedHashMap<String, String>();
+
   static String _sanitizePageCode(String code) {
-    return JsCodeSanitizer.sanitizeCodeBeforeEval(
+    final cached = _sanitizedCache.remove(code);
+    if (cached != null) {
+      _sanitizedCache[code] = cached;
+      return cached;
+    }
+    final sanitized = JsCodeSanitizer.sanitizeCodeBeforeEval(
       JsCodeSanitizer.healDestructuringArrowFunctions(
         JsCodeSanitizer.safeNormalizeDeclarations(code),
       ),
     );
+    if (_sanitizedCache.length >= _maxSanitizeCache) {
+      _sanitizedCache.remove(_sanitizedCache.keys.first);
+    }
+    _sanitizedCache[code] = sanitized;
+    return sanitized;
   }
 
   /// 注入模块加载器脚本至 QuickJS 运行时

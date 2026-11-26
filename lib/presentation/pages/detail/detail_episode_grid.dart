@@ -14,6 +14,7 @@ class DetailEpisodeGrid extends StatelessWidget {
   final bool isAudio;
   final bool isOpeningMedia;
   final int? openingEpisodeIndex;
+  final int? playingEpisodeIndex;
   final VoidCallback onToggleReversed;
   final VoidCallback onOpenBatchDownload;
   final VoidCallback? onToggleMultiLineAggregation;
@@ -29,6 +30,7 @@ class DetailEpisodeGrid extends StatelessWidget {
     required this.isAudio,
     required this.isOpeningMedia,
     required this.openingEpisodeIndex,
+    this.playingEpisodeIndex,
     required this.onToggleReversed,
     required this.onOpenBatchDownload,
     this.onToggleMultiLineAggregation,
@@ -197,7 +199,8 @@ class DetailEpisodeGrid extends StatelessWidget {
   Widget _buildEpisodeTile(ThemeData theme, Map<String, String> ep, int realIndex) {
     final epTitle = ep['title'] ?? '${realIndex + 1}';
     final cleanTitle = HikerRichText.getPlainText(epTitle);
-    final isHighlighted = HikerRichText.isHighlighted(epTitle);
+    final isPlaying = playingEpisodeIndex == realIndex;
+    final isHighlighted = HikerRichText.isHighlighted(epTitle) || isPlaying;
     final isOpening = isOpeningMedia && openingEpisodeIndex == realIndex;
 
     return Semantics(
@@ -219,10 +222,10 @@ class DetailEpisodeGrid extends StatelessWidget {
             color: (isOpening || isHighlighted)
                 ? theme.colorScheme.primary
                 : theme.colorScheme.primary.withOpacity(0.2),
-            width: isOpening ? 1.5 : 1.0,
+            width: (isOpening || isPlaying) ? 1.5 : 1.0,
           ),
-          boxShadow: isOpening
-              ? [BoxShadow(color: theme.colorScheme.primary.withOpacity(0.4), blurRadius: 8)]
+          boxShadow: (isOpening || isPlaying)
+              ? [BoxShadow(color: theme.colorScheme.primary.withOpacity(0.35), blurRadius: 8)]
               : null,
         ),
         child: isOpening
@@ -246,16 +249,33 @@ class DetailEpisodeGrid extends StatelessWidget {
                   ),
                 ],
               )
-            : Text(
-                cleanTitle,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontSize: 13,
-                  fontWeight: FontWeight.w600,
-                  color: isHighlighted ? Colors.white : theme.colorScheme.primary,
-                ),
-              ),
+            : isPlaying
+                ? Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Icon(Icons.equalizer_rounded, size: 14, color: Colors.white),
+                      const SizedBox(width: 4),
+                      Flexible(
+                        child: Text(
+                          cleanTitle,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.bold, color: Colors.white),
+                        ),
+                      ),
+                    ],
+                  )
+                : Text(
+                    cleanTitle,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                      color: isHighlighted ? Colors.white : theme.colorScheme.primary,
+                    ),
+                  ),
       ),
       ),
     );

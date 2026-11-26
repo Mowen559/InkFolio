@@ -2,77 +2,14 @@ part of '../home_page.dart';
 
 /// 首页主视口内容构建、栈内返回头、嵌入式 WebView 与 60 栅格流体布局切片
 extension _HomePortalPart on _HomePageState {
-  /// 栈帧沉浸式页内返回导航栏
+  /// 栈帧极简 `<` 返回导航栏
   Widget _buildStackNavHeader({PageFrame? currentFrame, required ThemeData theme, required bool isDark}) {
-    final isTv = DeviceProfile.isTv(context);
-    final isDesktop = DeviceProfile.isDesktop(context);
-    if (isTv || isDesktop) {
-      return const SizedBox.shrink();
-    }
-
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 10, 16, 4),
-      child: Row(
-        children: [
-          Semantics(
-            label: '返回上一级',
-            button: true,
-            child: TvFocusable(
-              onTap: _popFrame,
-              borderRadius: BorderRadius.circular(20),
-              scaleMultiplier: 1.08,
-              child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
-                decoration: BoxDecoration(
-                  color: isDark ? theme.colorScheme.surfaceContainerHigh.withOpacity(0.55) : theme.colorScheme.surfaceContainerLow,
-                  borderRadius: BorderRadius.circular(20),
-                  border: Border.all(color: theme.colorScheme.outlineVariant.withOpacity(0.35), width: 0.8),
-                ),
-                child: Row(mainAxisSize: MainAxisSize.min, children: [
-                  Icon(Icons.arrow_back_ios_new_rounded, size: 15, color: theme.colorScheme.onSurface),
-                  const SizedBox(width: 6),
-                  Text('返回', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: theme.colorScheme.onSurface)),
-                ]),
-              ),
-            ),
-          ),
-          if (_pageStack.length > 2) ...[
-            const SizedBox(width: 8),
-            Semantics(
-              label: '回到首页',
-              button: true,
-              child: TvFocusable(
-                onTap: _popToRootFrame,
-                borderRadius: BorderRadius.circular(20),
-                scaleMultiplier: 1.08,
-                child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
-                  decoration: BoxDecoration(
-                    borderRadius: BorderRadius.circular(20),
-                    border: Border.all(color: theme.colorScheme.outlineVariant.withOpacity(0.35), width: 0.8),
-                  ),
-                  child: Row(mainAxisSize: MainAxisSize.min, children: [
-                    Icon(Icons.home_outlined, size: 16, color: theme.colorScheme.onSurface),
-                    const SizedBox(width: 4),
-                    Text('主页', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w500, color: theme.colorScheme.onSurface)),
-                  ]),
-                ),
-              ),
-            ),
-          ],
-          if (currentFrame?.pageTitle != null && currentFrame!.pageTitle.isNotEmpty) ...[
-            const SizedBox(width: 12),
-            Expanded(
-              child: Text(
-                currentFrame.pageTitle,
-                style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.bold, color: theme.colorScheme.onSurface),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-              ),
-            ),
-          ],
-        ],
-      ),
+    if (DeviceProfile.isTv(context)) return const SizedBox.shrink();
+    return ImmersiveBackHeader(
+      onBack: _popFrame,
+      onResetToHome: _popToRootFrame,
+      stackDepth: _pageStack.length,
+      title: currentFrame?.pageTitle,
     );
   }
 
@@ -96,10 +33,9 @@ extension _HomePortalPart on _HomePageState {
     final isRootHome = !canPopStack && (currentFrame == null || currentFrame.entry == 'home');
     final hideRuleSearch = AppSettings.instance.hideRuleSearchInput;
 
-    final isImmersiveSubpage = canPopStack &&
-        ((currentFrame?.targetUrl ?? '').contains('#immersiveTheme#') ||
-            (currentFrame?.subpagePath ?? '').toLowerCase().contains('player') ||
-            (currentItems.length == 1 && currentItems.first.colType == ArticleColType.x5WebviewSingle));
+    final isImmersiveSubpage = HomeInlinePlayerHost.isImmersiveFrame(currentFrame, canPopStack: canPopStack);
+    final isFullscreenWebview = HomeInlinePlayerHost.isFullscreenWebviewFrame(currentFrame, currentItems);
+    final hasActiveInlinePlayer = _hasActiveInlinePlayer;
 
     final displayItems = RuleItemFilter.filterDisplayItems(
       items: currentItems,
@@ -124,7 +60,7 @@ extension _HomePortalPart on _HomePageState {
 
     if (displayItems.isEmpty && effectiveLoading) {
       return _wrapWithSubpageHeader(
-        canPopStack && !isImmersiveSubpage,
+        canPopStack && !hasActiveInlinePlayer && !isFullscreenWebview,
         currentFrame,
         theme,
         isDark,
@@ -134,7 +70,7 @@ extension _HomePortalPart on _HomePageState {
 
     if (displayItems.isEmpty && frameError != null) {
       return _wrapWithSubpageHeader(
-        canPopStack && !isImmersiveSubpage,
+        canPopStack && !hasActiveInlinePlayer && !isFullscreenWebview,
         currentFrame,
         theme,
         isDark,
@@ -150,7 +86,7 @@ extension _HomePortalPart on _HomePageState {
 
     if (displayItems.isEmpty && !effectiveLoading) {
       return _wrapWithSubpageHeader(
-        canPopStack && !isImmersiveSubpage,
+        canPopStack && !hasActiveInlinePlayer && !isFullscreenWebview,
         currentFrame,
         theme,
         isDark,
@@ -170,7 +106,7 @@ extension _HomePortalPart on _HomePageState {
     final embeddedWebview = _buildEmbeddedWebviewIfMatched(displayItems, isImmersiveSubpage);
     if (embeddedWebview != null) return embeddedWebview;
 
-    return _buildPortalGridContent(
+    final portalGrid = _buildPortalGridContent(
       context: context,
       theme: theme,
       isDark: isDark,
@@ -178,9 +114,35 @@ extension _HomePortalPart on _HomePageState {
       displayItems: displayItems,
       canPopStack: canPopStack,
       isRootHome: isRootHome,
-      isImmersiveSubpage: isImmersiveSubpage,
+      hasActiveInlinePlayer: hasActiveInlinePlayer,
       effectiveLoading: effectiveLoading,
       loadingMsg: loadingMsg,
+    );
+
+    if (!hasActiveInlinePlayer) return portalGrid;
+
+    final req = _activeInlinePlayback!;
+    return HomeInlinePlayerHost(
+      request: req,
+      bridge: _inlineBridge,
+      onBack: _popFrame,
+      onClose: () => _mutateState(() => _activeInlinePlayback = null),
+      onEpisodeChanged: (idx) {
+        final eps = req.episodes;
+        if (eps != null && idx >= 0 && idx < eps.length) {
+          final ep = eps[idx];
+          _mutateState(() {
+            _activeInlinePlayback = req.copyWithEpisode(
+              videoUrl: ep['url'] ?? req.videoUrl,
+              sourceUrl: ep['url'] ?? req.sourceUrl,
+              title: ep['title'] ?? req.title,
+              episodes: eps,
+              initialEpisodeIndex: idx,
+            );
+          });
+        }
+      },
+      child: portalGrid,
     );
   }
 
@@ -250,7 +212,7 @@ extension _HomePortalPart on _HomePageState {
     required List<RuleItem> displayItems,
     required bool canPopStack,
     required bool isRootHome,
-    required bool isImmersiveSubpage,
+    required bool hasActiveInlinePlayer,
     required bool effectiveLoading,
     required String loadingMsg,
   }) {
@@ -278,7 +240,7 @@ extension _HomePortalPart on _HomePageState {
 
     return Column(
       children: [
-        if (canPopStack && !isImmersiveSubpage)
+        if (canPopStack && !hasActiveInlinePlayer)
           _buildStackNavHeader(currentFrame: currentFrame, theme: theme, isDark: isDark),
         if (showShield)
           HomeShieldBanner(
@@ -354,6 +316,9 @@ extension _HomePortalPart on _HomePageState {
                                               context: context,
                                               items: gridItems,
                                               availableWidth: constraints.maxWidth,
+                                              activePlaybackUrl: hasActiveInlinePlayer
+                                                  ? (_activeInlinePlayback?.sourceUrl ?? _activeInlinePlayback?.videoUrl)
+                                                  : null,
                                               onItemTap: _handleItemTap,
                                               onPlayMedia: (streamUrl) => _handlePlayMedia(streamUrl, ''),
                                               onLongPress: _showItemContextMenu,

@@ -35,15 +35,17 @@ import '../components/hiker_image.dart';
 import '../components/hiker_item_context_menu.dart';
 import '../components/hiker_rich_text.dart';
 import '../components/immersive_hero_layout.dart';
-import '../components/tv_focusable_card.dart';
+import '../components/player/immersive_back_button.dart';
 import 'downloads_page.dart';
 import 'favorites_history_page.dart';
 import 'home/home_handoff_banner.dart';
+import 'home/home_inline_player_host.dart';
 import 'home/home_minus_one_drawer.dart';
 import 'home/home_rule_picker_sheet.dart';
 import 'home/home_shield_banner.dart';
 import 'home/home_state_views.dart';
 import 'market_page.dart';
+import 'player/inline_player_bridge.dart';
 import 'rules_manager_page.dart';
 import 'search_page.dart';
 import 'sync_page.dart';
@@ -94,6 +96,15 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
 
   DateTime? _lastPopTime;
   HikerIsolateRunner? _jsEngine;
+  InlinePlaybackRequest? _activeInlinePlayback;
+  final InlinePlayerBridge _inlineBridge = InlinePlayerBridge();
+
+  bool get _hasActiveInlinePlayer =>
+      !DeviceProfile.isTv(context) &&
+      _currentNavIndex == 0 &&
+      _pageStack.length > 1 &&
+      _activeInlinePlayback != null &&
+      _activeInlinePlayback!.frameSessionId == _pageStack.last.sessionId;
 
   void _mutateState(VoidCallback fn) {
     if (mounted) setState(fn);
@@ -131,6 +142,7 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
           return true;
         }
         if (_pageStack.length > 1) {
+          if (_hasActiveInlinePlayer && _inlineBridge.handleBack()) return true;
           _popFrame();
           return true;
         }
@@ -250,10 +262,8 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
 
     final canPopStack = _pageStack.length > 1;
     final currentFrame = _pageStack.isNotEmpty ? _pageStack.last : null;
-    final isImmersiveSubpage = canPopStack &&
-        ((currentFrame?.targetUrl ?? '').contains('#immersiveTheme#') ||
-            (currentFrame?.subpagePath ?? '').toLowerCase().contains('player') ||
-            (currentFrame?.items.length == 1 && currentFrame!.items.first.colType == ArticleColType.x5WebviewSingle));
+    final isImmersiveSubpage = HomeInlinePlayerHost.isImmersiveFrame(currentFrame, canPopStack: canPopStack);
+    final hasActiveInlinePlayer = _hasActiveInlinePlayer;
     final isPureHome = _currentNavIndex == 0 && !canPopStack;
     final currentHomeItems = _pageStack.isNotEmpty ? _pageStack.last.items : const <RuleItem>[];
     final hasPureHomeImmersiveHero = isPureHome &&
@@ -264,12 +274,13 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
           filterOptions: _currentRuleFilterOptions,
           selectedFilterValue: _selectedFilterValue,
         ).hasImmersiveHero;
+    final allowTopBleed = hasPureHomeImmersiveHero || hasActiveInlinePlayer;
 
     final Widget bodyWidget = switch (_currentNavIndex) {
       1 => SearchPage(rule: _currentRule),
       2 => const FavoritesHistoryPage(),
       3 => const SyncPage(),
-      _ => _buildResponsiveViewport(allowTopBleed: hasPureHomeImmersiveHero || isImmersiveSubpage),
+      _ => _buildResponsiveViewport(allowTopBleed: allowTopBleed),
     };
 
     final String? currentTitle = switch (_currentNavIndex) {
@@ -335,13 +346,16 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
         showTitleBar: isPureHome && !isImmersiveSubpage,
         showSearch: isPureHome && !isImmersiveSubpage,
         showMenuButton: isPureHome && !isImmersiveSubpage,
-        showNavigationBar: !isImmersiveSubpage,
+        showNavigationBar: !isImmersiveSubpage && !hasActiveInlinePlayer,
         useTopBarNavigation: true,
-        extendBodyBehindTitleBar: hasPureHomeImmersiveHero || isImmersiveSubpage,
+        extendBodyBehindTitleBar: allowTopBleed,
         isScrolledOverHero: _scrolledPastHero,
         title: (isPureHome || isImmersiveSubpage) ? null : currentTitle,
         onBackTap: (_currentNavIndex == 0 && canPopStack) ? _popFrame : null,
         onNavigationChanged: (idx) {
+          if (idx != 0 && hasActiveInlinePlayer) {
+            _inlineBridge.pause();
+          }
           setState(() => _currentNavIndex = idx);
           if (idx == 0) {
             _refreshRulesList();
@@ -384,6 +398,7 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
       return;
     }
     if (canPopStack) {
+      if (_hasActiveInlinePlayer && _inlineBridge.handleBack()) return;
       _popFrame();
       return;
     }

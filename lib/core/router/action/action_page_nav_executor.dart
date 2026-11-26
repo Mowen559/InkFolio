@@ -1,6 +1,6 @@
 import 'dart:convert';
-import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'action_file_select_helper.dart';
 import '../../../domain/models/col_type.dart';
 import '../../../domain/models/rule.dart';
 import '../../../domain/models/rule_item.dart';
@@ -34,6 +34,7 @@ class ActionPageNavExecutor {
     required HikerRule rule,
     required Function(String key, String value) onVarChanged,
     required VoidCallback onRefresh,
+    void Function(bool refresh)? onBack,
     required Function(String videoUrl, String title) onPlayVideo,
     Function(List<RuleItem> items)? onUpdateItems,
     Function(RuleItem oldItem, RuleItem newItem)? onReplaceSingleItem,
@@ -110,7 +111,7 @@ class ActionPageNavExecutor {
           onForwardSubpage(item, path, nav.url);
           return;
         }
-        Navigator.of(context).push(
+        final popped = await Navigator.of(context).push<bool>(
           MaterialPageRoute(
             builder: (_) => SubpagePage(
               rule: rule,
@@ -122,10 +123,18 @@ class ActionPageNavExecutor {
             ),
           ),
         );
+        if (popped == true && context.mounted) {
+          onRefresh();
+        }
         break;
 
       case HikerNavKind.back:
-        Navigator.maybePop(context);
+        final shouldRefresh = nav.url.contains('refresh=1') || nav.url.contains('true');
+        if (onBack != null) {
+          onBack(shouldRefresh);
+        } else {
+          Navigator.maybePop(context, shouldRefresh);
+        }
         break;
 
       case HikerNavKind.search:
@@ -148,6 +157,7 @@ class ActionPageNavExecutor {
           rule: rule,
           onVarChanged: onVarChanged,
           onRefresh: onRefresh,
+          onBack: onBack,
           onPlayVideo: onPlayVideo,
           onUpdateItems: onUpdateItems,
           onReplaceSingleItem: onReplaceSingleItem,
@@ -184,6 +194,7 @@ class ActionPageNavExecutor {
                 extractPageParams: HikerActionDispatcher.extractPageParams,
                 onVarChanged: onVarChanged,
                 onRefresh: onRefresh,
+                onBack: onBack,
                 onPlayVideo: onPlayVideo,
                 onUpdateItems: onUpdateItems,
                 onReplaceSingleItem: onReplaceSingleItem,
@@ -261,6 +272,7 @@ class ActionPageNavExecutor {
     required HikerRule rule,
     required Function(String key, String value) onVarChanged,
     required VoidCallback onRefresh,
+    void Function(bool refresh)? onBack,
     required Function(String videoUrl, String title) onPlayVideo,
     Function(List<RuleItem> items)? onUpdateItems,
     Function(RuleItem oldItem, RuleItem newItem)? onReplaceSingleItem,
@@ -274,11 +286,12 @@ class ActionPageNavExecutor {
     String? currentUrl,
     String? currentHtml,
   }) async {
-    final picked = await FilePicker.pickFiles();
-    final rawPath = picked?.files.singleOrNull?.path?.trim() ?? '';
-    if (rawPath.isEmpty || !context.mounted) return;
-    final normalizedPath = rawPath.replaceAll(r'\', '/');
-    final cleanCode = JsCodeSanitizer.cleanJsCodePrefix(nav.callbackJs ?? '');
+    final spec = ActionFileSelectHelper.parseUrl(nav.url.isNotEmpty ? nav.url : (nav.callbackJs ?? ''));
+    final normalizedPath = await ActionFileSelectHelper.pickPath(context, spec);
+    if (normalizedPath.isEmpty || !context.mounted) return;
+    final cleanCode = JsCodeSanitizer.cleanJsCodePrefix(
+      spec.callbackJs.isNotEmpty ? spec.callbackJs : (nav.callbackJs ?? ''),
+    );
     if (cleanCode.isEmpty) return;
     final wrappedCode = 'var MY_PATH = ${jsonEncode(normalizedPath)};\n$cleanCode';
     await ActionScriptHandler.executeScriptAndDispatch(
@@ -293,6 +306,7 @@ class ActionPageNavExecutor {
       extractPageParams: HikerActionDispatcher.extractPageParams,
       onVarChanged: onVarChanged,
       onRefresh: onRefresh,
+      onBack: onBack,
       onPlayVideo: onPlayVideo,
       onUpdateItems: onUpdateItems,
       onReplaceSingleItem: onReplaceSingleItem,

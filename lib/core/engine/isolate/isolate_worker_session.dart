@@ -37,6 +37,7 @@ void runHikerWorkerSession(WorkerSpawnContext context) async {
     final file = File(path.join(replyPath, '$id.json'));
     output.send(('host', (id, operation, payload)));
     final watch = Stopwatch()..start();
+    var waitStep = 0;
     while (watch.elapsed < timeout && Directory(replyPath).existsSync()) {
       if (file.existsSync()) {
         try {
@@ -55,7 +56,9 @@ void runHikerWorkerSession(WorkerSpawnContext context) async {
           // 尚未完全写入完成，稍后重试
         }
       }
-      sleep(const Duration(milliseconds: 15));
+      final delayMs = waitStep < 20 ? 1 : (waitStep < 40 ? 3 : 10);
+      sleep(Duration(milliseconds: delayMs));
+      waitStep++;
     }
     if (!Directory(replyPath).existsSync()) {
       throw StateError('HikerIsolateRunner session cancelled');
@@ -97,6 +100,10 @@ void runHikerWorkerSession(WorkerSpawnContext context) async {
             final initialConfig = (args.length > 12 && args[12] is Map)
                 ? Map<String, dynamic>.from(args[12] as Map)
                 : null;
+            final warmReuse = args.length > 13 && args[13] == true;
+            final removedKeys = (args.length > 14 && args[14] is List)
+                ? (args[14] as List).map((e) => e.toString()).toList()
+                : const <String>[];
             await engine.initSandbox(
               currentUrl: args.isNotEmpty && args[0] != null ? args[0].toString() : '',
               page: (args.length > 1 && args[1] is int) ? (args[1] as int) : 1,
@@ -114,6 +121,8 @@ void runHikerWorkerSession(WorkerSpawnContext context) async {
                   : <String, String>{},
               initialItems: parsedItems,
               initialRuleConfig: initialConfig,
+              warmReuse: warmReuse,
+              removedVarKeys: removedKeys,
             );
             if (initialConfig != null && initialConfig.isNotEmpty) {
               engine.jsRuntime.evaluate('''

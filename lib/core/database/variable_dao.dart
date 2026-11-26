@@ -129,7 +129,53 @@ class VariableDao {
     return _rowsToStringMap(maps);
   }
 
-  /// 获取所有存储变量 (用于沙箱隔离命名空间多维度预热与跨作用域自愈)
+  static String _escapeSqlLike(String input) => input
+      .replaceAll('\\', '\\\\')
+      .replaceAll('%', '\\%')
+      .replaceAll('_', '\\_');
+
+  /// 按当前规则作用域按需预加载变量切片（隔离他规巨型快照与历史 writeFile 冗余镜像）
+  Future<Map<String, String>> getScopedVars(
+    String ruleTitle, {
+    int maxUnscopedBytes = 65536,
+  }) async {
+    final db = await _getDb();
+    final cleanTitle = ruleTitle.trim();
+    final escapedPrefix = cleanTitle.isNotEmpty ? '${_escapeSqlLike(cleanTitle)}@%' : '';
+    final ruleConfigKey = cleanTitle.isNotEmpty ? '__rule_config__:$cleanTitle' : '';
+    final maps = await db.rawQuery(
+      '''
+      SELECT storage_key, storage_value FROM hk_storage
+      WHERE storage_key NOT LIKE 'hiker://%'
+        AND storage_key NOT LIKE '%@hiker://%'
+        AND storage_key NOT LIKE 'file://%'
+        AND storage_key NOT LIKE '%@file://%'
+        AND (
+          storage_key LIKE '__public__@%'
+          OR storage_key LIKE '__public__:%'
+          OR (? != '' AND (storage_key LIKE ? ESCAPE '\\' OR storage_key = ?))
+          OR (
+            instr(storage_key, '@') = 0
+            AND storage_key NOT LIKE '__rule_config__:%'
+            AND LENGTH(storage_value) <= ?
+          )
+        )
+      ''',
+      [cleanTitle, escapedPrefix, ruleConfigKey, maxUnscopedBytes],
+    );
+    return _rowsToStringMap(maps);
+  }
+
+  /// 清理历史 writeFile 误写入 `hk_storage` 的文件路径内容冗余镜像
+  Future<int> purgeLegacyFileMirrorVars() async {
+    final db = await _getDb();
+    return db.delete(
+      'hk_storage',
+      where: "storage_key LIKE 'hiker://%' OR storage_key LIKE '%@hiker://%' OR storage_key LIKE 'file://%' OR storage_key LIKE '%@file://%'",
+    );
+  }
+
+  /// 获取所有存储变量 (用于全量导出备份等场景)
   Future<Map<String, String>> getAllVars() async {
     final db = await _getDb();
     final maps = await db.query('hk_storage');

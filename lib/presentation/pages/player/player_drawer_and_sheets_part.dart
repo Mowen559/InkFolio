@@ -22,6 +22,14 @@ extension _PlayerDrawerAndSheetsPart on _PlayerPageState {
   }
 
   Future<void> _setFullscreen(bool fullscreen, {bool showOsd = true}) async {
+    if (widget.embeddedMode && fullscreen) {
+      await _expandEmbeddedToFullscreen();
+      return;
+    }
+    if (widget.returnSessionOnPop && !fullscreen) {
+      await _popReturningFullscreenSession();
+      return;
+    }
     if (_isFullscreen == fullscreen) return;
     if (mounted) {
       _mutateState(() => _isFullscreen = fullscreen);
@@ -58,43 +66,18 @@ extension _PlayerDrawerAndSheetsPart on _PlayerPageState {
   }
 
   Future<void> _enterInAppMiniWindow() async {
-    if (_isFullscreen) await _setFullscreen(false, showOsd: false);
+    if (_isFullscreen && !widget.returnSessionOnPop) await _setFullscreen(false, showOsd: false);
     _handedOffToPip = true;
-    VideoPipManager.instance.enterInAppPip(
-      VideoPipSession(
-        player: _player,
-        controller: _controller,
-        videoUrl: widget.videoUrl,
-        sourceUrl: _resolveHistorySourceUrl().isNotEmpty ? _resolveHistorySourceUrl() : widget.sourceUrl,
-        title: _displayFullTitle,
-        seriesTitle: _displaySeriesTitle,
-        ruleTitle: widget.ruleTitle,
-        detailUrl: widget.detailUrl,
-        detailInlineRule: widget.detailInlineRule,
-        detailExtra: widget.detailExtra,
-        episodes: widget.episodes,
-        currentEpIndex: _currentEpIndex,
-        m3u8Tracks: _m3u8Tracks,
-        currentTrack: _currentTrack,
-        currentHeaders: _currentHeaders,
-        playbackRate: _playbackRate,
-        danmakuList: _danmakuList,
-        danmakuEnabled: _danmakuEnabled,
-        danmakuOpacity: _danmakuOpacity,
-        danmakuFontSize: _danmakuFontSize,
-        resolvedPlayUrl: _resolvedPlayUrl,
-        lastPosition: _player.state.position.inSeconds > 0 ? _player.state.position : _position,
-        bufferPosition: _bufferPosition,
-        wasPlaying: _isPlaying,
-        fitMode: _fitMode,
-        volume: _volume,
-      ),
-    );
-    if (mounted) Navigator.of(context).pop();
+    VideoPipManager.instance.enterInAppPip(_capturePipSession());
+    if (widget.embeddedMode) {
+      widget.onEmbeddedClose?.call();
+    } else if (mounted) {
+      Navigator.of(context).pop();
+    }
   }
 
   void _openEpisodeDrawer() {
-    final total = widget.episodes?.length ?? 0;
+    final total = _episodes?.length ?? 0;
     _mutateState(() {
       _showEpisodeDrawer = true;
       _isBatchDownloadMode = false;
@@ -110,7 +93,7 @@ extension _PlayerDrawerAndSheetsPart on _PlayerPageState {
       if (!mounted) return;
       final map = <String, String>{};
       for (final t in existingTasks) {
-        if (t['series_title'] == widget.title) {
+        if (t['series_title'] == _effectiveTitle) {
           final ep = t['episode_title'] as String?;
           final status = t['status'] as String?;
           if (ep != null && status != null) map[ep] = status;
@@ -123,7 +106,7 @@ extension _PlayerDrawerAndSheetsPart on _PlayerPageState {
   }
 
   void _enterBatchDownloadMode() {
-    final total = widget.episodes?.length ?? 0;
+    final total = _episodes?.length ?? 0;
     if (total == 0) return;
     _mutateState(() {
       _showEpisodeDrawer = true;
@@ -137,7 +120,7 @@ extension _PlayerDrawerAndSheetsPart on _PlayerPageState {
   }
 
   void _toggleSelectAllDownloads() {
-    final total = widget.episodes?.length ?? 0;
+    final total = _episodes?.length ?? 0;
     if (total == 0) return;
     _mutateState(() {
       if (_selectedDownloadIndices.length == total) {
@@ -161,7 +144,7 @@ extension _PlayerDrawerAndSheetsPart on _PlayerPageState {
   }
 
   void _handleDownloadAction(BuildContext context) {
-    if (widget.episodes != null && widget.episodes!.length > 1) {
+    if (_episodes != null && _episodes!.length > 1) {
       _enterBatchDownloadMode();
     } else {
       _downloadEpisodeAtIndex(_currentEpIndex);
@@ -169,23 +152,24 @@ extension _PlayerDrawerAndSheetsPart on _PlayerPageState {
   }
 
   Future<bool> _downloadEpisodeAtIndex(int epIndex, {bool showToast = true}) async {
-    final epTitle = (widget.episodes != null && epIndex < widget.episodes!.length)
-        ? (widget.episodes![epIndex]['title'] ?? '第${epIndex + 1}集')
+    final epList = _episodes;
+    final epTitle = (epList != null && epIndex < epList.length)
+        ? (epList[epIndex]['title'] ?? '第${epIndex + 1}集')
         : '正片';
     final targetUrl = (epIndex == _currentEpIndex)
-        ? (_resolvedPlayUrl ?? _currentTrack?.url ?? widget.videoUrl)
-        : (widget.episodes != null && epIndex < widget.episodes!.length
-            ? (widget.episodes![epIndex]['url'] ?? widget.videoUrl)
-            : widget.videoUrl);
+        ? (_resolvedPlayUrl ?? _currentTrack?.url ?? _effectiveVideoUrl)
+        : (epList != null && epIndex < epList.length
+            ? (epList[epIndex]['url'] ?? _effectiveVideoUrl)
+            : _effectiveVideoUrl);
 
-    final taskId = '${widget.ruleTitle ?? "default"}_${widget.title}_$epTitle'
+    final taskId = '${widget.ruleTitle ?? "default"}_${_effectiveTitle}_$epTitle'
         .replaceAll(RegExp(r'[\\/:*?"<>|]'), '_');
 
     try {
       await DownloadService.instance.enqueueTask(
         id: taskId,
         ruleTitle: widget.ruleTitle ?? '默认规则',
-        seriesTitle: widget.title,
+        seriesTitle: _effectiveTitle,
         episodeTitle: epTitle,
         videoUrl: targetUrl,
       );
@@ -320,7 +304,7 @@ extension _PlayerDrawerAndSheetsPart on _PlayerPageState {
   Widget _buildEpisodeDrawer(double screenWidth) {
     return PlayerEpisodeDrawer(
       screenWidth: screenWidth,
-      episodes: widget.episodes!,
+      episodes: _episodes!,
       currentEpIndex: _currentEpIndex,
       episodePageSize: _PlayerPageState._episodePageSize,
       episodeRangeIndex: _episodeRangeIndex,
@@ -333,7 +317,7 @@ extension _PlayerDrawerAndSheetsPart on _PlayerPageState {
       onSelectEpisode: _switchEpisode,
       onRangeIndexChanged: (rIdx) => _mutateState(() => _episodeRangeIndex = rIdx),
       onToggleReversed: () {
-        final total = widget.episodes?.length ?? 0;
+        final total = _episodes?.length ?? 0;
         _mutateState(() {
           _isEpisodesReversed = !_isEpisodesReversed;
           _episodeRangeIndex = _rangeIndexForEpisode(_currentEpIndex, total, _isEpisodesReversed);
@@ -356,9 +340,9 @@ extension _PlayerDrawerAndSheetsPart on _PlayerPageState {
     );
   }
 
-  Widget _buildAutoNextEpisodeOverlay([int? remainingOverride]) {
+  Widget _buildAutoNextEpisodeOverlay([int? remainingOverride, bool compact = false]) {
     final nextIdx = _currentEpIndex + 1;
-    final nextEp = widget.episodes![nextIdx];
+    final nextEp = _episodes![nextIdx];
     final nextTitle = _cleanEpTitle(nextEp, nextIdx);
     final remainingSecs = remainingOverride ?? (_duration - _position).inSeconds;
 
@@ -375,6 +359,7 @@ extension _PlayerDrawerAndSheetsPart on _PlayerPageState {
       showControls: _showControls,
       onPlayNext: () => _switchEpisode(nextIdx),
       onDismiss: () => _mutateState(() => _dismissAutoNext = true),
+      compact: compact,
     );
   }
 

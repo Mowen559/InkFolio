@@ -23,8 +23,12 @@ class DetailHeroHeader extends StatelessWidget {
   final bool isOpeningMedia;
   final int? openingEpisodeIndex;
   final List<Map<String, String>> episodes;
+  final bool isInlinePlayerActive;
   final VoidCallback onToggleFavorite;
   final VoidCallback onPlayFirstEpisode;
+  final VoidCallback? onOpenDownloads;
+  final VoidCallback? onOpenCaptcha;
+  final Future<void> Function()? onRefresh;
 
   const DetailHeroHeader({
     super.key,
@@ -37,13 +41,20 @@ class DetailHeroHeader extends StatelessWidget {
     required this.isOpeningMedia,
     required this.openingEpisodeIndex,
     required this.episodes,
+    this.isInlinePlayerActive = false,
     required this.onToggleFavorite,
     required this.onPlayFirstEpisode,
+    this.onOpenDownloads,
+    this.onOpenCaptcha,
+    this.onRefresh,
   });
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    if (isInlinePlayerActive) {
+      return _buildCompactInlineHeader(context, theme);
+    }
 
     return Container(
       padding: const EdgeInsets.all(16),
@@ -177,6 +188,109 @@ class DetailHeroHeader extends StatelessWidget {
             ],
           ),
         ],
+      ),
+    );
+  }
+
+  Widget _buildCompactInlineHeader(BuildContext context, ThemeData theme) {
+    bool showDesc = false;
+    final hasDesc = item.desc != null && item.desc!.trim().isNotEmpty;
+    return StatefulBuilder(
+      builder: (ctx, setLocalState) => Container(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+        decoration: BoxDecoration(
+          color: theme.colorScheme.surfaceContainerHighest.withOpacity(0.36),
+          borderRadius: BorderRadius.circular(14),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: [
+                Expanded(
+                  child: HikerRichText(
+                    text: item.title,
+                    style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+                if (hasDesc)
+                  InkWell(
+                    borderRadius: BorderRadius.circular(8),
+                    onTap: () => setLocalState(() => showDesc = !showDesc),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text('简介', style: TextStyle(fontSize: 12.5, color: theme.hintColor)),
+                          Icon(
+                            showDesc ? Icons.keyboard_arrow_up_rounded : Icons.chevron_right_rounded,
+                            size: 16,
+                            color: theme.hintColor,
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            Row(
+              children: [
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                  decoration: BoxDecoration(
+                    color: theme.colorScheme.primaryContainer,
+                    borderRadius: BorderRadius.circular(6),
+                  ),
+                  child: Text(rule.title, style: TextStyle(fontSize: 11, color: theme.colorScheme.primary)),
+                ),
+                const Spacer(),
+                if (onOpenDownloads != null)
+                  IconButton(
+                    icon: const Icon(Icons.download_for_offline_outlined, size: 20),
+                    tooltip: '离线管理',
+                    visualDensity: VisualDensity.compact,
+                    onPressed: onOpenDownloads,
+                  ),
+                if (onOpenCaptcha != null)
+                  IconButton(
+                    icon: const Icon(Icons.security_outlined, size: 20),
+                    tooltip: '网页过盾验证',
+                    visualDensity: VisualDensity.compact,
+                    onPressed: onOpenCaptcha,
+                  ),
+                if (onRefresh != null)
+                  IconButton(
+                    icon: const Icon(Icons.refresh_rounded, size: 20),
+                    tooltip: '刷新',
+                    visualDensity: VisualDensity.compact,
+                    onPressed: onRefresh,
+                  ),
+                const SizedBox(width: 4),
+                FilledButton.tonalIcon(
+                  style: FilledButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                  ),
+                  icon: Icon(isFavorite ? Icons.favorite : Icons.favorite_border, size: 17, color: isFavorite ? Colors.red : null),
+                  label: Text(isFavorite ? '已收藏' : '收藏', style: const TextStyle(fontSize: 12.5)),
+                  onPressed: onToggleFavorite,
+                ),
+              ],
+            ),
+            if (hasDesc && showDesc) ...[
+              const SizedBox(height: 8),
+              HikerRichText(
+                text: item.desc!,
+                style: TextStyle(fontSize: 12.5, color: theme.hintColor, height: 1.45),
+              ),
+            ],
+          ],
+        ),
       ),
     );
   }

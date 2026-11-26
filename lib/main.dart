@@ -289,6 +289,8 @@ class DeepCloudMobileApp extends StatelessWidget {
                 initialEpisodeIndex: (args['initialEpisodeIndex'] as int?) ?? 0,
                 initialPosition: initPos,
                 restoredSession: restoredSession,
+                initialFullscreen: args['initialFullscreen'] == true,
+                returnSessionOnPop: args['returnSessionOnPop'] == true,
               );
           if (restoredSession != null) {
             return PageRouteBuilder(

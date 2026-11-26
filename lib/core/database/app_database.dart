@@ -186,6 +186,9 @@ class AppDatabase {
   Future<Map<String, dynamic>> getRuleConfig(String ruleTitle) => _variableDao.getRuleConfig(ruleTitle);
   Future<void> saveRuleConfig(String ruleTitle, Map<String, dynamic> config) => _variableDao.saveRuleConfig(ruleTitle, config);
   Future<Map<String, String>> getVarsByPrefix(String prefix) => runWithDb((_) => _variableDao.getVarsByPrefix(prefix));
+  Future<Map<String, String>> getScopedVars(String ruleTitle, {int maxUnscopedBytes = 65536}) =>
+      runWithDb((_) => _variableDao.getScopedVars(ruleTitle, maxUnscopedBytes: maxUnscopedBytes));
+  Future<int> purgeLegacyFileMirrorVars() => runWithDb((_) => _variableDao.purgeLegacyFileMirrorVars());
   Future<void> saveAudiobookProgress(String bookId, int chapterIndex, int positionMs) =>
       _variableDao.saveAudiobookProgress(bookId, chapterIndex, positionMs);
   Future<int> getAudiobookProgress(String bookId, int chapterIndex) =>

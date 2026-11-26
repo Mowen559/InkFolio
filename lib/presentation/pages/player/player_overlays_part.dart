@@ -4,47 +4,52 @@ part of '../player_page.dart';
 extension _PlayerOverlaysPart on _PlayerPageState {
   Widget _buildLoadingStage() {
     final cleanTitle = HikerRichText.getPlainText(_displayFullTitle).trim();
+    final compact = widget.embeddedMode;
     return Container(
       color: Colors.black,
       alignment: Alignment.center,
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Container(
-            width: 58,
-            height: 58,
-            decoration: BoxDecoration(
-              shape: BoxShape.circle,
-              color: Colors.white.withOpacity(0.08),
-              border: Border.all(color: Colors.white.withOpacity(0.18), width: 1.5),
-              boxShadow: [BoxShadow(color: Colors.white.withOpacity(0.06), blurRadius: 18, spreadRadius: 2)],
-            ),
-            child: const Center(
-              child: SizedBox(
-                width: 28,
-                height: 28,
-                child: CircularProgressIndicator(strokeWidth: 2.5, color: Colors.white),
+      padding: EdgeInsets.symmetric(horizontal: compact ? 20 : 28, vertical: compact ? 8 : 16),
+      child: FittedBox(
+        fit: BoxFit.scaleDown,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              width: compact ? 44 : 58,
+              height: compact ? 44 : 58,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: Colors.white.withOpacity(0.08),
+                border: Border.all(color: Colors.white.withOpacity(0.18), width: 1.5),
+                boxShadow: [BoxShadow(color: Colors.white.withOpacity(0.06), blurRadius: 18, spreadRadius: 2)],
+              ),
+              child: Center(
+                child: SizedBox(
+                  width: compact ? 22 : 28,
+                  height: compact ? 22 : 28,
+                  child: const CircularProgressIndicator(strokeWidth: 2.5, color: Colors.white),
+                ),
               ),
             ),
-          ),
-          const SizedBox(height: 18),
-          Text(
-            cleanTitle.isNotEmpty ? cleanTitle : widget.title,
-            style: const TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.w600, letterSpacing: 0.3),
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-          ),
-          const SizedBox(height: 8),
-          Text(
-            _resolvingSource ? '正在解析媒体直链与防盗链凭据...' : '正在建立流媒体直连播放通道...',
-            style: TextStyle(color: Colors.white.withOpacity(0.65), fontSize: 12),
-          ),
-        ],
+            SizedBox(height: compact ? 10 : 18),
+            Text(
+              cleanTitle.isNotEmpty ? cleanTitle : _effectiveTitle,
+              style: TextStyle(color: Colors.white, fontSize: compact ? 14 : 16, fontWeight: FontWeight.w600, letterSpacing: 0.3),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+            SizedBox(height: compact ? 4 : 8),
+            Text(
+              _resolvingSource ? '正在解析媒体直链与防盗链凭据...' : '正在建立流媒体直连播放通道...',
+              style: TextStyle(color: Colors.white.withOpacity(0.65), fontSize: compact ? 11 : 12),
+            ),
+          ],
+        ),
       ),
     );
   }
 
-  Widget _buildPlaybackErrorCard() {
+  Widget _buildPlaybackErrorCard(bool compact) {
     return PlayerStateViews.buildPlaybackErrorCard(
       context: context,
       errorMessage: _playbackError!,
@@ -57,15 +62,29 @@ extension _PlayerOverlaysPart on _PlayerPageState {
           _openAlternateTrack(_m3u8Tracks[nextIdx], _episodeRequest!);
         }
       },
-      hasEpisodes: widget.episodes != null && widget.episodes!.length > 1,
+      hasEpisodes: _episodes != null && _episodes!.length > 1,
       onOpenEpisodeDrawer: () => _mutateState(() => _showEpisodeDrawer = true),
-      hasNextEpisode: widget.episodes != null && _currentEpIndex + 1 < widget.episodes!.length,
+      hasNextEpisode: _episodes != null && _currentEpIndex + 1 < _episodes!.length,
       onNextEpisode: () => _switchEpisode(_currentEpIndex + 1),
-      onBack: () => Navigator.maybePop(context),
+      onBack: _handleTopBackAction,
+      compact: compact,
     );
   }
 
+  void _handleTopBackAction() {
+    if (widget.embeddedMode) {
+      widget.onEmbeddedBack?.call();
+    } else if (widget.returnSessionOnPop) {
+      unawaited(_popReturningFullscreenSession());
+    } else if (_isFullscreen) {
+      _setFullscreen(false);
+    } else {
+      Navigator.of(context).pop();
+    }
+  }
+
   Widget _buildTopBar(bool isSmallScreen, double screenWidth) {
+    final compact = widget.embeddedMode;
     return Positioned(
       top: 0,
       left: 0,
@@ -80,7 +99,9 @@ extension _PlayerOverlaysPart on _PlayerPageState {
           onPointerUp: (_) => _startHideTimer(),
           onPointerCancel: (_) => _startHideTimer(),
           child: Container(
-            padding: EdgeInsets.symmetric(horizontal: isSmallScreen ? 12 : 16, vertical: isSmallScreen ? 8 : 12),
+            padding: compact
+                ? const EdgeInsets.fromLTRB(8, 6, 8, 6)
+                : EdgeInsets.symmetric(horizontal: isSmallScreen ? 12 : 16, vertical: isSmallScreen ? 8 : 12),
             decoration: const BoxDecoration(
               gradient: LinearGradient(
                 colors: [Colors.black87, Colors.transparent],
@@ -89,52 +110,44 @@ extension _PlayerOverlaysPart on _PlayerPageState {
               ),
             ),
             child: SafeArea(
+              top: !compact,
+              bottom: false,
               child: Row(
                 children: [
-                  TvFocusable(
+                  ImmersiveBackButton(
+                    overMedia: true,
                     focusNode: _topBackFocusNode,
                     onCustomKeyEvent: _handleTopBarKeyEvent,
-                    borderRadius: BorderRadius.circular(8),
-                    onTap: () {
-                      if (_isFullscreen) {
-                        _setFullscreen(false);
-                      } else {
-                        Navigator.of(context).pop();
-                      }
-                    },
-                    child: const Padding(
-                      padding: EdgeInsets.all(6),
-                      child: Icon(Icons.arrow_back, color: Colors.white, size: 22),
-                    ),
+                    onTap: _handleTopBackAction,
                   ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text(
-                        _displaySeriesTitle,
-                        style: TextStyle(color: Colors.white, fontSize: isSmallScreen ? 15 : 16, fontWeight: FontWeight.bold),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                      if (_displayEpisodeSubtitle.isNotEmpty)
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
                         Text(
-                          _displayEpisodeSubtitle,
-                          style: TextStyle(color: Colors.white70, fontSize: isSmallScreen ? 10.5 : 11),
+                          _displaySeriesTitle,
+                          style: TextStyle(color: Colors.white, fontSize: compact ? 13.5 : (isSmallScreen ? 15 : 16), fontWeight: FontWeight.bold),
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                         ),
-                    ],
+                        if (!compact && _displayEpisodeSubtitle.isNotEmpty)
+                          Text(
+                            _displayEpisodeSubtitle,
+                            style: TextStyle(color: Colors.white70, fontSize: isSmallScreen ? 10.5 : 11),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                      ],
+                    ),
                   ),
-                ),
-                _buildTopBarActions(isSmallScreen, screenWidth),
-              ],
+                  _buildTopBarActions(isSmallScreen, screenWidth),
+                ],
+              ),
             ),
           ),
         ),
-      ),
       ),
     );
   }
@@ -214,20 +227,20 @@ extension _PlayerOverlaysPart on _PlayerPageState {
           borderRadius: BorderRadius.circular(8),
           onTap: () => CastControlSheet.show(
             context,
-            videoUrl: _resolvedPlayUrl ?? _currentTrack?.url ?? widget.videoUrl,
+            videoUrl: _resolvedPlayUrl ?? _currentTrack?.url ?? _effectiveVideoUrl,
             title: _displayFullTitle,
             handoffPayload: LanPlaybackHandoffPayload(
               title: _displayFullTitle,
               seriesTitle: _displaySeriesTitle,
               episodeTitle: _displayEpisodeSubtitle,
-              videoUrl: _resolvedPlayUrl ?? _currentTrack?.url ?? widget.videoUrl,
+              videoUrl: _resolvedPlayUrl ?? _currentTrack?.url ?? _effectiveVideoUrl,
               sourceUrl: _resolveHistorySourceUrl(),
               detailUrl: widget.detailUrl ?? '',
               ruleTitle: widget.ruleTitle ?? '',
               positionSeconds: _position.inSeconds,
               durationSeconds: _duration.inSeconds,
               headers: _currentHeaders,
-              episodes: widget.episodes ?? const [],
+              episodes: _episodes ?? const [],
               episodeIndex: _currentEpIndex,
             ),
             onCastStarted: () => _player.pause(),
@@ -345,12 +358,13 @@ extension _PlayerOverlaysPart on _PlayerPageState {
     bool isSmallScreen,
     bool isTv,
   ) {
+    final compact = widget.embeddedMode || screenHeight < 300;
     return [
       if (_isInitialized && _isBuffering && _playbackError == null && _hasRenderedFirstFrame)
         PlayerStateViews.buildBufferingIndicator(),
-      if (_playbackError != null) _buildPlaybackErrorCard(),
+      if (_playbackError != null) _buildPlaybackErrorCard(compact),
       if (_osdPrompt != null) PlayerStateViews.buildOsdPrompt(text: _osdPrompt!, icon: _osdIcon, isTv: isTv),
-      if (_showControls && !_inSystemPip)
+      if (!widget.embeddedMode && _showControls && !_inSystemPip)
         PlayerStateViews.buildLockControl(
           screenHeight: screenHeight,
           isLocked: _isLocked,
@@ -364,19 +378,28 @@ extension _PlayerOverlaysPart on _PlayerPageState {
           },
         ),
       if (_showControls && !_isLocked && !_inSystemPip) _buildTopBar(isSmallScreen, screenWidth),
+      if (widget.embeddedMode && (!_showControls || _isLocked) && !_inSystemPip)
+        Positioned(
+          top: 6,
+          left: 8,
+          child: ImmersiveBackButton(
+            overMedia: true,
+            onTap: _handleTopBackAction,
+          ),
+        ),
       if (_showControls && !_isLocked && _isInitialized && !_inSystemPip)
-        _buildBottomBar(isSmallScreen, screenWidth, isTv),
-      if (_showEpisodeDrawer && widget.episodes != null) _buildEpisodeDrawer(screenWidth),
+        _buildBottomBar(isSmallScreen, screenWidth, isTv, compact: compact),
+      if (_showEpisodeDrawer && _episodes != null) _buildEpisodeDrawer(screenWidth),
       if (_isInitialized &&
           !_isLocked &&
           !_dismissAutoNext &&
-          widget.episodes != null &&
-          _currentEpIndex < widget.episodes!.length - 1)
+          _episodes != null &&
+          _currentEpIndex < _episodes!.length - 1)
         ValueListenableBuilder<int>(
           valueListenable: _clock.autoNextRemainingSeconds,
           builder: (_, remainingSecs, __) {
             if (remainingSecs <= 0) return const SizedBox.shrink();
-            return _buildAutoNextEpisodeOverlay(remainingSecs);
+            return _buildAutoNextEpisodeOverlay(remainingSecs, compact);
           },
         ),
     ];

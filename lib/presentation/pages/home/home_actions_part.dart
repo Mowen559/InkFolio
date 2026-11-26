@@ -86,6 +86,7 @@ extension _HomeActionsPart on _HomePageState {
       _currentPage = 1;
       _isLoading = true;
       _errorMessage = null;
+      _activeInlinePlayback = null;
       _homeSearchController.clear();
       if (!isSameRule) {
         _pageStack.clear();
@@ -216,6 +217,15 @@ extension _HomeActionsPart on _HomePageState {
       rule: _currentRule!,
       onVarChanged: (k, v) => AppDatabase.instance.putVar(k, v),
       onRefresh: _refreshCurrentFrame,
+      onBack: (refresh) {
+        if (!mounted) return;
+        if (_pageStack.length > 1) {
+          _popFrame();
+          if (refresh) _refreshCurrentFrame();
+        } else if (refresh) {
+          _refreshCurrentFrame();
+        }
+      },
       onUpdateItems: (items) {
         if (mounted && _pageStack.isNotEmpty) {
           _mutateState(() {
@@ -276,7 +286,56 @@ extension _HomeActionsPart on _HomePageState {
         final playlist = topFrame != null
             ? EpisodeCluster.buildPlayerPlaylist(topFrame.items, item)
             : (episodes: const <Map<String, String>>[], initialIndex: 0);
-        debugPrint('[HomePage] onPlayVideo 启动播放器: url=$url, title=$displayTitle');
+        final sourceUrl = (item.url ?? '').trim().isNotEmpty ? item.url! : url;
+        final inlineRule = (isDetailFrame && (topFrame!.inlineRule ?? '').trim().isNotEmpty)
+            ? topFrame.inlineRule
+            : null;
+        final detailExtra = (isDetailFrame &&
+                ((topFrame!.pageParams != null && topFrame.pageParams!.isNotEmpty) ||
+                    (topFrame.parentItem != null && topFrame.parentItem!.extra.isNotEmpty)))
+            ? (topFrame.pageParams ?? topFrame.parentItem!.extra)
+            : null;
+
+        if (!DeviceProfile.isTv(context) && _pageStack.length > 1 && topFrame != null) {
+          if (_activeInlinePlayback?.frameSessionId == topFrame.sessionId && _inlineBridge.isAttached) {
+            _inlineBridge.switchEpisode(
+              playlist.initialIndex,
+              url,
+              episodes: playlist.episodes.isNotEmpty ? playlist.episodes : null,
+              title: displayTitle,
+              sourceUrl: sourceUrl,
+            );
+            _mutateState(() {
+              _activeInlinePlayback = _activeInlinePlayback!.copyWithEpisode(
+                videoUrl: url,
+                sourceUrl: sourceUrl,
+                title: displayTitle,
+                episodes: playlist.episodes.isNotEmpty ? playlist.episodes : null,
+                initialEpisodeIndex: playlist.initialIndex,
+              );
+            });
+            return;
+          }
+          _mutateState(() {
+            _activeInlinePlayback = InlinePlaybackRequest(
+              sessionKey: topFrame.sessionId,
+              frameSessionId: topFrame.sessionId,
+              videoUrl: url,
+              sourceUrl: sourceUrl,
+              title: displayTitle,
+              seriesTitle: seriesTitle.isNotEmpty ? seriesTitle : null,
+              ruleTitle: _currentRule?.title,
+              detailUrl: topFrame.targetUrl,
+              detailInlineRule: inlineRule,
+              detailExtra: detailExtra,
+              episodes: playlist.episodes.isNotEmpty ? playlist.episodes : null,
+              initialEpisodeIndex: playlist.initialIndex,
+            );
+          });
+          return;
+        }
+
+        debugPrint('[HomePage] onPlayVideo 启动独立播放器: url=$url, title=$displayTitle');
         Navigator.of(context).pushNamed(
           '/player',
           arguments: {
@@ -286,12 +345,8 @@ extension _HomeActionsPart on _HomePageState {
             if (seriesTitle.isNotEmpty) 'seriesTitle': seriesTitle,
             'ruleTitle': _currentRule?.title,
             'detailUrl': isDetailFrame ? topFrame!.targetUrl : item.url,
-            if (isDetailFrame && (topFrame!.inlineRule ?? '').trim().isNotEmpty)
-              'detailInlineRule': topFrame.inlineRule,
-            if (isDetailFrame &&
-                ((topFrame!.pageParams != null && topFrame.pageParams!.isNotEmpty) ||
-                    (topFrame.parentItem != null && topFrame.parentItem!.extra.isNotEmpty)))
-              'detailExtra': topFrame.pageParams ?? topFrame.parentItem!.extra,
+            if (inlineRule != null) 'detailInlineRule': inlineRule,
+            if (detailExtra != null) 'detailExtra': detailExtra,
             if (playlist.episodes.isNotEmpty) 'episodes': playlist.episodes,
             if (playlist.episodes.isNotEmpty) 'initialEpisodeIndex': playlist.initialIndex,
           },

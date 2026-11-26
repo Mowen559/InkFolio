@@ -13,6 +13,7 @@ import 'hiker_ui_actions.dart';
 import 'hiker_x5_event_bus.dart';
 import 'isolate/isolate_assets_and_storage.dart';
 import 'isolate/isolate_host_rpc_handler.dart';
+import 'isolate/isolate_warm_pool.dart';
 import 'isolate/isolate_worker_session.dart';
 import 'sandbox/hiker_storage_bridge.dart';
 
@@ -27,17 +28,37 @@ class HikerIsolateRunner {
     this.timeout = const Duration(seconds: 60),
     this.webViewFetcher,
     this.ruleFilesDirectory,
+    this.poolable = false,
   });
+
+  factory HikerIsolateRunner.acquire({
+    required HikerRule rule,
+    Duration timeout = const Duration(seconds: 60),
+    HikerWebViewFetcher? webViewFetcher,
+    String? ruleFilesDirectory,
+  }) =>
+      HikerIsolateRunner(
+        rule: rule,
+        timeout: timeout,
+        webViewFetcher: webViewFetcher,
+        ruleFilesDirectory: ruleFilesDirectory,
+        poolable: true,
+      );
+
+  static bool _purgedLegacyMirrors = false;
 
   final HikerRule rule;
   final Duration timeout;
   final HikerWebViewFetcher? webViewFetcher;
   final String? ruleFilesDirectory;
+  final bool poolable;
   final _ready = Completer<SendPort>();
   final _cancelled = Completer<void>();
-  ReceivePort? _messages;
-  SendPort? _workerCommands;
-  Isolate? _workerIsolate;
+  WarmWorkerSlot? _slot;
+  bool _isWarmAcquired = false;
+  bool _hasWorkerError = false;
+  bool _timedOut = false;
+  bool _recycled = false;
   final _workerStopped = Completer<void>();
   final _hostRequests = <Future<void>>{};
 
@@ -46,7 +67,6 @@ class HikerIsolateRunner {
     await Future.wait(_hostRequests.toList());
   }
 
-  Directory? _replies;
   Completer<Object?>? _pending;
   Future<void>? _starting;
   bool _disposed = false;
@@ -87,18 +107,23 @@ class HikerIsolateRunner {
     String myType = 'home',
     List<RuleItem>? initialItems,
   }) async {
+    final startFuture = (_starting ??= _start());
+    if (!_purgedLegacyMirrors) {
+      _purgedLegacyMirrors = true;
+      AppDatabase.instance.purgeLegacyFileMirrorVars().then((_) {}, onError: (_) {});
+    }
     await IsolateAssetsAndStorage.waitForPendingWrites(
       timeout: const Duration(milliseconds: 600),
     );
     Map<String, String> variables = {};
     try {
-      variables = await AppDatabase.instance.getAllVars();
+      variables = await AppDatabase.instance.getScopedVars(rule.title);
     } catch (error) {
-      debugPrint('[HikerIsolateRunner] 变量预读失败：$error');
+      debugPrint('[HikerIsolateRunner] 作用域变量预读失败：$error');
     }
     final mergedVariables = <String, String>{
       ...variables,
-      ...HikerStorageBridge.snapshot,
+      ...HikerStorageBridge.scopedSnapshot(rule.title),
     };
     for (final e in mergedVariables.entries) {
       if (e.key.startsWith('__public__@') || e.key.startsWith('__public__:')) {
@@ -115,6 +140,26 @@ class HikerIsolateRunner {
             .syncVault()
             .whenComplete(() => IsolateAssetsAndStorage.vaultSync = null))
         .ignore();
+    await startFuture;
+
+    final bool warmReuse = _isWarmAcquired && _slot != null;
+    final Map<String, String> payloadVars;
+    final List<String> removedKeys;
+    if (warmReuse) {
+      final prevVars = _slot!.lastPushedVars;
+      final delta = <String, String>{};
+      for (final e in mergedVariables.entries) {
+        if (prevVars[e.key] != e.value) delta[e.key] = e.value;
+      }
+      removedKeys = prevVars.keys.where((k) => !mergedVariables.containsKey(k)).toList();
+      payloadVars = delta;
+    } else {
+      payloadVars = mergedVariables;
+      removedKeys = const <String>[];
+    }
+    _slot?.lastPushedVars = Map<String, String>.from(mergedVariables);
+    _slot?.lastWriteRevision = IsolateAssetsAndStorage.variableWriteRevision;
+
     await _call('init', [
       currentUrl,
       page,
@@ -125,12 +170,14 @@ class HikerIsolateRunner {
       initialHtml,
       initialPageParams,
       myType,
-      mergedVariables,
+      payloadVars,
       ruleFilesDirectory == null
           ? HikerNetworkBridge.cookieSnapshot
           : <String, String>{},
       initialItems?.map((e) => e.toJson()).toList(),
       initialRuleConfig,
+      warmReuse,
+      removedKeys,
     ]);
   }
 
@@ -148,14 +195,26 @@ class HikerIsolateRunner {
 
   /// 触发页面生命周期事件 (onClose / onRefresh)，非阻塞安全投递
   Future<void> dispatchLifecycleEvent(String event) async {
-    if (_disposed || _workerCommands == null) return;
+    if (_disposed || _slot?.commands == null) return;
     try {
-      _workerCommands?.send(('lifecycle', [event]));
+      _slot!.commands?.send(('lifecycle', [event]));
       await IsolateAssetsAndStorage.waitForPendingWrites();
     } catch (_) {}
   }
 
   Future<void> _start() async {
+    final signature = HikerIsolateWarmPool.computeSignature(rule, ruleFilesDirectory);
+    if (poolable) {
+      final pooled = HikerIsolateWarmPool.instance.acquire(signature);
+      if (pooled != null) {
+        _slot = pooled;
+        _isWarmAcquired = true;
+        pooled.onMessage = _onMessage;
+        if (!_ready.isCompleted) _ready.complete(pooled.commands!);
+        return;
+      }
+    }
+
     final assets = await (IsolateAssetsAndStorage.assetsFuture ??=
         IsolateAssetsAndStorage.loadAssets());
     final replies = await Directory.systemTemp.createTemp('deepcloud-rule-');
@@ -163,12 +222,10 @@ class HikerIsolateRunner {
       await IsolateAssetsAndStorage.removeRepliesDirectory(replies);
       throw StateError('规则执行已取消');
     }
-    _replies = replies;
-    final messages = ReceivePort()..listen(_onMessage);
-    _messages = messages;
+    final messages = ReceivePort();
     _ready.future.ignore();
     try {
-      _workerIsolate = await Isolate.spawn(
+      final isolate = await Isolate.spawn(
         runHikerWorkerSession,
         (
           messages.sendPort,
@@ -182,7 +239,17 @@ class HikerIsolateRunner {
         onError: messages.sendPort,
         onExit: messages.sendPort,
       );
+      final slot = WarmWorkerSlot(
+        signature: signature,
+        isolate: isolate,
+        messages: messages,
+        replies: replies,
+      )
+        ..onMessage = _onMessage
+        ..attachMessageLoop();
+      _slot = slot;
     } catch (_) {
+      messages.close();
       _markWorkerStopped();
       await IsolateAssetsAndStorage.removeRepliesDirectory(replies);
       rethrow;
@@ -204,6 +271,7 @@ class HikerIsolateRunner {
       channel.send((command, args));
       try {
         final result = await pending.future.timeout(timeout, onTimeout: () {
+          _timedOut = true;
           dispose();
           throw TimeoutException('规则执行超时');
         });
@@ -213,30 +281,30 @@ class HikerIsolateRunner {
         _pending = null;
       }
     } on TimeoutException {
+      _timedOut = true;
       dispose();
       throw TimeoutException('后台规则执行超时（${timeout.inSeconds} 秒）');
     }
   }
 
   void _markWorkerStopped() {
-    _workerIsolate = null;
-    _messages?.close();
     if (!_workerStopped.isCompleted) _workerStopped.complete();
   }
 
   void _onMessage(dynamic message) {
     if (message == null) _markWorkerStopped();
     if (message case ('ready', final SendPort channel)) {
-      _workerCommands = channel;
+      _slot?.commands = channel;
       if (_disposed) {
-        channel.send(('dispose', const <Object?>[]));
+        if (!_recycled) channel.send(('dispose', const <Object?>[]));
       } else {
-        _ready.complete(channel);
+        if (!_ready.isCompleted) _ready.complete(channel);
       }
       return;
     }
     if (_disposed) return;
     if (message == null || message is List) {
+      _hasWorkerError = true;
       final error = StateError(
           message is List ? '规则 worker 异常：${message.first}' : '规则 worker 已退出');
       if (!_ready.isCompleted) _ready.completeError(error);
@@ -250,6 +318,7 @@ class HikerIsolateRunner {
       case 'done':
         if (_pending?.isCompleted == false) _pending!.complete(payload);
       case 'error':
+        _hasWorkerError = true;
         if (_pending?.isCompleted == false) {
           _pending!.completeError(StateError(payload as String));
         }
@@ -308,7 +377,7 @@ class HikerIsolateRunner {
           rule: rule,
           webViewFetcher: webViewFetcher,
           cancelled: _cancelled.future,
-          getRepliesDir: () => _replies,
+          getRepliesDir: () => _slot?.replies,
           isDisposed: () => _disposed,
           onWebViewRequest: () => webViewRequests++,
           onWebViewFailure: () => webViewFailures++,
@@ -319,10 +388,40 @@ class HikerIsolateRunner {
     }
   }
 
+  /// 健康空载时将温热 Worker 归还复用池，否则立即销毁
+  void recycleOrDispose() {
+    if (_disposed) return;
+    final slot = _slot;
+    final canRecycle = poolable &&
+        slot != null &&
+        !slot.disposed &&
+        slot.commands != null &&
+        !_hasWorkerError &&
+        !_timedOut &&
+        _pending == null &&
+        _hostRequests.isEmpty &&
+        !_cancelled.isCompleted;
+    if (!canRecycle) {
+      dispose();
+      return;
+    }
+    _recycled = true;
+    _disposed = true;
+    onInitialResult = null;
+    onUiAction = null;
+    onRefresh = null;
+    onBack = null;
+    onVarChanged = null;
+    onPageTitleChanged = null;
+    onPagePicUrlChanged = null;
+    _markWorkerStopped();
+    HikerIsolateWarmPool.instance.release(slot);
+  }
+
   void dispose() {
     if (_disposed) return;
     _disposed = true;
-    _cancelled.complete();
+    if (!_cancelled.isCompleted) _cancelled.complete();
     final pending = _pending;
     if (pending != null && !pending.isCompleted) {
       pending.completeError(StateError('规则执行已取消'));
@@ -331,25 +430,8 @@ class HikerIsolateRunner {
       _ready.future.ignore();
       _ready.completeError(StateError('规则执行已取消'));
     }
-    _workerCommands?.send(('dispose', const <Object?>[]));
-    if (_messages == null) _markWorkerStopped();
-
-    final isolateToKill = _workerIsolate;
-    if (isolateToKill != null && !_workerStopped.isCompleted) {
-      Timer(const Duration(milliseconds: 500), () {
-        if (!_workerStopped.isCompleted) {
-          try {
-            isolateToKill.kill(priority: Isolate.beforeNextEvent);
-          } catch (_) {}
-          _markWorkerStopped();
-        }
-      });
-    }
-
-    final replies = _replies;
-    if (replies != null) {
-      unawaited(IsolateAssetsAndStorage.removeRepliesDirectory(replies));
-    }
+    _slot?.terminate();
+    _markWorkerStopped();
   }
 
   static Future<List<RuleItem>> execute({
@@ -368,7 +450,7 @@ class HikerIsolateRunner {
     void Function(Map<String, dynamic>)? onPageParamsUpdated,
     Duration timeout = const Duration(seconds: 60),
   }) async {
-    final engine = HikerIsolateRunner(rule: rule, timeout: timeout)
+    final engine = HikerIsolateRunner.acquire(rule: rule, timeout: timeout)
       ..onUiAction = onUiAction;
     try {
       await engine.initSandbox(
@@ -388,7 +470,7 @@ class HikerIsolateRunner {
       onPageParamsUpdated?.call(engine.pageParams);
       return items;
     } finally {
-      engine.dispose();
+      engine.recycleOrDispose();
     }
   }
 }

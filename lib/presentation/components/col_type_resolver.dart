@@ -93,6 +93,7 @@ class ColTypeResolver {
     Function(String streamUrl)? onPlayMedia,
     void Function(RuleItem item)? onLongPress,
     double? availableWidth,
+    String? activePlaybackUrl,
   }) {
     final tiles = <Widget>[];
     final scrollButtonBuffer = <RuleItem>[];
@@ -117,7 +118,10 @@ class ColTypeResolver {
     while (i < items.length) {
       final item = items[i];
       if (item.colType == ArticleColType.scrollButton) {
-        flushBuffer(flexButtonBuffer, ActionButtonGroup.buildFlexButtonGroup);
+        flushBuffer(
+          flexButtonBuffer,
+          (ctx, grp, tap) => ActionButtonGroup.buildFlexButtonGroup(ctx, grp, tap, activePlaybackUrl: activePlaybackUrl),
+        );
         scrollButtonBuffer.add(item);
         i++;
         continue;
@@ -130,7 +134,10 @@ class ColTypeResolver {
       }
 
       flushBuffer(scrollButtonBuffer, ActionButtonGroup.buildScrollButtonGroup);
-      flushBuffer(flexButtonBuffer, ActionButtonGroup.buildFlexButtonGroup);
+      flushBuffer(
+        flexButtonBuffer,
+        (ctx, grp, tap) => ActionButtonGroup.buildFlexButtonGroup(ctx, grp, tap, activePlaybackUrl: activePlaybackUrl),
+      );
 
       if (_isBlankType(item.colType)) {
         int nextIdx = i + 1;
@@ -183,6 +190,7 @@ class ColTypeResolver {
               onPlayMedia: onPlayMedia,
               onItemTapWithParam: onItemTap,
               onLongPress: onLongPress,
+              activePlaybackUrl: activePlaybackUrl,
             ),
           ),
         ),
@@ -191,7 +199,10 @@ class ColTypeResolver {
     }
 
     flushBuffer(scrollButtonBuffer, ActionButtonGroup.buildScrollButtonGroup);
-    flushBuffer(flexButtonBuffer, ActionButtonGroup.buildFlexButtonGroup);
+    flushBuffer(
+      flexButtonBuffer,
+      (ctx, grp, tap) => ActionButtonGroup.buildFlexButtonGroup(ctx, grp, tap, activePlaybackUrl: activePlaybackUrl),
+    );
     return tiles;
   }
 
@@ -211,6 +222,7 @@ class ColTypeResolver {
     Function(String streamUrl)? onPlayMedia,
     void Function(RuleItem item)? onItemTapWithParam,
     void Function(RuleItem item)? onLongPress,
+    String? activePlaybackUrl,
   }) {
     switch (item.colType) {
       case ArticleColType.movie3:
@@ -287,7 +299,7 @@ class ColTypeResolver {
       case ArticleColType.text3:
       case ArticleColType.text4:
       case ArticleColType.text5:
-        return TextLayoutTile.buildTextItem(context, item, onTap, onLongPress);
+        return TextLayoutTile.buildTextItem(context, item, onTap, onLongPress, activePlaybackUrl);
       case ArticleColType.richText:
         return RichTextCodeTile.buildRichTextItem(context, item, onTap, onItemTapWithParam);
       case ArticleColType.longText:

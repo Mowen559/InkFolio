@@ -58,24 +58,32 @@ class JsEngineSandboxInitializer {
     required ({String crypto, String shims, String template})? assets,
     required void Function(Map<String, String> preloadedVars) registerChannels,
     required Future<void> Function() executePreRule,
+    bool isWarmReuse = false,
+    List<String> removedVarKeys = const <String>[],
   }) async {
-    if (initialVariables == null) {
+    if (initialVariables == null && !isWarmReuse) {
       unawaited(RuleKeyVaultService.instance.syncVault());
     }
 
-    await BuiltinMetaTemplateRegistry.instance.ensureInitialized(
-      assetContent: assets?.template,
-    );
+    if (!isWarmReuse) {
+      await BuiltinMetaTemplateRegistry.instance.ensureInitialized(
+        assetContent: assets?.template,
+      );
+    }
 
     try {
-      if (initialVariables != null) HikerStorageBridge.clearMemoryCache();
-      Map<String, String> allStorage = initialVariables ?? const {};
+      if (isWarmReuse) {
+        HikerStorageBridge.removeMemoryKeys(removedVarKeys);
+      } else if (initialVariables != null) {
+        HikerStorageBridge.clearMemoryCache();
+      }
+      Map<String, String> scopedStorage = initialVariables ?? const {};
       if (initialVariables == null && persistVariable == null) {
         try {
-          allStorage = await AppDatabase.instance.getAllVars();
+          scopedStorage = await AppDatabase.instance.getScopedVars(rule.title);
         } catch (_) {}
       }
-      for (final entry in allStorage.entries) {
+      for (final entry in scopedStorage.entries) {
         HikerStorageBridge.updateVarMemoryCache(
           entry.key,
           entry.value,
@@ -84,8 +92,10 @@ class JsEngineSandboxInitializer {
       }
     } catch (_) {}
 
-    final preloadedVars = Map<String, String>.from(HikerStorageBridge.snapshot);
-    final nextPageParams = Map<String, dynamic>.from(currentPageParams);
+    final preloadedVars = HikerStorageBridge.scopedSnapshot(rule.title);
+    final nextPageParams = isWarmReuse
+        ? <String, dynamic>{}
+        : Map<String, dynamic>.from(currentPageParams);
     if (initialPageParams != null) {
       nextPageParams.addAll(initialPageParams);
     }
@@ -99,8 +109,12 @@ class JsEngineSandboxInitializer {
       initialHtml: initialHtml,
     );
 
-    jsRuntime.evaluate(HikerSandboxKernel.buildMicroKernelScript());
-    registerChannels(preloadedVars);
+    if (!isWarmReuse) {
+      jsRuntime.evaluate(HikerSandboxKernel.buildMicroKernelScript());
+      registerChannels(preloadedVars);
+    } else {
+      registerChannels(preloadedVars);
+    }
 
     final paramsMap = <String, dynamic>{};
     try {
@@ -115,6 +129,39 @@ class JsEngineSandboxInitializer {
     final effectiveMyType = (myType.trim().isNotEmpty)
         ? myType.trim()
         : (currentUrl.contains('search') ? 'search' : 'home');
+
+    if (isWarmReuse) {
+      final deltaVars = initialVariables ?? preloadedVars;
+      _applyWarmReset(
+        jsRuntime: jsRuntime,
+        currentUrl: currentUrl,
+        page: page,
+        myCate: myCate,
+        input: input,
+        keyword: keyword,
+        myType: effectiveMyType,
+        myIndex: myIndex,
+        paramsMap: paramsMap,
+        preloadedHtml: resolved.preloadedHtml,
+        preloadedUrl: resolved.preloadedUrl,
+        deltaVars: deltaVars,
+        removedVarKeys: removedVarKeys,
+      );
+      await _injectPersistedRuleConfig(
+        jsRuntime: jsRuntime,
+        rule: rule,
+        initialRuleConfig: initialRuleConfig,
+        engineRuleConfig: engineRuleConfig,
+        persistVariable: persistVariable,
+      );
+      _injectInitialItems(jsRuntime, initialItems);
+      return SandboxInitSnapshot(
+        preloadedHtml: resolved.preloadedHtml,
+        preloadedUrl: resolved.preloadedUrl,
+        preloadedVars: preloadedVars,
+        pageParams: nextPageParams,
+      );
+    }
 
     final envScript = HikerSandboxKernel.buildEnvironmentScript(
       ruleJson: JsCodeSanitizer.sanitizeJsonForJs(jsonEncode(safeRuleMap)),
@@ -261,6 +308,73 @@ class JsEngineSandboxInitializer {
         ''');
       }
     } catch (_) {}
+  }
+
+  static void _applyWarmReset({
+    required JavascriptRuntime jsRuntime,
+    required String currentUrl,
+    required int page,
+    required String myCate,
+    required String input,
+    required String keyword,
+    required String myType,
+    required int? myIndex,
+    required Map<String, dynamic> paramsMap,
+    required String preloadedHtml,
+    required String preloadedUrl,
+    required Map<String, String> deltaVars,
+    required List<String> removedVarKeys,
+  }) {
+    final varsJson = JsCodeSanitizer.sanitizeJsonForJs(jsonEncode(deltaVars));
+    final removedJson = JsCodeSanitizer.sanitizeJsonForJs(jsonEncode(removedVarKeys));
+    final urlJson = JsCodeSanitizer.sanitizeJsonForJs(jsonEncode(currentUrl));
+    final cateJson = JsCodeSanitizer.sanitizeJsonForJs(jsonEncode(myCate));
+    final inputJson = JsCodeSanitizer.sanitizeJsonForJs(jsonEncode(input));
+    final kwJson = JsCodeSanitizer.sanitizeJsonForJs(jsonEncode(keyword));
+    final typeJson = JsCodeSanitizer.sanitizeJsonForJs(jsonEncode(myType));
+    final paramsJson = JsCodeSanitizer.sanitizeJsonForJs(jsonEncode(paramsMap));
+    final htmlJson = JsCodeSanitizer.sanitizeJsonForJs(jsonEncode(preloadedHtml));
+    final preUrlJson = JsCodeSanitizer.sanitizeJsonForJs(jsonEncode(preloadedUrl));
+    final res = jsRuntime.evaluate('''
+      (function(g) {
+        g.__varCache = g.__varCache || {};
+        var delta = $varsJson;
+        for (var k in delta) {
+          if (Object.prototype.hasOwnProperty.call(delta, k)) g.__varCache[k] = delta[k];
+        }
+        var rm = $removedJson;
+        for (var i = 0; i < rm.length; i++) {
+          delete g.__varCache[rm[i]];
+        }
+        g.MY_URL = $urlJson;
+        g.MY_PAGE = $page;
+        g.MY_CATE = $cateJson;
+        g.MY_INDEX = ${myIndex ?? 'null'};
+        g.MY_TYPE = $typeJson;
+        g.input = $inputJson;
+        g.KEY = (g.MY_TYPE === 'search') ? $kwJson : g.input;
+        g.MY_PARAMS = $paramsJson;
+        g.html = $htmlJson;
+        g.__preloadedUrl = $preUrlJson;
+        g.d = [];
+        g.__hasSetResult = false;
+        g.__uiActions = [];
+        g.__moduleCache = {};
+        delete g.__HK_ITEMS__;
+        MY_URL = g.MY_URL;
+        MY_PAGE = g.MY_PAGE;
+        MY_CATE = g.MY_CATE;
+        MY_INDEX = g.MY_INDEX;
+        MY_TYPE = g.MY_TYPE;
+        input = g.input;
+        KEY = g.KEY;
+        MY_PARAMS = g.MY_PARAMS;
+        html = g.html;
+      })(typeof globalThis !== 'undefined' ? globalThis : this);
+    ''');
+    if (res.isError) {
+      debugPrint('[HikerJsEngine] warmReset ERROR: ${res.stringResult}');
+    }
   }
 
   static void _injectInitialItems(

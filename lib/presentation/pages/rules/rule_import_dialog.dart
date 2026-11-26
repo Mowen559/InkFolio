@@ -4,6 +4,7 @@ import '../../../core/database/app_database.dart';
 import '../../../core/market/rule_import_service.dart';
 import '../../../domain/models/rule.dart';
 import 'hiker_file_import_helper.dart';
+import 'local_script_discovery_sheet.dart';
 
 /// 小程序口令导入、解析反馈与删除确认对话框集合
 class RuleImportDialog {
@@ -62,6 +63,17 @@ class RuleImportDialog {
                     },
                     icon: const Icon(Icons.folder_zip_outlined, size: 16),
                     label: const Text('导入文件/备份包'),
+                  ),
+                  OutlinedButton.icon(
+                    onPressed: () async {
+                      Navigator.of(ctx).pop();
+                      await LocalScriptDiscoverySheet.pickAndDiscover(
+                        context: context,
+                        onImported: onReloadRules,
+                      );
+                    },
+                    icon: const Icon(Icons.account_tree_outlined, size: 16),
+                    label: const Text('扫描本地脚本目录'),
                   ),
                   TextButton.icon(
                     onPressed: () async {

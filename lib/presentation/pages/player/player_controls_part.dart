@@ -196,7 +196,7 @@ extension _PlayerControlsPart on _PlayerPageState {
       _showOsd(text: '暂停', icon: Icons.pause);
       _hideControlsTimer?.cancel();
     } else if (key == LogicalKeyboardKey.contextMenu) {
-      if (widget.episodes != null && widget.episodes!.isNotEmpty) _openEpisodeDrawer();
+      if (_episodes != null && _episodes!.isNotEmpty) _openEpisodeDrawer();
     } else if (key == LogicalKeyboardKey.arrowLeft || key == LogicalKeyboardKey.mediaRewind) {
       if (_showControls && _focusOnControls) return;
       _seekRelative(-10, osdText: '快退 10 秒', icon: Icons.fast_rewind);
@@ -209,8 +209,8 @@ extension _PlayerControlsPart on _PlayerPageState {
         _currentEpIndex > 0) {
       _switchEpisode(_currentEpIndex - 1);
     } else if ((key == LogicalKeyboardKey.bracketRight || key == LogicalKeyboardKey.mediaTrackNext) &&
-        widget.episodes != null &&
-        _currentEpIndex + 1 < widget.episodes!.length) {
+        _episodes != null &&
+        _currentEpIndex + 1 < _episodes!.length) {
       _switchEpisode(_currentEpIndex + 1);
     } else if (key == LogicalKeyboardKey.arrowUp) {
       _handleRootArrowUp();
@@ -369,6 +369,9 @@ extension _PlayerControlsPart on _PlayerPageState {
       });
       _startHideTimer();
       return false;
+    }
+    if (widget.embeddedMode) {
+      return true;
     }
     if (_showControls) {
       if (_focusOnControls) {

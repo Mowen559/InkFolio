@@ -360,7 +360,7 @@ class ActionScriptHandler {
     }
 
     final engine =
-        HikerIsolateRunner(rule: rule, timeout: const Duration(seconds: 40));
+        HikerIsolateRunner.acquire(rule: rule, timeout: const Duration(seconds: 40));
     bool didTriggerRefresh = false;
     bool didTriggerBack = false;
     HikerUiAction? pendingSelectAction;
@@ -623,7 +623,7 @@ class ActionScriptHandler {
     } finally {
       loadingWatchdog?.cancel();
       closeLoading();
-      engine.dispose();
+      engine.recycleOrDispose();
     }
   }
 }

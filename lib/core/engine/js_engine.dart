@@ -41,7 +41,7 @@ class HikerJsEngine {
   void Function(String action, String payload)? onX5Action;
   void Function(String message)? onLog;
 
-  Map<String, String> _preloadedVars = {};
+  final Map<String, String> _preloadedVars = {};
   String? _detectedCaptchaUrl;
   String? _detectedCaptchaHost;
   String? get detectedCaptchaUrl => _detectedCaptchaUrl;
@@ -49,6 +49,7 @@ class HikerJsEngine {
 
   bool _isDisposed = false;
   bool _preRuleExecuted = false;
+  bool _sandboxBootstrapped = false;
 
   final HikerRule? Function(String title)? findInstalledRule;
   final Future<void> Function(String key, String? value)? persistVariable;
@@ -131,12 +132,18 @@ class HikerJsEngine {
     Map<String, String>? initialVariables,
     List<RuleItem>? initialItems,
     Map<String, dynamic>? initialRuleConfig,
+    bool warmReuse = false,
+    List<String> removedVarKeys = const <String>[],
   }) async {
+    final useWarmFastPath = warmReuse && _sandboxBootstrapped;
+    _detectedCaptchaUrl = null;
+    _detectedCaptchaHost = null;
+    collectedUiActions.clear();
     final snapshot = await JsEngineSandboxInitializer.initialize(
       jsRuntime: jsRuntime,
       rule: rule,
       subpageRegistry: _subpageRegistry,
-      currentPageParams: pageParams,
+      currentPageParams: useWarmFastPath ? const <String, dynamic>{} : pageParams,
       currentUrl: currentUrl,
       page: page,
       keyword: keyword,
@@ -152,15 +159,24 @@ class HikerJsEngine {
       engineRuleConfig: this.initialRuleConfig,
       persistVariable: persistVariable,
       assets: assets,
+      isWarmReuse: useWarmFastPath,
+      removedVarKeys: removedVarKeys,
       registerChannels: (vars) {
-        _preloadedVars = vars;
-        _registerCommunicationChannels();
+        _preloadedVars
+          ..clear()
+          ..addAll(vars);
+        if (!useWarmFastPath) {
+          _registerCommunicationChannels();
+        }
       },
       executePreRule: executePreRule,
     );
+    _sandboxBootstrapped = true;
     _preloadedHtml = snapshot.preloadedHtml;
     _preloadedUrl = snapshot.preloadedUrl;
-    _preloadedVars = snapshot.preloadedVars;
+    _preloadedVars
+      ..clear()
+      ..addAll(snapshot.preloadedVars);
     pageParams = snapshot.pageParams;
   }
 

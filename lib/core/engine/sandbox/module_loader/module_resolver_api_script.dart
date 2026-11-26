@@ -162,7 +162,7 @@ class ModuleResolverApiScript {
           if ((!targetRuleTitle || targetRuleTitle === MY_RULE.title) && global.__subPages) {
             var matchedSub = global.__subPages[cleanPath] || global.__subPages[cleanNoExt];
             if (matchedSub) {
-              return _evalModuleSource(matchedSub, cacheKey, mergedOptions, 'subPage', isInlineRequire);
+              return _evalModuleSource(matchedSub, cacheKey, mergedOptions, 'subPage', isInlineRequire, true);
             }
           }
 

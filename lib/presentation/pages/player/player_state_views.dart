@@ -119,74 +119,88 @@ class PlayerStateViews {
     required VoidCallback onNextEpisode,
     required bool hasNextEpisode,
     required VoidCallback onBack,
+    bool compact = false,
   }) {
     return Center(
       child: Container(
-        constraints: const BoxConstraints(maxWidth: 360),
-        margin: const EdgeInsets.symmetric(horizontal: 24),
-        padding: const EdgeInsets.all(20),
+        constraints: BoxConstraints(
+          maxWidth: 360,
+          maxHeight: compact ? 196 : double.infinity,
+        ),
+        margin: EdgeInsets.symmetric(horizontal: compact ? 16 : 24),
+        padding: EdgeInsets.all(compact ? 12 : 20),
         decoration: BoxDecoration(
           color: Colors.black.withOpacity(0.85),
           borderRadius: BorderRadius.circular(16),
           border: Border.all(color: Colors.white24),
         ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const Icon(Icons.error_outline_rounded, color: Colors.orangeAccent, size: 36),
-            const SizedBox(height: 10),
-            const Text(
-              '视频加载受阻',
-              style: TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.bold),
-            ),
-            const SizedBox(height: 6),
-            Text(
-              errorMessage,
-              style: const TextStyle(color: Colors.white70, fontSize: 12),
-              maxLines: 3,
-              overflow: TextOverflow.ellipsis,
-              textAlign: TextAlign.center,
-            ),
-            const SizedBox(height: 14),
-            Wrap(
-              spacing: 10,
-              runSpacing: 8,
-              alignment: WrapAlignment.center,
-              children: [
-                FilledButton.icon(
-                  onPressed: onRetry,
-                  icon: const Icon(Icons.refresh, size: 16),
-                  label: const Text('重试加载'),
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                Icons.error_outline_rounded,
+                color: Colors.orangeAccent,
+                size: compact ? 26 : 36,
+              ),
+              SizedBox(height: compact ? 6 : 10),
+              Text(
+                '视频加载受阻',
+                style: TextStyle(
+                  color: Colors.white,
+                  fontSize: compact ? 14 : 16,
+                  fontWeight: FontWeight.bold,
                 ),
-                if (hasAlternativeTracks)
-                  OutlinedButton.icon(
-                    style: OutlinedButton.styleFrom(foregroundColor: Colors.white),
-                    onPressed: onSwitchTrack,
-                    icon: const Icon(Icons.shuffle, size: 16),
-                    label: const Text('换线路'),
+              ),
+              SizedBox(height: compact ? 4 : 6),
+              Text(
+                errorMessage,
+                style: TextStyle(color: Colors.white70, fontSize: compact ? 11 : 12),
+                maxLines: compact ? 2 : 3,
+                overflow: TextOverflow.ellipsis,
+                textAlign: TextAlign.center,
+              ),
+              SizedBox(height: compact ? 8 : 14),
+              Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                alignment: WrapAlignment.center,
+                children: [
+                  FilledButton.icon(
+                    onPressed: onRetry,
+                    icon: const Icon(Icons.refresh, size: 16),
+                    label: const Text('重试加载'),
                   ),
-                if (hasEpisodes)
-                  OutlinedButton.icon(
-                    style: OutlinedButton.styleFrom(foregroundColor: Colors.white),
-                    onPressed: onOpenEpisodeDrawer,
-                    icon: const Icon(Icons.format_list_bulleted, size: 16),
-                    label: const Text('选集'),
+                  if (hasAlternativeTracks)
+                    OutlinedButton.icon(
+                      style: OutlinedButton.styleFrom(foregroundColor: Colors.white),
+                      onPressed: onSwitchTrack,
+                      icon: const Icon(Icons.shuffle, size: 16),
+                      label: const Text('换线路'),
+                    ),
+                  if (hasEpisodes)
+                    OutlinedButton.icon(
+                      style: OutlinedButton.styleFrom(foregroundColor: Colors.white),
+                      onPressed: onOpenEpisodeDrawer,
+                      icon: const Icon(Icons.format_list_bulleted, size: 16),
+                      label: const Text('选集'),
+                    ),
+                  if (hasNextEpisode)
+                    OutlinedButton.icon(
+                      style: OutlinedButton.styleFrom(foregroundColor: Colors.white),
+                      onPressed: onNextEpisode,
+                      icon: const Icon(Icons.skip_next, size: 16),
+                      label: const Text('下一集'),
+                    ),
+                  TextButton(
+                    style: TextButton.styleFrom(foregroundColor: Colors.white70),
+                    onPressed: onBack,
+                    child: const Text('返回'),
                   ),
-                if (hasNextEpisode)
-                  OutlinedButton.icon(
-                    style: OutlinedButton.styleFrom(foregroundColor: Colors.white),
-                    onPressed: onNextEpisode,
-                    icon: const Icon(Icons.skip_next, size: 16),
-                    label: const Text('下一集'),
-                  ),
-                TextButton(
-                  style: TextButton.styleFrom(foregroundColor: Colors.white70),
-                  onPressed: onBack,
-                  child: const Text('返回'),
-                ),
-              ],
-            ),
-          ],
+                ],
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -269,17 +283,18 @@ class PlayerStateViews {
     required bool showControls,
     required VoidCallback onPlayNext,
     required VoidCallback onDismiss,
+    bool compact = false,
   }) {
     return Positioned(
-      bottom: showControls ? 96 : 32,
-      right: 24,
+      bottom: compact ? (showControls ? 64 : 12) : (showControls ? 96 : 32),
+      right: compact ? 12 : 24,
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
         onTap: () {},
         child: Material(
           color: Colors.transparent,
           child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+            padding: EdgeInsets.symmetric(horizontal: compact ? 10 : 14, vertical: compact ? 5 : 8),
             decoration: BoxDecoration(
               color: Colors.black.withOpacity(0.85),
               borderRadius: BorderRadius.circular(20),
@@ -300,30 +315,35 @@ class PlayerStateViews {
                 Icon(
                   Icons.play_circle_fill_rounded,
                   color: Theme.of(context).colorScheme.primary,
-                  size: 20,
+                  size: compact ? 17 : 20,
                 ),
-                const SizedBox(width: 8),
-                Text(
-                  '$remainingSecs秒后自动连播: $nextTitle',
-                  style: const TextStyle(
-                    color: Colors.white,
-                    fontSize: 13,
-                    fontWeight: FontWeight.w600,
+                const SizedBox(width: 6),
+                ConstrainedBox(
+                  constraints: BoxConstraints(maxWidth: compact ? 160 : 260),
+                  child: Text(
+                    '$remainingSecs秒后自动连播: $nextTitle',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: Colors.white,
+                      fontSize: compact ? 11.5 : 13,
+                      fontWeight: FontWeight.w600,
+                    ),
                   ),
                 ),
-                const SizedBox(width: 10),
+                const SizedBox(width: 8),
                 TvFocusable(
                   onTap: onPlayNext,
                   child: FilledButton.tonal(
                     style: FilledButton.styleFrom(
                       visualDensity: VisualDensity.compact,
-                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                      padding: EdgeInsets.symmetric(horizontal: compact ? 8 : 10, vertical: 4),
                     ),
                     onPressed: onPlayNext,
-                    child: const Text('立即播放', style: TextStyle(fontSize: 12)),
+                    child: Text('立即播放', style: TextStyle(fontSize: compact ? 11 : 12)),
                   ),
                 ),
-                const SizedBox(width: 4),
+                const SizedBox(width: 2),
                 IconButton(
                   icon: const Icon(Icons.close_rounded, size: 16, color: Colors.white70),
                   visualDensity: VisualDensity.compact,

@@ -72,7 +72,33 @@ android {
         versionCode = flutter.versionCode
         versionName = flutter.versionName
 
-        if (!project.findProperty('split-per-abi')?.toString()?.toBoolean()) {
+        def targetPlatformProp = project.findProperty('target-platform')?.toString()
+        def isSplitPerAbi = project.findProperty('split-per-abi')?.toString()?.toBoolean() ?: false
+
+        if (isSplitPerAbi) {
+            // --split-per-abi 模式下由 Gradle 自动拆包，不写死单架构
+        } else if (targetPlatformProp != null && !targetPlatformProp.trim().isEmpty()) {
+            def platforms = targetPlatformProp.split(',').collect { it.trim() }
+            def mappedAbis = []
+            platforms.each { plat ->
+                if (plat == 'android-arm64') {
+                    mappedAbis.add('arm64-v8a')
+                } else if (plat == 'android-arm') {
+                    mappedAbis.add('armeabi-v7a')
+                } else if (plat == 'android-x64') {
+                    mappedAbis.add('x86_64')
+                } else if (plat == 'android-x86') {
+                    mappedAbis.add('x86')
+                }
+            }
+            if (!mappedAbis.isEmpty()) {
+                ndk {
+                    abiFilters.clear()
+                    abiFilters.addAll(mappedAbis)
+                }
+            }
+        } else {
+            // 默认双架构通用混合包 (FAT APK)，同时包含 64 位与 32 位
             ndk {
                 abiFilters "arm64-v8a", "armeabi-v7a"
             }

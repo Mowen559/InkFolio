@@ -104,6 +104,7 @@ class MainActivity : FlutterActivity() {
         AgentBridge.registerWith(flutterEngine.dartExecutor.binaryMessenger, this)
         AndroidMediaStoreBridge.registerWith(flutterEngine.dartExecutor.binaryMessenger, this)
         AndroidTtsBridge.registerWith(flutterEngine.dartExecutor.binaryMessenger, this)
+        AndroidStoragePermissionBridge.registerWith(flutterEngine.dartExecutor.binaryMessenger, this)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -150,7 +151,15 @@ class MainActivity : FlutterActivity() {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
     }
 
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (AndroidStoragePermissionBridge.onActivityResult(requestCode)) {
+            return
+        }
+        super.onActivityResult(requestCode, resultCode, data)
+    }
+
     override fun onDestroy() {
+        AndroidStoragePermissionBridge.release()
         AndroidTtsBridge.release()
         AndroidMediaStoreBridge.release()
         AgentBridge.release()

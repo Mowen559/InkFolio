@@ -207,7 +207,7 @@ class EmbeddedWebviewBridge {
     );
   }
 
-  /// 沙箱安全写文件（统一经由 `EngineFileSystemBridge.resolveHikerFile` 并同步 DB 镜像）
+  /// 沙箱安全写文件（仅写入受控磁盘路径，不再向 hk_storage 冗余双写大内容镜像）
   Future<bool> writeSandboxedFile(
     String path,
     String content, {
@@ -215,24 +215,19 @@ class EmbeddedWebviewBridge {
   }) async {
     final trimmed = path.trim();
     if (trimmed.isEmpty) return false;
-    final title = ruleTitle?.trim();
-    if (title != null && title.isNotEmpty) {
-      await AppDatabase.instance.putVar('$title@$trimmed', content);
-    }
-    await AppDatabase.instance.putVar(trimmed, content);
     final file = EngineFileSystemBridge.resolveHikerFile(
       trimmed,
       ruleFilesDirectory: ruleFilesDirectory,
     );
-    if (file != null) {
-      try {
-        file.parent.createSync(recursive: true);
-        file.writeAsStringSync(content);
-      } catch (e) {
-        debugPrint('[EmbeddedWebviewBridge] 磁盘写入异常: $e');
-      }
+    if (file == null) return false;
+    try {
+      file.parent.createSync(recursive: true);
+      file.writeAsStringSync(content);
+      return true;
+    } catch (e) {
+      debugPrint('[EmbeddedWebviewBridge] 磁盘写入异常: $e');
+      return false;
     }
-    return true;
   }
 
   /// 沙箱安全读文件（磁盘优先，缺失时回退 DB 变量镜像）

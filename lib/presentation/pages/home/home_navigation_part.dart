@@ -446,7 +446,10 @@ extension _HomeNavigationPart on _HomePageState {
   void _popFrame() {
     if (_pageStack.length <= 1) return;
     _mutateState(() {
-      _pageStack.removeLast();
+      final popped = _pageStack.removeLast();
+      if (_activeInlinePlayback?.frameSessionId == popped.sessionId) {
+        _activeInlinePlayback = null;
+      }
       _isLoading = _pageStack.last.isLoading;
       _errorMessage = _pageStack.last.errorMessage;
     });
@@ -466,6 +469,7 @@ extension _HomeNavigationPart on _HomePageState {
   void _popToRootFrame() {
     if (_pageStack.length <= 1) return;
     _mutateState(() {
+      _activeInlinePlayback = null;
       while (_pageStack.length > 1) {
         _pageStack.removeLast();
       }

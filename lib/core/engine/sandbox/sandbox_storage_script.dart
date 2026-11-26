@@ -40,12 +40,28 @@ class SandboxStorageScript {
 
       function getMyVar(key, defaultVal) {
         var fullKey = _scopedVarKey(key);
-        var rawVal = defaultVal !== undefined ? defaultVal : '';
+        var rawVal;
+        var found = false;
         if (global.__varCache) {
-          if (global.__varCache.hasOwnProperty(fullKey)) rawVal = global.__varCache[fullKey];
-          else if (global.__varCache.hasOwnProperty(key)) rawVal = global.__varCache[key];
+          if (global.__varCache.hasOwnProperty(fullKey)) {
+            rawVal = global.__varCache[fullKey];
+            found = true;
+          } else if (global.__varCache.hasOwnProperty(key)) {
+            rawVal = global.__varCache[key];
+            found = true;
+          }
         }
-        return normalizeStorage0Value(rawVal, defaultVal);
+        if (!found && typeof key === 'string' &&
+            (key.indexOf('hiker://files/') === 0 || key.indexOf('file://') === 0) &&
+            typeof global.readFile === 'function') {
+          try {
+            var diskContent = sendMessage('__native_readFile', key.trim());
+            if (typeof diskContent === 'string' && diskContent.length > 0 && diskContent.indexOf('[object Object]') === -1) {
+              return normalizeStorage0Value(diskContent, defaultVal);
+            }
+          } catch (_) {}
+        }
+        return normalizeStorage0Value(found ? rawVal : (defaultVal !== undefined ? defaultVal : ''), defaultVal);
       }
 
       function putMyVar(key, val) {
@@ -149,7 +165,6 @@ class SandboxStorageScript {
         var text = (content === null || content === undefined)
           ? ''
           : (typeof content === 'object' ? JSON.stringify(content) : String(content));
-        putMyVar(pathStr, content);
         try {
           sendMessage('__native_writeFile', JSON.stringify({ path: pathStr, content: text }));
         } catch (_) {}

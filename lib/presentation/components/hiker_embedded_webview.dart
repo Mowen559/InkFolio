@@ -14,6 +14,7 @@ import 'webview/embedded_webview_chrome.dart';
 import 'webview/embedded_webview_config.dart';
 import 'webview/embedded_webview_content_resolver.dart';
 import 'webview/hiker_x5_bridge_script.dart';
+import 'player/immersive_back_button.dart';
 
 export 'webview/embedded_webview_bridge.dart';
 export 'webview/embedded_webview_chrome.dart';
@@ -397,11 +398,16 @@ class _HikerEmbeddedWebviewState extends State<HikerEmbeddedWebview> {
     );
 
     final shouldShowToolbar = _config.showToolbar;
-    final content = shouldShowToolbar
-        ? Column(children: [toolbar, Expanded(child: webContent)])
-        : webContent;
-
     final effectiveHeight = _dynamicHeight ?? widget.height;
+    final layeredWeb = ImmersiveBackButton.wrapWithFloatingBack(
+      enabled: !shouldShowToolbar && effectiveHeight == null && widget.onBack != null,
+      onTap: widget.onBack,
+      child: webContent,
+    );
+    final content = shouldShowToolbar
+        ? Column(children: [toolbar, Expanded(child: layeredWeb)])
+        : layeredWeb;
+
     if (effectiveHeight != null) {
       if (effectiveHeight <= 0) return const SizedBox.shrink();
       return EmbeddedWebviewCardFrame(height: effectiveHeight, child: content);

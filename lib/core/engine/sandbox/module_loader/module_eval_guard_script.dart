@@ -4,7 +4,7 @@ class ModuleEvalGuardScript {
 
   static String build() {
     return '''
-      function _evalModuleSource(rawCode, cacheKey, modOptions, label, isInlineRequire) {
+      function _evalModuleSource(rawCode, cacheKey, modOptions, label, isInlineRequire, isPreSanitized) {
         log('[ModuleLoader _evalModuleSource] ' + label + ': ' + cacheKey);
         var prevLoadingUrl = global.__currentLoadingModuleUrl;
         global.__currentLoadingModuleUrl = cacheKey;
@@ -12,16 +12,18 @@ class ModuleEvalGuardScript {
         if (code.indexOf('js:') === 0) {
           code = code.substring(3).trim();
         }
-        code = code.replace(/eval\\((['"])let\\s+/g, 'eval(\$1var ');
-        code = code.replace(/eval\\((['"])const\\s+/g, 'eval(\$1var ');
-        code = code.replace(/\\\\blet\\\\s+keyword\\\\s*=\\\\s*sskeyword/g, 'keyword = sskeyword');
-        code = code.replace(/[，]/g, ',')
-                   .replace(/[；]/g, ';')
-                   .replace(/[：]/g, ':')
-                   .replace(/[　]/g, ' ')
-                   .replace(/[\u200B-\u200D\uFEFF]/g, '');
-        code = _safeNormalizeDeclarations(code);
-        code = code.replace(/(\\[[\$a-zA-Z0-9_,\\s]+\\]|\\{[\$a-zA-Z0-9_,:\\s]+\\})\\s*=>/g, '(\$1) =>');
+        if (!isPreSanitized) {
+          code = code.replace(/eval\\((['"])let\\s+/g, 'eval(\$1var ');
+          code = code.replace(/eval\\((['"])const\\s+/g, 'eval(\$1var ');
+          code = code.replace(/\\\\blet\\\\s+keyword\\\\s*=\\\\s*sskeyword/g, 'keyword = sskeyword');
+          code = code.replace(/[，]/g, ',')
+                     .replace(/[；]/g, ';')
+                     .replace(/[：]/g, ':')
+                     .replace(/[　]/g, ' ')
+                     .replace(/[\u200B-\u200D\uFEFF]/g, '');
+          code = _safeNormalizeDeclarations(code);
+          code = code.replace(/(\\[[\$a-zA-Z0-9_,\\s]+\\]|\\{[\$a-zA-Z0-9_,:\\s]+\\})\\s*=>/g, '(\$1) =>');
+        }
         global.homeGroup = global.homeGroup || "";
         global.homeSourceS = global.homeSourceS || {};
         global.homeSourceId = global.homeSourceId || "";

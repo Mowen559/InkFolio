@@ -140,7 +140,7 @@ extension _PlayerSourceHealPart on _PlayerPageState {
       MagnetEpisodeSheet.show(
         context,
         magnetUrl: trimmedTarget,
-        title: widget.title,
+        title: _effectiveTitle,
         onStreamReady: (streamRes) {
           if (mounted) _initPlayer(streamRes.streamUrl, inheritPosition: inheritPosition);
         },
@@ -298,7 +298,7 @@ extension _PlayerSourceHealPart on _PlayerPageState {
         return widget.initialPosition!.inSeconds;
       }
       final currentEpTitle =
-          widget.episodes != null && _currentEpIndex < widget.episodes!.length ? widget.episodes![_currentEpIndex]['title'] : null;
+          _episodes != null && _currentEpIndex < _episodes!.length ? _episodes![_currentEpIndex]['title'] : null;
       var saved = await AppDatabase.instance.getPlaybackProgress(
         targetUrl,
         detailUrl: widget.detailUrl,
@@ -334,7 +334,7 @@ extension _PlayerSourceHealPart on _PlayerPageState {
     final (effectiveSeries, effectiveEp) = _extractEffectiveSeriesAndEpisode();
 
     final matchResult = await DanmakuPluginProvider.instance.loadDanmaku(
-      videoUrl: _resolvedPlayUrl ?? _currentTrack?.url ?? widget.videoUrl,
+      videoUrl: _resolvedPlayUrl ?? _currentTrack?.url ?? _effectiveVideoUrl,
       seriesTitle: effectiveSeries,
       episodeTitle: effectiveEp,
       extra: widget.detailExtra,
@@ -388,9 +388,9 @@ extension _PlayerSourceHealPart on _PlayerPageState {
     if (_hasRetriedLazyResolve || widget.ruleTitle == null) return false;
     _hasRetriedLazyResolve = true;
 
-    final originalTarget = (widget.episodes != null && _currentEpIndex >= 0 && _currentEpIndex < widget.episodes!.length)
-        ? widget.episodes![_currentEpIndex]['url']
-        : widget.videoUrl;
+    final originalTarget = (_episodes != null && _currentEpIndex >= 0 && _currentEpIndex < _episodes!.length)
+        ? _episodes![_currentEpIndex]['url']
+        : _effectiveVideoUrl;
     if (originalTarget == null || originalTarget.isEmpty) return false;
 
     String evalTarget = originalTarget;
@@ -434,7 +434,7 @@ extension _PlayerSourceHealPart on _PlayerPageState {
         currentTrack: _currentTrack,
         m3u8Tracks: _m3u8Tracks,
         failedTrackUrls: _failedTrackUrls,
-        episodes: widget.episodes,
+        episodes: _episodes,
         currentEpIndex: _currentEpIndex,
         currentBackupIndex: _currentBackupIndex,
         resolvedPlayUrl: _resolvedPlayUrl,
@@ -451,9 +451,9 @@ extension _PlayerSourceHealPart on _PlayerPageState {
       PlayerTrackController.formatPlaybackError(rawErr, playUrl);
 
   void _retryCurrentEpisode() async {
-    final curRaw = (widget.episodes != null && _currentEpIndex < widget.episodes!.length)
-        ? (widget.episodes![_currentEpIndex]['url'] ?? widget.videoUrl)
-        : widget.videoUrl;
+    final curRaw = (_episodes != null && _currentEpIndex < _episodes!.length)
+        ? (_episodes![_currentEpIndex]['url'] ?? _effectiveVideoUrl)
+        : _effectiveVideoUrl;
     EpisodePreloaderService.instance.invalidate(
       ruleTitle: widget.ruleTitle,
       detailUrl: widget.detailUrl,
@@ -471,9 +471,9 @@ extension _PlayerSourceHealPart on _PlayerPageState {
 
     if (await _trySelfHealWithFreshLazyUrl()) return;
 
-    final target = (widget.episodes != null && _currentEpIndex < widget.episodes!.length)
-        ? (widget.episodes![_currentEpIndex]['url'] ?? widget.videoUrl)
-        : widget.videoUrl;
+    final target = (_episodes != null && _currentEpIndex < _episodes!.length)
+        ? (_episodes![_currentEpIndex]['url'] ?? _effectiveVideoUrl)
+        : _effectiveVideoUrl;
     final currentPos = _position > Duration.zero ? _position : _pendingResumePosition;
     _initPlayer(target, inheritPosition: currentPos);
   }

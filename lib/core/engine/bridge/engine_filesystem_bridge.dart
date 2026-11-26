@@ -1,257 +1,76 @@
 import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_js/flutter_js.dart';
-import 'package:path/path.dart' as p;
 import '../../player/hiker_web_proxy_service.dart';
+import 'filesystem_dir_scanner.dart';
+import 'filesystem_path_resolver.dart';
 import 'js_code_sanitizer.dart';
 
-/// 沙箱本地文件系统桥接器
+/// 沙箱本地文件系统桥接门面 (Facade)
 ///
-/// 专职负责沙箱环境内文件路径安全转换（隔离跨目录穿透）、桌面端 Android 虚拟存储映射与基础 CRUD 通道注册。
+/// 职责已拆解至 `FilesystemPathResolver` 与 `FilesystemDirScanner`，本类维持既有静态 API 与 Native 通道注册契约。
 class EngineFileSystemBridge {
   EngineFileSystemBridge._();
 
-  static String? _persistentRootDirectory;
-
   /// 仅供单元测试覆盖桌面端用户主目录路径
   @visibleForTesting
-  static String? debugDesktopHomeOverride;
+  static String? get debugDesktopHomeOverride => FilesystemPathResolver.debugDesktopHomeOverride;
+
+  @visibleForTesting
+  static set debugDesktopHomeOverride(String? value) {
+    FilesystemPathResolver.debugDesktopHomeOverride = value;
+  }
 
   /// 配置持久化沙箱根目录（移动端由 `getApplicationSupportDirectory()` 初始化，杜绝被手机管家清理）
-  static void setPersistentRootDirectory(String? path) {
-    final trimmed = path?.trim();
-    _persistentRootDirectory = (trimmed != null && trimmed.isNotEmpty) ? trimmed : null;
-  }
+  static void setPersistentRootDirectory(String? path) =>
+      FilesystemPathResolver.setPersistentRootDirectory(path);
 
   /// 当前持久化根目录（未初始化时为 null）
-  static String? get persistentRootDirectory => _persistentRootDirectory;
-
-  static String get _legacyTempRootDirectory =>
-      '${Directory.systemTemp.path}${Platform.pathSeparator}deepcloud_hiker_files';
-
-  static String _normalizeForwardSlashes(String path) =>
-      Platform.isWindows ? path.replaceAll('\\', '/') : path;
-
-  static bool get _isDesktop =>
-      Platform.isWindows || Platform.isMacOS || Platform.isLinux;
-
-  static String _resolveDesktopHome() {
-    final override = debugDesktopHomeOverride?.trim();
-    if (override != null && override.isNotEmpty) return override;
-    return (Platform.environment['USERPROFILE'] ?? Platform.environment['HOME'] ?? '').trim();
-  }
-
-  /// 桌面仿真器环境自愈：将 Android 常见外置存储路径统一映射至宿主用户主目录，并兼容标准目录命名差异
-  static String _mapDesktopVirtualStoragePath(String rawPath) {
-    if (!_isDesktop && debugDesktopHomeOverride == null) return rawPath;
-    final normalized = rawPath.replaceAll('\\', '/');
-    const prefixes = ['/storage/emulated/0', '/sdcard', '/mnt/sdcard'];
-    String? matchedPrefix;
-    for (final prefix in prefixes) {
-      if (normalized == prefix || normalized.startsWith('$prefix/')) {
-        matchedPrefix = prefix;
-        break;
-      }
-    }
-    if (matchedPrefix == null) return rawPath;
-
-    final home = _resolveDesktopHome().replaceAll(RegExp(r'[/\\]+$'), '');
-    if (home.isEmpty) return rawPath;
-
-    final suffix = normalized.substring(matchedPrefix.length);
-    final sep = Platform.pathSeparator;
-    final cleanHome = home.replaceAll('/', sep).replaceAll('\\', sep);
-    final relParts = suffix.split('/').where((s) => s.isNotEmpty).toList();
-    final directPath = relParts.isEmpty ? cleanHome : '$cleanHome$sep${relParts.join(sep)}';
-
-    if (relParts.isEmpty || Directory(directPath).existsSync() || File(directPath).existsSync()) {
-      return directPath;
-    }
-
-    const folderFallbacks = <String, String>{
-      'download': 'Downloads',
-      '下载': 'Downloads',
-      '音乐': 'Music',
-      '文档': 'Documents',
-    };
-    final fallbackHead = folderFallbacks[relParts.first.toLowerCase()];
-    if (fallbackHead != null) {
-      final tail = relParts.skip(1).toList();
-      final candidate = tail.isEmpty
-          ? '$cleanHome$sep$fallbackHead'
-          : '$cleanHome$sep$fallbackHead$sep${tail.join(sep)}';
-      if (Directory(candidate).existsSync() || File(candidate).existsSync()) {
-        return candidate;
-      }
-    }
-    return directPath;
-  }
-
-  static String _sanitizeInputPath(String rawPath) {
-    var rel = rawPath.trim();
-    if (rel.isEmpty) return '';
-    try {
-      rel = Uri.decodeFull(rel);
-    } catch (_) {}
-    if (rel.startsWith('file://')) {
-      rel = rel.substring('file://'.length);
-    }
-    if (Platform.isWindows && RegExp(r'^/[a-zA-Z]:').hasMatch(rel)) {
-      rel = rel.substring(1);
-    }
-    return _mapDesktopVirtualStoragePath(rel);
-  }
+  static String? get persistentRootDirectory => FilesystemPathResolver.persistentRootDirectory;
 
   /// 安全解析沙箱文件路径（防止目录穿透）
-  static File? resolveHikerFile(String rawPath, {String? ruleFilesDirectory}) {
-    var rel = _sanitizeInputPath(rawPath);
-    if (rel.isEmpty) return null;
-    try {
-      final direct = File(rel);
-      if (direct.existsSync() || Directory(rel).existsSync()) return direct;
-    } catch (_) {}
-    if (rel.startsWith('hiker://files/')) {
-      rel = rel.substring('hiker://files/'.length);
-    } else if (rel.startsWith('file://')) {
-      try {
-        final uri = Uri.parse(rel);
-        if (uri.scheme == 'file') {
-          return File(uri.toFilePath(windows: Platform.isWindows));
-        }
-      } catch (_) {}
-      rel = rel.replaceFirst(RegExp(r'^file://+'), '');
-    }
-    rel = rel.replaceAll('\\', '/').replaceFirst(RegExp(r'^/+'), '');
-    final segments = rel.split('/').where((s) => s.isNotEmpty && s != '.' && s != '..').toList();
-    if (segments.isEmpty) return null;
-
-    final rootPath = (ruleFilesDirectory != null && ruleFilesDirectory.trim().isNotEmpty)
-        ? ruleFilesDirectory.trim()
-        : (_persistentRootDirectory ?? _legacyTempRootDirectory);
-    return File('$rootPath${Platform.pathSeparator}${segments.join(Platform.pathSeparator)}');
-  }
+  static File? resolveHikerFile(String rawPath, {String? ruleFilesDirectory}) =>
+      FilesystemPathResolver.resolveHikerFile(rawPath, ruleFilesDirectory: ruleFilesDirectory);
 
   /// 带旧临时目录兼容回读的文件解析（仅用于只读查询，确保老版本升级零丢文件）
-  static File? resolveReadableHikerFile(String rawPath, {String? ruleFilesDirectory}) {
-    var sanitized = rawPath.trim();
-    final qIdx = sanitized.indexOf('?');
-    if (qIdx != -1) sanitized = sanitized.substring(0, qIdx);
-    final hashIdx = sanitized.indexOf('#');
-    if (hashIdx != -1) sanitized = sanitized.substring(0, hashIdx);
-    sanitized = _sanitizeInputPath(sanitized);
-    if (sanitized.isEmpty) return null;
-    try {
-      final direct = File(sanitized);
-      if (direct.existsSync() || Directory(sanitized).existsSync()) return direct;
-    } catch (_) {}
-    final primary = resolveHikerFile(sanitized, ruleFilesDirectory: ruleFilesDirectory);
-    if (primary != null) {
-      try {
-        if (primary.existsSync() || Directory(primary.path).existsSync()) return primary;
-      } catch (_) {}
-    }
-    if (ruleFilesDirectory == null && _persistentRootDirectory != null) {
-      final legacy = resolveHikerFile(rawPath, ruleFilesDirectory: _legacyTempRootDirectory);
-      if (legacy != null) {
-        try {
-          if (legacy.existsSync() || Directory(legacy.path).existsSync()) return legacy;
-        } catch (_) {}
-      }
-    }
-    return primary;
-  }
+  static File? resolveReadableHikerFile(String rawPath, {String? ruleFilesDirectory}) =>
+      FilesystemPathResolver.resolveReadableHikerFile(rawPath, ruleFilesDirectory: ruleFilesDirectory);
 
   /// 将虚拟路径 (hiker://files/... 或 file://...) 解析为操作系统物理绝对路径
-  static String resolveAbsolutePath(String rawPath, {String? ruleFilesDirectory}) {
-    final file = resolveReadableHikerFile(rawPath, ruleFilesDirectory: ruleFilesDirectory);
-    return file?.path ?? rawPath;
-  }
+  static String resolveAbsolutePath(String rawPath, {String? ruleFilesDirectory}) =>
+      FilesystemPathResolver.resolveAbsolutePath(rawPath, ruleFilesDirectory: ruleFilesDirectory);
 
   /// 查询可读文件/目录的精确状态（供 JS java.io.File 垫片与测试用例复用）
-  static Map<String, dynamic> inspectPathStat(String rawPath, {String? ruleFilesDirectory}) {
-    const empty = <String, dynamic>{
-      'exists': false,
-      'isDirectory': false,
-      'isFile': false,
-      'size': 0,
-      'mtime': 0,
-    };
-    try {
-      final target = resolveReadableHikerFile(rawPath, ruleFilesDirectory: ruleFilesDirectory);
-      if (target == null) return empty;
-      final isDir = Directory(target.path).existsSync();
-      final isFile = !isDir && File(target.path).existsSync();
-      if (!isDir && !isFile) return empty;
-      int size = 0;
-      int mtime = 0;
-      try {
-        final stat = isDir ? Directory(target.path).statSync() : File(target.path).statSync();
-        size = isFile ? stat.size : 0;
-        mtime = stat.modified.millisecondsSinceEpoch;
-      } catch (_) {}
-      return <String, dynamic>{
-        'exists': true,
-        'isDirectory': isDir,
-        'isFile': isFile,
-        'size': size,
-        'mtime': mtime,
-      };
-    } catch (_) {
-      return empty;
-    }
-  }
+  static Map<String, dynamic> inspectPathStat(String rawPath, {String? ruleFilesDirectory}) =>
+      FilesystemDirScanner.inspectPathStat(rawPath, ruleFilesDirectory: ruleFilesDirectory);
 
-  /// 列举目录项（跳过 Windows Junction/符号链接并隔离单项权限异常，输出 `/` 规范路径）
+  /// 批处理列举目录条目（支持 Junction/符号链接、Windows `/` 盘符、扩展名过滤与 mtime 短缓存）
+  static List<Map<String, dynamic>> listDirectoryDetailed(
+    String rawPath, {
+    String? ruleFilesDirectory,
+    List<String>? extFilter,
+    bool forceRefresh = false,
+  }) =>
+      FilesystemDirScanner.listDirectoryDetailed(
+        rawPath,
+        ruleFilesDirectory: ruleFilesDirectory,
+        extFilter: extFilter,
+        forceRefresh: forceRefresh,
+      );
+
+  /// 列举目录项（向后兼容入口，内部统一委派给 `FilesystemDirScanner`）
   static List<Map<String, dynamic>> listDirectoryEntries(
     String rawPath, {
     String? ruleFilesDirectory,
-  }) {
-    try {
-      final cleanPath = _sanitizeInputPath(rawPath);
-      if (cleanPath.isEmpty) return <Map<String, dynamic>>[];
-      Directory? dir;
-      final directDir = Directory(cleanPath);
-      if (directDir.existsSync()) {
-        dir = directDir;
-      } else {
-        final resolved = resolveReadableHikerFile(cleanPath, ruleFilesDirectory: ruleFilesDirectory);
-        if (resolved != null && Directory(resolved.path).existsSync()) {
-          dir = Directory(resolved.path);
-        }
-      }
-      if (dir == null || !dir.existsSync()) return <Map<String, dynamic>>[];
+  }) =>
+      FilesystemDirScanner.listDirectoryDetailed(
+        rawPath,
+        ruleFilesDirectory: ruleFilesDirectory,
+      );
 
-      final entities = dir.listSync(followLinks: false);
-      final list = <Map<String, dynamic>>[];
-      for (final entity in entities) {
-        if (entity is Link) continue;
-        final isD = entity is Directory;
-        final isF = entity is File;
-        if (!isD && !isF) continue;
-        final name = p.basename(entity.path);
-        int size = 0;
-        int mtime = 0;
-        if (isF) {
-          try {
-            final stat = entity.statSync();
-            size = stat.size;
-            mtime = stat.modified.millisecondsSinceEpoch;
-          } catch (_) {}
-        }
-        list.add(<String, dynamic>{
-          'name': name,
-          'path': _normalizeForwardSlashes(entity.path),
-          'isDirectory': isD,
-          'isFile': isF,
-          'size': size,
-          'mtime': mtime,
-        });
-      }
-      return list;
-    } catch (_) {
-      return <Map<String, dynamic>>[];
-    }
-  }
+  /// 主动使目录扫描短缓存失效
+  static void invalidateDirCache([String? rawPath, String? ruleFilesDirectory]) =>
+      FilesystemDirScanner.invalidateCache(rawPath, ruleFilesDirectory);
 
   /// 注册文件系统 Native 通道
   static void registerChannels(
@@ -271,13 +90,12 @@ class EngineFileSystemBridge {
       try {
         final map = JsCodeSanitizer.safeMap(args);
         if (map == null) return false;
-        final target = resolveHikerFile(
-          map['path']?.toString() ?? '',
-          ruleFilesDirectory: ruleFilesDirectory,
-        );
+        final raw = map['path']?.toString() ?? '';
+        final target = resolveHikerFile(raw, ruleFilesDirectory: ruleFilesDirectory);
         if (target == null) return false;
         target.parent.createSync(recursive: true);
         target.writeAsStringSync(map['content']?.toString() ?? '');
+        invalidateDirCache(target.parent.path, ruleFilesDirectory);
         return true;
       } catch (_) {
         return false;
@@ -311,8 +129,25 @@ class EngineFileSystemBridge {
     jsRuntime.onMessage('__native_deleteFile', (dynamic args) {
       if (isDisposed()) return false;
       final target = resolveHikerFile(args?.toString() ?? '', ruleFilesDirectory: ruleFilesDirectory);
-      if (target != null && target.existsSync()) target.deleteSync();
+      if (target != null && target.existsSync()) {
+        target.deleteSync();
+        invalidateDirCache(target.parent.path, ruleFilesDirectory);
+      }
       return true;
+    });
+
+    jsRuntime.onMessage('__native_mkdirs', (dynamic args) {
+      if (isDisposed()) return false;
+      try {
+        final raw = args?.toString() ?? '';
+        final target = resolveHikerFile(raw, ruleFilesDirectory: ruleFilesDirectory);
+        if (target == null) return false;
+        Directory(target.path).createSync(recursive: true);
+        invalidateDirCache(target.path, ruleFilesDirectory);
+        return true;
+      } catch (_) {
+        return false;
+      }
     });
 
     jsRuntime.onMessage('__native_writeHexFile', (dynamic args) {
@@ -327,6 +162,7 @@ class EngineFileSystemBridge {
         if (bytes.isEmpty) return false;
         target.parent.createSync(recursive: true);
         target.writeAsBytesSync(bytes);
+        invalidateDirCache(target.parent.path, ruleFilesDirectory);
         return true;
       } catch (_) {
         return false;
@@ -340,7 +176,9 @@ class EngineFileSystemBridge {
         final src = resolveHikerFile(map?['src']?.toString() ?? '', ruleFilesDirectory: ruleFilesDirectory);
         final dst = resolveHikerFile(map?['dst']?.toString() ?? '', ruleFilesDirectory: ruleFilesDirectory);
         if (src == null || dst == null) return false;
-        return HikerWebProxyService.copyFilesSafe(src.path, dst.path);
+        final ok = HikerWebProxyService.copyFilesSafe(src.path, dst.path);
+        if (ok) invalidateDirCache(dst.parent.path, ruleFilesDirectory);
+        return ok;
       } catch (_) {
         return false;
       }
@@ -348,7 +186,23 @@ class EngineFileSystemBridge {
 
     jsRuntime.onMessage('__native_listDir', (dynamic args) {
       if (isDisposed()) return <dynamic>[];
-      return listDirectoryEntries(args?.toString() ?? '', ruleFilesDirectory: ruleFilesDirectory);
+      return listDirectoryDetailed(args?.toString() ?? '', ruleFilesDirectory: ruleFilesDirectory);
+    });
+
+    jsRuntime.onMessage('__native_listDirDetailed', (dynamic args) {
+      if (isDisposed()) return <dynamic>[];
+      final map = JsCodeSanitizer.safeMap(args);
+      if (map != null) {
+        final extRaw = map['extFilter'];
+        final extFilter = extRaw is List ? extRaw.map((e) => e.toString()).toList() : null;
+        return listDirectoryDetailed(
+          map['path']?.toString() ?? '',
+          ruleFilesDirectory: ruleFilesDirectory,
+          extFilter: extFilter,
+          forceRefresh: map['forceRefresh'] == true,
+        );
+      }
+      return listDirectoryDetailed(args?.toString() ?? '', ruleFilesDirectory: ruleFilesDirectory);
     });
 
     jsRuntime.onMessage('__native_queryMediaStoreAudio', (dynamic args) {
@@ -376,6 +230,7 @@ class EngineFileSystemBridge {
           if (src != null && src.existsSync()) {
             target.parent.createSync(recursive: true);
             src.copySync(target.path);
+            invalidateDirCache(target.parent.path, ruleFilesDirectory);
             return rawPath;
           }
           return '';
@@ -406,6 +261,7 @@ class EngineFileSystemBridge {
         await target.parent.create(recursive: true);
         final sink = target.openWrite();
         await res.pipe(sink);
+        invalidateDirCache(target.parent.path);
       }
     }).catchError((_) {}).whenComplete(() => client.close());
   }

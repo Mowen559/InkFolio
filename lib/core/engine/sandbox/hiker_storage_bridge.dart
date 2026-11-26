@@ -91,8 +91,40 @@ class HikerStorageBridge {
   /// 获取当前缓存快照
   static Map<String, String> get snapshot => Map.unmodifiable(_globalVarCache);
 
+  /// 按当前规则作用域过滤内存缓存快照，避免跨规则泄漏大变量
+  static Map<String, String> scopedSnapshot(
+    String ruleTitle, {
+    int maxUnscopedBytes = 65536,
+  }) {
+    final cleanTitle = ruleTitle.trim();
+    final prefix = cleanTitle.isNotEmpty ? '$cleanTitle@' : '';
+    final cfgKey = cleanTitle.isNotEmpty ? '__rule_config__:$cleanTitle' : '';
+    final filtered = <String, String>{};
+    for (final e in _globalVarCache.entries) {
+      final k = e.key;
+      if (k.contains('hiker://') || k.contains('file://')) continue;
+      if (k.startsWith('__public__@') || k.startsWith('__public__:')) {
+        filtered[k] = e.value;
+      } else if (prefix.isNotEmpty && (k.startsWith(prefix) || k == cfgKey)) {
+        filtered[k] = e.value;
+      } else if (!k.contains('@') &&
+          !k.startsWith('__rule_config__:') &&
+          e.value.length <= maxUnscopedBytes) {
+        filtered[k] = e.value;
+      }
+    }
+    return filtered;
+  }
+
   /// 清空内存缓存 (通常用于单测或特定隔离沙箱)
   static void clearMemoryCache() => _globalVarCache.clear();
+
+  /// 从内存缓存中批量移除指定键（用于温热 Isolate 差量同步）
+  static void removeMemoryKeys(Iterable<String> keys) {
+    for (final k in keys) {
+      _globalVarCache.remove(k);
+    }
+  }
 
   /// 全局公共变量 (getPublicItem / setPublicItem) 默认单例处理器 (双向兼容 __public__: 与 __public__@)
   static String defaultPublicItemHandler(String op, String key, String? val) {

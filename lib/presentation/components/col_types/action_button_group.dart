@@ -38,10 +38,12 @@ class ActionButtonGroup {
   static Widget buildFlexButtonGroup(
     BuildContext context,
     List<RuleItem> group,
-    void Function(RuleItem item) onItemTap,
-  ) {
+    void Function(RuleItem item) onItemTap, {
+    String? activePlaybackUrl,
+  }) {
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
+    final cleanActiveUrl = activePlaybackUrl?.trim() ?? '';
 
     return LayoutBuilder(
       builder: (ctx, constraints) {
@@ -55,7 +57,9 @@ class ActionButtonGroup {
             spacing: 8,
             runSpacing: 10,
             children: group.map((it) {
-              final isSelected = HikerRichText.isHighlighted(it.title);
+              final cleanItUrl = (it.url ?? '').trim();
+              final isPlayingMatch = cleanActiveUrl.isNotEmpty && cleanItUrl.isNotEmpty && cleanItUrl == cleanActiveUrl;
+              final isSelected = isPlayingMatch || HikerRichText.isHighlighted(it.title);
               final btnBgColor = isSelected
                   ? theme.colorScheme.primary.withOpacity(0.14)
                   : (isDark ? const Color(0xFF1E293B) : const Color(0xFFF1F5F9));
