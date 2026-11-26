@@ -149,6 +149,39 @@ class HikerShimBridge {
           global.showLoading = function(text) { sendMessage('__native_showLoading', String(text || '')); };
           global.hideLoading = function() { sendMessage('__native_hideLoading', ''); };
 
+          // 防止 SrcParse 等模块执行 `log = log2` 时触发 hiker-core-shim 内部 log2 -> global.log 的无限递归
+          var nativeLog = global.__nativeLog || global.log;
+          if (typeof nativeLog !== 'function') {
+            nativeLog = function(msg) {
+              try { sendMessage('__native_log', typeof msg === 'object' ? JSON.stringify(msg) : String(msg)); } catch (_) {}
+            };
+          }
+          global.__nativeLog = nativeLog;
+          var _inSafeLog = false;
+          var makeSafeLogAlias = function() {
+            return function() {
+              if (_inSafeLog) {
+                return nativeLog.apply(global, arguments);
+              }
+              _inSafeLog = true;
+              try {
+                var target = (typeof global.log === 'function' && global.log !== global.log2 && global.log !== global.xlog)
+                    ? global.log
+                    : nativeLog;
+                return target.apply(global, arguments);
+              } finally {
+                _inSafeLog = false;
+              }
+            };
+          };
+          global.log2 = makeSafeLogAlias();
+          global.xlog = makeSafeLogAlias();
+          if (typeof window !== 'undefined') {
+            window.__nativeLog = nativeLog;
+            window.log2 = global.log2;
+            window.xlog = global.xlog;
+          }
+
           var storage0 = savedStorage0 || {
             getMyVar: function(key, def) { return global.getMyVar(key, def); },
             putMyVar: function(key, val) { return global.putMyVar(key, val); },

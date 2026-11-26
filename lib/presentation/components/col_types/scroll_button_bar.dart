@@ -141,14 +141,16 @@ class _ScrollButtonBarState extends State<ScrollButtonBar> {
       child: Container(
         constraints: BoxConstraints(minHeight: 36, maxWidth: maxWidth),
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
-        alignment: Alignment.center,
         decoration: BoxDecoration(
           color: s.bgColor,
           borderRadius: BorderRadius.circular(20),
           border: Border.all(color: s.borderColor, width: s.isSelected ? 1.5 : 0.8),
           boxShadow: s.shadows,
         ),
-        child: Row(
+        child: Center(
+          widthFactor: 1.0,
+          heightFactor: 1.0,
+          child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
             if (leadingIcon != null) ...[
@@ -175,6 +177,7 @@ class _ScrollButtonBarState extends State<ScrollButtonBar> {
               ),
             ),
           ],
+        ),
         ),
       ),
     );

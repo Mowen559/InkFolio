@@ -175,6 +175,18 @@ class HikerLifecycleAndProxyShim {
         return body;
       }
       global.fetchCache = fetchCache;
+      global.fc = fetchCache;
+      if (typeof window !== 'undefined') {
+        window.fetchCache = fetchCache;
+        window.fc = fetchCache;
+      }
+
+      global.registerTask = global.registerTask || function(id, intervalMs, code) {};
+      global.unRegisterTask = global.unRegisterTask || function(id) {};
+      if (typeof window !== 'undefined') {
+        window.registerTask = global.registerTask;
+        window.unRegisterTask = global.unRegisterTask;
+      }
 
       function getPrivateJS(key) {
         return (typeof global.getMyVar === 'function') ? global.getMyVar('__private_js_' + String(key || ''), '') : '';

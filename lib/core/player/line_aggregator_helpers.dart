@@ -1,0 +1,183 @@
+import '../../domain/models/rule_item.dart';
+import 'multi_line_tab_extractor.dart';
+
+/// 多线路拓扑识别、清洗、中文集数解析、质量评分与潜在线路统计纯函数集
+class LineAggregatorHelpers {
+  LineAggregatorHelpers._();
+
+  static final RegExp _pageRangeRegex = RegExp(
+    r'^(?:第)?\s*\d+\s*[-~～至]\s*\d+\s*(?:集|话|期|页|章)?$',
+    caseSensitive: false,
+  );
+
+  static final RegExp _compositeOrderBarRegex = RegExp(
+    r'(?:共\s*\d+\s*[集话期章节篇].*(?:正序|倒序|升序|降序|点击切换|切换|排序|⇅|↑|↓)|^(?:播放线路|切换线路|线路选择|选集排序|选集正序|选集倒序|线路正序|线路倒序|点击切换|正序|倒序|升序|降序|逆序|反序)$)',
+    caseSensitive: false,
+  );
+
+  static final RegExp _trailingQualityTagRegex = RegExp(
+    r'(?:[-_\s]+(?:4k|2160p|1080p|720p|uhd|hd|bd|原画|蓝光|超清|高清|流畅|国语|粤语|中字))+$',
+    caseSensitive: false,
+  );
+
+  /// 剥离剧集末尾的画质/语言后缀（如 `01-4K` -> `01`），防止 `-4K` 与集号粘连成 `014`
+  static String stripTrailingQualitySuffix(String raw) {
+    final noHtml = raw.replaceAll(RegExp(r'<[^>]*>'), '').trim();
+    final stripped = noHtml.replaceFirst(_trailingQualityTagRegex, '').trim();
+    return stripped.isNotEmpty ? stripped : noHtml;
+  }
+
+  /// 判断是否为 `hiker://empty@lazyRule=...refreshPage...` 等纯 UI 控制脚本（非可播媒体）
+  static bool isRefreshUiLazyUrl(String rawUrl) {
+    final lower = rawUrl.trim().toLowerCase();
+    final isEmptyBaseLazy = lower.startsWith('hiker://empty@lazy') ||
+        lower.startsWith('hiker://empty;lazy') ||
+        lower.startsWith('lazyrule=') ||
+        lower.startsWith('@lazyrule=');
+    return isEmptyBaseLazy &&
+        lower.contains('refreshpage') &&
+        !lower.contains('.m3u8') &&
+        !lower.contains('.mp4') &&
+        !lower.contains('video://');
+  }
+
+  /// 判断是否为复合选集统计/排序控制条（如 `共 4 集 · 正序 ⇅ 点击切换` / `▸ 播放线路`）
+  static bool isCompositeControlBar(String rawTitle) {
+    final clean = rawTitle
+        .replaceAll(RegExp(r'<[^>]+>'), '')
+        .replaceAll(RegExp(r'^[“”‘’"▶▸•·\s]+|[“”‘’"\s]+$'), '')
+        .trim();
+    if (clean.isEmpty) return false;
+    return _pageRangeRegex.hasMatch(clean) || _compositeOrderBarRegex.hasMatch(clean);
+  }
+
+  /// 对任意对象或 RuleItem/String 提取剥离装饰符号后的纯文本
+  static String stripDecorationsSafe(Object raw) =>
+      stripDecorations(raw is RuleItem ? raw.title : raw.toString());
+
+  /// 清洗标题 HTML 与装饰符号
+  static String stripDecorations(String raw) {
+    if (raw.isEmpty) return '';
+    return raw
+        .replaceAll(RegExp(r'<[^>]*>'), '')
+        .replaceAll(RegExp(r'^[“”‘’"\s]+|[“”‘’"\s]+$'), '')
+        .replaceAll(
+          RegExp(
+            r'[\u{1F300}-\u{1F9FF}\u{2600}-\u{27BF}\u{2B00}-\u{2BFF}\s↑↓⇅▲▼◀▶▸►◄●○▪▫•→←【】\[\]()（）·|/\\_-]+',
+            unicode: true,
+          ),
+          '',
+        )
+        .trim();
+  }
+
+  /// 中文数字转换（如 第一百二十集 -> 120）
+  static int? parseChineseNumber(String str) {
+    if (str.isEmpty) return null;
+    const digits = {
+      '零': 0, '〇': 0, '一': 1, '二': 2, '两': 2,
+      '三': 3, '四': 4, '五': 5, '六': 6, '七': 7, '八': 8, '九': 9,
+    };
+    const units = {'十': 10, '拾': 10, '百': 100, '佰': 100, '千': 1000, '仟': 1000, '万': 10000};
+    final pureChn = str.replaceAll(RegExp(r'[^\u4e00-\u9fa5]'), '');
+    if (pureChn.isEmpty) return null;
+
+    int total = 0, current = 0;
+    bool valid = false;
+    for (int i = 0; i < pureChn.length; i++) {
+      final c = pureChn[i];
+      if (digits.containsKey(c)) {
+        current = digits[c]!;
+        valid = true;
+      } else if (units.containsKey(c)) {
+        final u = units[c]!;
+        if (current == 0 && u == 10) current = 1;
+        total += current * u;
+        current = 0;
+        valid = true;
+      }
+    }
+    total += current;
+    return valid ? total : null;
+  }
+
+  /// 线路质量加权评分（对齐 Electron 矩阵：原画/4K > 1080P/蓝光 > 官源 > 网盘/专线 > 备用）
+  static int calculateLineScore(String lineTitle, [int index = 0]) {
+    if (lineTitle.isEmpty) return 100 - index * 2;
+    int score = 100;
+    final t = lineTitle.toLowerCase();
+    if (t.contains('原画') || t.contains('4k') || t.contains('2160p') || t.contains('uhd')) score += 55;
+    if (t.contains('2k') || t.contains('1440p')) score += 45;
+    if (t.contains('1080p') || t.contains('1080') || t.contains('蓝光') || t.contains('bd')) score += 40;
+    if (t.contains('官源') || t.contains('腾讯') || t.contains('爱奇艺') || t.contains('优酷') || t.contains('b站')) score += 35;
+    if (t.contains('阿里') || t.contains('夸克') || t.contains('百度') || t.contains('115')) score += 30;
+    if (t.contains('秒播') || t.contains('极速') || t.contains('专线') || t.contains('推荐')) score += 25;
+    if (t.contains('720p') || t.contains('720') || t.contains('超清')) score += 20;
+    if (t.contains('540p') || t.contains('480p') || t.contains('高清')) score += 8;
+    if (t.contains('360p') || t.contains('360') || t.contains('流畅') || t.contains('标清')) score -= 12;
+    if (t.contains('备用') || t.contains('备线')) score -= 15;
+    if (t.contains('卡顿') || t.contains('慢速') || t.contains('广告')) score -= 40;
+    return score - index * 2;
+  }
+
+  /// 判断是否为选集排序或分页区间控件（如 `1-40`、`选集正序`、`共 4 集 · 正序 ⇅ 点击切换`）
+  static bool isOrderOrPageControlTitle(String rawTitle, RegExp controlRegex) {
+    final clean = rawTitle
+        .replaceAll(RegExp(r'<[^>]+>'), '')
+        .replaceAll(RegExp(r'^[“”‘’"\s]+|[“”‘’"\s]+$'), '')
+        .trim();
+    if (clean.isEmpty) return false;
+    return isCompositeControlBar(clean) ||
+        controlRegex.hasMatch(stripDecorations(clean)) ||
+        controlRegex.hasMatch(clean);
+  }
+
+  /// 探测列表实际存在的可聚合线路数量（支持平铺多线路与 Tab 动态换线双模识别）
+  static int countPotentialLines(
+    List<RuleItem> items, {
+    required bool Function(RuleItem) isPlayableEpisode,
+    required bool Function(RuleItem, int, List<RuleItem>) isUniversalLineHeader,
+    required String Function(RuleItem, int) extractEpisodeKey,
+    MultiLineTabPayload? multiLineData,
+  }) {
+    final tabPayloadLines = multiLineData?.lineCount ?? 0;
+    if (items.isEmpty) return tabPayloadLines > 1 ? tabPayloadLines : 1;
+    final tabDet = MultiLineTabExtractor.detectTabLineControls(items);
+    final tabButtonLines = tabDet.hasTabLines ? tabDet.tabButtons.length : 1;
+    int maxDetected = tabPayloadLines > tabButtonLines ? tabPayloadLines : tabButtonLines;
+    int sectionCount = 0;
+    String? curHeader;
+    bool curHasEp = false;
+
+    for (int i = 0; i < items.length; i++) {
+      final it = items[i];
+      if (isUniversalLineHeader(it, i, items)) {
+        if (curHeader != null && curHasEp) sectionCount++;
+        curHeader = it.title.trim();
+        curHasEp = false;
+        continue;
+      }
+      if (isPlayableEpisode(it)) {
+        if (curHeader != null) curHasEp = true;
+      } else {
+        if (curHeader != null && curHasEp) sectionCount++;
+        curHeader = null;
+        curHasEp = false;
+      }
+    }
+    if (curHeader != null && curHasEp) sectionCount++;
+    if (sectionCount > maxDetected) maxDetected = sectionCount;
+
+    final keyCounts = <String, int>{};
+    int maxDup = 1;
+    for (int i = 0; i < items.length; i++) {
+      final it = items[i];
+      if (!isPlayableEpisode(it)) continue;
+      final k = extractEpisodeKey(it, i);
+      final nextCount = (keyCounts[k] ?? 0) + 1;
+      keyCounts[k] = nextCount;
+      if (nextCount > maxDup) maxDup = nextCount;
+    }
+    return maxDup > maxDetected ? maxDup : maxDetected;
+  }
+}

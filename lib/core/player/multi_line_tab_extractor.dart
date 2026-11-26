@@ -1,0 +1,369 @@
+import 'dart:async';
+import 'dart:convert';
+import 'package:crypto/crypto.dart';
+import '../../domain/models/col_type.dart';
+import '../../domain/models/rule.dart';
+import '../../domain/models/rule_item.dart';
+import '../config/app_settings.dart';
+import '../database/app_database.dart';
+import '../engine/hiker_isolate_runner.dart';
+import '../engine/sandbox/hiker_storage_bridge.dart';
+import '../router/hiker_action_parser.dart';
+import 'line_aggregator_helpers.dart';
+import 'multi_line_aggregator.dart';
+import 'multi_line_tab_fuser.dart';
+
+/// 动态 Tab 换线规则穿透提取到的多线路完整快照载荷（对齐 Electron `multiLineData`）
+class MultiLineTabPayload {
+  final List<String> lineNames;
+  final List<List<RuleItem>> lines;
+
+  const MultiLineTabPayload({
+    required this.lineNames,
+    required this.lines,
+  });
+
+  int get lineCount => lines.length;
+  bool get isValid => lines.length >= 2;
+}
+
+typedef TabStorageLookup = Future<List<String>> Function(String urlMd5);
+typedef TabSandboxProbe = Future<MultiLineTabPayload?> Function({
+  required HikerRule rule,
+  required String targetUrl,
+  required List<RuleItem> items,
+  required List<RuleItem> tabButtons,
+  String? detailCode,
+  Map<String, dynamic>? pageParams,
+  String? preloadedHtml,
+});
+
+/// 动态 Tab 换线多线路穿透与收敛引擎（对齐 Electron `rule-context-builder.js` + `aggregateTabLinesWithPayload`）
+class MultiLineTabExtractor {
+  MultiLineTabExtractor._();
+
+  static final RegExp _tabHeaderTitleRegex = RegExp(
+    r'^(?:播放线路|线路|播放源|换源|切换线路|线路选择|资源线路|选源)$',
+    caseSensitive: false,
+  );
+  static final RegExp _tabActionUrlRegex = RegExp(
+    r'(?:@lazyRule=|lazyRule=|putVar|putMyVar|setItem|refreshPage)',
+    caseSensitive: false,
+  );
+  static final RegExp _tabLeadingMarkRegex = RegExp(r'^[•·●◆▶▸✓✔★☆\s]+');
+
+  /// 探测详情页中的 Tab 动态换线区（优先命中 `▸ 播放线路` 标题直属区，避免被页面顶部普通分类 `scroll_button` 截胡）
+  static ({bool hasTabLines, List<RuleItem> tabButtons, int headerIndex}) detectTabLineControls(
+    List<RuleItem> items,
+  ) {
+    if (items.isEmpty) return (hasTabLines: false, tabButtons: const [], headerIndex: -1);
+
+    ({bool hasTabLines, List<RuleItem> tabButtons, int headerIndex})? fallbackMatch;
+    for (int i = 0; i < items.length; i++) {
+      final col = items[i].colType;
+      if (col != ArticleColType.scrollButton && col != ArticleColType.flexButton) continue;
+      if (LineAggregatorHelpers.isCompositeControlBar(items[i].title)) continue;
+
+      int end = i;
+      while (end < items.length &&
+          items[end].colType == col &&
+          !LineAggregatorHelpers.isCompositeControlBar(items[end].title)) {
+        end++;
+      }
+      final run = items.sublist(i, end);
+      if (run.length >= 2 && run.length <= 14) {
+        final hasHeaderAbove = i > 0 && isTabLineSectionHeader(items[i - 1], i - 1, items);
+        final scriptCount = run.where((b) => _tabActionUrlRegex.hasMatch(b.url ?? '')).length;
+        final hasEpisodesAfter = items.skip(end).any((it) => MultiLineAggregator.isPlayableEpisode(it));
+        if (hasHeaderAbove) {
+          return (
+            hasTabLines: true,
+            tabButtons: List<RuleItem>.unmodifiable(run),
+            headerIndex: i - 1,
+          );
+        }
+        if (fallbackMatch == null && scriptCount >= 2 && hasEpisodesAfter) {
+          fallbackMatch = (
+            hasTabLines: true,
+            tabButtons: List<RuleItem>.unmodifiable(run),
+            headerIndex: -1,
+          );
+        }
+      }
+      i = end - 1;
+    }
+    return fallbackMatch ?? (hasTabLines: false, tabButtons: const [], headerIndex: -1);
+  }
+
+  /// 判定条目是否为动态换线区的标题（如 `▸ 播放线路` / `线路`）或 Tab 换线按钮
+  static bool isTabLineSectionHeader(RuleItem item, int index, List<RuleItem> allItems) {
+    final clean = LineAggregatorHelpers.stripDecorations(item.title);
+    if (clean.isEmpty || !_tabHeaderTitleRegex.hasMatch(clean)) return false;
+    for (int j = index + 1; j < allItems.length && j <= index + 4; j++) {
+      final col = allItems[j].colType;
+      if (col == ArticleColType.scrollButton || col == ArticleColType.flexButton) return true;
+    }
+    return false;
+  }
+
+  static String cleanTabButtonTitle(String rawTitle, int fallbackIdx) {
+    final plain = rawTitle.replaceAll(RegExp(r'<[^>]*>'), '').replaceFirst(_tabLeadingMarkRegex, '').trim();
+    return plain.isNotEmpty ? plain : '线路 ${fallbackIdx + 1}';
+  }
+
+  static String normalizeCleanUrl(String rawUrl) {
+    var clean = rawUrl.trim();
+    if (clean.contains('@rule=')) clean = clean.split('@rule=')[0].trim();
+    if (clean.contains('#') && !clean.contains('#/')) clean = clean.split('#')[0].trim();
+    return clean;
+  }
+
+  /// 两级穿透提取动态 Tab 多线路快照：
+  /// Level 1 始终尝试 0ms `hk_storage` md5(cleanUrl) 缓存穿透；
+  /// Level 2 仅在当前规则已开启聚合且缺少缓存快照时执行轻量沙箱探测（优先复用已有热引擎）。
+  static Future<MultiLineTabPayload?> extractIfNeeded({
+    required HikerRule rule,
+    required String targetUrl,
+    required List<RuleItem> items,
+    String? detailCode,
+    Map<String, dynamic>? pageParams,
+    String? preloadedHtml,
+    HikerIsolateRunner? existingEngine,
+    bool forceProbeWhenMissing = false,
+    TabStorageLookup? storageLookupOverride,
+    TabSandboxProbe? sandboxProbeOverride,
+  }) async {
+    final detection = detectTabLineControls(items);
+    if (!detection.hasTabLines) return null;
+
+    if (existingEngine != null) {
+      await HikerIsolateRunner.drainStorageWrites();
+    }
+
+    final cleanUrl = normalizeCleanUrl(targetUrl);
+    final candidateUrls = <String>{if (cleanUrl.isNotEmpty) cleanUrl, if (targetUrl.trim().isNotEmpty) targetUrl.trim()};
+    for (final candidate in candidateUrls) {
+      final urlMd5 = md5.convert(utf8.encode(candidate)).toString();
+      final level1 = await _tryExtractFromStorage(urlMd5, storageLookupOverride);
+      if (level1 != null && level1.isValid) return level1;
+    }
+
+    final shouldProbe = forceProbeWhenMissing || AppSettings.instance.isAggregationEnabledForRule(rule.title);
+    if (!shouldProbe) return null;
+
+    if (sandboxProbeOverride != null) {
+      return sandboxProbeOverride(
+        rule: rule,
+        targetUrl: cleanUrl.isNotEmpty ? cleanUrl : targetUrl,
+        items: items,
+        tabButtons: detection.tabButtons,
+        detailCode: detailCode,
+        pageParams: pageParams,
+        preloadedHtml: preloadedHtml,
+      );
+    }
+    return _defaultSandboxProbe(
+      rule: rule,
+      targetUrl: cleanUrl.isNotEmpty ? cleanUrl : targetUrl,
+      items: items,
+      tabButtons: detection.tabButtons,
+      detailCode: detailCode,
+      pageParams: pageParams,
+      preloadedHtml: preloadedHtml,
+      existingEngine: existingEngine,
+    );
+  }
+
+  static Future<MultiLineTabPayload?> _tryExtractFromStorage(
+    String urlMd5,
+    TabStorageLookup? lookupOverride,
+  ) async {
+    try {
+      final values = lookupOverride != null
+          ? await lookupOverride(urlMd5)
+          : await AppDatabase.instance.findStorageValuesLike(urlMd5, limit: 5);
+      for (final raw in values) {
+        final payload = tryParseStoragePayload(raw);
+        if (payload != null && payload.isValid) return payload;
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  /// 解析 `hk_storage` 中的 `{lines, lineNames}` 快照（兼容二次 JSON 字符串编码）
+  static MultiLineTabPayload? tryParseStoragePayload(String rawValue) {
+    if (rawValue.trim().isEmpty) return null;
+    try {
+      dynamic decoded = jsonDecode(rawValue);
+      if (decoded is String && decoded.trim().startsWith('{')) {
+        decoded = jsonDecode(decoded);
+      }
+      if (decoded is! Map) return null;
+      final rawLines = decoded['lines'];
+      if (rawLines is! List || rawLines.length < 2) return null;
+      final rawNames = decoded['lineNames'] is List ? decoded['lineNames'] as List : const [];
+
+      final lines = <List<RuleItem>>[];
+      final names = <String>[];
+      for (int i = 0; i < rawLines.length; i++) {
+        final rawEpList = rawLines[i];
+        if (rawEpList is! List || rawEpList.isEmpty) continue;
+        final parsedEps = <RuleItem>[];
+        for (final ep in rawEpList) {
+          if (ep is Map) {
+            final epMap = Map<String, dynamic>.from(ep);
+            epMap['col_type'] ??= epMap['colType'] ?? 'text_4';
+            parsedEps.add(RuleItem.fromJson(epMap));
+          }
+        }
+        if (parsedEps.isNotEmpty) {
+          lines.add(parsedEps);
+          final rawName = i < rawNames.length ? (rawNames[i]?.toString() ?? '') : '';
+          names.add(cleanTabButtonTitle(rawName, names.length));
+        }
+      }
+      if (lines.length < 2) return null;
+      return MultiLineTabPayload(lineNames: names, lines: lines);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static Future<MultiLineTabPayload?> _defaultSandboxProbe({
+    required HikerRule rule,
+    required String targetUrl,
+    required List<RuleItem> items,
+    required List<RuleItem> tabButtons,
+    String? detailCode,
+    Map<String, dynamic>? pageParams,
+    String? preloadedHtml,
+    HikerIsolateRunner? existingEngine,
+  }) async {
+    final code = (detailCode ?? rule.detailFindRule ?? rule.sdetailFindRule ?? '').trim();
+    if (code.isEmpty || tabButtons.length < 2) return null;
+
+    int activeIdx = tabButtons.indexWhere(
+      (b) => RegExp(r'^[•●✓▶▸]|#[0-9a-fA-F]{6}|“”').hasMatch(b.title.trim()),
+    );
+    if (activeIdx < 0) activeIdx = 0;
+
+    final rawLines = <List<RuleItem>>[];
+    final names = <String>[];
+    final knownTabNames = tabButtons.map((b) => LineAggregatorHelpers.stripDecorations(b.title)).where((s) => s.isNotEmpty).toSet();
+    final activePlayable = extractEpisodesFromTabPage(items, extraTabNames: knownTabNames);
+    if (activePlayable.isNotEmpty) {
+      rawLines.add(activePlayable);
+      names.add(cleanTabButtonTitle(tabButtons[activeIdx].title, 0));
+    }
+
+    final snapshot = <String, String>{};
+    try {
+      snapshot.addAll(await AppDatabase.instance.getScopedVars(rule.title));
+      snapshot.addAll(HikerStorageBridge.scopedSnapshot(rule.title));
+    } catch (_) {}
+
+    final ownsEngine = existingEngine == null;
+    final engine = existingEngine ?? HikerIsolateRunner(rule: rule, timeout: const Duration(milliseconds: 6000));
+    final prevRefresh = engine.onRefresh;
+    final prevInit = engine.onInitialResult;
+    final prevUi = engine.onUiAction;
+    final prevBack = engine.onBack;
+    final prevTitle = engine.onPageTitleChanged;
+    final prevVarChanged = engine.onVarChanged;
+    final touchedKeys = <String>{};
+
+    engine.onRefresh = null;
+    engine.onInitialResult = null;
+    engine.onUiAction = null;
+    engine.onBack = null;
+    engine.onPageTitleChanged = null;
+    engine.onVarChanged = (k, v) => touchedKeys.add(k);
+
+    final watch = Stopwatch()..start();
+    try {
+      if (ownsEngine) {
+        await engine.initSandbox(
+          currentUrl: targetUrl,
+          page: 1,
+          input: targetUrl,
+          initialHtml: preloadedHtml,
+          initialPageParams: pageParams,
+        );
+      }
+      int probed = 0;
+      for (int i = 0; i < tabButtons.length && probed < 5; i++) {
+        if (i == activeIdx || watch.elapsedMilliseconds > 5500) continue;
+        final tab = tabButtons[i];
+        final script = HikerActionParser.parseScriptAction(tab.url ?? '');
+        if (script == null) continue;
+        probed++;
+        final rawJs = script.executionCode;
+        final basePrefix = (script.baseUrl.isNotEmpty && script.baseUrl != 'hiker://empty')
+            ? 'var input = ${jsonEncode(script.baseUrl)}; '
+            : '';
+        await engine.executeCode('js:$basePrefix$rawJs', fromAction: true);
+        if (watch.elapsedMilliseconds > 5800) break;
+        final nextItems = await engine.executeCode(code);
+        final nextPlayable = extractEpisodesFromTabPage(nextItems, extraTabNames: knownTabNames);
+        if (nextPlayable.isNotEmpty) {
+          rawLines.add(nextPlayable);
+          names.add(cleanTabButtonTitle(tab.title, names.length));
+        }
+      }
+    } catch (_) {
+    } finally {
+      engine.onRefresh = prevRefresh;
+      engine.onInitialResult = prevInit;
+      engine.onUiAction = prevUi;
+      engine.onBack = prevBack;
+      engine.onPageTitleChanged = prevTitle;
+      engine.onVarChanged = prevVarChanged;
+      await HikerIsolateRunner.drainStorageWrites();
+      if (ownsEngine) {
+        engine.dispose();
+      }
+      for (final k in {...snapshot.keys, ...touchedKeys}) {
+        try {
+          if (snapshot.containsKey(k)) {
+            await AppDatabase.instance.putVar(k, snapshot[k]!);
+          } else {
+            await AppDatabase.instance.clearVar(k);
+          }
+        } catch (_) {}
+      }
+    }
+    return rawLines.length >= 2 ? MultiLineTabPayload(lineNames: names, lines: rawLines) : null;
+  }
+
+  /// 从单条 Tab 页面结果中精准提取真实可播选集，彻底剔除 `▸ 播放线路`、换线 Tab 按钮及排序/统计控制条
+  static List<RuleItem> extractEpisodesFromTabPage(
+    List<RuleItem> pageItems, {
+    Set<String> extraTabNames = const {},
+  }) =>
+      MultiLineTabFuser.extractEpisodesFromTabPage(pageItems, extraTabNames: extraTabNames);
+
+  /// 将 Tab 穿透提取的 `multiLineData` 融合为唯一一套高画质优先的选集，并按原位置替换剥离 Tab 控件
+  static List<FusedEpisodeItem> aggregateTabLinesWithPayload(
+    MultiLineTabPayload payload, {
+    List<RuleItem> rawItems = const [],
+    Set<String> extraTabNames = const {},
+  }) =>
+      MultiLineTabFuser.aggregateTabLinesWithPayload(
+        payload,
+        rawItems: rawItems,
+        extraTabNames: extraTabNames,
+      );
+
+  /// 按当前详情规则将原始条目标记剥离并原位注入唯一聚合剧集流（用于首页内嵌详情 `StaggeredGrid`）
+  static ({
+    List<RuleItem> displayItems,
+    List<FusedEpisodeItem> fusedEpisodes,
+    int maxLineCount,
+    int potentialLines,
+  }) buildUnifiedViewportItems(
+    List<RuleItem> items, {
+    required bool enabled,
+    MultiLineTabPayload? multiLineData,
+  }) =>
+      MultiLineTabFuser.buildUnifiedViewportItems(items, enabled: enabled, multiLineData: multiLineData);
+}

@@ -4,6 +4,7 @@ import 'dart:io';
 import '../network/http_client.dart';
 import '../network/hybrid_cookie_bridge.dart';
 import '../network/response_charset_decoder.dart';
+import 'hiker_github_mirror_router.dart';
 import 'hiker_network_bridge.dart';
 
 /// 纯 Dart 高性能海阔网络执行器 (零 curl 依赖 / Keep-Alive 连接复用 / 真并发 batchFetch)
@@ -66,26 +67,43 @@ class HikerHttpExecutor {
     final reqMethod = (onlyHeaders && (method == null || method.trim().isEmpty))
         ? 'HEAD'
         : cleaned.method;
-    final candidates = _buildCandidateUrls(cleanUrl);
-    final timeout = Duration(milliseconds: (timeoutMs ?? 12000).clamp(1500, 35000));
+    final candidates = HikerGithubMirrorRouter.buildCandidateUrls(cleanUrl);
+    final baseTimeoutMs = (timeoutMs ?? 12000).clamp(1500, 35000);
+    final perAttemptTimeout = candidates.length > 1
+        ? Duration(milliseconds: baseTimeoutMs.clamp(1500, 4000))
+        : Duration(milliseconds: baseTimeoutMs);
+
+    Future<String?> runAttempt(String url, {bool meta = false}) => _sendSingle(
+          url: url,
+          method: reqMethod,
+          headers: cleaned.headers,
+          body: body,
+          timeout: perAttemptTimeout,
+          redirect: redirect,
+          onlyHeaders: onlyHeaders,
+          toHex: toHex,
+          wantMeta: meta,
+          fallbackUa: fallbackUa,
+          ruleTitle: ruleTitle,
+          preloadedCookie: preloadedCookie,
+          explicitCharset: cleaned.charset,
+        );
+
+    if (candidates.length > 1 && reqMethod == 'GET' && !onlyHeaders && !wantMeta) {
+      final raced = await HikerGithubMirrorRouter.raceGet(
+        candidates: candidates,
+        send: (u) => runAttempt(u),
+      );
+      if (raced != null) return raced;
+    }
 
     for (final candidate in candidates) {
-      final result = await _sendSingle(
-        url: candidate,
-        method: reqMethod,
-        headers: cleaned.headers,
-        body: body,
-        timeout: timeout,
-        redirect: redirect,
-        onlyHeaders: onlyHeaders,
-        toHex: toHex,
-        wantMeta: wantMeta,
-        fallbackUa: fallbackUa,
-        ruleTitle: ruleTitle,
-        preloadedCookie: preloadedCookie,
-        explicitCharset: cleaned.charset,
-      );
-      if (result != null) return result;
+      final result = await runAttempt(candidate, meta: wantMeta);
+      if (result != null) {
+        HikerGithubMirrorRouter.rememberWinner(candidate);
+        return result;
+      }
+      HikerGithubMirrorRouter.markFailed(candidate);
     }
     return wantMeta ? _errorMeta(cleanUrl) : '';
   }
@@ -301,6 +319,13 @@ class HikerHttpExecutor {
         HikerNetworkBridge.recordHostFailure(host, 20000);
       }
       return null;
+    } on HandshakeException {
+      final host = uri.host.toLowerCase();
+      final isGithub = url.contains('github.com') || url.contains('githubusercontent.com');
+      if (!isGithub && host.isNotEmpty) {
+        HikerNetworkBridge.recordHostFailure(host, 20000);
+      }
+      return null;
     } on SocketException {
       final host = uri.host.toLowerCase();
       final isGithub = url.contains('github.com') || url.contains('githubusercontent.com');
@@ -332,38 +357,6 @@ class HikerHttpExecutor {
       sb.write(b.toRadixString(16).padLeft(2, '0'));
     }
     return sb.toString();
-  }
-
-  List<String> _buildCandidateUrls(String cleanUrl) {
-    var raw = cleanUrl;
-    // 自动解构剥离失效或嵌套的第三方代理前缀 (如 http://8.210.207.225:8888/https://raw.githubusercontent.com/...)
-    final nestedProxyMatch = RegExp(r'^https?://[^/]+/(https?://(?:raw\.)?github(?:usercontent)?\.com/.*)$', caseSensitive: false).firstMatch(raw);
-    if (nestedProxyMatch != null) {
-      raw = nestedProxyMatch.group(1)!;
-    }
-
-    final isGithub = raw.contains('raw.githubusercontent.com') ||
-        raw.contains('github.com') ||
-        raw.contains('gist.githubusercontent.com');
-    if (!isGithub) return [cleanUrl];
-
-    for (final prefix in const [
-      'https://ghproxy.net/',
-      'https://mirror.ghproxy.com/',
-      'https://gh-proxy.com/',
-      'https://ghproxy.cn/',
-    ]) {
-      if (raw.startsWith(prefix)) {
-        raw = raw.substring(prefix.length);
-        break;
-      }
-    }
-    return [
-      'https://ghproxy.net/$raw',
-      'https://mirror.ghproxy.com/$raw',
-      'https://gh-proxy.com/$raw',
-      raw,
-    ];
   }
 
   String _errorMeta(String url) => jsonEncode({

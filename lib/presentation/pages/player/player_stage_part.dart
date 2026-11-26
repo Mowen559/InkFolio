@@ -21,6 +21,9 @@ extension _PlayerStagePart on _PlayerPageState {
     Duration? initialPosition,
   }) {
     if (!mounted) return;
+    if (index == _currentEpIndex && url.trim().isNotEmpty && url.trim() == _effectiveVideoUrl.trim()) {
+      return;
+    }
     _mutateState(() {
       if (episodes != null && episodes.isNotEmpty) _episodesOverride = episodes;
       if (title != null && title.isNotEmpty) _titleOverride = title;
@@ -50,6 +53,10 @@ extension _PlayerStagePart on _PlayerPageState {
     _currentHeaders = Map<String, String>.from(restored.currentHeaders);
     _playbackRate = restored.playbackRate;
     _danmakuList = List<DanmakuItem>.from(restored.danmakuList);
+    _danmakuCoordinator.syncRestoredEpisode(
+      _currentDanmakuEpisodeKey(),
+      hasDanmakuItems: _danmakuList.isNotEmpty,
+    );
     _danmakuEnabled = restored.danmakuEnabled;
     _danmakuOpacity = restored.danmakuOpacity;
     _danmakuFontSize = restored.danmakuFontSize;
@@ -137,7 +144,7 @@ extension _PlayerStagePart on _PlayerPageState {
     DeviceProfile.playerFullscreenNotifier.value = false;
     if (!kIsWeb && (Platform.isAndroid || Platform.isIOS)) {
       await SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
-      await SystemChrome.setPreferredOrientations(const [DeviceOrientation.portraitUp]);
+      if (mounted) await DeviceProfile.restoreDefaultOrientations(context);
     } else if (!kIsWeb && Platform.isWindows && _isFullscreen) {
       try {
         await _PlayerPageState._windowChannel.invokeMethod('setFullscreen', {'fullscreen': false});
@@ -212,7 +219,7 @@ extension _PlayerStagePart on _PlayerPageState {
                 DanmakuView(
                   danmakuList: _danmakuList,
                   positionListenable: _clock.position,
-                  enabled: _danmakuEnabled,
+                  enabled: _isDanmakuRenderReady,
                   opacity: _danmakuOpacity,
                   fontSize: _danmakuFontSize,
                 ),

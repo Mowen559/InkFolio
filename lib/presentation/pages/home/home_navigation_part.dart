@@ -186,15 +186,30 @@ extension _HomeNavigationPart on _HomePageState {
       if (mounted && _pageStack.isNotEmpty && _pageStack.last.sessionId == targetFrame.sessionId) {
         final currentItems = _pageStack.last.items;
         final finalItems = resultItems.isNotEmpty ? resultItems : currentItems;
+        final tabPayload = await HomeDetailAggregationHelper.extractForFrame(
+          rule: _currentRule!,
+          frame: _pageStack.last,
+          items: finalItems,
+          detailCode: code,
+          preloadedHtml: engine.preloadedHtml,
+          existingEngine: engine,
+        );
+        if (!mounted || _pageStack.isEmpty || _pageStack.last.sessionId != targetFrame.sessionId) return;
         _mutateState(() {
           _pageStack[_pageStack.length - 1] = _pageStack.last.copyWith(
             items: finalItems,
             pageParams: engine.pageParams,
+            parentHtml: engine.preloadedHtml,
+            resolvedCode: code,
             isLoading: false,
             varRevision: IsolateAssetsAndStorage.variableWriteRevision,
+            multiLineData: tabPayload,
           );
           _isLoading = false;
         });
+        if (HomeDetailAggregationHelper.isAutoPlayableDetailFrame(_pageStack.last, finalItems, _currentRule?.title)) {
+          _maybeAutoPlayDetailFrame(targetFrame.sessionId, finalItems);
+        }
       }
     } catch (e) {
       if (mounted && _pageStack.isNotEmpty && _pageStack.last.sessionId == targetFrame.sessionId) {
@@ -447,6 +462,8 @@ extension _HomeNavigationPart on _HomePageState {
     if (_pageStack.length <= 1) return;
     _mutateState(() {
       final popped = _pageStack.removeLast();
+      _autoPlayedFrameIds.remove(popped.sessionId);
+      _isResolvingAutoPlay = false;
       if (_activeInlinePlayback?.frameSessionId == popped.sessionId) {
         _activeInlinePlayback = null;
       }

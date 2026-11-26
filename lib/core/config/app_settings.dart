@@ -1,5 +1,7 @@
+import 'dart:convert';
 import 'dart:math';
 import 'package:flutter/foundation.dart';
+import '../../domain/models/rule.dart';
 import '../database/app_database.dart';
 
 /// 全局客户端运行偏好设置 (AppSettings)
@@ -12,25 +14,46 @@ class AppSettings extends ChangeNotifier {
   static const String keyHideRuleSearchInput = '__setting_hide_rule_search_input__';
   static const String keyAutoDetectClipboard = '__setting_auto_detect_clipboard__';
   static const String keyEnableMultiLineAggregation = '__setting_enable_multiline_aggregation__';
+  static const String keyRuleAggregationOverrides = '__setting_rule_aggregation_overrides__';
+  static const String keyAutoPlayOnDetailEnter = '__setting_auto_play_on_detail_enter__';
   static const String keyEnableAgentMcpServer = '__setting_enable_agent_mcp_server__';
   static const String keyEnableLanAgentBridge = '__setting_enable_lan_agent_bridge__';
   static const String keyAgentPairingToken = '__setting_agent_pairing_token__';
+  static const String keyCenterPlayerBottomControls = '__setting_center_player_bottom_controls__';
 
   bool _hideRuleSearchInput = true; // 默认开启隐藏小程序自带搜索框
   bool _autoDetectClipboard = true; // 默认开启剪切板口令检测
-  bool _enableMultiLineAggregation = false; // 遵照用户意向，多线路聚合作为可选项（默认不强行合并）
+  bool _enableMultiLineAggregation = false; // 遵照用户意向，多线路聚合默认关闭，可在设置或详情按需开启
+  Map<String, bool> _ruleAggregationOverrides = <String, bool>{};
+  bool _autoPlayOnDetailEnter = true; // 进入视频详情页自动在顶部/左栏剧场舞台起播首集，消除二次跳转割裂感
   bool _enableAgentMcpServer = true; // 本地 MCP 网关总开关（支持完全关闭并释放端口）
   bool _enableLanAgentBridge = false; // 默认严禁开放局域网端口，仅监听 127.0.0.1
   String _agentPairingToken = '';
+  bool _centerPlayerBottomControls = false;
   bool _isInitialized = false;
+
+  @visibleForTesting
+  static Future<void> Function(String key, String value)? debugVarWriterOverride;
+
+  Future<void> _writeVar(String key, String value) async {
+    final override = debugVarWriterOverride;
+    if (override != null) {
+      await override(key, value);
+      return;
+    }
+    await AppDatabase.instance.putVar(key, value);
+  }
 
   bool get hideRuleSearchInput => _hideRuleSearchInput;
   bool get autoDetectClipboard => _autoDetectClipboard;
   bool get enableMultiLineAggregation => _enableMultiLineAggregation;
   set enableMultiLineAggregation(bool val) => setEnableMultiLineAggregation(val);
+  Map<String, bool> get ruleAggregationOverrides => Map.unmodifiable(_ruleAggregationOverrides);
+  bool get autoPlayOnDetailEnter => _autoPlayOnDetailEnter;
   bool get enableAgentMcpServer => _enableAgentMcpServer;
   bool get enableLanAgentBridge => _enableLanAgentBridge;
   String get agentPairingToken => _agentPairingToken;
+  bool get centerPlayerBottomControls => _centerPlayerBottomControls;
   bool get isInitialized => _isInitialized;
 
   static String generateSecurePairingToken() {
@@ -52,11 +75,20 @@ class AppSettings extends ChangeNotifier {
       final valAgg = await AppDatabase.instance.getVar(keyEnableMultiLineAggregation);
       _enableMultiLineAggregation = valAgg != null && (valAgg == '1' || valAgg == 'true');
 
+      final rawOverrides = await AppDatabase.instance.getVar(keyRuleAggregationOverrides);
+      _ruleAggregationOverrides = _decodeRuleOverrides(rawOverrides);
+
+      final valAutoPlay = await AppDatabase.instance.getVar(keyAutoPlayOnDetailEnter);
+      _autoPlayOnDetailEnter = valAutoPlay == null ? true : (valAutoPlay == '1' || valAutoPlay == 'true');
+
       final valMcp = await AppDatabase.instance.getVar(keyEnableAgentMcpServer);
       _enableAgentMcpServer = valMcp == null ? true : (valMcp == '1' || valMcp == 'true');
 
       final valLan = await AppDatabase.instance.getVar(keyEnableLanAgentBridge);
       _enableLanAgentBridge = valLan != null && (valLan == '1' || valLan == 'true');
+
+      final valCenterCtrls = await AppDatabase.instance.getVar(keyCenterPlayerBottomControls);
+      _centerPlayerBottomControls = valCenterCtrls != null && (valCenterCtrls == '1' || valCenterCtrls == 'true');
 
       final valToken = await AppDatabase.instance.getVar(keyAgentPairingToken);
       if (valToken != null && valToken.trim().isNotEmpty) {
@@ -69,8 +101,11 @@ class AppSettings extends ChangeNotifier {
       _hideRuleSearchInput = true;
       _autoDetectClipboard = true;
       _enableMultiLineAggregation = false;
+      _ruleAggregationOverrides = <String, bool>{};
+      _autoPlayOnDetailEnter = true;
       _enableAgentMcpServer = true;
       _enableLanAgentBridge = false;
+      _centerPlayerBottomControls = false;
       if (_agentPairingToken.isEmpty) _agentPairingToken = generateSecurePairingToken();
     }
     _isInitialized = true;
@@ -113,13 +148,138 @@ class AppSettings extends ChangeNotifier {
     return _agentPairingToken;
   }
 
+  /// 查询指定规则/小程序是否启用聚合模式（显式单规则覆盖优先，否则跟随全局）
+  bool isAggregationEnabledForRule(String? ruleTitleOrId) {
+    final key = ruleTitleOrId?.trim() ?? '';
+    if (key.isNotEmpty && _ruleAggregationOverrides.containsKey(key)) {
+      return _ruleAggregationOverrides[key]!;
+    }
+    return _enableMultiLineAggregation;
+  }
+
+  /// 获取单规则覆盖值（null 表示跟随全局设置）
+  bool? getRuleAggregationOverride(String? ruleTitleOrId) {
+    final key = ruleTitleOrId?.trim() ?? '';
+    if (key.isEmpty) return null;
+    return _ruleAggregationOverrides[key];
+  }
+
+  /// 设置或清除指定规则/小程序的聚合模式覆盖开关
+  Future<void> setRuleAggregationOverride(String ruleTitleOrId, bool? enabled) async {
+    final key = ruleTitleOrId.trim();
+    if (key.isEmpty) return;
+    final next = Map<String, bool>.from(_ruleAggregationOverrides);
+    if (enabled == null) {
+      if (!next.containsKey(key)) return;
+      next.remove(key);
+    } else {
+      if (next[key] == enabled) return;
+      next[key] = enabled;
+    }
+    _ruleAggregationOverrides = next;
+    notifyListeners();
+    try {
+      await _writeVar(keyRuleAggregationOverrides, jsonEncode(next));
+    } catch (_) {}
+  }
+
+  /// 批量设置多个规则/小程序的聚合模式覆盖开关（null 表示清除独立覆盖）
+  Future<void> setRuleAggregationOverridesBatch(Map<String, bool?> updates) async {
+    if (updates.isEmpty) return;
+    final next = Map<String, bool>.from(_ruleAggregationOverrides);
+    bool changed = false;
+    updates.forEach((rawKey, enabled) {
+      final key = rawKey.trim();
+      if (key.isEmpty) return;
+      if (enabled == null) {
+        if (next.remove(key) != null) changed = true;
+      } else if (next[key] != enabled) {
+        next[key] = enabled;
+        changed = true;
+      }
+    });
+    if (!changed) return;
+    _ruleAggregationOverrides = next;
+    notifyListeners();
+    try {
+      await _writeVar(keyRuleAggregationOverrides, jsonEncode(next));
+    } catch (_) {}
+  }
+
+  /// 显式判定非视频小程序（小说/阅读/漫画/听书/音乐/工具/网盘/图文等），严禁展示视频播放窗口
+  static bool isExplicitNonVideoRule(HikerRule rule) {
+    final group = (rule.group ?? '').trim().toLowerCase();
+    final type = (rule.type ?? '').trim().toLowerCase();
+    final colType = rule.colType.trim().toLowerCase();
+    const excludedTypes = {'read', 'novel', 'comic', 'music', 'audio', 'tool'};
+    if (excludedTypes.contains(type)) return true;
+    if (colType.contains('novel') ||
+        colType.contains('book') ||
+        colType.contains('comic') ||
+        colType.contains('music') ||
+        colType.contains('audio') ||
+        colType.startsWith('icon_') ||
+        colType.startsWith('rich_text') ||
+        colType.startsWith('long_text')) {
+      return true;
+    }
+    final excludedGroupRe = RegExp(r'(?:阅读|小说|书架|漫画|听书|有声|音乐|音频|电台|工具|网盘|云盘|测试|盒子|图片|图库|壁纸|资讯|新闻)');
+    return group.isNotEmpty && excludedGroupRe.hasMatch(group);
+  }
+
+  /// 基于规则自身元数据（group/type/colType）动态识别影视/动漫规则，零硬编码三方名称
+  static bool isLikelyVideoOrAnimeRule(HikerRule rule) {
+    if (isExplicitNonVideoRule(rule)) return false;
+    final group = (rule.group ?? '').trim().toLowerCase();
+    final type = (rule.type ?? '').trim().toLowerCase();
+    final colType = rule.colType.trim().toLowerCase();
+
+    final videoGroupRe = RegExp(r'(?:影视|电影|剧集|电视剧|动漫|动画|番剧|短剧|视频|影院|综艺|记录)');
+    if (group.isNotEmpty && videoGroupRe.hasMatch(group)) return true;
+
+    final isDefaultGroup = group.isEmpty || group == '默认' || group == 'default';
+    if (isDefaultGroup) {
+      return type == 'video' ||
+          type == 'movie' ||
+          colType.startsWith('movie') ||
+          colType.startsWith('video');
+    }
+    return false;
+  }
+
+  static Map<String, bool> _decodeRuleOverrides(String? raw) {
+    if (raw == null || raw.trim().isEmpty) return <String, bool>{};
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is Map) {
+        final out = <String, bool>{};
+        decoded.forEach((k, v) {
+          final key = k.toString().trim();
+          if (key.isNotEmpty && v is bool) out[key] = v;
+        });
+        return out;
+      }
+    } catch (_) {}
+    return <String, bool>{};
+  }
+
   /// 设置是否启用多线路智能聚合 (可选项)
   Future<void> setEnableMultiLineAggregation(bool enabled) async {
     if (_enableMultiLineAggregation == enabled) return;
     _enableMultiLineAggregation = enabled;
     notifyListeners();
     try {
-      await AppDatabase.instance.putVar(keyEnableMultiLineAggregation, enabled ? '1' : '0');
+      await _writeVar(keyEnableMultiLineAggregation, enabled ? '1' : '0');
+    } catch (_) {}
+  }
+
+  /// 设置进入视频详情页时是否自动在停靠舞台起播
+  Future<void> setAutoPlayOnDetailEnter(bool enabled) async {
+    if (_autoPlayOnDetailEnter == enabled) return;
+    _autoPlayOnDetailEnter = enabled;
+    notifyListeners();
+    try {
+      await AppDatabase.instance.putVar(keyAutoPlayOnDetailEnter, enabled ? '1' : '0');
     } catch (_) {}
   }
 
@@ -140,6 +300,16 @@ class AppSettings extends ChangeNotifier {
     notifyListeners();
     try {
       await AppDatabase.instance.putVar(keyHideRuleSearchInput, hide ? '1' : '0');
+    } catch (_) {}
+  }
+
+  /// 设置视频播放器底部播控按钮（暂停/上一集/下一集）居中（true）或偏左（false）
+  Future<void> setCenterPlayerBottomControls(bool centered) async {
+    if (_centerPlayerBottomControls == centered) return;
+    _centerPlayerBottomControls = centered;
+    notifyListeners();
+    try {
+      await _writeVar(keyCenterPlayerBottomControls, centered ? '1' : '0');
     } catch (_) {}
   }
 }

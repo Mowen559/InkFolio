@@ -33,7 +33,11 @@ class IsolateAssetsAndStorage {
     String? ruleTitle,
   ]) {
     variableWriteRevision++;
-    HikerStorageBridge.updateVarMemoryCache(key, value ?? '', ruleTitle ?? '');
+    if (value == null) {
+      HikerStorageBridge.clearVarMemoryCache(key, ruleTitle);
+    } else {
+      HikerStorageBridge.updateVarMemoryCache(key, value, ruleTitle ?? '');
+    }
     final scopedKey = _resolveScopedKey(key, ruleTitle);
     _storageWrites = _storageWrites.then((_) async {
       if (value == null) {

@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import '../../domain/models/col_type.dart';
 import '../../domain/models/rule_item.dart';
 import '../../domain/models/rule.dart';
+import '../database/app_database.dart';
 import '../engine/hiker_isolate_runner.dart';
 import '../engine/hiker_ui_actions.dart';
 import '../../presentation/components/hiker_rich_text.dart';
@@ -366,7 +367,6 @@ class ActionScriptHandler {
     HikerUiAction? pendingSelectAction;
     engine.onRefresh = () {
       didTriggerRefresh = true;
-      Future.microtask(() => onRefresh());
     };
     engine.onVarChanged = onVarChanged;
     engine.onUiAction = (action) {
@@ -374,6 +374,7 @@ class ActionScriptHandler {
         pendingSelectAction = action;
         loadingWatchdog?.cancel();
         closeLoading();
+        return;
       }
       onUiAction?.call(action);
     };
@@ -411,45 +412,37 @@ class ActionScriptHandler {
         final payload = pendingSelectAction!.payload;
         if (payload is Map) {
           final selectTitle = payload['title']?.toString() ?? '请选择';
-          final rawOptions = payload['options'];
-          final List<String> optionLabels = [];
-          if (rawOptions is List) {
-            for (final opt in rawOptions) {
-              if (opt is Map) {
-                optionLabels.add(opt['title']?.toString() ??
-                    opt['name']?.toString() ??
-                    opt.toString());
-              } else {
-                optionLabels.add(opt?.toString() ?? '');
-              }
-            }
-          }
+          final optionLabels = ActionDialogHelper.extractOptionLabels(payload['options']);
+          final selectedIdx = payload['selectedIndex'] is num ? (payload['selectedIndex'] as num).toInt() : null;
           if (optionLabels.isNotEmpty) {
             final selected = await ActionDialogHelper.showSelectBottomSheet(
               context,
               title: selectTitle,
               options: optionLabels,
+              initialSelectedIndex: selectedIdx,
             );
             if (selected != null && context.mounted) {
-              final callbackJs = payload['js']?.toString();
+              final callbackJs = (payload['js'] ?? payload['callback'])?.toString();
               if (callbackJs != null && callbackJs.trim().isNotEmpty) {
-                final actionScript = '''(() => {
-                  var input = ${jsonEncode(selected.value)};
-                  var MY_INDEX = ${selected.index};
-                  try {
-                    return (function() {
-                      return ($callbackJs);
-                    })();
-                  } catch (_) {
-                    return (function() {
-                      $callbackJs
-                    })();
+                final actionScript = ActionDialogHelper.buildSelectCallbackScript(callbackJs, selected);
+                final cbItems = await engine.executeCode('js:$actionScript', fromAction: true);
+                await HikerIsolateRunner.drainStorageWrites();
+                if (cbItems.length == 1) {
+                  final first = cbItems.first;
+                  final msg = first.title.startsWith('toast://')
+                      ? first.title.replaceFirst('toast://', '')
+                      : ((first.url ?? '').startsWith('toast://') ? first.url!.replaceFirst('toast://', '') : '');
+                  if (msg.isNotEmpty && context.mounted) {
+                    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+                    if (didTriggerRefresh) {
+                      await AppDatabase.instance.clearRuleCache('${rule.id}_');
+                      onRefresh();
+                    }
+                    return;
                   }
-                })()''';
-                await engine.executeCode('js:$actionScript', fromAction: true);
-                if (context.mounted) {
-                  onRefresh();
                 }
+                await AppDatabase.instance.clearRuleCache('${rule.id}_');
+                if (context.mounted) onRefresh();
                 return;
               }
             }
@@ -604,13 +597,19 @@ class ActionScriptHandler {
         }
       }
 
-      if (engine.collectedUiActions.isNotEmpty ||
-          didTriggerRefresh ||
-          didTriggerBack) {
+      if (didTriggerBack) return;
+      if (didTriggerRefresh) {
+        await HikerIsolateRunner.drainStorageWrites();
+        await AppDatabase.instance.clearRuleCache('${rule.id}_');
+        if (context.mounted) onRefresh();
+        return;
+      }
+      if (engine.collectedUiActions.isNotEmpty) {
         return;
       }
 
       await Future.delayed(const Duration(milliseconds: 80));
+      await HikerIsolateRunner.drainStorageWrites();
       onRefresh();
     } catch (e, st) {
       closeLoading();

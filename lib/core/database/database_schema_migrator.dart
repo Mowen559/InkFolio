@@ -47,6 +47,14 @@ class DatabaseSchemaMigrator {
     'extra_json': "TEXT DEFAULT ''",
   };
 
+  static const Map<String, String> _expectedDownloadColumns = {
+    'media_type': "TEXT DEFAULT 'video'",
+    'total_bytes': 'INTEGER DEFAULT 0',
+    'headers_json': "TEXT DEFAULT ''",
+    'error_message': "TEXT DEFAULT ''",
+    'meta_json': "TEXT DEFAULT ''",
+  };
+
   /// 解析桌面与移动端数据库文件路径（支持桌面端历史开发库无感迁移）
   static Future<String> resolveDatabaseFilePath(String filePath) async {
     if (Platform.isWindows || Platform.isLinux || Platform.isMacOS) {
@@ -161,6 +169,7 @@ class DatabaseSchemaMigrator {
         await _ensureMissingColumns(db, table, _syncAuditColumns);
       }
       await _ensureMissingColumns(db, 'hk_history', _expectedHistoryColumns);
+      await _ensureMissingColumns(db, 'hk_downloads', _expectedDownloadColumns);
 
       try {
         await db.execute('''
@@ -269,6 +278,11 @@ class DatabaseSchemaMigrator {
         episode_title TEXT,
         video_url TEXT,
         local_path TEXT,
+        media_type TEXT DEFAULT 'video',
+        total_bytes INTEGER DEFAULT 0,
+        headers_json TEXT DEFAULT '',
+        error_message TEXT DEFAULT '',
+        meta_json TEXT DEFAULT '',
         progress REAL DEFAULT 0,
         status TEXT DEFAULT 'pending',
         create_time INTEGER
@@ -376,6 +390,9 @@ class DatabaseSchemaMigrator {
           created_at INTEGER
         )
       ''');
+    }
+    if (oldVersion < 9) {
+      await ensureTableColumns(db);
     }
   }
 }

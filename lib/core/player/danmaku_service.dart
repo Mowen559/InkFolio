@@ -231,7 +231,7 @@ class DanmakuService {
           apiPath: '/comment/$episodeId',
           query: const {'withRelated': 'true'},
         );
-        final jsonText = await AppHttpClient.instance.fetchText(url, timeoutMs: 5000, silent: true);
+        final jsonText = await AppHttpClient.instance.fetchText(url, timeoutMs: 8000, silent: true);
         if (jsonText.isEmpty) continue;
 
         final dynamic data = jsonDecode(jsonText);
@@ -347,7 +347,7 @@ class DanmakuService {
     for (final isWeeblify in modes) {
       try {
         final url = buildRequestUrl(isWeeblify: isWeeblify, apiPath: '/search/episodes', query: query);
-        final jsonText = await AppHttpClient.instance.fetchText(url, timeoutMs: 4000, silent: true);
+        final jsonText = await AppHttpClient.instance.fetchText(url, timeoutMs: 5000, silent: true);
         if (jsonText.isEmpty) continue;
         final dynamic data = jsonDecode(jsonText);
         if (data is Map && data['animes'] is List && (data['animes'] as List).isNotEmpty) {

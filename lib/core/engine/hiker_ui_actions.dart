@@ -109,7 +109,12 @@ class HikerUiActions {
         continue;
       }
 
-      // 4. addItemBefore / addItemAfter
+      // 4. addItemBefore / addItemAfter（严禁未知/弹窗控制指令误落入条目追加分支）
+      const itemInsertActions = {'addItemBefore', 'addItemAfter', 'addItem', 'insertItem'};
+      if (!itemInsertActions.contains(act.action)) {
+        continue;
+      }
+
       List<RuleItem> additions = [];
       if (act.payload is List) {
         for (final p in act.payload) {

@@ -190,42 +190,59 @@ class EpisodePreloaderService {
       final choices = hikerVideoChoices(rawUrl);
       final resolvedTracks = <M3u8Track>[];
       final collectedSubs = <HikerSubtitleItem>[];
+      final seenUrls = <String>{};
 
-      for (final choice in choices.take(3)) {
-        if (cancelToken.isCompleted) return null;
-        for (final s in choice.subtitles) {
-          if (!collectedSubs.any((e) => e.url == s.url)) collectedSubs.add(s);
-        }
-        final resolvedList = await resolveHikerVideoSource(
-          choice,
-          ruleTitle: ruleTitle,
-          detailUrl: detailUrl,
-          pageParams: pageParams,
-          position: episodeIndex,
-          cancelled: cancelToken.future,
-        ).timeout(const Duration(seconds: 18), onTimeout: () => const []);
-
-        for (final r in resolvedList) {
-          for (final s in r.subtitles) {
+      await Future.wait(
+        choices.take(6).map((choice) async {
+          if (cancelToken.isCompleted) return;
+          for (final s in choice.subtitles) {
             if (!collectedSubs.any((e) => e.url == s.url)) collectedSubs.add(s);
           }
-          final headers = <String, String>{...r.headers};
-          if (!headers.keys.any((k) => k.toLowerCase() == 'user-agent')) {
-            headers['User-Agent'] = AppHttpClient.platformDefaultUa;
+          final resolvedList = await resolveHikerVideoSource(
+            choice,
+            ruleTitle: ruleTitle,
+            detailUrl: detailUrl,
+            pageParams: pageParams,
+            position: episodeIndex,
+            cancelled: cancelToken.future,
+          ).timeout(const Duration(seconds: 10), onTimeout: () => const []);
+
+          for (final r in resolvedList) {
+            for (final s in r.subtitles) {
+              if (!collectedSubs.any((e) => e.url == s.url)) collectedSubs.add(s);
+            }
+            final headers = <String, String>{...r.headers};
+            if (!headers.keys.any((k) => k.toLowerCase() == 'user-agent')) {
+              headers['User-Agent'] = AppHttpClient.platformDefaultUa;
+            }
+            if (!seenUrls.add(r.url.trim())) continue;
+            resolvedTracks.add(M3u8Track(
+              label: M3u8QualityService.resolveDisplayBadgeLabel(trackLabel: r.label, trackUrl: r.url),
+              url: r.url,
+              bandwidth: 0,
+              isDefault: false,
+              headers: headers,
+            ));
           }
-          resolvedTracks.add(M3u8Track(
-            label: r.label,
-            url: r.url,
-            bandwidth: 0,
-            isDefault: resolvedTracks.isEmpty,
-            headers: headers,
-          ));
-        }
-        if (resolvedTracks.isNotEmpty) break;
-      }
+        }),
+      );
 
       if (resolvedTracks.isEmpty || cancelToken.isCompleted) return null;
-      final primary = resolvedTracks.first;
+      final preferredQ = await PlayerQualityMemory.instance.loadPreferredQuality(
+        ruleTitle: ruleTitle,
+        detailUrl: detailUrl,
+      );
+      final primary = PlayerQualityMemory.pickBestOrPreferredTrack(
+        resolvedTracks,
+        preferredQuality: preferredQ,
+      );
+      PlayerQualityMemory.instance.rememberEpisodeTracks(
+        ruleTitle: ruleTitle,
+        detailUrl: detailUrl,
+        rawPlayUrl: rawUrl,
+        tracks: resolvedTracks,
+        activeTrack: primary,
+      );
 
       // 若是 HLS 流且不含一次性高敏 Token，顺带预热前几片 TS 分片
       if (!VideoFastLoaderService.hasSensitiveAuthToken(primary.url) &&

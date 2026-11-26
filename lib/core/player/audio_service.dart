@@ -5,8 +5,8 @@ import 'dart:math';
 import 'package:flutter/foundation.dart';
 import 'package:media_kit/media_kit.dart' hide AudioTrack;
 import '../database/app_database.dart';
+import '../download/download_media_classifier.dart';
 import '../history/history_replay_service.dart';
-import 'hiker_media_action.dart';
 import 'player_config.dart';
 import 'models/music_track.dart';
 import 'models/lyric_line.dart';
@@ -184,8 +184,10 @@ class AudioService extends ChangeNotifier {
     notifyListeners();
 
     try {
-      final source = await resolveHikerAudioSource(
-        cleanTrack.url,
+      final resolved = await DownloadMediaClassifier.resolveAudioPreferOffline(
+        rawUrl: cleanTrack.url,
+        album: cleanTrack.album,
+        title: cleanTrack.title,
         ruleTitle: cleanTrack.ruleTitle,
         rule: cleanTrack.rule,
         detailUrl: cleanTrack.detailUrl,
@@ -193,17 +195,15 @@ class AudioService extends ChangeNotifier {
         pageParams: cleanTrack.pageParams,
         cancelled: cancellation.future,
       );
-      if (request != _playRequest || source == null) return;
-      await _player!.open(Media(source.url, httpHeaders: source.headers));
+      if (request != _playRequest || resolved == null || resolved.url.isEmpty) return;
+      await _player!.open(Media(resolved.url, httpHeaders: resolved.headers.isNotEmpty ? resolved.headers : null));
       if (request != _playRequest) return;
       _openedRequest = request;
 
-      // 1. 尝试从海阔媒体源携带的 lyric 中提取并加载歌词（带 request 竞态保护）
-      if (source.lyric != null && source.lyric!.trim().isNotEmpty) {
-        unawaited(_loadLyricSource(source.lyric!, source.headers, request: request, trackId: cleanTrack.id));
+      if (resolved.lyric != null && resolved.lyric!.trim().isNotEmpty) {
+        unawaited(_loadLyricSource(resolved.lyric!, resolved.headers, request: request, trackId: cleanTrack.id));
       } else if (cleanTrack.lyric == null || cleanTrack.lyric!.isEmpty) {
-        // 2. 规则未附带歌词时，异步启动全链路多源自动识别（本地伴生 LRC -> 缓存 -> 插件 -> 五源并发）
-        unawaited(_fetchOnlineLyricFallback(cleanTrack, resolvedUrl: source.url, request: request));
+        unawaited(_fetchOnlineLyricFallback(cleanTrack, resolvedUrl: resolved.url, request: request));
       }
 
       await _recordHistory(cleanTrack);

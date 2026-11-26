@@ -30,32 +30,32 @@ void main() {
       // 验证收敛后的选集数量：只有 3 集（第1集、第2集、第3集）
       expect(clustered.length, equals(3));
 
-      // 验证第 1 集的多线路聚合
+      // 验证第 1 集的多线路聚合（按质量评分：蓝光1080P > 极速秒播 > 量子备用）
       final ep1 = clustered[0];
       expect(ep1.episodeKey, equals('1'));
       expect(ep1.displayTitle, contains('1'));
-      expect(ep1.primaryUrl, equals('https://site-a.com/play/1.m3u8'));
+      expect(ep1.primaryUrl, equals('https://site-c.com/play/1.m3u8'));
 
       // 验证汇聚了 3 条线路
       expect(ep1.lineCount, equals(3));
       expect(ep1.sources.length, equals(3));
-      expect(ep1.sources[0].name, equals('极速秒播专线'));
-      expect(ep1.sources[0].url, equals('https://site-a.com/play/1.m3u8'));
+      expect(ep1.sources[0].name, equals('蓝光1080P直连'));
+      expect(ep1.sources[0].url, equals('https://site-c.com/play/1.m3u8'));
 
-      expect(ep1.sources[1].name, equals('量子备用专线'));
-      expect(ep1.sources[1].url, equals('https://site-b.com/play/1.m3u8'));
+      expect(ep1.sources[1].name, equals('极速秒播专线'));
+      expect(ep1.sources[1].url, equals('https://site-a.com/play/1.m3u8'));
 
-      expect(ep1.sources[2].name, equals('蓝光1080P直连'));
-      expect(ep1.sources[2].url, equals('https://site-c.com/play/1.m3u8'));
+      expect(ep1.sources[2].name, equals('量子备用专线'));
+      expect(ep1.sources[2].url, equals('https://site-b.com/play/1.m3u8'));
 
       // 验证多线路融合播放载荷输出
       final fusedPayload = ep1.toFusedPlaybackPayload();
       expect(fusedPayload.startsWith('{'), isTrue);
       final parsedEntries = HikerActionParser.parsePlaybackPayload(fusedPayload);
       expect(parsedEntries.length, equals(3));
-      expect(parsedEntries[0].label, equals('极速秒播专线'));
-      expect(parsedEntries[1].label, equals('量子备用专线'));
-      expect(parsedEntries[2].label, equals('蓝光1080P直连'));
+      expect(parsedEntries[0].label, equals('蓝光1080P直连'));
+      expect(parsedEntries[1].label, equals('极速秒播专线'));
+      expect(parsedEntries[2].label, equals('量子备用专线'));
     });
 
     test('filterDetailRemainingItems 应该彻底剔除已被收纳的剧集按钮和线路标题，只保留影视介绍与相关推荐', () {

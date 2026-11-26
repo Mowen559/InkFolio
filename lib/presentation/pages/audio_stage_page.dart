@@ -9,6 +9,7 @@ import '../components/audio/lyric_stream_view.dart';
 import '../components/audio/playlist_drawer.dart';
 import '../components/audio/sleep_timer_dialog.dart';
 import '../components/tv_focusable_card.dart';
+import 'reader/reader_offline_actions.dart';
 
 enum AudioStageMode { record, lyric, split }
 
@@ -197,20 +198,11 @@ class _AudioStagePageState extends State<AudioStagePage> {
                 child: TvFocusable(
                   borderRadius: BorderRadius.circular(16),
                   scaleMultiplier: 1.15,
-                  onTap: () {
-                    setState(() {
-                      _stageMode = activeMode == AudioStageMode.record
-                          ? AudioStageMode.lyric
-                          : AudioStageMode.record;
-                    });
-                  },
+                  onTap: () => setState(() => _stageMode =
+                      activeMode == AudioStageMode.record ? AudioStageMode.lyric : AudioStageMode.record),
                   child: Padding(
                     padding: const EdgeInsets.all(6),
-                    child: Icon(
-                      activeMode == AudioStageMode.record
-                          ? Icons.lyrics_rounded
-                          : Icons.album_rounded,
-                    ),
+                    child: Icon(activeMode == AudioStageMode.record ? Icons.lyrics_rounded : Icons.album_rounded),
                   ),
                 ),
               ),
@@ -222,13 +214,7 @@ class _AudioStagePageState extends State<AudioStagePage> {
                 onTap: () => _showPlaybackRateModal(context, audio),
                 child: Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-                  child: Text(
-                    '${audio.playbackRate}x',
-                    style: TextStyle(
-                      fontWeight: FontWeight.bold,
-                      color: theme.colorScheme.primary,
-                    ),
-                  ),
+                  child: Text('${audio.playbackRate}x', style: TextStyle(fontWeight: FontWeight.bold, color: theme.colorScheme.primary)),
                 ),
               ),
             ),
@@ -249,6 +235,14 @@ class _AudioStagePageState extends State<AudioStagePage> {
                         : null,
                   ),
                 ),
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 2),
+              child: IconButton(
+                tooltip: '离线缓存音轨',
+                icon: const Icon(Icons.download_for_offline_outlined),
+                onPressed: () => ReaderOfflineActions.cacheAudioTrack(context, track),
               ),
             ),
             Padding(

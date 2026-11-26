@@ -10,7 +10,6 @@ import '../../core/browser/hiker_browser_service.dart';
 import '../../core/config/app_settings.dart';
 import '../../core/database/app_database.dart';
 import '../../core/device/device_profile.dart';
-import '../../core/engine/episode_cluster.dart';
 import '../../core/engine/hiker_isolate_runner.dart';
 import '../../core/engine/hiker_ui_actions.dart';
 import '../../core/engine/isolate/isolate_assets_and_storage.dart';
@@ -37,7 +36,9 @@ import '../components/hiker_rich_text.dart';
 import '../components/immersive_hero_layout.dart';
 import '../components/player/immersive_back_button.dart';
 import 'downloads_page.dart';
+import 'detail/detail_auto_play_resolver.dart';
 import 'favorites_history_page.dart';
+import 'home/home_detail_aggregation_helper.dart';
 import 'home/home_handoff_banner.dart';
 import 'home/home_inline_player_host.dart';
 import 'home/home_minus_one_drawer.dart';
@@ -98,6 +99,9 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
   HikerIsolateRunner? _jsEngine;
   InlinePlaybackRequest? _activeInlinePlayback;
   final InlinePlayerBridge _inlineBridge = InlinePlayerBridge();
+  final Set<String> _autoPlayedFrameIds = <String>{};
+  final Set<String> _tabProbingFrameIds = <String>{};
+  bool _isResolvingAutoPlay = false;
 
   bool get _hasActiveInlinePlayer =>
       !DeviceProfile.isTv(context) &&
@@ -248,8 +252,39 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
   }
 
   void _onHandoffUpdate() => _mutateState(() {});
-  void _onSettingsChanged() => _mutateState(() {});
   void _onRuleListChanged() => _refreshRulesList();
+
+  void _onSettingsChanged() {
+    _mutateState(() {});
+    if (_pageStack.length > 1 &&
+        _currentRule != null &&
+        _pageStack.last.multiLineData == null &&
+        AppSettings.instance.isAggregationEnabledForRule(_currentRule!.title)) {
+      final top = _pageStack.last;
+      if (!_tabProbingFrameIds.contains(top.sessionId) &&
+          HomeDetailAggregationHelper.isAggregatableFrame(
+            top,
+            top.items,
+            canPopStack: true,
+            isFullscreenWebview: HomeInlinePlayerHost.isFullscreenWebviewFrame(top, top.items),
+          )) {
+        _tabProbingFrameIds.add(top.sessionId);
+        HomeDetailAggregationHelper.extractForFrame(
+          rule: _currentRule!,
+          frame: top,
+          items: top.items,
+          detailCode: top.resolvedCode ?? top.inlineRule,
+          preloadedHtml: top.parentHtml,
+        ).then((payload) {
+          if (mounted && payload != null && _pageStack.isNotEmpty && _pageStack.last.sessionId == top.sessionId) {
+            _mutateState(() {
+              _pageStack[_pageStack.length - 1] = _pageStack.last.copyWith(multiLineData: payload);
+            });
+          }
+        });
+      }
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -262,8 +297,16 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
 
     final canPopStack = _pageStack.length > 1;
     final currentFrame = _pageStack.isNotEmpty ? _pageStack.last : null;
-    final isImmersiveSubpage = HomeInlinePlayerHost.isImmersiveFrame(currentFrame, canPopStack: canPopStack);
+    final isTv = DeviceProfile.isTv(context);
     final hasActiveInlinePlayer = _hasActiveInlinePlayer;
+    final isCinemaDetail = HomeInlinePlayerHost.isCinemaDetailFrame(
+      frame: currentFrame,
+      items: currentFrame?.items ?? const <RuleItem>[],
+      canPopStack: canPopStack,
+      isTv: isTv,
+      hasActiveInlinePlayer: hasActiveInlinePlayer,
+    );
+    final isImmersiveSubpage = HomeInlinePlayerHost.isImmersiveFrame(currentFrame, canPopStack: canPopStack);
     final isPureHome = _currentNavIndex == 0 && !canPopStack;
     final currentHomeItems = _pageStack.isNotEmpty ? _pageStack.last.items : const <RuleItem>[];
     final hasPureHomeImmersiveHero = isPureHome &&
@@ -274,7 +317,7 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
           filterOptions: _currentRuleFilterOptions,
           selectedFilterValue: _selectedFilterValue,
         ).hasImmersiveHero;
-    final allowTopBleed = hasPureHomeImmersiveHero || hasActiveInlinePlayer;
+    final allowTopBleed = hasPureHomeImmersiveHero || hasActiveInlinePlayer || isCinemaDetail;
 
     final Widget bodyWidget = switch (_currentNavIndex) {
       1 => SearchPage(rule: _currentRule),
@@ -295,7 +338,6 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
     };
 
     final isExpanded = DeviceProfile.isExpanded(context);
-    final isTv = DeviceProfile.isTv(context);
     final screenWidth = MediaQuery.of(context).size.width;
     final double panelWidth = (isExpanded || isTv) ? 292.0 : math.min(screenWidth * 0.80, 310.0);
 
@@ -346,11 +388,13 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
         showTitleBar: isPureHome && !isImmersiveSubpage,
         showSearch: isPureHome && !isImmersiveSubpage,
         showMenuButton: isPureHome && !isImmersiveSubpage,
-        showNavigationBar: !isImmersiveSubpage && !hasActiveInlinePlayer,
+        showNavigationBar: !isImmersiveSubpage && !hasActiveInlinePlayer && !isCinemaDetail,
         useTopBarNavigation: true,
         extendBodyBehindTitleBar: allowTopBleed,
         isScrolledOverHero: _scrolledPastHero,
-        title: (isPureHome || isImmersiveSubpage) ? null : currentTitle,
+        title: (isPureHome || (isImmersiveSubpage && !isCinemaDetail && !hasActiveInlinePlayer))
+            ? null
+            : currentTitle,
         onBackTap: (_currentNavIndex == 0 && canPopStack) ? _popFrame : null,
         onNavigationChanged: (idx) {
           if (idx != 0 && hasActiveInlinePlayer) {

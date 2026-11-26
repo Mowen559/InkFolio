@@ -151,7 +151,8 @@ void main() {
       );
       expect(find.byType(SpinKitFadingCircle), findsOneWidget);
       expect(find.text('星际穿越 - 第01集'), findsOneWidget);
-      expect(find.text('正在解析媒体直链与线路凭据...'), findsOneWidget);
+      expect(find.text('正在加载...'), findsOneWidget);
+      expect(find.textContaining('凭据'), findsNothing);
 
       await tester.pumpWidget(
         MaterialApp(
@@ -168,7 +169,7 @@ void main() {
         ),
       );
       expect(find.byType(SpinKitFadingCircle), findsOneWidget);
-      expect(find.text('正在缓冲视频首帧画面，即将起播...'), findsOneWidget);
+      expect(find.text('正在缓冲...'), findsOneWidget);
     });
   });
 }

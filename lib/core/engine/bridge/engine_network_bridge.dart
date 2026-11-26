@@ -158,11 +158,15 @@ class EngineNetworkBridge {
           });
         }
 
-        // 仅在非移动端且纯 Dart 通道未命中（或未注入宿主通道）时回退系统 curl
+        // 仅在非移动端、未注入宿主通道或宿主未触发熔断时回退系统 curl（避免死站重复双次 curl 阻塞）
+        final host = Uri.tryParse(rawUrl)?.host.toLowerCase() ?? '';
+        final hostBlockedAfterDartFetch =
+            httpFetchSync != null && host.isNotEmpty && HikerNetworkBridge.isHostBlocked(host);
         final canFallbackCurl = !Platform.isAndroid &&
             !Platform.isIOS &&
             followRedirects &&
-            !toHex;
+            !toHex &&
+            !hostBlockedAfterDartFetch;
         if (resp.isEmpty && (httpFetchSync == null || canFallbackCurl)) {
           resp = HikerNetworkBridge.executeFetchSync(
             rawUrl: rawUrl,

@@ -8,12 +8,14 @@ class HikerSelectDialog extends StatefulWidget {
   final String title;
   final List<String> options;
   final bool isBottomSheet;
+  final int? initialSelectedIndex;
 
   const HikerSelectDialog({
     super.key,
     required this.title,
     required this.options,
     this.isBottomSheet = false,
+    this.initialSelectedIndex,
   });
 
   /// 根据设备形态自适应弹出居中对话框或悬浮底部卡片
@@ -21,6 +23,7 @@ class HikerSelectDialog extends StatefulWidget {
     BuildContext context, {
     required String title,
     required List<String> options,
+    int? initialSelectedIndex,
   }) async {
     final isCompact = DeviceProfile.isCompact(context);
     if (isCompact) {
@@ -41,6 +44,7 @@ class HikerSelectDialog extends StatefulWidget {
               title: title,
               options: options,
               isBottomSheet: true,
+              initialSelectedIndex: initialSelectedIndex,
             ),
           ),
         ),
@@ -59,6 +63,7 @@ class HikerSelectDialog extends StatefulWidget {
             title: title,
             options: options,
             isBottomSheet: false,
+            initialSelectedIndex: initialSelectedIndex,
           ),
         ),
       ),
@@ -71,11 +76,30 @@ class HikerSelectDialog extends StatefulWidget {
 
 class _HikerSelectDialogState extends State<HikerSelectDialog> {
   final TextEditingController _searchController = TextEditingController();
+  final ScrollController _scrollController = ScrollController();
   String _keyword = '';
+
+  @override
+  void initState() {
+    super.initState();
+    final sel = widget.initialSelectedIndex;
+    if (sel != null && sel > 3 && sel < widget.options.length) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _scrollController.hasClients) {
+          final targetOffset = ((sel - 2) * 54.0).clamp(
+            0.0,
+            _scrollController.position.maxScrollExtent,
+          );
+          _scrollController.jumpTo(targetOffset);
+        }
+      });
+    }
+  }
 
   @override
   void dispose() {
     _searchController.dispose();
+    _scrollController.dispose();
     super.dispose();
   }
 
@@ -277,13 +301,16 @@ class _HikerSelectDialogState extends State<HikerSelectDialog> {
                     ),
                   )
                 : ListView.separated(
-                    shrinkWrap: true,
+                    controller: _scrollController,
+                    shrinkWrap: filtered.length <= 20,
                     padding: const EdgeInsets.fromLTRB(14, 12, 14, 16),
                     itemCount: filtered.length,
                     separatorBuilder: (_, __) => const SizedBox(height: 6),
                     itemBuilder: (_, idx) {
                       final item = filtered[idx];
                       final isSelected =
+                          (widget.initialSelectedIndex != null &&
+                              item.originalIndex == widget.initialSelectedIndex) ||
                           HikerRichText.isHighlighted(item.raw);
 
                       return Material(
@@ -302,7 +329,7 @@ class _HikerSelectDialogState extends State<HikerSelectDialog> {
                         ),
                         clipBehavior: Clip.antiAlias,
                         child: InkWell(
-                          autofocus: idx == 0,
+                          autofocus: idx == 0 && filtered.length < 30,
                           hoverColor: colorScheme.primary.withOpacity(0.06),
                           focusColor: colorScheme.primary.withOpacity(0.12),
                           onTap: () => Navigator.of(context).pop(

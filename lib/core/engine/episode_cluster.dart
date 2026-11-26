@@ -2,7 +2,9 @@
 import '../../domain/models/rule_item.dart';
 import '../../domain/models/col_type.dart';
 import 'series_analyzer.dart';
+import '../player/line_aggregator_helpers.dart';
 import '../player/multi_line_aggregator.dart';
+import '../player/multi_line_tab_extractor.dart';
 
 /// 单个选集线路来源实体
 class EpisodeLineSource {
@@ -196,7 +198,7 @@ class EpisodeCluster {
         )
         .trim();
 
-    if (strippedTitle.isEmpty) return true;
+    if (strippedTitle.isEmpty || LineAggregatorHelpers.isCompositeControlBar(rawTitle)) return true;
     if (_nonEpisodeButtonTitles.contains(rawTitle) ||
         _nonEpisodeButtonTitles.contains(strippedTitle)) {
       return true;
@@ -425,11 +427,13 @@ class EpisodeCluster {
   static List<ClusteredEpisode> aggregateAndCollapseEpisodes(
     List<RuleItem> playableOrAllItems, {
     bool enabled = true,
+    MultiLineTabPayload? multiLineData,
   }) {
-    if (playableOrAllItems.isEmpty) return [];
+    if (playableOrAllItems.isEmpty && (multiLineData == null || !multiLineData.isValid)) return [];
     final fused = MultiLineAggregator.aggregateAndCollapseEpisodes(
       playableOrAllItems,
       enabled: enabled,
+      multiLineData: multiLineData,
     );
     return fused.map((f) => ClusteredEpisode(
       episodeIndex: f.episodeIndex,
@@ -461,4 +465,8 @@ class EpisodeCluster {
 
     return MultiLineAggregator.filterDetailRemainingItems(allItems, fusedList);
   }
+
+  /// 探测页面潜在多线路数，用于聚合关闭态下保持转换胶囊可见
+  static int countPotentialLines(List<RuleItem> items, {MultiLineTabPayload? multiLineData}) =>
+      MultiLineAggregator.countPotentialLines(items, multiLineData: multiLineData);
 }

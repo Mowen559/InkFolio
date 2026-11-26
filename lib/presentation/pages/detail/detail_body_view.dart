@@ -133,6 +133,7 @@ class DetailBodyView extends StatelessWidget {
                 episodes: episodes,
                 isEpisodesReversed: isEpisodesReversed,
                 maxLineCount: maxLineCount,
+                ruleTitle: rule.title,
                 isNovel: isNovel,
                 isComic: isComic,
                 isAudio: isAudio,
@@ -199,7 +200,12 @@ class DetailBodyView extends StatelessWidget {
     );
   }
 
-  Widget? _buildEmbeddedWebviewIfMatched(BuildContext context) {
+  /// 判断详情页当前条目是否触发全屏嵌入式 WebView 独占模式
+  static bool isStandaloneWebview({
+    required RuleItem rootItem,
+    required List<RuleItem> detailItems,
+    required String cleanTargetUrl,
+  }) {
     final isSingleWebview =
         detailItems.length == 1 && detailItems.first.colType == ArticleColType.x5WebviewSingle;
     final isFloatWebview = detailItems.any((it) =>
@@ -208,8 +214,29 @@ class DetailBodyView extends StatelessWidget {
         !it.desc!.contains('list&&') &&
         it.desc!.contains('float'));
     final isItemWebview = rootItem.colType == ArticleColType.x5WebviewSingle;
+    if (!isSingleWebview && !isFloatWebview && !isItemWebview) return false;
+    final webItem = isSingleWebview
+        ? detailItems.first
+        : detailItems.firstWhere(
+            (it) => it.colType == ArticleColType.x5WebviewSingle,
+            orElse: () => rootItem,
+          );
+    final targetWebUrl = (webItem.url ?? cleanTargetUrl).trim();
+    return targetWebUrl.isNotEmpty ||
+        (webItem.extra['html'] != null && webItem.extra['html'].toString().trim().isNotEmpty) ||
+        (webItem.extra['js'] != null && webItem.extra['js'].toString().trim().isNotEmpty);
+  }
 
-    if (!isSingleWebview && !isFloatWebview && !isItemWebview) return null;
+  Widget? _buildEmbeddedWebviewIfMatched(BuildContext context) {
+    final isSingleWebview =
+        detailItems.length == 1 && detailItems.first.colType == ArticleColType.x5WebviewSingle;
+    if (!isStandaloneWebview(
+      rootItem: rootItem,
+      detailItems: detailItems,
+      cleanTargetUrl: cleanTargetUrl,
+    )) {
+      return null;
+    }
 
     final webItem = isSingleWebview
         ? detailItems.first
@@ -218,10 +245,6 @@ class DetailBodyView extends StatelessWidget {
             orElse: () => rootItem,
           );
     final targetWebUrl = (webItem.url ?? cleanTargetUrl).trim();
-    final hasWebSource = targetWebUrl.isNotEmpty ||
-        (webItem.extra['html'] != null && webItem.extra['html'].toString().trim().isNotEmpty) ||
-        (webItem.extra['js'] != null && webItem.extra['js'].toString().trim().isNotEmpty);
-    if (!hasWebSource) return null;
 
     return HikerEmbeddedWebview(
       url: targetWebUrl,
@@ -289,7 +312,7 @@ class DetailBodyView extends StatelessWidget {
                 ),
                 const SizedBox(width: 10),
                 const Text(
-                  '正在解析播放直链，即将起播...',
+                  '正在加载，即将播放...',
                   style: TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.w600),
                 ),
               ],

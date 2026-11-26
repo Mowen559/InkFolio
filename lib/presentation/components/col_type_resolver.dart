@@ -60,15 +60,33 @@ class ColTypeResolver {
     }
 
     if (baseSpan == 20) {
-      final isIconGroup = colType == ArticleColType.icon3Small ||
+      final isFixedIconGrid = colType == ArticleColType.icon3Small ||
           colType == ArticleColType.icon3RoundFill ||
           colType == ArticleColType.icon3Fill;
-      if (isIconGroup) return gridCrossAxisCount ~/ 3;
+      if (isFixedIconGrid) return gridCrossAxisCount ~/ 3;
       return gridCrossAxisCount ~/ _pickCols(availableWidth, [(1300, 8), (1000, 6), (700, 5), (480, 4)], 3);
     }
-    if (baseSpan == 30) return gridCrossAxisCount ~/ _pickCols(availableWidth, [(1200, 6), (900, 5), (650, 4), (450, 3)], 2);
-    if (baseSpan == 15) return gridCrossAxisCount ~/ _pickCols(availableWidth, [(1200, 10), (900, 8), (650, 6), (480, 5)], 4);
-    if (baseSpan == 12) return gridCrossAxisCount ~/ _pickCols(availableWidth, [(1400, 10), (1050, 8), (750, 6)], 5);
+    if (baseSpan == 30) {
+      final isFixedIconGrid =
+          colType == ArticleColType.icon2 || colType == ArticleColType.icon2Round;
+      if (isFixedIconGrid) return gridCrossAxisCount ~/ 2;
+      return gridCrossAxisCount ~/ _pickCols(availableWidth, [(1200, 6), (900, 5), (650, 4), (450, 3)], 2);
+    }
+    if (baseSpan == 15) {
+      final isFixedIconGrid = colType == ArticleColType.icon4 ||
+          colType == ArticleColType.icon4Card ||
+          colType == ArticleColType.icon4Small ||
+          colType == ArticleColType.icon4Round ||
+          colType == ArticleColType.icon4RoundSmall;
+      if (isFixedIconGrid) return gridCrossAxisCount ~/ 4;
+      return gridCrossAxisCount ~/ _pickCols(availableWidth, [(1200, 10), (900, 8), (650, 6), (480, 5)], 4);
+    }
+    if (baseSpan == 12) {
+      final isFixedIconGrid =
+          colType == ArticleColType.icon5 || colType == ArticleColType.icon5NoCrop;
+      if (isFixedIconGrid) return gridCrossAxisCount ~/ 5;
+      return gridCrossAxisCount ~/ _pickCols(availableWidth, [(1400, 10), (1050, 8), (750, 6)], 5);
+    }
     return baseSpan * scale;
   }
 

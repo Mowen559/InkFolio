@@ -226,11 +226,13 @@ extension _PlayerDrawerAndSheetsPart on _PlayerPageState {
           currentSourceLabel: _danmakuSourceLabel,
           currentCount: _danmakuList.length,
           onDanmakuLoaded: (res) {
+            _danmakuCoordinator.markManualLoaded(_currentDanmakuEpisodeKey());
             _mutateState(() {
               _danmakuList = res.items;
               _danmakuSourceLabel = res.sourceLabel;
               _danmakuEnabled = true;
             });
+            _syncClockForDanmaku();
             _showOsd(text: '${res.sourceLabel}已装载 ${res.items.length} 条弹幕', icon: Icons.comment);
           },
         );
@@ -331,7 +333,7 @@ extension _PlayerDrawerAndSheetsPart on _PlayerPageState {
       onSwitchBackupLine: (lIdx, lineName, lineUrl) {
         _mutateState(() => _currentBackupIndex = lIdx);
         _showOsd(text: '已切换线路: $lineName', icon: Icons.shuffle);
-        _initPlayer(lineUrl, inheritPosition: _position);
+        _initPlayer(lineUrl, inheritPosition: _position, preserveExistingTracks: true);
       },
       onClose: () => _mutateState(() {
         _showEpisodeDrawer = false;

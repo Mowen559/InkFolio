@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:media_kit/media_kit.dart';
 import '../../../core/database/app_database.dart';
+import '../../../core/download/download_service.dart';
 import '../../../core/network/http_client.dart';
 import '../../../core/player/hiker_media_action.dart';
 import '../../../core/player/m3u8_quality_service.dart';
@@ -133,23 +134,41 @@ class PlayerSourceResolver {
     if (player.state.playlist.medias.isNotEmpty) await player.stop();
     if (!isCurrentEpisode(request)) return;
 
-    final current = await _resolveInitialTracks(targetUrl, request);
-    if (!isCurrentEpisode(request)) return;
+    String openTarget;
+    final offlineMatch = await DownloadService.instance.findMatchingTask(url: targetUrl);
+    final localOfflinePath = offlineMatch?['local_path']?.toString() ?? '';
+    final liveReadyUrl = offlineMatch != null
+        ? await DownloadService.instance.getStreamableUrlIfReady(offlineMatch['id'] as String)
+        : null;
 
-    if (current == null) {
-      setResolvingSource(false);
-      updatePlayerUiState(
-        isBuffering: false,
-        isInitialized: true,
-        playbackError: '未能解析出有效播放地址',
-      );
-      return;
+    if (offlineMatch != null &&
+        offlineMatch['status'] == 'completed' &&
+        localOfflinePath.isNotEmpty &&
+        File(localOfflinePath).existsSync()) {
+      openTarget = _normalizeLocalFilePath('file://$localOfflinePath');
+      setCurrentHeaders(const {});
+    } else if (liveReadyUrl != null && liveReadyUrl.isNotEmpty) {
+      openTarget = liveReadyUrl;
+      setCurrentHeaders(const {});
+    } else {
+      final current = await _resolveInitialTracks(targetUrl, request);
+      if (!isCurrentEpisode(request)) return;
+
+      if (current == null) {
+        setResolvingSource(false);
+        updatePlayerUiState(
+          isBuffering: false,
+          isInitialized: true,
+          playbackError: '未能解析出有效播放地址',
+        );
+        return;
+      }
+
+      final cleanUrl = await _analyzeM3u8MasterIfApplicable(current.url, request);
+      if (!isCurrentEpisode(request)) return;
+
+      openTarget = _normalizeLocalFilePath(cleanUrl);
     }
-
-    final cleanUrl = await _analyzeM3u8MasterIfApplicable(current.url, request);
-    if (!isCurrentEpisode(request)) return;
-
-    final openTarget = _normalizeLocalFilePath(cleanUrl);
     setResolvedPlayUrl(openTarget);
     _prewarmM3u8IfNeeded(openTarget, currentHeadersProvider());
 
@@ -283,12 +302,9 @@ class PlayerSourceResolver {
     setCurrentHeaders({});
 
     if (tracks.length > 1 && tracks.every((t) => !needsHikerVideoResolution(t.url))) {
-      final normalized = <M3u8Track>[];
-      for (final track in tracks) {
-        normalized.addAll(await resolveTrack(track, request));
-        if (!isCurrentEpisode(request)) return null;
-      }
-      tracks = normalized;
+      final batches = await Future.wait(tracks.map((t) => resolveTrack(t, request)));
+      if (!isCurrentEpisode(request)) return null;
+      tracks = [for (final batch in batches) ...batch];
       if (tracks.length > 1) {
         final first = await VideoFastLoaderService.instance.raceFastestTrack(tracks);
         if (!isCurrentEpisode(request)) return null;
@@ -322,24 +338,19 @@ class PlayerSourceResolver {
     final isSensitiveAuth = VideoFastLoaderService.hasSensitiveAuthToken(cleanUrl);
     final tracksNow = m3u8TracksProvider();
     final headers = currentHeadersProvider();
-    if (!isSensitiveAuth && tracksNow.length <= 1 && M3u8QualityService.instance.isM3u8(cleanUrl)) {
+    if (!isSensitiveAuth && M3u8QualityService.instance.isM3u8(cleanUrl)) {
       final analyzed = await M3u8QualityService.instance.fetchAndAnalyze(cleanUrl, headers: headers);
       if (!isCurrentEpisode(request)) return cleanUrl;
       if (analyzed.isNotEmpty) {
-        final merged = analyzed
-            .map((t) => M3u8Track(
-                  label: t.label,
-                  url: t.url,
-                  bandwidth: t.bandwidth,
-                  resolution: t.resolution,
-                  isDefault: t.isDefault,
-                  headers: t.headers.isNotEmpty ? t.headers : headers,
-                ))
-            .toList();
-        setM3u8Tracks(merged);
-        final selected = merged.firstWhere((t) => t.isDefault, orElse: () => merged.first);
-        setCurrentTrack(selected);
-        return selected.url;
+        final merged = PlayerTrackQualityEnricher.mergeAnalyzedMasterTracks(
+          existingTracks: tracksNow,
+          sourceTrack: tracksNow.isNotEmpty ? tracksNow.first : null,
+          analyzedSubTracks: analyzed,
+          fallbackHeaders: headers,
+        );
+        setM3u8Tracks(merged.tracks);
+        setCurrentTrack(merged.selected);
+        return merged.selected.url;
       }
     }
     return cleanUrl;

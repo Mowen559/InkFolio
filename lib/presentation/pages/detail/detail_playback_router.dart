@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../../core/config/app_settings.dart';
 import '../../../core/database/app_database.dart';
 import '../../../core/device/device_profile.dart';
 import '../../../core/engine/episode_cluster.dart';
@@ -271,7 +272,9 @@ class DetailPlaybackRouter {
         ? (_episodes[resolvedIndex]['url'] ?? url)
         : url;
 
-    if (onInlinePlayVideo != null && !DeviceProfile.isTv(context)) {
+    final allowInline = AppSettings.instance.isAggregationEnabledForRule(rule.title) &&
+        !AppSettings.isExplicitNonVideoRule(rule);
+    if (allowInline && onInlinePlayVideo != null && !DeviceProfile.isTv(context)) {
       _unlock();
       onInlinePlayVideo!(
         InlinePlaybackRequest(

@@ -210,6 +210,12 @@ extension _HomeActionsPart on _HomePageState {
       }
     }
 
+    final directFused = HomeDetailAggregationHelper.extractDirectFusedPayload(item);
+    if (directFused != null) {
+      _dispatchPlayVideoForItem(item, directFused, item.title);
+      return;
+    }
+
     final currentTargetUrl = _pageStack.isNotEmpty ? _pageStack.last.targetUrl : _currentRule?.url;
     HikerActionDispatcher.dispatchClick(
       context: context,
@@ -268,93 +274,66 @@ extension _HomeActionsPart on _HomePageState {
           }
         }
       },
-      onPlayVideo: (url, title) {
-        if (!context.mounted) return;
-        final topFrame = _pageStack.isNotEmpty ? _pageStack.last : null;
-        final isDetailFrame = topFrame?.entry == 'detail' || _pageStack.length > 1;
-        final rawFrameTitle = HikerRichText.getPlainText(topFrame?.pageTitle ?? '').trim();
-        final currentRuleName = (_currentRule?.title ?? '').trim();
-        final seriesTitle = (isDetailFrame &&
-                rawFrameTitle.isNotEmpty &&
-                rawFrameTitle.toLowerCase() != currentRuleName.toLowerCase())
-            ? rawFrameTitle
-            : '';
-        final cleanEp = HikerRichText.getPlainText(title).trim();
-        final displayTitle = (seriesTitle.isNotEmpty && cleanEp.isNotEmpty && !cleanEp.contains(seriesTitle))
-            ? '$seriesTitle - $cleanEp'
-            : (cleanEp.isNotEmpty ? cleanEp : (seriesTitle.isNotEmpty ? seriesTitle : '正在播放'));
-        final playlist = topFrame != null
-            ? EpisodeCluster.buildPlayerPlaylist(topFrame.items, item)
-            : (episodes: const <Map<String, String>>[], initialIndex: 0);
-        final sourceUrl = (item.url ?? '').trim().isNotEmpty ? item.url! : url;
-        final inlineRule = (isDetailFrame && (topFrame!.inlineRule ?? '').trim().isNotEmpty)
-            ? topFrame.inlineRule
-            : null;
-        final detailExtra = (isDetailFrame &&
-                ((topFrame!.pageParams != null && topFrame.pageParams!.isNotEmpty) ||
-                    (topFrame.parentItem != null && topFrame.parentItem!.extra.isNotEmpty)))
-            ? (topFrame.pageParams ?? topFrame.parentItem!.extra)
-            : null;
-
-        if (!DeviceProfile.isTv(context) && _pageStack.length > 1 && topFrame != null) {
-          if (_activeInlinePlayback?.frameSessionId == topFrame.sessionId && _inlineBridge.isAttached) {
-            _inlineBridge.switchEpisode(
-              playlist.initialIndex,
-              url,
-              episodes: playlist.episodes.isNotEmpty ? playlist.episodes : null,
-              title: displayTitle,
-              sourceUrl: sourceUrl,
-            );
-            _mutateState(() {
-              _activeInlinePlayback = _activeInlinePlayback!.copyWithEpisode(
-                videoUrl: url,
-                sourceUrl: sourceUrl,
-                title: displayTitle,
-                episodes: playlist.episodes.isNotEmpty ? playlist.episodes : null,
-                initialEpisodeIndex: playlist.initialIndex,
-              );
-            });
-            return;
-          }
-          _mutateState(() {
-            _activeInlinePlayback = InlinePlaybackRequest(
-              sessionKey: topFrame.sessionId,
-              frameSessionId: topFrame.sessionId,
-              videoUrl: url,
-              sourceUrl: sourceUrl,
-              title: displayTitle,
-              seriesTitle: seriesTitle.isNotEmpty ? seriesTitle : null,
-              ruleTitle: _currentRule?.title,
-              detailUrl: topFrame.targetUrl,
-              detailInlineRule: inlineRule,
-              detailExtra: detailExtra,
-              episodes: playlist.episodes.isNotEmpty ? playlist.episodes : null,
-              initialEpisodeIndex: playlist.initialIndex,
-            );
-          });
-          return;
-        }
-
-        debugPrint('[HomePage] onPlayVideo 启动独立播放器: url=$url, title=$displayTitle');
-        Navigator.of(context).pushNamed(
-          '/player',
-          arguments: {
-            'videoUrl': url,
-            if ((item.url ?? '').trim().isNotEmpty) 'sourceUrl': item.url,
-            'title': displayTitle,
-            if (seriesTitle.isNotEmpty) 'seriesTitle': seriesTitle,
-            'ruleTitle': _currentRule?.title,
-            'detailUrl': isDetailFrame ? topFrame!.targetUrl : item.url,
-            if (inlineRule != null) 'detailInlineRule': inlineRule,
-            if (detailExtra != null) 'detailExtra': detailExtra,
-            if (playlist.episodes.isNotEmpty) 'episodes': playlist.episodes,
-            if (playlist.episodes.isNotEmpty) 'initialEpisodeIndex': playlist.initialIndex,
-          },
-        );
-      },
+      onPlayVideo: (url, title) => _dispatchPlayVideoForItem(item, url, title),
       currentUrl: currentTargetUrl,
       currentHtml: _jsEngine?.preloadedHtml,
       currentItems: _pageStack.isNotEmpty ? _pageStack.last.items : null,
+    );
+  }
+
+  void _dispatchPlayVideoForItem(RuleItem item, String url, String title) {
+    if (!context.mounted) return;
+    final topFrame = _pageStack.isNotEmpty ? _pageStack.last : null;
+    final inlineReq = HomeDetailAggregationHelper.buildInlineRequestIfAllowed(
+      rule: _currentRule,
+      topFrame: topFrame,
+      item: item,
+      url: url,
+      title: title,
+      isTv: DeviceProfile.isTv(context),
+      stackDepth: _pageStack.length,
+    );
+    if (inlineReq != null && topFrame != null) {
+      _isResolvingAutoPlay = false;
+      if (_activeInlinePlayback?.frameSessionId == topFrame.sessionId && _inlineBridge.isAttached) {
+        _inlineBridge.switchEpisode(
+          inlineReq.initialEpisodeIndex,
+          inlineReq.videoUrl,
+          episodes: inlineReq.episodes,
+          title: inlineReq.title,
+          sourceUrl: inlineReq.sourceUrl,
+        );
+      }
+      _mutateState(() => _activeInlinePlayback = inlineReq);
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _scrollController.hasClients && _scrollController.offset > 0) _scrollController.jumpTo(0);
+      });
+      return;
+    }
+
+    final resolved = HomeDetailAggregationHelper.resolvePlayPayloadAndPlaylist(
+      topFrame: topFrame,
+      item: item,
+      fallbackUrl: url,
+      ruleTitle: _currentRule?.title,
+    );
+    final isDetailFrame = topFrame?.entry == 'detail' || topFrame?.entry == 'sdetail' || _pageStack.length > 1;
+    final seriesTitle = HomeInlinePlayerHost.resolveSeriesTitle(topFrame);
+    final inlineRule = (isDetailFrame && (topFrame!.inlineRule ?? '').trim().isNotEmpty) ? topFrame.inlineRule : null;
+    Navigator.of(context).pushNamed(
+      '/player',
+      arguments: {
+        'videoUrl': resolved.effectiveUrl,
+        if ((item.url ?? '').trim().isNotEmpty) 'sourceUrl': item.url,
+        'title': HomeDetailAggregationHelper.formatTitle(topFrame, title, _currentRule?.title),
+        if (seriesTitle.isNotEmpty) 'seriesTitle': seriesTitle,
+        'ruleTitle': _currentRule?.title,
+        'detailUrl': isDetailFrame ? topFrame!.targetUrl : item.url,
+        if (inlineRule != null) 'detailInlineRule': inlineRule,
+        if (HomeInlinePlayerHost.buildDetailExtra(topFrame, isDetailFrame) case final extra?) 'detailExtra': extra,
+        if (resolved.episodes.isNotEmpty) 'episodes': resolved.episodes,
+        if (resolved.episodes.isNotEmpty) 'initialEpisodeIndex': resolved.initialIndex,
+      },
     );
   }
 
@@ -473,5 +452,19 @@ extension _HomeActionsPart on _HomePageState {
       _isRefreshing = true;
     });
     _executeCurrentRule(filter: combined);
+  }
+
+  /// 详情栈帧加载完成后按聚合模式与历史进度自动起播（保留完整多线载荷）
+  Future<void> _maybeAutoPlayDetailFrame(String sessionId, List<RuleItem> items, {bool forceManual = false}) async {
+    if (!mounted || _pageStack.isEmpty || _pageStack.last.sessionId != sessionId) return;
+    final topFrame = _pageStack.last;
+    await DetailAutoPlayResolver.dispatchHomeFrameAutoPlay(
+      context: context, topFrame: topFrame, ruleTitle: _currentRule?.title, items: items,
+      isTv: DeviceProfile.isTv(context), forceManual: forceManual,
+      hasActiveInlinePlayer: _hasActiveInlinePlayer, autoPlayedFrameIds: _autoPlayedFrameIds,
+      detailExtra: HomeInlinePlayerHost.buildDetailExtra(topFrame, true),
+      isCurrentFrameActive: () => mounted && _pageStack.isNotEmpty && _pageStack.last.sessionId == sessionId,
+      onStartInline: (req) => _mutateState(() => _activeInlinePlayback = req),
+    );
   }
 }

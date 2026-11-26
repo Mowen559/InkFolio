@@ -5,6 +5,7 @@ import '../network/http_client.dart';
 import '../router/hiker_action_parser.dart';
 import 'm3u8_quality_service.dart';
 import 'multi_line_racing_engine.dart';
+import 'racing_quality_policy.dart';
 export 'multi_line_racing_engine.dart' show MultiLineRaceWinner;
 
 
@@ -31,10 +32,10 @@ class VideoFastLoaderService {
         lower.contains('key=');
   }
 
-  /// 针对多线路/多画质轨道执行并发赛马，返回响应最快的最佳轨道
+  /// 针对多线路/多画质轨道执行多线程并发赛马，优先高画质且响应最快者即刻胜出
   Future<M3u8Track> raceFastestTrack(
     List<M3u8Track> tracks, {
-    int staggerIntervalMs = 50,
+    int staggerIntervalMs = 0,
     int maxTimeoutMs = 1500,
   }) async {
     if (tracks.isEmpty) {
@@ -44,7 +45,7 @@ class VideoFastLoaderService {
       return tracks.first;
     }
 
-    // 过滤掉已被标记为停运或恶意假源的线路
+    // 过滤掉已被标记为停运或恶意假源的线路，并按画质由高到低排好首发顺位
     final validTracks = tracks.where((t) {
       final clean = HikerActionParser.extractUrlAndHeaders(t.url).url;
       return clean.isNotEmpty && !M3u8QualityService.instance.isBlockedOrDecommissioned(clean);
@@ -57,7 +58,16 @@ class VideoFastLoaderService {
       return validTracks.first;
     }
 
-    // 含有短效/一次性防盗链鉴权参数的链接直接返回默认首选线路，防止被提前消耗
+    // 含有短效/一次性防盗链鉴权参数的链接直接返回画质最高的首选线路，防止被提前消耗
+    validTracks.sort((a, b) => RacingQualityPolicy.scoreCandidateQuality(
+          label: b.label,
+          url: b.url,
+          bandwidth: b.bandwidth,
+        ).compareTo(RacingQualityPolicy.scoreCandidateQuality(
+          label: a.label,
+          url: a.url,
+          bandwidth: a.bandwidth,
+        )));
     if (validTracks.any((t) => hasSensitiveAuthToken(t.url))) {
       return validTracks.first;
     }
@@ -65,29 +75,56 @@ class VideoFastLoaderService {
     final completer = Completer<M3u8Track>();
     final List<CancelToken> cancelTokens = [];
     final List<Timer> staggerTimers = [];
+    late final RaceQualityArbiter<M3u8Track> arbiter;
 
-    void completeWinner(M3u8Track winner) {
-      if (!completer.isCompleted) {
-        completer.complete(winner);
-        for (final t in staggerTimers) {
-          t.cancel();
-        }
-        for (final token in cancelTokens) {
-          if (!token.isCancelled) {
-            token.cancel('fast_loader_winner_selected');
-          }
-        }
+    void cleanupPending() {
+      for (final t in staggerTimers) {
+        t.cancel();
       }
+      for (final token in cancelTokens) {
+        if (!token.isCancelled) token.cancel('fast_loader_winner_selected');
+      }
+      arbiter.dispose();
     }
+
+    arbiter = RaceQualityArbiter<M3u8Track>(
+      graceWindowMs: 200,
+      onWinner: (winner) {
+        if (!completer.isCompleted) {
+          completer.complete(winner);
+          cleanupPending();
+        }
+      },
+      onAllFailed: () {
+        if (!completer.isCompleted) {
+          completer.complete(validTracks.first);
+          cleanupPending();
+        }
+      },
+    );
+
+    final slotIndices = <int>[
+      for (int i = 0; i < validTracks.length; i++)
+        arbiter.addCandidate(
+          validTracks[i],
+          RacingQualityPolicy.scoreCandidateQuality(
+            label: validTracks[i].label,
+            url: validTracks[i].url,
+            rankIndex: i,
+            bandwidth: validTracks[i].bandwidth,
+          ),
+        ),
+    ];
+    arbiter.sealCandidates();
 
     for (int i = 0; i < validTracks.length; i++) {
       final track = validTracks[i];
+      final slotIdx = slotIndices[i];
       final cancelToken = CancelToken();
       cancelTokens.add(cancelToken);
 
-      final delayMs = i * staggerIntervalMs;
-      final timer = Timer(Duration(milliseconds: delayMs), () async {
-        if (completer.isCompleted) return;
+      Future<void> probeTrack() async {
+        if (completer.isCompleted || cancelToken.isCancelled) return;
 
         final extracted = HikerActionParser.extractUrlAndHeaders(
           track.url,
@@ -97,7 +134,7 @@ class VideoFastLoaderService {
 
         // 本地文件直接秒判胜出
         if (!targetUrl.startsWith('http://') && !targetUrl.startsWith('https://')) {
-          completeWinner(track);
+          arbiter.markSuccess(slotIdx);
           return;
         }
 
@@ -119,36 +156,34 @@ class VideoFastLoaderService {
             cancelToken: cancelToken,
           );
 
-          if (completer.isCompleted) return;
+          if (completer.isCompleted || cancelToken.isCancelled) return;
 
           final statusCode = response.statusCode ?? 0;
-          if (statusCode == 200 || statusCode == 206) {
-            final data = response.data;
-            if (data != null && data.isNotEmpty) {
-              final preview = String.fromCharCodes(data.take(128));
-              if (!preview.contains('404 Not Found') &&
-                  !preview.contains('Error') &&
-                  !preview.contains('AccessDenied')) {
-                completeWinner(track);
-                return;
-              }
-            }
+          if (RacingQualityPolicy.isValidMediaProbeResponse(
+            statusCode,
+            response.data,
+            contentType: response.headers.value('content-type'),
+          )) {
+            arbiter.markSuccess(slotIdx);
+          } else {
+            arbiter.markFailed(slotIdx);
           }
-        } catch (_) {}
-      });
+        } catch (_) {
+          arbiter.markFailed(slotIdx);
+        }
+      }
 
-      staggerTimers.add(timer);
+      if (staggerIntervalMs <= 0) {
+        unawaited(probeTrack());
+      } else {
+        staggerTimers.add(Timer(Duration(milliseconds: i * staggerIntervalMs), probeTrack));
+      }
     }
 
     return completer.future.timeout(
       Duration(milliseconds: maxTimeoutMs),
       onTimeout: () {
-        for (final t in staggerTimers) {
-          t.cancel();
-        }
-        for (final token in cancelTokens) {
-          if (!token.isCancelled) token.cancel('fast_loader_timeout');
-        }
+        cleanupPending();
         return validTracks.first;
       },
     );
@@ -161,9 +196,9 @@ class VideoFastLoaderService {
     required String rawPlayUrl,
     String? ruleTitle,
     String? detailUrl,
-    int maxConcurrentLines = 4,
-    int staggerIntervalMs = 40,
-    int overallTimeoutMs = 2600,
+    int maxConcurrentLines = 8,
+    int staggerIntervalMs = 0,
+    int overallTimeoutMs = 3500,
   }) {
     return MultiLineRacingEngine.instance.raceMultiLinePlayback(
       rawPlayUrl: rawPlayUrl,

@@ -15,7 +15,7 @@ import '../../core/device/device_profile.dart';
 import '../../core/download/download_service.dart';
 import '../../core/history/history_display_formatter.dart';
 import '../../core/history/history_episode_snapshot.dart';
-import '../../core/network/http_client.dart';
+import '../../core/player/danmaku/danmaku_session_coordinator.dart';
 import '../../core/player/danmaku_plugin_provider.dart';
 import '../../core/player/danmaku_service.dart';
 import '../../core/player/dlna_service.dart';
@@ -45,8 +45,10 @@ import '../components/magnet_episode_sheet.dart';
 import '../components/player/immersive_back_button.dart';
 import '../components/tv_focusable_card.dart';
 import 'player/danmaku_match_sheet.dart';
+import 'player/docked_cinema_poster_stage.dart';
 import 'player/inline_player_bridge.dart';
 import 'player/player_av_tracks_sheet.dart';
+import 'player/player_bottom_controls_layout.dart';
 import 'player/player_episode_drawer.dart';
 import 'player/player_session_handoff.dart';
 import 'player/player_settings_sheets.dart';
@@ -79,6 +81,7 @@ class PlayerPage extends StatefulWidget {
   final Duration? initialPosition;
   final VideoPipSession? restoredSession;
   final bool embeddedMode;
+  final bool showEmbeddedBack;
   final bool initialFullscreen;
   final bool returnSessionOnPop;
   final InlinePlayerBridge? inlineBridge;
@@ -101,6 +104,7 @@ class PlayerPage extends StatefulWidget {
     this.initialPosition,
     this.restoredSession,
     this.embeddedMode = false,
+    this.showEmbeddedBack = true,
     this.initialFullscreen = false,
     this.returnSessionOnPop = false,
     this.inlineBridge,
@@ -198,18 +202,43 @@ class _PlayerPageState extends State<PlayerPage> {
   bool _resolvingSource = false;
   bool _recoveringPlayback = false;
   bool _hasRetriedLazyResolve = false;
+  bool _manualQualityLocked = false;
 
   List<DanmakuItem> _danmakuList = [];
   String? _danmakuSourceLabel;
   bool _danmakuEnabled = true;
   double _danmakuOpacity = 0.85;
   double _danmakuFontSize = 15.0;
+  final DanmakuSessionCoordinator _danmakuCoordinator = DanmakuSessionCoordinator();
+
+  bool get _isDanmakuRenderReady => DanmakuSessionCoordinator.isVideoReadyForDanmaku(
+        danmakuEnabled: _danmakuEnabled,
+        hasDanmakuItems: _danmakuList.isNotEmpty,
+        isInitialized: _isInitialized,
+        hasRenderedFirstFrame: _hasRenderedFirstFrame,
+        isResolvingSource: _resolvingSource,
+        isResumePending: _isResumePending,
+        playbackError: _playbackError,
+        duration: _duration,
+      );
+
+  void _syncClockForDanmaku() {
+    _clock.updatePosition(
+      _position,
+      totalDuration: _duration,
+      danmakuActive: _isDanmakuRenderReady,
+      controlsVisible: _showControls,
+      canAutoNext: false,
+      force: true,
+    );
+  }
 
   final FocusNode _keyboardFocusNode = FocusNode();
   bool _focusOnControls = false;
   final FocusNode _progressBarFocusNode = FocusNode(), _playPauseFocusNode = FocusNode();
   final FocusNode _episodesFocusNode = FocusNode(), _speedFocusNode = FocusNode();
   final FocusNode _qualityFocusNode = FocusNode(), _fitFocusNode = FocusNode();
+  final GlobalKey _qualityButtonKey = GlobalKey();
   final FocusNode _danmakuFocusNode = FocusNode(), _moreSettingsFocusNode = FocusNode();
   final FocusNode _prevEpFocusNode = FocusNode(), _nextEpFocusNode = FocusNode();
   final FocusNode _rewindFocusNode = FocusNode(), _fastForwardFocusNode = FocusNode();
@@ -220,6 +249,7 @@ class _PlayerPageState extends State<PlayerPage> {
   static const MethodChannel _windowChannel = MethodChannel('deepcloud/window');
   bool _isFullscreen = false, _handedOffToPip = false, _inSystemPip = false, _systemPipSupported = false;
   bool _lastMobileLandscapeImmersive = false;
+  bool _isPhoneOnExit = true;
   List<Map<String, String>>? _episodesOverride;
   String? _titleOverride, _sourceUrlOverride, _videoUrlOverride;
 
@@ -246,6 +276,7 @@ class _PlayerPageState extends State<PlayerPage> {
     _firstShortDurationAt = null;
     _resumePendingStartedAt = null;
     _checkFirstFrameRendered();
+    _syncClockForDanmaku();
   }
 
   void _userSeek(Duration target) {
@@ -253,7 +284,7 @@ class _PlayerPageState extends State<PlayerPage> {
     _clearResumeGuard(userInitiated: true);
     _isUserSeeking = true;
     _position = target;
-    _clock.updatePosition(target, totalDuration: _duration, danmakuActive: _danmakuEnabled && _danmakuList.isNotEmpty, controlsVisible: _showControls, canAutoNext: false, force: true);
+    _clock.updatePosition(target, totalDuration: _duration, danmakuActive: _isDanmakuRenderReady, controlsVisible: _showControls, canAutoNext: false, force: true);
     _player.seek(target);
     Future.delayed(const Duration(milliseconds: 1200), () {
       if (mounted) _isUserSeeking = false;
@@ -263,11 +294,14 @@ class _PlayerPageState extends State<PlayerPage> {
   void _checkFirstFrameRendered([Duration? currentEnginePos]) {
     if (_hasRenderedFirstFrame || !mounted) return;
     if (_playbackError != null) { setState(() => _hasRenderedFirstFrame = true); return; }
-    final pos = currentEnginePos ?? _position;
+    if (!_isInitialized || _resolvingSource) return;
+    final pos = currentEnginePos;
     final w = _player.state.width ?? 0;
-    if ((w > 0 && !_isBuffering && _duration > Duration.zero) || pos.inSeconds > 0) {
+    if ((w > 0 && !_isBuffering && _duration > Duration.zero) ||
+        (!_isBuffering && _duration > Duration.zero && pos != null && pos.inSeconds > 0)) {
       setState(() => _hasRenderedFirstFrame = true);
-      _checkAndApplyResumeIfReady(pos);
+      _syncClockForDanmaku();
+      _checkAndApplyResumeIfReady(pos ?? _position);
     }
   }
 
@@ -359,6 +393,12 @@ class _PlayerPageState extends State<PlayerPage> {
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _isPhoneOnExit = DeviceProfile.isPhone(context);
+  }
+
+  @override
   void dispose() {
     widget.inlineBridge?.detach();
     SleepTimerService.instance.registerVideoPauseHandler(null);
@@ -391,8 +431,12 @@ class _PlayerPageState extends State<PlayerPage> {
       _windowChannel.invokeMethod('resetBrightness').catchError((_) {});
     }
     _saveDisposeProgressAndHandoff();
-    if (!widget.embeddedMode) {
-      SystemChrome.setPreferredOrientations([DeviceOrientation.portraitUp]);
+    if (!widget.embeddedMode && !kIsWeb && (Platform.isAndroid || Platform.isIOS)) {
+      SystemChrome.setPreferredOrientations(
+        DeviceProfile.preferredOrientationsFor(
+          _isPhoneOnExit ? DeviceFormFactor.phone : DeviceFormFactor.tablet,
+        ),
+      );
     }
     if (!_handedOffToPip) { _player.dispose(); MagnetStreamingManager.instance.stopTask(); }
     super.dispose();
@@ -409,7 +453,7 @@ class _PlayerPageState extends State<PlayerPage> {
           builder: (_, constraints) {
             final viewW = constraints.maxWidth.isFinite ? constraints.maxWidth : media.size.width;
             final viewH = constraints.maxHeight.isFinite ? constraints.maxHeight : viewW * 9 / 16;
-            return _buildVideoStage(viewW, viewH, viewW < 600 || viewH < 320, isTv);
+            return _buildVideoStage(viewW, viewH, viewW < 560 || viewH < 340, isTv);
           },
         ),
       );

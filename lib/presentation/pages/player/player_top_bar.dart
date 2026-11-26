@@ -160,6 +160,11 @@ class PlayerTopBar extends StatelessWidget {
                   if (m3u8Tracks.isNotEmpty) _buildTrackPopupMenu(),
                   _buildFitModePopupMenu(),
                   _buildRatePopupMenu(),
+                  IconButton(
+                    icon: const Icon(Icons.more_horiz_rounded, color: Colors.white),
+                    tooltip: '播放设置',
+                    onPressed: onOpenMoreSettings,
+                  ),
                 ],
               ],
             ),
@@ -227,33 +232,42 @@ class PlayerTopBar extends StatelessWidget {
           borderRadius: BorderRadius.circular(6),
         ),
         child: Text(
-          currentTrack?.label ?? '默认线路',
+          M3u8QualityService.resolveDisplayBadgeLabel(
+            trackLabel: currentTrack?.label,
+            trackUrl: currentTrack?.url ?? resolvedPlayUrl,
+            trackResolution: currentTrack?.resolution,
+            trackBandwidth: currentTrack?.bandwidth ?? 0,
+          ),
           style: const TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.bold),
         ),
       ),
       tooltip: '画质清晰度',
       onSelected: onSelectTrack,
-      itemBuilder: (_) => m3u8Tracks.map((t) {
-        final isCur = t.url == currentTrack?.url;
-        return PopupMenuItem(
-          value: t,
-          child: Row(
-            children: [
-              if (isCur) ...[
-                const Icon(Icons.check, size: 16, color: Colors.indigo),
-                const SizedBox(width: 6),
-              ],
-              Text(
-                t.label,
-                style: TextStyle(
-                  fontWeight: isCur ? FontWeight.bold : FontWeight.normal,
-                  color: isCur ? Colors.indigo : null,
+      itemBuilder: (ctx) {
+        final labels = PlayerTrackQualityEnricher.formatMenuLabels(m3u8Tracks);
+        return List<PopupMenuEntry<M3u8Track>>.generate(m3u8Tracks.length, (i) {
+          final t = m3u8Tracks[i];
+          final isCur = PlayerTrackQualityEnricher.isSameTrackUrl(t, currentTrack);
+          return PopupMenuItem<M3u8Track>(
+            value: t,
+            child: Row(
+              children: [
+                if (isCur) ...[
+                  Icon(Icons.check_rounded, size: 16, color: Theme.of(ctx).colorScheme.primary),
+                  const SizedBox(width: 6),
+                ],
+                Text(
+                  labels[i],
+                  style: TextStyle(
+                    fontWeight: isCur ? FontWeight.bold : FontWeight.normal,
+                    color: isCur ? Theme.of(ctx).colorScheme.primary : null,
+                  ),
                 ),
-              ),
-            ],
-          ),
-        );
-      }).toList(),
+              ],
+            ),
+          );
+        });
+      },
     );
   }
 

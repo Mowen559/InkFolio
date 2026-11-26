@@ -9,6 +9,7 @@ class DetailEpisodeGrid extends StatelessWidget {
   final List<Map<String, String>> episodes;
   final bool isEpisodesReversed;
   final int maxLineCount;
+  final String? ruleTitle;
   final bool isNovel;
   final bool isComic;
   final bool isAudio;
@@ -25,6 +26,7 @@ class DetailEpisodeGrid extends StatelessWidget {
     required this.episodes,
     required this.isEpisodesReversed,
     required this.maxLineCount,
+    this.ruleTitle,
     required this.isNovel,
     required this.isComic,
     required this.isAudio,
@@ -42,35 +44,40 @@ class DetailEpisodeGrid extends StatelessWidget {
     if (episodes.isEmpty) return const SizedBox.shrink();
 
     final theme = Theme.of(context);
-    final isExpanded = DeviceProfile.isExpanded(context);
-    final isMedium = DeviceProfile.isMedium(context);
     final isTv = DeviceProfile.isTv(context);
-    final epCrossCount = isTv ? 6 : (isExpanded ? 6 : (isMedium ? 5 : 3));
     final displayedEpisodes = isEpisodesReversed ? episodes.reversed.toList() : episodes;
 
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        _buildHeaderRow(context, theme),
-        const SizedBox(height: 12),
-        GridView.builder(
-          shrinkWrap: true,
-          physics: const NeverScrollableScrollPhysics(),
-          gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-            crossAxisCount: epCrossCount,
-            mainAxisSpacing: 10,
-            crossAxisSpacing: 10,
-            childAspectRatio: 2.35,
-          ),
-          itemCount: displayedEpisodes.length,
-          itemBuilder: (ctx, idx) {
-            final ep = displayedEpisodes[idx];
-            final realIndex = isEpisodesReversed ? (episodes.length - 1 - idx) : idx;
-            return _buildEpisodeTile(theme, ep, realIndex);
-          },
-        ),
-        const Divider(height: 36),
-      ],
+    return LayoutBuilder(
+      builder: (ctx, constraints) {
+        final availW = constraints.maxWidth.isFinite ? constraints.maxWidth : MediaQuery.sizeOf(ctx).width;
+        final epCrossCount = isTv
+            ? 6
+            : (availW >= 920 ? 6 : (availW >= 680 ? 5 : (availW >= 480 ? 4 : 3)));
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            _buildHeaderRow(context, theme),
+            const SizedBox(height: 12),
+            GridView.builder(
+              shrinkWrap: true,
+              physics: const NeverScrollableScrollPhysics(),
+              gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                crossAxisCount: epCrossCount,
+                mainAxisSpacing: 10,
+                crossAxisSpacing: 10,
+                childAspectRatio: 2.35,
+              ),
+              itemCount: displayedEpisodes.length,
+              itemBuilder: (ctx, idx) {
+                final ep = displayedEpisodes[idx];
+                final realIndex = isEpisodesReversed ? (episodes.length - 1 - idx) : idx;
+                return _buildEpisodeTile(theme, ep, realIndex);
+              },
+            ),
+            const Divider(height: 36),
+          ],
+        );
+      },
     );
   }
 
@@ -119,7 +126,7 @@ class DetailEpisodeGrid extends StatelessWidget {
   }
 
   Widget _buildHeaderRow(BuildContext context, ThemeData theme) {
-    final aggEnabled = AppSettings.instance.enableMultiLineAggregation;
+    final aggEnabled = AppSettings.instance.isAggregationEnabledForRule(ruleTitle);
     final titleText = isNovel
         ? '章节目录 (共 ${episodes.length} 章)'
         : (isComic

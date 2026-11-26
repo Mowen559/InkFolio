@@ -117,6 +117,7 @@ class JsEngineCodeExecutor {
       }
 
       if (isCancelled?.call() ?? false) return [];
+      final alreadyCompleted = completer.isCompleted;
       await completer.future.timeout(
         const Duration(seconds: 12),
         onTimeout: () => resultItems,
@@ -126,7 +127,9 @@ class JsEngineCodeExecutor {
         debugPrint('[HikerJsEngine][${rule.title}] 异常脚本摘要: ${_safeCodePreview(code)}');
       }
 
-      await Future.delayed(const Duration(milliseconds: 30));
+      if (!alreadyCompleted) {
+        await Future.delayed(const Duration(milliseconds: 10));
+      }
       return List<RuleItem>.from(resultItems);
     } catch (e) {
       debugPrint('[HikerJsEngine][${rule.title}] executeCode 捕获顶层异常: $e');

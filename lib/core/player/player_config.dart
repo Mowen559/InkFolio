@@ -36,10 +36,14 @@ const List<String> kDeepCloudProtocolWhitelist = [
   'concat',
 ];
 
+bool _nativeDirectEnvApplied = false;
+final Expando<bool> _configuredStaticPlayers = Expando<bool>('dc_mpv_static_cfg');
+
 /// 针对 Windows / 桌面端通过 FFI 注入无代理直连环境变量，
 /// 阻止底层 libmpv / FFmpeg (libavformat) 自动捕获系统代理导致国内 CDN 403 Forbidden。
 void applyNativeDirectConnectionEnvironment() {
-  if (!Platform.isWindows) return;
+  if (!Platform.isWindows || _nativeDirectEnvApplied) return;
+  _nativeDirectEnvApplied = true;
 
   void setEnvVar(String name, String? value) {
     // 1. 设置 Windows 进程环境块 (PEB)
@@ -84,14 +88,16 @@ Future<void> configurePlayerAvSync(
   final framedropMode = safeRate > 1.05 ? 'decoder+vo' : 'vo';
   try {
     final platform = player.platform as dynamic;
-    await platform.setProperty('video-sync', 'audio');
-    await platform.setProperty('autosync', '30');
-    await platform.setProperty('framedrop', framedropMode);
-    await platform.setProperty('hr-seek', 'yes');
-    await platform.setProperty('hr-seek-framedrop', 'yes');
-    await platform.setProperty('audio-pitch-correction', 'yes');
-    await platform.setProperty('audio-stream-silence', 'yes');
-    await platform.setProperty('mc', '0.2');
+    await Future.wait([
+      platform.setProperty('video-sync', 'audio'),
+      platform.setProperty('autosync', '30'),
+      platform.setProperty('framedrop', framedropMode),
+      platform.setProperty('hr-seek', 'yes'),
+      platform.setProperty('hr-seek-framedrop', 'yes'),
+      platform.setProperty('audio-pitch-correction', 'yes'),
+      platform.setProperty('audio-stream-silence', 'yes'),
+      platform.setProperty('mc', '0.2'),
+    ].cast<Future<dynamic>>());
   } catch (e) {
     debugPrint('[PlayerConfig] 设置 mpv 音画同步属性失败: $e');
   }
@@ -146,13 +152,11 @@ Future<void> configurePlayerStreamingPerformance(
   final mobile = isMobile ?? (!kIsWeb && (Platform.isAndroid || Platform.isIOS));
   final props = buildDeepCloudStreamingProperties(isMobile: mobile);
   final platform = player.platform as dynamic;
-  for (final entry in props.entries) {
+  await Future.wait(props.entries.map((entry) async {
     try {
       await platform.setProperty(entry.key, entry.value);
-    } catch (_) {
-      // 个别平台/版本 libmpv 可能不支持某些扩展参数，逐项静默降级不影响其余优化生效
-    }
-  }
+    } catch (_) {}
+  }));
 }
 
 /// 针对 [Player] 实例注入直连属性、防盗链桌面 User-Agent、流媒体性能调优与音画同步基线
@@ -169,14 +173,21 @@ Future<void> configurePlayerDirectAndUa(
 
   try {
     final platform = player.platform as dynamic;
-    await platform.setProperty('user-agent', effectiveUa);
-    await platform.setProperty('http-proxy', '');
+    await Future.wait([
+      platform.setProperty('user-agent', effectiveUa),
+      platform.setProperty('http-proxy', ''),
+    ].cast<Future<dynamic>>());
   } catch (e) {
     debugPrint('[PlayerConfig] 设置 mpv user-agent / http-proxy 失败: $e');
   }
 
-  await configurePlayerStreamingPerformance(player);
-  await configurePlayerAvSync(player, rate: playbackRate);
+  if (_configuredStaticPlayers[player] != true) {
+    _configuredStaticPlayers[player] = true;
+    await Future.wait([
+      configurePlayerStreamingPerformance(player),
+      configurePlayerAvSync(player, rate: playbackRate),
+    ]);
+  }
 }
 
 /// Builds a [PlayerConfiguration] with proxy-safe HLS/FFmpeg protocol whitelist

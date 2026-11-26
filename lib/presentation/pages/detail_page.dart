@@ -6,15 +6,18 @@ import '../../core/browser/hiker_browser_service.dart';
 import '../../core/config/app_settings.dart';
 import '../../core/database/app_database.dart';
 import '../../core/device/device_profile.dart';
+import '../../core/router/hiker_page_flags.dart';
 import '../../domain/models/rule.dart';
 import '../../domain/models/rule_item.dart';
 import '../components/hiker_rich_text.dart';
 import '../components/player/immersive_back_button.dart';
+import 'detail/detail_auto_play_resolver.dart';
 import 'detail/detail_batch_download_sheet.dart';
 import 'detail/detail_body_view.dart';
 import 'detail/detail_playback_router.dart';
 import 'detail/detail_rule_loader.dart';
 import 'downloads_page.dart';
+import 'player/docked_cinema_poster_stage.dart';
 import 'player/docked_player_stage.dart';
 import 'player/inline_player_bridge.dart';
 import 'player_page.dart';
@@ -56,6 +59,7 @@ class _DetailPageState extends State<DetailPage> {
   InlinePlaybackRequest? _inlinePlayback;
   final InlinePlayerBridge _inlineBridge = InlinePlayerBridge();
   int? _playingEpisodeIndex;
+  bool _hasTriggeredAutoEnterPlay = false;
 
   late final DetailRuleLoader _loader;
   late final DetailPlaybackRouter _router;
@@ -117,8 +121,49 @@ class _DetailPageState extends State<DetailPage> {
     );
 
     _checkFavorite();
-    _loader.loadDetail();
+    unawaited(_loadAndMaybeAutoStart());
     _registerDetailAgentHandle();
+  }
+
+  Future<void> _loadAndMaybeAutoStart() async {
+    await _loader.loadDetail();
+    final aggForRule = AppSettings.instance.isAggregationEnabledForRule(widget.rule.title);
+    if (!mounted ||
+        _hasTriggeredAutoEnterPlay ||
+        _loader.hasAutoPlayedFromHistory ||
+        _inlinePlayback != null ||
+        !aggForRule ||
+        !AppSettings.instance.autoPlayOnDetailEnter ||
+        AppSettings.isExplicitNonVideoRule(widget.rule) ||
+        _loader.isNovel ||
+        _loader.isComic ||
+        _loader.isAudio ||
+        !_loader.isSeriesDetailMode ||
+        _loader.episodes.isEmpty ||
+        DetailBodyView.isStandaloneWebview(
+          rootItem: widget.item,
+          detailItems: _loader.detailItems,
+          cleanTargetUrl: _cleanTargetUrl,
+        )) {
+      return;
+    }
+    _hasTriggeredAutoEnterPlay = true;
+    final target = await DetailAutoPlayResolver.resolveDetailTarget(
+      ruleTitle: widget.rule.title,
+      detailUrl: _cleanTargetUrl,
+      episodes: _loader.episodes,
+      explicitEpisodeTitle: widget.autoPlayEpisodeTitle,
+      explicitProgress: widget.initialProgress,
+      fallbackEpisodeIndex: widget.fallbackEpisodeIndex,
+      findMatchingEpisodeIndex: _loader.findMatchingEpisodeIndex,
+    );
+    if (!mounted || target == null || _router.isOpeningMedia) return;
+    _router.navigateToMedia(
+      url: target.url,
+      title: '${widget.item.title} - ${target.episodeTitle}',
+      index: target.episodeIndex,
+      initialPosition: target.initialPosition,
+    );
   }
 
   void _registerDetailAgentHandle() {
@@ -270,6 +315,24 @@ class _DetailPageState extends State<DetailPage> {
   Widget build(BuildContext context) {
     final inlineReq = _inlinePlayback;
     final hasInlinePlayer = inlineReq != null && !DeviceProfile.isTv(context);
+    final flags = HikerPageFlags.parse(_cleanTargetUrl);
+    final aggForRule = AppSettings.instance.isAggregationEnabledForRule(widget.rule.title);
+    final isNonVideoMode = AppSettings.isExplicitNonVideoRule(widget.rule) ||
+        _loader.isNovel ||
+        _loader.isComic ||
+        _loader.isAudio ||
+        flags.readTheme ||
+        DetailBodyView.isStandaloneWebview(
+          rootItem: widget.item,
+          detailItems: _loader.detailItems,
+          cleanTargetUrl: _cleanTargetUrl,
+        );
+    final useCinemaTheater = aggForRule &&
+        !DeviceProfile.isTv(context) &&
+        !isNonVideoMode &&
+        !flags.fullTheme &&
+        !flags.gameTheme &&
+        (_loader.isLoading ? AppSettings.isLikelyVideoOrAnimeRule(widget.rule) : _loader.isSeriesDetailMode);
 
     final contentStack = Stack(
       children: [
@@ -295,7 +358,7 @@ class _DetailPageState extends State<DetailPage> {
                     isOpeningMedia: _router.isOpeningMedia,
                     openingEpisodeIndex: _router.openingEpisodeIndex,
                     playingEpisodeIndex: _playingEpisodeIndex,
-                    isInlinePlayerActive: hasInlinePlayer,
+                    isInlinePlayerActive: useCinemaTheater,
                     autoPlayEpisodeTitle: widget.autoPlayEpisodeTitle,
                     initialProgress: widget.initialProgress,
                     findMatchingEpisodeIndex: _loader.findMatchingEpisodeIndex,
@@ -311,10 +374,16 @@ class _DetailPageState extends State<DetailPage> {
                       ruleTitle: widget.rule.title,
                       seriesTitle: widget.item.title,
                     ),
-                    onToggleMultiLineAggregation: () {
-                      final newVal = !AppSettings.instance.enableMultiLineAggregation;
-                      AppSettings.instance.setEnableMultiLineAggregation(newVal);
-                      _loader.updateDetailItems(_loader.detailItems);
+                    onToggleMultiLineAggregation: () async {
+                      final current = AppSettings.instance.isAggregationEnabledForRule(widget.rule.title);
+                      await AppSettings.instance.setRuleAggregationOverride(widget.rule.title, !current);
+                      if (current && mounted) {
+                        setState(() {
+                          _inlinePlayback = null;
+                          _playingEpisodeIndex = null;
+                        });
+                      }
+                      await _loader.refreshAfterAggregationToggle();
                     },
                     onSelectEpisode: ({required url, required title, required index, initialPosition}) =>
                         _router.navigateToMedia(url: url, title: title, index: index, initialPosition: initialPosition),
@@ -326,6 +395,64 @@ class _DetailPageState extends State<DetailPage> {
       ],
     );
 
+    final playingEpTitle = (hasInlinePlayer &&
+            _playingEpisodeIndex != null &&
+            _playingEpisodeIndex! >= 0 &&
+            _playingEpisodeIndex! < _loader.episodes.length)
+        ? HikerRichText.getPlainText(_loader.episodes[_playingEpisodeIndex!]['title'] ?? '').trim()
+        : '';
+    final stageStatusLabel = hasInlinePlayer
+        ? (playingEpTitle.isNotEmpty ? '正在播放 · $playingEpTitle' : '正在播放当前剧集')
+        : (_loader.isLoading ? '正在加载详情与选集...' : '影院舞台就绪 · 点击上方或下方选集开播');
+
+    final Widget stageWidget = AnimatedSwitcher(
+      duration: const Duration(milliseconds: 300),
+      transitionBuilder: DockedDetailSplitHost.buildSmoothStageTransition,
+      child: hasInlinePlayer
+          ? PlayerPage(
+              key: ValueKey('detail_inline_${inlineReq.sessionKey}'),
+              videoUrl: inlineReq.videoUrl,
+              sourceUrl: inlineReq.sourceUrl,
+              title: inlineReq.title,
+              seriesTitle: inlineReq.seriesTitle,
+              ruleTitle: inlineReq.ruleTitle,
+              detailUrl: inlineReq.detailUrl,
+              detailInlineRule: inlineReq.detailInlineRule,
+              detailExtra: inlineReq.detailExtra,
+              episodes: inlineReq.episodes,
+              initialEpisodeIndex: inlineReq.initialEpisodeIndex,
+              initialPosition: inlineReq.initialPosition,
+              restoredSession: inlineReq.restoredSession,
+              embeddedMode: true,
+              inlineBridge: _inlineBridge,
+              onEmbeddedBack: () => Navigator.of(context).maybePop(),
+              onEmbeddedClose: () {
+                if (mounted) {
+                  setState(() {
+                    _inlinePlayback = null;
+                    _playingEpisodeIndex = null;
+                  });
+                }
+              },
+              onEpisodeChanged: (idx) {
+                if (mounted) setState(() => _playingEpisodeIndex = idx);
+              },
+            )
+          : DockedCinemaPosterStage(
+              key: const ValueKey('detail_cinema_poster_stage'),
+              coverUrl: widget.item.img,
+              title: _loader.pageTitle ?? widget.item.title,
+              episodeCount: _loader.episodes.length,
+              isLoading: _loader.isLoading,
+              onBack: () => Navigator.of(context).maybePop(),
+              onPlay: _loader.errorMessage == null ? _playFirstEpisode : null,
+              trailingActions: [
+                IconButton(icon: Icon(_isFavorite ? Icons.favorite : Icons.favorite_border, color: _isFavorite ? Colors.redAccent : Colors.white, size: 20), tooltip: _isFavorite ? '取消收藏' : '加入收藏', visualDensity: VisualDensity.compact, onPressed: _toggleFavorite),
+                IconButton(icon: const Icon(Icons.refresh_rounded, color: Colors.white, size: 20), tooltip: '刷新', visualDensity: VisualDensity.compact, onPressed: _loader.loadDetail),
+              ],
+            ),
+    );
+
     return PopScope(
       canPop: !hasInlinePlayer,
       onPopInvokedWithResult: (didPop, _) {
@@ -334,7 +461,7 @@ class _DetailPageState extends State<DetailPage> {
         Navigator.of(context).pop();
       },
       child: Scaffold(
-        appBar: hasInlinePlayer
+        appBar: useCinemaTheater
             ? null
             : AppBar(
                 leading: ImmersiveBackButton(onTap: () => Navigator.of(context).maybePop()),
@@ -344,73 +471,24 @@ class _DetailPageState extends State<DetailPage> {
                   overflow: TextOverflow.ellipsis,
                 ),
                 actions: [
-                  IconButton(
-                    icon: const Icon(Icons.download_for_offline_outlined),
-                    tooltip: '离线管理',
-                    onPressed: _openDownloads,
-                  ),
+                  IconButton(icon: const Icon(Icons.download_for_offline_outlined), tooltip: '离线管理', onPressed: _openDownloads),
                   Semantics(
                     label: _isFavorite ? '取消收藏' : '收藏这部剧',
                     button: true,
-                    child: IconButton(
-                      icon: Icon(_isFavorite ? Icons.favorite : Icons.favorite_border, color: _isFavorite ? Colors.red : null),
-                      tooltip: _isFavorite ? '取消收藏' : '加入收藏',
-                      onPressed: _toggleFavorite,
-                    ),
+                    child: IconButton(icon: Icon(_isFavorite ? Icons.favorite : Icons.favorite_border, color: _isFavorite ? Colors.red : null), tooltip: _isFavorite ? '取消收藏' : '加入收藏', onPressed: _toggleFavorite),
                   ),
-                  IconButton(
-                    icon: const Icon(Icons.security_outlined),
-                    tooltip: '网页过盾验证',
-                    onPressed: _openCaptchaModal,
-                  ),
-                  IconButton(
-                    icon: const Icon(Icons.refresh),
-                    tooltip: '刷新',
-                    onPressed: _loader.loadDetail,
-                  ),
+                  IconButton(icon: const Icon(Icons.security_outlined), tooltip: '网页过盾验证', onPressed: _openCaptchaModal),
+                  IconButton(icon: const Icon(Icons.refresh), tooltip: '刷新', onPressed: _loader.loadDetail),
                 ],
               ),
-        body: hasInlinePlayer
-            ? Column(
-                children: [
-                  DockedPlayerStage(
-                    child: PlayerPage(
-                      key: ValueKey('detail_inline_${inlineReq.sessionKey}'),
-                      videoUrl: inlineReq.videoUrl,
-                      sourceUrl: inlineReq.sourceUrl,
-                      title: inlineReq.title,
-                      seriesTitle: inlineReq.seriesTitle,
-                      ruleTitle: inlineReq.ruleTitle,
-                      detailUrl: inlineReq.detailUrl,
-                      detailInlineRule: inlineReq.detailInlineRule,
-                      detailExtra: inlineReq.detailExtra,
-                      episodes: inlineReq.episodes,
-                      initialEpisodeIndex: inlineReq.initialEpisodeIndex,
-                      initialPosition: inlineReq.initialPosition,
-                      restoredSession: inlineReq.restoredSession,
-                      embeddedMode: true,
-                      inlineBridge: _inlineBridge,
-                      onEmbeddedBack: () => Navigator.of(context).maybePop(),
-                      onEmbeddedClose: () {
-                        if (mounted) {
-                          setState(() {
-                            _inlinePlayback = null;
-                            _playingEpisodeIndex = null;
-                          });
-                        }
-                      },
-                      onEpisodeChanged: (idx) {
-                        if (mounted) setState(() => _playingEpisodeIndex = idx);
-                      },
-                    ),
-                  ),
-                  Expanded(
-                    child: SafeArea(
-                      top: false,
-                      child: contentStack,
-                    ),
-                  ),
-                ],
+        body: useCinemaTheater
+            ? DockedDetailSplitHost(
+                player: stageWidget,
+                detail: contentStack,
+                coverUrl: widget.item.img,
+                statusLabel: stageStatusLabel,
+                episodeBadge: _loader.episodes.isNotEmpty ? '共 ${_loader.episodes.length} 集' : null,
+                isLoading: _loader.isLoading,
               )
             : contentStack,
       ),

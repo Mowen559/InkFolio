@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../../components/danmaku_heatmap.dart';
 import '../../../core/player/danmaku_service.dart';
+import 'player_bottom_controls_layout.dart';
 
 /// 播放器底部控制条与进度控制组件 (PlayerBottomBar)
 ///
@@ -30,6 +31,7 @@ class PlayerBottomBar extends StatelessWidget {
   final VoidCallback onToggleFullscreen;
   final VoidCallback onInteractionStart;
   final VoidCallback onInteractionEnd;
+  final bool? centerPlaybackControls;
 
   const PlayerBottomBar({
     super.key,
@@ -53,6 +55,7 @@ class PlayerBottomBar extends StatelessWidget {
     required this.onToggleFullscreen,
     required this.onInteractionStart,
     required this.onInteractionEnd,
+    this.centerPlaybackControls,
   });
 
   static String formatDuration(Duration d) {
@@ -160,190 +163,191 @@ class PlayerBottomBar extends StatelessWidget {
   }
 
   Widget _buildSmallControlRow(BuildContext context) {
-    return Row(
-      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+    final primaryControls = Row(
+      mainAxisSize: MainAxisSize.min,
       children: [
-        Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            if (episodes != null && episodes!.length > 1)
-              IconButton(
-                icon: Icon(
-                  Icons.skip_previous_rounded,
-                  color: onPreviousEpisode != null ? Colors.white : Colors.white30,
-                  size: 26,
-                ),
-                padding: const EdgeInsets.all(4),
-                constraints: const BoxConstraints(),
-                tooltip: '上一集',
-                onPressed: onPreviousEpisode,
-              ),
-            if (screenWidth >= 380) ...[
-              const SizedBox(width: 8),
-              IconButton(
-                icon: const Icon(Icons.replay_10, color: Colors.white, size: 24),
-                padding: const EdgeInsets.all(4),
-                constraints: const BoxConstraints(),
-                tooltip: '快退 10 秒',
-                onPressed: onSeekBackward,
-              ),
-            ],
-            const SizedBox(width: 8),
-            IconButton(
-              icon: Icon(
-                isPlaying ? Icons.pause_circle_filled : Icons.play_circle_filled,
-                color: Colors.white,
-                size: 40,
-              ),
-              padding: EdgeInsets.zero,
-              constraints: const BoxConstraints(),
-              tooltip: isPlaying ? '暂停' : '播放',
-              onPressed: onTogglePlayPause,
+        if (episodes != null && episodes!.length > 1)
+          IconButton(
+            icon: Icon(
+              Icons.skip_previous_rounded,
+              color: onPreviousEpisode != null ? Colors.white : Colors.white30,
+              size: 26,
             ),
-            if (screenWidth >= 380) ...[
-              const SizedBox(width: 8),
-              IconButton(
-                icon: const Icon(Icons.forward_10, color: Colors.white, size: 24),
-                padding: const EdgeInsets.all(4),
-                constraints: const BoxConstraints(),
-                tooltip: '快进 10 秒',
-                onPressed: onSeekForward,
-              ),
-            ],
-            if (episodes != null && episodes!.length > 1) ...[
-              const SizedBox(width: 8),
-              IconButton(
-                icon: Icon(
-                  Icons.skip_next_rounded,
-                  color: onNextEpisode != null ? Colors.white : Colors.white30,
-                  size: 26,
-                ),
-                padding: const EdgeInsets.all(4),
-                constraints: const BoxConstraints(),
-                tooltip: '下一集',
-                onPressed: onNextEpisode,
-              ),
-            ],
-          ],
+            padding: const EdgeInsets.all(4),
+            constraints: const BoxConstraints(),
+            tooltip: '上一集',
+            onPressed: onPreviousEpisode,
+          ),
+        if (screenWidth >= 380) ...[
+          const SizedBox(width: 8),
+          IconButton(
+            icon: const Icon(Icons.replay_10, color: Colors.white, size: 24),
+            padding: const EdgeInsets.all(4),
+            constraints: const BoxConstraints(),
+            tooltip: '快退 10 秒',
+            onPressed: onSeekBackward,
+          ),
+        ],
+        const SizedBox(width: 8),
+        IconButton(
+          icon: Icon(
+            isPlaying ? Icons.pause_circle_filled : Icons.play_circle_filled,
+            color: Colors.white,
+            size: 40,
+          ),
+          padding: EdgeInsets.zero,
+          constraints: const BoxConstraints(),
+          tooltip: isPlaying ? '暂停' : '播放',
+          onPressed: onTogglePlayPause,
         ),
-        Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            if (episodes != null && episodes!.isNotEmpty)
-              if (screenWidth >= 480)
-                TextButton.icon(
-                  style: TextButton.styleFrom(
-                    foregroundColor: Colors.white,
-                    backgroundColor: Colors.white24,
-                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                    visualDensity: VisualDensity.compact,
-                  ),
-                  icon: const Icon(Icons.list, size: 16),
-                  label: Text('选集 (${episodes!.length})', style: const TextStyle(fontSize: 12)),
-                  onPressed: onOpenEpisodeDrawer,
-                )
-              else
-                IconButton(
-                  icon: const Icon(Icons.list, color: Colors.white, size: 22),
-                  padding: const EdgeInsets.all(4),
-                  constraints: const BoxConstraints(),
-                  tooltip: '选集',
-                  onPressed: onOpenEpisodeDrawer,
-                ),
-            const SizedBox(width: 8),
-            IconButton(
-              icon: Icon(
-                isFullscreen ? Icons.fullscreen_exit : Icons.fullscreen,
-                color: Colors.white,
-                size: 26,
+        if (screenWidth >= 380) ...[
+          const SizedBox(width: 8),
+          IconButton(
+            icon: const Icon(Icons.forward_10, color: Colors.white, size: 24),
+            padding: const EdgeInsets.all(4),
+            constraints: const BoxConstraints(),
+            tooltip: '快进 10 秒',
+            onPressed: onSeekForward,
+          ),
+        ],
+        if (episodes != null && episodes!.length > 1) ...[
+          const SizedBox(width: 8),
+          IconButton(
+            icon: Icon(
+              Icons.skip_next_rounded,
+              color: onNextEpisode != null ? Colors.white : Colors.white30,
+              size: 26,
+            ),
+            padding: const EdgeInsets.all(4),
+            constraints: const BoxConstraints(),
+            tooltip: '下一集',
+            onPressed: onNextEpisode,
+          ),
+        ],
+      ],
+    );
+    final secondaryActions = Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (episodes != null && episodes!.isNotEmpty)
+          if (screenWidth >= 480)
+            TextButton.icon(
+              style: TextButton.styleFrom(
+                foregroundColor: Colors.white,
+                backgroundColor: Colors.white24,
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                visualDensity: VisualDensity.compact,
               ),
+              icon: const Icon(Icons.list, size: 16),
+              label: Text('选集 (${episodes!.length})', style: const TextStyle(fontSize: 12)),
+              onPressed: onOpenEpisodeDrawer,
+            )
+          else
+            IconButton(
+              icon: const Icon(Icons.list, color: Colors.white, size: 22),
               padding: const EdgeInsets.all(4),
               constraints: const BoxConstraints(),
-              tooltip: isFullscreen ? '退出全屏' : '全屏',
-              onPressed: onToggleFullscreen,
+              tooltip: '选集',
+              onPressed: onOpenEpisodeDrawer,
             ),
-          ],
+        const SizedBox(width: 8),
+        IconButton(
+          icon: Icon(
+            isFullscreen ? Icons.fullscreen_exit : Icons.fullscreen,
+            color: Colors.white,
+            size: 26,
+          ),
+          padding: const EdgeInsets.all(4),
+          constraints: const BoxConstraints(),
+          tooltip: isFullscreen ? '退出全屏' : '全屏',
+          onPressed: onToggleFullscreen,
         ),
       ],
+    );
+    return PlayerBottomControlsLayout.buildRowWithSettings(
+      primaryControls: primaryControls,
+      secondaryActions: secondaryActions,
+      overrideCentered: centerPlaybackControls,
     );
   }
 
   Widget _buildLargeControlRow(BuildContext context) {
-    return Row(
-      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+    final primaryControls = Row(
+      mainAxisSize: MainAxisSize.min,
       children: [
-        Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            IconButton(
-              icon: Icon(
-                isPlaying ? Icons.pause_circle_filled : Icons.play_circle_filled,
-                color: Colors.white,
-                size: 42,
-              ),
-              tooltip: isPlaying ? '暂停 (空格)' : '播放 (空格)',
-              onPressed: onTogglePlayPause,
+        if (episodes != null && episodes!.length > 1)
+          IconButton(
+            icon: Icon(
+              Icons.skip_previous_rounded,
+              color: onPreviousEpisode != null ? Colors.white : Colors.white30,
+              size: 26,
             ),
-            const SizedBox(width: 4),
-            IconButton(
-              icon: const Icon(Icons.replay_10, color: Colors.white, size: 26),
-              tooltip: '快退 10 秒 (←)',
-              onPressed: onSeekBackward,
-            ),
-            IconButton(
-              icon: const Icon(Icons.forward_10, color: Colors.white, size: 26),
-              tooltip: '快进 10 秒 (→)',
-              onPressed: onSeekForward,
-            ),
-            if (episodes != null && episodes!.length > 1) ...[
-              IconButton(
-                icon: Icon(
-                  Icons.skip_previous_rounded,
-                  color: onPreviousEpisode != null ? Colors.white : Colors.white30,
-                  size: 26,
-                ),
-                tooltip: '上一集',
-                onPressed: onPreviousEpisode,
-              ),
-              IconButton(
-                icon: Icon(
-                  Icons.skip_next_rounded,
-                  color: onNextEpisode != null ? Colors.white : Colors.white30,
-                  size: 26,
-                ),
-                tooltip: '下一集 (N)',
-                onPressed: onNextEpisode,
-              ),
-            ],
-          ],
+            tooltip: '上一集',
+            onPressed: onPreviousEpisode,
+          ),
+        IconButton(
+          icon: const Icon(Icons.replay_10, color: Colors.white, size: 26),
+          tooltip: '快退 10 秒 (←)',
+          onPressed: onSeekBackward,
         ),
-        Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            if (episodes != null && episodes!.isNotEmpty)
-              TextButton.icon(
-                style: TextButton.styleFrom(
-                  foregroundColor: Colors.white,
-                  backgroundColor: Colors.white24,
-                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                ),
-                icon: const Icon(Icons.list, size: 18),
-                label: Text('选集 (${episodes!.length})', style: const TextStyle(fontSize: 13)),
-                onPressed: onOpenEpisodeDrawer,
-              ),
-            const SizedBox(width: 12),
-            IconButton(
-              icon: Icon(
-                isFullscreen ? Icons.fullscreen_exit : Icons.fullscreen,
-                color: Colors.white,
-                size: 28,
-              ),
-              tooltip: isFullscreen ? '退出全屏 (Esc/F)' : '全屏 (F)',
-              onPressed: onToggleFullscreen,
+        const SizedBox(width: 4),
+        IconButton(
+          icon: Icon(
+            isPlaying ? Icons.pause_circle_filled : Icons.play_circle_filled,
+            color: Colors.white,
+            size: 42,
+          ),
+          tooltip: isPlaying ? '暂停 (空格)' : '播放 (空格)',
+          onPressed: onTogglePlayPause,
+        ),
+        const SizedBox(width: 4),
+        IconButton(
+          icon: const Icon(Icons.forward_10, color: Colors.white, size: 26),
+          tooltip: '快进 10 秒 (→)',
+          onPressed: onSeekForward,
+        ),
+        if (episodes != null && episodes!.length > 1)
+          IconButton(
+            icon: Icon(
+              Icons.skip_next_rounded,
+              color: onNextEpisode != null ? Colors.white : Colors.white30,
+              size: 26,
             ),
-          ],
+            tooltip: '下一集 (N)',
+            onPressed: onNextEpisode,
+          ),
+      ],
+    );
+    final secondaryActions = Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (episodes != null && episodes!.isNotEmpty)
+          TextButton.icon(
+            style: TextButton.styleFrom(
+              foregroundColor: Colors.white,
+              backgroundColor: Colors.white24,
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+            ),
+            icon: const Icon(Icons.list, size: 18),
+            label: Text('选集 (${episodes!.length})', style: const TextStyle(fontSize: 13)),
+            onPressed: onOpenEpisodeDrawer,
+          ),
+        const SizedBox(width: 12),
+        IconButton(
+          icon: Icon(
+            isFullscreen ? Icons.fullscreen_exit : Icons.fullscreen,
+            color: Colors.white,
+            size: 28,
+          ),
+          tooltip: isFullscreen ? '退出全屏 (Esc/F)' : '全屏 (F)',
+          onPressed: onToggleFullscreen,
         ),
       ],
+    );
+    return PlayerBottomControlsLayout.buildRowWithSettings(
+      primaryControls: primaryControls,
+      secondaryActions: secondaryActions,
+      overrideCentered: centerPlaybackControls,
     );
   }
 }

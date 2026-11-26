@@ -1,16 +1,31 @@
 import 'package:flutter/material.dart';
+import '../../../core/config/app_settings.dart';
+import '../../../core/device/device_profile.dart';
+import '../../../core/engine/episode_cluster.dart';
+import '../../../core/player/multi_line_tab_extractor.dart';
+import '../../../core/router/hiker_action_parser.dart';
+import '../../../core/router/hiker_page_flags.dart';
 import '../../../domain/models/col_type.dart';
 import '../../../domain/models/page_frame.dart';
 import '../../../domain/models/rule_item.dart';
+import '../../components/hiker_image.dart';
+import '../../components/hiker_rich_text.dart';
+import '../player/docked_cinema_poster_stage.dart';
 import '../player/docked_player_stage.dart';
 import '../player/inline_player_bridge.dart';
 import '../player_page.dart';
 
-/// 主页详情栈帧内嵌顶部停靠播放器宿主容器
+/// 主页详情栈帧内嵌顶部/左栏影院剧场宿主容器 (支持首帧预览平滑淡入播放与宽屏左右分栏)
 class HomeInlinePlayerHost extends StatelessWidget {
-  final InlinePlaybackRequest request;
+  final InlinePlaybackRequest? request;
   final InlinePlayerBridge bridge;
+  final String? coverUrl;
+  final String title;
+  final int episodeCount;
+  final bool isLoading;
+  final String statusHint;
   final VoidCallback onBack;
+  final VoidCallback? onPlayPreview;
   final VoidCallback onClose;
   final ValueChanged<int> onEpisodeChanged;
   final Widget child;
@@ -19,7 +34,13 @@ class HomeInlinePlayerHost extends StatelessWidget {
     super.key,
     required this.request,
     required this.bridge,
+    this.coverUrl,
+    this.title = '',
+    this.episodeCount = 0,
+    this.isLoading = false,
+    this.statusHint = '正在加载详情内容与选集...',
     required this.onBack,
+    this.onPlayPreview,
     required this.onClose,
     required this.onEpisodeChanged,
     required this.child,
@@ -39,39 +60,351 @@ class HomeInlinePlayerHost extends StatelessWidget {
         isFullscreenWebviewFrame(frame, frame.items);
   }
 
+  /// 判断当前主页栈帧是否应展现内嵌视频播放窗口（仅聚合模式开启且为影视视频详情时展现，非视频或未开聚合绝不展示）
+  static bool isCinemaDetailFrame({
+    required PageFrame? frame,
+    required List<RuleItem> items,
+    required bool canPopStack,
+    required bool isTv,
+    required bool hasActiveInlinePlayer,
+    bool? aggregationEnabledOverride,
+  }) {
+    if (isTv || !canPopStack || frame == null) return false;
+    if (isFullscreenWebviewFrame(frame, items)) return false;
+    final aggEnabled = aggregationEnabledOverride ??
+        AppSettings.instance.isAggregationEnabledForRule(frame.rule.title);
+    if (!aggEnabled || AppSettings.isExplicitNonVideoRule(frame.rule)) return false;
+    if (items.any((it) => it.colType == ArticleColType.input)) return false;
+    final flags = HikerPageFlags.parse(frame.targetUrl);
+    if (flags.readTheme || flags.fullTheme || flags.gameTheme) return false;
+    final isDetailKind = frame.entry == 'detail' ||
+        frame.entry == 'sdetail' ||
+        (frame.entry == 'subpage' &&
+            ((frame.multiLineData?.isValid ?? false) ||
+                MultiLineTabExtractor.detectTabLineControls(items).hasTabLines ||
+                RegExp(r'^(?:erji|detail|xiangqing|vod|二级|详情)$', caseSensitive: false)
+                    .hasMatch((frame.subpagePath ?? '').trim())));
+    if (!isDetailKind) return false;
+    if (hasActiveInlinePlayer) return true;
+    if (!frame.isLoading && items.isNotEmpty) {
+      final hasVideo = (frame.multiLineData?.isValid ?? false) ||
+          findFirstAutoPlayableEpisode(items, multiLineAggregation: aggEnabled) != null;
+      if (!hasVideo) return false;
+    }
+    return AppSettings.isLikelyVideoOrAnimeRule(frame.rule) ||
+        (frame.multiLineData?.isValid ?? false) ||
+        (!frame.isLoading && findFirstAutoPlayableEpisode(items, multiLineAggregation: aggEnabled) != null);
+  }
+
+  /// 提取并吸收详情流顶部重复的海报横幅卡片，避免「黑底播放器 + 深色模糊海报卡片」双暗块堆叠
+  static ({RuleItem? banner, List<RuleItem> remainingItems}) extractHeroBanner(List<RuleItem> items) {
+    for (int i = 0; i < items.length && i < 3; i++) {
+      final col = items[i].colType;
+      if (col == ArticleColType.movie1VerticalPic ||
+          col == ArticleColType.movie1VerticalPicBlur ||
+          col == ArticleColType.movie1LeftPic ||
+          col == ArticleColType.icon1LeftPic) {
+        final next = List<RuleItem>.from(items)..removeAt(i);
+        return (banner: items[i], remainingItems: next);
+      }
+    }
+    return (banner: null, remainingItems: items);
+  }
+
+  /// 从详情流条目提取显式剧名（如 `剧名:凡人修仙传`），规避顶栏副标题干扰弹幕与足迹识别
+  static String extractDramaTitleFromItems(List<RuleItem>? items) {
+    if (items == null || items.isEmpty) return '';
+    final pattern = RegExp(r'(?:^|[\r\n|])\s*(?:剧名|片名|番名|动漫名|名称)\s*[:：]\s*([^\r\n|]+)');
+    for (final item in items.take(8)) {
+      for (final raw in [item.title, item.desc]) {
+        if (raw == null || raw.isEmpty) continue;
+        final normalized = raw
+            .replaceAll(RegExp(r'<br\s*/?>|</(?:p|div|li|tr|h\d)>', caseSensitive: false), '\n')
+            .replaceAll(RegExp(r'<[^>]+>'), '')
+            .trim();
+        final plain = normalized.isNotEmpty ? normalized : HikerRichText.getPlainText(raw).trim();
+        if (plain.isEmpty) continue;
+        final m = pattern.firstMatch(plain);
+        if (m != null) {
+          final extracted = (m.group(1) ?? '')
+              .split(RegExp(r'\s{2,}|\s*(?:导演|主演|编剧|类型|地区|语言|状态|年份|更新|简介)\s*[:：]'))
+              .first
+              .trim();
+          if (extracted.isNotEmpty) return extracted;
+        }
+      }
+    }
+    return '';
+  }
+
+  /// 优先采用详情内容里的显式剧名，其次回退帧标题
+  static String resolveSeriesTitle(PageFrame? frame) {
+    final hint = extractDramaTitleFromItems(frame?.items);
+    if (hint.isNotEmpty) return hint;
+    return HikerRichText.getPlainText(frame?.pageTitle ?? '').trim();
+  }
+
+  /// 整合栈帧透传参数与封面图地址用于播放器首帧背景衔接
+  static Map<String, dynamic>? buildDetailExtra(PageFrame? topFrame, bool isDetailFrame) {
+    final rawCover = (topFrame?.parentItem?.img ?? '').trim();
+    final dramaHint = extractDramaTitleFromItems(topFrame?.items);
+    final baseExtra = (isDetailFrame &&
+            ((topFrame!.pageParams != null && topFrame.pageParams!.isNotEmpty) ||
+                (topFrame.parentItem != null && topFrame.parentItem!.extra.isNotEmpty)))
+        ? (topFrame.pageParams ?? topFrame.parentItem!.extra)
+        : null;
+    if ((rawCover.isNotEmpty && !rawCover.startsWith('hiker://')) || dramaHint.isNotEmpty) {
+      return <String, dynamic>{
+        ...?baseExtra,
+        if (rawCover.isNotEmpty && !rawCover.startsWith('hiker://')) '__coverUrl': rawCover,
+        if (dramaHint.isNotEmpty) '__seriesTitleHint': dramaHint,
+      };
+    }
+    return baseExtra;
+  }
+
+  /// 按选集下标生成更新后的内嵌播放请求（用于 HomePortalPart 状态同步）
+  static InlinePlaybackRequest? switchReqEpisode(InlinePlaybackRequest? req, int idx) {
+    final eps = req?.episodes;
+    if (req == null || eps == null || idx < 0 || idx >= eps.length) return null;
+    final ep = eps[idx];
+    return req.copyWithEpisode(
+      videoUrl: ep['url'] ?? req.videoUrl,
+      sourceUrl: ep['url'] ?? req.sourceUrl,
+      title: ep['title'] ?? req.title,
+      episodes: eps,
+      initialEpisodeIndex: idx,
+    );
+  }
+
+  /// 从详情条目中安全定位首个可直接起播的视频/嗅探选集（避开子页面转发 `@rule=` 与阅读/音频项）
+  static ({RuleItem item, int count})? findFirstAutoPlayableEpisode(
+    List<RuleItem> items, {
+    required bool multiLineAggregation,
+  }) {
+    if (items.isEmpty) return null;
+    final clustered = EpisodeCluster.aggregateAndCollapseEpisodes(
+      items,
+      enabled: multiLineAggregation,
+    );
+    if (clustered.isEmpty) return null;
+    for (final ep in clustered) {
+      final candidate = ep.primaryItem;
+      final url = (candidate.url ?? '').trim();
+      if (url.isEmpty || url == 'hiker://empty') continue;
+      if (url.startsWith('hiker://page/') || url.startsWith('hiker://search')) continue;
+      if (HikerActionParser.parseRuleAction(url) != null) continue;
+      final flags = HikerPageFlags.parse(url);
+      if (flags.readTheme || flags.fullTheme || flags.gameTheme) continue;
+      final script = HikerActionParser.parseScriptAction(url);
+      if (script != null && (script.marker == 'lazyRule' || script.marker == 'webLazyRule')) {
+        return (item: candidate, count: clustered.length);
+      }
+      final nav = HikerActionParser.parseNavigation(url);
+      if (nav.kind == HikerNavKind.video ||
+          (nav.kind == HikerNavKind.webview &&
+              RegExp(r'(?:/play/|/vodplay/|/vod-play/|\.m3u8|\.mp4)', caseSensitive: false).hasMatch(url))) {
+        return (item: candidate, count: clustered.length);
+      }
+    }
+    return null;
+  }
+
   @override
   Widget build(BuildContext context) {
-    return Column(
-      children: [
-        DockedPlayerStage(
-          child: PlayerPage(
-            key: ValueKey('home_inline_${request.sessionKey}'),
-            videoUrl: request.videoUrl,
-            sourceUrl: request.sourceUrl,
-            title: request.title,
-            seriesTitle: request.seriesTitle,
-            ruleTitle: request.ruleTitle,
-            detailUrl: request.detailUrl,
-            detailInlineRule: request.detailInlineRule,
-            detailExtra: request.detailExtra,
-            episodes: request.episodes,
-            initialEpisodeIndex: request.initialEpisodeIndex,
-            initialPosition: request.initialPosition,
-            restoredSession: request.restoredSession,
-            embeddedMode: true,
-            inlineBridge: bridge,
-            onEmbeddedBack: onBack,
-            onEmbeddedClose: onClose,
-            onEpisodeChanged: onEpisodeChanged,
+    final activeReq = request;
+    final showEmbeddedBackChrome = !DeviceProfile.isDesktop(context);
+    final cleanReqTitle = activeReq != null ? HikerRichText.getPlainText(activeReq.title).trim() : '';
+    final bridgeStatus = activeReq != null
+        ? (cleanReqTitle.isNotEmpty ? '正在播放 · $cleanReqTitle' : '正在播放当前剧集')
+        : (isLoading ? statusHint : '影院舞台就绪 · 下方选集可一键切换');
+
+    return DockedDetailSplitHost(
+      coverUrl: coverUrl,
+      statusLabel: bridgeStatus,
+      episodeBadge: episodeCount > 0 ? '共 $episodeCount 集' : null,
+      isLoading: isLoading && activeReq == null,
+      player: AnimatedSwitcher(
+        duration: const Duration(milliseconds: 300),
+        transitionBuilder: DockedDetailSplitHost.buildSmoothStageTransition,
+        child: activeReq != null
+            ? PlayerPage(
+                key: ValueKey('home_inline_${activeReq.sessionKey}'),
+                videoUrl: activeReq.videoUrl,
+                sourceUrl: activeReq.sourceUrl,
+                title: activeReq.title,
+                seriesTitle: activeReq.seriesTitle,
+                ruleTitle: activeReq.ruleTitle,
+                detailUrl: activeReq.detailUrl,
+                detailInlineRule: activeReq.detailInlineRule,
+                detailExtra: activeReq.detailExtra,
+                episodes: activeReq.episodes,
+                initialEpisodeIndex: activeReq.initialEpisodeIndex,
+                initialPosition: activeReq.initialPosition,
+                restoredSession: activeReq.restoredSession,
+                embeddedMode: true,
+                showEmbeddedBack: showEmbeddedBackChrome,
+                inlineBridge: bridge,
+                onEmbeddedBack: onBack,
+                onEmbeddedClose: onClose,
+                onEpisodeChanged: onEpisodeChanged,
+              )
+            : DockedCinemaPosterStage(
+                key: const ValueKey('home_cinema_poster_stage'),
+                coverUrl: coverUrl,
+                title: title,
+                episodeCount: episodeCount,
+                isLoading: isLoading,
+                statusHint: statusHint,
+                showBackButton: showEmbeddedBackChrome,
+                onBack: onBack,
+                onPlay: onPlayPreview,
+              ),
+      ),
+      detail: child,
+    );
+  }
+}
+
+/// 首页详情流吸收大横幅后的主题海报与完整元数据头卡片（保留封面、片名、来源及类型/年份/地区/主演等可见信息）
+class HomeDetailCompactHeader extends StatefulWidget {
+  final String title;
+  final String? ruleTitle;
+  final RuleItem? bannerItem;
+
+  const HomeDetailCompactHeader({
+    super.key,
+    required this.title,
+    this.ruleTitle,
+    this.bannerItem,
+  });
+
+  @override
+  State<HomeDetailCompactHeader> createState() => _HomeDetailCompactHeaderState();
+}
+
+class _HomeDetailCompactHeaderState extends State<HomeDetailCompactHeader> {
+  bool _expanded = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final rawTitle = (widget.bannerItem?.title.trim().isNotEmpty == true)
+        ? widget.bannerItem!.title
+        : widget.title;
+    final cleanTitle = HikerRichText.getPlainText(rawTitle).trim();
+    final desc = (widget.bannerItem?.desc ?? '').trim();
+    final posterUrl = (widget.bannerItem?.img ?? '').trim();
+    final hasPoster = posterUrl.isNotEmpty && !posterUrl.startsWith('hiker://');
+    final sourceTag = (widget.ruleTitle ?? '').trim();
+    if (cleanTitle.isEmpty && desc.isEmpty && !hasPoster) {
+      return const SizedBox.shrink();
+    }
+
+    final isLongDesc = desc.length > 130 || '\n'.allMatches(desc).length >= 5;
+    return Container(
+      margin: const EdgeInsets.only(bottom: 8),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: theme.colorScheme.surfaceContainerLow,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(
+          color: theme.colorScheme.outlineVariant.withOpacity(0.35),
+        ),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (hasPoster) ...[
+            ClipRRect(
+              borderRadius: BorderRadius.circular(10),
+              child: HikerImage(
+                imageUrl: posterUrl,
+                width: 76,
+                height: 106,
+                fit: BoxFit.cover,
+              ),
+            ),
+            const SizedBox(width: 12),
+          ],
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  cleanTitle.isNotEmpty ? cleanTitle : '视频详情',
+                  style: theme.textTheme.titleMedium?.copyWith(
+                    fontSize: 16.5,
+                    fontWeight: FontWeight.w700,
+                    height: 1.25,
+                  ),
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                if (sourceTag.isNotEmpty) _buildSourceBadge(theme, sourceTag),
+                if (desc.isNotEmpty) ...[
+                  const SizedBox(height: 6),
+                  HikerRichText(
+                    text: desc,
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      color: theme.colorScheme.onSurfaceVariant,
+                      height: 1.45,
+                    ),
+                    maxLines: _expanded ? null : 6,
+                    overflow: _expanded ? TextOverflow.clip : TextOverflow.ellipsis,
+                  ),
+                  if (isLongDesc) _buildExpandToggle(theme),
+                ],
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildSourceBadge(ThemeData theme, String sourceTag) {
+    return Padding(
+      padding: const EdgeInsets.only(top: 5),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+        decoration: BoxDecoration(
+          color: theme.colorScheme.primaryContainer,
+          borderRadius: BorderRadius.circular(6),
+        ),
+        child: Text(
+          sourceTag,
+          style: TextStyle(fontSize: 11, color: theme.colorScheme.primary),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildExpandToggle(ThemeData theme) {
+    return Align(
+      alignment: Alignment.centerRight,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(6),
+        onTap: () => setState(() => _expanded = !_expanded),
+        child: Padding(
+          padding: const EdgeInsets.only(top: 4, left: 6, right: 2, bottom: 2),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                _expanded ? '收起' : '展开全部',
+                style: TextStyle(fontSize: 12, color: theme.colorScheme.primary),
+              ),
+              Icon(
+                _expanded ? Icons.keyboard_arrow_up_rounded : Icons.keyboard_arrow_down_rounded,
+                size: 16,
+                color: theme.colorScheme.primary,
+              ),
+            ],
           ),
         ),
-        Expanded(
-          child: SafeArea(
-            top: false,
-            child: child,
-          ),
-        ),
-      ],
+      ),
     );
   }
 }

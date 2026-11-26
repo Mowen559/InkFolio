@@ -101,7 +101,10 @@ extension _HomeExecutionPart on _HomePageState {
     final now = DateTime.now();
     final sameTarget = _activeExecutingRuleId == targetRule.id && _activeExecutingCate == activeCate;
 
-    if (sameTarget && _lastExecutionTime != null && now.difference(_lastExecutionTime!).inMilliseconds < 300) {
+    if (!forceRefresh &&
+        sameTarget &&
+        _lastExecutionTime != null &&
+        now.difference(_lastExecutionTime!).inMilliseconds < 300) {
       return;
     }
     if (_isExecutingRule && !forceRefresh && sameTarget) return;
@@ -116,7 +119,10 @@ extension _HomeExecutionPart on _HomePageState {
     final ruleFingerprint = targetRule.computeFingerprint();
 
     bool hasRenderedFromCache = false;
-    if (!forceRefresh) {
+    if (forceRefresh) {
+      await AppDatabase.instance.clearRuleCache(cacheKey);
+      if (myEpoch != _executionEpoch || !mounted) return;
+    } else {
       final cachedRecord = await AppDatabase.instance.getRuleCache(cacheKey, expectedFingerprint: ruleFingerprint);
       if (myEpoch != _executionEpoch || !mounted) return;
       final cachedItems = _decodeCachedItems(cachedRecord);
@@ -146,9 +152,9 @@ extension _HomeExecutionPart on _HomePageState {
     }
 
     unawaited(_jsEngine?.dispatchLifecycleEvent(forceRefresh ? 'onRefresh' : 'onClose'));
-    _jsEngine?.dispose();
+    _jsEngine?.recycleOrDispose();
 
-    final engine = HikerIsolateRunner(rule: targetRule);
+    final engine = HikerIsolateRunner.acquire(rule: targetRule);
     _jsEngine = engine;
     _wireHomeEngineCallbacks(engine, activeCate, myEpoch);
 
@@ -161,7 +167,14 @@ extension _HomeExecutionPart on _HomePageState {
       if (myEpoch != _executionEpoch || !mounted) return;
 
       if (items.isEmpty) {
-        await _handleEmptyHomeResult(targetRule, cacheKey, activeCate, engine.detectedCaptchaUrl, hasExistingContent);
+        await _handleEmptyHomeResult(
+          targetRule,
+          cacheKey,
+          activeCate,
+          engine.detectedCaptchaUrl,
+          hasExistingContent,
+          allowCacheFallback: !forceRefresh,
+        );
         return;
       }
 
@@ -178,7 +191,7 @@ extension _HomeExecutionPart on _HomePageState {
       _isExecutingRule = false;
       _activeExecutingRuleId = null;
       _activeExecutingCate = null;
-      if (myEpoch != _executionEpoch) engine.dispose();
+      if (myEpoch != _executionEpoch) engine.recycleOrDispose();
     }
   }
 
@@ -211,23 +224,26 @@ extension _HomeExecutionPart on _HomePageState {
     String cacheKey,
     String activeCate,
     String? detectedCaptchaUrl,
-    bool hasExistingContent,
-  ) async {
+    bool hasExistingContent, {
+    bool allowCacheFallback = true,
+  }) async {
     if (detectedCaptchaUrl != null && detectedCaptchaUrl.isNotEmpty) {
       _checkAndAutoPromptCaptcha(targetRule, const [], detectedCaptchaUrl);
     }
-    final cachedRecord = await AppDatabase.instance.getRuleCache(cacheKey);
-    final cachedItems = _decodeCachedItems(cachedRecord);
-    if (cachedItems != null && cachedItems.isNotEmpty && mounted) {
-      _applyHomeFrameItems(cachedItems, activeCate);
-      return;
-    }
-    if (hasExistingContent) {
-      _mutateState(() {
-        _isLoading = false;
-        _isRefreshing = false;
-      });
-      return;
+    if (allowCacheFallback) {
+      final cachedRecord = await AppDatabase.instance.getRuleCache(cacheKey);
+      final cachedItems = _decodeCachedItems(cachedRecord);
+      if (cachedItems != null && cachedItems.isNotEmpty && mounted) {
+        _applyHomeFrameItems(cachedItems, activeCate);
+        return;
+      }
+      if (hasExistingContent) {
+        _mutateState(() {
+          _isLoading = false;
+          _isRefreshing = false;
+        });
+        return;
+      }
     }
     _applyHomeFrameItems(const [], activeCate);
   }

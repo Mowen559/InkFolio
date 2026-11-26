@@ -13,16 +13,25 @@ class ModuleEvalGuardScript {
           code = code.substring(3).trim();
         }
         if (!isPreSanitized) {
-          code = code.replace(/eval\\((['"])let\\s+/g, 'eval(\$1var ');
-          code = code.replace(/eval\\((['"])const\\s+/g, 'eval(\$1var ');
-          code = code.replace(/\\\\blet\\\\s+keyword\\\\s*=\\\\s*sskeyword/g, 'keyword = sskeyword');
-          code = code.replace(/[，]/g, ',')
-                     .replace(/[；]/g, ';')
-                     .replace(/[：]/g, ':')
-                     .replace(/[　]/g, ' ')
-                     .replace(/[\u200B-\u200D\uFEFF]/g, '');
-          code = _safeNormalizeDeclarations(code);
-          code = code.replace(/(\\[[\$a-zA-Z0-9_,\\s]+\\]|\\{[\$a-zA-Z0-9_,:\\s]+\\})\\s*=>/g, '(\$1) =>');
+          global.__sanitizedModuleCache = global.__sanitizedModuleCache || {};
+          var _len = code.length;
+          var _sig = cacheKey + ':' + _len + ':' + (_len > 0 ? code.charCodeAt(0) : 0) + ':' + (_len > 2 ? code.charCodeAt(_len >> 1) : 0) + ':' + (_len > 1 ? code.charCodeAt(_len - 1) : 0);
+          var _cachedSanitized = global.__sanitizedModuleCache[_sig];
+          if (typeof _cachedSanitized === 'string') {
+            code = _cachedSanitized;
+          } else {
+            code = code.replace(/eval\\((['"])let\\s+/g, 'eval(\$1var ');
+            code = code.replace(/eval\\((['"])const\\s+/g, 'eval(\$1var ');
+            code = code.replace(/\\\\blet\\\\s+keyword\\\\s*=\\\\s*sskeyword/g, 'keyword = sskeyword');
+            code = code.replace(/[，]/g, ',')
+                       .replace(/[；]/g, ';')
+                       .replace(/[：]/g, ':')
+                       .replace(/[　]/g, ' ')
+                       .replace(/[\u200B-\u200D\uFEFF]/g, '');
+            code = _safeNormalizeDeclarations(code);
+            code = code.replace(/(\\[[\$a-zA-Z0-9_,\\s]+\\]|\\{[\$a-zA-Z0-9_,:\\s]+\\})\\s*=>/g, '(\$1) =>');
+            global.__sanitizedModuleCache[_sig] = code;
+          }
         }
         global.homeGroup = global.homeGroup || "";
         global.homeSourceS = global.homeSourceS || {};
@@ -68,6 +77,14 @@ class ModuleEvalGuardScript {
         var hasModuleKeyword = !isEcosystemLib && (/[\\\$]\\s*\\.\\s*exports\\b|module\\s*\\.\\s*exports\\b/.test(code));
         var wrapScript = "(function(module, exports, \$, require, setResult, setPreResult){\\n" + code + "\\n}).call(global, global.module, global.module.exports, global.\$, global.require, (typeof global.setResult === 'function' ? global.setResult : function(d){ global.d = d; }), (typeof global.setPreResult === 'function' ? global.setPreResult : function(d){ global.d_ = d; }));";
         var evaluatedRes;
+        var evalSucceeded = false;
+        var evalErrorMsg = '';
+        var safeSysLog = function(m) {
+          try {
+            if (typeof global.__nativeLog === 'function') global.__nativeLog(m);
+            else if (typeof log === 'function') log(m);
+          } catch (_) {}
+        };
         try {
           if (isEcosystemLib) {
             evaluatedRes = eval.call(global, code);
@@ -80,6 +97,7 @@ class ModuleEvalGuardScript {
           } else {
             evaluatedRes = eval.call(global, wrapScript);
           }
+          evalSucceeded = true;
         } catch(e) {
           var logContextLines = function(err) {
             try {
@@ -89,45 +107,63 @@ class ModuleEvalGuardScript {
                 var srcL = (code || '').split('\\\\n');
                 var sIdx = Math.max(0, lNum - 6);
                 var eIdx = Math.min(srcL.length, lNum + 6);
-                log('[Module Syntax Diagnostics: ' + cacheKey + ' around line ' + lNum + ']');
+                safeSysLog('[Module Syntax Diagnostics: ' + cacheKey + ' around line ' + lNum + ']');
                 for (var li = sIdx; li < eIdx; li++) {
-                  log((li + 1 === lNum ? ' >> ' : '    ') + (li + 1) + ': ' + srcL[li]);
+                  safeSysLog((li + 1 === lNum ? ' >> ' : '    ') + (li + 1) + ': ' + srcL[li]);
                 }
               }
             } catch (_) {}
           };
           var errMsg = String(e || '');
-          var isSyntaxErr = errMsg.indexOf('SyntaxError') !== -1 || errMsg.indexOf('invalid redefinition') !== -1 || errMsg.indexOf('duplicate argument') !== -1 || errMsg.indexOf('expecting') !== -1;
+          var isCancelErr = errMsg.indexOf('session cancelled') !== -1 || errMsg.indexOf('已取消') !== -1;
+          if (isCancelErr) {
+            delete global.__moduleCache[cacheKey];
+            throw e;
+          }
+          var isSyntaxErr = errMsg.indexOf('SyntaxError') !== -1 || errMsg.indexOf('invalid redefinition') !== -1 || errMsg.indexOf('duplicate argument') !== -1 || errMsg.indexOf('expecting') !== -1 || errMsg.indexOf('invalid property name') !== -1;
           if (isSyntaxErr) {
             try {
-              var aggressiveCode = code.replace(/\\b(let|const)\\s+([\$a-zA-Z0-9_{[])/g, 'var \$2')
-                                       .replace(/(\\[[\$a-zA-Z0-9_,\\s]+\\]|\\{[\$a-zA-Z0-9_,:\\s]+\\})\\s*=>/g, '(\$1) =>');
+              var aggressiveCode = (typeof global._healQuickJsSyntax === 'function')
+                  ? global._healQuickJsSyntax(code, true)
+                  : code.replace(/\\b(let|const)\\s+([\$a-zA-Z0-9_{[])/g, 'var \$2')
+                        .replace(/(\\[[\$a-zA-Z0-9_,\\s]+\\]|\\{[\$a-zA-Z0-9_,:\\s]+\\})\\s*=>/g, '(\$1) =>');
               evaluatedRes = eval.call(global, aggressiveCode);
+              evalSucceeded = true;
             } catch(e3) {
               try {
                 var aggressiveWrap = "(function(module, exports, \$, require, setResult, setPreResult){\\n" + aggressiveCode + "\\n}).call(global, global.module, global.module.exports, global.\$, global.require, (typeof global.setResult === 'function' ? global.setResult : function(d){ global.d = d; }), (typeof global.setPreResult === 'function' ? global.setPreResult : function(d){ global.d_ = d; }));";
                 evaluatedRes = eval.call(global, aggressiveWrap);
+                evalSucceeded = true;
               } catch(e4) {
-                log((label || 'module') + ' eval error [' + cacheKey + ']: ' + (e4 && e4.stack ? (String(e4) + '\\n' + e4.stack) : String(e4)));
+                evalErrorMsg = e4 && e4.stack ? (String(e4) + '\\n' + e4.stack) : String(e4);
+                safeSysLog((label || 'module') + ' eval error [' + cacheKey + ']: ' + evalErrorMsg);
                 logContextLines(e4);
               }
             }
           } else {
             try {
               evaluatedRes = eval.call(global, code);
+              evalSucceeded = true;
             } catch(e2) {
               var errMsg2 = String(e2 || '');
+              if (errMsg2.indexOf('session cancelled') !== -1 || errMsg2.indexOf('已取消') !== -1) {
+                delete global.__moduleCache[cacheKey];
+                throw e2;
+              }
               if (errMsg2.indexOf('SyntaxError') !== -1 || errMsg2.indexOf('invalid redefinition') !== -1 || errMsg2.indexOf('expecting') !== -1) {
                 try {
                   var aggressiveCode2 = code.replace(/\\b(let|const)\\s+([\$a-zA-Z0-9_{[])/g, 'var \$2')
                                            .replace(/(\\[[\$a-zA-Z0-9_,\\s]+\\]|\\{[\$a-zA-Z0-9_,:\\s]+\\})\\s*=>/g, '(\$1) =>');
                   evaluatedRes = eval.call(global, aggressiveCode2);
+                  evalSucceeded = true;
                 } catch(e5) {
-                  log((label || 'module') + ' eval error [' + cacheKey + ']: ' + (e5 && e5.stack ? (String(e5) + '\\n' + e5.stack) : String(e5)));
+                  evalErrorMsg = e5 && e5.stack ? (String(e5) + '\\n' + e5.stack) : String(e5);
+                  safeSysLog((label || 'module') + ' eval error [' + cacheKey + ']: ' + evalErrorMsg);
                   logContextLines(e5);
                 }
               } else {
-                log((label || 'module') + ' eval error [' + cacheKey + ']: ' + (e2 && e2.stack ? (String(e2) + '\\n' + e2.stack) : String(e2)));
+                evalErrorMsg = e2 && e2.stack ? (String(e2) + '\\n' + e2.stack) : String(e2);
+                safeSysLog((label || 'module') + ' eval error [' + cacheKey + ']: ' + evalErrorMsg);
                 logContextLines(e2);
               }
             }
@@ -135,6 +171,7 @@ class ModuleEvalGuardScript {
         } finally {
           if (prevGlobalModule !== undefined) global.module = prevGlobalModule; else delete global.module;
           if (prevGlobalExports !== undefined) global.exports = prevGlobalExports; else delete global.exports;
+          if (!evalSucceeded) delete global.__moduleCache[cacheKey];
         }
 
         var res = undefined;
@@ -295,7 +332,11 @@ class ModuleEvalGuardScript {
           };
         }
 
-        global.__moduleCache[cacheKey] = res;
+        if (evalSucceeded) {
+          global.__moduleCache[cacheKey] = res;
+        } else {
+          delete global.__moduleCache[cacheKey];
+        }
 
         if (res && typeof res === 'object') {
           for (var k in res) {

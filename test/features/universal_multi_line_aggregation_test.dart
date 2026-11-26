@@ -3,7 +3,6 @@ import 'package:deepcloud_mobile/domain/models/rule_item.dart';
 import 'package:deepcloud_mobile/domain/models/col_type.dart';
 import 'package:deepcloud_mobile/core/player/multi_line_aggregator.dart';
 import 'package:deepcloud_mobile/core/player/multi_line_racing_engine.dart';
-import 'package:deepcloud_mobile/core/router/hiker_action_parser.dart';
 
 void main() {
   group('通用多线路拓扑聚合器测试 (Universal MultiLineAggregator)', () {
@@ -39,12 +38,12 @@ void main() {
       expect(fused[0].displayTitle, contains('1'));
       expect(fused[1].displayTitle, contains('2'));
 
-      // 验证每集聚拢了 4 条线路
+      // 验证每集聚拢了 4 条线路，并按质量评分降序排列 (4K > 1080P > 极速切片 > 备用)
       expect(fused[0].lineCount, equals(4));
       expect(fused[0].sources.length, equals(4));
       expect(fused[0].sources[0].name, contains('官源'));
-      expect(fused[0].sources[1].name, contains('卧龙'));
-      expect(fused[0].sources[2].name, contains('蓝光'));
+      expect(fused[0].sources[1].name, contains('蓝光'));
+      expect(fused[0].sources[2].name, contains('卧龙'));
       expect(fused[0].sources[3].name, contains('备用'));
 
       // 验证页面单线净化：剩余 items 剔除所有线路标题和冗余按钮，仅保留简介、免责声明、猜你喜欢与推荐

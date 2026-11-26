@@ -68,9 +68,40 @@ class EngineFileSystemBridge {
         ruleFilesDirectory: ruleFilesDirectory,
       );
 
+  static final Map<String, ({int mtimeMs, int length, String content})> _textReadCache = {};
+
+  static void _invalidateReadCache(String? filePath) {
+    if (filePath == null || filePath.isEmpty) {
+      _textReadCache.clear();
+    } else {
+      _textReadCache.remove(filePath);
+    }
+  }
+
+  static String _readTextCached(File target) {
+    final key = target.path;
+    final stat = target.statSync();
+    if (stat.type != FileSystemEntityType.file) return '';
+    final mtimeMs = stat.modified.millisecondsSinceEpoch;
+    final cached = _textReadCache[key];
+    if (cached != null && cached.mtimeMs == mtimeMs && cached.length == stat.size) {
+      return cached.content;
+    }
+    final content = target.readAsStringSync();
+    if (stat.size <= 512 * 1024) {
+      if (_textReadCache.length >= 256) {
+        _textReadCache.remove(_textReadCache.keys.first);
+      }
+      _textReadCache[key] = (mtimeMs: mtimeMs, length: stat.size, content: content);
+    }
+    return content;
+  }
+
   /// 主动使目录扫描短缓存失效
-  static void invalidateDirCache([String? rawPath, String? ruleFilesDirectory]) =>
-      FilesystemDirScanner.invalidateCache(rawPath, ruleFilesDirectory);
+  static void invalidateDirCache([String? rawPath, String? ruleFilesDirectory]) {
+    _textReadCache.clear();
+    FilesystemDirScanner.invalidateCache(rawPath, ruleFilesDirectory);
+  }
 
   /// 注册文件系统 Native 通道
   static void registerChannels(
@@ -105,7 +136,12 @@ class EngineFileSystemBridge {
     jsRuntime.onMessage('__native_readFile', (dynamic args) {
       if (isDisposed()) return '';
       final target = resolveReadableHikerFile(args?.toString() ?? '', ruleFilesDirectory: ruleFilesDirectory);
-      return (target != null && target.existsSync()) ? target.readAsStringSync() : '';
+      if (target == null) return '';
+      try {
+        return _readTextCached(target);
+      } catch (_) {
+        return '';
+      }
     });
 
     jsRuntime.onMessage('__native_fileExist', (dynamic args) {
@@ -130,6 +166,7 @@ class EngineFileSystemBridge {
       if (isDisposed()) return false;
       final target = resolveHikerFile(args?.toString() ?? '', ruleFilesDirectory: ruleFilesDirectory);
       if (target != null && target.existsSync()) {
+        _invalidateReadCache(target.path);
         target.deleteSync();
         invalidateDirCache(target.parent.path, ruleFilesDirectory);
       }
@@ -252,9 +289,17 @@ class EngineFileSystemBridge {
   }
 
   static void _downloadHttpToFile(String url, File target, Map<String, String> headers) {
-    final client = HttpClient()..connectionTimeout = const Duration(seconds: 15);
+    final client = HttpClient()
+      ..connectionTimeout = const Duration(seconds: 15)
+      ..badCertificateCallback = (_, __, ___) => true;
     client.getUrl(Uri.parse(url)).then((req) {
       headers.forEach((k, v) => req.headers.set(k, v));
+      if (!headers.keys.any((k) => k.toLowerCase() == 'user-agent')) {
+        req.headers.set(
+          HttpHeaders.userAgentHeader,
+          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
+        );
+      }
       return req.close();
     }).then((res) async {
       if (res.statusCode >= 200 && res.statusCode < 400) {

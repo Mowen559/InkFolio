@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import '../../domain/models/col_type.dart';
 import '../database/app_database.dart';
 
@@ -102,40 +103,74 @@ class DeviceProfile {
     }
 
     final media = MediaQuery.of(context);
-    final shortestSide = media.size.shortestSide;
-    final isLandscape = media.orientation == Orientation.landscape;
-
-    // 3. 权威 TV 电视盒子判定 (依据 Flutter 导航模式与 10-Foot 硬件特征)
-    // - Flutter 引擎原生提供的 directional 导航模式是遥控器/D-Pad 定向键盘导航的标准标识
-    // - Android 平台常驻横屏且短边大、比例符合 16:9/16:10 宽屏标准
-    final isDirectionalNav = media.navigationMode == NavigationMode.directional;
-
-    if (!kIsWeb && (Platform.isAndroid || Platform.isLinux)) {
-      // 若系统明确上报为遥控器定向导航，则绝对为 TV
-      if (isDirectionalNav) {
-        return DeviceFormFactor.tv;
-      }
-
-      // Android 电视盒子启发式特征判定：
-      // - 必须为固定横屏 (TV 绝无竖屏传感器)
-      // - 逻辑短边 >= 540dp (常对应 1080P/4K 高倍率缩放)
-      // - 逻辑长宽比 >= 1.5 (排除 4:3 工业屏)
-      // - 窗口宽度 >= 960dp
-      final aspectRatio = media.size.width / media.size.height;
-      if (isLandscape && shortestSide >= 540 && media.size.width >= 960 && aspectRatio >= 1.5) {
-        // 部分无触摸屏的机顶盒其 touchSlop 极大或无触控驱动
-        // 在 auto 模式下作为高可信 TV 候选
-        return DeviceFormFactor.tv;
-      }
+    final isLinux = !kIsWeb && Platform.isLinux;
+    final isAndroidOrLinux = !kIsWeb && (Platform.isAndroid || Platform.isLinux);
+    if (isAndroidOrLinux) {
+      return resolveNonDesktopFormFactor(
+        size: media.size,
+        orientation: media.orientation,
+        navigationMode: media.navigationMode,
+        isLinux: isLinux,
+      );
     }
 
-    // 4. 平板电脑判定 (触控大屏, shortestSide >= 600dp 且非 TV)
-    if (shortestSide >= 600) {
+    // 4. 其余触控平台（iOS / Web 等）平板判定 (shortestSide >= 600dp)
+    if (media.size.shortestSide >= 600) {
       return DeviceFormFactor.tablet;
     }
 
     // 5. 常规手机判定 (shortestSide < 600dp)
     return DeviceFormFactor.phone;
+  }
+
+  /// 纯函数判定非桌面平台（Android / iOS / Linux 盒子 / Tablet）的设备形态
+  ///
+  /// 规则：
+  /// - 明确的定向遥控器导航（`NavigationMode.directional`）直接认定为 TV；
+  /// - 嵌入式 Linux 或符合 16:9 电视宽屏比例（`aspectRatio >= 1.72`、`width >= 960`、`shortestSide >= 540`）横屏认定为 TV；
+  /// - 其余 `16:10` / `3:2` / `4:3` 等主流 Android 大尺寸触控平板保持 `tablet`，避免误入 TV 模式。
+  @visibleForTesting
+  static DeviceFormFactor resolveNonDesktopFormFactor({
+    required Size size,
+    required Orientation orientation,
+    required NavigationMode navigationMode,
+    bool isLinux = false,
+  }) {
+    if (navigationMode == NavigationMode.directional) {
+      return DeviceFormFactor.tv;
+    }
+    final shortestSide = size.shortestSide;
+    final aspectRatio = size.height > 0 ? size.width / size.height : 1.0;
+    if (orientation == Orientation.landscape &&
+        shortestSide >= 540 &&
+        size.width >= 960 &&
+        (isLinux || aspectRatio >= 1.72)) {
+      return DeviceFormFactor.tv;
+    }
+    if (shortestSide >= 600) {
+      return DeviceFormFactor.tablet;
+    }
+    return DeviceFormFactor.phone;
+  }
+
+  /// 根据设备形态给出退出全屏后应当恢复的默认屏幕方向列表
+  static List<DeviceOrientation> preferredOrientationsFor(DeviceFormFactor formFactor) {
+    if (formFactor == DeviceFormFactor.phone) {
+      return const [DeviceOrientation.portraitUp];
+    }
+    return const [
+      DeviceOrientation.portraitUp,
+      DeviceOrientation.portraitDown,
+      DeviceOrientation.landscapeLeft,
+      DeviceOrientation.landscapeRight,
+    ];
+  }
+
+  /// 退出全屏后按当前设备形态恢复默认屏幕方向（仅手机锁定竖屏，平板恢复四向自由旋转）
+  static Future<void> restoreDefaultOrientations(BuildContext context) {
+    return SystemChrome.setPreferredOrientations(
+      preferredOrientationsFor(getFormFactor(context)),
+    );
   }
 
   /// 是否为电视 TV 盒子环境 (10-Foot 遥控器寻焦体验)

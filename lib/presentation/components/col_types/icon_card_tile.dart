@@ -1,4 +1,6 @@
+import 'dart:math' as math;
 import 'package:flutter/material.dart';
+import '../../../domain/models/col_type.dart';
 import '../../../domain/models/rule_item.dart';
 import '../hiker_rich_text.dart';
 import '../hiker_image.dart';
@@ -127,9 +129,12 @@ class IconCardTile {
         borderRadius: BorderRadius.circular(14),
         scaleMultiplier: 1.06,
         child: Container(
+          width: double.infinity,
+          alignment: Alignment.center,
           padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 4),
           child: Column(
             mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.center,
             children: [
               Container(
                 width: 48,
@@ -223,7 +228,7 @@ class IconCardTile {
     );
   }
 
-  /// 构建头像卡片 (avatar / text_icon)
+  /// 构建单行头像/图标文本卡片 (avatar / text_icon，严格对齐海阔 item_avatar / item_text_icon 横排)
   static Widget buildAvatarCard(
     BuildContext context,
     RuleItem item,
@@ -233,51 +238,79 @@ class IconCardTile {
     final theme = Theme.of(context);
     final rawImg = item.img ?? '';
     final hasValidImg = rawImg.startsWith('http://') || rawImg.startsWith('https://');
+    final isRightIcon = item.colType == ArticleColType.textIcon;
+    final hasDesc = !isRightIcon && item.desc != null && item.desc!.trim().isNotEmpty;
+    final semanticInfo = resolveSemanticIcon(item);
+
+    final avatarBox = Container(
+      width: 28,
+      height: 28,
+      decoration: BoxDecoration(
+        shape: BoxShape.circle,
+        color: theme.colorScheme.surfaceContainerHighest.withOpacity(0.5),
+      ),
+      child: ClipOval(
+        child: hasValidImg
+            ? HikerImage(
+                imageUrl: rawImg,
+                fit: BoxFit.cover,
+                errorWidget: Icon(semanticInfo.icon, size: 16, color: theme.colorScheme.primary),
+              )
+            : Icon(semanticInfo.icon, size: 16, color: theme.colorScheme.primary),
+      ),
+    );
+
+    final titleWidget = Expanded(
+      child: HikerRichText(
+        text: item.title,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w500),
+      ),
+    );
 
     return GestureDetector(
       onLongPress: onLongPress != null ? () => onLongPress(item) : null,
       child: TvFocusable(
         onTap: onTap,
-        borderRadius: BorderRadius.circular(14),
-        scaleMultiplier: 1.05,
-        child: Container(
-          padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 4),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Container(
-                width: 48,
-                height: 48,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  color: theme.colorScheme.surfaceContainerHighest.withOpacity(0.5),
-                ),
-                child: ClipOval(
-                  child: hasValidImg
-                      ? HikerImage(imageUrl: rawImg, fit: BoxFit.cover)
-                      : Icon(Icons.person_outline_rounded, size: 26, color: theme.colorScheme.primary),
-                ),
+        borderRadius: BorderRadius.circular(10),
+        scaleMultiplier: 1.01,
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            final maxDescWidth = constraints.hasBoundedWidth
+                ? math.min(160.0, math.max(32.0, constraints.maxWidth * 0.42))
+                : 160.0;
+            return Container(
+              width: double.infinity,
+              padding: EdgeInsets.symmetric(vertical: 10, horizontal: isRightIcon ? 14 : 10),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.center,
+                children: isRightIcon
+                    ? [
+                        titleWidget,
+                        const SizedBox(width: 12),
+                        avatarBox,
+                      ]
+                    : [
+                        avatarBox,
+                        const SizedBox(width: 10),
+                        titleWidget,
+                        if (hasDesc) ...[
+                          const SizedBox(width: 8),
+                          ConstrainedBox(
+                            constraints: BoxConstraints(maxWidth: maxDescWidth),
+                            child: Text(
+                              HikerRichText.getPlainText(item.desc!),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(fontSize: 13.5, color: theme.hintColor),
+                            ),
+                          ),
+                        ],
+                      ],
               ),
-              const SizedBox(height: 4),
-              HikerRichText(
-                text: item.title,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                textAlign: TextAlign.center,
-                style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w500),
-              ),
-              if (item.desc != null && item.desc!.isNotEmpty) ...[
-                const SizedBox(height: 2),
-                Text(
-                  HikerRichText.getPlainText(item.desc!),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  textAlign: TextAlign.center,
-                  style: TextStyle(fontSize: 10.5, color: theme.hintColor),
-                ),
-              ],
-            ],
-          ),
+            );
+          },
         ),
       ),
     );

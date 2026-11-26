@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../../../core/player/m3u8_quality_service.dart';
 import '../../../core/player/player_skip_intro_outro.dart';
+import 'player_bottom_controls_layout.dart';
 import 'player_skip_settings_section.dart';
 
 /// 播放器设置抽屉与高级浮层组件 (PlayerSettingsSheets)
@@ -267,6 +268,7 @@ class PlayerSettingsSheets {
                             onOpenSleepTimer();
                           },
                         ),
+                      const PlayerBottomControlsPositionSwitch(),
                       const Divider(),
                       const SizedBox(height: 8),
 

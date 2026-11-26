@@ -190,7 +190,7 @@ class PlayerViewportOverlay extends StatelessWidget {
         DanmakuView(
           danmakuList: danmakuList,
           currentPosition: position,
-          enabled: danmakuEnabled,
+          enabled: danmakuEnabled && danmakuList.isNotEmpty && isInitialized && hasFirstFrame && playbackError == null,
           opacity: danmakuOpacity,
           fontSize: danmakuFontSize,
         ),

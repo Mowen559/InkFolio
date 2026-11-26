@@ -1,11 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:cached_network_image/cached_network_image.dart';
 import '../../domain/models/rule.dart';
 import '../../core/engine/hiker_reader_chapter_loader.dart';
 import '../../core/router/hiker_action_parser.dart';
 import '../../core/database/app_database.dart';
 import '../components/tv_focusable_card.dart';
+import 'reader/reader_offline_actions.dart';
 
 /// 漫画阅读模式
 enum ComicReadingMode {
@@ -364,6 +364,18 @@ class _ComicReaderPageState extends State<ComicReaderPage> {
                         });
                       },
                     ),
+                    if (_currentImages.isNotEmpty)
+                      IconButton(
+                        icon: const Icon(Icons.download_for_offline_outlined, color: Colors.white),
+                        tooltip: '缓存本话图片',
+                        onPressed: () => ReaderOfflineActions.cacheComicAlbum(
+                          context,
+                          comicTitle: widget.comicTitle,
+                          episodeTitle: _currentEpisodeTitle,
+                          images: _currentImages,
+                          rule: widget.rule,
+                        ),
+                      ),
                     IconButton(
                       icon: const Icon(Icons.menu, color: Colors.white),
                       tooltip: '话数目录',
@@ -444,32 +456,8 @@ class _ComicReaderPageState extends State<ComicReaderPage> {
       controller: _scrollController,
       padding: EdgeInsets.zero,
       itemCount: _currentImages.length,
-      itemBuilder: (ctx, idx) {
-        final imgUrl = _currentImages[idx];
-        return CachedNetworkImage(
-          imageUrl: imgUrl,
-          fit: BoxFit.fitWidth,
-          placeholder: (_, __) => Container(
-            height: 300,
-            color: Colors.grey.shade900,
-            child: const Center(
-              child: SizedBox(
-                width: 24,
-                height: 24,
-                child: CircularProgressIndicator(
-                    strokeWidth: 2, color: Colors.white24),
-              ),
-            ),
-          ),
-          errorWidget: (_, __, ___) => Container(
-            height: 200,
-            color: Colors.grey.shade900,
-            alignment: Alignment.center,
-            child:
-                const Text('图片加载失败', style: TextStyle(color: Colors.white38)),
-          ),
-        );
-      },
+      itemBuilder: (ctx, idx) =>
+          ReaderOfflineActions.buildComicImage(_currentImages[idx], fit: BoxFit.fitWidth),
     );
   }
 
@@ -478,24 +466,10 @@ class _ComicReaderPageState extends State<ComicReaderPage> {
     return PageView.builder(
       controller: _pageController,
       itemCount: _currentImages.length,
-      onPageChanged: (idx) {
-        setState(() => _currentPageIndex = idx);
-      },
-      itemBuilder: (ctx, idx) {
-        final imgUrl = _currentImages[idx];
-        return Center(
-          child: CachedNetworkImage(
-            imageUrl: imgUrl,
-            fit: BoxFit.contain,
-            placeholder: (_, __) => const Center(
-              child: CircularProgressIndicator(color: Colors.white24),
-            ),
-            errorWidget: (_, __, ___) => const Center(
-              child: Text('图片加载失败', style: TextStyle(color: Colors.white38)),
-            ),
-          ),
-        );
-      },
+      onPageChanged: (idx) => setState(() => _currentPageIndex = idx),
+      itemBuilder: (ctx, idx) => Center(
+        child: ReaderOfflineActions.buildComicImage(_currentImages[idx], fit: BoxFit.contain),
+      ),
     );
   }
 }

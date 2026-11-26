@@ -175,6 +175,27 @@ class VariableDao {
     );
   }
 
+  /// 按 key 模糊关键字从 hk_storage 检索值列表（按内容长度降序，用于多线路详情快照穿透）
+  Future<List<String>> findStorageValuesLike(String pattern, {int limit = 5}) async {
+    final clean = pattern.trim();
+    if (clean.isEmpty) return const [];
+    final db = await _getDb();
+    final escaped = _escapeSqlLike(clean);
+    final maps = await db.rawQuery(
+      '''
+      SELECT storage_value FROM hk_storage
+      WHERE storage_key LIKE ? ESCAPE '\\'
+      ORDER BY LENGTH(storage_value) DESC
+      LIMIT ?
+      ''',
+      ['%$escaped%', limit],
+    );
+    return maps
+        .map((m) => m['storage_value']?.toString() ?? '')
+        .where((v) => v.isNotEmpty)
+        .toList();
+  }
+
   /// 获取所有存储变量 (用于全量导出备份等场景)
   Future<Map<String, String>> getAllVars() async {
     final db = await _getDb();
@@ -197,7 +218,7 @@ class VariableDao {
   /// 清除单个变量
   Future<void> clearVar(String key) async {
     final db = await _getDb();
-    HikerStorageBridge.updateVarMemoryCache(key, '');
+    HikerStorageBridge.clearVarMemoryCache(key);
     await db.delete(
       'hk_storage',
       where: 'storage_key = ?',

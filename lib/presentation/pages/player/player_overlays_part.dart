@@ -5,47 +5,58 @@ extension _PlayerOverlaysPart on _PlayerPageState {
   Widget _buildLoadingStage() {
     final cleanTitle = HikerRichText.getPlainText(_displayFullTitle).trim();
     final compact = widget.embeddedMode;
-    return Container(
-      color: Colors.black,
-      alignment: Alignment.center,
-      padding: EdgeInsets.symmetric(horizontal: compact ? 20 : 28, vertical: compact ? 8 : 16),
-      child: FittedBox(
-        fit: BoxFit.scaleDown,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Container(
-              width: compact ? 44 : 58,
-              height: compact ? 44 : 58,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                color: Colors.white.withOpacity(0.08),
-                border: Border.all(color: Colors.white.withOpacity(0.18), width: 1.5),
-                boxShadow: [BoxShadow(color: Colors.white.withOpacity(0.06), blurRadius: 18, spreadRadius: 2)],
-              ),
-              child: Center(
-                child: SizedBox(
-                  width: compact ? 22 : 28,
-                  height: compact ? 22 : 28,
-                  child: const CircularProgressIndicator(strokeWidth: 2.5, color: Colors.white),
+    final coverUrl = widget.detailExtra?['__coverUrl']?.toString();
+    final content = Center(
+      child: Padding(
+        padding: EdgeInsets.symmetric(horizontal: compact ? 20 : 28, vertical: compact ? 8 : 16),
+        child: FittedBox(
+          fit: BoxFit.scaleDown,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                width: compact ? 44 : 58,
+                height: compact ? 44 : 58,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: Colors.white.withOpacity(0.10),
+                  border: Border.all(color: Colors.white.withOpacity(0.22), width: 1.5),
+                  boxShadow: [BoxShadow(color: Colors.white.withOpacity(0.06), blurRadius: 18, spreadRadius: 2)],
+                ),
+                child: Center(
+                  child: SizedBox(
+                    width: compact ? 22 : 28,
+                    height: compact ? 22 : 28,
+                    child: const CircularProgressIndicator(strokeWidth: 2.5, color: Colors.white),
+                  ),
                 ),
               ),
-            ),
-            SizedBox(height: compact ? 10 : 18),
-            Text(
-              cleanTitle.isNotEmpty ? cleanTitle : _effectiveTitle,
-              style: TextStyle(color: Colors.white, fontSize: compact ? 14 : 16, fontWeight: FontWeight.w600, letterSpacing: 0.3),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-            ),
-            SizedBox(height: compact ? 4 : 8),
-            Text(
-              _resolvingSource ? '正在解析媒体直链与防盗链凭据...' : '正在建立流媒体直连播放通道...',
-              style: TextStyle(color: Colors.white.withOpacity(0.65), fontSize: compact ? 11 : 12),
-            ),
-          ],
+              SizedBox(height: compact ? 10 : 18),
+              Text(
+                cleanTitle.isNotEmpty ? cleanTitle : _effectiveTitle,
+                style: TextStyle(color: Colors.white, fontSize: compact ? 14 : 16, fontWeight: FontWeight.w600, letterSpacing: 0.3),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+              SizedBox(height: compact ? 4 : 8),
+              Text(
+                '正在加载...',
+                style: TextStyle(color: Colors.white.withOpacity(0.72), fontSize: compact ? 11 : 12),
+              ),
+            ],
+          ),
         ),
       ),
+    );
+    if (!widget.embeddedMode) {
+      return Container(color: Colors.black, child: content);
+    }
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        CinemaBlurredCoverBackdrop(coverUrl: coverUrl, imageOpacity: 0.36, sigma: 20),
+        content,
+      ],
     );
   }
 
@@ -83,8 +94,7 @@ extension _PlayerOverlaysPart on _PlayerPageState {
     }
   }
 
-  Widget _buildTopBar(bool isSmallScreen, double screenWidth) {
-    final compact = widget.embeddedMode;
+  Widget _buildTopBar(bool isSmallScreen, double screenWidth, {bool compact = false}) {
     return Positioned(
       top: 0,
       left: 0,
@@ -110,38 +120,41 @@ extension _PlayerOverlaysPart on _PlayerPageState {
               ),
             ),
             child: SafeArea(
-              top: !compact,
+              top: !widget.embeddedMode,
               bottom: false,
               child: Row(
                 children: [
-                  ImmersiveBackButton(
-                    overMedia: true,
-                    focusNode: _topBackFocusNode,
-                    onCustomKeyEvent: _handleTopBarKeyEvent,
-                    onTap: _handleTopBackAction,
-                  ),
-                  const SizedBox(width: 6),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Text(
-                          _displaySeriesTitle,
-                          style: TextStyle(color: Colors.white, fontSize: compact ? 13.5 : (isSmallScreen ? 15 : 16), fontWeight: FontWeight.bold),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                        if (!compact && _displayEpisodeSubtitle.isNotEmpty)
+                  if (!widget.embeddedMode || widget.showEmbeddedBack || _isFullscreen) ...[
+                    ImmersiveBackButton(
+                      overMedia: true,
+                      focusNode: _topBackFocusNode,
+                      onCustomKeyEvent: _handleTopBarKeyEvent,
+                      onTap: _handleTopBackAction,
+                    ),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
                           Text(
-                            _displayEpisodeSubtitle,
-                            style: TextStyle(color: Colors.white70, fontSize: isSmallScreen ? 10.5 : 11),
+                            _displaySeriesTitle,
+                            style: TextStyle(color: Colors.white, fontSize: compact ? 13.5 : (isSmallScreen ? 15 : 16), fontWeight: FontWeight.bold),
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                           ),
-                      ],
+                          if (!compact && _displayEpisodeSubtitle.isNotEmpty)
+                            Text(
+                              _displayEpisodeSubtitle,
+                              style: TextStyle(color: Colors.white70, fontSize: isSmallScreen ? 10.5 : 11),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                        ],
+                      ),
                     ),
-                  ),
+                  ] else
+                    const Spacer(),
                   _buildTopBarActions(isSmallScreen, screenWidth),
                 ],
               ),
@@ -152,12 +165,47 @@ extension _PlayerOverlaysPart on _PlayerPageState {
     );
   }
 
+  void _syncDecodedVideoDimensionsToTracks() {
+    final w = _player.state.width ?? 0;
+    final h = _player.state.height ?? 0;
+    if (w <= 0 || h <= 0) return;
+    final synced = PlayerTrackQualityEnricher.applyDecodedDimensionsToTracks(
+      tracks: _m3u8Tracks,
+      currentTrack: _currentTrack,
+      width: w,
+      height: h,
+    );
+    _mutateState(() {
+      if (synced.changed) {
+        _m3u8Tracks = synced.tracks;
+        _currentTrack = synced.currentTrack;
+      }
+    });
+    if (synced.changed && _m3u8Tracks.isNotEmpty) {
+      PlayerQualityMemory.instance.rememberEpisodeTracks(
+        ruleTitle: widget.ruleTitle, detailUrl: widget.detailUrl,
+        rawPlayUrl: _effectiveVideoUrl, tracks: _m3u8Tracks, activeTrack: _currentTrack,
+      );
+    }
+  }
+
+  String get _displayQualityBadgeText => M3u8QualityService.resolveDisplayBadgeLabel(
+        trackLabel: _currentTrack?.label,
+        trackUrl: _currentTrack?.url ?? _resolvedPlayUrl,
+        trackResolution: _currentTrack?.resolution,
+        trackBandwidth: _currentTrack?.bandwidth ?? 0,
+        videoWidth: _player.state.width,
+        videoHeight: _player.state.height,
+      );
+
   Widget _buildTopBarActions(bool isSmallScreen, double screenWidth) {
     final isCompactTopBar = screenWidth < 460;
+    final hasQualityOrTracks =
+        _m3u8Tracks.isNotEmpty || (_player.state.width ?? 0) > 0 || (_player.state.height ?? 0) > 0;
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        if (_m3u8Tracks.isNotEmpty) ...[
+        if (hasQualityOrTracks) ...[
           TvFocusable(
             focusNode: _qualityFocusNode,
             onCustomKeyEvent: _handleTopBarKeyEvent,
@@ -165,6 +213,7 @@ extension _PlayerOverlaysPart on _PlayerPageState {
             onTap: () => _handleTopBarTrackTap(context),
             onLongPress: _cycleQualityTrack,
             child: Container(
+              key: _qualityButtonKey,
               constraints: BoxConstraints(
                 minHeight: 34,
                 maxWidth: isCompactTopBar ? 114 : (isSmallScreen ? 106 : 136),
@@ -182,7 +231,7 @@ extension _PlayerOverlaysPart on _PlayerPageState {
                 children: [
                   Flexible(
                     child: Text(
-                      _currentTrack?.label ?? '默认线路',
+                      _displayQualityBadgeText,
                       style: TextStyle(
                         color: Colors.white,
                         fontSize: isSmallScreen ? 11.5 : 12,
@@ -329,18 +378,23 @@ extension _PlayerOverlaysPart on _PlayerPageState {
   }
 
   void _handleTopBarTrackTap(BuildContext context) {
-    if (_m3u8Tracks.isEmpty) return;
+    if (_m3u8Tracks.isEmpty) {
+      _showOsd(text: '当前画质: $_displayQualityBadgeText', icon: Icons.hd_rounded);
+      _startHideTimer();
+      return;
+    }
     if (_m3u8Tracks.length == 1) {
       _showOsd(
-        text: '当前线路: ${_currentTrack?.label ?? _m3u8Tracks.first.label}',
+        text: '当前画质: $_displayQualityBadgeText',
         icon: Icons.hd_rounded,
       );
       _startHideTimer();
       return;
     }
     _hideControlsTimer?.cancel();
-    PlayerTrackPickerSheet.show(
+    PlayerTrackPickerSheet.showAnchoredMenu(
       context: context,
+      anchorKey: _qualityButtonKey,
       tracks: _m3u8Tracks,
       currentTrack: _currentTrack,
       onSelectTrack: (track) {
@@ -358,7 +412,7 @@ extension _PlayerOverlaysPart on _PlayerPageState {
     bool isSmallScreen,
     bool isTv,
   ) {
-    final compact = widget.embeddedMode || screenHeight < 300;
+    final compact = screenHeight < 340 || (widget.embeddedMode && screenWidth < 520);
     return [
       if (_isInitialized && _isBuffering && _playbackError == null && _hasRenderedFirstFrame)
         PlayerStateViews.buildBufferingIndicator(),
@@ -377,7 +431,7 @@ extension _PlayerOverlaysPart on _PlayerPageState {
             _startHideTimer();
           },
         ),
-      if (_showControls && !_isLocked && !_inSystemPip) _buildTopBar(isSmallScreen, screenWidth),
+      if (_showControls && !_isLocked && !_inSystemPip) _buildTopBar(isSmallScreen, screenWidth, compact: compact),
       if (widget.embeddedMode && (!_showControls || _isLocked) && !_inSystemPip)
         Positioned(
           top: 6,
@@ -387,7 +441,7 @@ extension _PlayerOverlaysPart on _PlayerPageState {
             onTap: _handleTopBackAction,
           ),
         ),
-      if (_showControls && !_isLocked && _isInitialized && !_inSystemPip)
+      if (_showControls && !_isLocked && _isInitialized && !_inSystemPip && _playbackError == null)
         _buildBottomBar(isSmallScreen, screenWidth, isTv, compact: compact),
       if (_showEpisodeDrawer && _episodes != null) _buildEpisodeDrawer(screenWidth),
       if (_isInitialized &&

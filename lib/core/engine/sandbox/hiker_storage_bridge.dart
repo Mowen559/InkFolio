@@ -64,12 +64,8 @@ class HikerStorageBridge {
     }
   }
 
-  /// 清除变量
-  static void clearMyVar({
-    required String key,
-    String? ruleTitle,
-    Future<void> Function(String, String?)? persistVariable,
-  }) {
+  /// 仅清理常驻内存变量缓存（不触发 DB 写入，避免与 enqueueVarWrite 重复）
+  static void clearVarMemoryCache(String key, [String? ruleTitle]) {
     _globalVarCache.remove(key);
     if (ruleTitle != null && ruleTitle.isNotEmpty) {
       final prefix = '$ruleTitle@';
@@ -79,6 +75,15 @@ class HikerStorageBridge {
         _globalVarCache.remove('$prefix$key');
       }
     }
+  }
+
+  /// 清除变量
+  static void clearMyVar({
+    required String key,
+    String? ruleTitle,
+    Future<void> Function(String, String?)? persistVariable,
+  }) {
+    clearVarMemoryCache(key, ruleTitle);
     if (persistVariable != null) {
       unawaited(persistVariable(key, null));
     } else {

@@ -2,9 +2,29 @@ part of '../home_page.dart';
 
 /// 首页主视口内容构建、栈内返回头、嵌入式 WebView 与 60 栅格流体布局切片
 extension _HomePortalPart on _HomePageState {
-  /// 栈帧极简 `<` 返回导航栏
+  Future<void> _handleToggleHomeAggregation(PageFrame? currentFrame) async {
+    final payload = await HomeDetailAggregationHelper.toggleRuleAndExtract(rule: _currentRule, frame: currentFrame);
+    if (!mounted) return;
+    final enabledNow = AppSettings.instance.isAggregationEnabledForRule(_currentRule?.title);
+    _mutateState(() {
+      if (!enabledNow) _activeInlinePlayback = null;
+      if (payload != null && _pageStack.isNotEmpty && currentFrame != null && _pageStack.last.sessionId == currentFrame.sessionId) {
+        _pageStack[_pageStack.length - 1] = _pageStack.last.copyWith(multiLineData: payload);
+      }
+    });
+    if (enabledNow && currentFrame != null && HomeDetailAggregationHelper.isAutoPlayableDetailFrame(_pageStack.last, _pageStack.last.items, _currentRule?.title)) {
+      _maybeAutoPlayDetailFrame(currentFrame.sessionId, _pageStack.last.items);
+    }
+  }
+
+  /// 栈帧极简 `<` 返回导航栏（桌面与 TV 顶栏已自带返回与标题，仅手机及无顶栏沉浸平板展示）
   Widget _buildStackNavHeader({PageFrame? currentFrame, required ThemeData theme, required bool isDark}) {
-    if (DeviceProfile.isTv(context)) return const SizedBox.shrink();
+    if (DeviceProfile.isTv(context) ||
+        DeviceProfile.isDesktop(context) ||
+        (DeviceProfile.isTablet(context) &&
+            !HomeInlinePlayerHost.isImmersiveFrame(currentFrame, canPopStack: _pageStack.length > 1))) {
+      return const SizedBox.shrink();
+    }
     return ImmersiveBackHeader(
       onBack: _popFrame,
       onResetToHome: _popToRootFrame,
@@ -36,6 +56,13 @@ extension _HomePortalPart on _HomePageState {
     final isImmersiveSubpage = HomeInlinePlayerHost.isImmersiveFrame(currentFrame, canPopStack: canPopStack);
     final isFullscreenWebview = HomeInlinePlayerHost.isFullscreenWebviewFrame(currentFrame, currentItems);
     final hasActiveInlinePlayer = _hasActiveInlinePlayer;
+    final isCinemaDetail = HomeInlinePlayerHost.isCinemaDetailFrame(
+      frame: currentFrame,
+      items: currentItems,
+      canPopStack: canPopStack,
+      isTv: DeviceProfile.isTv(context),
+      hasActiveInlinePlayer: hasActiveInlinePlayer,
+    );
 
     final displayItems = RuleItemFilter.filterDisplayItems(
       items: currentItems,
@@ -45,11 +72,13 @@ extension _HomePortalPart on _HomePageState {
       path: currentFrame?.subpagePath,
     );
 
-    final theme = Theme.of(context);
-    final isDark = theme.brightness == Brightness.dark;
-    final frameLoading = currentFrame?.isLoading ?? false;
-    final frameError = currentFrame?.errorMessage;
-    final effectiveLoading = _isLoading || frameLoading;
+    final bannerExtract = isCinemaDetail
+        ? HomeInlinePlayerHost.extractHeroBanner(displayItems)
+        : (banner: null, remainingItems: displayItems);
+    final coverUrl = bannerExtract.banner?.img ?? currentFrame?.parentItem?.img;
+    final cinemaTitle = (bannerExtract.banner?.title.trim().isNotEmpty == true)
+        ? bannerExtract.banner!.title
+        : (currentFrame?.pageTitle ?? '');
 
     final loadingMsg = switch (currentFrame?.entry) {
       'detail' || 'sdetail' => '正在加载详情内容与选集...',
@@ -58,39 +87,51 @@ extension _HomePortalPart on _HomePageState {
       _ => '正在装配视界数据...',
     };
 
-    if (displayItems.isEmpty && effectiveLoading) {
-      return _wrapWithSubpageHeader(
-        canPopStack && !hasActiveInlinePlayer && !isFullscreenWebview,
-        currentFrame,
-        theme,
-        isDark,
-        HomeStateViews.buildLoading(context, message: loadingMsg),
+    Widget wrapCinemaStageIfActive(Widget bodyChild, {required bool stageLoading, int episodeCount = 0}) {
+      if (!isCinemaDetail) return bodyChild;
+      final req = _activeInlinePlayback;
+      return HomeInlinePlayerHost(
+        request: hasActiveInlinePlayer ? req : null,
+        bridge: _inlineBridge,
+        coverUrl: coverUrl,
+        title: cinemaTitle,
+        episodeCount: episodeCount,
+        isLoading: stageLoading,
+        statusHint: _isResolvingAutoPlay ? '正在加载...' : loadingMsg,
+        onBack: _popFrame,
+        onPlayPreview: (currentFrame != null && displayItems.isNotEmpty)
+            ? () => _maybeAutoPlayDetailFrame(currentFrame.sessionId, displayItems, forceManual: true)
+            : null,
+        onClose: () => _mutateState(() => _activeInlinePlayback = null),
+        onEpisodeChanged: (idx) {
+          final updated = HomeInlinePlayerHost.switchReqEpisode(req, idx);
+          if (updated != null) _mutateState(() => _activeInlinePlayback = updated);
+        },
+        child: bodyChild,
       );
     }
 
-    if (displayItems.isEmpty && frameError != null) {
-      return _wrapWithSubpageHeader(
-        canPopStack && !hasActiveInlinePlayer && !isFullscreenWebview,
-        currentFrame,
-        theme,
-        isDark,
-        HomeStateViews.buildError(
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    final frameLoading = currentFrame?.isLoading ?? false;
+    final frameError = currentFrame?.errorMessage;
+    final effectiveLoading = _isLoading || frameLoading;
+
+    final showSubHeader = canPopStack && !isCinemaDetail && !hasActiveInlinePlayer && !isFullscreenWebview;
+    if (displayItems.isEmpty) {
+      final Widget stateBody;
+      if (effectiveLoading) {
+        stateBody = HomeStateViews.buildLoading(context, message: loadingMsg);
+      } else if (frameError != null) {
+        stateBody = HomeStateViews.buildError(
           context,
           ruleTitle: _currentRule?.title,
           errorMessage: frameError,
           onRetry: _refreshCurrentFrame,
           onSwitchRule: _showRulePickerSheet,
-        ),
-      );
-    }
-
-    if (displayItems.isEmpty && !effectiveLoading) {
-      return _wrapWithSubpageHeader(
-        canPopStack && !hasActiveInlinePlayer && !isFullscreenWebview,
-        currentFrame,
-        theme,
-        isDark,
-        HomeStateViews.buildEmpty(
+        );
+      } else {
+        stateBody = HomeStateViews.buildEmpty(
           context,
           ruleTitle: _currentRule?.title,
           isSubpage: canPopStack,
@@ -99,50 +140,51 @@ extension _HomePortalPart on _HomePageState {
           onOpenMarket: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const MarketPage())),
           onSwitchRule: _showRulePickerSheet,
           onOpenSettings: () => _mutateState(() => _currentNavIndex = 3),
-        ),
+        );
+      }
+      return wrapCinemaStageIfActive(
+        _wrapWithSubpageHeader(showSubHeader, currentFrame, theme, isDark, stateBody),
+        stageLoading: effectiveLoading,
       );
     }
 
     final embeddedWebview = _buildEmbeddedWebviewIfMatched(displayItems, isImmersiveSubpage);
     if (embeddedWebview != null) return embeddedWebview;
 
+    final canAggregate = HomeDetailAggregationHelper.isAggregatableFrame(
+      currentFrame,
+      bannerExtract.remainingItems,
+      canPopStack: canPopStack,
+      isFullscreenWebview: isFullscreenWebview,
+    );
+    final viewport = HomeDetailAggregationHelper.prepareViewport(
+      frame: currentFrame,
+      ruleTitle: _currentRule?.title,
+      displayItems: bannerExtract.remainingItems,
+      isCinemaDetail: isCinemaDetail,
+      canAggregate: canAggregate,
+    );
     final portalGrid = _buildPortalGridContent(
       context: context,
       theme: theme,
       isDark: isDark,
       currentFrame: currentFrame,
-      displayItems: displayItems,
+      displayItems: (isCinemaDetail || canAggregate) ? viewport.items : bannerExtract.remainingItems,
+      viewportAgg: viewport,
+      absorbedBanner: bannerExtract.banner,
       canPopStack: canPopStack,
       isRootHome: isRootHome,
+      isCinemaDetail: isCinemaDetail,
+      canAggregate: canAggregate,
       hasActiveInlinePlayer: hasActiveInlinePlayer,
       effectiveLoading: effectiveLoading,
       loadingMsg: loadingMsg,
     );
 
-    if (!hasActiveInlinePlayer) return portalGrid;
-
-    final req = _activeInlinePlayback!;
-    return HomeInlinePlayerHost(
-      request: req,
-      bridge: _inlineBridge,
-      onBack: _popFrame,
-      onClose: () => _mutateState(() => _activeInlinePlayback = null),
-      onEpisodeChanged: (idx) {
-        final eps = req.episodes;
-        if (eps != null && idx >= 0 && idx < eps.length) {
-          final ep = eps[idx];
-          _mutateState(() {
-            _activeInlinePlayback = req.copyWithEpisode(
-              videoUrl: ep['url'] ?? req.videoUrl,
-              sourceUrl: ep['url'] ?? req.sourceUrl,
-              title: ep['title'] ?? req.title,
-              episodes: eps,
-              initialEpisodeIndex: idx,
-            );
-          });
-        }
-      },
-      child: portalGrid,
+    return wrapCinemaStageIfActive(
+      portalGrid,
+      stageLoading: _isResolvingAutoPlay || effectiveLoading,
+      episodeCount: viewport.episodeCount,
     );
   }
 
@@ -210,8 +252,12 @@ extension _HomePortalPart on _HomePageState {
     required bool isDark,
     required PageFrame? currentFrame,
     required List<RuleItem> displayItems,
+    HomeViewportAggregationResult? viewportAgg,
+    RuleItem? absorbedBanner,
     required bool canPopStack,
     required bool isRootHome,
+    required bool isCinemaDetail,
+    bool canAggregate = false,
     required bool hasActiveInlinePlayer,
     required bool effectiveLoading,
     required String loadingMsg,
@@ -240,7 +286,7 @@ extension _HomePortalPart on _HomePageState {
 
     return Column(
       children: [
-        if (canPopStack && !hasActiveInlinePlayer)
+        if (canPopStack && !isCinemaDetail && !hasActiveInlinePlayer)
           _buildStackNavHeader(currentFrame: currentFrame, theme: theme, isDark: isDark),
         if (showShield)
           HomeShieldBanner(
@@ -286,13 +332,9 @@ extension _HomePortalPart on _HomePageState {
                                 immersiveMode: true,
                                 topSafePadding: titleBarSafeTop,
                                 overlayNavItems: heroExtraction.overlayNavItems,
-                                onOverlayNavTap: (nav) {
-                                  if (nav.ruleItem != null) {
-                                    _handleItemTap(nav.ruleItem!);
-                                  } else if (nav.filterOption != null) {
-                                    _onFilterSelected(nav.filterOption!);
-                                  }
-                                },
+                                onOverlayNavTap: (nav) => nav.ruleItem != null
+                                    ? _handleItemTap(nav.ruleItem!)
+                                    : (nav.filterOption != null ? _onFilterSelected(nav.filterOption!) : null),
                                 onItemClick: _handleItemTap,
                                 onPlayMedia: (streamUrl) => _handlePlayMedia(streamUrl, ''),
                               ),
@@ -308,6 +350,19 @@ extension _HomePortalPart on _HomePageState {
                                       return Column(
                                         mainAxisSize: MainAxisSize.min,
                                         children: [
+                                          if (isCinemaDetail)
+                                            HomeDetailCompactHeader(
+                                              title: currentFrame?.pageTitle ?? '',
+                                              ruleTitle: _currentRule?.title,
+                                              bannerItem: absorbedBanner,
+                                            ),
+                                          if ((isCinemaDetail || canAggregate) && viewportAgg != null)
+                                            HomeDetailAggregationHelper.buildAggregationToggleRow(
+                                              context: context,
+                                              viewport: viewportAgg,
+                                              ruleTitle: _currentRule?.title ?? '',
+                                              onToggle: () => _handleToggleHomeAggregation(currentFrame),
+                                            ),
                                           StaggeredGrid.count(
                                             crossAxisCount: ColTypeResolver.gridCrossAxisCount,
                                             mainAxisSpacing: isTv ? 16 : 8,
@@ -327,23 +382,11 @@ extension _HomePortalPart on _HomePageState {
                                           if (_isLoadingMore)
                                             Padding(
                                               padding: const EdgeInsets.symmetric(vertical: 18),
-                                              child: Center(
-                                                child: Row(
-                                                  mainAxisSize: MainAxisSize.min,
-                                                  children: [
-                                                    SizedBox(
-                                                      width: 16,
-                                                      height: 16,
-                                                      child: CircularProgressIndicator(
-                                                        strokeWidth: 2,
-                                                        valueColor: AlwaysStoppedAnimation(theme.colorScheme.primary),
-                                                      ),
-                                                    ),
-                                                    const SizedBox(width: 10),
-                                                    Text('正在加载更多...', style: TextStyle(fontSize: 12.5, color: theme.hintColor)),
-                                                  ],
-                                                ),
-                                              ),
+                                              child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+                                                SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, valueColor: AlwaysStoppedAnimation(theme.colorScheme.primary))),
+                                                const SizedBox(width: 10),
+                                                Text('正在加载更多...', style: TextStyle(fontSize: 12.5, color: theme.hintColor)),
+                                              ]),
                                             ),
                                         ],
                                       );
@@ -416,30 +459,24 @@ extension _HomePortalPart on _HomePageState {
               right: 16,
               bottom: 58,
               child: HomeHandoffBanner(
-                key: ValueKey(
-                  '${CloudHandoffService.instance.activePointer!.videoUrl}_${CloudHandoffService.instance.activePointer!.updatedAt}',
-                ),
+                key: ValueKey('${CloudHandoffService.instance.activePointer!.videoUrl}_${CloudHandoffService.instance.activePointer!.updatedAt}'),
                 pointer: CloudHandoffService.instance.activePointer!,
                 onDismiss: () => CloudHandoffService.instance.dismissPointer(),
-                onPlay: () {
-                  final pointer = CloudHandoffService.instance.activePointer;
-                  if (pointer == null) return;
-                  CloudHandoffService.instance.dismissPointer();
-                  Navigator.of(context).pushNamed(
-                    '/player',
-                    arguments: {
-                      'videoUrl': pointer.videoUrl,
-                      'title': '${pointer.seriesTitle} - ${pointer.episodeTitle}',
-                      'ruleTitle': pointer.ruleTitle,
-                      'detailUrl': pointer.detailUrl,
-                      'initialPosition': pointer.positionSeconds > 3 ? Duration(seconds: pointer.positionSeconds) : null,
-                    },
-                  );
-                },
+                onPlay: () => _launchHandoffPointer(),
               ),
             ),
         ],
       ),
     );
+  }
+
+  void _launchHandoffPointer() {
+    final p = CloudHandoffService.instance.activePointer;
+    if (p == null) return;
+    CloudHandoffService.instance.dismissPointer();
+    Navigator.of(context).pushNamed('/player', arguments: {
+      'videoUrl': p.videoUrl, 'title': '${p.seriesTitle} - ${p.episodeTitle}', 'ruleTitle': p.ruleTitle,
+      'detailUrl': p.detailUrl, if (p.positionSeconds > 3) 'initialPosition': Duration(seconds: p.positionSeconds),
+    });
   }
 }

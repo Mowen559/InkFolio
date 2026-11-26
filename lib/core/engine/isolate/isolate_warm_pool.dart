@@ -72,7 +72,7 @@ class HikerIsolateWarmPool {
   HikerIsolateWarmPool._();
 
   static final HikerIsolateWarmPool instance = HikerIsolateWarmPool._();
-  static const int _maxIdleSlots = 3;
+  static const int _maxIdleSlots = 6;
   static const Duration _idleTtl = Duration(seconds: 45);
 
   final Queue<WarmWorkerSlot> _idleQueue = Queue<WarmWorkerSlot>();

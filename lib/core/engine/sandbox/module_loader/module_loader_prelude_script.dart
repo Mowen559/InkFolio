@@ -143,12 +143,92 @@ class ModuleLoaderPreludeScript {
         return dummy;
       }
 
-      function _safeNormalizeDeclarations(source) {
+      function _healQuickJsSyntax(source, aggressiveVar) {
+        if (!source || typeof source !== 'string') return source;
+        var out = source;
+        // 1. 修复导出畸形前导逗号 (如 let parse = {, host: ... )
+        out = out.replace(/([=:(,\\[]\\s*\\{\\s*),+/g, '\$1')
+                 .replace(/^(\\s*\\{\\s*),+/, '\$1');
+        // 2. 仅当花括号净深度 < 0 且末尾存在连写 }} 时，才剔除多余闭合花括号 (如 DM5 末尾 }};)
+        if (/\\}\\}\\s*;?\\s*(?:return\\s+parse\\s*;?\\s*)?\$/.test(out)) {
+          var depth = 0, inS = false, inD = false, inT = false, inLC = false, inBC = false, inR = false, esc = false;
+          for (var k = 0; k < out.length; k++) {
+            var c = out[k], n = k + 1 < out.length ? out[k + 1] : '';
+            if (esc) { esc = false; continue; }
+            if (c === '\\\\' && (inS || inD || inT || inR)) { esc = true; continue; }
+            if (inLC) { if (c === '\\n') inLC = false; continue; }
+            if (inBC) { if (c === '*' && n === '/') { inBC = false; k++; } continue; }
+            if (inS) { if (c === "'") inS = false; continue; }
+            if (inD) { if (c === '"') inD = false; continue; }
+            if (inT) { if (c === '`') inT = false; continue; }
+            if (inR) { if (c === '/') inR = false; continue; }
+            if (c === '/' && n === '/') { inLC = true; k++; continue; }
+            if (c === '/' && n === '*') { inBC = true; k++; continue; }
+            if (c === "'") { inS = true; continue; }
+            if (c === '"') { inD = true; continue; }
+            if (c === '`') { inT = true; continue; }
+            if (c === '/') {
+              var pIdx = k - 1;
+              while (pIdx >= 0 && /\\s/.test(out[pIdx])) pIdx--;
+              var pCh = pIdx >= 0 ? out[pIdx] : '';
+              if (pIdx < 0 || /[=(:,;&|!?+*%\\-~^]/.test(pCh) || (pIdx >= 5 && /\\breturn\$/.test(out.slice(Math.max(0, pIdx - 12), pIdx + 1)))) {
+                inR = true; continue;
+              }
+            }
+            if (c === '{') depth++;
+            else if (c === '}') depth--;
+          }
+          if (depth < 0) {
+            out = out.replace(/\\}\\}(\\s*;?\\s*(?:return\\s+parse\\s*;?\\s*)?)\$/, '}\$1');
+          }
+        }
+        // 3. 语法回退模式：安全跳过字符串/注释/正则，将 let/const 降级为 var，并修正箭头函数解构参数括号与回调后缺失分号
+        if (aggressiveVar) {
+          out = _safeNormalizeDeclarations(out, true)
+                   .replace(/\\}\\)\\s+(var\\s+)/g, '}); \$1')
+                   .replace(/(\\[[\\\$a-zA-Z0-9_,\\s]+\\]|\\{[\\\$a-zA-Z0-9_,:\\s]+\\})\\s*=>/g, '(\$1) =>');
+        }
+        return out;
+      }
+      global._healQuickJsSyntax = _healQuickJsSyntax;
+
+      (function() {
+        if (global.__functionHealed) return;
+        global.__functionHealed = true;
+        var _OrigFunction = Function;
+        function _HealedFunction() {
+          var args = Array.prototype.slice.call(arguments);
+          try {
+            return _OrigFunction.apply(null, args);
+          } catch (err) {
+            var msg = String(err || '');
+            if (args.length > 0 && /SyntaxError|redefinition|invalid property name|expecting|duplicate/i.test(msg)) {
+              var body = String(args[args.length - 1] || '');
+              var healed = _healQuickJsSyntax(body, true);
+              if (healed !== body) {
+                args[args.length - 1] = healed;
+                return _OrigFunction.apply(null, args);
+              }
+            }
+            throw err;
+          }
+        }
+        _HealedFunction.prototype = _OrigFunction.prototype;
+        if (typeof Object.setPrototypeOf === 'function') {
+          Object.setPrototypeOf(_HealedFunction, _OrigFunction);
+        }
+        global.Function = _HealedFunction;
+        if (typeof window !== 'undefined') window.Function = _HealedFunction;
+        if (typeof globalThis !== 'undefined') globalThis.Function = _HealedFunction;
+      })();
+
+      function _safeNormalizeDeclarations(source, allScopes) {
         if (!source || (source.indexOf('const') === -1 && source.indexOf('let') === -1)) {
           return source;
         }
         var len = source.length;
-        var out = '';
+        var chunks = [];
+        var lastFlush = 0;
         var inSingle = false, inDouble = false, inTemplate = false;
         var inLineComment = false, inBlockComment = false, inRegex = false;
         var escape = false;
@@ -156,35 +236,30 @@ class ModuleLoaderPreludeScript {
         for (var i = 0; i < len; i++) {
           var ch = source[i];
           var next = (i + 1 < len) ? source[i + 1] : '';
-          if (escape) { escape = false; out += ch; continue; }
+          if (escape) { escape = false; continue; }
           if (ch === '\\\\' && (inSingle || inDouble || inTemplate || inRegex)) {
-            escape = true; out += ch; continue;
+            escape = true; continue;
           }
-          if (inLineComment) {
-            if (ch === '\\n') inLineComment = false;
-            out += ch; continue;
-          }
+          if (inLineComment) { if (ch === '\\n') inLineComment = false; continue; }
           if (inBlockComment) {
-            if (ch === '*' && next === '/') {
-              inBlockComment = false; out += '*/'; i++; continue;
-            }
-            out += ch; continue;
+            if (ch === '*' && next === '/') { inBlockComment = false; i++; }
+            continue;
           }
-          if (inSingle) { if (ch === "'") inSingle = false; out += ch; continue; }
-          if (inDouble) { if (ch === '"') inDouble = false; out += ch; continue; }
-          if (inTemplate) { if (ch === '`') inTemplate = false; out += ch; continue; }
-          if (inRegex) { if (ch === '/') inRegex = false; out += ch; continue; }
-          if (ch === '/' && next === '/') { inLineComment = true; out += '//'; i++; continue; }
-          if (ch === '/' && next === '*') { inBlockComment = true; out += '/*'; i++; continue; }
-          if (ch === "'") { inSingle = true; out += ch; continue; }
-          if (ch === '"') { inDouble = true; out += ch; continue; }
-          if (ch === '`') { inTemplate = true; out += ch; continue; }
+          if (inSingle) { if (ch === "'") inSingle = false; continue; }
+          if (inDouble) { if (ch === '"') inDouble = false; continue; }
+          if (inTemplate) { if (ch === '`') inTemplate = false; continue; }
+          if (inRegex) { if (ch === '/') inRegex = false; continue; }
+          if (ch === '/' && next === '/') { inLineComment = true; i++; continue; }
+          if (ch === '/' && next === '*') { inBlockComment = true; i++; continue; }
+          if (ch === "'") { inSingle = true; continue; }
+          if (ch === '"') { inDouble = true; continue; }
+          if (ch === '`') { inTemplate = true; continue; }
           if (ch === '/') {
-            var prevIdx = out.length - 1;
-            while (prevIdx >= 0 && /\\s/.test(out[prevIdx])) prevIdx--;
-            var prevCh = prevIdx >= 0 ? out[prevIdx] : '';
-            if (prevIdx < 0 || /[=(:,;&|!?+*%\\-~^]/.test(prevCh) || (prevIdx >= 5 && /\\breturn\$/.test(out.slice(0, prevIdx + 1).trim()))) {
-              inRegex = true; out += ch; continue;
+            var prevIdx = i - 1;
+            while (prevIdx >= 0 && /\\s/.test(source[prevIdx])) prevIdx--;
+            var prevCh = prevIdx >= 0 ? source[prevIdx] : '';
+            if (prevIdx < 0 || /[=(:,;&|!?+*%\\-~^]/.test(prevCh) || (prevIdx >= 5 && /\\breturn\$/.test(source.slice(Math.max(0, prevIdx - 12), prevIdx + 1)))) {
+              inRegex = true; continue;
             }
           }
           if (ch === '{') {
@@ -193,29 +268,31 @@ class ModuleLoaderPreludeScript {
             if (braceDepth > 0) braceDepth--;
           }
           var prevChar = (i > 0) ? source[i - 1] : ' ';
-          var isBoundary = !/[a-zA-Z0-9_\\\$]/.test(prevChar);
-          if (isBoundary && braceDepth === 0) {
-            if (source.indexOf('const', i) === i) {
-              var afterConst = source.slice(i + 5);
+          if ((allScopes || braceDepth === 0) && !/[a-zA-Z0-9_\\\$]/.test(prevChar)) {
+            if (ch === 'c' && source.indexOf('const', i) === i) {
+              var afterConst = source.slice(i + 5, i + 40);
               var mConst = afterConst.match(/^(\\s+)([\\\$a-zA-Z{\\[])/);
               if (mConst && !/^\\s+(?:setResult|setPreResult|setHomeResult)\\b/.test(afterConst)) {
-                out += 'var' + mConst[1];
+                chunks.push(source.slice(lastFlush, i), 'var', mConst[1]);
                 i += 5 + mConst[1].length - 1;
+                lastFlush = i + 1;
                 continue;
               }
-            } else if (source.indexOf('let', i) === i) {
-              var afterLet = source.slice(i + 3);
+            } else if (ch === 'l' && source.indexOf('let', i) === i) {
+              var afterLet = source.slice(i + 3, i + 40);
               var mLet = afterLet.match(/^(\\s+)([\\\$a-zA-Z{\\[])/);
               if (mLet && !/^\\s+(?:setResult|setPreResult|setHomeResult)\\b/.test(afterLet)) {
-                out += 'var' + mLet[1];
+                chunks.push(source.slice(lastFlush, i), 'var', mLet[1]);
                 i += 3 + mLet[1].length - 1;
+                lastFlush = i + 1;
                 continue;
               }
             }
           }
-          out += ch;
         }
-        return out;
+        if (lastFlush === 0) return source;
+        chunks.push(source.slice(lastFlush));
+        return chunks.join('');
       }
     ''';
   }

@@ -245,7 +245,7 @@ class AdaptiveScaffold extends StatelessWidget {
     if (isTablet) {
       final useTopNav = useTopBarNavigation || extendBodyBehindTitleBar;
       final tabletTitleBar = appBar ??
-          ((showTitleBar || useTopNav)
+          ((showTitleBar || (useTopNav && showNavigationBar))
               ? DeepCloudTitleBar(
                   onMenuTap: onMenuTap ?? onBrandTap,
                   onBrandTap: onBrandTap,
@@ -320,8 +320,12 @@ class AdaptiveScaffold extends StatelessWidget {
       );
     }
 
-    // 4. PC 桌面端 (Windows / macOS / Linux)：方案 A 启用时使用统一通顶顶栏（彻底消除左侧纯白立柱与搜索截断）
-    final useTopNavDesktop = useTopBarNavigation || extendBodyBehindTitleBar;
+    final isDesktopPlatform = DeviceProfile.isDesktop(context);
+    if (!showTitleBar && !showNavigationBar && appBar == null && !isDesktopPlatform) {
+      return Scaffold(body: body);
+    }
+    final shouldOverlayTitleBar = showTitleBar && extendBodyBehindTitleBar;
+    final useTopNavDesktop = useTopBarNavigation || shouldOverlayTitleBar;
     final effectiveTitleBar = appBar ??
         DeepCloudTitleBar(
           onMenuTap: onMenuTap ?? onBrandTap,
@@ -330,14 +334,14 @@ class AdaptiveScaffold extends StatelessWidget {
           title: title,
           onBackTap: onBackTap,
           showSearch: showSearch,
-          showMenuButton: showMenuButton || useTopNavDesktop,
+          showMenuButton: showMenuButton || (useTopNavDesktop && showNavigationBar),
           searchPlaceholder: searchPlaceholder,
           onSearchTap: onSearchTap,
-          immersiveOverlay: extendBodyBehindTitleBar,
+          immersiveOverlay: shouldOverlayTitleBar,
           isScrolledOverHero: isScrolledOverHero,
-          navItems: useTopNavDesktop ? _toTitleBarNavItems() : const [],
+          navItems: (useTopNavDesktop && showNavigationBar) ? _toTitleBarNavItems() : const [],
           selectedNavIndex: currentIndex,
-          onNavSelected: useTopNavDesktop ? onNavigationChanged : null,
+          onNavSelected: (useTopNavDesktop && showNavigationBar) ? onNavigationChanged : null,
         );
     return Scaffold(
       drawer: drawer,
@@ -349,38 +353,19 @@ class AdaptiveScaffold extends StatelessWidget {
           if (constraints.maxHeight < 60) {
             return SingleChildScrollView(
               physics: const NeverScrollableScrollPhysics(),
-              child: SizedBox(
-                height: 60,
-                child: effectiveTitleBar,
-              ),
+              child: SizedBox(height: 60, child: effectiveTitleBar),
             );
           }
           if (useTopNavDesktop) {
-            if (extendBodyBehindTitleBar) {
-              return Column(
+            if (shouldOverlayTitleBar) {
+              return Stack(
                 children: [
-                  Expanded(
-                    child: Stack(
-                      children: [
-                        Positioned.fill(child: body),
-                        Positioned(
-                          top: 0,
-                          left: 0,
-                          right: 0,
-                          child: effectiveTitleBar,
-                        ),
-                      ],
-                    ),
-                  ),
+                  Positioned.fill(child: body),
+                  Positioned(top: 0, left: 0, right: 0, child: effectiveTitleBar),
                 ],
               );
             }
-            return Column(
-              children: [
-                effectiveTitleBar,
-                Expanded(child: body),
-              ],
-            );
+            return Column(children: [effectiveTitleBar, Expanded(child: body)]);
           }
           return Column(
             children: [

@@ -11,6 +11,7 @@ import 'sync/lan_sync_subpage.dart';
 import 'sync/rule_sources_subpage.dart';
 import 'sync/webdav_subpage.dart';
 import 'sync/agent_bridge_subpage.dart';
+import 'sync/aggregation_settings_section.dart';
 import 'sync/app_info_dialog.dart';
 import 'sync/feedback_dialog.dart';
 import 'rules/hiker_file_export_helper.dart';
@@ -18,6 +19,8 @@ import 'rules/hiker_file_import_helper.dart';
 import '../../core/agent/local_agent_mcp_server.dart';
 import '../../core/device/app_device_info_service.dart';
 import '../../core/util/cache_manager_service.dart';
+import 'downloads_page.dart';
+import 'settings/cache_detail_dialog.dart';
 
 /// 全端协同与数据同步总览 (四行分级导航)
 class SyncPage extends StatefulWidget {
@@ -97,49 +100,12 @@ class _SyncPageState extends State<SyncPage> {
   }
 
   Future<void> _handleClearCache() async {
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (ctx) {
-        final report = _cacheReport;
-        return AlertDialog(
-          title: const Row(
-            children: [
-              Icon(Icons.cleaning_services_rounded, color: Colors.orange),
-              SizedBox(width: 8),
-              Text('清理缓存'),
-            ],
-          ),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text('将安全清理临时数据以释放存储空间：', style: TextStyle(color: Theme.of(ctx).hintColor)),
-              const SizedBox(height: 12),
-              Text('• 图片文件缓存：${report?.formattedImageCache ?? "计算中..."}'),
-              Text('• 规则离线快照：${report?.ruleCacheEntries ?? 0} 条'),
-              Text('• 其它临时分片：${report?.formattedTempFiles ?? "0 B"}'),
-              const SizedBox(height: 12),
-              const Text(
-                '注：用户的订阅规则、收藏、历史足迹和个人配置将完好保留。',
-                style: TextStyle(fontSize: 12, color: Colors.green),
-              ),
-            ],
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(ctx).pop(false),
-              child: const Text('取消'),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.of(ctx).pop(true),
-              child: const Text('立即清理'),
-            ),
-          ],
-        );
-      },
+    final confirmed = await CacheDetailDialog.show(
+      context,
+      report: _cacheReport,
+      onChanged: _refreshCacheReport,
     );
-
-    if (confirmed != true || !mounted) return;
+    if (!confirmed || !mounted) return;
 
     setState(() => _isClearingCache = true);
     final scaffoldMessenger = ScaffoldMessenger.of(context);
@@ -194,6 +160,8 @@ class _SyncPageState extends State<SyncPage> {
         _buildSectionHeader(theme, '界面与浏览偏好', isTv: isTv),
         SizedBox(height: isTv ? 12 : 10),
         _buildHideSearchInputTile(theme, isDark),
+        SizedBox(height: isTv ? 14 : 12),
+        AggregationSettingsSection(isDark: isDark),
         SizedBox(height: isTv ? 24 : 20),
         _buildSectionHeader(theme, '存储与缓存管理', isTv: isTv),
         SizedBox(height: isTv ? 12 : 10),
@@ -202,6 +170,8 @@ class _SyncPageState extends State<SyncPage> {
         _buildHikerExportTile(),
         SizedBox(height: isTv ? 14 : 12),
         _buildCacheTile(theme, isDark),
+        SizedBox(height: isTv ? 14 : 12),
+        _buildDownloadsManagerTile(),
         SizedBox(height: isTv ? 24 : 20),
         _buildSectionHeader(theme, '关于与支持', isTv: isTv),
         SizedBox(height: isTv ? 12 : 10),
@@ -335,19 +305,9 @@ class _SyncPageState extends State<SyncPage> {
     );
   }
 
-  Widget _buildHikerImportTile() => _buildNavTile(
-        context: context, icon: Icons.folder_zip_outlined, iconColor: Colors.green.shade700,
-        title: '小程序包与备份导入', subtitle: '支持墨海云笈 .dcbackup 及原版海阔 .hkzip / .hkpkg / .hiker / .zip / .db 单向导入',
-        badgeText: '离线迁移', badgeColor: Colors.green.shade700,
-        onTap: () => HikerFileImportHelper.pickAndImportFile(context: context, onImported: _refreshState),
-      );
+  Widget _buildHikerImportTile() => _buildNavTile(context: context, icon: Icons.folder_zip_outlined, iconColor: Colors.green.shade700, title: '小程序包与备份导入', subtitle: '支持墨海云笈 .dcbackup 及原版海阔 .hkzip / .hkpkg / .hiker / .zip / .db 单向导入', badgeText: '离线迁移', badgeColor: Colors.green.shade700, onTap: () => HikerFileImportHelper.pickAndImportFile(context: context, onImported: _refreshState));
 
-  Widget _buildHikerExportTile() => _buildNavTile(
-        context: context, icon: Icons.archive_outlined, iconColor: Colors.teal.shade700,
-        title: '墨海云笈全量备份导出', subtitle: '打包规则、历史、收藏与沙箱为专属 .dcbackup，仅支持墨海云笈双端无损互导',
-        badgeText: '导出 .dcbackup', badgeColor: Colors.teal.shade700,
-        onTap: () => HikerFileExportHelper.exportAndSaveBackup(context: context),
-      );
+  Widget _buildHikerExportTile() => _buildNavTile(context: context, icon: Icons.archive_outlined, iconColor: Colors.teal.shade700, title: '墨海云笈全量备份导出', subtitle: '打包规则、历史、收藏与沙箱为专属 .dcbackup，仅支持墨海云笈双端无损互导', badgeText: '导出 .dcbackup', badgeColor: Colors.teal.shade700, onTap: () => HikerFileExportHelper.exportAndSaveBackup(context: context));
 
   Widget _buildCacheTile(ThemeData theme, bool isDark) {
     final isScanning = _isScanningCache;
@@ -355,19 +315,39 @@ class _SyncPageState extends State<SyncPage> {
     final report = _cacheReport;
     final badgeText = isClearing ? '清理中...' : (isScanning ? '扫描中...' : (report?.formattedTotal ?? '0 B'));
     final subtitle = isScanning
-        ? '正在计算图片、页面快照与临时文件体积...'
+        ? '正在计算图片、弹幕、规则与各品类下载占用...'
         : (report == null
-            ? '统计海报图片、规则页面离线快照与临时分片'
-            : '图片 ${report.formattedImageCache} · 快照 ${report.ruleCacheEntries} 条 · 临时分片 ${report.formattedTempFiles}');
+            ? '统计图片、规则快照、弹幕、沙箱缓存与离线媒体大小'
+            : '临时 ${report.formattedTotal} (图片 ${report.formattedImageCache} · 沙箱 ${report.formattedSandboxCache}) · 离线媒体 ${report.downloadTotalCount} 项 (${report.formattedDownloadTotal})');
     return _buildNavTile(
       context: context,
       icon: Icons.cleaning_services_rounded,
       iconColor: Colors.amber.shade700,
-      title: '存储占用与缓存清理',
+      title: '存储占用与分项清理',
       subtitle: subtitle,
       badgeText: badgeText,
       badgeColor: (report != null && report.totalBytes > 0) ? Colors.amber.shade800 : Colors.teal,
       onTap: isClearing ? null : _handleClearCache,
+    );
+  }
+
+  Widget _buildDownloadsManagerTile() {
+    final report = _cacheReport;
+    final badge = report == null || report.downloadTotalCount == 0
+        ? '全部品类'
+        : '${report.downloadTotalCount} 项 · ${report.formattedDownloadTotal}';
+    return _buildNavTile(
+      context: context,
+      icon: Icons.folder_special_rounded,
+      iconColor: Colors.blue.shade700,
+      title: '离线下载与媒体缓存库',
+      subtitle: '统一查找、边下边播与清理已下载的视频、音乐、听书、小说与图片',
+      badgeText: badge,
+      badgeColor: Colors.blue.shade700,
+      onTap: () async {
+        await Navigator.of(context).push(MaterialPageRoute(builder: (_) => const DownloadsPage()));
+        _refreshCacheReport();
+      },
     );
   }
 

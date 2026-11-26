@@ -5,6 +5,7 @@ import '../../../core/engine/episode_cluster.dart';
 import '../../../core/engine/hiker_isolate_runner.dart';
 import '../../../core/engine/hiker_ui_actions.dart';
 import '../../../core/engine/js_engine.dart';
+import '../../../core/player/multi_line_tab_extractor.dart';
 import '../../../core/router/hiker_action.dart';
 import '../../../core/router/hiker_media_router.dart';
 import '../../../domain/models/col_type.dart';
@@ -35,6 +36,9 @@ class DetailRuleLoader {
   List<RuleItem> detailItems = [];
   List<Map<String, String>> episodes = [];
   List<ClusteredEpisode> clusteredEpisodes = [];
+  MultiLineTabPayload? multiLineData;
+  String? _lastDetailCode;
+  String? _lastPreloadedHtml;
   int maxLineCount = 1;
   bool hasAutoPlayedFromHistory = false;
   String? pageTitle;
@@ -193,6 +197,20 @@ class DetailRuleLoader {
 
       final (code, dynamicTitle) = await _resolveDetailCodeAndTitle(engine);
       final items = code.isNotEmpty ? await engine.executeCode(code) : <RuleItem>[];
+      _lastDetailCode = code;
+      _lastPreloadedHtml = engine.preloadedHtml;
+
+      if (!isMounted() || jsEngine != engine) return;
+
+      multiLineData = await MultiLineTabExtractor.extractIfNeeded(
+        rule: rule,
+        targetUrl: cleanTargetUrl,
+        items: items,
+        detailCode: code,
+        pageParams: pageParams,
+        preloadedHtml: engine.preloadedHtml,
+        existingEngine: engine,
+      );
 
       if (!isMounted() || jsEngine != engine) return;
 
@@ -362,12 +380,30 @@ class DetailRuleLoader {
     return '';
   }
 
+  /// 切换聚合开关后若缺少 Tab 缓存快照则按需穿透探测并刷新选集视图
+  Future<void> refreshAfterAggregationToggle() async {
+    if (multiLineData == null && MultiLineTabExtractor.detectTabLineControls(detailItems).hasTabLines) {
+      multiLineData = await MultiLineTabExtractor.extractIfNeeded(
+        rule: rule,
+        targetUrl: cleanTargetUrl,
+        items: detailItems,
+        detailCode: _lastDetailCode,
+        preloadedHtml: _lastPreloadedHtml,
+      );
+    }
+    updateDetailItems(detailItems);
+  }
+
   (List<ClusteredEpisode>, List<Map<String, String>>, int) _buildClusteredEpisodes(
     List<RuleItem> items, {
     bool fallbackDirect = true,
   }) {
-    final enabled = AppSettings.instance.enableMultiLineAggregation;
-    final clustered = EpisodeCluster.aggregateAndCollapseEpisodes(items, enabled: enabled);
+    final enabled = AppSettings.instance.isAggregationEnabledForRule(rule.title);
+    final clustered = EpisodeCluster.aggregateAndCollapseEpisodes(
+      items,
+      enabled: enabled,
+      multiLineData: multiLineData,
+    );
     final eps = <Map<String, String>>[];
     int maxLines = 1;
 
@@ -402,6 +438,11 @@ class DetailRuleLoader {
           'url': rootItem.url!,
         });
       }
+    }
+
+    if (!enabled && maxLines <= 1) {
+      final potential = EpisodeCluster.countPotentialLines(items, multiLineData: multiLineData);
+      if (potential > maxLines) maxLines = potential;
     }
 
     return (clustered, eps, maxLines);

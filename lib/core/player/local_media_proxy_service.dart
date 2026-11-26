@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'hiker_web_proxy_service.dart';
+import 'local_download_live_handler.dart';
 import 'm3u8_cleaner_service.dart';
 
 /// 海阔视界脱机自治本地媒体流防盗链代理服务器
@@ -172,6 +173,7 @@ class LocalMediaProxyService {
   /// 内部请求调度器
   Future<void> _handleRequest(HttpRequest request) async {
     try {
+      if (await LocalDownloadLiveHandler.tryHandle(request, _port)) return;
       final path = request.uri.path;
       if (path.startsWith('/cached-m3u8/')) {
         final key = path.substring('/cached-m3u8/'.length).replaceAll('.m3u8', '');

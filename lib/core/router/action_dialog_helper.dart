@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'package:flutter/material.dart';
 import '../../presentation/components/hiker_image.dart';
 import '../../presentation/components/hiker_select_dialog.dart';
@@ -146,12 +147,52 @@ class ActionDialogHelper {
     BuildContext context, {
     required String title,
     required List<String> options,
+    int? initialSelectedIndex,
   }) async {
     return HikerSelectDialog.show(
       context,
       title: title,
       options: options,
+      initialSelectedIndex: initialSelectedIndex,
     );
+  }
+
+  /// 从 showSelectOptions 的载荷提取显示标题列表
+  static List<String> extractOptionLabels(dynamic rawOptions) {
+    final List<String> labels = [];
+    if (rawOptions is List) {
+      for (final opt in rawOptions) {
+        if (opt is Map) {
+          labels.add(opt['title']?.toString() ?? opt['name']?.toString() ?? opt.toString());
+        } else {
+          labels.add(opt?.toString() ?? '');
+        }
+      }
+    }
+    return labels;
+  }
+
+  /// 构造 showSelectOptions 选中后的 JS 回调执行脚本文本
+  static String buildSelectCallbackScript(
+    String callbackJs,
+    HikerSelectResult selected,
+  ) {
+    final encodedVal = jsonEncode(selected.value)
+        .replaceAll('\u2028', r'\u2028')
+        .replaceAll('\u2029', r'\u2029');
+    return '''(() => {
+      var input = $encodedVal;
+      var MY_INDEX = ${selected.index};
+      try {
+        return (function() {
+          return ($callbackJs);
+        })();
+      } catch (_) {
+        return (function() {
+          $callbackJs
+        })();
+      }
+    })()''';
   }
 
   /// 弹出统一确认提示框

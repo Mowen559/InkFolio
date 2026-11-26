@@ -1,3 +1,4 @@
+import '../../core/player/multi_line_tab_extractor.dart';
 import '../../domain/models/rule.dart';
 import '../../domain/models/rule_item.dart';
 
@@ -26,6 +27,8 @@ class PageFrame {
   final bool isLoading;
   final String? errorMessage;
   final int varRevision;
+  final MultiLineTabPayload? multiLineData;
+  final String? resolvedCode;
 
   const PageFrame({
     required this.sessionId,
@@ -47,6 +50,8 @@ class PageFrame {
     this.isLoading = false,
     this.errorMessage,
     this.varRevision = 0,
+    this.multiLineData,
+    this.resolvedCode,
   });
 
   PageFrame copyWith({
@@ -70,6 +75,8 @@ class PageFrame {
     String? errorMessage,
     bool clearError = false,
     int? varRevision,
+    MultiLineTabPayload? multiLineData,
+    String? resolvedCode,
   }) {
     return PageFrame(
       sessionId: sessionId ?? this.sessionId,
@@ -91,6 +98,8 @@ class PageFrame {
       isLoading: isLoading ?? this.isLoading,
       errorMessage: clearError ? null : (errorMessage ?? this.errorMessage),
       varRevision: varRevision ?? this.varRevision,
+      multiLineData: multiLineData ?? this.multiLineData,
+      resolvedCode: resolvedCode ?? this.resolvedCode,
     );
   }
 }

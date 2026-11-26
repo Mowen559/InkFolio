@@ -1,5 +1,8 @@
+import 'package:dio/dio.dart';
 import '../network/http_client.dart';
 import '../router/hiker_action_parser.dart';
+export 'player_quality_memory.dart';
+export 'player_track_quality_enricher.dart';
 
 /// M3U8 码率与画质分级轨道模型
 class M3u8Track {
@@ -79,6 +82,7 @@ class M3u8QualityService {
         headers: extracted.headers.isNotEmpty ? extracted.headers : null,
         timeoutMs: 6000,
         silent: true,
+        direct: true,
       );
 
       if (content.isEmpty) {
@@ -90,7 +94,7 @@ class M3u8QualityService {
         // 非 M3U 格式，返回单一默认轨道
         return [
           M3u8Track(
-            label: '原画直链',
+            label: inferQualityFromHint(url: cleanUrl) ?? '自动画质',
             url: cleanUrl,
             bandwidth: 0,
             isDefault: true,
@@ -100,13 +104,18 @@ class M3u8QualityService {
 
       final tracks = parseMasterPlaylist(content, cleanUrl);
       if (tracks.isEmpty) {
-        // 单一切片流，无子轨道
+        // 单一切片流：先依据 URL/标签推断，缺失时通过首片 HEAD 估算物理码率映射 4K/1080P/720P/360P
+        var estimatedBw = 0;
+        if (inferQualityFromHint(url: cleanUrl) == null) {
+          estimatedBw = await _estimateSingleVariantBitrate(content, cleanUrl, extracted.headers);
+        }
         return [
           M3u8Track(
-            label: '默认线路',
+            label: inferQualityFromHint(url: cleanUrl, bandwidth: estimatedBw) ?? '自动画质',
             url: cleanUrl,
-            bandwidth: 0,
+            bandwidth: estimatedBw,
             isDefault: true,
+            headers: extracted.headers,
           ),
         ];
       }
@@ -116,6 +125,133 @@ class M3u8QualityService {
       // 容错返回空列表触发备用源
       return [];
     }
+  }
+
+  Future<int> _estimateSingleVariantBitrate(
+    String content,
+    String playlistUrl,
+    Map<String, String> headers,
+  ) async {
+    double? segSeconds;
+    String? firstSegPath;
+    for (final rawLine in content.split(RegExp(r'\r?\n'))) {
+      final line = rawLine.trim();
+      if (line.isEmpty) continue;
+      if (line.startsWith('#EXTINF:')) {
+        final durText = line.substring('#EXTINF:'.length).split(',').first.trim();
+        segSeconds = double.tryParse(durText);
+      } else if (!line.startsWith('#') && segSeconds != null && segSeconds > 0.2) {
+        firstSegPath = line;
+        break;
+      }
+    }
+    if (firstSegPath == null || segSeconds == null || segSeconds <= 0.2) return 0;
+    try {
+      final segUrl = _resolveUrl(playlistUrl, firstSegPath);
+      final resp = await AppHttpClient.instance.directDio.head<void>(
+        segUrl,
+        options: Options(
+          headers: headers.isNotEmpty ? headers : null,
+          sendTimeout: const Duration(milliseconds: 1200),
+          receiveTimeout: const Duration(milliseconds: 1200),
+        ),
+      );
+      final len = int.tryParse(resp.headers.value('content-length') ?? '') ?? 0;
+      if (len <= 0) return 0;
+      return ((len * 8) / segSeconds).round();
+    } catch (_) {
+      return 0;
+    }
+  }
+
+  /// 基于解码像素宽高映射标准画质标签（兼容宽银幕电影纵横比）
+  static String? formatResolutionLabel(int? width, int? height) {
+    final w = width ?? 0;
+    final h = height ?? 0;
+    if (w <= 0 && h <= 0) return null;
+    if (w >= 3200 || h >= 1900) return '4K';
+    if (w >= 2300 || h >= 1300) return '2K';
+    if (w >= 1700 || h >= 950) return '1080P';
+    if (w >= 1150 || h >= 650) return '720P';
+    if (w >= 780 || h >= 440) return '480P';
+    return '360P';
+  }
+
+  static final RegExp _genericRouteLabelRegex = RegExp(
+    r'^(?:默认线路|默认|自动|自动画质|原画直链|原画|备用线路|备用|(?:线路|专线|路线|通道|源)\s*\d*)$',
+    caseSensitive: false,
+  );
+
+  static bool isGenericRouteLabel(String? label) {
+    final clean = sanitizeRouteLabel(label ?? '');
+    return clean.isEmpty || _genericRouteLabelRegex.hasMatch(clean);
+  }
+
+  /// 清理海阔规则线路标题中的装饰 emoji、图标前缀与冗余括号说明
+  static String sanitizeRouteLabel(String raw) {
+    var clean = raw
+        .replaceAll(RegExp(r'<[^>]+>'), '')
+        .replaceAll(RegExp(r'[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\u{2B00}-\u{2BFF}⚡▶▸►●•]+', unicode: true), '')
+        .trim();
+    clean = clean.replaceAll(RegExp(r'\s*[（(][^()（）]*(?:延迟|推荐|秒播|线路|默认)[^()（）]*[）)]\s*$'), '').trim();
+    return clean;
+  }
+
+  /// 从轨道分辨率、标题、URL 或码率推断标准画质（4K / 1080P / 720P / 360P）
+  static String? inferQualityFromHint({
+    String? label,
+    String? url,
+    int bandwidth = 0,
+    String? resolution,
+  }) {
+    if (resolution != null && resolution.contains('x')) {
+      final parts = resolution.toLowerCase().split('x');
+      if (parts.length == 2) {
+        final w = int.tryParse(parts[0].trim());
+        final h = int.tryParse(parts[1].trim());
+        final resLabel = formatResolutionLabel(w, h);
+        if (resLabel != null) return resLabel;
+      }
+    }
+    final combined = '${label ?? ''} ${url ?? ''}'.toLowerCase();
+    if (RegExp(r'(?:4k|2160p|2160|uhd)').hasMatch(combined)) return '4K';
+    if (RegExp(r'(?:2k|1440p|1440)').hasMatch(combined)) return '2K';
+    if (RegExp(r'(?:1080p|1080|蓝光|fhd)').hasMatch(combined)) return '1080P';
+    if (RegExp(r'(?:720p|720|超清)').hasMatch(combined)) return '720P';
+    if (RegExp(r'(?:540p|480p)').hasMatch(combined)) return '480P';
+    if (RegExp(r'(?:360p|360)').hasMatch(combined)) return '360P';
+    if (bandwidth >= 10000000) return '4K';
+    if (bandwidth >= 6500000) return '2K';
+    if (bandwidth >= 2800000) return '1080P';
+    if (bandwidth >= 1200000) return '720P';
+    if (bandwidth >= 650000) return '480P';
+    if (bandwidth > 0) return '360P';
+    return null;
+  }
+
+  /// 计算顶栏与轨道记录展示文本：尽量只保留标准视频画质（4K / 1080P / 720P / 360P），无画质信息时回退净化名称
+  static String resolveDisplayBadgeLabel({
+    String? trackLabel,
+    String? trackUrl,
+    String? trackResolution,
+    int trackBandwidth = 0,
+    int? videoWidth,
+    int? videoHeight,
+  }) {
+    final decoded = formatResolutionLabel(videoWidth, videoHeight);
+    final hinted = inferQualityFromHint(
+      label: trackLabel,
+      url: trackUrl,
+      bandwidth: trackBandwidth,
+      resolution: trackResolution,
+    );
+    final quality = decoded ?? hinted;
+    if (quality != null) return quality;
+    final cleanLabel = sanitizeRouteLabel(trackLabel ?? '');
+    if (cleanLabel.isEmpty || _genericRouteLabelRegex.hasMatch(cleanLabel)) {
+      return '自动画质';
+    }
+    return cleanLabel;
   }
 
   /// 解析 Master M3U8 文本，提取所有画质与带宽
@@ -146,22 +282,13 @@ class M3u8QualityService {
       } else if (!line.startsWith('#') && currentBandwidth != null) {
         // 发现实际子切片 URL
         final resolvedUrl = _resolveUrl(baseUrl, line);
-
-        String label;
         final bw = currentBandwidth;
-        if (bw >= 3800000 || (currentResolution != null && currentResolution.contains('1080'))) {
-          label = '蓝光 1080P';
-        } else if (bw >= 2000000 || (currentResolution != null && currentResolution.contains('720'))) {
-          label = '超清 720P';
-        } else if (bw >= 1000000) {
-          label = '高清 540P';
-        } else {
-          label = '标清';
-        }
-
-        if (currentResolution != null) {
-          label += ' (${currentResolution.split('x').last}P)';
-        }
+        final label = inferQualityFromHint(
+              url: resolvedUrl,
+              bandwidth: bw,
+              resolution: currentResolution,
+            ) ??
+            '360P';
 
         tracks.add(M3u8Track(
           label: label,

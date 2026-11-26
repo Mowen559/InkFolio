@@ -8,6 +8,7 @@ import '../engine/hiker_isolate_runner.dart';
 import '../network/http_client.dart';
 import '../router/hiker_action_parser.dart';
 import 'danmaku/bilibili_danmaku_client.dart';
+import 'danmaku/danmaku_local_cache.dart';
 import 'danmaku/danmaku_match_cache.dart';
 import 'danmaku/danmaku_matcher_utils.dart';
 import 'danmaku_service.dart';
@@ -37,110 +38,163 @@ class DanmakuPluginProvider {
   static final DanmakuPluginProvider instance = DanmakuPluginProvider._();
   DanmakuPluginProvider._();
 
-  /// 执行五级弹幕自动识别与装载管道
+  /// 执行本地 30 分钟缓存优先 + 五级弹幕自动识别与装载管道
   Future<DanmakuMatchResult?> loadDanmaku({
     required String videoUrl,
     required String seriesTitle,
     String episodeTitle = '',
     Map<String, dynamic>? extra,
   }) async {
+    final hintSeries = (extra?['__seriesTitleHint']?.toString() ?? '').trim();
+    final seriesCandidates = <String>[
+      if (hintSeries.isNotEmpty) hintSeries,
+      if (seriesTitle.trim().isNotEmpty && seriesTitle.trim() != hintSeries) seriesTitle.trim(),
+    ];
+    if (seriesCandidates.isEmpty) seriesCandidates.add('');
+
+    // 优先读取本地 30 分钟内已缓存的弹幕正文，命中则直接秒开，绝不重复向网络拉取同一剧集
+    final freshLocal = await DanmakuLocalCache.getFresh(
+      seriesTitle: seriesCandidates.first,
+      altSeriesTitles: seriesCandidates.skip(1).toList(),
+      episodeTitle: episodeTitle,
+      videoUrl: videoUrl,
+    );
+    if (freshLocal != null && freshLocal.items.isNotEmpty) {
+      return DanmakuMatchResult(
+        items: freshLocal.items,
+        sourceLabel: freshLocal.sourceLabel,
+        matchedTitle: freshLocal.matchedTitle,
+      );
+    }
+
+    Future<DanmakuMatchResult> persistAndReturn(DanmakuMatchResult result, {String? matchedSeries}) async {
+      await DanmakuLocalCache.put(
+        seriesTitle: matchedSeries ?? seriesCandidates.first,
+        episodeTitle: episodeTitle,
+        videoUrl: videoUrl,
+        items: result.items,
+        sourceLabel: result.sourceLabel,
+        matchedTitle: result.matchedTitle,
+      );
+      return result;
+    }
+
     // Stage 0a: 直链参数或 extra 显式自带弹幕
     final directResult = await _tryExtractDirectDanmaku(videoUrl: videoUrl, extra: extra);
-    if (directResult != null && directResult.items.isNotEmpty) return directResult;
+    if (directResult != null && directResult.items.isNotEmpty) {
+      return persistAndReturn(directResult);
+    }
 
     // Stage 0b: 本地物理视频同目录同名 `.xml` 伴生弹幕
     final localXml = await DanmakuMatchCache.tryLoadLocalSiblingXml(videoUrl);
     if (localXml != null && localXml.items.isNotEmpty) {
-      return DanmakuMatchResult(
+      return persistAndReturn(DanmakuMatchResult(
         items: localXml.items,
         sourceLabel: '本地伴生弹幕',
         matchedTitle: localXml.fileName,
-      );
+      ));
     }
 
     // Stage 1: 本地记忆缓存命中
-    final cached = await DanmakuMatchCache.get(
-      seriesTitle: seriesTitle,
-      episodeTitle: episodeTitle,
-      videoUrl: videoUrl,
-    );
-    if (cached != null) {
-      final cachedItems = cached.source == 'bilibili'
-          ? await BilibiliDanmakuClient.instance.fetchCommentsByCid(cached.episodeId)
-          : await DanmakuService.instance.fetchCommentsByEpisodeId(cached.episodeId);
-      if (cachedItems.isNotEmpty) {
-        return DanmakuMatchResult(
-          items: cachedItems,
-          sourceLabel: cached.source == 'bilibili' ? 'B站记忆弹幕' : '弹弹play记忆',
-          matchedTitle: '${cached.animeTitle} ${cached.episodeTitle}'.trim(),
-        );
+    for (final s in seriesCandidates) {
+      final cached = await DanmakuMatchCache.get(
+        seriesTitle: s,
+        episodeTitle: episodeTitle,
+        videoUrl: videoUrl,
+      );
+      if (cached != null) {
+        final cachedItems = cached.source == 'bilibili'
+            ? await BilibiliDanmakuClient.instance.fetchCommentsByCid(cached.episodeId)
+            : await DanmakuService.instance.fetchCommentsByEpisodeId(cached.episodeId);
+        if (cachedItems.isNotEmpty) {
+          return persistAndReturn(
+            DanmakuMatchResult(
+              items: cachedItems,
+              sourceLabel: cached.source == 'bilibili' ? 'B站记忆弹幕' : '弹弹play记忆',
+              matchedTitle: '${cached.animeTitle} ${cached.episodeTitle}'.trim(),
+            ),
+            matchedSeries: s,
+          );
+        }
       }
     }
 
     // Stage 2: 本地已安装海阔弹幕插件规则 (如《dm盒子》)
     final pluginResult = await _tryMatchFromLocalPlugin(
       videoUrl: videoUrl,
-      seriesTitle: seriesTitle,
+      seriesTitle: seriesCandidates.first,
       episodeTitle: episodeTitle,
     );
-    if (pluginResult != null && pluginResult.items.isNotEmpty) return pluginResult;
+    if (pluginResult != null && pluginResult.items.isNotEmpty) {
+      return persistAndReturn(pluginResult);
+    }
 
     // Stage 3a: 本地物理视频 16MB MD5 特征库精准匹配
     if (DanmakuMatcherUtils.isLocalFilePath(videoUrl)) {
       final hashInfo = await DanmakuMatcherUtils.computeLocalFile16MbMd5(videoUrl);
       if (hashInfo != null) {
         final hashCandidate = await DanmakuService.instance.matchByFileHash(
-          fileName: '$seriesTitle $episodeTitle'.trim(),
+          fileName: '${seriesCandidates.first} $episodeTitle'.trim(),
           fileHash: hashInfo.fileHash,
           fileSize: hashInfo.fileSize,
-          expectedSeriesTitle: DanmakuMatcherUtils.cleanSearchTitle(seriesTitle),
+          expectedSeriesTitle: DanmakuMatcherUtils.cleanSearchTitle(seriesCandidates.first),
         );
         if (hashCandidate != null) {
           final hashItems = await DanmakuService.instance.fetchCommentsByEpisodeId(hashCandidate.episodeId);
           if (hashItems.isNotEmpty) {
-            await _saveCache(seriesTitle, episodeTitle, videoUrl, hashCandidate);
-            return DanmakuMatchResult(
+            await _saveCache(seriesCandidates.first, episodeTitle, videoUrl, hashCandidate);
+            return persistAndReturn(DanmakuMatchResult(
               items: hashItems,
               sourceLabel: hashCandidate.sourceLabel,
               matchedTitle: '${hashCandidate.animeTitle} ${hashCandidate.episodeTitle}'.trim(),
-            );
+            ));
           }
         }
       }
     }
 
     // Stage 3b: 弹弹play Weeblify 镜像 / 官方双擎多候选剧名+集数搜索
-    final ddpMatched = await DanmakuService.instance.fetchDanmakuWithInfo(
-      seriesTitle: seriesTitle,
-      episodeTitle: episodeTitle,
-    );
-    if (ddpMatched != null && ddpMatched.items.isNotEmpty) {
-      await _saveCache(seriesTitle, episodeTitle, videoUrl, ddpMatched.candidate);
-      return DanmakuMatchResult(
-        items: ddpMatched.items,
-        sourceLabel: ddpMatched.candidate.sourceLabel,
-        matchedTitle: '${ddpMatched.candidate.animeTitle} ${ddpMatched.candidate.episodeTitle}'.trim(),
+    for (final s in seriesCandidates) {
+      final ddpMatched = await DanmakuService.instance.fetchDanmakuWithInfo(
+        seriesTitle: s,
+        episodeTitle: episodeTitle,
       );
+      if (ddpMatched != null && ddpMatched.items.isNotEmpty) {
+        await _saveCache(s, episodeTitle, videoUrl, ddpMatched.candidate);
+        return persistAndReturn(
+          DanmakuMatchResult(
+            items: ddpMatched.items,
+            sourceLabel: ddpMatched.candidate.sourceLabel,
+            matchedTitle: '${ddpMatched.candidate.animeTitle} ${ddpMatched.candidate.episodeTitle}'.trim(),
+          ),
+          matchedSeries: s,
+        );
+      }
     }
 
     // Stage 4: B站公开 WBI 零配置兜底匹配
-    final biliMatched = await BilibiliDanmakuClient.instance.autoMatch(
-      seriesTitle: seriesTitle,
-      episodeTitle: episodeTitle,
-    );
-    if (biliMatched != null && biliMatched.items.isNotEmpty) {
-      await _saveCache(seriesTitle, episodeTitle, videoUrl, biliMatched.candidate);
-      return DanmakuMatchResult(
-        items: biliMatched.items,
-        sourceLabel: biliMatched.candidate.sourceLabel,
-        matchedTitle: '${biliMatched.candidate.animeTitle} ${biliMatched.candidate.episodeTitle}'.trim(),
+    for (final s in seriesCandidates) {
+      final biliMatched = await BilibiliDanmakuClient.instance.autoMatch(
+        seriesTitle: s,
+        episodeTitle: episodeTitle,
       );
+      if (biliMatched != null && biliMatched.items.isNotEmpty) {
+        await _saveCache(s, episodeTitle, videoUrl, biliMatched.candidate);
+        return persistAndReturn(
+          DanmakuMatchResult(
+            items: biliMatched.items,
+            sourceLabel: biliMatched.candidate.sourceLabel,
+            matchedTitle: '${biliMatched.candidate.animeTitle} ${biliMatched.candidate.episodeTitle}'.trim(),
+          ),
+          matchedSeries: s,
+        );
+      }
     }
 
     return null;
   }
 
-  /// 加载用户在手动搜索面板中指定的弹幕候选，并写入记忆缓存
+  /// 加载用户在手动搜索面板中指定的弹幕候选，并写入记忆与本地 30 分钟弹幕缓存
   Future<DanmakuMatchResult?> loadFromCandidate({
     required DanmakuEpisodeCandidate candidate,
     required String seriesTitle,
@@ -152,11 +206,20 @@ class DanmakuPluginProvider {
         : await DanmakuService.instance.fetchCommentsByEpisodeId(candidate.episodeId);
     if (items.isEmpty) return null;
     await _saveCache(seriesTitle, episodeTitle, videoUrl, candidate);
-    return DanmakuMatchResult(
+    final res = DanmakuMatchResult(
       items: items,
       sourceLabel: candidate.sourceLabel,
       matchedTitle: '${candidate.animeTitle} ${candidate.episodeTitle}'.trim(),
     );
+    await DanmakuLocalCache.put(
+      seriesTitle: seriesTitle,
+      episodeTitle: episodeTitle,
+      videoUrl: videoUrl,
+      items: items,
+      sourceLabel: res.sourceLabel,
+      matchedTitle: res.matchedTitle,
+    );
+    return res;
   }
 
   /// 手动导入本地 XML/JSON 弹幕文件

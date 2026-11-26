@@ -22,9 +22,7 @@ class PlayerStateViews {
   }) {
     final cleanTitle = HikerRichText.getPlainText(title).trim();
     final primary = Theme.of(context).colorScheme.primary;
-    final stageHint = isResolvingSource
-        ? '正在解析媒体直链与线路凭据...'
-        : (isBufferingFirstFrame ? '正在缓冲视频首帧画面，即将起播...' : '正在建立流媒体直连播放通道...');
+    final stageHint = isBufferingFirstFrame ? '正在缓冲...' : '正在加载...';
     return Container(
       color: Colors.black,
       alignment: Alignment.center,
@@ -107,7 +105,7 @@ class PlayerStateViews {
     );
   }
 
-  /// 3. 播放受阻/异常重试面板
+  /// 3. 播放失败极简重试提示层（去冗杂说明，单行操作不遮挡上下导航/控制条）
   static Widget buildPlaybackErrorCard({
     required BuildContext context,
     required String errorMessage,
@@ -121,86 +119,75 @@ class PlayerStateViews {
     required VoidCallback onBack,
     bool compact = false,
   }) {
+    final btnStyle = OutlinedButton.styleFrom(
+      foregroundColor: Colors.white,
+      side: const BorderSide(color: Colors.white30),
+      visualDensity: VisualDensity.compact,
+      padding: EdgeInsets.symmetric(horizontal: compact ? 12 : 14, vertical: compact ? 6 : 8),
+    );
     return Center(
       child: Container(
-        constraints: BoxConstraints(
-          maxWidth: 360,
-          maxHeight: compact ? 196 : double.infinity,
-        ),
-        margin: EdgeInsets.symmetric(horizontal: compact ? 16 : 24),
-        padding: EdgeInsets.all(compact ? 12 : 20),
+        constraints: BoxConstraints(maxWidth: compact ? 280 : 320),
+        margin: const EdgeInsets.symmetric(horizontal: 16),
+        padding: EdgeInsets.symmetric(horizontal: compact ? 16 : 22, vertical: compact ? 14 : 18),
         decoration: BoxDecoration(
-          color: Colors.black.withOpacity(0.85),
-          borderRadius: BorderRadius.circular(16),
-          border: Border.all(color: Colors.white24),
+          color: Colors.black.withOpacity(0.78),
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(color: Colors.white12),
         ),
-        child: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(
-                Icons.error_outline_rounded,
-                color: Colors.orangeAccent,
-                size: compact ? 26 : 36,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              Icons.error_outline_rounded,
+              color: Colors.white70,
+              size: compact ? 24 : 30,
+            ),
+            SizedBox(height: compact ? 6 : 8),
+            Text(
+              '播放失败',
+              style: TextStyle(
+                color: Colors.white,
+                fontSize: compact ? 14 : 15,
+                fontWeight: FontWeight.w600,
               ),
-              SizedBox(height: compact ? 6 : 10),
-              Text(
-                '视频加载受阻',
-                style: TextStyle(
-                  color: Colors.white,
-                  fontSize: compact ? 14 : 16,
-                  fontWeight: FontWeight.bold,
+            ),
+            SizedBox(height: compact ? 10 : 12),
+            Wrap(
+              spacing: 8,
+              runSpacing: 6,
+              alignment: WrapAlignment.center,
+              children: [
+                FilledButton.icon(
+                  style: FilledButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                    padding: EdgeInsets.symmetric(horizontal: compact ? 14 : 16, vertical: compact ? 6 : 8),
+                  ),
+                  onPressed: onRetry,
+                  icon: const Icon(Icons.refresh_rounded, size: 15),
+                  label: const Text('重试', style: TextStyle(fontSize: 12.5)),
                 ),
-              ),
-              SizedBox(height: compact ? 4 : 6),
-              Text(
-                errorMessage,
-                style: TextStyle(color: Colors.white70, fontSize: compact ? 11 : 12),
-                maxLines: compact ? 2 : 3,
-                overflow: TextOverflow.ellipsis,
-                textAlign: TextAlign.center,
-              ),
-              SizedBox(height: compact ? 8 : 14),
-              Wrap(
-                spacing: 8,
-                runSpacing: 6,
-                alignment: WrapAlignment.center,
-                children: [
-                  FilledButton.icon(
-                    onPressed: onRetry,
-                    icon: const Icon(Icons.refresh, size: 16),
-                    label: const Text('重试加载'),
+                if (hasAlternativeTracks)
+                  OutlinedButton(
+                    style: btnStyle,
+                    onPressed: onSwitchTrack,
+                    child: const Text('换线路', style: TextStyle(fontSize: 12.5)),
+                  )
+                else if (hasNextEpisode)
+                  OutlinedButton(
+                    style: btnStyle,
+                    onPressed: onNextEpisode,
+                    child: const Text('下一集', style: TextStyle(fontSize: 12.5)),
                   ),
-                  if (hasAlternativeTracks)
-                    OutlinedButton.icon(
-                      style: OutlinedButton.styleFrom(foregroundColor: Colors.white),
-                      onPressed: onSwitchTrack,
-                      icon: const Icon(Icons.shuffle, size: 16),
-                      label: const Text('换线路'),
-                    ),
-                  if (hasEpisodes)
-                    OutlinedButton.icon(
-                      style: OutlinedButton.styleFrom(foregroundColor: Colors.white),
-                      onPressed: onOpenEpisodeDrawer,
-                      icon: const Icon(Icons.format_list_bulleted, size: 16),
-                      label: const Text('选集'),
-                    ),
-                  if (hasNextEpisode)
-                    OutlinedButton.icon(
-                      style: OutlinedButton.styleFrom(foregroundColor: Colors.white),
-                      onPressed: onNextEpisode,
-                      icon: const Icon(Icons.skip_next, size: 16),
-                      label: const Text('下一集'),
-                    ),
-                  TextButton(
-                    style: TextButton.styleFrom(foregroundColor: Colors.white70),
-                    onPressed: onBack,
-                    child: const Text('返回'),
+                if (!compact && !hasAlternativeTracks && !hasNextEpisode && hasEpisodes)
+                  OutlinedButton(
+                    style: btnStyle,
+                    onPressed: onOpenEpisodeDrawer,
+                    child: const Text('选集', style: TextStyle(fontSize: 12.5)),
                   ),
-                ],
-              ),
-            ],
-          ),
+              ],
+            ),
+          ],
         ),
       ),
     );

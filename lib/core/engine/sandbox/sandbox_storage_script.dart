@@ -13,6 +13,7 @@ class SandboxStorageScript {
       }
       global.toast = toast;
       global.log = log;
+      global.__nativeLog = log;
 
       function normalizeStorage0Value(value, fallback) {
         if (value === null || value === undefined) return fallback;
@@ -56,7 +57,7 @@ class SandboxStorageScript {
             typeof global.readFile === 'function') {
           try {
             var diskContent = sendMessage('__native_readFile', key.trim());
-            if (typeof diskContent === 'string' && diskContent.length > 0 && diskContent.indexOf('[object Object]') === -1) {
+            if (typeof diskContent === 'string' && diskContent.length > 0 && diskContent.trim() !== '[object Object]') {
               return normalizeStorage0Value(diskContent, defaultVal);
             }
           } catch (_) {}
@@ -139,7 +140,7 @@ class SandboxStorageScript {
 
         try {
           var diskVal = sendMessage('__native_readFile', pathStr);
-          if (typeof diskVal === 'string' && diskVal.length > 0 && diskVal.indexOf('[object Object]') === -1) {
+          if (typeof diskVal === 'string' && diskVal.length > 0 && diskVal.trim() !== '[object Object]') {
             return diskVal;
           }
         } catch (_) {}
@@ -155,7 +156,7 @@ class SandboxStorageScript {
           try { return JSON.stringify(rawVal); } catch (_) { return ''; }
         }
         var strVal = String(rawVal);
-        return strVal.indexOf('[object Object]') !== -1 ? '' : strVal;
+        return strVal.trim() === '[object Object]' ? '' : strVal;
       };
       global.fileToString = global.readFile;
 
@@ -192,7 +193,7 @@ class SandboxStorageScript {
             ? global.__varCache[fullKey]
             : (global.__varCache.hasOwnProperty(pathStr) ? global.__varCache[pathStr] : undefined);
           if (val !== undefined && val !== null && val !== '') {
-            if (typeof val === 'string' && val.indexOf('[object Object]') !== -1) return false;
+            if (typeof val === 'string' && val.trim() === '[object Object]') return false;
             return true;
           }
         }

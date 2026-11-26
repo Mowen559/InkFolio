@@ -238,49 +238,60 @@ class DetailHeroHeader extends StatelessWidget {
               ],
             ),
             const SizedBox(height: 6),
-            Row(
-              children: [
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                  decoration: BoxDecoration(
-                    color: theme.colorScheme.primaryContainer,
-                    borderRadius: BorderRadius.circular(6),
+            SizedBox(
+              width: double.infinity,
+              child: Wrap(
+                alignment: WrapAlignment.spaceBetween,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                spacing: 6,
+                runSpacing: 6,
+                children: [
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                    decoration: BoxDecoration(
+                      color: theme.colorScheme.primaryContainer,
+                      borderRadius: BorderRadius.circular(6),
+                    ),
+                    child: Text(rule.title, style: TextStyle(fontSize: 11, color: theme.colorScheme.primary)),
                   ),
-                  child: Text(rule.title, style: TextStyle(fontSize: 11, color: theme.colorScheme.primary)),
-                ),
-                const Spacer(),
-                if (onOpenDownloads != null)
-                  IconButton(
-                    icon: const Icon(Icons.download_for_offline_outlined, size: 20),
-                    tooltip: '离线管理',
-                    visualDensity: VisualDensity.compact,
-                    onPressed: onOpenDownloads,
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (onOpenDownloads != null)
+                        IconButton(
+                          icon: const Icon(Icons.download_for_offline_outlined, size: 20),
+                          tooltip: '离线管理',
+                          visualDensity: VisualDensity.compact,
+                          onPressed: onOpenDownloads,
+                        ),
+                      if (onOpenCaptcha != null)
+                        IconButton(
+                          icon: const Icon(Icons.security_outlined, size: 20),
+                          tooltip: '网页过盾验证',
+                          visualDensity: VisualDensity.compact,
+                          onPressed: onOpenCaptcha,
+                        ),
+                      if (onRefresh != null)
+                        IconButton(
+                          icon: const Icon(Icons.refresh_rounded, size: 20),
+                          tooltip: '刷新',
+                          visualDensity: VisualDensity.compact,
+                          onPressed: onRefresh,
+                        ),
+                      const SizedBox(width: 4),
+                      FilledButton.tonalIcon(
+                        style: FilledButton.styleFrom(
+                          visualDensity: VisualDensity.compact,
+                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                        ),
+                        icon: Icon(isFavorite ? Icons.favorite : Icons.favorite_border, size: 17, color: isFavorite ? Colors.red : null),
+                        label: Text(isFavorite ? '已收藏' : '收藏', style: const TextStyle(fontSize: 12.5)),
+                        onPressed: onToggleFavorite,
+                      ),
+                    ],
                   ),
-                if (onOpenCaptcha != null)
-                  IconButton(
-                    icon: const Icon(Icons.security_outlined, size: 20),
-                    tooltip: '网页过盾验证',
-                    visualDensity: VisualDensity.compact,
-                    onPressed: onOpenCaptcha,
-                  ),
-                if (onRefresh != null)
-                  IconButton(
-                    icon: const Icon(Icons.refresh_rounded, size: 20),
-                    tooltip: '刷新',
-                    visualDensity: VisualDensity.compact,
-                    onPressed: onRefresh,
-                  ),
-                const SizedBox(width: 4),
-                FilledButton.tonalIcon(
-                  style: FilledButton.styleFrom(
-                    visualDensity: VisualDensity.compact,
-                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                  ),
-                  icon: Icon(isFavorite ? Icons.favorite : Icons.favorite_border, size: 17, color: isFavorite ? Colors.red : null),
-                  label: Text(isFavorite ? '已收藏' : '收藏', style: const TextStyle(fontSize: 12.5)),
-                  onPressed: onToggleFavorite,
-                ),
-              ],
+                ],
+              ),
             ),
             if (hasDesc && showDesc) ...[
               const SizedBox(height: 8),

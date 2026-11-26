@@ -20,19 +20,67 @@ class DownloadAndSearchDao {
     double progress,
     String status, {
     String? localPath,
+    int? totalBytes,
+    String? errorMessage,
   }) async {
     final db = await _getDb();
     final values = <String, dynamic>{
       'progress': progress,
       'status': status,
       if (localPath != null) 'local_path': localPath,
+      if (totalBytes != null) 'total_bytes': totalBytes,
+      if (errorMessage != null) 'error_message': errorMessage,
     };
     await db.update('hk_downloads', values, where: 'id = ?', whereArgs: [id]);
   }
 
-  Future<void> updateDownloadStatus(String id, String status) async {
+  Future<void> updateDownloadStatus(
+    String id,
+    String status, {
+    String? errorMessage,
+  }) async {
     final db = await _getDb();
-    await db.update('hk_downloads', {'status': status}, where: 'id = ?', whereArgs: [id]);
+    await db.update(
+      'hk_downloads',
+      {
+        'status': status,
+        if (errorMessage != null) 'error_message': errorMessage,
+      },
+      where: 'id = ?',
+      whereArgs: [id],
+    );
+  }
+
+  Future<void> updateDownloadMetadata(
+    String id, {
+    String? mediaType,
+    int? totalBytes,
+    String? headersJson,
+    String? metaJson,
+    String? errorMessage,
+    String? videoUrl,
+  }) async {
+    final db = await _getDb();
+    final values = <String, dynamic>{
+      if (mediaType != null) 'media_type': mediaType,
+      if (totalBytes != null) 'total_bytes': totalBytes,
+      if (headersJson != null) 'headers_json': headersJson,
+      if (metaJson != null) 'meta_json': metaJson,
+      if (errorMessage != null) 'error_message': errorMessage,
+      if (videoUrl != null) 'video_url': videoUrl,
+    };
+    if (values.isEmpty) return;
+    await db.update('hk_downloads', values, where: 'id = ?', whereArgs: [id]);
+  }
+
+  Future<int> recoverStaleDownloadingTasks() async {
+    final db = await _getDb();
+    return await db.update(
+      'hk_downloads',
+      {'status': 'paused', 'error_message': ''},
+      where: 'status IN (?, ?)',
+      whereArgs: ['downloading', 'pending'],
+    );
   }
 
   Future<List<Map<String, dynamic>>> getAllDownloads() async {
@@ -62,6 +110,23 @@ class DownloadAndSearchDao {
   Future<void> deleteDownload(String id) async {
     final db = await _getDb();
     await db.delete('hk_downloads', where: 'id = ?', whereArgs: [id]);
+  }
+
+  Future<void> deleteDownloadsByMediaType(String mediaType, {String? status}) async {
+    final db = await _getDb();
+    if (status != null && status.isNotEmpty) {
+      await db.delete(
+        'hk_downloads',
+        where: 'media_type = ? AND status = ?',
+        whereArgs: [mediaType, status],
+      );
+    } else {
+      await db.delete(
+        'hk_downloads',
+        where: 'media_type = ?',
+        whereArgs: [mediaType],
+      );
+    }
   }
 
   Future<void> clearCompletedDownloads() async {

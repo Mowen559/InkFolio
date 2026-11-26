@@ -2,6 +2,8 @@ import 'dart:convert';
 import '../../domain/models/rule_item.dart';
 import '../../domain/models/col_type.dart';
 import '../engine/series_analyzer.dart';
+import 'line_aggregator_helpers.dart';
+import 'multi_line_tab_extractor.dart';
 
 /// 单个选集线路来源实体
 class AggregatedLineSource {
@@ -77,7 +79,7 @@ class MultiLineAggregator {
   );
 
   static final RegExp _controlButtonRegex = RegExp(
-    r'^(?:上一页|下一页|点击加载|下拉刷新|加载更多|选集排序|正序|倒序|升序|降序|逆序|反序|排序|换源|切源|切换线路|线路切换|刷新|重置|清空)$',
+    r'^(?:上一页|下一页|点击加载|下拉刷新|加载更多|选集排序|选集正序|选集倒序|线路正序|线路倒序|正序|倒序|升序|降序|逆序|反序|排序|换源|切源|切换线路|线路切换|刷新|重置|清空)$',
     caseSensitive: false,
   );
 
@@ -87,48 +89,10 @@ class MultiLineAggregator {
   );
 
   /// 清洗标题 HTML 与杂质
-  static String stripDecorations(String raw) {
-    if (raw.isEmpty) return '';
-    return raw
-        .replaceAll(RegExp(r'<[^>]*>'), '')
-        .replaceAll(RegExp(r'^[“”‘’"\s]+|[“”‘’"\s]+$'), '')
-        .replaceAll(
-          RegExp(
-            r'[\u{1F300}-\u{1F9FF}\u{2600}-\u{27BF}\u{2B00}-\u{2BFF}\s↑↓⇅▲▼◀▶→←【】\[\]()（）·•|/\\_-]+',
-            unicode: true,
-          ),
-          '',
-        )
-        .trim();
-  }
+  static String stripDecorations(String raw) => LineAggregatorHelpers.stripDecorations(raw);
 
   /// 中文数字转换 (如 第一百二十集 -> 120)
-  static int? parseChineseNumber(String str) {
-    if (str.isEmpty) return null;
-    final digits = {'零': 0, '〇': 0, '一': 1, '二': 2, '两': 2, '三': 3, '四': 4, '五': 5, '六': 6, '七': 7, '八': 8, '九': 9};
-    final units = {'十': 10, '拾': 10, '百': 100, '佰': 100, '千': 1000, '仟': 1000, '万': 10000};
-    final pureChn = str.replaceAll(RegExp(r'[^\u4e00-\u9fa5]'), '');
-    if (pureChn.isEmpty) return null;
-
-    int total = 0, current = 0;
-    bool valid = false;
-
-    for (int i = 0; i < pureChn.length; i++) {
-      final c = pureChn[i];
-      if (digits.containsKey(c)) {
-        current = digits[c]!;
-        valid = true;
-      } else if (units.containsKey(c)) {
-        final u = units[c]!;
-        if (current == 0 && u == 10) current = 1;
-        total += current * u;
-        current = 0;
-        valid = true;
-      }
-    }
-    total += current;
-    return valid ? total : null;
-  }
+  static int? parseChineseNumber(String str) => LineAggregatorHelpers.parseChineseNumber(str);
 
   /// 判定条目是否为合法的播放选集
   static bool isPlayableEpisode(RuleItem item) {
@@ -142,8 +106,28 @@ class MultiLineAggregator {
     if (col == ArticleColType.input || col == ArticleColType.blankBlock) return false;
 
     final stripped = stripDecorations(title);
-    if (_controlButtonRegex.hasMatch(stripped) || _controlButtonRegex.hasMatch(title)) {
+    if (_controlButtonRegex.hasMatch(stripped) ||
+        _controlButtonRegex.hasMatch(title) ||
+        LineAggregatorHelpers.isOrderOrPageControlTitle(item.title, _controlButtonRegex) ||
+        LineAggregatorHelpers.isRefreshUiLazyUrl(url)) {
       return false;
+    }
+
+    // 排除动态换线 Tab 按钮（scroll_button 线路标签、或带高亮圆点/线路语义但非纯集数编号的按钮）
+    if (col == ArticleColType.scrollButton || col == ArticleColType.flexButton) {
+      final isExplicitEpNum = RegExp(
+        r'^(?:第)?\s*\d+\s*(?:集|话|期|回|章|段|节|首)?$|^(?:EP|E|P)\s*\d+$|^\d+(?:[-_\s]+(?:4K|2160P|1080P|720P|HD|BD))$',
+        caseSensitive: false,
+      ).hasMatch(stripped);
+      if (RegExp(r'^[•·●○▸▶✓✔]').hasMatch(title.trim()) && !isExplicitEpNum) {
+        return false;
+      }
+      if (col == ArticleColType.scrollButton && !isExplicitEpNum) {
+        if (_lineSemanticRegex.hasMatch(stripped) ||
+            !RegExp(r'\d+|正片|预告|全集|第.+[集话期]|[上下中]集|[上下]篇', caseSensitive: false).hasMatch(stripped)) {
+          return false;
+        }
+      }
     }
 
     // 1. 动态嗅探或媒体流
@@ -235,7 +219,7 @@ class MultiLineAggregator {
     if (rawTitle.isEmpty) {
       return (key: '${fallbackIndex + 1}', displayTitle: '第 ${fallbackIndex + 1} 集', sortOrder: fallbackIndex + 1);
     }
-    final clean = stripDecorations(rawTitle);
+    final clean = stripDecorations(LineAggregatorHelpers.stripTrailingQualitySuffix(rawTitle));
 
     // 1. 电影与画质单集特征自适应归一化 (防止 1080P 被误判为第 1080 集)
     if ((totalInSection <= 2 || fallbackIndex == 0) && _movieFeatureRegex.hasMatch(clean)) {
@@ -279,25 +263,28 @@ class MultiLineAggregator {
   }
 
   /// 线路加权评分
-  static int calculateLineScore(String lineTitle, [int index = 0]) {
-    if (lineTitle.isEmpty) return 100 - index * 2;
-    int score = 100;
-    final t = lineTitle.toLowerCase();
-    if (t.contains('原画') || t.contains('4k') || t.contains('2160p')) score += 50;
-    if (t.contains('1080p') || t.contains('蓝光')) score += 40;
-    if (t.contains('官源') || t.contains('腾讯') || t.contains('爱奇艺') || t.contains('优酷') || t.contains('b站')) score += 35;
-    if (t.contains('秒播') || t.contains('极速') || t.contains('专线') || t.contains('推荐')) score += 25;
-    if (t.contains('阿里') || t.contains('夸克') || t.contains('百度') || t.contains('115')) score += 30;
-    if (t.contains('备用') || t.contains('备线')) score -= 15;
-    if (t.contains('卡顿') || t.contains('慢速') || t.contains('广告')) score -= 40;
-    return score - index * 2;
-  }
+  static int calculateLineScore(String lineTitle, [int index = 0]) =>
+      LineAggregatorHelpers.calculateLineScore(lineTitle, index);
+
+  /// 探测页面实际存在的可聚合线路数（即使聚合模式关闭也返回真实潜在数量）
+  static int countPotentialLines(List<RuleItem> items, {MultiLineTabPayload? multiLineData}) =>
+      LineAggregatorHelpers.countPotentialLines(
+        items,
+        isPlayableEpisode: isPlayableEpisode,
+        isUniversalLineHeader: isUniversalLineHeader,
+        extractEpisodeKey: (it, idx) => extractUniversalEpisodeKey(it.title, idx).key,
+        multiLineData: multiLineData,
+      );
 
   /// 多线路聚合并收敛为唯一单线路选集
   static List<FusedEpisodeItem> aggregateAndCollapseEpisodes(
     List<RuleItem> items, {
     bool enabled = true,
+    MultiLineTabPayload? multiLineData,
   }) {
+    if (enabled && multiLineData != null && multiLineData.isValid) {
+      return MultiLineTabExtractor.aggregateTabLinesWithPayload(multiLineData, rawItems: items);
+    }
     if (items.isEmpty) return [];
 
     // 若用户未启用聚合 (可选项)，直接提取当前有效选集独立展示，杜绝强行合并导致参差不齐
@@ -432,13 +419,15 @@ class MultiLineAggregator {
     for (final key in sortedKeys) {
       final entry = episodeMap[key]!;
 
-      // 尊重首个出现的线路作为主选源 (primary)
-      final primary = entry.candidates.first;
+      // 对齐 Electron：按质量评分降序挑选最优主选源，备线依次保留供并发赛马与失败变轨
+      final rankedCandidates = List.of(entry.candidates)
+        ..sort((a, b) => b.score.compareTo(a.score));
+      final primary = rankedCandidates.first;
       final sources = <AggregatedLineSource>[];
       final backupSources = <RuleItem>[];
 
-      for (int i = 0; i < entry.candidates.length; i++) {
-        final c = entry.candidates[i];
+      for (int i = 0; i < rankedCandidates.length; i++) {
+        final c = rankedCandidates[i];
         final u = (c.item.url ?? '').trim();
         sources.add(AggregatedLineSource(name: c.lineTitle, url: u, rawItem: c.item));
         if (i > 0) backupSources.add(c.item);
@@ -483,9 +472,10 @@ class MultiLineAggregator {
       if (it.colType == ArticleColType.flexButton || it.colType == ArticleColType.scrollButton) {
         continue;
       }
-      if (isUniversalLineHeader(it, i, allItems)) continue;
-      final t = stripDecorations(it.title);
-      if (_controlButtonRegex.hasMatch(t)) continue;
+      if (isUniversalLineHeader(it, i, allItems) || MultiLineTabExtractor.isTabLineSectionHeader(it, i, allItems)) {
+        continue;
+      }
+      if (LineAggregatorHelpers.isOrderOrPageControlTitle(it.title, _controlButtonRegex)) continue;
       remaining.add(it);
     }
 

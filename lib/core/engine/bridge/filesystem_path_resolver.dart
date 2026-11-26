@@ -130,13 +130,29 @@ class FilesystemPathResolver {
     return mapDesktopVirtualStoragePath(_normalizePlatformDrive(rel));
   }
 
-  /// 安全解析沙箱文件路径（防止目录穿透；兼容已存在物理路径与 `hiker://files/` 虚拟路径）
+  static bool _isDirectAbsoluteWriteTarget(String rawTrimmed, String normalizedRel, String rootPath) {
+    if (rawTrimmed.startsWith('file://')) return true;
+    if (Platform.isWindows && RegExp(r'^[a-zA-Z]:[/\\]').hasMatch(normalizedRel)) {
+      return true;
+    }
+    final normRel = normalizedRel.replaceAll('\\', '/');
+    final normRoot = rootPath.replaceAll('\\', '/').replaceFirst(RegExp(r'/+$'), '');
+    return normRoot.isNotEmpty && (normRel == normRoot || normRel.startsWith('$normRoot/'));
+  }
+
+  /// 安全解析沙箱文件路径（防止目录穿透；兼容已存在物理路径、`file://` 绝对路径与 `hiker://files/` 虚拟路径）
   static File? resolveHikerFile(String rawPath, {String? ruleFilesDirectory}) {
+    final trimmedRaw = stripSurroundingQuotes(rawPath);
     var rel = sanitizeInputPath(rawPath);
     if (rel.isEmpty) return null;
     if (_existsSync(rel)) return File(rel);
+    final rootPath = (ruleFilesDirectory != null && ruleFilesDirectory.trim().isNotEmpty)
+        ? ruleFilesDirectory.trim()
+        : (_persistentRootDirectory ?? legacyTempRootDirectory);
     if (rel.startsWith('hiker://files/')) {
       rel = rel.substring('hiker://files/'.length);
+    } else if (_isDirectAbsoluteWriteTarget(trimmedRaw, rel, rootPath)) {
+      return File(Platform.isWindows ? rel.replaceAll('/', Platform.pathSeparator) : rel);
     } else if (rel.startsWith('file://')) {
       try {
         final uri = Uri.parse(rel);
@@ -150,9 +166,6 @@ class FilesystemPathResolver {
     final segments = rel.split('/').where((s) => s.isNotEmpty && s != '.' && s != '..').toList();
     if (segments.isEmpty) return null;
 
-    final rootPath = (ruleFilesDirectory != null && ruleFilesDirectory.trim().isNotEmpty)
-        ? ruleFilesDirectory.trim()
-        : (_persistentRootDirectory ?? legacyTempRootDirectory);
     return File('$rootPath${Platform.pathSeparator}${segments.join(Platform.pathSeparator)}');
   }
 

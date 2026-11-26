@@ -4,36 +4,59 @@ import 'package:flutter/material.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import '../database/app_database.dart';
+import '../download/download_service.dart';
+import '../engine/bridge/filesystem_path_resolver.dart';
+import '../player/danmaku/danmaku_local_cache.dart';
 import '../../presentation/components/hiker_image.dart';
 
-/// 缓存与存储使用指标报告
+/// 缓存与离线存储使用指标报告（包含临时缓存 + 各品类离线下载）
 class CacheReport {
   final int imageCacheBytes;
   final int ruleCacheEntries;
+  final int danmakuCacheBytes;
+  final int danmakuCacheEntries;
+  final int sandboxCacheBytes;
   final int tempFilesBytes;
+  final Map<DownloadMediaType, ({int count, int bytes})> downloadsByType;
 
   const CacheReport({
     required this.imageCacheBytes,
     required this.ruleCacheEntries,
+    this.danmakuCacheBytes = 0,
+    this.danmakuCacheEntries = 0,
+    this.sandboxCacheBytes = 0,
     required this.tempFilesBytes,
+    this.downloadsByType = const {},
   });
 
-  int get totalBytes => imageCacheBytes + tempFilesBytes;
+  int get totalBytes =>
+      imageCacheBytes + danmakuCacheBytes + sandboxCacheBytes + tempFilesBytes;
+
+  int get downloadTotalBytes => downloadsByType.values.fold(0, (sum, e) => sum + e.bytes);
+  int get downloadTotalCount => downloadsByType.values.fold(0, (sum, e) => sum + e.count);
+
   String get formattedTotal => CacheManagerService.formatBytes(totalBytes);
   String get formattedImageCache => CacheManagerService.formatBytes(imageCacheBytes);
+  String get formattedDanmakuCache => CacheManagerService.formatBytes(danmakuCacheBytes);
+  String get formattedSandboxCache => CacheManagerService.formatBytes(sandboxCacheBytes);
   String get formattedTempFiles => CacheManagerService.formatBytes(tempFilesBytes);
+  String get formattedDownloadTotal => CacheManagerService.formatBytes(downloadTotalBytes);
 }
 
-/// 客户端缓存统计与安全清理中枢
+/// 客户端分层缓存统计、分项安全清理与离线存储审计中枢
 class CacheManagerService {
   CacheManagerService._();
   static final CacheManagerService instance = CacheManagerService._();
 
-  /// 异步统计全端各类可挥发缓存
+  /// 异步统计全端各类可挥发缓存及按品类划分的离线下载占用
   Future<CacheReport> getCacheReport() async {
     int imageBytes = 0;
     int tempBytes = 0;
     int ruleCount = 0;
+    int dmBytes = 0;
+    int dmCount = 0;
+    int sandboxBytes = 0;
+    Map<DownloadMediaType, ({int count, int bytes})> dlStats = const {};
 
     try {
       final tempDir = await getTemporaryDirectory();
@@ -43,9 +66,10 @@ class CacheManagerService {
           imageBytes = await _calculateDirectorySize(imgCacheDir);
         }
 
-        // 统计其它临时测试与下载分片
         await for (final entity in tempDir.list(followLinks: false)) {
-          if (entity is Directory && p.basename(entity.path) == HikerImageCacheManager.key) {
+          final base = p.basename(entity.path);
+          if (entity is Directory &&
+              (base == HikerImageCacheManager.key || base == DanmakuLocalCache.dirName)) {
             continue;
           }
           if (entity is File) {
@@ -58,36 +82,87 @@ class CacheManagerService {
     } catch (_) {}
 
     try {
+      final dmStats = await DanmakuLocalCache.getStats();
+      dmCount = dmStats.entryCount;
+      dmBytes = dmStats.totalBytes;
+    } catch (_) {}
+
+    try {
       ruleCount = await AppDatabase.instance.getRuleCacheCount();
+    } catch (_) {}
+
+    for (final dir in _sandboxCacheDirs()) {
+      if (dir.existsSync()) {
+        sandboxBytes += await _calculateDirectorySize(dir);
+      }
+    }
+
+    try {
+      dlStats = await DownloadService.instance.getStorageStatsByType();
     } catch (_) {}
 
     return CacheReport(
       imageCacheBytes: imageBytes,
       ruleCacheEntries: ruleCount,
+      danmakuCacheBytes: dmBytes,
+      danmakuCacheEntries: dmCount,
+      sandboxCacheBytes: sandboxBytes,
       tempFilesBytes: tempBytes,
+      downloadsByType: dlStats,
     );
   }
 
-  /// 一键安全清理所有挥发性临时缓存（绝不触碰用户规则、收藏、历史与持久化变量）
-  Future<void> clearAllCaches() async {
-    // 1. 清理磁盘图片缓存与内存位图引用
+  List<Directory> _sandboxCacheDirs() {
+    final root = FilesystemPathResolver.persistentRootDirectory;
+    if (root == null || root.isEmpty) return const [];
+    return [
+      Directory(p.join(root, 'cache')),
+      Directory(p.join(root, '_cache')),
+    ];
+  }
+
+  /// 清理图片文件与解码内存缓存
+  Future<void> clearImageCache() async {
     try {
       await HikerImageCacheManager.instance.emptyCache();
     } catch (_) {}
     PaintingBinding.instance.imageCache.clear();
     PaintingBinding.instance.imageCache.clearLiveImages();
     HikerImageFallbackFetcher.instance.clearMemory();
+  }
 
-    // 2. 清理数据库离线 SWR 规则页面首帧快照
+  /// 清理本地弹幕缓存
+  Future<void> clearDanmakuCache() async {
+    try {
+      await DanmakuLocalCache.clearAll();
+    } catch (_) {}
+  }
+
+  /// 清理规则 SWR 首页快照与沙箱规则 `_cache` / `cache` 目录
+  Future<void> clearRuleAndSandboxCache() async {
     try {
       await AppDatabase.instance.clearAllRuleCaches();
     } catch (_) {}
+    for (final dir in _sandboxCacheDirs()) {
+      if (dir.existsSync()) {
+        try {
+          await dir.delete(recursive: true);
+        } catch (_) {}
+      }
+    }
+  }
 
-    // 3. 递归清理系统临时目录中的缓存残留
+  /// 清理系统临时目录残余文件
+  Future<void> clearTempFiles() async {
     try {
       final tempDir = await getTemporaryDirectory();
       if (tempDir.existsSync()) {
         await for (final entity in tempDir.list(followLinks: false)) {
+          final base = p.basename(entity.path);
+          if (entity is Directory &&
+              (base == HikerImageCacheManager.key || base == DanmakuLocalCache.dirName)) {
+            continue;
+          }
           try {
             await entity.delete(recursive: true);
           } catch (_) {}
@@ -96,7 +171,18 @@ class CacheManagerService {
     } catch (_) {}
   }
 
-  /// 递归计算指定目录总字节数
+  /// 按媒体类型清理离线下载（仅在用户明确针对某品类触发删除时调用）
+  Future<int> clearDownloadsByType(DownloadMediaType type) =>
+      DownloadService.instance.deleteTasksByMediaType(type);
+
+  /// 一键安全清理所有挥发性临时缓存（绝不误删用户规则、收藏、历史与主动离线下载媒体）
+  Future<void> clearAllCaches() async {
+    await clearImageCache();
+    await clearRuleAndSandboxCache();
+    await clearDanmakuCache();
+    await clearTempFiles();
+  }
+
   static Future<int> _calculateDirectorySize(Directory dir) async {
     int total = 0;
     try {
@@ -110,7 +196,6 @@ class CacheManagerService {
     return total;
   }
 
-  /// 友好的字节人类可读格式化工具
   static String formatBytes(int bytes) {
     if (bytes <= 0) return '0 B';
     const suffixes = ['B', 'KB', 'MB', 'GB'];

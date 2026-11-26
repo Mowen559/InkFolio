@@ -10,6 +10,7 @@ import 'hiker_virtual_protocol_resolver.dart';
 class AppHttpClient {
   static final AppHttpClient instance = AppHttpClient._init();
   late final Dio dio;
+  late final Dio directDio = _createDirectDio();
   final CookieJar cookieJar = CookieJar();
 
   static const String defaultUa =
@@ -71,6 +72,28 @@ class AppHttpClient {
     dio.interceptors.add(CookieManager(cookieJar));
   }
 
+  Dio _createDirectDio() {
+    final direct = Dio(
+      BaseOptions(
+        connectTimeout: const Duration(milliseconds: 6000),
+        receiveTimeout: const Duration(milliseconds: 10000),
+        headers: {
+          'User-Agent': platformDefaultUa,
+          'Accept': '*/*',
+        },
+      ),
+    );
+    if (direct.httpClientAdapter is IOHttpClientAdapter) {
+      (direct.httpClientAdapter as IOHttpClientAdapter).createHttpClient = () {
+        final client = HttpClient();
+        client.findProxy = (uri) => 'DIRECT';
+        client.badCertificateCallback = (cert, host, port) => true;
+        return client;
+      };
+    }
+    return direct;
+  }
+
   /// 解析海阔视界增强 URL: url;method;charset;{Header1@Val1&&Header2@Val2}
   static ({String url, String method, Map<String, String> headers}) parseHikerUrl(String rawUrl) {
     var u = rawUrl.trim();
@@ -120,6 +143,7 @@ class AppHttpClient {
     dynamic data,
     int? timeoutMs,
     bool silent = false,
+    bool direct = false,
   }) async {
     // 提纯海阔增强 URL 参数 (剥离 ;get;utf-8;{...} 并自动提纯 Headers 与 Method)
     final parsedHiker = parseHikerUrl(url);
@@ -183,7 +207,8 @@ class AppHttpClient {
           validateStatus: (status) => status != null && status > 0,
         );
 
-        final response = await dio.request<String>(
+        final client = direct ? directDio : dio;
+        final response = await client.request<String>(
           targetUrl,
           data: data,
           options: options,

@@ -151,7 +151,7 @@ class AppDatabase {
     final path = await DatabaseSchemaMigrator.resolveDatabaseFilePath(filePath);
     return await openDatabase(
       path,
-      version: 8,
+      version: 9,
       onCreate: DatabaseSchemaMigrator.createDB,
       onUpgrade: DatabaseSchemaMigrator.onUpgrade,
       onOpen: DatabaseSchemaMigrator.onOpen,
@@ -189,6 +189,8 @@ class AppDatabase {
   Future<Map<String, String>> getScopedVars(String ruleTitle, {int maxUnscopedBytes = 65536}) =>
       runWithDb((_) => _variableDao.getScopedVars(ruleTitle, maxUnscopedBytes: maxUnscopedBytes));
   Future<int> purgeLegacyFileMirrorVars() => runWithDb((_) => _variableDao.purgeLegacyFileMirrorVars());
+  Future<List<String>> findStorageValuesLike(String pattern, {int limit = 5}) =>
+      runWithDb((_) => _variableDao.findStorageValuesLike(pattern, limit: limit));
   Future<void> saveAudiobookProgress(String bookId, int chapterIndex, int positionMs) =>
       _variableDao.saveAudiobookProgress(bookId, chapterIndex, positionMs);
   Future<int> getAudiobookProgress(String bookId, int chapterIndex) =>
@@ -314,14 +316,50 @@ class AppDatabase {
 
   // --- 5. 离线下载与搜索历史 (委托 DownloadAndSearchDao) ---
   Future<void> insertDownload(Map<String, dynamic> download) => runWithDb((_) => _downloadAndSearchDao.insertDownload(download));
-  Future<void> updateDownloadProgress(String id, double progress, String status, {String? localPath}) =>
-      runWithDb((_) => _downloadAndSearchDao.updateDownloadProgress(id, progress, status, localPath: localPath));
-  Future<void> updateDownloadStatus(String id, String status) => runWithDb((_) => _downloadAndSearchDao.updateDownloadStatus(id, status));
+  Future<void> updateDownloadProgress(
+    String id,
+    double progress,
+    String status, {
+    String? localPath,
+    int? totalBytes,
+    String? errorMessage,
+  }) =>
+      runWithDb((_) => _downloadAndSearchDao.updateDownloadProgress(
+            id,
+            progress,
+            status,
+            localPath: localPath,
+            totalBytes: totalBytes,
+            errorMessage: errorMessage,
+          ));
+  Future<void> updateDownloadStatus(String id, String status, {String? errorMessage}) =>
+      runWithDb((_) => _downloadAndSearchDao.updateDownloadStatus(id, status, errorMessage: errorMessage));
+  Future<void> updateDownloadMetadata(
+    String id, {
+    String? mediaType,
+    int? totalBytes,
+    String? headersJson,
+    String? metaJson,
+    String? errorMessage,
+    String? videoUrl,
+  }) =>
+      runWithDb((_) => _downloadAndSearchDao.updateDownloadMetadata(
+            id,
+            mediaType: mediaType,
+            totalBytes: totalBytes,
+            headersJson: headersJson,
+            metaJson: metaJson,
+            errorMessage: errorMessage,
+            videoUrl: videoUrl,
+          ));
   Future<List<Map<String, dynamic>>> getAllDownloads() => runWithDb((_) => _downloadAndSearchDao.getAllDownloads());
   Future<Map<String, dynamic>?> getDownloadById(String id) => runWithDb((_) => _downloadAndSearchDao.getDownloadById(id));
   Future<List<Map<String, dynamic>>> getDownloadsBySeries(String ruleTitle, String seriesTitle) =>
       runWithDb((_) => _downloadAndSearchDao.getDownloadsBySeries(ruleTitle, seriesTitle));
+  Future<int> recoverStaleDownloadingTasks() => runWithDb((_) => _downloadAndSearchDao.recoverStaleDownloadingTasks());
   Future<void> deleteDownload(String id) => runWithDb((_) => _downloadAndSearchDao.deleteDownload(id));
+  Future<void> deleteDownloadsByMediaType(String mediaType, {String? status}) =>
+      runWithDb((_) => _downloadAndSearchDao.deleteDownloadsByMediaType(mediaType, status: status));
   Future<void> clearCompletedDownloads() => runWithDb((_) => _downloadAndSearchDao.clearCompletedDownloads());
 
   Future<void> addSearchHistory(String keyword) => runWithDb((_) => _downloadAndSearchDao.addSearchHistory(keyword));

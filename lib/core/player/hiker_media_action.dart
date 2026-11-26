@@ -1,10 +1,23 @@
+import 'dart:async';
 import 'dart:convert';
+
+import 'package:flutter/foundation.dart';
 
 import '../../domain/models/rule.dart';
 import '../browser/hiker_browser_service.dart';
 import '../database/app_database.dart';
 import '../engine/hiker_isolate_runner.dart';
 import '../router/hiker_action_parser.dart';
+
+final Map<String, Future<String?>> _inFlightMediaActions = {};
+final Map<String, ({String? result, DateTime savedAt})> _mediaActionCache = {};
+const Duration _mediaActionCacheTtl = Duration(seconds: 25);
+
+@visibleForTesting
+Future<String?> Function(String url)? debugExecuteMediaActionOverride;
+
+/// 清理媒体动作短效解析缓存（仅在手动重试或防盗链失效自愈时调用）
+void clearHikerMediaActionCache() => _mediaActionCache.clear();
 
 /// Resolves an episode for initial playback, queue changes and token refresh.
 Future<String?> resolveHikerMediaAction(
@@ -15,17 +28,76 @@ Future<String?> resolveHikerMediaAction(
   int? position,
   Map<String, dynamic>? pageParams,
   Future<void>? cancelled,
-}) async {
+  bool bypassCache = false,
+}) {
   final action = HikerActionParser.parseScriptAction(url);
-  if (action == null) return url;
+  if (action == null) return Future.value(url);
+
+  final cacheKey = '${ruleTitle ?? ''}|${detailUrl ?? ''}|${position ?? -1}|${url.trim()}';
+  if (bypassCache) {
+    _mediaActionCache.remove(cacheKey);
+  } else {
+    final cached = _mediaActionCache[cacheKey];
+    if (cached != null) {
+      if (DateTime.now().difference(cached.savedAt) <= _mediaActionCacheTtl) {
+        return Future.value(cached.result);
+      }
+      _mediaActionCache.remove(cacheKey);
+    }
+    final existing = _inFlightMediaActions[cacheKey];
+    if (existing != null) return existing;
+  }
+
+  final future = (debugExecuteMediaActionOverride != null
+          ? debugExecuteMediaActionOverride!(url)
+          : _executeHikerMediaAction(
+              action: action,
+              ruleTitle: ruleTitle,
+              rule: rule,
+              detailUrl: detailUrl,
+              position: position,
+              pageParams: pageParams,
+              cancelled: cancelled,
+            ))
+      .then((res) {
+    if (res != null && res.trim().isNotEmpty) {
+      _mediaActionCache[cacheKey] = (result: res, savedAt: DateTime.now());
+      if (_mediaActionCache.length > 48) {
+        _mediaActionCache.remove(_mediaActionCache.keys.first);
+      }
+    }
+    return res;
+  }).whenComplete(() {
+    _inFlightMediaActions.remove(cacheKey);
+  });
+
+  if (!bypassCache) {
+    _inFlightMediaActions[cacheKey] = future;
+  }
+  return future;
+}
+
+Future<String?> _executeHikerMediaAction({
+  required HikerScriptAction action,
+  required String? ruleTitle,
+  HikerRule? rule,
+  String? detailUrl,
+  int? position,
+  Map<String, dynamic>? pageParams,
+  Future<void>? cancelled,
+}) async {
   final activeRule = rule ??
       (ruleTitle == null
           ? null
           : await AppDatabase.instance.getRuleByTitle(ruleTitle));
   if (activeRule == null) return null;
 
-  final runner = HikerIsolateRunner(rule: activeRule);
-  cancelled?.then((_) => runner.dispose()).ignore();
+  var isCancelled = false;
+  final runner = HikerIsolateRunner.acquire(rule: activeRule);
+  cancelled?.then((_) {
+    isCancelled = true;
+    runner.dispose();
+  }).ignore();
   final input = action.baseUrl.replaceFirst('#noLoading#', '');
   final pageUrl = detailUrl ?? activeRule.url;
   try {
@@ -49,7 +121,11 @@ Future<String?> resolveHikerMediaAction(
       'names': streams.map((item) => item.title).toList(),
     });
   } finally {
-    runner.dispose();
+    if (isCancelled) {
+      runner.dispose();
+    } else {
+      runner.recycleOrDispose();
+    }
   }
 }
 

@@ -8,6 +8,80 @@ import '../../../core/player/m3u8_quality_service.dart';
 /// - 采用弹性 Wrap / 双列大触控区（最小高度 44dp、间距 10dp），长名称省略不碰撞；
 /// - 顶部展示线路总数与当前激活高亮标记，支持滚动直达任意线路。
 class PlayerTrackPickerSheet {
+  /// 紧贴顶栏画质按钮直接展开二级下拉菜单（避免遮挡视频的大底板弹窗）
+  static Future<void> showAnchoredMenu({
+    required BuildContext context,
+    required GlobalKey anchorKey,
+    required List<M3u8Track> tracks,
+    required M3u8Track? currentTrack,
+    required ValueChanged<M3u8Track> onSelectTrack,
+  }) async {
+    final renderBox = anchorKey.currentContext?.findRenderObject() as RenderBox?;
+    final overlay = Overlay.of(context).context.findRenderObject() as RenderBox?;
+    if (renderBox == null || overlay == null) return;
+
+    final topLeft = renderBox.localToGlobal(Offset.zero, ancestor: overlay);
+    final anchorRect = Rect.fromLTWH(
+      topLeft.dx,
+      topLeft.dy + renderBox.size.height + 6,
+      renderBox.size.width,
+      renderBox.size.height,
+    );
+    final position = RelativeRect.fromRect(anchorRect, Offset.zero & overlay.size);
+    final labels = PlayerTrackQualityEnricher.formatMenuLabels(tracks);
+
+    final picked = await showMenu<M3u8Track>(
+      context: context,
+      position: position,
+      color: const Color(0xEB181A22),
+      elevation: 12,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(12),
+        side: BorderSide(color: Colors.white.withOpacity(0.18)),
+      ),
+      constraints: BoxConstraints(
+        minWidth: 112,
+        maxWidth: 210,
+        maxHeight: (MediaQuery.sizeOf(context).height * 0.55).clamp(150.0, 320.0),
+      ),
+      items: List<PopupMenuEntry<M3u8Track>>.generate(tracks.length, (i) {
+        final track = tracks[i];
+        final isCurrent = PlayerTrackQualityEnricher.isSameTrackUrl(track, currentTrack);
+        return PopupMenuItem<M3u8Track>(
+          key: ValueKey('player-quality-menu-item-$i'),
+          value: track,
+          height: 40,
+          padding: const EdgeInsets.symmetric(horizontal: 14),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                isCurrent ? Icons.check_rounded : Icons.hd_outlined,
+                size: 16,
+                color: isCurrent ? Theme.of(context).colorScheme.primary : Colors.white60,
+              ),
+              const SizedBox(width: 8),
+              Flexible(
+                child: Text(
+                  labels[i],
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: isCurrent ? FontWeight.bold : FontWeight.w500,
+                    color: isCurrent ? Theme.of(context).colorScheme.primary : Colors.white,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        );
+      }),
+    );
+
+    if (picked != null) onSelectTrack(picked);
+  }
+
   static Future<void> show({
     required BuildContext context,
     required List<M3u8Track> tracks,
@@ -93,23 +167,27 @@ class PlayerTrackPickerSheet {
                           child: Wrap(
                             spacing: gap,
                             runSpacing: gap,
-                            children: tracks.asMap().entries.map((entry) {
-                              final idx = entry.key;
-                              final track = entry.value;
-                              final isCurrent = track.url == currentTrack?.url;
-                              return _buildTrackTile(
-                                ctx: ctx,
-                                theme: theme,
-                                track: track,
-                                index: idx,
-                                isCurrent: isCurrent,
-                                width: tileWidth,
-                                onTap: () {
-                                  Navigator.pop(ctx);
-                                  onSelectTrack(track);
-                                },
-                              );
-                            }).toList(),
+                            children: (() {
+                              final labels = PlayerTrackQualityEnricher.formatMenuLabels(tracks);
+                              return tracks.asMap().entries.map((entry) {
+                                final idx = entry.key;
+                                final track = entry.value;
+                                final isCurrent = PlayerTrackQualityEnricher.isSameTrackUrl(track, currentTrack);
+                                return _buildTrackTile(
+                                  ctx: ctx,
+                                  theme: theme,
+                                  track: track,
+                                  displayLabel: labels[idx],
+                                  index: idx,
+                                  isCurrent: isCurrent,
+                                  width: tileWidth,
+                                  onTap: () {
+                                    Navigator.pop(ctx);
+                                    onSelectTrack(track);
+                                  },
+                                );
+                              }).toList();
+                            })(),
                           ),
                         );
                       },
@@ -128,6 +206,7 @@ class PlayerTrackPickerSheet {
     required BuildContext ctx,
     required ThemeData theme,
     required M3u8Track track,
+    required String displayLabel,
     required int index,
     required bool isCurrent,
     required double width,
@@ -166,7 +245,7 @@ class PlayerTrackPickerSheet {
               const SizedBox(width: 6),
               Expanded(
                 child: Text(
-                  track.label,
+                  displayLabel,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(

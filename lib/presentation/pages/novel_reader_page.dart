@@ -7,6 +7,7 @@ import '../../domain/models/rule_item.dart';
 import '../../core/database/app_database.dart';
 import '../components/hiker_rich_text.dart';
 import '../../domain/models/col_type.dart';
+import 'reader/reader_offline_actions.dart';
 
 // 兼容别名导出
 typedef NovelThemeMode = ReaderThemeMode;
@@ -410,13 +411,21 @@ class _NovelReaderPageState extends State<NovelReaderPage> {
               setState(() => _isPageFlipMode = !_isPageFlipMode);
             },
           ),
+          IconButton(
+            tooltip: '离线缓存小说',
+            icon: Icon(Icons.download_for_offline_outlined, color: theme.textColor, size: 22),
+            onPressed: () => ReaderOfflineActions.cacheNovelChapters(
+              context, bookTitle: widget.bookTitle, chapters: widget.chapters,
+              currentIndex: _currentIndex, currentChapterTitle: _currentChapterTitle,
+              currentContent: _currentContent, rule: widget.rule, detailUrl: widget.detailUrl,
+            ),
+          ),
           // 目录抽屉
           if (widget.chapters.isNotEmpty)
             Builder(
               builder: (ctx) => IconButton(
                 tooltip: '目录',
-                icon: Icon(Icons.list_alt_rounded,
-                    color: theme.textColor, size: 24),
+                icon: Icon(Icons.list_alt_rounded, color: theme.textColor, size: 24),
                 onPressed: () => Scaffold.of(ctx).openDrawer(),
               ),
             ),
@@ -547,18 +556,8 @@ class _NovelReaderPageState extends State<NovelReaderPage> {
               child: Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  Text(
-                    '目录 (共 ${widget.chapters.length} 章)',
-                    style: TextStyle(
-                      fontSize: 18,
-                      fontWeight: FontWeight.bold,
-                      color: theme.textColor,
-                    ),
-                  ),
-                  IconButton(
-                    icon: Icon(Icons.close_rounded, color: theme.textColor),
-                    onPressed: () => Navigator.of(context).pop(),
-                  ),
+                  Text('目录 (共 ${widget.chapters.length} 章)', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: theme.textColor)),
+                  IconButton(icon: Icon(Icons.close_rounded, color: theme.textColor), onPressed: () => Navigator.of(context).pop()),
                 ],
               ),
             ),
@@ -568,23 +567,19 @@ class _NovelReaderPageState extends State<NovelReaderPage> {
                 itemCount: widget.chapters.length,
                 itemBuilder: (ctx, index) {
                   final ch = widget.chapters[index];
-                  final title = ch['title']?.toString() ?? '第${index + 1}章';
                   final isSelected = index == _currentIndex;
                   return ListTile(
                     dense: true,
                     selected: isSelected,
                     selectedTileColor: theme.barColor,
                     title: Text(
-                      title,
+                      ch['title']?.toString() ?? '第${index + 1}章',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
                         fontSize: 14,
-                        fontWeight:
-                            isSelected ? FontWeight.bold : FontWeight.normal,
-                        color: isSelected
-                            ? theme.textColor
-                            : theme.textColor.withOpacity(0.75),
+                        fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
+                        color: isSelected ? theme.textColor : theme.textColor.withOpacity(0.75),
                       ),
                     ),
                     onTap: () {
