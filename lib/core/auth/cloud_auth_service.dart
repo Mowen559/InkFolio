@@ -10,6 +10,7 @@ import 'package:flutter/services.dart';
 import '../database/app_database.dart';
 import '../sync/sync_manager.dart';
 import '../sync/sync_models.dart';
+import 'device_proof_signer.dart';
 
 /// 云端图形验证码载荷
 class CloudCaptchaPayload {
@@ -48,6 +49,7 @@ class CloudAuthService extends ChangeNotifier {
   String? _userId;
   String? _username;
   String? _lastError;
+  String? _lastWebDavSyncStatus;
   bool _isLoggedIn = false;
 
   bool get isLoggedIn => _isLoggedIn;
@@ -56,6 +58,7 @@ class CloudAuthService extends ChangeNotifier {
   String? get userId => _userId;
   String? get username => _username;
   String? get lastError => _lastError;
+  String? get lastWebDavSyncStatus => _lastWebDavSyncStatus;
   String get serverBaseUrl => _serverBaseUrl;
 
   /// 初始化本地持久化会话
@@ -223,9 +226,10 @@ class CloudAuthService extends ChangeNotifier {
     return finalId;
   }
 
-  /// 生成与后端 `DeviceTypeResolver` 匹配的客户端标识与设备上下文
+  /// 生成与后端 `DeviceTypeResolver` / `DeviceProofVerifier` 匹配的客户端标识与设备上下文
   Future<({String clientHeader, Map<String, dynamic> device})> _resolveDeviceContext() async {
     final deviceId = await _getPersistentHardwareId();
+    final publicKeyBase64 = await DeviceProofSigner.instance.getPublicKeyBase64();
 
     final isDesktop = !kIsWeb && (Platform.isWindows || Platform.isMacOS || Platform.isLinux);
     final clientHeader = isDesktop ? 'electron' : 'native-phone';
@@ -237,9 +241,22 @@ class CloudAuthService extends ChangeNotifier {
       device: {
         'type': deviceType,
         'fingerprint': deviceId,
-        'publicKey': deviceId,
+        'publicKey': publicKeyBase64,
         'name': deviceName,
       },
+    );
+  }
+
+  /// 生成携带 Authorization + DPoP 设备证明签名的认证请求头
+  Future<Map<String, String>> buildAuthorizedHeaders(String method, String path) async {
+    final currentToken = _token;
+    if (currentToken == null || currentToken.isEmpty) {
+      return const {};
+    }
+    return DeviceProofSigner.instance.buildAuthHeaders(
+      method: method,
+      path: path,
+      accessToken: currentToken,
     );
   }
 
@@ -402,28 +419,34 @@ class CloudAuthService extends ChangeNotifier {
   Future<bool> pullWebDavConfigFromCloud() async {
     if (!_isLoggedIn || _token == null) return false;
 
+    const path = '/api/v1/media/sync/webdav';
     try {
+      final headers = await buildAuthorizedHeaders('GET', path);
       final response = await _dio.get(
-        '$_serverBaseUrl/api/v1/media/sync/webdav',
-        options: Options(
-          headers: {'Authorization': 'Bearer $_token'},
-        ),
+        '$_serverBaseUrl$path',
+        options: Options(headers: headers),
       );
 
       if (response.data is Map &&
           (response.data['code'] == 200 || response.data['code'] == '200')) {
-        final configData = response.data['data'] as Map<String, dynamic>?;
-        if (configData != null && configData.isNotEmpty) {
-          final webDavConfig = WebDavConfig.fromMap(configData);
+        final rawData = response.data['data'];
+        if (rawData is Map && rawData.isNotEmpty) {
+          final webDavConfig = WebDavConfig.fromMap(Map<String, dynamic>.from(rawData));
           if (webDavConfig.url.isNotEmpty) {
             await SyncManager.instance.saveWebDavConfig(webDavConfig, syncToCloud: false);
-            unawaited(SyncManager.instance.pullFromWebDav());
+            unawaited(SyncManager.instance.pullFromWebDav(forceFull: true));
+            _lastWebDavSyncStatus = '已自动同步云端 WebDAV 配置并全量合流';
             debugPrint('[CloudAuthService] 成功从云端装配 WebDAV 凭据并触发拉取同步: ${webDavConfig.url}');
             return true;
           }
         }
+        _lastWebDavSyncStatus = '云端暂未保存 WebDAV 配置';
+      } else if (response.data is Map) {
+        _lastWebDavSyncStatus = (response.data['message'] ?? '云端拉取 WebDAV 失败').toString();
       }
     } catch (e) {
+      final msg = _extractErrorMessage(e, fallback: '拉取云端 WebDAV 配置失败');
+      _lastWebDavSyncStatus = msg.contains('设备证明') ? '设备安全凭证已升级，请重新登录云端通行证' : msg;
       debugPrint('[CloudAuthService] 从云端拉取 WebDAV 凭据遇到降级: $e');
     }
     return false;
@@ -431,17 +454,17 @@ class CloudAuthService extends ChangeNotifier {
 
   /// 将当前设备的 WebDAV 凭证安全同步到云端 (以便其他端免密继承)
   Future<bool> pushWebDavConfigToCloud(WebDavConfig config) async {
-    if (!_isLoggedIn || _token == null) return false;
+    if (!_isLoggedIn || _token == null || config.url.trim().isEmpty) return false;
 
+    const path = '/api/v1/media/sync/webdav';
     try {
       final payload = Map<String, dynamic>.from(config.toMap());
       payload['updatedAt'] = DateTime.now().millisecondsSinceEpoch;
+      final headers = await buildAuthorizedHeaders('POST', path);
       final response = await _dio.post(
-        '$_serverBaseUrl/api/v1/media/sync/webdav',
+        '$_serverBaseUrl$path',
         data: payload,
-        options: Options(
-          headers: {'Authorization': 'Bearer $_token'},
-        ),
+        options: Options(headers: headers),
       );
 
       return response.data is Map &&

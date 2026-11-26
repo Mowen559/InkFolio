@@ -158,7 +158,9 @@ class PlayerSettingsSheets {
     bool? danmakuEnabled,
     int audioTrackCount = 0,
     int subtitleTrackCount = 0,
+    String? sleepTimerStatusLabel,
     VoidCallback? onOpenAvTracks,
+    VoidCallback? onOpenSleepTimer,
     VoidCallback? onToggleDanmaku,
     required VoidCallback onOpenDownload,
     required ValueChanged<M3u8Track> onSelectTrack,
@@ -240,6 +242,29 @@ class PlayerSettingsSheets {
                           onTap: () {
                             Navigator.pop(ctx);
                             onOpenAvTracks();
+                          },
+                        ),
+                      if (onOpenSleepTimer != null)
+                        ListTile(
+                          contentPadding: EdgeInsets.zero,
+                          leading: Icon(
+                            Icons.bedtime_rounded,
+                            color: sleepTimerStatusLabel != null ? Theme.of(ctx).colorScheme.primary : null,
+                          ),
+                          title: const Text('睡眠定时关闭', style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold)),
+                          subtitle: Text(
+                            sleepTimerStatusLabel != null
+                                ? '已开启：$sleepTimerStatusLabel'
+                                : '支持倒计时自动暂停、+10分钟顺延与播完本集停',
+                            style: TextStyle(
+                              fontSize: 11,
+                              color: sleepTimerStatusLabel != null ? Theme.of(ctx).colorScheme.primary : null,
+                            ),
+                          ),
+                          trailing: const Icon(Icons.chevron_right, size: 20),
+                          onTap: () {
+                            Navigator.pop(ctx);
+                            onOpenSleepTimer();
                           },
                         ),
                       const Divider(),

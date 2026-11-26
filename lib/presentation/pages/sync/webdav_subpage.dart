@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../../core/auth/cloud_auth_service.dart';
 import '../../../core/sync/sync_manager.dart';
 import '../../../core/sync/sync_models.dart';
 import '../../../core/sync/webdav_sync_service.dart';
@@ -162,6 +163,31 @@ class _WebDavSubpageState extends State<WebDavSubpage> {
     );
   }
 
+  Future<void> _handleRefreshFromCloud() async {
+    FocusScope.of(context).unfocus();
+    final auth = CloudAuthService.instance;
+    if (!auth.isLoggedIn) {
+      setState(() {
+        _statusSuccess = false;
+        _statusMessage = '请先登录云端通行证后再从云端同步 WebDAV 配置';
+      });
+      return;
+    }
+    setState(() {
+      _isSyncing = true;
+      _statusMessage = null;
+    });
+    final ok = await auth.pullWebDavConfigFromCloud();
+    if (!mounted) return;
+    final msg = auth.lastWebDavSyncStatus ?? (ok ? '已从云端拉取 WebDAV 配置' : '未能从云端获取 WebDAV 配置');
+    setState(() {
+      _isSyncing = false;
+      _statusSuccess = ok;
+      _statusMessage = msg;
+      if (ok) _applyConfigToFields(SyncManager.instance.webDavConfig);
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -170,6 +196,14 @@ class _WebDavSubpageState extends State<WebDavSubpage> {
     return Scaffold(
       appBar: AppBar(
         title: const Text('WebDAV 私有云时光机'),
+        actions: [
+          if (CloudAuthService.instance.isLoggedIn)
+            IconButton(
+              tooltip: '从云端同步 WebDAV 配置',
+              icon: const Icon(Icons.cloud_download_outlined),
+              onPressed: busy ? null : _handleRefreshFromCloud,
+            ),
+        ],
       ),
       body: SingleChildScrollView(
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),

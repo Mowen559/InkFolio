@@ -4,6 +4,7 @@ import 'package:path/path.dart' as p;
 import '../../../domain/models/rule.dart';
 import '../../database/app_database.dart';
 import '../rule_import_service.dart';
+import 'deepcloud_backup_bundle_reader.dart';
 import 'hiker_archive_bundle_helpers.dart';
 import 'hiker_archive_extract_utils.dart';
 import 'hiker_archive_models.dart';
@@ -55,6 +56,7 @@ class HikerArchiveImportService {
 
       if (signature == HikerFileSignature.zip ||
           lowerName.endsWith('.zip') ||
+          lowerName.endsWith('.dcbackup') ||
           lowerName.endsWith('.hkzip') ||
           lowerName.endsWith('.hkpkg')) {
         return await _importZipArchive(filePath, sandboxRootOverride: sandboxRootOverride);
@@ -96,6 +98,25 @@ class HikerArchiveImportService {
     try {
       await HikerArchiveExtractUtils.extractZipFileToDir(zipPath, tempDir.path);
 
+      // 0. 优先识别墨海云笈专属全量备份包 (deepcloud_manifest.json + payload.dcsnap)
+      final dcManifest = File(p.join(tempDir.path, 'deepcloud_manifest.json'));
+      final dcSnap = File(p.join(tempDir.path, 'payload.dcsnap'));
+      if (await dcManifest.exists() || await dcSnap.exists()) {
+        final (rules, historyCount, favCount, assets, varCount) =
+            await DeepCloudBackupBundleReader.importFromExtractedDir(tempDir.path, sandboxRoot);
+        await _finalizeImport(rules, activateFirst: false);
+        return HikerArchiveImportResult(
+          success: true,
+          kind: HikerArchiveKind.deepcloudFullBackup,
+          message: '墨海云笈全量备份恢复成功',
+          importedRules: rules,
+          historyCount: historyCount,
+          favoriteCount: favCount,
+          assetFileCount: assets,
+          varCount: varCount,
+        );
+      }
+
       // 1. 优先识别海阔完整备份压缩包（含 hiker_*.db / *.db）
       final dbFiles = await HikerArchiveExtractUtils.findFilesRecursive(
         tempDir.path,
@@ -109,17 +130,31 @@ class HikerArchiveImportService {
         return await _importFullHikerBackup(tempDir.path, primaryDb.path, sandboxRoot);
       }
 
-      // 2. 识别单小程序包（*.hk小程序.zip / *.hkzip，含 rule.json）
+      // 2. 识别单小程序包或含多个 rule.json 的小程序合集（*.hk小程序.zip / *.hkzip）
       final ruleJsonFiles = await HikerArchiveExtractUtils.findFilesRecursive(
         tempDir.path,
         (_, lower) => lower == 'rule.json',
       );
-      if (ruleJsonFiles.length == 1) {
-        return await _importSingleHkZipPackage(
+      if (ruleJsonFiles.isNotEmpty) {
+        ruleJsonFiles.sort((a, b) {
+          final da = p.split(p.relative(a.path, from: tempDir.path)).length;
+          final db = p.split(p.relative(b.path, from: tempDir.path)).length;
+          return da.compareTo(db);
+        });
+        final firstDepth = p.split(p.relative(ruleJsonFiles.first.path, from: tempDir.path)).length;
+        if (ruleJsonFiles.length == 1 || firstDepth == 1) {
+          return await _importSingleHkZipPackage(
+            tempDir.path,
+            ruleJsonFiles.first,
+            sandboxRoot,
+            activateRule: depth == 0,
+          );
+        }
+        return await _importMultiRuleJsonPackages(
           tempDir.path,
-          ruleJsonFiles.first,
+          ruleJsonFiles,
           sandboxRoot,
-          activateRule: depth == 0,
+          activateFirst: depth == 0,
         );
       }
 
@@ -155,18 +190,11 @@ class HikerArchiveImportService {
     final warnings = List<String>.from(sqlSummary.warnings);
     int assets = 0;
 
-    assets += await HikerArchiveBundleHelpers.extractNamedNestedZips(
-      extractedDir, 'rules.zip', p.join(sandboxRoot, 'rules'), warnings,
-    );
-    assets += await HikerArchiveBundleHelpers.extractNamedNestedZips(
-      extractedDir, 'data.zip', p.join(sandboxRoot, 'data'), warnings,
-    );
-    assets += await HikerArchiveBundleHelpers.extractNamedNestedZips(
-      extractedDir, 'data2.zip', p.join(sandboxRoot, 'data2'), warnings,
-    );
-    assets += await HikerArchiveBundleHelpers.extractNamedNestedZips(
-      extractedDir, 'libs.zip', p.join(sandboxRoot, 'libs'), warnings,
-    );
+    for (final sub in const ['rules', 'data', 'data2', 'libs']) {
+      assets += await HikerArchiveBundleHelpers.extractNamedNestedZips(
+        extractedDir, '$sub.zip', p.join(sandboxRoot, sub), warnings,
+      );
+    }
     assets += await HikerArchiveBundleHelpers.copyDirectAssetFolders(extractedDir, sandboxRoot);
 
     for (final entity in Directory(extractedDir).listSync(followLinks: false)) {
@@ -201,6 +229,7 @@ class HikerArchiveImportService {
     File ruleJsonFile,
     String sandboxRoot, {
     required bool activateRule,
+    bool finalize = true,
   }) async {
     final warnings = <String>[];
     final raw = (await ruleJsonFile.readAsString()).replaceFirst('\uFEFF', '').trim();
@@ -214,9 +243,14 @@ class HikerArchiveImportService {
     }
 
     final mergedRules = await HikerArchiveBundleHelpers.mergeAndPersistRules(parsed);
-    final safeRuleFolder = HikerArchiveExtractUtils.sanitizeFolderName(mergedRules.first.title);
+    final originalTitle = mergedRules.first.title;
+    final safeRuleFolder = HikerArchiveExtractUtils.sanitizeFolderName(originalTitle);
     final packageDir = ruleJsonFile.parent.path;
     int assets = 0;
+
+    assets += await HikerArchiveBundleHelpers.extractNamedNestedZips(
+      packageDir, 'libs.zip', p.join(sandboxRoot, 'libs'), warnings,
+    );
 
     final reqFile = File(p.join(packageDir, 'require.json'));
     if (await reqFile.exists()) {
@@ -225,25 +259,41 @@ class HikerArchiveImportService {
         await dst.parent.create(recursive: true);
         await reqFile.copy(dst.path);
       }
+      await HikerArchiveBundleHelpers.syncRequireMapAndLibs(
+        requireJsonFile: reqFile,
+        sandboxRoot: sandboxRoot,
+      );
       assets++;
     }
 
-    assets += await HikerArchiveBundleHelpers.extractNamedNestedZips(
-      packageDir, 'libs.zip', p.join(sandboxRoot, 'libs'), warnings,
-    );
-
     final dataZip = File(p.join(packageDir, 'data.zip'));
     if (await dataZip.exists()) {
+      final unpackedData = Directory(p.join(packageDir, '_unpacked_data'));
       try {
-        final dataDst = p.join(sandboxRoot, 'data', safeRuleFolder);
-        final count = await HikerArchiveExtractUtils.extractZipFileToDir(dataZip.path, dataDst);
+        final count = await HikerArchiveExtractUtils.extractZipFileToDir(
+          dataZip.path,
+          unpackedData.path,
+        );
+        final effectiveDataSrc = HikerArchiveBundleHelpers.unwrapSingleMatchingSubdir(
+          unpackedData.path,
+          safeRuleFolder,
+          originalTitle,
+        );
         await HikerArchiveExtractUtils.copyDirectoryContents(
-          dataDst,
+          effectiveDataSrc,
+          p.join(sandboxRoot, 'data', safeRuleFolder),
+        );
+        await HikerArchiveExtractUtils.copyDirectoryContents(
+          effectiveDataSrc,
           p.join(sandboxRoot, 'rules', safeRuleFolder),
         );
         assets += count;
       } catch (e) {
         warnings.add('解压小程序 data.zip 失败: $e');
+      } finally {
+        try {
+          if (await unpackedData.exists()) await unpackedData.delete(recursive: true);
+        } catch (_) {}
       }
     }
 
@@ -251,13 +301,58 @@ class HikerArchiveImportService {
       packageDir, 'data2.zip', p.join(sandboxRoot, 'data2', safeRuleFolder), warnings,
     );
     assets += await HikerArchiveBundleHelpers.copyDirectAssetFolders(extractedDir, sandboxRoot);
-    await _finalizeImport(mergedRules, activateFirst: activateRule);
+    if (finalize) {
+      await _finalizeImport(mergedRules, activateFirst: activateRule);
+    }
 
     return HikerArchiveImportResult(
       success: true,
       kind: HikerArchiveKind.hkZipPackage,
-      message: '已成功导入小程序包「${mergedRules.first.title}」',
+      message: '已成功导入小程序包「$originalTitle」',
       importedRules: mergedRules,
+      assetFileCount: assets,
+      warnings: warnings,
+    );
+  }
+
+  Future<HikerArchiveImportResult> _importMultiRuleJsonPackages(
+    String extractedDir,
+    List<File> ruleJsonFiles,
+    String sandboxRoot, {
+    required bool activateFirst,
+  }) async {
+    final allRules = <HikerRule>[];
+    final warnings = <String>[];
+    int assets = await HikerArchiveBundleHelpers.copyDirectAssetFolders(extractedDir, sandboxRoot);
+    for (final rf in ruleJsonFiles) {
+      final sub = await _importSingleHkZipPackage(
+        extractedDir,
+        rf,
+        sandboxRoot,
+        activateRule: false,
+        finalize: false,
+      );
+      if (sub.success) {
+        allRules.addAll(sub.importedRules);
+        assets += sub.assetFileCount;
+      } else {
+        warnings.add('${p.basename(rf.parent.path)}: ${sub.message}');
+      }
+      warnings.addAll(sub.warnings);
+    }
+    if (allRules.isEmpty) {
+      return const HikerArchiveImportResult(
+        success: false,
+        kind: HikerArchiveKind.hkCollectionPackage,
+        message: '未识别到有效的小程序规则',
+      );
+    }
+    await _finalizeImport(allRules, activateFirst: activateFirst);
+    return HikerArchiveImportResult(
+      success: true,
+      kind: HikerArchiveKind.hkCollectionPackage,
+      message: '已成功导入小程序包（共 ${allRules.length} 个小程序）',
+      importedRules: allRules,
       assetFileCount: assets,
       warnings: warnings,
     );
@@ -392,6 +487,7 @@ class HikerArchiveImportService {
         await AppDatabase.instance.setActiveRuleId(importedRules.first.id);
       }
     }
-    RuleImportService.changeNotifier.notifyRuleChanged();
+    // 延后到微任务通知监听方，避免 importFile 返回前同步重载页面并卸载调用方 context
+    Future.microtask(() => RuleImportService.changeNotifier.notifyRuleChanged());
   }
 }

@@ -1,19 +1,43 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 import 'package:archive/archive.dart';
+import 'package:fast_gbk/fast_gbk.dart';
 import 'package:path/path.dart' as p;
-import 'package:path_provider/path_provider.dart';
 import '../../engine/bridge/engine_filesystem_bridge.dart';
+import 'package:path_provider/path_provider.dart';
 
 /// 文件魔数探测类型
 enum HikerFileSignature { zip, sqlite, text }
 
-/// 海阔压缩包安全解压、防 Zip-Slip 校验与 SharedPrefs 解析工具集
+/// 后台 Isolate 执行的纯文件系统 ZIP 解压入口（禁止在此调用任何 MethodChannel 插件）
+int _extractZipFileInIsolate(String zipPath, String targetDir) {
+  final bytes = File(zipPath).readAsBytesSync();
+  return HikerArchiveExtractUtils.extractZipBytesToDirSync(bytes, targetDir);
+}
+
+/// 海阔压缩包安全解压、防 Zip-Slip 校验、GBK 文件名修复与 SharedPrefs 解析工具集
 class HikerArchiveExtractUtils {
   HikerArchiveExtractUtils._();
 
   static const int maxArchiveEntries = 10000;
   static const int maxArchiveBytes = 512 * 1024 * 1024; // 512 MB
+
+  /// 修复 ZIP 条目中的 GBK/Latin-1 中文文件名乱码
+  static String normalizeArchiveEntryName(String rawName) {
+    if (rawName.isEmpty) return rawName;
+    final units = rawName.codeUnits;
+    if (units.every((c) => c <= 0xFF) && units.any((c) => c >= 0x80)) {
+      try {
+        return utf8.decode(units, allowMalformed: false);
+      } catch (_) {
+        try {
+          return gbk.decode(units, allowMalformed: true);
+        } catch (_) {}
+      }
+    }
+    return rawName;
+  }
 
   /// 探测文件二进制签名（优先按魔数识别，防止 .hiker / .hkzip / .hkpkg 后缀混淆）
   static Future<HikerFileSignature> detectFileSignature(String filePath) async {
@@ -42,7 +66,8 @@ class HikerArchiveExtractUtils {
 
   /// 校验压缩包条目路径，彻底阻断 Zip-Slip 目录穿透
   static String validateArchiveEntryPath(String rawName) {
-    final normalized = rawName.replaceAll('\\', '/').trim();
+    final decoded = normalizeArchiveEntryName(rawName);
+    final normalized = decoded.replaceAll('\\', '/').trim();
     if (normalized.isEmpty || normalized.contains('\u0000')) {
       throw FormatException('压缩包包含非法空路径或空字节条目: $rawName');
     }
@@ -56,14 +81,18 @@ class HikerArchiveExtractUtils {
     return segments.join('/');
   }
 
-  /// 安全解压 ZIP 文件到目标目录，返回解压出的普通文件数
-  static Future<int> extractZipFileToDir(String zipPath, String targetDir) async {
-    final bytes = await File(zipPath).readAsBytes();
-    return extractZipBytesToDir(bytes, targetDir);
+  /// 在后台 Isolate 安全解压 ZIP 文件到目标目录，避免大压缩包冻结 UI 主线程
+  static Future<int> extractZipFileToDir(String zipPath, String targetDir) {
+    return Isolate.run(() => _extractZipFileInIsolate(zipPath, targetDir));
   }
 
-  /// 安全解压 ZIP 字节流到目标目录，带条目数与解压总大小护栏
+  /// 安全解压 ZIP 字节流到目标目录（异步兼容包装）
   static Future<int> extractZipBytesToDir(List<int> bytes, String targetDir) async {
+    return extractZipBytesToDirSync(bytes, targetDir);
+  }
+
+  /// 同步安全解压 ZIP 字节流到目标目录，兼容 Android/UNIX 零属性目录条目
+  static int extractZipBytesToDirSync(List<int> bytes, String targetDir) {
     final archive = ZipDecoder().decodeBytes(bytes);
     if (archive.length > maxArchiveEntries) {
       throw const FormatException('压缩包文件数量超出安全上限 (10000)');
@@ -71,9 +100,11 @@ class HikerArchiveExtractUtils {
 
     int totalBytes = 0;
     for (final entry in archive) {
-      if (entry.name.trim().isEmpty) continue;
-      validateArchiveEntryPath(entry.name);
-      if (entry.isFile) {
+      final raw = normalizeArchiveEntryName(entry.name).trim();
+      if (raw.isEmpty) continue;
+      validateArchiveEntryPath(raw);
+      final isDir = !entry.isFile || raw.endsWith('/') || raw.endsWith('\\');
+      if (!isDir) {
         totalBytes += entry.size;
         if (totalBytes > maxArchiveBytes) {
           throw const FormatException('压缩包解压体积超出安全上限 (512 MB)');
@@ -82,33 +113,67 @@ class HikerArchiveExtractUtils {
     }
 
     final rootDir = Directory(targetDir);
-    await rootDir.create(recursive: true);
+    rootDir.createSync(recursive: true);
     final canonicalRoot = p.normalize(rootDir.absolute.path);
     int fileCount = 0;
 
     for (final entry in archive) {
-      final raw = entry.name.trim();
+      final raw = normalizeArchiveEntryName(entry.name).trim();
       if (raw.isEmpty) continue;
+      final isDir = !entry.isFile || raw.endsWith('/') || raw.endsWith('\\');
       final safeRel = validateArchiveEntryPath(raw);
       if (safeRel.isEmpty) continue;
+
       final outPath = p.normalize(p.join(canonicalRoot, p.joinAll(safeRel.split('/'))));
       if (!p.isWithin(canonicalRoot, outPath) && outPath != canonicalRoot) {
         throw FormatException('解压目标越界: $raw');
       }
 
-      if (entry.isFile) {
-        final outFile = File(outPath);
-        await outFile.parent.create(recursive: true);
-        final content = entry.content;
-        if (content is List<int>) {
-          await outFile.writeAsBytes(content, flush: false);
+      if (isDir) {
+        if (FileSystemEntity.typeSync(outPath) == FileSystemEntityType.file) {
+          try {
+            File(outPath).deleteSync();
+          } catch (_) {}
         }
-        fileCount++;
-      } else {
-        await Directory(outPath).create(recursive: true);
+        Directory(outPath).createSync(recursive: true);
+        continue;
       }
+
+      if (FileSystemEntity.typeSync(outPath) == FileSystemEntityType.directory) {
+        continue;
+      }
+
+      final outFile = File(outPath);
+      _ensureParentDirectorySync(outFile.parent, canonicalRoot);
+      final content = entry.content;
+      if (content is List<int>) {
+        outFile.writeAsBytesSync(content, flush: false);
+      } else {
+        outFile.writeAsBytesSync(const <int>[], flush: false);
+      }
+      fileCount++;
     }
     return fileCount;
+  }
+
+  /// 确保父目录链路上没有同名 0 字节占位文件阻塞目录创建
+  static void _ensureParentDirectorySync(Directory parent, String canonicalRoot) {
+    final segmentsToCheck = <String>[];
+    var current = p.normalize(parent.absolute.path);
+    while (current != canonicalRoot && p.isWithin(canonicalRoot, current)) {
+      segmentsToCheck.add(current);
+      final next = p.dirname(current);
+      if (next == current) break;
+      current = next;
+    }
+    for (final dirPath in segmentsToCheck.reversed) {
+      if (FileSystemEntity.typeSync(dirPath) == FileSystemEntityType.file) {
+        try {
+          File(dirPath).deleteSync();
+        } catch (_) {}
+      }
+    }
+    parent.createSync(recursive: true);
   }
 
   /// 解析沙箱文件根目录（与 hiker://files/ 100% 对齐）

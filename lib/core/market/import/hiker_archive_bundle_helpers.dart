@@ -1,24 +1,216 @@
 import 'dart:convert';
+import 'dart:io';
+import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
+import 'package:sqflite/sqflite.dart';
 import '../../../domain/models/rule.dart';
 import '../../database/app_database.dart';
+import '../../database/database_schema_migrator.dart';
+import '../../engine/sandbox/hiker_storage_bridge.dart';
 import '../rule_merge_strategy.dart';
 import 'hiker_archive_extract_utils.dart';
 
-/// 海阔压缩包资源复制、嵌套解压、SharedPrefs 与 user_data.json 迁移辅助器
+/// 海阔压缩包资源复制、嵌套解压、单事务批量落库与 require.json 映射辅助器
 class HikerArchiveBundleHelpers {
   HikerArchiveBundleHelpers._();
 
-  /// 批量合并并持久化规则列表
+  /// 单事务批量合并并持久化规则列表（替代逐条 fsync + 锁竞争）
   static Future<List<HikerRule>> mergeAndPersistRules(List<HikerRule> incomingList) async {
+    if (incomingList.isEmpty) return const [];
     final mergedRules = <HikerRule>[];
-    for (final incoming in incomingList) {
-      final existing = await AppDatabase.instance.getRuleByTitle(incoming.title);
-      final merged = RuleMergeStrategy.merge(incoming: incoming, existing: existing);
-      await AppDatabase.instance.insertOrUpdateRule(merged);
-      mergedRules.add(merged);
-    }
+
+    await AppDatabase.instance.runWithDb((db) async {
+      if (DatabaseSchemaMigrator.cachedRuleColumns == null ||
+          DatabaseSchemaMigrator.cachedRuleColumns!.isEmpty) {
+        await DatabaseSchemaMigrator.ensureTableColumns(db);
+      }
+      final colNames = DatabaseSchemaMigrator.cachedRuleColumns ??
+          (await db.rawQuery('PRAGMA table_info(hk_rules)'))
+              .map((c) => c['name']?.toString())
+              .whereType<String>()
+              .toSet();
+      DatabaseSchemaMigrator.cachedRuleColumns = colNames;
+
+      await db.transaction((txn) async {
+        final existingRows = await txn.query('hk_rules');
+        final existingByTitle = <String, HikerRule>{};
+        for (final row in existingRows) {
+          final existing = HikerRule.fromMap(row);
+          if (existing.title.isNotEmpty) {
+            existingByTitle[existing.title] = existing;
+          }
+        }
+
+        final batch = txn.batch();
+        final now = DateTime.now().millisecondsSinceEpoch;
+        for (final incoming in incomingList) {
+          final existing = existingByTitle[incoming.title];
+          final merged = RuleMergeStrategy.merge(incoming: incoming, existing: existing);
+          existingByTitle[merged.title] = merged;
+          mergedRules.add(merged);
+
+          final rawMap = merged.toMap();
+          rawMap['create_time'] = now;
+          final cleanMap = _filterToTableColumns(rawMap, colNames);
+          batch.insert('hk_rules', cleanMap, conflictAlgorithm: ConflictAlgorithm.replace);
+        }
+
+        try {
+          batch.delete('hk_rule_cache');
+        } catch (_) {}
+        await batch.commit(noResult: true);
+      });
+    });
+
+    AppDatabase.clearMemoryRuleCache();
+    AppDatabase.instance.onUserDataChanged?.call();
     return mergedRules;
+  }
+
+  static Map<String, Object?> _filterToTableColumns(
+    Map<String, dynamic> rawMap,
+    Set<String> colNames,
+  ) {
+    final cleanMap = <String, Object?>{};
+    for (final col in colNames) {
+      if (rawMap.containsKey(col)) {
+        cleanMap[col] = rawMap[col];
+      } else {
+        final lower = col.toLowerCase();
+        for (final entry in rawMap.entries) {
+          if (entry.key.toLowerCase() == lower) {
+            cleanMap[col] = entry.value;
+            break;
+          }
+        }
+      }
+    }
+    return cleanMap;
+  }
+
+  /// 单事务批量导入历史记录
+  static Future<int> batchImportHistory(List<Map<String, Object?>> records) async {
+    if (records.isEmpty) return 0;
+    await AppDatabase.instance.runWithDb((db) async {
+      await db.transaction((txn) async {
+        final batch = txn.batch();
+        for (final row in records) {
+          final ruleTitle = row['rule_title']?.toString() ?? '';
+          final detailUrl = row['detail_url']?.toString().trim() ?? '';
+          if (detailUrl.isNotEmpty && detailUrl != 'hiker://empty') {
+            batch.delete(
+              'hk_history',
+              where: 'rule_title = ? AND detail_url = ?',
+              whereArgs: [ruleTitle, detailUrl],
+            );
+          }
+          batch.insert('hk_history', row, conflictAlgorithm: ConflictAlgorithm.replace);
+        }
+        await batch.commit(noResult: true);
+      });
+    });
+    AppDatabase.instance.onUserDataChanged?.call();
+    return records.length;
+  }
+
+  /// 单事务批量导入收藏记录
+  static Future<int> batchImportFavorites(List<Map<String, Object?>> records) async {
+    if (records.isEmpty) return 0;
+    await AppDatabase.instance.runWithDb((db) async {
+      await db.transaction((txn) async {
+        final batch = txn.batch();
+        for (final row in records) {
+          batch.insert('hk_favorites', row, conflictAlgorithm: ConflictAlgorithm.replace);
+        }
+        await batch.commit(noResult: true);
+      });
+    });
+    AppDatabase.instance.onUserDataChanged?.call();
+    return records.length;
+  }
+
+  /// 单事务批量导入变量配置
+  static Future<int> batchPutVars(Map<String, String> kvs) async {
+    if (kvs.isEmpty) return 0;
+    final now = DateTime.now().millisecondsSinceEpoch;
+    for (final entry in kvs.entries) {
+      HikerStorageBridge.updateVarMemoryCache(entry.key, entry.value);
+    }
+    await AppDatabase.instance.runWithDb((db) async {
+      await db.transaction((txn) async {
+        final batch = txn.batch();
+        for (final entry in kvs.entries) {
+          batch.insert(
+            'hk_storage',
+            {
+              'storage_key': entry.key,
+              'storage_value': entry.value,
+              'update_time': now,
+            },
+            conflictAlgorithm: ConflictAlgorithm.replace,
+          );
+        }
+        await batch.commit(noResult: true);
+      });
+    });
+    AppDatabase.instance.onUserDataChanged?.call();
+    return kvs.length;
+  }
+
+  /// 解析 require.json 并与 libs/<basename> / libs/<md5(url)>.js 双向对齐生成 require_map.json
+  static Future<void> syncRequireMapAndLibs({
+    required File requireJsonFile,
+    required String sandboxRoot,
+  }) async {
+    if (!await requireJsonFile.exists()) return;
+    try {
+      final raw = (await requireJsonFile.readAsString()).replaceFirst('\uFEFF', '').trim();
+      if (raw.isEmpty) return;
+      final decoded = jsonDecode(raw);
+      if (decoded is! List) return;
+
+      final libsDir = Directory(p.join(sandboxRoot, 'libs'));
+      await libsDir.create(recursive: true);
+      final mapFile = File(p.join(libsDir.path, 'require_map.json'));
+      final mergedMap = <String, String>{};
+      if (await mapFile.exists()) {
+        try {
+          final existingDecoded = jsonDecode(await mapFile.readAsString());
+          if (existingDecoded is Map) {
+            for (final entry in existingDecoded.entries) {
+              mergedMap[entry.key.toString()] = entry.value.toString();
+            }
+          }
+        } catch (_) {}
+      }
+
+      for (final item in decoded) {
+        if (item is! Map) continue;
+        final url = item['url']?.toString().trim() ?? '';
+        if (url.isEmpty) continue;
+        final urlMd5 = md5.convert(utf8.encode(url)).toString();
+        final rawFile = item['file']?.toString().trim() ?? '';
+        final baseName = rawFile.isNotEmpty
+            ? p.basename(rawFile.replaceAll('\\', '/'))
+            : '$urlMd5.js';
+
+        final md5File = File(p.join(libsDir.path, '$urlMd5.js'));
+        final namedFile = File(p.join(libsDir.path, baseName));
+        if (await namedFile.exists() && !await md5File.exists()) {
+          await namedFile.copy(md5File.path);
+        }
+
+        if (await md5File.exists()) {
+          mergedMap[url] = 'hiker://files/libs/$urlMd5.js';
+        } else if (await namedFile.exists()) {
+          mergedMap[url] = 'hiker://files/libs/$baseName';
+        }
+      }
+
+      if (mergedMap.isNotEmpty) {
+        await mapFile.writeAsString(jsonEncode(mergedMap));
+      }
+    } catch (_) {}
   }
 
   /// 查找并安全解压指定名称的嵌套压缩包（如 rules.zip / data.zip / libs.zip）
@@ -43,6 +235,23 @@ class HikerArchiveBundleHelpers {
     return total;
   }
 
+  /// 若解压目录下仅包含唯一同名外层规则目录，则解包至内容根以防双层嵌套
+  static String unwrapSingleMatchingSubdir(
+    String extractDir,
+    String safeRuleFolder,
+    String originalTitle,
+  ) {
+    final dir = Directory(extractDir);
+    if (!dir.existsSync()) return extractDir;
+    final entries = dir.listSync(followLinks: false);
+    if (entries.length != 1 || entries.first is! Directory) return extractDir;
+    final childName = p.basename(entries.first.path).toLowerCase();
+    if (childName == safeRuleFolder.toLowerCase() || childName == originalTitle.trim().toLowerCase()) {
+      return entries.first.path;
+    }
+    return extractDir;
+  }
+
   /// 拷贝解压目录内直放的 rules / data / data2 / libs / hk_files 沙箱资源
   static Future<int> copyDirectAssetFolders(String rootDir, String sandboxRoot) async {
     int copied = 0;
@@ -61,9 +270,8 @@ class HikerArchiveBundleHelpers {
     return copied;
   }
 
-  /// 导入 shared_prefs.zip 或 shared_prefs/ 目录下的 JSON / Android XML 偏好变量
+  /// 批量导入 shared_prefs.zip 或 shared_prefs/ 目录下的 JSON / Android XML 偏好变量
   static Future<int> importSharedPrefs(String extractedDir, List<String> warnings) async {
-    int imported = 0;
     final prefsDir = p.join(extractedDir, '_unpacked_shared_prefs');
     final nestedCount = await extractNamedNestedZips(
       extractedDir,
@@ -76,6 +284,7 @@ class HikerArchiveBundleHelpers {
       if (nestedCount > 0) prefsDir,
       p.join(extractedDir, 'shared_prefs'),
     ];
+    final batchVars = <String, String>{};
     for (final dirPath in candidateDirs) {
       final files = await HikerArchiveExtractUtils.findFilesRecursive(
         dirPath,
@@ -83,17 +292,13 @@ class HikerArchiveBundleHelpers {
       );
       for (final file in files) {
         try {
-          final entries = await HikerArchiveExtractUtils.parseSharedPrefsFile(file);
-          for (final kv in entries.entries) {
-            await AppDatabase.instance.putVar(kv.key, kv.value);
-            imported++;
-          }
+          batchVars.addAll(await HikerArchiveExtractUtils.parseSharedPrefsFile(file));
         } catch (e) {
           warnings.add('解析配置 ${p.basename(file.path)} 失败: $e');
         }
       }
     }
-    return imported;
+    return batchPutVars(batchVars);
   }
 
   /// 导入 DeepCloud PC 备份包中的 user_data.json（历史足迹与追剧收藏）
@@ -101,14 +306,15 @@ class HikerArchiveBundleHelpers {
     String extractedDir,
     List<String> warnings,
   ) async {
-    int historyCount = 0;
-    int favoriteCount = 0;
     final userDataFiles = await HikerArchiveExtractUtils.findFilesRecursive(
       extractedDir,
       (_, lower) => lower == 'user_data.json',
     );
     if (userDataFiles.isEmpty) return (0, 0);
 
+    final historyRows = <Map<String, Object?>>[];
+    final favoriteRows = <Map<String, Object?>>[];
+    final now = DateTime.now().millisecondsSinceEpoch;
     try {
       final decoded = jsonDecode(await userDataFiles.first.readAsString());
       if (decoded is! Map) return (0, 0);
@@ -119,16 +325,20 @@ class HikerArchiveBundleHelpers {
           final videoUrl = item['video_url']?.toString().trim() ?? '';
           final detailUrl = item['source_url']?.toString().trim() ?? '';
           if (videoUrl.isEmpty && detailUrl.isEmpty) continue;
-          await AppDatabase.instance.recordHistory(
-            ruleTitle: item['rule_title']?.toString() ?? '备份导入',
-            seriesTitle: item['video_title']?.toString() ?? item['title']?.toString() ?? '',
-            episodeTitle: item['episode_title']?.toString() ?? '',
-            detailUrl: detailUrl,
-            videoUrl: videoUrl.isNotEmpty ? videoUrl : detailUrl,
-            picUrl: item['pic_url']?.toString(),
-            progress: (item['play_position'] as num?)?.toInt() ?? 0,
-          );
-          historyCount++;
+          historyRows.add({
+            'rule_title': item['rule_title']?.toString() ?? '备份导入',
+            'series_title': item['video_title']?.toString() ?? item['title']?.toString() ?? '',
+            'episode_title': item['episode_title']?.toString() ?? '',
+            'detail_url': detailUrl,
+            'video_url': videoUrl.isNotEmpty ? videoUrl : detailUrl,
+            'pic_url': item['pic_url']?.toString(),
+            'media_type': '',
+            'source_url': detailUrl,
+            'extra_json': '',
+            'progress': (item['play_position'] as num?)?.toInt() ?? 0,
+            'duration': 0,
+            'update_time': now,
+          });
         }
       }
 
@@ -141,19 +351,22 @@ class HikerArchiveBundleHelpers {
               item['video_title']?.toString().trim() ?? item['title']?.toString().trim() ?? '';
           if (detailUrl.isEmpty && title.isEmpty) continue;
           final ruleTitle = item['rule_title']?.toString() ?? '备份导入';
-          await AppDatabase.instance.addFavorite(
-            id: HikerRule.generateStableId('$ruleTitle|$detailUrl|$title'),
-            ruleTitle: ruleTitle,
-            title: title.isNotEmpty ? title : detailUrl,
-            detailUrl: detailUrl,
-            picUrl: item['pic_url']?.toString(),
-          );
-          favoriteCount++;
+          favoriteRows.add({
+            'id': HikerRule.generateStableId('$ruleTitle|$detailUrl|$title'),
+            'rule_title': ruleTitle,
+            'title': title.isNotEmpty ? title : detailUrl,
+            'detail_url': detailUrl,
+            'pic_url': item['pic_url']?.toString(),
+            'create_time': now,
+          });
         }
       }
     } catch (e) {
       warnings.add('导入 user_data.json 失败: $e');
     }
-    return (historyCount, favoriteCount);
+
+    final hCount = await batchImportHistory(historyRows);
+    final fCount = await batchImportFavorites(favoriteRows);
+    return (hCount, fCount);
   }
 }

@@ -1,30 +1,64 @@
 import 'dart:convert';
+import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:sqflite/sqflite.dart';
 import '../../../domain/models/rule.dart';
 import '../../database/app_database.dart';
-import '../rule_merge_strategy.dart';
+import 'hiker_archive_bundle_helpers.dart';
 import 'hiker_archive_models.dart';
 
-/// 海阔视界原版 SQLite 备份库（hiker_*.db / hiker.db）只读解析与迁移器
+/// 海阔视界原版 SQLite 备份库（hiker_*.db / hiker.db）高速批量迁移器
 ///
-/// 完整兼容 LitePal 生成的表结构：
-/// - `articlelistrule`：小程序规则全量字段
-/// - `playerposhis` + `viewhistory`：历史观看足迹与断点进度
-/// - `viewcollection`：追剧/书签收藏
-/// - `bigtextdo` / `bigtext`：大文本存储（含订阅列表与排序配置）
+/// 完整兼容 LitePal 表结构与 Android WAL 备份头，先快读关源库再单事务批量写入。
 class HikerSqliteBackupReader {
   HikerSqliteBackupReader._();
 
+  /// 若备份库文件头第 18/19 字节标记为 WAL (2, 2)，则创建修正为 (1, 1) 的临时副本以防 Android OPEN_READONLY 报错
+  static Future<String?> _prepareReadableDbCopyIfWal(String dbPath) async {
+    final file = File(dbPath);
+    if (!await file.exists()) return null;
+    final raf = await file.open();
+    List<int> header;
+    try {
+      header = await raf.read(24);
+    } finally {
+      await raf.close();
+    }
+    if (header.length < 20) return null;
+    final sig = utf8.decode(header.sublist(0, 15), allowMalformed: true);
+    if (sig != 'SQLite format 3') return null;
+    if (header[18] != 2 && header[19] != 2) return null;
+
+    final walFile = File('$dbPath-wal');
+    if (await walFile.exists() && await walFile.length() > 0) return null;
+
+    final tempCopy = File('${Directory.systemTemp.path}${Platform.pathSeparator}'
+        'hiker_db_import_${DateTime.now().microsecondsSinceEpoch}.db');
+    final bytes = await file.readAsBytes();
+    bytes[18] = 1;
+    bytes[19] = 1;
+    await tempCopy.writeAsBytes(bytes, flush: true);
+    return tempCopy.path;
+  }
+
   static Future<HikerSqliteReadSummary> importFromSqliteFile(String dbPath) async {
     AppDatabase.ensureFfiInitialized();
+    final absDbPath = File(dbPath).absolute.path;
     final warnings = <String>[];
-    final importedRules = <HikerRule>[];
-    int historyCount = 0;
-    int favoriteCount = 0;
-    int varCount = 0;
+    final patchedCopyPath = await _prepareReadableDbCopyIfWal(absDbPath);
+    final effectivePath = patchedCopyPath ?? absDbPath;
 
-    final sourceDb = await openDatabase(dbPath, readOnly: true);
+    List<Map<String, Object?>> rawRules = const [];
+    List<Map<String, Object?>> rawPosHis = const [];
+    List<Map<String, Object?>> rawHistory = const [];
+    List<Map<String, Object?>> rawCollections = const [];
+    List<Map<String, Object?>> rawBigTexts = const [];
+
+    final sourceDb = await openDatabase(
+      effectivePath,
+      readOnly: patchedCopyPath == null,
+      singleInstance: false,
+    );
     try {
       final tableRows = await sourceDb.rawQuery(
         "SELECT name FROM sqlite_master WHERE type = 'table'",
@@ -35,150 +69,147 @@ class HikerSqliteBackupReader {
         if (name.isNotEmpty) tableMap[name.toLowerCase()] = name;
       }
 
-      // 1. 导入小程序规则 (articlelistrule)
-      final ruleTable = tableMap['articlelistrule'];
-      if (ruleTable != null) {
-        final rows = await sourceDb.query(ruleTable);
-        for (final rawRow in rows) {
-          try {
-            final rule = _rowToHikerRule(rawRow);
-            if (rule == null) continue;
-            final existing = await AppDatabase.instance.getRuleByTitle(rule.title);
-            final merged = RuleMergeStrategy.merge(incoming: rule, existing: existing);
-            await AppDatabase.instance.insertOrUpdateRule(merged);
-            importedRules.add(merged);
-          } catch (e) {
-            warnings.add('跳过异常规则行: $e');
-          }
-        }
+      if (tableMap['articlelistrule'] != null) {
+        rawRules = await sourceDb.query(tableMap['articlelistrule']!);
       }
-
-      // 2. 读取播放断点映射表 (playerposhis)
-      final posMap = <String, int>{};
-      final posTable = tableMap['playerposhis'];
-      if (posTable != null) {
+      if (tableMap['playerposhis'] != null) {
         try {
-          final posRows = await sourceDb.query(posTable);
-          for (final row in posRows) {
-            final lower = _lowercaseKeys(row);
-            final playUrl = lower['playurl']?.toString().trim() ?? '';
-            final rawPos = _asInt(lower['pos']);
-            if (playUrl.isNotEmpty && rawPos > 0) {
-              // HikerView Android 将 PlayerPosHis.pos 存为毫秒，PC 导出为秒
-              posMap[playUrl] = rawPos >= 15000 ? (rawPos ~/ 1000) : rawPos;
-            }
-          }
+          rawPosHis = await sourceDb.query(tableMap['playerposhis']!);
         } catch (e) {
           warnings.add('读取 playerposhis 失败: $e');
         }
       }
-
-      // 3. 导入历史足迹 (viewhistory)
-      final historyTable = tableMap['viewhistory'];
-      if (historyTable != null) {
+      if (tableMap['viewhistory'] != null) {
         try {
-          final rows = await sourceDb.query(historyTable);
-          for (final row in rows) {
-            final lower = _lowercaseKeys(row);
-            final detailUrl = lower['url']?.toString().trim() ?? '';
-            final videoUrl = lower['videourl']?.toString().trim() ?? '';
-            final title = lower['title']?.toString().trim() ?? '';
-            if (detailUrl.isEmpty && videoUrl.isEmpty && title.isEmpty) continue;
-            final ruleTitle = _firstNonEmpty([
-              lower['group_lpcolumn']?.toString(),
-              lower['group']?.toString(),
-              lower['rulebaseurl']?.toString(),
-            ], fallback: '海阔导入');
-            final lastClick = lower['lastclick']?.toString().trim() ?? '';
-            final extraMap = <String, dynamic>{
-              if ((lower['params']?.toString() ?? '').isNotEmpty) 'params': lower['params'].toString(),
-              if ((lower['extradata']?.toString() ?? '').isNotEmpty) 'extraData': lower['extradata'].toString(),
-              if (lastClick.isNotEmpty) 'lastClick': lastClick,
-            };
-            final progress = posMap[videoUrl] ?? posMap[detailUrl] ?? 0;
-            await AppDatabase.instance.recordHistory(
-              ruleTitle: ruleTitle,
-              seriesTitle: title.isNotEmpty ? title : ruleTitle,
-              episodeTitle: lastClick,
-              detailUrl: detailUrl,
-              videoUrl: videoUrl.isNotEmpty ? videoUrl : detailUrl,
-              picUrl: lower['picurl']?.toString(),
-              mediaType: (lower['type']?.toString().toLowerCase().contains('audio') ?? false)
-                  ? 'audio'
-                  : (videoUrl.isNotEmpty ? 'video' : 'page'),
-              sourceUrl: detailUrl,
-              extraJson: extraMap.isNotEmpty ? jsonEncode(extraMap) : '',
-              progress: progress,
-            );
-            historyCount++;
-          }
+          rawHistory = await sourceDb.query(tableMap['viewhistory']!);
         } catch (e) {
-          warnings.add('导入 viewhistory 失败: $e');
+          warnings.add('读取 viewhistory 失败: $e');
         }
       }
-
-      // 4. 导入收藏夹 (viewcollection)
-      final collTable = tableMap['viewcollection'];
-      if (collTable != null) {
+      if (tableMap['viewcollection'] != null) {
         try {
-          final rows = await sourceDb.query(collTable);
-          for (final row in rows) {
-            final lower = _lowercaseKeys(row);
-            final detailUrl = _firstNonEmpty([
-              lower['curl']?.toString(),
-              lower['videourl']?.toString(),
-            ]);
-            final title = _firstNonEmpty([
-              lower['mtitle']?.toString(),
-              lower['mititle']?.toString(),
-            ]);
-            if (detailUrl.isEmpty && title.isEmpty) continue;
-            final ruleTitle = _firstNonEmpty([
-              lower['group_lpcolumn']?.toString(),
-              lower['group']?.toString(),
-            ], fallback: '海阔导入');
-            final favId = HikerRule.generateStableId('$ruleTitle|$detailUrl|$title');
-            await AppDatabase.instance.addFavorite(
-              id: favId,
-              ruleTitle: ruleTitle,
-              title: title.isNotEmpty ? title : detailUrl,
-              detailUrl: detailUrl,
-              picUrl: lower['picurl']?.toString(),
-            );
-            favoriteCount++;
-          }
+          rawCollections = await sourceDb.query(tableMap['viewcollection']!);
         } catch (e) {
-          warnings.add('导入 viewcollection 失败: $e');
+          warnings.add('读取 viewcollection 失败: $e');
         }
       }
-
-      // 5. 导入大文本配置 (bigtextdo / bigtext)
       final bigTextTable = tableMap['bigtextdo'] ?? tableMap['bigtext'];
       if (bigTextTable != null) {
         try {
-          final rows = await sourceDb.query(bigTextTable);
-          for (final row in rows) {
-            final lower = _lowercaseKeys(row);
-            final key = _firstNonEmpty([
-              lower['key']?.toString(),
-              lower['name']?.toString(),
-              lower['id']?.toString(),
-            ]);
-            final val = lower['value']?.toString() ??
-                lower['text']?.toString() ??
-                lower['content']?.toString() ??
-                '';
-            if (key.isEmpty || val.isEmpty) continue;
-            await AppDatabase.instance.putVar('hiker_bigtext:$key', val);
-            varCount++;
-          }
+          rawBigTexts = await sourceDb.query(bigTextTable);
         } catch (e) {
           debugPrint('[HikerSqliteBackupReader] 读取大文本表跳过: $e');
         }
       }
     } finally {
       await sourceDb.close();
+      if (patchedCopyPath != null) {
+        try {
+          await File(patchedCopyPath).delete();
+        } catch (_) {}
+      }
     }
+
+    // 1. 解析并单事务批量落库小程序规则
+    final parsedRules = <HikerRule>[];
+    for (final rawRow in rawRules) {
+      try {
+        final rule = _rowToHikerRule(rawRow);
+        if (rule != null) parsedRules.add(rule);
+      } catch (e) {
+        warnings.add('跳过异常规则行: $e');
+      }
+    }
+    final importedRules = await HikerArchiveBundleHelpers.mergeAndPersistRules(parsedRules);
+
+    // 2. 解析断点映射与历史足迹并批量入库
+    final posMap = <String, int>{};
+    for (final row in rawPosHis) {
+      final lower = _lowercaseKeys(row);
+      final playUrl = lower['playurl']?.toString().trim() ?? '';
+      final rawPos = _asInt(lower['pos']);
+      if (playUrl.isNotEmpty && rawPos > 0) {
+        posMap[playUrl] = rawPos >= 15000 ? (rawPos ~/ 1000) : rawPos;
+      }
+    }
+
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final historyBatch = <Map<String, Object?>>[];
+    for (final row in rawHistory) {
+      final lower = _lowercaseKeys(row);
+      final detailUrl = lower['url']?.toString().trim() ?? '';
+      final videoUrl = lower['videourl']?.toString().trim() ?? '';
+      final title = lower['title']?.toString().trim() ?? '';
+      if (detailUrl.isEmpty && videoUrl.isEmpty && title.isEmpty) continue;
+      final ruleTitle = _firstNonEmpty([
+        lower['group_lpcolumn']?.toString(),
+        lower['group']?.toString(),
+        lower['rulebaseurl']?.toString(),
+      ], fallback: '海阔导入');
+      final lastClick = lower['lastclick']?.toString().trim() ?? '';
+      final extraMap = <String, dynamic>{
+        if ((lower['params']?.toString() ?? '').isNotEmpty) 'params': lower['params'].toString(),
+        if ((lower['extradata']?.toString() ?? '').isNotEmpty) 'extraData': lower['extradata'].toString(),
+        if (lastClick.isNotEmpty) 'lastClick': lastClick,
+      };
+      historyBatch.add({
+        'rule_title': ruleTitle,
+        'series_title': title.isNotEmpty ? title : ruleTitle,
+        'episode_title': lastClick,
+        'detail_url': detailUrl,
+        'video_url': videoUrl.isNotEmpty ? videoUrl : detailUrl,
+        'pic_url': lower['picurl']?.toString(),
+        'media_type': (lower['type']?.toString().toLowerCase().contains('audio') ?? false)
+            ? 'audio'
+            : (videoUrl.isNotEmpty ? 'video' : 'page'),
+        'source_url': detailUrl,
+        'extra_json': extraMap.isNotEmpty ? jsonEncode(extraMap) : '',
+        'progress': posMap[videoUrl] ?? posMap[detailUrl] ?? 0,
+        'duration': 0,
+        'update_time': now,
+      });
+    }
+    final historyCount = await HikerArchiveBundleHelpers.batchImportHistory(historyBatch);
+
+    // 3. 解析收藏夹并批量入库
+    final favoriteBatch = <Map<String, Object?>>[];
+    for (final row in rawCollections) {
+      final lower = _lowercaseKeys(row);
+      final detailUrl = _firstNonEmpty([lower['curl']?.toString(), lower['videourl']?.toString()]);
+      final title = _firstNonEmpty([lower['mtitle']?.toString(), lower['mititle']?.toString()]);
+      if (detailUrl.isEmpty && title.isEmpty) continue;
+      final ruleTitle = _firstNonEmpty([
+        lower['group_lpcolumn']?.toString(),
+        lower['group']?.toString(),
+      ], fallback: '海阔导入');
+      favoriteBatch.add({
+        'id': HikerRule.generateStableId('$ruleTitle|$detailUrl|$title'),
+        'rule_title': ruleTitle,
+        'title': title.isNotEmpty ? title : detailUrl,
+        'detail_url': detailUrl,
+        'pic_url': lower['picurl']?.toString(),
+        'create_time': now,
+      });
+    }
+    final favoriteCount = await HikerArchiveBundleHelpers.batchImportFavorites(favoriteBatch);
+
+    // 4. 解析大文本配置并批量入库
+    final bigTextVars = <String, String>{};
+    for (final row in rawBigTexts) {
+      final lower = _lowercaseKeys(row);
+      final key = _firstNonEmpty([
+        lower['key']?.toString(),
+        lower['name']?.toString(),
+        lower['id']?.toString(),
+      ]);
+      final val = lower['value']?.toString() ??
+          lower['text']?.toString() ??
+          lower['content']?.toString() ??
+          '';
+      if (key.isEmpty || val.isEmpty) continue;
+      bigTextVars['hiker_bigtext:$key'] = val;
+    }
+    final varCount = await HikerArchiveBundleHelpers.batchPutVars(bigTextVars);
 
     return HikerSqliteReadSummary(
       importedRules: importedRules,
@@ -198,7 +229,6 @@ class HikerSqliteBackupReader {
     ]);
     if (title.isEmpty) return null;
 
-    // 构造规范化的规则 Map，避免 SQLite 自增整数 id 覆盖客户端确定性 rule_xxx ID
     final normalized = <String, dynamic>{};
     for (final entry in rawRow.entries) {
       final k = entry.key;

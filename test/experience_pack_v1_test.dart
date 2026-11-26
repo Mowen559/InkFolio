@@ -3,6 +3,7 @@ import 'package:archive/archive.dart';
 import 'package:deepcloud_mobile/core/market/export/hiker_single_rule_exporter.dart';
 import 'package:deepcloud_mobile/core/player/episode_preloader_service.dart';
 import 'package:deepcloud_mobile/core/player/m3u8_quality_service.dart';
+import 'package:deepcloud_mobile/core/player/sleep_timer_service.dart';
 import 'package:deepcloud_mobile/core/reader/txt_content_processor.dart';
 import 'package:deepcloud_mobile/core/router/hiker_action_parser.dart';
 import 'package:deepcloud_mobile/core/sync/lan_sync_service.dart';
@@ -145,8 +146,11 @@ void main() {
         final zipBytes = await File(outZip).readAsBytes();
         final decoded = ZipDecoder().decodeBytes(zipBytes);
         final names = decoded.files.map((f) => f.name).toSet();
+        expect(names.contains('rule.json'), isTrue);
         expect(names.contains('星河影院.json'), isTrue);
         expect(names.contains('rules.json'), isTrue);
+        expect(names.contains('libs.zip'), isTrue);
+        expect(names.contains('data.zip'), isTrue);
         expect(names.contains('rules/星河影院/init.js'), isTrue);
         expect(names.contains('libs/crypto_helper.js'), isTrue);
       } finally {
@@ -216,6 +220,45 @@ void main() {
       final matched = TxtContentProcessor.filterChapters(chapters, '藏经阁');
       expect(matched.length, 1);
       expect(matched.first.index, 2);
+    });
+
+    test('#3 SleepTimerService supports countdown, +10m extend, expiration pause, and one-shot stopAfterCurrent', () async {
+      final sleep = SleepTimerService.instance;
+      var videoPaused = 0;
+      var audioPaused = 0;
+      try {
+        sleep.cancel();
+        sleep.registerVideoPauseHandler(() => videoPaused++);
+        sleep.registerAudioPauseHandler(() => audioPaused++);
+
+        // 1. 预设分钟与格式化、+10分钟顺延
+        sleep.startTimer(15);
+        expect(sleep.isActive, isTrue);
+        expect(sleep.remainingSeconds, 900);
+        expect(sleep.formattedRemaining, '15:00');
+        sleep.addMinutes(10);
+        expect(sleep.remainingSeconds, 1500);
+        expect(sleep.formattedRemaining, '25:00');
+
+        // 2. 播完当前集一次性消费语义
+        sleep.setStopAfterCurrent(true);
+        expect(sleep.remainingSeconds, 0);
+        expect(sleep.stopAfterCurrent, isTrue);
+        expect(sleep.consumeStopAfterCurrent(), isTrue);
+        expect(sleep.consumeStopAfterCurrent(), isFalse);
+        expect(sleep.isActive, isFalse);
+
+        // 3. 短倒计时归零自动暂停音视频回调
+        sleep.startTimerSecondsForTest(1);
+        await Future.delayed(const Duration(milliseconds: 1200));
+        expect(videoPaused, 1);
+        expect(audioPaused, 1);
+        expect(sleep.isActive, isFalse);
+      } finally {
+        sleep.cancel();
+        sleep.registerVideoPauseHandler(null);
+        sleep.registerAudioPauseHandler(null);
+      }
     });
   });
 }

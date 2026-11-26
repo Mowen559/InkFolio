@@ -337,15 +337,15 @@ class _SyncPageState extends State<SyncPage> {
 
   Widget _buildHikerImportTile() => _buildNavTile(
         context: context, icon: Icons.folder_zip_outlined, iconColor: Colors.green.shade700,
-        title: '海阔小程序包与备份导入', subtitle: '兼容导入 .hkzip / .hkpkg / .hiker 及海阔完整备份 .zip / .db',
+        title: '小程序包与备份导入', subtitle: '支持墨海云笈 .dcbackup 及原版海阔 .hkzip / .hkpkg / .hiker / .zip / .db 单向导入',
         badgeText: '离线迁移', badgeColor: Colors.green.shade700,
         onTap: () => HikerFileImportHelper.pickAndImportFile(context: context, onImported: _refreshState),
       );
 
   Widget _buildHikerExportTile() => _buildNavTile(
         context: context, icon: Icons.archive_outlined, iconColor: Colors.teal.shade700,
-        title: '海阔兼容备份压缩包导出', subtitle: '打包 hiker_53.db、rules/data/libs/shared_prefs，兼容原版海阔与 PC 端互导',
-        badgeText: '导出 .zip', badgeColor: Colors.teal.shade700,
+        title: '墨海云笈全量备份导出', subtitle: '打包规则、历史、收藏与沙箱为专属 .dcbackup，仅支持墨海云笈双端无损互导',
+        badgeText: '导出 .dcbackup', badgeColor: Colors.teal.shade700,
         onTap: () => HikerFileExportHelper.exportAndSaveBackup(context: context),
       );
 

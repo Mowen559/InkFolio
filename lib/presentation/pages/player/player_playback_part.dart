@@ -124,6 +124,7 @@ extension _PlayerPlaybackPart on _PlayerPageState {
           canAutoNext: _isInitialized &&
               !_isLocked &&
               !_dismissAutoNext &&
+              !SleepTimerService.instance.stopAfterCurrent &&
               widget.episodes != null &&
               _currentEpIndex < widget.episodes!.length - 1,
         );
@@ -295,6 +296,11 @@ extension _PlayerPlaybackPart on _PlayerPageState {
   }
 
   void _handleAutoPlayNext() {
+    if (SleepTimerService.instance.consumeStopAfterCurrent()) {
+      unawaited(_player.pause());
+      _showOsd(text: '睡眠定时生效：播完本集已自动暂停', icon: Icons.bedtime_rounded);
+      return;
+    }
     if (widget.episodes != null && _currentEpIndex + 1 < widget.episodes!.length) {
       final nextIdx = _currentEpIndex + 1;
       final nextEp = widget.episodes![nextIdx];

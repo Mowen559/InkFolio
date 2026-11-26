@@ -50,21 +50,28 @@ class _RulesManagerPageState extends State<RulesManagerPage> {
   }
 
   Future<void> _loadRules() async {
-    setState(() => _isLoading = true);
-    final rules = await AppDatabase.instance.getAllRules();
-    final mainRules = rules.where((r) => r.type != 'rule_interface' && r.type != 'sub_rule').toList();
-    final activeId = await AppDatabase.instance.getActiveRuleId();
-    final groups = await AppDatabase.instance.getAllRuleGroups();
-    if (!mounted) return;
-    setState(() {
-      _rules = mainRules;
-      _activeRuleId = activeId ?? (mainRules.isNotEmpty ? mainRules.first.id : null);
-      _availableGroups = groups;
-      if (_selectedGroup != '全部' && !groups.contains(_selectedGroup)) {
-        _selectedGroup = '全部';
+    if (mounted) setState(() => _isLoading = true);
+    try {
+      final rules = await AppDatabase.instance.getAllRules();
+      final mainRules = rules.where((r) => r.type != 'rule_interface' && r.type != 'sub_rule').toList();
+      final activeId = await AppDatabase.instance.getActiveRuleId();
+      final groups = await AppDatabase.instance.getAllRuleGroups();
+      if (!mounted) return;
+      setState(() {
+        _rules = mainRules;
+        _activeRuleId = activeId ?? (mainRules.isNotEmpty ? mainRules.first.id : null);
+        _availableGroups = groups;
+        if (_selectedGroup != '全部' && !groups.contains(_selectedGroup)) {
+          _selectedGroup = '全部';
+        }
+      });
+    } catch (e) {
+      debugPrint('[RulesManagerPage] 加载规则失败: $e');
+    } finally {
+      if (mounted && _isLoading) {
+        setState(() => _isLoading = false);
       }
-      _isLoading = false;
-    });
+    }
   }
 
   int _countRulesInGroup(String group) {

@@ -4,6 +4,82 @@ class ModuleResolverApiScript {
 
   static String build() {
     return '''
+      function _isOfflineJsValid(raw) {
+        if (raw === null || raw === undefined) return false;
+        var s = String(raw).trim();
+        if (s.length === 0) return false;
+        if (s.indexOf('<!DOCTYPE') === 0 || s.indexOf('<html') === 0) return false;
+        if (s.length < 2000 && (s.indexOf('404: Not Found') !== -1 || s.indexOf('403 Forbidden') !== -1)) return false;
+        return true;
+      }
+
+      function _buildOfflineRequireMap() {
+        var map = {};
+        if (typeof global.readFile !== 'function' || typeof global.fileExist !== 'function') return map;
+        var mergeRequireJson = function(path) {
+          try {
+            if (!global.fileExist(path)) return;
+            var text = String(global.readFile(path) || '').trim();
+            if (!text) return;
+            var parsed = JSON.parse(text);
+            if (Array.isArray(parsed)) {
+              for (var i = 0; i < parsed.length; i++) {
+                var item = parsed[i];
+                if (!item || !item.url) continue;
+                var u = String(item.url).trim();
+                var f = item.file ? String(item.file).replace(/\\\\/g, '/') : '';
+                if (f) {
+                  var base = f.split('/').pop();
+                  if (base) map[u] = 'hiker://files/libs/' + base;
+                }
+              }
+            } else if (parsed && typeof parsed === 'object') {
+              for (var k in parsed) {
+                if (parsed.hasOwnProperty(k) && parsed[k]) map[k] = String(parsed[k]);
+              }
+            }
+          } catch (_) {}
+        };
+        mergeRequireJson('hiker://files/libs/require_map.json');
+        var rTitle = (typeof MY_RULE === 'object' && MY_RULE && MY_RULE.title) ? String(MY_RULE.title).trim() : '';
+        if (rTitle) {
+          mergeRequireJson('hiker://files/rules/' + rTitle + '/require.json');
+          mergeRequireJson('hiker://files/data/' + rTitle + '/require.json');
+        }
+        return map;
+      }
+
+      function _tryLoadOfflineLib(pathStr, cleanPath) {
+        if (typeof global.fileExist !== 'function' || typeof global.readFile !== 'function') return '';
+        var candidates = [];
+        if (typeof global.md5 === 'function') {
+          var cleanMd5 = global.md5(cleanPath);
+          if (cleanMd5) candidates.push('hiker://files/libs/' + cleanMd5 + '.js');
+          if (cleanPath !== pathStr) {
+            var rawMd5 = global.md5(pathStr);
+            if (rawMd5) candidates.push('hiker://files/libs/' + rawMd5 + '.js');
+          }
+        }
+        if (!global.__offlineRequireMap) {
+          global.__offlineRequireMap = _buildOfflineRequireMap();
+        }
+        var mapped = global.__offlineRequireMap[pathStr] || global.__offlineRequireMap[cleanPath];
+        if (mapped) candidates.push(mapped);
+        for (var i = 0; i < candidates.length; i++) {
+          var cand = candidates[i];
+          try {
+            if (global.fileExist(cand)) {
+              var code = global.readFile(cand);
+              if (_isOfflineJsValid(code)) {
+                log('[require offline libs hit] ' + cleanPath + ' -> ' + cand);
+                return String(code);
+              }
+            }
+          } catch (_) {}
+        }
+        return '';
+      }
+
       function _requireInContext(path, options, isInlineRequire) {
         if (!path) return function() { return []; };
 
@@ -156,6 +232,10 @@ class ModuleResolverApiScript {
           }
 
           if (pathStr.indexOf('http://') === 0 || pathStr.indexOf('https://') === 0) {
+            var offlineCode = _tryLoadOfflineLib(pathStr, cleanPath);
+            if (offlineCode && offlineCode.trim().length > 0) {
+              return _evalModuleSource(offlineCode, cacheKey, mergedOptions, 'localLib', isInlineRequire);
+            }
             try {
               var netRaw = global.fetch(cleanPath);
               var netCode = (netRaw !== null && netRaw !== undefined) ? String(netRaw) : '';
@@ -175,7 +255,13 @@ class ModuleResolverApiScript {
                 log('require network response invalid or error text [' + cleanPath + ']: ' + trimmedNet.substring(0, 80));
                 return _createDummyModule();
               }
-              return _evalModuleSource(netCode, cleanPath, options, 'network', isInlineRequire);
+              if (typeof global.writeFile === 'function' && typeof global.md5 === 'function') {
+                try {
+                  var cacheMd5 = global.md5(cleanPath);
+                  if (cacheMd5) global.writeFile('hiker://files/libs/' + cacheMd5 + '.js', netCode);
+                } catch (_) {}
+              }
+              return _evalModuleSource(netCode, cleanPath, mergedOptions, 'network', isInlineRequire);
             } catch(e) {
               log('require network error: ' + e);
             }

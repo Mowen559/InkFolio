@@ -31,6 +31,21 @@ class WebDavConfig {
             : map['remoteDir'],
         autoSyncOnStartup: map['autoSyncOnStartup'] == true,
       );
+
+  WebDavConfig copyWith({
+    String? url,
+    String? username,
+    String? password,
+    String? remoteDir,
+    bool? autoSyncOnStartup,
+  }) =>
+      WebDavConfig(
+        url: url ?? this.url,
+        username: username ?? this.username,
+        password: password ?? this.password,
+        remoteDir: remoteDir ?? this.remoteDir,
+        autoSyncOnStartup: autoSyncOnStartup ?? this.autoSyncOnStartup,
+      );
 }
 
 /// 同步执行结果报告

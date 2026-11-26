@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:convert';
-import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 import '../auth/cloud_auth_service.dart';
 import '../database/app_database.dart';
@@ -16,13 +15,6 @@ import 'lan_sync_service.dart';
 /// - 换新设备登录云端账号后，自动从云端拉取 WebDAV 配置并静默拉取历史记录。
 class SyncManager extends ChangeNotifier {
   static final SyncManager instance = SyncManager._init();
-
-  final Dio _dio = Dio(
-    BaseOptions(
-      connectTimeout: const Duration(seconds: 5),
-      receiveTimeout: const Duration(seconds: 5),
-    ),
-  );
 
   WebDavConfig _webDavConfig = const WebDavConfig();
   SyncResult? _lastSyncResult;
@@ -79,56 +71,25 @@ class SyncManager extends ChangeNotifier {
   }
 
   Future<void> _pushWebDavConfigToCloud(WebDavConfig config) async {
-    final auth = CloudAuthService.instance;
-    if (!auth.isLoggedIn || auth.token == null) return;
-    try {
-      final payload = Map<String, dynamic>.from(config.toMap());
-      payload['updatedAt'] = DateTime.now().millisecondsSinceEpoch;
-      await _dio.post(
-        '${auth.serverBaseUrl}/api/v1/media/sync/webdav',
-        data: payload,
-        options: Options(headers: {'Authorization': 'Bearer ${auth.token}'}),
-      );
-    } catch (e) {
-      debugPrint('[SyncManager] 推送 WebDAV 配置至云端失败（已本地保存）: $e');
-    }
+    await CloudAuthService.instance.pushWebDavConfigToCloud(config);
   }
 
   /// 登录后自动从云端拉取 WebDAV 配置，并自动登录 WebDAV 同步其它端的历史记录
-  Future<void> syncWebDavFromCloudAndPull() async {
+  Future<bool> syncWebDavFromCloudAndPull() async {
     final auth = CloudAuthService.instance;
-    if (!auth.isLoggedIn || auth.token == null) return;
+    if (!auth.isLoggedIn || auth.token == null) return false;
 
-    try {
-      final response = await _dio.get(
-        '${auth.serverBaseUrl}/api/v1/media/sync/webdav',
-        options: Options(headers: {'Authorization': 'Bearer ${auth.token}'}),
-      );
-      if (response.data is Map && response.data['data'] is Map) {
-        final remoteMap = Map<String, dynamic>.from(response.data['data'] as Map);
-        final remoteConfig = WebDavConfig.fromMap(remoteMap);
-        if (remoteConfig.url.isNotEmpty) {
-          _webDavConfig = remoteConfig;
-          await AppDatabase.instance.putVar(
-            'sys_webdav_config',
-            jsonEncode(remoteConfig.toMap()),
-          );
-          notifyListeners();
-          await pullFromWebDav();
-          return;
-        }
-      }
-    } catch (e) {
-      debugPrint('[SyncManager] 从云端拉取 WebDAV 配置失败: $e');
-    }
+    final pulled = await auth.pullWebDavConfigFromCloud();
+    if (pulled) return true;
 
     // 若云端暂无配置但本地已有（例如老设备刚登录），补推一次到云端并同步
     if (_webDavConfig.url.isNotEmpty) {
-      unawaited(_pushWebDavConfigToCloud(_webDavConfig));
+      unawaited(auth.pushWebDavConfigToCloud(_webDavConfig));
       if (_webDavConfig.autoSyncOnStartup) {
         await pullFromWebDav();
       }
     }
+    return false;
   }
 
   /// 历史/收藏变动后异步防抖同步到 WebDAV（仅在已登录且已配置 WebDAV 时触发）
@@ -158,14 +119,24 @@ class SyncManager extends ChangeNotifier {
     return result;
   }
 
-  /// 从 WebDAV 拉取 (默认增量合流优先，forceFull=true 执行全量快照拉取)
+  /// 从 WebDAV 拉取 (默认增量合流优先，forceFull=true 执行全量快照拉取，并探测原海阔 /hiker/ 备份单向迁入)
   Future<SyncResult> pullFromWebDav({bool forceFull = false}) async {
     _isSyncing = true;
     notifyListeners();
 
-    final result = forceFull
+    var result = forceFull
         ? await WebDavSyncService.instance.pullBackup(_webDavConfig)
         : await WebDavSyncService.instance.pullDelta(_webDavConfig);
+    final hikerIngest = await WebDavSyncService.instance.ingestOriginalHikerFromWebDav(_webDavConfig);
+    if (hikerIngest != null && hikerIngest.success) {
+      result = SyncResult(
+        success: true,
+        message: '${result.message}；同时单向迁入原海阔备份 (${hikerIngest.ruleCount} 条规则)',
+        ruleCount: result.ruleCount + hikerIngest.ruleCount,
+        historyCount: result.historyCount + hikerIngest.historyCount,
+        favoriteCount: result.favoriteCount + hikerIngest.favoriteCount,
+      );
+    }
     _lastSyncResult = result;
     _isSyncing = false;
     notifyListeners();

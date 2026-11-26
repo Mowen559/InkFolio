@@ -23,10 +23,10 @@ class HikerSingleRuleExportResult {
   });
 }
 
-/// 单条海阔小程序压缩包 (`.hkzip`) 导出器
+/// 单条海阔小程序压缩包 (`.hkzip`) 导出器（100% 兼容原版海阔视界双向互通）
 ///
-/// 将单条清洗后的原版兼容规则 JSON 连同本地沙箱关联目录（`rules/<规则名>/`、`data/<规则名>/`）
-/// 及脚本显式引用的 `hiker://files/(rules|libs)/...` 依赖资产一键打包为 `.hkzip`。
+/// 同时写入原版海阔识别的 `rule.json` / `require.json` / `libs.zip` / `data.zip`
+/// 与跨端直通的 `<规则名>.json` / `rules.json` / 沙箱直放目录。
 class HikerSingleRuleExporter {
   static final HikerSingleRuleExporter instance = HikerSingleRuleExporter._();
   HikerSingleRuleExporter._();
@@ -78,19 +78,39 @@ class HikerSingleRuleExporter {
       );
       final archive = Archive();
       final addedPaths = <String>{};
+      final libsForNestedZip = <String, List<int>>{};
+      final dataForNestedZip = <String, List<int>>{};
+      List<int>? requireJsonBytes;
 
-      // 1. 写入标准单条规则 JSON 与数组兼容快照 `rules.json`
       final sanitizedMap = RuleShareService.instance.sanitizeRuleForExport(rule);
       final singleJsonBytes = utf8.encode(const JsonEncoder.withIndent('  ').convert(sanitizedMap));
       final listJsonBytes = utf8.encode(const JsonEncoder.withIndent('  ').convert([sanitizedMap]));
 
+      // 1. 写入原版海阔 `rule.json` 与跨端 `<规则名>.json` / `rules.json`
       final stem = sanitizeFileStem(rule.title);
-      archive.addFile(ArchiveFile('$stem.json', singleJsonBytes.length, singleJsonBytes));
-      archive.addFile(ArchiveFile('rules.json', listJsonBytes.length, listJsonBytes));
-      addedPaths.add('$stem.json');
-      addedPaths.add('rules.json');
+      for (final metaName in ['rule.json', '$stem.json', 'rules.json']) {
+        final payload = metaName == 'rules.json' ? listJsonBytes : singleJsonBytes;
+        if (addedPaths.add(metaName)) {
+          archive.addFile(ArchiveFile(metaName, payload.length, payload));
+        }
+      }
 
       int assetCount = 0;
+
+      void recordNestedAsset(String relPosix, List<int> bytes) {
+        final lower = relPosix.toLowerCase();
+        if (lower.startsWith('libs/')) {
+          final libName = p.posix.basename(relPosix);
+          if (libName.isNotEmpty) libsForNestedZip[libName] = bytes;
+        } else if (lower.startsWith('rules/') || lower.startsWith('data/')) {
+          final parts = relPosix.split('/');
+          if (parts.length == 3 && parts[2].toLowerCase() == 'require.json') {
+            requireJsonBytes ??= bytes;
+          } else if (parts.length >= 3) {
+            dataForNestedZip[parts.sublist(2).join('/')] = bytes;
+          }
+        }
+      }
 
       Future<void> addDirectoryIfPresent(String subDirRel) async {
         final dir = Directory(p.join(sandboxRoot, subDirRel));
@@ -102,13 +122,17 @@ class HikerSingleRuleExporter {
           if (relPosix.isEmpty || relPosix.startsWith('..') || !addedPaths.add(relPosix)) continue;
           final bytes = await entity.readAsBytes();
           archive.addFile(ArchiveFile(relPosix, bytes.length, bytes));
+          recordNestedAsset(relPosix, bytes);
           assetCount++;
         }
       }
 
       // 2. 自动收集该小程序同名的沙箱目录依赖
       final titleTrimmed = rule.title.trim();
-      if (titleTrimmed.isNotEmpty && !titleTrimmed.contains('..') && !titleTrimmed.contains('/') && !titleTrimmed.contains(r'\')) {
+      if (titleTrimmed.isNotEmpty &&
+          !titleTrimmed.contains('..') &&
+          !titleTrimmed.contains('/') &&
+          !titleTrimmed.contains(r'\')) {
         await addDirectoryIfPresent(p.join('rules', titleTrimmed));
         await addDirectoryIfPresent(p.join('data', titleTrimmed));
         await addDirectoryIfPresent(p.join('rules', 'dzHouse', titleTrimmed));
@@ -124,11 +148,25 @@ class HikerSingleRuleExporter {
           if (addedPaths.add(relPosix)) {
             final bytes = await File(nativeCandidate).readAsBytes();
             archive.addFile(ArchiveFile(relPosix, bytes.length, bytes));
+            recordNestedAsset(relPosix, bytes);
             assetCount++;
           }
         } else if (type == FileSystemEntityType.directory) {
           await addDirectoryIfPresent(p.relative(nativeCandidate, from: sandboxRoot));
         }
+      }
+
+      // 4. 追加原版海阔 Android 导入器所需的嵌套包（require.json / libs.zip / data.zip）
+      if (requireJsonBytes != null && addedPaths.add('require.json')) {
+        archive.addFile(ArchiveFile('require.json', requireJsonBytes!.length, requireJsonBytes!));
+      }
+      if (libsForNestedZip.isNotEmpty) {
+        final libsBytes = _encodeMapAsZip(libsForNestedZip);
+        archive.addFile(ArchiveFile('libs.zip', libsBytes.length, libsBytes));
+      }
+      if (dataForNestedZip.isNotEmpty) {
+        final dataBytes = _encodeMapAsZip(dataForNestedZip);
+        archive.addFile(ArchiveFile('data.zip', dataBytes.length, dataBytes));
       }
 
       final zipBytes = ZipEncoder().encode(archive);
@@ -149,5 +187,13 @@ class HikerSingleRuleExporter {
     } catch (e) {
       return HikerSingleRuleExportResult(success: false, error: '$e');
     }
+  }
+
+  static List<int> _encodeMapAsZip(Map<String, List<int>> entries) {
+    final nested = Archive();
+    for (final e in entries.entries) {
+      nested.addFile(ArchiveFile(e.key, e.value.length, e.value));
+    }
+    return ZipEncoder().encode(nested) ?? const <int>[];
   }
 }

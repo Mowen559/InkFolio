@@ -5,9 +5,8 @@ import 'package:path/path.dart' as p;
 import '../../../domain/models/rule.dart';
 import '../../database/app_database.dart';
 import '../import/hiker_archive_extract_utils.dart';
-import 'hiker_sqlite_backup_writer.dart';
 
-/// 海阔兼容全量备份导出结果
+/// 墨海云笈专属全量备份导出结果
 class HikerBackupExportResult {
   final bool success;
   final String? filePath;
@@ -30,15 +29,22 @@ class HikerBackupExportResult {
     this.favoriteCount = 0,
     this.prefCount = 0,
     this.byteSize = 0,
-    this.format = 'hiker-v8.81-compat',
+    this.format = 'deepcloud-full-backup-v2',
   });
 }
 
-/// 海阔视界 V8.81 (`db53`) 兼容全量备份压缩包导出服务
-/// 产出与原版海阔 Android 及 DeepCloud Electron 100% 双向兼容的 `hikerV8.81_YYYYMMDD.zip`
+/// 墨海云笈专属单向全量备份导出服务 (`.dcbackup`)
+///
+/// 采用专有 `deepcloud-full-backup-v2` 归档规范：
+/// 1. 仅限墨海云笈移动端与桌面端之间无损互导；
+/// 2. 彻底剥离原版海阔 `hiker_*.db` / `rules.zip` / `data.zip` / `shared_prefs.zip` 结构，
+///    确保原版海阔无法导入或恢复墨海云笈的完整数据。
 class HikerArchiveExportService {
   static final HikerArchiveExportService instance = HikerArchiveExportService._();
   HikerArchiveExportService._();
+
+  static const String deepCloudBackupFormat = 'deepcloud-full-backup-v2';
+  static const List<int> snapshotMagic = <int>[0x44, 0x43, 0x42, 0x4B, 0x56, 0x32, 0x30, 0x31]; // DCBKV201
 
   static const Set<String> _excludedPrefKeys = {
     'sysUa',
@@ -53,16 +59,16 @@ class HikerArchiveExportService {
     'last_delta_sync_',
   ];
 
-  /// 生成符合原版海阔识别规则的默认备份文件名 (`hiker*.zip`)
+  /// 生成墨海云笈专属全量备份默认文件名 (`deepcloud_backup_YYYYMMDD.dcbackup`)
   static String buildDefaultBackupFileName([DateTime? now]) {
     final dt = now ?? DateTime.now();
     final y = dt.year.toString().padLeft(4, '0');
     final m = dt.month.toString().padLeft(2, '0');
     final d = dt.day.toString().padLeft(2, '0');
-    return 'hikerV8.81_$y$m$d.zip';
+    return 'deepcloud_backup_$y$m$d.dcbackup';
   }
 
-  /// 判断变量键是否应导出至 `shared_prefs.zip`
+  /// 判断变量键是否应纳入备份（排除设备临时缓存）
   static bool shouldExportPrefKey(String rawKey) {
     final key = rawKey.trim();
     if (key.isEmpty || _excludedPrefKeys.contains(key)) return false;
@@ -72,22 +78,9 @@ class HikerArchiveExportService {
     return true;
   }
 
-  /// 将 DeepCloud 内部 `my:ruleTitle:varKey` 转换为原版海阔 `ruleTitle@varKey`
-  static String toHikerPrefKey(String rawKey) {
-    final key = rawKey.trim();
-    if (key.startsWith('my:')) {
-      final rest = key.substring(3);
-      final sep = rest.indexOf(':');
-      if (sep > 0 && sep < rest.length - 1) {
-        return '${rest.substring(0, sep)}@${rest.substring(sep + 1)}';
-      }
-    }
-    return key;
-  }
-
-  /// 导出完整海阔兼容备份压缩包至指定路径
+  /// 导出墨海云笈专属全量备份 `.dcbackup` 至指定路径
   Future<HikerBackupExportResult> exportToFile(
-    String targetZipPath, {
+    String targetBackupPath, {
     String? sandboxRootOverride,
   }) async {
     try {
@@ -99,68 +92,85 @@ class HikerArchiveExportService {
         override: sandboxRootOverride,
       );
 
-      final outerArchive = Archive();
-
-      // 1. 原版海阔 V8.81 核心数据库 (根目录 hiker_53.db, PRAGMA user_version = 53)
-      final dbBytes = await HikerSqliteBackupWriter.buildSqliteBytes(
-        rules: rules,
-        history: history,
-        favorites: favorites,
-      );
-      outerArchive.addFile(
-        ArchiveFile(HikerSqliteBackupWriter.hikerDbFileName, dbBytes.length, dbBytes),
-      );
-
-      // 2. 原版海阔嵌套资源包: rules.zip / data.zip / libs.zip
-      final (rulesZipBytes, rulesAssets) = await _packDirectoryAsZip(p.join(sandboxRoot, 'rules'));
-      final (dataZipBytes, dataAssets) = await _packDirectoryAsZip(p.join(sandboxRoot, 'data'));
-      final (libsZipBytes, libsAssets) = await _packDirectoryAsZip(p.join(sandboxRoot, 'libs'));
-      outerArchive.addFile(ArchiveFile('rules.zip', rulesZipBytes.length, rulesZipBytes));
-      outerArchive.addFile(ArchiveFile('data.zip', dataZipBytes.length, dataZipBytes));
-      outerArchive.addFile(ArchiveFile('libs.zip', libsZipBytes.length, libsZipBytes));
-      final assetCount = rulesAssets + dataAssets + libsAssets;
-
-      // 3. 原版海阔偏好设置嵌套包: shared_prefs.zip (内含 hiker.json)
       final prefsMap = <String, String>{};
+      final bigTexts = <String, String>{};
+      dynamic fastSearch;
       for (final entry in allVars.entries) {
+        if (entry.key.startsWith('hiker_bigtext:')) {
+          final btKey = entry.key.substring('hiker_bigtext:'.length);
+          if (btKey.isNotEmpty) bigTexts[btKey] = entry.value;
+          continue;
+        }
+        if (entry.key == 'hiker_fastsearch_items') {
+          try {
+            fastSearch = jsonDecode(entry.value);
+          } catch (_) {}
+        }
         if (!shouldExportPrefKey(entry.key)) continue;
-        prefsMap[toHikerPrefKey(entry.key)] = entry.value;
+        prefsMap[entry.key] = entry.value;
       }
-      final prefsZipBytes = _encodeSingleFileZip(
-        'hiker.json',
-        utf8.encode(const JsonEncoder.withIndent('  ').convert(prefsMap)),
-      );
-      outerArchive.addFile(ArchiveFile('shared_prefs.zip', prefsZipBytes.length, prefsZipBytes));
 
-      // 4. DeepCloud 跨端直通快照: rules.json 与 user_data.json
-      final rulesJsonBytes = utf8.encode(
-        const JsonEncoder.withIndent('  ').convert(rules.map(_ruleToExportJson).toList()),
-      );
-      outerArchive.addFile(ArchiveFile('rules.json', rulesJsonBytes.length, rulesJsonBytes));
+      final archive = Archive();
 
-      final userDataJsonBytes = utf8.encode(
+      // 1. 打包压缩二进制快照 `payload.dcsnap`（magic + zlib JSON）
+      final snapshotPayload = {
+        'format': deepCloudBackupFormat,
+        'rules': rules.map(_ruleToExportJson).toList(),
+        'history': history.map(_historyToExportJson).toList(),
+        'collections': favorites.map(_favoriteToExportJson).toList(),
+        'prefs': prefsMap,
+        'bigTexts': bigTexts,
+        if (fastSearch != null) 'fastSearch': fastSearch,
+      };
+      final compressedPayload = zlib.encode(utf8.encode(jsonEncode(snapshotPayload)));
+      final snapBytes = <int>[...snapshotMagic, ...compressedPayload];
+      archive.addFile(ArchiveFile('payload.dcsnap', snapBytes.length, snapBytes));
+
+      // 2. 打包专属沙箱目录至 `dc_vfs/{rules,data,data2,libs}/`（不生成原版海阔的 rules.zip/data.zip/libs.zip）
+      int assetCount = 0;
+      for (final subDir in const ['rules', 'data', 'data2', 'libs']) {
+        assetCount += await _addDirectoryUnderVfs(
+          archive,
+          p.join(sandboxRoot, subDir),
+          'dc_vfs/$subDir',
+        );
+      }
+
+      // 3. 写入专属清单元数据 `deepcloud_manifest.json`
+      final manifestBytes = utf8.encode(
         const JsonEncoder.withIndent('  ').convert({
+          'format': deepCloudBackupFormat,
+          'app': 'deepcloud',
+          'brand': '墨海云笈',
+          'version': 2,
+          'platform': 'flutter',
+          'hikerCompatibleRestore': false,
           'exportedAt': DateTime.now().toUtc().toIso8601String(),
-          'version': '8.81-compat',
-          'dbVersion': HikerSqliteBackupWriter.hikerDbVersion,
-          'history': history.map(_historyToExportJson).toList(),
-          'collections': favorites.map(_favoriteToExportJson).toList(),
+          'counts': {
+            'rules': rules.length,
+            'history': history.length,
+            'favorites': favorites.length,
+            'prefs': prefsMap.length,
+            'bigTexts': bigTexts.length,
+            'assets': assetCount,
+          },
         }),
       );
-      outerArchive.addFile(ArchiveFile('user_data.json', userDataJsonBytes.length, userDataJsonBytes));
+      archive.addFile(ArchiveFile('deepcloud_manifest.json', manifestBytes.length, manifestBytes));
 
-      final encoded = ZipEncoder().encode(outerArchive);
+      final encoded = ZipEncoder().encode(archive);
       if (encoded == null) {
-        return const HikerBackupExportResult(success: false, error: 'ZIP 归档编码失败');
+        return const HikerBackupExportResult(success: false, error: '墨海云笈备份归档编码失败');
       }
 
-      final outFile = File(targetZipPath);
+      final outFile = File(targetBackupPath);
       await outFile.parent.create(recursive: true);
       await outFile.writeAsBytes(encoded, flush: true);
 
       return HikerBackupExportResult(
         success: true,
         filePath: outFile.path,
+        format: deepCloudBackupFormat,
         ruleCount: rules.length,
         assetCount: assetCount,
         historyCount: history.length,
@@ -173,27 +183,24 @@ class HikerArchiveExportService {
     }
   }
 
-  static Future<(List<int>, int)> _packDirectoryAsZip(String dirPath) async {
-    final nested = Archive();
-    int fileCount = 0;
+  static Future<int> _addDirectoryUnderVfs(
+    Archive archive,
+    String dirPath,
+    String vfsPrefix,
+  ) async {
+    int count = 0;
     final dir = Directory(dirPath);
-    if (await dir.exists()) {
-      await for (final entity in dir.list(recursive: true, followLinks: false)) {
-        if (entity is Link || entity is! File) continue;
-        final relNative = p.relative(entity.path, from: dir.path);
-        final relPosix = p.posix.joinAll(p.split(relNative));
-        if (relPosix.isEmpty || relPosix.startsWith('..')) continue;
-        final bytes = await entity.readAsBytes();
-        nested.addFile(ArchiveFile(relPosix, bytes.length, bytes));
-        fileCount++;
-      }
+    if (!await dir.exists()) return 0;
+    await for (final entity in dir.list(recursive: true, followLinks: false)) {
+      if (entity is Link || entity is! File) continue;
+      final relNative = p.relative(entity.path, from: dir.path);
+      final relPosix = p.posix.joinAll(p.split(relNative));
+      if (relPosix.isEmpty || relPosix.startsWith('..')) continue;
+      final bytes = await entity.readAsBytes();
+      archive.addFile(ArchiveFile('$vfsPrefix/$relPosix', bytes.length, bytes));
+      count++;
     }
-    return (ZipEncoder().encode(nested) ?? const <int>[], fileCount);
-  }
-
-  static List<int> _encodeSingleFileZip(String entryName, List<int> bytes) {
-    final nested = Archive()..addFile(ArchiveFile(entryName, bytes.length, bytes));
-    return ZipEncoder().encode(nested) ?? const <int>[];
+    return count;
   }
 
   static Map<String, dynamic> _ruleToExportJson(HikerRule rule) {
@@ -204,6 +211,7 @@ class HikerArchiveExportService {
       'version': verMatch != null ? int.tryParse(verMatch.group(0)!) ?? 0 : 0,
       'url': rule.url,
       'col_type': rule.colType,
+      'type': rule.type ?? '',
       'class_name': rule.className ?? '',
       'class_url': rule.classUrl ?? '',
       'find_rule': rule.findRule ?? '',
@@ -221,11 +229,14 @@ class HikerArchiveExportService {
 
   static Map<String, dynamic> _historyToExportJson(Map<String, dynamic> row) => {
         'rule_title': row['rule_title']?.toString() ?? '',
+        'series_title': row['series_title']?.toString() ?? '',
         'video_title': row['series_title']?.toString() ?? '',
         'episode_title': row['episode_title']?.toString() ?? '',
+        'detail_url': row['detail_url']?.toString() ?? '',
         'source_url': row['detail_url']?.toString() ?? '',
         'video_url': row['video_url']?.toString() ?? '',
         'pic_url': row['pic_url']?.toString() ?? '',
+        'media_type': row['media_type']?.toString() ?? '',
         'play_position': (row['progress'] as num?)?.toInt() ?? 0,
         'duration': (row['duration'] as num?)?.toInt() ?? 0,
         'extra_json': row['extra_json']?.toString() ?? '',
@@ -235,6 +246,8 @@ class HikerArchiveExportService {
   static Map<String, dynamic> _favoriteToExportJson(Map<String, dynamic> fav) => {
         'rule_title': fav['rule_title']?.toString() ?? '',
         'video_title': fav['title']?.toString() ?? '',
+        'title': fav['title']?.toString() ?? '',
+        'detail_url': fav['detail_url']?.toString() ?? '',
         'source_url': fav['detail_url']?.toString() ?? '',
         'video_url': fav['detail_url']?.toString() ?? '',
         'pic_url': fav['pic_url']?.toString() ?? '',

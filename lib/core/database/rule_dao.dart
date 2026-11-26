@@ -74,12 +74,35 @@ class RuleDao {
 
   Future<List<HikerRule>> getAllRules() async {
     final db = await _getDb();
-    final result = await db.query('hk_rules', orderBy: 'create_time DESC');
-    final list = <HikerRule>[];
-    for (final json in result) {
-      list.add(await _normalizeAndCacheRule(db, HikerRule.fromMap(json)));
+    try {
+      final result = await db.query('hk_rules', orderBy: 'create_time DESC');
+      final list = <HikerRule>[];
+      for (final json in result) {
+        list.add(await _normalizeAndCacheRule(db, HikerRule.fromMap(json)));
+      }
+      return list;
+    } catch (e) {
+      if (e.toString().contains('CursorWindow')) {
+        debugPrint('[RuleDao] 遇到 CursorWindow 溢出，启动逐行容错加载: $e');
+        final idRows = await db.query('hk_rules', columns: ['id'], orderBy: 'create_time DESC');
+        final list = <HikerRule>[];
+        for (final row in idRows) {
+          final id = row['id']?.toString() ?? '';
+          if (id.isNotEmpty) {
+            try {
+              final rule = await getRuleById(id);
+              if (rule != null) {
+                list.add(await _normalizeAndCacheRule(db, rule));
+              }
+            } catch (itemErr) {
+              debugPrint('[RuleDao] 跳过超大异常行【$id】: $itemErr');
+            }
+          }
+        }
+        return list;
+      }
+      rethrow;
     }
-    return list;
   }
 
   Future<HikerRule?> getRuleByTitle(String title) async {

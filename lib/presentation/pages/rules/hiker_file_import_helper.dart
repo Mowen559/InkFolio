@@ -2,6 +2,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import '../../../core/market/import/hiker_archive_import_service.dart';
 import '../../../core/market/import/hiker_archive_models.dart';
+import '../../../core/market/rule_clipboard_detector.dart';
 
 /// 海阔视界小程序包（.hkzip / .hkpkg / .hiker）与备份压缩包（hikerV*.zip / .db）交互式文件导入助手
 class HikerFileImportHelper {
@@ -12,64 +13,84 @@ class HikerFileImportHelper {
     required BuildContext context,
     Future<void> Function()? onImported,
   }) async {
-    final picked = await FilePicker.pickFiles(
-      type: FileType.any,
-      allowMultiple: false,
-      dialogTitle: '选择海阔小程序包 (.hkzip/.hkpkg/.hiker) 或备份压缩包 (.zip/.db)',
-    );
-    if (picked == null || picked.files.isEmpty) return null;
-    final path = picked.files.single.path;
-    if (path == null || path.trim().isEmpty) {
-      if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            backgroundColor: Colors.red.shade700,
-            content: const Text('无法读取所选文件路径，请改用本地存储中的文件'),
-          ),
-        );
-      }
-      return null;
-    }
-
-    if (!context.mounted) return null;
-    showDialog<void>(
-      context: context,
-      barrierDismissible: false,
-      builder: (ctx) => const AlertDialog(
-        content: Row(
-          children: [
-            SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2.5)),
-            SizedBox(width: 16),
-            Expanded(
-              child: Text(
-                '正在解析并导入海阔文件包，请稍候...',
-                style: TextStyle(fontSize: 14),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-
-    HikerArchiveImportResult result;
+    RuleClipboardDetector.instance.beginSuppress();
     try {
-      result = await HikerArchiveImportService.instance.importFile(path);
-    } catch (e) {
-      result = HikerArchiveImportResult(success: false, message: '导入异常: $e');
-    }
+      final picked = await FilePicker.pickFiles(
+        type: FileType.any,
+        allowMultiple: false,
+        dialogTitle: '选择海阔小程序包 (.hkzip/.hkpkg/.hiker) 或备份压缩包 (.zip/.db)',
+      );
+      if (picked == null || picked.files.isEmpty) return null;
+      final path = picked.files.single.path;
+      if (path == null || path.trim().isEmpty) {
+        if (context.mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              backgroundColor: Colors.red.shade700,
+              content: const Text('无法读取所选文件路径，请改用本地存储中的文件'),
+            ),
+          );
+        }
+        return null;
+      }
 
-    if (context.mounted) {
-      Navigator.of(context, rootNavigator: true).pop();
-    }
+      if (!context.mounted) return null;
+      final rootNav = Navigator.of(context, rootNavigator: true);
+      BuildContext? loadingDialogCtx;
 
-    if (result.success && onImported != null) {
-      await onImported();
-    }
+      showDialog<void>(
+        context: context,
+        barrierDismissible: false,
+        useRootNavigator: true,
+        builder: (ctx) {
+          loadingDialogCtx = ctx;
+          return const AlertDialog(
+            content: Row(
+              children: [
+                SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2.5)),
+                SizedBox(width: 16),
+                Expanded(
+                  child: Text(
+                    '正在解析并导入海阔文件包，请稍候...',
+                    style: TextStyle(fontSize: 14),
+                  ),
+                ),
+              ],
+            ),
+          );
+        },
+      );
 
-    if (context.mounted) {
-      await _showResultDialog(context, result);
+      // 让转圈弹窗先完成首帧渲染，避免同步前置操作阻塞弹窗上屏
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+
+      HikerArchiveImportResult result;
+      try {
+        result = await HikerArchiveImportService.instance.importFile(path);
+      } catch (e) {
+        result = HikerArchiveImportResult(success: false, message: '导入异常: $e');
+      } finally {
+        if (loadingDialogCtx != null && loadingDialogCtx!.mounted) {
+          Navigator.of(loadingDialogCtx!).pop();
+        } else if (rootNav.mounted && rootNav.canPop()) {
+          rootNav.pop();
+        }
+      }
+
+      if (result.success && onImported != null) {
+        try {
+          await onImported();
+        } catch (_) {}
+      }
+
+      final resultCtx = context.mounted ? context : (rootNav.mounted ? rootNav.context : null);
+      if (resultCtx != null && resultCtx.mounted) {
+        await _showResultDialog(resultCtx, result);
+      }
+      return result;
+    } finally {
+      RuleClipboardDetector.instance.endSuppress();
     }
-    return result;
   }
 
   static Future<void> _showResultDialog(

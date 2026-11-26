@@ -135,12 +135,12 @@ class CloudHandoffService extends ChangeNotifier {
     // 2. 如果已登录云端账号，提交至云端极简中继接口 (刀刃上的微数据)
     if (auth.isLoggedIn && auth.token != null) {
       try {
+        const path = '/api/v1/media/sync/handoff';
+        final headers = await auth.buildAuthorizedHeaders('POST', path);
         await _dio.post(
-          '${auth.serverBaseUrl}/api/v1/media/sync/handoff',
+          '${auth.serverBaseUrl}$path',
           data: pointer.toJson(),
-          options: Options(
-            headers: {'Authorization': 'Bearer ${auth.token}'},
-          ),
+          options: Options(headers: headers),
         );
       } catch (e) {
         // 静默容错，不阻断播放器
@@ -156,11 +156,11 @@ class CloudHandoffService extends ChangeNotifier {
 
     try {
       if (auth.isLoggedIn && auth.token != null) {
+        const path = '/api/v1/media/sync/handoff';
+        final headers = await auth.buildAuthorizedHeaders('GET', path);
         final response = await _dio.get(
-          '${auth.serverBaseUrl}/api/v1/media/sync/handoff',
-          options: Options(
-            headers: {'Authorization': 'Bearer ${auth.token}'},
-          ),
+          '${auth.serverBaseUrl}$path',
+          options: Options(headers: headers),
         );
 
         if (response.data is Map && response.data['data'] != null) {

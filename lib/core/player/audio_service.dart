@@ -14,6 +14,7 @@ import 'models/lrc_parser.dart';
 import 'models/audio_metadata_cleaner.dart';
 import 'lyric_plugin_provider.dart';
 import 'lyrics/lyric_match_engine.dart';
+import 'sleep_timer_service.dart';
 
 export 'models/music_track.dart';
 export 'models/lyric_line.dart';
@@ -54,12 +55,10 @@ class AudioService extends ChangeNotifier {
   String _nextLyricLine = '';
   int _lyricOffsetMs = 0;
 
-  // 听书与定时器特化状态
+  // 听书与定时器特化状态 (睡眠定时委托至全端统一 SleepTimerService)
   bool _audiobookAscOrder = true;
-  bool _stopAfterCurrent = false;
-  Timer? _sleepTimer;
-  int _sleepMinutesRemaining = 0;
   Timer? _breakpointDebounceTimer;
+  VoidCallback? _sleepSyncListener;
 
   /// 大舞台全屏页面打开状态通知器 (用于通知全局悬浮小条自动隐匿，避免重叠)
   final ValueNotifier<bool> isStageOpenNotifier = ValueNotifier<bool>(false);
@@ -83,11 +82,11 @@ class AudioService extends ChangeNotifier {
   String get nextLyricLine => _nextLyricLine;
   int get lyricOffsetMs => _lyricOffsetMs;
   bool get audiobookAscOrder => _audiobookAscOrder;
-  bool get stopAfterCurrent => _stopAfterCurrent;
+  bool get stopAfterCurrent => SleepTimerService.instance.stopAfterCurrent;
   bool get isStageOpen => isStageOpenNotifier.value;
   set isStageOpen(bool val) => isStageOpenNotifier.value = val;
-  int get sleepMinutesRemaining => _sleepMinutesRemaining;
-  int get sleepTimerMinutes => _sleepMinutesRemaining;
+  int get sleepMinutesRemaining => SleepTimerService.instance.remainingMinutes;
+  int get sleepTimerMinutes => SleepTimerService.instance.remainingMinutes;
 
   Future<void> togglePlay() => togglePlayPause();
 
@@ -127,6 +126,12 @@ class AudioService extends ChangeNotifier {
       _subscriptions.add(_player!.stream.completed.listen((completed) {
         if (completed) _handleTrackCompleted();
       }));
+
+      final sleep = SleepTimerService.instance;
+      sleep.registerAudioPauseHandler(() => unawaited(pause()));
+      _sleepSyncListener ??= notifyListeners;
+      sleep.removeListener(_sleepSyncListener!);
+      sleep.addListener(_sleepSyncListener!);
 
       _isInitialized = true;
     } catch (e) {
@@ -475,40 +480,23 @@ class AudioService extends ChangeNotifier {
     notifyListeners();
   }
 
-  void setStopAfterCurrent(bool enable) {
-    _stopAfterCurrent = enable;
-    notifyListeners();
-  }
+  void setStopAfterCurrent(bool enable) => SleepTimerService.instance.setStopAfterCurrent(enable);
 
   void setSleepTimer(int minutes) {
-    _sleepTimer?.cancel();
-    if (minutes <= 0) {
-      _sleepMinutesRemaining = 0;
-      notifyListeners();
-      return;
-    }
-    _sleepMinutesRemaining = minutes;
-    notifyListeners();
-
-    _sleepTimer = Timer.periodic(const Duration(minutes: 1), (timer) {
-      _sleepMinutesRemaining--;
-      if (_sleepMinutesRemaining <= 0) {
-        pause();
-        timer.cancel();
-        _sleepMinutesRemaining = 0;
-      }
-      notifyListeners();
-    });
+    final sleep = SleepTimerService.instance;
+    sleep.registerAudioPauseHandler(() => unawaited(pause()));
+    _sleepSyncListener ??= notifyListeners;
+    sleep.removeListener(_sleepSyncListener!);
+    sleep.addListener(_sleepSyncListener!);
+    sleep.startTimer(minutes);
   }
 
   void _handleTrackCompleted() {
     if (_currentTrack == null || _openedRequest != _playRequest) return;
     if (_position.inSeconds < 3 && _duration.inSeconds > 10) return;
 
-    if (_stopAfterCurrent) {
-      _stopAfterCurrent = false;
+    if (SleepTimerService.instance.consumeStopAfterCurrent()) {
       pause();
-      notifyListeners();
       return;
     }
 
@@ -604,7 +592,9 @@ class AudioService extends ChangeNotifier {
     ++_playRequest;
     _cancelResolution?.complete();
     _cancelResolution = null;
-    _sleepTimer?.cancel();
+    if (_sleepSyncListener != null) {
+      SleepTimerService.instance.removeListener(_sleepSyncListener!);
+    }
     _breakpointDebounceTimer?.cancel();
     isStageOpenNotifier.dispose();
     for (final s in _subscriptions) {

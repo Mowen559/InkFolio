@@ -1,11 +1,14 @@
 import 'dart:convert';
 import 'dart:io';
 import 'package:archive/archive.dart';
+import 'package:crypto/crypto.dart';
 import 'package:deepcloud_mobile/core/database/app_database.dart';
 import 'package:deepcloud_mobile/core/database/database_schema_migrator.dart';
+import 'package:deepcloud_mobile/core/engine/sandbox/module_loader/module_resolver_api_script.dart';
 import 'package:deepcloud_mobile/core/market/import/hiker_archive_extract_utils.dart';
 import 'package:deepcloud_mobile/core/market/import/hiker_archive_import_service.dart';
 import 'package:deepcloud_mobile/core/market/import/hiker_archive_models.dart';
+import 'package:fast_gbk/fast_gbk.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
@@ -266,5 +269,103 @@ void main() {
       () => HikerArchiveExtractUtils.validateArchiveEntryPath('../secret.txt'),
       throwsFormatException,
     );
+  });
+
+  test('handles Android/UNIX directory entries, GBK filenames, wrapped data.zip and require.json mapping', () async {
+    const depUrl = 'https://example.com/lib/my_helper.js';
+    final depMd5 = md5.convert(utf8.encode(depUrl)).toString();
+
+    // Manually build a ZIP containing a directory entry whose isFile defaults to true (trailing '/')
+    final archive = Archive();
+    final dirEntry = ArchiveFile('rules/dzHouse/', 0, const <int>[]);
+    archive.addFile(dirEntry);
+    archive.addFile(ArchiveFile('rules/dzHouse/cfg.js', 9, utf8.encode('var x=1;')));
+    // GBK-encoded Latin-1 mojibake filename
+    final gbkBytes = gbk.encode('测试中文目录/说明.txt');
+    final gbkLatin1Name = String.fromCharCodes(gbkBytes);
+    archive.addFile(ArchiveFile(gbkLatin1Name, 2, utf8.encode('ok')));
+    await HikerArchiveExtractUtils.extractZipBytesToDir(
+      ZipEncoder().encode(archive)!,
+      p.join(tempRoot.path, 'unix_dir_test'),
+    );
+    expect(
+      await File(p.join(tempRoot.path, 'unix_dir_test', 'rules', 'dzHouse', 'cfg.js')).exists(),
+      isTrue,
+    );
+    expect(
+      await File(p.join(tempRoot.path, 'unix_dir_test', '测试中文目录', '说明.txt')).exists(),
+      isTrue,
+    );
+
+    // Build an original .hk小程序.zip where data.zip already wraps <ruleTitle>/ and libs.zip uses md5 name
+    final pkgZip = _encodeZip({
+      'rule.json': utf8.encode(jsonEncode({
+        'title': '原版小程序',
+        'version': 1,
+        'url': 'hiker://empty',
+        'find_rule': 'js:setResult([]);',
+      })),
+      'require.json': utf8.encode(jsonEncode([
+        {'url': depUrl, 'file': '/storage/emulated/0/HikerView/rules/libs/$depMd5.js'},
+      ])),
+      'libs.zip': _encodeZip({'$depMd5.js': utf8.encode('exports.ok = 42;')}),
+      'data.zip': _encodeZip({'原版小程序/inner.json': utf8.encode('{"a":1}')}),
+    });
+    final pkgFile = File(p.join(tempRoot.path, '原版小程序.hk小程序.zip'));
+    await pkgFile.writeAsBytes(pkgZip);
+
+    final res = await HikerArchiveImportService.instance.importFile(
+      pkgFile.path,
+      sandboxRootOverride: sandboxDir.path,
+    );
+    expect(res.success, isTrue);
+    expect(await File(p.join(sandboxDir.path, 'libs', '$depMd5.js')).exists(), isTrue);
+    expect(await File(p.join(sandboxDir.path, 'libs', 'require_map.json')).exists(), isTrue);
+    // Double-nesting prevented: data/原版小程序/inner.json instead of data/原版小程序/原版小程序/inner.json
+    expect(await File(p.join(sandboxDir.path, 'data', '原版小程序', 'inner.json')).exists(), isTrue);
+    expect(
+      await File(p.join(sandboxDir.path, 'data', '原版小程序', '原版小程序', 'inner.json')).exists(),
+      isFalse,
+    );
+    expect(ModuleResolverApiScript.build(), contains('_tryLoadOfflineLib'));
+  });
+
+  test('patches WAL header bytes on backup DB and batch-imports real hiker_54.db quickly', () async {
+    final walDbPath = p.join(tempRoot.path, 'wal_backup.db');
+    final db = await databaseFactoryFfi.openDatabase(
+      walDbPath,
+      options: OpenDatabaseOptions(
+        version: 1,
+        onCreate: (db, _) async {
+          await db.execute('CREATE TABLE articlelistrule (id INTEGER PRIMARY KEY, title TEXT, url TEXT, find_rule TEXT)');
+          await db.insert('articlelistrule', {'title': 'WAL规则', 'url': 'hiker://empty', 'find_rule': 'js:setResult([]);'});
+        },
+      ),
+    );
+    await db.close();
+    final dbBytes = await File(walDbPath).readAsBytes();
+    dbBytes[18] = 2;
+    dbBytes[19] = 2;
+    await File(walDbPath).writeAsBytes(dbBytes, flush: true);
+
+    final walRes = await HikerArchiveImportService.instance.importFile(
+      walDbPath,
+      sandboxRootOverride: sandboxDir.path,
+    );
+    expect(walRes.success, isTrue);
+    expect(walRes.importedRules.any((r) => r.title == 'WAL规则'), isTrue);
+
+    final realFixture = File(p.join(Directory.current.parent.path, 'backend', 'engine-service', 'hikerV8.66(1)', 'hiker_54.db')).absolute;
+    if (realFixture.existsSync()) {
+      final sw = Stopwatch()..start();
+      final res = await HikerArchiveImportService.instance.importFile(
+        realFixture.path,
+        sandboxRootOverride: sandboxDir.path,
+      );
+      sw.stop();
+      expect(res.success, isTrue);
+      expect(res.ruleCount, greaterThanOrEqualTo(400));
+      expect(sw.elapsedMilliseconds, lessThan(10000));
+    }
   });
 }

@@ -29,6 +29,13 @@ class RuleClipboardDetector {
   String? _lastHandledText;
   String? _lastExportedText;
   bool _isDialogShowing = false;
+  int _suppressDepth = 0;
+
+  /// 在文件选择器等系统弹窗期间抑制自动剪贴板弹窗抢占路由栈
+  void beginSuppress() => _suppressDepth++;
+  void endSuppress() {
+    if (_suppressDepth > 0) _suppressDepth--;
+  }
 
   /// 标记刚导出的口令，避免自复制时误报
   void markAsExported(String text) {
@@ -78,7 +85,7 @@ class RuleClipboardDetector {
 
   /// 触发剪贴板扫描并弹出确认导入对话框
   Future<void> checkAndPrompt(BuildContext context) async {
-    if (_isDialogShowing || !context.mounted) return;
+    if (_suppressDepth > 0 || _isDialogShowing || !context.mounted) return;
 
     final detection = await detect();
     if (detection == null || !context.mounted) return;

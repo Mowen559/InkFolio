@@ -5,7 +5,10 @@ import 'package:dio/dio.dart';
 import 'package:dio/io.dart';
 import 'package:flutter/foundation.dart';
 import '../database/app_database.dart';
+import 'hiker_webdav_ingest_helper.dart';
+import 'sync_manager.dart';
 import 'sync_models.dart';
+import 'webdav_restore_helper.dart';
 
 /// 跨端 WebDAV 同步中枢 (对齐 PC 端 HikerWebDavSyncManager)
 ///
@@ -93,8 +96,8 @@ class WebDavSyncService {
     return dio;
   }
 
-  /// 64KB 分块流式上传 JSON 字节流并显式携带 Content-Length（防大快照卡死与 411）
-  Future<Response<dynamic>> _putJsonBytes(Dio dio, String url, List<int> bytes) {
+  /// 64KB 分块流式上传字节流并显式携带 Content-Length（防大快照卡死与 411）
+  Future<Response<dynamic>> _putBytes(Dio dio, String url, List<int> bytes, String contentType) {
     final data = Uint8List.fromList(bytes);
     const chunkSize = 64 * 1024;
     final stream = Stream<List<int>>.fromIterable(() sync* {
@@ -106,14 +109,15 @@ class WebDavSyncService {
     return dio.put(
       url,
       data: stream,
-      options: Options(
-        headers: {
-          'Content-Type': 'application/json; charset=utf-8',
-          'Content-Length': '${data.length}',
-        },
-      ),
+      options: Options(headers: {'Content-Type': contentType, 'Content-Length': '${data.length}'}),
     );
   }
+
+  Future<Response<dynamic>> _putJsonBytes(Dio dio, String url, List<int> bytes) =>
+      _putBytes(dio, url, bytes, 'application/json; charset=utf-8');
+
+  Future<Response<dynamic>> _putBinaryBytes(Dio dio, String url, List<int> bytes) =>
+      _putBytes(dio, url, bytes, 'application/octet-stream');
 
   String _formatTransferError(Object e, {int? byteLength}) {
     if (e is DioException) {
@@ -382,6 +386,8 @@ class WebDavSyncService {
         final tsName = 'deepcloud_backup_${now.year}${pad(now.month)}${pad(now.day)}_${pad(now.hour)}${pad(now.minute)}${pad(now.second)}.json';
         final historyUrl = resolveUrl(config.url, config.remoteDir, tsName);
         unawaited(Future.delayed(const Duration(seconds: 2), () => _putJsonBytes(dio, historyUrl, bytes).catchError((_) => response)));
+        // 同步上传包含完整沙箱文件 (rules/data/libs) 的 .dcbackup 伴侣全量归档
+        unawaited(HikerWebDavIngestHelper.pushFullDcBackupCompanion(dio, config, _putBinaryBytes, resolveUrl));
 
         final kb = (bytes.length / 1024).toStringAsFixed(0);
         return SyncResult(
@@ -402,7 +408,7 @@ class WebDavSyncService {
     }
   }
 
-  /// 从 WebDAV 拉取最新快照并合流至本地数据库 (具备目录扫描自愈能力)
+  /// 从 WebDAV 拉取最新快照并合流至本地数据库 (具备多目录自愈探测与海阔归档跨格式兼容)
   Future<SyncResult> pullBackup(WebDavConfig config) async {
     if (config.url.trim().isEmpty) {
       return SyncResult(success: false, message: '未配置 WebDAV 服务器地址');
@@ -410,36 +416,67 @@ class WebDavSyncService {
 
     final dio = _createDio(config);
 
-    try {
-      // 1. 优先尝试直接读取 deepcloud_sync_latest.json
-      final targetUrl = resolveUrl(config.url, config.remoteDir, 'deepcloud_sync_latest.json');
-      final response = await dio.get<String>(
-        targetUrl,
-        options: Options(responseType: ResponseType.plain),
-      );
+    // 候选探测目录：优先探测真实数据存放目录 /deepcloud 与 /hiker，再探测配置目录与其它备选
+    final candidateDirs = <String>[];
+    for (final dir in const ['/deepcloud', '/hiker']) {
+      if (!candidateDirs.contains(dir)) candidateDirs.add(dir);
+    }
+    if (config.remoteDir.trim().isNotEmpty && !candidateDirs.contains(config.remoteDir.trim())) {
+      candidateDirs.add(config.remoteDir.trim());
+    }
+    if (!candidateDirs.contains('/DeepCloud_Backups')) {
+      candidateDirs.add('/DeepCloud_Backups');
+    }
 
+    SyncResult? lastResult;
+    for (final testDir in candidateDirs) {
+      try {
+        final res = await _pullFromDirectory(dio, config, testDir);
+        if (res.success) {
+          if (testDir != config.remoteDir) {
+            unawaited(SyncManager.instance.saveWebDavConfig(config.copyWith(remoteDir: testDir)));
+          }
+          return res;
+        }
+        lastResult = res;
+      } catch (e) {
+        lastResult = SyncResult(success: false, message: '从目录【$testDir】拉取失败: $e');
+      }
+    }
+
+    return lastResult ?? SyncResult(success: false, message: '远端存储中未检索到任何可用备份文件');
+  }
+
+  /// 从特定远端目录尝试提取并恢复最新备份
+  Future<SyncResult> _pullFromDirectory(Dio dio, WebDavConfig config, String targetDir) async {
+    try {
+      // 1. 优先尝试拉取包含完整沙箱资产的 deepcloud_sync_latest.dcbackup
+      final dcUrl = resolveUrl(config.url, targetDir, 'deepcloud_sync_latest.dcbackup');
+      final dcRes = await dio.get<List<int>>(dcUrl, options: Options(responseType: ResponseType.bytes));
+      if (dcRes.statusCode == 200 && dcRes.data != null && dcRes.data!.isNotEmpty) {
+        return await WebDavRestoreHelper.restoreFromZipBytes(dcRes.data!, 'deepcloud_sync_latest.dcbackup');
+      }
+
+      // 2. 其次尝试直接读取 deepcloud_sync_latest.json
+      final targetUrl = resolveUrl(config.url, targetDir, 'deepcloud_sync_latest.json');
+      final response = await dio.get<String>(targetUrl, options: Options(responseType: ResponseType.plain));
       if (response.statusCode == 200 && response.data != null && response.data!.isNotEmpty) {
         return await _applySnapshot(response.data!);
       }
-
-      if (response.statusCode == 401) {
+      if (response.statusCode == 401 || dcRes.statusCode == 401) {
         return SyncResult(success: false, message: 'WebDAV 认证失败：用户名或密码错误');
       }
 
-      // 2. 若 latest.json 返回 404 或无数据，启动远端目录扫描 (PROPFIND Depth: 1)
-      debugPrint('[WebDavSyncService] latest.json 未命中 (HTTP ${response.statusCode})，启动目录自愈扫描...');
-      return await _pullFromDirectoryListing(dio, config);
+      // 3. 启动远端目录扫描 (PROPFIND Depth: 1)
+      return await _pullFromDirectoryListing(dio, config, targetDir);
     } catch (e) {
-      return SyncResult(
-        success: false,
-        message: '拉取备份失败: $e',
-      );
+      return SyncResult(success: false, message: '探测目录【$targetDir】异常: $e');
     }
   }
 
   /// 扫描远端目录，寻找最新的可用备份文件下载并还原
-  Future<SyncResult> _pullFromDirectoryListing(Dio dio, WebDavConfig config) async {
-    final dirUrl = resolveUrl(config.url, config.remoteDir);
+  Future<SyncResult> _pullFromDirectoryListing(Dio dio, WebDavConfig config, String targetDir) async {
+    final dirUrl = resolveUrl(config.url, targetDir);
     final testDirUrl = dirUrl.endsWith('/') ? dirUrl : '$dirUrl/';
 
     final listRes = await dio.request(
@@ -453,7 +490,7 @@ class WebDavSyncService {
     if (listRes.statusCode == 404) {
       return SyncResult(
         success: false,
-        message: '远端存储目录【${config.remoteDir}】不存在。请确认目录名称，或先点击「推送快照」上传数据。',
+        message: '远端存储目录【$targetDir】不存在。',
       );
     }
 
@@ -465,101 +502,65 @@ class WebDavSyncService {
     }
 
     final xml = listRes.data?.toString() ?? '';
-    final backupFiles = _parsePropfindXml(xml, dirUrl);
+    final backupFiles = WebDavRestoreHelper.parsePropfindXml(xml, dirUrl);
 
     if (backupFiles.isEmpty) {
       return SyncResult(
         success: false,
-        message: '远端存储目录中暂无任何备份文件，请先点击「推送快照」上传数据！',
+        message: '远端目录【$targetDir】中暂无任何备份文件',
       );
     }
 
-    // 找到最新的一个备份文件下载
     final latestFile = backupFiles.first;
-    debugPrint('[WebDavSyncService] 扫描到最新备份文件: ${latestFile.fileName}');
+    debugPrint('[WebDavSyncService] 扫描到目录【$targetDir】最新备份文件: ${latestFile.fileName}');
 
-    final downloadUrl = resolveUrl(config.url, config.remoteDir, latestFile.fileName);
-    final dlRes = await dio.get<String>(
-      downloadUrl,
-      options: Options(responseType: ResponseType.plain),
-    );
+    final downloadUrl = resolveUrl(config.url, targetDir, latestFile.fileName);
 
-    if (dlRes.statusCode == 200 && dlRes.data != null && dlRes.data!.isNotEmpty) {
-      return await _applySnapshot(dlRes.data!);
+    final lowerFileName = latestFile.fileName.toLowerCase();
+    if (lowerFileName.endsWith('.zip') || lowerFileName.endsWith('.dcbackup')) {
+      final dlRes = await dio.get<List<int>>(downloadUrl, options: Options(responseType: ResponseType.bytes));
+      if (dlRes.statusCode == 200 && dlRes.data != null && dlRes.data!.isNotEmpty) {
+        return await WebDavRestoreHelper.restoreFromZipBytes(dlRes.data!, latestFile.fileName);
+      }
+    } else if (lowerFileName.endsWith('.gz')) {
+      final dlRes = await dio.get<List<int>>(downloadUrl, options: Options(responseType: ResponseType.bytes));
+      if (dlRes.statusCode == 200 && dlRes.data != null && dlRes.data!.isNotEmpty) {
+        final decodedMap = HikerWebDavIngestHelper.decodeElectronGzOrJsonBytes(dlRes.data!);
+        if (decodedMap != null) return await _applySnapshotMap(decodedMap);
+      }
+    } else {
+      final dlRes = await dio.get<String>(downloadUrl, options: Options(responseType: ResponseType.plain));
+      if (dlRes.statusCode == 200 && dlRes.data != null && dlRes.data!.isNotEmpty) {
+        return await _applySnapshot(dlRes.data!);
+      }
     }
 
     return SyncResult(
       success: false,
-      message: '下载备份文件【${latestFile.fileName}】失败 (HTTP ${dlRes.statusCode})',
+      message: '下载备份文件【${latestFile.fileName}】失败',
     );
   }
 
-  /// 解析 PROPFIND Multistatus XML 提取备份文件清单
-  List<_WebDavFileEntry> _parsePropfindXml(String xml, String targetDir) {
-    final entries = <_WebDavFileEntry>[];
-    final responseRegex = RegExp(r'<([a-zA-Z0-9_-]+:)?response\b[^>]*>([\s\S]*?)<\/\1?response>', caseSensitive: false);
-    final hrefRegex = RegExp(r'<([a-zA-Z0-9_-]+:)?href\b[^>]*>(.*?)<\/\1?href>', caseSensitive: false);
-    final modRegex = RegExp(r'<([a-zA-Z0-9_-]+:)?getlastmodified\b[^>]*>(.*?)<\/\1?getlastmodified>', caseSensitive: false);
 
-    for (final match in responseRegex.allMatches(xml)) {
-      final block = match.group(2) ?? '';
-      final hrefMatch = hrefRegex.firstMatch(block);
-      if (hrefMatch == null) continue;
-
-      var href = Uri.decodeFull(hrefMatch.group(2)?.trim() ?? '');
-      href = href.replaceFirst(RegExp(r'^https?:\/\/[^\/]+', caseSensitive: false), '');
-
-      final fileName = href.replaceAll(RegExp(r'/+$'), '').split('/').last;
-      if (fileName.isEmpty) continue;
-
-      // 跳过目录自身
-      if (href.endsWith('/') && href.contains(targetDir)) continue;
-
-      // 匹配 .json 备份包
-      final lower = fileName.toLowerCase();
-      if (!lower.endsWith('.json')) continue;
-
-      DateTime lastModified = DateTime.fromMillisecondsSinceEpoch(0);
-      final modMatch = modRegex.firstMatch(block);
-      if (modMatch != null) {
-        try {
-          lastModified = HttpDate.parse(modMatch.group(2)!.trim());
-        } catch (_) {}
-      }
-
-      entries.add(_WebDavFileEntry(fileName: fileName, path: href, lastModified: lastModified));
-    }
-
-    // 按时间倒序排序 (最新文件排最前)
-    entries.sort((a, b) => b.lastModified.compareTo(a.lastModified));
-    return entries;
+  /// 解析并合流应用备份快照到 SQLite（支持 Electron 嵌套超集与沙箱资产还原）
+  Future<SyncResult> _applySnapshot(String rawJson) async {
+    final snapshot = HikerWebDavIngestHelper.normalizeIncomingSnapshot(jsonDecode(rawJson));
+    if (snapshot == null) return SyncResult(success: false, message: '快照数据格式不合法');
+    return await _applySnapshotMap(snapshot);
   }
 
-  /// 解析并合流应用备份快照到 SQLite
-  Future<SyncResult> _applySnapshot(String rawJson) async {
-    final dynamic decoded = jsonDecode(rawJson);
-    Map<String, dynamic> snapshot;
-
-    if (decoded is Map<String, dynamic>) {
-      // 兼容 PC 端 BackupManager 的嵌套结构: { meta: {...}, data: { rules: [...], ... } }
-      if (decoded['data'] is Map<String, dynamic>) {
-        snapshot = Map<String, dynamic>.from(decoded['data'] as Map);
-      } else {
-        snapshot = decoded;
-      }
-    } else if (decoded is List) {
-      // 兼容纯规则数组
-      snapshot = {'rules': decoded};
-    } else {
-      return SyncResult(success: false, message: '快照数据格式不合法');
-    }
-
-    await AppDatabase.instance.importSnapshot(snapshot);
-
+  Future<SyncResult> _applySnapshotMap(Map<String, dynamic> snapshot) async {
     final ruleCount = (snapshot['rules'] as List?)?.length ?? 0;
     final historyCount = (snapshot['history'] as List?)?.length ?? 0;
     final favoriteCount = (snapshot['favorites'] as List?)?.length ?? 0;
+    final storageCount = (snapshot['storage'] as List?)?.length ?? 0;
+    if (ruleCount == 0 && historyCount == 0 && favoriteCount == 0 && storageCount == 0) {
+      return SyncResult(success: false, message: '快照中未包含有效业务数据');
+    }
 
+    await HikerWebDavIngestHelper.restoreSupplementalAssets(snapshot);
+    await AppDatabase.instance.importSnapshot(snapshot);
+    debugPrint('[WebDavSyncService] WebDAV 快照恢复成功: 规则 $ruleCount 条, 历史 $historyCount 条, 收藏 $favoriteCount 条');
     return SyncResult(
       success: true,
       message: '已成功从 WebDAV 同步合流',
@@ -567,6 +568,12 @@ class WebDavSyncService {
       historyCount: historyCount,
       favoriteCount: favoriteCount,
     );
+  }
+
+  /// 单向检查并迁入原海阔世界 `/hiker/*.zip` 备份
+  Future<SyncResult?> ingestOriginalHikerFromWebDav(WebDavConfig config, {bool force = false}) async {
+    if (config.url.trim().isEmpty) return null;
+    return await HikerWebDavIngestHelper.ingestOriginalHikerFromWebDav(_createDio(config), config, resolveUrl, force: force);
   }
 
   /// 推送增量变更集至 WebDAV (/deepcloud/deltas/delta_<device>_<timestamp>.json)
@@ -651,8 +658,9 @@ class WebDavSyncService {
       final lastSyncTime = sinceTimestamp ??
           (int.tryParse(await AppDatabase.instance.getVar('sys_last_sync_timestamp') ?? '0') ?? 0);
 
-      // 若从未同步过 (lastSyncTime == 0)，先执行一次全量快照拉取
-      if (lastSyncTime == 0) {
+      // 若从未同步过或本地规则库为空，优先执行一次全量快照拉取恢复
+      final existingRules = await AppDatabase.instance.getAllRules();
+      if (lastSyncTime == 0 || existingRules.isEmpty) {
         final fullRes = await pullBackup(config);
         await AppDatabase.instance.putVar(
           'sys_last_sync_timestamp',
@@ -745,16 +753,4 @@ class WebDavSyncService {
       return SyncResult(success: false, message: '增量拉取失败: $e');
     }
   }
-}
-
-class _WebDavFileEntry {
-  final String fileName;
-  final String path;
-  final DateTime lastModified;
-
-  _WebDavFileEntry({
-    required this.fileName,
-    required this.path,
-    required this.lastModified,
-  });
 }

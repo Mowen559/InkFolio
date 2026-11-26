@@ -262,7 +262,19 @@ extension _PlayerDrawerAndSheetsPart on _PlayerPageState {
     );
   }
 
+  void _showSleepTimerSheet(BuildContext context) {
+    SleepTimerDialog.showUniversal(
+      context,
+      isVideo: true,
+      onStatusToast: (msg) => _showOsd(text: msg, icon: Icons.bedtime_rounded),
+    );
+  }
+
   void _showPlayerMoreSettingsSheet(BuildContext context) {
+    final sleep = SleepTimerService.instance;
+    final sleepLabel = sleep.stopAfterCurrent
+        ? '播完本集后暂停'
+        : (sleep.remainingSeconds > 0 ? '剩余 ${sleep.formattedRemaining}' : null);
     PlayerSettingsSheets.showPlayerMoreSettings(
       context: context,
       m3u8Tracks: _m3u8Tracks,
@@ -273,7 +285,9 @@ extension _PlayerDrawerAndSheetsPart on _PlayerPageState {
       danmakuEnabled: _danmakuEnabled,
       audioTrackCount: _avTrackController.selectableAudioCount,
       subtitleTrackCount: _avTrackController.selectableSubtitleCount,
+      sleepTimerStatusLabel: sleepLabel,
       onOpenAvTracks: () => _showAvTracksSheet(context),
+      onOpenSleepTimer: () => _showSleepTimerSheet(context),
       onToggleDanmaku: () {
         _mutateState(() => _danmakuEnabled = !_danmakuEnabled);
         _showOsd(
@@ -450,6 +464,11 @@ extension _PlayerDrawerAndSheetsPart on _PlayerPageState {
       isResumePending: _isResumePending,
       isResolvingSource: _resolvingSource,
     )) {
+      if (SleepTimerService.instance.consumeStopAfterCurrent()) {
+        unawaited(_player.pause());
+        _showOsd(text: '睡眠定时生效：本集已到达片尾并自动暂停', icon: Icons.bedtime_rounded);
+        return;
+      }
       if (widget.episodes != null && _currentEpIndex + 1 < widget.episodes!.length) {
         _showOsd(text: '已自动跳过片尾，连播下一集', icon: Icons.skip_next_rounded);
         _switchEpisode(_currentEpIndex + 1);

@@ -8,7 +8,7 @@ import '../../../core/market/export/hiker_archive_export_service.dart';
 
 enum _MobileExportTarget { systemPicker, downloadsDir }
 
-/// 海阔兼容完整备份压缩包导出交互助手（支持桌面另存为与移动端 SAF / 下载目录保存）
+/// 墨海云笈专属全量备份导出交互助手（支持桌面另存为与移动端 SAF / 下载目录保存）
 class HikerFileExportHelper {
   HikerFileExportHelper._();
 
@@ -31,17 +31,16 @@ class HikerFileExportHelper {
 
   static Future<void> _exportOnDesktop(BuildContext context, String defaultName) async {
     final pickedPath = await FilePicker.saveFile(
-      dialogTitle: '导出原版海阔兼容完整备份包',
+      dialogTitle: '导出墨海云笈专属全量备份包 (.dcbackup)',
       fileName: defaultName,
       type: FileType.custom,
-      allowedExtensions: const ['zip', 'hiker'],
+      allowedExtensions: const ['dcbackup'],
     );
     if (pickedPath == null || pickedPath.trim().isEmpty || !context.mounted) return;
 
-    final lower = pickedPath.toLowerCase();
-    final targetPath = (lower.endsWith('.zip') || lower.endsWith('.hiker'))
+    final targetPath = pickedPath.toLowerCase().endsWith('.dcbackup')
         ? pickedPath
-        : '$pickedPath.zip';
+        : '$pickedPath.dcbackup';
 
     final res = await _runWithProgressDialog(
       context,
@@ -63,12 +62,12 @@ class HikerFileExportHelper {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               const Text(
-                '选择备份压缩包保存方式',
+                '选择墨海云笈备份保存方式',
                 style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
               ),
               const SizedBox(height: 6),
               Text(
-                '将生成原版海阔 V8.81 (db53) 兼容压缩包，可直接导入原版海阔或 DeepCloud 桌面端。',
+                '将生成墨海云笈专属全量备份包 (.dcbackup)，仅支持墨海云笈双端无损互导（单条小程序仍可通过规则管理双向分享）。',
                 style: TextStyle(fontSize: 12, color: Theme.of(ctx).hintColor),
               ),
               const SizedBox(height: 12),
@@ -92,13 +91,13 @@ class HikerFileExportHelper {
   }
 
   static Future<void> _exportViaMobileSystemPicker(BuildContext context, String defaultName) async {
-    final tempDir = await Directory.systemTemp.createTemp('hiker_mobile_export_');
-    final tempZipPath = p.join(tempDir.path, defaultName);
+    final tempDir = await Directory.systemTemp.createTemp('dc_mobile_export_');
+    final tempPath = p.join(tempDir.path, defaultName);
     try {
       if (!context.mounted) return;
       final res = await _runWithProgressDialog(
         context,
-        () => HikerArchiveExportService.instance.exportToFile(tempZipPath),
+        () => HikerArchiveExportService.instance.exportToFile(tempPath),
       );
       if (!context.mounted) return;
       if (!res.success) {
@@ -106,12 +105,12 @@ class HikerFileExportHelper {
         return;
       }
 
-      final bytes = await File(tempZipPath).readAsBytes();
+      final bytes = await File(tempPath).readAsBytes();
       final savedLocation = await FilePicker.saveFile(
-        dialogTitle: '保存海阔完整备份压缩包',
+        dialogTitle: '保存墨海云笈专属全量备份包',
         fileName: defaultName,
         type: FileType.custom,
-        allowedExtensions: const ['zip'],
+        allowedExtensions: const ['dcbackup'],
         bytes: bytes,
       );
       if (!context.mounted) return;
@@ -186,24 +185,32 @@ class HikerFileExportHelper {
     BuildContext context,
     Future<HikerBackupExportResult> Function() action,
   ) async {
+    final rootNav = Navigator.of(context, rootNavigator: true);
+    BuildContext? loadingDialogCtx;
     showDialog<void>(
       context: context,
       barrierDismissible: false,
-      builder: (_) => const AlertDialog(
-        content: Row(
-          children: [
-            SizedBox(width: 24, height: 24, child: CircularProgressIndicator(strokeWidth: 2.5)),
-            SizedBox(width: 16),
-            Expanded(child: Text('正在打包海阔兼容完整备份压缩包...')),
-          ],
-        ),
-      ),
+      useRootNavigator: true,
+      builder: (ctx) {
+        loadingDialogCtx = ctx;
+        return const AlertDialog(
+          content: Row(
+            children: [
+              SizedBox(width: 24, height: 24, child: CircularProgressIndicator(strokeWidth: 2.5)),
+              SizedBox(width: 16),
+              Expanded(child: Text('正在打包墨海云笈专属全量备份包...')),
+            ],
+          ),
+        );
+      },
     );
     try {
       return await action();
     } finally {
-      if (context.mounted) {
-        Navigator.of(context, rootNavigator: true).pop();
+      if (loadingDialogCtx != null && loadingDialogCtx!.mounted) {
+        Navigator.of(loadingDialogCtx!).pop();
+      } else if (rootNav.mounted && rootNav.canPop()) {
+        rootNav.pop();
       }
     }
   }
@@ -231,7 +238,7 @@ class HikerFileExportHelper {
           children: [
             Icon(Icons.check_circle_rounded, color: Colors.green),
             SizedBox(width: 8),
-            Expanded(child: Text('海阔兼容备份导出成功')),
+            Expanded(child: Text('墨海云笈全量备份导出成功')),
           ],
         ),
         content: Column(

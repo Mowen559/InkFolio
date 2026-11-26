@@ -98,7 +98,12 @@ class _CloudAuthSubpageState extends State<CloudAuthSubpage> {
     setState(() => _isCloudSubmitting = false);
 
     if (success) {
-      _showTip(_isRegisterMode ? '注册成功，请使用新账号登录' : '登录成功');
+      if (_isRegisterMode) {
+        _showTip('注册成功，请使用新账号登录');
+      } else {
+        final syncTip = auth.lastWebDavSyncStatus;
+        _showTip(syncTip != null && syncTip.isNotEmpty ? '登录成功 · $syncTip' : '登录成功');
+      }
       _cloudPassCtrl.clear();
       _cloudConfirmPassCtrl.clear();
       _cloudCaptchaCtrl.clear();

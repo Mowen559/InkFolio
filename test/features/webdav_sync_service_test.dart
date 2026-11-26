@@ -6,6 +6,7 @@ import 'package:deepcloud_mobile/core/database/app_database.dart';
 import 'package:deepcloud_mobile/core/sync/sync_manager.dart';
 import 'package:deepcloud_mobile/core/sync/sync_models.dart';
 import 'package:deepcloud_mobile/core/sync/webdav_sync_service.dart';
+import 'package:deepcloud_mobile/core/sync/webdav_restore_helper.dart';
 import 'package:deepcloud_mobile/presentation/pages/sync/webdav_subpage.dart';
 
 void main() {
@@ -114,5 +115,73 @@ void main() {
       (tester.widget<TextField>(find.byType(TextField).at(2))).controller?.text,
       isEmpty,
     );
+  });
+
+  test('4. WebDavRestoreHelper 安全字段清洗与别名兼容对齐', () {
+    const validRuleCols = {'id', 'title', 'preRule', 'find_rule', 'rule_group', 'create_time'};
+    final dirtyRule = {
+      'title': '测试规则',
+      'pre_rule': 'console.log("hello");',
+      'findRule': 'body&&text',
+      'group': '影视',
+      'unknown_custom_col': 'should_be_stripped',
+    };
+
+    final cleaned = WebDavRestoreHelper.cleanRuleItem(dirtyRule, validRuleCols);
+    expect(cleaned, isNotNull);
+    expect(cleaned!['title'], equals('测试规则'));
+    expect(cleaned['preRule'], equals('console.log("hello");'));
+    expect(cleaned['find_rule'], equals('body&&text'));
+    expect(cleaned['rule_group'], equals('影视'));
+    expect(cleaned.containsKey('unknown_custom_col'), isFalse);
+
+    const validHistoryCols = {'id', 'rule_title', 'detail_url', 'progress', 'update_time'};
+    final dirtyHistory = {
+      'id': 9999, // 应该被移除，防止与本地自增主键冲突
+      'rule_title': '海阔测试',
+      'detail_url': 'https://example.com/play/1',
+      'extra_bogus': 'bad',
+    };
+    final cleanedHistory = WebDavRestoreHelper.cleanHistoryItem(dirtyHistory, validHistoryCols);
+    expect(cleanedHistory, isNotNull);
+    expect(cleanedHistory!.containsKey('id'), isFalse);
+    expect(cleanedHistory['rule_title'], equals('海阔测试'));
+    expect(cleanedHistory.containsKey('extra_bogus'), isFalse);
+
+    const validStorageCols = {'storage_key', 'storage_value', 'update_time'};
+    final dirtyStorage = {
+      'storage_key': 'user_cookie',
+      'storage_value': 123456, // 应当转为 String '123456'
+    };
+    final cleanedStorage = WebDavRestoreHelper.cleanStorageItem(dirtyStorage, validStorageCols);
+    expect(cleanedStorage, isNotNull);
+    expect(cleanedStorage!['storage_value'], equals('123456'));
+  });
+
+  test('5. WebDavRestoreHelper.parsePropfindXml 支持 .json 与 .zip 备份包解析与时间倒序', () {
+    const xml = '''<?xml version="1.0" encoding="utf-8"?>
+<D:multistatus xmlns:D="DAV:">
+  <D:response>
+    <D:href>/dav/deepcloud/</D:href>
+    <D:propstat><D:prop><D:resourcetype><D:collection/></D:resourcetype></D:prop></D:propstat>
+  </D:response>
+  <D:response>
+    <D:href>/dav/deepcloud/deepcloud_backup_20261125_215741.json</D:href>
+    <D:propstat><D:prop><D:getlastmodified>Wed, 25 Nov 2026 13:57:41 GMT</D:getlastmodified></D:prop></D:propstat>
+  </D:response>
+  <D:response>
+    <D:href>/dav/deepcloud/backup-2026-11-25-V8.66-q.zip</D:href>
+    <D:propstat><D:prop><D:getlastmodified>Wed, 25 Nov 2026 14:00:00 GMT</D:getlastmodified></D:prop></D:propstat>
+  </D:response>
+  <D:response>
+    <D:href>/dav/deepcloud/ignore_other.txt</D:href>
+    <D:propstat><D:prop><D:getlastmodified>Wed, 25 Nov 2026 12:00:00 GMT</D:getlastmodified></D:prop></D:propstat>
+  </D:response>
+</D:multistatus>''';
+
+    final files = WebDavRestoreHelper.parsePropfindXml(xml, '/dav/deepcloud');
+    expect(files.length, equals(2));
+    expect(files[0].fileName, equals('backup-2026-11-25-V8.66-q.zip'));
+    expect(files[1].fileName, equals('deepcloud_backup_20261125_215741.json'));
   });
 }

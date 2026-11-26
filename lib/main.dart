@@ -130,7 +130,14 @@ void _initServicesAsync() async {
   await NativeAgentBridge.instance.notifyDartReady();
   NativeAgentBridge.instance.syncDynamicShortcuts();
 
-  // 2. 初始化全端同步管理器与局域网播放接力监听
+  // 2. 先初始化云端通行证与安全凭据，确保 SyncManager 启动时即可识别已登录态并自动拉取云端 WebDAV
+  try {
+    await CloudAuthService.instance.init();
+  } catch (e, stack) {
+    debugPrint('CloudAuthService.init failed: $e\n$stack');
+  }
+
+  // 3. 初始化全端同步管理器与局域网播放接力监听
   LanSyncService.instance.onHandoffReceived = (payload) {
     final target = payload.videoUrl.isNotEmpty ? payload.videoUrl : payload.sourceUrl;
     if (target.isEmpty) return;
@@ -150,13 +157,6 @@ void _initServicesAsync() async {
     await SyncManager.instance.init();
   } catch (e, stack) {
     debugPrint('SyncManager.init failed: $e\n$stack');
-  }
-
-  // 3. 初始化云端通行证与安全凭据
-  try {
-    await CloudAuthService.instance.init();
-  } catch (e, stack) {
-    debugPrint('CloudAuthService.init failed: $e\n$stack');
   }
 
   // 4. 初始化设备物理形态与响应式断点检测

@@ -17,6 +17,9 @@ enum HikerArchiveKind {
   /// 跨端 JSON 全量备份包（含 rules.json + user_data.json）
   jsonBackupBundle,
 
+  /// 墨海云笈专属全量备份包（*.dcbackup，支持双端无损互导）
+  deepcloudFullBackup,
+
   /// 单文件规则（*.hiker / *.json / *.txt / 口令文本）
   ruleTextFile,
 }
@@ -34,6 +37,8 @@ extension HikerArchiveKindLabel on HikerArchiveKind {
         return '海阔备份数据库';
       case HikerArchiveKind.jsonBackupBundle:
         return 'JSON 全量备份包';
+      case HikerArchiveKind.deepcloudFullBackup:
+        return '墨海云笈全量备份包';
       case HikerArchiveKind.ruleTextFile:
         return '海阔规则文件';
     }

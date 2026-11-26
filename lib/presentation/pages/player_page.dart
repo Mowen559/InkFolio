@@ -30,11 +30,13 @@ import '../../core/player/player_config.dart';
 import '../../core/player/player_interaction_math.dart';
 import '../../core/player/player_playback_clock.dart';
 import '../../core/player/player_skip_intro_outro.dart';
+import '../../core/player/sleep_timer_service.dart';
 import '../../core/player/video_fast_loader_service.dart';
 import '../../core/player/video_pip_manager.dart';
 import '../../core/router/hiker_action_parser.dart';
 import '../../core/sync/cloud_handoff_service.dart';
 import '../../core/sync/lan_sync_service.dart';
+import '../components/audio/sleep_timer_dialog.dart';
 import '../components/cast_control_sheet.dart';
 import '../components/danmaku_heatmap.dart';
 import '../components/danmaku_view.dart';
@@ -313,7 +315,14 @@ class _PlayerPageState extends State<PlayerPage> {
       _initPlayer(widget.videoUrl);
     }
     _registerPlayerAgentHandle();
+    SleepTimerService.instance.registerVideoPauseHandler(_handleSleepTimerExpired);
     unawaited(_loadSeriesSkipRule());
+  }
+
+  void _handleSleepTimerExpired() {
+    if (!mounted) return;
+    if (_isPlaying) unawaited(_player.pause());
+    _showOsd(text: '睡眠定时已到，已自动暂停播放', icon: Icons.bedtime_rounded);
   }
 
   void _onSystemPipChanged() {
@@ -344,6 +353,7 @@ class _PlayerPageState extends State<PlayerPage> {
 
   @override
   void dispose() {
+    SleepTimerService.instance.registerVideoPauseHandler(null);
     _unregisterPlayerAgentHandle();
     _episodeRequest?.complete();
     VideoPipManager.instance.isInSystemPip.removeListener(_onSystemPipChanged);
@@ -356,13 +366,9 @@ class _PlayerPageState extends State<PlayerPage> {
         _windowChannel.invokeMethod('setFullscreen', {'fullscreen': false}).catchError((_) {});
       }
     }
-    _hideControlsTimer?.cancel();
-    _osdTimer?.cancel();
-    _pipRestoreVerifyTimer?.cancel();
+    _hideControlsTimer?.cancel(); _osdTimer?.cancel(); _pipRestoreVerifyTimer?.cancel();
     _avTrackController.disposeSubscriptions();
-    for (final sub in _subscriptions) {
-      sub.cancel();
-    }
+    for (final sub in _subscriptions) { sub.cancel(); }
     _subscriptions.clear();
     _clock.dispose();
     for (final node in [
@@ -370,21 +376,11 @@ class _PlayerPageState extends State<PlayerPage> {
       _speedFocusNode, _qualityFocusNode, _fitFocusNode, _danmakuFocusNode,
       _moreSettingsFocusNode, _prevEpFocusNode, _nextEpFocusNode, _rewindFocusNode,
       _fastForwardFocusNode, _topBackFocusNode, _topPipFocusNode, _topCastFocusNode,
-    ]) {
-      node.dispose();
-    }
-
-    if (!kIsWeb && Platform.isAndroid) {
-      _windowChannel.invokeMethod('resetBrightness').catchError((_) {});
-    }
-
+    ]) { node.dispose(); }
+    if (!kIsWeb && Platform.isAndroid) _windowChannel.invokeMethod('resetBrightness').catchError((_) {});
     _saveDisposeProgressAndHandoff();
-
     SystemChrome.setPreferredOrientations([DeviceOrientation.portraitUp]);
-    if (!_handedOffToPip) {
-      _player.dispose();
-      MagnetStreamingManager.instance.stopTask();
-    }
+    if (!_handedOffToPip) { _player.dispose(); MagnetStreamingManager.instance.stopTask(); }
     super.dispose();
   }
 
