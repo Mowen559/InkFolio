@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'dart:ui' show PointerDeviceKind;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
@@ -24,6 +25,7 @@ import 'core/player/audio_service.dart';
 import 'core/player/dlna_dmr_service.dart';
 import 'core/player/video_pip_manager.dart';
 import 'presentation/theme/app_theme.dart';
+import 'presentation/theme/system_ui_style_helper.dart';
 import 'presentation/pages/home_page.dart';
 import 'presentation/pages/detail_page.dart';
 import 'presentation/pages/player_page.dart';
@@ -104,6 +106,7 @@ void main() async {
   }
 
   // 零等待瞬间拉起 UI 首帧，确保窗口瞬间在屏幕上呈现
+  SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
   NativeAgentBridge.instance.init();
   registerDefaultAgentActions(bus: AppCommandBus.instance, navigatorKey: rootNavigatorKey);
   AgentMediaBridge.attachToAudioService();
@@ -221,16 +224,22 @@ class DeepCloudMobileApp extends StatelessWidget {
       theme: AppTheme.lightTheme,
       darkTheme: AppTheme.darkTheme,
       initialRoute: '/',
-      builder: (context, child) => DeviceSimulatorWrapper(
-        child: Stack(
-          fit: StackFit.expand,
-          children: [
-            child ?? const SizedBox.shrink(),
-            GlobalVideoPipOverlay(navigatorKey: rootNavigatorKey),
-            GlobalFloatingAudioOverlay(navigatorKey: rootNavigatorKey),
-          ],
-        ),
-      ),
+      builder: (context, child) {
+        final overlay = SystemUiStyleHelper.overlayStyle(Theme.of(context).brightness);
+        return AnnotatedRegion<SystemUiOverlayStyle>(
+          value: overlay,
+          child: DeviceSimulatorWrapper(
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                child ?? const SizedBox.shrink(),
+                GlobalVideoPipOverlay(navigatorKey: rootNavigatorKey),
+                GlobalFloatingAudioOverlay(navigatorKey: rootNavigatorKey),
+              ],
+            ),
+          ),
+        );
+      },
       onGenerateRoute: (settings) {
         if (settings.name == '/') {
           return MaterialPageRoute(builder: (_) => const HomePage());

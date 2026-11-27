@@ -41,6 +41,7 @@ class DetailPlaybackRouter {
   final void Function(List<RuleItem> items) onUpdateDetailItems;
   final void Function(List<HikerUiAction> actions)? onUiActions;
   final void Function(InlinePlaybackRequest request)? onInlinePlayVideo;
+  final VoidCallback? onMediaReturned;
 
   bool isOpeningMedia = false;
   int? openingEpisodeIndex;
@@ -65,6 +66,7 @@ class DetailPlaybackRouter {
     required this.onUpdateDetailItems,
     this.onUiActions,
     this.onInlinePlayVideo,
+    this.onMediaReturned,
   });
 
   BuildContext get context => contextProvider();
@@ -316,7 +318,10 @@ class DetailPlaybackRouter {
           'initialPosition': initialPosition,
         if (pipSessionToRestore != null) 'restoredSession': pipSessionToRestore,
       },
-    ).then((_) => _unlock());
+    ).then((_) {
+      _unlock();
+      onMediaReturned?.call();
+    });
   }
 
   int _resolveEpisodeIndex(String url, String title, int defaultIndex) {

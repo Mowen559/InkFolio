@@ -346,7 +346,7 @@ class _SubpagePageState extends State<SubpagePage> {
         ruleTitle: _pageTitle,
         extra: webItem.extra,
         onMediaDetected: _playDetectedMedia,
-        onBack: () => Navigator.of(context).maybePop(),
+        onBackWithRefresh: (refresh) => Navigator.of(context).maybePop(refresh),
       );
     }
 

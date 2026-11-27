@@ -401,7 +401,7 @@ class HikerMicroKernelScript {
 
         if (typeof sendMessage !== 'undefined') {
 
-          sendMessage('__postResult', JSON.stringify(list));
+          sendMessage('__postResult', JSON.stringify(global.__hasPreResult ? { __afterPreResult: true, items: list } : list));
 
         }
 
@@ -416,9 +416,10 @@ class HikerMicroKernelScript {
           else if (Array.isArray(data.list)) list = data.list;
           else list = [data];
         }
+        global.__hasPreResult = true;
         global.d_ = list;
         if (typeof sendMessage !== 'undefined') {
-          sendMessage('__postResult', JSON.stringify(list));
+          sendMessage('__postResult', JSON.stringify({ __preResult: true, items: list }));
         }
       };
 

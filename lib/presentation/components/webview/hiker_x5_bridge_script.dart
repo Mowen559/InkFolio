@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import '../../../core/engine/bridge/engine_filesystem_bridge.dart';
 import '../../../core/engine/sandbox/hiker_dsl_builder.dart';
+import 'embedded_webview_scroll_support.dart';
 
 /// 海阔视界 X5 WebView 桥接脚本资产与 UserScript 构建器
 class HikerX5BridgeScript {
@@ -216,7 +217,13 @@ class HikerX5BridgeScript {
       fba.refreshX5WebView = function(url) { _callHandler('hikerBridgeX5Action', 'refreshUrl', String(url || '')); };
       fba.refreshX5Desc = function(desc) { _callHandler('hikerBridgeX5Action', 'refreshDesc', String(desc || '')); };
       fba.showPic = function(pic) { console.log('[fy_bridge_app] showPic:', pic); };
-      fba.getCookie = function() { return document.cookie || ''; };
+      fba.getCookie = function() {
+        var raw = String(document.cookie || '');
+        var nativeCk = String(window.__dcNativeCookie || '');
+        if (!nativeCk) return raw;
+        if (!raw) return nativeCk;
+        return nativeCk + '; ' + raw;
+      };
       fba.playVideos = function(playlistJson) {
         var str = (playlistJson === null || playlistJson === undefined) ? '[]' : ((typeof playlistJson === 'object') ? JSON.stringify(playlistJson) : String(playlistJson));
         _callHandler('hikerBridgePlayVideos', str);
@@ -240,6 +247,7 @@ class HikerX5BridgeScript {
   static UnmodifiableListView<UserScript> buildInitialUserScripts({
     required String rawUrl,
     Map<String, dynamic>? extra,
+    bool isCompactCard = false,
   }) {
     final scripts = <UserScript>[
       UserScript(
@@ -267,6 +275,11 @@ class HikerX5BridgeScript {
         source: buildBridgeEnvironmentScript(rawUrl),
         injectionTime: UserScriptInjectionTime.AT_DOCUMENT_START,
       ),
+      if (EmbeddedWebviewScrollSupport.shouldInjectDesktopTouchDrag(isCompactCard: isCompactCard))
+        UserScript(
+          source: EmbeddedWebviewScrollSupport.desktopTouchDragScript,
+          injectionTime: UserScriptInjectionTime.AT_DOCUMENT_START,
+        ),
     ];
 
     final preInject = extra?['jsLoadingInject']?.toString().trim();

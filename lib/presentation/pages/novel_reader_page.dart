@@ -7,6 +7,7 @@ import '../../domain/models/rule_item.dart';
 import '../../core/database/app_database.dart';
 import '../components/hiker_rich_text.dart';
 import '../../domain/models/col_type.dart';
+import '../theme/system_ui_style_helper.dart';
 import 'reader/reader_offline_actions.dart';
 
 // 兼容别名导出
@@ -63,9 +64,7 @@ class _NovelReaderPageState extends State<NovelReaderPage> {
   @override
   void initState() {
     super.initState();
-    _currentIndex = widget.chapters.isEmpty
-        ? 0
-        : widget.initialChapterIndex.clamp(0, widget.chapters.length - 1);
+    _currentIndex = widget.chapters.isEmpty ? 0 : widget.initialChapterIndex.clamp(0, widget.chapters.length - 1);
     _currentChapterTitle = widget.chapterTitle;
     _currentContent = widget.initialContent;
     _pageController = PageController(initialPage: _currentIndex);
@@ -80,7 +79,7 @@ class _NovelReaderPageState extends State<NovelReaderPage> {
 
   @override
   void dispose() {
-    SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+    SystemUiStyleHelper.restoreFromPlatformBrightness();
     _scrollController.dispose();
     _pageController.dispose();
     _chapterLoader.dispose();

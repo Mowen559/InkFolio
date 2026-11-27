@@ -159,14 +159,16 @@ class JsEngineCodeExecutor {
       (function(global) {
         if (typeof global.setResult !== 'function') {
           global.setResult = function(data) {
+            global.__hasSetResult = true;
             global.d = Array.isArray(data) ? data : [data];
-            sendMessage('__postResult', JSON.stringify(global.d));
+            sendMessage('__postResult', JSON.stringify(global.__hasPreResult ? { __afterPreResult: true, items: global.d } : global.d));
           };
         }
         if (typeof global.setPreResult !== 'function') {
           global.setPreResult = function(data) {
+            global.__hasPreResult = true;
             global.d_ = Array.isArray(data) ? data : [data];
-            sendMessage('__postResult', JSON.stringify(global.d_));
+            sendMessage('__postResult', JSON.stringify({ __preResult: true, items: global.d_ }));
           };
         }
         if (typeof global.setHomeResult !== 'function') global.setHomeResult = global.setResult;
@@ -213,6 +215,8 @@ class JsEngineCodeExecutor {
           var params = (typeof g.MY_PARAMS !== 'undefined') ? g.MY_PARAMS : {};
 
           global.__hasSetResult = false;
+          global.__hasPreResult = false;
+          global.d_ = [];
           global.__uiActions = [];
           d = [];
 
@@ -223,9 +227,6 @@ class JsEngineCodeExecutor {
           sendMessage('__native_log', '__ret 求值完成: 类型=' + typeof __ret + ', 值=' + String(__ret));
 
           if (global.__hasSetResult) {
-            if (global.__uiActions && global.__uiActions.length > 0 && Array.isArray(global.d) && global.d.length > 0) {
-              sendMessage('__postResult', JSON.stringify(global.d));
-            }
             return;
           }
 

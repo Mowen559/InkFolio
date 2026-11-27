@@ -11,14 +11,6 @@ import 'hiker_archive_models.dart';
 import 'hiker_sqlite_backup_reader.dart';
 
 /// 海阔视界小程序包与完整备份压缩包全能导入服务
-///
-/// 统一兼容：
-/// 1. 单小程序包（`*.hk小程序.zip`、`*.hkzip`，含 `rule.json` + `require.json` + `libs.zip` + `data.zip` + `data2.zip`）
-/// 2. 小程序合集包（`*.hk合集.zip`、`*.hkpkg`，递归导入内部小程序包与规则文件）
-/// 3. 完整备份压缩包（`hikerV*.zip` / `*.zip`，含 `hiker_*.db` + `rules.zip` + `data.zip` + `libs.zip` + `shared_prefs.zip`）
-/// 4. 独立 SQLite 备份库（`hiker_*.db` / `hiker.db`）
-/// 5. 跨端 JSON 全量备份包（`rules.json` + `user_data.json` + `shared_prefs/` + `hk_files/`）
-/// 6. 规则文本文件（`*.hiker`、`*.hiker..bin`、`*.json`、`*.txt`）
 class HikerArchiveImportService {
   HikerArchiveImportService._();
   static final HikerArchiveImportService instance = HikerArchiveImportService._();
@@ -26,6 +18,9 @@ class HikerArchiveImportService {
   Future<HikerArchiveImportResult> importFile(
     String filePath, {
     String? sandboxRootOverride,
+    String? targetGroup,
+    bool useAutoGroupRecommendation = false,
+    bool activateImported = false,
   }) async {
     final file = File(filePath);
     if (!await file.exists()) {
@@ -39,7 +34,7 @@ class HikerArchiveImportService {
       if (signature == HikerFileSignature.sqlite ||
           (lowerName.endsWith('.db') && signature != HikerFileSignature.zip)) {
         final summary = await HikerSqliteBackupReader.importFromSqliteFile(filePath);
-        await _finalizeImport(summary.importedRules, activateFirst: summary.importedRules.length == 1);
+        await _finalizeImport(summary.importedRules, activateFirst: activateImported);
         return HikerArchiveImportResult(
           success: summary.importedRules.isNotEmpty ||
               summary.historyCount > 0 ||
@@ -59,22 +54,43 @@ class HikerArchiveImportService {
           lowerName.endsWith('.dcbackup') ||
           lowerName.endsWith('.hkzip') ||
           lowerName.endsWith('.hkpkg')) {
-        return await _importZipArchive(filePath, sandboxRootOverride: sandboxRootOverride);
+        return await _importZipArchive(
+          filePath,
+          sandboxRootOverride: sandboxRootOverride,
+          targetGroup: targetGroup,
+          useAutoGroupRecommendation: useAutoGroupRecommendation,
+          activateImported: activateImported,
+        );
       }
 
-      return await _importRuleTextFile(filePath);
+      return await _importRuleTextFile(
+        filePath,
+        targetGroup: targetGroup,
+        useAutoGroupRecommendation: useAutoGroupRecommendation,
+        activateImported: activateImported,
+      );
     } catch (e) {
       debugPrint('[HikerArchiveImportService] 导入失败: $e');
       return HikerArchiveImportResult(success: false, message: '文件导入失败: $e');
     }
   }
 
-  Future<HikerArchiveImportResult> _importRuleTextFile(String filePath) async {
+  Future<HikerArchiveImportResult> _importRuleTextFile(
+    String filePath, {
+    String? targetGroup,
+    bool useAutoGroupRecommendation = false,
+    bool activateImported = false,
+  }) async {
     final raw = (await File(filePath).readAsString()).replaceFirst('\uFEFF', '').trim();
     if (raw.isEmpty) {
       return const HikerArchiveImportResult(success: false, message: '规则文件内容为空');
     }
-    final res = await RuleImportService.instance.parseAndImport(raw);
+    final res = await RuleImportService.instance.parseAndImport(
+      raw,
+      targetGroup: targetGroup,
+      useAutoGroupRecommendation: useAutoGroupRecommendation,
+      activateImported: activateImported,
+    );
     return HikerArchiveImportResult(
       success: res.success,
       kind: HikerArchiveKind.ruleTextFile,
@@ -86,6 +102,9 @@ class HikerArchiveImportService {
   Future<HikerArchiveImportResult> _importZipArchive(
     String zipPath, {
     String? sandboxRootOverride,
+    String? targetGroup,
+    bool useAutoGroupRecommendation = false,
+    bool activateImported = false,
     int depth = 0,
   }) async {
     if (depth > 3) {
@@ -144,17 +163,15 @@ class HikerArchiveImportService {
         final firstDepth = p.split(p.relative(ruleJsonFiles.first.path, from: tempDir.path)).length;
         if (ruleJsonFiles.length == 1 || firstDepth == 1) {
           return await _importSingleHkZipPackage(
-            tempDir.path,
-            ruleJsonFiles.first,
-            sandboxRoot,
-            activateRule: depth == 0,
+            tempDir.path, ruleJsonFiles.first, sandboxRoot,
+            activateRule: depth == 0 && activateImported,
+            targetGroup: targetGroup, useAutoGroupRecommendation: useAutoGroupRecommendation,
           );
         }
         return await _importMultiRuleJsonPackages(
-          tempDir.path,
-          ruleJsonFiles,
-          sandboxRoot,
-          activateFirst: depth == 0,
+          tempDir.path, ruleJsonFiles, sandboxRoot,
+          activateFirst: depth == 0 && activateImported,
+          targetGroup: targetGroup, useAutoGroupRecommendation: useAutoGroupRecommendation,
         );
       }
 
@@ -169,10 +186,9 @@ class HikerArchiveImportService {
 
       // 4. 识别小程序合集包（*.hk合集.zip / *.hkpkg，或多规则压缩包）
       return await _importCollectionPackage(
-        tempDir.path,
-        sandboxRoot,
-        sandboxRootOverride: sandboxRootOverride,
-        depth: depth,
+        tempDir.path, sandboxRoot,
+        sandboxRootOverride: sandboxRootOverride, depth: depth,
+        targetGroup: targetGroup, useAutoGroupRecommendation: useAutoGroupRecommendation,
       );
     } finally {
       try {
@@ -225,24 +241,22 @@ class HikerArchiveImportService {
   }
 
   Future<HikerArchiveImportResult> _importSingleHkZipPackage(
-    String extractedDir,
-    File ruleJsonFile,
-    String sandboxRoot, {
-    required bool activateRule,
-    bool finalize = true,
+    String extractedDir, File ruleJsonFile, String sandboxRoot, {
+    required bool activateRule, bool finalize = true,
+    String? targetGroup, bool useAutoGroupRecommendation = false,
   }) async {
     final warnings = <String>[];
     final raw = (await ruleJsonFile.readAsString()).replaceFirst('\uFEFF', '').trim();
     final parsed = await RuleImportService.instance.resolveRulesFromText(raw);
     if (parsed.isEmpty) {
       return const HikerArchiveImportResult(
-        success: false,
-        kind: HikerArchiveKind.hkZipPackage,
-        message: '小程序包中的 rule.json 无法解析为有效规则',
+        success: false, kind: HikerArchiveKind.hkZipPackage, message: '小程序包中的 rule.json 无法解析为有效规则',
       );
     }
 
-    final mergedRules = await HikerArchiveBundleHelpers.mergeAndPersistRules(parsed);
+    final mergedRules = await HikerArchiveBundleHelpers.mergeAndPersistRules(
+      parsed, targetGroup: targetGroup, useAutoGroupRecommendation: useAutoGroupRecommendation,
+    );
     final originalTitle = mergedRules.first.title;
     final safeRuleFolder = HikerArchiveExtractUtils.sanitizeFolderName(originalTitle);
     final packageDir = ruleJsonFile.parent.path;
@@ -316,21 +330,17 @@ class HikerArchiveImportService {
   }
 
   Future<HikerArchiveImportResult> _importMultiRuleJsonPackages(
-    String extractedDir,
-    List<File> ruleJsonFiles,
-    String sandboxRoot, {
-    required bool activateFirst,
+    String extractedDir, List<File> ruleJsonFiles, String sandboxRoot, {
+    required bool activateFirst, String? targetGroup, bool useAutoGroupRecommendation = false,
   }) async {
     final allRules = <HikerRule>[];
     final warnings = <String>[];
     int assets = await HikerArchiveBundleHelpers.copyDirectAssetFolders(extractedDir, sandboxRoot);
     for (final rf in ruleJsonFiles) {
       final sub = await _importSingleHkZipPackage(
-        extractedDir,
-        rf,
-        sandboxRoot,
-        activateRule: false,
-        finalize: false,
+        extractedDir, rf, sandboxRoot,
+        activateRule: false, finalize: false,
+        targetGroup: targetGroup, useAutoGroupRecommendation: useAutoGroupRecommendation,
       );
       if (sub.success) {
         allRules.addAll(sub.importedRules);
@@ -359,10 +369,9 @@ class HikerArchiveImportService {
   }
 
   Future<HikerArchiveImportResult> _importCollectionPackage(
-    String extractedDir,
-    String sandboxRoot, {
-    String? sandboxRootOverride,
-    required int depth,
+    String extractedDir, String sandboxRoot, {
+    String? sandboxRootOverride, required int depth,
+    String? targetGroup, bool useAutoGroupRecommendation = false,
   }) async {
     final allRules = <HikerRule>[];
     final warnings = <String>[];
@@ -375,17 +384,12 @@ class HikerArchiveImportService {
       extractedDir,
       (_, lower) =>
           (lower.endsWith('.hkzip') || lower.endsWith('.hkpkg') || lower.endsWith('.zip')) &&
-          lower != 'rules.zip' &&
-          lower != 'data.zip' &&
-          lower != 'data2.zip' &&
-          lower != 'libs.zip' &&
-          lower != 'shared_prefs.zip',
+          !const {'rules.zip', 'data.zip', 'data2.zip', 'libs.zip', 'shared_prefs.zip'}.contains(lower),
     );
     for (final nested in nestedArchives) {
       final sub = await _importZipArchive(
-        nested.path,
-        sandboxRootOverride: sandboxRootOverride,
-        depth: depth + 1,
+        nested.path, sandboxRootOverride: sandboxRootOverride, depth: depth + 1,
+        targetGroup: targetGroup, useAutoGroupRecommendation: useAutoGroupRecommendation,
       );
       if (sub.success) {
         allRules.addAll(sub.importedRules);
@@ -420,7 +424,9 @@ class HikerArchiveImportService {
         final raw = (await rf.readAsString()).replaceFirst('\uFEFF', '').trim();
         if (raw.isEmpty) continue;
         final rules = await RuleImportService.instance.resolveRulesFromText(raw);
-        allRules.addAll(await HikerArchiveBundleHelpers.mergeAndPersistRules(rules));
+        allRules.addAll(await HikerArchiveBundleHelpers.mergeAndPersistRules(
+          rules, targetGroup: targetGroup, useAutoGroupRecommendation: useAutoGroupRecommendation,
+        ));
       } catch (e) {
         warnings.add('跳过非规则文件 ${p.basename(rf.path)}: $e');
       }
@@ -428,8 +434,7 @@ class HikerArchiveImportService {
 
     if (allRules.isEmpty && assets == 0 && history == 0 && favorites == 0) {
       return const HikerArchiveImportResult(
-        success: false,
-        kind: HikerArchiveKind.hkCollectionPackage,
+        success: false, kind: HikerArchiveKind.hkCollectionPackage,
         message: '压缩包中未识别到海阔备份数据库、小程序包或有效规则文件',
       );
     }
@@ -481,13 +486,9 @@ class HikerArchiveImportService {
     List<HikerRule> importedRules, {
     required bool activateFirst,
   }) async {
-    if (importedRules.isNotEmpty) {
-      final activeId = await AppDatabase.instance.getActiveRuleId();
-      if (activateFirst || activeId == null || activeId.trim().isEmpty) {
-        await AppDatabase.instance.setActiveRuleId(importedRules.first.id);
-      }
+    if (activateFirst && importedRules.isNotEmpty) {
+      await AppDatabase.instance.setActiveRuleId(importedRules.first.id);
     }
-    // 延后到微任务通知监听方，避免 importFile 返回前同步重载页面并卸载调用方 context
     Future.microtask(() => RuleImportService.changeNotifier.notifyRuleChanged());
   }
 }

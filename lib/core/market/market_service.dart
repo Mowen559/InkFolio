@@ -251,10 +251,12 @@ class MarketService {
     return map;
   }
 
-  /// 一键下载并安装/升级规则至本地 SQLite
+  /// 一键下载并安装/升级规则至本地 SQLite（默认不自动切换激活规则）
   Future<HikerRule> installOrUpdateRule(
     MarketRuleItem item, {
     bool setActive = false,
+    String? targetGroup,
+    bool useAutoGroupRecommendation = false,
   }) async {
     // 查找本地同名规则，避免重复插入产生多条记录
     final installedMap = await getInstalledRuleMap();
@@ -328,6 +330,18 @@ class MarketService {
     } else {
       finalRule = item.toHikerRule(existingId: existing?.id);
     }
+
+    final resolvedGroup = RuleGroupRecommender.resolveEffectiveGroupForImport(
+      finalRule,
+      existing: existing,
+      targetGroup: targetGroup,
+      useAutoGroupRecommendation: useAutoGroupRecommendation,
+      availableGroups: (targetGroup != null || useAutoGroupRecommendation)
+          ? await AppDatabase.instance.getAllRuleGroups()
+          : const <String>[],
+      existingRules: installedMap.values.toList(),
+    );
+    finalRule = finalRule.copyWith(group: resolvedGroup);
 
     await AppDatabase.instance.insertOrUpdateRule(finalRule);
     if (setActive) {

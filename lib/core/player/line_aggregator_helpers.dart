@@ -20,6 +20,40 @@ class LineAggregatorHelpers {
     caseSensitive: false,
   );
 
+  static final RegExp _explicitEpisodeTitleRegex = RegExp(
+    r'^(?:第)?\s*\d+\s*(?:集|话|期|回|章|段|节|首)?$|^(?:EP|E|P|vol)\s*\d+$|^(?:上|中|下|前|后)[篇集卷]?$|^(?:正片|预告|先导|彩蛋|番外|全集|SP\d*|OVA\d*|OAD\d*)$|^\d+(?:[-_\s]+(?:4K|2160P|1080P|720P|HD|BD))$',
+    caseSensitive: false,
+  );
+
+  static final RegExp _qualityOrSourceVariantRegex = RegExp(
+    r'^(?:(?:极速|高速|高码|超清|高清|流畅|蓝光|原画|精选|推荐|备用|默认|官方|官源|主线)?\s*(?:4K|8K|2160P|1440P|1080P|720P|480P|360P|UHD|HD|BD|HDR)(?:[-_\s#]*\d+)?|(?:蓝光|原画|超清|极速|高速|高码|流畅|高清|官方|官源|秒播|备用|换线|换源)(?:[-_\s#]*\d+)?)$',
+    caseSensitive: false,
+  );
+
+  /// 判定是否为明确的剧集/正片标题（如 `01`、`第01集`、`EP01`、`正片`）
+  static bool isExplicitEpisodeTitle(String rawTitle) {
+    final clean = rawTitle
+        .replaceAll(RegExp(r'<[^>]*>'), '')
+        .replaceAll(RegExp(r'^[“”‘’"•·●○▸▶✓✔★☆\s]+|[“”‘’"\s]+$'), '')
+        .trim();
+    if (clean.isEmpty) return false;
+    return _explicitEpisodeTitleRegex.hasMatch(clean) ||
+        _explicitEpisodeTitleRegex.hasMatch(stripTrailingQualitySuffix(clean));
+  }
+
+  /// 判定是否为清晰度/线路切换标签名（如 `蓝光4K【推荐】`、`4K`、`蓝光`、`1080P-2`、`1080P-3`、`1080P`）
+  static bool isQualityOrSourceLabel(String rawTitle) {
+    final stripped = stripDecorations(rawTitle);
+    if (stripped.isEmpty || isExplicitEpisodeTitle(rawTitle)) return false;
+    final cleanNoSuffix = rawTitle
+        .replaceAll(RegExp(r'<[^>]*>'), '')
+        .replaceAll(RegExp(r'[【\[（(][^】\]）)]*[】\]）)]'), '')
+        .replaceAll(RegExp(r'^[•·●○▸▶✓✔★☆\s]+'), '')
+        .trim();
+    return _qualityOrSourceVariantRegex.hasMatch(cleanNoSuffix) ||
+        _qualityOrSourceVariantRegex.hasMatch(stripped);
+  }
+
   /// 剥离剧集末尾的画质/语言后缀（如 `01-4K` -> `01`），防止 `-4K` 与集号粘连成 `014`
   static String stripTrailingQualitySuffix(String raw) {
     final noHtml = raw.replaceAll(RegExp(r'<[^>]*>'), '').trim();
@@ -32,10 +66,16 @@ class LineAggregatorHelpers {
     final lower = rawUrl.trim().toLowerCase();
     final isEmptyBaseLazy = lower.startsWith('hiker://empty@lazy') ||
         lower.startsWith('hiker://empty;lazy') ||
+        lower.startsWith('hiker://empty#') && lower.contains('lazyrule=') ||
         lower.startsWith('lazyrule=') ||
         lower.startsWith('@lazyrule=');
+    final isStateControl = lower.contains('refreshpage') ||
+        lower.contains('refreshx5webview') ||
+        lower.contains('putvar(') ||
+        lower.contains('putmyvar(') ||
+        lower.contains('setitem(');
     return isEmptyBaseLazy &&
-        lower.contains('refreshpage') &&
+        isStateControl &&
         !lower.contains('.m3u8') &&
         !lower.contains('.mp4') &&
         !lower.contains('video://');
@@ -179,5 +219,49 @@ class LineAggregatorHelpers {
       if (nextCount > maxDup) maxDup = nextCount;
     }
     return maxDup > maxDetected ? maxDup : maxDetected;
+  }
+
+  /// 剥离非真实剧集的动态换线 Tab 按钮及有明确编号剧集时的画质/线路变体前缀块
+  static List<RuleItem> filterPlayableCleanEpisodes(
+    List<RuleItem> items, {
+    required bool Function(RuleItem) isPlayable,
+    List<RuleItem> detectedTabs = const [],
+    Set<String> extraTabNames = const {},
+  }) {
+    final excludedTabs = <RuleItem>{...detectedTabs};
+    final tabNames = <String>{
+      ...extraTabNames.map(stripDecorations),
+      ...detectedTabs.map(stripDecorationsSafe),
+    }..removeWhere((s) => s.isEmpty);
+
+    final hasNumberedEpisodes = items.any(
+      (it) => isPlayable(it) && isExplicitEpisodeTitle(it.title) && !isQualityOrSourceLabel(it.title) && RegExp(r'\d').hasMatch(it.title),
+    );
+
+    if (hasNumberedEpisodes) {
+      final firstEpIdx = items.indexWhere(
+        (it) => isPlayable(it) && isExplicitEpisodeTitle(it.title) && !isQualityOrSourceLabel(it.title) && RegExp(r'\d').hasMatch(it.title),
+      );
+      if (firstEpIdx >= 2) {
+        final prePlayable = items.sublist(0, firstEpIdx).where(isPlayable).toList();
+        final qualCount = prePlayable.where((it) => isQualityOrSourceLabel(it.title)).length;
+        if (qualCount >= 2 && prePlayable.every((it) => !isExplicitEpisodeTitle(it.title))) {
+          excludedTabs.addAll(prePlayable);
+        }
+      }
+    }
+
+    return items.where((it) {
+      if (!isPlayable(it) || excludedTabs.contains(it) || isRefreshUiLazyUrl(it.url ?? '')) {
+        return false;
+      }
+      if (!isExplicitEpisodeTitle(it.title) && tabNames.contains(stripDecorations(it.title))) {
+        return false;
+      }
+      if (hasNumberedEpisodes && isQualityOrSourceLabel(it.title)) {
+        return false;
+      }
+      return true;
+    }).toList();
   }
 }

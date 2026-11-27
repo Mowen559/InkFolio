@@ -205,37 +205,24 @@ extension _HomePortalPart on _HomePageState {
   }
 
   Widget? _buildEmbeddedWebviewIfMatched(List<RuleItem> displayItems, bool isImmersiveSubpage) {
-    final isSingleWebview = displayItems.length == 1 && displayItems.first.colType == ArticleColType.x5WebviewSingle;
-    final hasContentItems = displayItems.any((it) =>
-        it.colType != ArticleColType.x5WebviewSingle &&
-        it.colType != ArticleColType.scrollButton &&
-        it.colType != ArticleColType.flexButton &&
-        it.colType != ArticleColType.input &&
-        it.colType != ArticleColType.blankBlock);
-    final isFloatWebview = !hasContentItems &&
-        displayItems.any((it) =>
-            it.colType == ArticleColType.x5WebviewSingle &&
-            it.desc != null &&
-            (it.desc!.contains('float') ||
-                it.desc!.contains('100%') ||
-                it.desc!.contains('screen') ||
-                it.desc!.contains('flex') ||
-                it.desc!.contains('full')));
-    final webItem = isSingleWebview
-        ? displayItems.first
-        : displayItems.cast<RuleItem?>().firstWhere((it) => it?.colType == ArticleColType.x5WebviewSingle, orElse: () => null);
-    final webUrl = (webItem?.url ?? '').trim();
-    final hasWebSource = webUrl.isNotEmpty ||
-        (webItem?.extra['html'] != null && webItem!.extra['html'].toString().trim().isNotEmpty) ||
-        (webItem?.extra['js'] != null && webItem!.extra['js'].toString().trim().isNotEmpty);
-    if (!(isSingleWebview || isFloatWebview || isImmersiveSubpage) || webItem == null || !hasWebSource) {
-      return null;
-    }
+    final webItem = HomeInlinePlayerHost.resolveStandaloneWebviewItem(
+      displayItems,
+      isImmersiveSubpage: isImmersiveSubpage,
+    );
+    if (webItem == null) return null;
     return HikerEmbeddedWebview(
-      url: webUrl,
+      url: (webItem.url ?? '').trim(),
       ruleTitle: _currentRule?.title ?? webItem.title,
       extra: webItem.extra,
       onMediaDetected: (streamUrl) => _handlePlayMedia(streamUrl, _currentRule?.title ?? webItem.title),
+      onBackWithRefresh: (refresh) {
+        if (_pageStack.length > 1) {
+          _popFrame();
+          if (refresh) _refreshCurrentFrame();
+        } else {
+          Navigator.of(context).maybePop(refresh);
+        }
+      },
       onBack: () {
         if (_pageStack.length > 1) {
           _popFrame();
@@ -424,17 +411,23 @@ extension _HomePortalPart on _HomePageState {
     final isExpanded = DeviceProfile.isExpanded(context);
     final isTv = DeviceProfile.isTv(context);
     final canPopStack = _pageStack.length > 1;
+    final currentFrame = _pageStack.isNotEmpty ? _pageStack.last : null;
+    final isStandaloneWeb = HomeInlinePlayerHost.isFullscreenWebviewFrame(
+      currentFrame,
+      currentFrame?.items ?? const [],
+    );
+    final disableMinusOneSwipe = canPopStack || isTv || isStandaloneWeb;
     final screenWidth = MediaQuery.of(context).size.width;
     final double panelWidth = (isExpanded || isTv) ? 292.0 : math.min(screenWidth * 0.80, 310.0);
 
     return GestureDetector(
       behavior: HitTestBehavior.translucent,
-      onHorizontalDragUpdate: (canPopStack || isTv)
+      onHorizontalDragUpdate: disableMinusOneSwipe
           ? null
           : (details) {
               _minusOneController.value = (_minusOneController.value + details.delta.dx / panelWidth).clamp(0.0, 1.0);
             },
-      onHorizontalDragEnd: (canPopStack || isTv)
+      onHorizontalDragEnd: disableMinusOneSwipe
           ? null
           : (details) {
               final vx = details.velocity.pixelsPerSecond.dx;

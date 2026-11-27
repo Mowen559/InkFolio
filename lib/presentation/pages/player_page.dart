@@ -43,6 +43,7 @@ import '../components/danmaku_view.dart';
 import '../components/hiker_rich_text.dart';
 import '../components/magnet_episode_sheet.dart';
 import '../components/player/immersive_back_button.dart';
+import '../theme/system_ui_style_helper.dart';
 import '../components/tv_focusable_card.dart';
 import 'player/danmaku_match_sheet.dart';
 import 'player/docked_cinema_poster_stage.dart';
@@ -313,8 +314,7 @@ class _PlayerPageState extends State<PlayerPage> {
     if (!widget.embeddedMode) {
       SystemChrome.setPreferredOrientations(const [DeviceOrientation.landscapeLeft, DeviceOrientation.landscapeRight, DeviceOrientation.portraitUp]);
       if (!kIsWeb && (Platform.isAndroid || Platform.isIOS)) {
-        SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
-        SystemChrome.setSystemUIOverlayStyle(const SystemUiOverlayStyle(statusBarColor: Colors.transparent, systemNavigationBarColor: Colors.transparent));
+        SystemUiStyleHelper.applyEdgeToEdge(brightness: Brightness.dark);
       }
       VideoPipManager.instance.ensureChannelInitialized();
       VideoPipManager.instance.isInSystemPip.addListener(_onSystemPipChanged);
@@ -410,7 +410,7 @@ class _PlayerPageState extends State<PlayerPage> {
       DeviceProfile.playerFullscreenNotifier.value = false;
       if (_isFullscreen || _lastMobileLandscapeImmersive) {
         if (!kIsWeb && (Platform.isAndroid || Platform.isIOS)) {
-          SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+          SystemUiStyleHelper.restoreFromPlatformBrightness();
         } else if (!kIsWeb && Platform.isWindows && _isFullscreen) {
           _windowChannel.invokeMethod('setFullscreen', {'fullscreen': false}).catchError((_) {});
         }
@@ -465,7 +465,7 @@ class _PlayerPageState extends State<PlayerPage> {
       final shouldImmerse = _isFullscreen || screenWidth > screenHeight;
       if (shouldImmerse != _lastMobileLandscapeImmersive) {
         _lastMobileLandscapeImmersive = shouldImmerse;
-        SystemChrome.setEnabledSystemUIMode(shouldImmerse ? SystemUiMode.immersiveSticky : SystemUiMode.edgeToEdge);
+        shouldImmerse ? SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky) : SystemUiStyleHelper.applyEdgeToEdge(brightness: Brightness.dark);
       }
     }
 

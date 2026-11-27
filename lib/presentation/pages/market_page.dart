@@ -1,9 +1,9 @@
 import 'package:flutter/material.dart';
-import '../../core/database/app_database.dart';
 import '../../core/market/market_service.dart';
-import '../../core/market/rule_import_service.dart';
 import '../../domain/models/rule.dart';
 import '../components/tv_focusable_card.dart';
+import 'rules/rule_import_group_selector.dart';
+import 'rules/rule_import_post_prompt.dart';
 import 'sync/rule_sources_subpage.dart';
 
 /// 规则仓库与生态市场中心 (MarketPage)
@@ -389,29 +389,40 @@ class _MarketPageState extends State<MarketPage> {
   }
 
   Future<void> _handleInstall(MarketRuleItem item) async {
+    final alreadyInstalled = _installedMap.containsKey(item.title);
+    PreImportGroupChoice? groupChoice;
+    if (!alreadyInstalled) {
+      final previewRule = item.toHikerRule();
+      groupChoice = await RuleImportGroupSelector.showPreImportGroupDialog(
+        context: context,
+        title: item.title,
+        previewRules: [previewRule],
+        badgeLabel: item.category,
+      );
+      if (groupChoice == null || !mounted) return;
+    }
+
     setState(() => _installingId = item.id);
     try {
-      final importedRule = await MarketService.instance.installOrUpdateRule(item);
+      final importedRule = await MarketService.instance.installOrUpdateRule(
+        item,
+        setActive: false,
+        targetGroup: groupChoice?.targetGroup,
+        useAutoGroupRecommendation: groupChoice?.useAutoRecommendation ?? false,
+      );
       final installed = await MarketService.instance.getInstalledRuleMap();
       if (mounted) {
         setState(() {
           _installedMap = installed;
           _installingId = null;
         });
-        ScaffoldMessenger.of(context).hideCurrentSnackBar();
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('✅ 已一键导入「${importedRule.title}」v${importedRule.version}'),
-            duration: const Duration(seconds: 3),
-            action: SnackBarAction(
-              label: '立即使用',
-              onPressed: () async {
-                await AppDatabase.instance.setActiveRuleId(importedRule.id);
-                RuleImportService.changeNotifier.notifyRuleChanged();
-                if (mounted) Navigator.of(context).pop(importedRule);
-              },
-            ),
-          ),
+        await RuleImportPostPrompt.showAndMaybeOpen(
+          context: context,
+          importedRules: [importedRule],
+          message: '成功导入小程序: ${importedRule.title}',
+          onOpenRule: (rule) {
+            if (mounted) Navigator.of(context).pop(rule);
+          },
         );
       }
     } catch (e) {

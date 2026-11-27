@@ -24,6 +24,9 @@ class DetailHeroHeader extends StatelessWidget {
   final int? openingEpisodeIndex;
   final List<Map<String, String>> episodes;
   final bool isInlinePlayerActive;
+  final int? resumeEpisodeIndex;
+  final String? resumeEpisodeTitle;
+  final int? resumeProgressSeconds;
   final VoidCallback onToggleFavorite;
   final VoidCallback onPlayFirstEpisode;
   final VoidCallback? onOpenDownloads;
@@ -42,6 +45,9 @@ class DetailHeroHeader extends StatelessWidget {
     required this.openingEpisodeIndex,
     required this.episodes,
     this.isInlinePlayerActive = false,
+    this.resumeEpisodeIndex,
+    this.resumeEpisodeTitle,
+    this.resumeProgressSeconds,
     required this.onToggleFavorite,
     required this.onPlayFirstEpisode,
     this.onOpenDownloads,
@@ -124,49 +130,67 @@ class DetailHeroHeader extends StatelessWidget {
           Row(
             children: [
               Expanded(
-                child: TvFocusable(
-                  onTap: isOpeningMedia ? null : onPlayFirstEpisode,
-                  child: FilledButton.icon(
-                    style: FilledButton.styleFrom(
-                      padding: const EdgeInsets.symmetric(vertical: 12),
-                    ),
-                    icon: isOpeningMedia && openingEpisodeIndex == 0
-                        ? const SizedBox(
-                            width: 16,
-                            height: 16,
-                            child: CircularProgressIndicator(
-                              strokeWidth: 2,
-                              color: Colors.white,
-                            ),
-                          )
-                        : Icon(
-                            isNovel
-                                ? Icons.menu_book
-                                : (isComic
-                                    ? Icons.auto_stories
-                                    : (isAudio
-                                        ? Icons.headphones
-                                        : Icons.play_arrow)),
-                          ),
-                    label: Text(
-                      isOpeningMedia && openingEpisodeIndex == 0
-                          ? '正在解析起播...'
-                          : (isNovel
-                              ? (episodes.isNotEmpty ? '立即阅读 第一章' : '立即开始阅读')
-                              : (isComic
-                                  ? (episodes.isNotEmpty
-                                      ? '立即阅览 第一话'
-                                      : '立即开始阅览')
-                                  : (isAudio
-                                      ? (episodes.isNotEmpty
-                                          ? '立即收听 第一集'
-                                          : '立即开始收听')
-                                      : (episodes.isNotEmpty
-                                          ? '立即播放 第一集'
-                                          : '立即开始播放')))),
-                    ),
-                    onPressed: isOpeningMedia ? null : onPlayFirstEpisode,
-                  ),
+                child: Builder(
+                  builder: (_) {
+                    final hasResume = resumeEpisodeIndex != null &&
+                        resumeEpisodeIndex! >= 0 &&
+                        resumeEpisodeIndex! < episodes.length &&
+                        episodes.isNotEmpty;
+                    final targetIndex = hasResume ? resumeEpisodeIndex! : 0;
+                    final rawResumeTitle = (resumeEpisodeTitle != null && resumeEpisodeTitle!.trim().isNotEmpty)
+                        ? resumeEpisodeTitle!
+                        : (hasResume ? (episodes[targetIndex]['title'] ?? '') : '');
+                    final cleanResumeTitle = HikerRichText.getPlainText(rawResumeTitle).trim();
+                    final isOpeningTarget = isOpeningMedia && openingEpisodeIndex == targetIndex;
+                    final String actionLabel;
+                    if (isOpeningTarget) {
+                      actionLabel = hasResume ? '正在解析续播...' : '正在解析起播...';
+                    } else if (hasResume) {
+                      final verb = isNovel ? '继续阅读' : (isComic ? '继续阅览' : (isAudio ? '继续收听' : '继续播放'));
+                      actionLabel = cleanResumeTitle.isNotEmpty ? '$verb $cleanResumeTitle' : verb;
+                    } else if (isNovel) {
+                      actionLabel = episodes.isNotEmpty ? '立即阅读 第一章' : '立即开始阅读';
+                    } else if (isComic) {
+                      actionLabel = episodes.isNotEmpty ? '立即阅览 第一话' : '立即开始阅览';
+                    } else if (isAudio) {
+                      actionLabel = episodes.isNotEmpty ? '立即收听 第一集' : '立即开始收听';
+                    } else {
+                      actionLabel = episodes.isNotEmpty ? '立即播放 第一集' : '立即开始播放';
+                    }
+                    return TvFocusable(
+                      onTap: isOpeningMedia ? null : onPlayFirstEpisode,
+                      child: FilledButton.icon(
+                        style: FilledButton.styleFrom(
+                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+                        ),
+                        icon: isOpeningTarget
+                            ? const SizedBox(
+                                width: 16,
+                                height: 16,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                  color: Colors.white,
+                                ),
+                              )
+                            : Icon(
+                                isNovel
+                                    ? Icons.menu_book
+                                    : (isComic
+                                        ? Icons.auto_stories
+                                        : (isAudio
+                                            ? Icons.headphones
+                                            : Icons.play_arrow)),
+                              ),
+                        label: Text(
+                          actionLabel,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          softWrap: false,
+                        ),
+                        onPressed: isOpeningMedia ? null : onPlayFirstEpisode,
+                      ),
+                    );
+                  },
                 ),
               ),
               const SizedBox(width: 12),

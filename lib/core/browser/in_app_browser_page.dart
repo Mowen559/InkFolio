@@ -4,6 +4,7 @@ import '../network/http_client.dart';
 import '../network/hybrid_cookie_bridge.dart';
 import '../router/hiker_media_router.dart';
 import 'headless_media_sniffer.dart';
+import 'webview_scroll_support.dart';
 
 /// 沉浸式内嵌浏览器页面
 ///
@@ -193,6 +194,9 @@ class _InAppBrowserPageState extends State<InAppBrowserPage> {
         body: Stack(
           children: [
             InAppWebView(
+              gestureRecognizers: WebviewScrollSupport.buildGestureRecognizers(
+                isCompactCard: false,
+              ),
               initialUrlRequest: URLRequest(url: WebUri(widget.url)),
               initialSettings: InAppWebViewSettings(
                 userAgent: AppHttpClient.defaultUa,

@@ -7,11 +7,32 @@ import '../../domain/models/rule_source.dart';
 class CacheAndSourceDao {
   final Future<Database> Function() _getDb;
   final bool Function(dynamic error) _isMisuseException;
+  final Future<String> Function()? _getDeviceId;
+  final Future<void> Function(
+    String tableName,
+    String entityId, {
+    String entityTitle,
+    DatabaseExecutor? executor,
+    String? deviceId,
+  })? _recordTombstone;
+  final VoidCallback? _onUserDataChanged;
 
   const CacheAndSourceDao(
     this._getDb, {
     required bool Function(dynamic error) isMisuseException,
-  }) : _isMisuseException = isMisuseException;
+    Future<String> Function()? getDeviceId,
+    Future<void> Function(
+      String tableName,
+      String entityId, {
+      String entityTitle,
+      DatabaseExecutor? executor,
+      String? deviceId,
+    })? recordTombstone,
+    VoidCallback? onUserDataChanged,
+  })  : _isMisuseException = isMisuseException,
+        _getDeviceId = getDeviceId,
+        _recordTombstone = recordTombstone,
+        _onUserDataChanged = onUserDataChanged;
 
   // ==========================================
   // --- 1. 规则 SWR 零秒首帧高速缓存 ---
@@ -164,54 +185,66 @@ class CacheAndSourceDao {
 
   Future<void> addRuleSource(RuleSource source) async {
     final db = await _getDb();
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final devId = await _getDeviceId?.call() ?? '';
     await db.transaction((txn) async {
       if (source.isActive) {
-        await txn.update('hk_rule_sources', {'is_active': 0});
+        await txn.update('hk_rule_sources', {'is_active': 0, 'updated_at': now});
       }
       await txn.insert(
         'hk_rule_sources',
-        source.toMap(),
+        {...source.toMap(), 'updated_at': now, 'is_deleted': 0, 'device_id': devId},
         conflictAlgorithm: ConflictAlgorithm.replace,
       );
     });
+    _onUserDataChanged?.call();
   }
 
   Future<void> updateRuleSource(RuleSource source) async {
     final db = await _getDb();
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final devId = await _getDeviceId?.call() ?? '';
     await db.transaction((txn) async {
       if (source.isActive) {
         await txn.update(
           'hk_rule_sources',
-          {'is_active': 0},
+          {'is_active': 0, 'updated_at': now},
           where: 'id != ?',
           whereArgs: [source.id],
         );
       }
       await txn.update(
         'hk_rule_sources',
-        source.toMap(),
+        {...source.toMap(), 'updated_at': now, 'is_deleted': 0, 'device_id': devId},
         where: 'id = ?',
         whereArgs: [source.id],
       );
     });
+    _onUserDataChanged?.call();
   }
 
   Future<void> deleteRuleSource(String id) async {
     final db = await _getDb();
+    final existing = await db.query('hk_rule_sources', columns: ['name'], where: 'id = ?', whereArgs: [id], limit: 1);
+    final name = existing.isNotEmpty ? existing.first['name']?.toString() ?? '' : '';
     await db.delete('hk_rule_sources', where: 'id = ?', whereArgs: [id]);
+    await _recordTombstone?.call('hk_rule_sources', id, entityTitle: name);
+    _onUserDataChanged?.call();
   }
 
   Future<void> setActiveRuleSource(String id) async {
     final db = await _getDb();
+    final now = DateTime.now().millisecondsSinceEpoch;
     await db.transaction((txn) async {
-      await txn.update('hk_rule_sources', {'is_active': 0});
+      await txn.update('hk_rule_sources', {'is_active': 0, 'updated_at': now});
       await txn.update(
         'hk_rule_sources',
-        {'is_active': 1},
+        {'is_active': 1, 'updated_at': now},
         where: 'id = ?',
         whereArgs: [id],
       );
     });
+    _onUserDataChanged?.call();
   }
 
   Future<void> clearAllRuleSources() async {

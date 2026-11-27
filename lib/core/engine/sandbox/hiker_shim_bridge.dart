@@ -213,7 +213,10 @@ class HikerShimBridge {
       jsRuntime.evaluate(HikerDslBuilder.getJsDslShim());
       jsRuntime.evaluate(HikerDomBridge.getJsDomShim());
       jsRuntime.evaluate(HikerCryptoBridge.getJsCryptoShim());
-      jsRuntime.evaluate(HikerJsShims.getCookieAndFetchEnvelopeShim());
+      final resEnv = jsRuntime.evaluate(HikerJsShims.getCookieAndFetchEnvelopeShim());
+      if (resEnv.isError) {
+        debugPrint('[HikerShimBridge] CookieAndFetchEnvelopeShim 异常: ${resEnv.stringResult}');
+      }
     }
   }
 }

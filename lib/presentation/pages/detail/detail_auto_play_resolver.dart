@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'package:flutter/material.dart';
+import '../../../core/agent/agent_fuzzy_matcher.dart';
 import '../../../core/config/app_settings.dart';
 import '../../../core/database/app_database.dart';
 import '../../../core/engine/episode_cluster.dart';
@@ -85,11 +86,12 @@ class DetailAutoPlayResolver {
     int fallbackEpisodeIndex = 0,
     required int Function(List<Map<String, String>>, String) findMatchingEpisodeIndex,
     DetailHistoryLookup? historyLookupOverride,
+    bool preferDbHistory = false,
   }) async {
     if (episodes.isEmpty) return null;
 
-    String histTitle = (explicitEpisodeTitle ?? '').trim();
-    int histProgress = explicitProgress ?? 0;
+    String histTitle = preferDbHistory ? '' : (explicitEpisodeTitle ?? '').trim();
+    int histProgress = preferDbHistory ? 0 : (explicitProgress ?? 0);
 
     if (histTitle.isEmpty && detailUrl.trim().isNotEmpty) {
       try {
@@ -100,6 +102,11 @@ class DetailAutoPlayResolver {
           histProgress = (row['progress'] as int?) ?? 0;
         }
       } catch (_) {}
+    }
+
+    if (preferDbHistory && histTitle.isEmpty) {
+      histTitle = (explicitEpisodeTitle ?? '').trim();
+      histProgress = explicitProgress ?? histProgress;
     }
 
     if (histTitle.isNotEmpty) {
@@ -276,5 +283,19 @@ class DetailAutoPlayResolver {
       'episodes': req.episodes, 'initialEpisodeIndex': req.initialEpisodeIndex,
       if (req.initialPosition != null) 'initialPosition': req.initialPosition,
     });
+  }
+
+  /// 按 Agent 自然语言集数指令解析目标集数下标
+  static int matchAgentEpisodeIndex(
+    List<Map<String, String>> eps,
+    String epQuery,
+    int Function(List<Map<String, String>>, String) fallbackMatcher,
+  ) {
+    if (eps.isEmpty) return -1;
+    final norm = AgentFuzzyMatcher.normalizeEpisode(epQuery);
+    if (norm.isLatestOrLast) return eps.length - 1;
+    if (norm.oneBasedIndex != null) return (norm.oneBasedIndex! - 1).clamp(0, eps.length - 1);
+    if (norm.relativeOffset != 0) return (norm.relativeOffset > 0 ? 1 : 0).clamp(0, eps.length - 1);
+    return fallbackMatcher(eps, epQuery);
   }
 }

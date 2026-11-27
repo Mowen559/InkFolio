@@ -95,6 +95,7 @@ class DownloadContentExecutor {
         finalFilePath: finalPath,
         sourceUrl: url,
         headers: headers,
+        mimeType: _mimeForExtension(ext),
         flushedBytes: existingBytes,
         totalBytes: totalExpected,
       );
@@ -117,6 +118,7 @@ class DownloadContentExecutor {
             if (probe.trimLeft().startsWith('#EXTM3U') && probe.contains('#EXT')) {
               await activeSink.close();
               sink = null;
+              session.isStopped = true;
               if (await partFile.exists()) await partFile.delete();
               final fullM3u8 = StringBuffer(probe);
               await for (final rest in res) {
@@ -135,11 +137,12 @@ class DownloadContentExecutor {
         }
         activeSink.add(chunk);
         received += chunk.length;
-        session.flushedBytes = received;
 
-        if (received - lastReportedBytes >= 256 * 1024) {
+        final shouldFlush = session.flushedBytes == 0 || (received - lastReportedBytes >= 128 * 1024);
+        if (shouldFlush) {
           lastReportedBytes = received;
           await activeSink.flush();
+          session.flushedBytes = received;
           final progress = totalExpected > 0 ? (received / totalExpected).clamp(0.0, 0.99) : 0.15;
           await onProgress(progress, received);
         }
@@ -149,6 +152,8 @@ class DownloadContentExecutor {
         await activeSink.flush();
         await activeSink.close();
         sink = null;
+        session.flushedBytes = received;
+        session.isStopped = true;
         return (isHlsRedirect: false, effectiveUrl: url, prefetchedM3u8: null, contentType: contentType, localPath: null, totalBytes: received);
       }
 
@@ -157,6 +162,7 @@ class DownloadContentExecutor {
         if (probe.trimLeft().startsWith('#EXTM3U')) {
           await activeSink.close();
           sink = null;
+          session.isStopped = true;
           if (await partFile.exists()) await partFile.delete();
           return (
             isHlsRedirect: true,
@@ -174,8 +180,9 @@ class DownloadContentExecutor {
       sink = null;
       if (await File(finalPath).exists()) await File(finalPath).delete();
       await partFile.rename(finalPath);
-      session.isCompleted = true;
+      session.flushedBytes = received;
       session.totalBytes = received;
+      session.isCompleted = true;
 
       return (
         isHlsRedirect: false,
@@ -190,6 +197,16 @@ class DownloadContentExecutor {
       client.close(force: true);
     }
   }
+
+  static String _mimeForExtension(String ext) => switch (ext.toLowerCase()) {
+        '.mkv' => 'video/x-matroska',
+        '.webm' => 'video/webm',
+        '.flv' => 'video/x-flv',
+        '.ts' => 'video/mp2t',
+        '.mov' => 'video/quicktime',
+        '.avi' => 'video/x-msvideo',
+        _ => 'video/mp4',
+      };
 
   /// 下载多图集/漫画章节图片打包（写入有序图片文件 + `manifest.json`）
   static Future<({String localPath, int totalBytes})> executeImageAlbum({

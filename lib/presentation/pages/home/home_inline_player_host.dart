@@ -8,6 +8,7 @@ import '../../../core/router/hiker_page_flags.dart';
 import '../../../domain/models/col_type.dart';
 import '../../../domain/models/page_frame.dart';
 import '../../../domain/models/rule_item.dart';
+import '../../components/col_types/poster_url_extractor.dart';
 import '../../components/hiker_image.dart';
 import '../../components/hiker_rich_text.dart';
 import '../player/docked_cinema_poster_stage.dart';
@@ -46,10 +47,55 @@ class HomeInlinePlayerHost extends StatelessWidget {
     required this.child,
   });
 
+  /// 解析独立占满视口的内嵌 WebView 条目（单条目 x5_webview_single、float/100%/full 悬浮网页或沉浸式无正文子页）
+  static RuleItem? resolveStandaloneWebviewItem(
+    List<RuleItem> displayItems, {
+    bool isImmersiveSubpage = false,
+  }) {
+    if (displayItems.isEmpty) return null;
+    final isSingleWebview = displayItems.length == 1 && displayItems.first.colType == ArticleColType.x5WebviewSingle;
+    final hasContentItems = displayItems.any((it) =>
+        it.colType != ArticleColType.x5WebviewSingle &&
+        it.colType != ArticleColType.scrollButton &&
+        it.colType != ArticleColType.flexButton &&
+        it.colType != ArticleColType.input &&
+        it.colType != ArticleColType.blankBlock);
+    final isFloatWebview = !hasContentItems &&
+        displayItems.any((it) =>
+            it.colType == ArticleColType.x5WebviewSingle &&
+            it.desc != null &&
+            (it.desc!.contains('float') ||
+                it.desc!.contains('100%') ||
+                it.desc!.contains('screen') ||
+                it.desc!.contains('flex') ||
+                it.desc!.contains('full')));
+    final webItem = isSingleWebview
+        ? displayItems.first
+        : displayItems.cast<RuleItem?>().firstWhere(
+              (it) => it?.colType == ArticleColType.x5WebviewSingle,
+              orElse: () => null,
+            );
+    if (webItem == null) return null;
+    final webUrl = (webItem.url ?? '').trim();
+    final hasWebSource = webUrl.isNotEmpty ||
+        (webItem.extra['html'] != null && webItem.extra['html'].toString().trim().isNotEmpty) ||
+        (webItem.extra['js'] != null && webItem.extra['js'].toString().trim().isNotEmpty);
+    final isInlineListBanner = (webItem.desc?.contains('list&&') ?? false) ||
+        webItem.extra['id'] == 'detailid' ||
+        webItem.extra['id'] == 'x5新样式' ||
+        webUrl.contains('二级X5样式') ||
+        webUrl.contains('%E4%BA%8C%E7%BA%A7X5%E6%A0%B7%E5%BC%8F');
+    final allowImmersiveFullscreen = isImmersiveSubpage && !hasContentItems && !isInlineListBanner;
+    if (!(isSingleWebview || isFloatWebview || allowImmersiveFullscreen) || !hasWebSource) {
+      return null;
+    }
+    return webItem;
+  }
+
   /// 判断栈帧是否为纯独立全屏 WebView 容器（不含常规选集流）
   static bool isFullscreenWebviewFrame(PageFrame? frame, List<RuleItem> items) {
     if (frame == null) return false;
-    return items.length == 1 && items.first.colType == ArticleColType.x5WebviewSingle;
+    return resolveStandaloneWebviewItem(items) != null;
   }
 
   /// 判断栈帧是否应启用沉浸式隐藏底栏/搜索栏样式（如 `#immersiveTheme#`）
@@ -99,13 +145,21 @@ class HomeInlinePlayerHost extends StatelessWidget {
   /// 提取并吸收详情流顶部重复的海报横幅卡片，避免「黑底播放器 + 深色模糊海报卡片」双暗块堆叠
   static ({RuleItem? banner, List<RuleItem> remainingItems}) extractHeroBanner(List<RuleItem> items) {
     for (int i = 0; i < items.length && i < 3; i++) {
-      final col = items[i].colType;
+      final it = items[i];
+      final col = it.colType;
+      if (col == ArticleColType.x5WebviewSingle) {
+        final parsedBanner = PosterUrlExtractor.extractPosterItemFromWebUrl(it, it.url ?? '');
+        if (parsedBanner != null) {
+          final next = List<RuleItem>.from(items)..removeAt(i);
+          return (banner: parsedBanner, remainingItems: next);
+        }
+      }
       if (col == ArticleColType.movie1VerticalPic ||
           col == ArticleColType.movie1VerticalPicBlur ||
           col == ArticleColType.movie1LeftPic ||
           col == ArticleColType.icon1LeftPic) {
         final next = List<RuleItem>.from(items)..removeAt(i);
-        return (banner: items[i], remainingItems: next);
+        return (banner: it, remainingItems: next);
       }
     }
     return (banner: null, remainingItems: items);

@@ -1,4 +1,5 @@
 import 'java_io_file_shim_script.dart';
+import 'xml_to_json_shim_script.dart';
 
 /// 海阔视界 JS 垫片：Dalvik / Java IO / Chaquopy 虚拟沙箱与 window 全局挂载
 class HikerJavaChaquopyShim {
@@ -6,8 +7,10 @@ class HikerJavaChaquopyShim {
 
   static String build() {
     final ioFileShim = HikerJavaIoFileShimScript.build();
+    final xmlToJsonShim = HikerXmlToJsonShimScript.build();
     return '''
       // === Dalvik / Java 反射与 Chaquopy 全端虚拟沙箱垫片 ===
+      $xmlToJsonShim
       global.Packages = global.Packages || {};
       global.Packages.dalvik = global.Packages.dalvik || {};
       global.Packages.dalvik.system = global.Packages.dalvik.system || {};
@@ -281,7 +284,13 @@ class HikerJavaChaquopyShim {
       };
 
       var _prevFindJava = global.findJavaClass;
-      global.findJavaClass = function(name) {
+      global.findJavaClass = function(arg1, arg2) {
+        var name = (typeof arg2 === 'string' && arg2.length > 0) ? arg2 : String(arg1 || '');
+        if (name === 'com.example.hikerview.service.parser.XmlToJson\$Builder' ||
+            name === 'fr.arnaudguyon.xmltojsonlib.XmlToJson\$Builder' ||
+            name === 'com.example.hikerview.service.parser.XmlToJson') {
+          return global.__createXmlToJsonClass();
+        }
         if (name === 'com.chaquo.python.Python') {
           return _virtualPython;
         }
@@ -298,6 +307,7 @@ class HikerJavaChaquopyShim {
         }
         return {};
       };
+      global.loadJavaClass = global.findJavaClass;
 
       window.setStrResult = global.setStrResult;
       window.setSearchResult = global.setSearchResult;
@@ -307,6 +317,7 @@ class HikerJavaChaquopyShim {
       window.refreshVideoUrl = global.refreshVideoUrl;
       window.getPageTitle = global.getPageTitle;
       window.findJavaClass = global.findJavaClass;
+      window.loadJavaClass = global.loadJavaClass;
       window.evalPrivateJS = global.evalPrivateJS;
       window.cacheCode0 = global.cacheCode0;
       window.getEpubContent0 = global.getEpubContent0;

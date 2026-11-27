@@ -159,165 +159,202 @@ class RuleManagerCard extends StatelessWidget {
     final groupLabel = (rule.group != null && rule.group!.trim().isNotEmpty) ? rule.group!.trim() : '默认';
     final highlightBorder = (isBatchMode && isSelected) || isActive;
 
-    return TvFocusable(
-      onTap: onSelect,
-      onLongPress: onLongPress,
-      borderRadius: BorderRadius.circular(16),
-      scaleMultiplier: 1.02,
-      child: Card(
-        margin: EdgeInsets.zero,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(16),
-          side: BorderSide(
-            color: highlightBorder ? theme.colorScheme.primary : theme.dividerColor.withOpacity(0.08),
-            width: highlightBorder ? 1.5 : 0.8,
-          ),
+    return Card(
+      margin: EdgeInsets.zero,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(16),
+        side: BorderSide(
+          color: highlightBorder ? theme.colorScheme.primary : theme.dividerColor.withOpacity(0.08),
+          width: highlightBorder ? 1.5 : 0.8,
         ),
-        color: (isBatchMode && isSelected)
-            ? theme.colorScheme.primary.withOpacity(0.12)
-            : (isActive ? theme.colorScheme.primary.withOpacity(0.06) : null),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-          child: Row(
-            children: [
-              if (isBatchMode) ...[
-                Checkbox(
-                  value: isSelected,
-                  activeColor: theme.colorScheme.primary,
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(4)),
-                  onChanged: onSelectionChanged,
-                ),
-                const SizedBox(width: 4),
-              ],
-              Container(
-                width: 42,
-                height: 42,
-                decoration: BoxDecoration(
-                  color: isActive ? theme.colorScheme.primary : theme.colorScheme.primary.withOpacity(0.1),
-                  borderRadius: BorderRadius.circular(12),
-                ),
-                child: Icon(
-                  Icons.extension_rounded,
-                  size: 21,
-                  color: isActive ? Colors.white : theme.colorScheme.primary,
-                ),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        Flexible(
-                          child: Text(
-                            rule.title,
-                            style: TextStyle(
-                              fontWeight: FontWeight.bold,
-                              fontSize: 15,
-                              color: isActive ? theme.colorScheme.primary : null,
-                            ),
-                            overflow: TextOverflow.ellipsis,
-                          ),
+      ),
+      color: (isBatchMode && isSelected)
+          ? theme.colorScheme.primary.withOpacity(0.12)
+          : (isActive ? theme.colorScheme.primary.withOpacity(0.06) : null),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+        child: Row(
+          children: [
+            Expanded(
+              child: TvFocusable(
+                onTap: onSelect,
+                onLongPress: onLongPress,
+                borderRadius: BorderRadius.circular(12),
+                scaleMultiplier: 1.01,
+                showFocusShadow: false,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
+                  child: Row(
+                    children: [
+                      if (isBatchMode) ...[
+                        Checkbox(
+                          value: isSelected,
+                          activeColor: theme.colorScheme.primary,
+                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(4)),
+                          onChanged: onSelectionChanged,
                         ),
-                        if (isActive) ...[
-                          const SizedBox(width: 6),
-                          Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                            decoration: BoxDecoration(
-                              color: theme.colorScheme.primary,
-                              borderRadius: BorderRadius.circular(4),
-                            ),
-                            child: const Text(
-                              '使用中',
-                              style: TextStyle(fontSize: 10, color: Colors.white, fontWeight: FontWeight.bold),
-                            ),
-                          ),
-                        ],
+                        const SizedBox(width: 4),
                       ],
-                    ),
-                    const SizedBox(height: 4),
-                    Row(
-                      children: [
-                        InkWell(
-                          onTap: onChangeGroup,
-                          borderRadius: BorderRadius.circular(6),
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                            decoration: BoxDecoration(
-                              color: theme.colorScheme.primary.withOpacity(0.08),
-                              borderRadius: BorderRadius.circular(6),
-                            ),
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
+                      Container(
+                        width: 42,
+                        height: 42,
+                        decoration: BoxDecoration(
+                          color: isActive ? theme.colorScheme.primary : theme.colorScheme.primary.withOpacity(0.1),
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                        child: Icon(
+                          Icons.extension_rounded,
+                          size: 21,
+                          color: isActive ? Colors.white : theme.colorScheme.primary,
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
                               children: [
-                                Icon(Icons.folder_outlined, size: 11, color: theme.colorScheme.primary),
-                                const SizedBox(width: 3),
-                                Text(
-                                  groupLabel,
-                                  style: TextStyle(
-                                    fontSize: 11,
-                                    fontWeight: FontWeight.w600,
-                                    color: theme.colorScheme.primary,
+                                Flexible(
+                                  child: Text(
+                                    rule.title,
+                                    style: TextStyle(
+                                      fontWeight: FontWeight.bold,
+                                      fontSize: 15,
+                                      color: isActive ? theme.colorScheme.primary : null,
+                                    ),
+                                    overflow: TextOverflow.ellipsis,
                                   ),
                                 ),
+                                if (isActive) ...[
+                                  const SizedBox(width: 6),
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                    decoration: BoxDecoration(
+                                      color: theme.colorScheme.primary,
+                                      borderRadius: BorderRadius.circular(4),
+                                    ),
+                                    child: const Text(
+                                      '使用中',
+                                      style: TextStyle(fontSize: 10, color: Colors.white, fontWeight: FontWeight.bold),
+                                    ),
+                                  ),
+                                ],
                               ],
                             ),
-                          ),
-                        ),
-                        const SizedBox(width: 6),
-                        Flexible(
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                            decoration: BoxDecoration(
-                              color: theme.colorScheme.surfaceContainerHighest,
-                              borderRadius: BorderRadius.circular(6),
+                            const SizedBox(height: 4),
+                            Row(
+                              children: [
+                                InkWell(
+                                  canRequestFocus: false,
+                                  onTap: onChangeGroup,
+                                  borderRadius: BorderRadius.circular(6),
+                                  child: Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                    decoration: BoxDecoration(
+                                      color: theme.colorScheme.primary.withOpacity(0.08),
+                                      borderRadius: BorderRadius.circular(6),
+                                    ),
+                                    child: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Icon(Icons.folder_outlined, size: 11, color: theme.colorScheme.primary),
+                                        const SizedBox(width: 3),
+                                        Text(
+                                          groupLabel,
+                                          style: TextStyle(
+                                            fontSize: 11,
+                                            fontWeight: FontWeight.w600,
+                                            color: theme.colorScheme.primary,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 6),
+                                Flexible(
+                                  child: Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                    decoration: BoxDecoration(
+                                      color: theme.colorScheme.surfaceContainerHighest,
+                                      borderRadius: BorderRadius.circular(6),
+                                    ),
+                                    child: Text(
+                                      rule.author.isNotEmpty ? rule.author : '官方内置',
+                                      style: TextStyle(fontSize: 11, color: theme.hintColor),
+                                      overflow: TextOverflow.ellipsis,
+                                      maxLines: 1,
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 6),
+                                Text('v${rule.version}', style: TextStyle(fontSize: 11, color: theme.hintColor)),
+                              ],
                             ),
-                            child: Text(
-                              rule.author.isNotEmpty ? rule.author : '官方内置',
-                              style: TextStyle(fontSize: 11, color: theme.hintColor),
-                              overflow: TextOverflow.ellipsis,
-                              maxLines: 1,
-                            ),
-                          ),
+                          ],
                         ),
-                        const SizedBox(width: 6),
-                        Text('v${rule.version}', style: TextStyle(fontSize: 11, color: theme.hintColor)),
-                      ],
-                    ),
-                  ],
+                      ),
+                    ],
+                  ),
                 ),
               ),
-              if (!isBatchMode) ...[
-                IconButton(
-                  icon: const Icon(Icons.drive_file_move_outlined, size: 19),
-                  tooltip: '调整分组',
-                  visualDensity: VisualDensity.compact,
-                  constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
-                  padding: EdgeInsets.zero,
-                  onPressed: onChangeGroup,
-                ),
-                IconButton(
-                  icon: isCopying
-                      ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
-                      : const Icon(Icons.ios_share_rounded, size: 18),
-                  tooltip: '分享口令 / 导出 .hkzip 小程序包',
-                  visualDensity: VisualDensity.compact,
-                  constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
-                  padding: EdgeInsets.zero,
-                  onPressed: isCopying ? null : onCopyShortCommand,
-                ),
-                IconButton(
-                  icon: const Icon(Icons.delete_outline_rounded, color: Colors.redAccent, size: 19),
-                  tooltip: '删除规则',
-                  visualDensity: VisualDensity.compact,
-                  constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
-                  padding: EdgeInsets.zero,
-                  onPressed: onDelete,
-                ),
-              ],
+            ),
+            if (!isBatchMode) ...[
+              const SizedBox(width: 4),
+              _RuleCardActionButton(
+                tooltip: '调整分组',
+                icon: Icon(Icons.drive_file_move_outlined, size: 19, color: theme.iconTheme.color),
+                onPressed: onChangeGroup,
+              ),
+              _RuleCardActionButton(
+                tooltip: '分享口令 / 导出 .hkzip 小程序包',
+                icon: isCopying
+                    ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
+                    : Icon(Icons.ios_share_rounded, size: 18, color: theme.iconTheme.color),
+                onPressed: isCopying ? null : onCopyShortCommand,
+              ),
+              _RuleCardActionButton(
+                tooltip: '删除规则',
+                icon: const Icon(Icons.delete_outline_rounded, color: Colors.redAccent, size: 19),
+                focusBorderColor: Colors.redAccent,
+                onPressed: onDelete,
+              ),
             ],
-          ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _RuleCardActionButton extends StatelessWidget {
+  final String tooltip;
+  final Widget icon;
+  final VoidCallback? onPressed;
+  final Color? focusBorderColor;
+
+  const _RuleCardActionButton({
+    required this.tooltip,
+    required this.icon,
+    required this.onPressed,
+    this.focusBorderColor,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Tooltip(
+      message: tooltip,
+      child: TvFocusable(
+        onTap: onPressed,
+        borderRadius: BorderRadius.circular(10),
+        scaleMultiplier: 1.08,
+        showFocusShadow: false,
+        focusBorderColor: focusBorderColor,
+        child: SizedBox(
+          width: 36,
+          height: 36,
+          child: Center(child: icon),
         ),
       ),
     );

@@ -1,4 +1,3 @@
-import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
@@ -357,10 +356,21 @@ class EmbeddedWebviewBridge {
   }) async {
     try {
       final targetUri = uri ?? await controller.getUrl();
-      if (targetUri == null || targetUri.host.isEmpty || Platform.isWindows) return false;
+      if (targetUri == null || targetUri.host.isEmpty) return false;
 
-      final cookies = await CookieManager.instance().getCookies(url: targetUri);
-      final cookieStr = cookies.map((c) => '${c.name}=${c.value}').join('; ').trim();
+      String domCookie = '';
+      try {
+        domCookie = (await controller.evaluateJavascript(source: 'document.cookie || ""'))?.toString() ?? '';
+      } catch (_) {}
+
+      final parsed = Uri.tryParse(targetUri.toString());
+      if (parsed == null || parsed.host.isEmpty) return false;
+      final cookieStr = await HybridCookieBridge.instance.syncFromWebview(
+        parsed,
+        ruleTitle: ruleTitle,
+        hasActiveWebView: true,
+        domCookieFallback: domCookie,
+      );
       if (cookieStr.isEmpty) return false;
 
       return await persistCookieSnapshot(

@@ -26,6 +26,7 @@ class HikerJsEngine {
   Map<String, dynamic> pageParams = {};
 
   final HikerDomBridge _domBridge = HikerDomBridge();
+  final List<RuleItem> _preResultItems = [];
   final List<RuleItem> _resultItems = [];
   Completer<List<RuleItem>> _resultCompleter = Completer<List<RuleItem>>();
 
@@ -231,14 +232,40 @@ class HikerJsEngine {
           data = jsonDecode(data);
         } catch (_) {}
       }
-      if (data is List) {
-        if (data.isNotEmpty || _resultItems.isEmpty) {
-          _resultItems.clear();
-          for (final item in data) {
-            if (item is Map) {
-              _resultItems.add(RuleItem.fromJson(Map<String, dynamic>.from(item)));
-            }
-          }
+      bool isPreResult = false;
+      bool isAfterPreResult = false;
+      bool isClearResult = false;
+      List<dynamic>? rawList;
+      if (data is Map) {
+        isPreResult = data['__preResult'] == true;
+        isAfterPreResult = data['__afterPreResult'] == true;
+        isClearResult = data['__clearResult'] == true;
+        if (data['items'] is List) rawList = data['items'] as List;
+      } else if (data is List) {
+        rawList = data;
+      }
+      if (isClearResult) {
+        _preResultItems.clear();
+        _resultItems.clear();
+        onInitialResult?.call(const []);
+      } else if (rawList != null) {
+        final parsed = rawList.whereType<Map>().map((item) => RuleItem.fromJson(Map<String, dynamic>.from(item))).toList();
+        if (isPreResult) {
+          _preResultItems
+            ..clear()
+            ..addAll(parsed);
+          _resultItems
+            ..clear()
+            ..addAll(HikerUiActions.applyActions(_preResultItems, collectedUiActions));
+        } else if (isAfterPreResult || _preResultItems.isNotEmpty) {
+          final merged = <RuleItem>[..._preResultItems, ...parsed];
+          _resultItems
+            ..clear()
+            ..addAll(HikerUiActions.applyActions(merged, collectedUiActions));
+        } else if (parsed.isNotEmpty || _resultItems.isEmpty) {
+          _resultItems
+            ..clear()
+            ..addAll(HikerUiActions.applyActions(parsed, collectedUiActions));
         }
         if (_detectedCaptchaUrl != null) {
           JsEngineChannelRegistrar.checkAndInjectCaptchaShield(
@@ -281,7 +308,7 @@ class HikerJsEngine {
   Future<List<RuleItem>> executeCode(String rawCode,
       {bool fromAction = false}) async {
     if (!_preRuleExecuted) await executePreRule();
-    return JsEngineCodeExecutor.executeCode(
+    final items = await JsEngineCodeExecutor.executeCode(
       jsRuntime: jsRuntime,
       rule: rule,
       rawCode: rawCode,
@@ -295,10 +322,14 @@ class HikerJsEngine {
         }
         return _resultCompleter;
       },
-      clearCollectedUiActions: () => collectedUiActions.clear(),
+      clearCollectedUiActions: () {
+        collectedUiActions.clear();
+        _preResultItems.clear();
+      },
       isCancelled: isCancelled,
       fromAction: fromAction,
     );
+    return collectedUiActions.isEmpty ? items : HikerUiActions.applyActions(items, collectedUiActions);
   }
 
   void dispose() => unawaited(close());

@@ -91,7 +91,7 @@ class EpisodeCluster {
     if (url.isEmpty || url == 'hiker://empty') return false;
 
     final title = SeriesAnalyzer.cleanEpisodeTitle(item.title);
-    if (title.isEmpty || isNonEpisodeControlItem(item)) {
+    if (title.isEmpty || isNonEpisodeControlItem(item) || LineAggregatorHelpers.isRefreshUiLazyUrl(url)) {
       return false;
     }
 

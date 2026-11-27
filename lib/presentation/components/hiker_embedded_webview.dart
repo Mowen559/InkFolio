@@ -1,10 +1,12 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import '../../core/browser/hiker_ad_blocker.dart';
 import '../../core/database/app_database.dart';
+import '../../core/engine/hiker_network_bridge.dart';
 import '../../core/engine/hiker_x5_event_bus.dart';
 import '../../core/network/http_client.dart';
 import '../../core/network/hybrid_cookie_bridge.dart';
@@ -13,6 +15,7 @@ import 'webview/embedded_webview_bridge.dart';
 import 'webview/embedded_webview_chrome.dart';
 import 'webview/embedded_webview_config.dart';
 import 'webview/embedded_webview_content_resolver.dart';
+import 'webview/embedded_webview_scroll_support.dart';
 import 'webview/hiker_x5_bridge_script.dart';
 import 'player/immersive_back_button.dart';
 
@@ -33,6 +36,7 @@ class HikerEmbeddedWebview extends StatefulWidget {
   final Function(String streamUrl)? onMediaDetected;
   final bool showToolbar;
   final VoidCallback? onBack;
+  final void Function(bool refresh)? onBackWithRefresh;
   final void Function(String playlistJson)? onPlayVideos;
 
   const HikerEmbeddedWebview({
@@ -44,6 +48,7 @@ class HikerEmbeddedWebview extends StatefulWidget {
     this.onMediaDetected,
     this.showToolbar = false,
     this.onBack,
+    this.onBackWithRefresh,
     this.onPlayVideos,
   });
 
@@ -143,6 +148,16 @@ class _HikerEmbeddedWebviewState extends State<HikerEmbeddedWebview> {
     }
   }
 
+  void _dispatchBack(bool refresh) {
+    if (widget.onBackWithRefresh != null) {
+      widget.onBackWithRefresh!(refresh);
+    } else if (widget.onBack != null) {
+      widget.onBack!();
+    } else if (mounted) {
+      Navigator.of(context).maybePop(refresh);
+    }
+  }
+
   Future<void> _syncNativeCookies([WebUri? uri, bool showFeedback = false]) async {
     if (_webViewController == null) return;
     try {
@@ -151,12 +166,25 @@ class _HikerEmbeddedWebviewState extends State<HikerEmbeddedWebview> {
       final parsed = Uri.tryParse(targetUri.toString());
       if (parsed == null || parsed.host.isEmpty) return;
 
+      String domCookie = '';
+      try {
+        domCookie = (await _webViewController!.evaluateJavascript(source: 'document.cookie || ""'))?.toString() ?? '';
+      } catch (_) {}
+
       final cookieStr = await HybridCookieBridge.instance.syncFromWebview(
         parsed,
         ruleTitle: widget.ruleTitle,
         userAgent: _resolveEffectiveUa(),
+        hasActiveWebView: true,
+        domCookieFallback: domCookie,
       );
       if (cookieStr.isNotEmpty) {
+        HikerNetworkBridge.resetHostFailure(parsed.host);
+        try {
+          await _webViewController!.evaluateJavascript(
+            source: 'window.__dcNativeCookie = ${jsonEncode(cookieStr)};',
+          );
+        } catch (_) {}
         await AppDatabase.instance.putVar('cookie', cookieStr);
         await _bridge.persistCookieSnapshot(host: parsed.host, cookieStr: cookieStr, force: showFeedback);
         if (mounted && !_hasSyncedCookie) {
@@ -188,6 +216,10 @@ class _HikerEmbeddedWebviewState extends State<HikerEmbeddedWebview> {
       await controller.evaluateJavascript(
         source: HikerX5BridgeScript.buildBridgeEnvironmentScript(widget.url),
       );
+      final isCompact = EmbeddedWebviewScrollSupport.isCompactCardHeight(_dynamicHeight ?? widget.height);
+      if (EmbeddedWebviewScrollSupport.shouldInjectDesktopTouchDrag(isCompactCard: isCompact)) {
+        await controller.evaluateJavascript(source: EmbeddedWebviewScrollSupport.desktopTouchDragScript);
+      }
       await EmbeddedWebviewBridge.injectInto(controller);
     } catch (_) {}
   }
@@ -199,13 +231,7 @@ class _HikerEmbeddedWebviewState extends State<HikerEmbeddedWebview> {
       isMounted: () => mounted,
       onSniffedMedia: _onMediaFound,
       onOpenMedia: (url) => widget.onMediaDetected?.call(url),
-      onBackRequested: (_) {
-        if (widget.onBack != null) {
-          widget.onBack!();
-        } else if (mounted) {
-          Navigator.of(context).maybePop();
-        }
-      },
+      onBackRequested: _dispatchBack,
       onRefreshWebView: (nextUrl) async {
         HikerX5EventBus.instance.emitRefreshUrl(nextUrl, ruleTitle: widget.ruleTitle);
       },
@@ -213,6 +239,7 @@ class _HikerEmbeddedWebviewState extends State<HikerEmbeddedWebview> {
         code,
         currentUrl: widget.url,
         ruleTitle: widget.ruleTitle,
+        onBackRequested: _dispatchBack,
       ),
     );
 
@@ -223,6 +250,7 @@ class _HikerEmbeddedWebviewState extends State<HikerEmbeddedWebview> {
       currentUrl: widget.url,
       ruleTitle: widget.ruleTitle,
       onPlayVideos: widget.onPlayVideos,
+      onBackRequested: _dispatchBack,
     );
   }
 
@@ -240,7 +268,7 @@ class _HikerEmbeddedWebviewState extends State<HikerEmbeddedWebview> {
     await _injectBridge(controller);
 
     try {
-      final isCard = widget.height != null && widget.height! <= 550;
+      final isCard = EmbeddedWebviewScrollSupport.isCompactCardHeight(_dynamicHeight ?? widget.height);
       await controller.evaluateJavascript(source: HikerX5BridgeScript.cleanScrollbarOnStopScript(isCard));
       if (isCard) {
         final dynamic actualHeight = await controller.evaluateJavascript(
@@ -256,6 +284,8 @@ class _HikerEmbeddedWebviewState extends State<HikerEmbeddedWebview> {
       }
     } catch (_) {}
 
+    if (uri != null) await _syncNativeCookies(uri);
+
     final extraJs = widget.extra?['js']?.toString();
     if (extraJs != null && extraJs.isNotEmpty) {
       try {
@@ -264,7 +294,6 @@ class _HikerEmbeddedWebviewState extends State<HikerEmbeddedWebview> {
         debugPrint('[HikerEmbeddedWebview] extra.js 注入执行异常: $e');
       }
     }
-    if (uri != null) await _syncNativeCookies(uri);
   }
 
   @override
@@ -276,13 +305,22 @@ class _HikerEmbeddedWebviewState extends State<HikerEmbeddedWebview> {
       headers: _config.headers,
     );
     if (!source.shouldRender) return const SizedBox.shrink();
+    final effectiveHeight = _dynamicHeight ?? widget.height;
+    final isCompactCard = EmbeddedWebviewScrollSupport.isCompactCardHeight(effectiveHeight);
 
     final webContent = Stack(
       children: [
         InAppWebView(
+          gestureRecognizers: EmbeddedWebviewScrollSupport.buildGestureRecognizers(
+            isCompactCard: isCompactCard,
+          ),
           initialData: source.initialData,
           initialUrlRequest: source.initialUrlRequest,
-          initialUserScripts: HikerX5BridgeScript.buildInitialUserScripts(rawUrl: widget.url, extra: widget.extra),
+          initialUserScripts: HikerX5BridgeScript.buildInitialUserScripts(
+            rawUrl: widget.url,
+            extra: widget.extra,
+            isCompactCard: isCompactCard,
+          ),
           initialSettings: InAppWebViewSettings(
             userAgent: _resolveEffectiveUa(),
             javaScriptEnabled: true,
@@ -290,6 +328,8 @@ class _HikerEmbeddedWebviewState extends State<HikerEmbeddedWebview> {
             isInspectable: kDebugMode,
             allowsInlineMediaPlayback: true,
             mediaPlaybackRequiresUserGesture: false,
+            disableVerticalScroll: isCompactCard,
+            disableHorizontalScroll: false,
             verticalScrollBarEnabled: false,
             horizontalScrollBarEnabled: false,
             transparentBackground: true,
@@ -398,7 +438,6 @@ class _HikerEmbeddedWebviewState extends State<HikerEmbeddedWebview> {
     );
 
     final shouldShowToolbar = _config.showToolbar;
-    final effectiveHeight = _dynamicHeight ?? widget.height;
     final layeredWeb = ImmersiveBackButton.wrapWithFloatingBack(
       enabled: !shouldShowToolbar && effectiveHeight == null && widget.onBack != null,
       onTap: widget.onBack,

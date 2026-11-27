@@ -10,6 +10,7 @@ import '../../../core/player/danmaku_service.dart';
 import '../../../core/player/m3u8_quality_service.dart';
 import '../../../core/player/video_pip_manager.dart';
 import '../../../core/sync/cloud_handoff_service.dart';
+import '../../theme/system_ui_style_helper.dart';
 
 /// 播放器跨平台窗口、全屏、亮度、画中画与退出足迹控制器
 ///
@@ -48,9 +49,11 @@ class PlayerWindowController {
     DeviceProfile.playerFullscreenNotifier.value = fullscreen;
 
     if (!kIsWeb && (Platform.isAndroid || Platform.isIOS)) {
-      await SystemChrome.setEnabledSystemUIMode(
-        fullscreen ? SystemUiMode.immersiveSticky : SystemUiMode.edgeToEdge,
-      );
+      if (fullscreen) {
+        await SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
+      } else {
+        SystemUiStyleHelper.applyEdgeToEdge(brightness: Brightness.dark);
+      }
       if (fullscreen) {
         await SystemChrome.setPreferredOrientations([
           DeviceOrientation.landscapeLeft,
@@ -182,7 +185,9 @@ class PlayerWindowController {
 
     if (isFullscreen) {
       if (!kIsWeb && (Platform.isAndroid || Platform.isIOS)) {
-        SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+        SystemUiStyleHelper.applyEdgeToEdge(
+          brightness: WidgetsBinding.instance.platformDispatcher.platformBrightness,
+        );
       } else if (!kIsWeb && Platform.isWindows) {
         _windowChannel.invokeMethod('setFullscreen', {'fullscreen': false}).catchError((_) {});
       }

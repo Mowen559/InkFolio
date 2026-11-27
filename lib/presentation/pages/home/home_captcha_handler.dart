@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import '../../../core/browser/hiker_browser_service.dart';
 import '../../../domain/models/rule.dart';
 import '../../../domain/models/rule_item.dart';
+import 'home_shield_banner.dart';
 
 /// 首页安全验证码与 Cloudflare / WAF 盾拦截处理器
 ///
@@ -24,24 +25,22 @@ class HomeCaptchaHandler {
   }) {
     if (_isCaptchaPrompting || !isMounted) return;
 
-    String? captchaTargetUrl = detectedCaptchaUrl;
-    if (captchaTargetUrl == null || captchaTargetUrl.isEmpty) {
-      final shieldItem = items.firstWhere(
-        (it) =>
-            it.extra['isCaptchaShield'] == true ||
-            it.extra['captchaUrl'] != null ||
-            (RegExp(r'(?:点击过盾|人机验证|触发安全验证|5秒盾|过盾自愈)', caseSensitive: false)
-                    .hasMatch(it.title) &&
-                it.url != null &&
-                it.url!.startsWith('http')),
-        orElse: () => RuleItem.empty(),
-      );
-      if (shieldItem.title.isNotEmpty) {
-        captchaTargetUrl = shieldItem.extra['captchaUrl']?.toString() ?? shieldItem.url;
-      }
-    }
+    final shieldItem = items.firstWhere(
+      (it) =>
+          it.extra['isCaptchaShield'] == true ||
+          it.extra['captchaUrl'] != null ||
+          RegExp(r'(?:点击过盾|人机验证|触发安全验证|5秒盾|过盾自愈)', caseSensitive: false)
+              .hasMatch(it.title),
+      orElse: () => RuleItem.empty(),
+    );
+    final hasShieldItem = shieldItem.title.isNotEmpty;
+    final captchaTargetUrl = HomeShieldBanner.resolveCaptchaTargetUrl(
+      shieldItem: hasShieldItem ? shieldItem : null,
+      rule: hasShieldItem ? targetRule : null,
+      detectedCaptchaUrl: detectedCaptchaUrl,
+    );
 
-    if (captchaTargetUrl == null || captchaTargetUrl.isEmpty) return;
+    if (captchaTargetUrl.isEmpty) return;
 
     final uri = Uri.tryParse(captchaTargetUrl);
     final host = uri?.host.toLowerCase() ?? '';
@@ -67,10 +66,13 @@ class HomeCaptchaHandler {
       try {
         await HikerBrowserService.instance.openCaptchaModal(
           context,
-          url: captchaTargetUrl!,
+          url: captchaTargetUrl,
           title: '源站安全人机验证',
           ruleTitle: targetRule.title,
-          ua: targetRule.ua,
+          ua: HomeShieldBanner.resolveCaptchaUa(
+            shieldItem: hasShieldItem ? shieldItem : null,
+            rule: targetRule,
+          ),
           onVerified: () {
             if (isMounted) {
               debugPrint('[HomeCaptchaHandler][${targetRule.title}] 验证通过，自动透明刷新当前视口');

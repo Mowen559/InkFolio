@@ -239,6 +239,7 @@ class DownloadService extends ChangeNotifier {
   Future<void> pauseTask(String id) async {
     final token = _activeTokens.remove(id);
     if (token != null && !token.isCancelled) token.cancel('user_paused');
+    _liveDirectSessions[id]?.isStopped = true;
     _liveStatus[id] = 'paused';
     notifyListeners();
     await AppDatabase.instance.updateDownloadStatus(id, 'paused');
@@ -293,17 +294,18 @@ class DownloadService extends ChangeNotifier {
     }
     if (!_activeTokens.containsKey(id)) await startTask(id);
 
-    final deadline = DateTime.now().add(const Duration(seconds: 6));
+    final deadline = DateTime.now().add(const Duration(seconds: 12));
     while (DateTime.now().isBefore(deadline)) {
       if (_liveHlsSessions.containsKey(id)) {
         final port = await LocalMediaProxyService.instance.start();
         return 'http://127.0.0.1:$port/download-live/${Uri.encodeComponent(id)}/index.m3u8';
       }
       final direct = _liveDirectSessions[id];
-      if (direct != null && direct.flushedBytes > 0) {
+      if (direct != null && (direct.flushedBytes > 0 || direct.isCompleted)) {
         final port = await LocalMediaProxyService.instance.start();
         return 'http://127.0.0.1:$port/download-live/${Uri.encodeComponent(id)}/media';
       }
+      if (_liveStatus[id] == 'failed' && !_activeTokens.containsKey(id)) break;
       await Future.delayed(const Duration(milliseconds: 100));
     }
     return getStreamableUrlIfReady(id);
@@ -400,6 +402,7 @@ class DownloadService extends ChangeNotifier {
   Future<void> _handleTaskError(String id, CancelToken token, Object error) async {
     if (token.isCancelled) return;
     _activeTokens.remove(id);
+    _liveDirectSessions[id]?.isStopped = true;
     _liveStatus[id] = 'failed';
     final msg = error.toString().replaceFirst('Exception: ', '');
     notifyListeners();

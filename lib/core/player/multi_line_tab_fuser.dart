@@ -22,11 +22,14 @@ class MultiLineTabFuser {
     };
     return pageItems.where((it) {
       if (tabButtonSet.contains(it)) return false;
-      if ((it.colType == ArticleColType.scrollButton || it.colType == ArticleColType.flexButton) &&
+      if (!LineAggregatorHelpers.isExplicitEpisodeTitle(it.title) &&
           tabNames.contains(LineAggregatorHelpers.stripDecorations(it.title))) {
         return false;
       }
-      if (LineAggregatorHelpers.isCompositeControlBar(it.title)) return false;
+      if (LineAggregatorHelpers.isCompositeControlBar(it.title) ||
+          LineAggregatorHelpers.isRefreshUiLazyUrl(it.url ?? '')) {
+        return false;
+      }
       return MultiLineAggregator.isPlayableEpisode(it);
     }).toList();
   }
@@ -84,7 +87,7 @@ class MultiLineTabFuser {
         final strippedTitle = LineAggregatorHelpers.stripDecorations(rawEp.title);
         if (epUrl.isEmpty || epUrl == 'hiker://empty') continue;
         if (lineTabSet.contains(rawEp) ||
-            ((rawEp.colType == ArticleColType.scrollButton || rawEp.colType == ArticleColType.flexButton) &&
+            (!LineAggregatorHelpers.isExplicitEpisodeTitle(rawEp.title) &&
                 allTabNames.contains(strippedTitle)) ||
             LineAggregatorHelpers.isCompositeControlBar(rawEp.title) ||
             LineAggregatorHelpers.isRefreshUiLazyUrl(epUrl)) {
@@ -186,7 +189,7 @@ class MultiLineTabFuser {
     final cleanPrefixAndRest = <RuleItem>[];
     for (int i = 0; i < items.length; i++) {
       final it = items[i];
-      final isTabNamedPill = (it.colType == ArticleColType.scrollButton || it.colType == ArticleColType.flexButton) &&
+      final isTabNamedPill = !LineAggregatorHelpers.isExplicitEpisodeTitle(it.title) &&
           knownTabNames.contains(LineAggregatorHelpers.stripDecorations(it.title));
       final isRemoved = excluded.contains(it) ||
           isTabNamedPill ||

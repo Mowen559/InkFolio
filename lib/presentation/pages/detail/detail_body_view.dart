@@ -33,6 +33,9 @@ class DetailBodyView extends StatelessWidget {
   final bool isInlinePlayerActive;
   final String? autoPlayEpisodeTitle;
   final int? initialProgress;
+  final int? resumeEpisodeIndex;
+  final String? resumeEpisodeTitle;
+  final int? resumeProgressSeconds;
   final int Function(List<Map<String, String>> eps, String targetTitle) findMatchingEpisodeIndex;
   final Future<void> Function() onRefresh;
   final VoidCallback onToggleFavorite;
@@ -74,6 +77,9 @@ class DetailBodyView extends StatelessWidget {
     this.isInlinePlayerActive = false,
     required this.autoPlayEpisodeTitle,
     required this.initialProgress,
+    this.resumeEpisodeIndex,
+    this.resumeEpisodeTitle,
+    this.resumeProgressSeconds,
     required this.findMatchingEpisodeIndex,
     required this.onRefresh,
     required this.onToggleFavorite,
@@ -101,6 +107,7 @@ class DetailBodyView extends StatelessWidget {
         : null;
     final isExpanded = DeviceProfile.isExpanded(context);
     final isTv = DeviceProfile.isTv(context);
+    final bottomInset = MediaQuery.paddingOf(context).bottom;
 
     if (isSeriesDetailMode) {
       return Center(
@@ -109,7 +116,7 @@ class DetailBodyView extends StatelessWidget {
             maxWidth: isTv ? 1400 : (isExpanded ? 1100 : double.infinity),
           ),
           child: ListView(
-            padding: const EdgeInsets.all(16),
+            padding: EdgeInsets.fromLTRB(16, 16, 16, 16 + bottomInset),
             children: [
               DetailHeroHeader(
                 item: rootItem,
@@ -122,6 +129,9 @@ class DetailBodyView extends StatelessWidget {
                 openingEpisodeIndex: openingEpisodeIndex,
                 episodes: episodes,
                 isInlinePlayerActive: isInlinePlayerActive,
+                resumeEpisodeIndex: resumeEpisodeIndex,
+                resumeEpisodeTitle: resumeEpisodeTitle,
+                resumeProgressSeconds: resumeProgressSeconds,
                 onToggleFavorite: onToggleFavorite,
                 onPlayFirstEpisode: onPlayFirstEpisode,
                 onOpenDownloads: onOpenDownloads,
@@ -144,11 +154,14 @@ class DetailBodyView extends StatelessWidget {
                 onOpenBatchDownload: onOpenBatchDownload,
                 onToggleMultiLineAggregation: onToggleMultiLineAggregation,
                 onSelectEpisode: (ep, realIndex) {
-                  final autoEp = autoPlayEpisodeTitle;
-                  final matchIdx = autoEp != null ? findMatchingEpisodeIndex(episodes, autoEp) : -1;
+                  final autoEp = autoPlayEpisodeTitle ?? resumeEpisodeTitle;
+                  final matchIdx = autoEp != null && autoEp.trim().isNotEmpty
+                      ? findMatchingEpisodeIndex(episodes, autoEp)
+                      : (resumeEpisodeIndex ?? -1);
                   final isTargetEp = matchIdx == realIndex;
-                  final initialPos = isTargetEp && initialProgress != null && initialProgress! > 3
-                      ? Duration(seconds: initialProgress!)
+                  final progressSec = initialProgress ?? resumeProgressSeconds;
+                  final initialPos = isTargetEp && progressSec != null && progressSec > 3
+                      ? Duration(seconds: progressSec)
                       : null;
                   final epUrl = ep['url'] ?? '';
                   if (epUrl.isEmpty) return;
@@ -172,7 +185,12 @@ class DetailBodyView extends StatelessWidget {
       onRefresh: onRefresh,
       child: SingleChildScrollView(
         physics: const AlwaysScrollableScrollPhysics(),
-        padding: EdgeInsets.symmetric(horizontal: isExpanded ? 24 : 14, vertical: 10),
+        padding: EdgeInsets.fromLTRB(
+          isExpanded ? 24 : 14,
+          10,
+          isExpanded ? 24 : 14,
+          10 + bottomInset,
+        ),
         child: Center(
           child: ConstrainedBox(
             constraints: BoxConstraints(maxWidth: isTv ? 1680 : double.infinity),

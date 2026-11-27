@@ -29,7 +29,7 @@ class DownloadHlsExecutor {
 
     if (m3u8Content.isEmpty || !m3u8Content.contains('#EXTINF')) {
       try {
-        final qualities = await M3u8QualityService.detectAndParseQualities(targetStreamUrl);
+        final qualities = await M3u8QualityService.instance.fetchAndAnalyze(targetStreamUrl, headers: headers);
         if (qualities.isNotEmpty) effectiveUrl = qualities.first.url;
       } catch (_) {}
 

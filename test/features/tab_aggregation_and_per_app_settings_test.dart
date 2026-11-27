@@ -131,6 +131,29 @@ void main() {
       expect(AppSettings.instance.isAggregationEnabledForRule('极速影院'), isFalse);
     });
 
+    testWidgets('RuleAggregationManagerPage batch actions align on single row at 360dp width', (tester) async {
+      tester.view.physicalSize = const Size(360, 720);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: RuleAggregationManagerPage(initialRules: sampleRules),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(tester.takeException(), isNull);
+      final enableAllRect = tester.getRect(find.text('全部开启'));
+      final videoOnlyRect = tester.getRect(find.text('仅影视动漫开启'));
+      final disableAllRect = tester.getRect(find.text('全部关闭'));
+      expect((enableAllRect.center.dy - videoOnlyRect.center.dy).abs(), lessThan(4));
+      expect((videoOnlyRect.center.dy - disableAllRect.center.dy).abs(), lessThan(4));
+      expect(enableAllRect.right, lessThan(videoOnlyRect.left));
+      expect(videoOnlyRect.right, lessThan(disableAllRect.left));
+    });
+
     testWidgets('AggregationSettingsSection exposes per-app management tile', (tester) async {
       await tester.pumpWidget(
         const MaterialApp(home: Scaffold(body: AggregationSettingsSection(isDark: false))),

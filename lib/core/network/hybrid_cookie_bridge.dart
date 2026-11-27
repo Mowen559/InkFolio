@@ -197,21 +197,38 @@ class HybridCookieBridge {
     Uri uri, {
     String? ruleTitle,
     String? userAgent,
+    bool hasActiveWebView = false,
+    String? domCookieFallback,
+    Future<List<Cookie>> Function(WebUri url)? cookieReaderOverride,
   }) async {
     try {
       if (uri.host.isNotEmpty && userAgent != null && userAgent.trim().isNotEmpty) {
         saveHostUa(uri.host, userAgent);
       }
-      if (Platform.isWindows) {
-        return getCookie(uri.host);
+      String nativeStr = '';
+      if (!Platform.isWindows || hasActiveWebView || cookieReaderOverride != null) {
+        try {
+          final target = WebUri.uri(uri);
+          final cookies = cookieReaderOverride != null
+              ? await cookieReaderOverride(target)
+              : await CookieManager.instance().getCookies(url: target);
+          nativeStr = cookies
+              .where((c) => c.name.isNotEmpty)
+              .map((c) => '${c.name}=${c.value}')
+              .join('; ');
+        } catch (e) {
+          debugPrint('[HybridCookieBridge] CookieManager 提取失败（降级 DOM 合并）: $e');
+        }
       }
-      final cookies = await CookieManager.instance().getCookies(url: WebUri.uri(uri));
-      if (cookies.isEmpty) return '';
-      final str = cookies.map((c) => '${c.name}=${c.value}').join('; ');
-      if (str.isNotEmpty && uri.host.isNotEmpty) {
-        saveCookie(uri.host, str, ruleTitle: ruleTitle);
+      final domStr = domCookieFallback?.trim() ?? '';
+      final merged = mergeCookies(domStr, nativeStr).trim();
+      if (merged.isEmpty) {
+        return uri.host.isNotEmpty ? getCookie(uri.host, ruleTitle: ruleTitle) : '';
       }
-      return str;
+      if (uri.host.isNotEmpty) {
+        saveCookie(uri.host, merged, ruleTitle: ruleTitle);
+      }
+      return merged;
     } catch (e) {
       debugPrint('[HybridCookieBridge] Webview Cookie 镜像同步异常: $e');
       return '';

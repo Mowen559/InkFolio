@@ -173,6 +173,9 @@ class HikerNetworkHelpersShim {
         var u = String(url || '').trim();
         if (!u) return '';
         var dst = String(savePath || ('hiker://files/cache/req_' + Date.now() + '.js'));
+        if (/xmljson\.dex(?:[?#]|$)/i.test(u) || /xmljson\.dex$/i.test(dst)) {
+          return dst;
+        }
         var diskExists = false;
         try {
           var rawEx = sendMessage('__native_fileExist', dst);

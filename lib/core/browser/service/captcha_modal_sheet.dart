@@ -1,11 +1,11 @@
 import 'dart:async';
-import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import '../../database/app_database.dart';
 import '../../engine/hiker_network_bridge.dart';
 import '../../network/http_client.dart';
 import '../../network/hybrid_cookie_bridge.dart';
+import '../webview_scroll_support.dart';
 import 'captcha_probe_scripts.dart';
 
 /// 人机验证过盾半屏模态窗：实时探针感知、Cookie 回填持久化与 403/404 受阻识别
@@ -22,14 +22,15 @@ class CaptchaModalSheet {
   }) async {
     final completer = Completer<bool>();
     final effectiveUa = AppHttpClient.resolveUserAgent(
-      ua,
-      preferDesktopFallback:
-          Platform.isWindows || Platform.isMacOS || Platform.isLinux,
+      (ua != null && ua.trim().isNotEmpty) ? ua : 'mobile',
     );
 
     final normalizedUrl = HikerNetworkBridge.normalizeCaptchaUrl(url);
     final targetUrl = normalizedUrl.isNotEmpty ? normalizedUrl : url.trim();
     final initialScripts = CaptchaProbeScripts.buildInitialScripts();
+    final initialCookieNames = <String>{};
+    int lastLoadStartMs = DateTime.now().millisecondsSinceEpoch;
+    bool capturedInitialCookies = false;
 
     InAppWebViewController? webViewController;
     Timer? probeTimer;
@@ -91,6 +92,9 @@ class CaptchaModalSheet {
                   const Divider(height: 1),
                   Expanded(
                     child: InAppWebView(
+                      gestureRecognizers: WebviewScrollSupport.buildGestureRecognizers(
+                        isCompactCard: false,
+                      ),
                       initialUrlRequest: URLRequest(url: WebUri(targetUrl)),
                       initialUserScripts: initialScripts,
                       initialSettings: InAppWebViewSettings(
@@ -130,6 +134,18 @@ class CaptchaModalSheet {
                           }
                         }
                       },
+                      onLoadStart: (_, uri) async {
+                        lastLoadStartMs = DateTime.now().millisecondsSinceEpoch;
+                        if (!capturedInitialCookies && uri != null && uri.host.isNotEmpty) {
+                          capturedInitialCookies = true;
+                          try {
+                            final existing = await CookieManager.instance().getCookies(url: uri);
+                            for (final c in existing) {
+                              if (c.name.isNotEmpty) initialCookieNames.add(c.name);
+                            }
+                          } catch (_) {}
+                        }
+                      },
                       onWebViewCreated: (c) {
                         webViewController = c;
                         probeTimer?.cancel();
@@ -139,25 +155,25 @@ class CaptchaModalSheet {
                             controller: webViewController,
                             isCompleted: () => isCompleted,
                             modalCtx: modalCtx,
+                            initialCookieNames: initialCookieNames,
+                            elapsedSinceLoadMs: DateTime.now().millisecondsSinceEpoch - lastLoadStartMs,
                             blockedError: () => blockedError,
-                            onBlocked: (err) =>
-                                setModalState(() => blockedError = err),
-                            onPassed: (ctrl, uri) =>
-                                handlePassVerified(ctrl, uri, modalCtx),
+                            onBlocked: (err) => setModalState(() => blockedError = err),
+                            onPassed: (ctrl, uri) => handlePassVerified(ctrl, uri, modalCtx),
                           ),
                         );
                       },
                       onLoadStop: (controller, uri) async {
                         if (uri == null || isCompleted) return;
-                        await _handleLoadStop(
+                        await _runProbeTick(
                           controller: controller,
-                          uri: uri,
+                          isCompleted: () => isCompleted,
                           modalCtx: modalCtx,
+                          initialCookieNames: initialCookieNames,
+                          elapsedSinceLoadMs: DateTime.now().millisecondsSinceEpoch - lastLoadStartMs,
                           blockedError: () => blockedError,
-                          onBlocked: (err) =>
-                              setModalState(() => blockedError = err),
-                          onPassed: (ctrl, targetUri) =>
-                              handlePassVerified(ctrl, targetUri, modalCtx),
+                          onBlocked: (err) => setModalState(() => blockedError = err),
+                          onPassed: (ctrl, targetUri) => handlePassVerified(ctrl, targetUri, modalCtx),
                         );
                       },
                     ),
@@ -218,11 +234,21 @@ class CaptchaModalSheet {
     try {
       final targetUri = uri ?? await controller.getUrl();
       if (targetUri == null) return;
+      final parsed = Uri.parse(targetUri.toString());
+      String domCookie = '';
+      try {
+        domCookie = (await controller.evaluateJavascript(source: 'document.cookie || ""'))?.toString() ?? '';
+      } catch (_) {}
       final cookieStr = await HybridCookieBridge.instance.syncFromWebview(
-        Uri.parse(targetUri.toString()),
+        parsed,
         ruleTitle: ruleTitle,
         userAgent: effectiveUa,
+        hasActiveWebView: true,
+        domCookieFallback: domCookie,
       );
+      if (parsed.host.isNotEmpty) {
+        HikerNetworkBridge.resetHostFailure(parsed.host);
+      }
       if (cookieStr.isEmpty) return;
       await AppDatabase.instance.putVar('cookie', cookieStr);
       if (ruleTitle != null && ruleTitle.isNotEmpty) {
@@ -243,91 +269,30 @@ class CaptchaModalSheet {
     required InAppWebViewController? controller,
     required bool Function() isCompleted,
     required BuildContext modalCtx,
+    required Set<String> initialCookieNames,
+    required int elapsedSinceLoadMs,
     required String? Function() blockedError,
     required void Function(String err) onBlocked,
     required Future<void> Function(InAppWebViewController ctrl, WebUri uri)
         onPassed,
   }) async {
     if (isCompleted() || controller == null) return;
-    try {
-      final currUri = await controller.getUrl();
-      if (currUri == null) return;
-
-      final cookies = await CookieManager.instance().getCookies(url: currUri);
-      final hasCfClearance = cookies.any((c) =>
-          c.name == 'cf_clearance' ||
-          c.name == '__cf_bm' ||
-          c.name.contains('verify_back_url'));
-
-      final pageTitle = await controller.getTitle() ?? '';
-      final isStillShieldTitle = pageTitle.contains('Just a moment') ||
-          pageTitle.contains('Checking your browser') ||
-          pageTitle.contains('Attention Required') ||
-          pageTitle.contains('系统安全验证');
-
-      bool domPassed = false;
-      try {
-        final evalRes = await controller.evaluateJavascript(
-          source: CaptchaProbeScripts.domProbeJs,
-        );
-        if (evalRes is Map) {
-          domPassed = evalRes['passed'] == true;
-          final isError = evalRes['isError'] == true;
-          final errType = evalRes['errorType']?.toString() ?? '';
-          if (isError && errType.isNotEmpty && blockedError() != errType) {
-            onBlocked(errType);
-          }
-        } else {
-          domPassed = evalRes == true || evalRes == 'true';
-        }
-      } catch (_) {}
-
-      if (modalCtx.mounted &&
-          blockedError() == null &&
-          (hasCfClearance || (domPassed && !isStillShieldTitle))) {
-        await onPassed(controller, currUri);
-      }
-    } catch (_) {}
-  }
-
-  static Future<void> _handleLoadStop({
-    required InAppWebViewController controller,
-    required WebUri uri,
-    required BuildContext modalCtx,
-    required String? Function() blockedError,
-    required void Function(String err) onBlocked,
-    required Future<void> Function(InAppWebViewController ctrl, WebUri uri)
-        onPassed,
-  }) async {
-    try {
-      final pageTitle = await controller.getTitle() ?? '';
-      final lowerTitle = pageTitle.toLowerCase();
-      if (lowerTitle.contains('403 forbidden') || lowerTitle == '403') {
-        if (modalCtx.mounted) onBlocked('403');
-        return;
-      }
-      if (lowerTitle.contains('404 not found') || lowerTitle == '404') {
-        if (modalCtx.mounted) onBlocked('404');
-        return;
-      }
-
-      final cookies = await CookieManager.instance().getCookies(url: uri);
-      final hasPassedCookie = cookies.any((c) =>
-          c.name.contains('cf_clearance') ||
-          c.name.contains('__cf_bm') ||
-          c.name.contains('verify_back_url') ||
-          c.name.contains('captcha_login_sign'));
-      final isVerifyPage = pageTitle.contains('系统安全验证') ||
-          uri.toString().contains('challenge') ||
-          uri.toString().contains('captcha');
-
-      if (modalCtx.mounted &&
-          blockedError() == null &&
-          hasPassedCookie &&
-          !isVerifyPage) {
-        await onPassed(controller, uri);
-      }
-    } catch (_) {}
+    final currUri = await controller.getUrl();
+    if (currUri == null) return;
+    final verdict = await CaptchaProbeScripts.probeController(
+      controller,
+      initialCookieNames: initialCookieNames,
+      elapsedSinceLoadMs: elapsedSinceLoadMs,
+      currentBlockedError: blockedError(),
+    );
+    if (!modalCtx.mounted || isCompleted()) return;
+    if (verdict.blockedError != null && blockedError() != verdict.blockedError) {
+      onBlocked(verdict.blockedError!);
+      return;
+    }
+    if (verdict.passed) {
+      await onPassed(controller, currUri);
+    }
   }
 
   static Widget _buildHeader({

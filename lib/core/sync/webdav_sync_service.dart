@@ -551,22 +551,20 @@ class WebDavSyncService {
 
   Future<SyncResult> _applySnapshotMap(Map<String, dynamic> snapshot) async {
     final ruleCount = (snapshot['rules'] as List?)?.length ?? 0;
+    final ruleSourceCount = ((snapshot['rule_sources'] ?? snapshot['ruleSources']) as List?)?.length ?? 0;
     final historyCount = (snapshot['history'] as List?)?.length ?? 0;
     final favoriteCount = (snapshot['favorites'] as List?)?.length ?? 0;
     final storageCount = (snapshot['storage'] as List?)?.length ?? 0;
-    if (ruleCount == 0 && historyCount == 0 && favoriteCount == 0 && storageCount == 0) {
+    if (ruleCount == 0 && ruleSourceCount == 0 && historyCount == 0 && favoriteCount == 0 && storageCount == 0) {
       return SyncResult(success: false, message: '快照中未包含有效业务数据');
     }
-
     await HikerWebDavIngestHelper.restoreSupplementalAssets(snapshot);
     await AppDatabase.instance.importSnapshot(snapshot);
-    debugPrint('[WebDavSyncService] WebDAV 快照恢复成功: 规则 $ruleCount 条, 历史 $historyCount 条, 收藏 $favoriteCount 条');
+    debugPrint('[WebDavSyncService] WebDAV 快照恢复成功: 规则 $ruleCount 条, 仓库 $ruleSourceCount 个, 历史 $historyCount 条, 收藏 $favoriteCount 条');
     return SyncResult(
       success: true,
       message: '已成功从 WebDAV 同步合流',
-      ruleCount: ruleCount,
-      historyCount: historyCount,
-      favoriteCount: favoriteCount,
+      ruleCount: ruleCount, ruleSourceCount: ruleSourceCount, historyCount: historyCount, favoriteCount: favoriteCount,
     );
   }
 

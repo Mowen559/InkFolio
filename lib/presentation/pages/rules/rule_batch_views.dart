@@ -1,38 +1,87 @@
 import 'package:flutter/material.dart';
 
-/// 分组筛选下无规则时的空态视图
+/// 小程序管理页搜索栏
+class RuleSearchBar extends StatelessWidget {
+  final TextEditingController controller;
+  final String query;
+  final ValueChanged<String> onChanged;
+  final VoidCallback onClear;
+
+  const RuleSearchBar({
+    super.key,
+    required this.controller,
+    required this.query,
+    required this.onChanged,
+    required this.onClear,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Center(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 920),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(14, 4, 14, 10),
+          child: TextField(
+            controller: controller,
+            onChanged: onChanged,
+            textInputAction: TextInputAction.search,
+            decoration: InputDecoration(
+              hintText: '搜索小程序名称、作者或分组...',
+              prefixIcon: const Icon(Icons.search_rounded, size: 20),
+              suffixIcon: query.isNotEmpty
+                  ? IconButton(
+                      icon: const Icon(Icons.clear_rounded, size: 18),
+                      tooltip: '清空搜索',
+                      onPressed: onClear,
+                    )
+                  : null,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// 分组或搜索筛选下无规则时的空态视图
 class RuleEmptyGroupView extends StatelessWidget {
   final String selectedGroup;
+  final String searchQuery;
   final VoidCallback onShowAll;
+  final VoidCallback? onClearSearch;
 
   const RuleEmptyGroupView({
     super.key,
     required this.selectedGroup,
+    this.searchQuery = '',
     required this.onShowAll,
+    this.onClearSearch,
   });
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final hasSearch = searchQuery.trim().isNotEmpty;
     return Center(
       child: Column(
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
           Icon(
-            Icons.folder_open_outlined,
+            hasSearch ? Icons.search_off_rounded : Icons.folder_open_outlined,
             size: 56,
             color: theme.hintColor.withOpacity(0.4),
           ),
           const SizedBox(height: 12),
           Text(
-            '分组「$selectedGroup」下暂无小程序',
+            hasSearch ? '未找到匹配「${searchQuery.trim()}」的小程序' : '分组「$selectedGroup」下暂无小程序',
             style: TextStyle(fontSize: 15, color: theme.hintColor),
           ),
           const SizedBox(height: 16),
           OutlinedButton.icon(
-            onPressed: onShowAll,
-            icon: const Icon(Icons.arrow_back_rounded, size: 16),
-            label: const Text('查看全部小程序'),
+            onPressed: hasSearch ? (onClearSearch ?? onShowAll) : onShowAll,
+            icon: Icon(hasSearch ? Icons.clear_rounded : Icons.arrow_back_rounded, size: 16),
+            label: Text(hasSearch ? '清空搜索' : '查看全部小程序'),
           ),
         ],
       ),

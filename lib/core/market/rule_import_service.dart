@@ -3,20 +3,17 @@ import '../../domain/models/rule.dart';
 import '../database/app_database.dart';
 import 'import/juyue_template_host.dart';
 import 'import/rule_command_classifier.dart';
+import 'import/rule_group_recommender.dart';
 import 'import/rule_import_models.dart';
 import 'import/rule_interface_importer.dart';
 import 'import/rule_text_resolver.dart';
+import 'rule_command_splitter.dart';
 import 'rule_merge_strategy.dart';
 
+export 'import/rule_group_recommender.dart';
 export 'import/rule_import_models.dart';
 
 /// 海阔视界 (HikerView) 规则口令与云剪贴板全能解析引擎
-/// 支持：
-/// 1. 云口令：云6oooole / 云60000le (PasteMe)、云5oooole (cmd.im)、云2oooole (NetCut/TextDB)
-/// 2. 官方标准分享口令：￥home_rule_v2￥、￥home_rule￥、￥home_rule_url￥ 等
-/// 3. Base64 编码规则：base64://@标题@...、rule://...
-/// 4. HTTP / HTTPS 规则文件与 API 直链
-/// 5. 原始 JSON 规则文本（单条规则或规则合集数组）
 class RuleImportService {
   static final RuleImportService instance = RuleImportService._init();
   RuleImportService._init();
@@ -36,61 +33,117 @@ class RuleImportService {
   String getRuleKindBadge(String rawInput) =>
       RuleCommandClassifier.getRuleKindBadge(rawInput);
 
-  /// 核心入口：解析文本并自动入库
-  Future<RuleImportResult> parseAndImport(String rawInput) async {
+  /// 核心入口：解析单条或批量混合口令并入库（默认绝不自动切换激活规则或触发跳转）
+  Future<RuleImportResult> parseAndImport(
+    String rawInput, {
+    String? targetGroup,
+    bool useAutoGroupRecommendation = false,
+    bool activateImported = false,
+  }) async {
     final text = rawInput.trim();
     if (text.isEmpty) {
       return RuleImportResult(success: false, message: '输入内容为空');
     }
 
-    if (text.contains('@import=')) {
+    final units = RuleCommandSplitter.splitCommandUnits(text);
+    if (units.length == 1 && units.first.contains('@import=')) {
       final res = await RuleInterfaceImporter.importRuleInterface(
-        text,
+        units.first,
         onRuleChanged: changeNotifier.notifyRuleChanged,
       );
-      if (res.success && res.rules.isNotEmpty) {
+      if (activateImported && res.success && res.rules.isNotEmpty) {
         await AppDatabase.instance.setActiveRuleId(res.rules.first.id);
       }
       return res;
     }
 
     try {
-      final parsedRules = await resolveRulesFromText(text);
-      if (parsedRules.isEmpty) {
+      final parsedRules = <HikerRule>[];
+      final importedInterfaces = <HikerRule>[];
+      final warnings = <String>[];
+      final regularUnits = <String>[];
+
+      for (final unit in units) {
+        if (unit.contains('@import=')) {
+          final subRes = await RuleInterfaceImporter.importRuleInterface(
+            unit,
+            onRuleChanged: () {},
+          );
+          if (subRes.success) {
+            importedInterfaces.addAll(subRes.rules);
+          } else {
+            warnings.add(subRes.message);
+          }
+        } else {
+          regularUnits.add(unit);
+        }
+      }
+
+      if (regularUnits.isNotEmpty) {
+        final batch = await RuleTextResolver.resolveBatchWithErrors(
+          regularUnits.length == 1 ? regularUnits.first : regularUnits.join('\n'),
+        );
+        parsedRules.addAll(batch.rules);
+        warnings.addAll(batch.errors);
+      }
+
+      if (parsedRules.isEmpty && importedInterfaces.isEmpty) {
         return RuleImportResult(
           success: false,
-          message: '未能识别出有效的海阔小程序规则',
+          message: warnings.isNotEmpty ? warnings.first : '未能识别出有效的海阔小程序规则',
+          warnings: warnings,
         );
       }
+
+      final availableGroups = (targetGroup != null || useAutoGroupRecommendation)
+          ? await AppDatabase.instance.getAllRuleGroups()
+          : const <String>[];
+      final existingRules = useAutoGroupRecommendation
+          ? await AppDatabase.instance.getAllRules()
+          : const <HikerRule>[];
 
       final mergedRules = <HikerRule>[];
       for (final rule in parsedRules) {
         final existing = await AppDatabase.instance.getRuleByTitle(rule.title);
-        final effectiveRule =
-            RuleMergeStrategy.merge(incoming: rule, existing: existing);
+        final resolvedGroup = RuleGroupRecommender.resolveEffectiveGroupForImport(
+          rule,
+          existing: existing,
+          targetGroup: targetGroup,
+          useAutoGroupRecommendation: useAutoGroupRecommendation,
+          availableGroups: availableGroups,
+          existingRules: existingRules,
+        );
+        final merged = RuleMergeStrategy.merge(
+          incoming: rule.copyWith(group: resolvedGroup),
+          existing: existing,
+        );
+        final effectiveRule = (targetGroup != null && targetGroup.trim().isNotEmpty)
+            ? merged.copyWith(group: targetGroup.trim())
+            : merged;
         await AppDatabase.instance.insertOrUpdateRule(effectiveRule);
         mergedRules.add(effectiveRule);
       }
 
-      if (mergedRules.isNotEmpty) {
-        await AppDatabase.instance.setActiveRuleId(mergedRules.first.id);
+      final allImported = <HikerRule>[...mergedRules, ...importedInterfaces];
+      if (activateImported && allImported.isNotEmpty) {
+        await AppDatabase.instance.setActiveRuleId(allImported.first.id);
       }
 
       changeNotifier.notifyRuleChanged();
 
-      if (parsedRules.length == 1) {
-        return RuleImportResult(
-          success: true,
-          rules: parsedRules,
-          message: '成功导入小程序: ${parsedRules.first.title}',
-        );
+      final warnSuffix = warnings.isNotEmpty ? '（另有 ${warnings.length} 条解析失败）' : '';
+      final String summaryMsg;
+      if (mergedRules.length == 1 && importedInterfaces.isEmpty) {
+        summaryMsg = '成功导入小程序: ${mergedRules.first.title}$warnSuffix';
       } else {
-        return RuleImportResult(
-          success: true,
-          rules: parsedRules,
-          message: '成功批量导入 ${parsedRules.length} 个小程序规则',
-        );
+        summaryMsg = '成功批量导入 ${allImported.length} 个规则/接口$warnSuffix';
       }
+      return RuleImportResult(
+        success: true,
+        rules: allImported,
+        message: summaryMsg,
+        warnings: warnings,
+      );
     } catch (e) {
       debugPrint('[RuleImportService] 解析导入异常: $e');
       return RuleImportResult(success: false, message: '规则导入失败: $e');

@@ -552,20 +552,18 @@ class SandboxContextScript {
         global.__hasSetResult = true;
         var list = _normalizeResultList(data);
         global.d = list;
-        sendMessage('__postResult', JSON.stringify(list));
+        sendMessage('__postResult', JSON.stringify(global.__hasPreResult ? { __afterPreResult: true, items: list } : list));
       }
       function setHomeResult(data) { setResult(data); }
       function setPreResult(data) {
         if (!data) return;
+        global.__hasPreResult = true;
         var list = _normalizeResultList(data);
         global.d_ = list;
-        sendMessage('__postResult', JSON.stringify(list));
+        sendMessage('__postResult', JSON.stringify({ __preResult: true, items: list }));
       }
       function getResult() { return Array.isArray(global.d) ? global.d : []; }
-      function clearResult() {
-        global.d = [];
-        sendMessage('__postResult', '[]');
-      }
+      function clearResult() { global.d = []; global.d_ = []; global.__hasPreResult = false; sendMessage('__postResult', JSON.stringify({ __clearResult: true })); }
       function setError(msg) {
         var text = String(msg || '规则返回错误');
         global.__hasSetResult = true;

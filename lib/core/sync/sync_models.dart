@@ -53,6 +53,7 @@ class SyncResult {
   final bool success;
   final String message;
   final int ruleCount;
+  final int ruleSourceCount;
   final int historyCount;
   final int favoriteCount;
   final DateTime syncTime;
@@ -61,6 +62,7 @@ class SyncResult {
     required this.success,
     required this.message,
     this.ruleCount = 0,
+    this.ruleSourceCount = 0,
     this.historyCount = 0,
     this.favoriteCount = 0,
     DateTime? syncTime,
@@ -161,6 +163,7 @@ class DeltaChangeSet {
   final int sinceTimestamp;
   final int timestamp;
   final DeltaEntityGroup rules;
+  final DeltaEntityGroup ruleSources;
   final DeltaEntityGroup history;
   final DeltaEntityGroup favorites;
   final DeltaEntityGroup storage;
@@ -172,13 +175,18 @@ class DeltaChangeSet {
     required this.sinceTimestamp,
     required this.timestamp,
     this.rules = const DeltaEntityGroup(),
+    this.ruleSources = const DeltaEntityGroup(),
     this.history = const DeltaEntityGroup(),
     this.favorites = const DeltaEntityGroup(),
     this.storage = const DeltaEntityGroup(),
   });
 
   bool get isEmpty =>
-      rules.isEmpty && history.isEmpty && favorites.isEmpty && storage.isEmpty;
+      rules.isEmpty &&
+      ruleSources.isEmpty &&
+      history.isEmpty &&
+      favorites.isEmpty &&
+      storage.isEmpty;
   bool get isNotEmpty => !isEmpty;
 
   Map<String, dynamic> toMap() => {
@@ -189,6 +197,7 @@ class DeltaChangeSet {
         'timestamp': timestamp,
         'changes': {
           'rules': rules.toMap(),
+          'rule_sources': ruleSources.toMap(),
           'history': history.toMap(),
           'favorites': favorites.toMap(),
           'storage': storage.toMap(),
@@ -204,6 +213,7 @@ class DeltaChangeSet {
       sinceTimestamp: (map['since_timestamp'] as num?)?.toInt() ?? 0,
       timestamp: (map['timestamp'] as num?)?.toInt() ?? 0,
       rules: DeltaEntityGroup.fromMap(changes['rules'] as Map<String, dynamic>?),
+      ruleSources: DeltaEntityGroup.fromMap(changes['rule_sources'] as Map<String, dynamic>?),
       history: DeltaEntityGroup.fromMap(changes['history'] as Map<String, dynamic>?),
       favorites: DeltaEntityGroup.fromMap(changes['favorites'] as Map<String, dynamic>?),
       storage: DeltaEntityGroup.fromMap(changes['storage'] as Map<String, dynamic>?),

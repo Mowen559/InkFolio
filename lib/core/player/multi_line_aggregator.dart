@@ -130,7 +130,8 @@ class MultiLineAggregator {
       }
     }
 
-    // 1. 动态嗅探或媒体流
+    // 1. 动态嗅探或媒体流（优先排除刷新 UI / 切换变量的换线脚本）
+    if (LineAggregatorHelpers.isRefreshUiLazyUrl(url)) return false;
     if (url.contains('@lazyRule=') ||
         url.contains('lazyRule=') ||
         url.contains('.m3u8') ||
@@ -287,11 +288,19 @@ class MultiLineAggregator {
     }
     if (items.isEmpty) return [];
 
-    // 若用户未启用聚合 (可选项)，直接提取当前有效选集独立展示，杜绝强行合并导致参差不齐
+    final tabDet = MultiLineTabExtractor.detectTabLineControls(items);
+    final cleanPlayableItems = LineAggregatorHelpers.filterPlayableCleanEpisodes(
+      items,
+      isPlayable: isPlayableEpisode,
+      detectedTabs: tabDet.tabButtons,
+      extraTabNames: multiLineData?.lineNames.toSet() ?? const {},
+    );
+    final cleanPlayableSet = cleanPlayableItems.toSet();
+
+    // 若用户未启用聚合 (可选项)，直接提取已剥离换线 Tab 后的真实选集独立展示
     if (!enabled) {
-      final playableOnly = items.where(isPlayableEpisode).toList();
-      return List.generate(playableOnly.length, (idx) {
-        final p = playableOnly[idx];
+      return List.generate(cleanPlayableItems.length, (idx) {
+        final p = cleanPlayableItems[idx];
         final norm = extractUniversalEpisodeKey(p.title, idx);
         return FusedEpisodeItem(
           episodeIndex: idx,
@@ -331,7 +340,7 @@ class MultiLineAggregator {
         currentEpisodes = [];
         continue;
       }
-      if (isPlayableEpisode(it)) {
+      if (cleanPlayableSet.contains(it)) {
         currentEpisodes.add(it);
       } else {
         flush();
@@ -343,20 +352,17 @@ class MultiLineAggregator {
 
     // 若未通过线路头检测到多线路，但数据流中存在相同集数 Key（纯平铺多线路），亦自动按集数折叠收敛
     final episodeCandidates = <String, List<({RuleItem item, String lineTitle, int score})>>{};
-    for (int i = 0; i < items.length; i++) {
-      final it = items[i];
-      if (isPlayableEpisode(it)) {
-        final norm = extractUniversalEpisodeKey(it.title, i);
-        episodeCandidates.putIfAbsent(norm.key, () => []).add((item: it, lineTitle: '默认线路', score: 100));
-      }
+    for (int i = 0; i < cleanPlayableItems.length; i++) {
+      final it = cleanPlayableItems[i];
+      final norm = extractUniversalEpisodeKey(it.title, i);
+      episodeCandidates.putIfAbsent(norm.key, () => []).add((item: it, lineTitle: '默认线路', score: 100));
     }
 
     final hasDuplicateEpisodeKeys = episodeCandidates.values.any((list) => list.length > 1);
 
     if (sections.length < 2 && !hasDuplicateEpisodeKeys) {
-      final playableOnly = items.where(isPlayableEpisode).toList();
-      return List.generate(playableOnly.length, (idx) {
-        final p = playableOnly[idx];
+      return List.generate(cleanPlayableItems.length, (idx) {
+        final p = cleanPlayableItems[idx];
         final norm = extractUniversalEpisodeKey(p.title, idx);
         return FusedEpisodeItem(
           episodeIndex: idx,
@@ -465,10 +471,12 @@ class MultiLineAggregator {
       }
     }
 
+    final tabDet = MultiLineTabExtractor.detectTabLineControls(allItems);
+    final tabButtonSet = tabDet.tabButtons.toSet();
     final List<RuleItem> remaining = [];
     for (int i = 0; i < allItems.length; i++) {
       final it = allItems[i];
-      if (aggregatedItems.contains(it)) continue;
+      if (aggregatedItems.contains(it) || tabButtonSet.contains(it)) continue;
       if (it.colType == ArticleColType.flexButton || it.colType == ArticleColType.scrollButton) {
         continue;
       }

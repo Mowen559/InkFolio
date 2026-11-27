@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../components/hiker_image.dart';
+import '../../theme/system_ui_style_helper.dart';
 import 'docked_cinema_poster_stage.dart';
 
 /// 详情页顶部停靠 16:9 流媒体播放器舞台容器 (DockedPlayerStage)
@@ -21,8 +22,9 @@ class DockedPlayerStage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final mediaSize = MediaQuery.sizeOf(context);
+    final brightness = Theme.of(context).brightness;
     return AnnotatedRegion<SystemUiOverlayStyle>(
-      value: SystemUiOverlayStyle.light,
+      value: SystemUiStyleHelper.overlayStyle(brightness, forceLightStatusBar: true),
       child: ColoredBox(
         color: Colors.black,
         child: SafeArea(
@@ -237,9 +239,13 @@ class DockedDetailSplitHost extends StatelessWidget {
                         ),
                       ],
                     ),
-                    child: SafeArea(
-                      top: false,
-                      child: detail,
+                    child: AnnotatedRegion<SystemUiOverlayStyle>(
+                      value: SystemUiStyleHelper.overlayStyle(theme.brightness, forceLightStatusBar: true),
+                      child: SafeArea(
+                        top: false,
+                        bottom: false,
+                        child: detail,
+                      ),
                     ),
                   ),
                 ),
@@ -256,7 +262,7 @@ class DockedDetailSplitHost extends StatelessWidget {
             children: [
               Expanded(
                 child: AnnotatedRegion<SystemUiOverlayStyle>(
-                  value: SystemUiOverlayStyle.light,
+                  value: SystemUiStyleHelper.overlayStyle(theme.brightness, forceLightStatusBar: true),
                   child: ColoredBox(
                     color: Colors.black,
                     child: SafeArea(

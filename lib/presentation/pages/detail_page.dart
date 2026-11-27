@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import '../../core/agent/agent_context_registry.dart';
-import '../../core/agent/agent_fuzzy_matcher.dart';
 import '../../core/browser/hiker_browser_service.dart';
 import '../../core/config/app_settings.dart';
 import '../../core/database/app_database.dart';
@@ -60,6 +59,7 @@ class _DetailPageState extends State<DetailPage> {
   final InlinePlayerBridge _inlineBridge = InlinePlayerBridge();
   int? _playingEpisodeIndex;
   bool _hasTriggeredAutoEnterPlay = false;
+  DetailAutoPlayTarget? _resumeTarget;
 
   late final DetailRuleLoader _loader;
   late final DetailPlaybackRouter _router;
@@ -118,6 +118,7 @@ class _DetailPageState extends State<DetailPage> {
       onUpdateDetailItems: _loader.updateDetailItems,
       onUiActions: _loader.applyUiActions,
       onInlinePlayVideo: _handleInlinePlayVideo,
+      onMediaReturned: () => unawaited(_refreshHistoryResume(preferDb: true)),
     );
 
     _checkFavorite();
@@ -125,8 +126,19 @@ class _DetailPageState extends State<DetailPage> {
     _registerDetailAgentHandle();
   }
 
+  Future<void> _refreshHistoryResume({bool preferDb = false}) async {
+    final target = await DetailAutoPlayResolver.resolveDetailTarget(
+      ruleTitle: widget.rule.title, detailUrl: _cleanTargetUrl, episodes: _loader.episodes,
+      explicitEpisodeTitle: widget.autoPlayEpisodeTitle, explicitProgress: widget.initialProgress,
+      fallbackEpisodeIndex: widget.fallbackEpisodeIndex, findMatchingEpisodeIndex: _loader.findMatchingEpisodeIndex,
+      preferDbHistory: preferDb,
+    );
+    if (mounted) setState(() => _resumeTarget = (target != null && target.fromHistory) ? target : null);
+  }
+
   Future<void> _loadAndMaybeAutoStart() async {
     await _loader.loadDetail();
+    await _refreshHistoryResume();
     final aggForRule = AppSettings.instance.isAggregationEnabledForRule(widget.rule.title);
     if (!mounted ||
         _hasTriggeredAutoEnterPlay ||
@@ -186,19 +198,11 @@ class _DetailPageState extends State<DetailPage> {
   bool _playEpisodeByQuery(String epQuery) {
     final eps = _loader.episodes;
     if (eps.isEmpty || _router.isOpeningMedia) return false;
-    final norm = AgentFuzzyMatcher.normalizeEpisode(epQuery);
-    final idx = norm.isLatestOrLast
-        ? eps.length - 1
-        : norm.oneBasedIndex != null
-            ? (norm.oneBasedIndex! - 1).clamp(0, eps.length - 1)
-            : norm.relativeOffset != 0
-                ? (norm.relativeOffset > 0 ? 1 : 0).clamp(0, eps.length - 1)
-                : _loader.findMatchingEpisodeIndex(eps, epQuery);
-    if (idx < 0 || idx >= eps.length) return false;
-    final ep = eps[idx];
-    final epUrl = ep['url'] ?? '';
+    final idx = DetailAutoPlayResolver.matchAgentEpisodeIndex(eps, epQuery, _loader.findMatchingEpisodeIndex);
+    final ep = (idx >= 0 && idx < eps.length) ? eps[idx] : null;
+    final epUrl = ep?['url'] ?? '';
     if (epUrl.isEmpty) return false;
-    _router.navigateToMedia(url: epUrl, title: '${widget.item.title} - ${ep['title'] ?? ''}', index: idx);
+    _router.navigateToMedia(url: epUrl, title: '${widget.item.title} - ${ep!['title'] ?? ''}', index: idx);
     return true;
   }
 
@@ -236,70 +240,52 @@ class _DetailPageState extends State<DetailPage> {
 
   void _playFirstEpisode() {
     if (_router.isOpeningMedia) return;
-    final initialPos = widget.initialProgress != null && widget.initialProgress! > 3
-        ? Duration(seconds: widget.initialProgress!)
-        : null;
+    final resume = _resumeTarget;
+    final fallbackPos = (widget.initialProgress ?? 0) > 3 ? Duration(seconds: widget.initialProgress!) : null;
     if (_loader.episodes.isNotEmpty) {
+      final idx = (resume != null && resume.episodeIndex >= 0 && resume.episodeIndex < _loader.episodes.length)
+          ? resume.episodeIndex : 0;
+      final ep = _loader.episodes[idx];
       _router.navigateToMedia(
-        url: _loader.episodes.first['url'] ?? '',
-        title: '${widget.item.title} - ${_loader.episodes.first['title'] ?? ''}',
-        index: 0,
-        initialPosition: initialPos,
+        url: ep['url'] ?? '',
+        title: '${widget.item.title} - ${ep['title'] ?? ''}',
+        index: idx,
+        initialPosition: resume?.initialPosition ?? fallbackPos,
       );
-    } else {
-      _router.navigateToMedia(
-        url: _cleanTargetUrl,
-        title: widget.item.title,
-        index: 0,
-        initialPosition: initialPos,
-      );
+      return;
     }
+    _router.navigateToMedia(url: _cleanTargetUrl, title: widget.item.title, index: 0, initialPosition: fallbackPos);
   }
 
   void _handleInlinePlayVideo(InlinePlaybackRequest req) {
     if (!mounted) return;
-    if (_inlinePlayback != null && _inlineBridge.isAttached) {
-      _inlineBridge.switchEpisode(
-        req.initialEpisodeIndex,
-        req.videoUrl,
-        episodes: req.episodes,
-        title: req.title,
-        sourceUrl: req.sourceUrl,
-        initialPosition: req.initialPosition,
-      );
-      setState(() {
-        _inlinePlayback = req.copyWithEpisode(
-          videoUrl: req.videoUrl,
-          sourceUrl: req.sourceUrl,
-          title: req.title,
-          episodes: req.episodes,
-          initialEpisodeIndex: req.initialEpisodeIndex,
-          initialPosition: req.initialPosition,
-        );
-        _playingEpisodeIndex = req.initialEpisodeIndex;
-      });
-      return;
-    }
+    final idx = req.initialEpisodeIndex;
+    final reqEps = req.episodes ?? const <Map<String, String>>[];
+    final epTitle = (idx >= 0 && idx < reqEps.length) ? (reqEps[idx]['title'] ?? '') : '';
+    final target = DetailAutoPlayTarget(
+      episodeIndex: idx, url: req.videoUrl, episodeTitle: epTitle, initialPosition: req.initialPosition, fromHistory: true,
+    );
     setState(() {
-      _inlinePlayback = req;
-      _playingEpisodeIndex = req.initialEpisodeIndex;
+      _inlinePlayback = (_inlinePlayback != null && _inlineBridge.isAttached)
+          ? req.copyWithEpisode(
+              videoUrl: req.videoUrl, sourceUrl: req.sourceUrl, title: req.title,
+              episodes: req.episodes, initialEpisodeIndex: idx, initialPosition: req.initialPosition,
+            )
+          : req;
+      if (_inlinePlayback != null && _inlineBridge.isAttached) {
+        _inlineBridge.switchEpisode(idx, req.videoUrl, episodes: req.episodes, title: req.title, sourceUrl: req.sourceUrl, initialPosition: req.initialPosition);
+      }
+      _playingEpisodeIndex = idx;
+      _resumeTarget = target;
     });
   }
 
-  void _openDownloads() {
-    Navigator.of(context).push(MaterialPageRoute(builder: (_) => const DownloadsPage()));
-  }
+  void _openDownloads() => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const DownloadsPage()));
 
   void _openCaptchaModal() => DetailBodyView.openCaptchaModal(
-        context,
-        cleanTargetUrl: _cleanTargetUrl,
-        rule: widget.rule,
+        context, cleanTargetUrl: _cleanTargetUrl, rule: widget.rule,
         launchCaptcha: (target) => HikerBrowserService.instance.openCaptchaModal(
-          context,
-          url: target,
-          ruleTitle: widget.rule.title,
-          ua: widget.rule.ua,
-          onVerified: _loader.loadDetail,
+          context, url: target, ruleTitle: widget.rule.title, ua: widget.rule.ua, onVerified: _loader.loadDetail,
         ),
       );
 
@@ -361,6 +347,9 @@ class _DetailPageState extends State<DetailPage> {
                     isInlinePlayerActive: useCinemaTheater,
                     autoPlayEpisodeTitle: widget.autoPlayEpisodeTitle,
                     initialProgress: widget.initialProgress,
+                    resumeEpisodeIndex: _resumeTarget?.episodeIndex,
+                    resumeEpisodeTitle: _resumeTarget?.episodeTitle,
+                    resumeProgressSeconds: _resumeTarget?.initialPosition?.inSeconds,
                     findMatchingEpisodeIndex: _loader.findMatchingEpisodeIndex,
                     onRefresh: _loader.loadDetail,
                     onToggleFavorite: _toggleFavorite,
@@ -384,6 +373,7 @@ class _DetailPageState extends State<DetailPage> {
                         });
                       }
                       await _loader.refreshAfterAggregationToggle();
+                      await _refreshHistoryResume(preferDb: true);
                     },
                     onSelectEpisode: ({required url, required title, required index, initialPosition}) =>
                         _router.navigateToMedia(url: url, title: title, index: index, initialPosition: initialPosition),
@@ -432,10 +422,21 @@ class _DetailPageState extends State<DetailPage> {
                     _inlinePlayback = null;
                     _playingEpisodeIndex = null;
                   });
+                  unawaited(_refreshHistoryResume(preferDb: true));
                 }
               },
               onEpisodeChanged: (idx) {
-                if (mounted) setState(() => _playingEpisodeIndex = idx);
+                if (!mounted) return;
+                setState(() => _playingEpisodeIndex = idx);
+                if (idx >= 0 && idx < _loader.episodes.length) {
+                  final ep = _loader.episodes[idx];
+                  _resumeTarget = DetailAutoPlayTarget(
+                    episodeIndex: idx,
+                    url: ep['url'] ?? '',
+                    episodeTitle: ep['title'] ?? '',
+                    fromHistory: true,
+                  );
+                }
               },
             )
           : DockedCinemaPosterStage(

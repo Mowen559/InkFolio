@@ -15,7 +15,11 @@ class ModuleResolverApiScript {
 
       function _buildOfflineRequireMap() {
         var map = {};
-        if (typeof global.readFile !== 'function' || typeof global.fileExist !== 'function') return map;
+        var prefixes = {};
+        if (typeof global.readFile !== 'function' || typeof global.fileExist !== 'function') {
+          global.__offlineRequirePrefixes = prefixes;
+          return map;
+        }
         var mergeRequireJson = function(path) {
           try {
             if (!global.fileExist(path)) return;
@@ -34,8 +38,19 @@ class ModuleResolverApiScript {
                 }
               }
             } else if (parsed && typeof parsed === 'object') {
+              if (parsed.__prefixes && typeof parsed.__prefixes === 'object') {
+                for (var pk in parsed.__prefixes) {
+                  if (parsed.__prefixes.hasOwnProperty(pk) && parsed.__prefixes[pk]) {
+                    prefixes[pk] = String(parsed.__prefixes[pk]);
+                  }
+                }
+              }
               for (var k in parsed) {
-                if (parsed.hasOwnProperty(k) && parsed[k]) map[k] = String(parsed[k]);
+                if (k === '__prefixes') continue;
+                if (parsed.hasOwnProperty(k) && parsed[k]) {
+                  if (k.slice(-1) === '/') prefixes[k] = String(parsed[k]);
+                  else map[k] = String(parsed[k]);
+                }
               }
             }
           } catch (_) {}
@@ -44,8 +59,10 @@ class ModuleResolverApiScript {
         var rTitle = (typeof MY_RULE === 'object' && MY_RULE && MY_RULE.title) ? String(MY_RULE.title).trim() : '';
         if (rTitle) {
           mergeRequireJson('hiker://files/rules/' + rTitle + '/require.json');
+          mergeRequireJson('hiker://files/rules/files/' + rTitle + '/require.json');
           mergeRequireJson('hiker://files/data/' + rTitle + '/require.json');
         }
+        global.__offlineRequirePrefixes = prefixes;
         return map;
       }
 
@@ -65,6 +82,18 @@ class ModuleResolverApiScript {
         }
         var mapped = global.__offlineRequireMap[pathStr] || global.__offlineRequireMap[cleanPath];
         if (mapped) candidates.push(mapped);
+        var prefixes = global.__offlineRequirePrefixes || {};
+        for (var pfx in prefixes) {
+          if (prefixes.hasOwnProperty(pfx) && cleanPath.indexOf(pfx) === 0) {
+            var rewritten = prefixes[pfx] + cleanPath.substring(pfx.length);
+            if (rewritten.indexOf('hiker://') === 0 || rewritten.indexOf('file://') === 0) {
+              candidates.push(rewritten);
+            } else if (typeof global.md5 === 'function') {
+              var rwMd5 = global.md5(rewritten);
+              if (rwMd5) candidates.push('hiker://files/libs/' + rwMd5 + '.js');
+            }
+          }
+        }
         for (var i = 0; i < candidates.length; i++) {
           var cand = candidates[i];
           try {
@@ -305,23 +334,60 @@ class ModuleResolverApiScript {
 
       var _rootUrlPath = '';
       \$.setRoot = function(val) {
-        _rootUrlPath = String(val || '');
-        if (_rootUrlPath && !_rootUrlPath.endsWith('/')) _rootUrlPath += '/';
+        var nextRoot = String(val || '');
+        if (nextRoot && !nextRoot.endsWith('/')) nextRoot += '/';
+        _rootUrlPath = nextRoot || _rootUrlPath;
+        global.config = global.config || {};
+        if (typeof global.initConfig === 'function') {
+          global.initConfig({ _rootUrl: _rootUrlPath });
+        } else {
+          global.config._rootUrl = _rootUrlPath;
+        }
+        \$.config = global.config;
+        global.\$.config = global.config;
         return _rootUrlPath;
       };
       global.\$.setRoot = \$.setRoot;
-      \$.getRoot = function() { return _rootUrlPath; };
+      \$.getRoot = function() {
+        return (global.config && global.config._rootUrl) ? String(global.config._rootUrl) : _rootUrlPath;
+      };
       global.\$.getRoot = \$.getRoot;
+      \$.url = function(val) {
+        var s = String(val || '');
+        if (!s || /^(?:https?|hiker|file):\\/\\//i.test(s)) return s;
+        var r = \$.getRoot();
+        return r ? (r + s.replace(/^\\/+/, '')) : s;
+      };
+      global.\$.url = \$.url;
 
       \$.setLib = function(obj) {
         if (obj && typeof obj === 'object') {
+          var root = \$.getRoot();
+          var normalized = {};
+          for (var k in obj) {
+            if (Object.prototype.hasOwnProperty.call(obj, k)) {
+              var v = String(obj[k] || '');
+              normalized[k] = (root && v && !/^(?:https?|hiker|file):\\/\\//i.test(v))
+                  ? (root + v.replace(/^\\/+/, ''))
+                  : v;
+            }
+          }
           global.config = global.config || {};
-          global.config.lib = Object.assign(global.config.lib || {}, obj);
+          var mergedLib = Object.assign(global.config.lib || {}, normalized);
+          if (typeof global.initConfig === 'function') {
+            global.initConfig({ lib: mergedLib });
+          } else {
+            global.config.lib = mergedLib;
+          }
           \$.config = global.config;
           global.\$.config = global.config;
         }
       };
       global.\$.setLib = \$.setLib;
+      \$.getLib = function() {
+        return (global.config && global.config.lib) ? global.config.lib : {};
+      };
+      global.\$.getLib = \$.getLib;
 
       var _extFn = (global.\$ && global.\$.extend) || global.extend || (typeof hikerExtend !== 'undefined' ? hikerExtend : undefined);
       if (!_extFn) {

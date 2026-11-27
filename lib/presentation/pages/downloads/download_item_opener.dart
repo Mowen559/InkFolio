@@ -13,6 +13,7 @@ import '../txt_reader_page.dart';
 /// 离线已缓存资源跨品类回放与本地文件夹直达打开器
 class DownloadItemOpener {
   DownloadItemOpener._();
+  static final Set<String> _openingLiveStreams = {};
 
   static void _toast(BuildContext context, String msg) {
     if (!context.mounted) return;
@@ -25,26 +26,37 @@ class DownloadItemOpener {
     Map<String, dynamic> task,
   ) async {
     final id = task['id'] as String;
+    if (!_openingLiveStreams.add(id)) return;
     final seriesTitle = task['series_title'] as String? ?? '未知视频';
     final episodeTitle = task['episode_title'] as String? ?? '';
     final fullTitle = episodeTitle.isNotEmpty ? '$seriesTitle - $episodeTitle' : seriesTitle;
 
-    final proxyUrl = await DownloadService.instance.prepareStreamablePlayUrl(id);
-    if (!context.mounted) return;
-    if (proxyUrl == null || proxyUrl.isEmpty) {
-      _toast(context, '暂未就绪边下边播流，请稍等切片缓冲后重试');
-      return;
-    }
+    try {
+      final messenger = ScaffoldMessenger.maybeOf(context);
+      messenger?.hideCurrentSnackBar();
+      messenger?.showSnackBar(
+        const SnackBar(content: Text('正在准备边下边播流...'), duration: Duration(seconds: 2)),
+      );
+      final proxyUrl = await DownloadService.instance.prepareStreamablePlayUrl(id);
+      if (!context.mounted) return;
+      messenger?.hideCurrentSnackBar();
+      if (proxyUrl == null || proxyUrl.isEmpty) {
+        _toast(context, '暂未就绪边下边播流，请稍等缓冲后重试');
+        return;
+      }
 
-    Navigator.of(context).push(
-      MaterialPageRoute(
-        builder: (_) => PlayerPage(
-          videoUrl: proxyUrl,
-          title: '$fullTitle (边下边播)',
-          ruleTitle: task['rule_title'] as String?,
+      Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (_) => PlayerPage(
+            videoUrl: proxyUrl,
+            title: '$fullTitle (边下边播)',
+            ruleTitle: task['rule_title'] as String?,
+          ),
         ),
-      ),
-    );
+      );
+    } finally {
+      _openingLiveStreams.remove(id);
+    }
   }
 
   /// 按媒体类型智能打开已完成离线文件（视频 / 音乐 / 听书 / 小说 / 图片）

@@ -245,7 +245,7 @@ class AdaptiveScaffold extends StatelessWidget {
     if (isTablet) {
       final useTopNav = useTopBarNavigation || extendBodyBehindTitleBar;
       final tabletTitleBar = appBar ??
-          ((showTitleBar || (useTopNav && showNavigationBar))
+          ((showTitleBar || (useTopNav && showNavigationBar) || onBackTap != null)
               ? DeepCloudTitleBar(
                   onMenuTap: onMenuTap ?? onBrandTap,
                   onBrandTap: onBrandTap,

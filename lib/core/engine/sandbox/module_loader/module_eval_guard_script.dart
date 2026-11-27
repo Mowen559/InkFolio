@@ -74,7 +74,8 @@ class ModuleEvalGuardScript {
         }
 
         var isEcosystemLib = (typeof cacheKey === 'string' && (cacheKey.indexOf('SrcJu') !== -1 || cacheKey.indexOf('hikerPop') !== -1));
-        var hasModuleKeyword = !isEcosystemLib && (/[\\\$]\\s*\\.\\s*exports\\b|module\\s*\\.\\s*exports\\b/.test(code));
+        var codeNoComments = code.replace(/\\/\\*[\\s\\S]*?\\*\\/|([^\\\\:]|^)\\/\\/.*\$/gm, '\$1');
+        var hasModuleKeyword = !isEcosystemLib && (/[\\\$]\\s*\\.\\s*exports\\b|module\\s*\\.\\s*exports\\b/.test(codeNoComments));
         var wrapScript = "(function(module, exports, \$, require, setResult, setPreResult){\\n" + code + "\\n}).call(global, global.module, global.module.exports, global.\$, global.require, (typeof global.setResult === 'function' ? global.setResult : function(d){ global.d = d; }), (typeof global.setPreResult === 'function' ? global.setPreResult : function(d){ global.d_ = d; }));";
         var evaluatedRes;
         var evalSucceeded = false;

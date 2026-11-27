@@ -255,7 +255,7 @@ extension _PlayerSourceHealPart on _PlayerPageState {
 
   Future<String> _analyzeM3u8IfNeeded(String cleanUrl, Completer<void> request) async {
     final isSensitiveAuth = VideoFastLoaderService.hasSensitiveAuthToken(cleanUrl);
-    if (!isSensitiveAuth && M3u8QualityService.instance.isM3u8(cleanUrl)) {
+    if (!isSensitiveAuth && !cleanUrl.contains('/download-live/') && M3u8QualityService.instance.isM3u8(cleanUrl)) {
       final analyzed = await M3u8QualityService.instance.fetchAndAnalyze(cleanUrl, headers: _currentHeaders);
       if (!_isCurrentEpisode(request)) return cleanUrl;
       if (analyzed.isNotEmpty) {

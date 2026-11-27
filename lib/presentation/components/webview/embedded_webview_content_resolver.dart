@@ -166,6 +166,8 @@ class EmbeddedWebviewContentResolver {
     String lazyExpr, {
     required String currentUrl,
     String? ruleTitle,
+    void Function(bool refresh)? onBackRequested,
+    VoidCallback? onRefreshRequested,
   }) async {
     final action = HikerActionParser.parseScriptAction(lazyExpr);
     final code = action?.executionCode ?? lazyExpr;
@@ -181,6 +183,8 @@ class EmbeddedWebviewContentResolver {
           url: currentUrl,
         );
     final runner = HikerIsolateRunner(rule: activeRule, timeout: const Duration(seconds: 25));
+    if (onBackRequested != null) runner.onBack = onBackRequested;
+    if (onRefreshRequested != null) runner.onRefresh = onRefreshRequested;
     try {
       await runner.initSandbox(
         currentUrl: currentUrl,
@@ -296,6 +300,7 @@ class EmbeddedWebviewContentResolver {
     required String currentUrl,
     String? ruleTitle,
     void Function(String playlistJson)? onPlayVideos,
+    void Function(bool refresh)? onBackRequested,
   }) {
     controller.addJavaScriptHandler(
       handlerName: 'hikerBridgePlayVideos',
@@ -337,6 +342,7 @@ class EmbeddedWebviewContentResolver {
         args.isNotEmpty ? args[0].toString() : '',
         currentUrl: currentUrl,
         ruleTitle: ruleTitle,
+        onBackRequested: onBackRequested,
       ),
     );
   }

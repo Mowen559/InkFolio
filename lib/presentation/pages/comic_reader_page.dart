@@ -5,6 +5,7 @@ import '../../core/engine/hiker_reader_chapter_loader.dart';
 import '../../core/router/hiker_action_parser.dart';
 import '../../core/database/app_database.dart';
 import '../components/tv_focusable_card.dart';
+import '../theme/system_ui_style_helper.dart';
 import 'reader/reader_offline_actions.dart';
 
 /// 漫画阅读模式
@@ -73,7 +74,7 @@ class _ComicReaderPageState extends State<ComicReaderPage> {
 
   @override
   void dispose() {
-    SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+    SystemUiStyleHelper.restoreFromPlatformBrightness();
     _scrollController.dispose();
     _pageController.dispose();
     _chapterLoader.dispose();

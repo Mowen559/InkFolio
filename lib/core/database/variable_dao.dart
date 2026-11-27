@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:sqflite/sqflite.dart';
 import '../engine/sandbox/hiker_storage_bridge.dart';
+import '../sync/sync_storage_filter.dart';
 
 /// 规则变量隔离持久化数据访问对象 (VariableDao)
 /// 负责 storage0、规则独立命名空间变量 (ruleTitle@key)、规则 config 与听书断点记忆
@@ -25,7 +26,9 @@ class VariableDao {
         },
         conflictAlgorithm: ConflictAlgorithm.replace,
       );
-      onUserDataChanged?.call();
+      if (!SyncStorageFilter.isLocalOnlyStorageKey(key)) {
+        onUserDataChanged?.call();
+      }
     } catch (e) {
       debugPrint('[AppDatabase] putVar $key 失败: $e');
       rethrow;

@@ -165,7 +165,7 @@ class DatabaseSchemaMigrator {
         }
       }
 
-      for (final table in const ['hk_history', 'hk_favorites', 'hk_storage']) {
+      for (final table in const ['hk_history', 'hk_favorites', 'hk_storage', 'hk_rule_sources']) {
         await _ensureMissingColumns(db, table, _syncAuditColumns);
       }
       await _ensureMissingColumns(db, 'hk_history', _expectedHistoryColumns);
@@ -313,7 +313,10 @@ class DatabaseSchemaMigrator {
         url TEXT NOT NULL,
         description TEXT,
         is_active INTEGER DEFAULT 0,
-        created_at INTEGER
+        created_at INTEGER,
+        updated_at INTEGER DEFAULT 0,
+        is_deleted INTEGER DEFAULT 0,
+        device_id TEXT DEFAULT ''
       )
     ''');
   }

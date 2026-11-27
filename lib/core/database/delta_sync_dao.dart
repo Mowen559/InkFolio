@@ -1,5 +1,6 @@
 import 'package:sqflite/sqflite.dart';
 import '../sync/sync_models.dart';
+import '../sync/sync_storage_filter.dart';
 import '../sync/webdav_restore_helper.dart';
 
 /// 多端全量快照与增量变更集 (DeltaChangeSet + 墓碑机制) 数据访问对象
@@ -65,7 +66,14 @@ class DeltaSyncDao {
   Future<Map<String, dynamic>> exportSnapshot() async {
     final db = await _getDb();
     final rules = await db.query('hk_rules');
-    final storage = await db.query('hk_storage');
+    final ruleSources = await db.query(
+      'hk_rule_sources',
+      where: 'is_deleted = 0 OR is_deleted IS NULL',
+    );
+    final rawStorage = await db.query('hk_storage');
+    final storage = rawStorage
+        .where((row) => !SyncStorageFilter.isLocalOnlyStorageKey(row['storage_key']?.toString() ?? ''))
+        .toList();
     final history = await db.query('hk_history', orderBy: 'update_time DESC', limit: 200);
     final favorites = await db.query('hk_favorites');
 
@@ -73,6 +81,7 @@ class DeltaSyncDao {
       'version': 1,
       'exported_at': DateTime.now().millisecondsSinceEpoch,
       'rules': rules,
+      'rule_sources': ruleSources,
       'storage': storage,
       'history': history,
       'favorites': favorites,
@@ -125,6 +134,11 @@ class DeltaSyncDao {
             }
           }
         }
+      }
+
+      final rawSources = snapshot['rule_sources'] ?? snapshot['ruleSources'];
+      if (rawSources is List) {
+        await _upsertRuleSources(txn, rawSources.whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList(), checkUpdatedAt: false);
       }
 
       if (snapshot['history'] is List) {
@@ -206,6 +220,16 @@ class DeltaSyncDao {
       where: 'updated_at > ? OR (updated_at = 0 AND update_time > ?)',
       whereArgs: [sinceTimestamp, sinceTimestamp],
     );
+    final filteredStorage = rawStorage
+        .where((row) => !SyncStorageFilter.isLocalOnlyStorageKey(row['storage_key']?.toString() ?? ''))
+        .toList();
+
+    final rawRuleSources = await db.query(
+      'hk_rule_sources',
+      where: '(updated_at > ? OR (updated_at = 0 AND created_at > ?)) AND (is_deleted = 0 OR is_deleted IS NULL)',
+      whereArgs: [sinceTimestamp, sinceTimestamp],
+    );
+    final ruleSourceDeletes = await _queryTombstones(db, 'hk_rule_sources', sinceTimestamp, includeTitle: true);
 
     return DeltaChangeSet(
       schemaVersion: 2,
@@ -214,9 +238,10 @@ class DeltaSyncDao {
       sinceTimestamp: sinceTimestamp,
       timestamp: now,
       rules: DeltaEntityGroup(upserts: outgoingRules, deletes: ruleDeletes),
+      ruleSources: DeltaEntityGroup(upserts: rawRuleSources, deletes: ruleSourceDeletes),
       history: DeltaEntityGroup(upserts: rawHistory, deletes: historyDeletes),
       favorites: DeltaEntityGroup(upserts: rawFavorites, deletes: favDeletes),
-      storage: DeltaEntityGroup(upserts: rawStorage, deletes: const []),
+      storage: DeltaEntityGroup(upserts: filteredStorage, deletes: const []),
     );
   }
 
@@ -253,9 +278,11 @@ class DeltaSyncDao {
     await db.transaction((txn) async {
       final now = DateTime.now().millisecondsSinceEpoch;
       mergedCount += await _applyDeletes(txn, 'hk_rules', delta.rules.deletes, delta.deviceId, now, recordTomb: true);
+      mergedCount += await _applyDeletes(txn, 'hk_rule_sources', delta.ruleSources.deletes, delta.deviceId, now, recordTomb: true);
       mergedCount += await _applyDeletes(txn, 'hk_favorites', delta.favorites.deletes, delta.deviceId, now, recordTomb: true);
       mergedCount += await _applyDeletes(txn, 'hk_history', delta.history.deletes, delta.deviceId, now, recordTomb: false);
       mergedCount += await _upsertRules(txn, delta.rules.upserts);
+      mergedCount += await _upsertRuleSources(txn, delta.ruleSources.upserts);
       mergedCount += await _upsertFavorites(txn, delta.favorites.upserts);
       mergedCount += await _upsertHistory(txn, delta.history.upserts);
       mergedCount += await _upsertStorage(txn, delta.storage.upserts);
@@ -416,6 +443,47 @@ class DeltaSyncDao {
       final clean = WebDavRestoreHelper.cleanStorageItem(s, validCols);
       if (clean == null) continue;
       await txn.insert('hk_storage', clean, conflictAlgorithm: ConflictAlgorithm.replace);
+      merged++;
+    }
+    return merged;
+  }
+
+  Future<int> _upsertRuleSources(
+    Transaction txn,
+    List<Map<String, dynamic>> upserts, {
+    bool checkUpdatedAt = true,
+  }) async {
+    if (upserts.isEmpty) return 0;
+    int merged = 0;
+    final validCols = await WebDavRestoreHelper.getTableColumns(txn, 'hk_rule_sources');
+    final activeRows = await txn.query('hk_rule_sources', columns: ['id'], where: 'is_active = 1', limit: 1);
+    bool hasLocalActive = activeRows.isNotEmpty;
+    for (final s in upserts) {
+      final clean = WebDavRestoreHelper.cleanRuleSourceItem(s, validCols);
+      if (clean == null) continue;
+      final sourceId = clean['id']!.toString();
+      final url = clean['url']!.toString();
+      final remoteUpdated = (s['updated_at'] as num?)?.toInt() ?? (s['created_at'] as num?)?.toInt() ?? 0;
+      if (checkUpdatedAt && await _isSupersededByTombstone(txn, 'hk_rule_sources', sourceId, remoteUpdated)) continue;
+
+      final local = await txn.query(
+        'hk_rule_sources',
+        columns: ['id', 'is_active', 'updated_at', 'created_at'],
+        where: 'id = ? OR url = ?',
+        whereArgs: [sourceId, url],
+        limit: 1,
+      );
+      if (local.isNotEmpty) {
+        final localUpdated = (local.first['updated_at'] as num?)?.toInt() ?? (local.first['created_at'] as num?)?.toInt() ?? 0;
+        if (checkUpdatedAt && localUpdated >= remoteUpdated && remoteUpdated > 0) continue;
+        clean['id'] = local.first['id'];
+        if (local.first['is_active'] == 1) clean['is_active'] = 1;
+      } else if (hasLocalActive) {
+        clean['is_active'] = 0;
+      } else if (clean['is_active'] == 1) {
+        hasLocalActive = true;
+      }
+      await txn.insert('hk_rule_sources', clean, conflictAlgorithm: ConflictAlgorithm.replace);
       merged++;
     }
     return merged;

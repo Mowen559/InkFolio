@@ -6,6 +6,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:sqflite/sqflite.dart';
 import '../market/import/hiker_archive_import_service.dart';
 import 'sync_models.dart';
+import 'sync_storage_filter.dart';
 
 /// WebDAV 快照数据清洗、字段对齐与海阔原生归档还原助手
 class WebDavRestoreHelper {
@@ -98,16 +99,43 @@ class WebDavRestoreHelper {
     }
   }
 
-  /// 存储键值对清洗 (强制将 storage_value 序列化为 TEXT)
+  /// 存储键值对清洗 (过滤本机认证/设备私有键并强制将 storage_value 序列化为 TEXT)
   static Map<String, dynamic>? cleanStorageItem(Map raw, Set<String> validCols) {
     try {
       final map = Map<String, dynamic>.from(raw);
       final key = (map['storage_key'] ?? '').toString().trim();
-      if (key.isEmpty) return null;
+      if (key.isEmpty || SyncStorageFilter.isLocalOnlyStorageKey(key)) return null;
 
       final val = map['storage_value'];
       map['storage_value'] = val == null ? '' : (val is String ? val : jsonEncode(val));
 
+      if (validCols.isNotEmpty) {
+        map.removeWhere((k, _) => !validCols.contains(k));
+      }
+      return map;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  /// 规则订阅源清洗 (兼容驼峰与下划线字段并过滤未定义列)
+  static Map<String, dynamic>? cleanRuleSourceItem(Map raw, Set<String> validCols) {
+    try {
+      final map = Map<String, dynamic>.from(raw);
+      final url = (map['url'] ?? '').toString().trim();
+      if (url.isEmpty) return null;
+      final name = (map['name'] ?? '').toString().trim();
+      map['url'] = url;
+      map['name'] = name.isNotEmpty ? name : '未命名规则源';
+      if ((map['id'] ?? '').toString().trim().isEmpty) {
+        map['id'] = 'src_${url.hashCode.abs()}';
+      }
+      final rawActive = map['is_active'] ?? map['isActive'];
+      map['is_active'] = (rawActive == 1 || rawActive == true) ? 1 : 0;
+      if (map['created_at'] == null && map['createdAt'] != null) {
+        map['created_at'] = map['createdAt'];
+      }
+      map['created_at'] ??= DateTime.now().millisecondsSinceEpoch;
       if (validCols.isNotEmpty) {
         map.removeWhere((k, _) => !validCols.contains(k));
       }

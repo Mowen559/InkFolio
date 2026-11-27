@@ -4,6 +4,7 @@ import 'package:archive/archive.dart';
 import 'package:path/path.dart' as p;
 import '../../../domain/models/rule.dart';
 import '../../database/app_database.dart';
+import '../../sync/sync_storage_filter.dart';
 import '../import/hiker_archive_extract_utils.dart';
 
 /// 墨海云笈专属全量备份导出结果
@@ -68,10 +69,14 @@ class HikerArchiveExportService {
     return 'deepcloud_backup_$y$m$d.dcbackup';
   }
 
-  /// 判断变量键是否应纳入备份（排除设备临时缓存）
+  /// 判断变量键是否应纳入备份（排除设备临时缓存与本机认证凭据）
   static bool shouldExportPrefKey(String rawKey) {
     final key = rawKey.trim();
-    if (key.isEmpty || _excludedPrefKeys.contains(key)) return false;
+    if (key.isEmpty ||
+        _excludedPrefKeys.contains(key) ||
+        SyncStorageFilter.isLocalOnlyStorageKey(key)) {
+      return false;
+    }
     for (final prefix in _excludedPrefPrefixes) {
       if (key.startsWith(prefix)) return false;
     }
@@ -85,6 +90,7 @@ class HikerArchiveExportService {
   }) async {
     try {
       final rules = await AppDatabase.instance.getAllRules();
+      final ruleSources = await AppDatabase.instance.getRuleSources();
       final history = await AppDatabase.instance.getHistoryList(limit: 5000);
       final favorites = await AppDatabase.instance.getAllFavorites();
       final allVars = await AppDatabase.instance.getAllVars();
@@ -116,6 +122,7 @@ class HikerArchiveExportService {
       final snapshotPayload = {
         'format': deepCloudBackupFormat,
         'rules': rules.map(_ruleToExportJson).toList(),
+        'ruleSources': ruleSources.map((s) => s.toMap()).toList(),
         'history': history.map(_historyToExportJson).toList(),
         'collections': favorites.map(_favoriteToExportJson).toList(),
         'prefs': prefsMap,
@@ -148,6 +155,7 @@ class HikerArchiveExportService {
           'exportedAt': DateTime.now().toUtc().toIso8601String(),
           'counts': {
             'rules': rules.length,
+            'ruleSources': ruleSources.length,
             'history': history.length,
             'favorites': favorites.length,
             'prefs': prefsMap.length,

@@ -1,3 +1,5 @@
+import '../rule_command_splitter.dart';
+
 /// 海阔规则口令特征嗅探、标题预览与分类徽章识别器
 class RuleCommandClassifier {
   RuleCommandClassifier._();
@@ -45,8 +47,22 @@ class RuleCommandClassifier {
     return false;
   }
 
-  /// 从口令中提取小程序名称（用于弹窗提示用户）
+  /// 从单条或多条口令中提取小程序名称摘要（用于弹窗提示用户）
   static String extractRuleTitlePreview(String rawInput) {
+    final units = RuleCommandSplitter.splitCommandUnits(rawInput);
+    if (units.length > 1) {
+      final first = extractSingleRuleTitlePreview(units.first);
+      return '$first 等 ${units.length} 个口令';
+    }
+    return extractSingleRuleTitlePreview(units.isEmpty ? rawInput : units.first);
+  }
+
+  /// 提取所有识别出的子口令预览标题集合
+  static List<String> extractBatchTitlePreviews(String rawInput) =>
+      RuleCommandSplitter.extractPreviewTitles(rawInput, extractSingleRuleTitlePreview);
+
+  /// 从单条口令中提取小程序名称
+  static String extractSingleRuleTitlePreview(String rawInput) {
     final text = rawInput.trim();
     if (text.isEmpty) return '海阔小程序';
 
@@ -74,19 +90,21 @@ class RuleCommandClassifier {
       if (t.isNotEmpty) return t;
     }
 
-    if (text.contains('云6oooole')) return '云剪切板 6 小程序';
-    if (text.contains('云5oooole')) return '云剪切板 5 小程序';
-    if (text.contains('云2oooole')) return '云剪切板 2 小程序';
+    if (text.contains('云6oooole') || text.contains('云60000le')) return '云剪切板 6 小程序';
+    if (text.contains('云5oooole') || text.contains('云50000le')) return '云剪切板 5 小程序';
+    if (text.contains('云2oooole') || text.contains('云20000le')) return '云剪切板 2 小程序';
 
     return '海阔小程序规则';
   }
 
   /// 获取口令分类徽章文案
   static String getRuleKindBadge(String rawInput) {
+    final units = RuleCommandSplitter.splitCommandUnits(rawInput);
+    if (units.length > 1) return '批量口令 (${units.length}条)';
     final text = rawInput.trim();
-    if (text.contains('云6oooole') || text.contains('pasteme')) return '云剪切板 6';
-    if (text.contains('云5oooole') || text.contains('cmd.im')) return '云剪切板 5';
-    if (text.contains('云2oooole') || text.contains('netcut') || text.contains('textdb')) return '云剪切板 2';
+    if (text.contains('云6oooole') || text.contains('云60000le') || text.contains('pasteme')) return '云剪切板 6';
+    if (text.contains('云5oooole') || text.contains('云50000le') || text.contains('cmd.im')) return '云剪切板 5';
+    if (text.contains('云2oooole') || text.contains('云20000le') || text.contains('netcut') || text.contains('textdb')) return '云剪切板 2';
     if (RegExp(r'云[0-9]+[o0]+le').hasMatch(text)) return '云口令';
     if (RegExp(r'[￥¥]\s*home_rule_v2\s*[￥¥]').hasMatch(text)) return '标准小程序 V2';
     if (RegExp(r'[￥¥]\s*home_rule\s*[￥¥]').hasMatch(text)) return '标准小程序';

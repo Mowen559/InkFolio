@@ -263,6 +263,9 @@ class SandboxStorageScript {
 
       global.requireDownload = function(url, savePath, headers) {
         var dst = String(savePath || '');
+        if (/xmljson\\.dex(?:[?#]|\$)/i.test(String(url || '')) || /xmljson\\.dex\$/i.test(dst)) {
+          return dst || 'hiker://files/cache/xmljson.dex';
+        }
         if (dst && typeof global.fileExist === 'function' && global.fileExist(dst)) {
           return dst;
         }

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import '../../network/http_client.dart';
 import '../../router/hiker_media_router.dart';
+import '../webview_scroll_support.dart';
 import 'headless_media_url_sniffer.dart';
 
 /// 沉浸式内嵌浏览器页面
@@ -61,6 +62,9 @@ class _InAppBrowserScaffoldState extends State<InAppBrowserScaffold> {
       body: Stack(
         children: [
           InAppWebView(
+            gestureRecognizers: WebviewScrollSupport.buildGestureRecognizers(
+              isCompactCard: false,
+            ),
             initialUrlRequest: URLRequest(url: WebUri(widget.url)),
             initialSettings: InAppWebViewSettings(
               userAgent: AppHttpClient.defaultUa,

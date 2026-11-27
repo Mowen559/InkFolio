@@ -1,17 +1,27 @@
+import 'dart:convert';
+import 'dart:io';
+import 'package:archive/archive.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:path/path.dart' as p;
+import '../../../core/market/import/hiker_archive_extract_utils.dart';
 import '../../../core/market/import/hiker_archive_import_service.dart';
 import '../../../core/market/import/hiker_archive_models.dart';
 import '../../../core/market/rule_clipboard_detector.dart';
+import '../../../core/market/rule_import_service.dart';
+import '../../../domain/models/rule.dart';
+import 'rule_import_group_selector.dart';
+import 'rule_import_post_prompt.dart';
 
 /// 海阔视界小程序包（.hkzip / .hkpkg / .hiker）与备份压缩包（hikerV*.zip / .db）交互式文件导入助手
 class HikerFileImportHelper {
   HikerFileImportHelper._();
 
-  /// 唤起系统文件选择器并执行自动识别与解包入库
+  /// 唤起系统文件选择器并执行分组选择、自动推荐与无跳转入库
   static Future<HikerArchiveImportResult?> pickAndImportFile({
     required BuildContext context,
     Future<void> Function()? onImported,
+    ValueChanged<HikerRule>? onOpenRule,
   }) async {
     RuleClipboardDetector.instance.beginSuppress();
     try {
@@ -35,9 +45,22 @@ class HikerFileImportHelper {
       }
 
       if (!context.mounted) return null;
+      PreImportGroupChoice? groupChoice;
+      final previewRules = await _tryPreviewPackageRules(path);
+      if (!context.mounted) return null;
+      if (previewRules != null && previewRules.isNotEmpty) {
+        groupChoice = await RuleImportGroupSelector.showPreImportGroupDialog(
+          context: context,
+          title: previewRules.first.title,
+          previewRules: previewRules,
+          badgeLabel: previewRules.length > 1 ? '小程序合集' : '小程序包',
+        );
+        if (groupChoice == null) return null;
+      }
+      if (!context.mounted) return null;
+
       final rootNav = Navigator.of(context, rootNavigator: true);
       BuildContext? loadingDialogCtx;
-
       showDialog<void>(
         context: context,
         barrierDismissible: false,
@@ -49,24 +72,23 @@ class HikerFileImportHelper {
               children: [
                 SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2.5)),
                 SizedBox(width: 16),
-                Expanded(
-                  child: Text(
-                    '正在解析并导入海阔文件包，请稍候...',
-                    style: TextStyle(fontSize: 14),
-                  ),
-                ),
+                Expanded(child: Text('正在解析并导入海阔文件包，请稍候...', style: TextStyle(fontSize: 14))),
               ],
             ),
           );
         },
       );
 
-      // 让转圈弹窗先完成首帧渲染，避免同步前置操作阻塞弹窗上屏
       await Future<void>.delayed(const Duration(milliseconds: 30));
 
       HikerArchiveImportResult result;
       try {
-        result = await HikerArchiveImportService.instance.importFile(path);
+        result = await HikerArchiveImportService.instance.importFile(
+          path,
+          targetGroup: groupChoice?.targetGroup,
+          useAutoGroupRecommendation: groupChoice?.useAutoRecommendation ?? false,
+          activateImported: false,
+        );
       } catch (e) {
         result = HikerArchiveImportResult(success: false, message: '导入异常: $e');
       } finally {
@@ -85,7 +107,7 @@ class HikerFileImportHelper {
 
       final resultCtx = context.mounted ? context : (rootNav.mounted ? rootNav.context : null);
       if (resultCtx != null && resultCtx.mounted) {
-        await _showResultDialog(resultCtx, result);
+        await _presentImportOutcome(resultCtx, result, onOpenRule: onOpenRule);
       }
       return result;
     } finally {
@@ -93,7 +115,81 @@ class HikerFileImportHelper {
     }
   }
 
-  static Future<void> _showResultDialog(
+  /// 对非全量数据库备份的小程序文件进行轻量规则预览，供导入前算法推荐与分组选择
+  static Future<List<HikerRule>?> _tryPreviewPackageRules(String filePath) async {
+    try {
+      final file = File(filePath);
+      if (!await file.exists()) return null;
+      final lower = p.basename(filePath).toLowerCase();
+      final sig = await HikerArchiveExtractUtils.detectFileSignature(filePath);
+      if (sig == HikerFileSignature.sqlite || lower.endsWith('.db') || lower.endsWith('.dcbackup')) {
+        return null;
+      }
+
+      final size = await file.length();
+      if (size > 20 * 1024 * 1024) return null;
+
+      if (sig == HikerFileSignature.zip ||
+          lower.endsWith('.zip') ||
+          lower.endsWith('.hkzip') ||
+          lower.endsWith('.hkpkg')) {
+        final archive = ZipDecoder().decodeBytes(await file.readAsBytes());
+        final names = archive.files.map((f) => p.basename(f.name).toLowerCase()).toSet();
+        if (names.any((n) => n.endsWith('.db') || n == 'deepcloud_manifest.json' || n == 'payload.dcsnap')) {
+          return null;
+        }
+        if (names.contains('rules.json') && names.contains('user_data.json')) {
+          return null;
+        }
+        final preview = <HikerRule>[];
+        for (final entry in archive.files) {
+          if (!entry.isFile) continue;
+          final base = p.basename(entry.name).toLowerCase();
+          if (base == 'rule.json' || base.endsWith('.hiker')) {
+            final text = utf8.decode(entry.content as List<int>, allowMalformed: true).trim();
+            preview.addAll(RuleGroupRecommender.tryExtractOfflineRules(text));
+          }
+        }
+        return preview.isNotEmpty ? preview : null;
+      }
+
+      final raw = (await file.readAsString()).replaceFirst('\uFEFF', '').trim();
+      final offline = RuleGroupRecommender.tryExtractOfflineRules(raw);
+      if (offline.isNotEmpty) return offline;
+      return await RuleImportService.instance.resolveRulesFromText(raw);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static Future<void> _presentImportOutcome(
+    BuildContext context,
+    HikerArchiveImportResult result, {
+    ValueChanged<HikerRule>? onOpenRule,
+  }) async {
+    final isMiniProgramKind = result.kind == HikerArchiveKind.hkZipPackage ||
+        result.kind == HikerArchiveKind.hkCollectionPackage ||
+        result.kind == HikerArchiveKind.ruleTextFile;
+
+    if (result.success && isMiniProgramKind && result.importedRules.isNotEmpty) {
+      final stats = <String>[
+        '小程序规则：${result.ruleCount} 个',
+        if (result.assetFileCount > 0) '依赖与数据文件：${result.assetFileCount} 个',
+      ];
+      await RuleImportPostPrompt.showAndMaybeOpen(
+        context: context,
+        importedRules: result.importedRules,
+        message: result.message,
+        statLines: stats,
+        warnings: result.warnings,
+        onOpenRule: onOpenRule,
+      );
+      return;
+    }
+    await _showBackupOrErrorDialog(context, result);
+  }
+
+  static Future<void> _showBackupOrErrorDialog(
     BuildContext context,
     HikerArchiveImportResult result,
   ) async {
@@ -132,11 +228,7 @@ class HikerFileImportHelper {
                   ),
                   child: Text(
                     badge,
-                    style: TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w600,
-                      color: theme.colorScheme.primary,
-                    ),
+                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: theme.colorScheme.primary),
                   ),
                 ),
                 const SizedBox(height: 10),
@@ -165,10 +257,7 @@ class HikerFileImportHelper {
           ),
         ),
         actions: [
-          FilledButton(
-            onPressed: () => Navigator.of(ctx).pop(),
-            child: const Text('知道了'),
-          ),
+          FilledButton(onPressed: () => Navigator.of(ctx).pop(), child: const Text('知道了')),
         ],
       ),
     );

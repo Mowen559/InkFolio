@@ -72,14 +72,14 @@ class _TvFocusableState extends State<TvFocusable> with SingleTickerProviderStat
 
   void _handleFocusChange() {
     if (mounted) {
-      final focused = _effectiveFocusNode.hasFocus;
+      final focused = _effectiveFocusNode.hasPrimaryFocus;
       setState(() => _isFocused = focused);
 
       if (focused) {
         _animationController.forward();
         // TV 遥控器核心优化：焦点项平滑居中滚动至视口内，杜绝边缘截断与寻焦脱靶
         WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (mounted && _effectiveFocusNode.hasFocus && Scrollable.maybeOf(context) != null) {
+          if (mounted && _effectiveFocusNode.hasPrimaryFocus && Scrollable.maybeOf(context) != null) {
             Scrollable.ensureVisible(
               context,
               alignment: 0.5,
@@ -113,7 +113,7 @@ class _TvFocusableState extends State<TvFocusable> with SingleTickerProviderStat
       }
     }
 
-    if (event is! KeyDownEvent) return KeyEventResult.ignored;
+    if (event is! KeyDownEvent || !node.hasPrimaryFocus) return KeyEventResult.ignored;
 
     // 1. 遥控器确定键 (Center / Select / Enter / Space)
     if (event.logicalKey == LogicalKeyboardKey.select ||
@@ -174,6 +174,7 @@ class _TvFocusableState extends State<TvFocusable> with SingleTickerProviderStat
           color: Colors.transparent,
           borderRadius: radius,
           child: InkWell(
+            canRequestFocus: false,
             borderRadius: radius,
             onTap: widget.onTap,
             onLongPress: widget.onLongPress,

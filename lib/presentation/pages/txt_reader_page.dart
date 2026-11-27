@@ -6,6 +6,7 @@ import '../../core/database/app_database.dart';
 import '../../core/reader/txt_content_processor.dart';
 import '../../core/reader/txt_tts_controller.dart';
 import '../../domain/models/reader_theme.dart';
+import '../theme/system_ui_style_helper.dart';
 import 'reader/txt_chapter_drawer.dart';
 
 export '../../core/reader/txt_content_processor.dart' show TxtChapter;
@@ -65,7 +66,7 @@ class _TxtReaderPageState extends State<TxtReaderPage> {
 
   @override
   void dispose() {
-    SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+    SystemUiStyleHelper.restoreFromPlatformBrightness();
     _ttsController.removeListener(_onTtsStateChanged);
     _ttsController.dispose();
     _scrollController.dispose();

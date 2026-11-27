@@ -392,9 +392,7 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
         useTopBarNavigation: true,
         extendBodyBehindTitleBar: allowTopBleed,
         isScrolledOverHero: _scrolledPastHero,
-        title: (isPureHome || (isImmersiveSubpage && !isCinemaDetail && !hasActiveInlinePlayer))
-            ? null
-            : currentTitle,
+        title: (isPureHome || (isImmersiveSubpage && isCinemaDetail)) ? null : currentTitle,
         onBackTap: (_currentNavIndex == 0 && canPopStack) ? _popFrame : null,
         onNavigationChanged: (idx) {
           if (idx != 0 && hasActiveInlinePlayer) {

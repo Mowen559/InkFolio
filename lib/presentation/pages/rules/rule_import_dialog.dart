@@ -5,121 +5,37 @@ import '../../../core/market/rule_import_service.dart';
 import '../../../domain/models/rule.dart';
 import 'hiker_file_import_helper.dart';
 import 'local_script_discovery_sheet.dart';
+import 'rule_import_group_selector.dart';
+import 'rule_import_post_prompt.dart';
 
-/// 小程序口令导入、解析反馈与删除确认对话框集合
+/// 小程序口令导入、分组选择、导入结果确认与删除确认对话框集合
 class RuleImportDialog {
   RuleImportDialog._();
 
-  /// 显示口令导入输入框对话框
+  /// 显示口令导入输入框对话框（支持选择导入分组与算法分组推荐）
   static void showImportDialog({
     required BuildContext context,
     required Future<void> Function() onReloadRules,
+    ValueChanged<HikerRule>? onOpenRule,
   }) {
-    final controller = TextEditingController();
-    showDialog(
+    showDialog<void>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-        title: Row(
-          children: [
-            Container(
-              padding: const EdgeInsets.all(8),
-              decoration: BoxDecoration(
-                color: Theme.of(ctx).colorScheme.primary.withOpacity(0.1),
-                borderRadius: BorderRadius.circular(10),
-              ),
-              child: Icon(Icons.add_link_rounded, color: Theme.of(ctx).colorScheme.primary),
-            ),
-            const SizedBox(width: 12),
-            const Text('导入小程序口令', style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold)),
-          ],
-        ),
-        content: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              TextField(
-                controller: controller,
-                maxLines: 4,
-                decoration: const InputDecoration(
-                  hintText: '粘贴海阔云口令 (云60000le...)、￥口令、base64:// 或 JSON 规则...',
-                ),
-              ),
-              const SizedBox(height: 8),
-              Wrap(
-                alignment: WrapAlignment.spaceBetween,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                spacing: 8,
-                runSpacing: 6,
-                children: [
-                  OutlinedButton.icon(
-                    onPressed: () async {
-                      Navigator.of(ctx).pop();
-                      await HikerFileImportHelper.pickAndImportFile(
-                        context: context,
-                        onImported: onReloadRules,
-                      );
-                    },
-                    icon: const Icon(Icons.folder_zip_outlined, size: 16),
-                    label: const Text('导入文件/备份包'),
-                  ),
-                  OutlinedButton.icon(
-                    onPressed: () async {
-                      Navigator.of(ctx).pop();
-                      await LocalScriptDiscoverySheet.pickAndDiscover(
-                        context: context,
-                        onImported: onReloadRules,
-                      );
-                    },
-                    icon: const Icon(Icons.account_tree_outlined, size: 16),
-                    label: const Text('扫描本地脚本目录'),
-                  ),
-                  TextButton.icon(
-                    onPressed: () async {
-                      final data = await Clipboard.getData(Clipboard.kTextPlain);
-                      if (data?.text != null && data!.text!.isNotEmpty) {
-                        controller.text = data.text!;
-                      }
-                    },
-                    icon: const Icon(Icons.content_paste_rounded, size: 16),
-                    label: const Text('粘贴剪贴板'),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 4),
-              Text(
-                '支持海阔小程序包 (.hkzip/.hk小程序.zip)、合集包 (.hkpkg)、规则文件 (.hiker/.json/.txt) 及海阔完整备份 (.zip/.db)',
-                style: TextStyle(fontSize: 11.5, color: Theme.of(ctx).hintColor),
-              ),
-            ],
-          ),
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.of(ctx).pop(), child: const Text('取消')),
-          FilledButton(
-            onPressed: () async {
-              final text = controller.text.trim();
-              if (text.isEmpty) return;
-              Navigator.of(ctx).pop();
-              await importRuleFromText(
-                context: context,
-                rawText: text,
-                onReloadRules: onReloadRules,
-              );
-            },
-            child: const Text('确认导入'),
-          ),
-        ],
+      builder: (_) => _ManualRuleImportDialog(
+        hostContext: context,
+        onReloadRules: onReloadRules,
+        onOpenRule: onOpenRule,
       ),
     );
   }
 
-  /// 解析并导入文本规则，附带进度条与结果提示
+  /// 解析并导入文本规则（不默认跳转，导入成功后询问打开/不打开）
   static Future<void> importRuleFromText({
     required BuildContext context,
     required String rawText,
     required Future<void> Function() onReloadRules,
+    String? targetGroup,
+    bool useAutoGroupRecommendation = false,
+    ValueChanged<HikerRule>? onOpenRule,
   }) async {
     final messenger = ScaffoldMessenger.of(context);
     messenger.showSnackBar(
@@ -133,11 +49,7 @@ class RuleImportDialog {
             ),
             SizedBox(width: 12),
             Expanded(
-              child: Text(
-                '正在解析并下载口令规则，请稍候...',
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-              ),
+              child: Text('正在解析并下载口令规则，请稍候...', maxLines: 1, overflow: TextOverflow.ellipsis),
             ),
           ],
         ),
@@ -146,35 +58,35 @@ class RuleImportDialog {
     );
 
     try {
-      final result = await RuleImportService.instance.parseAndImport(rawText);
-      messenger.hideCurrentSnackBar();
+      final result = await RuleImportService.instance.parseAndImport(
+        rawText,
+        targetGroup: targetGroup,
+        useAutoGroupRecommendation: useAutoGroupRecommendation,
+        activateImported: false,
+      );
+      messenger.removeCurrentSnackBar();
       if (!context.mounted) return;
 
       if (result.success) {
-        messenger.showSnackBar(
-          SnackBar(
-            backgroundColor: Colors.green.shade700,
-            content: Text('✅ ${result.message}'),
-          ),
-        );
         await onReloadRules();
-        RuleImportService.changeNotifier.notifyRuleChanged();
+        if (!context.mounted) return;
+        await RuleImportPostPrompt.showAndMaybeOpen(
+          context: context,
+          importedRules: result.rules,
+          message: result.message,
+          warnings: result.warnings,
+          onOpenRule: onOpenRule,
+        );
       } else {
         messenger.showSnackBar(
-          SnackBar(
-            backgroundColor: Colors.red.shade700,
-            content: Text('⚠️ ${result.message}'),
-          ),
+          SnackBar(backgroundColor: Colors.red.shade700, content: Text('⚠️ ${result.message}')),
         );
       }
     } catch (e) {
-      messenger.hideCurrentSnackBar();
+      messenger.removeCurrentSnackBar();
       if (!context.mounted) return;
       messenger.showSnackBar(
-        SnackBar(
-          backgroundColor: Colors.red.shade700,
-          content: Text('⚠️ 规则导入失败: $e'),
-        ),
+        SnackBar(backgroundColor: Colors.red.shade700, content: Text('⚠️ 规则导入失败: $e')),
       );
     }
   }
@@ -249,12 +161,216 @@ class RuleImportDialog {
     RuleImportService.changeNotifier.notifyRuleChanged();
     if (context.mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          backgroundColor: Colors.teal.shade700,
-          content: Text('已成功批量删除 $deleted 个小程序'),
-        ),
+        SnackBar(backgroundColor: Colors.teal.shade700, content: Text('已成功批量删除 $deleted 个小程序')),
       );
     }
     return true;
+  }
+}
+
+class _ManualRuleImportDialog extends StatefulWidget {
+  final BuildContext hostContext;
+  final Future<void> Function() onReloadRules;
+  final ValueChanged<HikerRule>? onOpenRule;
+
+  const _ManualRuleImportDialog({
+    required this.hostContext,
+    required this.onReloadRules,
+    this.onOpenRule,
+  });
+
+  @override
+  State<_ManualRuleImportDialog> createState() => _ManualRuleImportDialogState();
+}
+
+class _ManualRuleImportDialogState extends State<_ManualRuleImportDialog> {
+  final TextEditingController _controller = TextEditingController();
+  List<String> _availableGroups = RuleGroupRecommender.buildOrderedGroups(const []);
+  List<HikerRule> _existingRules = const [];
+  RuleGroupRecommendation? _recommendation;
+  String? _selectedGroup;
+  bool _userPickedGroup = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller.addListener(_onTextChanged);
+    _initGroups();
+  }
+
+  @override
+  void dispose() {
+    _controller.removeListener(_onTextChanged);
+    _controller.dispose();
+    super.dispose();
+  }
+
+  Future<void> _initGroups() async {
+    final groups = await AppDatabase.instance.getAllRuleGroups();
+    final rules = await AppDatabase.instance.getAllRules();
+    if (!mounted) return;
+    setState(() {
+      _availableGroups = RuleGroupRecommender.buildOrderedGroups(groups);
+      _existingRules = rules;
+    });
+    _recomputeRecommendation();
+  }
+
+  void _onTextChanged() => _recomputeRecommendation();
+
+  void _recomputeRecommendation() {
+    final raw = _controller.text.trim();
+    if (raw.isEmpty || raw.contains('@import=')) {
+      setState(() {
+        _recommendation = null;
+        if (!_userPickedGroup) _selectedGroup = null;
+      });
+      return;
+    }
+    final title = RuleImportService.instance.extractRuleTitlePreview(raw);
+    final rec = RuleGroupRecommender.recommendFromPreview(
+      title: title,
+      rawText: raw,
+      availableGroups: _availableGroups,
+      existingRules: _existingRules,
+    );
+    setState(() {
+      _availableGroups = rec.candidateGroups;
+      _recommendation = rec;
+      if (!_userPickedGroup) {
+        _selectedGroup = rec.isConfident ? rec.recommendedGroup : null;
+      }
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final raw = _controller.text.trim();
+    final isInterface = raw.contains('@import=');
+
+    return AlertDialog(
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+      title: Row(
+        children: [
+          Container(
+            padding: const EdgeInsets.all(8),
+            decoration: BoxDecoration(
+              color: Theme.of(context).colorScheme.primary.withOpacity(0.1),
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: Icon(Icons.add_link_rounded, color: Theme.of(context).colorScheme.primary),
+          ),
+          const SizedBox(width: 12),
+          const Text('导入小程序口令', style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold)),
+        ],
+      ),
+      content: SizedBox(
+        width: 460,
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              TextField(
+                controller: _controller,
+                maxLines: 4,
+                decoration: const InputDecoration(
+                  hintText: '支持一次粘贴多条短口令（云6oooole... + 小程序：名称）、￥口令、base64:// 或 JSON 规则...',
+                ),
+              ),
+              const SizedBox(height: 8),
+              Wrap(
+                alignment: WrapAlignment.spaceBetween,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                spacing: 8,
+                runSpacing: 6,
+                children: [
+                  OutlinedButton.icon(
+                    onPressed: () async {
+                      Navigator.of(context).pop();
+                      await HikerFileImportHelper.pickAndImportFile(
+                        context: widget.hostContext,
+                        onImported: widget.onReloadRules,
+                        onOpenRule: widget.onOpenRule,
+                      );
+                    },
+                    icon: const Icon(Icons.folder_zip_outlined, size: 16),
+                    label: const Text('导入文件/备份包'),
+                  ),
+                  OutlinedButton.icon(
+                    onPressed: () async {
+                      Navigator.of(context).pop();
+                      await LocalScriptDiscoverySheet.pickAndDiscover(
+                        context: widget.hostContext,
+                        onImported: widget.onReloadRules,
+                      );
+                    },
+                    icon: const Icon(Icons.account_tree_outlined, size: 16),
+                    label: const Text('扫描本地脚本目录'),
+                  ),
+                  TextButton.icon(
+                    onPressed: () async {
+                      final data = await Clipboard.getData(Clipboard.kTextPlain);
+                      if (data?.text != null && data!.text!.isNotEmpty) {
+                        _controller.text = data.text!;
+                      }
+                    },
+                    icon: const Icon(Icons.content_paste_rounded, size: 16),
+                    label: const Text('粘贴剪贴板'),
+                  ),
+                ],
+              ),
+              if (!isInterface) ...[
+                const SizedBox(height: 12),
+                RuleImportGroupSelector(
+                  availableGroups: _availableGroups,
+                  recommendation: _recommendation,
+                  selectedGroup: _selectedGroup,
+                  allowAutoMode: !(_recommendation?.isConfident ?? false) || _selectedGroup == null,
+                  onGroupSelected: (g) => setState(() {
+                    _userPickedGroup = true;
+                    _selectedGroup = g;
+                  }),
+                  onGroupCreated: (newGrp) => setState(() {
+                    _userPickedGroup = true;
+                    _availableGroups = RuleGroupRecommender.buildOrderedGroups(
+                      [..._availableGroups, newGrp],
+                      extraGroup: newGrp,
+                    );
+                    _selectedGroup = newGrp;
+                  }),
+                ),
+              ],
+              const SizedBox(height: 6),
+              Text(
+                '支持海阔小程序包 (.hkzip/.hk小程序.zip)、合集包 (.hkpkg)、规则文件 (.hiker/.json/.txt) 及海阔完整备份 (.zip/.db)',
+                style: TextStyle(fontSize: 11.5, color: Theme.of(context).hintColor),
+              ),
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.of(context).pop(), child: const Text('取消')),
+        FilledButton(
+          onPressed: () async {
+            final text = _controller.text.trim();
+            if (text.isEmpty) return;
+            final chosenGroup = isInterface ? null : _selectedGroup;
+            final autoRec = !isInterface && chosenGroup == null;
+            Navigator.of(context).pop();
+            await RuleImportDialog.importRuleFromText(
+              context: widget.hostContext,
+              rawText: text,
+              onReloadRules: widget.onReloadRules,
+              targetGroup: chosenGroup,
+              useAutoGroupRecommendation: autoRec,
+              onOpenRule: widget.onOpenRule,
+            );
+          },
+          child: const Text('确认导入'),
+        ),
+      ],
+    );
   }
 }

@@ -1,0 +1,145 @@
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:deepcloud_mobile/core/device/device_profile.dart';
+import 'package:deepcloud_mobile/domain/models/rule.dart';
+import 'package:deepcloud_mobile/presentation/components/tv_focusable_card.dart';
+import 'package:deepcloud_mobile/presentation/pages/rules/rule_manager_card.dart';
+import 'package:deepcloud_mobile/presentation/pages/rules_manager_page.dart';
+import 'package:deepcloud_mobile/presentation/theme/app_theme.dart';
+
+void main() {
+  final sampleRules = [
+    HikerRule(
+      id: 'r1',
+      title: '吾爱破解',
+      author: '官方内置',
+      version: '2',
+      url: 'https://example.com/1',
+      colType: 'movie_1',
+      group: '推荐',
+    ),
+    HikerRule(
+      id: 'r2',
+      title: '风影',
+      author: '随风',
+      version: '241123',
+      url: 'https://example.com/2',
+      colType: 'movie_1',
+      group: '推荐',
+    ),
+    HikerRule(
+      id: 'r3',
+      title: '溜声音乐',
+      author: '乐迷',
+      version: '10',
+      url: 'https://example.com/3',
+      colType: 'movie_1',
+      group: '音乐',
+    ),
+  ];
+
+  group('RulesManagerPage 搜索与 TV 焦点隔离测试', () {
+    testWidgets('支持按名称/作者/分组实时搜索小程序并支持清空搜索恢复列表', (tester) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.lightTheme,
+          home: RulesManagerPage(initialRules: sampleRules),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('吾爱破解'), findsOneWidget);
+      expect(find.text('风影'), findsOneWidget);
+      expect(find.text('溜声音乐'), findsOneWidget);
+
+      await tester.enterText(find.byType(TextField), '随风');
+      await tester.pumpAndSettle();
+      expect(find.text('风影'), findsOneWidget);
+      expect(find.text('吾爱破解'), findsNothing);
+      expect(find.text('溜声音乐'), findsNothing);
+
+      await tester.enterText(find.byType(TextField), '不存在的规则XYZ');
+      await tester.pumpAndSettle();
+      expect(find.text('未找到匹配「不存在的规则XYZ」的小程序'), findsOneWidget);
+
+      await tester.tap(find.text('清空搜索'));
+      await tester.pumpAndSettle();
+      expect(find.text('吾爱破解'), findsOneWidget);
+      expect(find.text('风影'), findsOneWidget);
+      expect(find.text('溜声音乐'), findsOneWidget);
+    });
+
+    testWidgets('TV 模式下遥控器操作右侧三个按钮仅触发对应操作，绝不误触发选中小程序', (tester) async {
+      DeviceProfile.overrideMode = FormFactorOverride.tv;
+      addTearDown(() => DeviceProfile.overrideMode = FormFactorOverride.auto);
+
+      int selectCount = 0;
+      int changeGroupCount = 0;
+      int shareCount = 0;
+      int deleteCount = 0;
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.lightTheme,
+          home: Scaffold(
+            body: RuleManagerCard(
+              rule: sampleRules.first,
+              isActive: false,
+              isCopying: false,
+              onSelect: () => selectCount++,
+              onChangeGroup: () => changeGroupCount++,
+              onCopyShortCommand: () => shareCount++,
+              onDelete: () => deleteCount++,
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      Future<void> focusAndPressTooltip(String tooltip, LogicalKeyboardKey key) async {
+        final focusWidget = tester.widget<Focus>(
+          find
+              .descendant(
+                of: find.byTooltip(tooltip),
+                matching: find.byType(Focus),
+              )
+              .first,
+        );
+        focusWidget.focusNode!.requestFocus();
+        await tester.pumpAndSettle();
+        expect(focusWidget.focusNode!.hasPrimaryFocus, isTrue);
+        await tester.sendKeyEvent(key);
+        await tester.pumpAndSettle();
+      }
+
+      await focusAndPressTooltip('调整分组', LogicalKeyboardKey.enter);
+      await focusAndPressTooltip('分享口令 / 导出 .hkzip 小程序包', LogicalKeyboardKey.select);
+      await focusAndPressTooltip('删除规则', LogicalKeyboardKey.enter);
+
+      expect(changeGroupCount, 1);
+      expect(shareCount, 1);
+      expect(deleteCount, 1);
+      expect(selectCount, 0);
+
+      // 聚焦左侧主体区域再按遥控器确定键，正常选中该小程序
+      final mainCardFocus = tester.widget<Focus>(
+        find
+            .descendant(
+              of: find.byType(TvFocusable).first,
+              matching: find.byType(Focus),
+            )
+            .first,
+      );
+      mainCardFocus.focusNode!.requestFocus();
+      await tester.pumpAndSettle();
+      await tester.sendKeyEvent(LogicalKeyboardKey.select);
+      await tester.pumpAndSettle();
+
+      expect(selectCount, 1);
+      expect(changeGroupCount, 1);
+      expect(shareCount, 1);
+      expect(deleteCount, 1);
+    });
+  });
+}

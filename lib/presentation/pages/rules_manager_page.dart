@@ -16,19 +16,22 @@ import 'rules/rule_single_share_sheet.dart';
 /// 小程序规则管理与海阔口令导入导出 (支持标准分组、自定义分组管理与批量管理)
 class RulesManagerPage extends StatefulWidget {
   final ValueChanged<HikerRule>? onRuleSelected;
-  const RulesManagerPage({super.key, this.onRuleSelected});
+  final List<HikerRule>? initialRules;
+  const RulesManagerPage({super.key, this.onRuleSelected, this.initialRules});
 
   @override
   State<RulesManagerPage> createState() => _RulesManagerPageState();
 }
 
 class _RulesManagerPageState extends State<RulesManagerPage> {
+  final TextEditingController _searchController = TextEditingController();
   List<HikerRule> _rules = [];
   String? _activeRuleId;
   bool _isLoading = true;
   String? _copyingRuleId;
   List<String> _availableGroups = [];
   String _selectedGroup = '全部';
+  String _searchQuery = '';
   bool _isBatchMode = false;
   final Set<String> _selectedRuleIds = {};
 
@@ -42,15 +45,33 @@ class _RulesManagerPageState extends State<RulesManagerPage> {
   @override
   void dispose() {
     RuleImportService.changeNotifier.removeListener(_onRulesChanged);
+    _searchController.dispose();
     super.dispose();
   }
 
   void _onRulesChanged() {
-    if (mounted) _loadRules();
+    if (mounted) _loadRules(silent: true);
   }
 
-  Future<void> _loadRules() async {
-    if (mounted) setState(() => _isLoading = true);
+  Future<void> _loadRules({bool silent = false}) async {
+    if (widget.initialRules != null) {
+      final mainRules = widget.initialRules!.where((r) => r.type != 'rule_interface' && r.type != 'sub_rule').toList();
+      final groups = mainRules
+          .map((r) => (r.group ?? '').trim().isEmpty ? '默认' : r.group!.trim())
+          .toSet()
+          .toList();
+      if (!mounted) return;
+      setState(() {
+        _rules = mainRules;
+        _activeRuleId = mainRules.isNotEmpty ? mainRules.first.id : null;
+        _availableGroups = groups;
+        _isLoading = false;
+      });
+      return;
+    }
+    if (mounted && !silent && _rules.isEmpty) {
+      setState(() => _isLoading = true);
+    }
     try {
       final rules = await AppDatabase.instance.getAllRules();
       final mainRules = rules.where((r) => r.type != 'rule_interface' && r.type != 'sub_rule').toList();
@@ -83,10 +104,16 @@ class _RulesManagerPageState extends State<RulesManagerPage> {
   }
 
   List<HikerRule> get _filteredRules {
-    if (_selectedGroup == '全部') return _rules;
+    final q = _searchQuery.trim().toLowerCase();
     return _rules.where((r) {
       final g = (r.group ?? '').trim();
-      return (g.isEmpty ? '默认' : g) == _selectedGroup;
+      final normGroup = g.isEmpty ? '默认' : g;
+      if (_selectedGroup != '全部' && normGroup != _selectedGroup) return false;
+      if (q.isNotEmpty) {
+        final haystack = '${r.title.toLowerCase()} ${r.author.toLowerCase()} ${normGroup.toLowerCase()}';
+        if (!haystack.contains(q)) return false;
+      }
+      return true;
     }).toList();
   }
 
@@ -135,7 +162,7 @@ class _RulesManagerPageState extends State<RulesManagerPage> {
   Future<void> _selectAndApplyRule(HikerRule rule) async {
     await AppDatabase.instance.setActiveRuleId(rule.id);
     setState(() => _activeRuleId = rule.id);
-    RuleImportService.changeNotifier.notifyRuleChanged();
+    RuleImportService.changeNotifier.requestOpenRule(rule);
     if (!mounted) return;
     ScaffoldMessenger.of(context).hideCurrentSnackBar();
     ScaffoldMessenger.of(context).showSnackBar(
@@ -145,7 +172,11 @@ class _RulesManagerPageState extends State<RulesManagerPage> {
         duration: const Duration(seconds: 2),
       ),
     );
-    widget.onRuleSelected?.call(rule);
+    if (widget.onRuleSelected != null) {
+      widget.onRuleSelected!(rule);
+    } else if (Navigator.of(context).canPop()) {
+      Navigator.of(context).popUntil((route) => route.isFirst);
+    }
   }
 
   Future<void> _openRuleRepo() async {
@@ -236,7 +267,8 @@ class _RulesManagerPageState extends State<RulesManagerPage> {
                   tooltip: '导入小程序包 / 海阔备份压缩包',
                   onPressed: () => HikerFileImportHelper.pickAndImportFile(
                     context: context,
-                    onImported: _loadRules,
+                    onImported: () => _loadRules(silent: true),
+                    onOpenRule: _selectAndApplyRule,
                   ),
                 ),
                 IconButton(
@@ -244,7 +276,8 @@ class _RulesManagerPageState extends State<RulesManagerPage> {
                   tooltip: '导入规则口令',
                   onPressed: () => RuleImportDialog.showImportDialog(
                     context: context,
-                    onReloadRules: _loadRules,
+                    onReloadRules: () => _loadRules(silent: true),
+                    onOpenRule: _selectAndApplyRule,
                   ),
                 ),
               ],
@@ -256,7 +289,8 @@ class _RulesManagerPageState extends State<RulesManagerPage> {
                   onOpenRuleRepo: _openRuleRepo,
                   onShowImportDialog: () => RuleImportDialog.showImportDialog(
                     context: context,
-                    onReloadRules: _loadRules,
+                    onReloadRules: () => _loadRules(silent: true),
+                    onOpenRule: _selectAndApplyRule,
                   ),
                 )
               : Column(
@@ -276,12 +310,26 @@ class _RulesManagerPageState extends State<RulesManagerPage> {
                         },
                       ),
                     ),
+                    RuleSearchBar(
+                      controller: _searchController,
+                      query: _searchQuery,
+                      onChanged: (v) => setState(() => _searchQuery = v),
+                      onClear: () {
+                        _searchController.clear();
+                        setState(() => _searchQuery = '');
+                      },
+                    ),
                     const Divider(height: 1, thickness: 0.5),
                     Expanded(
                       child: filtered.isEmpty
                           ? RuleEmptyGroupView(
                               selectedGroup: _selectedGroup,
+                              searchQuery: _searchQuery,
                               onShowAll: () => setState(() => _selectedGroup = '全部'),
+                              onClearSearch: () {
+                                _searchController.clear();
+                                setState(() => _searchQuery = '');
+                              },
                             )
                           : Center(
                               child: ConstrainedBox(

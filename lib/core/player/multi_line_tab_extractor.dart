@@ -61,28 +61,41 @@ class MultiLineTabExtractor {
     ({bool hasTabLines, List<RuleItem> tabButtons, int headerIndex})? fallbackMatch;
     for (int i = 0; i < items.length; i++) {
       final col = items[i].colType;
-      if (col != ArticleColType.scrollButton && col != ArticleColType.flexButton) continue;
+      final isTabCol = col == ArticleColType.scrollButton ||
+          col == ArticleColType.flexButton ||
+          col == ArticleColType.text2 ||
+          col == ArticleColType.text3 ||
+          col == ArticleColType.text4 ||
+          col == ArticleColType.text5;
+      if (!isTabCol) continue;
       if (LineAggregatorHelpers.isCompositeControlBar(items[i].title)) continue;
+      final isTextCol = col != ArticleColType.scrollButton && col != ArticleColType.flexButton;
+      if (isTextCol && LineAggregatorHelpers.isExplicitEpisodeTitle(items[i].title)) continue;
 
       int end = i;
       while (end < items.length &&
           items[end].colType == col &&
-          !LineAggregatorHelpers.isCompositeControlBar(items[end].title)) {
+          !LineAggregatorHelpers.isCompositeControlBar(items[end].title) &&
+          !(isTextCol && LineAggregatorHelpers.isExplicitEpisodeTitle(items[end].title))) {
         end++;
       }
       final run = items.sublist(i, end);
       if (run.length >= 2 && run.length <= 14) {
         final hasHeaderAbove = i > 0 && isTabLineSectionHeader(items[i - 1], i - 1, items);
         final scriptCount = run.where((b) => _tabActionUrlRegex.hasMatch(b.url ?? '')).length;
+        final qualityOrLabelCount = run.where((b) => LineAggregatorHelpers.isQualityOrSourceLabel(b.title)).length;
         final hasEpisodesAfter = items.skip(end).any((it) => MultiLineAggregator.isPlayableEpisode(it));
-        if (hasHeaderAbove) {
+        if (hasHeaderAbove && (!isTextCol || scriptCount >= 1 || qualityOrLabelCount >= 1)) {
           return (
             hasTabLines: true,
             tabButtons: List<RuleItem>.unmodifiable(run),
             headerIndex: i - 1,
           );
         }
-        if (fallbackMatch == null && scriptCount >= 2 && hasEpisodesAfter) {
+        final looksLikeTextTabBar = isTextCol
+            ? (hasEpisodesAfter && (scriptCount >= 2 || (qualityOrLabelCount >= 2 && items.skip(end).any((it) => LineAggregatorHelpers.isExplicitEpisodeTitle(it.title)))))
+            : (scriptCount >= 2 && hasEpisodesAfter);
+        if (fallbackMatch == null && looksLikeTextTabBar) {
           fallbackMatch = (
             hasTabLines: true,
             tabButtons: List<RuleItem>.unmodifiable(run),

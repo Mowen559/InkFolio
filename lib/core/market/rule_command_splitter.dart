@@ -77,7 +77,15 @@ class RuleCommandSplitter {
     return [text];
   }
 
-  /// 按语义段落/行拆分混合多条口令（确保每条 @import= 与其前缀完整保留，每条 ￥ 口令带其标题头）
+  static List<String> extractPreviewTitles(
+    String rawInput,
+    String Function(String unit) singleTitleExtractor,
+  ) {
+    final units = splitCommandUnits(rawInput);
+    return [for (final u in units) singleTitleExtractor(u)];
+  }
+
+  /// 按语义段落/行拆分混合多条口令（兼容「标题在前+口令在后」与「云口令在前+小程序说明在后」两种配对格式）
   static List<String> _splitMultiTokenBlocks(String text) {
     final lines = text.split(RegExp(r'\r?\n'));
     if (lines.length <= 1) return [text];
@@ -85,12 +93,14 @@ class RuleCommandSplitter {
     final units = <String>[];
     final buffer = StringBuffer();
     bool bufferHasPayload = false;
+    bool bufferHasHeader = false;
 
     void flush() {
       final block = buffer.toString().trim();
       if (block.isNotEmpty) units.add(block);
       buffer.clear();
       bufferHasPayload = false;
+      bufferHasHeader = false;
     }
 
     for (final rawLine in lines) {
@@ -110,18 +120,27 @@ class RuleCommandSplitter {
           RuleCloudPasteResolver.anyCloudShortReg.hasMatch(line) ||
           _base64TokenReg.hasMatch(line);
 
+      // 载荷在前 + 说明标题在后（如 云6oooole/...\n小程序：名称）：将标题贴合到当前口令单元后立刻收口
+      if (bufferHasPayload && !bufferHasHeader && lineIsHeader && !lineHasPayload) {
+        if (buffer.isNotEmpty) buffer.writeln();
+        buffer.write(line);
+        flush();
+        continue;
+      }
+
       if (bufferHasPayload && (lineIsHeader || lineHasPayload)) {
-        // 若当前缓冲区已是完整口令，且新行是另一条口令或新口令的标题头，则切分
         flush();
       }
 
+      if (buffer.isEmpty && lineIsHeader && !lineHasPayload) {
+        bufferHasHeader = true;
+      }
       if (buffer.isNotEmpty) buffer.writeln();
       buffer.write(line);
       if (lineHasPayload) bufferHasPayload = true;
     }
     flush();
 
-    // 仅当真正切出了多个包含有效载荷的单元时才采纳，防止把多行 JS @import= 误切碎
     final payloadUnitCount = units.where((u) =>
         u.contains('@import=') ||
         _tokenTagReg.hasMatch(u) ||

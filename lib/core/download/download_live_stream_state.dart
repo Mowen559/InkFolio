@@ -93,9 +93,11 @@ class LiveDirectSession {
   final String finalFilePath;
   final String sourceUrl;
   final Map<String, String> headers;
+  final String mimeType;
   int flushedBytes;
   int totalBytes;
   bool isCompleted;
+  bool isStopped;
 
   LiveDirectSession({
     required this.taskId,
@@ -103,9 +105,11 @@ class LiveDirectSession {
     required this.finalFilePath,
     required this.sourceUrl,
     required this.headers,
+    this.mimeType = 'video/mp4',
     this.flushedBytes = 0,
     this.totalBytes = 0,
     this.isCompleted = false,
+    this.isStopped = false,
   });
 
   File get activeFile {

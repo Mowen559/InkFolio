@@ -2,8 +2,10 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import '../../../domain/models/rule.dart';
 import '../../network/http_client.dart';
+import '../rule_command_splitter.dart';
+import 'rule_command_classifier.dart';
 
-/// 规则口令递归解包器（云剪贴板 / ￥home_rule￥ / Base64 / HTTP / JSON）
+/// 规则口令递归解包器（云剪贴板 / ￥home_rule￥ / Base64 / HTTP / JSON，支持多口令批量拆包）
 class RuleTextResolver {
   RuleTextResolver._();
 
@@ -12,18 +14,103 @@ class RuleTextResolver {
     String input, {
     int depth = 0,
   }) async {
+    final batch = await resolveBatchWithErrors(input, depth: depth);
+    if (batch.rules.isNotEmpty) return batch.rules;
+    if (batch.errors.isNotEmpty) {
+      throw Exception(batch.errors.first);
+    }
+    throw Exception('未能识别该口令或规则格式');
+  }
+
+  /// 批量容错解析：拆分多条口令并在有限并发内逐条解包，单条失败不阻断其余成功条目
+  static Future<({List<HikerRule> rules, List<String> errors})> resolveBatchWithErrors(
+    String input, {
+    int depth = 0,
+  }) async {
     if (depth > 6) {
-      throw Exception('口令递归解包层级超过限制');
+      return (rules: const <HikerRule>[], errors: const ['口令递归解包层级超过限制']);
     }
 
     String current = input.trim();
     if (current.startsWith('\uFEFF')) {
       current = current.substring(1).trim();
     }
+    if (current.isEmpty) {
+      return (rules: const <HikerRule>[], errors: const ['输入内容为空']);
+    }
 
-    final directRules = tryParseJsonToRules(current);
-    if (directRules != null && directRules.isNotEmpty) {
-      return directRules;
+    if (depth <= 1) {
+      final units = RuleCommandSplitter.splitCommandUnits(current);
+      if (units.length > 1) {
+        return _resolveUnitsBounded(units, depth: depth);
+      }
+    }
+
+    try {
+      final rules = await _resolveSingleUnit(current, depth: depth);
+      return (rules: rules, errors: const <String>[]);
+    } catch (e) {
+      return (rules: const <HikerRule>[], errors: <String>[_cleanErrorMessage(e)]);
+    }
+  }
+
+  static Future<({List<HikerRule> rules, List<String> errors})> _resolveUnitsBounded(
+    List<String> units, {
+    required int depth,
+  }) async {
+    final allRules = <HikerRule>[];
+    final allErrors = <String>[];
+    const batchSize = 4;
+
+    for (int i = 0; i < units.length; i += batchSize) {
+      final slice = units.sublist(i, (i + batchSize).clamp(0, units.length));
+      final results = await Future.wait(
+        slice.map((unit) async {
+          try {
+            final nested = await resolveBatchWithErrors(unit, depth: depth + 1);
+            return nested;
+          } catch (e) {
+            final preview = RuleCommandClassifier.extractSingleRuleTitlePreview(unit);
+            return (
+              rules: const <HikerRule>[],
+              errors: <String>['「$preview」${_cleanErrorMessage(e)}'],
+            );
+          }
+        }),
+      );
+      for (int j = 0; j < results.length; j++) {
+        final r = results[j];
+        allRules.addAll(r.rules);
+        if (r.errors.isNotEmpty) {
+          final preview = RuleCommandClassifier.extractSingleRuleTitlePreview(slice[j]);
+          for (final err in r.errors) {
+            allErrors.add(err.startsWith('「') ? err : '「$preview」$err');
+          }
+        }
+      }
+    }
+    return (rules: allRules, errors: allErrors);
+  }
+
+  static String _cleanErrorMessage(Object error) =>
+      error.toString().replaceFirst(RegExp(r'^Exception:\s*'), '').trim();
+
+  static Future<List<HikerRule>> _resolveSingleUnit(
+    String current, {
+    required int depth,
+  }) async {
+    if (depth > 6) {
+      throw Exception('口令递归解包层级超过限制');
+    }
+
+    final parsedJson = RuleCommandSplitter.tryParseJsonPayload(current);
+    if (parsedJson != null) {
+      final collected = <HikerRule>[...parsedJson.rules];
+      if (parsedJson.nestedCommands.isNotEmpty) {
+        final nested = await _resolveUnitsBounded(parsedJson.nestedCommands, depth: depth + 1);
+        collected.addAll(nested.rules);
+      }
+      if (collected.isNotEmpty) return collected;
     }
 
     final pasteMeMatch = RegExp(

@@ -7,17 +7,26 @@ import '../../../domain/models/rule.dart';
 import '../../database/app_database.dart';
 import '../../database/database_schema_migrator.dart';
 import '../../engine/sandbox/hiker_storage_bridge.dart';
+import '../../sync/webdav_restore_helper.dart';
 import '../rule_merge_strategy.dart';
 import 'hiker_archive_extract_utils.dart';
+import 'rule_group_recommender.dart';
 
 /// 海阔压缩包资源复制、嵌套解压、单事务批量落库与 require.json 映射辅助器
 class HikerArchiveBundleHelpers {
   HikerArchiveBundleHelpers._();
 
-  /// 单事务批量合并并持久化规则列表（替代逐条 fsync + 锁竞争）
-  static Future<List<HikerRule>> mergeAndPersistRules(List<HikerRule> incomingList) async {
+  /// 单事务批量合并并持久化规则列表（支持目标分组指定与算法智能推荐分组）
+  static Future<List<HikerRule>> mergeAndPersistRules(
+    List<HikerRule> incomingList, {
+    String? targetGroup,
+    bool useAutoGroupRecommendation = false,
+  }) async {
     if (incomingList.isEmpty) return const [];
     final mergedRules = <HikerRule>[];
+    final availableGroups = (targetGroup != null || useAutoGroupRecommendation)
+        ? await AppDatabase.instance.getAllRuleGroups()
+        : const <String>[];
 
     await AppDatabase.instance.runWithDb((db) async {
       if (DatabaseSchemaMigrator.cachedRuleColumns == null ||
@@ -34,10 +43,12 @@ class HikerArchiveBundleHelpers {
       await db.transaction((txn) async {
         final existingRows = await txn.query('hk_rules');
         final existingByTitle = <String, HikerRule>{};
+        final existingList = <HikerRule>[];
         for (final row in existingRows) {
           final existing = HikerRule.fromMap(row);
           if (existing.title.isNotEmpty) {
             existingByTitle[existing.title] = existing;
+            existingList.add(existing);
           }
         }
 
@@ -45,7 +56,21 @@ class HikerArchiveBundleHelpers {
         final now = DateTime.now().millisecondsSinceEpoch;
         for (final incoming in incomingList) {
           final existing = existingByTitle[incoming.title];
-          final merged = RuleMergeStrategy.merge(incoming: incoming, existing: existing);
+          final resolvedGroup = RuleGroupRecommender.resolveEffectiveGroupForImport(
+            incoming,
+            existing: existing,
+            targetGroup: targetGroup,
+            useAutoGroupRecommendation: useAutoGroupRecommendation,
+            availableGroups: availableGroups,
+            existingRules: existingList,
+          );
+          final baseMerged = RuleMergeStrategy.merge(
+            incoming: incoming.copyWith(group: resolvedGroup),
+            existing: existing,
+          );
+          final merged = (targetGroup != null && targetGroup.trim().isNotEmpty)
+              ? baseMerged.copyWith(group: targetGroup.trim())
+              : baseMerged;
           existingByTitle[merged.title] = merged;
           mergedRules.add(merged);
 
@@ -127,6 +152,42 @@ class HikerArchiveBundleHelpers {
     });
     AppDatabase.instance.onUserDataChanged?.call();
     return records.length;
+  }
+
+  /// 单事务批量合并规则订阅源（按 url/id 去重并保留本地已激活源）
+  static Future<int> batchImportRuleSources(List<Map<String, dynamic>> sources) async {
+    if (sources.isEmpty) return 0;
+    int imported = 0;
+    await AppDatabase.instance.runWithDb((db) async {
+      await db.transaction((txn) async {
+        final validCols = await WebDavRestoreHelper.getTableColumns(txn, 'hk_rule_sources');
+        final activeRows = await txn.query('hk_rule_sources', columns: ['id'], where: 'is_active = 1', limit: 1);
+        bool hasActive = activeRows.isNotEmpty;
+        for (final raw in sources) {
+          final clean = WebDavRestoreHelper.cleanRuleSourceItem(raw, validCols);
+          if (clean == null) continue;
+          final existing = await txn.query(
+            'hk_rule_sources',
+            columns: ['id', 'is_active'],
+            where: 'id = ? OR url = ?',
+            whereArgs: [clean['id'], clean['url']],
+            limit: 1,
+          );
+          if (existing.isNotEmpty) {
+            clean['id'] = existing.first['id'];
+            if (existing.first['is_active'] == 1) clean['is_active'] = 1;
+          } else if (hasActive) {
+            clean['is_active'] = 0;
+          } else if (clean['is_active'] == 1) {
+            hasActive = true;
+          }
+          await txn.insert('hk_rule_sources', clean, conflictAlgorithm: ConflictAlgorithm.replace);
+          imported++;
+        }
+      });
+    });
+    if (imported > 0) AppDatabase.instance.onUserDataChanged?.call();
+    return imported;
   }
 
   /// 单事务批量导入变量配置

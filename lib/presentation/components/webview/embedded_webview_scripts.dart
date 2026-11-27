@@ -23,41 +23,65 @@ class EmbeddedWebviewScripts {
           if (v === null || v === undefined) return '';
           return (typeof v === 'object') ? JSON.stringify(v) : String(v);
         };
-        var bridge = {
-          __initialized: true,
-          __v2: true,
-          writeFile: function(path, content) {
-            return call('hikerBridgeWriteFile', String(path || ''), stringify(content));
-          },
-          readFile: function(path) {
-            return call('hikerBridgeReadFile', String(path || '')) || '';
-          },
-          fileExist: function(path) {
-            return call('hikerBridgeFileExist', String(path || '')) || false;
-          },
-          deleteFile: function(path) {
-            return call('hikerBridgeDeleteFile', String(path || '')) || false;
-          },
-          toast: function(msg) { call('hikerBridgeToast', String(msg || '')); },
-          copy: function(text) { call('hikerBridgeCopy', String(text || '')); },
-          back: function(refresh) { call('hikerBridgeBack', refresh !== false); },
-          refreshPage: function() { call('hikerBridgeBack', true); },
-          refreshX5WebView: function(url) { call('hikerBridgeRefreshWebView', String(url || '')); },
-          putVar: function(k, v) { call('hikerBridgePutVar', String(k || ''), stringify(v)); },
-          putMyVar: function(k, v) { call('hikerBridgePutVar', String(k || ''), stringify(v)); },
-          getVar: function(k, def) {
-            return call('hikerBridgeGetVar', String(k || ''), String(def === undefined ? '' : def)) || (def || '');
-          },
-          getMyVar: function(k, def) {
-            return call('hikerBridgeGetVar', String(k || ''), String(def === undefined ? '' : def)) || (def || '');
-          },
-          clearVar: function(k) { call('hikerBridgeClearVar', String(k || '')); },
-          clearMyVar: function(k) { call('hikerBridgeClearVar', String(k || '')); },
-          openMedia: function(url) { call('hikerBridgeOpenMedia', String(url || '')); },
-          open: function(url) { call('hikerBridgeOpen', String(url || '')); },
-          evalPrivateJs: function(code) { return call('hikerBridgeEvalPrivateJs', String(code || '')); },
-          getCookie: function() { return document.cookie || ''; }
+        var mergeCookies = function(a, b) {
+          var map = {};
+          var order = [];
+          var ingest = function(raw) {
+            if (!raw) return;
+            var parts = String(raw).split(';');
+            for (var i = 0; i < parts.length; i++) {
+              var seg = parts[i].trim();
+              var eq = seg.indexOf('=');
+              if (eq > 0) {
+                var k = seg.substring(0, eq).trim();
+                var v = seg.substring(eq + 1).trim();
+                if (!Object.prototype.hasOwnProperty.call(map, k)) order.push(k);
+                map[k] = v;
+              }
+            }
+          };
+          ingest(a);
+          ingest(b);
+          return order.map(function(k) { return k + '=' + map[k]; }).join('; ');
         };
+        var bridge = window.fy_bridge_app || {};
+        bridge.__initialized = true;
+        bridge.__v2 = true;
+        bridge.writeFile = bridge.writeFile || function(path, content) {
+          return call('hikerBridgeWriteFile', String(path || ''), stringify(content));
+        };
+        bridge.readFile = bridge.readFile || function(path) {
+          return call('hikerBridgeReadFile', String(path || '')) || '';
+        };
+        bridge.fileExist = bridge.fileExist || function(path) {
+          return call('hikerBridgeFileExist', String(path || '')) || false;
+        };
+        bridge.deleteFile = bridge.deleteFile || function(path) {
+          return call('hikerBridgeDeleteFile', String(path || '')) || false;
+        };
+        bridge.toast = bridge.toast || function(msg) { call('hikerBridgeToast', String(msg || '')); };
+        bridge.copy = bridge.copy || function(text) { call('hikerBridgeCopy', String(text || '')); };
+        bridge.back = function(refresh) { call('hikerBridgeBack', refresh !== false); };
+        bridge.refreshPage = function() { call('hikerBridgeBack', true); };
+        bridge.refreshX5WebView = bridge.refreshX5WebView || function(url) { call('hikerBridgeRefreshWebView', String(url || '')); };
+        bridge.putVar = function(k, v) { call('hikerBridgePutVar', String(k || ''), stringify(v)); };
+        bridge.putMyVar = function(k, v) { call('hikerBridgePutVar', String(k || ''), stringify(v)); };
+        bridge.getVar = bridge.getVar || function(k, def) {
+          return call('hikerBridgeGetVar', String(k || ''), String(def === undefined ? '' : def)) || (def || '');
+        };
+        bridge.getMyVar = bridge.getMyVar || function(k, def) {
+          return call('hikerBridgeGetVar', String(k || ''), String(def === undefined ? '' : def)) || (def || '');
+        };
+        bridge.clearVar = bridge.clearVar || function(k) { call('hikerBridgeClearVar', String(k || '')); };
+        bridge.clearMyVar = bridge.clearMyVar || function(k) { call('hikerBridgeClearVar', String(k || '')); };
+        bridge.openMedia = bridge.openMedia || function(url) { call('hikerBridgeOpenMedia', String(url || '')); };
+        bridge.open = bridge.open || function(url) { call('hikerBridgeOpen', String(url || '')); };
+        bridge.evalPrivateJs = bridge.evalPrivateJs || function(code) { return call('hikerBridgeEvalPrivateJs', String(code || '')); };
+        bridge.parseLazyRule = bridge.parseLazyRule || function(ruleStr) {
+          call('hikerBridgeParseLazyRule', stringify(ruleStr));
+          return '';
+        };
+        bridge.getCookie = function() { return mergeCookies(window.__dcNativeCookie || '', document.cookie || ''); };
         window.hiker = bridge;
         window.fy_bridge_app = bridge;
         window.fba = bridge;

@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'package:path/path.dart' as p;
 import '../../../domain/models/rule.dart';
+import '../../sync/sync_storage_filter.dart';
 import 'hiker_archive_bundle_helpers.dart';
 import 'hiker_archive_extract_utils.dart';
 
@@ -48,6 +49,14 @@ class DeepCloudBackupBundleReader {
       }
     }
     final mergedRules = await HikerArchiveBundleHelpers.mergeAndPersistRules(parsedRules);
+
+    // 1.5 恢复规则订阅仓库
+    final rawRuleSources = decoded['ruleSources'] ?? decoded['rule_sources'];
+    if (rawRuleSources is List) {
+      await HikerArchiveBundleHelpers.batchImportRuleSources(
+        rawRuleSources.whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList(),
+      );
+    }
 
     // 2. 恢复播放足迹与断点
     final now = DateTime.now().millisecondsSinceEpoch;
@@ -105,7 +114,7 @@ class DeepCloudBackupBundleReader {
     if (decoded['prefs'] is Map) {
       for (final entry in (decoded['prefs'] as Map).entries) {
         final k = entry.key.toString().trim();
-        if (k.isEmpty || entry.value == null) continue;
+        if (k.isEmpty || entry.value == null || SyncStorageFilter.isLocalOnlyStorageKey(k)) continue;
         final normalizedKey = (k.contains('@') && !k.startsWith('my:'))
             ? 'my:${k.substring(0, k.indexOf('@'))}:${k.substring(k.indexOf('@') + 1)}'
             : k;

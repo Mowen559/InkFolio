@@ -30,6 +30,74 @@ class HomeShieldBanner extends StatelessWidget {
     return _shieldRegex.hasMatch(it.title);
   }
 
+  static final RegExp _httpUrlRegex = RegExp(r'''https?://[^\s"'`<>()\\,;]+''');
+
+  static bool _isDependencyOrScriptUrl(String url) {
+    final lower = url.toLowerCase();
+    return lower.endsWith('.js') ||
+        lower.contains('.js?') ||
+        lower.contains('gitcode.com') ||
+        lower.contains('github.com') ||
+        lower.contains('githubusercontent.com') ||
+        lower.contains('gitee.com') ||
+        lower.contains('ghproxy');
+  }
+
+  static String? _extractFirstHttpUrl(String? raw, {bool skipDependencies = true}) {
+    if (raw == null || raw.trim().isEmpty) return null;
+    final matches = _httpUrlRegex.allMatches(raw);
+    String? fallback;
+    for (final m in matches) {
+      final candidate = m.group(0)?.trim() ?? '';
+      if (candidate.isEmpty) continue;
+      fallback ??= candidate;
+      if (!skipDependencies || !_isDependencyOrScriptUrl(candidate)) {
+        return candidate;
+      }
+    }
+    return skipDependencies ? null : fallback;
+  }
+
+  /// 统一解析人机验证目标地址：优先使用显式 captchaUrl / 拦截 URL / 盾牌条目内嵌站点地址，最后再回退规则元数据
+  static String resolveCaptchaTargetUrl({
+    RuleItem? shieldItem,
+    HikerRule? rule,
+    String? detectedCaptchaUrl,
+  }) {
+    final explicit = shieldItem?.extra['captchaUrl']?.toString().trim() ?? '';
+    if (explicit.startsWith('http')) return explicit;
+
+    final detected = detectedCaptchaUrl?.trim() ?? '';
+    if (detected.startsWith('http')) return detected;
+
+    final itemUrl = shieldItem?.url?.trim() ?? '';
+    if (itemUrl.startsWith('http')) return itemUrl;
+
+    final embeddedInItem = _extractFirstHttpUrl(itemUrl);
+    if (embeddedInItem != null) return embeddedInItem;
+
+    if (rule != null) {
+      if (rule.url.trim().startsWith('http')) return rule.url.trim();
+      for (final field in [rule.classUrl, rule.findRule, rule.sourceJson]) {
+        final candidate = _extractFirstHttpUrl(field);
+        if (candidate != null) return candidate;
+      }
+      for (final field in [rule.classUrl, rule.findRule, rule.sourceJson]) {
+        final fallback = _extractFirstHttpUrl(field, skipDependencies: false);
+        if (fallback != null) return fallback;
+      }
+    }
+    return '';
+  }
+
+  /// 解析验证页首选 UA（优先取盾牌条目 extra.ua，其次规则自身 ua）
+  static String? resolveCaptchaUa({RuleItem? shieldItem, HikerRule? rule}) {
+    final extraUa = shieldItem?.extra['ua']?.toString().trim() ?? '';
+    if (extraUa.isNotEmpty) return extraUa;
+    final ruleUa = rule?.ua?.trim() ?? '';
+    return ruleUa.isNotEmpty ? ruleUa : null;
+  }
+
   /// 判断当前条目集合是否需要展示过盾横幅
   static bool shouldShow(List<RuleItem> items, {HikerRule? currentRule}) {
     if (items.isEmpty) return false;
@@ -111,23 +179,17 @@ class HomeShieldBanner extends StatelessWidget {
             onPressed: () {
               final rule = currentRule;
               if (rule == null) return;
-              String targetUrl = shieldItem.extra['captchaUrl']?.toString() ?? detectedCaptchaUrl ?? '';
-              if (targetUrl.isEmpty) {
-                if (rule.url.startsWith('http')) {
-                  targetUrl = rule.url;
-                } else {
-                  final reg = RegExp(r'https?://[^\s/$.?#].[^\s]*');
-                  final match = reg.firstMatch(rule.sourceJson ?? '') ??
-                      reg.firstMatch(rule.classUrl ?? '') ??
-                      reg.firstMatch(rule.findRule ?? '');
-                  if (match != null) targetUrl = match.group(0)!;
-                }
-              }
+              final targetUrl = resolveCaptchaTargetUrl(
+                shieldItem: shieldItem,
+                rule: rule,
+                detectedCaptchaUrl: detectedCaptchaUrl,
+              );
+              if (targetUrl.isEmpty) return;
               HikerBrowserService.instance.openCaptchaModal(
                 context,
                 url: targetUrl,
                 ruleTitle: rule.title,
-                ua: rule.ua,
+                ua: resolveCaptchaUa(shieldItem: shieldItem, rule: rule),
                 onVerified: onVerified,
               );
             },

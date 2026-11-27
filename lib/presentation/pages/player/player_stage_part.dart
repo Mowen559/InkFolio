@@ -143,7 +143,7 @@ extension _PlayerStagePart on _PlayerPageState {
     final session = _capturePipSession();
     DeviceProfile.playerFullscreenNotifier.value = false;
     if (!kIsWeb && (Platform.isAndroid || Platform.isIOS)) {
-      await SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+      if (mounted) SystemUiStyleHelper.restoreFromContext(context);
       if (mounted) await DeviceProfile.restoreDefaultOrientations(context);
     } else if (!kIsWeb && Platform.isWindows && _isFullscreen) {
       try {

@@ -67,14 +67,20 @@ class ActionRuleNavHelper {
         item.colType == ArticleColType.movie1VerticalPic ||
         item.colType == ArticleColType.movie1VerticalPicBlur;
 
+    final hasNoRecordFlag = cleanTargetUrl.contains('#noRecordHistory#') ||
+        cleanTargetUrl.contains('#noHistory#') ||
+        (item.url ?? '').contains('#noRecordHistory#');
+    final hasExplicitDetailPayload = item.extra['isDetail'] == true ||
+        item.extra['data'] != null ||
+        (item.extra['url'] != null && item.extra['url'].toString().trim().isNotEmpty);
     final looksLikeDetailUrl = cleanTargetUrl.contains('/qkwtv/') ||
         cleanTargetUrl.contains('/vod/') ||
         cleanTargetUrl.contains('/detail') ||
         cleanTargetUrl.contains('hiker://page/detail') ||
         cleanTargetUrl.contains('/show/') ||
         cleanTargetUrl.contains('/bangumi/') ||
-        item.extra['isDetail'] == true ||
-        inlineRule.trim().isNotEmpty;
+        hasExplicitDetailPayload ||
+        (inlineRule.trim().isNotEmpty && !hasNoRecordFlag);
 
     if (isMovieType || looksLikeDetailUrl) {
       if (onForwardDetail != null) {

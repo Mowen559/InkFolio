@@ -121,35 +121,10 @@ class _RuleAggregationManagerPageState extends State<RuleAggregationManagerPage>
                         },
                       )
                     : null,
-                isDense: true,
-                border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
               ),
             ),
           ),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-            child: Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: [
-                ActionChip(
-                  avatar: const Icon(Icons.bolt_rounded, size: 16),
-                  label: const Text('全部开启'),
-                  onPressed: _rules.isEmpty ? null : _applyBatchEnableAll,
-                ),
-                ActionChip(
-                  avatar: const Icon(Icons.movie_filter_rounded, size: 16),
-                  label: const Text('仅影视动漫开启'),
-                  onPressed: _rules.isEmpty ? null : _applyBatchVideoAnimeOnly,
-                ),
-                ActionChip(
-                  avatar: const Icon(Icons.layers_clear_rounded, size: 16),
-                  label: const Text('全部关闭'),
-                  onPressed: _rules.isEmpty ? null : _applyBatchDisableAll,
-                ),
-              ],
-            ),
-          ),
+          _buildBatchActionBar(theme),
           const Divider(height: 1),
           Expanded(
             child: _isLoading
@@ -162,9 +137,9 @@ class _RuleAggregationManagerPageState extends State<RuleAggregationManagerPage>
                         ),
                       )
                     : ListView.separated(
-                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
                         itemCount: filtered.length,
-                        separatorBuilder: (_, __) => const SizedBox(height: 6),
+                        separatorBuilder: (_, __) => const SizedBox(height: 8),
                         itemBuilder: (ctx, i) {
                           final r = filtered[i];
                           final enabled = AppSettings.instance.isAggregationEnabledForRule(r.title);
@@ -173,11 +148,13 @@ class _RuleAggregationManagerPageState extends State<RuleAggregationManagerPage>
                           final modeNote = overrideVal == null ? '跟随全局' : (overrideVal ? '已单独开启' : '已单独关闭');
                           return Card(
                             elevation: 0,
+                            margin: EdgeInsets.zero,
                             shape: RoundedRectangleBorder(
                               borderRadius: BorderRadius.circular(12),
                               side: BorderSide(color: theme.dividerColor.withAlpha(55)),
                             ),
                             child: SwitchListTile(
+                              contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 2),
                               title: Text(r.title, maxLines: 1, overflow: TextOverflow.ellipsis),
                               subtitle: Text('$groupText · $modeNote', style: theme.textTheme.bodySmall),
                               value: enabled,
@@ -188,6 +165,81 @@ class _RuleAggregationManagerPageState extends State<RuleAggregationManagerPage>
                       ),
           ),
         ],
+      ),
+    );
+  }
+
+  Widget _buildBatchActionBar(ThemeData theme) {
+    final disabled = _rules.isEmpty;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 2, 16, 10),
+      child: Row(
+        children: [
+          Expanded(
+            flex: 4,
+            child: _buildBatchButton(
+              theme: theme,
+              icon: Icons.bolt_rounded,
+              label: '全部开启',
+              onPressed: disabled ? null : _applyBatchEnableAll,
+            ),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            flex: 6,
+            child: _buildBatchButton(
+              theme: theme,
+              icon: Icons.movie_filter_rounded,
+              label: '仅影视动漫开启',
+              highlighted: true,
+              onPressed: disabled ? null : _applyBatchVideoAnimeOnly,
+            ),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            flex: 4,
+            child: _buildBatchButton(
+              theme: theme,
+              icon: Icons.layers_clear_rounded,
+              label: '全部关闭',
+              onPressed: disabled ? null : _applyBatchDisableAll,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildBatchButton({
+    required ThemeData theme,
+    required IconData icon,
+    required String label,
+    required VoidCallback? onPressed,
+    bool highlighted = false,
+  }) {
+    final primary = theme.colorScheme.primary;
+    return SizedBox(
+      height: 36,
+      child: OutlinedButton(
+        onPressed: onPressed,
+        style: OutlinedButton.styleFrom(
+          padding: const EdgeInsets.symmetric(horizontal: 6),
+          backgroundColor: highlighted ? primary.withAlpha(20) : null,
+          foregroundColor: highlighted ? primary : theme.colorScheme.onSurface,
+          side: BorderSide(color: highlighted ? primary.withAlpha(110) : theme.dividerColor.withAlpha(80)),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+        ),
+        child: FittedBox(
+          fit: BoxFit.scaleDown,
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(icon, size: 15, color: primary),
+              const SizedBox(width: 4),
+              Text(label, style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600)),
+            ],
+          ),
+        ),
       ),
     );
   }

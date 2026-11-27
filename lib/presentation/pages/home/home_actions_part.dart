@@ -4,9 +4,23 @@ part of '../home_page.dart';
 extension _HomeActionsPart on _HomePageState {
   Future<void> _refreshRulesList() async {
     try {
+      final pendingOpen = RuleImportService.changeNotifier.consumePendingOpenRule();
       final dbRules = await AppDatabase.instance.getAllRules();
       final activeId = await AppDatabase.instance.getActiveRuleId();
       if (!mounted) return;
+      if (pendingOpen != null) {
+        final matched = dbRules.firstWhere(
+          (r) => r.id == pendingOpen.id || r.title == pendingOpen.title,
+          orElse: () => pendingOpen,
+        );
+        _closeMinusOnePanel();
+        _mutateState(() {
+          _rules = dbRules;
+          if (_currentNavIndex != 0) _currentNavIndex = 0;
+        });
+        _switchRule(matched);
+        return;
+      }
       _mutateState(() {
         _rules = dbRules;
         if (activeId != null && _rules.any((r) => r.id == activeId)) {
@@ -16,7 +30,7 @@ extension _HomeActionsPart on _HomePageState {
             _initCategorySelection();
             _executeCurrentRule();
           }
-        } else if (_currentRule == null || !_rules.any((r) => r.id == _currentRule?.id)) {
+        } else if (_currentRule != null && !_rules.any((r) => r.id == _currentRule?.id)) {
           if (_rules.isNotEmpty) {
             _currentRule = _rules.first;
             _initCategorySelection();
@@ -25,6 +39,9 @@ extension _HomeActionsPart on _HomePageState {
             _currentRule = null;
             _pageStack.clear();
           }
+        } else if (_rules.isEmpty) {
+          _currentRule = null;
+          _pageStack.clear();
         }
       });
     } catch (e) {
@@ -109,23 +126,21 @@ extension _HomeActionsPart on _HomePageState {
   void _checkAndAutoPromptCaptcha(HikerRule targetRule, List<RuleItem> items, String? detectedCaptchaUrl) {
     if (_isCaptchaPrompting || !mounted) return;
 
-    String? captchaTargetUrl = detectedCaptchaUrl;
-    if (captchaTargetUrl == null || captchaTargetUrl.isEmpty) {
-      final shieldItem = items.firstWhere(
-        (it) =>
-            it.extra['isCaptchaShield'] == true ||
-            it.extra['captchaUrl'] != null ||
-            (RegExp(r'(?:点击过盾|人机验证|触发安全验证|5秒盾|过盾自愈)', caseSensitive: false).hasMatch(it.title) &&
-                it.url != null &&
-                it.url!.startsWith('http')),
-        orElse: () => RuleItem.empty(),
-      );
-      if (shieldItem.title.isNotEmpty) {
-        captchaTargetUrl = shieldItem.extra['captchaUrl']?.toString() ?? shieldItem.url;
-      }
-    }
+    final shieldItem = items.firstWhere(
+      (it) =>
+          it.extra['isCaptchaShield'] == true ||
+          it.extra['captchaUrl'] != null ||
+          RegExp(r'(?:点击过盾|人机验证|触发安全验证|5秒盾|过盾自愈)', caseSensitive: false).hasMatch(it.title),
+      orElse: () => RuleItem.empty(),
+    );
+    final hasShieldItem = shieldItem.title.isNotEmpty;
+    final captchaTargetUrl = HomeShieldBanner.resolveCaptchaTargetUrl(
+      shieldItem: hasShieldItem ? shieldItem : null,
+      rule: hasShieldItem ? targetRule : null,
+      detectedCaptchaUrl: detectedCaptchaUrl,
+    );
 
-    if (captchaTargetUrl == null || captchaTargetUrl.isEmpty) return;
+    if (captchaTargetUrl.isEmpty) return;
 
     final uri = Uri.tryParse(captchaTargetUrl);
     final host = uri?.host.toLowerCase() ?? '';
@@ -146,10 +161,13 @@ extension _HomeActionsPart on _HomePageState {
       try {
         await HikerBrowserService.instance.openCaptchaModal(
           context,
-          url: captchaTargetUrl!,
+          url: captchaTargetUrl,
           title: '源站安全人机验证',
           ruleTitle: targetRule.title,
-          ua: targetRule.ua,
+          ua: HomeShieldBanner.resolveCaptchaUa(
+            shieldItem: hasShieldItem ? shieldItem : null,
+            rule: targetRule,
+          ),
           onVerified: () {
             if (mounted) _refreshCurrentFrame();
           },

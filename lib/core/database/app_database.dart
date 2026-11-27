@@ -40,6 +40,9 @@ class AppDatabase {
   late final CacheAndSourceDao _cacheAndSourceDao = CacheAndSourceDao(
     () => database,
     isMisuseException: isMisuseException,
+    getDeviceId: getDeviceId,
+    recordTombstone: recordTombstone,
+    onUserDataChanged: () => onUserDataChanged?.call(),
   );
 
   late final DownloadAndSearchDao _downloadAndSearchDao = DownloadAndSearchDao(() => database);

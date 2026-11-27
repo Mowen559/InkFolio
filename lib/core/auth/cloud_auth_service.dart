@@ -1,15 +1,14 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:math' as math;
 import 'package:dio/dio.dart';
 import 'package:encrypt/encrypt.dart' as enc;
-import 'package:crypto/crypto.dart' as crypto;
 import 'package:flutter/foundation.dart';
-import 'package:flutter/services.dart';
 import '../database/app_database.dart';
 import '../sync/sync_manager.dart';
 import '../sync/sync_models.dart';
+import 'cloud_auth_token_helper.dart';
+import 'device_hardware_id.dart';
 import 'device_proof_signer.dart';
 
 /// 云端图形验证码载荷
@@ -32,7 +31,7 @@ class CloudAuthService extends ChangeNotifier {
   factory CloudAuthService() => instance;
   CloudAuthService._internal();
 
-  final Dio _dio = Dio(
+  Dio _dio = Dio(
     BaseOptions(
       connectTimeout: const Duration(seconds: 8),
       receiveTimeout: const Duration(seconds: 12),
@@ -41,6 +40,9 @@ class CloudAuthService extends ChangeNotifier {
       },
     ),
   );
+
+  @visibleForTesting
+  set dioForTesting(Dio dio) => _dio = dio;
 
   static const String defaultCloudServerUrl = 'http://192.144.145.23:8080';
   String _serverBaseUrl = defaultCloudServerUrl;
@@ -51,6 +53,7 @@ class CloudAuthService extends ChangeNotifier {
   String? _lastError;
   String? _lastWebDavSyncStatus;
   bool _isLoggedIn = false;
+  Completer<bool>? _refreshCompleter;
 
   bool get isLoggedIn => _isLoggedIn;
   String? get token => _token;
@@ -61,7 +64,7 @@ class CloudAuthService extends ChangeNotifier {
   String? get lastWebDavSyncStatus => _lastWebDavSyncStatus;
   String get serverBaseUrl => _serverBaseUrl;
 
-  /// 初始化本地持久化会话
+  /// 初始化本地持久化会话（并在令牌即将过期时静默刷新）
   Future<void> init() async {
     // 强制收敛锁定官方统一控制面节点，禁止移动端自定义节点漂移
     _serverBaseUrl = defaultCloudServerUrl;
@@ -73,16 +76,56 @@ class CloudAuthService extends ChangeNotifier {
     if (savedToken != null && savedToken.isNotEmpty) {
       _token = savedToken;
       _refreshToken = (savedRefresh != null && savedRefresh.isNotEmpty) ? savedRefresh : null;
+      _username = '用户';
+      _isLoggedIn = true;
       if (savedUserInfo != null && savedUserInfo.isNotEmpty) {
         try {
           final userMap = jsonDecode(savedUserInfo) as Map<String, dynamic>;
           _userId = userMap['id']?.toString() ?? userMap['userId']?.toString();
           _username = userMap['username']?.toString() ?? '用户';
-          _isLoggedIn = true;
         } catch (_) {}
+      }
+      if (_refreshToken != null && CloudAuthTokenHelper.isJwtExpiredOrExpiringSoon(savedToken)) {
+        await refreshAccessToken();
       }
     }
     notifyListeners();
+  }
+
+  /// 并发合并刷新过期 Access Token（网络异常保留既有凭据，不误清登录态）
+  Future<bool> refreshAccessToken() async {
+    final currentRefresh = _refreshToken;
+    if (currentRefresh == null || currentRefresh.isEmpty) return false;
+    if (_refreshCompleter != null) return _refreshCompleter!.future;
+
+    final completer = Completer<bool>();
+    _refreshCompleter = completer;
+    try {
+      final res = await CloudAuthTokenHelper.refreshTokens(
+        dio: _dio,
+        serverBaseUrl: _serverBaseUrl,
+        refreshToken: currentRefresh,
+        currentAccessToken: _token,
+      );
+      if (res.accessToken.isNotEmpty) {
+        _token = res.accessToken;
+        _refreshToken = res.refreshToken.isNotEmpty ? res.refreshToken : currentRefresh;
+        _isLoggedIn = true;
+        await AppDatabase.instance.putVar('cloud_token', _token!);
+        await AppDatabase.instance.putVar('cloud_refresh_token', _refreshToken!);
+        notifyListeners();
+        completer.complete(true);
+        return true;
+      }
+      completer.complete(false);
+      return false;
+    } catch (e) {
+      debugPrint('[CloudAuthService] 自动刷新令牌跳过: $e');
+      completer.complete(false);
+      return false;
+    } finally {
+      _refreshCompleter = null;
+    }
   }
 
   /// 设置云端服务器基地址 (移动端已强制锁定官方节点，禁止自定义篡改)
@@ -149,86 +192,9 @@ class CloudAuthService extends ChangeNotifier {
     }
   }
 
-  /// 获取物理或操作系统层面的稳定持久硬件指纹
-  Future<String> _getPersistentHardwareId() async {
-    final cached = await AppDatabase.instance.getVar('cloud_device_hardware_id');
-    if (cached != null && cached.isNotEmpty) {
-      return cached;
-    }
-
-    String rawId = '';
-    try {
-      if (!kIsWeb) {
-        if (Platform.isWindows) {
-          final result = Process.runSync(
-            'reg',
-            ['query', r'HKLM\SOFTWARE\Microsoft\Cryptography', '/v', 'MachineGuid'],
-            runInShell: true,
-          );
-          if (result.exitCode == 0) {
-            final output = result.stdout.toString();
-            final match = RegExp(r'MachineGuid\s+REG_SZ\s+([^\r\n]+)', caseSensitive: false).firstMatch(output);
-            if (match != null && match.group(1) != null) {
-              rawId = 'win-${match.group(1)!.trim()}';
-            }
-          }
-        } else if (Platform.isMacOS) {
-          final result = Process.runSync('ioreg', ['-rd1', '-c', 'IOPlatformExpertDevice']);
-          if (result.exitCode == 0) {
-            final match = RegExp(r'"IOPlatformUUID"\s*=\s*"([^"]+)"').firstMatch(result.stdout.toString());
-            if (match != null && match.group(1) != null) {
-              rawId = 'mac-${match.group(1)!.trim()}';
-            }
-          }
-        } else if (Platform.isLinux) {
-          for (final path in ['/etc/machine-id', '/var/lib/dbus/machine-id']) {
-            final file = File(path);
-            if (file.existsSync()) {
-              final content = file.readAsStringSync().trim();
-              if (content.isNotEmpty) {
-                rawId = 'linux-$content';
-                break;
-              }
-            }
-          }
-        } else if (Platform.isAndroid) {
-          const deviceChannel = MethodChannel('deepcloud/device');
-          try {
-            final hw = await deviceChannel.invokeMethod<String>('getHardwareId');
-            if (hw != null && hw.isNotEmpty) {
-              rawId = 'android-$hw';
-            }
-          } catch (e) {
-            debugPrint('[CloudAuthService] 读取 Android 硬件标识失败: $e');
-          }
-        }
-      }
-    } catch (e) {
-      debugPrint('[CloudAuthService] 获取硬件指纹异常: $e');
-    }
-
-    String finalId;
-    if (rawId.isNotEmpty) {
-      final digest = crypto.sha256.convert(utf8.encode(rawId)).toString();
-      finalId = 'dc-hw-${digest.substring(0, 32)}';
-    } else {
-      var fallbackId = await AppDatabase.instance.getVar('cloud_device_id');
-      if (fallbackId == null || fallbackId.isEmpty) {
-        final rng = math.Random.secure();
-        final suffix = List.generate(16, (_) => rng.nextInt(16).toRadixString(16)).join();
-        fallbackId = 'dc-${DateTime.now().millisecondsSinceEpoch}-$suffix';
-        await AppDatabase.instance.putVar('cloud_device_id', fallbackId);
-      }
-      finalId = fallbackId;
-    }
-
-    await AppDatabase.instance.putVar('cloud_device_hardware_id', finalId);
-    return finalId;
-  }
-
   /// 生成与后端 `DeviceTypeResolver` / `DeviceProofVerifier` 匹配的客户端标识与设备上下文
   Future<({String clientHeader, Map<String, dynamic> device})> _resolveDeviceContext() async {
-    final deviceId = await _getPersistentHardwareId();
+    final deviceId = await DeviceHardwareIdResolver.resolvePersistentHardwareId();
     final publicKeyBase64 = await DeviceProofSigner.instance.getPublicKeyBase64();
 
     final isDesktop = !kIsWeb && (Platform.isWindows || Platform.isMacOS || Platform.isLinux);
@@ -247,8 +213,14 @@ class CloudAuthService extends ChangeNotifier {
     );
   }
 
-  /// 生成携带 Authorization + DPoP 设备证明签名的认证请求头
+  /// 生成携带 Authorization + DPoP 设备证明签名的认证请求头（令牌临期时先尝试续期）
   Future<Map<String, String>> buildAuthorizedHeaders(String method, String path) async {
+    if (_token != null &&
+        _token!.isNotEmpty &&
+        _refreshToken != null &&
+        CloudAuthTokenHelper.isJwtExpiredOrExpiringSoon(_token!)) {
+      await refreshAccessToken();
+    }
     final currentToken = _token;
     if (currentToken == null || currentToken.isEmpty) {
       return const {};
@@ -421,11 +393,18 @@ class CloudAuthService extends ChangeNotifier {
 
     const path = '/api/v1/media/sync/webdav';
     try {
-      final headers = await buildAuthorizedHeaders('GET', path);
-      final response = await _dio.get(
+      var headers = await buildAuthorizedHeaders('GET', path);
+      var response = await _dio.get(
         '$_serverBaseUrl$path',
-        options: Options(headers: headers),
+        options: Options(headers: headers, validateStatus: (_) => true),
       );
+      if (response.statusCode == 401 && await refreshAccessToken()) {
+        headers = await buildAuthorizedHeaders('GET', path);
+        response = await _dio.get(
+          '$_serverBaseUrl$path',
+          options: Options(headers: headers, validateStatus: (_) => true),
+        );
+      }
 
       if (response.data is Map &&
           (response.data['code'] == 200 || response.data['code'] == '200')) {
