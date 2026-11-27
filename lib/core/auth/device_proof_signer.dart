@@ -1,6 +1,5 @@
 import 'dart:convert';
 import 'dart:math' as math;
-import 'dart:typed_data';
 import 'package:flutter/foundation.dart';
 import 'package:pointycastle/export.dart';
 import '../database/app_database.dart';
@@ -105,7 +104,6 @@ class DeviceProofSigner {
   }
 
   /// 从 JWT 提取绑定声明（刷新接口用 sid，其余接口用 jti）
-  @visibleForTesting
   static String? extractTokenBinding(String accessToken, String path) {
     final parts = accessToken.split('.');
     if (parts.length < 2) return null;

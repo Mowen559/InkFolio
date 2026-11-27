@@ -4,6 +4,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
+import 'package:deepcloud_mobile/core/auth/cloud_auth_service.dart';
 import 'package:deepcloud_mobile/core/auth/cloud_auth_token_helper.dart';
 import 'package:deepcloud_mobile/core/database/app_database.dart';
 import 'package:deepcloud_mobile/core/database/database_schema_migrator.dart';
@@ -246,6 +247,136 @@ void main() {
       expect(result.accessToken, freshJwt);
       expect(result.refreshToken, 'refresh_v2');
       expect(result.authRejected, isFalse);
+    });
+
+    test('Flutter 桌面端独立客户端标识为 flutter-desktop / FLUTTER_PC，不与 Electron PC 互踢', () async {
+      final db = await openIsolatedDb();
+      addTearDown(() async {
+        AppDatabase.instance.setDatabaseForTesting(null);
+        await db.close();
+      });
+
+      final ctx = await CloudAuthService.instance.resolveDeviceContextForTesting();
+      final isDesktop = Platform.isWindows || Platform.isMacOS || Platform.isLinux;
+      if (isDesktop) {
+        expect(ctx.clientHeader, 'flutter-desktop');
+        expect(ctx.device['type'], 'FLUTTER_PC');
+        expect(ctx.device['name'].toString(), startsWith('DeepCloud Flutter'));
+      } else {
+        expect(ctx.clientHeader, 'native-phone');
+        expect(ctx.device['type'], 'PHONE');
+      }
+    });
+
+    test('pushWebDavConfigToCloud 遇到 401 时自动刷新令牌并重试一次', () async {
+      final db = await openIsolatedDb();
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() async {
+        CloudAuthService.instance.dioForTesting = Dio();
+        await server.close(force: true);
+        AppDatabase.instance.setDatabaseForTesting(null);
+        await db.close();
+      });
+
+      final nowSec = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+      final oldJwt = _makeJwt(expEpochSeconds: nowSec + 1800, sid: 'sid-a');
+      final newJwt = _makeJwt(expEpochSeconds: nowSec + 3600, sid: 'sid-a');
+      await AppDatabase.instance.putVar('cloud_token', oldJwt);
+      await AppDatabase.instance.putVar('cloud_refresh_token', 'rt-1');
+      await AppDatabase.instance.putVar('cloud_user_info', '{"id":"1","username":"alice"}');
+
+      final auth = CloudAuthService.instance;
+      await auth.init();
+
+      final serverUrl = 'http://127.0.0.1:${server.port}';
+      int pushAttempts = 0;
+      int refreshAttempts = 0;
+      String? refreshClientHeader;
+      server.listen((req) async {
+        req.response.headers.contentType = ContentType.json;
+        if (req.uri.path == '/api/v1/media/sync/webdav' && req.method == 'POST') {
+          pushAttempts++;
+          final authHdr = req.headers.value('authorization') ?? '';
+          if (authHdr.contains(oldJwt)) {
+            req.response.statusCode = HttpStatus.unauthorized;
+            req.response.write(jsonEncode({'code': 401, 'message': '登录会话已过期'}));
+          } else {
+            req.response.statusCode = HttpStatus.ok;
+            req.response.write(jsonEncode({'code': 200, 'data': true}));
+          }
+        } else if (req.uri.path == '/api/v1/auth/refresh') {
+          refreshAttempts++;
+          refreshClientHeader = req.headers.value('x-deepcloud-client');
+          req.response.statusCode = HttpStatus.ok;
+          req.response.write(jsonEncode({
+            'code': 200,
+            'data': {'accessToken': newJwt, 'refreshToken': 'rt-2'},
+          }));
+        } else {
+          req.response.statusCode = HttpStatus.notFound;
+        }
+        await req.response.close();
+      });
+
+      // Use custom Dio pointing loopback to mock server without mutating serverBaseUrl constant
+      final loopDio = Dio()
+        ..interceptors.add(InterceptorsWrapper(onRequest: (options, handler) {
+          options.path = options.path.replaceFirst(CloudAuthService.defaultCloudServerUrl, serverUrl);
+          handler.next(options);
+        }));
+      auth.dioForTesting = loopDio;
+
+      final ok = await auth.pushWebDavConfigToCloud(const WebDavConfig(url: 'https://dav.example/user'));
+      expect(ok, isTrue);
+      expect(pushAttempts, 2);
+      expect(refreshAttempts, 1);
+      expect(refreshClientHeader, auth.currentClientHeader);
+      expect(await AppDatabase.instance.getVar('cloud_token'), newJwt);
+      expect(await AppDatabase.instance.getVar('cloud_refresh_token'), 'rt-2');
+    });
+
+    test('refreshAccessToken 被服务端拒绝(401)时自动清理失效登录态并保留 WebDAV 配置', () async {
+      final db = await openIsolatedDb();
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() async {
+        CloudAuthService.instance.dioForTesting = Dio();
+        await server.close(force: true);
+        AppDatabase.instance.setDatabaseForTesting(null);
+        await db.close();
+      });
+
+      final nowSec = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+      final staleJwt = _makeJwt(expEpochSeconds: nowSec - 120, sid: 'sid-dead');
+      await AppDatabase.instance.putVar('cloud_token', staleJwt);
+      await AppDatabase.instance.putVar('cloud_refresh_token', 'rt-dead');
+      await AppDatabase.instance.putVar('cloud_user_info', '{"id":"1","username":"alice"}');
+      await AppDatabase.instance.putVar('sys_webdav_config', '{"url":"https://dav.example/keep"}');
+
+      server.listen((req) async {
+        req.response.statusCode = HttpStatus.unauthorized;
+        req.response.headers.contentType = ContentType.json;
+        req.response.write(jsonEncode({'code': 401, 'message': 'Refresh Token 已失效，请重新登录'}));
+        await req.response.close();
+      });
+
+      final serverUrl = 'http://127.0.0.1:${server.port}';
+      final loopDio = Dio()
+        ..interceptors.add(InterceptorsWrapper(onRequest: (options, handler) {
+          options.path = options.path.replaceFirst(CloudAuthService.defaultCloudServerUrl, serverUrl);
+          handler.next(options);
+        }));
+      final auth = CloudAuthService.instance;
+      auth.dioForTesting = loopDio;
+
+      await auth.init();
+
+      expect(auth.isLoggedIn, isFalse);
+      expect(auth.token, isNull);
+      expect(auth.refreshToken, isNull);
+      expect(auth.lastError, contains('失效'));
+      expect(await AppDatabase.instance.getVar('cloud_token'), '');
+      expect(await AppDatabase.instance.getVar('cloud_refresh_token'), '');
+      expect(await AppDatabase.instance.getVar('sys_webdav_config'), '{"url":"https://dav.example/keep"}');
     });
   });
 }

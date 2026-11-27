@@ -1,4 +1,7 @@
+import 'dart:convert';
+import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:deepcloud_mobile/core/auth/cloud_auth_email_helper.dart';
 import 'package:deepcloud_mobile/core/auth/cloud_auth_service.dart';
 
 void main() {
@@ -44,5 +47,39 @@ void main() {
         throwsA(anything), // 格式不完整会抛出异常，证明经过了真正的 RSA 解析层
       );
     });
+
+    test('邮箱认证辅助请求发送正确契约路径与载荷', () async {
+      final calls = <Map<String, dynamic>>[];
+      final dio = Dio()
+        ..httpClientAdapter = _FakeAdapter((options) {
+          calls.add({'path': options.path, 'data': options.data});
+          return ResponseBody.fromString(
+            jsonEncode({'code': '200', 'data': {'accessToken': 'tok', 'refreshToken': 'ref'}}),
+            200,
+            headers: {Headers.contentTypeHeader: [Headers.jsonContentType]},
+          );
+        });
+
+      await CloudAuthEmailHelper.sendEmailCode(
+        dio: dio, serverBaseUrl: 'http://localhost:8080', email: 'a@b.com', purpose: 'reset_password');
+      await CloudAuthEmailHelper.resetPasswordByEmail(
+        dio: dio, serverBaseUrl: 'http://localhost:8080', email: 'a@b.com', code: '123456', encryptedPassword: 'enc');
+
+      expect(calls[0]['path'], 'http://localhost:8080/api/v1/auth/email/code');
+      expect(calls[0]['data'], {'email': 'a@b.com', 'purpose': 'reset_password'});
+      expect(calls[1]['path'], 'http://localhost:8080/api/v1/auth/password/reset');
+      expect(calls[1]['data'], {'email': 'a@b.com', 'code': '123456', 'newPassword': 'enc'});
+    });
   });
+}
+
+class _FakeAdapter implements HttpClientAdapter {
+  final ResponseBody Function(RequestOptions) handler;
+  _FakeAdapter(this.handler);
+  @override
+  void close({bool force = false}) {}
+  @override
+  Future<ResponseBody> fetch(RequestOptions options, Stream<List<int>>? requestStream, Future<void>? cancelFuture) async {
+    return handler(options);
+  }
 }

@@ -1,10 +1,60 @@
 import 'dart:convert';
+import 'dart:io';
 import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart';
+import 'device_hardware_id.dart';
 import 'device_proof_signer.dart';
 
 /// 云端 JWT 过期探测与 `/api/v1/auth/refresh` 续期辅助器
 class CloudAuthTokenHelper {
   CloudAuthTokenHelper._();
+
+  static String resolveClientHeader() {
+    final isDesktop = !kIsWeb && (Platform.isWindows || Platform.isMacOS || Platform.isLinux);
+    return isDesktop ? 'flutter-desktop' : 'native-phone';
+  }
+
+  static Future<({String clientHeader, Map<String, dynamic> device})> resolveDeviceContext() async {
+    final deviceId = await DeviceHardwareIdResolver.resolvePersistentHardwareId();
+    final publicKeyBase64 = await DeviceProofSigner.instance.getPublicKeyBase64();
+    final isDesktop = !kIsWeb && (Platform.isWindows || Platform.isMacOS || Platform.isLinux);
+    final osLabel = Platform.isMacOS ? 'macOS' : (Platform.isLinux ? 'Linux' : 'Windows');
+    return (
+      clientHeader: resolveClientHeader(),
+      device: {
+        'type': isDesktop ? 'FLUTTER_PC' : 'PHONE',
+        'fingerprint': deviceId,
+        'publicKey': publicKeyBase64,
+        'name': isDesktop ? 'DeepCloud Flutter ($osLabel)' : 'DeepCloud Flutter Mobile',
+      },
+    );
+  }
+
+  static Future<({bool enabled, String? captchaId, Uint8List? imageBytes})> fetchCaptchaRaw({
+    required Dio dio,
+    required String serverBaseUrl,
+  }) async {
+    try {
+      final resp = await dio.get('$serverBaseUrl/api/v1/auth/captcha');
+      final raw = resp.data;
+      final Map<String, dynamic> payload = (raw is Map && raw['data'] is Map)
+          ? Map<String, dynamic>.from(raw['data'] as Map)
+          : (raw is Map ? Map<String, dynamic>.from(raw) : <String, dynamic>{});
+      if (payload['enabled'] != true) {
+        return (enabled: false, captchaId: null, imageBytes: null);
+      }
+      final imgStr = payload['captchaImg']?.toString() ?? '';
+      Uint8List? bytes;
+      if (imgStr.isNotEmpty) {
+        final b64 = imgStr.contains(',') ? imgStr.split(',').last : imgStr;
+        bytes = base64Decode(b64);
+      }
+      return (enabled: true, captchaId: payload['captchaId']?.toString(), imageBytes: bytes);
+    } catch (e) {
+      debugPrint('[CloudAuthService] 获取验证码跳过: $e');
+      return (enabled: false, captchaId: null, imageBytes: null);
+    }
+  }
 
   /// 解析 JWT `exp` 声明，判断是否已过期或即将过期
   static bool isJwtExpiredOrExpiringSoon(
@@ -29,22 +79,42 @@ class CloudAuthTokenHelper {
     }
   }
 
+  /// 判断响应是否属于需要触发令牌刷新的 401 鉴权失败
+  static bool isAuthFailureResponse(int? statusCode, dynamic body) {
+    if (statusCode == 401) return true;
+    if (body is Map) {
+      final code = body['code'];
+      return code == 401 || code == '401';
+    }
+    return false;
+  }
+
   /// 调用 `/api/v1/auth/refresh` 换取新的 Access/Refresh Token 对
-  static Future<({String accessToken, String refreshToken, bool authRejected})> refreshTokens({
+  static Future<({
+    String accessToken,
+    String refreshToken,
+    bool authRejected,
+    String? errorMessage,
+  })> refreshTokens({
     required Dio dio,
     required String serverBaseUrl,
     required String refreshToken,
     String? currentAccessToken,
+    String? clientHeader,
   }) async {
     const path = '/api/v1/auth/refresh';
-    final bindingToken = (currentAccessToken != null && currentAccessToken.isNotEmpty)
-        ? currentAccessToken
-        : refreshToken;
+    final hasValidSid = currentAccessToken != null &&
+        currentAccessToken.isNotEmpty &&
+        (DeviceProofSigner.extractTokenBinding(currentAccessToken, path) ?? '').isNotEmpty;
+    final bindingToken = hasValidSid ? currentAccessToken : refreshToken;
     final headers = await DeviceProofSigner.instance.buildAuthHeaders(
       method: 'POST',
       path: path,
       accessToken: bindingToken,
     );
+    if (clientHeader != null && clientHeader.isNotEmpty) {
+      headers['X-DeepCloud-Client'] = clientHeader;
+    }
     final response = await dio.post(
       '$serverBaseUrl$path',
       data: {'refreshToken': refreshToken},
@@ -55,23 +125,66 @@ class CloudAuthTokenHelper {
     );
     final status = response.statusCode ?? 0;
     final body = response.data;
+    final errMsg = body is Map
+        ? (body['message'] ?? body['msg'] ?? body['error'])?.toString().trim()
+        : null;
     if (status == 401 || status == 403) {
-      return (accessToken: '', refreshToken: '', authRejected: true);
+      return (accessToken: '', refreshToken: '', authRejected: true, errorMessage: errMsg);
     }
     if (status >= 200 && status < 300 && body is Map) {
       final code = body['code'];
       final okCode = code == null || code == 200 || code == '200';
       if (!okCode) {
         final rejected = code == 401 || code == '401';
-        return (accessToken: '', refreshToken: '', authRejected: rejected);
+        return (accessToken: '', refreshToken: '', authRejected: rejected, errorMessage: errMsg);
       }
       final data = body['data'] is Map ? Map<String, dynamic>.from(body['data'] as Map) : Map<String, dynamic>.from(body);
       final newAccess = data['accessToken']?.toString() ?? data['token']?.toString() ?? '';
       final newRefresh = data['refreshToken']?.toString() ?? refreshToken;
       if (newAccess.isNotEmpty) {
-        return (accessToken: newAccess, refreshToken: newRefresh, authRejected: false);
+        return (accessToken: newAccess, refreshToken: newRefresh, authRejected: false, errorMessage: null);
       }
     }
-    return (accessToken: '', refreshToken: '', authRejected: false);
+    return (accessToken: '', refreshToken: '', authRejected: false, errorMessage: errMsg);
+  }
+
+  /// 统一带 401 刷新重放的授权请求执行器
+  static Future<Response<dynamic>?> executeAuthorizedRequest({
+    required Dio dio,
+    required String serverBaseUrl,
+    required String method,
+    required String path,
+    dynamic data,
+    required bool Function() hasToken,
+    required Future<Map<String, String>> Function(String method, String path) buildHeaders,
+    required Future<bool> Function() refreshAccessToken,
+  }) async {
+    if (!hasToken()) return null;
+    var headers = await buildHeaders(method, path);
+    if (headers.isEmpty) return null;
+
+    var response = await dio.request(
+      '$serverBaseUrl$path',
+      data: data,
+      options: Options(
+        method: method,
+        headers: headers,
+        validateStatus: (_) => true,
+      ),
+    );
+    if (isAuthFailureResponse(response.statusCode, response.data) && await refreshAccessToken()) {
+      headers = await buildHeaders(method, path);
+      if (headers.isEmpty) return response;
+      response = await dio.request(
+        '$serverBaseUrl$path',
+        data: data,
+        options: Options(
+          method: method,
+          headers: headers,
+          validateStatus: (_) => true,
+        ),
+      );
+    }
+    return response;
   }
 }

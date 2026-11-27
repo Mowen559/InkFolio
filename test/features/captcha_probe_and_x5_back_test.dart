@@ -48,6 +48,11 @@ console.log(JSON.stringify({
     title: '403 Forbidden',
     bodyText: '403 Forbidden nginx/1.24.0',
   }),
+  cfTurnstileZh: runCase({
+    title: '请稍候…',
+    bodyText: 'www.wogg.net\n正在验证您是否是真人。这可能需要几秒钟时间。\n由 Cloudflare 提供的性能和安全服务',
+    selectors: ['.cf-turnstile'],
+  }),
 }));
 ''';
 
@@ -198,6 +203,49 @@ void main() {
       expect(json['realPage']['passed'], isTrue);
       expect(json['blocked403']['isError'], isTrue);
       expect(json['blocked403']['errorType'], '403');
+      expect(json['cfTurnstileZh']['isShield'], isTrue);
+      expect(json['cfTurnstileZh']['isError'], isFalse);
+      expect(json['cfTurnstileZh']['passed'], isFalse);
+    });
+
+    test('HTTP 403 携带 Cloudflare 盾特征时绝不锁死源站受阻，真 403 在加载稳定后才拦截', () {
+      final turnstile403 = CaptchaProbeScripts.evaluateClearanceVerdict(
+        domState: {
+          'passed': false,
+          'isShield': true,
+          'running': true,
+          'readyState': 'complete',
+          'isError': false,
+          'errorType': '',
+        },
+        cookieNames: {'__cf_bm'},
+        initialCookieNames: const {},
+        currentUrl: 'https://www.wogg.net/',
+        pageTitle: '请稍候…',
+        elapsedSinceLoadMs: 3200,
+        currentBlockedError: '403',
+      );
+      expect(turnstile403.passed, isFalse);
+      expect(turnstile403.blockedError, isNull);
+
+      final genuine403 = CaptchaProbeScripts.evaluateClearanceVerdict(
+        domState: {
+          'passed': false,
+          'isShield': false,
+          'running': false,
+          'readyState': 'complete',
+          'isError': true,
+          'errorType': '403',
+        },
+        cookieNames: const {},
+        initialCookieNames: const {},
+        currentUrl: 'https://www.example.test/',
+        pageTitle: '403 Forbidden',
+        elapsedSinceLoadMs: 1200,
+        currentBlockedError: '403',
+      );
+      expect(genuine403.passed, isFalse);
+      expect(genuine403.blockedError, '403');
     });
   });
 

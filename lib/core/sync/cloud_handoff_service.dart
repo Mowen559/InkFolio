@@ -136,11 +136,11 @@ class CloudHandoffService extends ChangeNotifier {
     if (auth.isLoggedIn && auth.token != null) {
       try {
         const path = '/api/v1/media/sync/handoff';
-        final headers = await auth.buildAuthorizedHeaders('POST', path);
-        await _dio.post(
-          '${auth.serverBaseUrl}$path',
+        await auth.executeAuthorizedRequest(
+          'POST',
+          path,
           data: pointer.toJson(),
-          options: Options(headers: headers),
+          client: _dio,
         );
       } catch (e) {
         // 静默容错，不阻断播放器
@@ -157,13 +157,13 @@ class CloudHandoffService extends ChangeNotifier {
     try {
       if (auth.isLoggedIn && auth.token != null) {
         const path = '/api/v1/media/sync/handoff';
-        final headers = await auth.buildAuthorizedHeaders('GET', path);
-        final response = await _dio.get(
-          '${auth.serverBaseUrl}$path',
-          options: Options(headers: headers),
-        );
+        final response = await auth.executeAuthorizedRequest('GET', path, client: _dio);
 
-        if (response.data is Map && response.data['data'] != null) {
+        if (response != null &&
+            (response.statusCode ?? 0) >= 200 &&
+            (response.statusCode ?? 0) < 300 &&
+            response.data is Map &&
+            response.data['data'] != null) {
           final data = response.data['data'] as Map<String, dynamic>;
           final pointer = HandoffPointer.fromJson(data);
           // 仅在 48 小时内的有效接力有效

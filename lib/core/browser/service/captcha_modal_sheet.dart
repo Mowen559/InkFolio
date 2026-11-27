@@ -31,6 +31,7 @@ class CaptchaModalSheet {
     final initialCookieNames = <String>{};
     int lastLoadStartMs = DateTime.now().millisecondsSinceEpoch;
     bool capturedInitialCookies = false;
+    String? pendingHttpError;
 
     InAppWebViewController? webViewController;
     Timer? probeTimer;
@@ -127,15 +128,19 @@ class CaptchaModalSheet {
                       onReceivedHttpError: (_, request, errorResponse) async {
                         if (request.isForMainFrame == true) {
                           if (errorResponse.statusCode == 403) {
-                            setModalState(() => blockedError = '403');
+                            pendingHttpError = '403';
                           } else if (errorResponse.statusCode == 404 ||
                               errorResponse.statusCode == 405) {
-                            setModalState(() => blockedError = '404');
+                            pendingHttpError = '404';
                           }
                         }
                       },
                       onLoadStart: (_, uri) async {
                         lastLoadStartMs = DateTime.now().millisecondsSinceEpoch;
+                        pendingHttpError = null;
+                        if (blockedError != null && modalCtx.mounted) {
+                          setModalState(() => blockedError = null);
+                        }
                         if (!capturedInitialCookies && uri != null && uri.host.isNotEmpty) {
                           capturedInitialCookies = true;
                           try {
@@ -157,6 +162,7 @@ class CaptchaModalSheet {
                             modalCtx: modalCtx,
                             initialCookieNames: initialCookieNames,
                             elapsedSinceLoadMs: DateTime.now().millisecondsSinceEpoch - lastLoadStartMs,
+                            pendingHttpError: () => pendingHttpError,
                             blockedError: () => blockedError,
                             onBlocked: (err) => setModalState(() => blockedError = err),
                             onPassed: (ctrl, uri) => handlePassVerified(ctrl, uri, modalCtx),
@@ -171,6 +177,7 @@ class CaptchaModalSheet {
                           modalCtx: modalCtx,
                           initialCookieNames: initialCookieNames,
                           elapsedSinceLoadMs: DateTime.now().millisecondsSinceEpoch - lastLoadStartMs,
+                          pendingHttpError: () => pendingHttpError,
                           blockedError: () => blockedError,
                           onBlocked: (err) => setModalState(() => blockedError = err),
                           onPassed: (ctrl, targetUri) => handlePassVerified(ctrl, targetUri, modalCtx),
@@ -182,12 +189,14 @@ class CaptchaModalSheet {
                     ctx: ctx,
                     blockedError: blockedError,
                     onReload: () {
+                      pendingHttpError = null;
                       setModalState(() => blockedError = null);
                       webViewController?.reload();
                     },
                     onGoHome: () async {
                       final curr = await webViewController?.getUrl();
                       if (curr != null) {
+                        pendingHttpError = null;
                         setModalState(() => blockedError = null);
                         final rootUri = Uri(
                           scheme: curr.scheme,
@@ -271,8 +280,9 @@ class CaptchaModalSheet {
     required BuildContext modalCtx,
     required Set<String> initialCookieNames,
     required int elapsedSinceLoadMs,
+    required String? Function() pendingHttpError,
     required String? Function() blockedError,
-    required void Function(String err) onBlocked,
+    required void Function(String? err) onBlocked,
     required Future<void> Function(InAppWebViewController ctrl, WebUri uri)
         onPassed,
   }) async {
@@ -283,13 +293,13 @@ class CaptchaModalSheet {
       controller,
       initialCookieNames: initialCookieNames,
       elapsedSinceLoadMs: elapsedSinceLoadMs,
-      currentBlockedError: blockedError(),
+      currentBlockedError: pendingHttpError() ?? blockedError(),
     );
     if (!modalCtx.mounted || isCompleted()) return;
-    if (verdict.blockedError != null && blockedError() != verdict.blockedError) {
-      onBlocked(verdict.blockedError!);
-      return;
+    if (blockedError() != verdict.blockedError) {
+      onBlocked(verdict.blockedError);
     }
+    if (verdict.blockedError != null) return;
     if (verdict.passed) {
       await onPassed(controller, currUri);
     }

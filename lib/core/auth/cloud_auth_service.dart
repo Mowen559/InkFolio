@@ -1,14 +1,14 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io';
 import 'package:dio/dio.dart';
 import 'package:encrypt/encrypt.dart' as enc;
 import 'package:flutter/foundation.dart';
 import '../database/app_database.dart';
 import '../sync/sync_manager.dart';
 import '../sync/sync_models.dart';
+import 'cloud_auth_email_helper.dart';
 import 'cloud_auth_token_helper.dart';
-import 'device_hardware_id.dart';
+import 'cloud_auth_webdav_helper.dart';
 import 'device_proof_signer.dart';
 
 /// 云端图形验证码载荷
@@ -87,12 +87,30 @@ class CloudAuthService extends ChangeNotifier {
       }
       if (_refreshToken != null && CloudAuthTokenHelper.isJwtExpiredOrExpiringSoon(savedToken)) {
         await refreshAccessToken();
+      } else if (_refreshToken == null &&
+          CloudAuthTokenHelper.isJwtExpiredOrExpiringSoon(savedToken, threshold: Duration.zero)) {
+        await _clearExpiredSession(errorMessage: '云端登录凭据已过期，请重新登录');
+        return;
       }
     }
     notifyListeners();
   }
 
-  /// 并发合并刷新过期 Access Token（网络异常保留既有凭据，不误清登录态）
+  /// 清理已失效的云端登录凭据（保留本地 WebDAV 配置与本地数据，仅退出假在线态）
+  Future<void> _clearExpiredSession({String? errorMessage}) async {
+    _token = null;
+    _refreshToken = null;
+    _userId = null;
+    _username = null;
+    _isLoggedIn = false;
+    _lastError = errorMessage;
+    await AppDatabase.instance.putVar('cloud_token', '');
+    await AppDatabase.instance.putVar('cloud_refresh_token', '');
+    await AppDatabase.instance.putVar('cloud_user_info', '');
+    notifyListeners();
+  }
+
+  /// 并发合并刷新过期 Access Token（网络异常保留凭据，服务端明确拒绝则清理失效登录态）
   Future<bool> refreshAccessToken() async {
     final currentRefresh = _refreshToken;
     if (currentRefresh == null || currentRefresh.isEmpty) return false;
@@ -106,16 +124,21 @@ class CloudAuthService extends ChangeNotifier {
         serverBaseUrl: _serverBaseUrl,
         refreshToken: currentRefresh,
         currentAccessToken: _token,
+        clientHeader: _resolveClientHeader(),
       );
       if (res.accessToken.isNotEmpty) {
         _token = res.accessToken;
         _refreshToken = res.refreshToken.isNotEmpty ? res.refreshToken : currentRefresh;
         _isLoggedIn = true;
+        _lastError = null;
         await AppDatabase.instance.putVar('cloud_token', _token!);
         await AppDatabase.instance.putVar('cloud_refresh_token', _refreshToken!);
         notifyListeners();
         completer.complete(true);
         return true;
+      }
+      if (res.authRejected) {
+        await _clearExpiredSession(errorMessage: res.errorMessage ?? '云端登录会话已失效，请重新登录');
       }
       completer.complete(false);
       return false;
@@ -163,55 +186,21 @@ class CloudAuthService extends ChangeNotifier {
 
   /// 获取图形验证码（若服务端未启用验证码则返回 enabled=false）
   Future<CloudCaptchaPayload> fetchCaptcha() async {
-    try {
-      final resp = await _dio.get('$_serverBaseUrl/api/v1/auth/captcha');
-      final raw = resp.data;
-      final Map<String, dynamic> payload = (raw is Map && raw['data'] is Map)
-          ? Map<String, dynamic>.from(raw['data'] as Map)
-          : (raw is Map ? Map<String, dynamic>.from(raw) : <String, dynamic>{});
-
-      final enabled = payload['enabled'] == true;
-      if (!enabled) {
-        return const CloudCaptchaPayload(enabled: false);
-      }
-      final captchaId = payload['captchaId']?.toString();
-      final imgStr = payload['captchaImg']?.toString() ?? '';
-      Uint8List? bytes;
-      if (imgStr.isNotEmpty) {
-        final b64 = imgStr.contains(',') ? imgStr.split(',').last : imgStr;
-        bytes = base64Decode(b64);
-      }
-      return CloudCaptchaPayload(
-        enabled: true,
-        captchaId: captchaId,
-        imageBytes: bytes,
-      );
-    } catch (e) {
-      debugPrint('[CloudAuthService] 获取验证码跳过: $e');
-      return const CloudCaptchaPayload(enabled: false);
-    }
+    final res = await CloudAuthTokenHelper.fetchCaptchaRaw(dio: _dio, serverBaseUrl: _serverBaseUrl);
+    return CloudCaptchaPayload(enabled: res.enabled, captchaId: res.captchaId, imageBytes: res.imageBytes);
   }
 
-  /// 生成与后端 `DeviceTypeResolver` / `DeviceProofVerifier` 匹配的客户端标识与设备上下文
-  Future<({String clientHeader, Map<String, dynamic> device})> _resolveDeviceContext() async {
-    final deviceId = await DeviceHardwareIdResolver.resolvePersistentHardwareId();
-    final publicKeyBase64 = await DeviceProofSigner.instance.getPublicKeyBase64();
+  static String _resolveClientHeader() => CloudAuthTokenHelper.resolveClientHeader();
 
-    final isDesktop = !kIsWeb && (Platform.isWindows || Platform.isMacOS || Platform.isLinux);
-    final clientHeader = isDesktop ? 'electron' : 'native-phone';
-    final deviceType = isDesktop ? 'PC' : 'PHONE';
-    final deviceName = isDesktop ? 'DeepCloud Desktop' : 'DeepCloud Mobile';
+  String get currentClientHeader => _resolveClientHeader();
 
-    return (
-      clientHeader: clientHeader,
-      device: {
-        'type': deviceType,
-        'fingerprint': deviceId,
-        'publicKey': publicKeyBase64,
-        'name': deviceName,
-      },
-    );
-  }
+  /// 生成与后端 `DeviceTypeResolver` / `DeviceProofVerifier` 匹配的独立客户端标识与设备上下文
+  Future<({String clientHeader, Map<String, dynamic> device})> _resolveDeviceContext() =>
+      CloudAuthTokenHelper.resolveDeviceContext();
+
+  @visibleForTesting
+  Future<({String clientHeader, Map<String, dynamic> device})> resolveDeviceContextForTesting() =>
+      _resolveDeviceContext();
 
   /// 生成携带 Authorization + DPoP 设备证明签名的认证请求头（令牌临期时先尝试续期）
   Future<Map<String, String>> buildAuthorizedHeaders(String method, String path) async {
@@ -232,33 +221,8 @@ class CloudAuthService extends ChangeNotifier {
     );
   }
 
-  String _extractErrorMessage(Object error, {String fallback = '请求失败，请检查网络或服务地址'}) {
-    if (error is DioException) {
-      final data = error.response?.data;
-      if (data is Map) {
-        final msg = data['message'] ?? data['msg'] ?? data['error'];
-        if (msg != null && msg.toString().trim().isNotEmpty) {
-          return msg.toString().trim();
-        }
-      }
-      if (error.type == DioExceptionType.connectionError ||
-          error.type == DioExceptionType.connectionTimeout) {
-        return '无法连接云端服务 ($_serverBaseUrl)';
-      }
-      final status = error.response?.statusCode;
-      if (status == 404) {
-        return '云端认证接口未找到 (HTTP 404)，请检查服务地址 ($_serverBaseUrl) 是否正确';
-      }
-      if (status != null && status >= 500) {
-        return '云端服务异常 (HTTP $status)，请稍后重试';
-      }
-      if (status != null) {
-        return '请求失败 (HTTP $status)';
-      }
-    }
-    final text = error.toString().replaceFirst('Exception: ', '').trim();
-    return text.isNotEmpty ? text : fallback;
-  }
+  String _extractErrorMessage(Object error, {String fallback = '请求失败，请检查网络或服务地址'}) =>
+      CloudAuthEmailHelper.extractErrorMessage(error, serverBaseUrl: _serverBaseUrl, fallback: fallback);
 
   bool _isResultSuccess(dynamic respData) {
     if (respData is! Map) return false;
@@ -306,24 +270,7 @@ class CloudAuthService extends ChangeNotifier {
             : <String, dynamic>{'username': username};
 
         if (token.isNotEmpty) {
-          _token = token;
-          _refreshToken = refresh.isNotEmpty ? refresh : null;
-          _userId = user['id']?.toString() ?? user['userId']?.toString() ?? '1';
-          _username = user['username']?.toString() ?? username;
-          _isLoggedIn = true;
-
-          await AppDatabase.instance.putVar('cloud_token', token);
-          await AppDatabase.instance.putVar('cloud_refresh_token', refresh);
-          await AppDatabase.instance.putVar(
-            'cloud_user_info',
-            jsonEncode({'id': _userId, 'username': _username}),
-          );
-
-          final pulled = await pullWebDavConfigFromCloud();
-          if (!pulled && SyncManager.instance.webDavConfig.url.trim().isNotEmpty) {
-            unawaited(pushWebDavConfigToCloud(SyncManager.instance.webDavConfig));
-          }
-          notifyListeners();
+          await _applyLoginSession(token: token, refresh: refresh, user: user, fallbackUsername: username);
           return true;
         }
       }
@@ -341,10 +288,103 @@ class CloudAuthService extends ChangeNotifier {
     }
   }
 
-  /// 仅注册新云端账号（不自动登录，注册成功后由用户在登录页输验证码登录）
+  /// 发送邮箱验证码 (purpose: login / register / reset_password / device_replace)
+  Future<bool> sendEmailCode({required String email, required String purpose}) async {
+    _lastError = null;
+    try {
+      await CloudAuthEmailHelper.sendEmailCode(
+        dio: _dio,
+        serverBaseUrl: _serverBaseUrl,
+        email: email,
+        purpose: purpose,
+      );
+      return true;
+    } catch (e) {
+      _lastError = _extractErrorMessage(e, fallback: '发送邮箱验证码失败');
+      return false;
+    }
+  }
+
+  /// 邮箱验证码登录
+  Future<bool> loginByEmail({required String email, required String code}) async {
+    _lastError = null;
+    try {
+      final devCtx = await _resolveDeviceContext();
+      final data = await CloudAuthEmailHelper.loginByEmail(
+        dio: _dio,
+        serverBaseUrl: _serverBaseUrl,
+        email: email,
+        code: code,
+        clientHeader: devCtx.clientHeader,
+        device: devCtx.device,
+      );
+      final token = data['accessToken']?.toString() ?? data['token']?.toString() ?? '';
+      if (token.isEmpty) {
+        _lastError = '登录响应缺少令牌';
+        return false;
+      }
+      final refresh = data['refreshToken']?.toString() ?? '';
+      final user = data['user'] is Map ? Map<String, dynamic>.from(data['user'] as Map) : <String, dynamic>{'username': email};
+      await _applyLoginSession(token: token, refresh: refresh, user: user, fallbackUsername: email);
+      return true;
+    } catch (e) {
+      _lastError = _extractErrorMessage(e, fallback: '邮箱验证码登录失败');
+      return false;
+    }
+  }
+
+  /// 忘记密码：通过邮箱验证码自助重置密码
+  Future<bool> resetPasswordByEmail({
+    required String email,
+    required String code,
+    required String newPassword,
+  }) async {
+    _lastError = null;
+    try {
+      final encryptedPassword = await _fetchAndEncryptPassword(newPassword);
+      await CloudAuthEmailHelper.resetPasswordByEmail(
+        dio: _dio,
+        serverBaseUrl: _serverBaseUrl,
+        email: email,
+        code: code,
+        encryptedPassword: encryptedPassword,
+      );
+      return true;
+    } catch (e) {
+      _lastError = _extractErrorMessage(e, fallback: '重置密码失败');
+      return false;
+    }
+  }
+
+  Future<void> _applyLoginSession({
+    required String token,
+    required String refresh,
+    required Map<String, dynamic> user,
+    required String fallbackUsername,
+  }) async {
+    _token = token;
+    _refreshToken = refresh.isNotEmpty ? refresh : null;
+    _userId = user['id']?.toString() ?? user['userId']?.toString() ?? '1';
+    _username = user['username']?.toString() ?? fallbackUsername;
+    _isLoggedIn = true;
+
+    await AppDatabase.instance.putVar('cloud_token', token);
+    await AppDatabase.instance.putVar('cloud_refresh_token', refresh);
+    await AppDatabase.instance.putVar('cloud_user_info', jsonEncode({'id': _userId, 'username': _username}));
+
+    final pulled = await pullWebDavConfigFromCloud();
+    if (!pulled && SyncManager.instance.webDavConfig.url.trim().isNotEmpty) {
+      unawaited(pushWebDavConfigToCloud(SyncManager.instance.webDavConfig));
+    }
+    notifyListeners();
+  }
+
+  /// 仅注册新云端账号（支持可选绑定邮箱与验证码）
   Future<bool> register({
     required String username,
     required String password,
+    String? email,
+    String? emailCode,
   }) async {
     _lastError = null;
     try {
@@ -354,6 +394,8 @@ class CloudAuthService extends ChangeNotifier {
         data: {
           'username': username,
           'password': encryptedPassword,
+          if (email != null && email.trim().isNotEmpty) 'email': email.trim(),
+          if (emailCode != null && emailCode.trim().isNotEmpty) 'emailCode': emailCode.trim(),
         },
       );
 
@@ -387,71 +429,35 @@ class CloudAuthService extends ChangeNotifier {
     );
   }
 
+  /// 统一带 401 自动刷新重试的授权请求入口
+  Future<Response<dynamic>?> executeAuthorizedRequest(
+    String method,
+    String path, {
+    dynamic data,
+    Dio? client,
+  }) => CloudAuthTokenHelper.executeAuthorizedRequest(
+        dio: client ?? _dio,
+        serverBaseUrl: _serverBaseUrl,
+        method: method,
+        path: path,
+        data: data,
+        hasToken: () => _isLoggedIn && _token != null && _token!.isNotEmpty,
+        buildHeaders: buildAuthorizedHeaders,
+        refreshAccessToken: refreshAccessToken,
+      );
+
   /// 从云端拉取当前用户已绑定的 WebDAV 凭据 (免去在手机/电视上手动输入的麻烦，并自动拉取它端历史)
   Future<bool> pullWebDavConfigFromCloud() async {
     if (!_isLoggedIn || _token == null) return false;
-
-    const path = '/api/v1/media/sync/webdav';
-    try {
-      var headers = await buildAuthorizedHeaders('GET', path);
-      var response = await _dio.get(
-        '$_serverBaseUrl$path',
-        options: Options(headers: headers, validateStatus: (_) => true),
-      );
-      if (response.statusCode == 401 && await refreshAccessToken()) {
-        headers = await buildAuthorizedHeaders('GET', path);
-        response = await _dio.get(
-          '$_serverBaseUrl$path',
-          options: Options(headers: headers, validateStatus: (_) => true),
-        );
-      }
-
-      if (response.data is Map &&
-          (response.data['code'] == 200 || response.data['code'] == '200')) {
-        final rawData = response.data['data'];
-        if (rawData is Map && rawData.isNotEmpty) {
-          final webDavConfig = WebDavConfig.fromMap(Map<String, dynamic>.from(rawData));
-          if (webDavConfig.url.isNotEmpty) {
-            await SyncManager.instance.saveWebDavConfig(webDavConfig, syncToCloud: false);
-            unawaited(SyncManager.instance.pullFromWebDav(forceFull: true));
-            _lastWebDavSyncStatus = '已自动同步云端 WebDAV 配置并全量合流';
-            debugPrint('[CloudAuthService] 成功从云端装配 WebDAV 凭据并触发拉取同步: ${webDavConfig.url}');
-            return true;
-          }
-        }
-        _lastWebDavSyncStatus = '云端暂未保存 WebDAV 配置';
-      } else if (response.data is Map) {
-        _lastWebDavSyncStatus = (response.data['message'] ?? '云端拉取 WebDAV 失败').toString();
-      }
-    } catch (e) {
-      final msg = _extractErrorMessage(e, fallback: '拉取云端 WebDAV 配置失败');
-      _lastWebDavSyncStatus = msg.contains('设备证明') ? '设备安全凭证已升级，请重新登录云端通行证' : msg;
-      debugPrint('[CloudAuthService] 从云端拉取 WebDAV 凭据遇到降级: $e');
-    }
-    return false;
+    final res = await CloudAuthWebDavHelper.pull(executeRequest: executeAuthorizedRequest);
+    _lastWebDavSyncStatus = res.status;
+    return res.pulled;
   }
 
   /// 将当前设备的 WebDAV 凭证安全同步到云端 (以便其他端免密继承)
   Future<bool> pushWebDavConfigToCloud(WebDavConfig config) async {
     if (!_isLoggedIn || _token == null || config.url.trim().isEmpty) return false;
-
-    const path = '/api/v1/media/sync/webdav';
-    try {
-      final payload = Map<String, dynamic>.from(config.toMap());
-      payload['updatedAt'] = DateTime.now().millisecondsSinceEpoch;
-      final headers = await buildAuthorizedHeaders('POST', path);
-      final response = await _dio.post(
-        '$_serverBaseUrl$path',
-        data: payload,
-        options: Options(headers: headers),
-      );
-
-      return response.data is Map &&
-          (response.data['code'] == 200 || response.data['code'] == '200');
-    } catch (e) {
-      debugPrint('[CloudAuthService] 上报 WebDAV 凭据到云端异常: $e');
-      return false;
-    }
+    return CloudAuthWebDavHelper.push(config: config, executeRequest: executeAuthorizedRequest);
   }
 
   /// 退出云端登录 (同步清除本机登录态与 WebDAV 凭据，保留本地脱机规则与足迹)

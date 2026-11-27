@@ -1,5 +1,8 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import '../../../core/auth/cloud_auth_service.dart';
+import 'cloud_auth_form_widgets.dart';
+import 'cloud_forgot_password_dialog.dart';
 
 /// 云端通行证与身份认证设置子页面 (常驻验证码 + 官方节点锁定)
 class CloudAuthSubpage extends StatefulWidget {
@@ -14,11 +17,17 @@ class _CloudAuthSubpageState extends State<CloudAuthSubpage> {
   final _cloudPassCtrl = TextEditingController();
   final _cloudConfirmPassCtrl = TextEditingController();
   final _cloudCaptchaCtrl = TextEditingController();
+  final _cloudEmailCtrl = TextEditingController();
+  final _cloudEmailCodeCtrl = TextEditingController();
 
   bool _isCloudSubmitting = false;
   bool _isRegisterMode = false;
+  bool _isEmailLoginMode = false;
   bool _obscureCloudPassword = true;
   bool _isCaptchaLoading = false;
+  bool _isSendingEmailCode = false;
+  int _emailCountdown = 0;
+  Timer? _emailTimer;
   CloudCaptchaPayload? _captcha;
 
   @override
@@ -33,10 +42,13 @@ class _CloudAuthSubpageState extends State<CloudAuthSubpage> {
   @override
   void dispose() {
     CloudAuthService.instance.removeListener(_onAuthUpdate);
+    _emailTimer?.cancel();
     _cloudUserCtrl.dispose();
     _cloudPassCtrl.dispose();
     _cloudConfirmPassCtrl.dispose();
     _cloudCaptchaCtrl.dispose();
+    _cloudEmailCtrl.dispose();
+    _cloudEmailCodeCtrl.dispose();
     super.dispose();
   }
 
@@ -66,10 +78,59 @@ class _CloudAuthSubpageState extends State<CloudAuthSubpage> {
     );
   }
 
+  Future<void> _sendEmailCode(String purpose) async {
+    final email = _cloudEmailCtrl.text.trim();
+    if (email.isEmpty) {
+      _showTip('请先输入邮箱地址', isError: true);
+      return;
+    }
+    setState(() => _isSendingEmailCode = true);
+    final ok = await CloudAuthService.instance.sendEmailCode(email: email, purpose: purpose);
+    if (!mounted) return;
+    setState(() => _isSendingEmailCode = false);
+    if (!ok) {
+      _showTip(CloudAuthService.instance.lastError ?? '验证码发送失败', isError: true);
+      return;
+    }
+    _showTip('验证码已发送，请查收邮件');
+    _emailTimer?.cancel();
+    setState(() => _emailCountdown = 60);
+    _emailTimer = Timer.periodic(const Duration(seconds: 1), (t) {
+      if (!mounted || _emailCountdown <= 1) {
+        t.cancel();
+        if (mounted) setState(() => _emailCountdown = 0);
+      } else {
+        setState(() => _emailCountdown--);
+      }
+    });
+  }
+
   Future<void> _submitCloudAuth(CloudAuthService auth) async {
+    if (!_isRegisterMode && _isEmailLoginMode) {
+      final email = _cloudEmailCtrl.text.trim();
+      final code = _cloudEmailCodeCtrl.text.trim();
+      if (email.isEmpty || code.length < 6) {
+        _showTip('请输入绑定邮箱和 6 位验证码', isError: true);
+        return;
+      }
+      setState(() => _isCloudSubmitting = true);
+      final ok = await auth.loginByEmail(email: email, code: code);
+      if (!mounted) return;
+      setState(() => _isCloudSubmitting = false);
+      if (ok) {
+        _showTip('登录成功');
+        _cloudEmailCodeCtrl.clear();
+      } else {
+        _showTip(auth.lastError ?? '邮箱验证码登录失败', isError: true);
+      }
+      return;
+    }
+
     final u = _cloudUserCtrl.text.trim();
     final p = _cloudPassCtrl.text.trim();
     final c = _cloudCaptchaCtrl.text.trim();
+    final email = _cloudEmailCtrl.text.trim();
+    final emailCode = _cloudEmailCodeCtrl.text.trim();
 
     if (u.isEmpty || p.isEmpty) {
       _showTip('请输入云端账号和密码', isError: true);
@@ -79,14 +140,18 @@ class _CloudAuthSubpageState extends State<CloudAuthSubpage> {
       _showTip('两次输入的密码不一致', isError: true);
       return;
     }
-    if (c.isEmpty) {
+    if (_isRegisterMode && email.isNotEmpty && emailCode.length < 6) {
+      _showTip('填写注册邮箱时请输入 6 位邮箱验证码', isError: true);
+      return;
+    }
+    if (!_isRegisterMode && (_captcha?.enabled ?? false) && c.isEmpty) {
       _showTip('请输入验证码', isError: true);
       return;
     }
 
     setState(() => _isCloudSubmitting = true);
     final success = _isRegisterMode
-        ? await auth.register(username: u, password: p)
+        ? await auth.register(username: u, password: p, email: email, emailCode: emailCode)
         : await auth.login(
             username: u,
             password: p,
@@ -107,6 +172,7 @@ class _CloudAuthSubpageState extends State<CloudAuthSubpage> {
       _cloudPassCtrl.clear();
       _cloudConfirmPassCtrl.clear();
       _cloudCaptchaCtrl.clear();
+      _cloudEmailCodeCtrl.clear();
       if (_isRegisterMode) setState(() => _isRegisterMode = false);
     } else {
       _showTip(auth.lastError ?? '认证失败，请稍后重试', isError: true);
@@ -132,7 +198,7 @@ class _CloudAuthSubpageState extends State<CloudAuthSubpage> {
               child: Padding(
                 padding: const EdgeInsets.all(20),
                 child: auth.isLoggedIn
-                    ? _buildLoggedInView(theme, auth)
+                    ? CloudAuthLoggedInView(auth: auth, onLoggedOut: _refreshCaptcha)
                     : _buildLoginForm(theme, auth),
               ),
             ),
@@ -142,121 +208,27 @@ class _CloudAuthSubpageState extends State<CloudAuthSubpage> {
     );
   }
 
-  Widget _buildLoggedInView(ThemeData theme, CloudAuthService auth) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Row(
-          children: [
-            CircleAvatar(
-              backgroundColor: theme.colorScheme.primaryContainer,
-              child: Icon(Icons.person_rounded, color: theme.colorScheme.primary),
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    auth.username ?? '已登录用户',
-                    style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
-                  ),
-                  const Text(
-                    '官方服务中枢: 已连接',
-                    style: TextStyle(fontSize: 12, color: Colors.green),
-                  ),
-                ],
-              ),
-            ),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-              decoration: BoxDecoration(
-                color: Colors.green.withOpacity(0.12),
-                borderRadius: BorderRadius.circular(8),
-              ),
-              child: const Text(
-                '已连接',
-                style: TextStyle(fontSize: 11, color: Colors.green, fontWeight: FontWeight.bold),
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 24),
-        SizedBox(
-          width: double.infinity,
-          child: OutlinedButton.icon(
-            icon: const Icon(Icons.logout_rounded, size: 18),
-            label: const Text('退出登录'),
-            style: OutlinedButton.styleFrom(
-              foregroundColor: theme.colorScheme.error,
-              side: BorderSide(color: theme.colorScheme.error.withOpacity(0.5)),
-            ),
-            onPressed: () async {
-              await auth.logout();
-              _refreshCaptcha();
-            },
-          ),
-        ),
-      ],
-    );
-  }
-
-  Widget _buildCaptchaField(ThemeData theme) {
+  Widget _buildEmailCodeInput(String purpose) {
     return Row(
       children: [
         Expanded(
           child: TextField(
-            controller: _cloudCaptchaCtrl,
+            controller: _cloudEmailCodeCtrl,
             maxLength: 6,
-            textCapitalization: TextCapitalization.characters,
+            keyboardType: TextInputType.number,
             decoration: const InputDecoration(
-              labelText: '验证码',
-              hintText: '请输入4位验证码',
+              labelText: '邮箱验证码',
               counterText: '',
               border: OutlineInputBorder(),
-              prefixIcon: Icon(Icons.verified_user_outlined),
+              prefixIcon: Icon(Icons.mark_email_read_outlined),
               isDense: true,
             ),
           ),
         ),
-        const SizedBox(width: 10),
-        InkWell(
-          onTap: _isCaptchaLoading ? null : _refreshCaptcha,
-          borderRadius: BorderRadius.circular(8),
-          child: Container(
-            height: 48,
-            width: 110,
-            decoration: BoxDecoration(
-              border: Border.all(color: theme.dividerColor),
-              borderRadius: BorderRadius.circular(8),
-              color: theme.colorScheme.surfaceContainerHighest.withOpacity(0.3),
-            ),
-            alignment: Alignment.center,
-            child: _isCaptchaLoading
-                ? const SizedBox(
-                    width: 18,
-                    height: 18,
-                    child: CircularProgressIndicator(strokeWidth: 2),
-                  )
-                : (_captcha?.imageBytes != null
-                    ? ClipRRect(
-                        borderRadius: BorderRadius.circular(6),
-                        child: Image.memory(
-                          _captcha!.imageBytes!,
-                          height: 42,
-                          width: 104,
-                          fit: BoxFit.contain,
-                        ),
-                      )
-                    : Row(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          Icon(Icons.refresh, size: 16, color: theme.colorScheme.primary),
-                          const SizedBox(width: 4),
-                          Text('换一张', style: TextStyle(fontSize: 12, color: theme.colorScheme.primary)),
-                        ],
-                      )),
-          ),
+        const SizedBox(width: 8),
+        OutlinedButton(
+          onPressed: (_isSendingEmailCode || _emailCountdown > 0) ? null : () => _sendEmailCode(purpose),
+          child: Text(_emailCountdown > 0 ? '${_emailCountdown}s' : (_isSendingEmailCode ? '发送中' : '获取验证码')),
         ),
       ],
     );
@@ -278,49 +250,93 @@ class _CloudAuthSubpageState extends State<CloudAuthSubpage> {
             ),
           ],
         ),
-        const SizedBox(height: 16),
-        TextField(
-          controller: _cloudUserCtrl,
-          decoration: const InputDecoration(
-            labelText: '用户名 / 邮箱',
-            border: OutlineInputBorder(),
-            prefixIcon: Icon(Icons.person_outline),
-            isDense: true,
-          ),
-        ),
-        const SizedBox(height: 12),
-        TextField(
-          controller: _cloudPassCtrl,
-          obscureText: _obscureCloudPassword,
-          decoration: InputDecoration(
-            labelText: '密码',
-            border: const OutlineInputBorder(),
-            prefixIcon: const Icon(Icons.lock_outline),
-            isDense: true,
-            suffixIcon: IconButton(
-              icon: Icon(
-                _obscureCloudPassword ? Icons.visibility_off : Icons.visibility,
-                size: 18,
-              ),
-              onPressed: () => setState(() => _obscureCloudPassword = !_obscureCloudPassword),
-            ),
-          ),
-        ),
-        if (_isRegisterMode) ...[
+        if (!_isRegisterMode) ...[
           const SizedBox(height: 12),
+          SegmentedButton<bool>(
+            segments: const [
+              ButtonSegment(value: false, label: Text('密码登录'), icon: Icon(Icons.key_outlined, size: 16)),
+              ButtonSegment(value: true, label: Text('邮箱验证码'), icon: Icon(Icons.mail_outline, size: 16)),
+            ],
+            selected: {_isEmailLoginMode},
+            onSelectionChanged: (val) => setState(() => _isEmailLoginMode = val.first),
+          ),
+        ],
+        const SizedBox(height: 14),
+        if (!_isRegisterMode && _isEmailLoginMode) ...[
           TextField(
-            controller: _cloudConfirmPassCtrl,
-            obscureText: true,
+            controller: _cloudEmailCtrl,
+            keyboardType: TextInputType.emailAddress,
             decoration: const InputDecoration(
-              labelText: '确认密码',
+              labelText: '绑定邮箱',
               border: OutlineInputBorder(),
-              prefixIcon: Icon(Icons.lock_reset),
+              prefixIcon: Icon(Icons.email_outlined),
               isDense: true,
             ),
           ),
+          const SizedBox(height: 12),
+          _buildEmailCodeInput('login'),
+        ] else ...[
+          TextField(
+            controller: _cloudUserCtrl,
+            decoration: const InputDecoration(
+              labelText: '用户名',
+              border: OutlineInputBorder(),
+              prefixIcon: Icon(Icons.person_outline),
+              isDense: true,
+            ),
+          ),
+          if (_isRegisterMode) ...[
+            const SizedBox(height: 12),
+            TextField(
+              controller: _cloudEmailCtrl,
+              keyboardType: TextInputType.emailAddress,
+              decoration: const InputDecoration(
+                labelText: '安全邮箱（用于邮箱登录/找回密码）',
+                border: OutlineInputBorder(),
+                prefixIcon: Icon(Icons.email_outlined),
+                isDense: true,
+              ),
+            ),
+            const SizedBox(height: 12),
+            _buildEmailCodeInput('register'),
+          ],
+          const SizedBox(height: 12),
+          TextField(
+            controller: _cloudPassCtrl,
+            obscureText: _obscureCloudPassword,
+            decoration: InputDecoration(
+              labelText: '密码',
+              border: const OutlineInputBorder(),
+              prefixIcon: const Icon(Icons.lock_outline),
+              isDense: true,
+              suffixIcon: IconButton(
+                icon: Icon(_obscureCloudPassword ? Icons.visibility_off : Icons.visibility, size: 18),
+                onPressed: () => setState(() => _obscureCloudPassword = !_obscureCloudPassword),
+              ),
+            ),
+          ),
+          if (_isRegisterMode) ...[
+            const SizedBox(height: 12),
+            TextField(
+              controller: _cloudConfirmPassCtrl,
+              obscureText: true,
+              decoration: const InputDecoration(
+                labelText: '确认密码',
+                border: OutlineInputBorder(),
+                prefixIcon: Icon(Icons.lock_reset),
+                isDense: true,
+              ),
+            ),
+          ] else ...[
+            const SizedBox(height: 12),
+            CloudCaptchaField(
+              controller: _cloudCaptchaCtrl,
+              captcha: _captcha,
+              isLoading: _isCaptchaLoading,
+              onRefresh: _refreshCaptcha,
+            ),
+          ],
         ],
-        const SizedBox(height: 12),
-        _buildCaptchaField(theme),
         const SizedBox(height: 16),
         SizedBox(
           width: double.infinity,
@@ -337,19 +353,34 @@ class _CloudAuthSubpageState extends State<CloudAuthSubpage> {
           ),
         ),
         const SizedBox(height: 8),
-        Align(
-          alignment: Alignment.centerRight,
-          child: TextButton(
-            onPressed: () {
-              setState(() => _isRegisterMode = !_isRegisterMode);
-              _cloudCaptchaCtrl.clear();
-              _refreshCaptcha();
-            },
-            child: Text(
-              _isRegisterMode ? '已有账号？去登录' : '没有账号？立即注册',
-              style: const TextStyle(fontSize: 13),
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            if (!_isRegisterMode)
+              TextButton(
+                onPressed: () async {
+                  final ok = await showDialog<bool>(
+                    context: context,
+                    builder: (_) => const CloudForgotPasswordDialog(),
+                  );
+                  if (ok == true) _showTip('密码已重置，请使用新密码登录');
+                },
+                child: const Text('忘记密码？', style: TextStyle(fontSize: 13)),
+              )
+            else
+              const SizedBox.shrink(),
+            TextButton(
+              onPressed: () {
+                setState(() => _isRegisterMode = !_isRegisterMode);
+                _cloudCaptchaCtrl.clear();
+                _refreshCaptcha();
+              },
+              child: Text(
+                _isRegisterMode ? '已有账号？去登录' : '没有账号？立即注册',
+                style: const TextStyle(fontSize: 13),
+              ),
             ),
-          ),
+          ],
         ),
       ],
     );

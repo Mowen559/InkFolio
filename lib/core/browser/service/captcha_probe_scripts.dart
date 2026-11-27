@@ -103,6 +103,7 @@ class CaptchaProbeScripts {
       var shieldTerms = [
         'just a moment', 'checking your browser', 'checking if the site connection is secure',
         'attention required', 'one more step', 'verify you are human', 'enable javascript and cookies',
+        '正在验证您是否是真人', '这可能需要几秒钟时间', '性能与安全服务', '正在验证',
         'ddos-guard', 'safeline', '人机验证', '系统安全验证', '安全验证', '安全检测',
         '滑动验证', '拖动滑块', '请输入验证码', '输入验证码', '访问此数据需要输入验证码',
         '请完成安全验证', '请完成滑动验证', '点击按钮', '点击验证', '长亭', '雷池', '宝塔', '防火墙拦截'
@@ -194,7 +195,7 @@ class CaptchaProbeScripts {
     }
   }
 
-  /// 纯状态机放行判定（可独立单测，避免预挑战 Cookie / 半渲染盾页触发误关弹窗）
+  /// 纯状态机放行判定（可独立单测，避免预挑战 Cookie / HTTP 403 盾页触发误锁或误关）
   static ({bool passed, String? blockedError}) evaluateClearanceVerdict({
     required Map<String, dynamic> domState,
     required Set<String> cookieNames,
@@ -204,20 +205,13 @@ class CaptchaProbeScripts {
     required int elapsedSinceLoadMs,
     String? currentBlockedError,
   }) {
-    final isError = domState['isError'] == true;
-    final errType = domState['errorType']?.toString() ?? '';
-    if (isError && errType.isNotEmpty) {
-      return (passed: false, blockedError: errType);
-    }
-    if (currentBlockedError != null) {
-      return (passed: false, blockedError: currentBlockedError);
-    }
-
     final lowerTitle = pageTitle.toLowerCase();
     final lowerUrl = currentUrl.toLowerCase();
     final isStillTitle = lowerTitle.contains('just a moment') ||
         lowerTitle.contains('checking your browser') ||
         lowerTitle.contains('attention required') ||
+        pageTitle.contains('请稍候') ||
+        pageTitle.contains('正在验证') ||
         pageTitle.contains('系统安全验证') ||
         pageTitle.contains('人机验证') ||
         pageTitle.contains('安全验证');
@@ -225,8 +219,15 @@ class CaptchaProbeScripts {
         lowerUrl.contains('captcha') ||
         lowerUrl.contains('verify');
 
+    // Cloudflare/WAF 挑战页常返回 HTTP 403：只要检测到盾牌特征或正在验证，必须清除 403 误判继续等待
     if (domState['isShield'] == true || domState['running'] == true || isStillTitle) {
       return (passed: false, blockedError: null);
+    }
+
+    final isError = domState['isError'] == true;
+    final errType = domState['errorType']?.toString() ?? '';
+    if (isError && errType.isNotEmpty) {
+      return (passed: false, blockedError: errType);
     }
 
     final readyState = domState['readyState']?.toString() ?? '';
@@ -243,6 +244,12 @@ class CaptchaProbeScripts {
     final domPassed = domState['passed'] == true;
     if (domPassed && !isVerifyUrl && elapsedSinceLoadMs >= minDomOnlyDwellMs) {
       return (passed: true, blockedError: null);
+    }
+
+    if (currentBlockedError != null &&
+        currentBlockedError.isNotEmpty &&
+        elapsedSinceLoadMs >= 800) {
+      return (passed: false, blockedError: currentBlockedError);
     }
 
     return (passed: false, blockedError: null);
