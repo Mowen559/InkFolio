@@ -41,6 +41,7 @@ class DetailPlaybackRouter {
   final void Function(List<RuleItem> items) onUpdateDetailItems;
   final void Function(List<HikerUiAction> actions)? onUiActions;
   final void Function(InlinePlaybackRequest request)? onInlinePlayVideo;
+  final bool Function()? canHostInlineProvider;
   final VoidCallback? onMediaReturned;
 
   bool isOpeningMedia = false;
@@ -66,6 +67,7 @@ class DetailPlaybackRouter {
     required this.onUpdateDetailItems,
     this.onUiActions,
     this.onInlinePlayVideo,
+    this.canHostInlineProvider,
     this.onMediaReturned,
   });
 
@@ -274,9 +276,13 @@ class DetailPlaybackRouter {
         ? (_episodes[resolvedIndex]['url'] ?? url)
         : url;
 
-    final allowInline = AppSettings.instance.isAggregationEnabledForRule(rule.title) &&
-        !AppSettings.isExplicitNonVideoRule(rule);
-    if (allowInline && onInlinePlayVideo != null && !DeviceProfile.isTv(context)) {
+    final allowInline = (canHostInlineProvider != null
+            ? canHostInlineProvider!()
+            : (AppSettings.instance.isAggregationEnabledForRule(rule.title) &&
+                !AppSettings.isExplicitNonVideoRule(rule))) &&
+        onInlinePlayVideo != null &&
+        !DeviceProfile.isTv(context);
+    if (allowInline) {
       _unlock();
       onInlinePlayVideo!(
         InlinePlaybackRequest(

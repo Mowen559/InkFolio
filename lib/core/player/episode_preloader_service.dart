@@ -145,22 +145,39 @@ class EpisodePreloaderService {
       return;
     }
 
-    final nextIdx = currentEpIndex + 1;
-    final nextRawUrl = (episodes[nextIdx]['url'] ?? '').trim();
-    if (nextRawUrl.isEmpty) return;
+    preloadEpisodeAt(
+      episodes: episodes,
+      episodeIndex: currentEpIndex + 1,
+      ruleTitle: ruleTitle,
+      detailUrl: detailUrl,
+      pageParams: pageParams,
+    );
+  }
+
+  /// 单飞静默预解析指定集数的流地址与前序 TS 分片（供详情页首集秒开与播放稳态提前预热下一集复用）
+  void preloadEpisodeAt({
+    required List<Map<String, String>>? episodes,
+    required int episodeIndex,
+    required String? ruleTitle,
+    required String? detailUrl,
+    Map<String, dynamic>? pageParams,
+  }) {
+    if (episodes == null || episodeIndex < 0 || episodeIndex >= episodes.length) return;
+    final rawUrl = (episodes[episodeIndex]['url'] ?? '').trim();
+    if (rawUrl.isEmpty) return;
 
     final key = buildCacheKey(
       ruleTitle: ruleTitle,
       detailUrl: detailUrl,
-      episodeIndex: nextIdx,
-      rawUrl: nextRawUrl,
+      episodeIndex: episodeIndex,
+      rawUrl: rawUrl,
     );
     if (_inFlight.containsKey(key)) return;
     if (peekFresh(
           ruleTitle: ruleTitle,
           detailUrl: detailUrl,
-          episodeIndex: nextIdx,
-          rawUrl: nextRawUrl,
+          episodeIndex: episodeIndex,
+          rawUrl: rawUrl,
         ) !=
         null) {
       return;
@@ -168,8 +185,8 @@ class EpisodePreloaderService {
 
     unawaited(_runPreload(
       key: key,
-      rawUrl: nextRawUrl,
-      episodeIndex: nextIdx,
+      rawUrl: rawUrl,
+      episodeIndex: episodeIndex,
       ruleTitle: ruleTitle,
       detailUrl: detailUrl,
       pageParams: pageParams,
@@ -192,37 +209,42 @@ class EpisodePreloaderService {
       final collectedSubs = <HikerSubtitleItem>[];
       final seenUrls = <String>{};
 
+      final capped = choices.take(6).toList();
+      var idx = 0;
+      final workers = capped.length < 3 ? capped.length : 3;
       await Future.wait(
-        choices.take(6).map((choice) async {
-          if (cancelToken.isCompleted) return;
-          for (final s in choice.subtitles) {
-            if (!collectedSubs.any((e) => e.url == s.url)) collectedSubs.add(s);
-          }
-          final resolvedList = await resolveHikerVideoSource(
-            choice,
-            ruleTitle: ruleTitle,
-            detailUrl: detailUrl,
-            pageParams: pageParams,
-            position: episodeIndex,
-            cancelled: cancelToken.future,
-          ).timeout(const Duration(seconds: 10), onTimeout: () => const []);
-
-          for (final r in resolvedList) {
-            for (final s in r.subtitles) {
+        List.generate(workers, (_) async {
+          while (idx < capped.length && !cancelToken.isCompleted) {
+            final choice = capped[idx++];
+            for (final s in choice.subtitles) {
               if (!collectedSubs.any((e) => e.url == s.url)) collectedSubs.add(s);
             }
-            final headers = <String, String>{...r.headers};
-            if (!headers.keys.any((k) => k.toLowerCase() == 'user-agent')) {
-              headers['User-Agent'] = AppHttpClient.platformDefaultUa;
+            final resolvedList = await resolveHikerVideoSource(
+              choice,
+              ruleTitle: ruleTitle,
+              detailUrl: detailUrl,
+              pageParams: pageParams,
+              position: episodeIndex,
+              cancelled: cancelToken.future,
+            ).timeout(const Duration(seconds: 8), onTimeout: () => const []);
+
+            for (final r in resolvedList) {
+              for (final s in r.subtitles) {
+                if (!collectedSubs.any((e) => e.url == s.url)) collectedSubs.add(s);
+              }
+              final headers = <String, String>{...r.headers};
+              if (!headers.keys.any((k) => k.toLowerCase() == 'user-agent')) {
+                headers['User-Agent'] = AppHttpClient.platformDefaultUa;
+              }
+              if (!seenUrls.add(r.url.trim())) continue;
+              resolvedTracks.add(M3u8Track(
+                label: M3u8QualityService.resolveDisplayBadgeLabel(trackLabel: r.label, trackUrl: r.url),
+                url: r.url,
+                bandwidth: 0,
+                isDefault: false,
+                headers: headers,
+              ));
             }
-            if (!seenUrls.add(r.url.trim())) continue;
-            resolvedTracks.add(M3u8Track(
-              label: M3u8QualityService.resolveDisplayBadgeLabel(trackLabel: r.label, trackUrl: r.url),
-              url: r.url,
-              bandwidth: 0,
-              isDefault: false,
-              headers: headers,
-            ));
           }
         }),
       );
@@ -232,10 +254,9 @@ class EpisodePreloaderService {
         ruleTitle: ruleTitle,
         detailUrl: detailUrl,
       );
-      final primary = PlayerQualityMemory.pickBestOrPreferredTrack(
-        resolvedTracks,
-        preferredQuality: preferredQ,
-      );
+      final M3u8Track primary = (resolvedTracks.length > 1 && preferredQ == null)
+          ? await VideoFastLoaderService.instance.raceFastestTrack(resolvedTracks, maxTimeoutMs: 1200)
+          : PlayerQualityMemory.pickBestOrPreferredTrack(resolvedTracks, preferredQuality: preferredQ);
       PlayerQualityMemory.instance.rememberEpisodeTracks(
         ruleTitle: ruleTitle,
         detailUrl: detailUrl,

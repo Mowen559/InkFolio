@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'action/action_params_and_prompt.dart';
 import 'action_media_parser.dart';
 import 'action_models.dart';
 
@@ -6,15 +7,8 @@ import 'action_models.dart';
 /// 负责 toast://, copy://, share://, pics://, back://, hiker://search,
 /// editFile://, openFile://, download://, magnet:, hiker://rule, hiker://page 等原生协议解析
 class ActionNavigationParser {
-  static String decoded(dynamic value) {
-    if (value == null) return '';
-    final str = value.toString();
-    try {
-      return Uri.decodeComponent(str);
-    } catch (_) {
-      return str;
-    }
-  }
+  static String decoded(dynamic value) =>
+      value == null ? '' : ActionParamsAndPrompt.safeDecodeUriComponent(value.toString());
 
   /// 解析图集与小说阅读器导航
   static HikerNavigation? parseReaderNavigation(String rawUrl) {

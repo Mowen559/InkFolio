@@ -14,17 +14,41 @@ class HikerHttpExecutor {
   static final HikerHttpExecutor instance = HikerHttpExecutor._();
 
   HttpClient? _sharedClient;
+  HttpClient? _directFallbackClient;
+  final Map<String, int> _consecutiveHostFailures = {};
+  static const int _hostBreakerThreshold = 3;
 
-  HttpClient get _client {
-    final existing = _sharedClient;
-    if (existing != null) return existing;
+  HttpClient get _client => _sharedClient ??= _buildClient(direct: false);
+  HttpClient get _directClient => _directFallbackClient ??= _buildClient(direct: true);
+
+  static HttpClient _buildClient({required bool direct}) {
     final client = HttpClient();
+    if (direct) client.findProxy = (_) => 'DIRECT';
     client.badCertificateCallback = (_, __, ___) => true;
     client.autoUncompress = true;
     client.idleTimeout = const Duration(seconds: 20);
-    client.maxConnectionsPerHost = 12;
-    _sharedClient = client;
+    client.maxConnectionsPerHost = 16;
     return client;
+  }
+
+  /// 清理域名连续失败计数（测试或手动重试前复位）
+  void resetHostFailureCount(String host) {
+    final lower = host.trim().toLowerCase();
+    if (lower.isEmpty) return;
+    _consecutiveHostFailures.remove(lower);
+    HikerNetworkBridge.resetHostFailure(lower);
+  }
+
+  bool _recordFailureAndShouldTrip(String host, {bool isGithub = false}) {
+    if (isGithub || host.isEmpty) return false;
+    final lower = host.toLowerCase();
+    final next = (_consecutiveHostFailures[lower] ?? 0) + 1;
+    _consecutiveHostFailures[lower] = next;
+    if (next >= _hostBreakerThreshold) {
+      HikerNetworkBridge.recordHostFailure(lower, 10000);
+      return true;
+    }
+    return false;
   }
 
   /// 执行单个海阔 HTTP 请求，返回正文字符串或带头部的 JSON 载荷
@@ -181,8 +205,15 @@ class HikerHttpExecutor {
   }) async {
     final uri = Uri.tryParse(url);
     if (uri == null) return null;
-    try {
-      final req = await _client.openUrl(method, uri).timeout(timeout);
+    final host = uri.host.toLowerCase();
+    final isGithub = url.contains('github.com') || url.contains('githubusercontent.com');
+
+    for (int attempt = 0; attempt < 2; attempt++) {
+      final useDirect = attempt > 0;
+      try {
+        final req = await (useDirect ? _directClient : _client)
+            .openUrl(method, uri)
+            .timeout(timeout);
       req.followRedirects = redirect;
       req.maxRedirects = redirect ? 8 : 0;
 
@@ -273,6 +304,10 @@ class HikerHttpExecutor {
           : url;
 
       if (onlyHeaders) {
+        if (host.isNotEmpty) {
+          _consecutiveHostFailures.remove(host);
+          if (!isGithub) HikerNetworkBridge.resetHostFailure(host);
+        }
         await resp.drain<void>().timeout(const Duration(seconds: 2)).catchError((_) {});
         return jsonEncode({
           'statusCode': resp.statusCode,
@@ -296,10 +331,9 @@ class HikerHttpExecutor {
               contentType: resp.headers.value(HttpHeaders.contentTypeHeader),
             );
 
-      final host = uri.host.toLowerCase();
-      final isGithub = url.contains('github.com') || url.contains('githubusercontent.com');
-      if (!isGithub && host.isNotEmpty) {
-        HikerNetworkBridge.resetHostFailure(host);
+      if (host.isNotEmpty) {
+        _consecutiveHostFailures.remove(host);
+        if (!isGithub) HikerNetworkBridge.resetHostFailure(host);
       }
 
       if (wantMeta) {
@@ -312,30 +346,26 @@ class HikerHttpExecutor {
         });
       }
       return bodyOut;
-    } on TimeoutException {
-      final host = uri.host.toLowerCase();
-      final isGithub = url.contains('github.com') || url.contains('githubusercontent.com');
-      if (!isGithub && host.isNotEmpty) {
-        HikerNetworkBridge.recordHostFailure(host, 20000);
+      } on SocketException {
+        if (attempt == 0) continue;
+        _recordFailureAndShouldTrip(host, isGithub: isGithub);
+        return null;
+      } on HttpException {
+        if (attempt == 0) continue;
+        _recordFailureAndShouldTrip(host, isGithub: isGithub);
+        return null;
+      } on HandshakeException {
+        if (attempt == 0) continue;
+        _recordFailureAndShouldTrip(host, isGithub: isGithub);
+        return null;
+      } on TimeoutException {
+        _recordFailureAndShouldTrip(host, isGithub: isGithub);
+        return null;
+      } catch (_) {
+        return null;
       }
-      return null;
-    } on HandshakeException {
-      final host = uri.host.toLowerCase();
-      final isGithub = url.contains('github.com') || url.contains('githubusercontent.com');
-      if (!isGithub && host.isNotEmpty) {
-        HikerNetworkBridge.recordHostFailure(host, 20000);
-      }
-      return null;
-    } on SocketException {
-      final host = uri.host.toLowerCase();
-      final isGithub = url.contains('github.com') || url.contains('githubusercontent.com');
-      if (!isGithub && host.isNotEmpty) {
-        HikerNetworkBridge.recordHostFailure(host, 20000);
-      }
-      return null;
-    } catch (_) {
-      return null;
     }
+    return null;
   }
 
   String _encodeBody(dynamic body, String contentType) {

@@ -76,6 +76,7 @@ class AppDatabase {
   /// 供单元测试注入隔离的内存数据库或 Mock
   void setDatabaseForTesting(Database? db) {
     _database = db;
+    RuleDao.clearMemoryRuleCache();
   }
 
   /// 桌面平台 (Windows / Linux) 确保装配 FFI 数据库驱动引擎
@@ -96,6 +97,7 @@ class AppDatabase {
     final oldDb = _database;
     _database = null;
     DatabaseSchemaMigrator.cachedRuleColumns = null;
+    RuleDao.clearMemoryRuleCache();
     if (oldDb != null && oldDb.isOpen) {
       try {
         await oldDb.close();
@@ -163,6 +165,8 @@ class AppDatabase {
 
   // --- 1. 规则 CRUD 与分组管理 (委托 RuleDao) ---
   static HikerRule? getCachedRuleByTitle(String title) => RuleDao.getCachedRuleByTitle(title);
+  static Set<String>? get loadedRuleTitlesSnapshot => RuleDao.loadedRuleTitlesSnapshot;
+  static int get ruleCacheEpoch => RuleDao.ruleCacheEpoch;
   static void clearMemoryRuleCache() => RuleDao.clearMemoryRuleCache();
   static const List<String> builtinStandardGroups = RuleDao.builtinStandardGroups;
 
@@ -297,7 +301,10 @@ class AppDatabase {
 
   // --- 4. 全端快照与多端增量同步 (委托 DeltaSyncDao) ---
   Future<Map<String, dynamic>> exportSnapshot() => runWithDb((_) => _deltaSyncDao.exportSnapshot());
-  Future<void> importSnapshot(Map<String, dynamic> snapshot) => runWithDb((_) => _deltaSyncDao.importSnapshot(snapshot));
+  Future<void> importSnapshot(Map<String, dynamic> snapshot) async {
+    await runWithDb((_) => _deltaSyncDao.importSnapshot(snapshot));
+    RuleDao.clearMemoryRuleCache();
+  }
   Future<String> getDeviceId() => _deltaSyncDao.getDeviceId();
   Future<void> recordTombstone(
     String tableName,
@@ -315,7 +322,11 @@ class AppDatabase {
       );
   Future<DeltaChangeSet> exportDelta({required int sinceTimestamp}) =>
       runWithDb((_) => _deltaSyncDao.exportDelta(sinceTimestamp: sinceTimestamp));
-  Future<int> applyDelta(DeltaChangeSet delta) => runWithDb((_) => _deltaSyncDao.applyDelta(delta));
+  Future<int> applyDelta(DeltaChangeSet delta) async {
+    final count = await runWithDb((_) => _deltaSyncDao.applyDelta(delta));
+    if (count > 0) RuleDao.clearMemoryRuleCache();
+    return count;
+  }
 
   // --- 5. 离线下载与搜索历史 (委托 DownloadAndSearchDao) ---
   Future<void> insertDownload(Map<String, dynamic> download) => runWithDb((_) => _downloadAndSearchDao.insertDownload(download));

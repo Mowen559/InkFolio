@@ -207,6 +207,19 @@ class VideoPipManager extends ChangeNotifier {
     } catch (_) {}
   }
 
+  /// 小窗内相对快进/快退
+  Future<void> seekRelative(Duration delta) async {
+    final s = _session;
+    if (s == null) return;
+    try {
+      final dur = s.player.state.duration;
+      var target = s.player.state.position + delta;
+      if (target < Duration.zero) target = Duration.zero;
+      if (dur > Duration.zero && target > dur) target = dur;
+      await s.player.seek(target);
+    } catch (_) {}
+  }
+
   /// Android 系统级画中画是否可用
   Future<bool> isSystemPipSupported() async {
     if (kIsWeb || !Platform.isAndroid) return false;

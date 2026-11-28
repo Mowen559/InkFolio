@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'package:crypto/crypto.dart';
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import '../../domain/models/col_type.dart';
 import '../../domain/models/rule.dart';
 import '../../domain/models/rule_item.dart';
@@ -43,7 +44,7 @@ class MultiLineTabExtractor {
   MultiLineTabExtractor._();
 
   static final RegExp _tabHeaderTitleRegex = RegExp(
-    r'^(?:播放线路|线路|播放源|换源|切换线路|线路选择|资源线路|选源)$',
+    r'^(?:播放线路|线路列表|线路选择|切换线路|切换片源|播放源|资源线路|片源选择|片源|换源|选源|线路)(?:[\s·:：|/\\_-]*(?:共?\d+[条线个]?|点击切换|切换|列表))?$',
     caseSensitive: false,
   );
   static final RegExp _tabActionUrlRegex = RegExp(
@@ -51,6 +52,7 @@ class MultiLineTabExtractor {
     caseSensitive: false,
   );
   static final RegExp _tabLeadingMarkRegex = RegExp(r'^[•·●◆▶▸✓✔★☆\s]+');
+  static final RegExp _activeTabHintRegex = RegExp(r'^[•·●◆▶▸✓✔]|#[0-9a-fA-F]{6}|“”|<font', caseSensitive: false);
 
   /// 探测详情页中的 Tab 动态换线区（优先命中 `▸ 播放线路` 标题直属区，避免被页面顶部普通分类 `scroll_button` 截胡）
   static ({bool hasTabLines, List<RuleItem> tabButtons, int headerIndex}) detectTabLineControls(
@@ -80,9 +82,12 @@ class MultiLineTabExtractor {
         end++;
       }
       final run = items.sublist(i, end);
-      if (run.length >= 2 && run.length <= 14) {
+      if (run.length >= 2 && run.length <= 16) {
         final hasHeaderAbove = i > 0 && isTabLineSectionHeader(items[i - 1], i - 1, items);
         final scriptCount = run.where((b) => _tabActionUrlRegex.hasMatch(b.url ?? '')).length;
+        final hasActiveEmptyOrMarked = run.any(
+          (b) => ((b.url ?? '').trim().isEmpty || (b.url ?? '').trim() == 'hiker://empty') || _activeTabHintRegex.hasMatch(b.title.trim()),
+        );
         final qualityOrLabelCount = run.where((b) => LineAggregatorHelpers.isQualityOrSourceLabel(b.title)).length;
         final hasEpisodesAfter = items.skip(end).any((it) => MultiLineAggregator.isPlayableEpisode(it));
         if (hasHeaderAbove && (!isTextCol || scriptCount >= 1 || qualityOrLabelCount >= 1)) {
@@ -92,9 +97,10 @@ class MultiLineTabExtractor {
             headerIndex: i - 1,
           );
         }
+        final hasEnoughTabScripts = scriptCount >= 2 || (run.length == 2 && scriptCount == 1 && hasActiveEmptyOrMarked);
         final looksLikeTextTabBar = isTextCol
-            ? (hasEpisodesAfter && (scriptCount >= 2 || (qualityOrLabelCount >= 2 && items.skip(end).any((it) => LineAggregatorHelpers.isExplicitEpisodeTitle(it.title)))))
-            : (scriptCount >= 2 && hasEpisodesAfter);
+            ? (hasEpisodesAfter && (hasEnoughTabScripts || (qualityOrLabelCount >= 2 && items.skip(end).any((it) => LineAggregatorHelpers.isExplicitEpisodeTitle(it.title)))))
+            : (hasEnoughTabScripts && hasEpisodesAfter);
         if (fallbackMatch == null && looksLikeTextTabBar) {
           fallbackMatch = (
             hasTabLines: true,
@@ -110,11 +116,21 @@ class MultiLineTabExtractor {
 
   /// 判定条目是否为动态换线区的标题（如 `▸ 播放线路` / `线路`）或 Tab 换线按钮
   static bool isTabLineSectionHeader(RuleItem item, int index, List<RuleItem> allItems) {
+    final rawNoHtml = item.title.replaceAll(RegExp(r'<[^>]*>'), '').replaceFirst(_tabLeadingMarkRegex, '').trim();
     final clean = LineAggregatorHelpers.stripDecorations(item.title);
-    if (clean.isEmpty || !_tabHeaderTitleRegex.hasMatch(clean)) return false;
+    if (clean.isEmpty || (!_tabHeaderTitleRegex.hasMatch(clean) && !_tabHeaderTitleRegex.hasMatch(rawNoHtml))) {
+      return false;
+    }
     for (int j = index + 1; j < allItems.length && j <= index + 4; j++) {
       final col = allItems[j].colType;
-      if (col == ArticleColType.scrollButton || col == ArticleColType.flexButton) return true;
+      if (col == ArticleColType.scrollButton ||
+          col == ArticleColType.flexButton ||
+          col == ArticleColType.text2 ||
+          col == ArticleColType.text3 ||
+          col == ArticleColType.text4 ||
+          col == ArticleColType.text5) {
+        return true;
+      }
     }
     return false;
   }
@@ -276,13 +292,15 @@ class MultiLineTabExtractor {
     } catch (_) {}
 
     final ownsEngine = existingEngine == null;
-    final engine = existingEngine ?? HikerIsolateRunner(rule: rule, timeout: const Duration(milliseconds: 6000));
+    final engine = existingEngine ?? HikerIsolateRunner(rule: rule, timeout: const Duration(milliseconds: 4500));
+    final effectiveHtml = preloadedHtml ?? existingEngine?.preloadedHtml;
     final prevRefresh = engine.onRefresh;
     final prevInit = engine.onInitialResult;
     final prevUi = engine.onUiAction;
     final prevBack = engine.onBack;
     final prevTitle = engine.onPageTitleChanged;
     final prevVarChanged = engine.onVarChanged;
+    final prevVarRemoved = engine.onVarRemoved;
     final touchedKeys = <String>{};
 
     engine.onRefresh = null;
@@ -291,21 +309,24 @@ class MultiLineTabExtractor {
     engine.onBack = null;
     engine.onPageTitleChanged = null;
     engine.onVarChanged = (k, v) => touchedKeys.add(k);
+    engine.onVarRemoved = (k) => touchedKeys.add(k);
 
     final watch = Stopwatch()..start();
+    int probed = 0;
     try {
       if (ownsEngine) {
         await engine.initSandbox(
           currentUrl: targetUrl,
           page: 1,
           input: targetUrl,
-          initialHtml: preloadedHtml,
+          initialHtml: effectiveHtml,
           initialPageParams: pageParams,
         );
       }
-      int probed = 0;
-      for (int i = 0; i < tabButtons.length && probed < 5; i++) {
-        if (i == activeIdx || watch.elapsedMilliseconds > 5500) continue;
+      for (int i = 0; i < tabButtons.length && probed < 7; i++) {
+        if (i == activeIdx) continue;
+        final budgetMs = rawLines.length < 2 ? 7500 : 6000;
+        if (watch.elapsedMilliseconds > budgetMs) break;
         final tab = tabButtons[i];
         final script = HikerActionParser.parseScriptAction(tab.url ?? '');
         if (script == null) continue;
@@ -315,7 +336,7 @@ class MultiLineTabExtractor {
             ? 'var input = ${jsonEncode(script.baseUrl)}; '
             : '';
         await engine.executeCode('js:$basePrefix$rawJs', fromAction: true);
-        if (watch.elapsedMilliseconds > 5800) break;
+        if (watch.elapsedMilliseconds > 8000 && rawLines.length >= 2) break;
         final nextItems = await engine.executeCode(code);
         final nextPlayable = extractEpisodesFromTabPage(nextItems, extraTabNames: knownTabNames);
         if (nextPlayable.isNotEmpty) {
@@ -325,27 +346,76 @@ class MultiLineTabExtractor {
       }
     } catch (_) {
     } finally {
+      if (!ownsEngine && probed > 0 && activeIdx >= 0 && activeIdx < tabButtons.length) {
+        final restoreScript = HikerActionParser.parseScriptAction(tabButtons[activeIdx].url ?? '');
+        if (restoreScript != null) {
+          try {
+            final basePrefix = (restoreScript.baseUrl.isNotEmpty && restoreScript.baseUrl != 'hiker://empty')
+                ? 'var input = ${jsonEncode(restoreScript.baseUrl)}; '
+                : '';
+            await engine.executeCode('js:$basePrefix${restoreScript.executionCode}', fromAction: true);
+          } catch (_) {}
+        }
+      }
       engine.onRefresh = prevRefresh;
       engine.onInitialResult = prevInit;
       engine.onUiAction = prevUi;
       engine.onBack = prevBack;
       engine.onPageTitleChanged = prevTitle;
       engine.onVarChanged = prevVarChanged;
+      engine.onVarRemoved = prevVarRemoved;
       await HikerIsolateRunner.drainStorageWrites();
       if (ownsEngine) {
         engine.dispose();
       }
-      for (final k in {...snapshot.keys, ...touchedKeys}) {
-        try {
-          if (snapshot.containsKey(k)) {
-            await AppDatabase.instance.putVar(k, snapshot[k]!);
-          } else {
-            await AppDatabase.instance.clearVar(k);
-          }
-        } catch (_) {}
-      }
+      await restoreTouchedVariables(
+        ruleTitle: rule.title,
+        snapshot: snapshot,
+        touchedKeys: touchedKeys,
+      );
     }
     return rawLines.length >= 2 ? MultiLineTabPayload(lineNames: names, lines: rawLines) : null;
+  }
+
+  /// 仅针对探测期间实际变更过的变量键做精确回滚/清理，避免全量重放 500+ 未变更变量卡住 SQLite 互斥锁
+  @visibleForTesting
+  static Future<int> restoreTouchedVariables({
+    required String ruleTitle,
+    required Map<String, String> snapshot,
+    required Set<String> touchedKeys,
+    Future<void> Function(String key, String value)? putVarOverride,
+    Future<void> Function(String key)? clearVarOverride,
+  }) async {
+    if (touchedKeys.isEmpty) return 0;
+    final expanded = <String>{};
+    final prefix = '$ruleTitle@';
+    for (final raw in touchedKeys) {
+      if (raw.isEmpty) continue;
+      expanded.add(raw);
+      if (ruleTitle.isNotEmpty) {
+        if (!raw.contains('@')) {
+          expanded.add('$prefix$raw');
+        } else if (raw.startsWith(prefix)) {
+          expanded.add(raw.substring(prefix.length));
+        }
+      }
+    }
+    int writeOps = 0;
+    for (final k in expanded) {
+      try {
+        if (snapshot.containsKey(k)) {
+          final restoredVal = snapshot[k]!;
+          HikerStorageBridge.updateVarMemoryCache(k, restoredVal, ruleTitle);
+          await (putVarOverride ?? AppDatabase.instance.putVar)(k, restoredVal);
+          writeOps++;
+        } else {
+          HikerStorageBridge.clearVarMemoryCache(k, ruleTitle);
+          await (clearVarOverride ?? AppDatabase.instance.clearVar)(k);
+          writeOps++;
+        }
+      } catch (_) {}
+    }
+    return writeOps;
   }
 
   /// 从单条 Tab 页面结果中精准提取真实可播选集，彻底剔除 `▸ 播放线路`、换线 Tab 按钮及排序/统计控制条

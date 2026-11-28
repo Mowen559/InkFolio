@@ -16,6 +16,7 @@ class SyncStorageFilter {
     'sysUa',
     'sys_webdav_config',
     'sys_last_sync_timestamp',
+    '__system_active_rule_id__',
   };
 
   static const List<String> localOnlyPrefixes = [

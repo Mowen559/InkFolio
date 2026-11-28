@@ -52,6 +52,9 @@ class WarmWorkerSlot {
     onMessage = null;
     onUnexpectedExit = null;
     try {
+      File('${replies.path}${Platform.pathSeparator}__cancelled__').writeAsStringSync('');
+    } catch (_) {}
+    try {
       commands?.send(('dispose', const <Object?>[]));
     } catch (_) {}
     final iso = isolate;
@@ -72,8 +75,8 @@ class HikerIsolateWarmPool {
   HikerIsolateWarmPool._();
 
   static final HikerIsolateWarmPool instance = HikerIsolateWarmPool._();
-  static const int _maxIdleSlots = 6;
-  static const Duration _idleTtl = Duration(seconds: 45);
+  static const int _maxIdleSlots = 8;
+  static const Duration _idleTtl = Duration(seconds: 60);
 
   final Queue<WarmWorkerSlot> _idleQueue = Queue<WarmWorkerSlot>();
 

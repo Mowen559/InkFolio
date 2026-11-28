@@ -19,6 +19,19 @@ class LineAggregatorHelpers {
     r'(?:[-_\s]+(?:4k|2160p|1080p|720p|uhd|hd|bd|原画|蓝光|超清|高清|流畅|国语|粤语|中字))+$',
     caseSensitive: false,
   );
+  static final RegExp _htmlTagRegex = RegExp(r'<[^>]*>');
+  static final RegExp _htmlTagPlusRegex = RegExp(r'<[^>]+>');
+  static final RegExp _leadingBulletEdgeQuoteRegex = RegExp(r'^[“”‘’"•·●○▸▶✓✔★☆\s]+|[“”‘’"\s]+$');
+  static final RegExp _leadingBulletOnlyRegex = RegExp(r'^[•·●○▸▶✓✔★☆\s]+');
+  static final RegExp _edgeQuoteOnlyRegex = RegExp(r'^[“”‘’"\s]+|[“”‘’"\s]+$');
+  static final RegExp _edgeControlQuoteRegex = RegExp(r'^[“”‘’"▶▸•·\s]+|[“”‘’"\s]+$');
+  static final RegExp _bracketNoteRegex = RegExp(r'[【\[（(][^】\]）)]*[】\]）)]');
+  static final RegExp _decorSymbolRegex = RegExp(
+    r'[\u{1F300}-\u{1F9FF}\u{2600}-\u{27BF}\u{2B00}-\u{2BFF}\s↑↓⇅▲▼◀▶▸►◄●○▪▫•→←【】\[\]()（）·|/\\_-]+',
+    unicode: true,
+  );
+  static final RegExp _nonCjkRegex = RegExp(r'[^\u4e00-\u9fa5]');
+  static final RegExp _digitRegex = RegExp(r'\d');
 
   static final RegExp _explicitEpisodeTitleRegex = RegExp(
     r'^(?:第)?\s*\d+\s*(?:集|话|期|回|章|段|节|首)?$|^(?:EP|E|P|vol)\s*\d+$|^(?:上|中|下|前|后)[篇集卷]?$|^(?:正片|预告|先导|彩蛋|番外|全集|SP\d*|OVA\d*|OAD\d*)$|^\d+(?:[-_\s]+(?:4K|2160P|1080P|720P|HD|BD))$',
@@ -33,8 +46,8 @@ class LineAggregatorHelpers {
   /// 判定是否为明确的剧集/正片标题（如 `01`、`第01集`、`EP01`、`正片`）
   static bool isExplicitEpisodeTitle(String rawTitle) {
     final clean = rawTitle
-        .replaceAll(RegExp(r'<[^>]*>'), '')
-        .replaceAll(RegExp(r'^[“”‘’"•·●○▸▶✓✔★☆\s]+|[“”‘’"\s]+$'), '')
+        .replaceAll(_htmlTagRegex, '')
+        .replaceAll(_leadingBulletEdgeQuoteRegex, '')
         .trim();
     if (clean.isEmpty) return false;
     return _explicitEpisodeTitleRegex.hasMatch(clean) ||
@@ -46,9 +59,9 @@ class LineAggregatorHelpers {
     final stripped = stripDecorations(rawTitle);
     if (stripped.isEmpty || isExplicitEpisodeTitle(rawTitle)) return false;
     final cleanNoSuffix = rawTitle
-        .replaceAll(RegExp(r'<[^>]*>'), '')
-        .replaceAll(RegExp(r'[【\[（(][^】\]）)]*[】\]）)]'), '')
-        .replaceAll(RegExp(r'^[•·●○▸▶✓✔★☆\s]+'), '')
+        .replaceAll(_htmlTagRegex, '')
+        .replaceAll(_bracketNoteRegex, '')
+        .replaceAll(_leadingBulletOnlyRegex, '')
         .trim();
     return _qualityOrSourceVariantRegex.hasMatch(cleanNoSuffix) ||
         _qualityOrSourceVariantRegex.hasMatch(stripped);
@@ -56,26 +69,28 @@ class LineAggregatorHelpers {
 
   /// 剥离剧集末尾的画质/语言后缀（如 `01-4K` -> `01`），防止 `-4K` 与集号粘连成 `014`
   static String stripTrailingQualitySuffix(String raw) {
-    final noHtml = raw.replaceAll(RegExp(r'<[^>]*>'), '').trim();
+    final noHtml = raw.replaceAll(_htmlTagRegex, '').trim();
     final stripped = noHtml.replaceFirst(_trailingQualityTagRegex, '').trim();
     return stripped.isNotEmpty ? stripped : noHtml;
   }
 
-  /// 判断是否为 `hiker://empty@lazyRule=...refreshPage...` 等纯 UI 控制脚本（非可播媒体）
+  /// 判断是否为 `hiker://empty@lazyRule=...refreshPage...` 等纯 UI 换线/排序控制脚本（保留 `refreshX5WebView` 视频选集脚本）
   static bool isRefreshUiLazyUrl(String rawUrl) {
     final lower = rawUrl.trim().toLowerCase();
     final isEmptyBaseLazy = lower.startsWith('hiker://empty@lazy') ||
         lower.startsWith('hiker://empty;lazy') ||
-        lower.startsWith('hiker://empty#') && lower.contains('lazyrule=') ||
+        (lower.startsWith('hiker://empty#') && lower.contains('lazyrule=')) ||
         lower.startsWith('lazyrule=') ||
         lower.startsWith('@lazyrule=');
+    if (!isEmptyBaseLazy) return false;
+    if (lower.contains('refreshx5webview') && !lower.contains('refreshpage')) {
+      return false;
+    }
     final isStateControl = lower.contains('refreshpage') ||
-        lower.contains('refreshx5webview') ||
         lower.contains('putvar(') ||
         lower.contains('putmyvar(') ||
         lower.contains('setitem(');
-    return isEmptyBaseLazy &&
-        isStateControl &&
+    return isStateControl &&
         !lower.contains('.m3u8') &&
         !lower.contains('.mp4') &&
         !lower.contains('video://');
@@ -84,8 +99,8 @@ class LineAggregatorHelpers {
   /// 判断是否为复合选集统计/排序控制条（如 `共 4 集 · 正序 ⇅ 点击切换` / `▸ 播放线路`）
   static bool isCompositeControlBar(String rawTitle) {
     final clean = rawTitle
-        .replaceAll(RegExp(r'<[^>]+>'), '')
-        .replaceAll(RegExp(r'^[“”‘’"▶▸•·\s]+|[“”‘’"\s]+$'), '')
+        .replaceAll(_htmlTagPlusRegex, '')
+        .replaceAll(_edgeControlQuoteRegex, '')
         .trim();
     if (clean.isEmpty) return false;
     return _pageRangeRegex.hasMatch(clean) || _compositeOrderBarRegex.hasMatch(clean);
@@ -99,15 +114,9 @@ class LineAggregatorHelpers {
   static String stripDecorations(String raw) {
     if (raw.isEmpty) return '';
     return raw
-        .replaceAll(RegExp(r'<[^>]*>'), '')
-        .replaceAll(RegExp(r'^[“”‘’"\s]+|[“”‘’"\s]+$'), '')
-        .replaceAll(
-          RegExp(
-            r'[\u{1F300}-\u{1F9FF}\u{2600}-\u{27BF}\u{2B00}-\u{2BFF}\s↑↓⇅▲▼◀▶▸►◄●○▪▫•→←【】\[\]()（）·|/\\_-]+',
-            unicode: true,
-          ),
-          '',
-        )
+        .replaceAll(_htmlTagRegex, '')
+        .replaceAll(_edgeQuoteOnlyRegex, '')
+        .replaceAll(_decorSymbolRegex, '')
         .trim();
   }
 
@@ -119,7 +128,7 @@ class LineAggregatorHelpers {
       '三': 3, '四': 4, '五': 5, '六': 6, '七': 7, '八': 8, '九': 9,
     };
     const units = {'十': 10, '拾': 10, '百': 100, '佰': 100, '千': 1000, '仟': 1000, '万': 10000};
-    final pureChn = str.replaceAll(RegExp(r'[^\u4e00-\u9fa5]'), '');
+    final pureChn = str.replaceAll(_nonCjkRegex, '');
     if (pureChn.isEmpty) return null;
 
     int total = 0, current = 0;
@@ -163,8 +172,8 @@ class LineAggregatorHelpers {
   /// 判断是否为选集排序或分页区间控件（如 `1-40`、`选集正序`、`共 4 集 · 正序 ⇅ 点击切换`）
   static bool isOrderOrPageControlTitle(String rawTitle, RegExp controlRegex) {
     final clean = rawTitle
-        .replaceAll(RegExp(r'<[^>]+>'), '')
-        .replaceAll(RegExp(r'^[“”‘’"\s]+|[“”‘’"\s]+$'), '')
+        .replaceAll(_htmlTagPlusRegex, '')
+        .replaceAll(_edgeQuoteOnlyRegex, '')
         .trim();
     if (clean.isEmpty) return false;
     return isCompositeControlBar(clean) ||
@@ -235,12 +244,12 @@ class LineAggregatorHelpers {
     }..removeWhere((s) => s.isEmpty);
 
     final hasNumberedEpisodes = items.any(
-      (it) => isPlayable(it) && isExplicitEpisodeTitle(it.title) && !isQualityOrSourceLabel(it.title) && RegExp(r'\d').hasMatch(it.title),
+      (it) => isPlayable(it) && isExplicitEpisodeTitle(it.title) && !isQualityOrSourceLabel(it.title) && _digitRegex.hasMatch(it.title),
     );
 
     if (hasNumberedEpisodes) {
       final firstEpIdx = items.indexWhere(
-        (it) => isPlayable(it) && isExplicitEpisodeTitle(it.title) && !isQualityOrSourceLabel(it.title) && RegExp(r'\d').hasMatch(it.title),
+        (it) => isPlayable(it) && isExplicitEpisodeTitle(it.title) && !isQualityOrSourceLabel(it.title) && _digitRegex.hasMatch(it.title),
       );
       if (firstEpIdx >= 2) {
         final prePlayable = items.sublist(0, firstEpIdx).where(isPlayable).toList();
@@ -263,5 +272,16 @@ class LineAggregatorHelpers {
       }
       return true;
     }).toList();
+  }
+
+  /// 按元素引用逐一比对两份条目列表是否完全同构（O(N) 指针比较，用于零误判 LRU 缓存键）
+  static bool sameRuleItemRefs(List<RuleItem> a, List<RuleItem> b) {
+    if (identical(a, b)) return true;
+    final len = a.length;
+    if (len != b.length) return false;
+    for (int i = 0; i < len; i++) {
+      if (!identical(a[i], b[i])) return false;
+    }
+    return true;
   }
 }

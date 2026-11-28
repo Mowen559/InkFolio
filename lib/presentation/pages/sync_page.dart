@@ -13,6 +13,7 @@ import 'sync/webdav_subpage.dart';
 import 'sync/agent_bridge_subpage.dart';
 import 'sync/aggregation_settings_section.dart';
 import 'sync/app_info_dialog.dart';
+import 'sync/developer_workbench_tile.dart';
 import 'sync/feedback_dialog.dart';
 import 'rules/hiker_file_export_helper.dart';
 import 'rules/hiker_file_import_helper.dart';
@@ -178,6 +179,8 @@ class _SyncPageState extends State<SyncPage> {
         _buildAppInfoTile(theme, isDark),
         SizedBox(height: isTv ? 14 : 12),
         _buildFeedbackTile(theme, isDark),
+        SizedBox(height: isTv ? 14 : 12),
+        DeveloperWorkbenchTile(isDark: isDark),
         SizedBox(height: isTv ? 32 : 24),
       ],
     );
@@ -535,26 +538,17 @@ class _SyncPageState extends State<SyncPage> {
   }
 
   Widget _buildAppInfoTile(ThemeData theme, bool isDark) => _buildNavTile(
-        context: context,
-        icon: Icons.info_outline,
-        iconColor: Colors.blueAccent,
+        context: context, icon: Icons.info_outline, iconColor: Colors.blueAccent,
         title: '应用与设备信息',
-        subtitle: _deviceInfo != null
-            ? '${_deviceInfo!.osName} ${_deviceInfo!.osVersion} · ${_deviceInfo!.deviceBrand} ${_deviceInfo!.deviceModel}'
-            : '点击查看当前应用版本、运行环境与手机品牌型号',
-        badgeText: _deviceInfo?.clientVersion ?? 'v1.0.0',
-        badgeColor: Colors.blueAccent,
+        subtitle: _deviceInfo != null ? '${_deviceInfo!.osName} ${_deviceInfo!.osVersion} · ${_deviceInfo!.deviceBrand} ${_deviceInfo!.deviceModel}' : '点击查看当前应用版本、运行环境与手机品牌型号',
+        badgeText: _deviceInfo?.clientVersion ?? 'v1.0.0', badgeColor: Colors.blueAccent,
         onTap: () => AppInfoDialog.show(context),
       );
 
   Widget _buildFeedbackTile(ThemeData theme, bool isDark) => _buildNavTile(
-        context: context,
-        icon: Icons.feedback_outlined,
-        iconColor: Colors.pinkAccent,
-        title: '问题反馈与建议',
-        subtitle: '对齐发版仓库，提交缺陷工单与功能需求',
-        badgeText: '官方工单',
-        badgeColor: Colors.pinkAccent,
+        context: context, icon: Icons.feedback_outlined, iconColor: Colors.pinkAccent,
+        title: '问题反馈与建议', subtitle: '对齐发版仓库，提交缺陷工单与功能需求',
+        badgeText: '官方工单', badgeColor: Colors.pinkAccent,
         onTap: () => FeedbackDialog.show(context),
       );
 }

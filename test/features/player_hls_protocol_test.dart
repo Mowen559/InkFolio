@@ -34,7 +34,10 @@ void main() {
     });
 
     test('PlayerPage and AudioService use buildDeepCloudPlayerConfiguration and disable default red controls', () {
-      final playerSource = File('lib/presentation/pages/player_page.dart').readAsStringSync();
+      final playerSource = [
+        File('lib/presentation/pages/player_page.dart').readAsStringSync(),
+        File('lib/presentation/pages/player/player_stage_part.dart').readAsStringSync(),
+      ].join('\n');
       final audioSource = File('lib/core/player/audio_service.dart').readAsStringSync();
 
       expect(

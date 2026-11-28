@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_staggered_grid_view/flutter_staggered_grid_view.dart';
 import '../../../core/device/device_profile.dart';
 import '../../../domain/models/rule_item.dart';
@@ -37,6 +38,71 @@ class SearchTopAppBar extends StatelessWidget implements PreferredSizeWidget {
 
   @override
   Size get preferredSize => const Size.fromHeight(kToolbarHeight);
+
+  static KeyEventResult _moveFocusVertically(BuildContext context, FocusNode node, LogicalKeyboardKey key) {
+    final direction = key == LogicalKeyboardKey.arrowDown ? TraversalDirection.down : TraversalDirection.up;
+    if (!node.focusInDirection(direction)) {
+      if (key == LogicalKeyboardKey.arrowDown) {
+        FocusScope.of(context).nextFocus();
+      } else {
+        FocusScope.of(context).previousFocus();
+      }
+    }
+    return KeyEventResult.handled;
+  }
+
+  static KeyEventResult handleInputKeyEvent({
+    required BuildContext context,
+    required FocusNode node,
+    required KeyEvent event,
+    required TextEditingController controller,
+    required FocusNode actionFocusNode,
+  }) {
+    if (event is! KeyDownEvent) return KeyEventResult.ignored;
+    final key = event.logicalKey;
+    if (key == LogicalKeyboardKey.arrowDown || key == LogicalKeyboardKey.arrowUp) {
+      return _moveFocusVertically(context, node, key);
+    }
+    if (key == LogicalKeyboardKey.arrowRight) {
+      final textLen = controller.text.length;
+      final sel = controller.selection;
+      if (textLen == 0 || (sel.isValid && sel.baseOffset >= textLen)) {
+        actionFocusNode.requestFocus();
+        return KeyEventResult.handled;
+      }
+    }
+    if (key == LogicalKeyboardKey.escape) {
+      node.unfocus();
+      return KeyEventResult.handled;
+    }
+    return KeyEventResult.ignored;
+  }
+
+  static KeyEventResult handleActionKeyEvent({
+    required BuildContext context,
+    required FocusNode node,
+    required KeyEvent event,
+    required FocusNode searchFocusNode,
+    required VoidCallback onSubmit,
+  }) {
+    if (event is! KeyDownEvent) return KeyEventResult.ignored;
+    final key = event.logicalKey;
+    if (key == LogicalKeyboardKey.arrowLeft) {
+      searchFocusNode.requestFocus();
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.arrowDown || key == LogicalKeyboardKey.arrowUp) {
+      return _moveFocusVertically(context, node, key);
+    }
+    if (key == LogicalKeyboardKey.enter ||
+        key == LogicalKeyboardKey.select ||
+        key == LogicalKeyboardKey.space ||
+        key == LogicalKeyboardKey.numpadEnter) {
+      onSubmit();
+      return KeyEventResult.handled;
+    }
+    return KeyEventResult.ignored;
+  }
 
   @override
   Widget build(BuildContext context) {

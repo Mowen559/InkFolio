@@ -2,12 +2,43 @@ part of '../home_page.dart';
 
 /// 主视口页面转发、二级子页/详情/搜索栈帧调度与刷新切片
 extension _HomeNavigationPart on _HomePageState {
-  void _recordCurrentScrollOffset() {
+  void _recordAndResetScrollForNewFrame() {
     if (_pageStack.isNotEmpty && _scrollController.hasClients) {
-      _pageStack[_pageStack.length - 1] = _pageStack.last.copyWith(
-        scrollOffset: _scrollController.offset,
-      );
+      _pageStack[_pageStack.length - 1] = _pageStack.last.copyWith(scrollOffset: _scrollController.offset);
+      if (_scrollController.offset > 0) _scrollController.jumpTo(0);
     }
+  }
+
+  void _scheduleAsyncFrameTabExtract(String sessionId) {
+    if (_pageStack.isEmpty) return;
+    final top = _pageStack.last;
+    if (!AppSettings.instance.isAggregationEnabledForRule(top.rule.title)) return;
+    if (_tabProbingFrameIds.contains(sessionId)) return;
+    if (top.sessionId != sessionId || top.isLoading || top.multiLineData != null) return;
+    if (!MultiLineTabExtractor.detectTabLineControls(top.items).hasTabLines) return;
+    _tabProbingFrameIds.add(sessionId);
+    _asyncFrameTabTimer?.cancel();
+    _asyncFrameTabTimer = Timer(const Duration(milliseconds: 50), () async {
+      try {
+        if (!mounted || _pageStack.isEmpty || _pageStack.last.sessionId != sessionId) return;
+        final currentTop = _pageStack.last;
+        if (currentTop.multiLineData != null) return;
+        final payload = await HomeDetailAggregationHelper.extractForFrame(
+          rule: currentTop.rule, frame: currentTop, items: currentTop.items,
+          detailCode: currentTop.resolvedCode ?? currentTop.inlineRule, preloadedHtml: currentTop.parentHtml,
+        );
+        if (!mounted || _pageStack.isEmpty || _pageStack.last.sessionId != sessionId) return;
+        if (payload != null && payload.isValid) {
+          _mutateState(() => _pageStack[_pageStack.length - 1] = _pageStack.last.copyWith(multiLineData: payload));
+          if (HomeDetailAggregationHelper.isAutoPlayableDetailFrame(_pageStack.last, _pageStack.last.items, _pageStack.last.rule.title)) {
+            _maybeAutoPlayDetailFrame(sessionId, _pageStack.last.items);
+          }
+        }
+      } finally {
+        _tabProbingFrameIds.remove(sessionId);
+        if (mounted) _mutateState(() {});
+      }
+    });
   }
 
   (String, String?) _extractEffectiveUrlAndRule(String targetUrl, String? inlineRule) {
@@ -38,24 +69,22 @@ extension _HomeNavigationPart on _HomePageState {
       }
     };
     engine.onInitialResult = (initialItems) {
-      if (mounted && _pageStack.isNotEmpty && _pageStack.last.sessionId == frame.sessionId) {
-        final displayable = RuleItemFilter.filterDisplayItems(
-          items: initialItems,
-          isRootHome: false,
-          hideRuleSearch: AppSettings.instance.hideRuleSearchInput,
-          entry: entry,
-          path: path,
-        );
-        _mutateState(() {
-          _pageStack[_pageStack.length - 1] = _pageStack.last.copyWith(
-            items: initialItems,
-            isLoading: displayable.isEmpty,
-          );
-          if (displayable.isNotEmpty) {
-            _isLoading = false;
-          }
-        });
-      }
+      if (!mounted || _pageStack.isEmpty || _pageStack.last.sessionId != frame.sessionId) return;
+      final top = _pageStack.last;
+      final holdAgg = HomeDetailAggregationHelper.shouldHoldDetailLoadingForAggregation(
+        rule: top.rule,
+        frame: top,
+        isFullscreenWebview: HomeInlinePlayerHost.isFullscreenWebviewFrame(top, initialItems),
+      );
+      final displayable = RuleItemFilter.filterDisplayItems(
+        items: initialItems, isRootHome: false,
+        hideRuleSearch: AppSettings.instance.hideRuleSearchInput, entry: entry, path: path,
+      );
+      final clearLoading = !holdAgg && displayable.isNotEmpty;
+      _mutateState(() {
+        _pageStack[_pageStack.length - 1] = top.copyWith(items: initialItems, isLoading: !clearLoading);
+        if (clearLoading) _isLoading = false;
+      });
     };
     engine.onRefresh = () {
       if (mounted && _pageStack.isNotEmpty && _pageStack.last.sessionId == frame.sessionId) {
@@ -65,9 +94,8 @@ extension _HomeNavigationPart on _HomePageState {
     engine.onUiAction = (action) {
       if (mounted && _pageStack.isNotEmpty && _pageStack.last.sessionId == frame.sessionId) {
         final updated = HikerUiActions.applyActions(_pageStack.last.items, [action]);
-        _mutateState(() {
-          _pageStack[_pageStack.length - 1] = _pageStack.last.copyWith(items: updated);
-        });
+        _mutateState(() => _pageStack[_pageStack.length - 1] = _pageStack.last.copyWith(items: updated));
+        _scheduleAsyncFrameTabExtract(frame.sessionId);
       }
     };
     engine.onBack = (refresh) {
@@ -80,6 +108,7 @@ extension _HomeNavigationPart on _HomePageState {
 
   Future<String> _resolveSubpageCode(
     HikerIsolateRunner engine,
+    HikerRule rule,
     String path,
     String? inlineRule,
   ) async {
@@ -91,9 +120,9 @@ extension _HomeNavigationPart on _HomePageState {
       final subPageInfo = await engine.getSubPage(path);
       code = subPageInfo?['rule']?.toString() ?? (await engine.getSubPageRule(path)) ?? '';
     }
-    if (code.isEmpty && _currentRule!.pages != null) {
+    if (code.isEmpty && rule.pages != null) {
       try {
-        final pagesList = jsonDecode(_currentRule!.pages!);
+        final pagesList = jsonDecode(rule.pages!);
         if (pagesList is List) {
           for (final p in pagesList) {
             if (p is Map && (p['path'] == path || p['name'] == path)) {
@@ -109,6 +138,7 @@ extension _HomeNavigationPart on _HomePageState {
 
   Future<String> _resolveDetailCode(
     HikerIsolateRunner engine,
+    HikerRule rule,
     String targetUrl,
     String? inlineRule,
   ) async {
@@ -120,27 +150,19 @@ extension _HomeNavigationPart on _HomePageState {
       final path = targetUrl.replaceFirst(RegExp(r'^hiker:\/\/page\/'), '').split('?')[0].split('#')[0].trim();
       code = (await engine.getSubPageRule(path)) ?? '';
     }
+    if (code.isEmpty) code = rule.detailFindRule ?? '';
     if (code.isEmpty) {
-      code = _currentRule!.detailFindRule ?? '';
+      code = (await engine.getSubPageRule('erji')) ?? (await engine.getSubPageRule('二级')) ?? (await engine.getSubPageRule('detail')) ?? '';
     }
-    if (code.isEmpty) {
-      code = (await engine.getSubPageRule('erji')) ??
-          (await engine.getSubPageRule('二级')) ??
-          (await engine.getSubPageRule('detail')) ??
-          '';
-    }
-    if (code.isEmpty && _currentRule!.pages != null) {
+    if (code.isEmpty && rule.pages != null) {
       try {
-        final pagesList = jsonDecode(_currentRule!.pages!);
+        final pagesList = jsonDecode(rule.pages!);
         if (pagesList is List) {
-          for (final p in pagesList) {
-            if (p is Map) {
-              final pName = p['name']?.toString() ?? '';
-              final pPath = p['path']?.toString() ?? '';
-              if (pName.contains('二级') || pName.contains('详情') || pPath == 'erji' || pPath == 'detail') {
-                code = p['rule']?.toString() ?? '';
-                if (code.isNotEmpty) break;
-              }
+          for (final p in pagesList.whereType<Map>()) {
+            final pName = p['name']?.toString() ?? '', pPath = p['path']?.toString() ?? '';
+            if (pName.contains('二级') || pName.contains('详情') || pPath == 'erji' || pPath == 'detail') {
+              code = p['rule']?.toString() ?? '';
+              if (code.isNotEmpty) break;
             }
           }
         }
@@ -159,7 +181,7 @@ extension _HomeNavigationPart on _HomePageState {
     required Future<String> Function(HikerIsolateRunner engine) resolveCode,
     required VoidCallback onEmptyCode,
   }) async {
-    final engine = HikerIsolateRunner(rule: _currentRule!);
+    final engine = HikerIsolateRunner(rule: targetFrame.rule);
     _attachFrameEngineCallbacks(
       engine,
       targetFrame,
@@ -186,28 +208,32 @@ extension _HomeNavigationPart on _HomePageState {
       if (mounted && _pageStack.isNotEmpty && _pageStack.last.sessionId == targetFrame.sessionId) {
         final currentItems = _pageStack.last.items;
         final finalItems = resultItems.isNotEmpty ? resultItems : currentItems;
+        final frameRule = _pageStack.last.rule;
         final tabPayload = await HomeDetailAggregationHelper.extractForFrame(
-          rule: _currentRule!,
-          frame: _pageStack.last,
-          items: finalItems,
-          detailCode: code,
-          preloadedHtml: engine.preloadedHtml,
-          existingEngine: engine,
+          rule: frameRule, frame: _pageStack.last, items: finalItems,
+          detailCode: code, preloadedHtml: engine.preloadedHtml, existingEngine: engine,
+        );
+        if (!mounted || _pageStack.isEmpty || _pageStack.last.sessionId != targetFrame.sessionId) return;
+        final nextFrame = _pageStack.last.copyWith(
+          items: finalItems, pageParams: engine.pageParams, parentHtml: engine.preloadedHtml,
+          resolvedCode: code, isLoading: false, varRevision: IsolateAssetsAndStorage.variableWriteRevision, multiLineData: tabPayload,
+        );
+        final isFs = HomeInlinePlayerHost.isFullscreenWebviewFrame(nextFrame, finalItems);
+        final warmed = HomeDetailAggregationHelper.prewarmFrameViewport(
+          frame: nextFrame, rule: frameRule, isFullscreenWebview: isFs,
+        );
+        final preReq = isFs ? null : await DetailAutoPlayResolver.tryPreResolveHomeFrameRequest(
+          frame: nextFrame, isTv: DeviceProfile.isTv(context), hasActiveInlinePlayer: _hasActiveInlinePlayer,
+          autoPlayedFrameIds: _autoPlayedFrameIds, detailExtra: HomeInlinePlayerHost.buildDetailExtra(nextFrame, true),
+          precomputedFusedEpisodes: warmed?.fusedEpisodes,
         );
         if (!mounted || _pageStack.isEmpty || _pageStack.last.sessionId != targetFrame.sessionId) return;
         _mutateState(() {
-          _pageStack[_pageStack.length - 1] = _pageStack.last.copyWith(
-            items: finalItems,
-            pageParams: engine.pageParams,
-            parentHtml: engine.preloadedHtml,
-            resolvedCode: code,
-            isLoading: false,
-            varRevision: IsolateAssetsAndStorage.variableWriteRevision,
-            multiLineData: tabPayload,
-          );
+          _pageStack[_pageStack.length - 1] = nextFrame;
           _isLoading = false;
+          if (preReq != null && !_hasActiveInlinePlayer) _activeInlinePlayback = preReq;
         });
-        if (HomeDetailAggregationHelper.isAutoPlayableDetailFrame(_pageStack.last, finalItems, _currentRule?.title)) {
+        if (preReq == null && HomeDetailAggregationHelper.isAutoPlayableDetailFrame(_pageStack.last, finalItems, nextFrame.rule.title)) {
           _maybeAutoPlayDetailFrame(targetFrame.sessionId, finalItems);
         }
       }
@@ -230,7 +256,7 @@ extension _HomeNavigationPart on _HomePageState {
   /// 转发至子页面 (hiker://page/{path})
   Future<void> _forwardToSubpage(RuleItem item, String path, String targetUrl, {String? inlineRule}) async {
     if (_currentRule == null) return;
-    _recordCurrentScrollOffset();
+    _recordAndResetScrollForNewFrame();
 
     final (effectiveUrl, effectiveInline) = _extractEffectiveUrlAndRule(targetUrl, inlineRule);
     final inheritedParams = _pageStack.isNotEmpty ? _pageStack.last.pageParams : null;
@@ -238,32 +264,17 @@ extension _HomeNavigationPart on _HomePageState {
 
     final subpageFrame = PageFrame(
       sessionId: 'subpage_${DateTime.now().millisecondsSinceEpoch}',
-      rule: _currentRule!,
-      entry: 'subpage',
-      targetUrl: effectiveUrl,
-      inlineRule: effectiveInline,
-      pageTitle: HikerActionDispatcher.resolvePageTitle(item, path),
-      subpagePath: path,
-      parentItem: item,
-      pageParams: pageParams,
-      items: const [],
-      isLoading: true,
+      rule: _currentRule!, entry: 'subpage', targetUrl: effectiveUrl, inlineRule: effectiveInline,
+      pageTitle: HikerActionDispatcher.resolvePageTitle(item, path), subpagePath: path,
+      parentItem: item, pageParams: pageParams, items: const [], isLoading: true,
     );
 
-    _mutateState(() {
-      _pageStack.add(subpageFrame);
-      _isLoading = true;
-      _errorMessage = null;
-    });
+    _mutateState(() { _pageStack.add(subpageFrame); _isLoading = true; _errorMessage = null; });
 
     await _executeFrameSandbox(
-      targetFrame: subpageFrame,
-      targetUrl: effectiveUrl,
-      pageParams: pageParams,
-      entry: 'subpage',
-      path: path,
+      targetFrame: subpageFrame, targetUrl: effectiveUrl, pageParams: pageParams, entry: 'subpage', path: path,
       onRefreshFrame: () => _refreshSubpageFrame(_pageStack.last),
-      resolveCode: (engine) => _resolveSubpageCode(engine, path, effectiveInline),
+      resolveCode: (engine) => _resolveSubpageCode(engine, subpageFrame.rule, path, effectiveInline),
       onEmptyCode: () => throw Exception('子页面 [$path] 未配置执行脚本'),
     );
   }
@@ -271,7 +282,7 @@ extension _HomeNavigationPart on _HomePageState {
   /// 转发至影视二级详情选集页 (Detail In-Viewport)
   Future<void> _forwardToDetail(RuleItem item, String targetUrl, {String? inlineRule}) async {
     if (_currentRule == null) return;
-    _recordCurrentScrollOffset();
+    _recordAndResetScrollForNewFrame();
 
     final (effectiveUrl, effectiveInline) = _extractEffectiveUrlAndRule(targetUrl, inlineRule);
     final inheritedParams = _pageStack.isNotEmpty ? _pageStack.last.pageParams : null;
@@ -279,40 +290,24 @@ extension _HomeNavigationPart on _HomePageState {
 
     final detailFrame = PageFrame(
       sessionId: 'detail_${DateTime.now().millisecondsSinceEpoch}',
-      rule: _currentRule!,
-      entry: 'detail',
-      targetUrl: effectiveUrl,
-      inlineRule: effectiveInline,
+      rule: _currentRule!, entry: 'detail', targetUrl: effectiveUrl, inlineRule: effectiveInline,
       pageTitle: HikerActionDispatcher.resolvePageTitle(item, effectiveUrl),
-      parentItem: item,
-      pageParams: pageParams,
-      items: const [],
-      isLoading: true,
+      parentItem: item, pageParams: pageParams, items: const [], isLoading: true,
     );
 
-    _mutateState(() {
-      _pageStack.add(detailFrame);
-      _isLoading = true;
-      _errorMessage = null;
-    });
+    _mutateState(() { _pageStack.add(detailFrame); _isLoading = true; _errorMessage = null; });
 
     await _executeFrameSandbox(
-      targetFrame: detailFrame,
-      targetUrl: effectiveUrl,
-      pageParams: pageParams,
-      entry: 'detail',
+      targetFrame: detailFrame, targetUrl: effectiveUrl, pageParams: pageParams, entry: 'detail',
       onRefreshFrame: () => _refreshDetailFrame(_pageStack.last),
-      resolveCode: (engine) => _resolveDetailCode(engine, effectiveUrl, effectiveInline),
-      onEmptyCode: () {
-        _popFrame();
-        _handlePlayMedia(effectiveUrl, item.title);
-      },
+      resolveCode: (engine) => _resolveDetailCode(engine, detailFrame.rule, effectiveUrl, effectiveInline),
+      onEmptyCode: () { _popFrame(); _handlePlayMedia(effectiveUrl, item.title); },
     );
   }
 
   /// 原地刷新子页面栈帧 (不新增栈深度)
   Future<void> _refreshSubpageFrame(PageFrame frame) async {
-    if (_currentRule == null || frame.subpagePath == null) return;
+    if (frame.subpagePath == null) return;
     final path = frame.subpagePath!;
 
     _mutateState(() {
@@ -329,15 +324,13 @@ extension _HomeNavigationPart on _HomePageState {
       entry: 'subpage',
       path: path,
       onRefreshFrame: () => _refreshSubpageFrame(_pageStack.last),
-      resolveCode: (engine) => _resolveSubpageCode(engine, path, frame.inlineRule),
+      resolveCode: (engine) => _resolveSubpageCode(engine, frame.rule, path, frame.inlineRule),
       onEmptyCode: () => throw Exception('子页面 [$path] 未配置执行脚本'),
     );
   }
 
   /// 原地刷新影视详情选集栈帧
   Future<void> _refreshDetailFrame(PageFrame frame) async {
-    if (_currentRule == null) return;
-
     _mutateState(() {
       _pageStack[_pageStack.length - 1] = _pageStack.last.copyWith(isLoading: true);
       _isLoading = true;
@@ -351,7 +344,7 @@ extension _HomeNavigationPart on _HomePageState {
       pageParams: pageParams,
       entry: 'detail',
       onRefreshFrame: () => _refreshDetailFrame(_pageStack.last),
-      resolveCode: (engine) => _resolveDetailCode(engine, frame.targetUrl, frame.inlineRule),
+      resolveCode: (engine) => _resolveDetailCode(engine, frame.rule, frame.targetUrl, frame.inlineRule),
       onEmptyCode: () {
         _popFrame();
         _handlePlayMedia(frame.targetUrl, frame.pageTitle);
@@ -412,16 +405,10 @@ extension _HomeNavigationPart on _HomePageState {
       String searchFind = (_currentRule!.searchFind ?? '').trim();
       if (searchFind.isEmpty) {
         if (searchUrl.startsWith('hiker://page/')) {
-          final subPath = searchUrl
-              .replaceFirst(RegExp(r'^hiker:\/\/page\/'), '')
-              .split('?')[0]
-              .split('#')[0]
-              .trim();
+          final subPath = searchUrl.replaceFirst(RegExp(r'^hiker:\/\/page\/'), '').split('?')[0].split('#')[0].trim();
           searchFind = (await engine.getSubPageRule(subPath)) ?? '';
         }
-        if (searchFind.isEmpty && (_currentRule!.findRule ?? '').trim().isNotEmpty) {
-          searchFind = _currentRule!.findRule!.trim();
-        }
+        if (searchFind.isEmpty && (_currentRule!.findRule ?? '').trim().isNotEmpty) searchFind = _currentRule!.findRule!.trim();
       }
 
       final resultItems = searchFind.isNotEmpty ? await engine.executeCode(searchFind) : <RuleItem>[];
@@ -463,6 +450,8 @@ extension _HomeNavigationPart on _HomePageState {
     _mutateState(() {
       final popped = _pageStack.removeLast();
       _autoPlayedFrameIds.remove(popped.sessionId);
+      _tabProbingFrameIds.remove(popped.sessionId);
+      _asyncFrameTabTimer?.cancel();
       _isResolvingAutoPlay = false;
       if (_activeInlinePlayback?.frameSessionId == popped.sessionId) {
         _activeInlinePlayback = null;

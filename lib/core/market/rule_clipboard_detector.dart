@@ -1,11 +1,15 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import '../../presentation/pages/market_page.dart';
 import '../../presentation/pages/rules/rule_import_group_selector.dart';
 import '../../presentation/pages/rules/rule_import_post_prompt.dart';
 import '../config/app_settings.dart';
 import '../database/app_database.dart';
 import 'import/rule_command_classifier.dart';
+import 'cloud_share_drive_service.dart';
+import 'cloud_share_import_coordinator.dart';
 import 'rule_import_service.dart';
+import 'rule_repo_auto_registrar.dart';
 
 /// 剪贴板规则口令嗅探结果
 class ClipboardRuleDetection {
@@ -82,6 +86,28 @@ class RuleClipboardDetector {
     if (detection == null || !context.mounted) return;
 
     _lastHandledText = detection.rawText;
+
+    // 识别到规则仓库直链时：直接自动登记到规则仓库源并提示，不再弹出普通小程序分组导入框
+    if (RuleRepoAutoRegistrar.looksLikeRepoIndexUrl(detection.rawText)) {
+      await _autoRegisterClipboardRepo(context, detection.rawText);
+      return;
+    }
+
+    // 识别到墨海云空间原生分享口令 (dccloud://) 时，优先拉取元数据并支持密码验证或全量备份还原
+    if (CloudShareDriveService.parseShareUri(detection.rawText) != null) {
+      _isDialogShowing = true;
+      try {
+        await CloudShareImportCoordinator.tryHandleCloudShareUri(
+          context,
+          detection.rawText,
+          onReloadRules: () async => RuleImportService.changeNotifier.notifyRuleChanged(),
+        );
+      } finally {
+        _isDialogShowing = false;
+      }
+      return;
+    }
+
     _isDialogShowing = true;
 
     RuleImportResult? importRes;
@@ -102,6 +128,44 @@ class RuleClipboardDetector {
         message: importRes.message,
         warnings: importRes.warnings,
       );
+    }
+  }
+
+  Future<void> _autoRegisterClipboardRepo(BuildContext context, String rawUrl) async {
+    try {
+      final inspected = await RuleRepoAutoRegistrar.inspectUrlAsRepoIndex(rawUrl);
+      final repo = inspected.repo;
+      if (repo == null) return;
+      final reg = await RuleRepoAutoRegistrar.registerOrActivate(
+        url: repo.url,
+        name: repo.name,
+        description: repo.description,
+      );
+      RuleImportService.changeNotifier.notifyRuleChanged();
+      if (!context.mounted) return;
+      final countHint = repo.ruleCount > 0 ? '（含 ${repo.ruleCount} 条规则）' : '';
+      final verb = reg.created ? '并自动添加到规则仓库源' : '，已在规则仓库源中置为当前源';
+      final messenger = ScaffoldMessenger.of(context);
+      messenger.removeCurrentSnackBar();
+      messenger.showSnackBar(
+        SnackBar(
+          backgroundColor: Colors.teal.shade700,
+          behavior: SnackBarBehavior.floating,
+          content: Text('已识别规则仓库「${reg.source.name}」$countHint$verb'),
+          action: SnackBarAction(
+            label: '规则市场',
+            textColor: Colors.white,
+            onPressed: () {
+              if (!context.mounted) return;
+              Navigator.of(context).push(
+                MaterialPageRoute(builder: (_) => const MarketPage()),
+              );
+            },
+          ),
+        ),
+      );
+    } catch (e) {
+      debugPrint('[RuleClipboardDetector] 自动添加规则仓库失败: $e');
     }
   }
 }
@@ -170,7 +234,33 @@ class _ClipboardImportDialogState extends State<_ClipboardImportDialog> {
 
     if (!_isBatchCommand && !rec.isConfident) {
       try {
-        final resolved = await RuleImportService.instance.resolveRulesFromText(widget.detection.rawText);
+        final raw = widget.detection.rawText.trim();
+        String resolveInput = raw;
+        if (raw.startsWith('http://') || raw.startsWith('https://')) {
+          final inspected = await RuleRepoAutoRegistrar.inspectUrlAsRepoIndex(raw);
+          if (inspected.repo != null) {
+            final repo = inspected.repo!;
+            final reg = await RuleRepoAutoRegistrar.registerOrActivate(
+              url: repo.url,
+              name: repo.name,
+              description: repo.description,
+            );
+            RuleImportService.changeNotifier.notifyRuleChanged();
+            if (!mounted) return;
+            Navigator.of(context).pop(
+              RuleImportResult(
+                success: true,
+                rules: const [],
+                message: '已识别规则仓库「${reg.source.name}」并自动添加到规则仓库源',
+              ),
+            );
+            return;
+          }
+          if (inspected.fetchedText != null && inspected.fetchedText!.isNotEmpty) {
+            resolveInput = inspected.fetchedText!;
+          }
+        }
+        final resolved = await RuleImportService.instance.resolveRulesFromText(resolveInput);
         if (!mounted || resolved.isEmpty) return;
         rec = RuleGroupRecommender.recommendForBatch(
           resolved,

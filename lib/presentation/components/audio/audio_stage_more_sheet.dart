@@ -1,0 +1,302 @@
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import '../../../core/audio/audio_service.dart';
+import '../../../core/device/device_profile.dart';
+import '../../../core/player/sleep_timer_service.dart';
+import '../../pages/reader/reader_offline_actions.dart';
+import '../tv_focusable_card.dart';
+import 'lyric_match_sheet.dart';
+import 'sleep_timer_dialog.dart';
+
+/// 音频大舞台右下角“更多功能”收纳面板 (AudioStageMoreSheet)
+///
+/// 统一收纳原顶栏中的：离线缓存音轨、睡眠定时关闭、播放倍速，以及歌词匹配与时间校准。
+class AudioStageMoreSheet extends StatelessWidget {
+  final BuildContext hostContext;
+  final AudioService audio;
+  final AudioTrack track;
+
+  const AudioStageMoreSheet({
+    super.key,
+    required this.hostContext,
+    required this.audio,
+    required this.track,
+  });
+
+  static Future<void> show(
+    BuildContext context, {
+    required AudioService audio,
+    required AudioTrack track,
+  }) {
+    final isTv = DeviceProfile.isTv(context);
+    if (isTv) {
+      return showDialog<void>(
+        context: context,
+        builder: (_) => Dialog(
+          backgroundColor: Colors.transparent,
+          insetPadding: const EdgeInsets.symmetric(horizontal: 32, vertical: 24),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 520),
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(24),
+              child: AudioStageMoreSheet(
+                hostContext: context,
+                audio: audio,
+                track: track,
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+    return showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (_) => Align(
+        alignment: Alignment.bottomCenter,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 540),
+          child: AudioStageMoreSheet(
+            hostContext: context,
+            audio: audio,
+            track: track,
+          ),
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final isTv = DeviceProfile.isTv(context);
+
+    return ListenableBuilder(
+      listenable: Listenable.merge([audio, SleepTimerService.instance]),
+      builder: (context, _) {
+        final sleep = SleepTimerService.instance;
+        final sleepLabel = sleep.stopAfterCurrent
+            ? '播完当前曲目后自动停止'
+            : (sleep.remainingSeconds > 0 ? '剩余 ${sleep.formattedRemaining} 后暂停' : '未开启');
+        final lyricLabel = track.lyricSource ?? (audio.parsedLyrics.isNotEmpty ? '已加载歌词' : '搜索在线歌词 / 导入本地 LRC');
+
+        return Focus(
+          onKeyEvent: (_, event) {
+            if (event is KeyDownEvent &&
+                (event.logicalKey == LogicalKeyboardKey.escape ||
+                    event.logicalKey == LogicalKeyboardKey.goBack ||
+                    event.logicalKey == LogicalKeyboardKey.contextMenu)) {
+              Navigator.of(context).pop();
+              return KeyEventResult.handled;
+            }
+            return KeyEventResult.ignored;
+          },
+          child: Container(
+            decoration: BoxDecoration(
+              color: theme.colorScheme.surface,
+              borderRadius: isTv
+                  ? BorderRadius.circular(24)
+                  : const BorderRadius.vertical(top: Radius.circular(24)),
+            ),
+            child: SafeArea(
+              top: false,
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.fromLTRB(18, 12, 18, 20),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    if (!isTv)
+                      Center(
+                        child: Container(
+                          width: 36,
+                          height: 4,
+                          margin: const EdgeInsets.only(bottom: 12),
+                          decoration: BoxDecoration(
+                            color: theme.dividerColor.withAlpha(110),
+                            borderRadius: BorderRadius.circular(2),
+                          ),
+                        ),
+                      ),
+                    Row(
+                      children: [
+                        Icon(Icons.tune_rounded, color: theme.colorScheme.primary, size: 20),
+                        const SizedBox(width: 8),
+                        const Text('播放与音频工具', style: TextStyle(fontSize: 16.5, fontWeight: FontWeight.bold)),
+                        const Spacer(),
+                        TvFocusable(
+                          borderRadius: BorderRadius.circular(16),
+                          scaleMultiplier: 1.1,
+                          onTap: () => Navigator.of(context).pop(),
+                          child: const Padding(
+                            padding: EdgeInsets.all(6),
+                            child: Icon(Icons.close_rounded, size: 20),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 14),
+                    _ActionTile(
+                      key: const Key('audio_more_download'),
+                      autoFocus: isTv,
+                      icon: Icons.download_for_offline_outlined,
+                      title: '离线缓存当前音轨',
+                      subtitle: '下载保存至本地离线缓存库，支持断网收听',
+                      onTap: () {
+                        Navigator.of(context).pop();
+                        if (hostContext.mounted) {
+                          ReaderOfflineActions.cacheAudioTrack(hostContext, track);
+                        }
+                      },
+                    ),
+                    const SizedBox(height: 8),
+                    _ActionTile(
+                      key: const Key('audio_more_sleep_timer'),
+                      icon: sleep.isActive ? Icons.timer_rounded : Icons.timer_outlined,
+                      iconColor: sleep.isActive ? Colors.amber.shade700 : null,
+                      title: '睡眠定时关闭',
+                      subtitle: sleepLabel,
+                      onTap: () {
+                        Navigator.of(context).pop();
+                        if (hostContext.mounted) {
+                          SleepTimerDialog.show(hostContext, audio);
+                        }
+                      },
+                    ),
+                    const SizedBox(height: 8),
+                    _ActionTile(
+                      key: const Key('audio_more_lyric_match'),
+                      icon: Icons.lyrics_outlined,
+                      title: '歌词匹配与时间校准',
+                      subtitle: lyricLabel,
+                      onTap: () {
+                        Navigator.of(context).pop();
+                        if (hostContext.mounted) {
+                          LyricMatchSheet.show(hostContext, audio);
+                        }
+                      },
+                    ),
+                    const SizedBox(height: 14),
+                    Row(
+                      children: [
+                        Icon(Icons.speed_rounded, size: 18, color: theme.colorScheme.primary),
+                        const SizedBox(width: 6),
+                        const Text('播放倍速', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
+                        const SizedBox(width: 8),
+                        Text(
+                          '${audio.playbackRate}x',
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.bold,
+                            color: theme.colorScheme.primary,
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 10),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: AudioService.supportedPlaybackRates.map((rate) {
+                        final isSelected = (audio.playbackRate - rate).abs() < 0.01;
+                        return TvFocusable(
+                          key: Key('audio_speed_$rate'),
+                          borderRadius: BorderRadius.circular(12),
+                          scaleMultiplier: isTv ? 1.08 : 1.04,
+                          onTap: () => audio.setPlaybackRate(rate),
+                          builder: (_, isFocused) => Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+                            decoration: BoxDecoration(
+                              color: isSelected
+                                  ? theme.colorScheme.primary
+                                  : (isFocused
+                                      ? theme.colorScheme.primary.withAlpha(32)
+                                      : theme.colorScheme.surfaceContainerHighest.withAlpha(130)),
+                              borderRadius: BorderRadius.circular(12),
+                            ),
+                            child: Text(
+                              '${rate}x',
+                              style: TextStyle(
+                                fontSize: 13,
+                                fontWeight: isSelected || isFocused ? FontWeight.bold : FontWeight.w500,
+                                color: isSelected ? theme.colorScheme.onPrimary : theme.colorScheme.onSurface,
+                              ),
+                            ),
+                          ),
+                        );
+                      }).toList(),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+class _ActionTile extends StatelessWidget {
+  final IconData icon;
+  final Color? iconColor;
+  final String title;
+  final String subtitle;
+  final bool autoFocus;
+  final VoidCallback onTap;
+
+  const _ActionTile({
+    super.key,
+    required this.icon,
+    this.iconColor,
+    required this.title,
+    required this.subtitle,
+    this.autoFocus = false,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final isTv = DeviceProfile.isTv(context);
+
+    return TvFocusable(
+      autoFocus: autoFocus,
+      borderRadius: BorderRadius.circular(14),
+      scaleMultiplier: isTv ? 1.02 : 1.01,
+      onTap: onTap,
+      builder: (_, isFocused) => Container(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+        decoration: BoxDecoration(
+          color: isFocused
+              ? theme.colorScheme.primaryContainer.withAlpha(135)
+              : theme.colorScheme.surfaceContainerHighest.withAlpha(90),
+          borderRadius: BorderRadius.circular(14),
+        ),
+        child: Row(
+          children: [
+            Icon(icon, size: 22, color: iconColor ?? theme.colorScheme.primary),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(title, style: const TextStyle(fontSize: 14.5, fontWeight: FontWeight.w600)),
+                  const SizedBox(height: 2),
+                  Text(
+                    subtitle,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: 12, color: theme.hintColor),
+                  ),
+                ],
+              ),
+            ),
+            Icon(Icons.chevron_right_rounded, color: theme.hintColor),
+          ],
+        ),
+      ),
+    );
+  }
+}

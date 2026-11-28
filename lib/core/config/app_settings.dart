@@ -218,24 +218,26 @@ class AppSettings extends ChangeNotifier {
         colType.contains('comic') ||
         colType.contains('music') ||
         colType.contains('audio') ||
-        colType.startsWith('icon_') ||
         colType.startsWith('rich_text') ||
         colType.startsWith('long_text')) {
       return true;
     }
-    final excludedGroupRe = RegExp(r'(?:阅读|小说|书架|漫画|听书|有声|音乐|音频|电台|工具|网盘|云盘|测试|盒子|图片|图库|壁纸|资讯|新闻)');
+    final excludedGroupRe = RegExp(r'(?:阅读|小说|书架|漫画|听书|有声|音乐|音频|电台|工具|网盘|云盘|图片|图库|壁纸|资讯|新闻)');
     return group.isNotEmpty && excludedGroupRe.hasMatch(group);
   }
 
-  /// 基于规则自身元数据（group/type/colType）动态识别影视/动漫规则，零硬编码三方名称
+  /// 基于规则自身元数据（group/type/colType/title）动态识别影视/动漫规则，零硬编码三方名称
   static bool isLikelyVideoOrAnimeRule(HikerRule rule) {
     if (isExplicitNonVideoRule(rule)) return false;
+    if (rule.isDeepApp) return true;
     final group = (rule.group ?? '').trim().toLowerCase();
     final type = (rule.type ?? '').trim().toLowerCase();
     final colType = rule.colType.trim().toLowerCase();
+    final title = rule.title.trim().toLowerCase();
 
-    final videoGroupRe = RegExp(r'(?:影视|电影|剧集|电视剧|动漫|动画|番剧|短剧|视频|影院|综艺|记录)');
-    if (group.isNotEmpty && videoGroupRe.hasMatch(group)) return true;
+    final videoSemanticRe = RegExp(r'(?:影视|电影|剧集|电视剧|追剧|动漫|动画|番剧|短剧|视频|影院|综艺|纪录|记录|美剧|韩剧|日剧|弹幕|vod|tv)');
+    if (group.isNotEmpty && videoSemanticRe.hasMatch(group)) return true;
+    if (title.isNotEmpty && videoSemanticRe.hasMatch(title)) return true;
 
     final isDefaultGroup = group.isEmpty || group == '默认' || group == 'default';
     if (isDefaultGroup) {

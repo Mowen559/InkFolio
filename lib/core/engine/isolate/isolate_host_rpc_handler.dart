@@ -7,6 +7,7 @@ import 'package:path/path.dart' as path;
 import '../../../domain/models/rule.dart';
 import '../../browser/hiker_browser_service.dart';
 import '../../database/app_database.dart';
+import '../../database/rule_dao.dart';
 import '../../market/rule_share_service.dart';
 import '../../network/hybrid_cookie_bridge.dart';
 import '../../player/hiker_web_proxy_service.dart';
@@ -27,6 +28,50 @@ class IsolateHostRpcHandler {
 
   static const MethodChannel _mediaStoreChannel =
       MethodChannel('deepcloud/media_store');
+  static const int _missingRuleCacheTtlMs = 5000;
+  static final Map<String, Future<HikerRule?>> _inFlightRuleLookups = {};
+  static final Map<String, ({int epoch, int expiryMs})> _missingRuleCache = {};
+
+  @visibleForTesting
+  static void clearRuleLookupCache() {
+    _inFlightRuleLookups.clear();
+    _missingRuleCache.clear();
+  }
+
+  static Future<Map<String, dynamic>?> _lookupRuleMap(String title) async {
+    final cached = AppDatabase.getCachedRuleByTitle(title);
+    if (cached != null) {
+      _missingRuleCache.remove(title);
+      return cached.toMap();
+    }
+    final epoch = RuleDao.ruleCacheEpoch;
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final miss = _missingRuleCache[title];
+    if (miss != null && miss.epoch == epoch && now < miss.expiryMs) {
+      return null;
+    }
+    _missingRuleCache.remove(title);
+    var future = _inFlightRuleLookups[title];
+    if (future == null) {
+      future = AppDatabase.instance.getRuleByTitle(title);
+      _inFlightRuleLookups[title] = future;
+      unawaited(future.whenComplete(() {
+        if (identical(_inFlightRuleLookups[title], future)) {
+          _inFlightRuleLookups.remove(title);
+        }
+      }));
+    }
+    final found = await future;
+    if (found == null) {
+      _missingRuleCache[title] = (
+        epoch: epoch,
+        expiryMs: DateTime.now().millisecondsSinceEpoch + _missingRuleCacheTtlMs,
+      );
+      return null;
+    }
+    _missingRuleCache.remove(title);
+    return found.toMap();
+  }
 
   static Future<void> handle({
     required (int, String, Object) request,
@@ -74,10 +119,7 @@ class IsolateHostRpcHandler {
   }) async {
     switch (kind) {
       case 'rule':
-        final title = payload as String;
-        final cached = AppDatabase.getCachedRuleByTitle(title) ??
-            await AppDatabase.instance.getRuleByTitle(title);
-        return cached?.toMap();
+        return _lookupRuleMap(payload as String);
 
       case 'webview':
         onWebViewRequest();

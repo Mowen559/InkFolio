@@ -96,6 +96,14 @@ extension _HomeExecutionPart on _HomePageState {
   }) async {
     final targetRule = _currentRule;
     if (targetRule == null) return;
+    if (targetRule.isDeepApp) {
+      _mutateState(() {
+        _isLoading = false;
+        _isRefreshing = false;
+        _errorMessage = null;
+      });
+      return;
+    }
 
     final activeCate = filter ?? _selectedFilterValue;
     final now = DateTime.now();

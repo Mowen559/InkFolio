@@ -2,8 +2,11 @@ import 'dart:async';
 import 'dart:collection';
 import 'dart:convert';
 import 'package:flutter/material.dart';
+import '../../../core/dsl/dsl_isolate_executor.dart';
 import '../../../core/engine/hiker_isolate_runner.dart';
 import '../../../core/network/http_client.dart';
+import '../../../domain/dsl/deep_page_models.dart';
+import '../../../domain/models/col_type.dart';
 import '../../../domain/models/rule.dart';
 import '../../../domain/models/rule_item.dart';
 import 'search_scope.dart';
@@ -54,10 +57,11 @@ class SearchEngineController {
     }
   }
 
-  /// 过滤出具备搜索能力（拥有 search_url 或 search_find）的规则
+  /// 过滤出具备搜索能力（拥有 search_url、search_find 或原生 DeepApp 搜索管道）的规则
   List<HikerRule> getSearchableRules(List<HikerRule> rules) {
     final filtered = rules.where((r) {
-      return (r.searchUrl != null && r.searchUrl!.trim().isNotEmpty) ||
+      return r.isDeepApp ||
+          (r.searchUrl != null && r.searchUrl!.trim().isNotEmpty) ||
           (r.searchFind != null && r.searchFind!.trim().isNotEmpty);
     }).toList();
     return filtered.isEmpty && rules.isNotEmpty ? rules : filtered;
@@ -148,6 +152,46 @@ class SearchEngineController {
     required bool Function() isMounted,
     required VoidCallback onResultsUpdated,
   }) async {
+    if (rule.isDeepApp && rule.sourceJson != null) {
+      try {
+        final pkg = DeepAppPackage.fromJson(jsonDecode(rule.sourceJson!) as Map<String, dynamic>);
+        final pipeName = pkg.pipelines.containsKey('search')
+            ? 'search'
+            : (pkg.pipelines.containsKey('searchInSource') ? 'searchInSource' : '');
+        if (pipeName.isEmpty) return;
+        final entryState = pkg.mobilePages[pkg.entryPage]?.state ?? const <String, dynamic>{};
+        final out = await DslIsolateExecutor().execute(pkg, pipeName, {
+          'params': {'keyword': keyword, 'page': 1},
+          'state': {...entryState, 'keyword': keyword, 'page': 1},
+          'route': const {},
+        });
+        if (!isMounted() || epoch != _searchEpoch || out.data is! List) return;
+        final items = (out.data as List).whereType<Map>().map((raw) {
+          final m = Map<String, dynamic>.from(raw);
+          return RuleItem(
+            title: '${m['title'] ?? m['name'] ?? ''}'.trim(),
+            img: '${m['cover'] ?? m['pic'] ?? ''}'.trim(),
+            desc: '${m['badge'] ?? m['subtitle'] ?? ''}'.trim(),
+            url: 'deepdsl://detail',
+            colType: ArticleColType.movie3Marquee,
+            extra: {'deepAppItem': m},
+          );
+        }).where((it) => it.title.isNotEmpty).toList();
+        if (items.isNotEmpty) {
+          for (final it in items) {
+            itemRuleMap[it] = rule;
+          }
+          ruleResultsMap[rule.id] = items;
+          final allList = ruleResultsMap['aggregate'] ?? [];
+          ruleResultsMap['aggregate'] = List<RuleItem>.from(allList)..addAll(items);
+          onResultsUpdated();
+        }
+      } catch (e) {
+        debugPrint('[SearchEngineController] DeepApp search "${rule.title}" error: $e');
+      }
+      return;
+    }
+
     final engine = HikerIsolateRunner(rule: rule, timeout: const Duration(seconds: 15));
     _activeSearches.add(engine);
     try {

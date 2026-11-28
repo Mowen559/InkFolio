@@ -57,20 +57,23 @@ class JsEngineRuntimeFactory {
     };
   }
 
+  static const String clearModuleCachesScript = '''
+    (function() {
+      var g = (typeof globalThis !== 'undefined') ? globalThis : (typeof global !== 'undefined' ? global : this);
+      if (g && g.__moduleCache) {
+        var targets = {Main:1, main:1, sou:1, search:1, home:1, erji:1, detail:1, sdetail:1, '二级':1, '详情':1};
+        for (var k in g.__moduleCache) {
+          var tail = k.indexOf('@') >= 0 ? k.slice(k.lastIndexOf('@') + 1) : k;
+          tail = tail.replace(/^hiker:\\/\\/page\\//, '').replace(/\\.js\$/, '');
+          if (targets[tail]) delete g.__moduleCache[k];
+        }
+      }
+    })();
+  ''';
+
   static void clearModuleCaches(JavascriptRuntime jsRuntime) {
     try {
-      jsRuntime.evaluate('''
-        (function() {
-          var g = (typeof globalThis !== 'undefined') ? globalThis : (typeof global !== 'undefined' ? global : this);
-          if (g && g.__moduleCache) {
-            delete g.__moduleCache["Main"];
-            delete g.__moduleCache["main"];
-            delete g.__moduleCache["sou"];
-            delete g.__moduleCache["search"];
-            delete g.__moduleCache["home"];
-          }
-        })();
-      ''');
+      jsRuntime.evaluate(clearModuleCachesScript);
     } catch (_) {}
   }
 

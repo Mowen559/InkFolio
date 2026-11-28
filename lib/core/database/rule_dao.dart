@@ -33,11 +33,20 @@ class RuleDao {
         _onUserDataChanged = onUserDataChanged;
 
   static final Map<String, HikerRule> _titleRuleCache = {};
+  static bool _allRulesLoaded = false;
+  static int ruleCacheEpoch = 0;
 
   static HikerRule? getCachedRuleByTitle(String title) => _titleRuleCache[title];
 
+  static Set<String>? get loadedRuleTitlesSnapshot =>
+      _allRulesLoaded ? Set<String>.unmodifiable(_titleRuleCache.keys) : null;
+
   /// 清空规则实体内存缓存
-  static void clearMemoryRuleCache() => _titleRuleCache.clear();
+  static void clearMemoryRuleCache() {
+    _allRulesLoaded = false;
+    ruleCacheEpoch++;
+    _titleRuleCache.clear();
+  }
 
   static String _cleanDuplicateHsCode(String raw) {
     final duplicateBlockPattern = RegExp(
@@ -80,6 +89,7 @@ class RuleDao {
       for (final json in result) {
         list.add(await _normalizeAndCacheRule(db, HikerRule.fromMap(json)));
       }
+      _allRulesLoaded = true;
       return list;
     } catch (e) {
       if (e.toString().contains('CursorWindow')) {
@@ -99,6 +109,7 @@ class RuleDao {
             }
           }
         }
+        _allRulesLoaded = true;
         return list;
       }
       rethrow;
@@ -123,6 +134,7 @@ class RuleDao {
 
   Future<int> insertOrUpdateRule(HikerRule rule) async {
     _titleRuleCache[rule.title] = rule;
+    ruleCacheEpoch++;
     if (_shouldRegisterMetaTemplate(rule)) {
       BuiltinMetaTemplateRegistry.instance.registerTemplate(rule);
     }
@@ -181,6 +193,7 @@ class RuleDao {
 
   Future<int> deleteRule(String id) async {
     _titleRuleCache.removeWhere((_, r) => r.id == id || r.title == id);
+    ruleCacheEpoch++;
     final getDeviceId = _getDeviceId;
     final devId = getDeviceId != null ? await getDeviceId() : '';
     final db = await _getDb();
@@ -223,6 +236,7 @@ class RuleDao {
     if (idList.isEmpty) return 0;
 
     _titleRuleCache.removeWhere((_, r) => idList.contains(r.id) || idList.contains(r.title));
+    ruleCacheEpoch++;
     final getDeviceId = _getDeviceId;
     final devId = getDeviceId != null ? await getDeviceId() : '';
     final db = await _getDb();

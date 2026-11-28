@@ -77,24 +77,45 @@ class ActionParamsAndPrompt {
     return merged;
   }
 
+  static final RegExp _percentSequenceRegex = RegExp(r'(?:%[0-9A-Fa-f]{2})+');
+  static final RegExp _interactionSchemeRegex = RegExp(r'^(?:input|select|confirm):\/\/');
+
+  /// 安全解码 URL percent 编码片段：合法 UTF-8 序列完整解码，若含孤立字面 `%`（如 `100%`）则保留并继续解码其余部分
+  static String safeDecodeUriComponent(String raw) {
+    if (!raw.contains('%')) return raw;
+    try {
+      return Uri.decodeComponent(raw);
+    } catch (_) {
+      return raw.replaceAllMapped(_percentSequenceRegex, (m) {
+        final token = m.group(0)!;
+        final bytes = <int>[
+          for (int i = 0; i < token.length; i += 3) int.parse(token.substring(i + 1, i + 3), radix: 16),
+        ];
+        return utf8.decode(bytes, allowMalformed: true);
+      });
+    }
+  }
+
   static String extractInteractionPrompt(
     String baseUrl, {
     required String defaultPrompt,
   }) {
     try {
-      final clean = baseUrl
-          .replaceFirst(RegExp(r'^(?:input|select|confirm):\/\/'), '')
-          .trim();
-      if (clean.startsWith('{')) return defaultPrompt;
-      final queryIdx = clean.indexOf('?');
-      final promptPart = queryIdx != -1 ? clean.substring(0, queryIdx) : clean;
-      String dec = promptPart;
-      try {
-        dec = Uri.decodeComponent(promptPart);
-      } catch (_) {
-        dec = promptPart;
+      final trimmed = baseUrl.trim();
+      final isConfirm = trimmed.startsWith('confirm://');
+      final isSelect = trimmed.startsWith('select://');
+      final clean = trimmed.replaceFirst(_interactionSchemeRegex, '').trim();
+      if (clean.isEmpty || clean.startsWith('{')) return defaultPrompt;
+      if (isConfirm) {
+        final dec = safeDecodeUriComponent(clean).trim();
+        return (dec.isEmpty || dec.startsWith('{')) ? defaultPrompt : dec;
       }
-      dec = dec.trim();
+      final queryIdx = clean.indexOf('?');
+      if (isSelect && queryIdx == -1 && (clean.contains(',') || clean.contains('&&'))) {
+        return defaultPrompt;
+      }
+      final promptPart = queryIdx != -1 ? clean.substring(0, queryIdx) : clean;
+      final dec = safeDecodeUriComponent(promptPart).trim();
       if (dec.startsWith('{')) return defaultPrompt;
       return dec.isNotEmpty ? dec : defaultPrompt;
     } catch (_) {
@@ -113,14 +134,7 @@ class ActionParamsAndPrompt {
     try {
       final queryIdx = baseUrl.indexOf('?');
       if (queryIdx == -1) return '';
-      final valPart = baseUrl.substring(queryIdx + 1);
-      String dec = valPart;
-      try {
-        dec = Uri.decodeComponent(valPart);
-      } catch (_) {
-        dec = valPart;
-      }
-      return dec.trim();
+      return safeDecodeUriComponent(baseUrl.substring(queryIdx + 1)).trim();
     } catch (_) {
       return '';
     }

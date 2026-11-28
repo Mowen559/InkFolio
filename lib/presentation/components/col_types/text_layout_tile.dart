@@ -8,6 +8,10 @@ import '../tv_focusable_card.dart';
 ///
 /// 专职负责：`header`/`footer`、`text_center_1`、`text_1` ~ `text_5`、`line` 与 `blank_block`。
 class TextLayoutTile {
+  static final _utilityCenterRegex = RegExp(
+    r'正序|倒序|排序|点击切换|共\s*\d+\s*[集话期章节篇条]|切换线路|换源|刷新|加载更多|上一页|下一页|展开|收起|清空',
+  );
+
   static Widget buildHeaderFooter(BuildContext context, RuleItem item, VoidCallback onTap) =>
       buildTextItem(context, item, onTap);
 
@@ -34,60 +38,80 @@ class TextLayoutTile {
             fontSize: 17.5,
             fontWeight: FontWeight.bold,
             letterSpacing: 0.4,
-            color: isHighlighted ? theme.colorScheme.primary : theme.textTheme.titleMedium?.color?.withOpacity(0.92),
+            color: isHighlighted ? theme.colorScheme.primary : theme.textTheme.titleMedium?.color?.withAlpha(235),
           ),
         ),
       );
     }
 
+    final plainTitle = HikerRichText.getPlainText(displayTitle).trim();
+    final isUtility = !isHighlighted && _utilityCenterRegex.hasMatch(plainTitle);
+    return _buildCenterActionPill(theme, isDark, displayTitle, plainTitle, isHighlighted, isUtility, onTap);
+  }
+
+  static IconData? _resolveCenterIcon(bool isHighlighted, bool isUtility, String plainTitle) {
+    if (isHighlighted) return Icons.check_circle_rounded;
+    if (!isUtility || plainTitle.contains(RegExp(r'[⇅↑↓▸]'))) return null;
+    if (plainTitle.contains(RegExp(r'正序|倒序|排序'))) return Icons.swap_vert_rounded;
+    if (plainTitle.contains('刷新')) return Icons.refresh_rounded;
+    if (plainTitle.contains(RegExp(r'换源|切换'))) return Icons.sync_alt_rounded;
+    return null;
+  }
+
+  static Widget _buildCenterActionPill(
+    ThemeData theme,
+    bool isDark,
+    String displayTitle,
+    String plainTitle,
+    bool isHighlighted,
+    bool isUtility,
+    VoidCallback onTap,
+  ) {
+    final radius = isHighlighted ? 18.0 : (isUtility ? 14.0 : 16.0);
+    final bgColor = isHighlighted
+        ? theme.colorScheme.primary
+        : (isUtility
+            ? (isDark ? theme.colorScheme.surfaceContainerHigh.withAlpha(115) : theme.colorScheme.surfaceContainerHighest.withAlpha(140))
+            : theme.colorScheme.primary.withAlpha(isDark ? 30 : 14));
+    final borderColor = isHighlighted
+        ? theme.colorScheme.primary
+        : (isUtility
+            ? theme.colorScheme.outlineVariant.withAlpha(isDark ? 90 : 120)
+            : theme.colorScheme.primary.withAlpha(isDark ? 80 : 56));
+    final textColor = isHighlighted
+        ? theme.colorScheme.onPrimary
+        : (isUtility ? theme.colorScheme.onSurfaceVariant : theme.colorScheme.primary);
+    final icon = _resolveCenterIcon(isHighlighted, isUtility, plainTitle);
+
     return Center(
       child: Container(
-        margin: const EdgeInsets.symmetric(vertical: 8, horizontal: 16),
+        margin: EdgeInsets.symmetric(vertical: isUtility ? 3 : 5, horizontal: 16),
         child: TvFocusable(
           onTap: onTap,
-          borderRadius: BorderRadius.circular(24),
-          scaleMultiplier: 1.03,
+          borderRadius: BorderRadius.circular(radius),
+          scaleMultiplier: isUtility ? 1.02 : 1.03,
           child: Container(
-            padding: const EdgeInsets.symmetric(vertical: 11, horizontal: 26),
+            padding: isHighlighted
+                ? const EdgeInsets.symmetric(vertical: 7, horizontal: 16)
+                : (isUtility
+                    ? const EdgeInsets.symmetric(vertical: 4, horizontal: 11)
+                    : const EdgeInsets.symmetric(vertical: 6, horizontal: 14)),
             decoration: BoxDecoration(
-              gradient: isHighlighted
-                  ? LinearGradient(
-                      colors: [
-                        theme.colorScheme.primary,
-                        theme.colorScheme.primary.withBlue((theme.colorScheme.primary.blue + 30).clamp(0, 255)),
-                      ],
-                    )
+              color: bgColor,
+              borderRadius: BorderRadius.circular(radius),
+              border: Border.all(color: borderColor, width: isHighlighted ? 1.0 : (isUtility ? 0.75 : 0.8)),
+              boxShadow: isHighlighted
+                  ? [BoxShadow(color: theme.colorScheme.primary.withAlpha(46), blurRadius: 6, offset: const Offset(0, 2))]
                   : null,
-              color: isHighlighted
-                  ? null
-                  : (isDark
-                      ? theme.colorScheme.surfaceContainerHigh.withOpacity(0.6)
-                      : theme.colorScheme.primary.withOpacity(0.1)),
-              borderRadius: BorderRadius.circular(24),
-              border: Border.all(
-                color: isHighlighted ? theme.colorScheme.primary : theme.colorScheme.primary.withOpacity(0.35),
-                width: isHighlighted ? 1.2 : 0.9,
-              ),
-              boxShadow: [
-                BoxShadow(
-                  color: isHighlighted
-                      ? theme.colorScheme.primary.withOpacity(0.28)
-                      : Colors.black.withOpacity(isDark ? 0.2 : 0.04),
-                  blurRadius: isHighlighted ? 10 : 4,
-                  offset: const Offset(0, 2.5),
-                ),
-              ],
             ),
             child: Row(
               mainAxisSize: MainAxisSize.min,
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
-                Icon(
-                  isHighlighted ? Icons.check_circle_rounded : Icons.touch_app_rounded,
-                  size: 17,
-                  color: isHighlighted ? theme.colorScheme.onPrimary : theme.colorScheme.primary,
-                ),
-                const SizedBox(width: 8),
+                if (icon != null) ...[
+                  Icon(icon, size: isHighlighted ? 14.5 : 13.5, color: textColor),
+                  const SizedBox(width: 5),
+                ],
                 Flexible(
                   child: HikerRichText(
                     text: displayTitle,
@@ -95,10 +119,10 @@ class TextLayoutTile {
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
-                      fontSize: 14.5,
-                      fontWeight: FontWeight.bold,
-                      letterSpacing: 0.3,
-                      color: isHighlighted ? theme.colorScheme.onPrimary : theme.colorScheme.primary,
+                      fontSize: isHighlighted ? 13.0 : (isUtility ? 11.5 : 12.5),
+                      fontWeight: isUtility ? FontWeight.w500 : FontWeight.w600,
+                      letterSpacing: isUtility ? 0.1 : 0.2,
+                      color: textColor,
                     ),
                   ),
                 ),

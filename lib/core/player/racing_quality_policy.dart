@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'package:dio/dio.dart';
 import 'line_aggregator_helpers.dart';
 
 /// 多线路并发赛马画质评估、响应体净化与宽限裁定工具
@@ -63,6 +64,55 @@ class RacingQualityPolicy {
         .trimLeft();
     if (preview.isEmpty) return false;
     return !_badBodyPattern.hasMatch(preview);
+  }
+
+  /// 带 Range 的流式探针（遇到 416 自动回退完整 GET，最多预览 2048 字节、1.1s 超时截断）
+  static Future<({int statusCode, List<int>? data, String? contentType})> probeHttpStream(
+    Dio dio,
+    String finalUrl,
+    Map<String, String> headers,
+    CancelToken cancelToken,
+  ) async {
+    Future<({int statusCode, List<int>? data, String? contentType})> sendProbe({required bool withRange}) async {
+      final response = await dio.get<ResponseBody>(
+        finalUrl,
+        options: Options(
+          headers: {...headers, if (withRange) 'Range': 'bytes=0-2048'},
+          responseType: ResponseType.stream,
+          sendTimeout: const Duration(milliseconds: 1800),
+          receiveTimeout: const Duration(milliseconds: 1800),
+          validateStatus: (status) => status != null && status < 500,
+        ),
+        cancelToken: cancelToken,
+      );
+      final status = response.statusCode ?? 0;
+      final ct = response.headers.value('content-type');
+      final body = response.data;
+      if (body == null) return (statusCode: status, data: null, contentType: ct);
+
+      final preview = <int>[];
+      final done = Completer<void>();
+      final sub = body.stream.listen(
+        (chunk) {
+          if (preview.length < 2048 && chunk.isNotEmpty) preview.addAll(chunk.take(2048 - preview.length));
+          if ((preview.length >= 1024 || status >= 400) && !done.isCompleted) done.complete();
+        },
+        onError: (_) { if (!done.isCompleted) done.complete(); },
+        onDone: () { if (!done.isCompleted) done.complete(); },
+        cancelOnError: true,
+      );
+      await done.future.timeout(const Duration(milliseconds: 1100), onTimeout: () {});
+      unawaited(sub.cancel().catchError((_) {}));
+      return (statusCode: status, data: preview, contentType: ct);
+    }
+
+    const rangeRejectedStatuses = {400, 403, 405, 416, 501};
+    var res = await sendProbe(withRange: true);
+    if (rangeRejectedStatuses.contains(res.statusCode) &&
+        !cancelToken.isCancelled) {
+      res = await sendProbe(withRange: false);
+    }
+    return res;
   }
 }
 
@@ -148,7 +198,10 @@ class RaceQualityArbiter<T> {
     }
 
     final hasHigherPending = _states.any(
-      (s) => !s.settled && (s.score > bestReady!.score || (s.unresolved && bestReady.score < 1000)),
+      (s) =>
+          !s.settled &&
+          (s.score > bestReady!.score ||
+              (s.unresolved && bestReady.score < 600)),
     );
 
     if (!hasHigherPending || graceWindowMs <= 0) {

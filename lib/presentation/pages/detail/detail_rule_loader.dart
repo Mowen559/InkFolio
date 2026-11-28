@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import '../../../core/config/app_settings.dart';
@@ -5,6 +6,7 @@ import '../../../core/engine/episode_cluster.dart';
 import '../../../core/engine/hiker_isolate_runner.dart';
 import '../../../core/engine/hiker_ui_actions.dart';
 import '../../../core/engine/js_engine.dart';
+import '../../../core/player/episode_preloader_service.dart';
 import '../../../core/player/multi_line_tab_extractor.dart';
 import '../../../core/router/hiker_action.dart';
 import '../../../core/router/hiker_media_router.dart';
@@ -39,12 +41,16 @@ class DetailRuleLoader {
   MultiLineTabPayload? multiLineData;
   String? _lastDetailCode;
   String? _lastPreloadedHtml;
+  Map<String, dynamic>? _lastPageParams;
   int maxLineCount = 1;
   bool hasAutoPlayedFromHistory = false;
   String? pageTitle;
   bool isLoading = true;
   String? errorMessage;
   HikerIsolateRunner? jsEngine;
+  Timer? _asyncTabProbeTimer;
+  bool _isProbingAsyncTabs = false;
+  bool _isExecutingLoad = false;
 
   DetailRuleLoader({
     required this.rule,
@@ -62,6 +68,8 @@ class DetailRuleLoader {
   });
 
   void dispose() {
+    _asyncTabProbeTimer?.cancel();
+    _isExecutingLoad = _isProbingAsyncTabs = false;
     jsEngine?.dispose();
   }
 
@@ -113,11 +121,41 @@ class DetailRuleLoader {
     if (!isMounted()) return;
     final newItems = HikerUiActions.applyActions(detailItems, actions);
     updateDetailItems(newItems);
+    _scheduleAsyncTabProbeIfNeeded(newItems);
+  }
+
+  void _scheduleAsyncTabProbeIfNeeded(List<RuleItem> items) {
+    if (_isExecutingLoad || multiLineData != null || _isProbingAsyncTabs) return;
+    if (!AppSettings.instance.isAggregationEnabledForRule(rule.title)) return;
+    if (!MultiLineTabExtractor.detectTabLineControls(items).hasTabLines) return;
+    _isProbingAsyncTabs = true;
+    _asyncTabProbeTimer?.cancel();
+    _asyncTabProbeTimer = Timer(const Duration(milliseconds: 50), () async {
+      if (!isMounted() || multiLineData != null) {
+        _isProbingAsyncTabs = false;
+        return;
+      }
+      try {
+        final probed = await MultiLineTabExtractor.extractIfNeeded(
+          rule: rule, targetUrl: cleanTargetUrl, items: detailItems,
+          detailCode: _lastDetailCode, pageParams: _lastPageParams, preloadedHtml: _lastPreloadedHtml,
+        );
+        if (isMounted() && probed != null && probed.isValid) {
+          multiLineData = probed;
+          updateDetailItems(detailItems);
+        }
+      } finally {
+        _isProbingAsyncTabs = false;
+        if (isLoading && !_isExecutingLoad && isMounted()) setState(() => isLoading = false);
+      }
+    });
   }
 
   void updateDetailItems(List<RuleItem> items) {
     if (!isMounted()) return;
     final (clustered, eps, maxLines) = _buildClusteredEpisodes(items, fallbackDirect: false);
+    final holdAgg = AppSettings.instance.isAggregationEnabledForRule(rule.title) &&
+        !isNovel && !isComic && !isAudio && (_isExecutingLoad || _isProbingAsyncTabs);
     setState(() {
       detailItems = items;
       if (eps.isNotEmpty) {
@@ -125,7 +163,7 @@ class DetailRuleLoader {
         maxLineCount = maxLines;
         episodes = eps;
       }
-      isLoading = false;
+      isLoading = holdAgg;
     });
   }
 
@@ -162,6 +200,7 @@ class DetailRuleLoader {
 
   /// 执行详情页规则加载与选集聚类
   Future<void> loadDetail() async {
+    _isExecutingLoad = true;
     setState(() {
       isLoading = true;
       errorMessage = null;
@@ -185,6 +224,7 @@ class DetailRuleLoader {
     };
 
     final pageParams = HikerActionDispatcher.extractPageParams(rootItem, cleanTargetUrl);
+    _lastPageParams = pageParams;
 
     try {
       await engine.initSandbox(
@@ -199,6 +239,7 @@ class DetailRuleLoader {
       final items = code.isNotEmpty ? await engine.executeCode(code) : <RuleItem>[];
       _lastDetailCode = code;
       _lastPreloadedHtml = engine.preloadedHtml;
+      _lastPageParams = engine.pageParams.isNotEmpty ? engine.pageParams : pageParams;
 
       if (!isMounted() || jsEngine != engine) return;
 
@@ -215,22 +256,13 @@ class DetailRuleLoader {
       if (!isMounted() || jsEngine != engine) return;
 
       final (clustered, liveEps, maxLines) = _buildClusteredEpisodes(items);
+      _isExecutingLoad = false;
       final eps = liveEps.isNotEmpty
           ? liveEps
           : (fallbackEpisodes != null && fallbackEpisodes!.isNotEmpty
               ? List<Map<String, String>>.from(fallbackEpisodes!)
-              : (fallbackVideoUrl != null &&
-                      fallbackVideoUrl!.trim().isNotEmpty &&
-                      (initialProgress != null || autoPlayEpisodeTitle != null)
-                  ? <Map<String, String>>[
-                      {
-                        'title': (autoPlayEpisodeTitle != null &&
-                                autoPlayEpisodeTitle!.trim().isNotEmpty)
-                            ? autoPlayEpisodeTitle!
-                            : '正片',
-                        'url': fallbackVideoUrl!,
-                      },
-                    ]
+              : ((fallbackVideoUrl?.trim().isNotEmpty ?? false) && (initialProgress != null || autoPlayEpisodeTitle != null)
+                  ? [{'title': (autoPlayEpisodeTitle?.trim().isNotEmpty ?? false) ? autoPlayEpisodeTitle! : '正片', 'url': fallbackVideoUrl!}]
                   : liveEps));
 
       setState(() {
@@ -247,15 +279,18 @@ class DetailRuleLoader {
       });
 
       _triggerHistoryAutoPlayIfNeeded(eps);
+      if (!hasAutoPlayedFromHistory && eps.isNotEmpty && AppSettings.isLikelyVideoOrAnimeRule(rule) && !isNovel && !isComic && !isAudio) {
+        EpisodePreloaderService.instance.preloadEpisodeAt(
+          episodes: eps, episodeIndex: 0, ruleTitle: rule.title, detailUrl: cleanTargetUrl, pageParams: _lastPageParams,
+        );
+      }
     } catch (e) {
       if (!isMounted() || jsEngine != engine) return;
       final savedEps = fallbackEpisodes;
       if (savedEps != null && savedEps.isNotEmpty) {
         final safeIdx = fallbackEpisodeIndex.clamp(0, savedEps.length - 1);
         final targetEp = savedEps[safeIdx];
-        final epUrl = (targetEp['url'] ?? '').trim().isNotEmpty
-            ? targetEp['url']!
-            : (fallbackVideoUrl ?? rootItem.url ?? '');
+        final epUrl = (targetEp['url'] ?? '').trim().isNotEmpty ? targetEp['url']! : (fallbackVideoUrl ?? rootItem.url ?? '');
         setState(() {
           if (detailItems.isEmpty) detailItems = [rootItem];
           episodes = List<Map<String, String>>.from(savedEps);
@@ -264,46 +299,27 @@ class DetailRuleLoader {
         });
         if (!hasAutoPlayedFromHistory && epUrl.isNotEmpty) {
           hasAutoPlayedFromHistory = true;
+          final initPos = (initialProgress != null && initialProgress! > 3) ? Duration(seconds: initialProgress!) : null;
           WidgetsBinding.instance.addPostFrameCallback((_) {
-            if (!isMounted()) return;
-            onAutoPlayMatched(
-              url: epUrl,
-              title: '${rootItem.title} - ${targetEp['title'] ?? ''}',
-              index: safeIdx,
-              initialPosition: initialProgress != null && initialProgress! > 3
-                  ? Duration(seconds: initialProgress!)
-                  : null,
-            );
+            if (isMounted()) onAutoPlayMatched(url: epUrl, title: '${rootItem.title} - ${targetEp['title'] ?? ''}', index: safeIdx, initialPosition: initPos);
           });
         }
         return;
       }
       final fallbackUrl = (fallbackVideoUrl ?? rootItem.url ?? '').trim();
       if (fallbackUrl.isNotEmpty && (initialProgress != null || autoPlayEpisodeTitle != null)) {
-        final syntheticEp = <String, String>{
-          'title': (autoPlayEpisodeTitle != null && autoPlayEpisodeTitle!.trim().isNotEmpty)
-              ? autoPlayEpisodeTitle!.trim()
-              : '正片',
-          'url': fallbackUrl,
-        };
+        final epLabel = (autoPlayEpisodeTitle != null && autoPlayEpisodeTitle!.trim().isNotEmpty) ? autoPlayEpisodeTitle!.trim() : '正片';
         setState(() {
           if (detailItems.isEmpty) detailItems = [rootItem];
-          episodes = [syntheticEp];
+          episodes = [{'title': epLabel, 'url': fallbackUrl}];
           errorMessage = null;
           isLoading = false;
         });
         if (!hasAutoPlayedFromHistory) {
           hasAutoPlayedFromHistory = true;
+          final initPos = (initialProgress != null && initialProgress! > 3) ? Duration(seconds: initialProgress!) : null;
           WidgetsBinding.instance.addPostFrameCallback((_) {
-            if (!isMounted()) return;
-            onAutoPlayMatched(
-              url: fallbackUrl,
-              title: rootItem.title,
-              index: 0,
-              initialPosition: initialProgress != null && initialProgress! > 3
-                  ? Duration(seconds: initialProgress!)
-                  : null,
-            );
+            if (isMounted()) onAutoPlayMatched(url: fallbackUrl, title: rootItem.title, index: 0, initialPosition: initPos);
           });
         }
         return;
@@ -312,6 +328,8 @@ class DetailRuleLoader {
         errorMessage = e.toString();
         isLoading = false;
       });
+    } finally {
+      _isExecutingLoad = false;
     }
   }
 
@@ -359,21 +377,12 @@ class DetailRuleLoader {
   String _extractDetailRuleFromPagesJson(String pagesJson) {
     try {
       final pagesList = jsonDecode(pagesJson);
-      if (pagesList is List) {
-        for (final p in pagesList) {
-          if (p is Map) {
-            final pName = p['name']?.toString() ?? '';
-            final pPath = p['path']?.toString() ?? '';
-            if (pName.contains('二级') ||
-                pName.contains('详情') ||
-                pPath == 'erji' ||
-                pPath == 'detail' ||
-                pPath == 'ej' ||
-                pPath == 'vod') {
-              final r = p['rule']?.toString() ?? '';
-              if (r.isNotEmpty) return r;
-            }
-          }
+      if (pagesList is! List) return '';
+      for (final p in pagesList.whereType<Map>()) {
+        final n = p['name']?.toString() ?? '', path = p['path']?.toString() ?? '';
+        if (n.contains('二级') || n.contains('详情') || const {'erji', 'detail', 'ej', 'vod'}.contains(path)) {
+          final r = p['rule']?.toString() ?? '';
+          if (r.isNotEmpty) return r;
         }
       }
     } catch (_) {}
@@ -383,13 +392,14 @@ class DetailRuleLoader {
   /// 切换聚合开关后若缺少 Tab 缓存快照则按需穿透探测并刷新选集视图
   Future<void> refreshAfterAggregationToggle() async {
     if (multiLineData == null && MultiLineTabExtractor.detectTabLineControls(detailItems).hasTabLines) {
-      multiLineData = await MultiLineTabExtractor.extractIfNeeded(
-        rule: rule,
-        targetUrl: cleanTargetUrl,
-        items: detailItems,
-        detailCode: _lastDetailCode,
-        preloadedHtml: _lastPreloadedHtml,
-      );
+      _isProbingAsyncTabs = true;
+      try {
+        multiLineData = await MultiLineTabExtractor.extractIfNeeded(
+          rule: rule, targetUrl: cleanTargetUrl, items: detailItems, detailCode: _lastDetailCode,
+          pageParams: _lastPageParams ?? HikerActionDispatcher.extractPageParams(rootItem, cleanTargetUrl),
+          preloadedHtml: _lastPreloadedHtml,
+        );
+      } finally { _isProbingAsyncTabs = false; }
     }
     updateDetailItems(detailItems);
   }
@@ -409,34 +419,21 @@ class DetailRuleLoader {
 
     for (final c in clustered) {
       if (c.lineCount > maxLines) maxLines = c.lineCount;
+      final backups = c.sources.isNotEmpty
+          ? c.sources.where((s) => s.url.trim() != c.primaryUrl.trim()).map((s) => s.toJson()).toList()
+          : c.backupSources.where((b) => (b.url ?? '').trim() != c.primaryUrl.trim()).map((b) => {'name': b.title, 'url': b.url ?? ''}).toList();
       eps.add({
-        'title': c.displayTitle,
-        'url': c.toFusedPlaybackPayload(),
-        'primaryUrl': c.primaryUrl,
-        'lineCount': c.lineCount.toString(),
-        'backupSources': jsonEncode(
-          c.sources.isNotEmpty
-              ? c.sources.where((s) => s.url.trim() != c.primaryUrl.trim()).map((s) => s.toJson()).toList()
-              : c.backupSources
-                  .where((b) => (b.url ?? '').trim() != c.primaryUrl.trim())
-                  .map((b) => {'name': b.title, 'url': b.url ?? ''})
-                  .toList(),
-        ),
+        'title': c.displayTitle, 'url': c.toFusedPlaybackPayload(),
+        'primaryUrl': c.primaryUrl, 'lineCount': c.lineCount.toString(), 'backupSources': jsonEncode(backups),
       });
     }
 
     if (fallbackDirect && eps.isEmpty) {
-      final hasDirectMedia = rootItem.url != null &&
-          (rootItem.url!.contains('.m3u8') ||
-              rootItem.url!.contains('.mp4') ||
-              rootItem.url!.contains('#isVideo=true#') ||
-              rootItem.url!.startsWith('video://'));
+      final rawUrl = rootItem.url ?? '';
+      final hasDirectMedia = rawUrl.contains('.m3u8') || rawUrl.contains('.mp4') || rawUrl.contains('#isVideo=true#') || rawUrl.startsWith('video://');
       if (hasDirectMedia) {
         final plainTitle = HikerRichText.getPlainText(rootItem.title).trim();
-        eps.add({
-          'title': plainTitle.isNotEmpty ? plainTitle : '立即播放',
-          'url': rootItem.url!,
-        });
+        eps.add({'title': plainTitle.isNotEmpty ? plainTitle : '立即播放', 'url': rawUrl});
       }
     }
 

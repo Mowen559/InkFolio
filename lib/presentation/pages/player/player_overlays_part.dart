@@ -431,8 +431,9 @@ extension _PlayerOverlaysPart on _PlayerPageState {
             _startHideTimer();
           },
         ),
-      if (_showControls && !_isLocked && !_inSystemPip) _buildTopBar(isSmallScreen, screenWidth, compact: compact),
-      if (widget.embeddedMode && (!_showControls || _isLocked) && !_inSystemPip)
+      if (_showControls && !_isLocked && !_inSystemPip && !_showEpisodeDrawer)
+        _buildTopBar(isSmallScreen, screenWidth, compact: compact),
+      if (widget.embeddedMode && (!_showControls || _isLocked) && !_inSystemPip && !_showEpisodeDrawer)
         Positioned(
           top: 6,
           left: 8,
@@ -441,7 +442,7 @@ extension _PlayerOverlaysPart on _PlayerPageState {
             onTap: _handleTopBackAction,
           ),
         ),
-      if (_showControls && !_isLocked && _isInitialized && !_inSystemPip && _playbackError == null)
+      if (_showControls && !_isLocked && _isInitialized && !_inSystemPip && _playbackError == null && !_showEpisodeDrawer)
         _buildBottomBar(isSmallScreen, screenWidth, isTv, compact: compact),
       if (_showEpisodeDrawer && _episodes != null) _buildEpisodeDrawer(screenWidth),
       if (_isInitialized &&

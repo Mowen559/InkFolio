@@ -60,6 +60,7 @@ class JsEngineSandboxInitializer {
     required Future<void> Function() executePreRule,
     bool isWarmReuse = false,
     List<String> removedVarKeys = const <String>[],
+    bool prefetchUrl = true,
   }) async {
     if (initialVariables == null && !isWarmReuse) {
       unawaited(RuleKeyVaultService.instance.syncVault());
@@ -107,6 +108,7 @@ class JsEngineSandboxInitializer {
       page: page,
       myCate: myCate,
       initialHtml: initialHtml,
+      prefetchUrl: prefetchUrl,
     );
 
     if (!isWarmReuse) {
@@ -226,6 +228,7 @@ class JsEngineSandboxInitializer {
     required int page,
     required String myCate,
     required String? initialHtml,
+    bool prefetchUrl = true,
   }) async {
     String defaultCate = '';
     if (rule.classUrl != null && rule.classUrl!.isNotEmpty) {
@@ -270,8 +273,8 @@ class JsEngineSandboxInitializer {
     String preloadedHtml = '';
     if (initialHtml != null && initialHtml.isNotEmpty) {
       preloadedHtml = initialHtml;
-    } else if (fetchUrl.startsWith('http://') ||
-        fetchUrl.startsWith('https://')) {
+    } else if (prefetchUrl &&
+        (fetchUrl.startsWith('http://') || fetchUrl.startsWith('https://'))) {
       try {
         preloadedHtml = await AppHttpClient.instance.fetchText(
           fetchUrl,

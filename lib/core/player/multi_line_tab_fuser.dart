@@ -8,6 +8,8 @@ import 'multi_line_tab_extractor.dart';
 class MultiLineTabFuser {
   MultiLineTabFuser._();
 
+  static final RegExp _htmlTagRegex = RegExp(r'<[^>]*>');
+
   /// 从单条 Tab 页面结果中精准提取真实可播选集，彻底剔除 `▸ 播放线路`、换线 Tab 按钮及排序/统计控制条
   static List<RuleItem> extractEpisodesFromTabPage(
     List<RuleItem> pageItems, {
@@ -98,10 +100,9 @@ class MultiLineTabFuser {
           url: buildUrl(epUrl),
         );
         final norm = MultiLineAggregator.extractUniversalEpisodeKey(adaptedEp.title, idx, lineItems.length);
+        final plainTitle = adaptedEp.title.replaceAll(_htmlTagRegex, '').trim();
         final entry = episodeMap.putIfAbsent(norm.key, () => (
-          displayTitle: adaptedEp.title.replaceAll(RegExp(r'<[^>]*>'), '').trim().isNotEmpty
-              ? adaptedEp.title.replaceAll(RegExp(r'<[^>]*>'), '').trim()
-              : norm.displayTitle,
+          displayTitle: plainTitle.isNotEmpty ? plainTitle : norm.displayTitle,
           sortOrder: norm.sortOrder,
           candidates: [],
         ));

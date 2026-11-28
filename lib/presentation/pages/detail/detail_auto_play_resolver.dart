@@ -11,6 +11,7 @@ import '../../../core/router/hiker_page_flags.dart';
 import '../../../domain/models/page_frame.dart';
 import '../../../domain/models/rule_item.dart';
 import '../../components/hiker_rich_text.dart';
+import '../home/home_detail_aggregation_helper.dart';
 import '../player/inline_player_bridge.dart';
 
 /// 详情页历史进度续播与首集默认直起播决策结果
@@ -71,6 +72,25 @@ class DetailAutoPlayResolver {
         'url': c.toFusedPlaybackPayload(),
         'primaryUrl': c.primaryUrl,
         'lineCount': c.lineCount.toString(),
+        'backupSources': jsonEncode(backups),
+      };
+    }).toList();
+  }
+
+  /// 将缓存的多线收敛剧集直接转为统一选集载荷（避免二次包装 `ClusteredEpisode`）
+  static List<Map<String, String>> buildFusedEpisodePayloadMaps(List<FusedEpisodeItem> fused) {
+    return fused.map((f) {
+      final backups = f.sources.isNotEmpty
+          ? f.sources.where((s) => s.url.trim() != f.primaryUrl.trim()).map((s) => s.toJson()).toList()
+          : f.backupSources
+              .where((b) => (b.url ?? '').trim() != f.primaryUrl.trim())
+              .map((b) => {'name': b.title, 'url': b.url ?? ''})
+              .toList();
+      return {
+        'title': f.displayTitle,
+        'url': f.toFusedPlaybackPayload(),
+        'primaryUrl': f.primaryUrl,
+        'lineCount': f.lineCount.toString(),
         'backupSources': jsonEncode(backups),
       };
     }).toList();
@@ -140,6 +160,11 @@ class DetailAutoPlayResolver {
     );
   }
 
+  static final RegExp _playWebviewUrlRegex = RegExp(
+    r'(?:/play/|/play-|/vodplay/|/vod-play/|play\.html|\.m3u8|\.mp4)',
+    caseSensitive: false,
+  );
+
   /// 为首页内嵌详情栈帧解析聚合直达起播目标（携带完整多线载荷及历史断点）
   static Future<HomeFrameAutoPlayTarget?> resolveHomeFrameTarget({
     required String ruleTitle,
@@ -147,18 +172,24 @@ class DetailAutoPlayResolver {
     required List<RuleItem> items,
     required bool multiLineAggregation,
     MultiLineTabPayload? multiLineData,
+    List<FusedEpisodeItem>? precomputedFusedEpisodes,
     DetailHistoryLookup? historyLookupOverride,
   }) async {
-    if (items.isEmpty && (multiLineData == null || !multiLineData.isValid)) return null;
-    final clustered = EpisodeCluster.aggregateAndCollapseEpisodes(
-      items,
-      enabled: multiLineAggregation,
-      multiLineData: multiLineData,
-    );
-    final playable = clustered.where((c) => _isPlayableVideoItem(c.primaryItem)).toList();
+    if (precomputedFusedEpisodes == null &&
+        items.isEmpty &&
+        (multiLineData == null || !multiLineData.isValid)) {
+      return null;
+    }
+    final fusedList = precomputedFusedEpisodes ??
+        MultiLineAggregator.aggregateAndCollapseEpisodes(
+          items,
+          enabled: multiLineAggregation,
+          multiLineData: multiLineData,
+        );
+    final playable = fusedList.where((c) => _isPlayableVideoItem(c.primaryItem)).toList();
     if (playable.isEmpty) return null;
 
-    final episodes = buildEpisodePayloadMaps(playable);
+    final episodes = buildFusedEpisodePayloadMaps(playable);
     final resolved = await resolveDetailTarget(
       ruleTitle: ruleTitle,
       detailUrl: detailUrl,
@@ -190,8 +221,8 @@ class DetailAutoPlayResolver {
     if (script != null && (script.marker == 'lazyRule' || script.marker == 'webLazyRule')) return true;
     final nav = HikerActionParser.parseNavigation(url);
     return nav.kind == HikerNavKind.video ||
-        (nav.kind == HikerNavKind.webview &&
-            RegExp(r'(?:/play/|/vodplay/|/vod-play/|\.m3u8|\.mp4)', caseSensitive: false).hasMatch(url));
+        url.startsWith('x5Rule://') ||
+        (nav.kind == HikerNavKind.webview && _playWebviewUrlRegex.hasMatch(url));
   }
 
   static int _matchEpisodeByNormalizedTitle(List<Map<String, String>> eps, String targetTitle) {
@@ -283,6 +314,45 @@ class DetailAutoPlayResolver {
       'episodes': req.episodes, 'initialEpisodeIndex': req.initialEpisodeIndex,
       if (req.initialPosition != null) 'initialPosition': req.initialPosition,
     });
+  }
+
+  /// 在帧揭示前零延迟预解析首集内嵌播放请求（复用已预热聚合适配并在 500ms 内完成断点查询）
+  static Future<InlinePlaybackRequest?> tryPreResolveHomeFrameRequest({
+    required PageFrame frame,
+    required bool isTv,
+    required bool hasActiveInlinePlayer,
+    required Set<String> autoPlayedFrameIds,
+    required Map<String, dynamic>? detailExtra,
+    List<FusedEpisodeItem>? precomputedFusedEpisodes,
+    DetailHistoryLookup? historyLookupOverride,
+  }) async {
+    final rule = frame.rule;
+    final aggEnabled = AppSettings.instance.isAggregationEnabledForRule(rule.title);
+    if (isTv || hasActiveInlinePlayer || !aggEnabled || !AppSettings.instance.autoPlayOnDetailEnter) return null;
+    if (autoPlayedFrameIds.contains(frame.sessionId) || !HomeDetailAggregationHelper.isAutoPlayableDetailFrame(frame, frame.items, rule.title)) {
+      return null;
+    }
+    try {
+      final target = await resolveHomeFrameTarget(
+        ruleTitle: rule.title,
+        detailUrl: frame.targetUrl,
+        items: frame.items,
+        multiLineAggregation: true,
+        multiLineData: frame.multiLineData,
+        precomputedFusedEpisodes: precomputedFusedEpisodes,
+        historyLookupOverride: historyLookupOverride,
+      ).timeout(const Duration(milliseconds: 500), onTimeout: () => null);
+      if (target == null) return null;
+      autoPlayedFrameIds.add(frame.sessionId);
+      return toInlinePlaybackRequest(
+        frame: frame,
+        target: target,
+        ruleTitle: rule.title,
+        detailExtra: detailExtra,
+      );
+    } catch (_) {
+      return null;
+    }
   }
 
   /// 按 Agent 自然语言集数指令解析目标集数下标

@@ -1,0 +1,212 @@
+import '../network/http_client.dart';
+import '../network/hybrid_cookie_bridge.dart';
+import '../router/hiker_action_parser.dart';
+import 'hiker_web_proxy_service.dart';
+import 'local_media_proxy_service.dart';
+
+enum RecoveryStep {
+  ignore,
+  softwareDecodeFallback,
+  localProxyFallback,
+  failoverTrackOrBackup,
+  refreshLazyUrl,
+  fail,
+}
+
+/// 单集分级自愈状态追踪器（防止无限死循环重连，同时支持跨时段 Token 刷新）
+class EpisodeRecoveryTracker {
+  static const int maxLazyRefreshAttempts = 2;
+  static const Duration lazyRefreshCooldown = Duration(seconds: 5);
+
+  bool hasTriedSwDecode = false;
+  bool hasTriedProxyFallback = false;
+  int lazyRefreshAttempts = 0;
+  DateTime? _lastLazyRefreshAt;
+
+  bool canRetryLazyRefresh([DateTime? now]) {
+    if (lazyRefreshAttempts >= maxLazyRefreshAttempts) return false;
+    final last = _lastLazyRefreshAt;
+    if (last == null) return true;
+    return (now ?? DateTime.now()).difference(last) >= lazyRefreshCooldown;
+  }
+
+  void markLazyRefreshAttempted([DateTime? now]) {
+    lazyRefreshAttempts++;
+    _lastLazyRefreshAt = now ?? DateTime.now();
+  }
+
+  void reset() {
+    hasTriedSwDecode = false;
+    hasTriedProxyFallback = false;
+    lazyRefreshAttempts = 0;
+    _lastLazyRefreshAt = null;
+  }
+}
+
+/// 播放器会话 Cookie 补齐、本地代理自适应封装与分级自愈决策协调器
+class PlayerRecoveryCoordinator {
+  PlayerRecoveryCoordinator._();
+
+  static final RegExp _fatalOrRecoverableErrorReg = RegExp(
+    r'(?:40[0134]|410|50\d|http|timed?\s*out|timeout|end of file|eof|invalid data|failed to open|error opening|connection|socket|reset by peer|tls|ssl|handshake|certificate|protocol|demux|decoder|codec|hwdec|mediacodec|d3d11|dxva|nvdec|videotoolbox|vaapi)',
+    caseSensitive: false,
+  );
+
+  static final RegExp _hardwareDecodeErrorReg = RegExp(
+    r'(?:hwdec|mediacodec|d3d11|dxva2?|nvdec|videotoolbox|vaapi|vdpau|hwaccel|failed to initialize a decoder|hardware decoding)',
+    caseSensitive: false,
+  );
+
+  static final RegExp _proxyRecoverableErrorReg = RegExp(
+    r'(?:40[013]|50\d|tls|ssl|handshake|certificate|protocol|redirect|invalid data|demux|failed to open|error opening|connection|end of file)',
+    caseSensitive: false,
+  );
+
+  /// 若当前流已出帧且收到纯字幕等非致命噪声警告，可跳过；其余网络/解复用/解码报错一律放行进入恢复流程
+  static bool shouldBypassMidPlaySwallow(String errorText) {
+    final trimmed = errorText.trim();
+    if (trimmed.isEmpty) return false;
+    final lower = trimmed.toLowerCase();
+    if ((lower.contains('subtitle') || lower.contains('subrip') || lower.contains('ass')) &&
+        !_fatalOrRecoverableErrorReg.hasMatch(lower)) {
+      return false;
+    }
+    return _fatalOrRecoverableErrorReg.hasMatch(lower);
+  }
+
+  static bool isIgnorableStreamError(String errorText) {
+    final lower = errorText.trim().toLowerCase();
+    if (lower.isEmpty) return true;
+    if ((lower.contains('subtitle') || lower.contains('subrip')) &&
+        !_fatalOrRecoverableErrorReg.hasMatch(lower)) {
+      return true;
+    }
+    return false;
+  }
+
+  static bool isHardwareDecodeError(String errorText) =>
+      _hardwareDecodeErrorReg.hasMatch(errorText);
+
+  static bool isProxyRecoverableError(String errorText) =>
+      _proxyRecoverableErrorReg.hasMatch(errorText);
+
+  static bool isLoopbackProxyUrl(String? rawUrl) {
+    if (rawUrl == null || rawUrl.trim().isEmpty) return false;
+    final uri = Uri.tryParse(HikerActionParser.extractUrlAndHeaders(rawUrl).url.trim());
+    if (uri == null) return false;
+    final host = uri.host.toLowerCase();
+    return host == '127.0.0.1' || host == 'localhost';
+  }
+
+  static bool isHttpUrl(String? rawUrl) {
+    if (rawUrl == null || rawUrl.trim().isEmpty) return false;
+    final clean = HikerActionParser.extractUrlAndHeaders(rawUrl).url.trim().toLowerCase();
+    return clean.startsWith('http://') || clean.startsWith('https://');
+  }
+
+  /// 按优先级裁定当前报错应当进入哪一级自愈阶梯
+  static RecoveryStep decideRecoveryStep({
+    required String errorText,
+    required String? activeUrl,
+    required EpisodeRecoveryTracker tracker,
+    required bool hasRemainingTracksOrBackups,
+    required bool hasLazyAction,
+    DateTime? now,
+  }) {
+    if (isIgnorableStreamError(errorText)) {
+      return RecoveryStep.ignore;
+    }
+    if (!tracker.hasTriedSwDecode && isHardwareDecodeError(errorText)) {
+      return RecoveryStep.softwareDecodeFallback;
+    }
+    final canProxy = !tracker.hasTriedProxyFallback &&
+        isHttpUrl(activeUrl) &&
+        !isLoopbackProxyUrl(activeUrl);
+    if (canProxy && isProxyRecoverableError(errorText)) {
+      return RecoveryStep.localProxyFallback;
+    }
+    if (hasRemainingTracksOrBackups) {
+      return RecoveryStep.failoverTrackOrBackup;
+    }
+    if (hasLazyAction && tracker.canRetryLazyRefresh(now)) {
+      return RecoveryStep.refreshLazyUrl;
+    }
+    if (canProxy) {
+      return RecoveryStep.localProxyFallback;
+    }
+    return RecoveryStep.fail;
+  }
+
+  /// 自动补齐同域会话 Cookie 与默认 User-Agent
+  static Map<String, String> enrichPlaybackHeaders(
+    String mediaUrl,
+    Map<String, String> headers, {
+    String? ruleTitle,
+  }) {
+    final enriched = Map<String, String>.from(headers);
+    final extracted = HikerActionParser.extractUrlAndHeaders(
+      mediaUrl,
+      initialHeaders: enriched,
+    );
+    final out = Map<String, String>.from(extracted.headers);
+    if (!out.keys.any((k) => k.toLowerCase() == 'user-agent')) {
+      out['User-Agent'] = AppHttpClient.platformDefaultUa;
+    }
+    final uri = Uri.tryParse(extracted.url);
+    if (uri != null &&
+        (uri.scheme == 'http' || uri.scheme == 'https') &&
+        uri.host.isNotEmpty &&
+        !out.keys.any((k) => k.toLowerCase() == 'cookie')) {
+      final sessionCookie = HybridCookieBridge.instance.getMergedCookieForHost(
+        uri.host.toLowerCase(),
+        ruleTitle: ruleTitle,
+      );
+      if (sessionCookie.isNotEmpty) {
+        out['Cookie'] = sessionCookie;
+      }
+    }
+    return out;
+  }
+
+  /// 按需将命中 WebProxyRule（含 png2Ts）或失败回退流的链接包装进 LocalMediaProxyService
+  static Future<({String url, Map<String, String> headers, bool proxied})>
+      prepareMediaTarget(
+    String rawUrl, {
+    Map<String, String> headers = const {},
+    String? ruleTitle,
+    bool forceProxy = false,
+  }) async {
+    final extracted = HikerActionParser.extractUrlAndHeaders(
+      rawUrl,
+      initialHeaders: headers,
+    );
+    final cleanUrl = extracted.url.trim();
+    final enrichedHeaders = enrichPlaybackHeaders(
+      cleanUrl,
+      extracted.headers,
+      ruleTitle: ruleTitle,
+    );
+    if (!isHttpUrl(cleanUrl) || isLoopbackProxyUrl(cleanUrl)) {
+      return (url: cleanUrl, headers: enrichedHeaders, proxied: isLoopbackProxyUrl(cleanUrl));
+    }
+
+    final matchedRule = HikerWebProxyService.instance.matchUrl(cleanUrl);
+    final needsRuleProxy = matchedRule != null &&
+        (matchedRule.png2Ts ||
+            matchedRule.headers.isNotEmpty ||
+            matchedRule.rewrite.isNotEmpty);
+    if (!forceProxy && !needsRuleProxy) {
+      return (url: cleanUrl, headers: enrichedHeaders, proxied: false);
+    }
+
+    try {
+      final proxyUrl = await LocalMediaProxyService.instance.buildProxyUrl(
+        cleanUrl,
+        extraHeaders: enrichedHeaders,
+      );
+      return (url: proxyUrl, headers: const <String, String>{}, proxied: true);
+    } catch (_) {
+      return (url: cleanUrl, headers: enrichedHeaders, proxied: false);
+    }
+  }
+}

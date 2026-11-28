@@ -1,0 +1,276 @@
+import 'dart:convert';
+import 'package:dio/dio.dart';
+import 'package:flutter/material.dart';
+import '../../domain/dsl/deep_page_models.dart';
+import '../router/hiker_action_parser.dart';
+import '../router/hiker_media_router.dart';
+import 'dsl_expression_and_extractors.dart';
+import 'dsl_isolate_executor.dart';
+
+class DslActionExecutor {
+  final DslIsolateExecutor pipelineExecutor;
+
+  const DslActionExecutor({required this.pipelineExecutor});
+
+  static List<dynamic> mergeUniqueRecords(dynamic existing, List<dynamic> incoming) {
+    final base = existing is List ? List<dynamic>.from(existing) : <dynamic>[];
+    String keyOf(dynamic it) {
+      if (it is Map) {
+        return '${it['id'] ?? it['url'] ?? it['title'] ?? jsonEncode(it)}';
+      }
+      return '$it';
+    }
+
+    final seen = base.map(keyOf).toSet();
+    for (final item in incoming) {
+      final k = keyOf(item);
+      if (seen.add(k)) {
+        base.add(item);
+      }
+    }
+    return base;
+  }
+
+  static ({String pipeline, String assignTo})? inferFeedFromActions(List<Map<String, dynamic>> actions) {
+    for (final act in actions) {
+      if (act['type'] == 'fetchPipeline' && act['pipeline'] != null && act['assignTo'] != null) {
+        return (pipeline: act['pipeline'].toString(), assignTo: act['assignTo'].toString());
+      }
+    }
+    return null;
+  }
+
+  static Map<String, dynamic> writeStatePath(
+    Map<String, dynamic> prev,
+    String rawAssignTo,
+    dynamic value,
+  ) {
+    final clean = rawAssignTo.replaceFirst(RegExp(r'^state\.'), '');
+    final parts = clean.split('.').where((s) => s.isNotEmpty).toList();
+    if (parts.isEmpty) return prev;
+    final next = Map<String, dynamic>.from(prev);
+    Map<String, dynamic> cur = next;
+    for (var i = 0; i < parts.length - 1; i++) {
+      final k = parts[i];
+      cur[k] = cur[k] is Map ? Map<String, dynamic>.from(cur[k]) : <String, dynamic>{};
+      cur = cur[k] as Map<String, dynamic>;
+    }
+    cur[parts.last] = value;
+    return next;
+  }
+
+  Future<void> executeActions({
+    required List<Map<String, dynamic>> actions,
+    required DeepAppPackage pkg,
+    required Map<String, dynamic> state,
+    required Map<String, dynamic> route,
+    required Map<String, dynamic> form,
+    Map<String, dynamic>? item,
+    int? index,
+    Map<String, dynamic>? event,
+    CancelToken? cancelToken,
+    required void Function(Map<String, dynamic> nextState) onStateUpdated,
+    required void Function(String pageKey, Map<String, dynamic> params) onNavigate,
+    Future<bool> Function(String url, String ua)? onAuthChallenge,
+    BuildContext? uiContext,
+  }) async {
+    var workingState = Map<String, dynamic>.from(state);
+
+    for (final rawAct in actions) {
+      if (cancelToken?.isCancelled == true) return;
+      final scope = {
+        'state': workingState,
+        'route': route,
+        'form': form,
+        if (item != null) 'item': item,
+        if (index != null) 'index': index,
+        if (event != null) 'event': event,
+      };
+      final act = Map<String, dynamic>.from(DslExpressionAndExtractors.evaluate(rawAct, scope) as Map);
+      final type = act['type']?.toString() ?? '';
+
+      if (type == 'setState' && act['patch'] is Map) {
+        workingState = {...workingState, ...Map<String, dynamic>.from(act['patch'])};
+        onStateUpdated(workingState);
+      } else if (type == 'fetchPipeline') {
+        final pipeName = act['pipeline']?.toString() ?? '';
+        final assignTo = act['assignTo']?.toString();
+        final isAppend = act['mode'] == 'append';
+        var out = await pipelineExecutor.execute(
+          pkg,
+          pipeName,
+          {...scope, 'params': act['params'] ?? const {}},
+          cancelToken: cancelToken,
+          onPartialData: (!isAppend && assignTo != null && assignTo.isNotEmpty)
+              ? (partial) {
+                  if (cancelToken?.isCancelled == true) return;
+                  workingState = writeStatePath(workingState, assignTo, partial);
+                  onStateUpdated(workingState);
+                }
+              : null,
+        );
+        if (out.authChallengeRequired != null && onAuthChallenge != null) {
+          final ok = await onAuthChallenge(
+            out.authChallengeRequired!['url']?.toString() ?? '',
+            out.authChallengeRequired!['ua']?.toString() ?? '',
+          );
+          if (ok) {
+            pipelineExecutor.evictPipelineCache(pkg.id, pipeName);
+            out = await pipelineExecutor.execute(pkg, pipeName, scope, cancelToken: cancelToken, bypassCache: true);
+          }
+        }
+        if (assignTo != null && assignTo.isNotEmpty) {
+          final cleanKey = assignTo.replaceFirst(RegExp(r'^state\.'), '');
+          final nextVal = (isAppend && out.data is List)
+              ? mergeUniqueRecords(DslExpressionAndExtractors.readPath(workingState, cleanKey), out.data as List)
+              : out.data;
+          workingState = writeStatePath(workingState, assignTo, nextVal);
+          onStateUpdated(workingState);
+        }
+      } else if (type == 'submitForm') {
+        final pipeName = act['pipeline']?.toString();
+        if (pipeName != null && pipeName.isNotEmpty) {
+          final out = await pipelineExecutor.execute(pkg, pipeName, scope, cancelToken: cancelToken, bypassCache: true);
+          final assignTo = act['assignTo']?.toString();
+          if (assignTo != null && assignTo.isNotEmpty) {
+            workingState = writeStatePath(workingState, assignTo, out.data);
+            onStateUpdated(workingState);
+          }
+        }
+      } else if (type == 'navigate') {
+        final nextPage = act['page']?.toString() ?? pkg.entryPage;
+        final params = act['params'] is Map ? Map<String, dynamic>.from(act['params']) : <String, dynamic>{};
+        onNavigate(nextPage, params);
+      } else if (type == 'openSearch' && uiContext != null && uiContext.mounted) {
+        final kw = '${act['keyword'] ?? ''}'.trim();
+        if (kw.isNotEmpty) {
+          Navigator.of(uiContext).pushNamed('/search', arguments: {'initialKeyword': kw});
+        }
+      } else if (type == 'playMedia' && uiContext != null && uiContext.mounted) {
+        await _handlePlayMedia(uiContext, act, pkg, scope, cancelToken);
+      } else if (type == 'toast' && uiContext != null && uiContext.mounted) {
+        final msg = act['message']?.toString() ?? '';
+        if (msg.isNotEmpty) {
+          ScaffoldMessenger.of(uiContext).showSnackBar(SnackBar(content: Text(msg)));
+        }
+      }
+    }
+  }
+
+  static String encodeMultiSourcePayload(dynamic rawUrls, String fallbackUrl) {
+    final urls = <String>[];
+    if (rawUrls is List) {
+      for (final entry in rawUrls) {
+        final u = entry is Map ? '${entry['url'] ?? ''}'.trim() : '$entry'.trim();
+        if (u.isNotEmpty && !urls.contains(u)) urls.add(u);
+      }
+    }
+    if (urls.isEmpty && fallbackUrl.trim().isNotEmpty) {
+      urls.add(fallbackUrl.trim());
+    }
+    if (urls.isEmpty) return '';
+    if (urls.length == 1) return urls.first;
+    return jsonEncode({
+      'names': List<String>.generate(urls.length, (i) => '优选源 ${i + 1}'),
+      'urls': urls,
+    });
+  }
+
+  static List<Map<String, String>>? _extractDrawerEpisodes(Map<String, dynamic> scope) {
+    dynamic rawPlaylists = DslExpressionAndExtractors.readPath(scope, 'state.detail.playlists') ??
+        DslExpressionAndExtractors.readPath(scope, 'route.playlists') ??
+        DslExpressionAndExtractors.readPath(scope, 'item.playlists');
+    if (rawPlaylists is! List || rawPlaylists.isEmpty || rawPlaylists.first is! Map) return null;
+    final eps = (rawPlaylists.first as Map)['episodes'];
+    if (eps is! List || eps.isEmpty) return null;
+    final out = <Map<String, String>>[];
+    for (var i = 0; i < eps.length; i++) {
+      final ep = eps[i];
+      if (ep is! Map) continue;
+      final payload = encodeMultiSourcePayload(ep['urls'], '${ep['url'] ?? ''}');
+      if (payload.isEmpty) continue;
+      out.add({
+        'title': '${ep['name'] ?? "第 ${i + 1} 集"}',
+        'url': payload,
+      });
+    }
+    return out.isNotEmpty ? out : null;
+  }
+
+  Future<void> _handlePlayMedia(
+    BuildContext context,
+    Map<String, dynamic> act,
+    DeepAppPackage pkg,
+    Map<String, dynamic> scope,
+    CancelToken? cancelToken,
+  ) async {
+    var streamUrl = act['url']?.toString() ?? '';
+    dynamic candidateUrls = act['urls'] ?? (scope['item'] is Map ? (scope['item'] as Map)['urls'] : null);
+    final resolvePipe = act['resolvePlayPipeline']?.toString();
+    if (resolvePipe != null && resolvePipe.isNotEmpty) {
+      final res = await pipelineExecutor.execute(
+        pkg,
+        resolvePipe,
+        {...scope, 'params': act['params'] ?? const {}},
+        cancelToken: cancelToken,
+      );
+      if (res.data is Map) {
+        if (res.data['urls'] is List) candidateUrls = res.data['urls'];
+        if (res.data['url'] != null) streamUrl = res.data['url'].toString();
+      } else if (res.data is String) {
+        streamUrl = res.data as String;
+      }
+    }
+
+    final playPayload = encodeMultiSourcePayload(candidateUrls, streamUrl);
+    if (playPayload.isEmpty || !context.mounted) return;
+
+    final isAudio = act['mediaType']?.toString() == 'audio';
+    final seriesTitle = '${act['title'] ?? pkg.name}'.trim();
+    final epTitle = '${act['episodeTitle'] ?? ''}'.trim();
+    final fullTitle = '$seriesTitle $epTitle'.trim();
+    final sourceRef = jsonEncode({
+      'engine': 'deep-dsl-v1',
+      'appId': pkg.id,
+      'resolvePlayPipeline': resolvePipe,
+      'params': act['params'] ?? const {},
+    });
+
+    if (isAudio) {
+      HikerMediaRouter.open(
+        context,
+        HikerNavigation(kind: HikerNavKind.audio, url: streamUrl.isNotEmpty ? streamUrl : playPayload),
+        title: fullTitle,
+        ruleTitle: pkg.name,
+        sourceUrl: sourceRef,
+      );
+      return;
+    }
+
+    final drawerEpisodes = _extractDrawerEpisodes(scope);
+    var epIndex = scope['index'] is int ? scope['index'] as int : 0;
+    if (drawerEpisodes != null && epTitle.isNotEmpty) {
+      final hitIdx = drawerEpisodes.indexWhere((e) => e['title'] == epTitle);
+      if (hitIdx >= 0) epIndex = hitIdx;
+    }
+
+    HikerMediaRouter.open(
+      context,
+      HikerNavigation(kind: HikerNavKind.video, url: playPayload),
+      title: fullTitle,
+      ruleTitle: pkg.name,
+      sourceUrl: sourceRef,
+      onVideo: (url, title) {
+        Navigator.of(context).pushNamed('/player', arguments: {
+          'videoUrl': url,
+          'sourceUrl': sourceRef,
+          'title': title,
+          'seriesTitle': seriesTitle,
+          'ruleTitle': pkg.name,
+          if (drawerEpisodes != null) 'episodes': drawerEpisodes,
+          'initialEpisodeIndex': drawerEpisodes != null ? epIndex.clamp(0, drawerEpisodes.length - 1) : 0,
+        });
+      },
+    );
+  }
+}

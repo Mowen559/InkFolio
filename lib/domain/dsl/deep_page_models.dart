@@ -1,0 +1,382 @@
+import 'dart:convert';
+import 'dart:io';
+
+class DeepStyleRecipe {
+  final String preset;
+  final String heroVariant;
+  final String cardVariant;
+  final String filterVariant;
+  final String sectionHeaderVariant;
+  final String episodeVariant;
+  final String density;
+
+  const DeepStyleRecipe({
+    this.preset = 'cinema',
+    this.heroVariant = 'cinema-bleed',
+    this.cardVariant = 'poster',
+    this.filterVariant = 'glass',
+    this.sectionHeaderVariant = 'accent-bar',
+    this.episodeVariant = 'soft',
+    this.density = 'default',
+  });
+
+  factory DeepStyleRecipe.fromJson(Map<String, dynamic>? json) {
+    if (json == null) return const DeepStyleRecipe();
+    return DeepStyleRecipe(
+      preset: json['preset']?.toString() ?? 'cinema',
+      heroVariant: json['heroVariant']?.toString() ?? 'cinema-bleed',
+      cardVariant: json['cardVariant']?.toString() ?? 'poster',
+      filterVariant: json['filterVariant']?.toString() ?? 'glass',
+      sectionHeaderVariant: json['sectionHeaderVariant']?.toString() ?? 'accent-bar',
+      episodeVariant: json['episodeVariant']?.toString() ?? 'soft',
+      density: json['density']?.toString() ?? 'default',
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+        'preset': preset,
+        'heroVariant': heroVariant,
+        'cardVariant': cardVariant,
+        'filterVariant': filterVariant,
+        'sectionHeaderVariant': sectionHeaderVariant,
+        'episodeVariant': episodeVariant,
+        'density': density,
+      };
+}
+
+class DeepNodeDefinition {
+  final String id;
+  final String type;
+  final String? variant;
+  final Map<String, dynamic> props;
+  final String? bind;
+  final DeepNodeDefinition? itemTemplate;
+  final DeepNodeDefinition? mobileFallback;
+  final List<Map<String, dynamic>> onClick;
+  final List<Map<String, dynamic>> onChange;
+  final List<Map<String, dynamic>> onSubmit;
+  final List<DeepNodeDefinition> children;
+
+  const DeepNodeDefinition({
+    required this.id,
+    required this.type,
+    this.variant,
+    this.props = const {},
+    this.bind,
+    this.itemTemplate,
+    this.mobileFallback,
+    this.onClick = const [],
+    this.onChange = const [],
+    this.onSubmit = const [],
+    this.children = const [],
+  });
+
+  factory DeepNodeDefinition.fromJson(Map<String, dynamic> json) {
+    List<Map<String, dynamic>> parseActs(dynamic raw) {
+      if (raw is! List) return const [];
+      return raw.whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList();
+    }
+
+    return DeepNodeDefinition(
+      id: json['id']?.toString() ?? 'node',
+      type: json['type']?.toString() ?? 'Box',
+      variant: json['variant']?.toString(),
+      props: json['props'] is Map ? Map<String, dynamic>.from(json['props']) : const {},
+      bind: json['bind']?.toString(),
+      itemTemplate: json['itemTemplate'] is Map
+          ? DeepNodeDefinition.fromJson(Map<String, dynamic>.from(json['itemTemplate']))
+          : null,
+      mobileFallback: json['mobileFallback'] is Map
+          ? DeepNodeDefinition.fromJson(Map<String, dynamic>.from(json['mobileFallback']))
+          : null,
+      onClick: parseActs(json['onClick']),
+      onChange: parseActs(json['onChange']),
+      onSubmit: parseActs(json['onSubmit']),
+      children: (json['children'] is List)
+          ? (json['children'] as List)
+              .whereType<Map>()
+              .map((c) => DeepNodeDefinition.fromJson(Map<String, dynamic>.from(c)))
+              .toList()
+          : const [],
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'type': type,
+        if (variant != null) 'variant': variant,
+        if (props.isNotEmpty) 'props': props,
+        if (bind != null) 'bind': bind,
+        if (itemTemplate != null) 'itemTemplate': itemTemplate!.toJson(),
+        if (mobileFallback != null) 'mobileFallback': mobileFallback!.toJson(),
+        if (onClick.isNotEmpty) 'onClick': onClick,
+        if (onChange.isNotEmpty) 'onChange': onChange,
+        if (onSubmit.isNotEmpty) 'onSubmit': onSubmit,
+        if (children.isNotEmpty) 'children': children.map((e) => e.toJson()).toList(),
+      };
+}
+
+class CompositeComponentDef {
+  final String name;
+  final Map<String, dynamic> defaultProps;
+  final DeepNodeDefinition root;
+
+  const CompositeComponentDef({
+    required this.name,
+    this.defaultProps = const {},
+    required this.root,
+  });
+
+  factory CompositeComponentDef.fromJson(Map<String, dynamic> json) => CompositeComponentDef(
+        name: json['name']?.toString() ?? '自定义组件',
+        defaultProps: json['defaultProps'] is Map
+            ? Map<String, dynamic>.from(json['defaultProps'])
+            : const {},
+        root: DeepNodeDefinition.fromJson(Map<String, dynamic>.from(json['root'] as Map? ?? {})),
+      );
+
+  Map<String, dynamic> toJson() => {
+        'name': name,
+        if (defaultProps.isNotEmpty) 'defaultProps': defaultProps,
+        'root': root.toJson(),
+      };
+}
+
+class DeepPageDefinition {
+  final String title;
+  final List<String> targets;
+  final Map<String, dynamic> state;
+  final List<Map<String, dynamic>> onLoad;
+  final List<Map<String, dynamic>> onReachBottom;
+  final DeepNodeDefinition root;
+
+  const DeepPageDefinition({
+    required this.title,
+    this.targets = const ['desktop', 'mobile'],
+    this.state = const {},
+    this.onLoad = const [],
+    this.onReachBottom = const [],
+    required this.root,
+  });
+
+  bool get supportsMobile => targets.isEmpty || targets.contains('mobile');
+
+  factory DeepPageDefinition.fromJson(Map<String, dynamic> json) => DeepPageDefinition(
+        title: json['title']?.toString() ?? '',
+        targets: (json['targets'] is List)
+            ? (json['targets'] as List).map((e) => e.toString()).toList()
+            : const ['desktop', 'mobile'],
+        state: json['state'] is Map ? Map<String, dynamic>.from(json['state']) : const {},
+        onLoad: (json['onLoad'] is List)
+            ? (json['onLoad'] as List).whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList()
+            : const [],
+        onReachBottom: (json['onReachBottom'] is List)
+            ? (json['onReachBottom'] as List).whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList()
+            : const [],
+        root: DeepNodeDefinition.fromJson(Map<String, dynamic>.from(json['root'] as Map? ?? {})),
+      );
+
+  Map<String, dynamic> toJson() => {
+        'title': title,
+        'targets': targets,
+        'state': state,
+        if (onLoad.isNotEmpty) 'onLoad': onLoad,
+        if (onReachBottom.isNotEmpty) 'onReachBottom': onReachBottom,
+        'root': root.toJson(),
+      };
+}
+
+class DeepAppPackage {
+  final String id;
+  final String name;
+  final int version;
+  final String entryPage;
+  final DeepStyleRecipe styleRecipe;
+  final List<String> roles;
+  final Map<String, dynamic> exports;
+  final Map<String, CompositeComponentDef> components;
+  final Map<String, List<Map<String, dynamic>>> pipelines;
+  final Map<String, DeepPageDefinition> pages;
+
+  const DeepAppPackage({
+    required this.id,
+    required this.name,
+    required this.version,
+    required this.entryPage,
+    this.styleRecipe = const DeepStyleRecipe(),
+    this.roles = const [],
+    this.exports = const {},
+    this.components = const {},
+    this.pipelines = const {},
+    required this.pages,
+  });
+
+  static const Set<String> desktopSupersetTypes = {'BentoBoard', 'ProDataTable', 'ChartCard'};
+
+  static bool isValidJson(Map<String, dynamic> json) {
+    return json['kind'] == 'DeepApp' &&
+        json['schemaVersion'] == '1.0' &&
+        json['app'] is Map &&
+        json['pages'] is Map &&
+        (json['pages'] as Map).isNotEmpty;
+  }
+
+  factory DeepAppPackage.fromJson(Map<String, dynamic> rawJson) {
+    final json = _expandDataTemplates(rawJson);
+    final app = Map<String, dynamic>.from(json['app'] as Map? ?? {});
+    final rawPages = Map<String, dynamic>.from(json['pages'] as Map? ?? {});
+    final rawPipelines = Map<String, dynamic>.from(json['pipelines'] as Map? ?? {});
+    final rawComps = Map<String, dynamic>.from(json['components'] as Map? ?? {});
+
+    return DeepAppPackage(
+      id: app['id']?.toString() ?? 'unknown-app',
+      name: app['name']?.toString() ?? '微应用',
+      version: int.tryParse(app['version']?.toString() ?? '1') ?? 1,
+      entryPage: app['entryPage']?.toString() ?? (rawPages.keys.isNotEmpty ? rawPages.keys.first : 'home'),
+      styleRecipe: DeepStyleRecipe.fromJson(
+        json['styleRecipe'] is Map ? Map<String, dynamic>.from(json['styleRecipe']) : null,
+      ),
+      roles: (json['roles'] is List) ? (json['roles'] as List).map((e) => e.toString()).toList() : const [],
+      exports: json['exports'] is Map ? Map<String, dynamic>.from(json['exports']) : const {},
+      components: rawComps.map(
+        (k, v) => MapEntry(k, CompositeComponentDef.fromJson(Map<String, dynamic>.from(v as Map))),
+      ),
+      pipelines: rawPipelines.map((k, v) {
+        final steps = (v is Map && v['steps'] is List) ? (v['steps'] as List) : const [];
+        return MapEntry(k, steps.whereType<Map>().map((s) => Map<String, dynamic>.from(s)).toList());
+      }),
+      pages: rawPages.map(
+        (k, v) => MapEntry(k, DeepPageDefinition.fromJson(Map<String, dynamic>.from(v as Map))),
+      ),
+    );
+  }
+
+  Map<String, DeepPageDefinition> get mobilePages =>
+      Map.fromEntries(pages.entries.where((e) => e.value.supportsMobile));
+
+  DeepNodeDefinition resolveMobileNode(DeepNodeDefinition node, [int depth = 0]) {
+    if (depth > 8) return node;
+    var cur = node;
+    if (cur.type.startsWith('custom:')) {
+      final key = cur.type.substring('custom:'.length);
+      final def = components[key];
+      if (def != null) {
+        final mergedProps = {...def.defaultProps, ...cur.props};
+        cur = _interpolateCustomProps(def.root, mergedProps, '${cur.id}__${def.root.id}', cur.onClick);
+      }
+    }
+    if (desktopSupersetTypes.contains(cur.type)) {
+      if (cur.mobileFallback != null) {
+        cur = cur.mobileFallback!;
+      } else {
+        final fbType = cur.type == 'BentoBoard' ? 'Section' : 'DataList';
+        final fbVar = cur.type == 'ProDataTable' ? 'compact' : (cur.type == 'ChartCard' ? 'ranked' : 'minimal-clean');
+        cur = DeepNodeDefinition(
+          id: cur.id,
+          type: fbType,
+          variant: fbVar,
+          props: cur.props,
+          bind: cur.bind,
+          children: cur.children,
+          onClick: cur.onClick,
+        );
+      }
+    }
+    return DeepNodeDefinition(
+      id: cur.id,
+      type: cur.type,
+      variant: cur.variant,
+      props: cur.props,
+      bind: cur.bind,
+      itemTemplate: cur.itemTemplate != null ? resolveMobileNode(cur.itemTemplate!, depth + 1) : null,
+      onClick: cur.onClick,
+      onChange: cur.onChange,
+      onSubmit: cur.onSubmit,
+      children: cur.children.map((c) => resolveMobileNode(c, depth + 1)).toList(),
+    );
+  }
+
+  static Map<String, dynamic> decodeShareCommandMap(String rawCommand) {
+    final trimmed = rawCommand.trim();
+    if (trimmed.startsWith('dcapp1j:')) {
+      final payload = base64Url.normalize(trimmed.substring('dcapp1j:'.length));
+      final map = jsonDecode(utf8.decode(base64Url.decode(payload))) as Map<String, dynamic>;
+      if (!isValidJson(map)) throw const FormatException('分享口令内容未通过 DeepPage 校验');
+      return map;
+    }
+    if (!trimmed.startsWith('dcapp1:')) {
+      throw const FormatException('非法的 DeepApp 分享口令前缀');
+    }
+    final payload = base64Url.normalize(trimmed.substring('dcapp1:'.length));
+    final inflated = ZLibCodec(raw: true).decode(base64Url.decode(payload));
+    final map = jsonDecode(utf8.decode(inflated)) as Map<String, dynamic>;
+    if (!isValidJson(map)) throw const FormatException('分享口令内容未通过 DeepPage 校验');
+    return map;
+  }
+
+  static DeepAppPackage decodeShareCommand(String rawCommand) =>
+      DeepAppPackage.fromJson(decodeShareCommandMap(rawCommand));
+}
+
+Map<String, dynamic> _expandDataTemplates(Map<String, dynamic> raw) {
+  final extendsData = raw['extendsData'];
+  if (extendsData is! Map || extendsData['template'] != 'maccms-json-v10') return raw;
+  final params = extendsData['params'] is Map ? Map<String, dynamic>.from(extendsData['params']) : const {};
+  final base = (params['baseUrl']?.toString() ?? r'${env.baseUrl}').replaceAll(RegExp(r'/+$'), '');
+  final inherited = <String, dynamic>{
+    'fetchHome': {
+      'steps': [
+        {'op': 'http', 'method': 'GET', 'url': '$base?ac=detail&pg=\${state.page}&t=\${state.category}'},
+        {
+          'op': 'jsonExtract',
+          'root': r'$.list[*]',
+          'fields': {'id': 'vod_id', 'title': 'vod_name | trim', 'cover': 'vod_pic | resolveUrl', 'badge': 'vod_remarks'},
+        },
+      ],
+    },
+    'fetchDetail': {
+      'steps': [
+        {'op': 'http', 'method': 'GET', 'url': '$base?ac=detail&ids=\${route.id}'},
+        {
+          'op': 'jsonExtract',
+          'single': true,
+          'root': r'$.list[0]',
+          'fields': {'id': 'vod_id', 'title': 'vod_name | trim', 'playFrom': 'vod_play_from', 'playUrl': 'vod_play_url'},
+        },
+        {'op': 'parsePlaylists'},
+      ],
+    },
+  };
+  return {
+    ...raw,
+    'pipelines': {...inherited, ...(raw['pipelines'] is Map ? Map<String, dynamic>.from(raw['pipelines']) : {})},
+  };
+}
+
+DeepNodeDefinition _interpolateCustomProps(
+  DeepNodeDefinition node,
+  Map<String, dynamic> propsMap,
+  String nextId,
+  List<Map<String, dynamic>> outerClick,
+) {
+  dynamic replaceVal(dynamic v) {
+    if (v is String) {
+      return v.replaceAllMapped(RegExp(r'\$\{props\.([a-zA-Z0-9_]+)\}'), (m) => '${propsMap[m.group(1)] ?? ''}');
+    }
+    if (v is List) return v.map(replaceVal).toList();
+    if (v is Map) return v.map((k, val) => MapEntry(k.toString(), replaceVal(val)));
+    return v;
+  }
+
+  return DeepNodeDefinition(
+    id: nextId,
+    type: node.type,
+    variant: replaceVal(node.variant) as String?,
+    props: Map<String, dynamic>.from(replaceVal(node.props) as Map),
+    bind: node.bind,
+    onClick: node.onClick.isNotEmpty ? node.onClick : outerClick,
+    children: node.children
+        .map((c) => _interpolateCustomProps(c, propsMap, '${nextId}__${c.id}', const []))
+        .toList(),
+  );
+}

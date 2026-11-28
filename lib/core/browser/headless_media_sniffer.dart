@@ -30,7 +30,7 @@ class HeadlessMediaSniffer {
   );
 
   /// 注入页面内的 XHR / Fetch 实时网络嗅探 Hook
-  static const String _xhrFetchHookJs = r'''
+  static const String xhrFetchHookJs = r'''
     (() => {
       if (window.__dcSniffHooked) return;
       window.__dcSniffHooked = true;
@@ -293,7 +293,7 @@ class HeadlessMediaSniffer {
         probe = null;
         resources.clear();
         if (options['observeMediaRequests'] == true) {
-          unawaited(controller.evaluateJavascript(source: _xhrFetchHookJs).catchError((_) {}));
+          unawaited(controller.evaluateJavascript(source: xhrFetchHookJs).catchError((_) {}));
         }
       },
       shouldInterceptRequest: (_, request) async {
@@ -313,7 +313,7 @@ class HeadlessMediaSniffer {
         if (completion.isCompleted) return;
         if (options['observeMediaRequests'] == true) {
           try {
-            await controller.evaluateJavascript(source: _xhrFetchHookJs);
+            await controller.evaluateJavascript(source: xhrFetchHookJs);
           } catch (_) {}
         }
         if (initJs.trim().isNotEmpty) {

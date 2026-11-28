@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../../core/config/app_settings.dart';
 import '../../../core/engine/episode_cluster.dart';
 import '../../../core/engine/hiker_isolate_runner.dart';
+import '../../../core/player/line_aggregator_helpers.dart';
 import '../../../core/player/multi_line_aggregator.dart';
 import '../../../core/player/multi_line_tab_extractor.dart';
 import '../../../core/router/hiker_page_flags.dart';
@@ -10,6 +11,7 @@ import '../../../domain/models/col_type.dart';
 import '../../../domain/models/page_frame.dart';
 import '../../../domain/models/rule.dart';
 import '../../../domain/models/rule_item.dart';
+import '../../../domain/models/rule_item_filter.dart';
 import '../../components/hiker_rich_text.dart';
 import '../player/inline_player_bridge.dart';
 import 'home_inline_player_host.dart';
@@ -50,7 +52,7 @@ class HomeDetailAggregationHelper {
     return frame.entry == 'detail' || frame.entry == 'sdetail' || frame.entry == 'subpage';
   }
 
-  /// 判断压栈视口是否触发详情直达自动播放（仅限开启聚合的视频详情/Tab 详情）
+  /// 判断压栈视口是否触发详情直达自动播放（仅限开启聚合且支持内嵌剧场的视频详情/Tab 详情）
   static bool isAutoPlayableDetailFrame(
     PageFrame? frame,
     List<RuleItem> items,
@@ -58,16 +60,90 @@ class HomeDetailAggregationHelper {
   ) {
     if (frame == null || AppSettings.isExplicitNonVideoRule(frame.rule)) return false;
     if (!AppSettings.instance.isAggregationEnabledForRule(ruleTitle ?? frame.rule.title)) return false;
+    return HomeInlinePlayerHost.isCinemaDetailFrame(
+      frame: frame,
+      items: items,
+      canPopStack: true,
+      isTv: false,
+      hasActiveInlinePlayer: false,
+    );
+  }
+
+  /// 判断栈帧在聚合开启时是否应保持加载门禁，避免在多线 Tab 探测未完成前露出生肉条目
+  static bool shouldHoldDetailLoadingForAggregation({
+    required HikerRule? rule,
+    required PageFrame? frame,
+    required bool isFullscreenWebview,
+  }) {
+    if (rule == null || frame == null || isFullscreenWebview) return false;
+    if (AppSettings.isExplicitNonVideoRule(rule)) return false;
+    if (!AppSettings.instance.isAggregationEnabledForRule(rule.title)) return false;
     final flags = HikerPageFlags.parse(frame.targetUrl);
-    if (flags.readTheme || flags.gameTheme || items.any((it) => it.colType == ArticleColType.input)) {
+    if (flags.readTheme || flags.gameTheme) return false;
+    return frame.entry == 'detail' || frame.entry == 'sdetail' || frame.entry == 'subpage';
+  }
+
+  /// 判断门户视口在已有局部原始条目时是否仍需显示加载屏，等待聚合与 Tab 探测收敛后再原子呈现
+  static bool shouldHoldPortalGridForAggregation({
+    required HikerRule? rule,
+    required PageFrame? frame,
+    required bool canPopStack,
+    required bool isFullscreenWebview,
+    required bool hasActiveInlinePlayer,
+    required bool effectiveLoading,
+    required bool isTabProbing,
+    bool isLoadingMore = false,
+    bool isRefreshing = false,
+  }) {
+    if (!canPopStack || hasActiveInlinePlayer || isLoadingMore || isRefreshing) return false;
+    if (!shouldHoldDetailLoadingForAggregation(
+      rule: rule,
+      frame: frame,
+      isFullscreenWebview: isFullscreenWebview,
+    )) {
       return false;
     }
-    if (frame.entry == 'detail' || frame.entry == 'sdetail') return true;
-    if (frame.entry != 'subpage') return false;
-    return (frame.multiLineData?.isValid ?? false) ||
-        MultiLineTabExtractor.detectTabLineControls(items).hasTabLines ||
-        RegExp(r'^(?:erji|detail|xiangqing|vod|二级|详情)$', caseSensitive: false)
-            .hasMatch((frame.subpagePath ?? '').trim());
+    return effectiveLoading || (isTabProbing && frame?.multiLineData == null);
+  }
+
+  /// 帧揭示前预热视口聚合缓存，消除首个显示帧 UI 主线程重复聚类耗时
+  static HomeViewportAggregationResult? prewarmFrameViewport({
+    required PageFrame frame,
+    required HikerRule? rule,
+    required bool isFullscreenWebview,
+  }) {
+    if (isFullscreenWebview || frame.items.isEmpty) return null;
+    final displayItems = RuleItemFilter.filterDisplayItems(
+      items: frame.items,
+      isRootHome: false,
+      hideRuleSearch: AppSettings.instance.hideRuleSearchInput,
+      entry: frame.entry,
+      path: frame.subpagePath,
+    );
+    final isCinema = HomeInlinePlayerHost.isCinemaDetailFrame(
+      frame: frame,
+      items: frame.items,
+      canPopStack: true,
+      isTv: false,
+      hasActiveInlinePlayer: false,
+    );
+    final bannerExtract = isCinema
+        ? HomeInlinePlayerHost.extractHeroBanner(displayItems)
+        : (banner: null, remainingItems: displayItems);
+    final canAgg = isAggregatableFrame(
+      frame,
+      bannerExtract.remainingItems,
+      canPopStack: true,
+      isFullscreenWebview: isFullscreenWebview,
+    );
+    if (!isCinema && !canAgg) return null;
+    return prepareViewport(
+      frame: frame,
+      ruleTitle: rule?.title,
+      displayItems: bannerExtract.remainingItems,
+      isCinemaDetail: isCinema,
+      canAggregate: canAgg,
+    );
   }
 
   /// 对 `detail` / `sdetail` / 详情类 `subpage` 栈帧执行 Tab 换线多线路穿透提取
@@ -95,6 +171,38 @@ class HomeDetailAggregationHelper {
     );
   }
 
+  static final List<({
+    List<RuleItem> displayItems,
+    MultiLineTabPayload? multiLineData,
+    bool aggEnabled,
+    bool isCinemaDetail,
+    bool canAggregate,
+    HomeViewportAggregationResult result,
+  })> _viewportCache = [];
+
+  /// 读取当前已缓存的聚合选集结果（命中时避免重复聚合）
+  static List<FusedEpisodeItem>? peekCachedFusedEpisodes(
+    List<RuleItem> items, {
+    required bool aggEnabled,
+    MultiLineTabPayload? multiLineData,
+  }) {
+    final fromAgg = MultiLineAggregator.peekCachedEpisodes(
+      items,
+      enabled: aggEnabled,
+      multiLineData: multiLineData,
+    );
+    if (fromAgg != null) return fromAgg;
+    for (int i = _viewportCache.length - 1; i >= 0; i--) {
+      final e = _viewportCache[i];
+      if (e.aggEnabled == aggEnabled &&
+          identical(e.multiLineData, multiLineData) &&
+          LineAggregatorHelpers.sameRuleItemRefs(e.displayItems, items)) {
+        return List<FusedEpisodeItem>.of(e.result.fusedEpisodes);
+      }
+    }
+    return null;
+  }
+
   /// 为首页内嵌详情渲染准备收敛后的条目流与切换胶囊状态
   static HomeViewportAggregationResult prepareViewport({
     required PageFrame? frame,
@@ -113,18 +221,38 @@ class HomeDetailAggregationHelper {
       );
     }
     final aggEnabled = AppSettings.instance.isAggregationEnabledForRule(ruleTitle);
+    for (int i = _viewportCache.length - 1; i >= 0; i--) {
+      final entry = _viewportCache[i];
+      if (entry.aggEnabled == aggEnabled &&
+          entry.isCinemaDetail == isCinemaDetail &&
+          entry.canAggregate == canAggregate &&
+          identical(entry.multiLineData, frame.multiLineData) &&
+          LineAggregatorHelpers.sameRuleItemRefs(entry.displayItems, displayItems)) {
+        return entry.result;
+      }
+    }
     final res = MultiLineTabExtractor.buildUnifiedViewportItems(
       displayItems,
       enabled: aggEnabled,
       multiLineData: frame.multiLineData,
     );
-    return HomeViewportAggregationResult(
+    final computed = HomeViewportAggregationResult(
       items: res.displayItems,
       fusedEpisodes: res.fusedEpisodes,
       aggEnabled: aggEnabled,
       potentialLines: res.potentialLines,
       episodeCount: res.fusedEpisodes.length,
     );
+    _viewportCache.add((
+      displayItems: List<RuleItem>.of(displayItems, growable: false),
+      multiLineData: frame.multiLineData,
+      aggEnabled: aggEnabled,
+      isCinemaDetail: isCinemaDetail,
+      canAggregate: canAggregate,
+      result: computed,
+    ));
+    if (_viewportCache.length > 6) _viewportCache.removeAt(0);
+    return computed;
   }
 
   /// 构造首页点击聚合选集时的多线播放列表与初始集数索引
@@ -295,7 +423,7 @@ class HomeDetailAggregationHelper {
     return cleanEp.isNotEmpty ? cleanEp : (seriesTitle.isNotEmpty ? seriesTitle : '正在播放');
   }
 
-  /// 构建或复用内嵌播放请求；非聚合模式或非视频小程序返回 null 改走独立 `/player`
+  /// 构建或复用内嵌播放请求；仅当前栈帧满足影院内嵌条件时启用，杜绝非影院子页误置内嵌态引发顶底栏与安全区上拉跳动
   static InlinePlaybackRequest? buildInlineRequestIfAllowed({
     required HikerRule? rule,
     required PageFrame? topFrame,
@@ -309,10 +437,15 @@ class HomeDetailAggregationHelper {
     if (!aggEnabled || rule == null || AppSettings.isExplicitNonVideoRule(rule) || isTv || stackDepth <= 1 || topFrame == null) {
       return null;
     }
-    final isDetailFrame = isAutoPlayableDetailFrame(topFrame, topFrame.items, rule.title) ||
-        topFrame.entry == 'detail' ||
-        topFrame.entry == 'sdetail' ||
-        stackDepth > 1;
+    final canHostInline = HomeInlinePlayerHost.isCinemaDetailFrame(
+      frame: topFrame,
+      items: topFrame.items,
+      canPopStack: stackDepth > 1,
+      isTv: isTv,
+      hasActiveInlinePlayer: true,
+    );
+    if (!canHostInline) return null;
+    const isDetailFrame = true;
     final resolved = resolvePlayPayloadAndPlaylist(
       topFrame: topFrame,
       item: item,

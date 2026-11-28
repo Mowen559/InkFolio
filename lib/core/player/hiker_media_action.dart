@@ -16,8 +16,35 @@ const Duration _mediaActionCacheTtl = Duration(seconds: 25);
 @visibleForTesting
 Future<String?> Function(String url)? debugExecuteMediaActionOverride;
 
+@visibleForTesting
+Future<String?> Function(String url, Future<void>? cancelled)?
+    debugExecuteMediaActionWithCancelOverride;
+
 /// 清理媒体动作短效解析缓存（仅在手动重试或防盗链失效自愈时调用）
 void clearHikerMediaActionCache() => _mediaActionCache.clear();
+
+/// 判断 @lazyRule 求值产物是否为非流媒体的错误提示或纯 UI 交互协议（如 toast://解析失败、hiker://empty）
+bool isInvalidResolvedMediaUrl(String? raw) {
+  final trimmed = (raw ?? '').trim();
+  if (trimmed.isEmpty) return true;
+  final lower = trimmed.toLowerCase();
+  if (lower == 'undefined' || lower == 'null' || lower == 'false' || lower == 'hiker://empty') {
+    return true;
+  }
+  return lower.startsWith('toast://') ||
+      lower.startsWith('copy://') ||
+      lower.startsWith('share://') ||
+      lower.startsWith('input://') ||
+      lower.startsWith('select://') ||
+      lower.startsWith('confirm://') ||
+      lower.startsWith('refresh://') ||
+      lower.startsWith('back://') ||
+      lower.startsWith('rule://') ||
+      lower.startsWith('hiker://page/') ||
+      lower.startsWith('hiker://search') ||
+      lower.startsWith('javascript:') ||
+      lower.startsWith('about:');
+}
 
 /// Resolves an episode for initial playback, queue changes and token refresh.
 Future<String?> resolveHikerMediaAction(
@@ -48,9 +75,11 @@ Future<String?> resolveHikerMediaAction(
     if (existing != null) return existing;
   }
 
-  final future = (debugExecuteMediaActionOverride != null
-          ? debugExecuteMediaActionOverride!(url)
-          : _executeHikerMediaAction(
+  final future = (debugExecuteMediaActionWithCancelOverride != null
+          ? debugExecuteMediaActionWithCancelOverride!(url, cancelled)
+          : debugExecuteMediaActionOverride != null
+              ? debugExecuteMediaActionOverride!(url)
+              : _executeHikerMediaAction(
               action: action,
               ruleTitle: ruleTitle,
               rule: rule,
@@ -60,13 +89,14 @@ Future<String?> resolveHikerMediaAction(
               cancelled: cancelled,
             ))
       .then((res) {
-    if (res != null && res.trim().isNotEmpty) {
+    if (res != null && !isInvalidResolvedMediaUrl(res)) {
       _mediaActionCache[cacheKey] = (result: res, savedAt: DateTime.now());
       if (_mediaActionCache.length > 48) {
         _mediaActionCache.remove(_mediaActionCache.keys.first);
       }
+      return res;
     }
-    return res;
+    return null;
   }).whenComplete(() {
     _inFlightMediaActions.remove(cacheKey);
   });
@@ -89,7 +119,8 @@ Future<String?> _executeHikerMediaAction({
   final activeRule = rule ??
       (ruleTitle == null
           ? null
-          : await AppDatabase.instance.getRuleByTitle(ruleTitle));
+          : (AppDatabase.getCachedRuleByTitle(ruleTitle) ??
+              await AppDatabase.instance.getRuleByTitle(ruleTitle)));
   if (activeRule == null) return null;
 
   var isCancelled = false;
@@ -105,6 +136,7 @@ Future<String?> _executeHikerMediaAction({
       currentUrl: pageUrl,
       input: input == 'hiker://empty' ? '' : input,
       myIndex: position,
+      prefetchUrl: false,
       initialPageParams: {
         ...?Uri.tryParse(pageUrl)?.queryParameters,
         ...?pageParams,
@@ -113,7 +145,7 @@ Future<String?> _executeHikerMediaAction({
     final items = await runner.executeCode('js:${action.executionCode}',
         fromAction: true);
     final streams =
-        items.where((item) => item.url?.trim().isNotEmpty ?? false).toList();
+        items.where((item) => !isInvalidResolvedMediaUrl(item.url)).toList();
     if (streams.isEmpty) return null;
     if (streams.length == 1) return streams.single.url;
     return jsonEncode({

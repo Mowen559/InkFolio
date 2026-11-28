@@ -1,12 +1,13 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import '../../domain/models/rule.dart';
+import '../../core/database/app_database.dart';
 import '../../core/engine/hiker_reader_chapter_loader.dart';
 import '../../core/router/hiker_action_parser.dart';
-import '../../core/database/app_database.dart';
-import '../components/tv_focusable_card.dart';
+import '../../domain/models/rule.dart';
 import '../theme/system_ui_style_helper.dart';
+import 'reader/comic_episodes_sheet.dart';
 import 'reader/reader_offline_actions.dart';
+import 'reader/reader_tv_helper.dart';
 
 /// 漫画阅读模式
 enum ComicReadingMode {
@@ -40,6 +41,9 @@ class ComicReaderPage extends StatefulWidget {
 }
 
 class _ComicReaderPageState extends State<ComicReaderPage> {
+  final FocusNode _readerFocusNode = FocusNode(debugLabel: 'comic_reader_surface');
+  final FocusNode _topBackFocusNode = FocusNode(debugLabel: 'comic_top_back');
+
   late int _currentIndex;
   late String _currentEpisodeTitle;
   late List<String> _currentImages;
@@ -75,6 +79,8 @@ class _ComicReaderPageState extends State<ComicReaderPage> {
   @override
   void dispose() {
     SystemUiStyleHelper.restoreFromPlatformBrightness();
+    _readerFocusNode.dispose();
+    _topBackFocusNode.dispose();
     _scrollController.dispose();
     _pageController.dispose();
     _chapterLoader.dispose();
@@ -116,8 +122,7 @@ class _ComicReaderPageState extends State<ComicReaderPage> {
           url: url,
           title: title,
           detailUrl: widget.detailUrl,
-          extra:
-              Map<String, dynamic>.from(episode['extra'] as Map? ?? const {}),
+          extra: Map<String, dynamic>.from(episode['extra'] as Map? ?? const {}),
         );
         images = [
           for (final item in items) ..._chapterImages(item.url, item.img),
@@ -143,8 +148,7 @@ class _ComicReaderPageState extends State<ComicReaderPage> {
       if (pics != null) return pics;
       final parsed = HikerActionParser.extractUrlAndHeaders(url);
       final path = Uri.tryParse(parsed.url)?.path ?? '';
-      if (RegExp(r'\.(?:jpe?g|png|webp|gif|avif)$', caseSensitive: false)
-          .hasMatch(path)) {
+      if (RegExp(r'\.(?:jpe?g|png|webp|gif|avif)$', caseSensitive: false).hasMatch(path)) {
         return [url];
       }
     }
@@ -153,305 +157,230 @@ class _ComicReaderPageState extends State<ComicReaderPage> {
 
   void _toggleControls() {
     setState(() => _showControls = !_showControls);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      if (_showControls) {
+        if (_topBackFocusNode.canRequestFocus) _topBackFocusNode.requestFocus();
+      } else {
+        if (_readerFocusNode.canRequestFocus) _readerFocusNode.requestFocus();
+      }
+    });
+  }
+
+  void _turnFlipPage(int delta) {
+    if (_mode != ComicReadingMode.flip || !_pageController.hasClients) {
+      if (delta < 0 && _currentIndex > 0) _loadEpisode(_currentIndex - 1);
+      if (delta > 0 && _currentIndex < widget.episodes.length - 1) _loadEpisode(_currentIndex + 1);
+      return;
+    }
+    final nextPage = _currentPageIndex + delta;
+    if (nextPage >= 0 && nextPage < _currentImages.length) {
+      _pageController.animateToPage(
+        nextPage,
+        duration: const Duration(milliseconds: 220),
+        curve: Curves.easeOutCubic,
+      );
+    } else if (delta < 0 && _currentIndex > 0) {
+      _loadEpisode(_currentIndex - 1);
+    } else if (delta > 0 && _currentIndex < widget.episodes.length - 1) {
+      _loadEpisode(_currentIndex + 1);
+    }
   }
 
   void _showEpisodesDrawer() {
-    showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: const Color(0xFF1E1E1E),
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
-      ),
-      builder: (ctx) {
-        return DraggableScrollableSheet(
-          initialChildSize: 0.65,
-          maxChildSize: 0.9,
-          minChildSize: 0.35,
-          expand: false,
-          builder: (_, sheetScrollController) {
-            return Column(
-              children: [
-                Padding(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Text(
-                        '选集 (共 ${widget.episodes.length} 话)',
-                        style: const TextStyle(
-                          fontSize: 16,
-                          fontWeight: FontWeight.bold,
-                          color: Colors.white,
-                        ),
-                      ),
-                      IconButton(
-                        icon: const Icon(Icons.close, color: Colors.white70),
-                        onPressed: () => Navigator.pop(ctx),
-                      ),
-                    ],
-                  ),
-                ),
-                const Divider(height: 1, color: Colors.white12),
-                Expanded(
-                  child: GridView.builder(
-                    controller: sheetScrollController,
-                    padding: const EdgeInsets.all(16),
-                    gridDelegate:
-                        const SliverGridDelegateWithFixedCrossAxisCount(
-                      crossAxisCount: 3,
-                      mainAxisSpacing: 10,
-                      crossAxisSpacing: 10,
-                      childAspectRatio: 2.2,
-                    ),
-                    itemCount: widget.episodes.length,
-                    itemBuilder: (_, idx) {
-                      final ep = widget.episodes[idx];
-                      final isCurrent = idx == _currentIndex;
-                      final epTitle = ep['title']?.toString() ?? '${idx + 1}';
-
-                      return TvFocusable(
-                        onTap: () {
-                          Navigator.pop(ctx);
-                          _loadEpisode(idx);
-                        },
-                        child: Container(
-                          alignment: Alignment.center,
-                          decoration: BoxDecoration(
-                            color: isCurrent
-                                ? Theme.of(context).colorScheme.primary
-                                : Colors.white10,
-                            borderRadius: BorderRadius.circular(8),
-                            border: Border.all(
-                              color: isCurrent
-                                  ? Theme.of(context).colorScheme.primary
-                                  : Colors.white12,
-                            ),
-                          ),
-                          child: Text(
-                            epTitle,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              fontSize: 13,
-                              fontWeight: isCurrent
-                                  ? FontWeight.bold
-                                  : FontWeight.normal,
-                              color: isCurrent ? Colors.white : Colors.white70,
-                            ),
-                          ),
-                        ),
-                      );
-                    },
-                  ),
-                ),
-              ],
-            );
-          },
-        );
-      },
-    );
+    ComicEpisodesSheet.show(
+      context,
+      episodes: widget.episodes,
+      currentIndex: _currentIndex,
+      onSelectEpisode: _loadEpisode,
+    ).whenComplete(() {
+      if (mounted && !_showControls && _readerFocusNode.canRequestFocus) {
+        _readerFocusNode.requestFocus();
+      }
+    });
   }
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: Colors.black,
-      body: Stack(
-        children: [
-          // 1. 漫画主内容视图 (手势双指缩放支持)
-          InteractiveViewer(
-            minScale: 1.0,
-            maxScale: 3.5,
-            child: GestureDetector(
-              onTap: _toggleControls,
-              child: _isLoadingEpisode
-                  ? const Center(
-                      child: CircularProgressIndicator(color: Colors.white70),
-                    )
-                  : _currentImages.isEmpty
-                      ? const Center(
-                          child: Text(
-                            '未解析到漫画图片，请检查图集源站',
-                            style: TextStyle(color: Colors.white60),
-                          ),
-                        )
-                      : _mode == ComicReadingMode.scroll
-                          ? _buildScrollMode()
-                          : _buildFlipMode(),
-            ),
-          ),
-
-          // 2. 右下角轻量页码进度指示器
-          if (!_showControls && _currentImages.isNotEmpty)
-            Positioned(
-              bottom: 16,
-              right: 16,
-              child: Container(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                decoration: BoxDecoration(
-                  color: Colors.black.withOpacity(0.65),
-                  borderRadius: BorderRadius.circular(12),
-                ),
-                child: Text(
-                  '${_currentPageIndex + 1} / ${_currentImages.length}',
-                  style: const TextStyle(fontSize: 11, color: Colors.white70),
-                ),
+    final viewportHeight = MediaQuery.sizeOf(context).height;
+    return Focus(
+      focusNode: _readerFocusNode,
+      autofocus: true,
+      onKeyEvent: (_, event) => ReaderTvHelper.handleKeyEvent(
+        event: event,
+        showControls: _showControls,
+        viewportHeight: viewportHeight,
+        scrollController: _mode == ComicReadingMode.scroll ? _scrollController : null,
+        onToggleControls: _toggleControls,
+        onPrevious: () {
+          if (_currentIndex > 0) _loadEpisode(_currentIndex - 1);
+        },
+        onNext: () {
+          if (_currentIndex < widget.episodes.length - 1) _loadEpisode(_currentIndex + 1);
+        },
+        onPreviousPage: _mode == ComicReadingMode.flip ? () => _turnFlipPage(-1) : null,
+        onNextPage: _mode == ComicReadingMode.flip ? () => _turnFlipPage(1) : null,
+        onOpenDrawer: widget.episodes.isNotEmpty ? _showEpisodesDrawer : null,
+        onExit: () => Navigator.of(context).maybePop(),
+      ),
+      child: Scaffold(
+        backgroundColor: Colors.black,
+        body: Stack(
+          children: [
+            InteractiveViewer(
+              minScale: 1.0,
+              maxScale: 3.5,
+              child: GestureDetector(
+                onTap: _toggleControls,
+                child: _isLoadingEpisode
+                    ? const Center(child: CircularProgressIndicator(color: Colors.white70))
+                    : _currentImages.isEmpty
+                        ? const Center(
+                            child: Text('未解析到漫画图片，请检查图集源站', style: TextStyle(color: Colors.white60)),
+                          )
+                        : _mode == ComicReadingMode.scroll
+                            ? _buildScrollMode()
+                            : _buildFlipMode(),
               ),
             ),
-
-          // 3. 顶部控制栏
-          if (_showControls)
-            Positioned(
-              top: 0,
-              left: 0,
-              right: 0,
-              child: Container(
-                color: Colors.black.withOpacity(0.85),
-                padding: EdgeInsets.only(
-                  top: MediaQuery.of(context).padding.top + 4,
-                  bottom: 8,
-                  left: 8,
-                  right: 8,
+            if (!_showControls && _currentImages.isNotEmpty)
+              Positioned(
+                bottom: 16,
+                right: 16,
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: Colors.black.withOpacity(0.65),
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Text(
+                    '${_currentPageIndex + 1} / ${_currentImages.length}',
+                    style: const TextStyle(fontSize: 11, color: Colors.white70),
+                  ),
                 ),
-                child: Row(
-                  children: [
-                    IconButton(
-                      icon: const Icon(Icons.arrow_back, color: Colors.white),
-                      onPressed: () => Navigator.pop(context),
-                    ),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            widget.comicTitle,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                              fontSize: 15,
-                              fontWeight: FontWeight.bold,
-                              color: Colors.white,
-                            ),
-                          ),
-                          Text(
-                            _currentEpisodeTitle,
-                            style: const TextStyle(
-                              fontSize: 11,
-                              color: Colors.white60,
-                            ),
-                          ),
-                        ],
+              ),
+            if (_showControls)
+              Positioned(
+                top: 0,
+                left: 0,
+                right: 0,
+                child: Container(
+                  color: Colors.black.withOpacity(0.85),
+                  padding: EdgeInsets.only(
+                    top: MediaQuery.of(context).padding.top + 4,
+                    bottom: 8,
+                    left: 8,
+                    right: 8,
+                  ),
+                  child: Row(
+                    children: [
+                      ReaderTvIconButton(
+                        focusNode: _topBackFocusNode,
+                        icon: Icons.arrow_back,
+                        color: Colors.white,
+                        tooltip: '返回',
+                        onTap: () => Navigator.pop(context),
                       ),
-                    ),
-                    // 模式切换按钮 (卷轴 vs 翻页)
-                    IconButton(
-                      icon: Icon(
-                        _mode == ComicReadingMode.scroll
+                      const SizedBox(width: 4),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              widget.comicTitle,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold, color: Colors.white),
+                            ),
+                            Text(
+                              _currentEpisodeTitle,
+                              style: const TextStyle(fontSize: 11, color: Colors.white60),
+                            ),
+                          ],
+                        ),
+                      ),
+                      ReaderTvIconButton(
+                        icon: _mode == ComicReadingMode.scroll
                             ? Icons.view_day_outlined
                             : Icons.auto_stories_outlined,
                         color: Colors.white,
-                      ),
-                      tooltip: _mode == ComicReadingMode.scroll
-                          ? '切换为横向翻页'
-                          : '切换为长卷轴',
-                      onPressed: () {
-                        setState(() {
+                        tooltip: _mode == ComicReadingMode.scroll ? '切换为横向翻页' : '切换为长卷轴',
+                        onTap: () => setState(() {
                           _mode = _mode == ComicReadingMode.scroll
                               ? ComicReadingMode.flip
                               : ComicReadingMode.scroll;
-                        });
-                      },
-                    ),
-                    if (_currentImages.isNotEmpty)
-                      IconButton(
-                        icon: const Icon(Icons.download_for_offline_outlined, color: Colors.white),
-                        tooltip: '缓存本话图片',
-                        onPressed: () => ReaderOfflineActions.cacheComicAlbum(
-                          context,
-                          comicTitle: widget.comicTitle,
-                          episodeTitle: _currentEpisodeTitle,
-                          images: _currentImages,
-                          rule: widget.rule,
-                        ),
+                        }),
                       ),
-                    IconButton(
-                      icon: const Icon(Icons.menu, color: Colors.white),
-                      tooltip: '话数目录',
-                      onPressed: _showEpisodesDrawer,
-                    ),
-                  ],
+                      if (_currentImages.isNotEmpty)
+                        ReaderTvIconButton(
+                          icon: Icons.download_for_offline_outlined,
+                          color: Colors.white,
+                          tooltip: '缓存本话图片',
+                          onTap: () => ReaderOfflineActions.cacheComicAlbum(
+                            context,
+                            comicTitle: widget.comicTitle,
+                            episodeTitle: _currentEpisodeTitle,
+                            images: _currentImages,
+                            rule: widget.rule,
+                          ),
+                        ),
+                      ReaderTvIconButton(
+                        icon: Icons.menu,
+                        color: Colors.white,
+                        tooltip: '话数目录',
+                        onTap: _showEpisodesDrawer,
+                      ),
+                    ],
+                  ),
                 ),
               ),
-            ),
-
-          // 4. 底部控制条 (话数切换)
-          if (_showControls)
-            Positioned(
-              bottom: 0,
-              left: 0,
-              right: 0,
-              child: Container(
-                color: Colors.black.withOpacity(0.85),
-                padding: EdgeInsets.only(
-                  top: 12,
-                  bottom: MediaQuery.of(context).padding.bottom + 12,
-                  left: 20,
-                  right: 20,
-                ),
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    TvFocusable(
-                      onTap: _currentIndex > 0
-                          ? () => _loadEpisode(_currentIndex - 1)
-                          : null,
-                      child: OutlinedButton.icon(
-                        style: OutlinedButton.styleFrom(
-                          foregroundColor: Colors.white,
-                          side: const BorderSide(color: Colors.white24),
-                        ),
-                        onPressed: _currentIndex > 0
-                            ? () => _loadEpisode(_currentIndex - 1)
-                            : null,
-                        icon: const Icon(Icons.arrow_back_ios, size: 14),
-                        label: const Text('上一话'),
+            if (_showControls)
+              Positioned(
+                bottom: 0,
+                left: 0,
+                right: 0,
+                child: Container(
+                  color: Colors.black.withOpacity(0.85),
+                  padding: EdgeInsets.only(
+                    top: 12,
+                    bottom: MediaQuery.of(context).padding.bottom + 12,
+                    left: 20,
+                    right: 20,
+                  ),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      ReaderTvPillButton(
+                        label: '上一话',
+                        icon: Icons.arrow_back_ios,
+                        foregroundColor: Colors.white,
+                        borderSide: const BorderSide(color: Colors.white24),
+                        onTap: _currentIndex > 0 ? () => _loadEpisode(_currentIndex - 1) : null,
                       ),
-                    ),
-                    Text(
-                      '第 ${_currentIndex + 1} / ${widget.episodes.isNotEmpty ? widget.episodes.length : 1} 话',
-                      style:
-                          const TextStyle(fontSize: 13, color: Colors.white70),
-                    ),
-                    TvFocusable(
-                      onTap: _currentIndex < widget.episodes.length - 1
-                          ? () => _loadEpisode(_currentIndex + 1)
-                          : null,
-                      child: ElevatedButton.icon(
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor:
-                              Theme.of(context).colorScheme.primary,
-                          foregroundColor: Colors.white,
-                        ),
-                        onPressed: _currentIndex < widget.episodes.length - 1
+                      Text(
+                        '第 ${_currentIndex + 1} / ${widget.episodes.isNotEmpty ? widget.episodes.length : 1} 话',
+                        style: const TextStyle(fontSize: 13, color: Colors.white70),
+                      ),
+                      ReaderTvPillButton(
+                        label: '下一话',
+                        icon: Icons.arrow_forward_ios,
+                        iconTrailing: true,
+                        foregroundColor: Colors.white,
+                        backgroundColor: Theme.of(context).colorScheme.primary,
+                        onTap: _currentIndex < widget.episodes.length - 1
                             ? () => _loadEpisode(_currentIndex + 1)
                             : null,
-                        icon: const Icon(Icons.arrow_forward_ios, size: 14),
-                        label: const Text('下一话'),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
               ),
-            ),
-        ],
+          ],
+        ),
       ),
     );
   }
 
-  /// 长卷轴模式：垂直无间隙拼缝
   Widget _buildScrollMode() {
     return ListView.builder(
       controller: _scrollController,
@@ -462,7 +391,6 @@ class _ComicReaderPageState extends State<ComicReaderPage> {
     );
   }
 
-  /// 经典横向翻页模式
   Widget _buildFlipMode() {
     return PageView.builder(
       controller: _pageController,

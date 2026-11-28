@@ -73,25 +73,30 @@ class FusedEpisodeItem {
 
 /// 通用多线路拓扑聚合与页面单线净化引擎 (MultiLineAggregator)
 class MultiLineAggregator {
-  static final RegExp _lineSemanticRegex = RegExp(
-    r'(?:线|专线|线路|播放源|路线|通道|源\d+|画质|切片|自建|原画|1080P|4K|2160P|蓝光|官源|官方|秒播|直连|备用|HD|BD|超清|推荐|量子|非凡|红牛|暴风|卧龙|快看|金鹰|索尼|光速|极速|豪华|闪电|虎牙|酷点|无尽|魔都|腾讯|爱奇艺|优酷|芒果|B站|哔哩|AcFun|西瓜|樱花|风车|AGE|次元|阿里|夸克|百度|115|Line|Route|Source|默认源|分线|云播|专区|网盘)',
-    caseSensitive: false,
-  );
+  static final RegExp _lineSemanticRegex = RegExp(r'(?:线|专线|线路|播放源|路线|通道|源\d+|画质|切片|自建|原画|1080P|4K|2160P|蓝光|官源|官方|秒播|直连|备用|HD|BD|超清|推荐|量子|非凡|红牛|暴风|卧龙|快看|金鹰|索尼|光速|极速|豪华|闪电|虎牙|酷点|无尽|魔都|腾讯|爱奇艺|优酷|芒果|B站|哔哩|AcFun|西瓜|樱花|风车|AGE|次元|阿里|夸克|百度|115|Line|Route|Source|默认源|分线|云播|专区|网盘)', caseSensitive: false);
+  static final RegExp _controlButtonRegex = RegExp(r'^(?:上一页|下一页|点击加载|下拉刷新|加载更多|选集排序|选集正序|选集倒序|线路正序|线路倒序|正序|倒序|升序|降序|逆序|反序|排序|换源|切源|切换线路|线路切换|刷新|重置|清空)$', caseSensitive: false);
+  static final RegExp _movieFeatureRegex = RegExp(r'^(?:正片|全集|电影|高清|超清|1080P|4K|原画|蓝光|HD|BD|播放|立即播放|国语|粤语|中字)$', caseSensitive: false);
+  static final RegExp _explicitEpNumRegex = RegExp(r'^(?:第)?\s*\d+\s*(?:集|话|期|回|章|段|节|首)?$|^(?:EP|E|P)\s*\d+$|^\d+(?:[-_\s]+(?:4K|2160P|1080P|720P|HD|BD))$', caseSensitive: false);
+  static final RegExp _leadingBulletRegex = RegExp(r'^[•·●○▸▶✓✔]');
+  static final RegExp _epSemanticKeywordRegex = RegExp(r'\d+|正片|预告|全集|第.+[集话期]|[上下中]集|[上下]篇', caseSensitive: false);
+  static final RegExp _epColTitleRegex = RegExp(r'^(?:第)?\s*\d+\s*(?:集|话|期|回|章|段|节|首)?$|^(?:上|中|下|前|后)集?$|^(?:EP|P|E|vol)?\s*\d+$|^(?:HD|BD|正片|预告|全集|抢先版|国语|粤语)$', caseSensitive: false);
+  static final RegExp _playUrlPatternRegex = RegExp(r'(?:/play/|/play-|/vodplay/|/vod-play/|play\.html|\.m3u8|\.mp4)', caseSensitive: false);
+  static final RegExp _nonLineSectionRegex = RegExp(r'^(?:剧情简介|影片简介|简介|免责声明|猜你喜欢|相关推荐|为您推荐|热门推荐|同类|相关作品|评论区?|讨论|留言)', caseSensitive: false);
+  static final RegExp _arabicEpRegex = RegExp(r'(?:第)?\s*(\d+)\s*(?:集|话|期|节|首|回|卷|部)?', caseSensitive: false);
+  static final RegExp _prefixedEpRegex = RegExp(r'(?:EP|E|P)\s*(\d+)', caseSensitive: false);
+  static final RegExp _pureDigitsRegex = RegExp(r'^(\d+)$');
+  static final RegExp _chnEpRegex = RegExp(r'第\s*([一二两三四五六七八九十百千万零〇]+)\s*(?:集|话|期|节|首|回)?');
+  static final RegExp _dateEpRegex = RegExp(r'(\d{4})[-/._]?(\d{2})[-/._]?(\d{2})');
+  static final RegExp _partUpRegex = RegExp(r'^上(?:篇|集|卷)?$', caseSensitive: false);
+  static final RegExp _partMidRegex = RegExp(r'^中(?:篇|集|卷)?$', caseSensitive: false);
+  static final RegExp _partDownRegex = RegExp(r'^下(?:篇|集|卷)?$', caseSensitive: false);
+  static const Set<ArticleColType> _episodeColTypes = {
+    ArticleColType.flexButton, ArticleColType.scrollButton,
+    ArticleColType.text2, ArticleColType.text3, ArticleColType.text4, ArticleColType.text5,
+    ArticleColType.textCenter1,
+  };
 
-  static final RegExp _controlButtonRegex = RegExp(
-    r'^(?:上一页|下一页|点击加载|下拉刷新|加载更多|选集排序|选集正序|选集倒序|线路正序|线路倒序|正序|倒序|升序|降序|逆序|反序|排序|换源|切源|切换线路|线路切换|刷新|重置|清空)$',
-    caseSensitive: false,
-  );
-
-  static final RegExp _movieFeatureRegex = RegExp(
-    r'^(?:正片|全集|电影|高清|超清|1080P|4K|原画|蓝光|HD|BD|播放|立即播放|国语|粤语|中字)$',
-    caseSensitive: false,
-  );
-
-  /// 清洗标题 HTML 与杂质
   static String stripDecorations(String raw) => LineAggregatorHelpers.stripDecorations(raw);
-
-  /// 中文数字转换 (如 第一百二十集 -> 120)
   static int? parseChineseNumber(String str) => LineAggregatorHelpers.parseChineseNumber(str);
 
   /// 判定条目是否为合法的播放选集
@@ -115,48 +120,26 @@ class MultiLineAggregator {
 
     // 排除动态换线 Tab 按钮（scroll_button 线路标签、或带高亮圆点/线路语义但非纯集数编号的按钮）
     if (col == ArticleColType.scrollButton || col == ArticleColType.flexButton) {
-      final isExplicitEpNum = RegExp(
-        r'^(?:第)?\s*\d+\s*(?:集|话|期|回|章|段|节|首)?$|^(?:EP|E|P)\s*\d+$|^\d+(?:[-_\s]+(?:4K|2160P|1080P|720P|HD|BD))$',
-        caseSensitive: false,
-      ).hasMatch(stripped);
-      if (RegExp(r'^[•·●○▸▶✓✔]').hasMatch(title.trim()) && !isExplicitEpNum) {
-        return false;
-      }
+      final isExplicitEpNum = _explicitEpNumRegex.hasMatch(stripped);
+      if (_leadingBulletRegex.hasMatch(title.trim()) && !isExplicitEpNum) return false;
       if (col == ArticleColType.scrollButton && !isExplicitEpNum) {
-        if (_lineSemanticRegex.hasMatch(stripped) ||
-            !RegExp(r'\d+|正片|预告|全集|第.+[集话期]|[上下中]集|[上下]篇', caseSensitive: false).hasMatch(stripped)) {
+        if (_lineSemanticRegex.hasMatch(stripped) || !_epSemanticKeywordRegex.hasMatch(stripped)) {
           return false;
         }
       }
     }
 
-    // 1. 动态嗅探或媒体流（优先排除刷新 UI / 切换变量的换线脚本）
-    if (LineAggregatorHelpers.isRefreshUiLazyUrl(url)) return false;
-    if (url.contains('@lazyRule=') ||
-        url.contains('lazyRule=') ||
-        url.contains('.m3u8') ||
-        url.contains('.mp4') ||
-        url.contains('video://') ||
-        url.contains('hiker://video')) {
+    // 1. 动态嗅探或媒体流
+    if (url.contains('@lazyRule=') || url.contains('lazyRule=') || url.contains('.m3u8') ||
+        url.contains('.mp4') || url.contains('video://') || url.contains('hiker://video')) {
       return col != ArticleColType.pic1Card;
     }
 
     // 2. 网格与按钮形态
-    final isEpisodeCol = col == ArticleColType.flexButton ||
-        col == ArticleColType.scrollButton ||
-        col == ArticleColType.text2 ||
-        col == ArticleColType.text3 ||
-        col == ArticleColType.text4 ||
-        col == ArticleColType.text5 ||
-        col == ArticleColType.textCenter1;
+    final isEpisodeCol = _episodeColTypes.contains(col);
 
     if (isEpisodeCol) {
-      if (RegExp(r'^(?:第)?\s*\d+\s*(?:集|话|期|回|章|段|节|首)?$|^(?:上|中|下|前|后)集?$|^(?:EP|P|E|vol)?\s*\d+$|^(?:HD|BD|正片|预告|全集|抢先版|国语|粤语)$', caseSensitive: false).hasMatch(title)) {
-        return true;
-      }
-      if (RegExp(r'(?:/play/|/play-|/vodplay/|/vod-play/|play\.html|\.m3u8|\.mp4)', caseSensitive: false).hasMatch(url)) {
-        return true;
-      }
+      if (_epColTitleRegex.hasMatch(title) || _playUrlPatternRegex.hasMatch(url)) return true;
       if (title.length <= 6 && (col == ArticleColType.text3 || col == ArticleColType.text4 || col == ArticleColType.flexButton)) {
         return true;
       }
@@ -180,7 +163,7 @@ class MultiLineAggregator {
     }
 
     // 排除正文与推荐模块标题
-    if (RegExp(r'^(?:剧情简介|影片简介|简介|免责声明|猜你喜欢|相关推荐|为您推荐|热门推荐|同类|相关作品|评论区?|讨论|留言)', caseSensitive: false).hasMatch(stripped)) {
+    if (_nonLineSectionRegex.hasMatch(stripped)) {
       return false;
     }
 
@@ -201,22 +184,16 @@ class MultiLineAggregator {
     }
 
     // 判定 B: 拓扑强命中（样式组件类 + 短文本 + 后面紧随连续剧集）
-    final isHeaderCol = col == ArticleColType.text1 ||
-        col == ArticleColType.text2 ||
-        col == ArticleColType.line ||
-        col == ArticleColType.lineBlank ||
-        col == ArticleColType.scrollButton ||
-        col == ArticleColType.flexButton;
-
+    final isHeaderCol = col == ArticleColType.text1 || col == ArticleColType.text2 ||
+        col == ArticleColType.line || col == ArticleColType.lineBlank ||
+        col == ArticleColType.scrollButton || col == ArticleColType.flexButton;
     return isHeaderCol && stripped.isNotEmpty && stripped.length <= 30;
   }
 
   /// 自然语言全模态集数归一化
   static ({String key, String displayTitle, int sortOrder}) extractUniversalEpisodeKey(
-    String rawTitle, [
-    int fallbackIndex = 0,
-    int totalInSection = 0,
-  ]) {
+    String rawTitle, [int fallbackIndex = 0, int totalInSection = 0,]
+  ) {
     if (rawTitle.isEmpty) {
       return (key: '${fallbackIndex + 1}', displayTitle: '第 ${fallbackIndex + 1} 集', sortOrder: fallbackIndex + 1);
     }
@@ -228,37 +205,30 @@ class MultiLineAggregator {
     }
 
     // 2. 阿拉伯数字标准匹配
-    final arabicMatch = RegExp(r'(?:第)?\s*(\d+)\s*(?:集|话|期|节|首|回|卷|部)?', caseSensitive: false).firstMatch(clean) ??
-        RegExp(r'(?:EP|E|P)\s*(\d+)', caseSensitive: false).firstMatch(clean) ??
-        RegExp(r'^(\d+)$').firstMatch(clean);
-
+    final arabicMatch = _arabicEpRegex.firstMatch(clean) ?? _prefixedEpRegex.firstMatch(clean) ?? _pureDigitsRegex.firstMatch(clean);
     if (arabicMatch != null && arabicMatch.group(1) != null) {
       final num = int.tryParse(arabicMatch.group(1)!);
-      if (num != null && num > 0 && num < 10000) {
-        return (key: '$num', displayTitle: '第 $num 集', sortOrder: num);
-      }
+      if (num != null && num > 0 && num < 10000) return (key: '$num', displayTitle: '第 $num 集', sortOrder: num);
     }
 
     // 3. 中文数字匹配
-    final chnMatch = RegExp(r'第\s*([一二两三四五六七八九十百千万零〇]+)\s*(?:集|话|期|节|首|回)?').firstMatch(clean);
+    final chnMatch = _chnEpRegex.firstMatch(clean);
     if (chnMatch != null && chnMatch.group(1) != null) {
       final parsed = parseChineseNumber(chnMatch.group(1)!);
-      if (parsed != null && parsed > 0) {
-        return (key: '$parsed', displayTitle: '第 $parsed 集', sortOrder: parsed);
-      }
+      if (parsed != null && parsed > 0) return (key: '$parsed', displayTitle: '第 $parsed 集', sortOrder: parsed);
     }
 
     // 4. 日期分期匹配 (20261103)
-    final dateMatch = RegExp(r'(\d{4})[-/._]?(\d{2})[-/._]?(\d{2})').firstMatch(clean);
+    final dateMatch = _dateEpRegex.firstMatch(clean);
     if (dateMatch != null) {
       final dateNum = int.tryParse('${dateMatch.group(1)}${dateMatch.group(2)}${dateMatch.group(3)}') ?? fallbackIndex;
       return (key: '$dateNum', displayTitle: '${dateMatch.group(1)}-${dateMatch.group(2)}-${dateMatch.group(3)}', sortOrder: dateNum);
     }
 
     // 5. 篇章与上下卷
-    if (RegExp(r'^上(?:篇|集|卷)?$', caseSensitive: false).hasMatch(clean)) return (key: '1', displayTitle: '上篇', sortOrder: 1);
-    if (RegExp(r'^中(?:篇|集|卷)?$', caseSensitive: false).hasMatch(clean)) return (key: '2', displayTitle: '中篇', sortOrder: 2);
-    if (RegExp(r'^下(?:篇|集|卷)?$', caseSensitive: false).hasMatch(clean)) return (key: '3', displayTitle: '下篇', sortOrder: 3);
+    if (_partUpRegex.hasMatch(clean)) return (key: '1', displayTitle: '上篇', sortOrder: 1);
+    if (_partMidRegex.hasMatch(clean)) return (key: '2', displayTitle: '中篇', sortOrder: 2);
+    if (_partDownRegex.hasMatch(clean)) return (key: '3', displayTitle: '下篇', sortOrder: 3);
 
     return (key: clean.isNotEmpty ? clean : '${fallbackIndex + 1}', displayTitle: clean.isNotEmpty ? clean : '第 ${fallbackIndex + 1} 集', sortOrder: fallbackIndex + 1);
   }
@@ -277,16 +247,57 @@ class MultiLineAggregator {
         multiLineData: multiLineData,
       );
 
+  static final List<({List<RuleItem> items, bool enabled, MultiLineTabPayload? multiLineData, List<FusedEpisodeItem> result})> _aggCache = [];
+
+  /// 查询已缓存的多线路收敛结果（零重新聚类开销）
+  static List<FusedEpisodeItem>? peekCachedEpisodes(
+    List<RuleItem> items, {
+    bool enabled = true,
+    MultiLineTabPayload? multiLineData,
+  }) {
+    for (int i = _aggCache.length - 1; i >= 0; i--) {
+      final entry = _aggCache[i];
+      if (entry.enabled == enabled &&
+          identical(entry.multiLineData, multiLineData) &&
+          LineAggregatorHelpers.sameRuleItemRefs(entry.items, items)) {
+        return List<FusedEpisodeItem>.of(entry.result);
+      }
+    }
+    return null;
+  }
+
   /// 多线路聚合并收敛为唯一单线路选集
   static List<FusedEpisodeItem> aggregateAndCollapseEpisodes(
     List<RuleItem> items, {
     bool enabled = true,
     MultiLineTabPayload? multiLineData,
   }) {
+    final hit = peekCachedEpisodes(items, enabled: enabled, multiLineData: multiLineData);
+    if (hit != null) return hit;
+
+    final List<FusedEpisodeItem> computed;
     if (enabled && multiLineData != null && multiLineData.isValid) {
-      return MultiLineTabExtractor.aggregateTabLinesWithPayload(multiLineData, rawItems: items);
+      computed = MultiLineTabExtractor.aggregateTabLinesWithPayload(multiLineData, rawItems: items);
+    } else if (items.isEmpty) {
+      computed = const [];
+    } else {
+      computed = _computeAggregateAndCollapseEpisodes(items, enabled: enabled, multiLineData: multiLineData);
     }
-    if (items.isEmpty) return [];
+    _aggCache.add((
+      items: List<RuleItem>.of(items, growable: false),
+      enabled: enabled,
+      multiLineData: multiLineData,
+      result: List<FusedEpisodeItem>.unmodifiable(computed),
+    ));
+    if (_aggCache.length > 6) _aggCache.removeAt(0);
+    return List<FusedEpisodeItem>.of(computed);
+  }
+
+  static List<FusedEpisodeItem> _computeAggregateAndCollapseEpisodes(
+    List<RuleItem> items, {
+    required bool enabled,
+    MultiLineTabPayload? multiLineData,
+  }) {
 
     final tabDet = MultiLineTabExtractor.detectTabLineControls(items);
     final cleanPlayableItems = LineAggregatorHelpers.filterPlayableCleanEpisodes(
@@ -440,28 +451,18 @@ class MultiLineAggregator {
       }
 
       result.add(FusedEpisodeItem(
-        episodeIndex: index++,
-        episodeKey: key,
-        displayTitle: entry.displayTitle,
-        primaryUrl: (primary.item.url ?? '').trim(),
-        primaryItem: primary.item,
-        backupSources: backupSources,
-        sources: sources,
+        episodeIndex: index++, episodeKey: key, displayTitle: entry.displayTitle,
+        primaryUrl: (primary.item.url ?? '').trim(), primaryItem: primary.item,
+        backupSources: backupSources, sources: sources,
       ));
     }
-
     return result;
   }
 
   /// 过滤详情页瀑布流残存杂质 (严格收拢为单一剧集展示)
-  /// 彻底剔除所有已被收纳的选集按钮、线路标题与多余的线路控制 Tab，完整保留剧情简介和同类推荐
-  static List<RuleItem> filterDetailRemainingItems(
-    List<RuleItem> allItems,
-    List<FusedEpisodeItem> episodes,
-  ) {
+  static List<RuleItem> filterDetailRemainingItems(List<RuleItem> allItems, List<FusedEpisodeItem> episodes) {
     if (allItems.isEmpty) return [];
     if (episodes.isEmpty) return allItems;
-
     final aggregatedItems = <RuleItem>{};
     for (final ep in episodes) {
       aggregatedItems.add(ep.primaryItem);
@@ -470,23 +471,16 @@ class MultiLineAggregator {
         aggregatedItems.add(s.rawItem);
       }
     }
-
-    final tabDet = MultiLineTabExtractor.detectTabLineControls(allItems);
-    final tabButtonSet = tabDet.tabButtons.toSet();
-    final List<RuleItem> remaining = [];
+    final tabButtonSet = MultiLineTabExtractor.detectTabLineControls(allItems).tabButtons.toSet();
+    final remaining = <RuleItem>[];
     for (int i = 0; i < allItems.length; i++) {
       final it = allItems[i];
       if (aggregatedItems.contains(it) || tabButtonSet.contains(it)) continue;
-      if (it.colType == ArticleColType.flexButton || it.colType == ArticleColType.scrollButton) {
-        continue;
-      }
-      if (isUniversalLineHeader(it, i, allItems) || MultiLineTabExtractor.isTabLineSectionHeader(it, i, allItems)) {
-        continue;
-      }
+      if (it.colType == ArticleColType.flexButton || it.colType == ArticleColType.scrollButton) continue;
+      if (isUniversalLineHeader(it, i, allItems) || MultiLineTabExtractor.isTabLineSectionHeader(it, i, allItems)) continue;
       if (LineAggregatorHelpers.isOrderOrPageControlTitle(it.title, _controlButtonRegex)) continue;
       remaining.add(it);
     }
-
     return remaining;
   }
 }

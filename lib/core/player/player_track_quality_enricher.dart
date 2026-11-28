@@ -346,78 +346,82 @@ class PlayerTrackQualityEnricher {
         failedUrls.add(t.url);
       }
     }
+    var cursor = 0;
+    final workerCount = targets.length < 2 ? targets.length : 2;
     await Future.wait(
-      targets.map((rawTrack) async {
-        if (isCancelled()) return;
-        try {
-          final List<M3u8Track>? resolved = await resolveTrack(rawTrack)
-              .then<List<M3u8Track>?>((v) => v)
-              .timeout(const Duration(seconds: 8), onTimeout: () => null);
-          if (isCancelled()) return;
-          if (resolved == null) return;
-          if (resolved.isEmpty) {
-            failedUrls.add(rawTrack.url);
-            return;
-          }
-
-          final enriched = <M3u8Track>[];
-          for (final item in resolved) {
-            final clean = _normUrl(item.url);
-            if (clean.isEmpty || M3u8QualityService.instance.isBlockedOrDecommissioned(clean)) {
+      List.generate(workerCount, (_) async {
+        while (cursor < targets.length && !isCancelled()) {
+          final rawTrack = targets[cursor++];
+          try {
+            final List<M3u8Track>? resolved = await resolveTrack(rawTrack)
+                .then<List<M3u8Track>?>((v) => v)
+                .timeout(const Duration(seconds: 6), onTimeout: () => null);
+            if (isCancelled()) return;
+            if (resolved == null) continue;
+            if (resolved.isEmpty) {
+              failedUrls.add(rawTrack.url);
               continue;
             }
-            if (!isSensitiveAuthUrl(clean) && M3u8QualityService.instance.isM3u8(clean)) {
-              final subTracks = await analyzeM3u8(clean, item.headers).timeout(
-                const Duration(seconds: 5),
-                onTimeout: () => const <M3u8Track>[],
-              );
-              if (isCancelled()) return;
-              if (subTracks.isNotEmpty) {
-                for (final sub in subTracks) {
-                  enriched.add(M3u8Track(
-                    label: M3u8QualityService.resolveDisplayBadgeLabel(
-                      trackLabel: sub.label,
-                      trackUrl: sub.url,
-                      trackResolution: sub.resolution,
-                      trackBandwidth: sub.bandwidth,
-                    ),
-                    url: sub.url,
-                    bandwidth: sub.bandwidth,
-                    resolution: sub.resolution,
-                    headers: sub.headers.isNotEmpty ? sub.headers : item.headers,
-                  ));
-                }
+
+            final enriched = <M3u8Track>[];
+            for (final item in resolved) {
+              final clean = _normUrl(item.url);
+              if (clean.isEmpty || M3u8QualityService.instance.isBlockedOrDecommissioned(clean)) {
                 continue;
               }
+              if (!isSensitiveAuthUrl(clean) && M3u8QualityService.instance.isM3u8(clean)) {
+                final subTracks = await analyzeM3u8(clean, item.headers).timeout(
+                  const Duration(seconds: 4),
+                  onTimeout: () => const <M3u8Track>[],
+                );
+                if (isCancelled()) return;
+                if (subTracks.isNotEmpty) {
+                  for (final sub in subTracks) {
+                    enriched.add(M3u8Track(
+                      label: M3u8QualityService.resolveDisplayBadgeLabel(
+                        trackLabel: sub.label,
+                        trackUrl: sub.url,
+                        trackResolution: sub.resolution,
+                        trackBandwidth: sub.bandwidth,
+                      ),
+                      url: sub.url,
+                      bandwidth: sub.bandwidth,
+                      resolution: sub.resolution,
+                      headers: sub.headers.isNotEmpty ? sub.headers : item.headers,
+                    ));
+                  }
+                  continue;
+                }
+              }
+              if (probePlayableStream != null && !isSensitiveAuthUrl(clean)) {
+                final alive = await probePlayableStream(clean, item.headers);
+                if (isCancelled()) return;
+                if (!alive) continue;
+              } else if (M3u8QualityService.instance.isM3u8(clean)) {
+                continue;
+              }
+              final displayLbl = M3u8QualityService.resolveDisplayBadgeLabel(
+                trackLabel: item.label,
+                trackUrl: item.url,
+                trackResolution: item.resolution,
+                trackBandwidth: item.bandwidth,
+              );
+              enriched.add(M3u8Track(
+                label: displayLbl,
+                url: item.url,
+                bandwidth: item.bandwidth,
+                resolution: item.resolution,
+                headers: item.headers,
+              ));
             }
-            if (probePlayableStream != null && !isSensitiveAuthUrl(clean)) {
-              final alive = await probePlayableStream(clean, item.headers);
-              if (isCancelled()) return;
-              if (!alive) continue;
-            } else if (M3u8QualityService.instance.isM3u8(clean)) {
-              continue;
+            if (enriched.isNotEmpty) {
+              updates[rawTrack.url] = enriched;
+            } else {
+              failedUrls.add(rawTrack.url);
             }
-            final displayLbl = M3u8QualityService.resolveDisplayBadgeLabel(
-              trackLabel: item.label,
-              trackUrl: item.url,
-              trackResolution: item.resolution,
-              trackBandwidth: item.bandwidth,
-            );
-            enriched.add(M3u8Track(
-              label: displayLbl,
-              url: item.url,
-              bandwidth: item.bandwidth,
-              resolution: item.resolution,
-              headers: item.headers,
-            ));
-          }
-          if (enriched.isNotEmpty) {
-            updates[rawTrack.url] = enriched;
-          } else {
+          } catch (_) {
             failedUrls.add(rawTrack.url);
           }
-        } catch (_) {
-          failedUrls.add(rawTrack.url);
         }
       }),
     );

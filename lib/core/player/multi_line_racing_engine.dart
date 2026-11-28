@@ -16,6 +16,7 @@ class MultiLineRaceWinner {
   final Map<String, String> headers;
   final List<M3u8Track> candidateTracks;
   final bool isMultiLine;
+  final Set<String> failedUrls;
 
   const MultiLineRaceWinner({
     required this.playUrl,
@@ -23,6 +24,7 @@ class MultiLineRaceWinner {
     this.headers = const {},
     this.candidateTracks = const [],
     this.isMultiLine = false,
+    this.failedUrls = const {},
   });
 
   /// 是否已直接产出可起播直链（非未求值脚本/lazyRule），可直接短路起播免除重复解析
@@ -66,17 +68,32 @@ class MultiLineRacingEngine {
         lower.contains('key=');
   }
 
+  static bool isDirectNonHttpStreamScheme(String url) {
+    final lower = url.trim().toLowerCase();
+    return lower.startsWith('file://') ||
+        lower.startsWith('/') ||
+        RegExp(r'^[a-z]:[\\/]', caseSensitive: false).hasMatch(lower) ||
+        lower.startsWith('rtmp://') ||
+        lower.startsWith('rtmps://') ||
+        lower.startsWith('rtsp://') ||
+        lower.startsWith('magnet:') ||
+        lower.startsWith('thunder://') ||
+        lower.startsWith('ed2k://');
+  }
+
   /// 多线路并发求值与画质感知秒播赛跑 (支持包含 @lazyRule 的海阔视界多线路融合载荷)
   Future<MultiLineRaceWinner> raceMultiLinePlayback({
     required String rawPlayUrl,
     String? ruleTitle,
     String? detailUrl,
     int? position,
+    Map<String, dynamic>? pageParams,
     String? preferredQuality,
     int maxConcurrentLines = 8,
     int staggerIntervalMs = 0,
-    int overallTimeoutMs = 5500,
-    int qualityGraceWindowMs = 650,
+    int overallTimeoutMs = 3600,
+    int qualityGraceWindowMs = 200,
+    Future<void>? cancelled,
   }) async {
     int scoreWithPref(String label, String url, int idx) {
       var score = RacingQualityPolicy.scoreCandidateQuality(label: label, url: url, rankIndex: idx);
@@ -136,22 +153,43 @@ class MultiLineRacingEngine {
         return sb != sa ? sb.compareTo(sa) : a.compareTo(b);
       });
     final racingTargets = scoredIndices.take(maxConcurrentLines).map((i) => entries[i]).toList();
+    if (entries.every((e) => !needsHikerVideoResolution(e.url)) &&
+        racingTargets.any((e) => hasSensitiveAuthToken(e.url))) {
+      final winner = racingTargets.first;
+      final clean = HikerActionParser.extractUrlAndHeaders(winner.url, initialHeaders: winner.headers);
+      return MultiLineRaceWinner(
+        playUrl: clean.url,
+        lineName: winner.label,
+        headers: clean.headers,
+        candidateTracks: scoredIndices.map((idx) {
+          final e = entries[idx];
+          return M3u8Track(
+            label: e.label,
+            url: e.url,
+            bandwidth: 0,
+            isDefault: idx == scoredIndices.first,
+            headers: e.headers,
+          );
+        }).toList(),
+        isMultiLine: true,
+      );
+    }
     final completer = Completer<MultiLineRaceWinner>();
+    final raceCancelled = Completer<void>();
     final List<CancelToken> cancelTokens = [];
     final List<Timer> staggerTimers = [];
     final allTracks = scoredIndices.map((idx) {
       final e = entries[idx];
-      return M3u8Track(
-        label: e.label,
-        url: e.url,
-        bandwidth: 0,
-        isDefault: false,
-        headers: e.headers,
-      );
+      return M3u8Track(label: e.label, url: e.url, bandwidth: 0, isDefault: false, headers: e.headers);
     }).toList();
 
     late final RaceQualityArbiter<({int index, HikerPlaybackEntry entry, String url, Map<String, String> headers})> arbiter;
+    final resolvedSnapshots = <int, ({String label, String url, Map<String, String> headers})>{};
+    final failedEntryIndices = <int>{};
+    final failedRawUrls = <String>{};
+
     void cleanupPending() {
+      if (!raceCancelled.isCompleted) raceCancelled.complete();
       for (final t in staggerTimers) {
         t.cancel();
       }
@@ -160,9 +198,6 @@ class MultiLineRacingEngine {
       }
       arbiter.dispose();
     }
-
-    final resolvedSnapshots = <int, ({String label, String url, Map<String, String> headers})>{};
-    final failedEntryIndices = <int>{};
 
     MultiLineRaceWinner buildFallbackFromSnapshots() {
       if (resolvedSnapshots.isNotEmpty) {
@@ -198,6 +233,7 @@ class MultiLineRacingEngine {
           headers: bestSnap.headers,
           candidateTracks: tracks,
           isMultiLine: true,
+          failedUrls: Set<String>.unmodifiable(failedRawUrls),
         );
       }
       final first = racingTargets.first;
@@ -208,6 +244,7 @@ class MultiLineRacingEngine {
         headers: clean.headers,
         candidateTracks: allTracks,
         isMultiLine: true,
+        failedUrls: Set<String>.unmodifiable(failedRawUrls),
       );
     }
 
@@ -258,6 +295,7 @@ class MultiLineRacingEngine {
           headers: picked.headers,
           candidateTracks: tracks,
           isMultiLine: true,
+          failedUrls: Set<String>.unmodifiable(failedRawUrls),
         ));
         cleanupPending();
       },
@@ -272,19 +310,24 @@ class MultiLineRacingEngine {
     for (int i = 0; i < racingTargets.length; i++) {
       final entry = racingTargets[i];
       final score = scoreWithPref(entry.label, entry.url, i);
+      final maybeMasterM3u8 = entry.url.toLowerCase().contains('.m3u8') &&
+          M3u8QualityService.inferQualityFromHint(label: entry.label, url: entry.url) == null;
       candidateIndices.add(arbiter.addCandidate(
         (index: i, entry: entry, url: entry.url.trim(), headers: Map<String, String>.from(entry.headers)),
         score,
-        unresolved: needsHikerVideoResolution(entry.url),
+        unresolved: needsHikerVideoResolution(entry.url) || maybeMasterM3u8,
       ));
     }
     arbiter.sealCandidates();
 
     HikerRule? preloadedRule;
     if (debugResolveOverride == null && ruleTitle != null && ruleTitle.isNotEmpty) {
-      try {
-        preloadedRule = await AppDatabase.instance.getRuleByTitle(ruleTitle);
-      } catch (_) {}
+      preloadedRule = AppDatabase.getCachedRuleByTitle(ruleTitle);
+      if (preloadedRule == null) {
+        try {
+          preloadedRule = await AppDatabase.instance.getRuleByTitle(ruleTitle);
+        } catch (_) {}
+      }
     }
 
     for (int i = 0; i < racingTargets.length; i++) {
@@ -294,9 +337,10 @@ class MultiLineRacingEngine {
       cancelTokens.add(cancelToken);
 
       Future<void> runLineProbe() async {
-        if (completer.isCompleted || cancelToken.isCancelled) return;
+        if (completer.isCompleted || cancelToken.isCancelled || raceCancelled.isCompleted) return;
         void markLineFailed() {
           failedEntryIndices.add(i);
+          failedRawUrls.add(entry.rawUrl ?? entry.url);
           arbiter.markFailed(slotIdx);
         }
 
@@ -308,14 +352,12 @@ class MultiLineRacingEngine {
             final resolved = debugResolveOverride != null
                 ? await debugResolveOverride!(candidateUrl)
                 : await resolveHikerMediaAction(
-                    candidateUrl,
-                    ruleTitle: ruleTitle,
-                    rule: preloadedRule,
-                    detailUrl: detailUrl,
-                    position: position,
+                    candidateUrl, ruleTitle: ruleTitle, rule: preloadedRule,
+                    detailUrl: detailUrl, position: position, pageParams: pageParams,
+                    cancelled: raceCancelled.future,
                   );
-            if (resolved == null || completer.isCompleted || cancelToken.isCancelled) {
-              if (!cancelToken.isCancelled) markLineFailed();
+            if (resolved == null || completer.isCompleted || cancelToken.isCancelled || raceCancelled.isCompleted) {
+              if (!cancelToken.isCancelled && !raceCancelled.isCompleted) markLineFailed();
               return;
             }
             final resolvedEntries = HikerActionParser.parsePlaybackPayload(resolved);
@@ -338,29 +380,34 @@ class MultiLineRacingEngine {
 
           final extracted = HikerActionParser.extractUrlAndHeaders(candidateUrl, initialHeaders: candidateHeaders);
           final finalUrl = extracted.url.trim();
-          if (finalUrl.isEmpty) {
+          if (finalUrl.isEmpty || isInvalidResolvedMediaUrl(finalUrl)) {
+            markLineFailed();
+            return;
+          }
+          if (!finalUrl.startsWith('http://') && !finalUrl.startsWith('https://') && !isDirectNonHttpStreamScheme(finalUrl)) {
             markLineFailed();
             return;
           }
 
           final resolvedScore = scoreWithPref(entry.label, finalUrl, i);
           resolvedSnapshots[i] = (label: entry.label, url: finalUrl, headers: extracted.headers);
+          final maybeMasterM3u8 = finalUrl.toLowerCase().contains('.m3u8') &&
+              M3u8QualityService.inferQualityFromHint(label: entry.label, url: finalUrl) == null;
           arbiter.updateCandidate(
             slotIdx,
             (index: i, entry: entry, url: finalUrl, headers: extracted.headers),
             resolvedScore,
-            unresolved: false,
+            unresolved: maybeMasterM3u8,
           );
 
-          if ((!finalUrl.startsWith('http://') && !finalUrl.startsWith('https://')) ||
-              hasSensitiveAuthToken(finalUrl)) {
+          if (isDirectNonHttpStreamScheme(finalUrl) || hasSensitiveAuthToken(finalUrl)) {
             arbiter.markSuccess(slotIdx);
             return;
           }
 
           final probeRes = debugHttpProbeOverride != null
               ? await debugHttpProbeOverride!(finalUrl, extracted.headers, cancelToken)
-              : await _probeHttpStream(finalUrl, extracted.headers, cancelToken);
+              : await RacingQualityPolicy.probeHttpStream(_dio, finalUrl, extracted.headers, cancelToken);
 
           if (completer.isCompleted || cancelToken.isCancelled) return;
 
@@ -369,6 +416,23 @@ class MultiLineRacingEngine {
             probeRes.data,
             contentType: probeRes.contentType,
           )) {
+            if (probeRes.data != null && probeRes.data!.isNotEmpty) {
+              final text = String.fromCharCodes(probeRes.data!);
+              if (text.contains('#EXT-X-STREAM-INF:')) {
+                final subs = M3u8QualityService.instance.parseMasterPlaylist(text, finalUrl);
+                if (subs.isNotEmpty) {
+                  final pickedSub = PlayerQualityMemory.pickBestOrPreferredTrack(subs, preferredQuality: preferredQuality);
+                  final subScore = scoreWithPref(pickedSub.label, pickedSub.url, i);
+                  resolvedSnapshots[i] = (label: pickedSub.label, url: pickedSub.url, headers: extracted.headers);
+                  arbiter.updateCandidate(
+                    slotIdx,
+                    (index: i, entry: entry, url: pickedSub.url, headers: extracted.headers),
+                    subScore,
+                    unresolved: false,
+                  );
+                }
+              }
+            }
             arbiter.markSuccess(slotIdx);
           } else {
             markLineFailed();
@@ -383,6 +447,13 @@ class MultiLineRacingEngine {
       } else {
         staggerTimers.add(Timer(Duration(milliseconds: i * staggerIntervalMs), runLineProbe));
       }
+    }
+
+    if (cancelled != null) {
+      unawaited(cancelled.whenComplete(() {
+        cleanupPending();
+        if (!completer.isCompleted) completer.complete(buildFallbackFromSnapshots());
+      }));
     }
 
     return completer.future.timeout(
@@ -401,15 +472,18 @@ class MultiLineRacingEngine {
     CancelToken? cancelToken,
   }) async {
     final clean = HikerActionParser.extractUrlAndHeaders(finalUrl).url.trim();
-    if (clean.isEmpty) return false;
-    if ((!clean.startsWith('http://') && !clean.startsWith('https://')) || hasSensitiveAuthToken(clean)) {
+    if (clean.isEmpty || isInvalidResolvedMediaUrl(clean)) return false;
+    if (!clean.startsWith('http://') && !clean.startsWith('https://')) {
+      return isDirectNonHttpStreamScheme(clean);
+    }
+    if (hasSensitiveAuthToken(clean)) {
       return true;
     }
     try {
       final token = cancelToken ?? CancelToken();
       final res = debugHttpProbeOverride != null
           ? await debugHttpProbeOverride!(clean, headers, token)
-          : await _probeHttpStream(clean, headers, token);
+          : await RacingQualityPolicy.probeHttpStream(_dio, clean, headers, token);
       return RacingQualityPolicy.isValidMediaProbeResponse(
         res.statusCode,
         res.data,
@@ -418,61 +492,5 @@ class MultiLineRacingEngine {
     } catch (_) {
       return false;
     }
-  }
-
-  Future<({int statusCode, List<int>? data, String? contentType})> _probeHttpStream(
-    String finalUrl,
-    Map<String, String> headers,
-    CancelToken cancelToken,
-  ) async {
-    Future<({int statusCode, List<int>? data, String? contentType})> sendProbe({required bool withRange}) async {
-      final response = await _dio.get<ResponseBody>(
-        finalUrl,
-        options: Options(
-          headers: {
-            ...headers,
-            if (withRange) 'Range': 'bytes=0-1024',
-          },
-          responseType: ResponseType.stream,
-          sendTimeout: const Duration(milliseconds: 2500),
-          receiveTimeout: const Duration(milliseconds: 2500),
-          validateStatus: (status) => status != null && status < 500,
-        ),
-        cancelToken: cancelToken,
-      );
-      final status = response.statusCode ?? 0;
-      final ct = response.headers.value('content-type');
-      final body = response.data;
-      if (body == null) return (statusCode: status, data: null, contentType: ct);
-
-      final preview = <int>[];
-      final done = Completer<void>();
-      final sub = body.stream.listen(
-        (chunk) {
-          if (preview.length < 512 && chunk.isNotEmpty) {
-            preview.addAll(chunk.take(512 - preview.length));
-          }
-          if ((preview.length >= 256 || status >= 400) && !done.isCompleted) {
-            done.complete();
-          }
-        },
-        onError: (_) {
-          if (!done.isCompleted) done.complete();
-        },
-        onDone: () {
-          if (!done.isCompleted) done.complete();
-        },
-        cancelOnError: true,
-      );
-      await done.future.timeout(const Duration(milliseconds: 1500), onTimeout: () {});
-      unawaited(sub.cancel().catchError((_) {}));
-      return (statusCode: status, data: preview, contentType: ct);
-    }
-
-    var res = await sendProbe(withRange: true);
-    if (res.statusCode == 416 && !cancelToken.isCancelled) {
-      res = await sendProbe(withRange: false);
-    }
-    return res;
   }
 }

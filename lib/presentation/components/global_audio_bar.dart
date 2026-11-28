@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import '../../core/audio/audio_service.dart';
 import '../../core/device/device_profile.dart';
+import '../../core/player/floating_overlay_focus_bridge.dart';
 import '../../core/player/models/audio_metadata_cleaner.dart';
 import '../pages/audio_stage_page.dart';
 import 'tv_focusable_card.dart';
@@ -18,6 +20,10 @@ class GlobalAudioBar extends StatefulWidget {
 class _GlobalAudioBarState extends State<GlobalAudioBar>
     with SingleTickerProviderStateMixin, WidgetsBindingObserver {
   late final AnimationController _rotationController;
+  final FocusNode _stageEntryFocusNode = FocusNode(debugLabel: 'mini_audio_stage');
+  final FocusNode _playPauseFocusNode = FocusNode(debugLabel: 'mini_audio_play');
+  final FocusNode _nextFocusNode = FocusNode(debugLabel: 'mini_audio_next');
+  final FocusNode _closeFocusNode = FocusNode(debugLabel: 'mini_audio_close');
 
   @override
   void initState() {
@@ -27,18 +33,24 @@ class _GlobalAudioBarState extends State<GlobalAudioBar>
       vsync: this,
       duration: const Duration(seconds: 12),
     );
-
     if (GlobalAudioService.instance.isPlaying) {
       _rotationController.repeat();
     }
-
+    FloatingOverlayFocusBridge.instance.registerAudioEntryNode(_playPauseFocusNode);
+    FloatingOverlayFocusBridge.instance.addListener(_onAudioChange);
     GlobalAudioService.instance.addListener(_onAudioChange);
   }
 
   @override
   void dispose() {
+    FloatingOverlayFocusBridge.instance.registerAudioEntryNode(null);
+    FloatingOverlayFocusBridge.instance.removeListener(_onAudioChange);
     WidgetsBinding.instance.removeObserver(this);
     GlobalAudioService.instance.removeListener(_onAudioChange);
+    _stageEntryFocusNode.dispose();
+    _playPauseFocusNode.dispose();
+    _nextFocusNode.dispose();
+    _closeFocusNode.dispose();
     _rotationController.dispose();
     super.dispose();
   }
@@ -67,6 +79,7 @@ class _GlobalAudioBarState extends State<GlobalAudioBar>
   }
 
   void _openAudioStage() {
+    FloatingOverlayFocusBridge.instance.releaseToPageFocus();
     GlobalAudioService.instance.isStageOpen = true;
     final nav = widget.navigatorKey?.currentState ?? Navigator.of(context);
     nav.push(
@@ -78,6 +91,28 @@ class _GlobalAudioBarState extends State<GlobalAudioBar>
     ).whenComplete(() {
       GlobalAudioService.instance.isStageOpen = false;
     });
+  }
+
+  KeyEventResult _handleSiblingArrows(int index, KeyEvent event) {
+    if (event is! KeyDownEvent) return KeyEventResult.ignored;
+    final nodes = [_stageEntryFocusNode, _playPauseFocusNode, _nextFocusNode, _closeFocusNode];
+    final key = event.logicalKey;
+    if (key == LogicalKeyboardKey.arrowLeft) {
+      nodes[(index - 1 + nodes.length) % nodes.length].requestFocus();
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.arrowRight) {
+      nodes[(index + 1) % nodes.length].requestFocus();
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.arrowUp || key == LogicalKeyboardKey.arrowDown) {
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.escape || key == LogicalKeyboardKey.goBack) {
+      FloatingOverlayFocusBridge.instance.releaseToPageFocus();
+      return KeyEventResult.handled;
+    }
+    return KeyEventResult.ignored;
   }
 
   @override
@@ -98,159 +133,183 @@ class _GlobalAudioBarState extends State<GlobalAudioBar>
         ? AudioMetadataCleaner.cleanTitle(audio.currentLyricLine)
         : cleanArtist;
 
+    final bridge = FloatingOverlayFocusBridge.instance;
+    final isOverlayFocused = bridge.isAudioFocused || bridge.audioScopeNode.hasFocus;
     final isTv = DeviceProfile.isTv(context);
 
-    return TvFocusable(
-      onTap: _openAudioStage,
-      borderRadius: BorderRadius.circular(20),
-      scaleMultiplier: isTv ? 1.03 : 1.0,
-      showFocusBorder: isTv,
-      child: Container(
-        margin: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-        constraints: const BoxConstraints(maxHeight: 68.0),
-        decoration: BoxDecoration(
-          color: theme.colorScheme.surfaceContainerHighest.withOpacity(0.92),
-          borderRadius: BorderRadius.circular(20),
-          boxShadow: [
-            BoxShadow(
-              color: Colors.black.withOpacity(0.12),
-              blurRadius: 12,
-              offset: const Offset(0, 4),
+    return ExcludeFocus(
+      excluding: bridge.isPipFocused,
+      child: FocusScope(
+        node: bridge.audioScopeNode,
+        onFocusChange: (focused) {
+          if (mounted) setState(() {});
+        },
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 180),
+          margin: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          constraints: const BoxConstraints(maxHeight: 68.0),
+          decoration: BoxDecoration(
+            color: theme.colorScheme.surfaceContainerHighest.withOpacity(0.95),
+            borderRadius: BorderRadius.circular(20),
+            boxShadow: [
+              BoxShadow(
+                color: isOverlayFocused
+                    ? theme.colorScheme.primary.withOpacity(0.45)
+                    : Colors.black.withOpacity(0.12),
+                blurRadius: isOverlayFocused ? 18 : 12,
+                spreadRadius: isOverlayFocused ? 2 : 0,
+                offset: const Offset(0, 4),
+              ),
+            ],
+            border: Border.all(
+              color: isOverlayFocused
+                  ? theme.colorScheme.primary
+                  : theme.colorScheme.primary.withOpacity(0.2),
+              width: isOverlayFocused ? 2.2 : 1.0,
             ),
-          ],
-          border: Border.all(
-            color: theme.colorScheme.primary.withOpacity(0.2),
           ),
-        ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Row(
-              children: [
-                // 1. 拟物化旋转黑胶唱片
-                RotationTransition(
-                  turns: _rotationController,
-                  child: Container(
-                    width: 40,
-                    height: 40,
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      color: Colors.black87,
-                      border: Border.all(color: Colors.grey.shade800, width: 2),
-                      boxShadow: [
-                        BoxShadow(
-                          color: Colors.black.withOpacity(0.3),
-                          blurRadius: 4,
-                        ),
-                      ],
-                    ),
-                    child: Center(
-                      child: Container(
-                        width: 14,
-                        height: 14,
-                        decoration: BoxDecoration(
-                          shape: BoxShape.circle,
-                          color: theme.colorScheme.primary,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: TvFocusable(
+                      key: const Key('mini_audio_open_stage'),
+                      focusNode: _stageEntryFocusNode,
+                      onCustomKeyEvent: (_, e) => _handleSiblingArrows(0, e),
+                      onTap: _openAudioStage,
+                      borderRadius: BorderRadius.circular(14),
+                      scaleMultiplier: isTv ? 1.02 : 1.0,
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 1),
+                        child: Row(
+                          children: [
+                            RotationTransition(
+                              turns: _rotationController,
+                              child: Container(
+                                width: 38,
+                                height: 38,
+                                decoration: BoxDecoration(
+                                  shape: BoxShape.circle,
+                                  color: Colors.black87,
+                                  border: Border.all(color: Colors.grey.shade800, width: 2),
+                                ),
+                                child: Center(
+                                  child: Container(
+                                    width: 13,
+                                    height: 13,
+                                    decoration: BoxDecoration(
+                                      shape: BoxShape.circle,
+                                      color: theme.colorScheme.primary,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Text(
+                                    cleanTitle,
+                                    style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.bold),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                  const SizedBox(height: 1),
+                                  AnimatedSwitcher(
+                                    duration: const Duration(milliseconds: 200),
+                                    child: Text(
+                                      subtext,
+                                      key: ValueKey(subtext),
+                                      style: TextStyle(
+                                        fontSize: 11.5,
+                                        color: audio.currentLyricLine.isNotEmpty
+                                            ? theme.colorScheme.primary
+                                            : theme.textTheme.bodySmall?.color?.withOpacity(0.7),
+                                      ),
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
                         ),
                       ),
                     ),
                   ),
-                ),
-                const SizedBox(width: 12),
-
-                // 2. 标题与单行实时歌词/歌手
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text(
-                        cleanTitle,
-                        style: const TextStyle(
-                          fontSize: 14,
-                          fontWeight: FontWeight.bold,
-                        ),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
+                  const SizedBox(width: 4),
+                  TvFocusable(
+                    key: const Key('mini_audio_play_pause'),
+                    focusNode: _playPauseFocusNode,
+                    onCustomKeyEvent: (_, e) => _handleSiblingArrows(1, e),
+                    onTap: () => audio.togglePlay(),
+                    borderRadius: BorderRadius.circular(16),
+                    scaleMultiplier: 1.12,
+                    child: Padding(
+                      padding: const EdgeInsets.all(2),
+                      child: Icon(
+                        audio.isPlaying
+                            ? Icons.pause_circle_filled_rounded
+                            : Icons.play_circle_filled_rounded,
+                        size: 30,
+                        color: theme.colorScheme.primary,
                       ),
-                      const SizedBox(height: 2),
-                      AnimatedSwitcher(
-                        duration: const Duration(milliseconds: 200),
-                        child: Text(
-                          subtext,
-                          key: ValueKey(subtext),
-                          style: TextStyle(
-                            fontSize: 12,
-                            color: audio.currentLyricLine.isNotEmpty
-                                ? theme.colorScheme.primary
-                                : theme.textTheme.bodySmall?.color?.withOpacity(0.7),
-                          ),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-
-                // 3. 控制按钮组 (支持 TV 空间寻焦)
-                TvFocusable(
-                  onTap: () => audio.togglePlay(),
-                  borderRadius: BorderRadius.circular(16),
-                  scaleMultiplier: 1.15,
-                  child: Padding(
-                    padding: const EdgeInsets.all(2),
-                    child: Icon(
-                      audio.isPlaying
-                          ? Icons.pause_circle_filled_rounded
-                          : Icons.play_circle_filled_rounded,
-                      size: 30,
-                      color: theme.colorScheme.primary,
                     ),
                   ),
-                ),
-                const SizedBox(width: 6),
-                TvFocusable(
-                  onTap: () => audio.next(),
-                  borderRadius: BorderRadius.circular(16),
-                  scaleMultiplier: 1.15,
-                  child: const Padding(
-                    padding: EdgeInsets.all(2),
-                    child: Icon(Icons.skip_next_rounded, size: 24),
-                  ),
-                ),
-                const SizedBox(width: 4),
-                Semantics(
-                  label: '关闭音频',
-                  button: true,
-                  child: TvFocusable(
-                    onTap: () => audio.stop(),
-                    borderRadius: BorderRadius.circular(14),
-                    scaleMultiplier: 1.15,
+                  const SizedBox(width: 4),
+                  TvFocusable(
+                    key: const Key('mini_audio_next'),
+                    focusNode: _nextFocusNode,
+                    onCustomKeyEvent: (_, e) => _handleSiblingArrows(2, e),
+                    onTap: () => audio.next(),
+                    borderRadius: BorderRadius.circular(16),
+                    scaleMultiplier: 1.12,
                     child: const Padding(
                       padding: EdgeInsets.all(3),
-                      child: Icon(Icons.close_rounded, size: 18),
+                      child: Icon(Icons.skip_next_rounded, size: 23),
                     ),
                   ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 6),
-
-            // 细线进度条
-            ClipRRect(
-              borderRadius: BorderRadius.circular(2),
-              child: LinearProgressIndicator(
-                value: progress.clamp(0.0, 1.0),
-                minHeight: 2.5,
-                backgroundColor: theme.dividerColor.withOpacity(0.15),
-                valueColor: AlwaysStoppedAnimation<Color>(
-                  theme.colorScheme.primary,
+                  const SizedBox(width: 2),
+                  Semantics(
+                    label: '关闭音频',
+                    button: true,
+                    child: TvFocusable(
+                      key: const Key('mini_audio_close'),
+                      focusNode: _closeFocusNode,
+                      onCustomKeyEvent: (_, e) => _handleSiblingArrows(3, e),
+                      onTap: () {
+                        bridge.releaseToPageFocus();
+                        audio.stop();
+                      },
+                      borderRadius: BorderRadius.circular(14),
+                      scaleMultiplier: 1.12,
+                      child: const Padding(
+                        padding: EdgeInsets.all(3),
+                        child: Icon(Icons.close_rounded, size: 18),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 5),
+              ClipRRect(
+                borderRadius: BorderRadius.circular(2),
+                child: LinearProgressIndicator(
+                  value: progress.clamp(0.0, 1.0),
+                  minHeight: 2.5,
+                  backgroundColor: theme.dividerColor.withOpacity(0.15),
+                  valueColor: AlwaysStoppedAnimation<Color>(theme.colorScheme.primary),
                 ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );
@@ -305,9 +364,7 @@ class _GlobalFloatingAudioOverlayState extends State<GlobalFloatingAudioOverlay>
           width: isCompact ? null : 380.0,
           child: GestureDetector(
             onVerticalDragUpdate: (details) {
-              setState(() {
-                _userDragOffsetY -= details.delta.dy;
-              });
+              setState(() => _userDragOffsetY -= details.delta.dy);
             },
             child: Material(
               color: Colors.transparent,

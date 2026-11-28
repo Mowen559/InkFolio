@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:deepcloud_mobile/domain/models/rule.dart';
+import 'package:deepcloud_mobile/presentation/pages/search/search_discovery_loader.dart';
 import 'package:deepcloud_mobile/presentation/pages/search_page.dart';
 
 void main() {
@@ -22,6 +23,12 @@ void main() {
           ),
           initialKeyword: initialKeyword,
           suggestionFetcher: suggestionFetcher,
+          initialDiscovery: const SearchDiscoveryBundle(
+            providerTitle: '测试发现组件',
+            hotTags: ['插件热词Alpha'],
+            hotKeywords: ['插件热词Alpha'],
+            categories: [],
+          ),
           enableDatabase: false,
         ),
       ),
@@ -39,13 +46,13 @@ void main() {
     ));
     await tester.pump(const Duration(milliseconds: 100));
 
-    await tester.tap(find.widgetWithText(ActionChip, '流浪地球 2'));
+    await tester.tap(find.text('插件热词Alpha'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
 
     expect(fetchCount, 0);
-    expect(find.text('流浪地球 2 免费播放'), findsNothing);
-    expect(find.text('流浪地球 2 在线观看'), findsNothing);
+    expect(find.text('插件热词Alpha 免费播放'), findsNothing);
+    expect(find.text('插件热词Alpha 在线观看'), findsNothing);
   });
 
   testWidgets('手动输入后在途联想请求延迟返回，若已点击搜索则结果不会重新弹出浮层', (tester) async {

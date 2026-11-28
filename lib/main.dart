@@ -23,6 +23,7 @@ import 'core/device/device_profile.dart';
 import 'core/engine/python/python_runtime_loader.dart';
 import 'core/player/audio_service.dart';
 import 'core/player/dlna_dmr_service.dart';
+import 'core/player/floating_overlay_focus_bridge.dart';
 import 'core/player/video_pip_manager.dart';
 import 'presentation/theme/app_theme.dart';
 import 'presentation/theme/system_ui_style_helper.dart';
@@ -229,10 +230,9 @@ class DeepCloudMobileApp extends StatelessWidget {
         return AnnotatedRegion<SystemUiOverlayStyle>(
           value: overlay,
           child: DeviceSimulatorWrapper(
-            child: Stack(
-              fit: StackFit.expand,
-              children: [
-                child ?? const SizedBox.shrink(),
+            child: FloatingOverlayFocusHost(
+              navigatorChild: child ?? const SizedBox.shrink(),
+              overlays: [
                 GlobalVideoPipOverlay(navigatorKey: rootNavigatorKey),
                 GlobalFloatingAudioOverlay(navigatorKey: rootNavigatorKey),
               ],

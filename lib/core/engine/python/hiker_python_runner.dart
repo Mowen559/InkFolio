@@ -31,6 +31,24 @@ class HikerPythonRunner {
     }
   }
 
+  /// 优先按物理路径存在性解析 Python 脚本，避免提前无条件解码破坏含字面 `%` 的文件名
+  static String _resolveEffectivePyPath(String rawPyPath) {
+    final trimmed = rawPyPath.trim();
+    if (trimmed.isEmpty) return '';
+    final direct = EngineFileSystemBridge.resolveReadableHikerFile(trimmed);
+    if (direct != null && direct.existsSync()) return direct.path;
+
+    final decoded = _safeDecodeUri(trimmed);
+    if (decoded != trimmed) {
+      final resolvedDecoded = EngineFileSystemBridge.resolveReadableHikerFile(decoded);
+      if (resolvedDecoded != null && resolvedDecoded.existsSync()) {
+        return resolvedDecoded.path;
+      }
+      return direct?.path ?? resolvedDecoded?.path ?? decoded;
+    }
+    return direct?.path ?? trimmed;
+  }
+
   /// 同步调度接口（专供非 Isolate 环境或 QuickJS 阻塞式 Native 桥接）
   static dynamic dispatchSync(Map<String, dynamic> payload) {
     final action = payload['action']?.toString() ?? 'invoke';
@@ -38,15 +56,14 @@ class HikerPythonRunner {
       return {'code': '200', 'message': 'success'};
     }
     final method = payload['method']?.toString() ?? 'homeContent';
+    String? runnerError;
     try {
       if (!kIsWeb && (Platform.isWindows || Platform.isMacOS || Platform.isLinux)) {
         final runtimeDir = PythonRuntimeLoader.getCachedRuntimeDirectory();
         if (runtimeDir != null) {
           final entryPy = File(p.join(runtimeDir.path, 'pyspider_entry.py'));
           if (entryPy.existsSync()) {
-            final rawPath = _safeDecodeUri(payload['pyPath']?.toString() ?? '');
-            final resolvedFile = EngineFileSystemBridge.resolveReadableHikerFile(rawPath);
-            final effectivePath = resolvedFile?.path ?? rawPath;
+            final effectivePath = _resolveEffectivePyPath(payload['pyPath']?.toString() ?? '');
             final runPayload = Map<String, dynamic>.from(payload);
             runPayload['pyPath'] = effectivePath;
 
@@ -67,23 +84,29 @@ class HikerPythonRunner {
                       'PYTHONHOME': '',
                     },
                   );
+                  String? jsonText;
                   if (resFile.existsSync()) {
-                    final content = resFile.readAsStringSync().trim();
-                    final map = jsonDecode(content);
-                    if (map is Map && (map['code'] == '200' || map['code'] == 200)) {
-                      return map['data'];
+                    jsonText = resFile.readAsStringSync().trim();
+                  } else if (result.exitCode == 0) {
+                    jsonText = result.stdout.toString().trim();
+                  }
+                  if (jsonText != null && jsonText.isNotEmpty) {
+                    final map = jsonDecode(jsonText);
+                    if (map is Map) {
+                      if (map['code'] == '200' || map['code'] == 200) {
+                        return map['data'];
+                      }
+                      return TvBoxSpiderAdapter.createErrorFallback(
+                        method: method,
+                        errorMessage: map['message']?.toString() ?? 'Python 爬虫执行失败',
+                      );
                     }
                   }
-                  if (result.exitCode == 0) {
-                    final output = result.stdout.toString().trim();
-                    final map = jsonDecode(output);
-                    if (map is Map && (map['code'] == '200' || map['code'] == 200)) {
-                      return map['data'];
-                    }
-                  } else {
-                    debugPrint('[HikerPythonRunner] dispatchSync Process.runSync error: ${result.stderr}');
-                  }
-                } catch (_) {}
+                  runnerError = result.stderr.toString().trim();
+                  debugPrint('[HikerPythonRunner] dispatchSync Process.runSync error: $runnerError');
+                } catch (e) {
+                  runnerError = e.toString();
+                }
               }
             } finally {
               try { if (tempFile.existsSync()) tempFile.deleteSync(); } catch (_) {}
@@ -94,10 +117,13 @@ class HikerPythonRunner {
       }
     } catch (e) {
       debugPrint('[HikerPythonRunner] dispatchSync 异常: $e');
+      runnerError = e.toString();
     }
     return TvBoxSpiderAdapter.createErrorFallback(
       method: method,
-      errorMessage: '同步调度未命中就绪运行时',
+      errorMessage: (runnerError != null && runnerError.isNotEmpty)
+          ? runnerError
+          : '同步调度未命中就绪运行时',
     );
   }
 
@@ -175,10 +201,8 @@ class HikerPythonRunner {
       );
     }
 
-    // 转换虚拟路径为绝对路径
-    final rawPath = _safeDecodeUri(payload['pyPath']?.toString() ?? '');
-    final resolvedFile = EngineFileSystemBridge.resolveReadableHikerFile(rawPath);
-    final effectivePath = resolvedFile?.path ?? rawPath;
+    // 转换虚拟路径为绝对路径（优先保留物理存在的含 % 路径）
+    final effectivePath = _resolveEffectivePyPath(payload['pyPath']?.toString() ?? '');
     final runPayload = Map<String, dynamic>.from(payload);
     runPayload['pyPath'] = effectivePath;
 

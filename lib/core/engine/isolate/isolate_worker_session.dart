@@ -22,6 +22,10 @@ typedef WorkerSpawnContext = (
   String?,
 );
 
+bool _isReplySessionClosed(String replyPath) =>
+    !Directory(replyPath).existsSync() ||
+    File(path.join(replyPath, '__cancelled__')).existsSync();
+
 /// Worker Isolate 入口点：初始化 HikerJsEngine 并在独立 Isolate 中处理命令循环
 void runHikerWorkerSession(WorkerSpawnContext context) async {
   final (output, rule, assets, replyPath, vault, filesDirectory) = context;
@@ -33,12 +37,15 @@ void runHikerWorkerSession(WorkerSpawnContext context) async {
   var hostId = 0;
 
   Object? askHost(String operation, Object payload, Duration timeout) {
+    if (_isReplySessionClosed(replyPath)) {
+      throw StateError('HikerIsolateRunner session cancelled');
+    }
     final id = ++hostId;
     final file = File(path.join(replyPath, '$id.json'));
     output.send(('host', (id, operation, payload)));
     final watch = Stopwatch()..start();
     var waitStep = 0;
-    while (watch.elapsed < timeout && Directory(replyPath).existsSync()) {
+    while (watch.elapsed < timeout && !_isReplySessionClosed(replyPath)) {
       if (file.existsSync()) {
         try {
           final content = file.readAsStringSync().trim();
@@ -56,11 +63,11 @@ void runHikerWorkerSession(WorkerSpawnContext context) async {
           // 尚未完全写入完成，稍后重试
         }
       }
-      final delayMs = waitStep < 20 ? 1 : (waitStep < 40 ? 3 : 10);
+      final delayMs = waitStep == 0 ? 0 : (waitStep < 25 ? 1 : (waitStep < 50 ? 3 : 8));
       sleep(Duration(milliseconds: delayMs));
       waitStep++;
     }
-    if (!Directory(replyPath).existsSync()) {
+    if (_isReplySessionClosed(replyPath)) {
       throw StateError('HikerIsolateRunner session cancelled');
     }
     debugPrint(
@@ -70,6 +77,8 @@ void runHikerWorkerSession(WorkerSpawnContext context) async {
   }
 
   final lookedUpRules = <String, HikerRule?>{};
+  Set<String>? knownInstalledRuleTitles;
+  int? knownRuleEpoch;
   final engine = _buildWorkerEngine(
     output: output,
     rule: rule,
@@ -77,6 +86,7 @@ void runHikerWorkerSession(WorkerSpawnContext context) async {
     replyPath: replyPath,
     filesDirectory: filesDirectory,
     lookedUpRules: lookedUpRules,
+    getKnownRuleTitles: () => knownInstalledRuleTitles,
     askHost: askHost,
   );
 
@@ -104,6 +114,15 @@ void runHikerWorkerSession(WorkerSpawnContext context) async {
             final removedKeys = (args.length > 14 && args[14] is List)
                 ? (args[14] as List).map((e) => e.toString()).toList()
                 : const <String>[];
+            final prefetchUrl = (args.length > 15 && args[15] is bool) ? (args[15] as bool) : true;
+            knownInstalledRuleTitles = (args.length > 16 && args[16] is List)
+                ? (args[16] as List).map((e) => e.toString()).toSet()
+                : null;
+            final nextRuleEpoch = (args.length > 17 && args[17] is int) ? args[17] as int : null;
+            if (nextRuleEpoch != null && knownRuleEpoch != nextRuleEpoch) {
+              knownRuleEpoch = nextRuleEpoch;
+              lookedUpRules.clear();
+            }
             await engine.initSandbox(
               currentUrl: args.isNotEmpty && args[0] != null ? args[0].toString() : '',
               page: (args.length > 1 && args[1] is int) ? (args[1] as int) : 1,
@@ -123,13 +142,8 @@ void runHikerWorkerSession(WorkerSpawnContext context) async {
               initialRuleConfig: initialConfig,
               warmReuse: warmReuse,
               removedVarKeys: removedKeys,
+              prefetchUrl: prefetchUrl,
             );
-            if (initialConfig != null && initialConfig.isNotEmpty) {
-              engine.jsRuntime.evaluate('''
-                global.config = Object.assign({}, ${jsonEncode(initialConfig)}, global.config || {});
-                window.config = global.config;
-              ''');
-            }
           case 'home':
             result = await engine.executeHome();
           case 'code':
@@ -202,14 +216,17 @@ HikerJsEngine _buildWorkerEngine({
   required String replyPath,
   required String? filesDirectory,
   required Map<String, HikerRule?> lookedUpRules,
+  required Set<String>? Function() getKnownRuleTitles,
   required Object? Function(String operation, Object payload, Duration timeout) askHost,
 }) {
   return HikerJsEngine(
     rule: rule,
     assets: assets,
-    isCancelled: () => !Directory(replyPath).existsSync(),
+    isCancelled: () => _isReplySessionClosed(replyPath),
     ruleFilesDirectory: filesDirectory,
     findInstalledRule: (title) => lookedUpRules.putIfAbsent(title, () {
+      final known = getKnownRuleTitles();
+      if (known != null && !known.contains(title)) return null;
       final response = askHost('rule', title, const Duration(seconds: 5));
       return response is Map<String, dynamic> ? HikerRule.fromMap(response) : null;
     }),

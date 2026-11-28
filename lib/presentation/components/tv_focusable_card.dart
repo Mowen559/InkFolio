@@ -43,6 +43,27 @@ class TvFocusable extends StatefulWidget {
 }
 
 class _TvFocusableState extends State<TvFocusable> with SingleTickerProviderStateMixin {
+  static int _lastDirectionalKeyMs = 0;
+  static bool _keyMonitorInstalled = false;
+
+  static void _ensureDirectionalKeyMonitor() {
+    if (_keyMonitorInstalled) return;
+    _keyMonitorInstalled = true;
+    HardwareKeyboard.instance.addHandler((event) {
+      if (event is KeyDownEvent || event is KeyRepeatEvent) {
+        final k = event.logicalKey;
+        if (k == LogicalKeyboardKey.arrowUp ||
+            k == LogicalKeyboardKey.arrowDown ||
+            k == LogicalKeyboardKey.arrowLeft ||
+            k == LogicalKeyboardKey.arrowRight ||
+            k == LogicalKeyboardKey.tab) {
+          _lastDirectionalKeyMs = DateTime.now().millisecondsSinceEpoch;
+        }
+      }
+      return false;
+    });
+  }
+
   late FocusNode _effectiveFocusNode;
   bool _isFocused = false;
   late AnimationController _animationController;
@@ -51,6 +72,7 @@ class _TvFocusableState extends State<TvFocusable> with SingleTickerProviderStat
   @override
   void initState() {
     super.initState();
+    _ensureDirectionalKeyMonitor();
     _effectiveFocusNode = widget.focusNode ?? FocusNode();
     _effectiveFocusNode.addListener(_handleFocusChange);
 
@@ -77,17 +99,26 @@ class _TvFocusableState extends State<TvFocusable> with SingleTickerProviderStat
 
       if (focused) {
         _animationController.forward();
-        // TV 遥控器核心优化：焦点项平滑居中滚动至视口内，杜绝边缘截断与寻焦脱靶
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (mounted && _effectiveFocusNode.hasPrimaryFocus && Scrollable.maybeOf(context) != null) {
-            Scrollable.ensureVisible(
-              context,
-              alignment: 0.5,
-              duration: const Duration(milliseconds: 220),
-              curve: Curves.easeOutCubic,
-            );
-          }
-        });
+        // 仅在 TV 设备或真实方向键/Tab 寻焦触发时平滑跟焦，杜绝鼠标点击/触控/浮层恢复焦点导致页面整体上拉跳动
+        final isTvDevice = DeviceProfile.isTv(context);
+        final isRecentKeyNav = (DateTime.now().millisecondsSinceEpoch - _lastDirectionalKeyMs) <= 380;
+        final shouldEnsureVisible =
+            (isTvDevice && FocusManager.instance.highlightMode == FocusHighlightMode.traditional) || isRecentKeyNav;
+        if (shouldEnsureVisible) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted && _effectiveFocusNode.hasPrimaryFocus && Scrollable.maybeOf(context) != null) {
+              Scrollable.ensureVisible(
+                context,
+                alignment: isTvDevice ? 0.5 : 0.35,
+                alignmentPolicy: isTvDevice
+                    ? ScrollPositionAlignmentPolicy.explicit
+                    : ScrollPositionAlignmentPolicy.keepVisibleAtEnd,
+                duration: const Duration(milliseconds: 220),
+                curve: Curves.easeOutCubic,
+              );
+            }
+          });
+        }
       } else {
         _animationController.reverse();
       }

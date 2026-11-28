@@ -44,7 +44,7 @@ extension _PlayerControlsPart on _PlayerPageState {
           _showControls = false;
           _focusOnControls = false;
         });
-        if (_keyboardFocusNode.canRequestFocus) _keyboardFocusNode.requestFocus();
+        if (!widget.embeddedMode && _keyboardFocusNode.canRequestFocus) _keyboardFocusNode.requestFocus();
       }
     });
   }
@@ -65,7 +65,7 @@ extension _PlayerControlsPart on _PlayerPageState {
 
   void _unfocusControls() {
     _mutateState(() => _focusOnControls = false);
-    if (_keyboardFocusNode.canRequestFocus) _keyboardFocusNode.requestFocus();
+    if (!widget.embeddedMode && _keyboardFocusNode.canRequestFocus) _keyboardFocusNode.requestFocus();
     _startHideTimer();
   }
 
@@ -175,6 +175,13 @@ extension _PlayerControlsPart on _PlayerPageState {
   void _handleRootKeyEvent(KeyEvent event) {
     if (event is! KeyDownEvent) return;
     final key = event.logicalKey;
+
+    if (_showEpisodeDrawer) {
+      if (key == LogicalKeyboardKey.escape || key == LogicalKeyboardKey.goBack) {
+        _closeEpisodeDrawerAndRestoreFocus();
+      }
+      return;
+    }
 
     if (key == LogicalKeyboardKey.select ||
         key == LogicalKeyboardKey.enter ||
@@ -361,13 +368,26 @@ extension _PlayerControlsPart on _PlayerPageState {
     _startHideTimer();
   }
 
+  void _closeEpisodeDrawerAndRestoreFocus() {
+    if (!_showEpisodeDrawer) return;
+    _mutateState(() {
+      _showEpisodeDrawer = false;
+      _isBatchDownloadMode = false;
+    });
+    _startHideTimer();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      if (_showControls && _episodesFocusNode.canRequestFocus) {
+        _episodesFocusNode.requestFocus();
+      } else if (_keyboardFocusNode.canRequestFocus) {
+        _keyboardFocusNode.requestFocus();
+      }
+    });
+  }
+
   bool _handleBackAction() {
     if (_showEpisodeDrawer) {
-      _mutateState(() {
-        _showEpisodeDrawer = false;
-        _isBatchDownloadMode = false;
-      });
-      _startHideTimer();
+      _closeEpisodeDrawerAndRestoreFocus();
       return false;
     }
     if (widget.embeddedMode) {

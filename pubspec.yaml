@@ -57,6 +57,10 @@ dependencies:
   flutter_inappwebview: ^6.1.5
   fast_gbk: ^1.0.0
 
+  # 跨端扫码登录：二维码绘制与移动端相机扫一扫
+  qr_flutter: ^4.1.0
+  mobile_scanner: ^6.0.2
+
   # 系统软硬件设备信息与浏览器直链调用
   package_info_plus: ^9.0.1
   device_info_plus: ^11.3.0

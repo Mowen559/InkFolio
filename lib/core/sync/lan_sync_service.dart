@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/foundation.dart';
 import '../database/app_database.dart';
+import '../dsl/dsl_lan_preview_handler.dart';
 import 'sync_models.dart';
 
 /// 局域网在线节点描述
@@ -209,6 +210,7 @@ class LanSyncService extends ChangeNotifier {
 
     final path = request.uri.path;
     try {
+      if (await DslLanPreviewHandler.tryHandle(request, localDeviceName)) return;
       if (request.method == 'GET' && path == '/api/lan/ping') {
         await _writeJson(request, {
           'code': 200,

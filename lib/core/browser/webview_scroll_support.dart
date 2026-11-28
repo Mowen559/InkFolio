@@ -46,7 +46,7 @@ class WebviewScrollSupport {
   if (window.__dcTouchDragInstalled) return;
   window.__dcTouchDragInstalled = true;
 
-  var EXCLUDE_SEL = 'input:not([type="checkbox"]):not([type="radio"]):not([type="button"]):not([type="submit"]):not([type="reset"]), textarea, select, option, [contenteditable="true"], [contenteditable=""], [data-no-drag-scroll], [draggable="true"]';
+  var EXCLUDE_SEL = 'input:not([type="checkbox"]):not([type="radio"]):not([type="button"]):not([type="submit"]):not([type="reset"]), textarea, select, option, video, audio, canvas, button, [role="slider"], [class*="player"], [id*="player"], .dplayer, .art-video-player, [contenteditable="true"], [contenteditable=""], [data-no-drag-scroll], [draggable="true"]';
   var DRAG_CLASS = '__dc_dragging_scroll';
   var SLOP_PX = 6;
   var state = {

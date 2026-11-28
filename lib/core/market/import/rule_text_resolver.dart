@@ -1,7 +1,9 @@
 import 'dart:convert';
 import 'package:flutter/foundation.dart';
+import '../../../domain/dsl/deep_page_models.dart';
 import '../../../domain/models/rule.dart';
 import '../../network/http_client.dart';
+import '../cloud_share_drive_service.dart';
 import '../rule_command_splitter.dart';
 import 'rule_command_classifier.dart';
 
@@ -101,6 +103,24 @@ class RuleTextResolver {
   }) async {
     if (depth > 6) {
       throw Exception('口令递归解包层级超过限制');
+    }
+
+    if (current.startsWith('dcapp1:') || current.startsWith('dcapp1j:')) {
+      final map = DeepAppPackage.decodeShareCommandMap(current);
+      final batch = RuleCommandSplitter.tryParseJsonPayload(jsonEncode(map));
+      if (batch != null && batch.rules.isNotEmpty) return batch.rules;
+    }
+
+    final cloudShare = CloudShareDriveService.parseShareUri(current);
+    if (cloudShare != null) {
+      final pulled = await CloudShareDriveService.instance.pullPublicFile(
+        cloudShare.code,
+        password: cloudShare.password,
+      );
+      if (pulled.fileType == 'NATIVE_RULE' && (pulled.contentText ?? '').trim().isNotEmpty) {
+        return await resolveRulesFromText(pulled.contentText!, depth: depth + 1);
+      }
+      throw Exception('该分享码对应全量规则备份，请在主导入弹窗中直接触发恢复');
     }
 
     final parsedJson = RuleCommandSplitter.tryParseJsonPayload(current);

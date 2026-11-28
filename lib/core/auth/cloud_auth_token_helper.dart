@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
+import '../device/device_profile.dart';
 import 'device_hardware_id.dart';
 import 'device_proof_signer.dart';
 
@@ -9,25 +10,47 @@ import 'device_proof_signer.dart';
 class CloudAuthTokenHelper {
   CloudAuthTokenHelper._();
 
-  static String resolveClientHeader() {
+  static String resolveClientHeader({bool? isTv}) {
+    final tvMode = isTv ?? (DeviceProfile.overrideMode == FormFactorOverride.tv);
+    if (tvMode) return 'native-tv';
     final isDesktop = !kIsWeb && (Platform.isWindows || Platform.isMacOS || Platform.isLinux);
     return isDesktop ? 'flutter-desktop' : 'native-phone';
   }
 
-  static Future<({String clientHeader, Map<String, dynamic> device})> resolveDeviceContext() async {
+  static Future<({String clientHeader, Map<String, dynamic> device})> resolveDeviceContext({
+    bool? isTv,
+  }) async {
+    final tvMode = isTv ?? (DeviceProfile.overrideMode == FormFactorOverride.tv);
     final deviceId = await DeviceHardwareIdResolver.resolvePersistentHardwareId();
     final publicKeyBase64 = await DeviceProofSigner.instance.getPublicKeyBase64();
     final isDesktop = !kIsWeb && (Platform.isWindows || Platform.isMacOS || Platform.isLinux);
     final osLabel = Platform.isMacOS ? 'macOS' : (Platform.isLinux ? 'Linux' : 'Windows');
     return (
-      clientHeader: resolveClientHeader(),
+      clientHeader: resolveClientHeader(isTv: tvMode),
       device: {
-        'type': isDesktop ? 'FLUTTER_PC' : 'PHONE',
+        'type': tvMode ? 'TV' : (isDesktop ? 'FLUTTER_PC' : 'PHONE'),
         'fingerprint': deviceId,
         'publicKey': publicKeyBase64,
-        'name': isDesktop ? 'DeepCloud Flutter ($osLabel)' : 'DeepCloud Flutter Mobile',
+        'name': tvMode ? 'DeepCloud TV' : (isDesktop ? 'DeepCloud Flutter ($osLabel)' : 'DeepCloud Flutter Mobile'),
       },
     );
+  }
+
+  /// 从 Access JWT 中提取用户 ID 与用户名声明
+  static ({String? userId, String? username}) extractJwtIdentity(String token) {
+    final parts = token.split('.');
+    if (parts.length < 2) return (userId: null, username: null);
+    try {
+      final normalized = base64Url.normalize(parts[1]);
+      final payload = jsonDecode(utf8.decode(base64Url.decode(normalized)));
+      if (payload is! Map) return (userId: null, username: null);
+      return (
+        userId: payload['sub']?.toString(),
+        username: payload['userName']?.toString() ?? payload['username']?.toString(),
+      );
+    } catch (_) {
+      return (userId: null, username: null);
+    }
   }
 
   static Future<({bool enabled, String? captchaId, Uint8List? imageBytes})> fetchCaptchaRaw({

@@ -1,8 +1,11 @@
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_js/flutter_js.dart';
 import 'package:deepcloud_mobile/core/engine/sandbox/hiker_dsl_builder.dart';
 import 'package:deepcloud_mobile/core/engine/bridge/js_code_sanitizer.dart';
 import 'package:deepcloud_mobile/core/router/action_dialog_helper.dart';
+import 'package:deepcloud_mobile/core/router/action_navigation_parser.dart';
+import 'package:deepcloud_mobile/core/router/hiker_action_parser.dart';
 import 'package:deepcloud_mobile/core/player/models/audio_metadata_cleaner.dart';
 
 void main() {
@@ -109,6 +112,88 @@ void main() {
       expect(res.isError, isFalse);
       expect(res.stringResult, equals('【蓝光】 1080P;【高清】 480P;【标清】 360P'));
       jsRuntime.dispose();
+    });
+
+    test('7. confirm:// 与 toast:// / copy:// 对 percent 编码中文、标点及混杂字面 % 安全解码', () {
+      const encodedConfirm =
+          'confirm://%E5%85%A8%E9%87%8F%E5%AF%BC%E5%85%A5%E4%BC%9A%E8%A6%86%E7%9B%96%E5%90%8C%E5%90%8D%E7%9A%84%E5%B7%B2%E5%AD%98%E5%9C%A8%E6%BA%90%EF%BC%8C%E7%A1%AE%E8%AE%A4%E7%BB%A7%E7%BB%AD%EF%BC%9F';
+      expect(
+        ActionDialogHelper.extractInteractionPrompt(encodedConfirm, defaultPrompt: '是否确认执行该操作？'),
+        equals('全量导入会覆盖同名的已存在源，确认继续？'),
+      );
+
+      // confirm:// 内含字面 %、逗号与问号时不应误按 select:// 或 ? 参数截断
+      expect(
+        ActionDialogHelper.extractInteractionPrompt(
+          'confirm://%E5%AF%BC%E5%85%A5100%%E6%88%90%E5%8A%9F,%E7%A1%AE%E8%AE%A4%E5%90%97?',
+          defaultPrompt: '是否确认执行该操作？',
+        ),
+        equals('导入100%成功,确认吗?'),
+      );
+
+      // 纯选项 select://opt1,opt2 仍保留返回默认标题
+      expect(
+        ActionDialogHelper.extractInteractionPrompt('select://opt1,opt2', defaultPrompt: '请选择'),
+        equals('请选择'),
+      );
+
+      // $().confirm(...) 产生的 URL 经 parseScriptAction -> extractInteractionPrompt 端到端解码可读
+      final jsRuntime = getJavascriptRuntime();
+      jsRuntime.evaluate(HikerDslBuilder.getJsDslShim());
+      final evalRes = jsRuntime.evaluate(r'''
+        $("confirm", "全量导入会覆盖，确认继续？").confirm(function() { return "toast://ok"; }).toString();
+      ''');
+      expect(evalRes.isError, isFalse);
+      final parsedAction = HikerActionParser.parseScriptAction(evalRes.stringResult);
+      expect(parsedAction, isNotNull);
+      expect(
+        ActionDialogHelper.extractInteractionPrompt(parsedAction!.baseUrl, defaultPrompt: 'fallback'),
+        equals('全量导入会覆盖，确认继续？'),
+      );
+      jsRuntime.dispose();
+
+      // toast:// 与 copy:// 安全解码（含混杂字面 %）
+      expect(
+        ActionNavigationParser.parseNavigation('toast://%E5%AF%BC%E5%85%A5100%%E5%AE%8C%E6%88%90').url,
+        equals('导入100%完成'),
+      );
+      expect(
+        ActionDialogHelper.safeDecodeUriComponent('%E5%A4%8D%E5%88%B6100%'),
+        equals('复制100%'),
+      );
+    });
+
+    testWidgets('8. showConfirmDialog 展示解码后的 confirm:// 中文提示而非 %E5%... 编码文本', (tester) async {
+      const encodedConfirm =
+          'confirm://%E5%85%A8%E9%87%8F%E5%AF%BC%E5%85%A5%E4%BC%9A%E8%A6%86%E7%9B%96%E5%90%8C%E5%90%8D%E7%9A%84%E5%B7%B2%E5%AD%98%E5%9C%A8%E6%BA%90%EF%BC%8C%E7%A1%AE%E8%AE%A4%E7%BB%A7%E7%BB%AD%EF%BC%9F';
+      final prompt = ActionDialogHelper.extractInteractionPrompt(encodedConfirm, defaultPrompt: '是否确认执行该操作？');
+      bool? confirmed;
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Builder(
+              builder: (ctx) => TextButton(
+                onPressed: () async {
+                  confirmed = await ActionDialogHelper.showConfirmDialog(ctx, message: prompt);
+                },
+                child: const Text('trigger'),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      await tester.tap(find.text('trigger'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('提示'), findsOneWidget);
+      expect(find.text('全量导入会覆盖同名的已存在源，确认继续？'), findsOneWidget);
+      expect(find.textContaining('%E5%'), findsNothing);
+
+      await tester.tap(find.text('确定'));
+      await tester.pumpAndSettle();
+      expect(confirmed, isTrue);
     });
   });
 }

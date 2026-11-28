@@ -26,18 +26,28 @@ class HikerRichText extends StatelessWidget {
     this.onLinkTap,
   });
 
+  static final RegExp _emptyQuotesReg = RegExp(r'''(?:[\u2018\u2019'`][\s\u00A0\u3000]*[\u2018\u2019'`]|[\u201C\u201D"][\s\u00A0\u3000]*[\u201C\u201D"]|[“”‘’"']{2,})''');
+  static final RegExp _leadingEdgeQuotesReg = RegExp(r'''^[“”‘’"'\s\u3000\uFEFF\u200B\\]+''');
+  static final RegExp _trailingEdgeQuotesReg = RegExp(r'''[“”‘’"'\s\u3000\uFEFF\u200B\\]+$''');
+  static final RegExp _hasHtmlTagReg = RegExp(r'<[a-zA-Z0-9]+[^>]*>');
+  static final RegExp _tagSplitReg = RegExp(r'''(<(?:[^>"']|"[^"]*"|'[^']*')+>)''');
+  static final RegExp _htmlNumericEntityReg = RegExp(r'&#(\d+);');
+  static final RegExp _brTagReg = RegExp(r'<br\s*/?>', caseSensitive: false);
+  static final RegExp _anyHtmlTagReg = RegExp(r'<[^>]*>');
+  static final RegExp _multiSpaceReg = RegExp(r'[ \t]{2,}');
+  static final RegExp _smartQuoteHighlightReg = RegExp(r'[“\u201c][^”\u201d]+[”\u201d]');
+  static final RegExp _fontColorAttrReg = RegExp(r'<font[^>]*color=[\"\x27]?([^\"\\x27>]+)[\"\x27]?', caseSensitive: false);
+  static final RegExp _spanTagRegex = RegExp(r'''<(/)?([a-zA-Z0-9]+)((?:[^>"']|"[^"]*"|'[^']*')*)>''', caseSensitive: false);
+  static final RegExp _hrefAttrReg = RegExp(r'''href\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))''', caseSensitive: false);
+  static final RegExp _colorAttrReg = RegExp(r'color\s*=\s*["\x27]?([^"\x27\s>]+)["\x27]?', caseSensitive: false);
+  static final RegExp _styleColorAttrReg = RegExp(r'color\s*:\s*([^;"\x27\s>]+)', caseSensitive: false);
+  static final RegExp _bgAttrReg = RegExp(r'background(?:-color)?\s*=\s*["\x27]?([^"\x27\s>]+)["\x27]?', caseSensitive: false);
+  static final RegExp _styleBgAttrReg = RegExp(r'background(?:-color)?\s*:\s*([^;"\x27\s>]+)', caseSensitive: false);
+
   /// 安全清洗文本片段中残存的无语义空引号对与乱象字符（对齐 PC 端 hiker-media-title.ts）
   static String cleanEmptyQuotesPart(String t) {
     if (t.isEmpty) return t;
-    var res = t.replaceAll(
-      RegExp(
-        r'''(?:[\u2018\u2019'`][\s\u00A0\u3000]*[\u2018\u2019'`]|[\u201C\u201D"][\s\u00A0\u3000]*[\u201C\u201D"]|[“”‘’"']{2,})''',
-      ),
-      '',
-    );
-    res = res.replaceAll(RegExp(r'''^[“”‘’"'\s\u3000\uFEFF\u200B\\]+'''), '');
-    res = res.replaceAll(RegExp(r'''[“”‘’"'\s\u3000\uFEFF\u200B\\]+$'''), '');
-    return res;
+    return t.replaceAll(_emptyQuotesReg, '').replaceAll(_leadingEdgeQuotesReg, '').replaceAll(_trailingEdgeQuotesReg, '');
   }
 
   /// 剥离文本与 HTML 内部文本片段中残存的无语义引号（含““””、””、""""、''），完美保护 HTML 标签结构
@@ -45,24 +55,19 @@ class HikerRichText extends StatelessWidget {
     if (s.isEmpty) return s;
     var value = s.trim();
 
-    // 检查是否包含 HTML 标签
-    final hasHtmlTag = RegExp(r'<[a-zA-Z0-9]+[^>]*>').hasMatch(value);
-    if (hasHtmlTag) {
-      final tagSplitRegex = RegExp(r'''(<(?:[^>"']|"[^"]*"|'[^']*')+>)''');
-      final matches = tagSplitRegex.allMatches(value);
+    if (_hasHtmlTagReg.hasMatch(value)) {
+      final matches = _tagSplitReg.allMatches(value);
       final List<String> resultTokens = [];
       int cursor = 0;
       for (final m in matches) {
         if (m.start > cursor) {
-          final plain = value.substring(cursor, m.start);
-          resultTokens.add(cleanEmptyQuotesPart(plain.replaceAll('&nbsp;', ' ')));
+          resultTokens.add(cleanEmptyQuotesPart(value.substring(cursor, m.start).replaceAll('&nbsp;', ' ')));
         }
         resultTokens.add(m.group(0)!);
         cursor = m.end;
       }
       if (cursor < value.length) {
-        final plain = value.substring(cursor);
-        resultTokens.add(cleanEmptyQuotesPart(plain.replaceAll('&nbsp;', ' ')));
+        resultTokens.add(cleanEmptyQuotesPart(value.substring(cursor).replaceAll('&nbsp;', ' ')));
       }
       return resultTokens.join('').trim();
     }
@@ -70,22 +75,47 @@ class HikerRichText extends StatelessWidget {
     return cleanEmptyQuotesPart(value).trim();
   }
 
-  /// 提取纯净文本 (剥离所有引号与 HTML 标签)
+  /// 迭代解码 HTML 字符实体（兼容源站双重转义 `&amp;nbsp;` -> `&nbsp;` -> 空格）
+  static String decodeHtmlEntities(String rawText) {
+    if (rawText.isEmpty || !rawText.contains('&')) return rawText;
+    var clean = rawText;
+    for (var pass = 0; pass < 2 && clean.contains('&'); pass++) {
+      clean = clean
+          .replaceAll('&amp;', '&')
+          .replaceAll('&nbsp;', ' ')
+          .replaceAll('&lt;', '<')
+          .replaceAll('&gt;', '>')
+          .replaceAll('&quot;', '"')
+          .replaceAll('&#39;', "'")
+          .replaceAll('&apos;', "'")
+          .replaceAll('&ldquo;', '“')
+          .replaceAll('&rdquo;', '”')
+          .replaceAll('&lsquo;', '‘')
+          .replaceAll('&rsquo;', '’')
+          .replaceAll('&hellip;', '…')
+          .replaceAll('&mdash;', '—')
+          .replaceAll('&ndash;', '–');
+      clean = clean.replaceAllMapped(_htmlNumericEntityReg, (m) {
+        final code = int.tryParse(m.group(1) ?? '');
+        if (code == null || code <= 0) return m.group(0)!;
+        return code == 160 ? ' ' : String.fromCharCode(code);
+      });
+    }
+    return clean;
+  }
+
+  /// 提取纯净文本 (剥离所有引号与 HTML 标签并还原字符实体)
   static String getPlainText(String rawText) {
-    var clean = stripQuotes(rawText);
-    clean = clean.replaceAll(RegExp(r'<br\s*/?>', caseSensitive: false), '\n');
-    clean = clean.replaceAll(RegExp(r'<[^>]*>'), '');
-    clean = clean.replaceAll('&nbsp;', ' ');
-    clean = clean.replaceAll('&amp;', '&');
-    clean = clean.replaceAll('&lt;', '<');
-    clean = clean.replaceAll('&gt;', '>');
-    return clean.trim();
+    var clean = stripQuotes(rawText)
+        .replaceAll(_brTagReg, '\n')
+        .replaceAll(_anyHtmlTagReg, '');
+    clean = decodeHtmlEntities(clean);
+    return clean.replaceAll(_multiSpaceReg, ' ').trim();
   }
 
   /// 判定是否包含海阔高亮/选中标记
   static bool isHighlighted(String rawText) {
     if (rawText.isEmpty) return false;
-    // 排除单纯空双引号或空强调占位 (如 ““”” 或 """" )
     final strippedQuotes = rawText
         .replaceAll('““””', '')
         .replaceAll('""""', '')
@@ -93,14 +123,9 @@ class HikerRichText extends StatelessWidget {
         .replaceAll('""', '')
         .trim();
     if (strippedQuotes.isEmpty) return false;
+    if (_smartQuoteHighlightReg.hasMatch(strippedQuotes)) return true;
 
-    // 单个海阔强调引号：如 “高亮内容”
-    if (RegExp(r'[“\u201c][^”\u201d]+[”\u201d]').hasMatch(strippedQuotes)) {
-      return true;
-    }
-
-    // 彩色字体标签：若包含非白非灰的醒目色彩声明，视为高亮
-    final fontMatch = RegExp(r'<font[^>]*color=[\"\x27]?([^\"\\x27>]+)[\"\x27]?', caseSensitive: false).firstMatch(strippedQuotes);
+    final fontMatch = _fontColorAttrReg.firstMatch(strippedQuotes);
     if (fontMatch != null) {
       final colorStr = fontMatch.group(1)?.toLowerCase().trim();
       if (colorStr != null &&
@@ -115,12 +140,7 @@ class HikerRichText extends StatelessWidget {
       }
     }
 
-    // 显式勾选符号
-    if (strippedQuotes.contains('✓') || strippedQuotes.contains('✔')) {
-      return true;
-    }
-
-    return false;
+    return strippedQuotes.contains('✓') || strippedQuotes.contains('✔');
   }
 
   /// 将带 HTML 标签的海阔文本解析为 List<InlineSpan>
@@ -138,10 +158,7 @@ class HikerRichText extends StatelessWidget {
     }
 
     final List<InlineSpan> spans = [];
-    final tagRegex = RegExp(
-      r'''<(/)?([a-zA-Z0-9]+)((?:[^>"']|"[^"]*"|'[^']*')*)>''',
-      caseSensitive: false,
-    );
+    final tagRegex = _spanTagRegex;
     int lastIndex = 0;
 
     bool isBold = false;
@@ -260,10 +277,7 @@ class HikerRichText extends StatelessWidget {
         if (isClosing) {
           currentHref = null;
         } else {
-          final hrefMatch = RegExp(
-            r'''href\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))''',
-            caseSensitive: false,
-          ).firstMatch(rawAttrs);
+          final hrefMatch = _hrefAttrReg.firstMatch(rawAttrs);
           if (hrefMatch != null) {
             final rawHref = hrefMatch.group(1) ?? hrefMatch.group(2) ?? hrefMatch.group(3) ?? '';
             currentHref = rawHref
@@ -280,40 +294,20 @@ class HikerRichText extends StatelessWidget {
           activeColor = null;
           activeBackgroundColor = null;
         } else {
-          // 1. 文字颜色
-          final colorMatch = RegExp(
-            r'color\s*=\s*["\x27]?([^"\x27\s>]+)["\x27]?',
-            caseSensitive: false,
-          ).firstMatch(rawAttrs);
-
+          final colorMatch = _colorAttrReg.firstMatch(rawAttrs);
           if (colorMatch != null) {
             activeColor = parseColor(colorMatch.group(1));
           } else {
-            final styleColorMatch = RegExp(
-              r'color\s*:\s*([^;"\x27\s>]+)',
-              caseSensitive: false,
-            ).firstMatch(rawAttrs);
-            if (styleColorMatch != null) {
-              activeColor = parseColor(styleColorMatch.group(1));
-            }
+            final styleColorMatch = _styleColorAttrReg.firstMatch(rawAttrs);
+            if (styleColorMatch != null) activeColor = parseColor(styleColorMatch.group(1));
           }
 
-          // 2. 背景胶囊颜色
-          final bgMatch = RegExp(
-            r'background(?:-color)?\s*=\s*["\x27]?([^"\x27\s>]+)["\x27]?',
-            caseSensitive: false,
-          ).firstMatch(rawAttrs);
-
+          final bgMatch = _bgAttrReg.firstMatch(rawAttrs);
           if (bgMatch != null) {
             activeBackgroundColor = parseColor(bgMatch.group(1));
           } else {
-            final styleBgMatch = RegExp(
-              r'background(?:-color)?\s*:\s*([^;"\x27\s>]+)',
-              caseSensitive: false,
-            ).firstMatch(rawAttrs);
-            if (styleBgMatch != null) {
-              activeBackgroundColor = parseColor(styleBgMatch.group(1));
-            }
+            final styleBgMatch = _styleBgAttrReg.firstMatch(rawAttrs);
+            if (styleBgMatch != null) activeBackgroundColor = parseColor(styleBgMatch.group(1));
           }
         }
       }

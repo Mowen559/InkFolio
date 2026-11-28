@@ -137,7 +137,15 @@ class MediaWebviewTile {
         }
       }
 
-      // 2.2 显式全屏/弹性关键字
+      // 2.2 优先提取 desc 中的显式像素高度 (如 float&&255, list&&240, 500, 40px)，防止 float&&255 被误判为全屏并在起播后坍塌上拉
+      for (final part in parts) {
+        final parsed = double.tryParse(part.trim().toLowerCase().replaceAll('px', '').replaceAll('dp', ''));
+        if (parsed != null && parsed >= 10 && parsed <= 1600) {
+          return parsed;
+        }
+      }
+
+      // 2.3 未携带显式数值的全屏/弹性关键字
       for (final part in parts) {
         final p = part.trim().toLowerCase();
         if (p == '100%' || p == 'float' || p == 'full' || p == 'flex' || p == '-1' || p == 'fill') {
@@ -147,14 +155,6 @@ class MediaWebviewTile {
               ? math.min(680.0, screenHeight - 60.0)
               : math.min(500.0, screenHeight - 40.0);
           return math.max(computed, minBound);
-        }
-      }
-
-      // 2.3 desc 中的纯数字高度 (如 500, 40, 40px)
-      for (final part in parts) {
-        final parsed = double.tryParse(part.trim().toLowerCase().replaceAll('px', '').replaceAll('dp', ''));
-        if (parsed != null && parsed >= 10 && parsed <= 1600) {
-          return parsed;
         }
       }
     }

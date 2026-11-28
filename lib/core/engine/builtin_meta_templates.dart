@@ -27,9 +27,9 @@ class BuiltinMetaTemplateRegistry {
     final targetAsset = assetPath ?? 'assets/rules/moban_q.json';
     String? content = assetContent;
 
-    // 1. 优先尝试从 Flutter rootBundle 加载
+    // 1. 优先尝试从 Flutter rootBundle 加载（关闭 stringCache 避免缺失资源污染跨 Zone 测试上下文）
     try {
-      content ??= await rootBundle.loadString(targetAsset);
+      content ??= await rootBundle.loadString(targetAsset, cache: false);
     } catch (_) {
       // 2. 环境回落：在单元测试或纯命令行环境中通过本地文件系统加载
       try {

@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 /// 沙箱本地路径安全解析器
@@ -102,7 +103,111 @@ class FilesystemPathResolver {
     return out;
   }
 
-  /// 安全清洗路径：仅在 `file://` URI 或原路径不存在且合法 `%XX` 解码路径存在时才解码
+  /// 逐段解码合法的 UTF-8 `%XX` 序列，保留孤立字面 `%`（如 `100%test`）不抛异常
+  static String decodeValidUtf8PercentRuns(String raw) {
+    if (!raw.contains('%')) return raw;
+    return raw.replaceAllMapped(RegExp(r'(?:%[0-9A-Fa-f]{2})+'), (m) {
+      final token = m.group(0)!;
+      try {
+        final bytes = <int>[];
+        for (int i = 0; i < token.length; i += 3) {
+          bytes.add(int.parse(token.substring(i + 1, i + 3), radix: 16));
+        }
+        return utf8.decode(bytes);
+      } catch (_) {
+        return token;
+      }
+    });
+  }
+
+  static int _existingAncestorDepth(String path) {
+    final norm = path.replaceAll('\\', '/').replaceFirst(RegExp(r'/+$'), '');
+    final segments = norm.split('/').where((s) => s.isNotEmpty).toList();
+    if (segments.isEmpty) return 0;
+    final hasLeadingSlash = norm.startsWith('/');
+    final StringBuffer buf = StringBuffer();
+    int existingDepth = 0;
+    for (int i = 0; i < segments.length; i++) {
+      if (i == 0 && hasLeadingSlash) {
+        buf.write('/${segments[0]}');
+      } else if (i == 0) {
+        buf.write(segments[0]);
+      } else {
+        buf.write('/${segments[i]}');
+      }
+      final prefix = (i == 0 && RegExp(r'^[a-zA-Z]:$').hasMatch(buf.toString()))
+          ? '${buf.toString()}/'
+          : buf.toString();
+      if (_existsSync(prefix)) existingDepth = i + 1;
+    }
+    return existingDepth;
+  }
+
+  static String _resolvePercentEncodedNonUri(String directMapped, String rawClean) {
+    final fullDecoded = mapDesktopVirtualStoragePath(
+      _normalizePlatformDrive(decodeValidUtf8PercentRuns(rawClean)),
+    );
+    if (_existsSync(fullDecoded)) return fullDecoded;
+
+    final norm = directMapped.replaceAll('\\', '/');
+    String root = '';
+    String rest = norm;
+    final winMatch = RegExp(r'^[a-zA-Z]:/').firstMatch(norm);
+    if (winMatch != null) {
+      root = norm.substring(0, 3);
+      rest = norm.substring(3);
+    } else if (norm.startsWith('/')) {
+      root = '/';
+      rest = norm.substring(1);
+    }
+
+    final parts = rest.split('/').where((s) => s.isNotEmpty).toList();
+    if (parts.isEmpty) return directMapped;
+
+    var acc = root;
+    var decodedAncestor = false;
+    final outParts = <String>[];
+    for (final seg in parts) {
+      final sep = (acc.isEmpty || acc.endsWith('/')) ? '' : '/';
+      final candRaw = '$acc$sep$seg';
+      if (_existsSync(candRaw)) {
+        acc = candRaw;
+        outParts.add(seg);
+        continue;
+      }
+      if (RegExp(r'%[0-9A-Fa-f]{2}').hasMatch(seg)) {
+        final decSeg = decodeValidUtf8PercentRuns(seg);
+        if (decSeg != seg) {
+          final candDec = '$acc$sep$decSeg';
+          if (_existsSync(candDec)) {
+            acc = candDec;
+            outParts.add(decSeg);
+            decodedAncestor = true;
+            continue;
+          }
+          if (decodedAncestor) {
+            acc = candDec;
+            outParts.add(decSeg);
+            continue;
+          }
+        }
+      }
+      acc = candRaw;
+      outParts.add(seg);
+    }
+
+    if (decodedAncestor) {
+      final rebuilt = '$root${outParts.join('/')}';
+      return Platform.isWindows ? rebuilt.replaceAll('/', Platform.pathSeparator) : rebuilt;
+    }
+    if (fullDecoded != directMapped &&
+        _existingAncestorDepth(fullDecoded) > _existingAncestorDepth(directMapped)) {
+      return fullDecoded;
+    }
+    return directMapped;
+  }
+
+  /// 安全清洗路径：仅在 `file://` URI 或对应已存在/解码祖先存在的合法 `%XX` 编码路径时才解码
   static String sanitizeInputPath(String rawPath) {
     var rel = stripSurroundingQuotes(rawPath);
     if (rel.isEmpty) return '';
@@ -116,17 +221,10 @@ class FilesystemPathResolver {
       if (_existsSync(directMapped) || !RegExp(r'%[0-9A-Fa-f]{2}').hasMatch(rel)) {
         return directMapped;
       }
-      try {
-        final decoded = Uri.decodeFull(rel);
-        final decodedMapped = mapDesktopVirtualStoragePath(_normalizePlatformDrive(decoded));
-        if (_existsSync(decodedMapped)) return decodedMapped;
-      } catch (_) {}
-      return directMapped;
+      return _resolvePercentEncodedNonUri(directMapped, rel);
     }
 
-    try {
-      rel = Uri.decodeFull(rel);
-    } catch (_) {}
+    rel = decodeValidUtf8PercentRuns(rel);
     return mapDesktopVirtualStoragePath(_normalizePlatformDrive(rel));
   }
 

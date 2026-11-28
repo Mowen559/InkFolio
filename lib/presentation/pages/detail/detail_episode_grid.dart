@@ -71,7 +71,7 @@ class DetailEpisodeGrid extends StatelessWidget {
               itemBuilder: (ctx, idx) {
                 final ep = displayedEpisodes[idx];
                 final realIndex = isEpisodesReversed ? (episodes.length - 1 - idx) : idx;
-                return _buildEpisodeTile(theme, ep, realIndex);
+                return _buildEpisodeTile(theme, ep, realIndex, isTv: isTv);
               },
             ),
             const Divider(height: 36),
@@ -82,9 +82,10 @@ class DetailEpisodeGrid extends StatelessWidget {
   }
 
   Widget _buildAggregationPill(ThemeData theme, bool aggEnabled) {
-    return InkWell(
+    return TvFocusable(
       onTap: onToggleMultiLineAggregation,
       borderRadius: BorderRadius.circular(8),
+      scaleMultiplier: 1.04,
       child: Container(
         constraints: const BoxConstraints(minHeight: 30),
         padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
@@ -119,6 +120,25 @@ class DetailEpisodeGrid extends StatelessWidget {
                 color: aggEnabled ? theme.colorScheme.primary : theme.colorScheme.onSurfaceVariant,
               ),
             ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildHeaderAction(ThemeData theme, IconData icon, String label, VoidCallback onTap) {
+    return TvFocusable(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(8),
+      scaleMultiplier: 1.05,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, size: 16, color: theme.colorScheme.primary),
+            const SizedBox(width: 4),
+            Text(label, style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w500, color: theme.colorScheme.primary)),
           ],
         ),
       ),
@@ -166,27 +186,8 @@ class DetailEpisodeGrid extends StatelessWidget {
                 ],
               ),
             ),
-            TextButton.icon(
-              style: TextButton.styleFrom(
-                visualDensity: VisualDensity.compact,
-                padding: const EdgeInsets.symmetric(horizontal: 8),
-              ),
-              icon: Icon(
-                isEpisodesReversed ? Icons.arrow_upward_rounded : Icons.arrow_downward_rounded,
-                size: 16,
-              ),
-              label: Text(isEpisodesReversed ? '倒序' : '正序', style: const TextStyle(fontSize: 12.5)),
-              onPressed: onToggleReversed,
-            ),
-            TextButton.icon(
-              style: TextButton.styleFrom(
-                visualDensity: VisualDensity.compact,
-                padding: const EdgeInsets.symmetric(horizontal: 8),
-              ),
-              icon: const Icon(Icons.download_rounded, size: 17),
-              label: const Text('缓存', style: TextStyle(fontSize: 12.5)),
-              onPressed: onOpenBatchDownload,
-            ),
+            _buildHeaderAction(theme, isEpisodesReversed ? Icons.arrow_upward_rounded : Icons.arrow_downward_rounded, isEpisodesReversed ? '倒序' : '正序', onToggleReversed),
+            _buildHeaderAction(theme, Icons.download_rounded, '缓存', onOpenBatchDownload),
           ],
         );
 
@@ -203,18 +204,20 @@ class DetailEpisodeGrid extends StatelessWidget {
     );
   }
 
-  Widget _buildEpisodeTile(ThemeData theme, Map<String, String> ep, int realIndex) {
+  Widget _buildEpisodeTile(ThemeData theme, Map<String, String> ep, int realIndex, {bool isTv = false}) {
     final epTitle = ep['title'] ?? '${realIndex + 1}';
     final cleanTitle = HikerRichText.getPlainText(epTitle);
     final isPlaying = playingEpisodeIndex == realIndex;
     final isHighlighted = HikerRichText.isHighlighted(epTitle) || isPlaying;
     final isOpening = isOpeningMedia && openingEpisodeIndex == realIndex;
+    final shouldAutoFocus = isTv && (playingEpisodeIndex != null ? isPlaying : realIndex == 0);
 
     return Semantics(
       label: '播放$cleanTitle',
       button: true,
       child: TvFocusable(
         key: ValueKey('hiker-detail-episode-$realIndex'),
+        autoFocus: shouldAutoFocus,
         onTap: isOpeningMedia ? null : () => onSelectEpisode(ep, realIndex),
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 180),

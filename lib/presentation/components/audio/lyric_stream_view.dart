@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
+import '../../../core/device/device_profile.dart';
 import '../../../core/player/models/lyric_line.dart';
+import '../tv_focusable_card.dart';
 
 /// 沉浸式平滑滚动高亮歌词流组件 (LyricStreamView)
 class LyricStreamView extends StatefulWidget {
@@ -77,6 +79,7 @@ class _LyricStreamViewState extends State<LyricStreamView> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final isTv = DeviceProfile.isTv(context);
 
     if (widget.lyrics.isEmpty) {
       return Center(
@@ -99,10 +102,28 @@ class _LyricStreamViewState extends State<LyricStreamView> {
             ),
             if (widget.onOpenLyricMatcher != null) ...[
               const SizedBox(height: 14),
-              OutlinedButton.icon(
-                onPressed: widget.onOpenLyricMatcher,
-                icon: const Icon(Icons.manage_search_rounded, size: 17),
-                label: const Text('搜索 / 导入歌词'),
+              TvFocusable(
+                borderRadius: BorderRadius.circular(18),
+                scaleMultiplier: isTv ? 1.06 : 1.03,
+                onTap: widget.onOpenLyricMatcher,
+                builder: (_, isFocused) => Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                  decoration: BoxDecoration(
+                    color: isFocused ? theme.colorScheme.primary.withAlpha(32) : Colors.transparent,
+                    borderRadius: BorderRadius.circular(18),
+                    border: Border.all(
+                      color: isFocused ? theme.colorScheme.primary : theme.dividerColor.withAlpha(140),
+                    ),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(Icons.manage_search_rounded, size: 17, color: theme.colorScheme.primary),
+                      const SizedBox(width: 6),
+                      const Text('搜索 / 导入歌词', style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w500)),
+                    ],
+                  ),
+                ),
               ),
             ],
           ],
@@ -118,19 +139,34 @@ class _LyricStreamViewState extends State<LyricStreamView> {
             child: Row(
               mainAxisAlignment: MainAxisAlignment.end,
               children: [
-                ActionChip(
-                  visualDensity: VisualDensity.compact,
-                  avatar: Icon(Icons.tune_rounded, size: 15, color: theme.colorScheme.primary),
-                  label: Text(
-                    '${widget.lyricSource ?? '歌词已匹配'}${widget.offsetMs != 0 ? ' (${widget.offsetMs > 0 ? '+' : ''}${(widget.offsetMs / 1000).toStringAsFixed(1)}s)' : ''}',
-                    style: const TextStyle(fontSize: 11.5),
+                TvFocusable(
+                  borderRadius: BorderRadius.circular(14),
+                  scaleMultiplier: 1.05,
+                  onTap: widget.onOpenLyricMatcher,
+                  builder: (_, isFocused) => Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                    decoration: BoxDecoration(
+                      color: isFocused
+                          ? theme.colorScheme.primary.withAlpha(36)
+                          : theme.colorScheme.surfaceContainerHighest.withAlpha(120),
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(Icons.tune_rounded, size: 15, color: theme.colorScheme.primary),
+                        const SizedBox(width: 5),
+                        Text(
+                          '${widget.lyricSource ?? '歌词已匹配'}${widget.offsetMs != 0 ? ' (${widget.offsetMs > 0 ? '+' : ''}${(widget.offsetMs / 1000).toStringAsFixed(1)}s)' : ''}',
+                          style: const TextStyle(fontSize: 11.5),
+                        ),
+                      ],
+                    ),
                   ),
-                  onPressed: widget.onOpenLyricMatcher,
                 ),
               ],
             ),
           ),
-        // 歌词流视图
         Expanded(
           child: NotificationListener<ScrollNotification>(
             onNotification: (notification) {
@@ -149,20 +185,29 @@ class _LyricStreamViewState extends State<LyricStreamView> {
                 final line = widget.lyrics[index];
                 final isHighlight = index == widget.currentIndex;
 
-                return GestureDetector(
-                  behavior: HitTestBehavior.opaque,
+                return TvFocusable(
+                  borderRadius: BorderRadius.circular(12),
+                  scaleMultiplier: isTv ? 1.03 : 1.01,
+                  showFocusBorder: isTv,
                   onTap: () => widget.onSeekToLyric?.call(line),
-                  child: Center(
+                  builder: (_, isFocused) => Container(
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(
+                      color: isFocused ? theme.colorScheme.primary.withAlpha(24) : Colors.transparent,
+                      borderRadius: BorderRadius.circular(12),
+                    ),
                     child: AnimatedDefaultTextStyle(
                       duration: const Duration(milliseconds: 250),
                       curve: Curves.easeInOut,
                       textAlign: TextAlign.center,
                       style: TextStyle(
                         fontSize: isHighlight ? 18 : 14.5,
-                        fontWeight: isHighlight ? FontWeight.bold : FontWeight.normal,
+                        fontWeight: isHighlight || isFocused ? FontWeight.bold : FontWeight.normal,
                         color: isHighlight
                             ? theme.colorScheme.primary
-                            : theme.colorScheme.onSurface.withOpacity(0.45),
+                            : (isFocused
+                                ? theme.colorScheme.onSurface
+                                : theme.colorScheme.onSurface.withOpacity(0.45)),
                         height: 1.4,
                       ),
                       child: Text(

@@ -20,7 +20,7 @@ class VideoFastLoaderService {
 
   VideoFastLoaderService._init();
 
-  Dio get _dio => AppHttpClient.instance.dio;
+  Dio get _dio => AppHttpClient.instance.directDio;
 
   static bool hasSensitiveAuthToken(String url) {
     final lower = url.toLowerCase();
@@ -139,30 +139,19 @@ class VideoFastLoaderService {
         }
 
         try {
-          final headers = <String, dynamic>{
-            ...?extracted.headers.isNotEmpty ? extracted.headers : null,
-            'Range': 'bytes=0-1024',
-          };
-
-          final response = await _dio.get<List<int>>(
+          final res = await RacingQualityPolicy.probeHttpStream(
+            _dio,
             targetUrl,
-            options: Options(
-              headers: headers,
-              responseType: ResponseType.bytes,
-              sendTimeout: const Duration(milliseconds: 1400),
-              receiveTimeout: const Duration(milliseconds: 1400),
-              validateStatus: (status) => status != null && status >= 200 && status < 400,
-            ),
-            cancelToken: cancelToken,
+            extracted.headers,
+            cancelToken,
           );
 
           if (completer.isCompleted || cancelToken.isCancelled) return;
 
-          final statusCode = response.statusCode ?? 0;
           if (RacingQualityPolicy.isValidMediaProbeResponse(
-            statusCode,
-            response.data,
-            contentType: response.headers.value('content-type'),
+            res.statusCode,
+            res.data,
+            contentType: res.contentType,
           )) {
             arbiter.markSuccess(slotIdx);
           } else {

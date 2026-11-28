@@ -461,11 +461,10 @@ class ActionScriptHandler {
           if (targetTitle.startsWith('toast://') ||
               targetUrl.startsWith('toast://') ||
               targetTitle.startsWith('⚠️')) {
-            final toastMsg = targetTitle.startsWith('toast://')
+            final rawToast = targetTitle.startsWith('toast://')
                 ? targetTitle.replaceFirst('toast://', '')
-                : (targetUrl.startsWith('toast://')
-                    ? targetUrl.replaceFirst('toast://', '')
-                    : targetTitle);
+                : (targetUrl.startsWith('toast://') ? targetUrl.replaceFirst('toast://', '') : targetTitle);
+            final toastMsg = ActionDialogHelper.safeDecodeUriComponent(rawToast);
             if (context.mounted) {
               final rootCtx = Navigator.maybeOf(context)?.context ?? context;
               if (rootCtx.mounted) {
@@ -500,8 +499,9 @@ class ActionScriptHandler {
 
           // 1.2 复制指令 copy://
           if (targetUrl.startsWith('copy://')) {
-            final textToCopy =
-                targetUrl.replaceFirst(RegExp(r'^copy:\/\/'), '');
+            final textToCopy = ActionDialogHelper.safeDecodeUriComponent(
+              targetUrl.replaceFirst(RegExp(r'^copy:\/\/'), ''),
+            );
             await Clipboard.setData(ClipboardData(text: textToCopy));
             if (context.mounted) {
               ScaffoldMessenger.of(context).showSnackBar(

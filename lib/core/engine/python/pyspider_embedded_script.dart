@@ -197,15 +197,19 @@ def _load_and_run(payload):
     args = payload.get("args") or []
     extend = payload.get("extend") or ""
 
-    if py_path:
-        py_path = urllib.parse.unquote(py_path)
+    def _strip_file(p_str):
+        if p_str.startswith("file://"):
+            p_str = p_str[7:]
+            if len(p_str) >= 3 and p_str[0] == "/" and p_str[2] == ":":
+                p_str = p_str[1:]
+        return p_str
 
-    if py_path.startswith("file://"):
-        py_path = py_path[7:]
-        if len(py_path) >= 3 and py_path[0] == "/" and py_path[2] == ":":
-            py_path = py_path[1:]
+    norm_path = os.path.normpath(_strip_file(py_path))
+    if not os.path.exists(norm_path) and py_path:
+        unquoted = os.path.normpath(_strip_file(urllib.parse.unquote(py_path)))
+        if os.path.exists(unquoted):
+            norm_path = unquoted
 
-    norm_path = os.path.normpath(py_path)
     if not os.path.exists(norm_path):
         return {"code": "404", "message": f"File not found: {norm_path}", "data": None}
 

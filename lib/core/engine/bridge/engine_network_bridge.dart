@@ -136,7 +136,9 @@ class EngineNetworkBridge {
             preloadedVars['${currentRule.title}@cookie'] ?? preloadedVars['cookie'];
 
         String resp = '';
+        bool dartTimedOut = false;
         if (httpFetchSync != null) {
+          final sw = Stopwatch()..start();
           // 全端优先走纯 Dart 零 curl 宿主通道（彻底根治 Android 不同机型缺失 curl / SELinux 拦截）
           resp = httpFetchSync({
             'url': rawUrl,
@@ -156,9 +158,16 @@ class EngineNetworkBridge {
             'ruleTitle': currentRule.title,
             'preloadedCookie': preloadedCookie,
           });
+          final elapsed = sw.elapsedMilliseconds;
+          final effectiveWait = (timeoutMs ?? 8000).clamp(1500, 35000);
+          if (resp.isEmpty && elapsed >= (effectiveWait * 0.75)) {
+            dartTimedOut = true;
+          }
         }
 
-        // 仅在非移动端、未注入宿主通道或宿主未触发熔断时回退系统 curl（避免死站重复双次 curl 阻塞）
+        if (isCancelled?.call() ?? false) return '';
+
+        // 仅在非移动端、未取消且宿主 HTTP 未触发超时/熔断时回退系统 curl，严禁超时后再叠跑 24s 同步 curl
         final host = Uri.tryParse(rawUrl)?.host.toLowerCase() ?? '';
         final hostBlockedAfterDartFetch =
             httpFetchSync != null && host.isNotEmpty && HikerNetworkBridge.isHostBlocked(host);
@@ -166,14 +175,15 @@ class EngineNetworkBridge {
             !Platform.isIOS &&
             followRedirects &&
             !toHex &&
-            !hostBlockedAfterDartFetch;
+            !hostBlockedAfterDartFetch &&
+            !dartTimedOut;
         if (resp.isEmpty && (httpFetchSync == null || canFallbackCurl)) {
           resp = HikerNetworkBridge.executeFetchSync(
             rawUrl: rawUrl,
             method: map['method']?.toString(),
             headers: reqHeaders,
             body: map['body'],
-            timeoutMs: timeoutMs,
+            timeoutMs: httpFetchSync != null ? ((timeoutMs ?? 5000).clamp(1500, 5000)) : timeoutMs,
             withHeaders: withHeaders,
             withStatusCode: withStatusCode,
             onlyHeaders: onlyHeaders,
@@ -183,6 +193,7 @@ class EngineNetworkBridge {
             ruleTitle: currentRule.title,
             cookieJarDirectory: ruleFilesDirectory,
             preloadedCookie: preloadedCookie,
+            isCancelled: isCancelled,
           );
         }
 

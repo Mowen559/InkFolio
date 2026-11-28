@@ -34,8 +34,31 @@ extension _HomePortalPart on _HomePageState {
   }
 
   Widget _buildHomePortal() {
+    if (_currentRule?.isDeepApp == true && (_currentRule?.sourceJson?.isNotEmpty ?? false)) {
+      return DslEmbeddedPortalView(
+        key: ValueKey('${_currentRule!.id}_${_currentRule!.sourceJson.hashCode}'),
+        sourceJson: _currentRule!.sourceJson!,
+        scrollController: _scrollController,
+        immersiveTopBleed: true,
+      );
+    }
     if (_isLoading && _pageStack.isEmpty) {
       return HomeStateViews.buildLoading(context);
+    }
+    if (_currentRule == null && _rules.isEmpty && _pageStack.isEmpty) {
+      return CodeWorkbenchPage(
+        onOpenImport: () => Navigator.of(context).push(
+          MaterialPageRoute(
+            builder: (_) => RulesManagerPage(
+              onRuleSelected: (rule) {
+                Navigator.of(context).pop();
+                _switchRule(rule);
+              },
+            ),
+          ),
+        ),
+        onOpenMarket: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const MarketPage())),
+      );
     }
     if (_errorMessage != null && _pageStack.isEmpty) {
       return HomeStateViews.buildError(
@@ -116,12 +139,25 @@ extension _HomePortalPart on _HomePageState {
     final frameLoading = currentFrame?.isLoading ?? false;
     final frameError = currentFrame?.errorMessage;
     final effectiveLoading = _isLoading || frameLoading;
+    final isTabProbing = currentFrame != null && _tabProbingFrameIds.contains(currentFrame.sessionId);
+    final holdForAgg = HomeDetailAggregationHelper.shouldHoldPortalGridForAggregation(
+      rule: _currentRule,
+      frame: currentFrame,
+      canPopStack: canPopStack,
+      isFullscreenWebview: isFullscreenWebview,
+      hasActiveInlinePlayer: hasActiveInlinePlayer,
+      effectiveLoading: effectiveLoading,
+      isTabProbing: isTabProbing,
+      isLoadingMore: _isLoadingMore,
+      isRefreshing: _isRefreshing,
+    );
+    final aggHint = holdForAgg ? '正在聚合多线资源与选集...' : loadingMsg;
 
-    final showSubHeader = canPopStack && !isCinemaDetail && !hasActiveInlinePlayer && !isFullscreenWebview;
-    if (displayItems.isEmpty) {
+    final showSubHeader = canPopStack && !isCinemaDetail && !isFullscreenWebview;
+    if (displayItems.isEmpty || holdForAgg) {
       final Widget stateBody;
-      if (effectiveLoading) {
-        stateBody = HomeStateViews.buildLoading(context, message: loadingMsg);
+      if (effectiveLoading || holdForAgg) {
+        stateBody = HomeStateViews.buildLoading(context, message: aggHint);
       } else if (frameError != null) {
         stateBody = HomeStateViews.buildError(
           context,
@@ -144,7 +180,7 @@ extension _HomePortalPart on _HomePageState {
       }
       return wrapCinemaStageIfActive(
         _wrapWithSubpageHeader(showSubHeader, currentFrame, theme, isDark, stateBody),
-        stageLoading: effectiveLoading,
+        stageLoading: effectiveLoading || holdForAgg,
       );
     }
 
@@ -273,7 +309,7 @@ extension _HomePortalPart on _HomePageState {
 
     return Column(
       children: [
-        if (canPopStack && !isCinemaDetail && !hasActiveInlinePlayer)
+        if (canPopStack && !isCinemaDetail)
           _buildStackNavHeader(currentFrame: currentFrame, theme: theme, isDark: isDark),
         if (showShield)
           HomeShieldBanner(
@@ -302,18 +338,23 @@ extension _HomePortalPart on _HomePageState {
                   children: [
                     RefreshIndicator(
                       onRefresh: () => _executeCurrentRule(filter: _selectedFilterValue, forceRefresh: true),
-                      child: SingleChildScrollView(
-                        key: const PageStorageKey('home_scroll_view'),
+                      child: ColTypeSliverBuilder.buildPortalScrollView(
+                        scrollKey: PageStorageKey('home_scroll_${currentFrame?.sessionId ?? "root"}'),
                         controller: _scrollController,
-                        physics: const AlwaysScrollableScrollPhysics(),
-                        padding: useImmersiveHero
-                            ? EdgeInsets.zero
-                            : EdgeInsets.symmetric(horizontal: isTv ? 24 : (isExpanded ? 20 : 10), vertical: 6),
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            if (useImmersiveHero)
-                              HikerBannerCarousel(
+                        horizontalPadding: isTv ? 24.0 : (isExpanded ? 20.0 : 10.0),
+                        verticalPadding: 6,
+                        maxWidth: isTv ? 1680.0 : (isExpanded ? 1180.0 : double.infinity),
+                        mainAxisSpacing: isTv ? 16 : 8,
+                        crossAxisSpacing: isTv ? 16 : 8,
+                        items: gridItems,
+                        onItemTap: _handleItemTap,
+                        onPlayMedia: (streamUrl) => _handlePlayMedia(streamUrl, ''),
+                        onLongPress: _showItemContextMenu,
+                        activePlaybackUrl: hasActiveInlinePlayer
+                            ? (_activeInlinePlayback?.sourceUrl ?? _activeInlinePlayback?.videoUrl)
+                            : null,
+                        immersiveHero: useImmersiveHero
+                            ? HikerBannerCarousel(
                                 item: heroExtraction.heroItem!,
                                 customSlides: heroExtraction.heroSlides,
                                 immersiveMode: true,
@@ -324,66 +365,35 @@ extension _HomePortalPart on _HomePageState {
                                     : (nav.filterOption != null ? _onFilterSelected(nav.filterOption!) : null),
                                 onItemClick: _handleItemTap,
                                 onPlayMedia: (streamUrl) => _handlePlayMedia(streamUrl, ''),
-                              ),
-                            Padding(
-                              padding: useImmersiveHero
-                                  ? EdgeInsets.symmetric(horizontal: isTv ? 24 : (isExpanded ? 20 : 10), vertical: 8)
-                                  : EdgeInsets.zero,
-                              child: Center(
-                                child: ConstrainedBox(
-                                  constraints: BoxConstraints(maxWidth: isTv ? 1680 : (isExpanded ? 1180 : double.infinity)),
-                                  child: LayoutBuilder(
-                                    builder: (ctx, constraints) {
-                                      return Column(
-                                        mainAxisSize: MainAxisSize.min,
-                                        children: [
-                                          if (isCinemaDetail)
-                                            HomeDetailCompactHeader(
-                                              title: currentFrame?.pageTitle ?? '',
-                                              ruleTitle: _currentRule?.title,
-                                              bannerItem: absorbedBanner,
-                                            ),
-                                          if ((isCinemaDetail || canAggregate) && viewportAgg != null)
-                                            HomeDetailAggregationHelper.buildAggregationToggleRow(
-                                              context: context,
-                                              viewport: viewportAgg,
-                                              ruleTitle: _currentRule?.title ?? '',
-                                              onToggle: () => _handleToggleHomeAggregation(currentFrame),
-                                            ),
-                                          StaggeredGrid.count(
-                                            crossAxisCount: ColTypeResolver.gridCrossAxisCount,
-                                            mainAxisSpacing: isTv ? 16 : 8,
-                                            crossAxisSpacing: isTv ? 16 : 8,
-                                            children: ColTypeResolver.buildFlowTiles(
-                                              context: context,
-                                              items: gridItems,
-                                              availableWidth: constraints.maxWidth,
-                                              activePlaybackUrl: hasActiveInlinePlayer
-                                                  ? (_activeInlinePlayback?.sourceUrl ?? _activeInlinePlayback?.videoUrl)
-                                                  : null,
-                                              onItemTap: _handleItemTap,
-                                              onPlayMedia: (streamUrl) => _handlePlayMedia(streamUrl, ''),
-                                              onLongPress: _showItemContextMenu,
-                                            ),
-                                          ),
-                                          if (_isLoadingMore)
-                                            Padding(
-                                              padding: const EdgeInsets.symmetric(vertical: 18),
-                                              child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-                                                SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, valueColor: AlwaysStoppedAnimation(theme.colorScheme.primary))),
-                                                const SizedBox(width: 10),
-                                                Text('正在加载更多...', style: TextStyle(fontSize: 12.5, color: theme.hintColor)),
-                                              ]),
-                                            ),
-                                        ],
-                                      );
-                                    },
+                              )
+                            : null,
+                        header: (isCinemaDetail || (canAggregate && viewportAgg != null))
+                            ? Column(mainAxisSize: MainAxisSize.min, children: [
+                                if (isCinemaDetail)
+                                  HomeDetailCompactHeader(
+                                    title: currentFrame?.pageTitle ?? '',
+                                    ruleTitle: _currentRule?.title,
+                                    bannerItem: absorbedBanner,
                                   ),
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
+                                if ((isCinemaDetail || canAggregate) && viewportAgg != null)
+                                  HomeDetailAggregationHelper.buildAggregationToggleRow(
+                                    context: context,
+                                    viewport: viewportAgg,
+                                    ruleTitle: _currentRule?.title ?? '',
+                                    onToggle: () => _handleToggleHomeAggregation(currentFrame),
+                                  ),
+                              ])
+                            : null,
+                        footer: _isLoadingMore
+                            ? Padding(
+                                padding: const EdgeInsets.symmetric(vertical: 18),
+                                child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+                                  SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, valueColor: AlwaysStoppedAnimation(theme.colorScheme.primary))),
+                                  const SizedBox(width: 10),
+                                  Text('正在加载更多...', style: TextStyle(fontSize: 12.5, color: theme.hintColor)),
+                                ]),
+                              )
+                            : null,
                       ),
                     ),
                     if (_isRefreshing)

@@ -7,6 +7,7 @@ import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import '../../engine/hiker_network_bridge.dart';
 import '../../network/http_client.dart';
 import '../../network/hybrid_cookie_bridge.dart';
+import '../headless_media_sniffer.dart';
 import 'headless_media_url_sniffer.dart';
 
 /// 无头 WebView 渲染抓取器 (支持 executeWebRule / fetchCodeByWebView)
@@ -82,14 +83,15 @@ class HeadlessWebViewFetcher {
         !normalizedHeaders.containsKey('referer')) {
       headers['Referer'] = explicitReferer;
     }
-    final headerUa = normalizedHeaders['user-agent'] ??
-        normalizedHeaders['ua'] ??
-        normalizedHeaders['content-type'];
-    final ua = (options['ua'] ?? headerUa ?? fallbackUa)?.toString();
-    final effectiveUa =
-        (ua != null && ua.trim().isNotEmpty) ? ua.trim() : AppHttpClient.defaultUa;
+    final effectiveUa = HeadlessMediaSniffer.resolveEffectiveUserAgent(
+      options,
+      headers,
+      fallbackUa: fallbackUa,
+    );
     final allowRedirect =
         options['isRedirect'] != false && options['redirect'] != false;
+    final observeMedia = options['observeMediaRequests'] == true;
+    final earlyMediaSniff = options['earlyMediaSniff'] == true;
     final jsLoadingInject = options['jsLoadingInject'] == true;
     final checkInterval = ruleWebViewCheckInterval(options);
     final blockers = _buildContentBlockers(options);
@@ -100,10 +102,22 @@ class HeadlessWebViewFetcher {
     final resources = <String>{};
     final completion = Completer<({String html, String url, String cookie})>();
     Timer? probe;
+    Timer? earlyProbe;
+    Timer? hitDebounce;
     bool reading = false;
+    WebUri? lastMainUri = WebUri(url.toString());
 
     void finishEmpty() {
       if (!completion.isCompleted) completion.complete(empty);
+    }
+
+    void cancelProbeTimers() {
+      probe?.cancel();
+      probe = null;
+      earlyProbe?.cancel();
+      earlyProbe = null;
+      hitDebounce?.cancel();
+      hitDebounce = null;
     }
 
     Future<void> read(InAppWebViewController controller, WebUri? target) async {
@@ -131,14 +145,27 @@ class HeadlessWebViewFetcher {
       }
     }
 
-    final initialScripts = (jsLoadingInject && initJs.trim().isNotEmpty)
-        ? UnmodifiableListView<UserScript>([
-            UserScript(
-              source: initJs,
-              injectionTime: UserScriptInjectionTime.AT_DOCUMENT_START,
-            ),
-          ])
-        : null;
+    void startPollingLoop(InAppWebViewController controller, WebUri? target) {
+      if (completion.isCompleted || checkJs.isEmpty || probe != null) return;
+      probe = Timer.periodic(checkInterval, (_) {
+        unawaited(read(controller, target ?? lastMainUri));
+      });
+    }
+
+    final scriptsList = <UserScript>[
+      if (observeMedia)
+        UserScript(
+          source: HeadlessMediaSniffer.xhrFetchHookJs,
+          injectionTime: UserScriptInjectionTime.AT_DOCUMENT_START,
+        ),
+      if (jsLoadingInject && initJs.trim().isNotEmpty)
+        UserScript(
+          source: initJs,
+          injectionTime: UserScriptInjectionTime.AT_DOCUMENT_START,
+        ),
+    ];
+    final initialScripts =
+        scriptsList.isNotEmpty ? UnmodifiableListView<UserScript>(scriptsList) : null;
 
     final view = HeadlessInAppWebView(
       initialUrlRequest: URLRequest(url: WebUri(url.toString()), headers: headers),
@@ -147,34 +174,69 @@ class HeadlessWebViewFetcher {
         userAgent: effectiveUa,
         javaScriptEnabled: true,
         useOnLoadResource: checkJs.isNotEmpty,
-        useShouldInterceptRequest:
-            !Platform.isWindows && options['observeMediaRequests'] == true,
+        useShouldInterceptRequest: !Platform.isWindows && observeMedia,
         mediaPlaybackRequiresUserGesture: options['allowMediaAutoplay'] != true,
         allowsInlineMediaPlayback: true,
         contentBlockers: blockers,
       ),
-      onLoadStart: (_, __) {
-        probe?.cancel();
-        probe = null;
+      onLoadStart: (controller, navUri) {
+        cancelProbeTimers();
         resources.clear();
+        if (navUri != null) lastMainUri = navUri;
+        if (observeMedia) {
+          unawaited(controller
+              .evaluateJavascript(source: HeadlessMediaSniffer.xhrFetchHookJs)
+              .catchError((_) {}));
+        }
+        if (checkJs.isNotEmpty) {
+          earlyProbe = Timer(const Duration(milliseconds: 350), () {
+            if (completion.isCompleted) return;
+            unawaited(read(controller, navUri ?? lastMainUri));
+            startPollingLoop(controller, navUri ?? lastMainUri);
+          });
+        }
       },
-      shouldInterceptRequest: (_, request) async {
+      shouldInterceptRequest: (controller, request) async {
         final resourceUrl = request.url.toString();
-        if (options['observeMediaRequests'] == true &&
+        if (observeMedia &&
             resources.length < 256 &&
             HeadlessMediaUrlSniffer.isMediaStream(resourceUrl)) {
           resources.add(resourceUrl);
+          if (earlyMediaSniff && !completion.isCompleted && checkJs.isNotEmpty) {
+            hitDebounce ??= Timer(const Duration(milliseconds: 45), () {
+              hitDebounce = null;
+              unawaited(read(controller, lastMainUri));
+            });
+          }
         }
         return null;
       },
-      onLoadResource: (_, resource) {
+      onLoadResource: (controller, resource) {
         final resourceUrl = resource.url?.toString();
         if (resources.length < 256 && resourceUrl != null) {
           resources.add(resourceUrl);
+          if (earlyMediaSniff &&
+              observeMedia &&
+              !completion.isCompleted &&
+              checkJs.isNotEmpty &&
+              HeadlessMediaUrlSniffer.isMediaStream(resourceUrl)) {
+            hitDebounce ??= Timer(const Duration(milliseconds: 45), () {
+              hitDebounce = null;
+              unawaited(read(controller, lastMainUri));
+            });
+          }
         }
       },
       onLoadStop: (controller, target) async {
         if (completion.isCompleted) return;
+        if (target != null) lastMainUri = target;
+        if (observeMedia) {
+          try {
+            await controller.evaluateJavascript(
+              source: HeadlessMediaSniffer.xhrFetchHookJs,
+            );
+          } catch (_) {}
+        }
         if (!jsLoadingInject && initJs.trim().isNotEmpty) {
           try {
             await controller.evaluateJavascript(source: initJs);
@@ -183,12 +245,7 @@ class HeadlessWebViewFetcher {
           }
         }
         await read(controller, target);
-        if (!completion.isCompleted && checkJs.isNotEmpty) {
-          probe?.cancel();
-          probe = Timer.periodic(checkInterval, (_) {
-            unawaited(read(controller, target));
-          });
-        }
+        startPollingLoop(controller, target);
       },
       shouldOverrideUrlLoading: (_, navigationAction) async {
         final uri = navigationAction.request.url;
@@ -226,7 +283,7 @@ class HeadlessWebViewFetcher {
       return await completion.future;
     } finally {
       timeout.cancel();
-      probe?.cancel();
+      cancelProbeTimers();
       try {
         await view.dispose().timeout(const Duration(seconds: 2));
       } catch (error) {
@@ -251,6 +308,15 @@ class HeadlessWebViewFetcher {
         ContentBlocker(
           trigger: ContentBlockerTrigger(
             urlFilter: r'.*\.(?:png|jpe?g|gif|webp|ico|svg|ttf|woff2?)(?:\?.*)?$',
+          ),
+          action: ContentBlockerAction(type: ContentBlockerActionType.BLOCK),
+        ),
+      if (options['blockStaticAssets'] == true ||
+          options['blockAdTrackers'] == true)
+        ContentBlocker(
+          trigger: ContentBlockerTrigger(
+            urlFilter:
+                r'^https?:\/\/[^\/]*(?:doubleclick\.net|googlesyndication\.com|google-analytics\.com|googletagmanager\.com|hm\.baidu\.com|cnzz\.com|51\.la|umeng\.com)\/.*',
           ),
           action: ContentBlockerAction(type: ContentBlockerActionType.BLOCK),
         ),

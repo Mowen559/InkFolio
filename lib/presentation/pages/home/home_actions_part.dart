@@ -23,25 +23,23 @@ extension _HomeActionsPart on _HomePageState {
       }
       _mutateState(() {
         _rules = dbRules;
-        if (activeId != null && _rules.any((r) => r.id == activeId)) {
-          final target = _rules.firstWhere((r) => r.id == activeId);
-          if (_currentRule?.id != target.id) {
-            _currentRule = target;
-            _initCategorySelection();
-            _executeCurrentRule();
-          }
-        } else if (_currentRule != null && !_rules.any((r) => r.id == _currentRule?.id)) {
-          if (_rules.isNotEmpty) {
-            _currentRule = _rules.first;
-            _initCategorySelection();
-            _executeCurrentRule();
-          } else {
-            _currentRule = null;
-            _pageStack.clear();
-          }
-        } else if (_rules.isEmpty) {
-          _currentRule = null;
+        final hasActive = activeId != null && _rules.any((r) => r.id == activeId);
+        final currentRemoved = _currentRule != null && !_rules.any((r) => r.id == _currentRule?.id);
+        final HikerRule? nextRule = hasActive
+            ? _rules.firstWhere((r) => r.id == activeId)
+            : (currentRemoved ? (_rules.isNotEmpty ? _rules.first : null) : _currentRule);
+        final clearingEmpty = _rules.isEmpty || (currentRemoved && nextRule == null);
+        final switched = nextRule != null && _currentRule?.id != nextRule.id;
+        if (clearingEmpty || switched) {
+          _currentRule = switched ? nextRule : null;
           _pageStack.clear();
+          _activeInlinePlayback = null;
+          _autoPlayedFrameIds.clear();
+          _tabProbingFrameIds.clear();
+          if (switched) {
+            _initCategorySelection();
+            _executeCurrentRule();
+          }
         }
       });
     } catch (e) {
@@ -238,7 +236,7 @@ extension _HomeActionsPart on _HomePageState {
     HikerActionDispatcher.dispatchClick(
       context: context,
       item: item,
-      rule: _currentRule!,
+      rule: _pageStack.isNotEmpty ? _pageStack.last.rule : _currentRule!,
       onVarChanged: (k, v) => AppDatabase.instance.putVar(k, v),
       onRefresh: _refreshCurrentFrame,
       onBack: (refresh) {
@@ -302,8 +300,9 @@ extension _HomeActionsPart on _HomePageState {
   void _dispatchPlayVideoForItem(RuleItem item, String url, String title) {
     if (!context.mounted) return;
     final topFrame = _pageStack.isNotEmpty ? _pageStack.last : null;
+    final frameRule = topFrame?.rule ?? _currentRule;
     final inlineReq = HomeDetailAggregationHelper.buildInlineRequestIfAllowed(
-      rule: _currentRule,
+      rule: frameRule,
       topFrame: topFrame,
       item: item,
       url: url,
@@ -312,8 +311,16 @@ extension _HomeActionsPart on _HomePageState {
       stackDepth: _pageStack.length,
     );
     if (inlineReq != null && topFrame != null) {
+      final wasAlreadyInline = _activeInlinePlayback?.frameSessionId == topFrame.sessionId;
+      final wasAlreadyCinema = HomeInlinePlayerHost.isCinemaDetailFrame(
+        frame: topFrame,
+        items: topFrame.items,
+        canPopStack: _pageStack.length > 1,
+        isTv: DeviceProfile.isTv(context),
+        hasActiveInlinePlayer: wasAlreadyInline,
+      );
       _isResolvingAutoPlay = false;
-      if (_activeInlinePlayback?.frameSessionId == topFrame.sessionId && _inlineBridge.isAttached) {
+      if (wasAlreadyInline && _inlineBridge.isAttached) {
         _inlineBridge.switchEpisode(
           inlineReq.initialEpisodeIndex,
           inlineReq.videoUrl,
@@ -323,9 +330,11 @@ extension _HomeActionsPart on _HomePageState {
         );
       }
       _mutateState(() => _activeInlinePlayback = inlineReq);
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted && _scrollController.hasClients && _scrollController.offset > 0) _scrollController.jumpTo(0);
-      });
+      if (!wasAlreadyInline && !wasAlreadyCinema) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted && _scrollController.hasClients && _scrollController.offset > 0) _scrollController.jumpTo(0);
+        });
+      }
       return;
     }
 
@@ -333,7 +342,7 @@ extension _HomeActionsPart on _HomePageState {
       topFrame: topFrame,
       item: item,
       fallbackUrl: url,
-      ruleTitle: _currentRule?.title,
+      ruleTitle: frameRule?.title,
     );
     final isDetailFrame = topFrame?.entry == 'detail' || topFrame?.entry == 'sdetail' || _pageStack.length > 1;
     final seriesTitle = HomeInlinePlayerHost.resolveSeriesTitle(topFrame);
@@ -343,9 +352,9 @@ extension _HomeActionsPart on _HomePageState {
       arguments: {
         'videoUrl': resolved.effectiveUrl,
         if ((item.url ?? '').trim().isNotEmpty) 'sourceUrl': item.url,
-        'title': HomeDetailAggregationHelper.formatTitle(topFrame, title, _currentRule?.title),
+        'title': HomeDetailAggregationHelper.formatTitle(topFrame, title, frameRule?.title),
         if (seriesTitle.isNotEmpty) 'seriesTitle': seriesTitle,
-        'ruleTitle': _currentRule?.title,
+        'ruleTitle': frameRule?.title,
         'detailUrl': isDetailFrame ? topFrame!.targetUrl : item.url,
         if (inlineRule != null) 'detailInlineRule': inlineRule,
         if (HomeInlinePlayerHost.buildDetailExtra(topFrame, isDetailFrame) case final extra?) 'detailExtra': extra,
@@ -477,7 +486,7 @@ extension _HomeActionsPart on _HomePageState {
     if (!mounted || _pageStack.isEmpty || _pageStack.last.sessionId != sessionId) return;
     final topFrame = _pageStack.last;
     await DetailAutoPlayResolver.dispatchHomeFrameAutoPlay(
-      context: context, topFrame: topFrame, ruleTitle: _currentRule?.title, items: items,
+      context: context, topFrame: topFrame, ruleTitle: topFrame.rule.title, items: items,
       isTv: DeviceProfile.isTv(context), forceManual: forceManual,
       hasActiveInlinePlayer: _hasActiveInlinePlayer, autoPlayedFrameIds: _autoPlayedFrameIds,
       detailExtra: HomeInlinePlayerHost.buildDetailExtra(topFrame, true),

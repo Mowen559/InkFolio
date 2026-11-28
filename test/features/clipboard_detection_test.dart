@@ -1,11 +1,20 @@
+import 'dart:convert';
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter/services.dart';
+import 'package:sqflite_common_ffi/sqflite_ffi.dart';
+import 'package:deepcloud_mobile/core/database/app_database.dart';
+import 'package:deepcloud_mobile/core/database/database_schema_migrator.dart';
+import 'package:deepcloud_mobile/core/market/market_service.dart';
 import 'package:deepcloud_mobile/core/market/rule_import_service.dart';
 import 'package:deepcloud_mobile/core/market/rule_clipboard_detector.dart';
+import 'package:deepcloud_mobile/core/market/rule_repo_auto_registrar.dart';
 import 'package:deepcloud_mobile/core/config/app_settings.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  sqfliteFfiInit();
+  databaseFactory = databaseFactoryFfi;
 
   group('RuleImportService & Clipboard Recognition (Hiker Official Spec)', () {
     final importService = RuleImportService.instance;
@@ -108,6 +117,134 @@ void main() {
       final resOpen = await RuleClipboardDetector.instance.detect();
       expect(resOpen, isNotNull);
       expect(resOpen!.title, '毒舌电影');
+    });
+  });
+
+  group('规则仓库识别与自动入源测试', () {
+    setUp(() {
+      RuleClipboardDetector.instance.resetHistory();
+      RuleRepoAutoRegistrar.testTextFetcher = null;
+    });
+
+    test('RuleCommandClassifier 与 RuleRepoAutoRegistrar 准确识别 rules-index.json 与仓库 JSON 载荷', () {
+      const repoUrl = 'https://fastly.jsdelivr.net/gh/example/my-rules@main/rules-index.json';
+      expect(RuleImportService.instance.isRuleCommand(repoUrl), isTrue);
+      expect(RuleImportService.instance.getRuleKindBadge(repoUrl), '规则仓库');
+      expect(RuleImportService.instance.extractRuleTitlePreview(repoUrl), 'example/my-rules');
+
+      final indexJson = jsonEncode({
+        'name': '社区自建规则库',
+        'rules': [
+          {'id': 'app1', 'title': '生活需要音乐', 'ruleUrl': 'https://example.com/app1.json'},
+        ],
+      });
+      final detected = RuleRepoAutoRegistrar.detectRepoMetadataFromJson(
+        indexJson,
+        sourceUrl: repoUrl,
+      );
+      expect(detected, isNotNull);
+      expect(detected!.name, '社区自建规则库');
+      expect(detected.ruleCount, 1);
+
+      final singleRuleJson = jsonEncode({
+        'title': '单条完整规则',
+        'find_rule': 'js: setResult([])',
+        'rules': [
+          {'title': '子条目', 'url': 'https://example.com/list'},
+        ],
+      });
+      expect(
+        RuleRepoAutoRegistrar.detectRepoMetadataFromJson(
+          singleRuleJson,
+          sourceUrl: 'https://example.com/single.json',
+        ),
+        isNull,
+      );
+    });
+
+    testWidgets('剪贴板检测到规则仓库后自动添加到规则仓库源，不再弹窗误导入为本地小程序', (tester) async {
+      final db = await tester.runAsync(() async {
+        final d = await databaseFactoryFfi.openDatabase(
+          inMemoryDatabasePath,
+          options: OpenDatabaseOptions(
+            version: 9,
+            onCreate: DatabaseSchemaMigrator.createDB,
+            onOpen: DatabaseSchemaMigrator.onOpen,
+          ),
+        );
+        AppDatabase.instance.setDatabaseForTesting(d);
+        return d;
+      });
+      addTearDown(() async {
+        RuleRepoAutoRegistrar.testTextFetcher = null;
+        await tester.runAsync(() async {
+          await MarketService.instance.setSubscriptionUrl(null);
+          AppDatabase.instance.setDatabaseForTesting(null);
+          await db!.close();
+        });
+      });
+
+      const repoUrl = 'https://fastly.jsdelivr.net/gh/example/my-rules@main/rules-index.json';
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(SystemChannels.platform, (MethodCall call) async {
+        if (call.method == 'Clipboard.getData') {
+          return {'text': repoUrl};
+        }
+        return null;
+      });
+
+      RuleRepoAutoRegistrar.testTextFetcher = (_) async => jsonEncode({
+            'name': '示例测试仓库',
+            'rules': [
+              {'id': 'demo1', 'title': '音乐应用', 'ruleUrl': 'https://example.com/demo1.json'},
+              {'id': 'demo2', 'title': '资讯应用', 'ruleUrl': 'https://example.com/demo2.json'},
+            ],
+          });
+
+      late BuildContext hostContext;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Builder(
+              builder: (ctx) {
+                hostContext = ctx;
+                return const SizedBox.shrink();
+              },
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.runAsync(() async {
+        await AppSettings.instance.setAutoDetectClipboard(true);
+        await RuleClipboardDetector.instance.checkAndPrompt(hostContext);
+      });
+      await tester.pumpAndSettle();
+
+      // 绝不弹出普通小程序分组导入对话框
+      expect(find.text('检测到规则口令'), findsNothing);
+      // 底部弹出自动入源提示
+      expect(find.textContaining('已识别规则仓库「示例测试仓库」（含 2 条规则）并自动添加到规则仓库源'), findsOneWidget);
+
+      final sources = await tester.runAsync(() => AppDatabase.instance.getRuleSources());
+      expect(sources!.length, 1);
+      expect(sources.first.name, '示例测试仓库');
+      expect(sources.first.url, repoUrl);
+      expect(sources.first.isActive, isTrue);
+
+      final localRules = await tester.runAsync(() => AppDatabase.instance.getAllRules());
+      expect(localRules, isEmpty);
+
+      // 测试 parseAndImport 对任意返回索引载荷的 URL 也自动入源
+      final res = await tester.runAsync(() => RuleImportService.instance.parseAndImport(
+            'https://custom-host.example/catalog.json',
+          ));
+      expect(res!.success, isTrue);
+      expect(res.rules, isEmpty);
+      final sourcesAfter = await tester.runAsync(() => AppDatabase.instance.getRuleSources());
+      expect(sourcesAfter!.length, 2);
+      expect(sourcesAfter.any((s) => s.url == 'https://custom-host.example/catalog.json'), isTrue);
     });
   });
 }

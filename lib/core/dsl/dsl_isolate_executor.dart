@@ -1,0 +1,280 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:isolate';
+import 'package:crypto/crypto.dart';
+import 'package:dio/dio.dart';
+import '../../domain/dsl/deep_page_models.dart';
+import '../database/app_database.dart';
+import '../network/http_client.dart';
+import 'dsl_expression_and_extractors.dart';
+import 'dsl_federation_engine.dart';
+
+class DslPipelineOutcome {
+  final dynamic data;
+  final bool fromCache;
+  final Map<String, dynamic>? authChallengeRequired;
+
+  const DslPipelineOutcome({
+    required this.data,
+    this.fromCache = false,
+    this.authChallengeRequired,
+  });
+}
+
+/// 纯数据计算步骤在后台 Worker Isolate 中执行，严禁直接访问 AppDatabase SQLite（遵守 Isolate 解耦铁律）
+Future<dynamic> _evaluateComputeStepsInIsolate(Map<String, dynamic> payload) async {
+  return Isolate.run(() {
+    dynamic current = payload['initialData'];
+    final baseUrl = payload['baseUrl']?.toString() ?? '';
+    final steps = (payload['steps'] as List).cast<Map<String, dynamic>>();
+
+    for (final step in steps) {
+      final op = step['op']?.toString() ?? '';
+      if (op == 'jsonExtract') {
+        current = DslExpressionAndExtractors.runJsonExtract(current, step, baseUrl: baseUrl);
+      } else if (op == 'htmlExtract') {
+        current = DslExpressionAndExtractors.runHtmlExtract(current?.toString() ?? '', step, baseUrl: baseUrl);
+      } else if (op == 'parsePlaylists' && current is Map) {
+        current = DslExpressionAndExtractors.runParsePlaylists(Map<String, dynamic>.from(current), step);
+      } else if (const {'md5', 'sha256', 'hmac', 'base64', 'aesEncrypt', 'aesDecrypt'}.contains(op)) {
+        current = DslExpressionAndExtractors.runCryptoStep(current, step);
+      }
+    }
+    return current;
+  });
+}
+
+class DslCacheEntry {
+  final dynamic data;
+  final int timestampMs;
+  const DslCacheEntry(this.data, this.timestampMs);
+}
+
+class DslIsolateExecutor {
+  static final Map<String, DslCacheEntry> _sharedCache = {};
+  final Dio _dio;
+  final Future<DeepAppPackage?> Function(String appId)? appResolver;
+  final Future<dynamic> Function(Map<String, dynamic> req)? legacyHikerBridge;
+
+  DslIsolateExecutor({
+    Dio? dio,
+    this.appResolver,
+    this.legacyHikerBridge,
+  }) : _dio = dio ?? AppHttpClient.instance.directDio;
+
+  static void evictAllForTest() {
+    _sharedCache.clear();
+    DslFederationEngine.resetMemoryForTest();
+  }
+
+  int evictPipelineCache(String appId, [String? pipelineName]) {
+    final prefix = pipelineName != null ? '$appId::$pipelineName::' : '$appId::';
+    final keys = _sharedCache.keys.where((k) => k.startsWith(prefix)).toList();
+    for (final k in keys) {
+      _sharedCache.remove(k);
+    }
+    return keys.length;
+  }
+
+  static String _buildSwrStorageKey(String cacheKey) {
+    final digest = md5.convert(utf8.encode(cacheKey)).toString().substring(0, 16);
+    return 'dsl_swr_v1_$digest';
+  }
+
+  Future<dynamic> _readSwrDiskSnapshot(String cacheKey) async {
+    try {
+      final raw = await AppDatabase.instance.getVar(_buildSwrStorageKey(cacheKey));
+      if (raw == null || raw.isEmpty) return null;
+      return jsonDecode(raw);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> _writeSwrDiskSnapshot(String cacheKey, dynamic data) async {
+    try {
+      if (data is List && data.isNotEmpty) {
+        final trimmed = data.take(24).toList();
+        await AppDatabase.instance.putVar(_buildSwrStorageKey(cacheKey), jsonEncode(trimmed));
+      }
+    } catch (_) {}
+  }
+
+  Future<DslPipelineOutcome> execute(
+    DeepAppPackage pkg,
+    String pipelineName,
+    Map<String, dynamic> context, {
+    CancelToken? cancelToken,
+    bool bypassCache = false,
+    int callDepth = 0,
+    void Function(dynamic partialData)? onPartialData,
+    Future<({int status, String body, String finalUrl})> Function(Map<String, dynamic> req)? customHttpAdapter,
+  }) async {
+    if (callDepth > 3) {
+      throw StateError('CALL_PROVIDER_DEPTH_EXCEEDED: 跨应用调用深度超过上限 3');
+    }
+    final steps = pkg.pipelines[pipelineName];
+    if (steps == null || steps.isEmpty) {
+      throw ArgumentError('未找到数据管道: $pipelineName');
+    }
+
+    final evaluatedSteps = steps
+        .map((s) => Map<String, dynamic>.from(DslExpressionAndExtractors.evaluate(s, context) as Map))
+        .toList();
+    final cacheKey = '${pkg.id}::$pipelineName::${jsonEncode(evaluatedSteps)}';
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
+
+    if (!bypassCache) {
+      final hit = _sharedCache[cacheKey];
+      if (hit != null) {
+        if (nowMs - hit.timestampMs < 90000) {
+          return DslPipelineOutcome(data: hit.data, fromCache: true);
+        }
+        if (onPartialData != null) onPartialData(hit.data);
+      } else if (onPartialData != null && customHttpAdapter == null) {
+        unawaited(_readSwrDiskSnapshot(cacheKey).then((snap) {
+          if (snap != null && cancelToken?.isCancelled != true && !_sharedCache.containsKey(cacheKey)) {
+            onPartialData(snap);
+          }
+        }));
+      }
+    }
+
+    dynamic currentData = context['input'];
+    var lastBaseUrl = (context['env'] is Map ? context['env']['baseUrl']?.toString() : null) ?? '';
+    final pendingComputeBatch = <Map<String, dynamic>>[];
+    final isSingleFederatePipeline = steps.length == 1 && steps.first['op'] == 'federate';
+
+    Future<void> flushComputeBatch() async {
+      if (pendingComputeBatch.isEmpty) return;
+      final batch = List<Map<String, dynamic>>.from(pendingComputeBatch);
+      pendingComputeBatch.clear();
+      currentData = await _evaluateComputeStepsInIsolate({
+        'initialData': currentData,
+        'baseUrl': lastBaseUrl,
+        'steps': batch,
+      });
+    }
+
+    for (final rawStep in steps) {
+      if (cancelToken?.isCancelled == true) {
+        throw DioException.requestCancelled(requestOptions: RequestOptions(), reason: 'cancelled');
+      }
+      final stepCtx = {...context, 'response': {'data': currentData, 'url': lastBaseUrl}};
+      final step = Map<String, dynamic>.from(DslExpressionAndExtractors.evaluate(rawStep, stepCtx) as Map);
+      final op = step['op']?.toString() ?? '';
+
+      if (op == 'http') {
+        await flushComputeBatch();
+        final res = await DslFederationEngine.executeHttpWithFailover(
+          dio: _dio,
+          step: step,
+          appId: pkg.id,
+          cancelToken: cancelToken,
+          customHttpAdapter: customHttpAdapter,
+        );
+        final status = res.status;
+        final body = res.body;
+        lastBaseUrl = res.finalUrl;
+        if (step['onAuthChallenge'] != null && (status == 401 || status == 403)) {
+          final headers = step['headers'] is Map ? Map<String, dynamic>.from(step['headers']) : const {};
+          return DslPipelineOutcome(
+            data: const [],
+            authChallengeRequired: {
+              'url': lastBaseUrl,
+              'ua': headers['User-Agent']?.toString() ?? '',
+              'status': status,
+            },
+          );
+        }
+        currentData = body;
+      } else if (op == 'federate') {
+        await flushComputeBatch();
+        currentData = await DslFederationEngine.runFederateStep(
+          dio: _dio,
+          rawStep: rawStep,
+          stepCtx: stepCtx,
+          appId: pkg.id,
+          cancelToken: cancelToken,
+          onPartialData: isSingleFederatePipeline ? onPartialData : null,
+          customHttpAdapter: customHttpAdapter,
+        );
+      } else if (op == 'callProvider') {
+        await flushComputeBatch();
+        if (step['legacyHikerBridge'] is Map) {
+          if (legacyHikerBridge != null) {
+            currentData = await legacyHikerBridge!(Map<String, dynamic>.from(step['legacyHikerBridge']));
+          } else {
+            currentData = step['fallback'];
+          }
+        } else {
+          final targetAppId = step['app']?.toString() ?? '';
+          final targetPipe = step['pipeline']?.toString() ?? '';
+          final targetPkg = appResolver != null ? await appResolver!(targetAppId) : null;
+          if (targetPkg == null) {
+            currentData = step['fallback'];
+          } else {
+            final sub = await execute(
+              targetPkg,
+              targetPipe,
+              {'params': step['params'] ?? const {}, 'state': const {}, 'route': const {}},
+              cancelToken: cancelToken,
+              callDepth: callDepth + 1,
+              customHttpAdapter: customHttpAdapter,
+            );
+            currentData = sub.data;
+          }
+        }
+      } else {
+        pendingComputeBatch.add(step);
+      }
+    }
+
+    await flushComputeBatch();
+    final hasNonEmptyResult =
+        (currentData is List && currentData.isNotEmpty) || (currentData is Map && currentData.isNotEmpty) || (currentData is String && currentData.isNotEmpty);
+    if (hasNonEmptyResult) {
+      _sharedCache[cacheKey] = DslCacheEntry(currentData, DateTime.now().millisecondsSinceEpoch);
+      if (customHttpAdapter == null && pipelineName == 'fetchHome') {
+        unawaited(_writeSwrDiskSnapshot(cacheKey, currentData));
+      }
+    }
+    return DslPipelineOutcome(data: currentData);
+  }
+}
+
+/// 主 Isolate 应用存储仓库（统一接入 AppDatabase KV 以自动纳入 SyncManager WebDAV 备份同步）
+class DslAppRepository {
+  static const String _storageKey = 'sys_deep_dsl_apps_v1';
+
+  static Future<List<DeepAppPackage>> loadInstalledApps() async {
+    final raw = await AppDatabase.instance.getVar(_storageKey);
+    if (raw == null || raw.isEmpty) return const [];
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is! List) return const [];
+      return decoded
+          .whereType<Map>()
+          .map((m) => Map<String, dynamic>.from(m))
+          .where(DeepAppPackage.isValidJson)
+          .map(DeepAppPackage.fromJson)
+          .toList();
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  static Future<void> saveRawPackageJson(Map<String, dynamic> rawPkg) async {
+    if (!DeepAppPackage.isValidJson(rawPkg)) {
+      throw const FormatException('不合法的 DeepPage DSL v1 应用包');
+    }
+    final raw = await AppDatabase.instance.getVar(_storageKey);
+    final list = (raw != null && raw.isNotEmpty)
+        ? (jsonDecode(raw) as List).whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList()
+        : <Map<String, dynamic>>[];
+    final appId = (rawPkg['app'] as Map)['id']?.toString() ?? '';
+    list.removeWhere((item) => (item['app'] is Map ? item['app']['id'] : null) == appId);
+    list.insert(0, rawPkg);
+    await AppDatabase.instance.putVar(_storageKey, jsonEncode(list));
+  }
+}

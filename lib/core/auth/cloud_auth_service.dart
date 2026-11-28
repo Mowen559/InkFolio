@@ -44,6 +44,22 @@ class CloudAuthService extends ChangeNotifier {
   @visibleForTesting
   set dioForTesting(Dio dio) => _dio = dio;
 
+  @visibleForTesting
+  void setSessionForTesting({
+    String token = '',
+    String? refreshToken,
+    String userId = '1',
+    String username = 'test_user',
+    bool loggedIn = true,
+  }) {
+    _token = token;
+    _refreshToken = refreshToken;
+    _userId = userId;
+    _username = username;
+    _isLoggedIn = loggedIn;
+    _lastError = null;
+  }
+
   static const String defaultCloudServerUrl = 'http://192.144.145.23:8080';
   String _serverBaseUrl = defaultCloudServerUrl;
   String? _token;
@@ -63,6 +79,7 @@ class CloudAuthService extends ChangeNotifier {
   String? get lastError => _lastError;
   String? get lastWebDavSyncStatus => _lastWebDavSyncStatus;
   String get serverBaseUrl => _serverBaseUrl;
+  Dio get dio => _dio;
 
   /// 初始化本地持久化会话（并在令牌即将过期时静默刷新）
   Future<void> init() async {
@@ -270,7 +287,7 @@ class CloudAuthService extends ChangeNotifier {
             : <String, dynamic>{'username': username};
 
         if (token.isNotEmpty) {
-          await _applyLoginSession(token: token, refresh: refresh, user: user, fallbackUsername: username);
+          await applyLoginSession(token: token, refresh: refresh, user: user, fallbackUsername: username);
           return true;
         }
       }
@@ -325,7 +342,7 @@ class CloudAuthService extends ChangeNotifier {
       }
       final refresh = data['refreshToken']?.toString() ?? '';
       final user = data['user'] is Map ? Map<String, dynamic>.from(data['user'] as Map) : <String, dynamic>{'username': email};
-      await _applyLoginSession(token: token, refresh: refresh, user: user, fallbackUsername: email);
+      await applyLoginSession(token: token, refresh: refresh, user: user, fallbackUsername: email);
       return true;
     } catch (e) {
       _lastError = _extractErrorMessage(e, fallback: '邮箱验证码登录失败');
@@ -356,7 +373,7 @@ class CloudAuthService extends ChangeNotifier {
     }
   }
 
-  Future<void> _applyLoginSession({
+  Future<void> applyLoginSession({
     required String token,
     required String refresh,
     required Map<String, dynamic> user,
@@ -379,12 +396,13 @@ class CloudAuthService extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// 仅注册新云端账号（支持可选绑定邮箱与验证码）
+  /// 仅注册新云端账号（支持可选绑定邮箱、验证码与邀请码）
   Future<bool> register({
     required String username,
     required String password,
     String? email,
     String? emailCode,
+    String? inviteCode,
   }) async {
     _lastError = null;
     try {
@@ -396,6 +414,7 @@ class CloudAuthService extends ChangeNotifier {
           'password': encryptedPassword,
           if (email != null && email.trim().isNotEmpty) 'email': email.trim(),
           if (emailCode != null && emailCode.trim().isNotEmpty) 'emailCode': emailCode.trim(),
+          if (inviteCode != null && inviteCode.trim().isNotEmpty) 'inviteCode': inviteCode.trim(),
         },
       );
 
@@ -416,10 +435,11 @@ class CloudAuthService extends ChangeNotifier {
   Future<bool> registerAndLogin({
     required String username,
     required String password,
+    String? inviteCode,
     String? captchaId,
     String? captchaCode,
   }) async {
-    final registered = await register(username: username, password: password);
+    final registered = await register(username: username, password: password, inviteCode: inviteCode);
     if (!registered) return false;
     return await login(
       username: username,

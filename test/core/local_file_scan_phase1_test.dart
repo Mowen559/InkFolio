@@ -191,5 +191,57 @@ void main() {
       StoragePermissionHelper.debugAccessCheckerOverride = () async => false;
       expect(await StoragePermissionHelper.hasAllFilesAccess(), isFalse);
     });
+
+    test('1.6 剥离 file:// 后的 percent 编码中文路径可正常 mkdirs + Files.copy，失败时 Files.copy 抛异常', () async {
+      final cnRoot = Directory('${tempRoot.path}${Platform.pathSeparator}刘本录${Platform.pathSeparator}墨海云笈${Platform.pathSeparator}deepcloud_hiker_files')
+        ..createSync(recursive: true);
+      EngineFileSystemBridge.setPersistentRootDirectory(cnRoot.path);
+      final extScan = Directory('${tempRoot.path}${Platform.pathSeparator}下载源')..createSync(recursive: true);
+      final srcPy = File('${extScan.path}${Platform.pathSeparator}影探4K_自愈版_v2.py')
+        ..writeAsStringSync('# -*- coding: utf-8 -*-\nclass Spider:\n    pass\n');
+
+      final engine = HikerJsEngine(
+        rule: HikerRule(id: 'cn_py_import', title: 'PY源盒子', url: 'hiker://empty'),
+        ruleFilesDirectory: cnRoot.path,
+      );
+      await engine.initSandbox(currentUrl: 'hiker://empty', page: 1);
+
+      final srcPathJs = srcPy.path.replaceAll('\\', '/');
+      final items = await engine.executeCode('''
+        js:
+        var r = String(getPath("hiker://files/rules/PyHub/py/"));
+        if (r.indexOf("file://") === 0) r = r.substring(7);
+        var mkOk = new java.io.File(r).mkdirs();
+        var src = new java.io.File("$srcPathJs");
+        var dst = new java.io.File(r, "影探4K_自愈版_v2.py");
+        var copyOk = java.nio.file.Files.copy(
+          src.toPath(),
+          dst.toPath(),
+          java.nio.file.StandardCopyOption.REPLACE_EXISTING
+        );
+        var threwOnMissing = false;
+        try {
+          java.nio.file.Files.copy(
+            new java.io.File(r, "missing_not_exist.py").toPath(),
+            new java.io.File(r, "never_created.py").toPath(),
+            java.nio.file.StandardCopyOption.REPLACE_EXISTING
+          );
+        } catch (e) {
+          threwOnMissing = true;
+        }
+        setResult([{
+          title: [mkOk, copyOk, dst.exists(), threwOnMissing].join('|'),
+          url: 'hiker://empty'
+        }]);
+      ''');
+
+      expect(items.single.title, equals('true|true|true|true'));
+      final expectedTarget = File(
+        '${cnRoot.path}${Platform.pathSeparator}rules${Platform.pathSeparator}PyHub${Platform.pathSeparator}py${Platform.pathSeparator}影探4K_自愈版_v2.py',
+      );
+      expect(expectedTarget.existsSync(), isTrue);
+      expect(expectedTarget.readAsStringSync(), contains('class Spider:'));
+      engine.dispose();
+    });
   });
 }

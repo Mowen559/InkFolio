@@ -316,7 +316,12 @@ extension _PlayerDrawerAndSheetsPart on _PlayerPageState {
       downloadStatusMap: _downloadStatusMap,
       isEnqueueingBatch: _isEnqueueingBatch,
       currentBackupIndex: _currentBackupIndex,
-      onSelectEpisode: _switchEpisode,
+      onSelectEpisode: (idx) {
+        _switchEpisode(idx);
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted && _keyboardFocusNode.canRequestFocus) _keyboardFocusNode.requestFocus();
+        });
+      },
       onRangeIndexChanged: (rIdx) => _mutateState(() => _episodeRangeIndex = rIdx),
       onToggleReversed: () {
         final total = _episodes?.length ?? 0;
@@ -335,10 +340,7 @@ extension _PlayerDrawerAndSheetsPart on _PlayerPageState {
         _showOsd(text: '已切换线路: $lineName', icon: Icons.shuffle);
         _initPlayer(lineUrl, inheritPosition: _position, preserveExistingTracks: true);
       },
-      onClose: () => _mutateState(() {
-        _showEpisodeDrawer = false;
-        _isBatchDownloadMode = false;
-      }),
+      onClose: _closeEpisodeDrawerAndRestoreFocus,
     );
   }
 

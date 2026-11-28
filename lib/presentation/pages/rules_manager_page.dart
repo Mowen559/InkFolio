@@ -12,6 +12,7 @@ import 'rules/rule_group_dialogs.dart';
 import 'rules/rule_import_dialog.dart';
 import 'rules/rule_manager_card.dart';
 import 'rules/rule_single_share_sheet.dart';
+import 'sync/cloud_share_drive_page.dart';
 
 /// 小程序规则管理与海阔口令导入导出 (支持标准分组、自定义分组管理与批量管理)
 class RulesManagerPage extends StatefulWidget {
@@ -129,6 +130,14 @@ class _RulesManagerPageState extends State<RulesManagerPage> {
           ? '已复制标准短口令: ${rule.title}'
           : '云剪贴板暂不可用，已复制离线标准口令: ${rule.title}';
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(tip)));
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          backgroundColor: Colors.red.shade700,
+          content: Text(e.toString().replaceFirst('Exception: ', '')),
+        ),
+      );
     } finally {
       if (mounted) setState(() => _copyingRuleId = null);
     }
@@ -256,6 +265,15 @@ class _RulesManagerPageState extends State<RulesManagerPage> {
                       if (mounted) setState(() => _selectedGroup = g);
                     },
                   ),
+                ),
+                IconButton(
+                  icon: const Icon(Icons.cloud_done_outlined),
+                  tooltip: '我的规则云空间 (dccloud://)',
+                  onPressed: () {
+                    Navigator.of(context).push(
+                      MaterialPageRoute(builder: (_) => const CloudShareDrivePage()),
+                    ).then((_) => _loadRules(silent: true));
+                  },
                 ),
                 IconButton(
                   icon: const Icon(Icons.cloud_download_outlined),

@@ -104,28 +104,14 @@ class MarketRuleItem {
 
 /// 规则生态市场与订阅中枢服务 (MarketService)
 ///
-/// 遵循 100% 纯白盒技术中立沙箱架构，与第三方规则生态完全解耦。
-/// 默认对接独立的第三方开源社区规则仓库 `cloudcache23/rules`。
+/// 遵循 100% 纯白盒技术中立沙箱架构，不内置任何默认规则仓库地址；
+/// 所有市场规则均严格从用户在「规则仓库管理」中填写并激活的地址拉取。
 class MarketService {
   static final MarketService instance = MarketService._internal();
   factory MarketService() => instance;
   MarketService._internal();
 
-  /// 第三方独立规则仓库全称与默认索引地址 (责任与客户端完全解耦)
-  static const String communityDefaultRepoName = 'cloudcat223/deepcloud-rules';
-  static const String communityDefaultIndexUrl =
-      'https://fastly.jsdelivr.net/gh/cloudcat223/deepcloud-rules@main/rules-index.json';
-
-  /// 第三方公共规则仓库多路 CDN 镜像加速节点列表 (支持容错与动态降级)
-  static const List<String> communityIndexSources = [
-    'https://fastly.jsdelivr.net/gh/cloudcat223/deepcloud-rules@main/rules-index.json',
-    'https://ghproxy.net/https://raw.githubusercontent.com/cloudcat223/deepcloud-rules/main/rules-index.json',
-    'https://testingcf.jsdelivr.net/gh/cloudcat223/deepcloud-rules@main/rules-index.json',
-    'https://cdn.jsdelivr.net/gh/cloudcat223/deepcloud-rules@main/rules-index.json',
-    'https://raw.githubusercontent.com/cloudcat223/deepcloud-rules/main/rules-index.json',
-  ];
-
-  final Dio _dio = Dio(
+  Dio _dio = Dio(
     BaseOptions(
       connectTimeout: const Duration(seconds: 7),
       receiveTimeout: const Duration(seconds: 12),
@@ -133,8 +119,23 @@ class MarketService {
     ),
   );
 
-  /// 内存缓存最近一次拉取的仓库规则列表
+  @visibleForTesting
+  void setDioForTesting(Dio? dio) {
+    _dio = dio ??
+        Dio(
+          BaseOptions(
+            connectTimeout: const Duration(seconds: 7),
+            receiveTimeout: const Duration(seconds: 12),
+            responseType: ResponseType.plain,
+          ),
+        );
+  }
+
+  /// 内存缓存最近一次拉取的仓库规则列表（按激活源隔离 + 30 秒短效 TTL）
   List<MarketRuleItem>? _cachedRemoteRules;
+  String? _cachedSubscriptionUrl;
+  int _cachedAtMs = 0;
+  static const int _cacheTtlMs = 30000;
 
   /// 语义版本 / 数字版本对比（返回 >0 表示 v1 > v2）
   static int compareVersions(String v1, String v2) {
@@ -151,7 +152,7 @@ class MarketService {
   }
 
   /// 为 GitHub / jsDelivr 规则直链构造通用多路镜像备选列表 (完全技术中立与源解耦)
-  List<String> _buildMirrorUrls(String rawUrl) {
+  static List<String> buildMirrorUrls(String rawUrl, {bool preferFreshOrigin = false}) {
     final urls = <String>[];
     if (rawUrl.isEmpty) return urls;
 
@@ -166,13 +167,21 @@ class MarketService {
       final ref = match.group(3)!;
       final path = match.group(4)!;
 
-      final candidates = [
-        'https://fastly.jsdelivr.net/gh/$owner/$repo@$ref/$path',
-        'https://ghproxy.net/https://raw.githubusercontent.com/$owner/$repo/$ref/$path',
-        'https://testingcf.jsdelivr.net/gh/$owner/$repo@$ref/$path',
-        'https://cdn.jsdelivr.net/gh/$owner/$repo@$ref/$path',
-        'https://raw.githubusercontent.com/$owner/$repo/$ref/$path',
-      ];
+      final candidates = preferFreshOrigin
+          ? [
+              'https://raw.githubusercontent.com/$owner/$repo/$ref/$path',
+              'https://ghproxy.net/https://raw.githubusercontent.com/$owner/$repo/$ref/$path',
+              'https://fastly.jsdelivr.net/gh/$owner/$repo@$ref/$path',
+              'https://testingcf.jsdelivr.net/gh/$owner/$repo@$ref/$path',
+              'https://cdn.jsdelivr.net/gh/$owner/$repo@$ref/$path',
+            ]
+          : [
+              'https://fastly.jsdelivr.net/gh/$owner/$repo@$ref/$path',
+              'https://ghproxy.net/https://raw.githubusercontent.com/$owner/$repo/$ref/$path',
+              'https://testingcf.jsdelivr.net/gh/$owner/$repo@$ref/$path',
+              'https://cdn.jsdelivr.net/gh/$owner/$repo@$ref/$path',
+              'https://raw.githubusercontent.com/$owner/$repo/$ref/$path',
+            ];
       for (final c in candidates) {
         if (!urls.contains(c)) urls.add(c);
       }
@@ -181,6 +190,9 @@ class MarketService {
     if (!urls.contains(rawUrl)) urls.add(rawUrl);
     return urls;
   }
+
+  List<String> _buildMirrorUrls(String rawUrl, {bool preferFreshOrigin = false}) =>
+      buildMirrorUrls(rawUrl, preferFreshOrigin: preferFreshOrigin);
 
   Future<dynamic> _fetchJsonWithFallback(List<String> urls) async {
     final ts = DateTime.now().millisecondsSinceEpoch;
@@ -203,20 +215,31 @@ class MarketService {
   /// 预置高品质生态规则精选集（离线兜底，纯净空列表，遵循用户设置零内置原则）
   static const List<MarketRuleItem> defaultPresetRules = <MarketRuleItem>[];
 
-  /// 获取市场规则列表（优先实时同步第三方 cloudcache23/rules 规则仓库）
+  /// 获取市场规则列表（严格仅从用户已填写并激活的规则仓库拉取；未填写返回空列表）
   Future<List<MarketRuleItem>> fetchMarketRules({
     String? subscriptionUrl,
     bool forceRefresh = false,
   }) async {
-    if (!forceRefresh && _cachedRemoteRules != null && subscriptionUrl == null) {
+    final targetUrl = (subscriptionUrl ?? await getSubscriptionUrl())?.trim();
+    if (targetUrl == null || targetUrl.isEmpty) {
+      _cachedRemoteRules = null;
+      _cachedSubscriptionUrl = null;
+      _cachedAtMs = 0;
+      return const <MarketRuleItem>[];
+    }
+
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
+    final cacheValid = !forceRefresh &&
+        _cachedRemoteRules != null &&
+        _cachedSubscriptionUrl == targetUrl &&
+        (nowMs - _cachedAtMs < _cacheTtlMs);
+    if (cacheValid) {
       return List.from(_cachedRemoteRules!);
     }
 
     final List<MarketRuleItem> remoteRules = [];
-    final customUrl = subscriptionUrl ?? await getSubscriptionUrl();
-    final sources = (customUrl != null && customUrl.trim().isNotEmpty)
-        ? [customUrl.trim()]
-        : communityIndexSources;
+    final expanded = _buildMirrorUrls(targetUrl, preferFreshOrigin: forceRefresh);
+    final sources = expanded.isNotEmpty ? expanded : [targetUrl];
 
     final data = await _fetchJsonWithFallback(sources);
     if (data is Map && data['rules'] is List) {
@@ -235,6 +258,8 @@ class MarketService {
 
     if (remoteRules.isNotEmpty) {
       _cachedRemoteRules = List.from(remoteRules);
+      _cachedSubscriptionUrl = targetUrl;
+      _cachedAtMs = DateTime.now().millisecondsSinceEpoch;
       return remoteRules;
     }
 
@@ -266,7 +291,7 @@ class MarketService {
 
     // 如果是远程 ruleUrl（如 rules-index.json 指向的 rule.json），下载完整规则包
     if (item.ruleUrl.startsWith('http://') || item.ruleUrl.startsWith('https://')) {
-      final mirrorUrls = _buildMirrorUrls(item.ruleUrl);
+      final mirrorUrls = _buildMirrorUrls(item.ruleUrl, preferFreshOrigin: true);
       final rawData = await _fetchJsonWithFallback(mirrorUrls);
       if (rawData is! Map) {
         throw Exception('无法下载规则文件，请检查网络或镜像节点');
@@ -356,16 +381,24 @@ class MarketService {
     if (active != null && active.url.trim().isNotEmpty) {
       return active.url.trim();
     }
-    return await AppDatabase.instance.getVar('market_custom_subscription_url');
+    final sources = await AppDatabase.instance.getRuleSources();
+    if (sources.isEmpty) {
+      await AppDatabase.instance.clearVar('market_custom_subscription_url');
+    }
+    return null;
   }
 
   Future<void> setSubscriptionUrl(String? url) async {
     if (url == null || url.trim().isEmpty) {
       await AppDatabase.instance.clearVar('market_custom_subscription_url');
       _cachedRemoteRules = null;
+      _cachedSubscriptionUrl = null;
+      _cachedAtMs = 0;
     } else {
       await AppDatabase.instance.putVar('market_custom_subscription_url', url.trim());
       _cachedRemoteRules = null;
+      _cachedSubscriptionUrl = null;
+      _cachedAtMs = 0;
     }
   }
 }

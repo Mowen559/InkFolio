@@ -36,6 +36,19 @@ class DeepCloudBackupBundleReader {
     if (decoded is! Map) {
       throw const FormatException('墨海云笈备份载荷格式无效');
     }
+    return importFromDecodedMap(
+      decoded,
+      extractedDir: extractedDir,
+      sandboxRoot: sandboxRoot,
+    );
+  }
+
+  static Future<(List<HikerRule> rules, int historyCount, int favoriteCount, int assetCount, int varCount)>
+      importFromDecodedMap(
+    Map<dynamic, dynamic> decoded, {
+    String? extractedDir,
+    String? sandboxRoot,
+  }) async {
 
     // 1. 恢复小程序规则
     final parsedRules = <HikerRule>[];
@@ -135,14 +148,16 @@ class DeepCloudBackupBundleReader {
     }
     await HikerArchiveBundleHelpers.batchPutVars(batchVars);
 
-    // 5. 恢复 dc_vfs/ 沙箱目录资产
+    // 5. 恢复 dc_vfs/ 沙箱目录资产（仅磁盘压缩包携带目录）
     int assets = 0;
-    final vfsRoot = p.join(extractedDir, 'dc_vfs');
-    for (final sub in const ['rules', 'data', 'data2', 'libs']) {
-      assets += await HikerArchiveExtractUtils.copyDirectoryContents(
-        p.join(vfsRoot, sub),
-        p.join(sandboxRoot, sub),
-      );
+    if (extractedDir != null && sandboxRoot != null) {
+      final vfsRoot = p.join(extractedDir, 'dc_vfs');
+      for (final sub in const ['rules', 'data', 'data2', 'libs']) {
+        assets += await HikerArchiveExtractUtils.copyDirectoryContents(
+          p.join(vfsRoot, sub),
+          p.join(sandboxRoot, sub),
+        );
+      }
     }
 
     return (mergedRules, historyCount, favoriteCount, assets, exportedPrefCount);

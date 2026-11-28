@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
+// ignore: depend_on_referenced_packages
 import 'package:path_provider_platform_interface/path_provider_platform_interface.dart';
 import 'package:deepcloud_mobile/core/engine/python/python_runtime_loader.dart';
 import 'package:deepcloud_mobile/core/engine/python/tvbox_spider_adapter.dart';
@@ -176,6 +177,41 @@ class MySpider(Spider):
       expect(resultItems.first.url, equals('hiker://detail/test_vod_1'));
 
       jsEngine.dispose();
+    });
+
+    test('支持含字面 % 与中文目录的 Python 爬虫路径解析，且 dispatchSync 透传 File not found', () async {
+      await PythonRuntimeLoader.getRuntimePath();
+      final literalDir = Directory(p.join(tempDir.path, '测试中文', '50%pybox'))..createSync(recursive: true);
+      final literalPy = File(p.join(literalDir.path, 'spider%20raw.py'))
+        ..writeAsStringSync('''# -*- coding: utf-8 -*-
+from base.spider import Spider
+
+class LiteralSpider(Spider):
+    def homeContent(self, filter):
+        return {
+            "class": [{"type_id": "1", "type_name": "测试"}],
+            "list": [{"vod_id": "lit_1", "vod_name": "字面百分号脚本"}]
+        }
+''');
+
+      final res = await HikerPythonRunner.dispatch({
+        'action': 'invoke',
+        'pyPath': literalPy.path,
+        'method': 'homeContent',
+        'args': [true],
+      });
+      final map = TvBoxSpiderAdapter.safeMap(res);
+      expect(map['list'], isNotEmpty);
+      expect((map['list'] as List).first['vod_name'], equals('字面百分号脚本'));
+
+      final missingRes = HikerPythonRunner.dispatchSync({
+        'action': 'invoke',
+        'pyPath': p.join(literalDir.path, 'not_found_script.py'),
+        'method': 'homeContent',
+        'args': [true],
+      });
+      final missMap = TvBoxSpiderAdapter.safeMap(missingRes);
+      expect((missMap['list'] as List).first['vod_remarks'], contains('File not found:'));
     });
   });
 }

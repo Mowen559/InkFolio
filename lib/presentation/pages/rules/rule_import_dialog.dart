@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../../core/database/app_database.dart';
+import '../../../core/market/cloud_share_drive_service.dart';
+import '../../../core/market/cloud_share_import_coordinator.dart';
 import '../../../core/market/rule_import_service.dart';
 import '../../../domain/models/rule.dart';
 import 'hiker_file_import_helper.dart';
@@ -37,6 +39,15 @@ class RuleImportDialog {
     bool useAutoGroupRecommendation = false,
     ValueChanged<HikerRule>? onOpenRule,
   }) async {
+    if (CloudShareDriveService.parseShareUri(rawText) != null) {
+      await CloudShareImportCoordinator.tryHandleCloudShareUri(
+        context,
+        rawText,
+        onReloadRules: onReloadRules,
+        onOpenRule: onOpenRule,
+      );
+      return;
+    }
     final messenger = ScaffoldMessenger.of(context);
     messenger.showSnackBar(
       const SnackBar(

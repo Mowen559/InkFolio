@@ -236,6 +236,23 @@ class RuleCommandSplitter {
         if (node is Map) {
           final map = Map<String, dynamic>.from(node);
 
+          // 0. 新一代 DeepPage DSL v1 原生规则包识别（kind == "DeepApp"）
+          if (map['kind'] == 'DeepApp' && map['app'] is Map) {
+            final appMeta = Map<String, dynamic>.from(map['app'] as Map);
+            final appId = appMeta['id']?.toString().trim() ?? 'deep_app';
+            rules.add(HikerRule(
+              id: 'deepapp_$appId',
+              title: appMeta['name']?.toString().trim() ?? appId,
+              author: appMeta['author']?.toString() ?? map['author']?.toString() ?? '',
+              version: '${appMeta['version'] ?? 1}',
+              url: 'deepapp://$appId',
+              type: 'deep_app',
+              group: '原生微应用',
+              sourceJson: jsonEncode(map),
+            ));
+            return;
+          }
+
           // 1. 包装容器展开（支持 rules / data / list / items / home_rule_list / articles / content）
           for (final key in const ['rules', 'data', 'list', 'items', 'home_rule_list', 'articles', 'content']) {
             if (map[key] is List) {
@@ -290,6 +307,14 @@ class RuleCommandSplitter {
   }
 
   static bool _isHomeRuleObject(Map<String, dynamic> map) {
+    if (map.containsKey('changelog') &&
+        map['kind'] != 'DeepApp' &&
+        !map.containsKey('find_rule') &&
+        !map.containsKey('findRule') &&
+        !map.containsKey('pages') &&
+        !map.containsKey('url')) {
+      return false;
+    }
     return map.containsKey('title') ||
         map.containsKey('rule_name') ||
         map.containsKey('name') ||

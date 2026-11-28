@@ -99,9 +99,13 @@ class HikerRule {
     }
 
     String? text(List<String> keys) => pick(keys)?.toString();
+    final isDeepDsl = fields['kind'] == 'DeepApp' || source['kind'] == 'DeepApp';
+    final appMeta = (fields['app'] is Map ? fields['app'] : (source['app'] is Map ? source['app'] : null)) as Map?;
     final resolvedTitle = text(['title', 'rule_name', 'name', 'ruleName']) ??
+        appMeta?['name']?.toString() ??
         (importing ? '未命名规则' : '');
-    final explicitId = text(['id', 'rule_id', 'ruleId'])?.trim();
+    final explicitId = text(['id', 'rule_id', 'ruleId'])?.trim() ??
+        (isDeepDsl && appMeta?['id'] != null ? 'deepapp_${appMeta!['id']}' : null);
     final pages =
         pick(['pages', 'page', 'pageList', 'page_list', 'innerPages']);
     return HikerRule(
@@ -109,12 +113,12 @@ class HikerRule {
           ? explicitId
           : (importing ? generateStableId(resolvedTitle) : ''),
       title: resolvedTitle,
-      author: text(['author', 'author_name']) ?? '',
-      version: text(['version']) ?? '1.0.0',
+      author: text(['author', 'author_name']) ?? appMeta?['author']?.toString() ?? '',
+      version: text(['version']) ?? appMeta?['version']?.toString() ?? '1.0.0',
       url: text(['url', 'rule_url', 'ruleUrl', 'home_url', 'homeUrl']) ??
-          'hiker://empty',
+          (isDeepDsl ? 'deepapp://${appMeta?['id'] ?? 'app'}' : 'hiker://empty'),
       colType: text(['col_type', 'colType']) ?? 'movie_3',
-      type: text(['type']),
+      type: isDeepDsl ? 'deep_app' : text(['type']),
       className: text(['class_name', 'className']),
       classUrl: text(['class_url', 'classUrl']),
       findRule:
@@ -229,6 +233,12 @@ class HikerRule {
       sourceJson: sourceJson ?? this.sourceJson,
     );
   }
+
+  /// 是否为新一代 DeepPage DSL v1 原生微应用规则包（兼容历史未标记 type 的 SQLite 存量记录）
+  bool get isDeepApp =>
+      type == 'deep_app' ||
+      url.startsWith('deepapp://') ||
+      (sourceJson != null && sourceJson!.contains('"kind":"DeepApp"'));
 
   /// 智能研判当前规则是否拥有二级详情规则链 (支持 detail_find_rule 与 pages 模块化二级)
   bool get hasDetailRule {

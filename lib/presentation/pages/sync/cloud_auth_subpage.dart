@@ -1,8 +1,11 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import '../../../core/auth/cloud_auth_service.dart';
+import '../../../core/auth/cloud_invite_quota_service.dart';
+import '../../../core/device/device_profile.dart';
 import 'cloud_auth_form_widgets.dart';
 import 'cloud_forgot_password_dialog.dart';
+import 'cloud_qr_login_panel.dart';
 
 /// 云端通行证与身份认证设置子页面 (常驻验证码 + 官方节点锁定)
 class CloudAuthSubpage extends StatefulWidget {
@@ -19,16 +22,19 @@ class _CloudAuthSubpageState extends State<CloudAuthSubpage> {
   final _cloudCaptchaCtrl = TextEditingController();
   final _cloudEmailCtrl = TextEditingController();
   final _cloudEmailCodeCtrl = TextEditingController();
+  final _cloudInviteCodeCtrl = TextEditingController();
 
   bool _isCloudSubmitting = false;
   bool _isRegisterMode = false;
-  bool _isEmailLoginMode = false;
+  String _loginMethod = 'password';
+  bool _qrDefaultApplied = false;
   bool _obscureCloudPassword = true;
   bool _isCaptchaLoading = false;
   bool _isSendingEmailCode = false;
   int _emailCountdown = 0;
   Timer? _emailTimer;
   CloudCaptchaPayload? _captcha;
+  RegisterConfigInfo? _registerConfig;
 
   @override
   void initState() {
@@ -36,6 +42,20 @@ class _CloudAuthSubpageState extends State<CloudAuthSubpage> {
     CloudAuthService.instance.addListener(_onAuthUpdate);
     if (!CloudAuthService.instance.isLoggedIn) {
       _refreshCaptcha();
+      CloudInviteQuotaService.instance.fetchRegisterConfig().then((cfg) {
+        if (mounted && cfg != null) setState(() => _registerConfig = cfg);
+      });
+    }
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (!_qrDefaultApplied) {
+      _qrDefaultApplied = true;
+      if (DeviceProfile.isTv(context)) {
+        _loginMethod = 'qr';
+      }
     }
   }
 
@@ -49,11 +69,19 @@ class _CloudAuthSubpageState extends State<CloudAuthSubpage> {
     _cloudCaptchaCtrl.dispose();
     _cloudEmailCtrl.dispose();
     _cloudEmailCodeCtrl.dispose();
+    _cloudInviteCodeCtrl.dispose();
     super.dispose();
   }
 
   void _onAuthUpdate() {
     if (mounted) setState(() {});
+  }
+
+  void _handleLoggedOut() {
+    _refreshCaptcha();
+    CloudInviteQuotaService.instance.fetchRegisterConfig().then((cfg) {
+      if (mounted && cfg != null) setState(() => _registerConfig = cfg);
+    });
   }
 
   Future<void> _refreshCaptcha() async {
@@ -106,7 +134,7 @@ class _CloudAuthSubpageState extends State<CloudAuthSubpage> {
   }
 
   Future<void> _submitCloudAuth(CloudAuthService auth) async {
-    if (!_isRegisterMode && _isEmailLoginMode) {
+    if (!_isRegisterMode && _loginMethod == 'email') {
       final email = _cloudEmailCtrl.text.trim();
       final code = _cloudEmailCodeCtrl.text.trim();
       if (email.isEmpty || code.length < 6) {
@@ -131,7 +159,16 @@ class _CloudAuthSubpageState extends State<CloudAuthSubpage> {
     final c = _cloudCaptchaCtrl.text.trim();
     final email = _cloudEmailCtrl.text.trim();
     final emailCode = _cloudEmailCodeCtrl.text.trim();
+    final inviteCode = _cloudInviteCodeCtrl.text.trim();
 
+    if (_isRegisterMode && _registerConfig?.registerMode == 'CLOSED') {
+      _showTip('当前平台暂未开放新用户注册', isError: true);
+      return;
+    }
+    if (_isRegisterMode && _registerConfig?.registerMode == 'INVITE_REQUIRED' && inviteCode.isEmpty) {
+      _showTip('当前注册需填写有效的邀请码', isError: true);
+      return;
+    }
     if (u.isEmpty || p.isEmpty) {
       _showTip('请输入云端账号和密码', isError: true);
       return;
@@ -151,7 +188,13 @@ class _CloudAuthSubpageState extends State<CloudAuthSubpage> {
 
     setState(() => _isCloudSubmitting = true);
     final success = _isRegisterMode
-        ? await auth.register(username: u, password: p, email: email, emailCode: emailCode)
+        ? await auth.register(
+            username: u,
+            password: p,
+            email: email,
+            emailCode: emailCode,
+            inviteCode: inviteCode,
+          )
         : await auth.login(
             username: u,
             password: p,
@@ -198,7 +241,7 @@ class _CloudAuthSubpageState extends State<CloudAuthSubpage> {
               child: Padding(
                 padding: const EdgeInsets.all(20),
                 child: auth.isLoggedIn
-                    ? CloudAuthLoggedInView(auth: auth, onLoggedOut: _refreshCaptcha)
+                    ? CloudAuthLoggedInView(auth: auth, onLoggedOut: _handleLoggedOut)
                     : _buildLoginForm(theme, auth),
               ),
             ),
@@ -235,6 +278,7 @@ class _CloudAuthSubpageState extends State<CloudAuthSubpage> {
   }
 
   Widget _buildLoginForm(ThemeData theme, CloudAuthService auth) {
+    final isTv = DeviceProfile.isTv(context);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -252,17 +296,27 @@ class _CloudAuthSubpageState extends State<CloudAuthSubpage> {
         ),
         if (!_isRegisterMode) ...[
           const SizedBox(height: 12),
-          SegmentedButton<bool>(
+          SegmentedButton<String>(
             segments: const [
-              ButtonSegment(value: false, label: Text('密码登录'), icon: Icon(Icons.key_outlined, size: 16)),
-              ButtonSegment(value: true, label: Text('邮箱验证码'), icon: Icon(Icons.mail_outline, size: 16)),
+              ButtonSegment(value: 'qr', label: Text('扫码'), icon: Icon(Icons.qr_code_2, size: 16)),
+              ButtonSegment(value: 'password', label: Text('密码'), icon: Icon(Icons.key_outlined, size: 16)),
+              ButtonSegment(value: 'email', label: Text('邮箱'), icon: Icon(Icons.mail_outline, size: 16)),
             ],
-            selected: {_isEmailLoginMode},
-            onSelectionChanged: (val) => setState(() => _isEmailLoginMode = val.first),
+            selected: {_loginMethod},
+            onSelectionChanged: (val) => setState(() => _loginMethod = val.first),
           ),
         ],
         const SizedBox(height: 14),
-        if (!_isRegisterMode && _isEmailLoginMode) ...[
+        if (!_isRegisterMode && _loginMethod == 'qr') ...[
+          Center(
+            child: CloudQrLoginPanel(
+              isTv: isTv,
+              onSuccess: () => _showTip('扫码登录成功'),
+              onError: (msg) => _showTip(msg, isError: true),
+            ),
+          ),
+          const SizedBox(height: 8),
+        ] else if (!_isRegisterMode && _loginMethod == 'email') ...[
           TextField(
             controller: _cloudEmailCtrl,
             keyboardType: TextInputType.emailAddress,
@@ -327,6 +381,41 @@ class _CloudAuthSubpageState extends State<CloudAuthSubpage> {
                 isDense: true,
               ),
             ),
+            const SizedBox(height: 12),
+            if (_registerConfig?.registerMode == 'CLOSED')
+              Container(
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: theme.colorScheme.errorContainer.withOpacity(0.5),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Text(
+                  '平台当前已关闭新用户注册，请联系管理员开通账号。',
+                  style: TextStyle(fontSize: 12.5, color: theme.colorScheme.onErrorContainer),
+                ),
+              )
+            else ...[
+              TextField(
+                controller: _cloudInviteCodeCtrl,
+                textCapitalization: TextCapitalization.characters,
+                decoration: InputDecoration(
+                  labelText: _registerConfig?.registerMode == 'INVITE_REQUIRED' ? '邀请码 *' : '邀请码（选填）',
+                  hintText: _registerConfig?.registerMode == 'INVITE_REQUIRED'
+                      ? '请输入有效邀请码'
+                      : '有管理员邀请码可填写，获赠规则云空间额度',
+                  border: const OutlineInputBorder(),
+                  prefixIcon: const Icon(Icons.confirmation_number_outlined),
+                  isDense: true,
+                ),
+              ),
+              if (_registerConfig?.defaultStorageEnabled == true) ...[
+                const SizedBox(height: 6),
+                Text(
+                  '当前新用户登录默认赠送 ${(_registerConfig!.defaultStorageBytes / (1024 * 1024)).toStringAsFixed(1)} MB 规则云空间',
+                  style: TextStyle(fontSize: 11.5, color: theme.colorScheme.primary),
+                ),
+              ],
+            ],
           ] else ...[
             const SizedBox(height: 12),
             CloudCaptchaField(
@@ -337,21 +426,25 @@ class _CloudAuthSubpageState extends State<CloudAuthSubpage> {
             ),
           ],
         ],
-        const SizedBox(height: 16),
-        SizedBox(
-          width: double.infinity,
-          child: FilledButton.icon(
-            icon: _isCloudSubmitting
-                ? const SizedBox(
-                    width: 16,
-                    height: 16,
-                    child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
-                  )
-                : Icon(_isRegisterMode ? Icons.person_add : Icons.login),
-            label: Text(_isRegisterMode ? '立即注册' : '登录通行证'),
-            onPressed: _isCloudSubmitting ? null : () => _submitCloudAuth(auth),
+        if (_isRegisterMode || _loginMethod != 'qr') ...[
+          const SizedBox(height: 16),
+          SizedBox(
+            width: double.infinity,
+            child: FilledButton.icon(
+              icon: _isCloudSubmitting
+                  ? const SizedBox(
+                      width: 16,
+                      height: 16,
+                      child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                    )
+                  : Icon(_isRegisterMode ? Icons.person_add : Icons.login),
+              label: Text(_isRegisterMode ? '立即注册' : '登录通行证'),
+              onPressed: (_isCloudSubmitting || (_isRegisterMode && _registerConfig?.registerMode == 'CLOSED'))
+                  ? null
+                  : () => _submitCloudAuth(auth),
+            ),
           ),
-        ),
+        ],
         const SizedBox(height: 8),
         Row(
           mainAxisAlignment: MainAxisAlignment.spaceBetween,

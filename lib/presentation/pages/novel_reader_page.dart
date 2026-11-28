@@ -1,21 +1,22 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import '../../domain/models/rule.dart';
-import '../../domain/models/reader_theme.dart';
-import '../../core/engine/hiker_reader_chapter_loader.dart';
-import '../../domain/models/rule_item.dart';
 import '../../core/database/app_database.dart';
-import '../components/hiker_rich_text.dart';
+import '../../core/device/device_profile.dart';
+import '../../core/engine/hiker_reader_chapter_loader.dart';
 import '../../domain/models/col_type.dart';
+import '../../domain/models/reader_theme.dart';
+import '../../domain/models/rule.dart';
+import '../../domain/models/rule_item.dart';
+import '../components/hiker_rich_text.dart';
 import '../theme/system_ui_style_helper.dart';
+import 'reader/novel_reader_panels.dart';
 import 'reader/reader_offline_actions.dart';
+import 'reader/reader_tv_helper.dart';
 
-// 兼容别名导出
 typedef NovelThemeMode = ReaderThemeMode;
 typedef NovelThemeConfig = ReaderThemeConfig;
 
 /// 移动端与 TV 端全功能沉浸式小说阅读器 (NovelReaderPage)
-/// 支持海阔规则动态正文解析、卷轴滚动与仿真左右翻页双模式、侧滑目录抽屉与护眼主题
 class NovelReaderPage extends StatefulWidget {
   final String bookTitle;
   final String chapterTitle;
@@ -41,23 +42,23 @@ class NovelReaderPage extends StatefulWidget {
 }
 
 class _NovelReaderPageState extends State<NovelReaderPage> {
+  final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
+  final FocusNode _readerFocusNode = FocusNode(debugLabel: 'novel_reader_surface');
+  final FocusNode _topBackFocusNode = FocusNode(debugLabel: 'novel_top_back');
+
   late int _currentIndex;
   late String _currentChapterTitle;
   late String _currentContent;
   bool _isLoadingChapter = false;
 
-  // 翻页模式：true 为左右仿真翻页，false 为上下卷轴滚动
   bool _isPageFlipMode = false;
-
-  // 阅读排版偏好
   double _fontSize = 18.0;
-  double _lineHeight = 1.8;
+  final double _lineHeight = 1.8;
   ReaderThemeMode _themeMode = ReaderThemeMode.parchment;
   bool _showControls = false;
 
   final ScrollController _scrollController = ScrollController();
   late PageController _pageController;
-
   final _chapterLoader = HikerReaderChapterLoader();
   int _chapterRequest = 0;
 
@@ -80,6 +81,8 @@ class _NovelReaderPageState extends State<NovelReaderPage> {
   @override
   void dispose() {
     SystemUiStyleHelper.restoreFromPlatformBrightness();
+    _readerFocusNode.dispose();
+    _topBackFocusNode.dispose();
     _scrollController.dispose();
     _pageController.dispose();
     _chapterLoader.dispose();
@@ -104,8 +107,7 @@ class _NovelReaderPageState extends State<NovelReaderPage> {
     if (index < 0 || index >= widget.chapters.length) return;
     final request = ++_chapterRequest;
     final chapter = widget.chapters[index];
-    final title = HikerRichText.getPlainText(
-        chapter['title']?.toString() ?? '第${index + 1}章');
+    final title = HikerRichText.getPlainText(chapter['title']?.toString() ?? '第${index + 1}章');
     final url = (chapter['primaryUrl'] ?? chapter['url'])?.toString() ?? '';
     setState(() {
       _currentIndex = index;
@@ -122,8 +124,7 @@ class _NovelReaderPageState extends State<NovelReaderPage> {
           url: url,
           title: title,
           detailUrl: widget.detailUrl,
-          extra:
-              Map<String, dynamic>.from(chapter['extra'] as Map? ?? const {}),
+          extra: Map<String, dynamic>.from(chapter['extra'] as Map? ?? const {}),
         );
         content = _chapterContent(items);
       } catch (error) {
@@ -135,12 +136,10 @@ class _NovelReaderPageState extends State<NovelReaderPage> {
 
     if (!mounted || request != _chapterRequest) return;
     setState(() {
-      _currentContent =
-          content ?? (rule == null ? widget.initialContent : '暂无章节正文或解析失败');
+      _currentContent = content ?? (rule == null ? widget.initialContent : '暂无章节正文或解析失败');
       _isLoadingChapter = false;
     });
-    if (!_isPageFlipMode && _scrollController.hasClients)
-      _scrollController.jumpTo(0);
+    if (!_isPageFlipMode && _scrollController.hasClients) _scrollController.jumpTo(0);
     _recordHistory();
   }
 
@@ -156,15 +155,11 @@ class _NovelReaderPageState extends State<NovelReaderPage> {
           url.contains('autoReader') ||
           const {'上一章', '下一章', '目录', '返回目录'}.contains(title) ||
           title.contains('没取到，点这里重试') ||
-          (url.isNotEmpty &&
-              url == title &&
-              Uri.tryParse(url)?.hasScheme == true)) {
+          (url.isNotEmpty && url == title && Uri.tryParse(url)?.hasScheme == true)) {
         continue;
       }
       final paragraph = switch (item.colType) {
-        ArticleColType.richText ||
-        ArticleColType.longText =>
-          title.isEmpty ? desc : title,
+        ArticleColType.richText || ArticleColType.longText => title.isEmpty ? desc : title,
         _ => desc.length > 50 ? desc : (title.length > 30 ? title : ''),
       };
       if (paragraph.isNotEmpty) paragraphs.add(paragraph);
@@ -175,66 +170,132 @@ class _NovelReaderPageState extends State<NovelReaderPage> {
     return fallback.isEmpty ? null : fallback;
   }
 
+  void _toggleControls() {
+    setState(() => _showControls = !_showControls);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      if (_showControls) {
+        if (_topBackFocusNode.canRequestFocus) _topBackFocusNode.requestFocus();
+      } else {
+        if (_readerFocusNode.canRequestFocus) _readerFocusNode.requestFocus();
+      }
+    });
+  }
+
+  void _openChapterDrawer() {
+    if (widget.chapters.isEmpty) return;
+    _scaffoldKey.currentState?.openDrawer();
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = _currentTheme;
+    final viewportHeight = MediaQuery.sizeOf(context).height;
 
-    return Scaffold(
-      backgroundColor: theme.background,
-      drawer: _buildChapterDrawer(theme),
-      body: Stack(
-        children: [
-          // 核心正文阅读区 (点击中央触发控制栏)
-          GestureDetector(
-            behavior: HitTestBehavior.opaque,
-            onTapUp: (details) {
-              final size = MediaQuery.of(context).size;
-              final tapY = details.globalPosition.dy;
-              final tapX = details.globalPosition.dx;
+    return Focus(
+      focusNode: _readerFocusNode,
+      autofocus: true,
+      onKeyEvent: (_, event) => ReaderTvHelper.handleKeyEvent(
+        event: event,
+        showControls: _showControls,
+        viewportHeight: viewportHeight,
+        scrollController: _isPageFlipMode ? null : _scrollController,
+        onToggleControls: _toggleControls,
+        onPrevious: () {
+          if (_currentIndex > 0) _loadChapter(_currentIndex - 1);
+        },
+        onNext: () {
+          if (_currentIndex + 1 < widget.chapters.length) _loadChapter(_currentIndex + 1);
+        },
+        onOpenDrawer: widget.chapters.isNotEmpty ? _openChapterDrawer : null,
+        onExit: () => Navigator.of(context).maybePop(),
+      ),
+      child: Scaffold(
+        key: _scaffoldKey,
+        backgroundColor: theme.background,
+        drawer: NovelChapterDrawer(
+          theme: theme,
+          chapters: widget.chapters,
+          currentIndex: _currentIndex,
+          onSelectChapter: _loadChapter,
+        ),
+        onDrawerChanged: (isOpened) {
+          if (!isOpened && !_showControls && _readerFocusNode.canRequestFocus) {
+            _readerFocusNode.requestFocus();
+          }
+        },
+        body: Stack(
+          children: [
+            GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTapUp: (details) {
+                final size = MediaQuery.of(context).size;
+                final tapY = details.globalPosition.dy;
+                final tapX = details.globalPosition.dx;
 
-              if (tapY > size.height * 0.3 &&
-                  tapY < size.height * 0.7 &&
-                  tapX > size.width * 0.25 &&
-                  tapX < size.width * 0.75) {
-                setState(() => _showControls = !_showControls);
-              } else if (_isPageFlipMode) {
-                if (tapX < size.width * 0.3) {
-                  if (_currentIndex > 0) _loadChapter(_currentIndex - 1);
-                } else if (tapX > size.width * 0.7) {
-                  if (_currentIndex < widget.chapters.length - 1)
+                if (tapY > size.height * 0.3 &&
+                    tapY < size.height * 0.7 &&
+                    tapX > size.width * 0.25 &&
+                    tapX < size.width * 0.75) {
+                  _toggleControls();
+                } else if (_isPageFlipMode) {
+                  if (tapX < size.width * 0.3 && _currentIndex > 0) {
+                    _loadChapter(_currentIndex - 1);
+                  } else if (tapX > size.width * 0.7 && _currentIndex < widget.chapters.length - 1) {
                     _loadChapter(_currentIndex + 1);
+                  }
                 }
-              }
-            },
-            child: _isLoadingChapter
-                ? Center(
-                    child: CircularProgressIndicator(color: theme.textColor),
-                  )
-                : _isPageFlipMode
-                    ? _buildPageView(theme)
-                    : _buildScrollView(theme),
-          ),
-
-          // 顶部控制栏
-          AnimatedPositioned(
-            duration: const Duration(milliseconds: 220),
-            top: _showControls ? 0 : -100,
-            left: 0,
-            right: 0,
-            child: _buildTopBar(theme),
-          ),
-
-          // 底部控制面板与排版浮层
-          AnimatedPositioned(
-            duration: const Duration(milliseconds: 220),
-            bottom: _showControls ? 0 : -220,
-            left: 0,
-            right: 0,
-            child: _buildBottomPanel(theme),
-          ),
-        ],
+              },
+              child: _isLoadingChapter
+                  ? Center(child: CircularProgressIndicator(color: theme.textColor))
+                  : _isPageFlipMode
+                      ? _buildPageView(theme)
+                      : _buildScrollView(theme),
+            ),
+            AnimatedPositioned(
+              duration: const Duration(milliseconds: 220),
+              top: _showControls ? 0 : -110,
+              left: 0,
+              right: 0,
+              child: ExcludeFocus(excluding: !_showControls, child: _buildTopBar(theme)),
+            ),
+            AnimatedPositioned(
+              duration: const Duration(milliseconds: 220),
+              bottom: _showControls ? 0 : -240,
+              left: 0,
+              right: 0,
+              child: ExcludeFocus(
+                excluding: !_showControls,
+                child: NovelReaderBottomPanel(
+                  theme: theme,
+                  themeMode: _themeMode,
+                  chapters: widget.chapters,
+                  currentIndex: _currentIndex,
+                  fontSize: _fontSize,
+                  onJumpChapter: _loadChapter,
+                  onDecreaseFont: _fontSize > 14 ? () => setState(() => _fontSize -= 1.0) : null,
+                  onIncreaseFont: _fontSize < 32 ? () => setState(() => _fontSize += 1.0) : null,
+                  onThemeChanged: (mode) => setState(() => _themeMode = mode),
+                ),
+              ),
+            ),
+          ],
+        ),
       ),
     );
+  }
+
+  Widget _buildChapterText(ReaderThemeConfig theme) {
+    final isTv = DeviceProfile.isTv(context);
+    final style = TextStyle(
+      fontSize: _fontSize,
+      height: _lineHeight,
+      color: theme.textColor.withOpacity(0.92),
+      letterSpacing: 0.5,
+    );
+    return isTv
+        ? Text(_currentContent, style: style)
+        : SelectableText(_currentContent, style: style);
   }
 
   Widget _buildScrollView(ReaderThemeConfig theme) {
@@ -251,55 +312,33 @@ class _NovelReaderPageState extends State<NovelReaderPage> {
         children: [
           Text(
             _currentChapterTitle,
-            style: TextStyle(
-              fontSize: _fontSize + 6,
-              fontWeight: FontWeight.bold,
-              color: theme.textColor,
-              height: 1.4,
-            ),
+            style: TextStyle(fontSize: _fontSize + 6, fontWeight: FontWeight.bold, color: theme.textColor, height: 1.4),
           ),
           const SizedBox(height: 24),
-          SelectableText(
-            _currentContent,
-            style: TextStyle(
-              fontSize: _fontSize,
-              height: _lineHeight,
-              color: theme.textColor.withOpacity(0.92),
-              letterSpacing: 0.5,
-            ),
-          ),
+          _buildChapterText(theme),
           const SizedBox(height: 36),
-          // 上一章 / 下一章跳转按钮
           if (widget.chapters.isNotEmpty)
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                OutlinedButton.icon(
-                  style: OutlinedButton.styleFrom(
-                    foregroundColor: theme.textColor,
-                    side: BorderSide(color: theme.textColor.withOpacity(0.3)),
-                  ),
-                  onPressed: _currentIndex > 0
-                      ? () => _loadChapter(_currentIndex - 1)
-                      : null,
-                  icon: const Icon(Icons.arrow_back_ios_rounded, size: 14),
-                  label: const Text('上一章'),
+                ReaderTvPillButton(
+                  label: '上一章',
+                  icon: Icons.arrow_back_ios_rounded,
+                  foregroundColor: theme.textColor,
+                  borderSide: BorderSide(color: theme.textColor.withOpacity(0.3)),
+                  onTap: _currentIndex > 0 ? () => _loadChapter(_currentIndex - 1) : null,
                 ),
                 Text(
                   '${_currentIndex + 1} / ${widget.chapters.length}',
-                  style: TextStyle(
-                      color: theme.textColor.withOpacity(0.6), fontSize: 13),
+                  style: TextStyle(color: theme.textColor.withOpacity(0.6), fontSize: 13),
                 ),
-                OutlinedButton.icon(
-                  style: OutlinedButton.styleFrom(
-                    foregroundColor: theme.textColor,
-                    side: BorderSide(color: theme.textColor.withOpacity(0.3)),
-                  ),
-                  onPressed: _currentIndex < widget.chapters.length - 1
-                      ? () => _loadChapter(_currentIndex + 1)
-                      : null,
-                  icon: const Icon(Icons.arrow_forward_ios_rounded, size: 14),
-                  label: const Text('下一章'),
+                ReaderTvPillButton(
+                  label: '下一章',
+                  icon: Icons.arrow_forward_ios_rounded,
+                  iconTrailing: true,
+                  foregroundColor: theme.textColor,
+                  borderSide: BorderSide(color: theme.textColor.withOpacity(0.3)),
+                  onTap: _currentIndex < widget.chapters.length - 1 ? () => _loadChapter(_currentIndex + 1) : null,
                 ),
               ],
             ),
@@ -321,23 +360,10 @@ class _NovelReaderPageState extends State<NovelReaderPage> {
         children: [
           Text(
             _currentChapterTitle,
-            style: TextStyle(
-              fontSize: _fontSize + 6,
-              fontWeight: FontWeight.bold,
-              color: theme.textColor,
-              height: 1.4,
-            ),
+            style: TextStyle(fontSize: _fontSize + 6, fontWeight: FontWeight.bold, color: theme.textColor, height: 1.4),
           ),
           const SizedBox(height: 24),
-          SelectableText(
-            _currentContent,
-            style: TextStyle(
-              fontSize: _fontSize,
-              height: _lineHeight,
-              color: theme.textColor.withOpacity(0.92),
-              letterSpacing: 0.5,
-            ),
-          ),
+          _buildChapterText(theme),
         ],
       ),
     );
@@ -354,19 +380,18 @@ class _NovelReaderPageState extends State<NovelReaderPage> {
       decoration: BoxDecoration(
         color: theme.barColor.withOpacity(0.96),
         boxShadow: [
-          BoxShadow(
-            color: Colors.black.withOpacity(0.08),
-            blurRadius: 8,
-            offset: const Offset(0, 2),
-          ),
+          BoxShadow(color: Colors.black.withOpacity(0.08), blurRadius: 8, offset: const Offset(0, 2)),
         ],
       ),
       child: Row(
         children: [
-          IconButton(
-            icon: Icon(Icons.arrow_back_ios_new_rounded,
-                color: theme.textColor, size: 20),
-            onPressed: () => Navigator.of(context).pop(),
+          ReaderTvIconButton(
+            focusNode: _topBackFocusNode,
+            icon: Icons.arrow_back_ios_new_rounded,
+            color: theme.textColor,
+            size: 20,
+            tooltip: '返回',
+            onTap: () => Navigator.of(context).pop(),
           ),
           const SizedBox(width: 6),
           Expanded(
@@ -378,219 +403,49 @@ class _NovelReaderPageState extends State<NovelReaderPage> {
                   widget.bookTitle,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 16,
-                    fontWeight: FontWeight.bold,
-                    color: theme.textColor,
-                  ),
+                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: theme.textColor),
                 ),
                 Text(
                   _currentChapterTitle,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 12,
-                    color: theme.textColor.withOpacity(0.7),
-                  ),
+                  style: TextStyle(fontSize: 12, color: theme.textColor.withOpacity(0.7)),
                 ),
               ],
             ),
           ),
-          // 翻页模式切换
-          IconButton(
+          ReaderTvIconButton(
             tooltip: _isPageFlipMode ? '切换为卷轴连续滑动' : '切换为左右翻页',
-            icon: Icon(
-              _isPageFlipMode
-                  ? Icons.view_day_outlined
-                  : Icons.menu_book_outlined,
-              color: theme.textColor,
-              size: 22,
-            ),
-            onPressed: () {
-              setState(() => _isPageFlipMode = !_isPageFlipMode);
-            },
+            icon: _isPageFlipMode ? Icons.view_day_outlined : Icons.menu_book_outlined,
+            color: theme.textColor,
+            size: 22,
+            onTap: () => setState(() => _isPageFlipMode = !_isPageFlipMode),
           ),
-          IconButton(
+          ReaderTvIconButton(
             tooltip: '离线缓存小说',
-            icon: Icon(Icons.download_for_offline_outlined, color: theme.textColor, size: 22),
-            onPressed: () => ReaderOfflineActions.cacheNovelChapters(
-              context, bookTitle: widget.bookTitle, chapters: widget.chapters,
-              currentIndex: _currentIndex, currentChapterTitle: _currentChapterTitle,
-              currentContent: _currentContent, rule: widget.rule, detailUrl: widget.detailUrl,
+            icon: Icons.download_for_offline_outlined,
+            color: theme.textColor,
+            size: 22,
+            onTap: () => ReaderOfflineActions.cacheNovelChapters(
+              context,
+              bookTitle: widget.bookTitle,
+              chapters: widget.chapters,
+              currentIndex: _currentIndex,
+              currentChapterTitle: _currentChapterTitle,
+              currentContent: _currentContent,
+              rule: widget.rule,
+              detailUrl: widget.detailUrl,
             ),
           ),
-          // 目录抽屉
           if (widget.chapters.isNotEmpty)
-            Builder(
-              builder: (ctx) => IconButton(
-                tooltip: '目录',
-                icon: Icon(Icons.list_alt_rounded, color: theme.textColor, size: 24),
-                onPressed: () => Scaffold.of(ctx).openDrawer(),
-              ),
+            ReaderTvIconButton(
+              tooltip: '目录',
+              icon: Icons.list_alt_rounded,
+              color: theme.textColor,
+              size: 24,
+              onTap: _openChapterDrawer,
             ),
         ],
-      ),
-    );
-  }
-
-  Widget _buildBottomPanel(ReaderThemeConfig theme) {
-    return Container(
-      padding: EdgeInsets.only(
-        top: 14,
-        left: 18,
-        right: 18,
-        bottom: MediaQuery.of(context).padding.bottom + 12,
-      ),
-      decoration: BoxDecoration(
-        color: theme.barColor.withOpacity(0.96),
-        borderRadius: const BorderRadius.vertical(top: Radius.circular(22)),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withOpacity(0.12),
-            blurRadius: 16,
-            offset: const Offset(0, -4),
-          ),
-        ],
-      ),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          if (widget.chapters.isNotEmpty)
-            Row(
-              children: [
-                Text(
-                  '第 ${_currentIndex + 1} 章',
-                  style: TextStyle(
-                      fontSize: 13, color: theme.textColor.withOpacity(0.8)),
-                ),
-                Expanded(
-                  child: Slider(
-                    value: _currentIndex.toDouble(),
-                    min: 0,
-                    max: (widget.chapters.length - 1).toDouble(),
-                    divisions: widget.chapters.length > 1
-                        ? widget.chapters.length - 1
-                        : 1,
-                    activeColor: theme.textColor,
-                    inactiveColor: theme.textColor.withOpacity(0.2),
-                    onChanged: (val) {
-                      _loadChapter(val.toInt());
-                    },
-                  ),
-                ),
-                Text(
-                  '共 ${widget.chapters.length} 章',
-                  style: TextStyle(
-                      fontSize: 13, color: theme.textColor.withOpacity(0.8)),
-                ),
-              ],
-            ),
-          const SizedBox(height: 6),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Row(
-                children: [
-                  Text('字号: ',
-                      style: TextStyle(fontSize: 13, color: theme.textColor)),
-                  IconButton(
-                    icon: Icon(Icons.text_decrease_rounded,
-                        color: theme.textColor, size: 20),
-                    onPressed: _fontSize > 14
-                        ? () => setState(() => _fontSize -= 1.0)
-                        : null,
-                  ),
-                  Text('${_fontSize.toInt()}',
-                      style: TextStyle(
-                          fontWeight: FontWeight.bold, color: theme.textColor)),
-                  IconButton(
-                    icon: Icon(Icons.text_increase_rounded,
-                        color: theme.textColor, size: 20),
-                    onPressed: _fontSize < 32
-                        ? () => setState(() => _fontSize += 1.0)
-                        : null,
-                  ),
-                ],
-              ),
-              Row(
-                children: ReaderThemeMode.values.map((mode) {
-                  final cfg = ReaderThemeConfig.fromMode(mode);
-                  final isSelected = _themeMode == mode;
-                  return GestureDetector(
-                    onTap: () => setState(() => _themeMode = mode),
-                    child: Container(
-                      margin: const EdgeInsets.symmetric(horizontal: 5),
-                      width: 26,
-                      height: 26,
-                      decoration: BoxDecoration(
-                        color: cfg.background,
-                        shape: BoxShape.circle,
-                        border: Border.all(
-                          color: isSelected
-                              ? Colors.blueAccent
-                              : theme.textColor.withOpacity(0.3),
-                          width: isSelected ? 2.5 : 1,
-                        ),
-                      ),
-                    ),
-                  );
-                }).toList(),
-              ),
-            ],
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildChapterDrawer(ReaderThemeConfig theme) {
-    return Drawer(
-      backgroundColor: theme.background,
-      child: SafeArea(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(18, 16, 18, 12),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Text('目录 (共 ${widget.chapters.length} 章)', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: theme.textColor)),
-                  IconButton(icon: Icon(Icons.close_rounded, color: theme.textColor), onPressed: () => Navigator.of(context).pop()),
-                ],
-              ),
-            ),
-            const Divider(height: 1),
-            Expanded(
-              child: ListView.builder(
-                itemCount: widget.chapters.length,
-                itemBuilder: (ctx, index) {
-                  final ch = widget.chapters[index];
-                  final isSelected = index == _currentIndex;
-                  return ListTile(
-                    dense: true,
-                    selected: isSelected,
-                    selectedTileColor: theme.barColor,
-                    title: Text(
-                      ch['title']?.toString() ?? '第${index + 1}章',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 14,
-                        fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
-                        color: isSelected ? theme.textColor : theme.textColor.withOpacity(0.75),
-                      ),
-                    ),
-                    onTap: () {
-                      Navigator.of(ctx).pop();
-                      _loadChapter(index);
-                    },
-                  );
-                },
-              ),
-            ),
-          ],
-        ),
       ),
     );
   }

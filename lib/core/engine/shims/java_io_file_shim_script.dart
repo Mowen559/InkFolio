@@ -120,7 +120,9 @@ class HikerJavaIoFileShimScript {
           var s = (typeof src === 'object' && src !== null && src.path) ? src.path : String(src);
           var d = (typeof dst === 'object' && dst !== null && dst.path) ? dst.path : String(dst);
           if (typeof global.sendMessage === 'function') {
-            return Boolean(global.sendMessage('__native_copyFiles', JSON.stringify({ src: s, dst: d })));
+            var ok = global.sendMessage('__native_copyFiles', JSON.stringify({ src: s, dst: d }));
+            if (ok === true || ok === 'true') return true;
+            throw new Error('java.nio.file.Files.copy failed: ' + s + ' -> ' + d);
           }
           return true;
         }

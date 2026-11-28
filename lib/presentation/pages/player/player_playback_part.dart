@@ -129,6 +129,10 @@ extension _PlayerPlaybackPart on _PlayerPageState {
         );
         _checkAndApplyResumeIfReady(pos);
         _evaluateSkipIntroOutro(pos);
+        if (!_preloadedNextForCurrent && _hasRenderedFirstFrame && !_isBuffering && pos.inSeconds >= 10 && _duration.inSeconds > 20 && _episodes != null && _currentEpIndex + 1 < _episodes!.length) {
+          _preloadedNextForCurrent = true;
+          EpisodePreloaderService.instance.preloadEpisodeAt(episodes: _episodes, episodeIndex: _currentEpIndex + 1, ruleTitle: widget.ruleTitle, detailUrl: widget.detailUrl, pageParams: widget.detailExtra);
+        }
         EpisodePreloaderService.instance.maybePreloadNextEpisode(
           episodes: _episodes, currentEpIndex: _currentEpIndex,
           position: pos, duration: _duration,
@@ -168,6 +172,7 @@ extension _PlayerPlaybackPart on _PlayerPageState {
         _mutateState(() => _isBuffering = buffering);
         _checkFirstFrameRendered();
         if (!buffering) _checkAndApplyResumeIfReady();
+        _evaluateStallWatchdog();
       }),
     );
 
@@ -197,35 +202,17 @@ extension _PlayerPlaybackPart on _PlayerPageState {
     );
 
     _subscriptions.add(
-      _player.stream.error.listen((err) async {
+      _player.stream.error.listen((err) {
         final request = _episodeRequest;
+        final errText = err.toString();
         if (_handedOffToPip || _resolvingSource || _recoveringPlayback || request == null) return;
-        if (_isPlaying && _duration > Duration.zero && _position.inSeconds > 0) {
-          return;
-        }
+        if (_isPlaying && _duration > Duration.zero && _position.inSeconds > 0 &&
+            !PlayerRecoveryCoordinator.shouldBypassMidPlaySwallow(errText)) return;
         _recoveringPlayback = true;
-        debugPrint('[PlayerPage] 播放器错误: $err | track=${_currentTrack?.label} | url=$_resolvedPlayUrl');
-        try {
-          await Future.delayed(const Duration(milliseconds: 300));
-          if (!_isCurrentEpisode(request)) return;
-
-          if (_currentTrack != null) {
-            _failedTrackUrls.add(_currentTrack!.url);
-            _mutateState(() => _m3u8Tracks = PlayerTrackQualityEnricher.pruneFailedTrack(_m3u8Tracks, _currentTrack));
-          }
-          if (_m3u8Tracks.isNotEmpty && await _tryFailoverToBackup()) return;
-          if (!_hasRetriedLazyResolve && await _trySelfHealWithFreshLazyUrl()) return;
-          if (_isCurrentEpisode(request)) {
-            _mutateState(() {
-              _isBuffering = false;
-              _isInitialized = true;
-              _hasRenderedFirstFrame = true;
-              _playbackError = _formatPlaybackError(err.toString(), _resolvedPlayUrl);
-            });
-          }
-        } finally {
+        debugPrint('[PlayerPage] 播放器错误: $errText | track=${_currentTrack?.label} | url=$_resolvedPlayUrl');
+        unawaited(_runStreamErrorRecovery(errText, request).whenComplete(() {
           if (_isCurrentEpisode(request)) _recoveringPlayback = false;
-        }
+        }));
       }),
     );
 
@@ -256,7 +243,7 @@ extension _PlayerPlaybackPart on _PlayerPageState {
   void _switchEpisode(int index, {Duration? initialPosition}) {
     _pipRestoreGuard.disarm();
     _currentBackupIndex = 0;
-    _hasRetriedLazyResolve = false;
+    _resetEpisodeRecoveryState();
     _manualQualityLocked = false;
     final eps = _episodes;
     if (eps == null || index < 0 || index >= eps.length) return;

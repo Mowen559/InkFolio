@@ -1,11 +1,14 @@
 /// 海阔视界影视剧集与大标题自然语言分析器 (SeriesAnalyzer)
 /// 100% 同构移植自 PC 端 series-analyzer.ts
 class SeriesAnalyzer {
+  static final RegExp _htmlTagRegex = RegExp(r'<[^>]*>');
+  static final RegExp _leadingEpPrefixRegex = RegExp(r'^[\s🎬▶️🍿🎞️📺🔹🔸\-_]+');
+
   /// 剥离 HTML 标签、特殊装饰符与引号
   static String stripHtmlAndDecorations(String raw) {
     if (raw.isEmpty) return '';
     return raw
-        .replaceAll(RegExp(r'<[^>]*>'), '')
+        .replaceAll(_htmlTagRegex, '')
         .replaceAll('““””', '')
         .replaceAll('““', '')
         .replaceAll('””', '')
@@ -21,9 +24,7 @@ class SeriesAnalyzer {
   static String cleanEpisodeTitle(String title) {
     if (title.isEmpty) return '未命名集数';
     final stripped = stripHtmlAndDecorations(title);
-    return stripped
-        .replaceFirst(RegExp(r'^[\s🎬▶️🍿🎞️📺🔹🔸\-_]+'), '')
-        .trim();
+    return stripped.replaceFirst(_leadingEpPrefixRegex, '').trim();
   }
 
   /// 严密判定剧名是否为无效占位符 (防止将分类、集数、网盘名误当作剧名)

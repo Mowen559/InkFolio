@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../../../domain/models/rule.dart';
 import '../../../domain/models/rule_item.dart';
+import '../../components/tv_focusable_card.dart';
 import 'search_scope.dart';
 
 /// 搜索结果规则过滤标签栏 (SearchRuleFilterBar)
@@ -95,33 +96,39 @@ class SearchRuleFilterBar extends StatelessWidget {
     required ThemeData theme,
     required bool isDark,
   }) {
-    return InkWell(
+    return TvFocusable(
       borderRadius: BorderRadius.circular(18),
+      scaleMultiplier: 1.04,
+      showFocusBorder: false,
       onTap: onTap,
       onLongPress: onLongPress,
-      child: AnimatedContainer(
+      builder: (_, isFocused) => AnimatedContainer(
         duration: const Duration(milliseconds: 160),
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
         alignment: Alignment.center,
         decoration: BoxDecoration(
           color: isSelected
               ? theme.colorScheme.primary
-              : (isDark
-                  ? theme.colorScheme.surfaceContainerHighest.withOpacity(0.35)
-                  : theme.colorScheme.surfaceContainerHighest.withOpacity(0.6)),
+              : (isFocused
+                  ? theme.colorScheme.primary.withOpacity(isDark ? 0.25 : 0.14)
+                  : (isDark
+                      ? theme.colorScheme.surfaceContainerHighest.withOpacity(0.35)
+                      : theme.colorScheme.surfaceContainerHighest.withOpacity(0.6))),
           borderRadius: BorderRadius.circular(18),
           border: Border.all(
-            color: isSelected
-                ? theme.colorScheme.primary
-                : (isDark ? Colors.white.withOpacity(0.08) : Colors.black.withOpacity(0.06)),
-            width: 0.8,
+            color: isFocused
+                ? (isSelected ? Colors.white : theme.colorScheme.primary)
+                : (isSelected
+                    ? theme.colorScheme.primary
+                    : (isDark ? Colors.white.withOpacity(0.08) : Colors.black.withOpacity(0.06))),
+            width: isFocused ? 1.6 : 0.8,
           ),
         ),
         child: Text(
           label,
           style: TextStyle(
             fontSize: 12,
-            fontWeight: isSelected ? FontWeight.bold : FontWeight.w500,
+            fontWeight: (isSelected || isFocused) ? FontWeight.bold : FontWeight.w500,
             color: isSelected
                 ? theme.colorScheme.onPrimary
                 : theme.textTheme.bodyMedium?.color?.withOpacity(0.85),

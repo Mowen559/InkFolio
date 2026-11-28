@@ -20,11 +20,15 @@ void main() {
       final mobileProps = buildDeepCloudStreamingProperties(isMobile: true);
       final desktopProps = buildDeepCloudStreamingProperties(isMobile: false);
 
+      expect(mobileProps['hwdec'], 'auto-safe');
       expect(mobileProps['cache'], 'yes');
-      expect(mobileProps['demuxer-max-bytes'], '40MiB');
-      expect(desktopProps['demuxer-max-bytes'], '96MiB');
-      expect(mobileProps['demuxer-lavf-probesize'], '524288');
+      expect(mobileProps['cache-pause-initial'], 'no');
+      expect(mobileProps['cache-pause'], 'yes');
+      expect(mobileProps['demuxer-max-bytes'], '64MiB');
+      expect(desktopProps['demuxer-max-bytes'], '160MiB');
+      expect(mobileProps['demuxer-lavf-probesize'], '262144');
       expect(mobileProps['vd-lavc-fast'], 'yes');
+      expect(mobileProps['demuxer-lavf-o'], contains('http_persistent=1'));
       expect(mobileProps['stream-lavf-o'], contains('reconnect=1'));
       expect(mobileProps['video-align-x'], '0');
       expect(mobileProps['video-align-y'], '0');

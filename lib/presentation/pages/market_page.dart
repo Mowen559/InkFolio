@@ -20,6 +20,7 @@ class _MarketPageState extends State<MarketPage> {
 
   List<MarketRuleItem> _allMarketRules = [];
   Map<String, HikerRule> _installedMap = {};
+  bool _hasConfiguredSource = false;
   bool _isLoading = true;
   String? _installingId;
 
@@ -42,11 +43,19 @@ class _MarketPageState extends State<MarketPage> {
 
   Future<void> _loadMarketData({bool forceRefresh = false}) async {
     setState(() => _isLoading = true);
-    final rules = await MarketService.instance.fetchMarketRules(forceRefresh: forceRefresh);
+    final activeUrl = await MarketService.instance.getSubscriptionUrl();
+    final hasSource = activeUrl != null && activeUrl.trim().isNotEmpty;
+    final rules = hasSource
+        ? await MarketService.instance.fetchMarketRules(
+            subscriptionUrl: activeUrl,
+            forceRefresh: forceRefresh,
+          )
+        : const <MarketRuleItem>[];
     final installed = await MarketService.instance.getInstalledRuleMap();
 
     if (mounted) {
       setState(() {
+        _hasConfiguredSource = hasSource;
         _allMarketRules = rules;
         _installedMap = installed;
         _isLoading = false;
@@ -109,7 +118,7 @@ class _MarketPageState extends State<MarketPage> {
                   borderSide: BorderSide(color: theme.dividerColor),
                 ),
                 filled: true,
-                fillColor: theme.colorScheme.surfaceVariant.withOpacity(0.35),
+                fillColor: theme.colorScheme.surfaceContainerHighest.withOpacity(0.35),
               ),
               onChanged: (val) {
                 setState(() => _searchKeyword = val.trim());
@@ -154,20 +163,26 @@ class _MarketPageState extends State<MarketPage> {
                             mainAxisAlignment: MainAxisAlignment.center,
                             children: [
                               Icon(
-                                _allMarketRules.isEmpty ? Icons.cloud_off_rounded : Icons.storefront_outlined,
+                                !_hasConfiguredSource
+                                    ? Icons.source_outlined
+                                    : (_allMarketRules.isEmpty ? Icons.cloud_off_rounded : Icons.storefront_outlined),
                                 size: 56,
                                 color: Colors.grey.withOpacity(0.4),
                               ),
                               const SizedBox(height: 16),
                               Text(
-                                _allMarketRules.isEmpty ? '当前未获取到可用小程序规则' : '未找到匹配的小程序规则',
+                                !_hasConfiguredSource
+                                    ? '未配置规则仓库'
+                                    : (_allMarketRules.isEmpty ? '未拉取到规则列表' : '未找到匹配的小程序规则'),
                                 style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
                               ),
                               const SizedBox(height: 8),
                               Text(
-                                _allMarketRules.isEmpty
-                                    ? '原因分析：客户端保持 100% 纯白盒技术中立，零内置外部规则；默认第三方仓库尚未同步或网络超时。\n\n请前往「规则仓库管理」添加您自主获取的第三方规则订阅直链。'
-                                    : '未找到符合当前搜索或筛选条件的小程序规则，请尝试切换分类或更换搜索关键词。',
+                                !_hasConfiguredSource
+                                    ? '请先在「规则仓库」中填写并启用您的订阅地址，市场列表将仅从已配置仓库拉取。'
+                                    : (_allMarketRules.isEmpty
+                                        ? '当前激活的规则仓库未返回有效数据或连接超时，请检查仓库地址后重试。'
+                                        : '未找到符合当前搜索或筛选条件的小程序规则，请尝试切换分类或更换搜索关键词。'),
                                 style: const TextStyle(color: Colors.grey, fontSize: 13, height: 1.5),
                                 textAlign: TextAlign.center,
                               ),
@@ -175,7 +190,7 @@ class _MarketPageState extends State<MarketPage> {
                                 const SizedBox(height: 20),
                                 FilledButton.icon(
                                   icon: const Icon(Icons.source_outlined, size: 18),
-                                  label: const Text('前往管理第三方规则仓库'),
+                                  label: Text(!_hasConfiguredSource ? '前往添加规则仓库' : '管理规则仓库'),
                                   onPressed: () {
                                     Navigator.push(
                                       context,
@@ -217,7 +232,7 @@ class _MarketPageState extends State<MarketPage> {
       child: Container(
         padding: const EdgeInsets.all(16),
         decoration: BoxDecoration(
-          color: Theme.of(context).colorScheme.surfaceVariant.withOpacity(0.35),
+          color: Theme.of(context).colorScheme.surfaceContainerHighest.withOpacity(0.35),
           borderRadius: BorderRadius.circular(16),
           border: Border.all(
             color: Theme.of(context).dividerColor.withOpacity(0.12),

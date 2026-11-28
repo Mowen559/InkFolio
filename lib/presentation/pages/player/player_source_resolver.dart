@@ -269,6 +269,7 @@ class PlayerSourceResolver {
         rawPlayUrl: targetUrl.trim(),
         ruleTitle: ruleTitle,
         detailUrl: detailUrl,
+        cancelled: request.future,
       );
       if (!isCurrentEpisode(request)) return null;
       if (winner.isMultiLine && winner.playUrl.isNotEmpty) {

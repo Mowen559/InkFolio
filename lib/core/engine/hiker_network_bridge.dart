@@ -224,7 +224,9 @@ class HikerNetworkBridge {
     String? ruleTitle,
     String? preloadedCookie,
     String? cookieJarDirectory,
+    bool Function()? isCancelled,
   }) {
+    if (isCancelled?.call() ?? false) return '';
     final wantMeta = withHeaders || withStatusCode || onlyHeaders;
     final cleanedReq = cleanHikerFetchRequest(
       rawUrl,
@@ -419,7 +421,9 @@ class HikerNetworkBridge {
       ProcessResult? result;
 
       for (final candidate in candidateUrls) {
+        if (isCancelled?.call() ?? false) break;
         final curlArgs = List<String>.from(baseCurlArgs)..add(candidate);
+        final attemptSw = Stopwatch()..start();
         ProcessResult? res;
         try {
           res = Process.runSync(
@@ -444,16 +448,20 @@ class HikerNetworkBridge {
           if (res != null) {
             stderr.writeln('[HikerNetworkBridge] curl 失败 exitCode: ${res.exitCode}, candidate: $candidate, stderr: ${res.stderr}');
           }
-          final noProxyArgs = ['--noproxy', '*', ...curlArgs];
+          // 若首次已连接/读取超时或已取消，不再叠跑第二次全超时 --noproxy curl
+          final timedOutSlow = res?.exitCode == 28 && attemptSw.elapsedMilliseconds >= 5000;
           ProcessResult? directRes;
-          try {
-            directRes = Process.runSync(
-              executable,
-              noProxyArgs,
-              runInShell: false,
-              stdoutEncoding: const Utf8Codec(allowMalformed: true),
-            );
-          } catch (_) {}
+          if (!timedOutSlow && !(isCancelled?.call() ?? false)) {
+            final noProxyArgs = ['--noproxy', '*', ...curlArgs];
+            try {
+              directRes = Process.runSync(
+                executable,
+                noProxyArgs,
+                runInShell: false,
+                stdoutEncoding: const Utf8Codec(allowMalformed: true),
+              );
+            } catch (_) {}
+          }
           if (directRes != null && directRes.exitCode == 0 && directRes.stdout.toString().trim().isNotEmpty) {
             res = directRes;
             if (!isGithub && host.isNotEmpty) {
@@ -512,43 +520,10 @@ class HikerNetworkBridge {
           );
         }
 
-        // 针对百度热搜榜 API show 数组容错自愈
-        var finalBody = parsed.body;
-        if (cleanUrl.contains('top.baidu.com/api/board') && finalBody.isNotEmpty) {
-          try {
-            final json = jsonDecode(finalBody);
-            if (json is Map && json['data'] is Map && json['data']['cards'] is List) {
-              final cards = json['data']['cards'] as List;
-              for (final card in cards) {
-                if (card is Map && card['content'] is List) {
-                  for (final item in card['content']) {
-                    if (item is Map) {
-                      final show = item['show'];
-                      if (show == null || show is! List) {
-                        item['show'] = ['', '', ''];
-                      } else {
-                        while (item['show'].length < 3) {
-                          item['show'].add('');
-                        }
-                      }
-                    }
-                  }
-                }
-              }
-              finalBody = jsonEncode(json);
-            }
-          } catch (_) {}
-        }
-
+        var finalBody = _healHotApiShowArray(cleanUrl, parsed.body);
         if (toHex && !onlyHeaders) {
-          final bytes = utf8.encode(finalBody);
-          final sb = StringBuffer();
-          for (final b in bytes) {
-            sb.write(b.toRadixString(16).padLeft(2, '0'));
-          }
-          finalBody = sb.toString();
+          finalBody = utf8.encode(finalBody).map((b) => b.toRadixString(16).padLeft(2, '0')).join();
         }
-
         if (wantMeta) {
           return jsonEncode({
             'statusCode': parsed.statusCode,
@@ -558,14 +533,36 @@ class HikerNetworkBridge {
             'url': cleanUrl,
           });
         }
-
         return finalBody;
       }
     }
-
     return wantMeta
         ? jsonEncode({'statusCode': 500, 'code': 500, 'headers': {}, 'body': '', 'url': cleanUrl})
         : '';
+  }
+
+  static String _healHotApiShowArray(String cleanUrl, String body) {
+    if (!cleanUrl.contains('top.baidu.com/api/board') || body.isEmpty) return body;
+    try {
+      final json = jsonDecode(body);
+      if (json is! Map || json['data'] is! Map || json['data']['cards'] is! List) return body;
+      for (final card in (json['data']['cards'] as List).whereType<Map>()) {
+        if (card['content'] is! List) continue;
+        for (final item in (card['content'] as List).whereType<Map>()) {
+          final show = item['show'];
+          if (show is! List) {
+            item['show'] = ['', '', ''];
+          } else {
+            while (show.length < 3) {
+              show.add('');
+            }
+          }
+        }
+      }
+      return jsonEncode(json);
+    } catch (_) {
+      return body;
+    }
   }
 
   /// 解析包含 HTTP Headers 与 Body 的 curl -i 复合输出

@@ -73,10 +73,11 @@ void main() {
     controller.value = 1.0;
     await tester.pumpAndSettle();
 
-    // 展开后：侧边栏的搜索框与小程序列表完整渲染在最顶层
+    // 展开后：侧边栏的搜索框与小程序列表完整渲染在最顶层，且不再显眼陈列 IDE 工作台入口
     expect(find.text('搜索小程序、作者或分组'), findsOneWidget);
     expect(find.text('毒舌电影'), findsOneWidget);
     expect(find.text('已就绪 2 款小程序'), findsOneWidget);
+    expect(find.text('代码编译工作台 (IDE)'), findsNothing);
 
     // C. 验证抽屉层级优先拦截点击：点击遮罩层触发关闭
     final maskFinder = find.byKey(const ValueKey('home_minus_one_drawer_mask'));

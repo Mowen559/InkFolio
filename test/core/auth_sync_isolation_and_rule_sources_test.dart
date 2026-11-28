@@ -52,10 +52,12 @@ void main() {
       await AppDatabase.instance.putVar('cloud_device_ec_keypair', '{"d":"1","x":"2","y":"3"}');
       await AppDatabase.instance.putVar('sys_webdav_config', '{"url":"https://dav.example"}');
       await AppDatabase.instance.putVar('MyRule@theme', 'dark');
+      await AppDatabase.instance.setActiveRuleId('local_rule_mino');
 
       final snap = await AppDatabase.instance.exportSnapshot();
       final exportedKeys = (snap['storage'] as List).map((e) => (e as Map)['storage_key']).toSet();
       expect(exportedKeys, contains('MyRule@theme'));
+      expect(exportedKeys, isNot(contains('__system_active_rule_id__')));
       for (final secretKey in SyncStorageFilter.localOnlyExactKeys) {
         expect(exportedKeys, isNot(contains(secretKey)));
       }
@@ -65,14 +67,16 @@ void main() {
       expect(deltaKeys, contains('MyRule@theme'));
       expect(deltaKeys, isNot(contains('cloud_token')));
       expect(deltaKeys, isNot(contains('cloud_device_ec_keypair')));
+      expect(deltaKeys, isNot(contains('__system_active_rule_id__')));
 
-      // 模拟对端退登后的恶意/空凭据快照导入本机
+      // 模拟对端退登后的恶意/空凭据或跨设备激活规则快照导入本机
       await AppDatabase.instance.importSnapshot({
         'storage': [
           {'storage_key': 'cloud_token', 'storage_value': ''},
           {'storage_key': 'cloud_refresh_token', 'storage_value': ''},
           {'storage_key': 'cloud_device_ec_keypair', 'storage_value': 'foreign_key'},
           {'storage_key': 'sys_webdav_config', 'storage_value': '{}'},
+          {'storage_key': '__system_active_rule_id__', 'storage_value': 'remote_rule_music'},
           {'storage_key': 'OtherRule@flag', 'storage_value': '1'},
         ],
       });
@@ -81,6 +85,7 @@ void main() {
       expect(await AppDatabase.instance.getVar('cloud_refresh_token'), 'my_local_refresh_token');
       expect(await AppDatabase.instance.getVar('cloud_device_ec_keypair'), '{"d":"1","x":"2","y":"3"}');
       expect(await AppDatabase.instance.getVar('sys_webdav_config'), '{"url":"https://dav.example"}');
+      expect(await AppDatabase.instance.getActiveRuleId(), 'local_rule_mino');
       expect(await AppDatabase.instance.getVar('OtherRule@flag'), '1');
     });
 

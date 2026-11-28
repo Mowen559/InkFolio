@@ -118,6 +118,7 @@ class _DetailPageState extends State<DetailPage> {
       onUpdateDetailItems: _loader.updateDetailItems,
       onUiActions: _loader.applyUiActions,
       onInlinePlayVideo: _handleInlinePlayVideo,
+      canHostInlineProvider: () => mounted && _canUseCinemaTheater(context),
       onMediaReturned: () => unawaited(_refreshHistoryResume(preferDb: true)),
     );
 
@@ -297,28 +298,21 @@ class _DetailPageState extends State<DetailPage> {
     super.dispose();
   }
 
+  bool _canUseCinemaTheater(BuildContext context) {
+    final flags = HikerPageFlags.parse(_cleanTargetUrl);
+    final aggForRule = AppSettings.instance.isAggregationEnabledForRule(widget.rule.title);
+    final isNonVideoMode = AppSettings.isExplicitNonVideoRule(widget.rule) ||
+        _loader.isNovel || _loader.isComic || _loader.isAudio || flags.readTheme || flags.gameTheme ||
+        DetailBodyView.isStandaloneWebview(rootItem: widget.item, detailItems: _loader.detailItems, cleanTargetUrl: _cleanTargetUrl);
+    return aggForRule && !DeviceProfile.isTv(context) && !isNonVideoMode &&
+        (_loader.isLoading ? AppSettings.isLikelyVideoOrAnimeRule(widget.rule) : _loader.isSeriesDetailMode);
+  }
+
   @override
   Widget build(BuildContext context) {
     final inlineReq = _inlinePlayback;
     final hasInlinePlayer = inlineReq != null && !DeviceProfile.isTv(context);
-    final flags = HikerPageFlags.parse(_cleanTargetUrl);
-    final aggForRule = AppSettings.instance.isAggregationEnabledForRule(widget.rule.title);
-    final isNonVideoMode = AppSettings.isExplicitNonVideoRule(widget.rule) ||
-        _loader.isNovel ||
-        _loader.isComic ||
-        _loader.isAudio ||
-        flags.readTheme ||
-        DetailBodyView.isStandaloneWebview(
-          rootItem: widget.item,
-          detailItems: _loader.detailItems,
-          cleanTargetUrl: _cleanTargetUrl,
-        );
-    final useCinemaTheater = aggForRule &&
-        !DeviceProfile.isTv(context) &&
-        !isNonVideoMode &&
-        !flags.fullTheme &&
-        !flags.gameTheme &&
-        (_loader.isLoading ? AppSettings.isLikelyVideoOrAnimeRule(widget.rule) : _loader.isSeriesDetailMode);
+    final useCinemaTheater = _canUseCinemaTheater(context);
 
     final contentStack = Stack(
       children: [

@@ -27,6 +27,7 @@ import '../../core/player/multi_line_racing_engine.dart';
 import '../../core/player/pip_restore_guard.dart';
 import '../../core/player/player_av_track_controller.dart';
 import '../../core/player/player_config.dart';
+import '../../core/player/player_recovery_coordinator.dart';
 import '../../core/player/player_interaction_math.dart';
 import '../../core/player/player_playback_clock.dart';
 import '../../core/player/player_skip_intro_outro.dart';
@@ -200,10 +201,10 @@ class _PlayerPageState extends State<PlayerPage> {
   String? _playbackError;
   String? _resolvedPlayUrl;
   Completer<void>? _episodeRequest;
-  bool _resolvingSource = false;
-  bool _recoveringPlayback = false;
-  bool _hasRetriedLazyResolve = false;
-  bool _manualQualityLocked = false;
+  bool _resolvingSource = false, _recoveringPlayback = false, _manualQualityLocked = false, _preloadedNextForCurrent = false;
+  final EpisodeRecoveryTracker _recoveryTracker = EpisodeRecoveryTracker();
+  final PlayerStallWatchdog _stallWatchdog = PlayerStallWatchdog();
+  Timer? _stallCheckTimer;
 
   List<DanmakuItem> _danmakuList = [];
   String? _danmakuSourceLabel;
@@ -234,7 +235,7 @@ class _PlayerPageState extends State<PlayerPage> {
     );
   }
 
-  final FocusNode _keyboardFocusNode = FocusNode();
+  final FocusNode _keyboardFocusNode = FocusNode(skipTraversal: true, debugLabel: 'playerKeyboard');
   bool _focusOnControls = false;
   final FocusNode _progressBarFocusNode = FocusNode(), _playPauseFocusNode = FocusNode();
   final FocusNode _episodesFocusNode = FocusNode(), _speedFocusNode = FocusNode();
@@ -403,7 +404,7 @@ class _PlayerPageState extends State<PlayerPage> {
     widget.inlineBridge?.detach();
     SleepTimerService.instance.registerVideoPauseHandler(null);
     _unregisterPlayerAgentHandle();
-    _episodeRequest?.complete();
+    if (!(_episodeRequest?.isCompleted ?? true)) _episodeRequest?.complete();
     if (!widget.embeddedMode) {
       VideoPipManager.instance.isInSystemPip.removeListener(_onSystemPipChanged);
       VideoPipManager.instance.setAutoPipOnLeave(false);
@@ -416,7 +417,7 @@ class _PlayerPageState extends State<PlayerPage> {
         }
       }
     }
-    _hideControlsTimer?.cancel(); _osdTimer?.cancel(); _pipRestoreVerifyTimer?.cancel();
+    _hideControlsTimer?.cancel(); _osdTimer?.cancel(); _pipRestoreVerifyTimer?.cancel(); _stallCheckTimer?.cancel();
     _avTrackController.disposeSubscriptions();
     for (final sub in _subscriptions) { sub.cancel(); }
     _subscriptions.clear();

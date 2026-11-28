@@ -2,56 +2,28 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import '../../presentation/components/hiker_image.dart';
 import '../../presentation/components/hiker_select_dialog.dart';
+import 'action/action_params_and_prompt.dart';
 import 'action_models.dart';
 
 /// 动作路由交互式弹窗辅助实现 (输入框、选择底板、确认框)
 class ActionDialogHelper {
+  /// 安全解码 percent 编码文本（透传至统一解码实现）
+  static String safeDecodeUriComponent(String raw) =>
+      ActionParamsAndPrompt.safeDecodeUriComponent(raw);
+
   /// 提取 input / select / confirm 提示文本
   static String extractInteractionPrompt(
     String baseUrl, {
     required String defaultPrompt,
-  }) {
-    try {
-      final clean = baseUrl.replaceFirst(RegExp(r'^(?:input|select|confirm):\/\/'), '');
-      final queryIdx = clean.indexOf('?');
-      if (queryIdx == -1) {
-        // 无问号但包含选项分隔符时，属于纯选项 URL (select://opt1,opt2)，使用默认提示词
-        if (clean.contains(',') || clean.contains('&&')) {
-          return defaultPrompt;
-        }
-        return clean.trim().isNotEmpty ? clean.trim() : defaultPrompt;
-      }
-      final promptPart = clean.substring(0, queryIdx);
-      String dec = promptPart;
-      try {
-        dec = Uri.decodeComponent(promptPart);
-      } catch (_) {
-        dec = promptPart;
-      }
-      dec = dec.trim();
-      return dec.isNotEmpty ? dec : defaultPrompt;
-    } catch (_) {
-      return defaultPrompt;
-    }
-  }
+  }) =>
+      ActionParamsAndPrompt.extractInteractionPrompt(
+        baseUrl,
+        defaultPrompt: defaultPrompt,
+      );
 
   /// 提取 input 默认初始值
-  static String extractInteractionDefaultValue(String baseUrl) {
-    try {
-      final queryIdx = baseUrl.indexOf('?');
-      if (queryIdx == -1) return '';
-      final valPart = baseUrl.substring(queryIdx + 1);
-      String dec = valPart;
-      try {
-        dec = Uri.decodeComponent(valPart);
-      } catch (_) {
-        dec = valPart;
-      }
-      return dec.trim();
-    } catch (_) {
-      return '';
-    }
-  }
+  static String extractInteractionDefaultValue(String baseUrl) =>
+      ActionParamsAndPrompt.extractInteractionDefaultValue(baseUrl);
 
   /// 提取 select 选项列表 (支持带问号参数 select://title?opts 与直连 select://opts，兼容 , 与 && 分隔)
   static List<String> extractSelectOptions(String baseUrl) {
@@ -62,12 +34,7 @@ class ActionDialogHelper {
           .replaceFirst(RegExp(r'^select:\/\/'), '');
       final queryIdx = clean.indexOf('?');
       final optsPart = queryIdx != -1 ? clean.substring(queryIdx + 1) : clean;
-      String decodedOpts;
-      try {
-        decodedOpts = Uri.decodeComponent(optsPart);
-      } catch (_) {
-        decodedOpts = optsPart;
-      }
+      final decodedOpts = ActionParamsAndPrompt.safeDecodeUriComponent(optsPart);
       final separator = decodedOpts.contains('&&') ? '&&' : ',';
       return decodedOpts
           .split(separator)

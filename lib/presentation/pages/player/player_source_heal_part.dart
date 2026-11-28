@@ -2,37 +2,38 @@ part of '../player_page.dart';
 
 /// 播放器流媒体初始化、轨道解析、弹幕装载、防盗链短效缓存清理自愈与备用源故障转移切片
 extension _PlayerSourceHealPart on _PlayerPageState {
-  Future<List<M3u8Track>> _resolveTrack(M3u8Track track, Completer<void> request) =>
+  Future<List<M3u8Track>> _resolveTrack(M3u8Track track, Completer<void> request, [Future<void>? cancelled]) =>
       PlayerTrackController.resolveSingleTrack(
         track: track, request: request, ruleTitle: widget.ruleTitle, detailUrl: widget.detailUrl,
-        currentEpIndex: _currentEpIndex, isCurrentEpisode: _isCurrentEpisode,
+        pageParams: widget.detailExtra, currentEpIndex: _currentEpIndex, isCurrentEpisode: _isCurrentEpisode,
         onSubtitlesFound: (subs) => _pendingRuleSubtitles = [..._pendingRuleSubtitles, ...subs],
+        cancelled: cancelled,
       );
 
   Future<bool> _configureAndOpenMedia(
-    String mediaUrl,
-    Map<String, String> headers,
-    Duration? startOffset,
-    Completer<void> request,
+    String mediaUrl, Map<String, String> headers, Duration? startOffset, Completer<void> request, {bool forceProxy = false}
   ) async {
+    final prepared = await PlayerRecoveryCoordinator.prepareMediaTarget(
+      mediaUrl, headers: headers, ruleTitle: widget.ruleTitle, forceProxy: forceProxy,
+    );
+    if (!_isCurrentEpisode(request)) return false;
+    _resolvedPlayUrl = prepared.url;
+    if (!prepared.proxied) _currentHeaders = prepared.headers;
     await configurePlayerDirectAndUa(
       _player,
-      userAgent: headers['User-Agent'] ?? headers['user-agent'],
+      userAgent: headers['User-Agent'] ?? headers['user-agent'] ?? prepared.headers['User-Agent'],
       playbackRate: _playbackRate,
     );
     if (!_isCurrentEpisode(request)) return false;
     _resolvingSource = false;
 
     await _player.open(
-      Media(mediaUrl, httpHeaders: headers.isNotEmpty ? headers : null, start: startOffset),
+      Media(prepared.url, httpHeaders: prepared.headers.isNotEmpty ? prepared.headers : null, start: startOffset),
     );
     if (!_isCurrentEpisode(request)) return false;
-    if (_pendingRuleSubtitles.isNotEmpty) {
-      unawaited(_avTrackController.mountRuleSubtitles(_pendingRuleSubtitles));
-    }
+    if (_pendingRuleSubtitles.isNotEmpty) unawaited(_avTrackController.mountRuleSubtitles(_pendingRuleSubtitles));
     await _applyPlaybackRate();
     if (!_isCurrentEpisode(request)) return false;
-
     if (_duration > Duration.zero) _checkAndApplyResumeIfReady();
     return true;
   }
@@ -40,23 +41,27 @@ extension _PlayerSourceHealPart on _PlayerPageState {
   Future<void> _initPlayer(String targetUrl, {Duration? inheritPosition, bool preserveExistingTracks = false}) async {
     final preTracks = preserveExistingTracks ? List<M3u8Track>.of(_m3u8Tracks) : const <M3u8Track>[];
     final preTrack = preserveExistingTracks ? _currentTrack : null;
-    _episodeRequest?.complete();
+    if (!(_episodeRequest?.isCompleted ?? true)) _episodeRequest?.complete();
     final request = _episodeRequest = Completer<void>();
     _resolvingSource = true;
     _recoveringPlayback = false;
+    _preloadedNextForCurrent = false;
+    _stallWatchdog.resetForNewEpisode();
+    _stallCheckTimer?.cancel();
+    _stallCheckTimer = Timer.periodic(const Duration(seconds: 2), (_) => _evaluateStallWatchdog());
     _resolvedPlayUrl = null;
     _isSeekingResume = false;
-    if (!preserveExistingTracks) _manualQualityLocked = false;
+    if (!preserveExistingTracks) { _manualQualityLocked = false; _resetEpisodeRecoveryState(); }
     if (!mounted) return;
     _resetStreamLoadState();
     _clock.updateBuffer(Duration.zero, controlsVisible: _showControls, force: true);
     _attachPlayerListeners();
-    if (_player.state.playlist.medias.isNotEmpty) await _player.stop();
-    if (!_isCurrentEpisode(request)) return;
+    final stopFuture = _player.state.playlist.medias.isNotEmpty ? _player.stop() : Future<void>.value();
 
     final trimmedTarget = targetUrl.trim();
     if (MagnetStreamingManager.isMagnetOrThunder(trimmedTarget)) {
-      _handleMagnetTarget(trimmedTarget, request, inheritPosition);
+      await stopFuture;
+      if (_isCurrentEpisode(request)) _handleMagnetTarget(trimmedTarget, request, inheritPosition);
       return;
     }
 
@@ -64,12 +69,11 @@ extension _PlayerSourceHealPart on _PlayerPageState {
     final cleanUrl = await _resolveInitialTrackUrl(trimmedTarget, request);
     if (!_isCurrentEpisode(request)) return;
     if (cleanUrl == null) {
-      _resolvingSource = false;
-      _mutateState(() {
-        _isBuffering = false;
-        _isInitialized = true;
-        _playbackError = '未能解析出有效播放地址';
-      });
+      await stopFuture;
+      if (_isCurrentEpisode(request)) {
+        _resolvingSource = false;
+        _mutateState(() { _isBuffering = false; _isInitialized = true; _playbackError = '未能解析出有效播放地址'; });
+      }
       return;
     }
 
@@ -94,6 +98,7 @@ extension _PlayerSourceHealPart on _PlayerPageState {
     if ((savedProgress == null || savedProgress <= 3) && openTarget != trimmedTarget) {
       savedProgress = await _lookupSavedResumeSeconds(trimmedTarget, openTarget, inheritPosition);
     }
+    await stopFuture;
     if (!_isCurrentEpisode(request)) return;
 
     _setupResumeGuard(savedProgress);
@@ -153,15 +158,18 @@ extension _PlayerSourceHealPart on _PlayerPageState {
   }
 
   Future<String?> _resolveInitialTrackUrl(String trimmedTarget, Completer<void> request) async {
-    final prefQ = await PlayerQualityMemory.instance.loadPreferredQuality(
-      ruleTitle: widget.ruleTitle, detailUrl: widget.detailUrl,
-    );
-    if (!_isCurrentEpisode(request)) return null;
-
     final preloaded = EpisodePreloaderService.instance.peekFresh(
       ruleTitle: widget.ruleTitle, detailUrl: widget.detailUrl,
       episodeIndex: _currentEpIndex, rawUrl: trimmedTarget,
     );
+    final prefQ = PlayerQualityMemory.instance.getCachedPreferredQuality(
+          ruleTitle: widget.ruleTitle, detailUrl: widget.detailUrl,
+        ) ??
+        await PlayerQualityMemory.instance.loadPreferredQuality(
+          ruleTitle: widget.ruleTitle, detailUrl: widget.detailUrl,
+        );
+    if (!_isCurrentEpisode(request)) return null;
+
     if (preloaded != null) {
       _failedTrackUrls.clear();
       _m3u8Tracks = List<M3u8Track>.from(preloaded.candidateTracks);
@@ -192,10 +200,12 @@ extension _PlayerSourceHealPart on _PlayerPageState {
       if (e.subtitles.isNotEmpty) _pendingRuleSubtitles = [..._pendingRuleSubtitles, ...e.subtitles];
     }
 
+    Set<String> failedFromRace = const {};
     if (entries.length > 1) {
       final winner = await MultiLineRacingEngine.instance.raceMultiLinePlayback(
         rawPlayUrl: trimmedTarget, ruleTitle: widget.ruleTitle, detailUrl: widget.detailUrl,
-        position: _currentEpIndex, preferredQuality: prefQ,
+        position: _currentEpIndex, pageParams: widget.detailExtra, preferredQuality: prefQ,
+        cancelled: request.future,
       );
       if (!_isCurrentEpisode(request)) return null;
       if (winner.isDirectlyPlayable) {
@@ -207,23 +217,21 @@ extension _PlayerSourceHealPart on _PlayerPageState {
         _rememberCurrentEpisodeTracks(trimmedTarget);
         return built.winnerTrack.url;
       }
+      failedFromRace = winner.failedUrls;
     }
 
-    final tracks = List<M3u8Track>.generate(entries.length, (index) {
-      final source = entries[index];
-      return M3u8Track(
-        label: source.label, url: source.rawUrl ?? source.url, bandwidth: 0,
-        isDefault: index == 0, headers: source.headers,
-      );
-    });
-    _failedTrackUrls.clear();
+    final tracks = [
+      for (int i = 0; i < entries.length; i++)
+        M3u8Track(label: entries[i].label, url: entries[i].rawUrl ?? entries[i].url, bandwidth: 0, isDefault: i == 0, headers: entries[i].headers),
+    ];
+    _failedTrackUrls..clear()..addAll(failedFromRace);
     _currentTrack = null;
     _currentHeaders = {};
     _m3u8Tracks = tracks;
 
     final resolvedResult = await PlayerTrackController.resolveFallbackTracksFastFirst(
       initialTracks: tracks, request: request, isCurrentEpisode: _isCurrentEpisode,
-      resolveTrack: _resolveTrack, failedTrackUrls: _failedTrackUrls,
+      resolveTrack: _resolveTrack, resolveTrackWithCancel: _resolveTrack, failedTrackUrls: _failedTrackUrls,
     );
     if (!_isCurrentEpisode(request) || resolvedResult == null) return null;
     _m3u8Tracks = resolvedResult.tracks;
@@ -233,23 +241,26 @@ extension _PlayerSourceHealPart on _PlayerPageState {
     return resolvedResult.chosen.url;
   }
 
-  /// 在流已开始解码后异步分析 Master M3U8 子画质并探测其余线路，兼顾秒播与优先高画质
+  /// 在流已开始解码后异步分析 Master M3U8 子画质并探测其余线路，兼顾秒播与零抢带宽防卡顿
   Future<void> _postOpenAnalyzeAndEnrich(
     String openTarget,
     Completer<void> request, {
     required bool preserveExistingTracks,
   }) async {
+    final beforeTracks = _m3u8Tracks.length;
     final upgradedUrl = await _analyzeM3u8IfNeeded(openTarget, request);
     if (!_isCurrentEpisode(request)) return;
-    if (!_manualQualityLocked &&
-        _currentTrack != null &&
+    final hasNewVariant = _m3u8Tracks.length > beforeTracks && _m3u8Tracks.length > 1;
+    final shouldApplyAnalyzedSwitch = !_hasRenderedFirstFrame || _isBuffering || hasNewVariant;
+    if (shouldApplyAnalyzedSwitch && !_manualQualityLocked && _currentTrack != null &&
         HikerActionParser.extractUrlAndHeaders(upgradedUrl).url.trim() !=
             HikerActionParser.extractUrlAndHeaders(openTarget).url.trim()) {
       await _openAlternateTrack(_currentTrack!, request);
       if (!_isCurrentEpisode(request)) return;
     }
     if (_m3u8Tracks.length > 1) {
-      await _enrichRemainingTracksInBackground(request);
+      await Future.delayed(const Duration(milliseconds: 1400));
+      if (_isCurrentEpisode(request)) await _enrichRemainingTracksInBackground(request);
     }
   }
 
@@ -293,7 +304,8 @@ extension _PlayerSourceHealPart on _PlayerPageState {
     _mutateState(() => _m3u8Tracks = outcome.tracks);
     _rememberCurrentEpisodeTracks();
     final target = outcome.upgradeTarget;
-    if (target != null && await _openAlternateTrack(target, request) && _isCurrentEpisode(request)) {
+    final canInterruptForUpgrade = !_hasRenderedFirstFrame || _isBuffering || (prefQ != null && prefQ.isNotEmpty);
+    if (target != null && canInterruptForUpgrade && await _openAlternateTrack(target, request) && _isCurrentEpisode(request)) {
       final badge = M3u8QualityService.resolveDisplayBadgeLabel(
         trackLabel: target.label, trackUrl: target.url, trackResolution: target.resolution, trackBandwidth: target.bandwidth,
       );
@@ -301,16 +313,43 @@ extension _PlayerSourceHealPart on _PlayerPageState {
     }
   }
 
-  String _normalizeFileTarget(String cleanUrl) {
-    final openTarget = cleanUrl.trim();
-    if (!openTarget.startsWith('file://')) return openTarget;
-    try {
-      final uri = Uri.parse(openTarget);
-      if (uri.scheme == 'file' && uri.authority.isEmpty) {
-        return uri.toFilePath(windows: Platform.isWindows);
+  void _evaluateStallWatchdog() {
+    final req = _episodeRequest;
+    if (!mounted || req == null || _handedOffToPip || _resolvingSource || _recoveringPlayback) return;
+    final act = _stallWatchdog.evaluate(
+      isBuffering: _isBuffering, isPlaying: _isPlaying, isInitialized: _isInitialized,
+      hasRenderedFirstFrame: _hasRenderedFirstFrame, isResolving: _resolvingSource,
+      isRecovering: _recoveringPlayback, isSeeking: _isUserSeeking || _isScrubbingSlider, position: _position,
+    );
+    if (act == StallRecoveryAction.none) return;
+    _recoveringPlayback = true;
+    unawaited(PlayerTrackController.tryStallRecovery(
+      watchdog: _stallWatchdog, action: act, episodeRequest: req,
+      currentTrack: _currentTrack, m3u8Tracks: _m3u8Tracks, failedTrackUrls: _failedTrackUrls,
+      episodes: _episodes, currentEpIndex: _currentEpIndex, currentBackupIndex: _currentBackupIndex,
+      resolvedPlayUrl: _resolvedPlayUrl, position: _position, pendingResumePosition: _pendingResumePosition,
+      isCurrentEpisode: _isCurrentEpisode,
+      openAlternateTrack: (t, r) => _openAlternateTrack(t, r, skipProbe: true),
+      initPlayer: _initPlayerPreservingTracks, onBackupIndexChanged: (i) => _currentBackupIndex = i,
+      showOsd: (text, icon) => _showOsd(text: text, icon: icon),
+    ).catchError((_) => false).then((recovered) {
+      if (!recovered && act == StallRecoveryAction.hardStallFailover && !_hasRenderedFirstFrame && mounted && _isCurrentEpisode(req)) {
+        _mutateState(() {
+          _isBuffering = false;
+          _isInitialized = true;
+          _hasRenderedFirstFrame = true;
+          _playbackError ??= '起播超时，请切换线路或重试';
+        });
       }
-    } catch (_) {}
-    return openTarget.replaceFirst(RegExp(r'^file://+'), '');
+    }).whenComplete(() => _recoveringPlayback = false));
+  }
+
+  String _normalizeFileTarget(String cleanUrl) {
+    final t = cleanUrl.trim();
+    if (t.startsWith('file://') && Platform.isWindows) {
+      return Uri.tryParse(t)?.toFilePath(windows: true) ?? t.replaceFirst(RegExp(r'^file://+'), '');
+    }
+    return PlayerTrackController.normalizeFileTarget(t);
   }
 
   Future<int?> _lookupSavedResumeSeconds(String targetUrl, String openTarget, Duration? inheritPosition) async {
@@ -325,71 +364,50 @@ extension _PlayerSourceHealPart on _PlayerPageState {
         saved = await AppDatabase.instance.getPlaybackProgress(openTarget, detailUrl: widget.detailUrl, episodeTitle: currentEpTitle);
       }
       return saved;
-    } catch (e) {
-      debugPrint('[PlayerPage] 查询历史播放进度异常: $e');
+    } catch (_) {
       return null;
     }
   }
 
   void _setupResumeGuard(int? savedProgress) {
-    _firstShortDurationAt = null;
-    _resumePendingStartedAt = null;
-    _isSeekingResume = false;
-    _hasAppliedResume = false;
+    _firstShortDurationAt = _resumePendingStartedAt = null;
+    _isSeekingResume = _hasAppliedResume = false;
     final hasResume = savedProgress != null && savedProgress > 3;
     _pendingResumePosition = hasResume ? Duration(seconds: savedProgress) : null;
     _initialResumeTarget = _pendingResumePosition;
     _isResumePending = hasResume;
   }
 
-  String _danmakuEpisodeKeyFor(int epIndex, [String? seriesOverride, String? epOverride]) {
-    final (s, e) = (seriesOverride != null && epOverride != null)
-        ? (seriesOverride, epOverride)
-        : _extractSeriesAndEpisodeAt(epIndex);
-    return DanmakuSessionCoordinator.buildEpisodeKey(
-      detailUrl: widget.detailUrl,
-      seriesTitle: s,
-      episodeIndex: epIndex,
-      episodeTitle: e,
-    );
+  String _danmakuEpisodeKeyFor(int epIndex, [String? s, String? e]) {
+    final pair = (s != null && e != null) ? (s, e) : _extractSeriesAndEpisodeAt(epIndex);
+    return DanmakuSessionCoordinator.buildEpisodeKey(detailUrl: widget.detailUrl, seriesTitle: pair.$1, episodeIndex: epIndex, episodeTitle: pair.$2);
   }
 
-  String _currentDanmakuEpisodeKey([String? seriesOverride, String? epOverride]) =>
-      _danmakuEpisodeKeyFor(_currentEpIndex, seriesOverride, epOverride);
+  String _currentDanmakuEpisodeKey([String? s, String? e]) => _danmakuEpisodeKeyFor(_currentEpIndex, s, e);
 
   Future<void> _loadDanmaku() async {
     final (effectiveSeries, effectiveEp) = _extractEffectiveSeriesAndEpisode();
     final epKey = _currentDanmakuEpisodeKey(effectiveSeries, effectiveEp);
     try {
       final matchResult = await _danmakuCoordinator.loadEpisodeDanmakuIfNeeded(
-        episodeKey: epKey,
-        readCurrentEpisodeKey: () => mounted ? _currentDanmakuEpisodeKey() : '',
+        episodeKey: epKey, readCurrentEpisodeKey: () => mounted ? _currentDanmakuEpisodeKey() : '',
         loader: () => DanmakuPluginProvider.instance.loadDanmaku(
           videoUrl: _resolvedPlayUrl ?? _currentTrack?.url ?? _effectiveVideoUrl,
-          seriesTitle: effectiveSeries,
-          episodeTitle: effectiveEp,
-          extra: widget.detailExtra,
+          seriesTitle: effectiveSeries, episodeTitle: effectiveEp, extra: widget.detailExtra,
         ),
       );
       if (mounted && matchResult != null && matchResult.items.isNotEmpty) {
-        _mutateState(() {
-          _danmakuList = matchResult.items;
-          _danmakuSourceLabel = matchResult.sourceLabel;
-        });
+        _mutateState(() { _danmakuList = matchResult.items; _danmakuSourceLabel = matchResult.sourceLabel; });
         _syncClockForDanmaku();
       }
-    } catch (e) {
-      debugPrint('[PlayerPage] 自动匹配弹幕异常: $e');
-    }
+    } catch (e) { debugPrint('[PlayerPage] 自动匹配弹幕异常: $e'); }
   }
 
   void _switchTrack(M3u8Track track) async {
     final request = _episodeRequest;
     if (request == null || PlayerTrackQualityEnricher.isSameTrackUrl(track, _currentTrack)) return;
     _manualQualityLocked = true;
-    unawaited(PlayerQualityMemory.instance.rememberUserSelectedQuality(
-      track, ruleTitle: widget.ruleTitle, detailUrl: widget.detailUrl,
-    ));
+    unawaited(PlayerQualityMemory.instance.rememberUserSelectedQuality(track, ruleTitle: widget.ruleTitle, detailUrl: widget.detailUrl));
     _showOsd(text: '切换至: ${M3u8QualityService.resolveDisplayBadgeLabel(trackLabel: track.label, trackUrl: track.url)}', icon: Icons.high_quality);
     if (!await _openAlternateTrack(track, request) && _isCurrentEpisode(request)) {
       _showOsd(text: '该清晰度源已失效，已自动保留其余画质', icon: Icons.warning_amber);
@@ -412,10 +430,7 @@ extension _PlayerSourceHealPart on _PlayerPageState {
     }
 
     final merged = PlayerTrackQualityEnricher.mergePreservedTracksAfterSwitch(
-      preservedTracks: _m3u8Tracks,
-      switchedFrom: track,
-      resolvedBatch: resolvedList,
-      failedTrackUrls: _failedTrackUrls,
+      preservedTracks: _m3u8Tracks, switchedFrom: track, resolvedBatch: resolvedList, failedTrackUrls: _failedTrackUrls,
     );
     final chosen = merged.currentTrack ?? resolvedList.first;
     final curPos = _position;
@@ -426,9 +441,7 @@ extension _PlayerSourceHealPart on _PlayerPageState {
       _m3u8Tracks = merged.tracks;
       _currentTrack = chosen;
       if (curPos > Duration.zero) {
-        _pendingResumePosition = curPos;
-        _isResumePending = true;
-        _hasAppliedResume = false;
+        _pendingResumePosition = curPos; _isResumePending = true; _hasAppliedResume = false;
       }
     });
     _rememberCurrentEpisodeTracks();
@@ -440,56 +453,45 @@ extension _PlayerSourceHealPart on _PlayerPageState {
   Future<void> _initPlayerPreservingTracks(String targetUrl, {Duration? inheritPosition}) =>
       _initPlayer(targetUrl, inheritPosition: inheritPosition, preserveExistingTracks: true);
 
-  /// 遭遇播放流受阻时，前置清理短效防盗链缓存并重新求值 lazyRule 刷新凭据
+  void _resetEpisodeRecoveryState() {
+    final restoreHw = _recoveryTracker.hasTriedSwDecode;
+    _recoveryTracker.reset();
+    if (restoreHw) unawaited(setPlayerHardwareDecodeEnabled(_player, enabled: true));
+  }
+
   Future<bool> _trySelfHealWithFreshLazyUrl() {
-    if (_hasRetriedLazyResolve || widget.ruleTitle == null) return Future.value(false);
-    _hasRetriedLazyResolve = true;
+    if (!_recoveryTracker.canRetryLazyRefresh() || widget.ruleTitle == null) return Future.value(false);
+    _recoveryTracker.markLazyRefreshAttempted();
     return PlayerTrackController.trySelfHealWithFreshLazyUrl(
-      hasRetriedLazyResolve: false,
-      ruleTitle: widget.ruleTitle, detailUrl: widget.detailUrl, episodes: _episodes,
-      currentEpIndex: _currentEpIndex, defaultVideoUrl: _effectiveVideoUrl,
+      hasRetriedLazyResolve: false, ruleTitle: widget.ruleTitle, detailUrl: widget.detailUrl, pageParams: widget.detailExtra,
+      episodes: _episodes, currentEpIndex: _currentEpIndex, defaultVideoUrl: _effectiveVideoUrl,
       currentTrack: _currentTrack, m3u8Tracks: _m3u8Tracks, episodeRequest: _episodeRequest,
-      position: _position, pendingResumePosition: _pendingResumePosition,
-      isMounted: mounted, initPlayer: _initPlayerPreservingTracks,
-      showOsd: (text, icon) => _showOsd(text: text, icon: icon),
-      isCurrentEpisode: _isCurrentEpisode,
+      position: _position, pendingResumePosition: _pendingResumePosition, isMounted: mounted,
+      initPlayer: _initPlayerPreservingTracks, showOsd: (text, icon) => _showOsd(text: text, icon: icon), isCurrentEpisode: _isCurrentEpisode,
     );
   }
 
   Future<bool> _tryFailoverToBackup() => PlayerTrackController.tryFailoverToBackup(
-        episodeRequest: _episodeRequest, currentTrack: _currentTrack,
-        m3u8Tracks: _m3u8Tracks, failedTrackUrls: _failedTrackUrls,
-        episodes: _episodes, currentEpIndex: _currentEpIndex,
-        currentBackupIndex: _currentBackupIndex, resolvedPlayUrl: _resolvedPlayUrl,
-        position: _position, pendingResumePosition: _pendingResumePosition,
-        isCurrentEpisode: _isCurrentEpisode,
+        episodeRequest: _episodeRequest, currentTrack: _currentTrack, m3u8Tracks: _m3u8Tracks, failedTrackUrls: _failedTrackUrls,
+        episodes: _episodes, currentEpIndex: _currentEpIndex, currentBackupIndex: _currentBackupIndex, resolvedPlayUrl: _resolvedPlayUrl,
+        position: _position, pendingResumePosition: _pendingResumePosition, isCurrentEpisode: _isCurrentEpisode,
         openAlternateTrack: (track, req) => _openAlternateTrack(track, req, skipProbe: true),
-        initPlayer: _initPlayerPreservingTracks,
-        onBackupIndexChanged: (nextIdx) => _currentBackupIndex = nextIdx,
+        initPlayer: _initPlayerPreservingTracks, onBackupIndexChanged: (nextIdx) => _currentBackupIndex = nextIdx,
         showOsd: (text, icon) => _showOsd(text: text, icon: icon),
       );
 
-  String _formatPlaybackError(String rawErr, String? playUrl) =>
-      PlayerTrackController.formatPlaybackError(rawErr, playUrl);
+  String _formatPlaybackError(String rawErr, String? playUrl) => PlayerTrackController.formatPlaybackError(rawErr, playUrl);
 
   void _retryCurrentEpisode() async {
     final curRaw = (_episodes != null && _currentEpIndex < _episodes!.length)
         ? (_episodes![_currentEpIndex]['url'] ?? _effectiveVideoUrl)
         : _effectiveVideoUrl;
     clearHikerMediaActionCache();
-    EpisodePreloaderService.instance.invalidate(
-      ruleTitle: widget.ruleTitle, detailUrl: widget.detailUrl,
-      episodeIndex: _currentEpIndex, rawUrl: curRaw,
-    );
-    PlayerQualityMemory.instance.invalidateEpisodeTracks(
-      ruleTitle: widget.ruleTitle, detailUrl: widget.detailUrl, rawPlayUrl: curRaw,
-    );
-    _hasRetriedLazyResolve = false;
-    _currentBackupIndex = 0;
-    _failedTrackUrls.clear();
+    EpisodePreloaderService.instance.invalidate(ruleTitle: widget.ruleTitle, detailUrl: widget.detailUrl, episodeIndex: _currentEpIndex, rawUrl: curRaw);
+    PlayerQualityMemory.instance.invalidateEpisodeTracks(ruleTitle: widget.ruleTitle, detailUrl: widget.detailUrl, rawPlayUrl: curRaw);
+    _resetEpisodeRecoveryState(); _currentBackupIndex = 0; _failedTrackUrls.clear();
     _resetStreamLoadState(clearInit: false);
     if (await _trySelfHealWithFreshLazyUrl()) return;
-    final currentPos = _position > Duration.zero ? _position : _pendingResumePosition;
-    _initPlayer(curRaw, inheritPosition: currentPos);
+    _initPlayer(curRaw, inheritPosition: _position > Duration.zero ? _position : _pendingResumePosition);
   }
 }

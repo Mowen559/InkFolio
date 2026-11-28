@@ -3,6 +3,8 @@ import 'dart:math' as math;
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 import '../../domain/models/rule.dart';
+import '../auth/cloud_auth_service.dart';
+import 'cloud_share_drive_service.dart';
 
 /// 支持的云剪贴板通道
 enum CloudPasteProvider {
@@ -192,6 +194,20 @@ class RuleShareService {
     HikerRule rule, {
     math.Random? random,
   }) async {
+    // 规则双轨分流：墨海原生 DeepApp 优先使用原生规则云空间 (dccloud://)，原海阔规则保留云剪贴板通道
+    if (rule.isDeepApp) {
+      if (CloudAuthService.instance.isLoggedIn) {
+        final uploaded = await CloudShareDriveService.instance.uploadNativeRule(rule);
+        return RuleShareResult(
+          command: uploaded.shareUri,
+          cloudCode: uploaded.activeShareCode,
+          provider: null,
+          isCloudShort: true,
+        );
+      }
+      throw Exception('墨海原生规则请先登录云端通行证后上传至规则云空间，或使用离线完整口令');
+    }
+
     final standardCmd = buildStandardRuleCommand(rule);
     final title = rule.title.trim().isNotEmpty ? rule.title.trim() : '海阔规则';
     final providers = pickCloudPasteProviders(random: random);

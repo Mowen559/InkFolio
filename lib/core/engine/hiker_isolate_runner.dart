@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
 import 'package:flutter/foundation.dart';
@@ -85,6 +86,7 @@ class HikerIsolateRunner {
   void Function()? onRefresh;
   void Function(bool)? onBack;
   void Function(String, String)? onVarChanged;
+  void Function(String)? onVarRemoved;
   void Function(String)? onPageTitleChanged;
   void Function(String)? onPagePicUrlChanged;
 
@@ -106,15 +108,18 @@ class HikerIsolateRunner {
     Map<String, dynamic>? initialPageParams,
     String myType = 'home',
     List<RuleItem>? initialItems,
+    bool prefetchUrl = true,
   }) async {
     final startFuture = (_starting ??= _start());
     if (!_purgedLegacyMirrors) {
       _purgedLegacyMirrors = true;
       AppDatabase.instance.purgeLegacyFileMirrorVars().then((_) {}, onError: (_) {});
     }
-    await IsolateAssetsAndStorage.waitForPendingWrites(
-      timeout: const Duration(milliseconds: 600),
-    );
+    if (IsolateAssetsAndStorage.hasPendingWrites) {
+      await IsolateAssetsAndStorage.waitForPendingWrites(
+        timeout: const Duration(milliseconds: 600),
+      );
+    }
     Map<String, String> variables = {};
     try {
       variables = await AppDatabase.instance.getScopedVars(rule.title);
@@ -130,12 +135,7 @@ class HikerIsolateRunner {
         IsolateAssetsAndStorage.publicItemMemory[e.key] = e.value;
       }
     }
-    Map<String, dynamic> initialRuleConfig = {};
-    if (rule.title.isNotEmpty) {
-      try {
-        initialRuleConfig = await AppDatabase.instance.getRuleConfig(rule.title);
-      } catch (_) {}
-    }
+    final initialRuleConfig = _decodeRuleConfigSnapshot(rule.title, mergedVariables);
     (IsolateAssetsAndStorage.vaultSync ??= RuleKeyVaultService.instance
             .syncVault()
             .whenComplete(() => IsolateAssetsAndStorage.vaultSync = null))
@@ -178,7 +178,25 @@ class HikerIsolateRunner {
       initialRuleConfig,
       warmReuse,
       removedKeys,
+      prefetchUrl,
+      AppDatabase.loadedRuleTitlesSnapshot?.toList(),
+      AppDatabase.ruleCacheEpoch,
     ]);
+  }
+
+  static Map<String, dynamic> _decodeRuleConfigSnapshot(
+    String ruleTitle,
+    Map<String, String> mergedVars,
+  ) {
+    final cleanTitle = ruleTitle.trim();
+    if (cleanTitle.isEmpty) return const {};
+    final raw = mergedVars['__rule_config__:$cleanTitle'];
+    if (raw == null || raw.trim().isEmpty) return const {};
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is Map) return Map<String, dynamic>.from(decoded);
+    } catch (_) {}
+    return const {};
   }
 
   Future<List<RuleItem>> executeHome() async =>
@@ -365,7 +383,11 @@ class HikerIsolateRunner {
       case 'variable':
         final (key, value) = payload as (String, String?);
         _writes = IsolateAssetsAndStorage.enqueueVarWrite(key, value, rule.title);
-        if (value != null) onVarChanged?.call(key, value);
+        if (value != null) {
+          onVarChanged?.call(key, value);
+        } else {
+          onVarRemoved?.call(key);
+        }
       case 'rule_config':
         _writes = IsolateAssetsAndStorage.persistRuleConfig(
           rule.title,
@@ -412,6 +434,7 @@ class HikerIsolateRunner {
     onRefresh = null;
     onBack = null;
     onVarChanged = null;
+    onVarRemoved = null;
     onPageTitleChanged = null;
     onPagePicUrlChanged = null;
     _markWorkerStopped();

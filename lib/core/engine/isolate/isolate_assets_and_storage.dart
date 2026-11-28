@@ -12,18 +12,35 @@ class IsolateAssetsAndStorage {
   IsolateAssetsAndStorage._();
 
   static Future<void> _storageWrites = Future.value();
+  static int _writeSeq = 0;
+  static int _completedWriteSeq = 0;
   static Future<bool>? vaultSync;
   static Future<HikerBundleAssets>? assetsFuture;
   static final Map<String, String> publicItemMemory = {};
+
+  static bool get hasPendingWrites => _completedWriteSeq < _writeSeq;
 
   /// 规则变量变更单调版本号（用于父页面在子页面写回 setItem/putMyVar 后自动失效缓存并静默刷新）
   static int variableWriteRevision = 0;
 
   static Future<void> waitForPendingWrites({Duration? timeout}) {
+    if (!hasPendingWrites) return Future.value();
     final future = _storageWrites;
     return timeout != null
         ? future.timeout(timeout, onTimeout: () {})
         : future;
+  }
+
+  static Future<void> _trackStorageWrite(Future<void> Function() task) {
+    final ticket = ++_writeSeq;
+    _storageWrites = _storageWrites
+        .then((_) => task())
+        .catchError((Object error) {
+      debugPrint('[HikerIsolateRunner] 存储队列写入失败: $error');
+    }).whenComplete(() {
+      if (ticket > _completedWriteSeq) _completedWriteSeq = ticket;
+    });
+    return _storageWrites;
   }
 
   /// 异步入队变量存储任务，保证线程安全与时钟有序
@@ -39,7 +56,7 @@ class IsolateAssetsAndStorage {
       HikerStorageBridge.updateVarMemoryCache(key, value, ruleTitle ?? '');
     }
     final scopedKey = _resolveScopedKey(key, ruleTitle);
-    _storageWrites = _storageWrites.then((_) async {
+    return _trackStorageWrite(() async {
       if (value == null) {
         await AppDatabase.instance.clearVar(key);
         if (scopedKey != null) await AppDatabase.instance.clearVar(scopedKey);
@@ -49,10 +66,7 @@ class IsolateAssetsAndStorage {
           await AppDatabase.instance.putVar(scopedKey, value);
         }
       }
-    }).catchError((Object error) {
-      debugPrint('[HikerIsolateRunner] enqueueVarWrite 变量保存失败: $error');
     });
-    return _storageWrites;
   }
 
   static Future<void> drainStorageWrites() async {
@@ -65,14 +79,11 @@ class IsolateAssetsAndStorage {
     String ruleTitle,
     Map<String, dynamic> configMap,
   ) {
-    _storageWrites = _storageWrites.then((_) async {
+    return _trackStorageWrite(() async {
       if (ruleTitle.isNotEmpty) {
         await AppDatabase.instance.saveRuleConfig(ruleTitle, configMap);
       }
-    }).catchError((Object error) {
-      debugPrint('[HikerIsolateRunner] 配置落库失败：$error');
     });
-    return _storageWrites;
   }
 
   static Future<String> handlePublicItem({
@@ -86,18 +97,14 @@ class IsolateAssetsAndStorage {
       variableWriteRevision++;
       final val = value ?? '';
       publicItemMemory[storageKey] = val;
-      final write = _storageWrites = _storageWrites.then((_) async {
-        await AppDatabase.instance.putVar(storageKey, val);
-      }).catchError((_) {});
+      final write = _trackStorageWrite(() => AppDatabase.instance.putVar(storageKey, val));
       trackWrite(write);
       return 'ok';
     }
     if (op == 'clear') {
       variableWriteRevision++;
       publicItemMemory.remove(storageKey);
-      final write = _storageWrites = _storageWrites.then((_) async {
-        await AppDatabase.instance.clearVar(storageKey);
-      }).catchError((_) {});
+      final write = _trackStorageWrite(() => AppDatabase.instance.clearVar(storageKey));
       trackWrite(write);
       return 'ok';
     }
@@ -123,14 +130,13 @@ class IsolateAssetsAndStorage {
   static Future<HikerBundleAssets> loadAssets() async {
     Future<String> read(String name) async {
       try {
-        return await rootBundle.loadString(name);
-      } catch (_) {
-        try {
-          final file = File(name);
-          if (file.existsSync()) return await file.readAsString();
-        } catch (_) {}
-        return '';
-      }
+        final file = File(name);
+        if (file.existsSync()) return await file.readAsString();
+      } catch (_) {}
+      try {
+        return await rootBundle.loadString(name, cache: false);
+      } catch (_) {}
+      return '';
     }
 
     final files = await Future.wait([

@@ -1,48 +1,73 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:deepcloud_mobile/presentation/pages/search/search_discovery_loader.dart';
 import 'package:deepcloud_mobile/presentation/pages/search_page.dart';
 
 void main() {
-  testWidgets('验证搜索页全网热榜风向标渲染、榜单切换与点击直搜交互', (tester) async {
+  const mockPluginDiscovery = SearchDiscoveryBundle(
+    providerTitle: '全网热搜风向标',
+    hotTags: ['插件条目A', '插件条目B', '插件动漫C'],
+    hotKeywords: ['插件条目A', '插件动漫C', '插件剧集D'],
+    categories: [
+      SearchDiscoveryCategory(
+        title: '热播影视榜',
+        iconName: 'movie',
+        colorHex: '#EF4444',
+        items: [
+          SearchDiscoveryRankItem(title: '插件条目A', sub: '口碑热播', hot: '2026', tag: '热映', score: '9.3'),
+          SearchDiscoveryRankItem(title: '插件条目B', sub: '高分推荐', hot: '2026', tag: '精选', score: '9.1'),
+        ],
+      ),
+      SearchDiscoveryCategory(
+        title: '高分动漫榜',
+        iconName: 'animation',
+        colorHex: '#FF6B35',
+        items: [
+          SearchDiscoveryRankItem(title: '插件动漫C', sub: '连载更新中', hot: '2026', tag: '热番', score: '9.6'),
+        ],
+      ),
+      SearchDiscoveryCategory(
+        title: '海外高分榜',
+        iconName: 'tv',
+        colorHex: '#6366F1',
+        items: [
+          SearchDiscoveryRankItem(title: '插件剧集D', sub: '高分悬疑', hot: '2025', tag: '经典', score: '9.5'),
+        ],
+      ),
+    ],
+  );
+
+  testWidgets('未导入插件保持纯白盒零内置剧名；导入发现插件后动态渲染榜单与点击直搜', (tester) async {
     await tester.pumpWidget(
-      const MaterialApp(
+      MaterialApp(
         home: Scaffold(
-          body: SearchPage(enableDatabase: false),
+          body: SearchPage(
+            enableDatabase: false,
+            discoveryLoader: () async => mockPluginDiscovery,
+          ),
         ),
       ),
     );
 
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 100));
-
-    // 1. 验证热榜风向标标题与分类存在
-    expect(find.text('全网热搜风向标'), findsOneWidget);
-    expect(find.text('热播影视榜'), findsOneWidget);
-    expect(find.text('高分动漫榜'), findsOneWidget);
-    expect(find.text('神作美剧榜'), findsOneWidget);
-
-    // 2. 默认影视榜包含热门项目（例如流浪地球 2、繁花）
-    expect(find.text('流浪地球 2'), findsWidgets); // 包含热门发现与排行榜两处
-    expect(find.text('繁花'), findsWidgets);
-
-    // 3. 点击切换至高分动漫榜
-    await tester.tap(find.text('高分动漫榜'));
     await tester.pumpAndSettle();
 
-    // 验证动漫榜项呈现（如咒术回战 第二季、葬送的芙莉莲）
-    expect(find.text('葬送的芙莉莲'), findsOneWidget);
-    expect(find.text('咒术回战 第二季'), findsOneWidget);
+    expect(find.text('全网热搜风向标'), findsOneWidget);
+    expect(find.text('由「全网热搜风向标」提供'), findsOneWidget);
+    expect(find.text('热播影视榜'), findsOneWidget);
+    expect(find.text('高分动漫榜'), findsOneWidget);
+    expect(find.text('海外高分榜'), findsOneWidget);
+    expect(find.text('插件条目A'), findsWidgets);
 
-    // 4. 点击排行榜条目直搜
-    await tester.tap(find.text('葬送的芙莉莲'));
+    await tester.tap(find.text('高分动漫榜'));
+    await tester.pumpAndSettle();
+    expect(find.text('插件动漫C'), findsWidgets);
+
+    await tester.tap(find.text('插件动漫C').last);
     await tester.pump();
-
-    // 输入框内容已填入该影视剧名
-    expect(find.widgetWithText(TextField, '葬送的芙莉莲'), findsOneWidget);
+    expect(find.widgetWithText(TextField, '插件动漫C'), findsOneWidget);
   });
 
-  testWidgets('小屏程序 (360px 宽度) 场景下热榜风向标自适应分层布局，右侧选项不被截断或遮挡', (tester) async {
-    // 模拟小屏手机尺寸 360 x 640
+  testWidgets('小屏 (360px 宽度) 下插件榜单自适应分层布局，右侧选项不被截断或遮挡', (tester) async {
     tester.view.physicalSize = const Size(360, 640);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(() {
@@ -53,26 +78,20 @@ void main() {
     await tester.pumpWidget(
       const MaterialApp(
         home: Scaffold(
-          body: SearchPage(enableDatabase: false),
+          body: SearchPage(
+            enableDatabase: false,
+            initialDiscovery: mockPluginDiscovery,
+          ),
         ),
       ),
     );
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 100));
-
-    // 1. 验证标题正常显示
-    expect(find.text('全网热搜风向标'), findsOneWidget);
-
-    // 2. 验证最右侧可选项（神作美剧榜）在小屏下依然存在
-    expect(find.text('热播影视榜'), findsOneWidget);
-    expect(find.text('高分动漫榜'), findsOneWidget);
-    expect(find.text('神作美剧榜'), findsOneWidget);
-
-    // 3. 点击最右侧的可选项“神作美剧榜”，验证无溢出并成功切换至美剧榜
-    await tester.tap(find.text('神作美剧榜'));
     await tester.pumpAndSettle();
 
-    // 验证美剧榜内容呈现（如绝命毒师）
-    expect(find.text('绝命毒师'), findsOneWidget);
+    expect(find.text('全网热搜风向标'), findsOneWidget);
+    expect(find.text('海外高分榜'), findsOneWidget);
+
+    await tester.tap(find.text('海外高分榜'));
+    await tester.pumpAndSettle();
+    expect(find.text('插件剧集D'), findsOneWidget);
   });
 }

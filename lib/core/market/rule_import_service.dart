@@ -9,6 +9,7 @@ import 'import/rule_interface_importer.dart';
 import 'import/rule_text_resolver.dart';
 import 'rule_command_splitter.dart';
 import 'rule_merge_strategy.dart';
+import 'rule_repo_auto_registrar.dart';
 
 export 'import/rule_group_recommender.dart';
 export 'import/rule_import_models.dart';
@@ -46,6 +47,43 @@ class RuleImportService {
     }
 
     final units = RuleCommandSplitter.splitCommandUnits(text);
+    if (units.length == 1 && !units.first.contains('@import=')) {
+      final single = units.first.trim();
+      if (single.startsWith('http://') || single.startsWith('https://')) {
+        final inspected = await RuleRepoAutoRegistrar.inspectUrlAsRepoIndex(single);
+        if (inspected.repo != null) {
+          final repo = inspected.repo!;
+          final reg = await RuleRepoAutoRegistrar.registerOrActivate(
+            url: repo.url,
+            name: repo.name,
+            description: repo.description,
+          );
+          changeNotifier.notifyRuleChanged();
+          final countHint = repo.ruleCount > 0 ? '（含 ${repo.ruleCount} 条规则）' : '';
+          final verb = reg.created ? '并自动添加到规则仓库源' : '，已在规则仓库源中置为当前源';
+          return RuleImportResult(
+            success: true,
+            rules: const [],
+            message: '已识别规则仓库「${reg.source.name}」$countHint$verb',
+          );
+        }
+        if (inspected.fetchedText != null && inspected.fetchedText!.isNotEmpty) {
+          units[0] = inspected.fetchedText!;
+        }
+      } else if (single.startsWith('{')) {
+        final meta = RuleRepoAutoRegistrar.detectRepoMetadataFromJson(
+          single,
+          sourceUrl: 'local://repo-index.json',
+        );
+        if (meta != null) {
+          return RuleImportResult(
+            success: false,
+            message: '检测到规则仓库索引 JSON，请粘贴规则仓库的 HTTP(S) 索引直链以添加到规则仓库源',
+          );
+        }
+      }
+    }
+
     if (units.length == 1 && units.first.contains('@import=')) {
       final res = await RuleInterfaceImporter.importRuleInterface(
         units.first,
@@ -104,7 +142,8 @@ class RuleImportService {
 
       final mergedRules = <HikerRule>[];
       for (final rule in parsedRules) {
-        final existing = await AppDatabase.instance.getRuleByTitle(rule.title);
+        final existing = (rule.id.isNotEmpty ? await AppDatabase.instance.getRuleById(rule.id) : null) ??
+            await AppDatabase.instance.getRuleByTitle(rule.title);
         final resolvedGroup = RuleGroupRecommender.resolveEffectiveGroupForImport(
           rule,
           existing: existing,

@@ -34,7 +34,6 @@ class ColTypeResolver {
   );
 
   /// 响应式栅格列宽计算（在移动端窄屏对较长文本的 text_4/text_5 线路按钮自动收窄列数，防挤压点不到）
-  @visibleForTesting
   static int resolveResponsiveSpan(
     ArticleColType colType,
     double? availableWidth, {

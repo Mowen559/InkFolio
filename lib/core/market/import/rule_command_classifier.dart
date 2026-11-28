@@ -1,13 +1,24 @@
 import '../rule_command_splitter.dart';
+import '../rule_repo_auto_registrar.dart';
 
 /// 海阔规则口令特征嗅探、标题预览与分类徽章识别器
 class RuleCommandClassifier {
   RuleCommandClassifier._();
 
+  static bool isRuleRepoUrl(String rawInput) =>
+      RuleRepoAutoRegistrar.looksLikeRepoIndexUrl(rawInput);
+
   /// 智能嗅探文本是否为可解析的海阔规则口令或云剪切板短口令
   static bool isRuleCommand(String rawInput) {
     final text = rawInput.trim();
     if (text.isEmpty || text.length < 5) return false;
+    if (text.startsWith('dcapp1:') ||
+        text.startsWith('dcapp1j:') ||
+        RegExp(r'^dccloud:\/\/[A-Za-z0-9]{6,32}', caseSensitive: false).hasMatch(text) ||
+        RegExp(r'"engine"\s*:\s*"deep-dsl-v1"').hasMatch(text) ||
+        RegExp(r'"kind"\s*:\s*"DeepApp"').hasMatch(text)) {
+      return true;
+    }
 
     if (RegExp(r'(?:https?:\/\/pasteme(?:\.tyrantg\.com|\.cn|\.net)?\/|云6[o0]+le\/)', caseSensitive: false).hasMatch(text) ||
         RegExp(r'(?:https?:\/\/(?:www\.)?cmd\.im\/|云5[o0]+le\/)', caseSensitive: false).hasMatch(text) ||
@@ -64,6 +75,12 @@ class RuleCommandClassifier {
   /// 从单条口令中提取小程序名称
   static String extractSingleRuleTitlePreview(String rawInput) {
     final text = rawInput.trim();
+    if (isRuleRepoUrl(text)) return RuleRepoAutoRegistrar.deriveRepoNameFromUrl(text);
+    if (RegExp(r'^dccloud:\/\/([A-Za-z0-9]{6,32})', caseSensitive: false).hasMatch(text)) {
+      final m = RegExp(r'^dccloud:\/\/([A-Za-z0-9]{6,32})', caseSensitive: false).firstMatch(text)!;
+      return '墨海云空间 ${m.group(1)!.toUpperCase()}';
+    }
+    if (text.startsWith('dcapp1:') || text.contains('"deep-dsl-v1"')) return '新一代微应用';
     if (text.isEmpty) return '海阔小程序';
 
     final mSub = RegExp(r'小程序[：:]\s*([^\r\n]+)').firstMatch(text);
@@ -102,6 +119,8 @@ class RuleCommandClassifier {
     final units = RuleCommandSplitter.splitCommandUnits(rawInput);
     if (units.length > 1) return '批量口令 (${units.length}条)';
     final text = rawInput.trim();
+    if (RegExp(r'^dccloud:\/\/', caseSensitive: false).hasMatch(text)) return '墨海云空间分享';
+    if (text.startsWith('dcapp1:') || text.contains('"deep-dsl-v1"')) return '新一代微应用';
     if (text.contains('云6oooole') || text.contains('云60000le') || text.contains('pasteme')) return '云剪切板 6';
     if (text.contains('云5oooole') || text.contains('云50000le') || text.contains('cmd.im')) return '云剪切板 5';
     if (text.contains('云2oooole') || text.contains('云20000le') || text.contains('netcut') || text.contains('textdb')) return '云剪切板 2';
@@ -110,6 +129,7 @@ class RuleCommandClassifier {
     if (RegExp(r'[￥¥]\s*home_rule\s*[￥¥]').hasMatch(text)) return '标准小程序';
     if (text.contains('base64://')) return 'Base64 离线口令';
     if (text.contains('@import=')) return '扩展接口口令';
+    if (isRuleRepoUrl(text)) return '规则仓库';
     if (text.startsWith('http://') || text.startsWith('https://')) return '网络直链';
     if (text.startsWith('{') || text.startsWith('[')) return 'JSON 规则';
     return '海阔口令';

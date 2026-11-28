@@ -1,5 +1,6 @@
 import 'dart:ffi';
 import 'dart:io';
+// ignore: depend_on_referenced_packages
 import 'package:ffi/ffi.dart';
 import 'package:flutter/foundation.dart';
 import 'package:media_kit/media_kit.dart';
@@ -38,6 +39,7 @@ const List<String> kDeepCloudProtocolWhitelist = [
 
 bool _nativeDirectEnvApplied = false;
 final Expando<bool> _configuredStaticPlayers = Expando<bool>('dc_mpv_static_cfg');
+final Expando<String> _lastAppliedPlayerUa = Expando<String>('dc_mpv_last_ua');
 
 /// 针对 Windows / 桌面端通过 FFI 注入无代理直连环境变量，
 /// 阻止底层 libmpv / FFmpeg (libavformat) 自动捕获系统代理导致国内 CDN 403 Forbidden。
@@ -121,23 +123,31 @@ Future<void> applyPlaybackRateWithAvSync(
   await player.setRate(safeRate);
 }
 
-/// 构建面向秒播起播、抗弱网断流与低内存占用的 libmpv 流媒体调优参数表
+/// 构建面向秒播起播、抗弱网断流与大预读蓄水池的 libmpv 流媒体调优参数表
 Map<String, String> buildDeepCloudStreamingProperties({
   required bool isMobile,
 }) {
+  const lavfReconnectOpts =
+      'http_persistent=1,multiple_requests=1,reconnect=1,reconnect_streamed=1,reconnect_on_network_error=1,reconnect_at_eof=1,reconnect_delay_max=2';
   return <String, String>{
+    'hwdec': 'auto-safe',
     'cache': 'yes',
-    'cache-secs': isMobile ? '25' : '45',
-    'demuxer-readahead-secs': isMobile ? '20' : '35',
-    'demuxer-max-bytes': isMobile ? '40MiB' : '96MiB',
-    'demuxer-max-back-bytes': isMobile ? '12MiB' : '32MiB',
-    'demuxer-lavf-probesize': '524288',
-    'demuxer-lavf-analyzeduration': '1.5',
+    'cache-secs': isMobile ? '60' : '120',
+    'demuxer-readahead-secs': isMobile ? '45' : '90',
+    'demuxer-max-bytes': isMobile ? '64MiB' : '160MiB',
+    'demuxer-max-back-bytes': isMobile ? '16MiB' : '48MiB',
+    'cache-pause': 'yes',
+    'cache-pause-initial': 'no',
+    'cache-pause-wait': '2.5',
+    'demuxer-lavf-probesize': '262144',
+    'demuxer-lavf-analyzeduration': '0.4',
+    'hls-bitrate': 'max',
     'vd-lavc-fast': 'yes',
     'vd-lavc-threads': '0',
-    'network-timeout': '15',
+    'network-timeout': '8',
     'tls-verify': 'no',
-    'stream-lavf-o': 'reconnect=1,reconnect_streamed=1,reconnect_delay_max=3',
+    'demuxer-lavf-o': lavfReconnectOpts,
+    'stream-lavf-o': 'reconnect=1,reconnect_streamed=1,reconnect_on_network_error=1,reconnect_at_eof=1,reconnect_delay_max=2',
     'video-align-x': '0',
     'video-align-y': '0',
     'keepaspect': 'yes',
@@ -171,14 +181,18 @@ Future<void> configurePlayerDirectAndUa(
       ? userAgent
       : AppHttpClient.platformDefaultUa;
 
-  try {
-    final platform = player.platform as dynamic;
-    await Future.wait([
-      platform.setProperty('user-agent', effectiveUa),
-      platform.setProperty('http-proxy', ''),
-    ].cast<Future<dynamic>>());
-  } catch (e) {
-    debugPrint('[PlayerConfig] 设置 mpv user-agent / http-proxy 失败: $e');
+  if (_lastAppliedPlayerUa[player] != effectiveUa) {
+    try {
+      final platform = player.platform as dynamic;
+      await Future.wait([
+        platform.setProperty('user-agent', effectiveUa),
+        if (_configuredStaticPlayers[player] != true)
+          platform.setProperty('http-proxy', ''),
+      ].cast<Future<dynamic>>());
+      _lastAppliedPlayerUa[player] = effectiveUa;
+    } catch (e) {
+      debugPrint('[PlayerConfig] 设置 mpv user-agent / http-proxy 失败: $e');
+    }
   }
 
   if (_configuredStaticPlayers[player] != true) {
@@ -187,6 +201,19 @@ Future<void> configurePlayerDirectAndUa(
       configurePlayerStreamingPerformance(player),
       configurePlayerAvSync(player, rate: playbackRate),
     ]);
+  }
+}
+
+/// 硬解异常时自动切换至软解兜底 (`hwdec=no`)，新剧集切换时可恢复 `auto-safe`
+Future<void> setPlayerHardwareDecodeEnabled(
+  Player player, {
+  required bool enabled,
+}) async {
+  try {
+    final platform = player.platform as dynamic;
+    await platform.setProperty('hwdec', enabled ? 'auto-safe' : 'no');
+  } catch (e) {
+    debugPrint('[PlayerConfig] 切换 hwdec=${enabled ? "auto-safe" : "no"} 失败: $e');
   }
 }
 
@@ -200,7 +227,7 @@ PlayerConfiguration buildDeepCloudPlayerConfiguration({
 }) {
   applyNativeDirectConnectionEnvironment();
   final isMobile = !kIsWeb && (Platform.isAndroid || Platform.isIOS);
-  final effectiveBufferSize = bufferSize ?? (isMobile ? 40 * 1024 * 1024 : 64 * 1024 * 1024);
+  final effectiveBufferSize = bufferSize ?? (isMobile ? 64 * 1024 * 1024 : 128 * 1024 * 1024);
   return PlayerConfiguration(
     title: title,
     bufferSize: effectiveBufferSize,

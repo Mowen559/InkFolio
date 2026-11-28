@@ -40,7 +40,7 @@ extension _PlayerStagePart on _PlayerPageState {
       _switchEpisode(index, initialPosition: initialPosition);
     } else {
       _currentBackupIndex = 0;
-      _hasRetriedLazyResolve = false;
+      _resetEpisodeRecoveryState();
       _initPlayer(url, inheritPosition: initialPosition);
     }
   }
@@ -208,9 +208,9 @@ extension _PlayerStagePart on _PlayerPageState {
                   ),
                 ),
                 IgnorePointer(
-                  ignoring: _hasRenderedFirstFrame,
+                  ignoring: _hasRenderedFirstFrame || _playbackError != null,
                   child: AnimatedOpacity(
-                    opacity: _hasRenderedFirstFrame ? 0.0 : 1.0,
+                    opacity: (_hasRenderedFirstFrame || _playbackError != null) ? 0.0 : 1.0,
                     duration: const Duration(milliseconds: 280),
                     curve: Curves.easeOut,
                     child: _buildLoadingStage(),
@@ -237,5 +237,40 @@ extension _PlayerStagePart on _PlayerPageState {
         ),
       ),
     );
+  }
+
+  Future<void> _runStreamErrorRecovery(String errText, Completer<void> request) async {
+    final resumePos = _position > Duration.zero ? _position : _pendingResumePosition;
+    final recovered = await PlayerTrackController.handlePlaybackError(
+      errorText: errText,
+      request: request,
+      tracker: _recoveryTracker,
+      resolvedPlayUrl: _resolvedPlayUrl,
+      currentTrack: _currentTrack,
+      m3u8Tracks: _m3u8Tracks,
+      failedTrackUrls: _failedTrackUrls,
+      episodes: _episodes,
+      currentEpIndex: _currentEpIndex,
+      currentBackupIndex: _currentBackupIndex,
+      defaultVideoUrl: _effectiveVideoUrl,
+      isCurrentEpisode: _isCurrentEpisode,
+      disableHwDecode: () => setPlayerHardwareDecodeEnabled(_player, enabled: false),
+      reopenMedia: (url, {required bool forceProxy}) =>
+          _configureAndOpenMedia(url, _currentHeaders, resumePos, request, forceProxy: forceProxy),
+      markTrackFailed: (track) {
+        _failedTrackUrls.add(track.url);
+        _mutateState(() => _m3u8Tracks = PlayerTrackQualityEnricher.pruneFailedTrack(_m3u8Tracks, track));
+      },
+      tryFailoverToBackup: _tryFailoverToBackup,
+      trySelfHealLazy: _trySelfHealWithFreshLazyUrl,
+    );
+    if (!recovered && _isCurrentEpisode(request)) {
+      _mutateState(() {
+        _isBuffering = false;
+        _isInitialized = true;
+        _hasRenderedFirstFrame = true;
+        _playbackError = _formatPlaybackError(errText, _resolvedPlayUrl);
+      });
+    }
   }
 }

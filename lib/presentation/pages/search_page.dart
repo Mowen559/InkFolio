@@ -1,18 +1,20 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import '../../domain/models/rule.dart';
 import '../../domain/models/rule_item.dart';
-import '../../core/router/hiker_action.dart';
 import '../../core/database/app_database.dart';
 import '../../core/device/device_profile.dart';
 import 'search/search_app_bar.dart';
+import 'search/search_discovery_loader.dart';
 import 'search/search_engine_controller.dart';
 import 'search/search_history_view.dart';
+import 'search/search_hot_sidebar.dart';
+import 'search/search_results_body.dart';
 import 'search/search_rule_filter_bar.dart';
 import 'search/search_scope.dart';
 import 'search/search_scope_selector_dialog.dart';
 import 'search/search_state_views.dart';
+import 'search/search_top_hit_hydrator.dart';
 
 export 'search/search_scope.dart';
 
@@ -21,6 +23,8 @@ class SearchPage extends StatefulWidget {
   final HikerRule? rule;
   final String? initialKeyword;
   final Future<List<String>> Function(String keyword)? suggestionFetcher;
+  final Future<SearchDiscoveryBundle> Function()? discoveryLoader;
+  final SearchDiscoveryBundle? initialDiscovery;
   final bool enableDatabase;
 
   const SearchPage({
@@ -28,6 +32,8 @@ class SearchPage extends StatefulWidget {
     this.rule,
     this.initialKeyword,
     this.suggestionFetcher,
+    this.discoveryLoader,
+    this.initialDiscovery,
     this.enableDatabase = true,
   });
 
@@ -49,6 +55,7 @@ class _SearchPageState extends State<SearchPage> {
   HikerRule? _activeViewingRule;
 
   List<String> _historyKeywords = [];
+  SearchDiscoveryBundle _discoveryBundle = SearchDiscoveryBundle.empty;
   List<String> _suggestions = [];
   bool _showSuggestions = false;
   Timer? _suggestionDebounce;
@@ -56,6 +63,10 @@ class _SearchPageState extends State<SearchPage> {
 
   Map<String, List<RuleItem>> get _ruleResultsMap => _engineController.ruleResultsMap;
   Map<RuleItem, HikerRule> get _itemRuleMap => _engineController.itemRuleMap;
+  RuleItem? _topHitItem;
+  SearchTopHitDetail? _topHitDetail;
+  int _topHitHydrationEpoch = 0;
+  final FocusNode _heroPlayFocusNode = FocusNode();
   bool _isSearching = false;
   bool _hasSearched = false;
   String _lastInputText = '';
@@ -63,6 +74,7 @@ class _SearchPageState extends State<SearchPage> {
   @override
   void initState() {
     super.initState();
+    _discoveryBundle = widget.initialDiscovery ?? SearchDiscoveryBundle.empty;
     _currentScope = widget.rule != null ? SearchScope.single(widget.rule!) : SearchScope.all();
     _activeViewingRule = widget.rule;
     if (widget.initialKeyword != null && widget.initialKeyword!.isNotEmpty) {
@@ -70,9 +82,28 @@ class _SearchPageState extends State<SearchPage> {
       _lastInputText = widget.initialKeyword!;
     }
     _loadHistoryAndRules();
+    if (widget.discoveryLoader != null && widget.initialDiscovery == null) {
+      unawaited(_loadPluginDiscovery());
+    }
     _searchController.addListener(_onSearchControllerChanged);
-    _searchFocusNode = FocusNode(onKeyEvent: _handleSearchInputKeyEvent)..addListener(_onSearchFocusChanged);
-    _actionFocusNode = FocusNode(onKeyEvent: _handleActionKeyEvent)..addListener(_onSearchFocusChanged);
+    _searchFocusNode = FocusNode(
+      onKeyEvent: (node, event) => SearchTopAppBar.handleInputKeyEvent(
+        context: context,
+        node: node,
+        event: event,
+        controller: _searchController,
+        actionFocusNode: _actionFocusNode,
+      ),
+    )..addListener(_onSearchFocusChanged);
+    _actionFocusNode = FocusNode(
+      onKeyEvent: (node, event) => SearchTopAppBar.handleActionKeyEvent(
+        context: context,
+        node: node,
+        event: event,
+        searchFocusNode: _searchFocusNode,
+        onSubmit: () => _performSearch(_searchController.text),
+      ),
+    )..addListener(_onSearchFocusChanged);
 
     if (_searchController.text.isNotEmpty) {
       WidgetsBinding.instance.addPostFrameCallback((_) => _performSearch(_searchController.text));
@@ -81,59 +112,6 @@ class _SearchPageState extends State<SearchPage> {
 
   void _onSearchFocusChanged() {
     if (mounted) setState(() {});
-  }
-
-  KeyEventResult _moveFocusVertically(FocusNode node, LogicalKeyboardKey key) {
-    final direction = key == LogicalKeyboardKey.arrowDown ? TraversalDirection.down : TraversalDirection.up;
-    if (!node.focusInDirection(direction)) {
-      if (key == LogicalKeyboardKey.arrowDown) {
-        FocusScope.of(context).nextFocus();
-      } else {
-        FocusScope.of(context).previousFocus();
-      }
-    }
-    return KeyEventResult.handled;
-  }
-
-  KeyEventResult _handleSearchInputKeyEvent(FocusNode node, KeyEvent event) {
-    if (event is! KeyDownEvent) return KeyEventResult.ignored;
-    final key = event.logicalKey;
-    if (key == LogicalKeyboardKey.arrowDown || key == LogicalKeyboardKey.arrowUp) {
-      return _moveFocusVertically(node, key);
-    }
-    if (key == LogicalKeyboardKey.arrowRight) {
-      final textLen = _searchController.text.length;
-      final sel = _searchController.selection;
-      if (textLen == 0 || (sel.isValid && sel.baseOffset >= textLen)) {
-        _actionFocusNode.requestFocus();
-        return KeyEventResult.handled;
-      }
-    }
-    if (key == LogicalKeyboardKey.escape) {
-      _searchFocusNode.unfocus();
-      return KeyEventResult.handled;
-    }
-    return KeyEventResult.ignored;
-  }
-
-  KeyEventResult _handleActionKeyEvent(FocusNode node, KeyEvent event) {
-    if (event is! KeyDownEvent) return KeyEventResult.ignored;
-    final key = event.logicalKey;
-    if (key == LogicalKeyboardKey.arrowLeft) {
-      _searchFocusNode.requestFocus();
-      return KeyEventResult.handled;
-    }
-    if (key == LogicalKeyboardKey.arrowDown || key == LogicalKeyboardKey.arrowUp) {
-      return _moveFocusVertically(node, key);
-    }
-    if (key == LogicalKeyboardKey.enter ||
-        key == LogicalKeyboardKey.select ||
-        key == LogicalKeyboardKey.space ||
-        key == LogicalKeyboardKey.numpadEnter) {
-      _performSearch(_searchController.text);
-      return KeyEventResult.handled;
-    }
-    return KeyEventResult.ignored;
   }
 
   @override
@@ -146,6 +124,7 @@ class _SearchPageState extends State<SearchPage> {
     _actionFocusNode.removeListener(_onSearchFocusChanged);
     _searchFocusNode.dispose();
     _actionFocusNode.dispose();
+    _heroPlayFocusNode.dispose();
     super.dispose();
   }
 
@@ -166,6 +145,20 @@ class _SearchPageState extends State<SearchPage> {
         }
       }
     });
+    if (widget.initialDiscovery == null && (_discoveryBundle.isEmpty || widget.discoveryLoader != null)) {
+      unawaited(_loadPluginDiscovery());
+    }
+  }
+
+  Future<void> _loadPluginDiscovery() async {
+    try {
+      final bundle = widget.discoveryLoader != null
+          ? await widget.discoveryLoader!()
+          : await SearchDiscoveryLoader.loadFromRules(_availableRules);
+      if (mounted && !bundle.isEmpty) {
+        setState(() => _discoveryBundle = bundle);
+      }
+    } catch (_) {}
   }
 
   void _onSearchControllerChanged() {
@@ -220,6 +213,41 @@ class _SearchPageState extends State<SearchPage> {
     } catch (_) {}
   }
 
+  List<RuleItem> _currentDisplayItems() => _activeViewingRule == null
+      ? (_ruleResultsMap['aggregate'] ?? const [])
+      : (_ruleResultsMap[_activeViewingRule!.id] ?? const []);
+
+  void _ensureTopHitHydration(List<RuleItem> displayItems) {
+    final top = displayItems.isNotEmpty ? displayItems.first : null;
+    if (identical(top, _topHitItem)) return;
+    _topHitItem = top;
+    final hydrationEpoch = ++_topHitHydrationEpoch;
+    if (top == null) {
+      _topHitDetail = null;
+      return;
+    }
+    final parentRule = _itemRuleMap[top] ?? _activeViewingRule ?? (_availableRules.isNotEmpty ? _availableRules.first : null);
+    if (parentRule == null) {
+      _topHitDetail = null;
+      return;
+    }
+    final initial = SearchTopHitHydrator.initialFromItem(item: top, rule: parentRule);
+    _topHitDetail = initial;
+    if (initial.needsAsyncHydration) {
+      unawaited(
+        SearchTopHitHydrator.hydrateAsync(
+          base: initial,
+          isCancelled: () => !mounted || hydrationEpoch != _topHitHydrationEpoch,
+        ).then((hydrated) {
+          if (!mounted || hydrationEpoch != _topHitHydrationEpoch) return;
+          setState(() {
+            _topHitDetail = hydrated ?? _topHitDetail?.stopLoading();
+          });
+        }),
+      );
+    }
+  }
+
   Future<void> _performSearch(String keyword) async {
     final clean = keyword.trim();
     if (clean.isEmpty) return;
@@ -235,6 +263,7 @@ class _SearchPageState extends State<SearchPage> {
       _showSuggestions = false;
       _suggestions = [];
       _engineController.clearResults();
+      _ensureTopHitHydration(const []);
       _activeViewingRule = _currentScope.type == SearchScopeType.single ? _currentScope.rule : null;
     });
 
@@ -263,12 +292,16 @@ class _SearchPageState extends State<SearchPage> {
       epoch: epoch,
       isMounted: () => mounted,
       onResultsUpdated: () {
-        if (mounted) setState(() {});
+        if (!mounted) return;
+        setState(() => _ensureTopHitHydration(_currentDisplayItems()));
       },
     );
 
     if (mounted && epoch == _engineController.currentEpoch) {
-      setState(() => _isSearching = false);
+      setState(() {
+        _isSearching = false;
+        _ensureTopHitHydration(_currentDisplayItems());
+      });
     }
   }
 
@@ -284,11 +317,12 @@ class _SearchPageState extends State<SearchPage> {
   void _handleItemTap(RuleItem item, List<RuleItem> currentItems) {
     final parentRule = _itemRuleMap[item] ?? _activeViewingRule ?? (_availableRules.isNotEmpty ? _availableRules.first : null);
     if (parentRule == null) return;
-    HikerActionDispatcher.dispatchClick(
+    SearchPlaybackLauncher.openDetail(
       context: context,
       item: item,
-      rule: parentRule,
-      onVarChanged: (k, v) => AppDatabase.instance.putVar(k, v),
+      parentRule: parentRule,
+      currentItems: currentItems,
+      hydratedDeepAppItem: identical(item, _topHitItem) ? _topHitDetail?.deepAppItem : null,
       onRefresh: () {
         final kw = _searchController.text.trim();
         if (kw.isNotEmpty) _performSearch(kw);
@@ -305,13 +339,6 @@ class _SearchPageState extends State<SearchPage> {
           }
         });
       },
-      onPlayVideo: (url, title) {
-        Navigator.of(context).pushNamed(
-          '/player',
-          arguments: {'videoUrl': url, 'title': title, 'ruleTitle': parentRule.title, 'detailUrl': item.url},
-        );
-      },
-      currentItems: currentItems,
     );
   }
 
@@ -341,6 +368,7 @@ class _SearchPageState extends State<SearchPage> {
             _isSearching = false;
             _hasSearched = false;
             _activeViewingRule = null;
+            _ensureTopHitHydration(const []);
           });
           _dismissSuggestions(clearList: true);
         },
@@ -369,19 +397,43 @@ class _SearchPageState extends State<SearchPage> {
                     scopeRules: _engineController.getScopeRules(_currentScope, _availableRules),
                     activeViewingRule: _activeViewingRule,
                     ruleResultsMap: _ruleResultsMap,
-                    onSelectAll: () => setState(() => _activeViewingRule = null),
-                    onSelectRule: (r) => setState(() => _activeViewingRule = r),
+                    onSelectAll: () => setState(() {
+                      _activeViewingRule = null;
+                      _ensureTopHitHydration(_currentDisplayItems());
+                    }),
+                    onSelectRule: (r) => setState(() {
+                      _activeViewingRule = r;
+                      _ensureTopHitHydration(_currentDisplayItems());
+                    }),
                     onLongPressRule: (r) => _switchScope(SearchScope.single(r)),
                   ),
                 Expanded(
                   child: _isSearching && displayItems.isEmpty
                       ? const SearchSearchingState()
                       : displayItems.isNotEmpty
-                          ? SearchResultsGrid(
+                          ? SearchResultsBody(
                               items: displayItems,
+                              topHitDetail: _topHitDetail,
+                              primaryPlayFocusNode: _heroPlayFocusNode,
                               isTv: isTv,
                               isExpanded: isExpanded,
+                              hotKeywords: SearchHotSidebar.buildMergedKeywords(
+                                _historyKeywords,
+                                pluginKeywords: _discoveryBundle.hotKeywords,
+                              ),
+                              activeKeyword: _searchController.text,
+                              onOpenTopDetail: () => _handleItemTap(displayItems.first, displayItems),
+                              onPlayEpisode: (ep) {
+                                final detail = _topHitDetail;
+                                if (detail != null) {
+                                  SearchPlaybackLauncher.playEpisode(context: context, detail: detail, episode: ep);
+                                }
+                              },
                               onItemTap: (item) => _handleItemTap(item, displayItems),
+                              onSelectHotKeyword: (kw) {
+                                _searchController.text = kw;
+                                _performSearch(kw);
+                              },
                             )
                           : _hasSearched
                               ? SearchEmptyState(
@@ -391,6 +443,7 @@ class _SearchPageState extends State<SearchPage> {
                                 )
                               : SearchHistoryView(
                                   historyKeywords: _historyKeywords,
+                                  discovery: _discoveryBundle,
                                   onSelectKeyword: (kw) {
                                     _searchController.text = kw;
                                     _performSearch(kw);

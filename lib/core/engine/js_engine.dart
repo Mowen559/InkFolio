@@ -135,6 +135,7 @@ class HikerJsEngine {
     Map<String, dynamic>? initialRuleConfig,
     bool warmReuse = false,
     List<String> removedVarKeys = const <String>[],
+    bool prefetchUrl = true,
   }) async {
     final useWarmFastPath = warmReuse && _sandboxBootstrapped;
     _detectedCaptchaUrl = null;
@@ -162,6 +163,7 @@ class HikerJsEngine {
       assets: assets,
       isWarmReuse: useWarmFastPath,
       removedVarKeys: removedVarKeys,
+      prefetchUrl: prefetchUrl,
       registerChannels: (vars) {
         _preloadedVars
           ..clear()

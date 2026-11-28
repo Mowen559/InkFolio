@@ -1,5 +1,6 @@
-import '../../network/http_client.dart';
+import 'dart:convert';
 import '../../router/hiker_action_parser.dart';
+import '../headless_media_sniffer.dart';
 import 'headless_webview_fetcher.dart';
 
 /// 无头媒体流地址嗅探器
@@ -17,7 +18,7 @@ class HeadlessMediaUrlSniffer {
           if (!m || !m[1]) break;
           try {
             const dec = decodeURIComponent(m[1]).trim();
-            if (/\.(?:m3u8|mp4|flv|ts|mov|mkv|webm)(?:[?#;@]|$)/i.test(dec) || dec.includes('/m3u8/') || dec.includes('getm3u8')) {
+            if (/\.(?:m3u8|mp4|flv|ts|mov|mkv|webm|mpd)(?:[?#;@]|$)/i.test(dec) || dec.includes('/m3u8/') || dec.includes('getm3u8') || dec.includes('/hls/')) {
               cur = dec;
               continue;
             }
@@ -53,26 +54,32 @@ class HeadlessMediaUrlSniffer {
       }
       collect(window);
       streams.push(...(window._capturedUrls || []));
+      streams.push(...(window._xhrCapturedUrls || []));
 
-      for (const raw of streams) {
+      for (const raw of streams.slice()) {
         if (!raw || typeof raw !== 'string') continue;
         const nested = extractNested(raw);
         if (nested) streams.push(nested);
       }
 
-      const PROBE_REG = /(?:speed_?test|probe|stat_|beacon|ping|test_speed|check_stream|blank\.mp4)/i;
-      const STREAM_REG = /(?:\.m3u8|\/m3u8\/|getm3u8|\/hls\/|\.mp4|\.flv|\.mkv|\.webm)(?:$|[?#&])/i;
+      const PROBE_REG = /(?:speed_?test|probe|stat_|beacon|ping|test_speed|check_stream|blank\.mp4|doubleclick|googlesyndication|\/ads?\/|[?&]ad_|advert|promo_video|preroll)/i;
+      const STREAM_REG = /(?:\.m3u8|\/m3u8\/|getm3u8|\/hls\/|\.mp4|\.flv|\.mkv|\.webm|\.mpd)(?:$|[?#&])/i;
 
-      return streams.find(url => {
+      const valid = [];
+      const seen = new Set();
+      for (const url of streams) {
         try {
-          if (!url || typeof url !== 'string') return false;
-          if (PROBE_REG.test(url)) return false;
-          const uri = new URL(url);
-          return /^https?:$/.test(uri.protocol) && (
-            STREAM_REG.test(uri.pathname) || STREAM_REG.test(uri.search) || STREAM_REG.test(url)
-          );
-        } catch (_) { return false; }
-      }) || null;
+          if (!url || typeof url !== 'string') continue;
+          const clean = url.trim();
+          if (!clean || seen.has(clean) || PROBE_REG.test(clean)) continue;
+          const uri = new URL(clean);
+          if (/^https?:$/.test(uri.protocol) && (STREAM_REG.test(uri.pathname) || STREAM_REG.test(uri.search) || STREAM_REG.test(clean))) {
+            seen.add(clean);
+            valid.push(clean);
+          }
+        } catch (_) {}
+      }
+      return valid.length ? valid : null;
     })()
   ''';
 
@@ -85,41 +92,42 @@ class HeadlessMediaUrlSniffer {
       targetUrl,
       {
         'headers': headers,
-        'timeout': 12000,
+        'timeout': 9000,
         'allowMediaAutoplay': true,
         'observeMediaRequests': true,
+        'earlyMediaSniff': true,
         'blockStaticAssets': true,
         'checkJs': _sniffCheckJs,
       },
       cancelled: cancelled,
     );
-    final stream = Uri.tryParse(result.html);
+
+    final candidates = <String>[];
+    try {
+      final decoded = jsonDecode(result.html);
+      if (decoded is List) {
+        candidates.addAll(decoded.map((e) => e.toString()));
+      } else if (result.html.startsWith('http')) {
+        candidates.add(result.html);
+      }
+    } catch (_) {
+      if (result.html.startsWith('http')) candidates.add(result.html);
+    }
+
+    final bestUrl = HeadlessMediaSniffer.pickBestMediaStream(candidates);
+    final stream = bestUrl != null ? Uri.tryParse(bestUrl) : null;
     if (stream == null ||
         stream.host.isEmpty ||
         !const {'http', 'https'}.contains(stream.scheme)) {
       return null;
     }
-    final page = Uri.tryParse(result.url);
-    final requestHeaders = <String, String>{...headers};
-    if (page != null && page.origin != stream.origin) {
-      requestHeaders.removeWhere(
-        (key, _) =>
-            const {'cookie', 'authorization', 'host'}.contains(key.toLowerCase()),
-      );
-    }
-    if (!requestHeaders.keys.any((key) => key.toLowerCase() == 'user-agent')) {
-      requestHeaders['User-Agent'] = AppHttpClient.defaultUa;
-    }
-    if (!requestHeaders.keys.any((key) => key.toLowerCase() == 'referer') &&
-        page != null) {
-      requestHeaders['Referer'] =
-          page.origin == stream.origin ? result.url : '${page.origin}/';
-    }
-    if (page?.origin == stream.origin &&
-        result.cookie.isNotEmpty &&
-        !requestHeaders.keys.any((key) => key.toLowerCase() == 'cookie')) {
-      requestHeaders['Cookie'] = result.cookie;
-    }
+    final requestHeaders = HeadlessMediaSniffer.buildPlaybackHeaders(
+      streamUri: stream,
+      pageUri: Uri.tryParse(result.url),
+      baseHeaders: headers,
+      pageUrl: result.url,
+      cookie: result.cookie,
+    );
     return (url: stream.toString(), headers: requestHeaders);
   }
 

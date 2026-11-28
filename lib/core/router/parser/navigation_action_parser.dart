@@ -1,4 +1,5 @@
 import 'dart:convert';
+import '../action/action_params_and_prompt.dart';
 import 'hiker_action_models.dart';
 import 'playback_payload_parser.dart';
 
@@ -6,15 +7,8 @@ import 'playback_payload_parser.dart';
 class NavigationActionParser {
   NavigationActionParser._();
 
-  static String decoded(dynamic value) {
-    if (value == null) return '';
-    final str = value.toString();
-    try {
-      return Uri.decodeComponent(str);
-    } catch (_) {
-      return str;
-    }
-  }
+  static String decoded(dynamic value) =>
+      value == null ? '' : ActionParamsAndPrompt.safeDecodeUriComponent(value.toString());
 
   static HikerNavigation? parseReaderNavigation(String rawUrl) {
     final url = rawUrl.trim();

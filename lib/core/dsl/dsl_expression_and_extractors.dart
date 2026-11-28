@@ -1,0 +1,342 @@
+import 'dart:convert';
+import 'dart:typed_data';
+import 'package:crypto/crypto.dart';
+import 'package:encrypt/encrypt.dart' as enc;
+import 'package:html/dom.dart' as dom;
+import 'package:html/parser.dart' as html_parser;
+import '../engine/html_parser.dart';
+
+class DslExpressionAndExtractors {
+  static final RegExp _exactExpr = RegExp(r'^\$\{([^}]+)\}$');
+  static final RegExp _inlineExpr = RegExp(r'\$\{([^}]+)\}');
+
+  static dynamic readPath(dynamic source, String rawPath) {
+    if (source == null || rawPath.trim().isEmpty) return null;
+    final clean = rawPath
+        .trim()
+        .replaceAllMapped(RegExp(r'\[(\d+)\]'), (m) => '.${m.group(1)}')
+        .replaceFirst(RegExp(r'^\$\.?'), '');
+    if (clean.isEmpty) return source;
+    dynamic cur = source;
+    for (final seg in clean.split('.').where((s) => s.isNotEmpty)) {
+      if (cur is Map) {
+        cur = cur[seg];
+      } else if (cur is List) {
+        final idx = int.tryParse(seg);
+        if (idx == null || idx < 0 || idx >= cur.length) return null;
+        cur = cur[idx];
+      } else {
+        return null;
+      }
+    }
+    return cur;
+  }
+
+  static dynamic evaluate(dynamic template, Map<String, dynamic> context) {
+    if (template is List) {
+      return template.map((e) => evaluate(e, context)).toList();
+    }
+    if (template is Map) {
+      return template.map((k, v) => MapEntry(k.toString(), evaluate(v, context)));
+    }
+    if (template is! String) return template;
+
+    final exact = _exactExpr.firstMatch(template);
+    if (exact != null) {
+      return readPath(context, exact.group(1)!);
+    }
+    return template.replaceAllMapped(_inlineExpr, (m) {
+      final val = readPath(context, m.group(1)!);
+      return val == null ? '' : val.toString();
+    });
+  }
+
+  static (List<String>, List<String>) parseFallbackAndPipes(String expr) {
+    const token = '\u0000OR\u0000';
+    final protected = expr.replaceAll('||', token);
+    final segments = protected.split('|').map((s) => s.trim()).where((s) => s.isNotEmpty).toList();
+    if (segments.isEmpty) return (const [], const []);
+    final candidates = segments.first.split(token).map((s) => s.trim()).where((s) => s.isNotEmpty).toList();
+    return (candidates, segments.sublist(1));
+  }
+
+  static String encodeSafeHttpUrl(String rawUrl) {
+    final trimmed = rawUrl.trim();
+    if (trimmed.isEmpty) return '';
+    try {
+      return Uri.encodeFull(Uri.decodeFull(trimmed));
+    } catch (_) {
+      return Uri.encodeFull(trimmed);
+    }
+  }
+
+  static dynamic applyPipe(dynamic value, String pipeExpr, {String baseUrl = ''}) {
+    final p = pipeExpr.trim();
+    if (p == 'trim') return value?.toString().trim() ?? '';
+    if (p == 'toNumber') return double.tryParse(value?.toString() ?? '') ?? 0;
+    if (p == 'urlEncode') return Uri.encodeComponent(value?.toString() ?? '');
+    if (p == 'resolveUrl') return HikerHtmlParser.resolveUrl(value?.toString() ?? '', baseUrl);
+    final regMatch = RegExp(r'''^regex\(\s*['"](.+?)['"](?:\s*,\s*(\d+))?\s*\)$''').firstMatch(p);
+    if (regMatch != null) {
+      final grp = int.tryParse(regMatch.group(2) ?? '1') ?? 1;
+      final m = RegExp(regMatch.group(1)!).firstMatch(value?.toString() ?? '');
+      if (m == null) return '';
+      return grp <= m.groupCount ? (m.group(grp) ?? '') : (m.group(0) ?? '');
+    }
+    return value;
+  }
+
+  static dynamic runJsonExtract(dynamic inputData, Map<String, dynamic> step, {String baseUrl = ''}) {
+    dynamic payload = inputData;
+    if (payload is String && payload.trim().isNotEmpty) {
+      try {
+        payload = jsonDecode(payload);
+      } catch (_) {
+        return const [];
+      }
+    }
+    final rootExpr = (step['root']?.toString() ?? r'$').replaceFirst(RegExp(r'^\$\.?'), '').replaceFirst(RegExp(r'\[\*\]$'), '');
+    final selected = rootExpr.isEmpty ? payload : readPath(payload, rootExpr);
+    final fields = step['fields'] is Map ? Map<String, dynamic>.from(step['fields']) : null;
+    final effectiveBase = step['baseUrl']?.toString() ?? baseUrl;
+
+    Map<String, dynamic> mapRecord(Map<String, dynamic> rec) {
+      if (fields == null) return rec;
+      final out = <String, dynamic>{};
+      fields.forEach((slot, rawRule) {
+        final (cands, pipes) = parseFallbackAndPipes(rawRule.toString());
+        dynamic val;
+        for (final c in cands) {
+          final v = readPath(rec, c);
+          if (v != null && v.toString().isNotEmpty) {
+            val = v;
+            break;
+          }
+        }
+        for (final pipe in pipes) {
+          val = applyPipe(val, pipe, baseUrl: effectiveBase);
+        }
+        if (val != null) out[slot] = val;
+      });
+      return out;
+    }
+
+    if (step['single'] == true) {
+      final target = selected is List ? (selected.isNotEmpty ? selected.first : null) : selected;
+      return target is Map ? mapRecord(Map<String, dynamic>.from(target)) : <String, dynamic>{};
+    }
+    final list = selected is List ? selected : (selected != null ? [selected] : const []);
+    return list.whereType<Map>().map((e) => mapRecord(Map<String, dynamic>.from(e))).toList();
+  }
+
+  static dynamic runHtmlExtract(String html, Map<String, dynamic> step, {String baseUrl = ''}) {
+    final doc = html_parser.parse(html);
+    final effectiveBase = step['baseUrl']?.toString() ?? baseUrl;
+    final fields = step['fields'] is Map ? Map<String, dynamic>.from(step['fields']) : const <String, dynamic>{};
+
+    String extractSingle(dom.Element scope, String cand) {
+      final at = cand.lastIndexOf('@');
+      final sel = at != -1 ? cand.substring(0, at).trim() : cand.trim();
+      final attr = at != -1 ? cand.substring(at + 1).trim() : 'text';
+      final el = sel.isEmpty ? scope : scope.querySelector(sel);
+      if (el == null) return '';
+      if (attr == 'text' || attr == 'Text') return el.text;
+      if (attr == 'html' || attr == 'Html') return el.innerHtml;
+      return el.attributes[attr] ?? '';
+    }
+
+    Map<String, dynamic> mapElement(dom.Element scope) {
+      final item = <String, dynamic>{};
+      fields.forEach((slot, rawRule) {
+        final (cands, pipes) = parseFallbackAndPipes(rawRule.toString());
+        dynamic val = '';
+        for (final c in cands) {
+          final extracted = extractSingle(scope, c);
+          if (extracted.trim().isNotEmpty) {
+            val = extracted;
+            break;
+          }
+        }
+        for (final pipe in pipes) {
+          val = applyPipe(val, pipe, baseUrl: effectiveBase);
+        }
+        item[slot] = val;
+      });
+      return item;
+    }
+
+    final listSel = step['list']?.toString() ?? '';
+    if (step['single'] == true || listSel.isEmpty) {
+      return doc.body != null ? mapElement(doc.body!) : <String, dynamic>{};
+    }
+    return doc.querySelectorAll(listSel).map(mapElement).toList();
+  }
+
+  static String _normalizeEpisodeKey(String name, int index, int totalInLine) {
+    final raw = name.trim();
+    final suffixMatch = RegExp(r'(衍生|加更|花絮|先导|彩蛋|纯享|特辑|番外|上篇|下篇|中篇|上集|下集|[上下中])$').firstMatch(raw);
+    final suffix = suffixMatch != null ? '_${suffixMatch.group(1)!.replaceAll(RegExp(r"[篇集]$"), "")}' : '';
+    final dateMatch = RegExp(r'(20\d{2})\D?(0?\d|1[0-2])\D?([0-2]?\d|3[01])').firstMatch(raw);
+    if (dateMatch != null) {
+      final y = dateMatch.group(1)!;
+      final m = (int.tryParse(dateMatch.group(2)!) ?? 1).toString().padLeft(2, '0');
+      final d = (int.tryParse(dateMatch.group(3)!) ?? 1).toString().padLeft(2, '0');
+      return 'date_$y$m$d$suffix';
+    }
+    final nums = RegExp(r'\d+').allMatches(raw).map((m) => m.group(0)!).toList();
+    if (nums.isNotEmpty) {
+      if (totalInLine == 1 && RegExp(r'^(1080|720|480|2160|4)$').hasMatch(nums.first)) {
+        return 'movie_single';
+      }
+      return 'num_${nums.map((n) => int.tryParse(n) ?? 0).join('_')}$suffix';
+    }
+    if (totalInLine == 1) return 'movie_single';
+    final cleaned = raw.toLowerCase().replaceAll(RegExp(r'[\s·_\-()（）【】\[\]]+'), '');
+    return cleaned.isNotEmpty ? cleaned : 'idx_$index';
+  }
+
+  static List<Map<String, dynamic>> mergePlaylistsToUnified(List<Map<String, dynamic>> playlists) {
+    final valid = playlists.where((pl) => pl['episodes'] is List && (pl['episodes'] as List).isNotEmpty).toList();
+    if (valid.isEmpty) return const [];
+
+    final ordered = List<Map<String, dynamic>>.from(valid)
+      ..sort((a, b) => ((b['episodes'] as List).length).compareTo((a['episodes'] as List).length));
+    final epMap = <String, Map<String, dynamic>>{};
+    final epOrder = <String>[];
+
+    for (final pl in ordered) {
+      final eps = (pl['episodes'] as List).whereType<Map>().toList();
+      for (var i = 0; i < eps.length; i++) {
+        final ep = eps[i];
+        final url = ep['url']?.toString().trim() ?? '';
+        if (url.isEmpty) continue;
+        final epName = ep['name']?.toString().trim() ?? '第 ${i + 1} 集';
+        final key = _normalizeEpisodeKey(epName, i, eps.length);
+        final extraUrls = (ep['urls'] is List)
+            ? (ep['urls'] as List).map((e) => e.toString().trim()).where((s) => s.isNotEmpty).toList()
+            : const <String>[];
+
+        if (!epMap.containsKey(key)) {
+          final urls = <String>[url];
+          for (final u in extraUrls) {
+            if (!urls.contains(u)) urls.add(u);
+          }
+          epMap[key] = {'id': 'u_${epOrder.length}', 'name': epName, 'url': url, 'urls': urls};
+          epOrder.add(key);
+        } else {
+          final urls = epMap[key]!['urls'] as List<String>;
+          if (!urls.contains(url)) urls.add(url);
+          for (final u in extraUrls) {
+            if (!urls.contains(u)) urls.add(u);
+          }
+        }
+      }
+    }
+
+    if (epOrder.isEmpty) return const [];
+    return [
+      {
+        'sourceId': 'unified',
+        'sourceName': '高清直连',
+        'unified': true,
+        'episodes': [for (final k in epOrder) epMap[k]!],
+      },
+    ];
+  }
+
+  static Map<String, dynamic> runParsePlaylists(Map<String, dynamic> data, Map<String, dynamic> step) {
+    final fromField = step['fromField']?.toString() ?? 'playFrom';
+    final urlField = step['urlField']?.toString() ?? 'playUrl';
+    final gDelim = step['groupDelimiter']?.toString() ?? r'$$$';
+    final eDelim = step['episodeDelimiter']?.toString() ?? '#';
+    final kvDelim = step['kvDelimiter']?.toString() ?? r'$';
+
+    final rawUrls = data[urlField]?.toString() ?? '';
+    if (rawUrls.trim().isEmpty) return data;
+    final rawFrom = data[fromField]?.toString() ?? '';
+    final names = rawFrom.isEmpty
+        ? ['默认线路']
+        : rawFrom.split(gDelim).map((s) => s.trim()).where((s) => s.isNotEmpty).toList();
+    final groups = rawUrls.split(gDelim);
+
+    var playlists = <Map<String, dynamic>>[];
+    for (var i = 0; i < groups.length; i++) {
+      final eps = <Map<String, dynamic>>[];
+      final tokens = groups[i].split(eDelim).map((s) => s.trim()).where((s) => s.isNotEmpty).toList();
+      for (var j = 0; j < tokens.length; j++) {
+        final t = tokens[j];
+        final idx = t.indexOf(kvDelim);
+        final name = idx != -1 ? t.substring(0, idx).trim() : '第 ${j + 1} 集';
+        final url = idx != -1 ? t.substring(idx + kvDelim.length).trim() : t;
+        if (url.isNotEmpty) {
+          eps.add({'id': '${i}_$j', 'name': name, 'url': url});
+        }
+      }
+      if (eps.isNotEmpty) {
+        playlists.add({
+          'sourceId': 'line_$i',
+          'sourceName': i < names.length ? names[i] : '线路 ${i + 1}',
+          'episodes': eps,
+        });
+      }
+    }
+
+    bool isDirectLine(Map<String, dynamic> pl) {
+      final nameHit = RegExp(r'm3u8|mp4|flv|hls', caseSensitive: false).hasMatch(pl['sourceName']?.toString() ?? '');
+      final eps = pl['episodes'] as List?;
+      final firstUrl = (eps != null && eps.isNotEmpty && eps.first is Map) ? (eps.first['url']?.toString() ?? '') : '';
+      final urlHit = RegExp(r'\.(m3u8|mp4|flv|mpd)(\?|#|$)', caseSensitive: false).hasMatch(firstUrl);
+      return nameHit || urlHit;
+    }
+
+    if (step['preferDirectStream'] != false && playlists.length > 1) {
+      playlists.sort((a, b) => (isDirectLine(b) ? 1 : 0).compareTo(isDirectLine(a) ? 1 : 0));
+    }
+    if (step['onlyDirectStream'] == true) {
+      final directOnly = playlists.where(isDirectLine).toList();
+      if (directOnly.isNotEmpty) playlists = directOnly;
+    }
+    if (step['mergeUnified'] == true && playlists.isNotEmpty) {
+      playlists = mergePlaylistsToUnified(playlists);
+    }
+    return {...data, 'playlists': playlists};
+  }
+
+  static dynamic runCryptoStep(dynamic inputData, Map<String, dynamic> step) {
+    final op = step['op']?.toString() ?? '';
+    final raw = inputData is String ? inputData : jsonEncode(inputData ?? '');
+    if (op == 'md5') return md5.convert(utf8.encode(raw)).toString();
+    if (op == 'sha256') return sha256.convert(utf8.encode(raw)).toString();
+    if (op == 'hmac') {
+      final h = Hmac(sha256, utf8.encode(step['key']?.toString() ?? ''));
+      return h.convert(utf8.encode(raw)).toString();
+    }
+    if (op == 'base64') {
+      return step['direction'] == 'decode'
+          ? utf8.decode(base64.decode(raw.trim()))
+          : base64.encode(utf8.encode(raw));
+    }
+    if (op == 'aesEncrypt' || op == 'aesDecrypt') {
+      Uint8List padKey(String s, int len) {
+        final bytes = utf8.encode(s);
+        final out = Uint8List(len);
+        for (var i = 0; i < len && i < bytes.length; i++) {
+          out[i] = bytes[i];
+        }
+        return out;
+      }
+
+      final keyLen = (int.tryParse(step['keyBits']?.toString() ?? '128') ?? 128) == 256 ? 32 : 16;
+      final key = enc.Key(padKey(step['key']?.toString() ?? '', keyLen));
+      final iv = enc.IV(padKey(step['iv']?.toString() ?? '', 16));
+      final mode = (step['mode']?.toString().toUpperCase() == 'ECB') ? enc.AESMode.ecb : enc.AESMode.cbc;
+      final aes = enc.Encrypter(enc.AES(key, mode: mode));
+      if (op == 'aesEncrypt') {
+        return aes.encrypt(raw, iv: iv).base64;
+      } else {
+        return aes.decrypt64(raw.trim(), iv: iv);
+      }
+    }
+    return inputData;
+  }
+}

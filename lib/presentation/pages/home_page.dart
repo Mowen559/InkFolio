@@ -3,7 +3,6 @@ import 'dart:convert';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter_staggered_grid_view/flutter_staggered_grid_view.dart';
 import '../../core/agent/agent_context_registry.dart';
 import '../../core/agent/agent_fuzzy_matcher.dart';
 import '../../core/browser/hiker_browser_service.dart';
@@ -16,6 +15,7 @@ import '../../core/engine/isolate/isolate_assets_and_storage.dart';
 import '../../core/engine/js_engine.dart';
 import '../../core/market/rule_clipboard_detector.dart';
 import '../../core/market/rule_import_service.dart';
+import '../../core/player/multi_line_tab_extractor.dart';
 import '../../core/router/hiker_action.dart';
 import '../../core/router/hiker_media_router.dart';
 import '../../core/sync/cloud_handoff_service.dart';
@@ -26,15 +26,15 @@ import '../../domain/models/rule.dart';
 import '../../domain/models/rule_item.dart';
 import '../../domain/models/rule_item_filter.dart';
 import '../components/adaptive_scaffold.dart';
-import '../components/col_type_resolver.dart';
+import '../components/col_type_sliver_builder.dart';
 import '../components/filter_bar.dart';
 import '../components/hiker_banner_carousel.dart';
 import '../components/hiker_embedded_webview.dart';
 import '../components/hiker_image.dart';
 import '../components/hiker_item_context_menu.dart';
-import '../components/hiker_rich_text.dart';
 import '../components/immersive_hero_layout.dart';
 import '../components/player/immersive_back_button.dart';
+import '../dsl/dsl_preview_page.dart';
 import 'downloads_page.dart';
 import 'detail/detail_auto_play_resolver.dart';
 import 'favorites_history_page.dart';
@@ -50,6 +50,7 @@ import 'player/inline_player_bridge.dart';
 import 'rules_manager_page.dart';
 import 'search_page.dart';
 import 'sync_page.dart';
+import 'workbench/code_workbench_page.dart';
 
 part 'home/home_actions_part.dart';
 part 'home/home_execution_part.dart';
@@ -101,6 +102,7 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
   final InlinePlayerBridge _inlineBridge = InlinePlayerBridge();
   final Set<String> _autoPlayedFrameIds = <String>{};
   final Set<String> _tabProbingFrameIds = <String>{};
+  Timer? _asyncFrameTabTimer;
   bool _isResolvingAutoPlay = false;
 
   bool get _hasActiveInlinePlayer =>
@@ -232,6 +234,7 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
     RuleImportService.changeNotifier.removeListener(_onRuleListChanged);
     CloudHandoffService.instance.removeListener(_onHandoffUpdate);
     AppSettings.instance.removeListener(_onSettingsChanged);
+    _asyncFrameTabTimer?.cancel();
     _scrollController.dispose();
     _homeSearchController.dispose();
     _minusOneController.dispose();
@@ -281,6 +284,9 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
               _pageStack[_pageStack.length - 1] = _pageStack.last.copyWith(multiLineData: payload);
             });
           }
+        }).whenComplete(() {
+          _tabProbingFrameIds.remove(top.sessionId);
+          if (mounted) _mutateState(() {});
         });
       }
     }
@@ -311,13 +317,14 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
     final currentHomeItems = _pageStack.isNotEmpty ? _pageStack.last.items : const <RuleItem>[];
     final hasPureHomeImmersiveHero = isPureHome &&
         !_isLoading &&
-        currentHomeItems.isNotEmpty &&
-        ImmersiveHeroExtraction.extract(
-          currentHomeItems,
-          filterOptions: _currentRuleFilterOptions,
-          selectedFilterValue: _selectedFilterValue,
-        ).hasImmersiveHero;
-    final allowTopBleed = hasPureHomeImmersiveHero || hasActiveInlinePlayer || isCinemaDetail;
+        ((_currentRule?.isDeepApp == true) ||
+            (currentHomeItems.isNotEmpty &&
+                ImmersiveHeroExtraction.extract(
+                  currentHomeItems,
+                  filterOptions: _currentRuleFilterOptions,
+                  selectedFilterValue: _selectedFilterValue,
+                ).hasImmersiveHero));
+    final allowTopBleed = hasPureHomeImmersiveHero || isCinemaDetail;
 
     final Widget bodyWidget = switch (_currentNavIndex) {
       1 => SearchPage(rule: _currentRule),
@@ -388,10 +395,10 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
         showTitleBar: isPureHome && !isImmersiveSubpage,
         showSearch: isPureHome && !isImmersiveSubpage,
         showMenuButton: isPureHome && !isImmersiveSubpage,
-        showNavigationBar: !isImmersiveSubpage && !hasActiveInlinePlayer && !isCinemaDetail,
+        showNavigationBar: !isImmersiveSubpage && !isCinemaDetail,
         useTopBarNavigation: true,
         extendBodyBehindTitleBar: allowTopBleed,
-        isScrolledOverHero: _scrolledPastHero,
+        isScrolledOverHero: _scrolledPastHero && _currentRule?.isDeepApp != true,
         title: (isPureHome || (isImmersiveSubpage && isCinemaDetail)) ? null : currentTitle,
         onBackTap: (_currentNavIndex == 0 && canPopStack) ? _popFrame : null,
         onNavigationChanged: (idx) {

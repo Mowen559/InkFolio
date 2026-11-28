@@ -1,5 +1,8 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import '../../../core/device/device_profile.dart';
 import '../../../core/player/audio_service.dart';
+import '../tv_focusable_card.dart';
 
 /// 播放队列与听书选集底部抽屉 (PlaylistDrawer)
 class PlaylistDrawer extends StatefulWidget {
@@ -52,6 +55,7 @@ class _PlaylistDrawerState extends State<PlaylistDrawer> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final isTv = DeviceProfile.isTv(context);
     final audio = widget.audio;
     final playlist = audio.playlist;
     final isAudiobook = audio.currentTrack?.isAudiobook ?? false;
@@ -60,165 +64,241 @@ class _PlaylistDrawerState extends State<PlaylistDrawer> {
         ? playlist.reversed.toList()
         : playlist;
 
-    return Container(
-      height: MediaQuery.of(context).size.height * 0.65,
-      decoration: BoxDecoration(
-        color: theme.colorScheme.surface,
-        borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
-      ),
-      child: Column(
-        children: [
-          // 顶部拖拽把手
-          Center(
-            child: Container(
-              margin: const EdgeInsets.only(top: 10, bottom: 6),
-              width: 36,
-              height: 4,
-              decoration: BoxDecoration(
-                color: theme.dividerColor.withOpacity(0.4),
-                borderRadius: BorderRadius.circular(2),
+    return Focus(
+      onKeyEvent: (_, event) {
+        if (event is KeyDownEvent &&
+            (event.logicalKey == LogicalKeyboardKey.escape ||
+                event.logicalKey == LogicalKeyboardKey.goBack)) {
+          Navigator.of(context).pop();
+          return KeyEventResult.handled;
+        }
+        return KeyEventResult.ignored;
+      },
+      child: Container(
+        height: MediaQuery.of(context).size.height * 0.65,
+        decoration: BoxDecoration(
+          color: theme.colorScheme.surface,
+          borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
+        ),
+        child: Column(
+          children: [
+            Center(
+              child: Container(
+                margin: const EdgeInsets.only(top: 10, bottom: 6),
+                width: 36,
+                height: 4,
+                decoration: BoxDecoration(
+                  color: theme.dividerColor.withOpacity(0.4),
+                  borderRadius: BorderRadius.circular(2),
+                ),
               ),
             ),
-          ),
-
-          // 头部控制栏
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 8),
-            child: Row(
-              children: [
-                // 循环模式切换
-                InkWell(
-                  onTap: () => setState(() => audio.cycleLoopMode()),
-                  borderRadius: BorderRadius.circular(12),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(
-                          _getLoopModeIcon(audio.loopMode),
-                          size: 19,
-                          color: theme.colorScheme.primary,
-                        ),
-                        const SizedBox(width: 6),
-                        Text(
-                          '${_getLoopModeLabel(audio.loopMode)} (${playlist.length})',
-                          style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
-                        ),
-                      ],
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 8),
+              child: Row(
+                children: [
+                  TvFocusable(
+                    autoFocus: isTv && playlist.isEmpty,
+                    borderRadius: BorderRadius.circular(12),
+                    scaleMultiplier: 1.05,
+                    onTap: () => setState(() => audio.cycleLoopMode()),
+                    builder: (_, isFocused) => Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                      decoration: BoxDecoration(
+                        color: isFocused ? theme.colorScheme.primary.withAlpha(28) : Colors.transparent,
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(_getLoopModeIcon(audio.loopMode), size: 19, color: theme.colorScheme.primary),
+                          const SizedBox(width: 6),
+                          Text(
+                            '${_getLoopModeLabel(audio.loopMode)} (${playlist.length})',
+                            style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+                          ),
+                        ],
+                      ),
                     ),
                   ),
-                ),
-                const Spacer(),
-
-                // 听书正/倒序切换
-                if (isAudiobook)
-                  IconButton(
-                    icon: Icon(
-                      Icons.swap_vert_rounded,
+                  const Spacer(),
+                  if (isAudiobook) ...[
+                    _headerIconBtn(
+                      icon: Icons.swap_vert_rounded,
                       color: audio.audiobookAscOrder ? null : theme.colorScheme.primary,
+                      tooltip: audio.audiobookAscOrder ? '正序 (点击切换倒序)' : '倒序 (点击切换正序)',
+                      onTap: () => setState(() => audio.setAudiobookAscOrder(!audio.audiobookAscOrder)),
                     ),
-                    tooltip: audio.audiobookAscOrder ? '正序 (点击切换倒序)' : '倒序 (点击切换正序)',
-                    onPressed: () {
-                      setState(() {
-                        audio.setAudiobookAscOrder(!audio.audiobookAscOrder);
-                      });
+                    _headerIconBtn(
+                      icon: _isGridView ? Icons.view_list_rounded : Icons.grid_view_rounded,
+                      tooltip: _isGridView ? '切换为列表视图' : '切换为选集网格',
+                      onTap: () => setState(() => _isGridView = !_isGridView),
+                    ),
+                  ],
+                  _headerIconBtn(
+                    icon: Icons.delete_outline_rounded,
+                    tooltip: '清空列表',
+                    onTap: () {
+                      audio.clearQueue();
+                      Navigator.of(context).pop();
                     },
                   ),
-
-                // 听书网格/列表视图切换
-                if (isAudiobook)
-                  IconButton(
-                    icon: Icon(_isGridView ? Icons.view_list_rounded : Icons.grid_view_rounded),
-                    tooltip: _isGridView ? '切换为列表视图' : '切换为选集网格',
-                    onPressed: () => setState(() => _isGridView = !_isGridView),
-                  ),
-
-                // 清空队列
-                IconButton(
-                  icon: const Icon(Icons.delete_outline_rounded, size: 21),
-                  tooltip: '清空列表',
-                  onPressed: () {
-                    audio.clearQueue();
-                    Navigator.of(context).pop();
-                  },
-                ),
-              ],
+                ],
+              ),
             ),
-          ),
-          const Divider(height: 1),
-
-          // 列表内容
-          Expanded(
-            child: playlist.isEmpty
-                ? const Center(child: Text('播放列表为空'))
-                : _isGridView && isAudiobook
-                    ? _buildGridView(displayList, audio, theme)
-                    : _buildListView(displayList, audio, theme),
-          ),
-        ],
+            const Divider(height: 1),
+            Expanded(
+              child: playlist.isEmpty
+                  ? const Center(child: Text('播放列表为空'))
+                  : _isGridView && isAudiobook
+                      ? _buildGridView(displayList, audio, theme, isTv)
+                      : _buildListView(displayList, audio, theme, isTv),
+            ),
+          ],
+        ),
       ),
     );
   }
 
-  Widget _buildListView(List<AudioTrack> list, AudioService audio, ThemeData theme) {
+  Widget _headerIconBtn({
+    required IconData icon,
+    required String tooltip,
+    required VoidCallback onTap,
+    Color? color,
+  }) {
+    return Tooltip(
+      message: tooltip,
+      child: TvFocusable(
+        borderRadius: BorderRadius.circular(14),
+        scaleMultiplier: 1.1,
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.all(8),
+          child: Icon(icon, size: 21, color: color),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildListView(
+    List<AudioTrack> list,
+    AudioService audio,
+    ThemeData theme,
+    bool isTv,
+  ) {
+    final currentIdx = list.indexWhere((t) => t.id == audio.currentTrack?.id);
+    final initialIdx = currentIdx >= 0 ? currentIdx : 0;
+
     return ListView.builder(
       itemCount: list.length,
       itemBuilder: (context, index) {
         final track = list[index];
         final isPlaying = track.id == audio.currentTrack?.id;
 
-        return ListTile(
-          dense: true,
-          leading: isPlaying
-              ? Icon(Icons.equalizer_rounded, color: theme.colorScheme.primary, size: 20)
-              : SizedBox(
-                  width: 24,
-                  child: Text(
-                    '${index + 1}',
-                    style: TextStyle(
-                      fontSize: 13,
-                      color: theme.hintColor.withOpacity(0.6),
-                      fontFamily: 'monospace',
+        return Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
+          child: Row(
+            children: [
+              Expanded(
+                child: TvFocusable(
+                  autoFocus: isTv && index == initialIdx,
+                  borderRadius: BorderRadius.circular(12),
+                  scaleMultiplier: 1.015,
+                  onTap: () {
+                    audio.playTrack(track);
+                    Navigator.of(context).pop();
+                  },
+                  onLongPress: () => audio.playNext(track),
+                  builder: (_, isFocused) => Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                    decoration: BoxDecoration(
+                      color: isFocused
+                          ? theme.colorScheme.primaryContainer.withAlpha(130)
+                          : (isPlaying ? theme.colorScheme.primary.withAlpha(22) : Colors.transparent),
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: Row(
+                      children: [
+                        if (isPlaying)
+                          Icon(Icons.equalizer_rounded, color: theme.colorScheme.primary, size: 20)
+                        else
+                          SizedBox(
+                            width: 24,
+                            child: Text(
+                              '${index + 1}',
+                              style: TextStyle(
+                                fontSize: 13,
+                                color: theme.hintColor.withOpacity(0.6),
+                                fontFamily: 'monospace',
+                              ),
+                            ),
+                          ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text(
+                                track.title,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 14,
+                                  fontWeight: isPlaying || isFocused ? FontWeight.bold : FontWeight.normal,
+                                  color: isPlaying ? theme.colorScheme.primary : null,
+                                ),
+                              ),
+                              if (track.artist.isNotEmpty)
+                                Text(
+                                  track.artist,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(fontSize: 12, color: theme.hintColor),
+                                ),
+                            ],
+                          ),
+                        ),
+                      ],
                     ),
                   ),
                 ),
-          title: Text(
-            track.title,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              fontSize: 14,
-              fontWeight: isPlaying ? FontWeight.bold : FontWeight.normal,
-              color: isPlaying ? theme.colorScheme.primary : null,
-            ),
-          ),
-          subtitle: track.artist.isNotEmpty ? Text(track.artist, maxLines: 1) : null,
-          trailing: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              IconButton(
-                icon: const Icon(Icons.playlist_play_rounded, size: 22),
-                tooltip: '下一首播放',
-                onPressed: () => audio.playNext(track),
               ),
-              IconButton(
-                icon: const Icon(Icons.close_rounded, size: 18),
-                tooltip: '从列表移除',
-                onPressed: () => audio.removeFromQueue(track.id),
+              const SizedBox(width: 4),
+              TvFocusable(
+                borderRadius: BorderRadius.circular(14),
+                scaleMultiplier: 1.1,
+                onTap: () => audio.playNext(track),
+                child: const Padding(
+                  padding: EdgeInsets.all(6),
+                  child: Icon(Icons.playlist_play_rounded, size: 21),
+                ),
+              ),
+              TvFocusable(
+                borderRadius: BorderRadius.circular(14),
+                scaleMultiplier: 1.1,
+                onTap: () => audio.removeFromQueue(track.id),
+                child: const Padding(
+                  padding: EdgeInsets.all(6),
+                  child: Icon(Icons.close_rounded, size: 18),
+                ),
               ),
             ],
           ),
-          onTap: () {
-            audio.playTrack(track);
-            Navigator.of(context).pop();
-          },
         );
       },
     );
   }
 
-  Widget _buildGridView(List<AudioTrack> list, AudioService audio, ThemeData theme) {
+  Widget _buildGridView(
+    List<AudioTrack> list,
+    AudioService audio,
+    ThemeData theme,
+    bool isTv,
+  ) {
+    final currentIdx = list.indexWhere((t) => t.id == audio.currentTrack?.id);
+    final initialIdx = currentIdx >= 0 ? currentIdx : 0;
+
     return GridView.builder(
       padding: const EdgeInsets.all(14),
       gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
@@ -233,17 +313,21 @@ class _PlaylistDrawerState extends State<PlaylistDrawer> {
         final isPlaying = track.id == audio.currentTrack?.id;
         final chNum = track.chapterIndex != null ? '${track.chapterIndex! + 1}' : '${index + 1}';
 
-        return InkWell(
+        return TvFocusable(
+          autoFocus: isTv && index == initialIdx,
+          borderRadius: BorderRadius.circular(10),
+          scaleMultiplier: 1.06,
           onTap: () {
             audio.playTrack(track);
             Navigator.of(context).pop();
           },
-          borderRadius: BorderRadius.circular(10),
-          child: Container(
+          builder: (_, isFocused) => Container(
             decoration: BoxDecoration(
               color: isPlaying
                   ? theme.colorScheme.primaryContainer
-                  : theme.colorScheme.surfaceContainerHighest.withOpacity(0.5),
+                  : (isFocused
+                      ? theme.colorScheme.primary.withAlpha(40)
+                      : theme.colorScheme.surfaceContainerHighest.withOpacity(0.5)),
               borderRadius: BorderRadius.circular(10),
               border: isPlaying
                   ? Border.all(color: theme.colorScheme.primary, width: 1.5)
@@ -254,7 +338,7 @@ class _PlaylistDrawerState extends State<PlaylistDrawer> {
                 chNum,
                 style: TextStyle(
                   fontSize: 14,
-                  fontWeight: isPlaying ? FontWeight.bold : FontWeight.normal,
+                  fontWeight: isPlaying || isFocused ? FontWeight.bold : FontWeight.normal,
                   color: isPlaying ? theme.colorScheme.primary : null,
                 ),
               ),
