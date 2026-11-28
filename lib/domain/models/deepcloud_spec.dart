@@ -1,5 +1,21 @@
 import 'col_type.dart';
+import 'rule.dart';
 import 'rule_item.dart';
+
+/// DeepCloud 统一四段式模型第 1 段：标准频道/分类项
+class DeepCategoryOption {
+  final String label;
+  final String value;
+  final String? group;
+
+  const DeepCategoryOption({required this.label, required this.value, this.group});
+
+  Map<String, dynamic> toJson() => {
+        'label': label,
+        'value': value,
+        if (group != null) 'group': group,
+      };
+}
 
 /// DeepCloud 2.0 跨端自适应布局语义意向
 enum DeepLayoutIntent {
@@ -346,6 +362,28 @@ class HikerToDeepAdapter {
   /// 批量转译列表
   static List<DeepMediaItem> fromRuleItemList(List<RuleItem> items) {
     return items.map(fromRuleItem).toList();
+  }
+
+  /// 从传统海阔规则 className / classUrl 提取标准分类列表
+  static List<DeepCategoryOption> extractCategories(HikerRule rule) {
+    final names = (rule.className ?? '')
+        .replaceAll('\n', '&')
+        .split('&')
+        .map((s) => s.trim())
+        .where((s) => s.isNotEmpty)
+        .toList();
+    final urls = (rule.classUrl ?? '')
+        .replaceAll('\n', '&')
+        .split('&')
+        .map((s) => s.trim())
+        .toList();
+    if (names.isEmpty) {
+      return const [DeepCategoryOption(label: '全部', value: '')];
+    }
+    return List<DeepCategoryOption>.generate(names.length, (i) {
+      final val = i < urls.length ? urls[i] : '';
+      return DeepCategoryOption(label: names[i], value: val);
+    });
   }
 
   /// 将海阔 60 栅格 col_type 映射为多端通用的语义意图

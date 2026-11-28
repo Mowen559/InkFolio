@@ -1,0 +1,271 @@
+import 'dart:async';
+import 'dart:ui';
+import 'package:flutter/material.dart';
+import '../../domain/dsl/deep_page_models.dart';
+import '../components/hiker_image.dart';
+import '../components/tv_focusable_card.dart';
+import 'dsl_atomic_and_cards.dart';
+
+export 'dsl_freeform_lists_and_bars.dart';
+
+/// 自由分栏 Hero 卡（左模糊氛围底 + 左下片名与点状指示器 + 右侧竖版 3:4 锐利海报，对齐 BieCuiLe 首页主视觉）
+class DslSplitHeroBanner extends StatefulWidget {
+  final DeepNodeDefinition node;
+  final List<Map<String, dynamic>> slides;
+  final DslActionCallback onTrigger;
+
+  const DslSplitHeroBanner({super.key, required this.node, required this.slides, required this.onTrigger});
+
+  @override
+  State<DslSplitHeroBanner> createState() => _DslSplitHeroBannerState();
+}
+
+class _DslSplitHeroBannerState extends State<DslSplitHeroBanner> {
+  int _idx = 0;
+  Timer? _timer;
+  bool _paused = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _timer = Timer.periodic(const Duration(seconds: 6), (_) {
+      final len = widget.slides.length.clamp(0, 6);
+      if (mounted && !_paused && len > 1) setState(() => _idx = (_idx + 1) % len);
+    });
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final items = widget.slides.take(6).toList();
+    if (items.isEmpty) {
+      return Container(
+        height: 292,
+        decoration: BoxDecoration(color: theme.cardColor, borderRadius: BorderRadius.circular(18), border: Border.all(color: theme.dividerColor)),
+        alignment: Alignment.center,
+        child: Text('暂无片单内容 · 请在「资源」配置源地址', style: TextStyle(fontSize: 13, color: theme.hintColor)),
+      );
+    }
+
+    final safeIdx = _idx.clamp(0, items.length - 1);
+    final cur = items[safeIdx];
+    final title = '${cur['title'] ?? cur['name'] ?? ''}';
+    final badge = '${cur['badge'] ?? cur['subtitle'] ?? ''}'.trim();
+    final cover = HikerImageUrl.promoteToUltraHd('${cur['banner'] ?? cur['cover'] ?? cur['pic'] ?? ''}');
+    final isWide = MediaQuery.sizeOf(context).width >= 600;
+
+    return MouseRegion(
+      onEnter: (_) => _paused = true,
+      onExit: (_) => _paused = false,
+      child: TvFocusable(
+        scaleMultiplier: 1.01,
+        borderRadius: BorderRadius.circular(18),
+        onTap: () => widget.onTrigger(widget.node.onClick, item: cur, index: safeIdx),
+        builder: (_, focused) => ClipRRect(
+          borderRadius: BorderRadius.circular(18),
+          child: Container(
+            height: isWide ? 292 : 210,
+            decoration: BoxDecoration(
+              color: const Color(0xFF231819),
+              border: Border.all(color: focused ? theme.colorScheme.primary : theme.dividerColor, width: focused ? 2.0 : 0.8),
+              borderRadius: BorderRadius.circular(18),
+            ),
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                if (cover.isNotEmpty)
+                  ImageFiltered(
+                    imageFilter: ImageFilter.blur(sigmaX: 28, sigmaY: 28),
+                    child: Transform.scale(scale: 1.15, child: Opacity(opacity: 0.72, child: HikerImage(imageUrl: cover, fit: BoxFit.cover))),
+                  ),
+                const DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.bottomLeft,
+                      end: Alignment.topRight,
+                      colors: [Color(0xD9121012), Color(0x8824191A), Color(0x22000000)],
+                    ),
+                  ),
+                ),
+                Padding(
+                  padding: EdgeInsets.all(isWide ? 22 : 16),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisAlignment: MainAxisAlignment.end,
+                          children: [
+                            Text(title, maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: isWide ? 26 : 20, fontWeight: FontWeight.w800, color: Colors.white)),
+                            if (badge.isNotEmpty) ...[
+                              const SizedBox(height: 6),
+                              Text(badge, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12.5, color: Colors.white.withOpacity(0.8))),
+                            ],
+                            if (items.length > 1) ...[
+                              const SizedBox(height: 14),
+                              Row(
+                                children: List.generate(items.length, (i) {
+                                  final active = i == safeIdx;
+                                  return GestureDetector(
+                                    onTap: () => setState(() => _idx = i),
+                                    child: AnimatedContainer(
+                                      duration: const Duration(milliseconds: 180),
+                                      margin: const EdgeInsets.only(right: 6),
+                                      width: active ? 18 : 6,
+                                      height: 5,
+                                      decoration: BoxDecoration(
+                                        color: active ? Colors.white : Colors.white.withOpacity(0.4),
+                                        borderRadius: BorderRadius.circular(999),
+                                      ),
+                                    ),
+                                  );
+                                }),
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: 18),
+                      AspectRatio(
+                        aspectRatio: 0.72,
+                        child: Container(
+                          decoration: BoxDecoration(
+                            borderRadius: BorderRadius.circular(12),
+                            boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.35), blurRadius: 18, offset: const Offset(0, 6))],
+                          ),
+                          clipBehavior: Clip.antiAlias,
+                          child: DslAtomicAndCards.buildNetworkOrPlaceholderImage(cover, ratio: 0.72),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// 极简高清自由海报卡（无优酷渐变丝带，支持右下角胶囊角标，单层 TvFocusable）
+class DslEditorialMediaCard extends StatelessWidget {
+  final DeepNodeDefinition node;
+  final Map<String, dynamic> props;
+  final Map<String, dynamic> record;
+  final int index;
+  final DslActionCallback onTrigger;
+
+  const DslEditorialMediaCard({super.key, required this.node, required this.props, required this.record, required this.index, required this.onTrigger});
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final title = '${props['title'] ?? record['title'] ?? record['name'] ?? '未命名'}';
+    final cover = HikerImageUrl.promoteToUltraHd('${props['cover'] ?? record['cover'] ?? record['pic'] ?? ''}');
+    final badge = '${props['badge'] ?? record['badge'] ?? ''}'.trim();
+    final isBottomLeft = props['badgePosition'] == 'bottom-left';
+
+    return TvFocusable(
+      scaleMultiplier: 1.03,
+      borderRadius: BorderRadius.circular(12),
+      showFocusBorder: true,
+      focusBorderColor: theme.colorScheme.primary,
+      onTap: () => onTrigger(node.onClick, item: record, index: index),
+      builder: (_, focused) => Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Expanded(
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(12),
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  DslAtomicAndCards.buildNetworkOrPlaceholderImage(cover, ratio: 0.72),
+                  if (badge.isNotEmpty)
+                    Positioned(
+                      bottom: 6,
+                      right: isBottomLeft ? null : 6,
+                      left: isBottomLeft ? 6 : null,
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                        decoration: BoxDecoration(color: Colors.black.withOpacity(0.66), borderRadius: BorderRadius.circular(6)),
+                        child: Text(badge, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.w600)),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 6),
+          Text(
+            title,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(fontSize: 12.5, fontWeight: focused ? FontWeight.w700 : FontWeight.w500, color: focused ? theme.colorScheme.primary : theme.colorScheme.onSurface),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// 横向可滚动 Rail 滑轨（桌面/TV/移动端同构渲染）
+class DslHorizontalRail extends StatelessWidget {
+  final DeepNodeDefinition node;
+  final Map<String, dynamic> props;
+  final List<Map> records;
+  final DslNodeBuilder buildChild;
+
+  const DslHorizontalRail({super.key, required this.node, required this.props, required this.records, required this.buildChild});
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final cardW = double.tryParse('${props['cardWidth'] ?? 136}') ?? 136;
+    final gap = double.tryParse('${props['gap'] ?? 14}') ?? 14;
+    final aspect = DslAtomicAndCards.parseAspectRatio(props['ratio']?.toString(), 0.72);
+    final cardH = (cardW / aspect) + 34;
+
+    if (records.isEmpty && node.children.isEmpty) {
+      return SizedBox(
+        height: cardH,
+        child: ListView.separated(
+          scrollDirection: Axis.horizontal,
+          itemCount: 6,
+          separatorBuilder: (_, __) => SizedBox(width: gap),
+          itemBuilder: (_, __) => Container(
+            width: cardW,
+            decoration: BoxDecoration(color: theme.colorScheme.surfaceContainerHighest, borderRadius: BorderRadius.circular(12)),
+          ),
+        ),
+      );
+    }
+
+    final count = node.itemTemplate != null ? records.length : node.children.length;
+    return SizedBox(
+      height: cardH,
+      child: ListView.separated(
+        scrollDirection: Axis.horizontal,
+        clipBehavior: Clip.none,
+        itemCount: count,
+        separatorBuilder: (_, __) => SizedBox(width: gap),
+        itemBuilder: (_, idx) => SizedBox(
+          width: cardW,
+          height: cardH,
+          child: node.itemTemplate != null
+              ? buildChild(node.itemTemplate!, item: Map<String, dynamic>.from(records[idx]), index: idx)
+              : buildChild(node.children[idx]),
+        ),
+      ),
+    );
+  }
+}
+

@@ -20,6 +20,7 @@ import '../../core/router/hiker_action.dart';
 import '../../core/router/hiker_media_router.dart';
 import '../../core/sync/cloud_handoff_service.dart';
 import '../../core/util/hiker_url_resolver.dart';
+import '../../domain/dsl/deep_page_models.dart';
 import '../../domain/models/col_type.dart';
 import '../../domain/models/page_frame.dart';
 import '../../domain/models/rule.dart';
@@ -314,9 +315,14 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
     );
     final isImmersiveSubpage = HomeInlinePlayerHost.isImmersiveFrame(currentFrame, canPopStack: canPopStack);
     final isPureHome = _currentNavIndex == 0 && !canPopStack;
+    final isDeepAppShell = isPureHome &&
+        !isImmersiveSubpage &&
+        _currentRule?.isDeepApp == true &&
+        DeepAppPackage.isAppShellSourceJson(_currentRule?.sourceJson);
     final currentHomeItems = _pageStack.isNotEmpty ? _pageStack.last.items : const <RuleItem>[];
     final hasPureHomeImmersiveHero = isPureHome &&
         !_isLoading &&
+        !isDeepAppShell &&
         ((_currentRule?.isDeepApp == true) ||
             (currentHomeItems.isNotEmpty &&
                 ImmersiveHeroExtraction.extract(
@@ -392,10 +398,10 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
       ),
       child: AdaptiveScaffold(
         currentIndex: _currentNavIndex,
-        showTitleBar: isPureHome && !isImmersiveSubpage,
-        showSearch: isPureHome && !isImmersiveSubpage,
-        showMenuButton: isPureHome && !isImmersiveSubpage,
-        showNavigationBar: !isImmersiveSubpage && !isCinemaDetail,
+        showTitleBar: isPureHome && !isImmersiveSubpage && !isDeepAppShell,
+        showSearch: isPureHome && !isImmersiveSubpage && !isDeepAppShell,
+        showMenuButton: isPureHome && !isImmersiveSubpage && !isDeepAppShell,
+        showNavigationBar: !isImmersiveSubpage && !isCinemaDetail && !isDeepAppShell,
         useTopBarNavigation: true,
         extendBodyBehindTitleBar: allowTopBleed,
         isScrolledOverHero: _scrolledPastHero && _currentRule?.isDeepApp != true,

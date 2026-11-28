@@ -18,15 +18,18 @@ extension _DslSliverBuilderPart on _DeepPageRendererState {
     final heroBind = heroNodes.isNotEmpty ? heroNodes.first.bind : null;
     final quickPlayFirst = _resolveQuickPlayFirst(mobileTree);
 
-    final ordered = <DeepNodeDefinition>[
-      ...heroNodes,
-      ...rawNodes.where((n) => n.type == 'DetailHeader'),
-      ...rawNodes.where((n) =>
-          n.type != 'HeroBanner' &&
-          n.type != 'DetailHeader' &&
-          n.id != sidebarCatNode?.id &&
-          !(widget.immersiveTopBleed && n.id == 'ysc_detail_back_row')),
-    ];
+    final isCinemaPortal = widget.pkg.styleRecipe.preset == 'cinema' && !widget.pkg.isAppShell;
+    final ordered = isCinemaPortal
+        ? <DeepNodeDefinition>[
+            ...heroNodes,
+            ...rawNodes.where((n) => n.type == 'DetailHeader'),
+            ...rawNodes.where((n) =>
+                n.type != 'HeroBanner' &&
+                n.type != 'DetailHeader' &&
+                n.id != sidebarCatNode?.id &&
+                !(widget.immersiveTopBleed && n.id == 'ysc_detail_back_row')),
+          ]
+        : rawNodes;
 
     final slivers = <Widget>[
       if (!widget.immersiveTopBleed) const SliverToBoxAdapter(child: SizedBox(height: 12)),
@@ -37,7 +40,7 @@ extension _DslSliverBuilderPart on _DeepPageRendererState {
       final bound = _resolveBind(gridNode);
       final fullList = bound is List ? bound.whereType<Map>().toList() : const <Map>[];
       // 宽屏巨幕海报坞已展示前 8 部大片时，下方「猜你在追」自动从第 9 部起排布，杜绝上下重复
-      final skipHeroDock = isWide && heroBind != null && gridNode.bind == heroBind && fullList.length > 10;
+      final skipHeroDock = isCinemaPortal && isWide && heroBind != null && gridNode.bind == heroBind && fullList.length > 10;
       final list = skipHeroDock ? fullList.sublist(8) : fullList;
       final baseOffset = skipHeroDock ? 8 : 0;
 
@@ -48,7 +51,7 @@ extension _DslSliverBuilderPart on _DeepPageRendererState {
               ? (int.tryParse('${colsMap['desktop'] ?? 5}') ?? 5)
               : (int.tryParse('${colsMap['mobile'] ?? 3}') ?? 3);
 
-      if (isWide && heroNodes.isNotEmpty) {
+      if (isCinemaPortal && isWide && heroNodes.isNotEmpty) {
         final keyword = '${widget.state['keyword'] ?? ''}'.trim();
         final isHomeChannel = activeChannelTitle.isEmpty ||
             activeChannelTitle == '首页' ||

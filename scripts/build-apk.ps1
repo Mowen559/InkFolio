@@ -34,11 +34,48 @@ if (-not (Test-Path $env:SERIOUS_PYTHON_SITE_PACKAGES)) {
     New-Item -ItemType Directory -Path $env:SERIOUS_PYTHON_SITE_PACKAGES -Force | Out-Null
 }
 
+function Configure-GradleProxyFromEnv {
+    if (-not [string]::IsNullOrWhiteSpace($env:JAVA_TOOL_OPTIONS)) { return }
+
+    $parseProxy = {
+        param([string]$RawUrl)
+        if ([string]::IsNullOrWhiteSpace($RawUrl)) { return $null }
+        $candidate = $RawUrl.Trim()
+        if ($candidate -notmatch '^[a-zA-Z][a-zA-Z0-9+.-]*://') {
+            $candidate = "http://$candidate"
+        }
+        $uri = $null
+        if (-not [Uri]::TryCreate($candidate, [UriKind]::Absolute, [ref]$uri)) { return $null }
+        if ($uri.Scheme -notin @('http', 'https') -or [string]::IsNullOrWhiteSpace($uri.Host) -or $uri.Port -le 0) {
+            return $null
+        }
+        return @{ Host = $uri.Host; Port = $uri.Port }
+    }
+
+    $httpProxy = & $parseProxy $env:HTTP_PROXY
+    $httpsProxy = & $parseProxy $env:HTTPS_PROXY
+    if (-not $httpProxy -and $httpsProxy) { $httpProxy = $httpsProxy }
+    if (-not $httpsProxy -and $httpProxy) { $httpsProxy = $httpProxy }
+    if (-not $httpProxy -and -not $httpsProxy) { return }
+
+    $jvmProps = @(
+        "-Dhttp.proxyHost=$($httpProxy.Host)"
+        "-Dhttp.proxyPort=$($httpProxy.Port)"
+        "-Dhttps.proxyHost=$($httpsProxy.Host)"
+        "-Dhttps.proxyPort=$($httpsProxy.Port)"
+        '"-Dhttp.nonProxyHosts=localhost|127.0.0.1|*.aliyun.com|*.flutter-io.cn"'
+    )
+    $env:JAVA_TOOL_OPTIONS = $jvmProps -join ' '
+    Write-Host "-> 已为 Gradle 透传代理配置 ($($httpsProxy.Host):$($httpsProxy.Port))" -ForegroundColor DarkCyan
+}
+
 Set-Location $ClientDir
+Configure-GradleProxyFromEnv
 Write-Host "==========================================" -ForegroundColor Cyan
 Write-Host " [DeepCloud] 开始 Android APK 打包: 模式 [$Mode]" -ForegroundColor Cyan
 Write-Host "==========================================" -ForegroundColor Cyan
 
+$global:LASTEXITCODE = 0
 switch ($Mode) {
     'arm64' {
         Write-Host "-> 构建高版本纯 64 位包 (arm64-v8a)..." -ForegroundColor Green
@@ -56,6 +93,11 @@ switch ($Mode) {
         Write-Host "-> 一键按架构拆分构建 (split-per-abi)..." -ForegroundColor Green
         flutter build apk --release --split-per-abi --target=lib/main.dart
     }
+}
+
+if ($LASTEXITCODE -ne 0) {
+    Write-Host "`n❌ Android APK 打包失败！flutter build apk 退出码: $LASTEXITCODE" -ForegroundColor Red
+    exit $LASTEXITCODE
 }
 
 Write-Host "`n✅ 打包完成！输出文件如下：" -ForegroundColor Green

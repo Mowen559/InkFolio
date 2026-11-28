@@ -3,6 +3,8 @@ import 'dart:io';
 
 class DeepStyleRecipe {
   final String preset;
+  final String chrome;
+  final String surfaceMode;
   final String heroVariant;
   final String cardVariant;
   final String filterVariant;
@@ -12,6 +14,8 @@ class DeepStyleRecipe {
 
   const DeepStyleRecipe({
     this.preset = 'cinema',
+    this.chrome = 'standard',
+    this.surfaceMode = 'auto',
     this.heroVariant = 'cinema-bleed',
     this.cardVariant = 'poster',
     this.filterVariant = 'glass',
@@ -22,9 +26,12 @@ class DeepStyleRecipe {
 
   factory DeepStyleRecipe.fromJson(Map<String, dynamic>? json) {
     if (json == null) return const DeepStyleRecipe();
+    final preset = json['preset']?.toString() ?? 'cinema';
     return DeepStyleRecipe(
-      preset: json['preset']?.toString() ?? 'cinema',
-      heroVariant: json['heroVariant']?.toString() ?? 'cinema-bleed',
+      preset: preset,
+      chrome: json['chrome']?.toString() ?? (preset == 'editorial' ? 'app-shell' : 'standard'),
+      surfaceMode: json['surfaceMode']?.toString() ?? (preset == 'cinema' ? 'dark' : 'auto'),
+      heroVariant: json['heroVariant']?.toString() ?? (preset == 'editorial' ? 'split-poster-card' : 'cinema-bleed'),
       cardVariant: json['cardVariant']?.toString() ?? 'poster',
       filterVariant: json['filterVariant']?.toString() ?? 'glass',
       sectionHeaderVariant: json['sectionHeaderVariant']?.toString() ?? 'accent-bar',
@@ -35,6 +42,8 @@ class DeepStyleRecipe {
 
   Map<String, dynamic> toJson() => {
         'preset': preset,
+        'chrome': chrome,
+        'surfaceMode': surfaceMode,
         'heroVariant': heroVariant,
         'cardVariant': cardVariant,
         'filterVariant': filterVariant,
@@ -254,6 +263,24 @@ class DeepAppPackage {
   Map<String, DeepPageDefinition> get mobilePages =>
       Map.fromEntries(pages.entries.where((e) => e.value.supportsMobile));
 
+  bool get isAppShell {
+    if (styleRecipe.chrome == 'app-shell') return true;
+    final entry = pages[entryPage];
+    return entry?.root.type == 'SidebarShell';
+  }
+
+  static bool isAppShellSourceJson(String? raw) {
+    if (raw == null || raw.isEmpty) return false;
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is! Map) return false;
+      final pkg = DeepAppPackage.fromJson(Map<String, dynamic>.from(decoded));
+      return pkg.isAppShell;
+    } catch (_) {
+      return false;
+    }
+  }
+
   DeepNodeDefinition resolveMobileNode(DeepNodeDefinition node, [int depth = 0]) {
     if (depth > 8) return node;
     var cur = node;
@@ -320,33 +347,103 @@ class DeepAppPackage {
 
 Map<String, dynamic> _expandDataTemplates(Map<String, dynamic> raw) {
   final extendsData = raw['extendsData'];
-  if (extendsData is! Map || extendsData['template'] != 'maccms-json-v10') return raw;
-  final params = extendsData['params'] is Map ? Map<String, dynamic>.from(extendsData['params']) : const {};
+  if (extendsData is! Map) return raw;
+  final tpl = '${extendsData['template'] ?? ''}';
+  final params = extendsData['params'] is Map ? Map<String, dynamic>.from(extendsData['params']) : const <String, dynamic>{};
   final base = (params['baseUrl']?.toString() ?? r'${env.baseUrl}').replaceAll(RegExp(r'/+$'), '');
-  final inherited = <String, dynamic>{
-    'fetchHome': {
-      'steps': [
-        {'op': 'http', 'method': 'GET', 'url': '$base?ac=detail&pg=\${state.page}&t=\${state.category}'},
-        {
-          'op': 'jsonExtract',
-          'root': r'$.list[*]',
-          'fields': {'id': 'vod_id', 'title': 'vod_name | trim', 'cover': 'vod_pic | resolveUrl', 'badge': 'vod_remarks'},
-        },
-      ],
-    },
-    'fetchDetail': {
-      'steps': [
-        {'op': 'http', 'method': 'GET', 'url': '$base?ac=detail&ids=\${route.id}'},
-        {
-          'op': 'jsonExtract',
-          'single': true,
-          'root': r'$.list[0]',
-          'fields': {'id': 'vod_id', 'title': 'vod_name | trim', 'playFrom': 'vod_play_from', 'playUrl': 'vod_play_url'},
-        },
-        {'op': 'parsePlaylists'},
-      ],
-    },
-  };
+
+  Map<String, dynamic>? inherited;
+  if (tpl == 'maccms-json-v10') {
+    inherited = {
+      'fetchHome': {
+        'steps': [
+          {'op': 'http', 'method': 'GET', 'url': '$base?ac=detail&pg=\${state.page}&t=\${state.category}'},
+          {
+            'op': 'jsonExtract',
+            'root': r'$.list[*]',
+            'fields': {'id': 'vod_id', 'title': 'vod_name | trim', 'cover': 'vod_pic | resolveUrl', 'badge': 'vod_remarks'},
+          },
+        ],
+      },
+      'fetchDetail': {
+        'steps': [
+          {'op': 'http', 'method': 'GET', 'url': '$base?ac=detail&ids=\${route.id}'},
+          {
+            'op': 'jsonExtract',
+            'single': true,
+            'root': r'$.list[0]',
+            'fields': {'id': 'vod_id', 'title': 'vod_name | trim', 'playFrom': 'vod_play_from', 'playUrl': 'vod_play_url'},
+          },
+          {'op': 'parsePlaylists'},
+        ],
+      },
+    };
+  } else if (tpl == 'host-media-catalog') {
+    inherited = {
+      'fetchCategories': {
+        'steps': [
+          {'op': 'hostQuery', 'target': 'mediaCatalog', 'stage': 'categories', 'sourceId': r'${state.activeSourceId}', 'apiBaseUrl': r'${state.apiBaseUrl}'},
+        ],
+      },
+      'fetchHome': {
+        'steps': [
+          {'op': 'hostQuery', 'target': 'mediaCatalog', 'stage': 'list', 'sourceId': r'${state.activeSourceId}', 'apiBaseUrl': r'${state.apiBaseUrl}', 'category': r'${state.category}', 'page': r'${state.page}'},
+        ],
+      },
+      'searchMedia': {
+        'steps': [
+          {'op': 'hostQuery', 'target': 'mediaCatalog', 'stage': 'search', 'sourceId': r'${state.activeSourceId}', 'apiBaseUrl': r'${state.apiBaseUrl}', 'keyword': r'${state.keyword}', 'page': 1},
+        ],
+      },
+      'search': {
+        'steps': [
+          {'op': 'hostQuery', 'target': 'mediaCatalog', 'stage': 'search', 'sourceId': r'${state.activeSourceId}', 'apiBaseUrl': r'${state.apiBaseUrl}', 'keyword': r'${params.keyword}', 'page': r'${params.page}'},
+        ],
+      },
+      'fetchDetail': {
+        'steps': [
+          {'op': 'hostQuery', 'target': 'mediaCatalog', 'stage': 'detail', 'sourceId': r'${route.sourceId}', 'sourceType': r'${route.sourceType}', 'apiBaseUrl': r'${route.apiBase}', 'id': r'${route.id}', 'title': r'${route.title}', 'cover': r'${route.cover}', 'detailUrl': r'${route.detailUrl}'},
+        ],
+      },
+    };
+  } else if (tpl == 'federated-vod-matrix') {
+    final sources = params['sources'] is List && (params['sources'] as List).isNotEmpty
+        ? params['sources']
+        : [
+            {'id': 'primary', 'categoryMap': {'': ''}, 'urls': ['$base?ac=videolist&pg=\${state.page}&t=\${source.category}']}
+          ];
+    const extract = {
+      'root': r'$.list[*]',
+      'fields': {
+        'id': 'vod_id || id',
+        'title': 'vod_name || title | trim',
+        'cover': 'vod_pic || cover | resolveUrl',
+        'banner': 'vod_pic_slide || vod_pic || cover | resolveUrl',
+        'badge': 'vod_remarks || badge | trim',
+        'playFrom': 'vod_play_from',
+        'playUrl': 'vod_play_url',
+      },
+    };
+    inherited = {
+      'fetchHome': {
+        'steps': [
+          {'op': 'federate', 'mode': 'list', 'category': r'${state.category}', 'sources': sources, 'extract': extract},
+        ],
+      },
+      'search': {
+        'steps': [
+          {'op': 'federate', 'mode': 'search', 'keyword': r'${params.keyword}', 'sources': sources, 'extract': extract},
+        ],
+      },
+      'fetchDetail': {
+        'steps': [
+          {'op': 'federate', 'mode': 'detail', 'single': true, 'keyword': r'${route.title}', 'sources': sources, 'extract': extract},
+        ],
+      },
+    };
+  }
+
+  if (inherited == null) return raw;
   return {
     ...raw,
     'pipelines': {...inherited, ...(raw['pipelines'] is Map ? Map<String, dynamic>.from(raw['pipelines']) : {})},

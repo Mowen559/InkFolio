@@ -8,6 +8,8 @@ import '../database/app_database.dart';
 import '../network/http_client.dart';
 import 'dsl_expression_and_extractors.dart';
 import 'dsl_federation_engine.dart';
+import 'dsl_host_bridge.dart';
+import 'dsl_http_failover.dart';
 
 class DslPipelineOutcome {
   final dynamic data;
@@ -166,6 +168,12 @@ class DslIsolateExecutor {
 
       if (op == 'http') {
         await flushComputeBatch();
+        final cands = DslHttpFailover.collectCandidateUrls(step);
+        final hasHttpScheme = cands.any((u) => u.startsWith('http://') || u.startsWith('https://'));
+        if (!hasHttpScheme) {
+          currentData = const <dynamic>[];
+          continue;
+        }
         final res = await DslFederationEngine.executeHttpWithFailover(
           dio: _dio,
           step: step,
@@ -188,6 +196,15 @@ class DslIsolateExecutor {
           );
         }
         currentData = body;
+      } else if (op == 'hostQuery') {
+        await flushComputeBatch();
+        currentData = await DslHostBridge.executeHostQuery(
+          step,
+          stepCtx,
+          appId: pkg.id,
+          dio: _dio,
+          cancelToken: cancelToken,
+        );
       } else if (op == 'federate') {
         await flushComputeBatch();
         currentData = await DslFederationEngine.runFederateStep(

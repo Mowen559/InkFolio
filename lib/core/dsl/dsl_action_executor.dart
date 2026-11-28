@@ -5,6 +5,7 @@ import '../../domain/dsl/deep_page_models.dart';
 import '../router/hiker_action_parser.dart';
 import '../router/hiker_media_router.dart';
 import 'dsl_expression_and_extractors.dart';
+import 'dsl_host_bridge.dart';
 import 'dsl_isolate_executor.dart';
 
 class DslActionExecutor {
@@ -72,6 +73,7 @@ class DslActionExecutor {
     required void Function(Map<String, dynamic> nextState) onStateUpdated,
     required void Function(String pageKey, Map<String, dynamic> params) onNavigate,
     Future<bool> Function(String url, String ua)? onAuthChallenge,
+    VoidCallback? onOpenRuleDrawer,
     BuildContext? uiContext,
   }) async {
     var workingState = Map<String, dynamic>.from(state);
@@ -92,6 +94,37 @@ class DslActionExecutor {
       if (type == 'setState' && act['patch'] is Map) {
         workingState = {...workingState, ...Map<String, dynamic>.from(act['patch'])};
         onStateUpdated(workingState);
+      } else if (type == 'setPref') {
+        final key = '${act['key'] ?? ''}';
+        final prefs = await DslHostBridge.saveAppPref(pkg.id, key, act['value']);
+        workingState = {...workingState, 'prefs': prefs};
+        onStateUpdated(workingState);
+      } else if (type == 'openModal' && uiContext != null && uiContext.mounted) {
+        final modalForm = await DslHostBridge.showDslModal(uiContext, act);
+        if (modalForm != null && act['onSubmit'] is List && uiContext.mounted) {
+          final submitActs = (act['onSubmit'] as List).whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList();
+          await executeActions(
+            actions: submitActs,
+            pkg: pkg,
+            state: workingState,
+            route: route,
+            form: {...form, ...modalForm},
+            item: item,
+            index: index,
+            event: event,
+            cancelToken: cancelToken,
+            onStateUpdated: (next) {
+              workingState = next;
+              onStateUpdated(next);
+            },
+            onNavigate: onNavigate,
+            onAuthChallenge: onAuthChallenge,
+            onOpenRuleDrawer: onOpenRuleDrawer,
+            uiContext: uiContext,
+          );
+        }
+      } else if (type == 'openHost' && uiContext != null && uiContext.mounted) {
+        await DslHostBridge.handleOpenHost(uiContext, '${act['target'] ?? ''}', params: act, onOpenRuleDrawer: onOpenRuleDrawer);
       } else if (type == 'fetchPipeline') {
         final pipeName = act['pipeline']?.toString() ?? '';
         final assignTo = act['assignTo']?.toString();

@@ -40,6 +40,7 @@ extension _HomePortalPart on _HomePageState {
         sourceJson: _currentRule!.sourceJson!,
         scrollController: _scrollController,
         immersiveTopBleed: true,
+        onOpenRuleDrawer: _openMinusOnePanel,
       );
     }
     if (_isLoading && _pageStack.isEmpty) {

@@ -2,10 +2,12 @@ import 'dart:convert';
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import '../../core/dsl/dsl_action_executor.dart';
+import '../../core/dsl/dsl_host_bridge.dart';
 import '../../core/dsl/dsl_isolate_executor.dart';
 import '../../core/dsl/dsl_lan_preview_handler.dart';
 import '../../domain/dsl/deep_page_models.dart';
 import 'deep_page_renderer.dart';
+import 'dsl_shell_widgets.dart';
 
 /// 隔离沙箱热预览页：接收 Electron 工作台热推时原地自动热更新，未点击保存前不污染正式应用库
 class DslSandboxPreviewPage extends StatelessWidget {
@@ -57,12 +59,14 @@ class DslEmbeddedPortalView extends StatefulWidget {
   final String sourceJson;
   final ScrollController? scrollController;
   final bool immersiveTopBleed;
+  final VoidCallback? onOpenRuleDrawer;
 
   const DslEmbeddedPortalView({
     super.key,
     required this.sourceJson,
     this.scrollController,
     this.immersiveTopBleed = false,
+    this.onOpenRuleDrawer,
   });
 
   @override
@@ -123,23 +127,28 @@ class _DslEmbeddedPortalViewState extends State<DslEmbeddedPortalView> {
 
     if (pageDef.onLoad.isNotEmpty) {
       setState(() => _loading = true);
-      _actionExecutor
-          .executeActions(
-            actions: pageDef.onLoad,
-            pkg: _pkg,
-            state: _state,
-            route: const {},
-            form: _form,
-            cancelToken: _cancelToken,
-            onStateUpdated: (next) {
-              if (mounted && myEpoch == _epoch) setState(() => _state = next);
-            },
-            onNavigate: _openSubPage,
-          )
-          .catchError((_) {})
-          .whenComplete(() {
-            if (mounted && myEpoch == _epoch) setState(() => _loading = false);
-          });
+      DslHostBridge.loadAppPrefs(_pkg.id).then((prefs) async {
+        if (!mounted || myEpoch != _epoch) return;
+        final savedUrl = '${prefs['custom_vod_url'] ?? ''}'.trim();
+        if (savedUrl.isNotEmpty && '${_state['apiBaseUrl'] ?? ''}'.isEmpty) {
+          _state = {..._state, 'apiBaseUrl': savedUrl, 'prefs': prefs};
+        }
+        await _actionExecutor.executeActions(
+          actions: pageDef.onLoad,
+          pkg: _pkg,
+          state: _state,
+          route: const {},
+          form: _form,
+          cancelToken: _cancelToken,
+          onOpenRuleDrawer: widget.onOpenRuleDrawer,
+          onStateUpdated: (next) {
+            if (mounted && myEpoch == _epoch) setState(() => _state = next);
+          },
+          onNavigate: _openSubPage,
+        );
+      }).catchError((_) {}).whenComplete(() {
+        if (mounted && myEpoch == _epoch) setState(() => _loading = false);
+      });
     }
   }
 
@@ -232,7 +241,7 @@ class _DslEmbeddedPortalViewState extends State<DslEmbeddedPortalView> {
     }
     final canAutoInfinite = _activeFeed != null && _state.containsKey('page');
 
-    return DeepPageRenderer(
+    final renderer = DeepPageRenderer(
       pkg: _pkg,
       root: pageDef.root,
       state: _state,
@@ -241,7 +250,7 @@ class _DslEmbeddedPortalViewState extends State<DslEmbeddedPortalView> {
       loadingMore: _loadingMore,
       hasMore: _hasMore,
       autoInfiniteScroll: canAutoInfinite,
-      immersiveTopBleed: widget.immersiveTopBleed,
+      immersiveTopBleed: widget.immersiveTopBleed && !_pkg.isAppShell,
       scrollController: widget.scrollController,
       onRefresh: canAutoInfinite ? _handlePullToRefresh : null,
       onReachBottom: canAutoInfinite ? _handleLoadMore : null,
@@ -269,6 +278,7 @@ class _DslEmbeddedPortalViewState extends State<DslEmbeddedPortalView> {
               event: event,
               cancelToken: _cancelToken,
               uiContext: context,
+              onOpenRuleDrawer: widget.onOpenRuleDrawer,
               onStateUpdated: (next) {
                 if (mounted && myEpoch == _epoch) setState(() => _state = next);
               },
@@ -279,6 +289,15 @@ class _DslEmbeddedPortalViewState extends State<DslEmbeddedPortalView> {
               if (mounted && myEpoch == _epoch) setState(() => _loading = false);
             });
       },
+    );
+
+    if (!_pkg.isAppShell) return renderer;
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        renderer,
+        DslShellWindowBar(onOpenRuleDrawer: widget.onOpenRuleDrawer),
+      ],
     );
   }
 }

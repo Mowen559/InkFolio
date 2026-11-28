@@ -3,6 +3,7 @@ import '../../domain/dsl/deep_page_models.dart';
 import '../components/hiker_image.dart';
 import '../components/tv_focusable_card.dart';
 import 'dsl_detail_and_episodes.dart';
+import 'dsl_freeform_widgets.dart';
 import 'dsl_hero_overlays.dart';
 import 'dsl_hero_showcase.dart';
 
@@ -287,6 +288,9 @@ class DslAtomicAndCards {
           child: boxContent,
         );
 
+      case 'Spacer':
+        return SizedBox(height: double.tryParse('${props['size'] ?? 12}') ?? 12, width: double.tryParse('${props['size'] ?? 12}') ?? 12);
+
       case 'Row':
         final gap = double.tryParse(props['gap']?.toString() ?? '8') ?? 8;
         if (props['justify'] == 'between' && node.children.length == 2) {
@@ -294,15 +298,17 @@ class DslAtomicAndCards {
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
               Flexible(child: buildChild(node.children[0], item: item, index: index)),
-              Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  buildChild(node.children[1], item: item, index: index),
-                  const SizedBox(width: 4),
-                  Icon(Icons.arrow_outward_rounded, size: 14, color: theme.hintColor),
-                ],
-              ),
+              buildChild(node.children[1], item: item, index: index),
             ],
+          );
+        }
+        if (props['justify'] == 'end') {
+          return Wrap(
+            alignment: WrapAlignment.end,
+            spacing: gap,
+            runSpacing: gap,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: node.children.map((c) => buildChild(c, item: item, index: index)).toList(),
           );
         }
         return Wrap(
@@ -313,14 +319,25 @@ class DslAtomicAndCards {
         );
 
       case 'Column':
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+        final gap = double.tryParse('${props['gap'] ?? 0}') ?? 0;
+        Widget col = Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           mainAxisSize: MainAxisSize.min,
-          children: node.children.map((c) => buildChild(c, item: item, index: index)).toList(),
+          children: [
+            for (var i = 0; i < node.children.length; i++) ...[
+              if (i > 0 && gap > 0) SizedBox(height: gap),
+              buildChild(node.children[i], item: item, index: index),
+            ],
+          ],
         );
+        final maxW = double.tryParse('${props['maxWidth'] ?? ''}');
+        if (maxW != null) col = ConstrainedBox(constraints: BoxConstraints(maxWidth: maxW), child: col);
+        return props['centered'] == true ? Center(child: col) : col;
 
       case 'Stack':
         final ratio = parseAspectRatio(props['ratio']?.toString());
+        final align = '${props['align'] ?? 'topLeft'}';
+        final inset = double.tryParse('${props['inset'] ?? 8}') ?? 8;
         return ClipRRect(
           borderRadius: BorderRadius.circular(12),
           child: AspectRatio(
@@ -331,7 +348,13 @@ class DslAtomicAndCards {
                 for (var i = 0; i < node.children.length; i++)
                   i == 0
                       ? buildChild(node.children[i], item: item, index: index)
-                      : Positioned(top: 8, left: 8, child: buildChild(node.children[i], item: item, index: index)),
+                      : Positioned(
+                          top: align.startsWith('top') ? inset : null,
+                          bottom: align.startsWith('bottom') ? inset : null,
+                          left: align.endsWith('Left') ? inset : null,
+                          right: align.endsWith('Right') ? inset : null,
+                          child: buildChild(node.children[i], item: item, index: index),
+                        ),
               ],
             ),
           ),
@@ -348,14 +371,16 @@ class DslAtomicAndCards {
 
       case 'Text':
         final isMuted = props['tone'] == 'muted';
-        final isSemibold = props['weight'] == 'semibold' || props['weight'] == 'bold';
+        final isBold = props['weight'] == 'bold';
+        final isSemibold = props['weight'] == 'semibold' || isBold;
+        final sz = switch ('${props['size'] ?? ''}') { '2xl' => 26.0, 'xl' => 20.0, 'lg' => 16.0, 'xs' => 11.5, _ => 13.0 };
         return Text(
           props['text']?.toString() ?? '',
           maxLines: int.tryParse(props['maxLines']?.toString() ?? '2') ?? 2,
           overflow: TextOverflow.ellipsis,
           style: TextStyle(
-            fontSize: props['size'] == 'xs' ? 11.5 : 12.5,
-            fontWeight: isSemibold ? FontWeight.w600 : FontWeight.w400,
+            fontSize: sz,
+            fontWeight: isBold ? FontWeight.w900 : (isSemibold ? FontWeight.w600 : FontWeight.w400),
             color: isMuted ? theme.hintColor : theme.colorScheme.onSurface,
           ),
         );
@@ -372,33 +397,51 @@ class DslAtomicAndCards {
 
       case 'IconButton':
       case 'ActionButton':
-        return TvFocusable(
-          scaleMultiplier: 1.04,
-          borderRadius: BorderRadius.circular(999),
-          onTap: () => onTrigger(node.onClick, item: item, index: index),
-          child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 7.5),
-            decoration: BoxDecoration(
-              color: isDark ? const Color(0xFF1E293B) : const Color(0xFFF1F5F9),
-              borderRadius: BorderRadius.circular(999),
-              border: Border.all(color: isDark ? const Color(0xFF334155) : const Color(0xFFE2E8F0), width: 0.8),
-            ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(
-                  (props['label']?.toString().contains('返回') ?? false) ? Icons.arrow_back_rounded : Icons.refresh_rounded,
-                  size: 15,
-                  color: theme.colorScheme.primary,
-                ),
-                const SizedBox(width: 6),
-                Text(props['label']?.toString() ?? '执行', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: theme.colorScheme.onSurface)),
-              ],
+        final iconOnly = props['iconOnly'] == true;
+        final isGhost = variant == 'ghost';
+        final iconData = switch ('${props['icon'] ?? ''}') {
+          'tune' => Icons.tune_rounded,
+          'search' => Icons.search_rounded,
+          'add' => Icons.add_rounded,
+          'check' => Icons.check_circle_outline_rounded,
+          'bolt' => Icons.monitor_heart_outlined,
+          'play' => Icons.play_arrow_rounded,
+          'back' => Icons.arrow_back_rounded,
+          _ => (props['label']?.toString().contains('返回') ?? false) ? Icons.arrow_back_rounded : Icons.refresh_rounded,
+        };
+        return Tooltip(
+          message: '${props['label'] ?? ''}',
+          child: TvFocusable(
+            scaleMultiplier: 1.04,
+            borderRadius: BorderRadius.circular(999),
+            onTap: () => onTrigger(node.onClick, item: item, index: index),
+            child: Container(
+              padding: EdgeInsets.symmetric(horizontal: iconOnly ? 9 : 15, vertical: iconOnly ? 7 : 7.5),
+              decoration: isGhost
+                  ? const BoxDecoration(shape: BoxShape.circle)
+                  : BoxDecoration(
+                      color: isDark ? const Color(0xFF1E293B) : theme.cardColor,
+                      borderRadius: BorderRadius.circular(999),
+                      border: Border.all(color: theme.dividerColor, width: 0.8),
+                    ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(iconData, size: 16, color: isGhost ? theme.colorScheme.onSurface.withOpacity(0.8) : theme.colorScheme.primary),
+                  if (!iconOnly) ...[
+                    const SizedBox(width: 6),
+                    Text(props['label']?.toString() ?? '执行', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: theme.colorScheme.onSurface)),
+                  ],
+                ],
+              ),
             ),
           ),
         );
 
       case 'MediaCard':
+        if (props['showCornerRibbon'] == false) {
+          return DslEditorialMediaCard(node: node, props: props, record: item ?? const <String, dynamic>{}, index: index ?? 0, onTrigger: onTrigger);
+        }
         return DslModernMediaCard(
           node: node,
           props: props,
@@ -412,6 +455,9 @@ class DslAtomicAndCards {
         final slides = boundData is List
             ? boundData.whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList()
             : const <Map<String, dynamic>>[];
+        if (variant == 'split-poster-card') {
+          return DslSplitHeroBanner(node: node, slides: slides, onTrigger: onTrigger);
+        }
         return DslHeroShowcase(
           node: node,
           slides: slides,

@@ -6,9 +6,12 @@ import '../components/tv_focusable_card.dart';
 import 'dsl_atomic_and_cards.dart';
 import 'dsl_cinema_sidebar.dart';
 import 'dsl_controls_and_host.dart';
+import 'dsl_freeform_widgets.dart';
+import 'dsl_shell_widgets.dart';
 
 export 'dsl_controls_and_host.dart' show DeepAppHostPage;
 
+part 'dsl_freeform_builder_part.dart';
 part 'dsl_sliver_builder_part.dart';
 
 class DeepPageRenderer extends StatefulWidget {
@@ -107,11 +110,17 @@ class _DeepPageRendererState extends State<DeepPageRenderer> {
     );
   }
 
-  Widget _buildSectionHeader(BuildContext context, Map<String, dynamic> props, {Widget? trailingWidget}) {
+  Widget _buildSectionHeader(
+    BuildContext context,
+    Map<String, dynamic> props, {
+    Widget? trailingWidget,
+    VoidCallback? onTrailingTap,
+  }) {
     final theme = Theme.of(context);
     final title = props['title']?.toString() ?? '';
     final subtitle = props['subtitle']?.toString() ?? '';
-    if (title.isEmpty && trailingWidget == null) return const SizedBox.shrink();
+    final trailingText = props['trailingText']?.toString() ?? '';
+    if (title.isEmpty && trailingWidget == null && trailingText.isEmpty) return const SizedBox.shrink();
 
     return Padding(
       padding: const EdgeInsets.only(top: 10, bottom: 14),
@@ -124,7 +133,18 @@ class _DeepPageRendererState extends State<DeepPageRenderer> {
             Text(subtitle, style: TextStyle(fontSize: 12.5, color: theme.hintColor)),
           ],
           const Spacer(),
-          if (trailingWidget != null) trailingWidget,
+          if (trailingWidget != null)
+            trailingWidget
+          else if (trailingText.isNotEmpty)
+            TvFocusable(
+              scaleMultiplier: 1.04,
+              borderRadius: BorderRadius.circular(8),
+              onTap: onTrailingTap,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+                child: Text(trailingText, style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: theme.hintColor)),
+              ),
+            ),
         ],
       ),
     );
@@ -219,12 +239,15 @@ class _DeepPageRendererState extends State<DeepPageRenderer> {
         );
 
       case 'Section':
-      case 'SplitRow':
       case 'Page':
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            _buildSectionHeader(context, props),
+            _buildSectionHeader(
+              context,
+              props,
+              onTrailingTap: node.onClick.isNotEmpty ? () => widget.onTriggerActions(node.onClick, item: item, index: index) : null,
+            ),
             for (final child in node.children)
               if (!(widget.autoInfiniteScroll && child.type == 'Pagination'))
                 Padding(padding: const EdgeInsets.only(bottom: 12), child: _buildBoxWidget(context, child, item: item, index: index)),
@@ -232,6 +255,16 @@ class _DeepPageRendererState extends State<DeepPageRenderer> {
         );
 
       default:
+        final freeform = _buildFreeformNodeIfMatched(
+          context,
+          node,
+          props,
+          bound,
+          stageFocusNode: stageFocusNode,
+          item: item,
+          index: index,
+        );
+        if (freeform != null) return freeform;
         return DslAtomicAndCards.buildAtomicOrCard(
           context: context,
           node: node,
@@ -252,24 +285,44 @@ class _DeepPageRendererState extends State<DeepPageRenderer> {
 
   @override
   Widget build(BuildContext context) {
-    final isCinema = widget.pkg.styleRecipe.preset == 'cinema';
+    final mobileTree = widget.pkg.resolveMobileNode(widget.root);
+    final isFreeformShell = mobileTree.type == 'SidebarShell' || widget.pkg.isAppShell;
+    final isCinema = widget.pkg.styleRecipe.preset == 'cinema' && !isFreeformShell;
+
     return DslCinemaThemeScope(
       enabled: isCinema,
-      child: Builder(
-        builder: (innerCtx) {
-          final mobileTree = widget.pkg.resolveMobileNode(widget.root);
-          final screenW = MediaQuery.sizeOf(innerCtx).width;
-          final isTv = DeviceProfile.isTv(innerCtx);
-          final isWide = screenW >= 780;
-          final rawNodes = mobileTree.type == 'Page' ? mobileTree.children : [mobileTree];
-          final hasHero = rawNodes.any((n) => n.type == 'HeroBanner');
-          final filterBars = rawNodes.where((n) => n.type == 'FilterBar').toList();
+      child: DslEditorialThemeScope(
+        surfaceMode: widget.pkg.styleRecipe.surfaceMode,
+        enabled: !isCinema,
+        child: Builder(
+          builder: (innerCtx) {
+            if (mobileTree.type == 'SidebarShell') {
+              Widget shellView = _buildBoxWidget(innerCtx, mobileTree, stageFocusNode: _heroStageFocus);
+              if (widget.autoInfiniteScroll && widget.onReachBottom != null) {
+                shellView = NotificationListener<ScrollNotification>(
+                  onNotification: (notif) {
+                    if (!widget.loading && !widget.loadingMore && widget.hasMore && notif.metrics.maxScrollExtent > 0) {
+                      if (notif.metrics.pixels >= notif.metrics.maxScrollExtent - 380) widget.onReachBottom!();
+                    }
+                    return false;
+                  },
+                  child: shellView,
+                );
+              }
+              return shellView;
+            }
+            final screenW = MediaQuery.sizeOf(innerCtx).width;
+            final isTv = DeviceProfile.isTv(innerCtx);
+            final isWide = screenW >= 780;
+            final rawNodes = mobileTree.type == 'Page' ? mobileTree.children : [mobileTree];
+            final hasHero = rawNodes.any((n) => n.type == 'HeroBanner');
+            final filterBars = rawNodes.where((n) => n.type == 'FilterBar').toList();
 
-          DeepNodeDefinition? sidebarCatNode;
-          var sidebarCats = const <Map<dynamic, dynamic>>[];
-          var activeCatVal = '';
-          var activeCatLabel = '';
-          if (widget.immersiveTopBleed && hasHero && filterBars.isNotEmpty && (isWide || isTv)) {
+            DeepNodeDefinition? sidebarCatNode;
+            var sidebarCats = const <Map<dynamic, dynamic>>[];
+            var activeCatVal = '';
+            var activeCatLabel = '';
+            if (isCinema && widget.immersiveTopBleed && hasHero && filterBars.isNotEmpty && (isWide || isTv)) {
             sidebarCatNode = filterBars.length >= 2 ? filterBars[1] : filterBars.first;
             final catProps = _resolveProps(sidebarCatNode);
             sidebarCats = catProps['options'] is List ? (catProps['options'] as List).whereType<Map>().toList() : const [];
@@ -367,7 +420,8 @@ class _DeepPageRendererState extends State<DeepPageRenderer> {
               Expanded(child: mainViewport),
             ],
           );
-        },
+          },
+        ),
       ),
     );
   }
