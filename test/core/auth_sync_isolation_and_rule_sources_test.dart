@@ -6,6 +6,8 @@ import 'package:path/path.dart' as p;
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:deepcloud_mobile/core/auth/cloud_auth_service.dart';
 import 'package:deepcloud_mobile/core/auth/cloud_auth_token_helper.dart';
+import 'package:deepcloud_mobile/core/auth/cloud_auth_vault_store.dart';
+import 'package:deepcloud_mobile/core/auth/device_proof_signer.dart';
 import 'package:deepcloud_mobile/core/database/app_database.dart';
 import 'package:deepcloud_mobile/core/database/database_schema_migrator.dart';
 import 'package:deepcloud_mobile/core/market/export/hiker_archive_export_service.dart';
@@ -382,6 +384,95 @@ void main() {
       expect(await AppDatabase.instance.getVar('cloud_token'), '');
       expect(await AppDatabase.instance.getVar('cloud_refresh_token'), '');
       expect(await AppDatabase.instance.getVar('sys_webdav_config'), '{"url":"https://dav.example/keep"}');
+    });
+
+    test('关闭重启后即使 SQLite 丢失会话与设备私钥，仍从 CloudAuthVaultStore 原子保险箱无损恢复且公钥不变', () async {
+      final db1 = await openIsolatedDb();
+      final tmpDir = await Directory.systemTemp.createTemp('dc_auth_vault_');
+      final vaultFile = p.join(tmpDir.path, 'deepcloud_auth_vault.json');
+      CloudAuthVaultStore.instance.setVaultPathForTesting(vaultFile);
+      DeviceProofSigner.instance.resetMemoryCache();
+      addTearDown(() async {
+        CloudAuthVaultStore.instance.setVaultPathForTesting(null);
+        DeviceProofSigner.instance.resetMemoryCache();
+        AppDatabase.instance.setDatabaseForTesting(null);
+        if (await tmpDir.exists()) await tmpDir.delete(recursive: true);
+      });
+
+      final nowSec = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+      final validJwt = _makeJwt(expEpochSeconds: nowSec + 3600, sid: 'sid-persist');
+      final origPubKey = await DeviceProofSigner.instance.getPublicKeyBase64();
+      final auth = CloudAuthService.instance;
+      auth.dioForTesting = Dio()
+        ..interceptors.add(InterceptorsWrapper(onRequest: (options, handler) {
+          handler.resolve(Response(requestOptions: options, statusCode: 200, data: {'code': 200, 'data': {}}));
+        }));
+      addTearDown(() => auth.dioForTesting = Dio());
+      await auth.applyLoginSession(
+        token: validJwt,
+        refresh: 'rt-persist',
+        user: const {'id': '42', 'username': 'mowen'},
+        fallbackUsername: 'mowen',
+      );
+      await db1.close();
+
+      // 模拟软件关闭重开且 SQLite WAL 未落盘（全新空库）+ 内存清空
+      final db2 = await openIsolatedDb();
+      addTearDown(() async => db2.close());
+      DeviceProofSigner.instance.resetMemoryCache();
+      auth.setSessionForTesting(token: '', refreshToken: null, userId: '', username: '', loggedIn: false);
+
+      await auth.hydrateLocalSession();
+      final restoredPubKey = await DeviceProofSigner.instance.getPublicKeyBase64();
+
+      expect(auth.isLoggedIn, isTrue);
+      expect(auth.token, validJwt);
+      expect(auth.refreshToken, 'rt-persist');
+      expect(auth.username, 'mowen');
+      expect(restoredPubKey, origPubKey, reason: '设备 ECDSA 公钥必须保持一致，否则重启刷新会被服务端拒绝');
+      expect(await AppDatabase.instance.getVar('cloud_token'), validJwt);
+    });
+
+    test('refreshAccessToken 遇到代理或防火墙 HTTP 403 时不误清本地登录态', () async {
+      final db = await openIsolatedDb();
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      final tmpDir = await Directory.systemTemp.createTemp('dc_auth_403_');
+      CloudAuthVaultStore.instance.setVaultPathForTesting(p.join(tmpDir.path, 'vault.json'));
+      addTearDown(() async {
+        CloudAuthService.instance.dioForTesting = Dio();
+        CloudAuthVaultStore.instance.setVaultPathForTesting(null);
+        await server.close(force: true);
+        AppDatabase.instance.setDatabaseForTesting(null);
+        await db.close();
+        if (await tmpDir.exists()) await tmpDir.delete(recursive: true);
+      });
+
+      final nowSec = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+      final expiringJwt = _makeJwt(expEpochSeconds: nowSec - 30, sid: 'sid-proxy403');
+      await AppDatabase.instance.putVar('cloud_token', expiringJwt);
+      await AppDatabase.instance.putVar('cloud_refresh_token', 'rt-keep');
+      await AppDatabase.instance.putVar('cloud_user_info', '{"id":"9","username":"keeper"}');
+
+      server.listen((req) async {
+        req.response.statusCode = HttpStatus.forbidden;
+        req.response.write('Proxy Forbidden');
+        await req.response.close();
+      });
+
+      final serverUrl = 'http://127.0.0.1:${server.port}';
+      final auth = CloudAuthService.instance;
+      auth.dioForTesting = Dio()
+        ..interceptors.add(InterceptorsWrapper(onRequest: (options, handler) {
+          options.path = options.path.replaceFirst(CloudAuthService.defaultCloudServerUrl, serverUrl);
+          handler.next(options);
+        }));
+
+      await auth.init();
+
+      expect(auth.isLoggedIn, isTrue, reason: '非 401 的代理/防火墙 403 不得清空本地会话');
+      expect(auth.token, expiringJwt);
+      expect(auth.refreshToken, 'rt-keep');
+      expect(await AppDatabase.instance.getVar('cloud_token'), expiringJwt);
     });
   });
 }

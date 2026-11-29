@@ -103,6 +103,30 @@ https://cdn-b.com/2.png
       );
       expect(cleaned.contains('#EXT-X-DISCONTINUITY'), isTrue);
     });
+
+    test('5. 高频 #EXT-X-DISCONTINUITY 同域切片拼接流不误删正片分片', () {
+      final lines = <String>[
+        '#EXTM3U',
+        '#EXT-X-VERSION:6',
+        _buildMainSegments('https://edge.movie.com/hls', 10, dur: 6),
+      ];
+      for (var blk = 0; blk < 14; blk++) {
+        lines.add('#EXT-X-DISCONTINUITY');
+        for (var s = 0; s < 4; s++) {
+          lines.add('#EXTINF:5.0,');
+          lines.add('https://edge.movie.com/hls/b${blk}_s$s.ts');
+        }
+      }
+      lines.add('#EXT-X-ENDLIST');
+
+      final cleaned = M3u8CleanerService.instance.fixM3u8(
+        'https://edge.movie.com/hls/index.m3u8',
+        lines.join('\n'),
+      );
+      for (var blk = 0; blk < 14; blk++) {
+        expect(cleaned.contains('b${blk}_s0.ts'), isTrue, reason: '高频断层正片块 $blk 不应被误判为中插广告');
+      }
+    });
   });
 
   group('PlayerEofAndProgressGuard 早产 EOF 与断点防重置验证', () {

@@ -1,4 +1,5 @@
 import '../../domain/models/rule.dart';
+import '../sync/webdav_restore_helper.dart';
 
 /// 规则非破坏性增量合流策略 (RuleMergeStrategy)
 ///
@@ -25,6 +26,15 @@ class RuleMergeStrategy {
         ? existing.group
         : (incoming.group ?? existing.group ?? '默认');
 
+    // DeepApp 完整性防腐蚀守卫：禁止残缺/扁平化的 DeepApp 载荷覆盖本机已有的完整 DeepApp JSON
+    final preserveExistingDeepApp = existing.isDeepApp &&
+        WebDavRestoreHelper.isValidDeepAppSourceJson(existing.sourceJson) &&
+        !WebDavRestoreHelper.isValidDeepAppSourceJson(incoming.sourceJson);
+    final effectiveSourceJson = preserveExistingDeepApp
+        ? existing.sourceJson
+        : (incoming.sourceJson ?? existing.sourceJson);
+    final effectivePages = preserveExistingDeepApp ? existing.pages : incoming.pages;
+
     // 仅更新代码与发布元数据，继承现有 ID 与本地偏好
     return incoming.copyWith(
       id: existing.id,
@@ -38,12 +48,12 @@ class RuleMergeStrategy {
       detailFindRule: incoming.detailFindRule,
       sdetailFindRule: incoming.sdetailFindRule,
       preRule: incoming.preRule,
-      pages: incoming.pages,
+      pages: effectivePages,
       url: incoming.url,
       colType: incoming.colType,
       ua: incoming.ua ?? existing.ua,
       icon: incoming.icon ?? existing.icon,
-      sourceJson: incoming.sourceJson ?? existing.sourceJson,
+      sourceJson: effectiveSourceJson,
     );
   }
 }

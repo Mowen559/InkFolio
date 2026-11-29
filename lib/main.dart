@@ -20,11 +20,13 @@ import 'core/network/hybrid_cookie_bridge.dart';
 import 'core/sync/lan_sync_service.dart';
 import 'core/sync/sync_manager.dart';
 import 'core/auth/cloud_auth_service.dart';
+import 'core/auth/cloud_auth_vault_store.dart';
 import 'core/device/device_profile.dart';
 import 'core/engine/python/python_runtime_loader.dart';
 import 'core/player/audio_service.dart';
 import 'core/player/dlna_dmr_service.dart';
 import 'core/player/floating_overlay_focus_bridge.dart';
+import 'core/player/local_media_proxy_router.dart';
 import 'core/player/video_pip_manager.dart';
 import 'presentation/theme/app_theme.dart';
 import 'presentation/theme/system_ui_style_helper.dart';
@@ -55,6 +57,7 @@ final GlobalKey<NavigatorState> rootNavigatorKey = GlobalKey<NavigatorState>();
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  LocalMediaProxyRouter.instance.captureOriginalSystemProxy();
   // 全局图片缓存调优：防止海量影视海报占用过多原生与堆内存，将上限控制在 300 张与 40MB，大幅减轻 GC 停顿
   PaintingBinding.instance.imageCache.maximumSize = 300;
   PaintingBinding.instance.imageCache.maximumSizeBytes = 40 << 20; // 40MB
@@ -93,6 +96,7 @@ void main() async {
     cookieDir.createSync(recursive: true);
     EngineFileSystemBridge.setPersistentRootDirectory(filesDir.path);
     HybridCookieBridge.persistentCookieDirectory = cookieDir.path;
+    CloudAuthVaultStore.instance.setPersistentDirectory(supportDir.path);
     PythonRuntimeLoader.ensureChaquopyVirtualStubs(baseFilesDir: filesDir.path);
   } catch (e) {
     debugPrint('Persistent sandbox directory init failed: $e');
@@ -105,10 +109,11 @@ void main() async {
     debugPrint('MediaKit.ensureInitialized failed: $e\n$stack');
   }
 
-  // 1.5 确保核心 SQLite 数据库与设置预热完成，彻底杜绝首帧并发冲突及协议门禁闪烁
+  // 1.5 确保核心 SQLite 数据库、设置与本地云端登录态预热完成，首帧即可精准识别已登录状态
   try {
     await AppDatabase.instance.database;
     await AppSettings.instance.init();
+    await CloudAuthService.instance.hydrateLocalSession();
   } catch (e) {
     debugPrint('AppDatabase early init error: $e');
   }
@@ -136,12 +141,16 @@ void _initServicesAsync() async {
   } catch (e, stack) {
     debugPrint('AppDatabase.init failed: $e\n$stack');
   }
-  await AgentServerLifecycle.instance.attach(
-    isMediaPlaying: () => AudioService.instance.isPlaying || AgentMediaBridge.activeVideoMediaHandler != null,
-  );
-  await AppCommandBus.instance.markSystemReady();
-  await NativeAgentBridge.instance.notifyDartReady();
-  NativeAgentBridge.instance.syncDynamicShortcuts();
+  try {
+    await AgentServerLifecycle.instance.attach(
+      isMediaPlaying: () => AudioService.instance.isPlaying || AgentMediaBridge.activeVideoMediaHandler != null,
+    );
+    await AppCommandBus.instance.markSystemReady();
+    await NativeAgentBridge.instance.notifyDartReady();
+    NativeAgentBridge.instance.syncDynamicShortcuts();
+  } catch (e) {
+    debugPrint('AgentServerLifecycle init ignored: $e');
+  }
 
   // 2. 先初始化云端通行证与安全凭据，确保 SyncManager 启动时即可识别已登录态并自动拉取云端 WebDAV
   try {

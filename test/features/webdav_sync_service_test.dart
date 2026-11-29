@@ -1,12 +1,15 @@
+import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:deepcloud_mobile/core/auth/cloud_auth_service.dart';
 import 'package:deepcloud_mobile/core/database/app_database.dart';
+import 'package:deepcloud_mobile/core/market/rule_merge_strategy.dart';
 import 'package:deepcloud_mobile/core/sync/sync_manager.dart';
 import 'package:deepcloud_mobile/core/sync/sync_models.dart';
 import 'package:deepcloud_mobile/core/sync/webdav_sync_service.dart';
 import 'package:deepcloud_mobile/core/sync/webdav_restore_helper.dart';
+import 'package:deepcloud_mobile/domain/models/rule.dart';
 import 'package:deepcloud_mobile/presentation/pages/sync/webdav_subpage.dart';
 
 void main() {
@@ -183,5 +186,106 @@ void main() {
     expect(files.length, equals(2));
     expect(files[0].fileName, equals('backup-2026-11-25-V8.66-q.zip'));
     expect(files[1].fileName, equals('deepcloud_backup_20261125_215741.json'));
+  });
+
+  test('6. DeepApp 防腐蚀守卫拦截残缺快照并阻止增量合流降级完整载荷', () {
+    const validRuleCols = {'id', 'title', 'type', 'url', 'source_json', 'rule_group'};
+    final validDeepAppJson = jsonEncode({
+      'kind': 'DeepApp',
+      'app': {'id': 'ysc-vod-matrix', 'name': '影视仓多源直连矩阵'},
+      'pages': {
+        'home': {
+          'title': '首页',
+          'onLoad': [
+            {'action': 'runPipeline', 'pipeline': 'fetchHome'}
+          ],
+        },
+      },
+      'pipelines': {'fetchHome': []},
+    });
+    final flattenedCorruptedJson = jsonEncode({
+      'id': 'deepapp_ysc-vod-matrix',
+      'title': '影视仓多源直连矩阵',
+      'url': 'deepapp://ysc-vod-matrix',
+      'type': 'deep_app',
+    });
+
+    // 6.1 声明为 deep_app / deepapp:// 但缺少 kind/app/pages 的残缺快照必须被 cleanRuleItem 拦截
+    expect(
+      WebDavRestoreHelper.cleanRuleItem({
+        'id': 'deepapp_ysc-vod-matrix',
+        'title': '影视仓多源直连矩阵',
+        'type': 'deep_app',
+        'url': 'deepapp://ysc-vod-matrix',
+        'source_json': flattenedCorruptedJson,
+      }, validRuleCols),
+      isNull,
+    );
+    expect(
+      WebDavRestoreHelper.cleanRuleItem({
+        'id': 'deepapp_ysc-vod-matrix',
+        'title': '影视仓多源直连矩阵',
+        'url': 'deepapp://ysc-vod-matrix',
+        'source_json': '',
+      }, validRuleCols),
+      isNull,
+    );
+
+    // 6.2 完整 DeepApp 快照应正常放行（含 sourceJson 驼峰别名映射）
+    final cleanedValid = WebDavRestoreHelper.cleanRuleItem({
+      'id': 'deepapp_ysc-vod-matrix',
+      'title': '影视仓多源直连矩阵',
+      'type': 'deep_app',
+      'url': 'deepapp://ysc-vod-matrix',
+      'sourceJson': validDeepAppJson,
+    }, validRuleCols);
+    expect(cleanedValid, isNotNull);
+    expect(cleanedValid!['source_json'], equals(validDeepAppJson));
+
+    // 6.3 RuleMergeStrategy 禁止残缺 incoming 覆盖本机已有的完整 DeepApp sourceJson 与 pages
+    final existing = HikerRule(
+      id: 'deepapp_ysc-vod-matrix',
+      title: '影视仓多源直连矩阵',
+      url: 'deepapp://ysc-vod-matrix',
+      type: 'deep_app',
+      group: '影视',
+      pages: '{"home":{}}',
+      sourceJson: validDeepAppJson,
+    );
+    final corruptedIncoming = HikerRule(
+      id: 'deepapp_ysc-vod-matrix',
+      title: '影视仓多源直连矩阵',
+      url: 'deepapp://ysc-vod-matrix',
+      type: 'deep_app',
+      pages: '',
+      sourceJson: flattenedCorruptedJson,
+    );
+    final mergedGuarded = RuleMergeStrategy.merge(
+      incoming: corruptedIncoming,
+      existing: existing,
+    );
+    expect(mergedGuarded.sourceJson, equals(validDeepAppJson));
+    expect(mergedGuarded.pages, equals('{"home":{}}'));
+
+    // 6.4 合法新版 DeepApp 仍可正常更新覆盖
+    final upgradedJson = jsonEncode({
+      'kind': 'DeepApp',
+      'app': {'id': 'ysc-vod-matrix', 'name': '影视仓多源直连矩阵 v2'},
+      'pages': {'home': {'title': '新首页'}},
+    });
+    final upgradedIncoming = HikerRule(
+      id: 'deepapp_ysc-vod-matrix',
+      title: '影视仓多源直连矩阵',
+      url: 'deepapp://ysc-vod-matrix',
+      type: 'deep_app',
+      pages: '{"home":{"title":"新首页"}}',
+      sourceJson: upgradedJson,
+    );
+    final mergedUpgraded = RuleMergeStrategy.merge(
+      incoming: upgradedIncoming,
+      existing: existing,
+    );
+    expect(mergedUpgraded.sourceJson, equals(upgradedJson));
+    expect(mergedUpgraded.pages, equals('{"home":{"title":"新首页"}}'));
   });
 }

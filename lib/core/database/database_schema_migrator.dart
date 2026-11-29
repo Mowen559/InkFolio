@@ -78,7 +78,8 @@ class DatabaseSchemaMigrator {
   static void _migrateDevDatabaseIfNeeded(String filePath, String targetPath) {
     final targetFile = File(targetPath);
     final targetSize = targetFile.existsSync() ? targetFile.lengthSync() : 0;
-    if (targetSize >= 200 * 1024) return;
+    // 严格防覆盖：仅当目标库完全不存在或为空文件时才执行首次历史开发库迁移，绝不覆盖含登录凭据的已有库
+    if (targetFile.existsSync() && targetSize > 0) return;
 
     final candidates = [
       File(join(Directory.current.path, 'build', 'windows', 'x64', 'runner', 'Debug', '.dart_tool', 'sqflite_common_ffi', 'databases', filePath)),

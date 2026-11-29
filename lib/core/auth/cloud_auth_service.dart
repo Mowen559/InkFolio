@@ -8,6 +8,7 @@ import '../sync/sync_manager.dart';
 import '../sync/sync_models.dart';
 import 'cloud_auth_email_helper.dart';
 import 'cloud_auth_token_helper.dart';
+import 'cloud_auth_vault_store.dart';
 import 'cloud_auth_webdav_helper.dart';
 import 'device_proof_signer.dart';
 
@@ -16,58 +17,32 @@ class CloudCaptchaPayload {
   final bool enabled;
   final String? captchaId;
   final Uint8List? imageBytes;
-
-  const CloudCaptchaPayload({
-    required this.enabled,
-    this.captchaId,
-    this.imageBytes,
-  });
+  const CloudCaptchaPayload({required this.enabled, this.captchaId, this.imageBytes});
 }
 
 /// 统一云端认证与安全凭据中枢 (CloudAuthService)
-/// 对接后端 iam-service `/api/v1/auth/*`（RSA 公钥加密、可选图形验证码、设备上下文、登录与注册）
 class CloudAuthService extends ChangeNotifier {
   static final CloudAuthService instance = CloudAuthService._internal();
   factory CloudAuthService() => instance;
   CloudAuthService._internal();
 
-  Dio _dio = Dio(
-    BaseOptions(
-      connectTimeout: const Duration(seconds: 8),
-      receiveTimeout: const Duration(seconds: 12),
-      headers: {
-        'Content-Type': 'application/json',
-      },
-    ),
-  );
+  Dio _dio = Dio(BaseOptions(
+    connectTimeout: const Duration(seconds: 8),
+    receiveTimeout: const Duration(seconds: 12),
+    headers: {'Content-Type': 'application/json'},
+  ));
 
   @visibleForTesting
   set dioForTesting(Dio dio) => _dio = dio;
 
   @visibleForTesting
-  void setSessionForTesting({
-    String token = '',
-    String? refreshToken,
-    String userId = '1',
-    String username = 'test_user',
-    bool loggedIn = true,
-  }) {
-    _token = token;
-    _refreshToken = refreshToken;
-    _userId = userId;
-    _username = username;
-    _isLoggedIn = loggedIn;
-    _lastError = null;
+  void setSessionForTesting({String token = '', String? refreshToken, String userId = '1', String username = 'test_user', bool loggedIn = true}) {
+    _token = token; _refreshToken = refreshToken; _userId = userId; _username = username; _isLoggedIn = loggedIn; _lastError = null;
   }
 
   static const String defaultCloudServerUrl = 'http://192.144.145.23:8080';
   String _serverBaseUrl = defaultCloudServerUrl;
-  String? _token;
-  String? _refreshToken;
-  String? _userId;
-  String? _username;
-  String? _lastError;
-  String? _lastWebDavSyncStatus;
+  String? _token, _refreshToken, _userId, _username, _lastError, _lastWebDavSyncStatus;
   bool _isLoggedIn = false;
   Completer<bool>? _refreshCompleter;
 
@@ -81,27 +56,39 @@ class CloudAuthService extends ChangeNotifier {
   String get serverBaseUrl => _serverBaseUrl;
   Dio get dio => _dio;
 
-  /// 初始化本地持久化会话（并在令牌即将过期时静默刷新）
-  Future<void> init() async {
-    // 强制收敛锁定官方统一控制面节点，禁止移动端自定义节点漂移
+  /// 纯本地无阻塞加载持久化会话（首帧前即可执行，SQLite 与原子保险箱双向兜底）
+  Future<void> hydrateLocalSession() async {
     _serverBaseUrl = defaultCloudServerUrl;
-
-    final savedToken = await AppDatabase.instance.getVar('cloud_token');
-    final savedRefresh = await AppDatabase.instance.getVar('cloud_refresh_token');
-    final savedUserInfo = await AppDatabase.instance.getVar('cloud_user_info');
-
-    if (savedToken != null && savedToken.isNotEmpty) {
-      _token = savedToken;
-      _refreshToken = (savedRefresh != null && savedRefresh.isNotEmpty) ? savedRefresh : null;
+    final stored = await CloudAuthVaultStore.instance.loadSessionWithFallback(
+      getDbVar: AppDatabase.instance.getVar,
+      putDbVar: AppDatabase.instance.putVar,
+    );
+    if (stored.token.isNotEmpty || stored.refresh.isNotEmpty) {
+      _token = stored.token.isNotEmpty ? stored.token : null;
+      _refreshToken = stored.refresh.isNotEmpty ? stored.refresh : null;
       _username = '用户';
       _isLoggedIn = true;
-      if (savedUserInfo != null && savedUserInfo.isNotEmpty) {
+      if (stored.userInfo.isNotEmpty) {
         try {
-          final userMap = jsonDecode(savedUserInfo) as Map<String, dynamic>;
+          final userMap = jsonDecode(stored.userInfo) as Map<String, dynamic>;
           _userId = userMap['id']?.toString() ?? userMap['userId']?.toString();
           _username = userMap['username']?.toString() ?? '用户';
         } catch (_) {}
       }
+      if ((_userId == null || _username == '用户') && _token != null) {
+        final id = CloudAuthTokenHelper.extractJwtIdentity(_token!);
+        _userId ??= id.userId;
+        if (id.username != null && id.username!.isNotEmpty) _username = id.username;
+      }
+      notifyListeners();
+    }
+  }
+
+  /// 初始化本地持久化会话（先瞬间恢复本地态，令牌临期再静默刷新）
+  Future<void> init() async {
+    await hydrateLocalSession();
+    final savedToken = _token;
+    if (savedToken != null && savedToken.isNotEmpty) {
       if (_refreshToken != null && CloudAuthTokenHelper.isJwtExpiredOrExpiringSoon(savedToken)) {
         await refreshAccessToken();
       } else if (_refreshToken == null &&
@@ -109,12 +96,15 @@ class CloudAuthService extends ChangeNotifier {
         await _clearExpiredSession(errorMessage: '云端登录凭据已过期，请重新登录');
         return;
       }
+    } else if (_refreshToken != null && _refreshToken!.isNotEmpty) {
+      await refreshAccessToken();
     }
     notifyListeners();
   }
 
-  /// 清理已失效的云端登录凭据（保留本地 WebDAV 配置与本地数据，仅退出假在线态）
+  /// 清理已失效的云端登录凭据（保留本地 WebDAV 配置与设备私钥，仅退出失效会话）
   Future<void> _clearExpiredSession({String? errorMessage}) async {
+    debugPrint('[CloudAuthService] 清理已失效云端会话: $errorMessage');
     _token = null;
     _refreshToken = null;
     _userId = null;
@@ -124,6 +114,7 @@ class CloudAuthService extends ChangeNotifier {
     await AppDatabase.instance.putVar('cloud_token', '');
     await AppDatabase.instance.putVar('cloud_refresh_token', '');
     await AppDatabase.instance.putVar('cloud_user_info', '');
+    await CloudAuthVaultStore.instance.clearSessionEntries();
     notifyListeners();
   }
 
@@ -148,8 +139,11 @@ class CloudAuthService extends ChangeNotifier {
         _refreshToken = res.refreshToken.isNotEmpty ? res.refreshToken : currentRefresh;
         _isLoggedIn = true;
         _lastError = null;
-        await AppDatabase.instance.putVar('cloud_token', _token!);
-        await AppDatabase.instance.putVar('cloud_refresh_token', _refreshToken!);
+        await CloudAuthVaultStore.instance.persistSession(
+          putDbVar: AppDatabase.instance.putVar,
+          token: _token!,
+          refresh: _refreshToken!,
+        );
         notifyListeners();
         completer.complete(true);
         return true;
@@ -187,17 +181,9 @@ class CloudAuthService extends ChangeNotifier {
   }
 
   Future<String> _fetchAndEncryptPassword(String rawPassword) async {
-    final resp = await _dio.get('$_serverBaseUrl/api/v1/auth/public-key');
-    final body = resp.data;
-    String? key;
-    if (body is Map) {
-      key = body['data']?.toString();
-    } else if (body is String) {
-      key = body;
-    }
-    if (key == null || key.trim().isEmpty) {
-      throw Exception('获取云端加密公钥失败');
-    }
+    final body = (await _dio.get('$_serverBaseUrl/api/v1/auth/public-key')).data;
+    final key = body is Map ? body['data']?.toString() : (body is String ? body : null);
+    if (key == null || key.trim().isEmpty) throw Exception('获取云端加密公钥失败');
     return encryptPasswordWithPublicKey(rawPassword, key);
   }
 
@@ -385,9 +371,12 @@ class CloudAuthService extends ChangeNotifier {
     _username = user['username']?.toString() ?? fallbackUsername;
     _isLoggedIn = true;
 
-    await AppDatabase.instance.putVar('cloud_token', token);
-    await AppDatabase.instance.putVar('cloud_refresh_token', refresh);
-    await AppDatabase.instance.putVar('cloud_user_info', jsonEncode({'id': _userId, 'username': _username}));
+    await CloudAuthVaultStore.instance.persistSession(
+      putDbVar: AppDatabase.instance.putVar,
+      token: token,
+      refresh: refresh,
+      userInfoJson: jsonEncode({'id': _userId, 'username': _username}),
+    );
 
     final pulled = await pullWebDavConfigFromCloud();
     if (!pulled && SyncManager.instance.webDavConfig.url.trim().isNotEmpty) {
@@ -492,6 +481,7 @@ class CloudAuthService extends ChangeNotifier {
     await AppDatabase.instance.putVar('cloud_token', '');
     await AppDatabase.instance.putVar('cloud_refresh_token', '');
     await AppDatabase.instance.putVar('cloud_user_info', '');
+    await CloudAuthVaultStore.instance.clearSessionEntries();
     await SyncManager.instance.clearLocalWebDavConfig();
     notifyListeners();
   }

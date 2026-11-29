@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import '../toolkits/netdisk_account_store.dart';
 import 'hiker_web_proxy_service.dart';
 import 'local_download_live_handler.dart';
+import 'local_media_proxy_router.dart';
 import 'local_spider_proxy_handler.dart';
 import 'm3u8_cleaner_service.dart';
 
@@ -19,14 +20,44 @@ class LocalMediaProxyService {
   LocalMediaProxyService._internal();
 
   HttpServer? _server;
+  HttpClient? _directClient;
+  HttpClient? _proxyClient;
   int _port = 0;
   bool _isStarting = false;
 
   bool get isRunning => _server != null;
   int get port => _port;
 
+  HttpClient _getUpstreamClient({required bool direct}) {
+    final existing = direct ? _directClient : _proxyClient;
+    if (existing != null) return existing;
+    final client = HttpClient();
+    client.badCertificateCallback = (cert, host, port) => true;
+    client.connectionTimeout = const Duration(seconds: 8);
+    client.idleTimeout = const Duration(seconds: 15);
+    client.maxConnectionsPerHost = 12;
+    if (direct) {
+      client.findProxy = (_) => 'DIRECT';
+      _directClient = client;
+    } else {
+      client.findProxy = LocalMediaProxyRouter.instance.resolveProxyDirective;
+      _proxyClient = client;
+    }
+    return client;
+  }
+
+  /// 沿上游 HTTP 3xx 重定向链计算最终有效基准 URI（确保相对路径切片指向真实边缘节点）
+  static String resolveEffectiveBaseUrl(String targetUrl, List<RedirectInfo> redirects) {
+    var effectiveUri = Uri.parse(targetUrl);
+    for (final redirect in redirects) {
+      effectiveUri = effectiveUri.resolveUri(redirect.location);
+    }
+    return effectiveUri.toString();
+  }
+
   /// 启动本地流媒体代理服务器 (支持端口自适应与防占抢锁)
   Future<int> start({int preferredPort = 19896}) async {
+    LocalMediaProxyRouter.instance.captureOriginalSystemProxy();
     if (_server != null) return _port;
     if (_isStarting) {
       while (_isStarting) {
@@ -57,6 +88,11 @@ class LocalMediaProxyService {
 
   /// 停止代理服务
   Future<void> stop() async {
+    _directClient?.close(force: true);
+    _directClient = null;
+    _proxyClient?.close(force: true);
+    _proxyClient = null;
+    LocalMediaProxyRouter.instance.clearCache();
     if (_server != null) {
       await _server!.close(force: true);
       _server = null;
@@ -229,12 +265,11 @@ class LocalMediaProxyService {
         } catch (_) {}
       }
 
+      final targetUri = Uri.parse(targetUrl);
+      final looksLikeM3u8Target = targetUrl.toLowerCase().contains('.m3u8');
       Future<HttpClientResponse> openUpstream({required bool direct}) async {
-        final client = HttpClient();
-        client.badCertificateCallback = (cert, host, port) => true;
-        client.connectionTimeout = const Duration(seconds: 8);
-        if (direct) client.findProxy = (_) => 'DIRECT';
-        final remoteReq = await client.getUrl(Uri.parse(targetUrl));
+        final client = _getUpstreamClient(direct: direct);
+        final remoteReq = await client.getUrl(targetUri);
         requestHeaders.forEach((k, v) => remoteReq.headers.set(k, v));
         if (!requestHeaders.keys.any((k) => k.toLowerCase() == 'user-agent')) {
           remoteReq.headers.set(
@@ -242,16 +277,26 @@ class LocalMediaProxyService {
             'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
           );
         }
-        final clientRange = request.headers.value(HttpHeaders.rangeHeader);
+        // M3U8 列表必须完整拉取重写，禁止透传 Range 触发上游 206 绕过重写逻辑
+        final clientRange = looksLikeM3u8Target ? null : request.headers.value(HttpHeaders.rangeHeader);
         if (clientRange != null) remoteReq.headers.set(HttpHeaders.rangeHeader, clientRange);
         return remoteReq.close();
       }
 
-      late final HttpClientResponse remoteRes;
-      try {
-        remoteRes = await openUpstream(direct: true);
-      } catch (_) {
-        remoteRes = await openUpstream(direct: false);
+      final outcome = await LocalMediaProxyRouter.instance.openAdaptive<HttpClientResponse>(
+        uri: targetUri,
+        open: openUpstream,
+        statusCodeOf: (r) => r.statusCode,
+        discardResponse: (r) => unawaited(r.drain<void>().catchError((_) {})),
+      );
+      final remoteRes = outcome.response;
+      final effectiveBaseUrl = resolveEffectiveBaseUrl(targetUrl, remoteRes.redirects);
+      final effectiveHost = Uri.tryParse(effectiveBaseUrl)?.host.toLowerCase() ?? '';
+      if (effectiveHost.isNotEmpty &&
+          effectiveHost != targetUri.host.toLowerCase() &&
+          remoteRes.statusCode >= 200 &&
+          remoteRes.statusCode < 400) {
+        LocalMediaProxyRouter.instance.rememberHostRoute(effectiveHost, useProxy: outcome.usedProxy);
       }
       if (remoteRes.statusCode >= 400) {
         final cdnErr = remoteRes.headers.value('x-tengine-error') ?? '';
@@ -260,6 +305,7 @@ class LocalMediaProxyService {
       }
       final contentType = remoteRes.headers.contentType?.toString().toLowerCase() ?? '';
       final isM3u8 = targetUrl.toLowerCase().contains('.m3u8') ||
+          effectiveBaseUrl.toLowerCase().contains('.m3u8') ||
           contentType.contains('mpegurl') ||
           contentType.contains('application/x-mpegurl');
 
@@ -283,27 +329,30 @@ class LocalMediaProxyService {
         return;
       }
 
-      if (isM3u8 && remoteRes.statusCode == HttpStatus.ok) {
-        // M3U8 播放列表深度解析、自动中插广告清洗与重写
+      if (isM3u8 && (remoteRes.statusCode == HttpStatus.ok || remoteRes.statusCode == HttpStatus.partialContent)) {
+        // M3U8 播放列表深度解析、自动中插广告清洗与重写（使用 3xx 重定向后的最终 URI 作为基准）
         final rawBody = await remoteRes.transform(utf8.decoder).join();
         final cleanAds = request.uri.queryParameters['clean_ads'] != '0';
         final rewrittenM3u8 = _rewriteM3u8(
           m3u8Content: rawBody,
-          baseUrl: targetUrl,
+          baseUrl: effectiveBaseUrl,
           proxyHost: request.headers.host ?? '127.0.0.1:$_port',
           headersJson: rawHeaders,
           cleanAds: cleanAds,
         );
 
+        final rewrittenBytes = utf8.encode(rewrittenM3u8);
         request.response.statusCode = HttpStatus.ok;
         request.response.headers.set(HttpHeaders.contentTypeHeader, 'application/vnd.apple.mpegurl; charset=utf-8');
-        request.response.headers.set(HttpHeaders.contentLengthHeader, utf8.encode(rewrittenM3u8).length.toString());
+        request.response.headers.set(HttpHeaders.contentLengthHeader, rewrittenBytes.length.toString());
+        request.response.headers.set(HttpHeaders.acceptRangesHeader, 'none');
         request.response.headers.set('Access-Control-Allow-Origin', '*');
         request.response.headers.set('Access-Control-Allow-Headers', '*');
-        request.response.write(rewrittenM3u8);
+        request.response.add(rewrittenBytes);
         await request.response.close();
       } else {
-        // 普通媒体流 (TS / MP4 / 音频) 透明管道转发
+        // 普通媒体流 (TS / MP4 / 音频) 低延迟透明管道转发
+        request.response.bufferOutput = false;
         request.response.statusCode = remoteRes.statusCode;
 
         remoteRes.headers.forEach((name, values) {

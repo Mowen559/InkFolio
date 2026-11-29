@@ -251,8 +251,7 @@ extension _PlayerSourceHealPart on _PlayerPageState {
     final upgradedUrl = await _analyzeM3u8IfNeeded(openTarget, request);
     if (!_isCurrentEpisode(request)) return;
     final hasNewVariant = _m3u8Tracks.length > beforeTracks && _m3u8Tracks.length > 1;
-    final shouldApplyAnalyzedSwitch = !_hasRenderedFirstFrame || _isBuffering || hasNewVariant;
-    if (shouldApplyAnalyzedSwitch && !_manualQualityLocked && _currentTrack != null &&
+    if (hasNewVariant && !_manualQualityLocked && _currentTrack != null &&
         HikerActionParser.extractUrlAndHeaders(upgradedUrl).url.trim() !=
             HikerActionParser.extractUrlAndHeaders(openTarget).url.trim()) {
       await _openAlternateTrack(_currentTrack!, request);

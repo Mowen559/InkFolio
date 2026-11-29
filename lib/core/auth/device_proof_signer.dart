@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 import 'package:pointycastle/export.dart';
 import '../database/app_database.dart';
+import 'cloud_auth_vault_store.dart';
 
 /// DPoP-like 设备持有证明签名器 (对齐网关 DeviceProofVerifier 与桌面端 device-identity.ts)
 ///
@@ -127,12 +128,23 @@ class DeviceProofSigner {
     if (persist) {
       try {
         final raw = await AppDatabase.instance.getVar(_storageKey);
-        if (raw != null && raw.isNotEmpty) {
-          final loaded = _tryDeserializeKeyPair(raw);
-          if (loaded) return;
+        if (raw != null && raw.isNotEmpty && _tryDeserializeKeyPair(raw)) {
+          await CloudAuthVaultStore.instance.writeEntries({_storageKey: raw});
+          return;
         }
       } catch (e) {
-        debugPrint('[DeviceProofSigner] 读取持久化 ECDSA 密钥失败，将重新生成: $e');
+        debugPrint('[DeviceProofSigner] 读取 SQLite ECDSA 密钥异常，尝试从保险箱恢复: $e');
+      }
+      try {
+        final vaultRaw = await CloudAuthVaultStore.instance.readKey(_storageKey);
+        if (vaultRaw != null && vaultRaw.isNotEmpty && _tryDeserializeKeyPair(vaultRaw)) {
+          try {
+            await AppDatabase.instance.putVar(_storageKey, vaultRaw);
+          } catch (_) {}
+          return;
+        }
+      } catch (e) {
+        debugPrint('[DeviceProofSigner] 读取保险箱 ECDSA 密钥异常: $e');
       }
     }
 
@@ -142,16 +154,17 @@ class DeviceProofSigner {
     _cachedPublicKeyBase64 = _encodeSpkiPublicKeyBase64(_publicKey!);
 
     if (persist) {
+      final payload = jsonEncode({
+        'd': _privateKey!.d!.toRadixString(16),
+        'x': _publicKey!.Q!.x!.toBigInteger()!.toRadixString(16),
+        'y': _publicKey!.Q!.y!.toBigInteger()!.toRadixString(16),
+      });
       try {
-        final payload = jsonEncode({
-          'd': _privateKey!.d!.toRadixString(16),
-          'x': _publicKey!.Q!.x!.toBigInteger()!.toRadixString(16),
-          'y': _publicKey!.Q!.y!.toBigInteger()!.toRadixString(16),
-        });
         await AppDatabase.instance.putVar(_storageKey, payload);
       } catch (e) {
-        debugPrint('[DeviceProofSigner] 持久化 ECDSA 密钥异常: $e');
+        debugPrint('[DeviceProofSigner] 持久化 ECDSA 密钥至 SQLite 异常: $e');
       }
+      await CloudAuthVaultStore.instance.writeEntries({_storageKey: payload});
     }
   }
 

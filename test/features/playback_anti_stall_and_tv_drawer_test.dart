@@ -63,6 +63,35 @@ void main() {
       expect(lower?.url, 'https://cdn.example/1080.m3u8');
     });
 
+    test('PlayerStallWatchdog 首帧冷启动期间不落入 6.5s 中途死卡误杀，仅在达到 startupTimeout 后触发', () {
+      final watchdog = PlayerStallWatchdog();
+      final t0 = DateTime(2026, 11, 29, 23, 0, 0);
+      watchdog.resetForNewEpisode(t0);
+
+      // 起播后 isInitialized=true, isPlaying=true, isBuffering=true 但尚未渲染首帧
+      for (final sec in [0, 4, 7, 10, 15]) {
+        expect(
+          watchdog.evaluate(
+            isBuffering: true, isPlaying: true, isInitialized: true,
+            hasRenderedFirstFrame: false, isResolving: false, isRecovering: false, isSeeking: false,
+            position: Duration.zero, now: t0.add(Duration(seconds: sec)),
+          ),
+          StallRecoveryAction.none,
+          reason: '首帧冷启动第 ${sec}s 不应被 6.5s 中途阈值误杀',
+        );
+      }
+
+      // 超过默认 18s startupTimeout 后准确触发 hardStallFailover
+      expect(
+        watchdog.evaluate(
+          isBuffering: true, isPlaying: true, isInitialized: true,
+          hasRenderedFirstFrame: false, isResolving: false, isRecovering: false, isSeeking: false,
+          position: Duration.zero, now: t0.add(const Duration(seconds: 19)),
+        ),
+        StallRecoveryAction.hardStallFailover,
+      );
+    });
+
     test('MultiLineRacingEngine 竞速探测命中 Master M3U8 时直接内联拆出高画质变体流，免去二次 reopen 卡顿', () async {
       final engine = MultiLineRacingEngine.instance;
       addTearDown(() {

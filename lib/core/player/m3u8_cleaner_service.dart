@@ -194,15 +194,17 @@ class M3u8CleanerService {
     return (headers: headers, blocks: blocks, hasEndlist: hasEndlist);
   }
 
-  ({double maxDur, String mainDomain, bool mainEncrypted, bool hasLongMain}) _analyzeMainContext(
+  ({double maxDur, String mainDomain, bool mainEncrypted, bool hasLongMain, bool highDiscDensity}) _analyzeMainContext(
     List<_PlaylistBlock> blocks,
   ) {
     double maxDur = 0;
     var mainEncrypted = false;
+    var shortDiscBlocks = 0;
     final domainDur = <String, double>{};
     for (final b in blocks) {
       if (b.totalDuration > maxDur) maxDur = b.totalDuration;
       if (b.encMethods.contains('AES-128') || b.encMethods.contains('SAMPLE-AES')) mainEncrypted = true;
+      if (b.discBefore && b.discAfter && b.segmentCount <= 8 && b.totalDuration <= 45) shortDiscBlocks++;
       for (final rd in b.rootDomains) {
         domainDur[rd] = (domainDur[rd] ?? 0) + b.totalDuration;
       }
@@ -213,12 +215,20 @@ class M3u8CleanerService {
       if (dur > best) { best = dur; mainDomain = rd; }
     });
     final hasLongMain = blocks.any((b) => b.segmentCount >= 8 || b.totalDuration >= 45);
-    return (maxDur: maxDur, mainDomain: mainDomain, mainEncrypted: mainEncrypted, hasLongMain: hasLongMain);
+    final highDiscDensity = blocks.length >= 10 &&
+        (shortDiscBlocks >= 6 || shortDiscBlocks / blocks.length >= 0.35);
+    return (
+      maxDur: maxDur,
+      mainDomain: mainDomain,
+      mainEncrypted: mainEncrypted,
+      hasLongMain: hasLongMain,
+      highDiscDensity: highDiscDensity,
+    );
   }
 
   bool _isAdBlock(
     _PlaylistBlock blk,
-    ({double maxDur, String mainDomain, bool mainEncrypted, bool hasLongMain}) ctx,
+    ({double maxDur, String mainDomain, bool mainEncrypted, bool hasLongMain, bool highDiscDensity}) ctx,
     List<String> durationPrefixes,
   ) {
     if (blk.segmentCount == 0) return false;
@@ -232,7 +242,9 @@ class M3u8CleanerService {
         blk.rootDomains.isNotEmpty &&
         !blk.rootDomains.contains(ctx.mainDomain);
     if (isForeign && blk.segmentCount <= 8 && blk.totalDuration <= 45) return true;
-    if (blk.discBefore && blk.discAfter && blk.segmentCount <= 8 && blk.totalDuration <= 45) return true;
+    if (!ctx.highDiscDensity && blk.discBefore && blk.discAfter && blk.segmentCount <= 8 && blk.totalDuration <= 45) {
+      return true;
+    }
     return false;
   }
 

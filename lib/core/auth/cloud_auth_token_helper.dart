@@ -151,7 +151,8 @@ class CloudAuthTokenHelper {
     final errMsg = body is Map
         ? (body['message'] ?? body['msg'] ?? body['error'])?.toString().trim()
         : null;
-    if (status == 401 || status == 403) {
+    // 仅 HTTP 401 才判定为服务端明确拒绝会话；代理/WAF/防火墙返回的 403 绝不误清本机登录态
+    if (status == 401) {
       return (accessToken: '', refreshToken: '', authRejected: true, errorMessage: errMsg);
     }
     if (status >= 200 && status < 300 && body is Map) {

@@ -34,7 +34,7 @@ class PlayerStallWatchdog {
     this.thrashWindow = const Duration(seconds: 25),
     this.thrashCountThreshold = 3,
     this.switchCooldown = const Duration(seconds: 8),
-    this.startupTimeout = const Duration(seconds: 10),
+    this.startupTimeout = const Duration(seconds: 18),
   });
 
   void resetForNewEpisode([DateTime? now]) {
@@ -79,7 +79,13 @@ class PlayerStallWatchdog {
       return StallRecoveryAction.none;
     }
 
-    if (!hasRenderedFirstFrame && !isResolving && !isRecovering && !isSeeking) {
+    if (!hasRenderedFirstFrame) {
+      _bufferingStartedAt = null;
+      _wasBuffering = false;
+      if (isResolving || isRecovering || isSeeking) {
+        if (isResolving) _startupStallStartedAt = null;
+        return StallRecoveryAction.none;
+      }
       if (_startupStallStartedAt == null) {
         _startupStallStartedAt = ts;
         _positionAtStartupStart = position;
@@ -89,9 +95,9 @@ class PlayerStallWatchdog {
       } else if (ts.difference(_startupStallStartedAt!) >= startupTimeout) {
         return StallRecoveryAction.hardStallFailover;
       }
-    } else if (hasRenderedFirstFrame || isResolving) {
-      _startupStallStartedAt = null;
+      return StallRecoveryAction.none;
     }
+    _startupStallStartedAt = null;
 
     if (!isInitialized || !isPlaying || isResolving || isRecovering || isSeeking) {
       _bufferingStartedAt = null;

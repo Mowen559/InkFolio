@@ -5,6 +5,7 @@ import 'package:ffi/ffi.dart';
 import 'package:flutter/foundation.dart';
 import 'package:media_kit/media_kit.dart';
 import '../network/http_client.dart';
+import 'local_media_proxy_router.dart';
 import 'player_picture_config_service.dart';
 
 // FFI bindings for Windows Environment Variables
@@ -46,6 +47,8 @@ final Expando<String> _lastAppliedPlayerUa = Expando<String>('dc_mpv_last_ua');
 /// 阻止底层 libmpv / FFmpeg (libavformat) 自动捕获系统代理导致国内 CDN 403 Forbidden。
 void applyNativeDirectConnectionEnvironment() {
   if (!Platform.isWindows || _nativeDirectEnvApplied) return;
+  // 清空进程环境变量前先快照原始系统代理，确保 LocalMediaProxyService 仍可自适应加速海外节点
+  LocalMediaProxyRouter.instance.captureOriginalSystemProxy();
   _nativeDirectEnvApplied = true;
 
   void setEnvVar(String name, String? value) {
@@ -128,8 +131,9 @@ Future<void> applyPlaybackRateWithAvSync(
 Map<String, String> buildDeepCloudStreamingProperties({
   required bool isMobile,
 }) {
+  // 严禁设置 reconnect_at_eof=1：FFmpeg 读完 M3U8 正常 EOF 会被误判为断流，触发无限重连循环永不解码出帧
   const lavfReconnectOpts =
-      'http_persistent=1,multiple_requests=1,reconnect=1,reconnect_streamed=1,reconnect_on_network_error=1,reconnect_at_eof=1,reconnect_delay_max=2';
+      'http_persistent=1,multiple_requests=1,reconnect=1,reconnect_streamed=1,reconnect_on_network_error=1,reconnect_delay_max=2';
   return <String, String>{
     'hwdec': 'auto-safe',
     'cache': 'yes',
@@ -145,10 +149,10 @@ Map<String, String> buildDeepCloudStreamingProperties({
     'hls-bitrate': 'max',
     'vd-lavc-fast': 'yes',
     'vd-lavc-threads': '0',
-    'network-timeout': '8',
+    'network-timeout': '15',
     'tls-verify': 'no',
     'demuxer-lavf-o': lavfReconnectOpts,
-    'stream-lavf-o': 'reconnect=1,reconnect_streamed=1,reconnect_on_network_error=1,reconnect_at_eof=1,reconnect_delay_max=2',
+    'stream-lavf-o': 'reconnect=1,reconnect_streamed=1,reconnect_on_network_error=1,reconnect_delay_max=2',
     'video-align-x': '0',
     'video-align-y': '0',
     'keepaspect': 'yes',

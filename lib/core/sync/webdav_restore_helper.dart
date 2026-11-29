@@ -26,10 +26,41 @@ class WebDavRestoreHelper {
     }
   }
 
-  /// 规则字段别名映射与清洗过滤 (杜绝 no column named 导致事务崩溃)
+  /// 校验 DeepApp 规则的 `source_json` 是否包含完整 `kind == "DeepApp"` / `app` / `pages` 结构
+  static bool isValidDeepAppSourceJson(String? raw) {
+    final trimmed = raw?.trim() ?? '';
+    if (trimmed.isEmpty) return false;
+    try {
+      dynamic decoded = jsonDecode(trimmed);
+      if (decoded is String) decoded = jsonDecode(decoded);
+      if (decoded is! Map) return false;
+      return decoded['kind'] == 'DeepApp' &&
+          decoded['app'] is Map &&
+          decoded['pages'] is Map &&
+          (decoded['pages'] as Map).isNotEmpty;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// 判断原始规则映射是否声明为 DeepApp（`type=deep_app` 或 `url=deepapp://...`）
+  static bool isDeclaredDeepAppRule(Map raw) {
+    final type = (raw['type'] ?? '').toString().trim().toLowerCase();
+    final url = (raw['url'] ?? '').toString().trim().toLowerCase();
+    return type == 'deep_app' || url.startsWith('deepapp://');
+  }
+
+  /// 规则字段别名映射与清洗过滤 (杜绝 no column named 导致事务崩溃，并拦截残缺 DeepApp 快照腐蚀本机规则)
   static Map<String, dynamic>? cleanRuleItem(Map raw, Set<String> validCols) {
     try {
       final map = Map<String, dynamic>.from(raw);
+      if (isDeclaredDeepAppRule(map)) {
+        final rawSource = (map['source_json'] ?? map['sourceJson'])?.toString();
+        if (!isValidDeepAppSourceJson(rawSource)) {
+          debugPrint('[WebDavRestoreHelper] 跳过残缺 DeepApp 规则快照: ${map['title'] ?? map['id']} (缺少完整 kind=DeepApp / app / pages 载荷)');
+          return null;
+        }
+      }
 
       // 1. 字段别名对齐
       if (map.containsKey('pre_rule') && !map.containsKey('preRule')) {
@@ -54,6 +85,9 @@ class WebDavRestoreHelper {
       }
       if (map.containsKey('detailFindRule') && !map.containsKey('detail_find_rule')) {
         map['detail_find_rule'] = map['detailFindRule'];
+      }
+      if (map.containsKey('sourceJson') && !map.containsKey('source_json')) {
+        map['source_json'] = map['sourceJson'];
       }
 
       // 2. 核心字段保底
