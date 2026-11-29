@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import '../../../../core/rules/hiker_rule_dev_guide.dart';
 import '../../../../core/rules/hiker_rule_validator.dart';
 import '../../../../core/workbench/code_language.dart';
+import '../../workbench/code_editor_actions.dart';
 import '../../workbench/code_syntax_controller.dart';
 import 'rule_dev_guide_sheet.dart';
 
@@ -48,6 +49,7 @@ class _RuleCodeFullscreenEditorState extends State<RuleCodeFullscreenEditor> {
   late final CodeSyntaxController _codeController;
   final UndoHistoryController _undoController = UndoHistoryController();
   final TextEditingController _findController = TextEditingController();
+  final TextEditingController _replaceController = TextEditingController();
   final ScrollController _editorScroll = ScrollController();
 
   bool _darkTheme = true;
@@ -73,6 +75,7 @@ class _RuleCodeFullscreenEditorState extends State<RuleCodeFullscreenEditor> {
     _codeController.dispose();
     _undoController.dispose();
     _findController.dispose();
+    _replaceController.dispose();
     _editorScroll.dispose();
     super.dispose();
   }
@@ -196,8 +199,21 @@ class _RuleCodeFullscreenEditorState extends State<RuleCodeFullscreenEditor> {
             ),
             IconButton(
               icon: Icon(_showFindBar ? Icons.search_off : Icons.find_in_page_outlined, size: 20),
-              tooltip: '查找',
+              tooltip: '查找与替换',
               onPressed: () => setState(() => _showFindBar = !_showFindBar),
+            ),
+            IconButton(
+              icon: const Icon(Icons.auto_fix_high_rounded, size: 20),
+              tooltip: '格式化缩进',
+              onPressed: () {
+                final formatted = CodeEditorActions.formatCode(_codeController.text, CodeLanguage.javascript);
+                if (formatted != _codeController.text) {
+                  _codeController.value = TextEditingValue(
+                    text: formatted,
+                    selection: TextSelection.collapsed(offset: formatted.length),
+                  );
+                }
+              },
             ),
             IconButton(
               icon: const Icon(Icons.verified_outlined, size: 20),
@@ -267,38 +283,80 @@ class _RuleCodeFullscreenEditorState extends State<RuleCodeFullscreenEditor> {
     return Container(
       color: barBg,
       padding: const EdgeInsets.fromLTRB(12, 4, 8, 8),
-      child: Row(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
         children: [
-          Expanded(
-            child: TextField(
-              controller: _findController,
-              style: TextStyle(color: fg, fontSize: 13),
-              decoration: InputDecoration(
-                isDense: true,
-                hintText: '查找关键字...',
-                hintStyle: TextStyle(color: fg.withAlpha(120)),
-                contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
+          Row(
+            children: [
+              Expanded(
+                child: TextField(
+                  controller: _findController,
+                  style: TextStyle(color: fg, fontSize: 13),
+                  decoration: InputDecoration(
+                    isDense: true,
+                    hintText: '查找关键字...',
+                    hintStyle: TextStyle(color: fg.withAlpha(120)),
+                    contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
+                  ),
+                  onChanged: (q) => _updateFind(q),
+                ),
               ),
-              onChanged: (q) => _updateFind(q),
-            ),
+              const SizedBox(width: 8),
+              Text(
+                _matches.isEmpty ? '0/0' : '${_matchIdx + 1}/${_matches.length}',
+                style: TextStyle(color: fg.withAlpha(180), fontSize: 12),
+              ),
+              IconButton(
+                icon: Icon(Icons.keyboard_arrow_up, color: fg),
+                onPressed: _matches.isEmpty
+                    ? null
+                    : () => _updateFind(_findController.text, forceIndex: _matchIdx - 1),
+              ),
+              IconButton(
+                icon: Icon(Icons.keyboard_arrow_down, color: fg),
+                onPressed: _matches.isEmpty
+                    ? null
+                    : () => _updateFind(_findController.text, forceIndex: _matchIdx + 1),
+              ),
+            ],
           ),
-          const SizedBox(width: 8),
-          Text(
-            _matches.isEmpty ? '0/0' : '${_matchIdx + 1}/${_matches.length}',
-            style: TextStyle(color: fg.withAlpha(180), fontSize: 12),
-          ),
-          IconButton(
-            icon: Icon(Icons.keyboard_arrow_up, color: fg),
-            onPressed: _matches.isEmpty
-                ? null
-                : () => _updateFind(_findController.text, forceIndex: _matchIdx - 1),
-          ),
-          IconButton(
-            icon: Icon(Icons.keyboard_arrow_down, color: fg),
-            onPressed: _matches.isEmpty
-                ? null
-                : () => _updateFind(_findController.text, forceIndex: _matchIdx + 1),
+          const SizedBox(height: 6),
+          Row(
+            children: [
+              Expanded(
+                child: TextField(
+                  controller: _replaceController,
+                  style: TextStyle(color: fg, fontSize: 13),
+                  decoration: InputDecoration(
+                    isDense: true,
+                    hintText: '替换为...',
+                    hintStyle: TextStyle(color: fg.withAlpha(120)),
+                    contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 6),
+              TextButton(
+                onPressed: _matches.isEmpty
+                    ? null
+                    : () {
+                        CodeEditorActions.replaceCurrent(_codeController, _findController.text, _replaceController.text, _matchIdx);
+                        _updateFind(_findController.text, forceIndex: _matchIdx);
+                      },
+                child: const Text('替换'),
+              ),
+              TextButton(
+                onPressed: _matches.isEmpty
+                    ? null
+                    : () {
+                        CodeEditorActions.replaceAll(_codeController, _findController.text, _replaceController.text);
+                        _updateFind(_findController.text);
+                      },
+                child: const Text('全部'),
+              ),
+            ],
           ),
         ],
       ),

@@ -180,12 +180,22 @@ class IdeaEditorTabAndBreadcrumb extends StatelessWidget {
   final CodeLanguage selectedLang;
   final ValueChanged<CodeLanguage> onSelectLanguage;
   final VoidCallback onResetTemplate;
+  final UndoHistoryController? undoController;
+  final bool findBarVisible;
+  final VoidCallback? onToggleFindBar;
+  final VoidCallback? onFormatCode;
+  final VoidCallback? onCopyCode;
 
   const IdeaEditorTabAndBreadcrumb({
     super.key,
     required this.selectedLang,
     required this.onSelectLanguage,
     required this.onResetTemplate,
+    this.undoController,
+    this.findBarVisible = false,
+    this.onToggleFindBar,
+    this.onFormatCode,
+    this.onCopyCode,
   });
 
   @override
@@ -228,19 +238,69 @@ class IdeaEditorTabAndBreadcrumb extends StatelessWidget {
           ),
         ),
         Container(
-          height: 24,
-          padding: const EdgeInsets.symmetric(horizontal: 12),
+          height: 28,
+          padding: const EdgeInsets.symmetric(horizontal: 10),
           decoration: const BoxDecoration(
             color: IdeaPalette.frameBg,
             border: Border(bottom: BorderSide(color: IdeaPalette.divider, width: 0.7)),
           ),
           child: Row(
             children: [
-              const Text('deepcloud-sandbox', style: TextStyle(color: IdeaPalette.textMuted, fontSize: 11)),
-              const Icon(Icons.chevron_right_rounded, size: 14, color: IdeaPalette.textMuted),
-              const Text('src', style: TextStyle(color: IdeaPalette.textMuted, fontSize: 11)),
-              const Icon(Icons.chevron_right_rounded, size: 14, color: IdeaPalette.textMuted),
-              Text(selectedLang.fileName, style: const TextStyle(color: IdeaPalette.textPrimary, fontSize: 11)),
+              Expanded(
+                child: SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: Row(
+                    children: [
+                      const Text('deepcloud-sandbox', style: TextStyle(color: IdeaPalette.textMuted, fontSize: 11)),
+                      const Icon(Icons.chevron_right_rounded, size: 14, color: IdeaPalette.textMuted),
+                      const Text('src', style: TextStyle(color: IdeaPalette.textMuted, fontSize: 11)),
+                      const Icon(Icons.chevron_right_rounded, size: 14, color: IdeaPalette.textMuted),
+                      Text(selectedLang.fileName, style: const TextStyle(color: IdeaPalette.textPrimary, fontSize: 11)),
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(width: 4),
+              if (undoController != null)
+                ValueListenableBuilder<UndoHistoryValue>(
+                  valueListenable: undoController!,
+                  builder: (_, val, __) => Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      _BreadcrumbAction(
+                        icon: Icons.undo_rounded,
+                        tooltip: '撤销',
+                        enabled: val.canUndo,
+                        onTap: undoController!.undo,
+                      ),
+                      _BreadcrumbAction(
+                        icon: Icons.redo_rounded,
+                        tooltip: '重做',
+                        enabled: val.canRedo,
+                        onTap: undoController!.redo,
+                      ),
+                    ],
+                  ),
+                ),
+              if (onToggleFindBar != null)
+                _BreadcrumbAction(
+                  icon: findBarVisible ? Icons.search_off_rounded : Icons.search_rounded,
+                  tooltip: '查找与替换',
+                  active: findBarVisible,
+                  onTap: onToggleFindBar!,
+                ),
+              if (onFormatCode != null)
+                _BreadcrumbAction(
+                  icon: Icons.auto_fix_high_rounded,
+                  tooltip: '格式化代码',
+                  onTap: onFormatCode!,
+                ),
+              if (onCopyCode != null)
+                _BreadcrumbAction(
+                  icon: Icons.copy_rounded,
+                  tooltip: '复制全部代码',
+                  onTap: onCopyCode!,
+                ),
             ],
           ),
         ),
@@ -341,6 +401,40 @@ class IdeaStatusBar extends StatelessWidget {
           const SizedBox(width: 14),
           Text(selectedLang.label, style: const TextStyle(color: IdeaPalette.textPrimary, fontSize: 11, fontWeight: FontWeight.w600)),
         ],
+      ),
+    );
+  }
+}
+
+class _BreadcrumbAction extends StatelessWidget {
+  final IconData icon;
+  final String tooltip;
+  final VoidCallback onTap;
+  final bool enabled;
+  final bool active;
+
+  const _BreadcrumbAction({
+    required this.icon,
+    required this.tooltip,
+    required this.onTap,
+    this.enabled = true,
+    this.active = false,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final color = !enabled
+        ? IdeaPalette.textMuted.withOpacity(0.35)
+        : (active ? IdeaPalette.accentBlue : IdeaPalette.textMuted);
+    return Tooltip(
+      message: tooltip,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(4),
+        onTap: enabled ? onTap : null,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 3),
+          child: Icon(icon, size: 15, color: color),
+        ),
       ),
     );
   }

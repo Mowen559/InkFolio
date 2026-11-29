@@ -1,8 +1,13 @@
+import 'dart:async';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import '../../../core/database/app_database.dart';
 import '../../../core/workbench/code_environment_config.dart';
 import '../../../core/workbench/code_language.dart';
 import '../../../core/workbench/code_sandbox_runner.dart';
+import 'code_editor_actions.dart';
+import 'code_editor_pane.dart';
 import 'code_env_config_dialog.dart';
 import 'code_ide_console_panel.dart';
 import 'code_ide_panels.dart';
@@ -31,10 +36,14 @@ class CodeWorkbenchPage extends StatefulWidget {
 class _CodeWorkbenchPageState extends State<CodeWorkbenchPage> {
   CodeLanguage _selected = CodeLanguage.javascript;
   late final Map<CodeLanguage, CodeSyntaxController> _controllers;
+  late final Map<CodeLanguage, UndoHistoryController> _undoControllers;
   final Map<CodeLanguage, CodeExecutionResult> _results = {};
   final List<String> _htmlConsoleLines = [];
   final ScrollController _editorScroll = ScrollController();
   final ScrollController _gutterScroll = ScrollController();
+  final TextEditingController _findCtrl = TextEditingController();
+  final TextEditingController _replaceCtrl = TextEditingController();
+  Timer? _draftTimer;
 
   CodeEnvironmentConfig _config = const CodeEnvironmentConfig();
   Map<CodeLanguage, ToolchainProbeResult> _probes = {};
@@ -46,6 +55,9 @@ class _CodeWorkbenchPageState extends State<CodeWorkbenchPage> {
   bool _dockRight = false;
   bool _consoleCollapsed = false;
   bool _forceConsoleInTightHeight = false;
+  bool _showFindReplace = false;
+  int _matchCount = 0;
+  int _activeMatchIdx = -1;
 
   int _cursorLine = 1;
   int _cursorCol = 1;
@@ -57,21 +69,19 @@ class _CodeWorkbenchPageState extends State<CodeWorkbenchPage> {
     _controllers = {
       for (final lang in CodeLanguage.values)
         lang: CodeSyntaxController(language: lang, text: lang.defaultTemplate)
-          ..addListener(_syncEditorStats),
+          ..addListener(() => _onEditorChanged(lang)),
     };
+    _undoControllers = {for (final lang in CodeLanguage.values) lang: UndoHistoryController()};
     _editorScroll.addListener(_syncGutterScroll);
     _recomputeStatsFor(_selected);
 
-    if (widget.initialConfig != null) {
-      _config = widget.initialConfig!;
-    }
-    if (widget.initialProbes != null) {
-      _probes = widget.initialProbes!;
-    }
+    if (widget.initialConfig != null) _config = widget.initialConfig!;
+    if (widget.initialProbes != null) _probes = widget.initialProbes!;
     _bootstrapEnvironment();
   }
 
   Future<void> _bootstrapEnvironment() async {
+    await _loadSavedDrafts();
     if (widget.initialConfig == null) {
       final loaded = await CodeEnvironmentConfig.load();
       if (!mounted) return;
@@ -82,6 +92,34 @@ class _CodeWorkbenchPageState extends State<CodeWorkbenchPage> {
     }
   }
 
+  Future<void> _loadSavedDrafts() async {
+    try {
+      for (final lang in CodeLanguage.values) {
+        final saved = await AppDatabase.instance.getVar('code_workbench_draft_${lang.name}');
+        if (!mounted) return;
+        if (saved != null && saved.isNotEmpty && _controllers[lang]!.text == lang.defaultTemplate) {
+          _controllers[lang]!.text = saved;
+          if (lang == _selected) _recomputeStatsFor(lang);
+        }
+      }
+      if (mounted) setState(() {});
+    } catch (_) {}
+  }
+
+  void _onEditorChanged(CodeLanguage lang) {
+    if (lang == _selected) {
+      _syncEditorStats();
+      if (_showFindReplace) _refreshFindMatches(moveCursor: false);
+    }
+    _draftTimer?.cancel();
+    _draftTimer = Timer(const Duration(milliseconds: 500), () async {
+      try {
+        final text = _controllers[lang]?.text ?? '';
+        await AppDatabase.instance.putVar('code_workbench_draft_${lang.name}', text);
+      } catch (_) {}
+    });
+  }
+
   Future<void> _refreshProbes() async {
     final probes = await CodeEnvironmentProbe.probeAll(_config);
     if (!mounted) return;
@@ -90,14 +128,59 @@ class _CodeWorkbenchPageState extends State<CodeWorkbenchPage> {
 
   @override
   void dispose() {
+    _draftTimer?.cancel();
     _editorScroll.removeListener(_syncGutterScroll);
     _editorScroll.dispose();
     _gutterScroll.dispose();
-    for (final c in _controllers.values) {
-      c.removeListener(_syncEditorStats);
-      c.dispose();
-    }
+    _findCtrl.dispose();
+    _replaceCtrl.dispose();
+    for (final c in _controllers.values) c.dispose();
+    for (final u in _undoControllers.values) u.dispose();
     super.dispose();
+  }
+
+  void _refreshFindMatches({int? forceIndex, bool moveCursor = true}) {
+    final ctrl = _controllers[_selected]!;
+    final query = _findCtrl.text;
+    final matches = ctrl.findMatches(query);
+    var nextIdx = forceIndex ?? (matches.isEmpty ? -1 : 0);
+    if (matches.isNotEmpty) {
+      nextIdx = ((nextIdx % matches.length) + matches.length) % matches.length;
+      if (moveCursor) {
+        final hit = matches[nextIdx];
+        ctrl.selection = TextSelection(baseOffset: hit.start, extentOffset: hit.end);
+      }
+    } else {
+      nextIdx = -1;
+    }
+    ctrl.searchHighlightQuery = _showFindReplace ? query : '';
+    ctrl.activeSearchMatchIndex = nextIdx;
+    setState(() {
+      _matchCount = matches.length;
+      _activeMatchIdx = nextIdx;
+    });
+  }
+
+  void _formatCurrentCode() {
+    final ctrl = _controllers[_selected]!;
+    final formatted = CodeEditorActions.formatCode(ctrl.text, _selected);
+    if (formatted != ctrl.text) {
+      ctrl.value = TextEditingValue(
+        text: formatted,
+        selection: TextSelection.collapsed(offset: formatted.length),
+      );
+    }
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('已格式化当前代码'), duration: Duration(seconds: 1)),
+    );
+  }
+
+  void _copyCurrentCode() {
+    final text = _controllers[_selected]!.text;
+    Clipboard.setData(ClipboardData(text: text));
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text('已复制 ${_selected.fileName} (${text.length} 字符)'), duration: const Duration(seconds: 1)),
+    );
   }
 
   void _syncGutterScroll() {
@@ -110,7 +193,7 @@ class _CodeWorkbenchPageState extends State<CodeWorkbenchPage> {
 
   void _syncEditorStats() {
     if (!mounted) return;
-    final (line, col, total) = _calcCursorStats(_controllers[_selected]!);
+    final (line, col, total) = CodeEditorActions.calcCursorStats(_controllers[_selected]!);
     if (line != _cursorLine || col != _cursorCol || total != _lineCount) {
       setState(() {
         _cursorLine = line;
@@ -121,24 +204,10 @@ class _CodeWorkbenchPageState extends State<CodeWorkbenchPage> {
   }
 
   void _recomputeStatsFor(CodeLanguage lang) {
-    final (line, col, total) = _calcCursorStats(_controllers[lang]!);
+    final (line, col, total) = CodeEditorActions.calcCursorStats(_controllers[lang]!);
     _cursorLine = line;
     _cursorCol = col;
     _lineCount = total;
-  }
-
-  static (int line, int col, int total) _calcCursorStats(TextEditingController ctrl) {
-    final text = ctrl.text;
-    final total = text.isEmpty ? 1 : '\n'.allMatches(text).length + 1;
-    final rawOffset = ctrl.selection.baseOffset;
-    if (rawOffset < 0 || rawOffset > text.length) {
-      return (1, 1, total);
-    }
-    final prefix = text.substring(0, rawOffset);
-    final lineBreaks = '\n'.allMatches(prefix).length;
-    final lastBreak = prefix.lastIndexOf('\n');
-    final col = lastBreak < 0 ? rawOffset + 1 : rawOffset - lastBreak;
-    return (lineBreaks + 1, col, total);
   }
 
   void _selectLanguage(CodeLanguage lang, {bool closeMobileDrawer = false}) {
@@ -239,6 +308,7 @@ class _CodeWorkbenchPageState extends State<CodeWorkbenchPage> {
                       final centerAndConsole = _buildMainSplit(
                         isWide: isWide,
                         isPhone: isPhone,
+                        isTightHeight: isTightHeight,
                         effectiveCollapsed: effectiveCollapsed,
                         consoleHeight: consoleHeight,
                       );
@@ -307,10 +377,11 @@ class _CodeWorkbenchPageState extends State<CodeWorkbenchPage> {
   Widget _buildMainSplit({
     required bool isWide,
     required bool isPhone,
+    required bool isTightHeight,
     required bool effectiveCollapsed,
     required double consoleHeight,
   }) {
-    final editorArea = _buildEditorPane(isPhone: isPhone);
+    final editorArea = _buildEditorPane(isPhone: isPhone, isTightHeight: isTightHeight);
     final consolePane = IdeaRunConsolePanel(
       selectedLang: _selected,
       running: _running,
@@ -367,99 +438,58 @@ class _CodeWorkbenchPageState extends State<CodeWorkbenchPage> {
     );
   }
 
-  Widget _buildEditorPane({required bool isPhone}) {
+  Widget _buildEditorPane({required bool isPhone, required bool isTightHeight}) {
     final controller = _controllers[_selected]!;
-    final fontSize = isPhone ? 12.5 : 13.5;
-    const lineHeight = 1.55;
-    final gutterWidth = isPhone ? 34.0 : 44.0;
-    final lineNumbers = List.generate(_lineCount, (i) => '${i + 1}').join('\n');
-
-    return Column(
-      children: [
-        IdeaEditorTabAndBreadcrumb(
-          selectedLang: _selected,
-          onSelectLanguage: _selectLanguage,
-          onResetTemplate: () {
-            setState(() {
-              controller.text = _selected.defaultTemplate;
-              _recomputeStatsFor(_selected);
-            });
-          },
-        ),
-        Expanded(
-          child: Container(
-            color: IdeaPalette.frameBg,
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Container(
-                  width: gutterWidth,
-                  decoration: const BoxDecoration(
-                    color: IdeaPalette.frameBg,
-                    border: Border(right: BorderSide(color: IdeaPalette.divider, width: 1)),
-                  ),
-                  child: SingleChildScrollView(
-                    controller: _gutterScroll,
-                    physics: const NeverScrollableScrollPhysics(),
-                    padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 6),
-                    child: Text(
-                      lineNumbers,
-                      textAlign: TextAlign.right,
-                      style: TextStyle(
-                        fontFamily: 'monospace',
-                        fontSize: fontSize,
-                        height: lineHeight,
-                        color: IdeaPalette.textMuted.withOpacity(0.75),
-                      ),
-                    ),
-                  ),
-                ),
-                Expanded(
-                  child: LayoutBuilder(
-                    builder: (context, edConstraints) {
-                      final minW = math.max(edConstraints.maxWidth, isPhone ? 620.0 : 760.0);
-                      return SingleChildScrollView(
-                        scrollDirection: Axis.horizontal,
-                        child: SizedBox(
-                          width: minW,
-                          height: edConstraints.maxHeight,
-                          child: TextField(
-                            controller: controller,
-                            scrollController: _editorScroll,
-                            expands: true,
-                            maxLines: null,
-                            textAlignVertical: TextAlignVertical.top,
-                            keyboardType: TextInputType.multiline,
-                            cursorColor: IdeaPalette.accentBlue,
-                            style: TextStyle(
-                              fontFamily: 'monospace',
-                              fontSize: fontSize,
-                              height: lineHeight,
-                              color: IdeaPalette.textPrimary,
-                            ),
-                            decoration: const InputDecoration(
-                              filled: true,
-                              fillColor: IdeaPalette.frameBg,
-                              hoverColor: Colors.transparent,
-                              border: InputBorder.none,
-                              enabledBorder: InputBorder.none,
-                              focusedBorder: InputBorder.none,
-                              contentPadding: EdgeInsets.symmetric(
-                                horizontal: 12,
-                                vertical: 12,
-                              ),
-                            ),
-                          ),
-                        ),
-                      );
-                    },
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ],
+    return CodeEditorPane(
+      selectedLang: _selected,
+      controller: controller,
+      undoController: _undoControllers[_selected]!,
+      editorScroll: _editorScroll,
+      gutterScroll: _gutterScroll,
+      findController: _findCtrl,
+      replaceController: _replaceCtrl,
+      lineCount: _lineCount,
+      isPhone: isPhone,
+      showQuickBar: !isTightHeight,
+      showFindReplace: _showFindReplace,
+      matchCount: _matchCount,
+      activeMatchIdx: _activeMatchIdx,
+      onSelectLanguage: _selectLanguage,
+      onToggleFindBar: () {
+        setState(() => _showFindReplace = !_showFindReplace);
+        _refreshFindMatches(moveCursor: _showFindReplace);
+      },
+      onFormatCode: _formatCurrentCode,
+      onCopyCode: _copyCurrentCode,
+      onResetTemplate: () async {
+        setState(() {
+          controller.text = _selected.defaultTemplate;
+          _recomputeStatsFor(_selected);
+        });
+        try {
+          await AppDatabase.instance.clearVar('code_workbench_draft_${_selected.name}');
+        } catch (_) {}
+      },
+      onQueryChanged: (_) => _refreshFindMatches(),
+      onPrevMatch: () => _refreshFindMatches(forceIndex: _activeMatchIdx - 1),
+      onNextMatch: () => _refreshFindMatches(forceIndex: _activeMatchIdx + 1),
+      onReplace: () {
+        CodeEditorActions.replaceCurrent(controller, _findCtrl.text, _replaceCtrl.text, _activeMatchIdx);
+        _refreshFindMatches(forceIndex: _activeMatchIdx);
+      },
+      onReplaceAll: () {
+        final count = CodeEditorActions.replaceAll(controller, _findCtrl.text, _replaceCtrl.text);
+        _refreshFindMatches(moveCursor: false);
+        if (count > 0) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('已替换 $count 处匹配'), duration: const Duration(seconds: 1)),
+          );
+        }
+      },
+      onCloseFind: () {
+        setState(() => _showFindReplace = false);
+        _refreshFindMatches(moveCursor: false);
+      },
     );
   }
 }

@@ -10,6 +10,8 @@ import 'package:deepcloud_mobile/domain/models/rule_item.dart';
 import 'package:deepcloud_mobile/presentation/pages/search/search_featured_hero_card.dart';
 import 'package:deepcloud_mobile/presentation/pages/search/search_top_hit_hydrator.dart';
 import 'package:deepcloud_mobile/presentation/pages/sync/developer_workbench_tile.dart';
+import 'package:deepcloud_mobile/presentation/pages/workbench/code_editor_actions.dart';
+import 'package:deepcloud_mobile/presentation/pages/workbench/code_syntax_controller.dart';
 import 'package:deepcloud_mobile/presentation/pages/workbench/code_workbench_page.dart';
 
 void main() {
@@ -287,6 +289,64 @@ void main() {
 
       expect(find.byType(CodeWorkbenchPage), findsOneWidget);
       expect(find.text('编译运行'), findsOneWidget);
+    });
+
+    test('CodeEditorActions 支持缩进格式化与精准查找替换', () {
+      final formatted = CodeEditorActions.formatCode(
+        'function f() {\nconst a = 1;\nif (a > 0) {\nreturn a;\n}\n}',
+        CodeLanguage.javascript,
+      );
+      expect(
+        formatted,
+        'function f() {\n  const a = 1;\n  if (a > 0) {\n    return a;\n  }\n}',
+      );
+
+      final ctrl = CodeSyntaxController(
+        language: CodeLanguage.javascript,
+        text: 'let foo = 1; let bar = foo + foo;',
+      );
+      final left = CodeEditorActions.replaceCurrent(ctrl, 'foo', 'baz', 0);
+      expect(left, 2);
+      expect(ctrl.text, 'let baz = 1; let bar = foo + foo;');
+
+      final total = CodeEditorActions.replaceAll(ctrl, 'foo', 'qux');
+      expect(total, 2);
+      expect(ctrl.text, 'let baz = 1; let bar = qux + qux;');
+      ctrl.dispose();
+    });
+
+    testWidgets('CodeWorkbenchPage 渲染查找替换栏、快捷符号条并可执行全部替换', (tester) async {
+      tester.view.physicalSize = const Size(1280, 800);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: CodeWorkbenchPage(
+            initialConfig: CodeEnvironmentConfig(),
+            initialProbes: {},
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // 快捷符号栏存在
+      expect(find.text('Tab'), findsOneWidget);
+      expect(find.text('{}'), findsOneWidget);
+
+      // 打开查找与替换栏
+      await tester.tap(find.byTooltip('查找与替换'));
+      await tester.pumpAndSettle();
+
+      await tester.enterText(find.byKey(const ValueKey('workbench_find_input')), 'console');
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byKey(const ValueKey('workbench_replace_input')), 'logger');
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('全部替换'));
+      await tester.pumpAndSettle();
+
+      expect(find.textContaining('已替换'), findsOneWidget);
     });
   });
 }

@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
+import 'rule_repo_share_dialog.dart';
 import '../../../core/auth/cloud_auth_service.dart';
 import '../../../core/market/cloud_share_drive_service.dart';
 import '../../../core/market/export/hiker_single_rule_exporter.dart';
@@ -29,7 +30,7 @@ class RuleSingleShareSheet {
       builder: (ctx) {
         final theme = Theme.of(ctx);
         return SafeArea(
-          child: Padding(
+          child: SingleChildScrollView(
             padding: const EdgeInsets.fromLTRB(16, 4, 16, 18),
             child: Column(
               mainAxisSize: MainAxisSize.min,
@@ -108,6 +109,15 @@ class RuleSingleShareSheet {
                   onTap: () {
                     Navigator.of(ctx).pop();
                     _exportSingleHkZip(context, rule);
+                  },
+                ),
+                ListTile(
+                  leading: const Icon(Icons.publish_rounded, color: Colors.orange),
+                  title: const Text('分享到规则仓库'),
+                  subtitle: const Text('提交至社区规则仓库，自动填充登录用户名并附带简短说明'),
+                  onTap: () {
+                    Navigator.of(ctx).pop();
+                    RuleRepoShareDialog.show(context, rule);
                   },
                 ),
               ],
