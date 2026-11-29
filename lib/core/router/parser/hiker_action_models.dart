@@ -1,5 +1,18 @@
 import 'dart:convert';
 
+/// 清洗海阔 HTTP Header 值：还原海阔规则惯用全角转义 `；；` -> `;` 并剔除换行防注入
+String sanitizeHikerHeaderValue(String raw) =>
+    raw.replaceAll('；；', ';').replaceAll(RegExp(r'[\r\n]+'), ' ').trim();
+
+/// 判断字符串是否仅包含合法 HTTP Header 可打印 ASCII/ISO-8859-1 字符
+bool isSafeHttpHeaderValue(String value) {
+  for (int i = 0; i < value.length; i++) {
+    final code = value.codeUnitAt(i);
+    if ((code < 0x20 && code != 0x09) || code > 0xFF) return false;
+  }
+  return true;
+}
+
 /// 海阔外挂字幕条目模型
 class HikerSubtitleItem {
   final String title;
@@ -26,12 +39,13 @@ class HikerUrlWithHeaders {
   });
 }
 
-/// 海阔多线路/多画质播放载荷条目 (支持 {"urls":[...],"names":[...],"headers":[...]} 等格式)
+/// 海阔多线路/多画质播放载荷条目 (支持 {"urls":[...],"audioUrls":[...],"names":[...],"headers":[...]} 等格式)
 class HikerPlaybackEntry {
   final String url;
   final String label;
   final Map<String, String> headers;
   final String? rawUrl;
+  final String? audioUrl;
   final String? lyric;
   final List<HikerSubtitleItem> subtitles;
 
@@ -40,6 +54,7 @@ class HikerPlaybackEntry {
     required this.label,
     this.headers = const {},
     this.rawUrl,
+    this.audioUrl,
     this.lyric,
     this.subtitles = const [],
   });

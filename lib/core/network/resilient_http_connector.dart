@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 import 'package:flutter/foundation.dart';
+import 'http_redirect_executor.dart';
 import 'resilient_dns_resolver.dart';
 
 /// 通用高可用 HTTP 响应载体
@@ -245,23 +246,17 @@ class ResilientHttpConnector {
     }
 
     try {
-      final request = await client.openUrl(method, uri).timeout(timeout);
-      request.followRedirects = followRedirects;
-      request.maxRedirects = followRedirects ? 8 : 0;
-
-      headers.forEach((k, v) {
-        if (k.toLowerCase() == 'accept-encoding') return;
-        try {
-          request.headers.set(k, v, preserveHeaderCase: true);
-        } catch (_) {}
-      });
-
-      if (bodyBytes != null && bodyBytes.isNotEmpty) {
-        request.contentLength = bodyBytes.length;
-        request.add(bodyBytes);
-      }
-
-      final response = await request.close().timeout(timeout);
+      final sendResult = await HttpRedirectExecutor.send(
+        client: client,
+        uri: uri,
+        method: method,
+        headers: headers,
+        bodyBytes: bodyBytes,
+        timeout: timeout,
+        followRedirects: followRedirects,
+        preserveHeaderCase: true,
+      );
+      final response = sendResult.response;
       final bytesBuilder = BytesBuilder(copy: false);
       await for (final chunk in response.timeout(timeout)) {
         bytesBuilder.add(chunk);
@@ -271,12 +266,13 @@ class ResilientHttpConnector {
       response.headers.forEach((name, values) {
         if (values.isEmpty) return;
         final lower = name.toLowerCase();
-        respHeaders[lower] = lower == 'set-cookie' ? values.join('; ') : values.join(', ');
+        if (lower != 'set-cookie') respHeaders[lower] = values.join(', ');
       });
+      if (sendResult.setCookies.isNotEmpty) {
+        respHeaders['set-cookie'] = sendResult.setCookies.join('; ');
+      }
 
-      final finalUrl = response.redirects.isNotEmpty
-          ? response.redirects.last.location.toString()
-          : uri.toString();
+      final finalUrl = sendResult.finalUri.toString();
 
       return ResilientHttpResponse(
         statusCode: response.statusCode,

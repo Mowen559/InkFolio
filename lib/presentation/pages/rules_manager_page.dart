@@ -15,6 +15,7 @@ import 'rules/rule_batch_views.dart';
 import 'rules/rule_group_dialogs.dart';
 import 'rules/rule_import_dialog.dart';
 import 'rules/rule_manager_card.dart';
+import 'rules/rule_manager_more_sheet.dart';
 import 'rules/rule_single_share_sheet.dart';
 import 'sync/cloud_share_drive_page.dart';
 
@@ -243,6 +244,90 @@ class _RulesManagerPageState extends State<RulesManagerPage> {
     });
   }
 
+  void _openMoreToolsSheet() {
+    RuleManagerMoreSheet.show(
+      context: context,
+      hasRules: _rules.isNotEmpty,
+      onEnterBatchMode: () => setState(() {
+        _isBatchMode = true;
+        _selectedRuleIds.clear();
+      }),
+      onManageGroups: () => RuleGroupDialogs.showGroupManagementDialog(
+        context: context,
+        availableGroupsProvider: () => _availableGroups,
+        countRulesInGroup: _countRulesInGroup,
+        onReloadRules: _loadRules,
+        onGroupCreated: (g) {
+          if (mounted) setState(() => _selectedGroup = g);
+        },
+      ),
+      onImportPackageFile: () => HikerFileImportHelper.pickAndImportFile(
+        context: context,
+        onImported: () => _loadRules(silent: true),
+        onOpenRule: _selectAndApplyRule,
+      ),
+      onOpenCloudDrive: () {
+        Navigator.of(context)
+            .push(MaterialPageRoute(builder: (_) => const CloudShareDrivePage()))
+            .then((_) => _loadRules(silent: true));
+      },
+      onCreateRule: () => _openRuleEditor(),
+      onOpenWidgetHub: () {
+        Navigator.of(context).push(
+          MaterialPageRoute(builder: (_) => const WidgetRepoHubPage()),
+        );
+      },
+      onOpenWebIde: () => WebEditorAccessDialog.show(context),
+    );
+  }
+
+  Widget _buildRuleCard(HikerRule rule) {
+    return RuleManagerCard(
+      rule: rule,
+      isActive: rule.id == _activeRuleId,
+      isCopying: _copyingRuleId == rule.id,
+      isBatchMode: _isBatchMode,
+      isSelected: _selectedRuleIds.contains(rule.id),
+      onSelect: _isBatchMode
+          ? () => _toggleRuleSelection(rule.id, null)
+          : () => _selectAndApplyRule(rule),
+      onLongPress: () {
+        if (!_isBatchMode) {
+          setState(() {
+            _isBatchMode = true;
+            _selectedRuleIds.add(rule.id);
+          });
+        }
+      },
+      onSelectionChanged: (val) => _toggleRuleSelection(rule.id, val),
+      onChangeGroup: () => RuleGroupDialogs.showChangeGroupSheet(
+        context: context,
+        rule: rule,
+        availableGroups: _availableGroups,
+        onReloadRules: _loadRules,
+        onSelectGroup: (g) {
+          if (mounted) setState(() => _selectedGroup = g);
+        },
+      ),
+      onCopyShortCommand: () => RuleSingleShareSheet.show(
+        context: context,
+        rule: rule,
+        onCopyCloudShortCommand: () => _copyRuleShortCommand(rule),
+      ),
+      onEdit: () => _openRuleEditor(rule),
+      onDelete: () => RuleImportDialog.confirmAndDeleteRule(
+        context: context,
+        rule: rule,
+        onReloadRules: _loadRules,
+        onRemovedRuleId: (id) {
+          if (_selectedRuleIds.contains(id)) {
+            setState(() => _selectedRuleIds.remove(id));
+          }
+        },
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final filtered = _filteredRules;
@@ -250,6 +335,7 @@ class _RulesManagerPageState extends State<RulesManagerPage> {
 
     return Scaffold(
       appBar: AppBar(
+        scrolledUnderElevation: 0,
         leading: _isBatchMode
             ? IconButton(
                 icon: const Icon(Icons.close_rounded),
@@ -259,7 +345,7 @@ class _RulesManagerPageState extends State<RulesManagerPage> {
             : null,
         title: _isBatchMode
             ? Text('已选择 ${_selectedRuleIds.length} 项', style: const TextStyle(fontSize: 17, fontWeight: FontWeight.bold))
-            : const Text('小程序与规则管理'),
+            : const Text('管理', style: TextStyle(fontWeight: FontWeight.w700)),
         actions: _isBatchMode
             ? [
                 TextButton.icon(
@@ -275,70 +361,12 @@ class _RulesManagerPageState extends State<RulesManagerPage> {
               ]
             : [
                 IconButton(
-                  icon: const Icon(Icons.checklist_rounded),
-                  tooltip: '批量管理',
-                  onPressed: () => setState(() {
-                    _isBatchMode = true;
-                    _selectedRuleIds.clear();
-                  }),
-                ),
-                IconButton(
-                  icon: const Icon(Icons.tune_rounded),
-                  tooltip: '管理分组',
-                  onPressed: () => RuleGroupDialogs.showGroupManagementDialog(
-                    context: context,
-                    availableGroupsProvider: () => _availableGroups,
-                    countRulesInGroup: _countRulesInGroup,
-                    onReloadRules: _loadRules,
-                    onGroupCreated: (g) {
-                      if (mounted) setState(() => _selectedGroup = g);
-                    },
-                  ),
-                ),
-                IconButton(
-                  icon: const Icon(Icons.cloud_done_outlined),
-                  tooltip: '我的规则云空间 (dccloud://)',
-                  onPressed: () {
-                    Navigator.of(context).push(
-                      MaterialPageRoute(builder: (_) => const CloudShareDrivePage()),
-                    ).then((_) => _loadRules(silent: true));
-                  },
-                ),
-                IconButton(
-                  icon: const Icon(Icons.cloud_download_outlined),
+                  icon: const Icon(Icons.cloud_download_outlined, size: 22),
                   tooltip: '规则仓库',
                   onPressed: _openRuleRepo,
                 ),
                 IconButton(
-                  icon: const Icon(Icons.folder_zip_outlined),
-                  tooltip: '导入小程序包 / 海阔备份压缩包',
-                  onPressed: () => HikerFileImportHelper.pickAndImportFile(
-                    context: context,
-                    onImported: () => _loadRules(silent: true),
-                    onOpenRule: _selectAndApplyRule,
-                  ),
-                ),
-                IconButton(
-                  icon: const Icon(Icons.widgets_rounded),
-                  tooltip: '组件仓库与自定义页面',
-                  onPressed: () {
-                    Navigator.of(context).push(
-                      MaterialPageRoute(builder: (_) => const WidgetRepoHubPage()),
-                    );
-                  },
-                ),
-                IconButton(
-                  icon: const Icon(Icons.language_rounded),
-                  tooltip: '网页规则编辑器 (Web IDE)',
-                  onPressed: () => WebEditorAccessDialog.show(context),
-                ),
-                IconButton(
-                  icon: const Icon(Icons.edit_note_rounded),
-                  tooltip: '新建规则',
-                  onPressed: () => _openRuleEditor(),
-                ),
-                IconButton(
-                  icon: const Icon(Icons.add),
+                  icon: const Icon(Icons.add_rounded, size: 24),
                   tooltip: '导入规则口令',
                   onPressed: () => RuleImportDialog.showImportDialog(
                     context: context,
@@ -346,6 +374,12 @@ class _RulesManagerPageState extends State<RulesManagerPage> {
                     onOpenRule: _selectAndApplyRule,
                   ),
                 ),
+                IconButton(
+                  icon: const Icon(Icons.more_horiz_rounded, size: 22),
+                  tooltip: '更多管理与工具',
+                  onPressed: _openMoreToolsSheet,
+                ),
+                const SizedBox(width: 4),
               ],
       ),
       body: _isLoading
@@ -362,6 +396,15 @@ class _RulesManagerPageState extends State<RulesManagerPage> {
                 )
               : Column(
                   children: [
+                    RuleSearchBar(
+                      controller: _searchController,
+                      query: _searchQuery,
+                      onChanged: (v) => setState(() => _searchQuery = v),
+                      onClear: () {
+                        _searchController.clear();
+                        setState(() => _searchQuery = '');
+                      },
+                    ),
                     RuleGroupFilterBar(
                       totalCount: _rules.length,
                       availableGroups: _availableGroups,
@@ -377,16 +420,6 @@ class _RulesManagerPageState extends State<RulesManagerPage> {
                         },
                       ),
                     ),
-                    RuleSearchBar(
-                      controller: _searchController,
-                      query: _searchQuery,
-                      onChanged: (v) => setState(() => _searchQuery = v),
-                      onClear: () {
-                        _searchController.clear();
-                        setState(() => _searchQuery = '');
-                      },
-                    ),
-                    const Divider(height: 1, thickness: 0.5),
                     Expanded(
                       child: filtered.isEmpty
                           ? RuleEmptyGroupView(
@@ -398,62 +431,33 @@ class _RulesManagerPageState extends State<RulesManagerPage> {
                                 setState(() => _searchQuery = '');
                               },
                             )
-                          : Center(
-                              child: ConstrainedBox(
-                                constraints: const BoxConstraints(maxWidth: 920),
-                                child: ListView.separated(
-                                  itemCount: filtered.length,
-                                  padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 14),
-                                  separatorBuilder: (_, __) => const SizedBox(height: 10),
-                                  itemBuilder: (_, index) {
-                                    final rule = filtered[index];
-                                    return RuleManagerCard(
-                                      rule: rule,
-                                      isActive: rule.id == _activeRuleId,
-                                      isCopying: _copyingRuleId == rule.id,
-                                      isBatchMode: _isBatchMode,
-                                      isSelected: _selectedRuleIds.contains(rule.id),
-                                      onSelect: _isBatchMode
-                                          ? () => _toggleRuleSelection(rule.id, null)
-                                          : () => _selectAndApplyRule(rule),
-                                      onLongPress: () {
-                                        if (!_isBatchMode) {
-                                          setState(() {
-                                            _isBatchMode = true;
-                                            _selectedRuleIds.add(rule.id);
-                                          });
-                                        }
-                                      },
-                                      onSelectionChanged: (val) => _toggleRuleSelection(rule.id, val),
-                                      onChangeGroup: () => RuleGroupDialogs.showChangeGroupSheet(
-                                        context: context,
-                                        rule: rule,
-                                        availableGroups: _availableGroups,
-                                        onReloadRules: _loadRules,
-                                        onSelectGroup: (g) {
-                                          if (mounted) setState(() => _selectedGroup = g);
-                                        },
-                                      ),
-                                      onCopyShortCommand: () => RuleSingleShareSheet.show(
-                                        context: context,
-                                        rule: rule,
-                                        onCopyCloudShortCommand: () => _copyRuleShortCommand(rule),
-                                      ),
-                                      onEdit: () => _openRuleEditor(rule),
-                                      onDelete: () => RuleImportDialog.confirmAndDeleteRule(
-                                        context: context,
-                                        rule: rule,
-                                        onReloadRules: _loadRules,
-                                        onRemovedRuleId: (id) {
-                                          if (_selectedRuleIds.contains(id)) {
-                                            setState(() => _selectedRuleIds.remove(id));
-                                          }
-                                        },
-                                      ),
-                                    );
-                                  },
-                                ),
-                              ),
+                          : LayoutBuilder(
+                              builder: (ctx, constraints) {
+                                final useTwoColumns = constraints.maxWidth >= 760;
+                                return Center(
+                                  child: ConstrainedBox(
+                                    constraints: const BoxConstraints(maxWidth: 1080),
+                                    child: useTwoColumns
+                                        ? GridView.builder(
+                                            padding: const EdgeInsets.fromLTRB(16, 8, 16, 20),
+                                            gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                                              crossAxisCount: 2,
+                                              mainAxisSpacing: 12,
+                                              crossAxisSpacing: 12,
+                                              mainAxisExtent: 82,
+                                            ),
+                                            itemCount: filtered.length,
+                                            itemBuilder: (_, index) => _buildRuleCard(filtered[index]),
+                                          )
+                                        : ListView.separated(
+                                            itemCount: filtered.length,
+                                            padding: const EdgeInsets.fromLTRB(14, 8, 14, 20),
+                                            separatorBuilder: (_, __) => const SizedBox(height: 10),
+                                            itemBuilder: (_, index) => _buildRuleCard(filtered[index]),
+                                          ),
+                                  ),
+                                );
+                              },
                             ),
                     ),
                   ],

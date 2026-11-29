@@ -230,7 +230,7 @@ class PlayerTrackController {
   }) async {
     try {
       final choices = await resolveHikerVideoSource(
-        HikerPlaybackEntry(label: track.label, url: track.url, headers: track.headers),
+        HikerPlaybackEntry(label: track.label, url: track.url, headers: track.headers, audioUrl: track.audioUrl),
         ruleTitle: ruleTitle, detailUrl: detailUrl, pageParams: pageParams,
         position: currentEpIndex, cancelled: cancelled ?? request.future,
       );
@@ -244,7 +244,8 @@ class PlayerTrackController {
         }
         return M3u8Track(
           label: source.label, url: source.url, bandwidth: track.bandwidth,
-          resolution: track.resolution, isDefault: track.isDefault, headers: headers,
+          resolution: track.resolution, isDefault: track.isDefault,
+          headers: headers, audioUrl: source.audioUrl ?? track.audioUrl,
         );
       }).toList();
     } catch (error) {

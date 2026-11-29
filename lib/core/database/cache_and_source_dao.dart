@@ -78,7 +78,7 @@ class CacheAndSourceDao {
   Future<Map<String, dynamic>?> getRuleCache(
     String cacheKey, {
     String? expectedFingerprint,
-    Duration maxAge = const Duration(hours: 4),
+    Duration maxAge = const Duration(minutes: 30),
   }) async {
     final db = await _getDb();
     final res = await db.query(

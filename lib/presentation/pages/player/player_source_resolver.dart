@@ -8,6 +8,7 @@ import '../../../core/network/http_client.dart';
 import '../../../core/player/hiker_media_action.dart';
 import '../../../core/player/m3u8_quality_service.dart';
 import '../../../core/player/player_config.dart';
+import '../../../core/player/player_recovery_coordinator.dart';
 import '../../../core/player/video_fast_loader_service.dart';
 import '../../../core/player/multi_line_racing_engine.dart';
 import '../../../core/router/hiker_action_parser.dart';
@@ -84,7 +85,7 @@ class PlayerSourceResolver {
   Future<List<M3u8Track>> resolveTrack(M3u8Track track, Completer<void> request) async {
     try {
       final choices = await resolveHikerVideoSource(
-        HikerPlaybackEntry(label: track.label, url: track.url, headers: track.headers),
+        HikerPlaybackEntry(label: track.label, url: track.url, headers: track.headers, audioUrl: track.audioUrl),
         ruleTitle: ruleTitle,
         detailUrl: detailUrl,
         position: currentEpIndexProvider(),
@@ -103,6 +104,7 @@ class PlayerSourceResolver {
           resolution: track.resolution,
           isDefault: track.isDefault,
           headers: headers,
+          audioUrl: source.audioUrl ?? track.audioUrl,
         );
       }).toList();
     } catch (error) {
@@ -184,10 +186,18 @@ class PlayerSourceResolver {
     }
 
     final headers = currentHeadersProvider();
+    final activeTracks = m3u8TracksProvider();
+    final currentAudioUrl = activeTracks.isNotEmpty ? activeTracks.first.audioUrl : null;
+    final preparedAudio = await PlayerRecoveryCoordinator.prepareExternalAudioTarget(
+      currentAudioUrl,
+      headers: headers,
+      ruleTitle: ruleTitle,
+    );
     await configurePlayerDirectAndUa(
       player,
       userAgent: headers['User-Agent'] ?? headers['user-agent'],
     );
+    await configurePlayerExternalAudio(player, audioUrl: preparedAudio);
     if (!isCurrentEpisode(request)) return;
     setResolvingSource(false);
 
@@ -239,10 +249,16 @@ class PlayerSourceResolver {
       }
     });
 
+    final preparedAudio = await PlayerRecoveryCoordinator.prepareExternalAudioTarget(
+      resolved.audioUrl,
+      headers: resolved.headers,
+      ruleTitle: ruleTitle,
+    );
     await configurePlayerDirectAndUa(
       player,
       userAgent: resolved.headers['User-Agent'] ?? resolved.headers['user-agent'],
     );
+    await configurePlayerExternalAudio(player, audioUrl: preparedAudio);
     if (!isCurrentEpisode(request)) return false;
     setResolvingSource(false);
 
@@ -279,6 +295,7 @@ class PlayerSourceResolver {
           bandwidth: 0,
           isDefault: true,
           headers: winner.headers,
+          audioUrl: winner.audioUrl,
         );
         setCurrentTrack(winnerTrack);
         setCurrentHeaders(winner.headers);
@@ -295,6 +312,7 @@ class PlayerSourceResolver {
         bandwidth: 0,
         isDefault: index == 0,
         headers: source.headers,
+        audioUrl: source.audioUrl,
       );
     });
 

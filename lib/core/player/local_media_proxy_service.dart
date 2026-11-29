@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/foundation.dart';
+import '../router/parser/hiker_action_models.dart';
 import '../toolkits/netdisk_account_store.dart';
 import 'hiker_web_proxy_service.dart';
 import 'local_download_live_handler.dart';
@@ -270,7 +271,12 @@ class LocalMediaProxyService {
       Future<HttpClientResponse> openUpstream({required bool direct}) async {
         final client = _getUpstreamClient(direct: direct);
         final remoteReq = await client.getUrl(targetUri);
-        requestHeaders.forEach((k, v) => remoteReq.headers.set(k, v));
+        requestHeaders.forEach((k, v) {
+          final safeVal = sanitizeHikerHeaderValue(v);
+          if (safeVal.isNotEmpty && isSafeHttpHeaderValue(safeVal)) {
+            try { remoteReq.headers.set(k, safeVal); } catch (_) {}
+          }
+        });
         if (!requestHeaders.keys.any((k) => k.toLowerCase() == 'user-agent')) {
           remoteReq.headers.set(
             HttpHeaders.userAgentHeader,

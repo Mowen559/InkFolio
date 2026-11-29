@@ -141,5 +141,36 @@ void main() {
       expect(shareCount, 1);
       expect(deleteCount, 1);
     });
+
+    testWidgets('手机窄屏(390x844)顶部精简为「管理」+3按钮且卡片操作收口至底部菜单无溢出', (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+      });
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.lightTheme,
+          home: RulesManagerPage(initialRules: sampleRules),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('管理'), findsOneWidget);
+      expect(find.text('小程序与规则管理'), findsNothing);
+      expect(find.byTooltip('规则仓库'), findsOneWidget);
+      expect(find.byTooltip('导入规则口令'), findsOneWidget);
+      expect(find.byTooltip('更多管理与工具'), findsOneWidget);
+
+      // 手机窄屏下每张卡片仅展示单个「更多操作」按钮，点击后弹出完整操作表
+      expect(find.byTooltip('更多操作'), findsNWidgets(3));
+      expect(find.byTooltip('删除规则'), findsNothing);
+      await tester.tap(find.byTooltip('更多操作').first);
+      await tester.pumpAndSettle();
+      expect(find.text('编辑规则'), findsOneWidget);
+      expect(find.text('删除规则'), findsOneWidget);
+    });
   });
 }

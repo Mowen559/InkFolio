@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import '../../core/agent/agent_context_registry.dart';
 import '../../core/agent/agent_fuzzy_matcher.dart';
 import '../../core/browser/hiker_browser_service.dart';
+import '../../core/cache/rule_page_cache_lifecycle.dart';
 import '../../core/config/app_settings.dart';
 import '../../core/database/app_database.dart';
 import '../../core/device/device_profile.dart';

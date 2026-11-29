@@ -14,6 +14,7 @@ class MultiLineRaceWinner {
   final String playUrl;
   final String lineName;
   final Map<String, String> headers;
+  final String? audioUrl;
   final List<M3u8Track> candidateTracks;
   final bool isMultiLine;
   final Set<String> failedUrls;
@@ -22,6 +23,7 @@ class MultiLineRaceWinner {
     required this.playUrl,
     required this.lineName,
     this.headers = const {},
+    this.audioUrl,
     this.candidateTracks = const [],
     this.isMultiLine = false,
     this.failedUrls = const {},
@@ -60,12 +62,10 @@ class MultiLineRacingEngine {
 
   static bool hasSensitiveAuthToken(String url) {
     final lower = url.toLowerCase();
-    return lower.contains('auth_key=') ||
-        lower.contains('token=') ||
-        lower.contains('sign=') ||
-        lower.contains('wssecret=') ||
-        lower.contains('expires=') ||
-        lower.contains('key=');
+    return lower.contains('auth_key=') || lower.contains('token=') ||
+        lower.contains('sign=') || lower.contains('upsig=') ||
+        lower.contains('deadline=') || lower.contains('wssecret=') ||
+        lower.contains('expires=') || lower.contains('key=');
   }
 
   static bool isDirectNonHttpStreamScheme(String url) {
@@ -129,18 +129,8 @@ class MultiLineRacingEngine {
     if (entries.length == 1) {
       final single = entries.first;
       return MultiLineRaceWinner(
-        playUrl: single.url,
-        lineName: single.label,
-        headers: single.headers,
-        candidateTracks: [
-          M3u8Track(
-            label: single.label,
-            url: single.url,
-            bandwidth: 0,
-            isDefault: true,
-            headers: single.headers,
-          ),
-        ],
+        playUrl: single.url, lineName: single.label, headers: single.headers, audioUrl: single.audioUrl,
+        candidateTracks: [M3u8Track(label: single.label, url: single.url, bandwidth: 0, isDefault: true, headers: single.headers, audioUrl: single.audioUrl)],
         isMultiLine: false,
       );
     }
@@ -153,23 +143,16 @@ class MultiLineRacingEngine {
         return sb != sa ? sb.compareTo(sa) : a.compareTo(b);
       });
     final racingTargets = scoredIndices.take(maxConcurrentLines).map((i) => entries[i]).toList();
+    final hasSeparateAudio = racingTargets.any((e) => e.audioUrl != null && e.audioUrl!.isNotEmpty);
     if (entries.every((e) => !needsHikerVideoResolution(e.url)) &&
-        racingTargets.any((e) => hasSensitiveAuthToken(e.url))) {
+        (hasSeparateAudio || racingTargets.any((e) => hasSensitiveAuthToken(e.url)))) {
       final winner = racingTargets.first;
       final clean = HikerActionParser.extractUrlAndHeaders(winner.url, initialHeaders: winner.headers);
       return MultiLineRaceWinner(
-        playUrl: clean.url,
-        lineName: winner.label,
-        headers: clean.headers,
+        playUrl: clean.url, lineName: winner.label, headers: clean.headers, audioUrl: winner.audioUrl,
         candidateTracks: scoredIndices.map((idx) {
           final e = entries[idx];
-          return M3u8Track(
-            label: e.label,
-            url: e.url,
-            bandwidth: 0,
-            isDefault: idx == scoredIndices.first,
-            headers: e.headers,
-          );
+          return M3u8Track(label: e.label, url: e.url, bandwidth: 0, isDefault: idx == scoredIndices.first, headers: e.headers, audioUrl: e.audioUrl);
         }).toList(),
         isMultiLine: true,
       );
@@ -180,7 +163,7 @@ class MultiLineRacingEngine {
     final List<Timer> staggerTimers = [];
     final allTracks = scoredIndices.map((idx) {
       final e = entries[idx];
-      return M3u8Track(label: e.label, url: e.url, bandwidth: 0, isDefault: false, headers: e.headers);
+      return M3u8Track(label: e.label, url: e.url, bandwidth: 0, isDefault: false, headers: e.headers, audioUrl: e.audioUrl);
     }).toList();
 
     late final RaceQualityArbiter<({int index, HikerPlaybackEntry entry, String url, Map<String, String> headers})> arbiter;
@@ -239,12 +222,8 @@ class MultiLineRacingEngine {
       final first = racingTargets.first;
       final clean = HikerActionParser.extractUrlAndHeaders(first.url, initialHeaders: first.headers);
       return MultiLineRaceWinner(
-        playUrl: clean.url,
-        lineName: first.label,
-        headers: clean.headers,
-        candidateTracks: allTracks,
-        isMultiLine: true,
-        failedUrls: Set<String>.unmodifiable(failedRawUrls),
+        playUrl: clean.url, lineName: first.label, headers: clean.headers, audioUrl: first.audioUrl,
+        candidateTracks: allTracks, isMultiLine: true,
       );
     }
 
@@ -259,10 +238,8 @@ class MultiLineRacingEngine {
           if (isWin) {
             tracks.add(M3u8Track(
               label: M3u8QualityService.resolveDisplayBadgeLabel(trackLabel: t.label, trackUrl: picked.url),
-              url: picked.url,
-              bandwidth: t.bandwidth,
-              isDefault: true,
-              headers: picked.headers,
+              url: picked.url, bandwidth: t.bandwidth, isDefault: true,
+              headers: picked.headers, audioUrl: picked.entry.audioUrl ?? t.audioUrl,
             ));
             continue;
           }
@@ -271,30 +248,21 @@ class MultiLineRacingEngine {
           if (snap != null) {
             tracks.add(M3u8Track(
               label: M3u8QualityService.resolveDisplayBadgeLabel(trackLabel: snap.label, trackUrl: snap.url),
-              url: snap.url,
-              bandwidth: t.bandwidth,
-              isDefault: false,
-              headers: snap.headers,
+              url: snap.url, bandwidth: t.bandwidth, isDefault: false,
+              headers: snap.headers, audioUrl: t.audioUrl,
             ));
           } else {
             tracks.add(t);
           }
         }
         tracks.sort((a, b) => RacingQualityPolicy.scoreCandidateQuality(
-              label: b.label,
-              url: b.url,
-              bandwidth: b.bandwidth,
+              label: b.label, url: b.url, bandwidth: b.bandwidth,
             ).compareTo(RacingQualityPolicy.scoreCandidateQuality(
-              label: a.label,
-              url: a.url,
-              bandwidth: a.bandwidth,
+              label: a.label, url: a.url, bandwidth: a.bandwidth,
             )));
         completer.complete(MultiLineRaceWinner(
-          playUrl: picked.url,
-          lineName: picked.entry.label,
-          headers: picked.headers,
-          candidateTracks: tracks,
-          isMultiLine: true,
+          playUrl: picked.url, lineName: picked.entry.label, headers: picked.headers,
+          audioUrl: picked.entry.audioUrl, candidateTracks: tracks, isMultiLine: true,
           failedUrls: Set<String>.unmodifiable(failedRawUrls),
         ));
         cleanupPending();

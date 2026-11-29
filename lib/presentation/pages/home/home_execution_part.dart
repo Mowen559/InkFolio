@@ -27,15 +27,8 @@ extension _HomeExecutionPart on _HomePageState {
     return null;
   }
 
-  bool _isTransientCacheItems(List<RuleItem> items) {
-    return items.any((it) =>
-        it.title.contains('秒后继续') ||
-        it.url == 'toast://请认真阅读以上内容' ||
-        it.title.contains('规则执行异常') ||
-        it.title == '暂无内容' ||
-        it.title.contains('Python 爬虫执行失败') ||
-        it.title.contains('运行异常'));
-  }
+  bool _isTransientCacheItems(List<RuleItem> items) =>
+      RulePageCacheLifecycle.isTransientSnapshot(items);
 
   List<RuleItem>? _decodeCachedItems(Map<String, dynamic>? record) {
     final raw = record?['items_json'];

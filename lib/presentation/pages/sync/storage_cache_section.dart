@@ -1,0 +1,259 @@
+import 'package:flutter/material.dart';
+import '../../../core/device/device_profile.dart';
+import '../../../core/util/cache_manager_service.dart';
+import '../../components/tv_focusable_card.dart';
+
+/// 设置页「存储与缓存管理」统一分组卡片
+///
+/// 采用现代分组容器 + 细线分隔 + 右侧轻量数值/后缀标签，彻底消除旧版
+/// 四张松散白卡、刺眼带框大胶囊挤压标题截断与副标题溢出 `...` 的视觉问题。
+class StorageCacheSection extends StatelessWidget {
+  final CacheReport? cacheReport;
+  final bool isScanningCache;
+  final bool isClearingCache;
+  final VoidCallback onImportBackup;
+  final VoidCallback onExportBackup;
+  final VoidCallback onManageCache;
+  final VoidCallback onOpenDownloads;
+
+  const StorageCacheSection({
+    super.key,
+    required this.cacheReport,
+    required this.isScanningCache,
+    required this.isClearingCache,
+    required this.onImportBackup,
+    required this.onExportBackup,
+    required this.onManageCache,
+    required this.onOpenDownloads,
+  });
+
+  String _buildCacheSummary() {
+    if (isClearingCache) return '正在安全清理临时缓存...';
+    if (isScanningCache) return '正在计算图片、规则快照与沙箱占用...';
+    final r = cacheReport;
+    if (r == null) return '图片、规则快照、弹幕与沙箱临时占用';
+    final parts = <String>[
+      '图片 ${r.formattedImageCache}',
+      if (r.ruleCacheEntries > 0) '快照 ${r.ruleCacheEntries} 条',
+      if (r.danmakuCacheBytes > 0) '弹幕 ${r.formattedDanmakuCache}',
+      if (r.sandboxCacheBytes > 0) '沙箱 ${r.formattedSandboxCache}',
+    ];
+    if (parts.length == 1) {
+      parts.add('沙箱 ${r.formattedSandboxCache}');
+    }
+    return parts.join(' · ');
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final cs = theme.colorScheme;
+    final isDark = theme.brightness == Brightness.dark;
+    final isTv = DeviceProfile.isTv(context);
+
+    final report = cacheReport;
+    final cacheTrailing = isClearingCache
+        ? '清理中'
+        : (isScanningCache ? '扫描中' : (report?.formattedTotal ?? '0 B'));
+    final hasCacheData = report != null && report.totalBytes > 0;
+    final downloadTrailing = report == null || report.downloadTotalCount == 0
+        ? '全部品类'
+        : '${report.downloadTotalCount} 项 · ${report.formattedDownloadTotal}';
+
+    final items = <_StorageRowSpec>[
+      _StorageRowSpec(
+        icon: Icons.folder_zip_outlined,
+        tint: Colors.green.shade700,
+        title: '备份与规则包导入',
+        subtitle: '支持 .dcbackup 及海阔 .hkzip / .zip / .db 离线迁移',
+        trailingText: '导入',
+        onTap: onImportBackup,
+      ),
+      _StorageRowSpec(
+        icon: Icons.archive_outlined,
+        tint: Colors.teal.shade700,
+        title: '全量备份导出',
+        subtitle: '将规则、历史、收藏与沙箱打包为 .dcbackup 无损互导',
+        trailingText: '.dcbackup',
+        onTap: onExportBackup,
+      ),
+      _StorageRowSpec(
+        icon: Icons.cleaning_services_rounded,
+        tint: Colors.amber.shade800,
+        title: '存储占用与清理',
+        subtitle: _buildCacheSummary(),
+        trailingText: cacheTrailing,
+        emphasizeTrailing: hasCacheData,
+        onTap: isClearingCache ? null : onManageCache,
+      ),
+      _StorageRowSpec(
+        icon: Icons.folder_special_rounded,
+        tint: cs.primary,
+        title: '离线下载与媒体库',
+        subtitle: '集中管理、边下边播与清理已下载的音视频与图文',
+        trailingText: downloadTrailing,
+        onTap: onOpenDownloads,
+      ),
+    ];
+
+    return Container(
+      decoration: BoxDecoration(
+        color: isDark ? cs.surfaceContainerLow : cs.surfaceContainerLowest,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(
+          color: cs.outlineVariant.withOpacity(isDark ? 0.28 : 0.45),
+          width: 0.9,
+        ),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        children: [
+          for (int i = 0; i < items.length; i++) ...[
+            _StorageActionRow(spec: items[i], isTv: isTv, isDark: isDark),
+            if (i < items.length - 1)
+              Divider(
+                height: 1,
+                thickness: 0.6,
+                indent: isTv ? 72 : 64,
+                endIndent: 16,
+                color: cs.outlineVariant.withOpacity(isDark ? 0.22 : 0.35),
+              ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _StorageRowSpec {
+  final IconData icon;
+  final Color tint;
+  final String title;
+  final String subtitle;
+  final String trailingText;
+  final bool emphasizeTrailing;
+  final VoidCallback? onTap;
+
+  const _StorageRowSpec({
+    required this.icon,
+    required this.tint,
+    required this.title,
+    required this.subtitle,
+    required this.trailingText,
+    this.emphasizeTrailing = false,
+    required this.onTap,
+  });
+}
+
+class _StorageActionRow extends StatelessWidget {
+  final _StorageRowSpec spec;
+  final bool isTv;
+  final bool isDark;
+
+  const _StorageActionRow({
+    required this.spec,
+    required this.isTv,
+    required this.isDark,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final cs = theme.colorScheme;
+
+    return TvFocusable(
+      borderRadius: BorderRadius.circular(12),
+      scaleMultiplier: isTv ? 1.015 : 1.0,
+      showFocusShadow: false,
+      onTap: spec.onTap,
+      builder: (context, isFocused) {
+        return Container(
+          padding: EdgeInsets.symmetric(
+            horizontal: isTv ? 18 : 14,
+            vertical: isTv ? 14 : 12,
+          ),
+          decoration: BoxDecoration(
+            color: isFocused
+                ? (isDark ? cs.primary.withAlpha(45) : cs.primaryContainer.withAlpha(120))
+                : Colors.transparent,
+            border: isFocused
+                ? Border.all(color: cs.primary, width: isTv ? 2.5 : 1.5)
+                : null,
+            borderRadius: BorderRadius.circular(12),
+          ),
+          child: Row(
+            children: [
+              Container(
+                width: isTv ? 44 : 40,
+                height: isTv ? 44 : 40,
+                decoration: BoxDecoration(
+                  color: spec.tint.withOpacity(isFocused ? 0.2 : 0.11),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Icon(spec.icon, color: spec.tint, size: isTv ? 23 : 20),
+              ),
+              SizedBox(width: isTv ? 14 : 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      spec.title,
+                      style: TextStyle(
+                        fontSize: isTv ? 16 : 14.5,
+                        fontWeight: FontWeight.w600,
+                        color: isFocused ? (isDark ? Colors.white : cs.primary) : cs.onSurface,
+                      ),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    const SizedBox(height: 3),
+                    Text(
+                      spec.subtitle,
+                      style: TextStyle(
+                        fontSize: isTv ? 12.5 : 12,
+                        height: 1.32,
+                        color: cs.onSurface.withOpacity(isFocused ? 0.78 : 0.58),
+                      ),
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 10),
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 104),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                  decoration: BoxDecoration(
+                    color: spec.emphasizeTrailing
+                        ? spec.tint.withOpacity(0.13)
+                        : cs.surfaceContainerHighest.withOpacity(0.65),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Text(
+                    spec.trailingText,
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: spec.emphasizeTrailing ? FontWeight.w700 : FontWeight.w600,
+                      color: spec.emphasizeTrailing ? spec.tint : cs.onSurface.withOpacity(0.68),
+                    ),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 4),
+              Icon(
+                Icons.chevron_right_rounded,
+                size: isTv ? 22 : 19,
+                color: isFocused ? cs.primary : cs.onSurface.withOpacity(0.38),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+}

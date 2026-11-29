@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'package:flutter/material.dart';
+import '../../../core/cache/rule_page_cache_lifecycle.dart';
 import '../../../core/database/app_database.dart';
 import '../../../core/engine/hiker_isolate_runner.dart';
 import '../../../core/engine/hiker_ui_actions.dart';
@@ -327,22 +328,7 @@ class HomeRuleStateManager {
       try {
         final rawList = jsonDecode(cachedRecord['items_json'] as String) as List;
         final cachedItems = rawList.map((e) => RuleItem.fromJson(Map<String, dynamic>.from(e))).toList();
-        final hasTransient = cachedItems.any((it) =>
-            it.title.contains('秒后继续') ||
-            it.url == 'toast://请认真阅读以上内容' ||
-            it.title.contains('规则执行异常') ||
-            it.title == '暂无内容' ||
-            it.title.contains('Python 爬虫执行失败') ||
-            it.title.contains('运行异常'));
-        final duplicateInputs = cachedItems.where((it) => it.colType == ArticleColType.input).length > 1;
-        // 隔离搜索态缓存：若快照包含动态搜索中状态、搜索分页或搜索结果特征，禁止直出为首页
-        final isSearchSnapshot = cachedItems.any((it) =>
-            (it.title.contains('加载第') && it.title.contains('页中，进度：')) ||
-            (it.url ?? '').contains('ypj-page') ||
-            it.title.contains('搜索历史') ||
-            it.title.contains('条相关影片') ||
-            it.title.contains('相关结果'));
-        if (hasTransient || duplicateInputs || isSearchSnapshot) {
+        if (RulePageCacheLifecycle.isTransientSnapshot(cachedItems)) {
           await AppDatabase.instance.clearRuleCache(cacheKey);
         } else if (cachedItems.isNotEmpty) {
           setState(() {
@@ -406,14 +392,7 @@ class HomeRuleStateManager {
 
   void _saveValidCache(HikerRule targetRule, String cacheKey, List<RuleItem> items) async {
     final currentSnapshot = pageStack.isNotEmpty ? pageStack.first.items : items;
-    final isTransient = currentSnapshot.any((it) =>
-        it.title.contains('秒后继续') ||
-        it.url == 'toast://请认真阅读以上内容' ||
-        it.title == '暂无内容' ||
-        it.title.contains('规则执行异常') ||
-        it.title.contains('Python 爬虫执行失败') ||
-        it.title.contains('运行异常'));
-    if (currentSnapshot.isNotEmpty && !isTransient) {
+    if (currentSnapshot.isNotEmpty && !RulePageCacheLifecycle.isTransientSnapshot(currentSnapshot)) {
       final itemsJson = jsonEncode(currentSnapshot.map((e) => e.toJson()).toList());
       try {
         await AppDatabase.instance.saveRuleCache(

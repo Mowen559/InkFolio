@@ -149,8 +149,13 @@ void main() {
       ));
       await tester.pumpAndSettle();
 
-      expect(find.byTooltip('新建规则'), findsOneWidget);
+      expect(find.text('管理'), findsOneWidget);
       expect(find.byTooltip('编辑规则'), findsOneWidget);
+      await tester.tap(find.byTooltip('更多管理与工具'));
+      await tester.pumpAndSettle();
+      expect(find.text('新建规则'), findsOneWidget);
+      await tester.tap(find.byTooltip('关闭'));
+      await tester.pumpAndSettle();
 
       // 验证 open_rule_editor MCP 动作总线路由跳转
       final navKey = GlobalKey<NavigatorState>();
@@ -224,8 +229,10 @@ void main() {
       await tester.tap(find.text('知道了'));
       await tester.pumpAndSettle();
 
-      // 验证 Web IDE 地址弹窗也可直接弹出
-      await tester.tap(find.byTooltip('网页规则编辑器 (Web IDE)'));
+      // 验证 Web IDE 地址弹窗可通过「更多管理与工具」菜单弹出
+      await tester.tap(find.byTooltip('更多管理与工具'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('网页规则编辑器 (Web IDE)'));
       await tester.pumpAndSettle();
       expect(find.text('海阔网页版规则编辑器 (Web IDE)'), findsOneWidget);
       await tester.tap(find.text('关闭'));

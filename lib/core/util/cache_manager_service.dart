@@ -48,6 +48,23 @@ class CacheManagerService {
   CacheManagerService._();
   static final CacheManagerService instance = CacheManagerService._();
 
+  static bool get _isDesktop =>
+      Platform.isWindows || Platform.isMacOS || Platform.isLinux;
+
+  /// 桌面端系统 %TEMP% 为全局共享目录，仅统计与清理本应用专属前缀文件/目录，防止误算或误删其他软件临时文件
+  static bool isAppOwnedTempEntry(String baseName) {
+    if (!_isDesktop) return true;
+    final lower = baseName.toLowerCase();
+    return lower.startsWith('deepcloud_') ||
+        lower.startsWith('hiker_') ||
+        lower.startsWith('webdav_') ||
+        lower.startsWith('dcbackup') ||
+        lower.startsWith('hkzip') ||
+        lower.startsWith('dclive_') ||
+        lower.endsWith('.dcbackup') ||
+        lower.endsWith('.hkzip');
+  }
+
   /// 异步统计全端各类可挥发缓存及按品类划分的离线下载占用
   Future<CacheReport> getCacheReport() async {
     int imageBytes = 0;
@@ -72,6 +89,7 @@ class CacheManagerService {
               (base == HikerImageCacheManager.key || base == DanmakuLocalCache.dirName)) {
             continue;
           }
+          if (!isAppOwnedTempEntry(base)) continue;
           if (entity is File) {
             tempBytes += await entity.length().catchError((_) => 0);
           } else if (entity is Directory) {
@@ -163,6 +181,7 @@ class CacheManagerService {
               (base == HikerImageCacheManager.key || base == DanmakuLocalCache.dirName)) {
             continue;
           }
+          if (!isAppOwnedTempEntry(base)) continue;
           try {
             await entity.delete(recursive: true);
           } catch (_) {}

@@ -103,7 +103,7 @@ class PlaybackPayloadParser {
       final out = <String, String>{};
       value.forEach((k, v) {
         final key = k?.toString().trim() ?? '';
-        final val = v?.toString().trim() ?? '';
+        final val = sanitizeHikerHeaderValue(v?.toString() ?? '');
         if (key.isNotEmpty && val.isNotEmpty) out[key] = val;
       });
       return out;
@@ -134,6 +134,7 @@ class PlaybackPayloadParser {
               url: e.url,
               headers: {...outerHeaders, ...e.headers},
               rawUrl: e.rawUrl,
+              audioUrl: e.audioUrl,
               lyric: e.lyric,
               subtitles: e.subtitles,
             ))
@@ -236,6 +237,15 @@ class PlaybackPayloadParser {
     if (rawUrlValue == null) return const [];
 
     final names = record['names'] is List ? (record['names'] as List) : const [];
+    final rawAudioVal = record['audioUrls'] ?? record['audio_urls'] ?? record['audioUrl'] ?? record['audio_url'];
+    final audioList = rawAudioVal is List
+        ? rawAudioVal.map((e) => e?.toString().trim() ?? '').toList()
+        : (rawAudioVal is String && rawAudioVal.trim().isNotEmpty ? [rawAudioVal.trim()] : const <String>[]);
+    String? audioAt(int idx) {
+      if (audioList.isEmpty) return null;
+      final candidate = idx < audioList.length ? audioList[idx] : audioList.last;
+      return candidate.isNotEmpty ? candidate : null;
+    }
     dynamic rawHeaders = record['headers'];
     if (rawHeaders is String) {
       try {
@@ -245,11 +255,12 @@ class PlaybackPayloadParser {
     final headerList = rawHeaders is List ? rawHeaders : null;
     dynamic headerAt(int index) => headerList == null
         ? rawHeaders
-        : (index < headerList.length ? headerList[index] : null);
+        : (index < headerList.length ? headerList[index] : (headerList.isNotEmpty ? headerList.last : null));
 
     final urls = <String>[];
     final labels = <String>[];
     final entryHeaders = <Map<String, String>>[];
+    final entryAudios = <String?>[];
 
     final urlPrefix = RegExp(
         r'^(?:[a-zA-Z][a-zA-Z0-9+.-]*:|//|[\[{]|@?lazyRule=|@?lazy=|\()');
@@ -273,6 +284,7 @@ class PlaybackPayloadParser {
         urls.add(qUrl);
         labels.add(qTitle.isNotEmpty ? qTitle : fallbackTitle);
         entryHeaders.add(_asHeadersMap(hRaw));
+        entryAudios.add(audioAt(i ~/ 2));
       }
     } else if (rawUrlValue is List) {
       for (int i = 0; i < rawUrlValue.length; i++) {
@@ -294,6 +306,7 @@ class PlaybackPayloadParser {
               .toString()
               .trim();
           final hMap = _asHeadersMap(obj['headers'] ?? headerAt(i));
+          final itemAudio = (obj['audioUrl'] ?? obj['audio_url'] ?? obj['audio'])?.toString().trim();
           if (itemUrl.isNotEmpty) {
             urls.add(itemUrl);
             labels.add(itemTitle.isNotEmpty
@@ -302,6 +315,7 @@ class PlaybackPayloadParser {
                     ? names[i].toString().trim()
                     : '线路${i + 1}'));
             entryHeaders.add(hMap);
+            entryAudios.add((itemAudio != null && itemAudio.isNotEmpty) ? itemAudio : audioAt(i));
           }
         } else {
           final itemUrl = elem?.toString().trim() ?? '';
@@ -313,6 +327,7 @@ class PlaybackPayloadParser {
               ? rawName
               : (rawUrlValue.length > 1 ? '线路${i + 1}' : fallbackTitle));
           entryHeaders.add(_asHeadersMap(headerAt(i)));
+          entryAudios.add(audioAt(i));
         }
       }
     } else {
@@ -323,6 +338,7 @@ class PlaybackPayloadParser {
         urls.add(singleUrl);
         labels.add(rawName.isNotEmpty ? rawName : fallbackTitle);
         entryHeaders.add(_asHeadersMap(headerAt(0)));
+        entryAudios.add(audioAt(0));
       }
     }
 
@@ -343,6 +359,7 @@ class PlaybackPayloadParser {
               url: child.url,
               headers: {...entryHeaders[i], ...child.headers},
               rawUrl: child.rawUrl,
+              audioUrl: child.audioUrl ?? entryAudios[i],
               lyric: child.lyric ?? rootLyric,
               subtitles: child.subtitles.isNotEmpty ? child.subtitles : rootSubtitles,
             ));
@@ -364,6 +381,7 @@ class PlaybackPayloadParser {
         label: labels[i],
         headers: source.headers,
         rawUrl: raw,
+        audioUrl: entryAudios[i],
         lyric: source.lyric ?? rootLyric,
         subtitles: source.subtitles.isNotEmpty ? source.subtitles : rootSubtitles,
       ));
@@ -376,11 +394,14 @@ class PlaybackPayloadParser {
     String rawUrl, {
     Map<String, String>? initialHeaders,
   }) {
-    final headers = <String, String>{...?initialHeaders};
+    final headers = <String, String>{};
     void putHeader(String key, String value) {
+      final cleanVal = sanitizeHikerHeaderValue(value);
+      if (key.isEmpty || cleanVal.isEmpty) return;
       headers.removeWhere((name, _) => name.toLowerCase() == key.toLowerCase());
-      headers[key] = value;
+      headers[key] = cleanVal;
     }
+    initialHeaders?.forEach(putHeader);
 
     var cleanUrl = rawUrl
         .trim()

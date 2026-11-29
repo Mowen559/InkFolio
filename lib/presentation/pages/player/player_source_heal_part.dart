@@ -11,10 +11,14 @@ extension _PlayerSourceHealPart on _PlayerPageState {
       );
 
   Future<bool> _configureAndOpenMedia(
-    String mediaUrl, Map<String, String> headers, Duration? startOffset, Completer<void> request, {bool forceProxy = false}
+    String mediaUrl, Map<String, String> headers, Duration? startOffset, Completer<void> request,
+    {bool forceProxy = false, String? audioUrl}
   ) async {
     final prepared = await PlayerRecoveryCoordinator.prepareMediaTarget(
       mediaUrl, headers: headers, ruleTitle: widget.ruleTitle, forceProxy: forceProxy,
+    );
+    final preparedAudio = await PlayerRecoveryCoordinator.prepareExternalAudioTarget(
+      audioUrl ?? _currentTrack?.audioUrl, headers: headers, ruleTitle: widget.ruleTitle,
     );
     if (!_isCurrentEpisode(request)) return false;
     _resolvedPlayUrl = prepared.url;
@@ -24,6 +28,7 @@ extension _PlayerSourceHealPart on _PlayerPageState {
       userAgent: headers['User-Agent'] ?? headers['user-agent'] ?? prepared.headers['User-Agent'],
       playbackRate: _playbackRate,
     );
+    await configurePlayerExternalAudio(_player, audioUrl: preparedAudio);
     if (!_isCurrentEpisode(request)) return false;
 
     await _player.open(
@@ -222,7 +227,7 @@ extension _PlayerSourceHealPart on _PlayerPageState {
 
     final tracks = [
       for (int i = 0; i < entries.length; i++)
-        M3u8Track(label: entries[i].label, url: entries[i].rawUrl ?? entries[i].url, bandwidth: 0, isDefault: i == 0, headers: entries[i].headers),
+        M3u8Track(label: entries[i].label, url: entries[i].rawUrl ?? entries[i].url, bandwidth: 0, isDefault: i == 0, headers: entries[i].headers, audioUrl: entries[i].audioUrl),
     ];
     _failedTrackUrls..clear()..addAll(failedFromRace);
     _currentTrack = null;
@@ -334,9 +339,7 @@ extension _PlayerSourceHealPart on _PlayerPageState {
     ).catchError((_) => false).then((recovered) {
       if (!recovered && act == StallRecoveryAction.hardStallFailover && !_hasRenderedFirstFrame && mounted && _isCurrentEpisode(req)) {
         _mutateState(() {
-          _isBuffering = false;
-          _isInitialized = true;
-          _hasRenderedFirstFrame = true;
+          _isBuffering = false; _isInitialized = true; _hasRenderedFirstFrame = true;
           _playbackError ??= '起播超时，请切换线路或重试';
         });
       }
@@ -363,9 +366,7 @@ extension _PlayerSourceHealPart on _PlayerPageState {
         saved = await AppDatabase.instance.getPlaybackProgress(openTarget, detailUrl: widget.detailUrl, episodeTitle: currentEpTitle);
       }
       return saved;
-    } catch (_) {
-      return null;
-    }
+    } catch (_) { return null; }
   }
 
   void _setupResumeGuard(int? savedProgress) {
@@ -373,8 +374,7 @@ extension _PlayerSourceHealPart on _PlayerPageState {
     _isSeekingResume = _hasAppliedResume = false;
     final hasResume = savedProgress != null && savedProgress > 3;
     _pendingResumePosition = hasResume ? Duration(seconds: savedProgress) : null;
-    _initialResumeTarget = _pendingResumePosition;
-    _isResumePending = hasResume;
+    _initialResumeTarget = _pendingResumePosition; _isResumePending = hasResume;
   }
 
   String _danmakuEpisodeKeyFor(int epIndex, [String? s, String? e]) {
@@ -407,7 +407,9 @@ extension _PlayerSourceHealPart on _PlayerPageState {
     if (request == null || PlayerTrackQualityEnricher.isSameTrackUrl(track, _currentTrack)) return;
     _manualQualityLocked = true;
     unawaited(PlayerQualityMemory.instance.rememberUserSelectedQuality(track, ruleTitle: widget.ruleTitle, detailUrl: widget.detailUrl));
-    final badge = M3u8QualityService.resolveDisplayBadgeLabel(trackLabel: track.label, trackUrl: track.url);
+    final badge = M3u8QualityService.isGenericRouteLabel(track.label)
+        ? M3u8QualityService.resolveDisplayBadgeLabel(trackLabel: track.label, trackUrl: track.url)
+        : M3u8QualityService.sanitizeRouteLabel(track.label);
     _showOsd(text: '正在切换至: $badge...', icon: Icons.high_quality);
     final ok = await _openAlternateTrack(track, request);
     if (_isCurrentEpisode(request)) {
@@ -419,16 +421,15 @@ extension _PlayerSourceHealPart on _PlayerPageState {
     _mutateState(() { _resolvingSource = true; _isBuffering = true; _playbackError = null; });
     final resolvedList = await _resolveTrack(track, request);
     if (!_isCurrentEpisode(request)) return false;
-    final probeOk = resolvedList.isNotEmpty &&
-        (skipProbe || await MultiLineRacingEngine.instance.probePlayableStream(resolvedList.first.url, resolvedList.first.headers));
+    final firstResolved = resolvedList.isNotEmpty ? resolvedList.first : null;
+    final bypassProbe = skipProbe || (firstResolved != null && ((firstResolved.audioUrl?.isNotEmpty ?? false) || VideoFastLoaderService.hasSensitiveAuthToken(firstResolved.url)));
+    final probeOk = firstResolved != null &&
+        (bypassProbe || await MultiLineRacingEngine.instance.probePlayableStream(firstResolved.url, firstResolved.headers));
     if (!_isCurrentEpisode(request)) return false;
     if (!probeOk) {
       _failedTrackUrls.add(track.url);
       if (resolvedList.isNotEmpty) _failedTrackUrls.add(resolvedList.first.url);
-      _mutateState(() {
-        _resolvingSource = false; _isBuffering = false;
-        _m3u8Tracks = PlayerTrackQualityEnricher.pruneFailedTrack(_m3u8Tracks, track);
-      });
+      _mutateState(() { _resolvingSource = false; _isBuffering = false; _m3u8Tracks = PlayerTrackQualityEnricher.pruneFailedTrack(_m3u8Tracks, track); });
       return false;
     }
 
@@ -445,7 +446,7 @@ extension _PlayerSourceHealPart on _PlayerPageState {
       if (curPos > Duration.zero) { _pendingResumePosition = curPos; _isResumePending = true; _hasAppliedResume = false; }
     });
     _rememberCurrentEpisodeTracks();
-    final ok = await _configureAndOpenMedia(chosen.url, chosen.headers, curPos > Duration.zero ? curPos : null, request);
+    final ok = await _configureAndOpenMedia(chosen.url, chosen.headers, curPos > Duration.zero ? curPos : null, request, audioUrl: chosen.audioUrl);
     if (ok && mounted) _checkFirstFrameRendered();
     return ok;
   }

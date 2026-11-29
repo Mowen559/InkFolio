@@ -149,7 +149,13 @@ class PlayerRecoveryCoordinator {
       mediaUrl,
       initialHeaders: enriched,
     );
-    final out = Map<String, String>.from(extracted.headers);
+    final out = <String, String>{};
+    extracted.headers.forEach((k, v) {
+      final safeVal = sanitizeHikerHeaderValue(v);
+      if (k.trim().isNotEmpty && safeVal.isNotEmpty && isSafeHttpHeaderValue(safeVal)) {
+        out[k.trim()] = safeVal;
+      }
+    });
     if (!out.keys.any((k) => k.toLowerCase() == 'user-agent')) {
       out['User-Agent'] = AppHttpClient.platformDefaultUa;
     }
@@ -213,6 +219,37 @@ class PlayerRecoveryCoordinator {
       return (url: proxyUrl, headers: const <String, String>{}, proxied: true);
     } catch (_) {
       return (url: cleanUrl, headers: enrichedHeaders, proxied: false);
+    }
+  }
+
+  /// 为 DASH 音视频分离外挂音轨（如 B 站 audioUrls）补齐防盗链头并通过本地代理封装，确保 libmpv 外挂拉流不报 403
+  static Future<String?> prepareExternalAudioTarget(
+    String? rawAudioUrl, {
+    Map<String, String> headers = const {},
+    String? ruleTitle,
+  }) async {
+    final trimmed = rawAudioUrl?.trim() ?? '';
+    if (trimmed.isEmpty) return null;
+    final extracted = HikerActionParser.extractUrlAndHeaders(
+      trimmed,
+      initialHeaders: headers,
+    );
+    final cleanUrl = extracted.url.trim();
+    if (cleanUrl.isEmpty) return null;
+    final alreadyProxied = isLoopbackProxyUrl(cleanUrl) && cleanUrl.contains('/proxy?');
+    if (!isHttpUrl(cleanUrl) || alreadyProxied) return cleanUrl;
+    final enriched = enrichPlaybackHeaders(
+      cleanUrl,
+      extracted.headers,
+      ruleTitle: ruleTitle,
+    );
+    try {
+      return await LocalMediaProxyService.instance.buildProxyUrl(
+        cleanUrl,
+        extraHeaders: enriched,
+      );
+    } catch (_) {
+      return cleanUrl;
     }
   }
 }

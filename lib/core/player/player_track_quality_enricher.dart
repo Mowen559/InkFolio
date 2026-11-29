@@ -51,12 +51,13 @@ class PlayerTrackQualityEnricher {
       final cleanName = M3u8QualityService.sanitizeRouteLabel(t.label);
       if (q != null) {
         if ((counts[q] ?? 0) <= 1) return q;
-        final suffix = (cleanName.isNotEmpty &&
-                !M3u8QualityService.isGenericRouteLabel(cleanName) &&
-                !cleanName.toUpperCase().contains(q.toUpperCase()))
-            ? cleanName
-            : '源${i + 1}';
-        return '$q · $suffix';
+        if (cleanName.isNotEmpty &&
+            !M3u8QualityService.isGenericRouteLabel(cleanName) &&
+            cleanName.toUpperCase() != q.toUpperCase()) {
+          if (cleanName.toUpperCase().contains(q.toUpperCase())) return cleanName;
+          return '$q · $cleanName';
+        }
+        return '$q · 源${i + 1}';
       }
       return (cleanName.isNotEmpty && !M3u8QualityService.isGenericRouteLabel(cleanName))
           ? cleanName
@@ -198,16 +199,19 @@ class PlayerTrackQualityEnricher {
     }
 
     final normalizedResolved = resolvedBatch.map((item) {
+      final cleanItem = M3u8QualityService.sanitizeRouteLabel(item.label);
       final keptLabel = (switchedFrom != null &&
               M3u8QualityService.isGenericRouteLabel(item.label) &&
               !M3u8QualityService.isGenericRouteLabel(switchedFrom.label))
-          ? switchedFrom.label
-          : M3u8QualityService.resolveDisplayBadgeLabel(
-              trackLabel: item.label,
-              trackUrl: item.url,
-              trackResolution: item.resolution,
-              trackBandwidth: item.bandwidth,
-            );
+          ? M3u8QualityService.sanitizeRouteLabel(switchedFrom.label)
+          : (cleanItem.isNotEmpty && !M3u8QualityService.isGenericRouteLabel(cleanItem))
+              ? cleanItem
+              : M3u8QualityService.resolveDisplayBadgeLabel(
+                  trackLabel: item.label,
+                  trackUrl: item.url,
+                  trackResolution: item.resolution,
+                  trackBandwidth: item.bandwidth,
+                );
       return M3u8Track(
         label: keptLabel,
         url: item.url,
@@ -215,6 +219,7 @@ class PlayerTrackQualityEnricher {
         resolution: item.resolution,
         isDefault: item.isDefault,
         headers: item.headers,
+        audioUrl: item.audioUrl ?? switchedFrom?.audioUrl,
       );
     }).toList();
 
@@ -263,11 +268,14 @@ class PlayerTrackQualityEnricher {
       headers['User-Agent'] = AppHttpClient.platformDefaultUa;
     }
     final winnerTrack = M3u8Track(
-      label: M3u8QualityService.resolveDisplayBadgeLabel(trackLabel: winner.lineName, trackUrl: winner.playUrl),
+      label: M3u8QualityService.isGenericRouteLabel(winner.lineName)
+          ? M3u8QualityService.resolveDisplayBadgeLabel(trackLabel: winner.lineName, trackUrl: winner.playUrl)
+          : M3u8QualityService.sanitizeRouteLabel(winner.lineName),
       url: winner.playUrl,
       bandwidth: 0,
       isDefault: true,
       headers: headers,
+      audioUrl: winner.audioUrl,
     );
     final winKey = _normUrl(winnerTrack.url);
     final tracks = [
@@ -289,14 +297,23 @@ class PlayerTrackQualityEnricher {
       return (tracks: tracks, currentTrack: currentTrack, changed: false);
     }
     final resStr = '${width}x$height';
-    final nextLabel = M3u8QualityService.resolveDisplayBadgeLabel(
-      trackLabel: currentTrack.label,
-      trackUrl: currentTrack.url,
-      trackResolution: resStr,
-      trackBandwidth: currentTrack.bandwidth,
-      videoWidth: width,
-      videoHeight: height,
-    );
+    final existingClean = M3u8QualityService.sanitizeRouteLabel(currentTrack.label);
+    final keepFineLabel = existingClean.isNotEmpty &&
+        !M3u8QualityService.isGenericRouteLabel(existingClean) &&
+        existingClean.toUpperCase() != resLabel.toUpperCase() &&
+        (existingClean.toUpperCase().contains(resLabel.toUpperCase()) ||
+            existingClean.contains('杜比') ||
+            existingClean.contains('HDR'));
+    final nextLabel = keepFineLabel
+        ? existingClean
+        : M3u8QualityService.resolveDisplayBadgeLabel(
+            trackLabel: currentTrack.label,
+            trackUrl: currentTrack.url,
+            trackResolution: resStr,
+            trackBandwidth: currentTrack.bandwidth,
+            videoWidth: width,
+            videoHeight: height,
+          );
     if (currentTrack.label == nextLabel && currentTrack.resolution == resStr) {
       return (tracks: tracks, currentTrack: currentTrack, changed: false);
     }
@@ -307,6 +324,7 @@ class PlayerTrackQualityEnricher {
       resolution: resStr,
       isDefault: currentTrack.isDefault,
       headers: currentTrack.headers,
+      audioUrl: currentTrack.audioUrl,
     );
     final activeKey = _normUrl(currentTrack.url);
     final updatedList = tracks.map((t) {
@@ -330,6 +348,7 @@ class PlayerTrackQualityEnricher {
     final targets = candidateTracks.where((t) {
       final key = _normUrl(t.url);
       if (key.isEmpty || key == activeKey) return false;
+      if (t.audioUrl != null && t.audioUrl!.isNotEmpty) return false;
       if (isSensitiveAuthUrl(t.url)) return false;
       if (M3u8QualityService.instance.isBlockedOrDecommissioned(key)) return false;
       if (t.resolution != null && t.bandwidth > 0) return false;
@@ -412,6 +431,7 @@ class PlayerTrackQualityEnricher {
                 bandwidth: item.bandwidth,
                 resolution: item.resolution,
                 headers: item.headers,
+                audioUrl: item.audioUrl ?? rawTrack.audioUrl,
               ));
             }
             if (enriched.isNotEmpty) {

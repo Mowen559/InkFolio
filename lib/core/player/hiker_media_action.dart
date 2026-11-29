@@ -330,6 +330,7 @@ Future<List<HikerPlaybackEntry>> resolveHikerVideoSource(
               label: entry.label,
               url: input,
               headers: entry.headers,
+              audioUrl: entry.audioUrl,
               subtitles: entry.subtitles,
             ),
             remaining - 1);
@@ -343,6 +344,7 @@ Future<List<HikerPlaybackEntry>> resolveHikerVideoSource(
               url: variant.url,
               rawUrl: variant.rawUrl,
               headers: {...entry.headers, ...variant.headers},
+              audioUrl: variant.audioUrl ?? entry.audioUrl,
               subtitles: variant.subtitles.isNotEmpty ? variant.subtitles : entry.subtitles,
             ),
             remaining - 1));
@@ -372,6 +374,7 @@ Future<List<HikerPlaybackEntry>> resolveHikerVideoSource(
                   label: entry.label,
                   url: sniffed.url,
                   headers: sniffed.headers,
+                  audioUrl: entry.audioUrl,
                   subtitles: entry.subtitles),
             ];
     }
@@ -380,6 +383,7 @@ Future<List<HikerPlaybackEntry>> resolveHikerVideoSource(
           label: entry.label,
           url: target.url,
           headers: target.headers,
+          audioUrl: entry.audioUrl,
           subtitles: entry.subtitles)
     ];
   }

@@ -243,6 +243,7 @@ class EpisodePreloaderService {
                 bandwidth: 0,
                 isDefault: false,
                 headers: headers,
+                audioUrl: r.audioUrl,
               ));
             }
           }

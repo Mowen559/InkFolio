@@ -5,9 +5,10 @@ import '../../../core/config/app_settings.dart';
 import '../../../core/updater/app_update_service.dart';
 import '../../../core/updater/release_mirror.dart';
 import '../../../core/updater/release_models.dart';
+import 'app_update_dialog_sections.dart';
 import 'app_update_mirror_sheet.dart';
 
-/// 软件内更新检测与多平台镜像加速下载中心
+/// 软件内更新检测与多平台镜像加速下载弹窗（极简自适应布局）
 class AppUpdateDialog extends StatefulWidget {
   final UpdateCheckResult? initialResult;
   const AppUpdateDialog({super.key, this.initialResult});
@@ -15,7 +16,7 @@ class AppUpdateDialog extends StatefulWidget {
   static Future<void> show(BuildContext context) {
     return showDialog<void>(
       context: context,
-      barrierDismissible: false,
+      barrierDismissible: true,
       builder: (_) => const AppUpdateDialog(),
     );
   }
@@ -28,6 +29,8 @@ class _AppUpdateDialogState extends State<AppUpdateDialog> {
   bool _checking = false;
   String? _errorMsg;
   UpdateCheckResult? _checkResult;
+  bool _showAllAssets = false;
+  bool _showNotes = false;
 
   ReleaseAsset? _downloadingAsset;
   DownloadProgress? _progress;
@@ -40,6 +43,7 @@ class _AppUpdateDialogState extends State<AppUpdateDialog> {
     super.initState();
     if (widget.initialResult != null) {
       _checkResult = widget.initialResult;
+      _showNotes = widget.initialResult!.hasUpdate;
     } else {
       _checkNow();
     }
@@ -58,7 +62,12 @@ class _AppUpdateDialogState extends State<AppUpdateDialog> {
     });
     try {
       final res = await AppUpdateService.instance.checkLatestRelease();
-      if (mounted) setState(() => _checkResult = res);
+      if (mounted) {
+        setState(() {
+          _checkResult = res;
+          _showNotes = res.hasUpdate;
+        });
+      }
     } catch (e) {
       if (mounted) setState(() => _errorMsg = e.toString().replaceFirst('Exception: ', ''));
     } finally {
@@ -97,7 +106,7 @@ class _AppUpdateDialogState extends State<AppUpdateDialog> {
       setState(() {
         _downloadingAsset = null;
         _cancelToken = null;
-        _downloadError = isCancelled ? '已取消下载' : '下载失败，请尝试切换加速镜像节点或使用浏览器下载';
+        _downloadError = isCancelled ? '已取消下载' : '下载失败，请切换镜像节点或使用浏览器下载';
       });
     }
   }
@@ -119,78 +128,98 @@ class _AppUpdateDialogState extends State<AppUpdateDialog> {
     final url = ReleaseMirror.applyMirror(asset.downloadUrl, AppSettings.instance.updateMirrorPrefix);
     Clipboard.setData(ClipboardData(text: url));
     ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text('已复制 ${asset.platform.label} 加速下载链接')),
+      SnackBar(content: Text('已复制 ${asset.platform.label} 下载链接')),
     );
   }
+
+  String _cleanNotes(String raw) => raw
+      .replaceAll(RegExp(r'^#{1,6}\s*', multiLine: true), '')
+      .replaceAll(RegExp(r'\*\*([^*]+)\*\*'), r'$1')
+      .trim();
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final isDark = theme.brightness == Brightness.dark;
     final mirrorName = ReleaseMirror.describePrefix(AppSettings.instance.updateMirrorPrefix);
 
-    return AlertDialog(
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
-      titlePadding: const EdgeInsets.fromLTRB(20, 18, 16, 10),
-      contentPadding: const EdgeInsets.fromLTRB(20, 8, 20, 8),
-      title: Row(
-        children: [
-          Container(
-            padding: const EdgeInsets.all(8),
-            decoration: BoxDecoration(
-              color: Colors.teal.withAlpha(isDark ? 48 : 24),
-              borderRadius: BorderRadius.circular(10),
-            ),
-            child: const Icon(Icons.system_update_rounded, color: Colors.teal, size: 22),
+    return Dialog(
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+      insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 420),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 16, 20, 12),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Row(
+                children: [
+                  const Expanded(
+                    child: Text('检查更新', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700)),
+                  ),
+                  IconButton(
+                    tooltip: '关闭',
+                    visualDensity: VisualDensity.compact,
+                    onPressed: () {
+                      _cancelToken?.cancel('user_closed');
+                      Navigator.pop(context);
+                    },
+                    icon: Icon(Icons.close_rounded, size: 20, color: theme.hintColor),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              Flexible(child: SingleChildScrollView(child: _buildBody(theme))),
+              const SizedBox(height: 10),
+              Divider(height: 1, color: theme.dividerColor.withAlpha(110)),
+              const SizedBox(height: 4),
+              _buildFooterBar(mirrorName),
+            ],
           ),
-          const SizedBox(width: 12),
-          const Expanded(
-            child: Text('检查更新与加速下载', style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold)),
-          ),
-          ActionChip(
-            avatar: const Icon(Icons.speed_rounded, size: 15),
-            label: Text(mirrorName, style: const TextStyle(fontSize: 11)),
-            onPressed: _downloadingAsset != null ? null : _pickMirror,
-          ),
-        ],
-      ),
-      content: SizedBox(
-        width: 540,
-        child: SingleChildScrollView(child: _buildBody(theme, isDark)),
-      ),
-      actionsPadding: const EdgeInsets.fromLTRB(16, 0, 16, 14),
-      actions: [
-        TextButton.icon(
-          onPressed: _downloadingAsset != null ? null : _pickMirror,
-          icon: const Icon(Icons.tune_rounded, size: 16),
-          label: const Text('镜像测速'),
         ),
+      ),
+    );
+  }
+
+  Widget _buildFooterBar(String mirrorName) {
+    return Row(
+      children: [
+        Flexible(
+          child: TextButton.icon(
+            onPressed: _downloadingAsset != null ? null : _pickMirror,
+            style: TextButton.styleFrom(
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
+              minimumSize: Size.zero,
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            ),
+            icon: const Icon(Icons.speed_rounded, size: 15),
+            label: Text(mirrorName, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12.5)),
+          ),
+        ),
+        const Spacer(),
         TextButton.icon(
           onPressed: (_checking || _downloadingAsset != null) ? null : _checkNow,
-          icon: const Icon(Icons.refresh_rounded, size: 16),
-          label: const Text('重新检测'),
-        ),
-        FilledButton(
-          onPressed: () {
-            _cancelToken?.cancel('user_closed');
-            Navigator.pop(context);
-          },
-          child: const Text('关闭'),
+          style: TextButton.styleFrom(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+            minimumSize: Size.zero,
+            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          ),
+          icon: const Icon(Icons.refresh_rounded, size: 15),
+          label: const Text('重新检测', style: TextStyle(fontSize: 12.5)),
         ),
       ],
     );
   }
 
-  Widget _buildBody(ThemeData theme, bool isDark) {
+  Widget _buildBody(ThemeData theme) {
     if (_checking) {
-      return const SizedBox(
-        height: 170,
+      return const Padding(
+        padding: EdgeInsets.symmetric(vertical: 36),
         child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            CircularProgressIndicator(strokeWidth: 2.5),
-            SizedBox(height: 14),
-            Text('正在探测 Mowen559/seacloud 最新发版与多平台安装包...', style: TextStyle(fontSize: 13)),
+            SizedBox(width: 26, height: 26, child: CircularProgressIndicator(strokeWidth: 2.5)),
+            SizedBox(height: 12),
+            Text('正在检查新版本...', style: TextStyle(fontSize: 13)),
           ],
         ),
       );
@@ -200,224 +229,79 @@ class _AppUpdateDialogState extends State<AppUpdateDialog> {
         padding: const EdgeInsets.symmetric(vertical: 20),
         child: Column(
           children: [
-            const Icon(Icons.cloud_off_rounded, size: 44, color: Colors.orange),
+            const Icon(Icons.cloud_off_rounded, size: 38, color: Colors.orange),
             const SizedBox(height: 10),
-            Text(_errorMsg!, textAlign: TextAlign.center, style: const TextStyle(fontSize: 13)),
-            const SizedBox(height: 14),
-            FilledButton.tonalIcon(
-              onPressed: _pickMirror,
-              icon: const Icon(Icons.speed_rounded, size: 16),
-              label: const Text('测速并切换加速镜像'),
-            ),
+            Text(_errorMsg!, textAlign: TextAlign.center, style: const TextStyle(fontSize: 12.5)),
+            const SizedBox(height: 12),
+            FilledButton.tonal(onPressed: _pickMirror, child: const Text('切换加速镜像')),
           ],
         ),
       );
     }
     final res = _checkResult;
     if (res == null) return const SizedBox.shrink();
+    final cleanedNotes = _cleanNotes(res.release.releaseNotes);
+
     return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       mainAxisSize: MainAxisSize.min,
       children: [
-        _buildVersionBanner(theme, isDark, res),
-        if (res.release.releaseNotes.isNotEmpty) ...[
-          const SizedBox(height: 10),
-          _buildReleaseNotes(theme, isDark, res.release.releaseNotes),
-        ],
+        UpdateVersionCard(
+          result: res,
+          isDownloading: _downloadingAsset != null,
+          onDownload: _startDownload,
+        ),
         if (_downloadingAsset != null || _downloadedPath != null || _downloadError != null) ...[
           const SizedBox(height: 12),
-          _buildDownloadProgressCard(theme, isDark),
-        ],
-        const SizedBox(height: 14),
-        Text(
-          '全平台安装包 (${res.release.assets.length})',
-          style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: theme.colorScheme.primary),
-        ),
-        const SizedBox(height: 8),
-        if (res.release.assets.isEmpty)
-          const Text('当前 Release 暂未上传可识别的安装资产', style: TextStyle(fontSize: 12.5))
-        else
-          ...res.release.assets.map((a) => _buildAssetTile(theme, isDark, a, a == res.recommendedAsset)),
-      ],
-    );
-  }
-
-  Widget _buildVersionBanner(ThemeData theme, bool isDark, UpdateCheckResult res) {
-    final badgeColor = res.hasUpdate ? Colors.teal : Colors.blueGrey;
-    return Container(
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: badgeColor.withAlpha(isDark ? 36 : 18),
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: badgeColor.withAlpha(isDark ? 90 : 50)),
-      ),
-      child: Row(
-        children: [
-          Icon(res.hasUpdate ? Icons.new_releases_rounded : Icons.check_circle_outline, color: badgeColor, size: 24),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  res.hasUpdate ? '发现新版本 ${res.release.tagName}' : '当前已是最新版 (${res.currentVersion})',
-                  style: const TextStyle(fontSize: 14, fontWeight: FontWeight.bold),
-                ),
-                const SizedBox(height: 3),
-                Text(
-                  '本机 ${res.currentVersion} (${res.currentPlatform.label}) · 检测通道: ${res.sourceChannel}',
-                  style: TextStyle(fontSize: 11.5, color: theme.hintColor),
-                ),
-              ],
-            ),
+          UpdateDownloadProgressCard(
+            isDownloading: _downloadingAsset != null,
+            progress: _progress,
+            downloadedPath: _downloadedPath,
+            downloadError: _downloadError,
+            onCancel: () => _cancelToken?.cancel('user_cancelled'),
+            onOpenFile: _openDownloaded,
+            onRevealFolder: () => AppUpdateService.instance.revealInFolder(_downloadedPath!),
           ),
-          if (res.recommendedAsset != null && _downloadingAsset == null)
-            FilledButton.icon(
-              onPressed: () => _startDownload(res.recommendedAsset!),
-              icon: const Icon(Icons.download_rounded, size: 16),
-              label: const Text('一键更新'),
-            ),
         ],
-      ),
-    );
-  }
-
-  Widget _buildReleaseNotes(ThemeData theme, bool isDark, String notes) {
-    return Container(
-      width: double.infinity,
-      constraints: const BoxConstraints(maxHeight: 110),
-      padding: const EdgeInsets.all(10),
-      decoration: BoxDecoration(
-        color: isDark ? Colors.white.withAlpha(8) : Colors.black.withAlpha(6),
-        borderRadius: BorderRadius.circular(10),
-      ),
-      child: SingleChildScrollView(
-        child: Text(notes, style: TextStyle(fontSize: 12, height: 1.45, color: theme.colorScheme.onSurface.withAlpha(200))),
-      ),
-    );
-  }
-
-  Widget _buildDownloadProgressCard(ThemeData theme, bool isDark) {
-    final p = _progress;
-    final done = _downloadedPath != null;
-    final pct = p?.fraction != null ? '${(p!.fraction! * 100).toStringAsFixed(1)}%' : '';
-    return Container(
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: theme.colorScheme.primary.withAlpha(isDark ? 30 : 14),
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: theme.colorScheme.primary.withAlpha(60)),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Expanded(
+        if (cleanedNotes.isNotEmpty) ...[
+          const SizedBox(height: 10),
+          UpdateToggleSection(
+            title: '更新说明',
+            expanded: _showNotes,
+            onTap: () => setState(() => _showNotes = !_showNotes),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxHeight: 110),
+              child: SingleChildScrollView(
                 child: Text(
-                  done
-                      ? '下载完成：$_downloadedPath'
-                      : (_downloadError ?? '正在加速下载 ${_downloadingAsset?.name ?? ''} $pct'),
-                  style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
+                  cleanedNotes,
+                  style: TextStyle(fontSize: 12, height: 1.5, color: theme.colorScheme.onSurface.withAlpha(195)),
                 ),
               ),
-              if (_downloadingAsset != null)
-                TextButton(
-                  onPressed: () => _cancelToken?.cancel('user_cancelled'),
-                  child: const Text('取消'),
-                ),
-            ],
+            ),
           ),
-          if (_downloadingAsset != null) ...[
-            const SizedBox(height: 6),
-            LinearProgressIndicator(value: p?.fraction),
-            const SizedBox(height: 6),
-            Text(
-              '${ReleaseAsset.formatBytes(p?.receivedBytes ?? 0)} / ${ReleaseAsset.formatBytes(p?.totalBytes ?? 0)} · ${p?.formattedSpeed ?? ''}',
-              style: TextStyle(fontSize: 11, color: theme.hintColor),
-            ),
-          ],
-          if (done) ...[
-            const SizedBox(height: 8),
-            Wrap(
-              spacing: 8,
-              children: [
-                FilledButton.icon(
-                  onPressed: _openDownloaded,
-                  icon: const Icon(Icons.install_mobile_rounded, size: 16),
-                  label: const Text('安装 / 打开安装包'),
-                ),
-                OutlinedButton.icon(
-                  onPressed: () => AppUpdateService.instance.revealInFolder(_downloadedPath!),
-                  icon: const Icon(Icons.folder_open_rounded, size: 16),
-                  label: const Text('打开目录'),
-                ),
-              ],
-            ),
-          ],
         ],
-      ),
-    );
-  }
-
-  Widget _buildAssetTile(ThemeData theme, bool isDark, ReleaseAsset asset, bool isRecommended) {
-    return Container(
-      margin: const EdgeInsets.only(bottom: 8),
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-      decoration: BoxDecoration(
-        color: isDark ? Colors.white.withAlpha(8) : Colors.black.withAlpha(5),
-        borderRadius: BorderRadius.circular(10),
-        border: isRecommended ? Border.all(color: Colors.teal.withAlpha(110)) : null,
-      ),
-      child: Row(
-        children: [
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
-            decoration: BoxDecoration(
-              color: (isRecommended ? Colors.teal : theme.colorScheme.primary).withAlpha(24),
-              borderRadius: BorderRadius.circular(6),
-            ),
-            child: Text(
-              asset.platform.label,
-              style: TextStyle(
-                fontSize: 11,
-                fontWeight: FontWeight.bold,
-                color: isRecommended ? Colors.teal : theme.colorScheme.primary,
-              ),
-            ),
-          ),
-          const SizedBox(width: 10),
-          Expanded(
+        if (res.release.assets.isNotEmpty) ...[
+          const SizedBox(height: 8),
+          UpdateToggleSection(
+            title: '全平台安装包 (${res.release.assets.length})',
+            expanded: _showAllAssets,
+            onTap: () => setState(() => _showAllAssets = !_showAllAssets),
             child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(asset.name, style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600), overflow: TextOverflow.ellipsis),
-                Text(
-                  '${asset.formattedSize}${asset.archHint != null ? ' · ${asset.archHint}' : ''}${isRecommended ? ' · 匹配本机' : ''}',
-                  style: TextStyle(fontSize: 11, color: theme.hintColor),
-                ),
+                for (final a in res.release.assets)
+                  UpdateAssetRow(
+                    asset: a,
+                    isRecommended: a == res.recommendedAsset,
+                    disableDownload: _downloadingAsset != null,
+                    onDownload: () => _startDownload(a),
+                    onCopyLink: () => _copyAcceleratedLink(a),
+                    onOpenBrowser: () => AppUpdateService.instance.openInBrowser(a.downloadUrl),
+                  ),
               ],
             ),
           ),
-          IconButton(
-            tooltip: '复制加速下载链接',
-            icon: const Icon(Icons.copy_rounded, size: 17),
-            onPressed: () => _copyAcceleratedLink(asset),
-          ),
-          IconButton(
-            tooltip: '浏览器加速打开',
-            icon: const Icon(Icons.open_in_browser_rounded, size: 18),
-            onPressed: () => AppUpdateService.instance.openInBrowser(asset.downloadUrl),
-          ),
-          FilledButton.tonal(
-            onPressed: _downloadingAsset != null ? null : () => _startDownload(asset),
-            style: FilledButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 10), minimumSize: const Size(0, 32)),
-            child: const Text('下载', style: TextStyle(fontSize: 12)),
-          ),
         ],
-      ),
+      ],
     );
   }
 }

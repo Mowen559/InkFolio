@@ -11,6 +11,7 @@ import 'core/agent/agent_media_bridge.dart';
 import 'core/agent/agent_server_lifecycle.dart';
 import 'core/agent/app_command_bus.dart';
 import 'core/agent/native_agent_bridge.dart';
+import 'core/cache/rule_page_cache_lifecycle.dart';
 import 'core/database/app_database.dart';
 import 'core/config/app_settings.dart';
 import 'core/config/appearance_config_service.dart';
@@ -109,14 +110,18 @@ void main() async {
     debugPrint('MediaKit.ensureInitialized failed: $e\n$stack');
   }
 
-  // 1.5 确保核心 SQLite 数据库、设置与本地云端登录态预热完成，首帧即可精准识别已登录状态
+  // 1.5 确保核心 SQLite 数据库、设置与本地云端登录态预热完成，首帧即可精准识别已登录状态；同时清理上次会话残留的小程序页面缓存
   try {
     await AppDatabase.instance.database;
     await AppSettings.instance.init();
     await CloudAuthService.instance.hydrateLocalSession();
+    await RulePageCacheLifecycle.purgeOnAppStart();
   } catch (e) {
     debugPrint('AppDatabase early init error: $e');
   }
+
+  // 挂载退出清理：关闭软件窗口或进程分离时自动清理所有小程序页面快照缓存
+  RulePageCacheLifecycle.attachExitCleanup();
 
   // 零等待瞬间拉起 UI 首帧，确保窗口瞬间在屏幕上呈现
   SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);

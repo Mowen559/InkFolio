@@ -175,7 +175,7 @@ void main() {
 
       await tester.tap(find.text('进入管理'));
       await tester.pumpAndSettle();
-      expect(find.text('小程序与规则管理'), findsOneWidget);
+      expect(find.text('管理'), findsOneWidget);
 
       await tester.tap(find.byTooltip('导入规则口令'));
       await tester.pumpAndSettle();
@@ -204,7 +204,7 @@ void main() {
       await tester.tap(find.text('不打开'));
       await tester.pumpAndSettle();
 
-      expect(find.text('小程序与规则管理'), findsOneWidget);
+      expect(find.text('管理'), findsOneWidget);
       expect(openedRule, isNull);
       expect(await AppDatabase.instance.getActiveRuleId(), equals('r_orig'));
       expect((await AppDatabase.instance.getRuleByTitle('规则生成器Pro'))?.group, equals('小说'));

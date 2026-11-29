@@ -4,7 +4,7 @@ import '../router/hiker_action_parser.dart';
 export 'player_quality_memory.dart';
 export 'player_track_quality_enricher.dart';
 
-/// M3U8 码率与画质分级轨道模型
+/// M3U8 码率与画质分级轨道模型（支持 DASH 音视频分离外挂音轨 audioUrl）
 class M3u8Track {
   final String label;
   final String url;
@@ -12,6 +12,7 @@ class M3u8Track {
   final String? resolution;
   final bool isDefault;
   final Map<String, String> headers;
+  final String? audioUrl;
 
   const M3u8Track({
     required this.label,
@@ -20,6 +21,7 @@ class M3u8Track {
     this.resolution,
     this.isDefault = false,
     this.headers = const {},
+    this.audioUrl,
   });
 }
 

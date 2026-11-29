@@ -222,7 +222,10 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('发现新版本 v1.0.9'), findsOneWidget);
-    expect(find.text('全平台安装包 (5)'), findsOneWidget);
+    final allAssetsToggle = find.text('全平台安装包 (5)');
+    expect(allAssetsToggle, findsOneWidget);
+    await tester.tap(allAssetsToggle);
+    await tester.pumpAndSettle();
     expect(find.text('Windows'), findsOneWidget);
     expect(find.text('macOS'), findsOneWidget);
     expect(find.text('iOS'), findsOneWidget);

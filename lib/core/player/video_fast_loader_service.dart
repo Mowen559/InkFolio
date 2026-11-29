@@ -27,6 +27,8 @@ class VideoFastLoaderService {
     return lower.contains('auth_key=') ||
         lower.contains('token=') ||
         lower.contains('sign=') ||
+        lower.contains('upsig=') ||
+        lower.contains('deadline=') ||
         lower.contains('wssecret=') ||
         lower.contains('expires=') ||
         lower.contains('key=');

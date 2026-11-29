@@ -1,136 +1,8 @@
 import 'package:flutter/material.dart';
+import '../../../core/device/device_profile.dart';
 import '../../../domain/models/rule.dart';
 import '../../components/tv_focusable_card.dart';
-
-/// 暂无小程序规则时的空态引导视图
-class RuleEmptyStateView extends StatelessWidget {
-  final VoidCallback onOpenRuleRepo;
-  final VoidCallback onShowImportDialog;
-  final VoidCallback? onCreateRule;
-
-  const RuleEmptyStateView({
-    super.key,
-    required this.onOpenRuleRepo,
-    required this.onShowImportDialog,
-    this.onCreateRule,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.all(32),
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Container(
-              width: 80,
-              height: 80,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                color: theme.colorScheme.primary.withOpacity(0.1),
-              ),
-              child: Icon(Icons.layers_clear_outlined, size: 40, color: theme.colorScheme.primary),
-            ),
-            const SizedBox(height: 16),
-            const Text('暂无小程序规则', style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold)),
-            const SizedBox(height: 8),
-            Text(
-              '您可以从规则仓库一键导入，或粘贴海阔规则口令',
-              textAlign: TextAlign.center,
-              style: TextStyle(fontSize: 13, color: theme.hintColor),
-            ),
-            const SizedBox(height: 20),
-            Wrap(
-              spacing: 12,
-              runSpacing: 8,
-              alignment: WrapAlignment.center,
-              children: [
-                FilledButton.icon(
-                  onPressed: onOpenRuleRepo,
-                  icon: const Icon(Icons.cloud_download_outlined, size: 18),
-                  label: const Text('规则仓库一键导入'),
-                ),
-                OutlinedButton.icon(
-                  onPressed: onShowImportDialog,
-                  icon: const Icon(Icons.add_rounded, size: 18),
-                  label: const Text('导入口令'),
-                ),
-                if (onCreateRule != null)
-                  OutlinedButton.icon(
-                    onPressed: onCreateRule,
-                    icon: const Icon(Icons.edit_note_rounded, size: 18),
-                    label: const Text('新建规则'),
-                  ),
-              ],
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-/// 顶部分组筛选胶囊条
-class RuleGroupFilterBar extends StatelessWidget {
-  final int totalCount;
-  final List<String> availableGroups;
-  final String selectedGroup;
-  final int Function(String group) countRulesInGroup;
-  final ValueChanged<String> onSelectGroup;
-  final VoidCallback onCreateGroup;
-
-  const RuleGroupFilterBar({
-    super.key,
-    required this.totalCount,
-    required this.availableGroups,
-    required this.selectedGroup,
-    required this.countRulesInGroup,
-    required this.onSelectGroup,
-    required this.onCreateGroup,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      height: 48,
-      padding: const EdgeInsets.symmetric(vertical: 4),
-      child: ListView(
-        scrollDirection: Axis.horizontal,
-        padding: const EdgeInsets.symmetric(horizontal: 14),
-        children: [
-          ChoiceChip(
-            label: Text('全部 ($totalCount)'),
-            selected: selectedGroup == '全部',
-            onSelected: (selected) {
-              if (selected) onSelectGroup('全部');
-            },
-          ),
-          const SizedBox(width: 8),
-          ...availableGroups.map((g) {
-            final count = countRulesInGroup(g);
-            return Padding(
-              padding: const EdgeInsets.only(right: 8),
-              child: ChoiceChip(
-                label: Text('$g ($count)'),
-                selected: selectedGroup == g,
-                onSelected: (selected) {
-                  if (selected) onSelectGroup(g);
-                },
-              ),
-            );
-          }),
-          ActionChip(
-            avatar: const Icon(Icons.add_rounded, size: 16),
-            label: const Text('新建分组'),
-            onPressed: onCreateGroup,
-          ),
-        ],
-      ),
-    );
-  }
-}
+export 'rule_batch_views.dart' show RuleEmptyStateView, RuleGroupFilterBar;
 
 /// TV 可聚焦小程序规则管理卡片
 class RuleManagerCard extends StatelessWidget {
@@ -163,26 +35,129 @@ class RuleManagerCard extends StatelessWidget {
     required this.onDelete,
   });
 
+  ({IconData icon, Color tint}) _resolveVisualStyle(ColorScheme cs, String groupLabel) {
+    final g = '${rule.type} $groupLabel ${rule.title}'.toLowerCase();
+    if (rule.isDeepApp) return (icon: Icons.auto_awesome_rounded, tint: cs.primary);
+    if (g.contains('影视') || g.contains('电影') || g.contains('哔哩') || g.contains('视频')) {
+      return (icon: Icons.play_circle_outline_rounded, tint: cs.primary);
+    }
+    if (g.contains('音乐') || g.contains('听歌')) return (icon: Icons.music_note_rounded, tint: cs.tertiary);
+    if (g.contains('听书') || g.contains('有声')) return (icon: Icons.headphones_rounded, tint: cs.tertiary);
+    if (g.contains('小说') || g.contains('阅读')) return (icon: Icons.menu_book_rounded, tint: cs.secondary);
+    if (g.contains('漫画')) return (icon: Icons.collections_bookmark_outlined, tint: cs.secondary);
+    if (g.contains('工具') || g.contains('网盘') || g.contains('开发')) {
+      return (icon: Icons.handyman_outlined, tint: cs.primary);
+    }
+    return (icon: Icons.extension_outlined, tint: cs.primary);
+  }
+
+  void _showCompactActionsSheet(BuildContext context, String groupLabel) {
+    final theme = Theme.of(context);
+    final cs = theme.colorScheme;
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) => SafeArea(
+        child: Container(
+          decoration: BoxDecoration(
+            color: cs.surface,
+            borderRadius: const BorderRadius.vertical(top: Radius.circular(20)),
+          ),
+          padding: const EdgeInsets.fromLTRB(12, 10, 12, 14),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Center(
+                child: Container(
+                  width: 36,
+                  height: 4,
+                  margin: const EdgeInsets.only(bottom: 10),
+                  decoration: BoxDecoration(
+                    color: theme.dividerColor.withOpacity(0.35),
+                    borderRadius: BorderRadius.circular(2),
+                  ),
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(12, 2, 12, 8),
+                child: Text(
+                  rule.title,
+                  style: const TextStyle(fontSize: 15.5, fontWeight: FontWeight.bold),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+              if (onEdit != null)
+                ListTile(
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                  leading: const Icon(Icons.edit_outlined, size: 20),
+                  title: const Text('编辑规则'),
+                  onTap: () {
+                    Navigator.of(ctx).pop();
+                    onEdit!();
+                  },
+                ),
+              ListTile(
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                leading: const Icon(Icons.drive_file_move_outlined, size: 20),
+                title: Text('调整分组（当前：$groupLabel）'),
+                onTap: () {
+                  Navigator.of(ctx).pop();
+                  onChangeGroup();
+                },
+              ),
+              ListTile(
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                leading: const Icon(Icons.ios_share_rounded, size: 20),
+                title: const Text('分享口令 / 导出 .hkzip 小程序包'),
+                onTap: () {
+                  Navigator.of(ctx).pop();
+                  if (!isCopying) onCopyShortCommand();
+                },
+              ),
+              ListTile(
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                leading: const Icon(Icons.delete_outline_rounded, size: 20, color: Colors.redAccent),
+                title: const Text('删除规则', style: TextStyle(color: Colors.redAccent)),
+                onTap: () {
+                  Navigator.of(ctx).pop();
+                  onDelete();
+                },
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final cs = theme.colorScheme;
     final groupLabel = (rule.group != null && rule.group!.trim().isNotEmpty) ? rule.group!.trim() : '默认';
     final highlightBorder = (isBatchMode && isSelected) || isActive;
+    final isTv = DeviceProfile.isTv(context);
+    final isCompactMobile = !isTv && MediaQuery.sizeOf(context).width < 600;
+    final visual = _resolveVisualStyle(cs, groupLabel);
+    final authorText = rule.author.trim().isNotEmpty ? rule.author.trim() : '官方内置';
+    final metaLine = rule.version.trim().isNotEmpty ? '$authorText · v${rule.version}' : authorText;
 
-    return Card(
-      margin: EdgeInsets.zero,
-      shape: RoundedRectangleBorder(
+    return Container(
+      decoration: BoxDecoration(
+        color: (isBatchMode && isSelected)
+            ? cs.primary.withOpacity(0.11)
+            : (isActive ? cs.primary.withOpacity(0.06) : cs.surfaceContainerLowest),
         borderRadius: BorderRadius.circular(16),
-        side: BorderSide(
-          color: highlightBorder ? theme.colorScheme.primary : theme.dividerColor.withOpacity(0.08),
-          width: highlightBorder ? 1.5 : 0.8,
+        border: Border.all(
+          color: highlightBorder ? cs.primary.withOpacity(0.75) : cs.outlineVariant.withOpacity(0.42),
+          width: highlightBorder ? 1.4 : 0.85,
         ),
       ),
-      color: (isBatchMode && isSelected)
-          ? theme.colorScheme.primary.withOpacity(0.12)
-          : (isActive ? theme.colorScheme.primary.withOpacity(0.06) : null),
+      clipBehavior: Clip.antiAlias,
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
         child: Row(
           children: [
             Expanded(
@@ -190,17 +165,18 @@ class RuleManagerCard extends StatelessWidget {
                 onTap: onSelect,
                 onLongPress: onLongPress,
                 borderRadius: BorderRadius.circular(12),
-                scaleMultiplier: 1.01,
+                scaleMultiplier: 1.005,
                 showFocusShadow: false,
                 child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
+                  padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
                   child: Row(
                     children: [
                       if (isBatchMode) ...[
                         Checkbox(
                           value: isSelected,
-                          activeColor: theme.colorScheme.primary,
-                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(4)),
+                          activeColor: cs.primary,
+                          visualDensity: VisualDensity.compact,
+                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(5)),
                           onChanged: onSelectionChanged,
                         ),
                         const SizedBox(width: 4),
@@ -209,18 +185,19 @@ class RuleManagerCard extends StatelessWidget {
                         width: 42,
                         height: 42,
                         decoration: BoxDecoration(
-                          color: isActive ? theme.colorScheme.primary : theme.colorScheme.primary.withOpacity(0.1),
+                          color: isActive ? cs.primary : visual.tint.withOpacity(0.11),
                           borderRadius: BorderRadius.circular(12),
                         ),
                         child: Icon(
-                          Icons.extension_rounded,
+                          visual.icon,
                           size: 21,
-                          color: isActive ? Colors.white : theme.colorScheme.primary,
+                          color: isActive ? cs.onPrimary : visual.tint,
                         ),
                       ),
                       const SizedBox(width: 12),
                       Expanded(
                         child: Column(
+                          mainAxisAlignment: MainAxisAlignment.center,
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Row(
@@ -229,30 +206,35 @@ class RuleManagerCard extends StatelessWidget {
                                   child: Text(
                                     rule.title,
                                     style: TextStyle(
-                                      fontWeight: FontWeight.bold,
-                                      fontSize: 15,
-                                      color: isActive ? theme.colorScheme.primary : null,
+                                      fontWeight: FontWeight.w700,
+                                      fontSize: 14.5,
+                                      color: isActive ? cs.primary : cs.onSurface,
                                     ),
+                                    maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
                                   ),
                                 ),
                                 if (isActive) ...[
                                   const SizedBox(width: 6),
                                   Container(
-                                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
                                     decoration: BoxDecoration(
-                                      color: theme.colorScheme.primary,
-                                      borderRadius: BorderRadius.circular(4),
+                                      color: cs.primary,
+                                      borderRadius: BorderRadius.circular(5),
                                     ),
-                                    child: const Text(
+                                    child: Text(
                                       '使用中',
-                                      style: TextStyle(fontSize: 10, color: Colors.white, fontWeight: FontWeight.bold),
+                                      style: TextStyle(
+                                        fontSize: 10,
+                                        color: cs.onPrimary,
+                                        fontWeight: FontWeight.w700,
+                                      ),
                                     ),
                                   ),
                                 ],
                               ],
                             ),
-                            const SizedBox(height: 4),
+                            const SizedBox(height: 5),
                             Row(
                               children: [
                                 InkWell(
@@ -260,46 +242,30 @@ class RuleManagerCard extends StatelessWidget {
                                   onTap: onChangeGroup,
                                   borderRadius: BorderRadius.circular(6),
                                   child: Container(
-                                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
                                     decoration: BoxDecoration(
-                                      color: theme.colorScheme.primary.withOpacity(0.08),
-                                      borderRadius: BorderRadius.circular(6),
-                                    ),
-                                    child: Row(
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        Icon(Icons.folder_outlined, size: 11, color: theme.colorScheme.primary),
-                                        const SizedBox(width: 3),
-                                        Text(
-                                          groupLabel,
-                                          style: TextStyle(
-                                            fontSize: 11,
-                                            fontWeight: FontWeight.w600,
-                                            color: theme.colorScheme.primary,
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                ),
-                                const SizedBox(width: 6),
-                                Flexible(
-                                  child: Container(
-                                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                                    decoration: BoxDecoration(
-                                      color: theme.colorScheme.surfaceContainerHighest,
+                                      color: visual.tint.withOpacity(0.1),
                                       borderRadius: BorderRadius.circular(6),
                                     ),
                                     child: Text(
-                                      rule.author.isNotEmpty ? rule.author : '官方内置',
-                                      style: TextStyle(fontSize: 11, color: theme.hintColor),
-                                      overflow: TextOverflow.ellipsis,
-                                      maxLines: 1,
+                                      groupLabel,
+                                      style: TextStyle(
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.w600,
+                                        color: visual.tint,
+                                      ),
                                     ),
                                   ),
                                 ),
-                                const SizedBox(width: 6),
-                                Text('v${rule.version}', style: TextStyle(fontSize: 11, color: theme.hintColor)),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: Text(
+                                    metaLine,
+                                    style: TextStyle(fontSize: 11.5, color: theme.hintColor),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                ),
                               ],
                             ),
                           ],
@@ -312,30 +278,40 @@ class RuleManagerCard extends StatelessWidget {
             ),
             if (!isBatchMode) ...[
               const SizedBox(width: 4),
-              if (onEdit != null)
+              if (isCompactMobile)
                 _RuleCardActionButton(
-                  tooltip: '编辑规则',
-                  icon: Icon(Icons.edit_outlined, size: 18, color: theme.iconTheme.color),
-                  onPressed: onEdit!,
+                  tooltip: '更多操作',
+                  icon: isCopying
+                      ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
+                      : Icon(Icons.more_vert_rounded, size: 20, color: theme.hintColor),
+                  onPressed: () => _showCompactActionsSheet(context, groupLabel),
+                )
+              else ...[
+                if (onEdit != null)
+                  _RuleCardActionButton(
+                    tooltip: '编辑规则',
+                    icon: Icon(Icons.edit_outlined, size: 17.5, color: theme.hintColor),
+                    onPressed: onEdit!,
+                  ),
+                _RuleCardActionButton(
+                  tooltip: '调整分组',
+                  icon: Icon(Icons.drive_file_move_outlined, size: 18, color: theme.hintColor),
+                  onPressed: onChangeGroup,
                 ),
-              _RuleCardActionButton(
-                tooltip: '调整分组',
-                icon: Icon(Icons.drive_file_move_outlined, size: 19, color: theme.iconTheme.color),
-                onPressed: onChangeGroup,
-              ),
-              _RuleCardActionButton(
-                tooltip: '分享口令 / 导出 .hkzip 小程序包',
-                icon: isCopying
-                    ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
-                    : Icon(Icons.ios_share_rounded, size: 18, color: theme.iconTheme.color),
-                onPressed: isCopying ? null : onCopyShortCommand,
-              ),
-              _RuleCardActionButton(
-                tooltip: '删除规则',
-                icon: const Icon(Icons.delete_outline_rounded, color: Colors.redAccent, size: 19),
-                focusBorderColor: Colors.redAccent,
-                onPressed: onDelete,
-              ),
+                _RuleCardActionButton(
+                  tooltip: '分享口令 / 导出 .hkzip 小程序包',
+                  icon: isCopying
+                      ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
+                      : Icon(Icons.ios_share_rounded, size: 17.5, color: theme.hintColor),
+                  onPressed: isCopying ? null : onCopyShortCommand,
+                ),
+                _RuleCardActionButton(
+                  tooltip: '删除规则',
+                  icon: const Icon(Icons.delete_outline_rounded, color: Colors.redAccent, size: 18),
+                  focusBorderColor: Colors.redAccent,
+                  onPressed: onDelete,
+                ),
+              ],
             ],
           ],
         ),

@@ -7,6 +7,7 @@ import '../../core/window/window_service.dart';
 import '../components/tv_focusable_card.dart';
 import 'dsl_floating_toolbar.dart';
 export 'dsl_editorial_theme_scope.dart';
+export 'dsl_shell_window_bar.dart';
 
 /// 自由可复用应用外壳容器（左侧分组导航 + 底部固定入口 + 右侧自由画布 + 移动端底栏降级 + TV 遥控器接力寻焦）
 class DslSidebarShell extends StatefulWidget {
@@ -135,22 +136,24 @@ class _DslSidebarShellState extends State<DslSidebarShell> {
   Widget _buildNavItem(BuildContext context, Map<String, dynamic> item, int flatIdx, {bool compact = false}) {
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
+    final isTv = DeviceProfile.isTv(context);
     final val = '${item['value'] ?? ''}';
     final label = '${item['label'] ?? val}';
     final selected = val == widget.activeValue;
     final accent = theme.colorScheme.primary;
-    final activeBg = isDark ? accent.withOpacity(0.20) : const Color(0xFFFDE8EC);
+    final activeBg = accent.withOpacity(isDark ? 0.20 : 0.11);
     final icon = _resolveIcon(item['icon']?.toString());
 
     return TvFocusable(
       focusNode: flatIdx < _navNodes.length ? _navNodes[flatIdx] : null,
-      autoFocus: selected || flatIdx == 0,
-      scaleMultiplier: compact ? 1.0 : 1.02,
+      autoFocus: isTv && (selected || flatIdx == 0),
+      scaleMultiplier: (!isTv || compact) ? 1.0 : 1.02,
       borderRadius: BorderRadius.circular(12),
-      showFocusBorder: true,
+      showFocusBorder: isTv,
+      showFocusShadow: isTv,
       focusBorderColor: accent,
       onTap: () {
-        if (flatIdx < _navNodes.length) _navNodes[flatIdx].requestFocus();
+        if (isTv && flatIdx < _navNodes.length) _navNodes[flatIdx].requestFocus();
         widget.onSelect(val, label);
       },
       onCustomKeyEvent: (node, event) {
@@ -170,41 +173,67 @@ class _DslSidebarShellState extends State<DslSidebarShell> {
         return KeyEventResult.ignored;
       },
       builder: (_, focused) {
-        final highlight = selected || focused;
+        final tvFocused = isTv && focused;
+        final highlight = selected || tvFocused;
+        if (compact) {
+          return Container(
+            width: double.infinity,
+            padding: const EdgeInsets.symmetric(vertical: 4),
+            alignment: Alignment.center,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                AnimatedContainer(
+                  duration: const Duration(milliseconds: 160),
+                  curve: Curves.easeOutCubic,
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 3),
+                  decoration: BoxDecoration(
+                    color: selected ? activeBg : Colors.transparent,
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                  child: Icon(icon, size: 19, color: highlight ? accent : theme.hintColor),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 10.5,
+                    fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                    color: highlight ? accent : theme.hintColor,
+                  ),
+                ),
+              ],
+            ),
+          );
+        }
         return AnimatedContainer(
           duration: const Duration(milliseconds: 140),
-          padding: EdgeInsets.symmetric(horizontal: compact ? 10 : 12, vertical: compact ? 7 : 9),
+          width: double.infinity,
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
           decoration: BoxDecoration(
-            color: selected ? activeBg : (focused ? theme.dividerColor.withOpacity(0.5) : Colors.transparent),
-            borderRadius: BorderRadius.circular(12),
+            color: selected ? activeBg : (tvFocused ? theme.dividerColor.withOpacity(0.5) : Colors.transparent),
+            borderRadius: BorderRadius.circular(10),
           ),
-          child: compact
-              ? Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(icon, size: 19, color: highlight ? accent : theme.hintColor),
-                    const SizedBox(height: 2),
-                    Text(label, style: TextStyle(fontSize: 10.5, fontWeight: selected ? FontWeight.w700 : FontWeight.w500, color: highlight ? accent : theme.colorScheme.onSurface)),
-                  ],
-                )
-              : Row(
-                  children: [
-                    Icon(icon, size: 18, color: selected ? accent : theme.colorScheme.onSurface.withOpacity(0.8)),
-                    const SizedBox(width: 11),
-                    Expanded(
-                      child: Text(
-                        label,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 13.5,
-                          fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-                          color: selected ? accent : theme.colorScheme.onSurface.withOpacity(0.88),
-                        ),
-                      ),
-                    ),
-                  ],
+          child: Row(
+            children: [
+              Icon(icon, size: 18, color: selected ? accent : theme.colorScheme.onSurface.withOpacity(0.76)),
+              const SizedBox(width: 11),
+              Expanded(
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 13.5,
+                    fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                    color: selected ? accent : theme.colorScheme.onSurface.withOpacity(0.86),
+                  ),
                 ),
+              ),
+            ],
+          ),
         );
       },
     );
@@ -373,102 +402,6 @@ class _DslSidebarShellState extends State<DslSidebarShell> {
         ),
         Expanded(child: stageBody),
       ],
-    );
-  }
-}
-
-/// 独立 App-Shell 桌面顶部极简窗口控制浮条（仅 Windows 桌面呈现 - □ × 与轻量切规则开关；TV/手机严格隐藏窗口按钮）
-class DslShellWindowBar extends StatelessWidget {
-  final VoidCallback? onOpenRuleDrawer;
-
-  const DslShellWindowBar({super.key, this.onOpenRuleDrawer});
-
-  @override
-  Widget build(BuildContext context) {
-    final isDesktop = DeviceProfile.isDesktop(context);
-    final isTv = DeviceProfile.isTv(context);
-    final isWin = isDesktop && WindowService.isWindows;
-    if (!isWin && onOpenRuleDrawer == null) return const SizedBox.shrink();
-    if (isTv && onOpenRuleDrawer == null) return const SizedBox.shrink();
-
-    final theme = Theme.of(context);
-    return Positioned(
-      top: 0,
-      left: 0,
-      right: 0,
-      height: 36,
-      child: Row(
-        children: [
-          if (isWin)
-            Expanded(
-              child: GestureDetector(
-                behavior: HitTestBehavior.translucent,
-                onPanStart: (_) => WindowService.startDragging(),
-                onDoubleTap: WindowService.maximize,
-                child: const SizedBox.expand(),
-              ),
-            )
-          else
-            const Spacer(),
-          if (onOpenRuleDrawer != null)
-            Tooltip(
-              message: '切换墨海其他小程序',
-              child: Padding(
-                padding: const EdgeInsets.only(right: 4),
-                child: TvFocusable(
-                  scaleMultiplier: 1.05,
-                  borderRadius: BorderRadius.circular(999),
-                  onTap: onOpenRuleDrawer,
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                    decoration: BoxDecoration(
-                      color: theme.cardColor.withOpacity(0.72),
-                      borderRadius: BorderRadius.circular(999),
-                      border: Border.all(color: theme.dividerColor, width: 0.8),
-                    ),
-                    child: Icon(Icons.apps_rounded, size: 15, color: theme.colorScheme.onSurface.withOpacity(0.72)),
-                  ),
-                ),
-              ),
-            ),
-          if (isWin) ...[
-            const _ShellCaptionBtn(icon: Icons.remove_rounded, tooltip: '最小化', onTap: WindowService.minimize),
-            const _ShellCaptionBtn(icon: Icons.crop_square_rounded, tooltip: '最大化', onTap: WindowService.maximize),
-            const _ShellCaptionBtn(icon: Icons.close_rounded, tooltip: '关闭', isClose: true, onTap: WindowService.close),
-          ],
-        ],
-      ),
-    );
-  }
-}
-
-class _ShellCaptionBtn extends StatefulWidget {
-  final IconData icon;
-  final String tooltip;
-  final VoidCallback onTap;
-  final bool isClose;
-
-  const _ShellCaptionBtn({required this.icon, required this.tooltip, required this.onTap, this.isClose = false});
-
-  @override
-  State<_ShellCaptionBtn> createState() => _ShellCaptionBtnState();
-}
-
-class _ShellCaptionBtnState extends State<_ShellCaptionBtn> {
-  bool _hovered = false;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final bg = _hovered ? (widget.isClose ? const Color(0xFFE81123) : theme.dividerColor) : Colors.transparent;
-    final fg = _hovered && widget.isClose ? Colors.white : theme.colorScheme.onSurface.withOpacity(0.78);
-    return MouseRegion(
-      onEnter: (_) => setState(() => _hovered = true),
-      onExit: (_) => setState(() => _hovered = false),
-      child: GestureDetector(
-        onTap: widget.onTap,
-        child: Container(width: 38, height: 34, color: bg, alignment: Alignment.center, child: Icon(widget.icon, size: 15, color: fg)),
-      ),
     );
   }
 }

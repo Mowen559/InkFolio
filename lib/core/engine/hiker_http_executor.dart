@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import '../network/http_client.dart';
+import '../network/http_redirect_executor.dart';
 import '../network/hybrid_cookie_bridge.dart';
 import '../network/response_charset_decoder.dart';
 import 'hiker_github_mirror_router.dart';
@@ -239,12 +240,7 @@ class HikerHttpExecutor {
     for (int attempt = 0; attempt < 2; attempt++) {
       final useDirect = preferProxy ? attempt > 0 : attempt == 0;
       try {
-        final req = await (useDirect ? _directClient : _client)
-            .openUrl(method, uri)
-            .timeout(timeout);
-      req.followRedirects = redirect;
-      req.maxRedirects = redirect ? 8 : 0;
-
+      final reqHeaders = <String, String>{};
       bool hasUa = false;
       bool hasCookie = false;
       String? explicitCookie;
@@ -253,7 +249,7 @@ class HikerHttpExecutor {
         final lower = k.toLowerCase();
         if (lower == 'user-agent') {
           hasUa = true;
-          req.headers.set(k, AppHttpClient.resolveUserAgent(v.toString()));
+          reqHeaders[k] = AppHttpClient.resolveUserAgent(v.toString());
           return;
         }
         if (lower == 'cookie') {
@@ -261,75 +257,68 @@ class HikerHttpExecutor {
           explicitCookie = v.toString();
         }
         if (lower == 'content-type') contentType = v.toString().toLowerCase();
-        req.headers.set(k, v.toString());
+        reqHeaders[k] = v.toString();
       });
 
       if (!hasUa) {
         final boundUa = uri.host.isNotEmpty
             ? HybridCookieBridge.instance.getBoundUaForHost(uri.host)
             : null;
-        final resolvedUa = (boundUa != null && boundUa.isNotEmpty)
+        reqHeaders[HttpHeaders.userAgentHeader] = (boundUa != null && boundUa.isNotEmpty)
             ? boundUa
             : ((fallbackUa != null && fallbackUa.trim().isNotEmpty)
                 ? AppHttpClient.resolveUserAgent(fallbackUa.trim())
                 : AppHttpClient.platformDefaultUa);
-        req.headers.set(HttpHeaders.userAgentHeader, resolvedUa);
       }
       final String activeDomainCookie = uri.host.isNotEmpty
           ? HybridCookieBridge.instance.getMergedCookieForHost(
-              uri.host.toLowerCase(),
-              ruleTitle: ruleTitle,
-              preloadedCookie: preloadedCookie,
+              uri.host.toLowerCase(), ruleTitle: ruleTitle, preloadedCookie: preloadedCookie,
             )
           : (preloadedCookie ?? '');
 
       final expCookie = explicitCookie;
       if (hasCookie && expCookie != null && expCookie.isNotEmpty) {
         if (activeDomainCookie.isNotEmpty) {
-          final augmentedCookie = HybridCookieBridge.mergeCookies(
-            activeDomainCookie,
-            expCookie,
-          );
-          req.headers.set(HttpHeaders.cookieHeader, augmentedCookie);
+          reqHeaders.removeWhere((k, _) => k.toLowerCase() == 'cookie');
+          reqHeaders[HttpHeaders.cookieHeader] = HybridCookieBridge.mergeCookies(activeDomainCookie, expCookie);
         }
       } else if (activeDomainCookie.isNotEmpty) {
-        req.headers.set(HttpHeaders.cookieHeader, activeDomainCookie);
+        reqHeaders[HttpHeaders.cookieHeader] = activeDomainCookie;
       }
 
+      List<int>? bodyBytes;
       if (body != null && method != 'GET' && method != 'HEAD') {
         final encodedBody = _encodeBody(body, contentType);
         if (contentType.isEmpty && body is Map) {
-          req.headers.set(HttpHeaders.contentTypeHeader, 'application/x-www-form-urlencoded; charset=utf-8');
+          reqHeaders[HttpHeaders.contentTypeHeader] = 'application/x-www-form-urlencoded; charset=utf-8';
         }
-        req.add(utf8.encode(encodedBody));
+        bodyBytes = utf8.encode(encodedBody);
       }
 
-      final resp = await req.close().timeout(timeout);
+      final sendResult = await HttpRedirectExecutor.send(
+        client: useDirect ? _directClient : _client,
+        uri: uri, method: method, headers: reqHeaders, bodyBytes: bodyBytes,
+        timeout: timeout, followRedirects: redirect,
+      );
+      final resp = sendResult.response;
       final respHeaders = <String, String>{};
-      final setCookies = <String>[];
+      final setCookies = List<String>.of(sendResult.setCookies);
       resp.headers.forEach((name, values) {
         final lower = name.toLowerCase();
-        if (lower == 'set-cookie') {
-          setCookies.addAll(values);
-        } else {
+        if (lower != 'set-cookie') {
           respHeaders[lower] = values.join(', ');
         }
       });
       if (setCookies.isNotEmpty) {
         final joinedCookies = setCookies.join('; ');
         respHeaders['set-cookie'] = joinedCookies;
-        if (uri.host.isNotEmpty) {
-          HybridCookieBridge.instance.saveCookie(
-            uri.host.toLowerCase(),
-            joinedCookies,
-            ruleTitle: ruleTitle,
-          );
+        final cookieHost = sendResult.finalUri.host.isNotEmpty ? sendResult.finalUri.host : uri.host;
+        if (cookieHost.isNotEmpty) {
+          HybridCookieBridge.instance.saveCookie(cookieHost.toLowerCase(), joinedCookies, ruleTitle: ruleTitle);
         }
       }
 
-      final finalUrl = resp.redirects.isNotEmpty
-          ? uri.resolveUri(resp.redirects.last.location).toString()
-          : url;
+      final finalUrl = sendResult.finalUri.toString();
 
       if (onlyHeaders) {
         if (host.isNotEmpty) {

@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:deepcloud_mobile/core/config/app_settings.dart';
 import 'package:deepcloud_mobile/core/database/app_database.dart';
 import 'package:deepcloud_mobile/core/device/device_profile.dart';
+import 'package:deepcloud_mobile/core/util/cache_manager_service.dart';
 import 'package:deepcloud_mobile/presentation/components/tv_focusable_card.dart';
 import 'package:deepcloud_mobile/presentation/pages/sync_page.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
@@ -39,6 +40,12 @@ void main() {
   }
 
   testWidgets('TV 模式下 SyncPage 所有导航卡片与开关卡片均包装为 TvFocusable，获焦具有高对比度视觉反馈', (tester) async {
+    tester.view.physicalSize = const Size(1920, 1080);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
     DeviceProfile.overrideMode = FormFactorOverride.tv;
 
     await tester.pumpWidget(createTestWidget());
@@ -85,6 +92,12 @@ void main() {
   });
 
   testWidgets('TV 模式下选中【隐藏小程序自带搜索框】卡片并按遥控器 OK / Enter 键，可直接反转开关状态', (tester) async {
+    tester.view.physicalSize = const Size(1920, 1080);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
     DeviceProfile.overrideMode = FormFactorOverride.tv;
 
     // 先重置为 true
@@ -126,5 +139,41 @@ void main() {
 
     // 耗尽 sqflite 内部连接空闲计时器 (10s)
     await tester.pump(const Duration(seconds: 11));
+  });
+
+  testWidgets('手机窄屏(390x844)存储与缓存管理分组卡片无溢出且桌面端过滤系统公共临时目录', (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
+    DeviceProfile.overrideMode = FormFactorOverride.phone;
+
+    expect(CacheManagerService.isAppOwnedTempEntry('deepcloud_cache_1'), isTrue);
+    expect(CacheManagerService.isAppOwnedTempEntry('webdav_zip_restore_abc'), isTrue);
+    expect(CacheManagerService.isAppOwnedTempEntry('ChromeInstaller_123'), isFalse);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: ThemeData(colorScheme: ColorScheme.fromSeed(seedColor: Colors.deepPurple), useMaterial3: true),
+        home: const SyncPage(),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.dragUntilVisible(
+      find.text('存储与缓存管理'),
+      find.byType(ListView),
+      const Offset(0, -300),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('存储与缓存管理'), findsOneWidget);
+    expect(find.text('备份与规则包导入'), findsOneWidget);
+    expect(find.text('全量备份导出'), findsOneWidget);
+    expect(find.text('存储占用与清理'), findsOneWidget);
+    expect(find.text('离线下载与媒体库'), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 }

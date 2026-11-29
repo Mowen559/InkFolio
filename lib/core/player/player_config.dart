@@ -174,6 +174,26 @@ Future<void> configurePlayerStreamingPerformance(
   }));
 }
 
+/// 在 open() 前原子设置或清空 libmpv 外挂音轨（用于 DASH 音视频分离流如 B 站 m4s）
+/// 采用 `change-list audio-files set/clr`，避免 Unix `:` / Windows `;` path-list 分隔符切割 URL
+Future<void> configurePlayerExternalAudio(
+  Player player, {
+  String? audioUrl,
+}) async {
+  try {
+    final platform = player.platform as dynamic;
+    final clean = audioUrl?.trim() ?? '';
+    if (clean.isNotEmpty) {
+      await platform.command(['change-list', 'audio-files', 'set', clean]);
+      await platform.setProperty('aid', 'auto');
+    } else {
+      await platform.command(['change-list', 'audio-files', 'clr', '']);
+    }
+  } catch (e) {
+    debugPrint('[PlayerConfig] 配置 mpv 外挂音轨失败: $e');
+  }
+}
+
 /// 针对 [Player] 实例注入直连属性、防盗链桌面 User-Agent、流媒体性能调优与音画同步基线
 Future<void> configurePlayerDirectAndUa(
   Player player, {
