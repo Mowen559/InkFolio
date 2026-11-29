@@ -3,6 +3,7 @@ import '../../domain/models/deepcloud_spec.dart';
 import '../../domain/models/rule_item.dart';
 import '../../core/device/device_profile.dart';
 import 'deep_media_card.dart';
+import 'hiker_image.dart';
 import 'tv_focusable_card.dart';
 
 /// DeepCloud 2.0 跨端自适应媒体网格/流容器 (DeepAdaptiveGridView)
@@ -170,10 +171,10 @@ class DeepAdaptiveGridView extends StatelessWidget {
         fit: StackFit.expand,
         children: [
           if (banner.cover != null && banner.cover!.isNotEmpty)
-            Image.network(
-              banner.cover!,
+            HikerImage(
+              imageUrl: banner.cover!,
               fit: BoxFit.cover,
-              errorBuilder: (_, __, ___) => const SizedBox(),
+              errorWidget: const SizedBox(),
             ),
           Positioned.fill(
             child: DecoratedBox(

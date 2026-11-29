@@ -240,7 +240,10 @@ extension _PlayerStagePart on _PlayerPageState {
   }
 
   Future<void> _runStreamErrorRecovery(String errText, Completer<void> request) async {
-    final resumePos = _position > Duration.zero ? _position : _pendingResumePosition;
+    final resumePos = _progressGuard.effectiveResumePosition(
+      currentPosition: _position,
+      pendingResumePosition: _pendingResumePosition,
+    );
     final recovered = await PlayerTrackController.handlePlaybackError(
       errorText: errText,
       request: request,

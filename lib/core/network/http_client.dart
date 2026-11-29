@@ -207,21 +207,38 @@ class AppHttpClient {
           validateStatus: (status) => status != null && status > 0,
         );
 
-        final client = direct ? directDio : dio;
-        final response = await client.request<String>(
-          targetUrl,
-          data: data,
-          options: options,
-        );
-        final body = response.data ?? '';
-        final isHtmlError = targetUrl.contains('.js') &&
-            (body.trimLeft().startsWith('<!DOCTYPE') ||
-             body.trimLeft().startsWith('<html') ||
-             body.contains('<title>404: Not Found</title>') ||
-             body.contains('403 Forbidden'));
-        if (body.trim().isNotEmpty && !isHtmlError) {
-          return body;
+        final clients = direct ? [directDio] : (isGithub ? [dio, directDio] : [directDio, dio]);
+        DioException? lastDioError;
+        for (int ci = 0; ci < clients.length; ci++) {
+          try {
+            final response = await clients[ci].request<String>(
+              targetUrl,
+              data: data,
+              options: options,
+            );
+            final body = response.data ?? '';
+            final isHtmlError = targetUrl.contains('.js') &&
+                (body.trimLeft().startsWith('<!DOCTYPE') ||
+                 body.trimLeft().startsWith('<html') ||
+                 body.contains('<title>404: Not Found</title>') ||
+                 body.contains('403 Forbidden'));
+            if (body.trim().isNotEmpty && !isHtmlError) {
+              return body;
+            }
+            break;
+          } on DioException catch (e) {
+            final respData = e.response?.data?.toString();
+            if (respData != null && respData.isNotEmpty) {
+              return respData;
+            }
+            lastDioError = e;
+            // 仅在网络/TLS 握手/代理异常且无响应时尝试直连兜底
+            if (e.response != null || ci == clients.length - 1) {
+              rethrow;
+            }
+          }
         }
+        if (lastDioError != null) throw lastDioError;
       } on DioException catch (e) {
         final respData = e.response?.data?.toString();
         if (respData != null && respData.isNotEmpty) {

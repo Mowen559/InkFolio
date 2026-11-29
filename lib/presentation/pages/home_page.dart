@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
+import '../../core/navigation/safe_navigator.dart';
 import 'package:flutter/services.dart';
 import '../../core/agent/agent_context_registry.dart';
 import '../../core/agent/agent_fuzzy_matcher.dart';
@@ -128,7 +129,9 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
     RuleImportService.changeNotifier.addListener(_onRuleListChanged);
     AppSettings.instance.addListener(_onSettingsChanged);
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      RuleClipboardDetector.instance.checkAndPrompt(context);
+      if (AppSettings.instance.hasAcceptedUserAgreement) {
+        RuleClipboardDetector.instance.checkAndPrompt(context);
+      }
     });
     _registerHomeAgentHandle();
   }
@@ -179,7 +182,9 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
-      RuleClipboardDetector.instance.checkAndPrompt(context);
+      if (AppSettings.instance.hasAcceptedUserAgreement) {
+        RuleClipboardDetector.instance.checkAndPrompt(context);
+      }
     } else if (state == AppLifecycleState.paused || state == AppLifecycleState.hidden) {
       PaintingBinding.instance.imageCache.clearLiveImages();
       HikerImageFallbackFetcher.instance.clearMemory();
@@ -378,9 +383,9 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
                 _closeMinusOnePanel();
                 Navigator.of(context).push(
                   MaterialPageRoute(
-                    builder: (_) => RulesManagerPage(
+                    builder: (routeCtx) => RulesManagerPage(
                       onRuleSelected: (rule) {
-                        Navigator.of(context).pop();
+                        SafeNavigator.safePop(routeCtx);
                         _switchRule(rule);
                       },
                     ),

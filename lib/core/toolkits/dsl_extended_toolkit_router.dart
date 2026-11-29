@@ -1,0 +1,269 @@
+import 'dart:io';
+import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
+import '../dsl/dsl_expression_and_extractors.dart';
+import '../engine/catvod/catvod_node_host_client.dart';
+import '../player/player_picture_config_service.dart';
+import 'dsl_resource_source_store.dart';
+import 'dsl_toolkit_catalog_router.dart';
+import 'netdisk_account_store.dart';
+import 'netdisk_share_resolver.dart';
+import 'runtime_env_detector_service.dart';
+import 'series_tracker_service.dart';
+import 'toolkit_models.dart';
+
+/// 扩展能力工具包路由器（CatVod 猫源 / 追更服务 / 画面均衡 / 运行环境探测）
+class DslExtendedToolkitRouter {
+  DslExtendedToolkitRouter._();
+
+  static const MethodChannel _jarChannel = MethodChannel('deepcloud/tvbox_jar');
+
+  static Future<dynamic> queryExtendedToolkit(
+    String toolkit,
+    String action,
+    Map<String, dynamic> step,
+    Dio dio, {
+    CancelToken? cancelToken,
+  }) async {
+    switch (toolkit) {
+      case 'catvod':
+        return _queryCatVodToolkit(action, step, dio, cancelToken: cancelToken);
+      case 'tracker':
+        return _queryTrackerToolkit(action, step, dio, cancelToken: cancelToken);
+      case 'pictureEq':
+        return _queryPictureEqToolkit(action, step);
+      case 'jarSpider':
+        return checkJarRuntimeSupport();
+      case 'envDetector':
+        return _queryEnvDetectorToolkit(action);
+      case 'netdiskAccounts':
+        return _queryNetdiskAccountsToolkit(action, step, dio, cancelToken: cancelToken);
+      default:
+        return null;
+    }
+  }
+
+  static Future<dynamic> _queryNetdiskAccountsToolkit(
+    String action,
+    Map<String, dynamic> step,
+    Dio dio, {
+    CancelToken? cancelToken,
+  }) async {
+    final provider = '${step['provider'] ?? 'quark'}'.trim();
+    switch (action) {
+      case 'list':
+        return NetdiskAccountStore.listAccountRows();
+      case 'getCredential':
+        return {
+          'provider': NetdiskAccountStore.normalizeProvider(provider),
+          'cookie': await NetdiskAccountStore.getCredential(provider),
+        };
+      case 'save':
+        return NetdiskAccountStore.saveAccount(
+          provider,
+          '${step['cookie'] ?? ''}',
+          accountName: '${step['accountName'] ?? ''}',
+        );
+      case 'logout':
+        return NetdiskAccountStore.clearAccount(provider);
+      case 'resolveShare':
+        return NetdiskShareResolver.resolveSharePlay(
+          '${step['url'] ?? ''}',
+          dio,
+          passcode: '${step['passcode'] ?? ''}',
+          cancelToken: cancelToken,
+        );
+      case 'statuses':
+      default:
+        return NetdiskAccountStore.getStatusesMap();
+    }
+  }
+
+  static Future<dynamic> _queryEnvDetectorToolkit(String action) async {
+    switch (action) {
+      case 'probePython':
+        return (await RuntimeEnvDetectorService.probePython()).toJson();
+      case 'probeNode':
+        return (await RuntimeEnvDetectorService.probeNode()).toJson();
+      case 'probeJava':
+        return (await RuntimeEnvDetectorService.probeJava()).toJson();
+      case 'probeJar':
+        return checkJarRuntimeSupport();
+      case 'probeAll':
+      default:
+        return (await RuntimeEnvDetectorService.probeAll()).toJson();
+    }
+  }
+
+  static Future<dynamic> _queryCatVodToolkit(
+    String action,
+    Map<String, dynamic> step,
+    Dio dio, {
+    CancelToken? cancelToken,
+  }) async {
+    final sourceId = '${step['sourceId'] ?? ''}'.trim();
+    if (action == 'probe') {
+      final dirPath = '${step['dirPath'] ?? step['baseUrl'] ?? ''}'.trim();
+      final entry = sourceId.isNotEmpty ? await DslResourceSourceStore.findById(sourceId) : null;
+      final resolvedDir = dirPath.isNotEmpty ? dirPath : (entry?.baseUrl ?? '');
+      return CatVodNodeHostClient.instance.probeSource(
+        sourceId.isNotEmpty ? sourceId : 'catvod_probe',
+        resolvedDir,
+        dio,
+      );
+    }
+    if (action == 'listSources') {
+      final list = await DslResourceSourceStore.loadAll(kindFilter: 'tvbox_cat');
+      return list.map((e) => e.toSourceCardMap()).toList();
+    }
+    final entry = sourceId.isNotEmpty
+        ? await DslResourceSourceStore.findById(sourceId)
+        : (await DslResourceSourceStore.loadAll(kindFilter: 'tvbox_cat')).firstOrNull;
+    if (entry == null) {
+      return action == 'categories' ? const [{'label': '全部', 'value': ''}] : const [];
+    }
+    return handleCatVodStage(
+      entry,
+      stage: action,
+      step: step,
+      dio: dio,
+      cancelToken: cancelToken,
+    );
+  }
+
+  static Future<dynamic> handleCatVodStage(
+    ToolkitResourceEntry entry, {
+    required String stage,
+    required Map<String, dynamic> step,
+    required Dio dio,
+    CancelToken? cancelToken,
+  }) async {
+    final category = '${step['category'] ?? ''}'.trim();
+    final keyword = '${step['keyword'] ?? ''}'.trim();
+    final page = int.tryParse('${step['page'] ?? 1}') ?? 1;
+    final itemId = '${step['id'] ?? step['detailUrl'] ?? ''}'.trim();
+    final title = '${step['title'] ?? ''}'.trim();
+    final cover = '${step['cover'] ?? ''}'.trim();
+    final flag = '${step['flag'] ?? ''}'.trim();
+
+    final raw = await CatVodNodeHostClient.instance.callStage(
+      entry.id,
+      entry.baseUrl,
+      stage: stage,
+      category: category,
+      keyword: keyword,
+      page: page,
+      id: stage == 'play' ? '${step['id'] ?? step['url'] ?? itemId}'.trim() : itemId,
+      flag: flag,
+      dio: dio,
+      cancelToken: cancelToken,
+    );
+
+    if (stage == 'categories') {
+      final cls = (raw is Map && raw['class'] is List) ? raw['class'] as List : const [];
+      return [
+        const {'label': '推荐首页', 'value': ''},
+        for (final c in cls.whereType<Map>()) {'label': '${c['type_name'] ?? ''}', 'value': '${c['type_id'] ?? ''}'},
+      ];
+    }
+    if (stage == 'list' || stage == 'search') {
+      final list = (raw is Map && raw['list'] is List) ? raw['list'] as List : const [];
+      return DslToolkitCatalogRouter.normalizeVodRecords(list, entry.id, entry.kind);
+    }
+    if (stage == 'detail') {
+      final list = (raw is Map && raw['list'] is List) ? raw['list'] as List : const [];
+      if (list.isEmpty || list.first is! Map) {
+        return {'id': itemId, 'title': title, 'cover': cover, 'playlists': const []};
+      }
+      final vod = Map<String, dynamic>.from(list.first as Map);
+      final parsed = DslExpressionAndExtractors.runParsePlaylists(
+        {'playFrom': vod['vod_play_from'] ?? '', 'playUrl': vod['vod_play_url'] ?? ''},
+        const {'fromField': 'playFrom', 'urlField': 'playUrl', 'groupDelimiter': r'$$$', 'episodeDelimiter': '#', 'kvDelimiter': r'$'},
+      );
+      return {
+        'id': '${vod['vod_id'] ?? itemId}',
+        'title': '${vod['vod_name'] ?? title}',
+        'cover': '${vod['vod_pic'] ?? cover}',
+        'description': '${vod['vod_content'] ?? ''}',
+        'playlists': parsed['playlists'] ?? const [],
+      };
+    }
+    if (stage == 'play') {
+      final map = raw is Map ? raw : const {};
+      final url = '${map['url'] ?? step['url'] ?? itemId}'.trim();
+      return {'url': url, 'parse': map['parse'] ?? 0, if (map['header'] != null) 'header': map['header']};
+    }
+    return const [];
+  }
+
+  static Future<dynamic> _queryTrackerToolkit(
+    String action,
+    Map<String, dynamic> step,
+    Dio dio, {
+    CancelToken? cancelToken,
+  }) async {
+    final sourceId = '${step['sourceId'] ?? ''}'.trim();
+    final itemId = '${step['itemId'] ?? step['id'] ?? ''}'.trim();
+    switch (action) {
+      case 'isTracked':
+        final tracked = await SeriesTrackerService.isTracked(sourceId: sourceId, itemId: itemId);
+        return {'tracked': tracked, 'label': tracked ? '已追更 · 点击取消' : '加入追更'};
+      case 'toggle':
+        return SeriesTrackerService.toggleTrack(
+          sourceId: sourceId,
+          itemId: itemId,
+          title: '${step['title'] ?? ''}',
+          cover: '${step['cover'] ?? ''}',
+          badge: '${step['badge'] ?? ''}',
+          episodeCount: int.tryParse('${step['episodeCount'] ?? 0}') ?? 0,
+        );
+      case 'remove':
+        await SeriesTrackerService.removeTracked('${step['entryId'] ?? itemId}');
+        return const {'removed': true};
+      case 'checkUpdates':
+        return SeriesTrackerService.checkUpdates(dio, cancelToken: cancelToken);
+      case 'list':
+      case 'tracked':
+      default:
+        final items = await SeriesTrackerService.loadTracked();
+        return items.map((e) => e.toCardMap()).toList();
+    }
+  }
+
+  static Future<Map<String, dynamic>> _queryPictureEqToolkit(
+    String action,
+    Map<String, dynamic> step,
+  ) async {
+    if (action == 'reset') {
+      return (await PlayerPictureConfigService.resetConfig()).toJson();
+    }
+    if (action == 'set') {
+      final cur = await PlayerPictureConfigService.loadConfig();
+      final next = cur.copyWith(
+        brightness: int.tryParse('${step['brightness'] ?? ''}'),
+        contrast: int.tryParse('${step['contrast'] ?? ''}'),
+        saturation: int.tryParse('${step['saturation'] ?? ''}'),
+        hue: int.tryParse('${step['hue'] ?? ''}'),
+        gamma: int.tryParse('${step['gamma'] ?? ''}'),
+      );
+      return (await PlayerPictureConfigService.saveConfig(next)).toJson();
+    }
+    return (await PlayerPictureConfigService.loadConfig()).toJson();
+  }
+
+  static Future<Map<String, dynamic>> checkJarRuntimeSupport() async {
+    if (!kIsWeb && Platform.isAndroid) {
+      try {
+        final res = await _jarChannel.invokeMapMethod<String, dynamic>('checkSupport');
+        if (res != null) return res;
+      } catch (_) {}
+      return const {'supported': true, 'platform': 'android'};
+    }
+    return {
+      'supported': false,
+      'platform': kIsWeb ? 'web' : Platform.operatingSystem,
+      'reason': '桌面端不直接运行 Android .jar Dalvik 字节码插件，请优先使用 CMS / Python / CatVod 源。',
+    };
+  }
+}

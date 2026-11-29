@@ -3,6 +3,8 @@ import 'dart:math';
 import 'package:flutter/foundation.dart';
 import '../../domain/models/rule.dart';
 import '../database/app_database.dart';
+import '../updater/release_mirror.dart';
+import 'user_agreement_content.dart';
 
 /// 全局客户端运行偏好设置 (AppSettings)
 /// 支持响应式通知 (ChangeNotifier) 与 SQLite 本地持久化
@@ -19,7 +21,12 @@ class AppSettings extends ChangeNotifier {
   static const String keyEnableAgentMcpServer = '__setting_enable_agent_mcp_server__';
   static const String keyEnableLanAgentBridge = '__setting_enable_lan_agent_bridge__';
   static const String keyAgentPairingToken = '__setting_agent_pairing_token__';
+  static const String keyEnableHiker52020Server = '__setting_enable_hiker_52020_server__';
   static const String keyCenterPlayerBottomControls = '__setting_center_player_bottom_controls__';
+  static const String keyUserAgreementAcceptedVersion = '__setting_user_agreement_accepted_version__';
+  static const String keyUserAgreementAcceptedAt = '__setting_user_agreement_accepted_at__';
+  static const String keyUpdateMirrorPrefix = '__setting_update_mirror_prefix__';
+  static const String currentUserAgreementVersion = UserAgreementContent.version;
 
   bool _hideRuleSearchInput = true; // 默认开启隐藏小程序自带搜索框
   bool _autoDetectClipboard = true; // 默认开启剪切板口令检测
@@ -29,7 +36,11 @@ class AppSettings extends ChangeNotifier {
   bool _enableAgentMcpServer = true; // 本地 MCP 网关总开关（支持完全关闭并释放端口）
   bool _enableLanAgentBridge = false; // 默认严禁开放局域网端口，仅监听 127.0.0.1
   String _agentPairingToken = '';
+  bool _enableHiker52020Server = false; // 默认关闭 52020 传统兼容端口，需显式开启
   bool _centerPlayerBottomControls = false;
+  String _acceptedUserAgreementVersion = '';
+  String _acceptedUserAgreementAt = '';
+  String _updateMirrorPrefix = ReleaseMirror.defaultMirrorPrefix;
   bool _isInitialized = false;
 
   @visibleForTesting
@@ -53,7 +64,12 @@ class AppSettings extends ChangeNotifier {
   bool get enableAgentMcpServer => _enableAgentMcpServer;
   bool get enableLanAgentBridge => _enableLanAgentBridge;
   String get agentPairingToken => _agentPairingToken;
+  bool get enableHiker52020Server => _enableHiker52020Server;
   bool get centerPlayerBottomControls => _centerPlayerBottomControls;
+  bool get hasAcceptedUserAgreement => _acceptedUserAgreementVersion == currentUserAgreementVersion;
+  String get acceptedUserAgreementVersion => _acceptedUserAgreementVersion;
+  String get acceptedUserAgreementAt => _acceptedUserAgreementAt;
+  String get updateMirrorPrefix => _updateMirrorPrefix;
   bool get isInitialized => _isInitialized;
 
   static String generateSecurePairingToken() {
@@ -87,8 +103,16 @@ class AppSettings extends ChangeNotifier {
       final valLan = await AppDatabase.instance.getVar(keyEnableLanAgentBridge);
       _enableLanAgentBridge = valLan != null && (valLan == '1' || valLan == 'true');
 
+      final val52020 = await AppDatabase.instance.getVar(keyEnableHiker52020Server);
+      _enableHiker52020Server = val52020 != null && (val52020 == '1' || val52020 == 'true');
+
       final valCenterCtrls = await AppDatabase.instance.getVar(keyCenterPlayerBottomControls);
       _centerPlayerBottomControls = valCenterCtrls != null && (valCenterCtrls == '1' || valCenterCtrls == 'true');
+
+      _acceptedUserAgreementVersion = (await AppDatabase.instance.getVar(keyUserAgreementAcceptedVersion))?.trim() ?? '';
+      _acceptedUserAgreementAt = (await AppDatabase.instance.getVar(keyUserAgreementAcceptedAt))?.trim() ?? '';
+      final valMirror = await AppDatabase.instance.getVar(keyUpdateMirrorPrefix);
+      _updateMirrorPrefix = valMirror == null ? ReleaseMirror.defaultMirrorPrefix : ReleaseMirror.normalizePrefix(valMirror);
 
       final valToken = await AppDatabase.instance.getVar(keyAgentPairingToken);
       if (valToken != null && valToken.trim().isNotEmpty) {
@@ -105,7 +129,11 @@ class AppSettings extends ChangeNotifier {
       _autoPlayOnDetailEnter = true;
       _enableAgentMcpServer = true;
       _enableLanAgentBridge = false;
+      _enableHiker52020Server = false;
       _centerPlayerBottomControls = false;
+      _acceptedUserAgreementVersion = '';
+      _acceptedUserAgreementAt = '';
+      _updateMirrorPrefix = ReleaseMirror.defaultMirrorPrefix;
       if (_agentPairingToken.isEmpty) _agentPairingToken = generateSecurePairingToken();
     }
     _isInitialized = true;
@@ -135,6 +163,16 @@ class AppSettings extends ChangeNotifier {
     notifyListeners();
     try {
       await AppDatabase.instance.putVar(keyEnableLanAgentBridge, enabled ? '1' : '0');
+    } catch (_) {}
+  }
+
+  /// 设置是否开启海阔 52020 传统兼容端口（默认 false；开启后支持旧工具与无令牌局域网调试）
+  Future<void> setEnableHiker52020Server(bool enabled) async {
+    if (_enableHiker52020Server == enabled) return;
+    _enableHiker52020Server = enabled;
+    notifyListeners();
+    try {
+      await _writeVar(keyEnableHiker52020Server, enabled ? '1' : '0');
     } catch (_) {}
   }
 
@@ -313,5 +351,45 @@ class AppSettings extends ChangeNotifier {
     try {
       await _writeVar(keyCenterPlayerBottomControls, centered ? '1' : '0');
     } catch (_) {}
+  }
+
+  /// 记录用户已确认当前版本用户协议与免责声明
+  Future<void> acceptUserAgreement() async {
+    final nowIso = DateTime.now().toIso8601String();
+    _acceptedUserAgreementVersion = currentUserAgreementVersion;
+    _acceptedUserAgreementAt = nowIso;
+    notifyListeners();
+    try {
+      await _writeVar(keyUserAgreementAcceptedVersion, currentUserAgreementVersion);
+      await _writeVar(keyUserAgreementAcceptedAt, nowIso);
+    } catch (_) {}
+  }
+
+  /// 设置 GitHub 下载加速镜像前缀（空串代表官方直连）
+  Future<void> setUpdateMirrorPrefix(String prefix) async {
+    final norm = ReleaseMirror.normalizePrefix(prefix);
+    if (_updateMirrorPrefix == norm) return;
+    _updateMirrorPrefix = norm;
+    notifyListeners();
+    try {
+      await _writeVar(keyUpdateMirrorPrefix, norm);
+    } catch (_) {}
+  }
+
+  /// 仅用于测试重置或注入协议确认状态
+  @visibleForTesting
+  Future<void> setUserAgreementStateForTest({
+    String version = '',
+    String acceptedAt = '',
+    bool persist = true,
+  }) async {
+    _acceptedUserAgreementVersion = version;
+    _acceptedUserAgreementAt = acceptedAt;
+    _isInitialized = true;
+    notifyListeners();
+    if (persist) {
+      await _writeVar(keyUserAgreementAcceptedVersion, version);
+      await _writeVar(keyUserAgreementAcceptedAt, acceptedAt);
+    }
   }
 }

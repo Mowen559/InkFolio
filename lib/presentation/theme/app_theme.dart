@@ -24,12 +24,15 @@ class AppTheme {
   static const Color darkCardBg = Color(0xFF151D2F);
   static const Color darkBorder = Color(0xFF26334D);
 
-  /// 浅色主题
-  static ThemeData get lightTheme {
+  /// 浅色主题（使用默认强调色）
+  static ThemeData get lightTheme => buildLightTheme();
+
+  /// 构建指定强调色的浅色主题
+  static ThemeData buildLightTheme([Color accent = primaryColor]) {
     final colorScheme = ColorScheme.fromSeed(
-      seedColor: primaryColor,
+      seedColor: accent,
       brightness: Brightness.light,
-      primary: primaryColor,
+      primary: accent,
       secondary: secondaryColor,
       surface: lightSurface,
       surfaceVariant: lightSurfaceVariant,
@@ -83,16 +86,16 @@ class AppTheme {
         backgroundColor: Colors.white,
         elevation: 0,
         surfaceTintColor: Colors.transparent,
-        indicatorColor: const Color(0xFFEEF2FF), // Indigo 50
+        indicatorColor: accent.withOpacity(0.12),
         indicatorShape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(16),
         ),
         labelTextStyle: MaterialStateProperty.resolveWith((states) {
           if (states.contains(MaterialState.selected)) {
-            return const TextStyle(
+            return TextStyle(
               fontSize: 12,
               fontWeight: FontWeight.w700,
-              color: primaryColor,
+              color: accent,
             );
           }
           return const TextStyle(
@@ -103,7 +106,7 @@ class AppTheme {
         }),
         iconTheme: MaterialStateProperty.resolveWith((states) {
           if (states.contains(MaterialState.selected)) {
-            return const IconThemeData(color: primaryColor, size: 24);
+            return IconThemeData(color: accent, size: 24);
           }
           return const IconThemeData(color: Color(0xFF64748B), size: 24);
         }),
@@ -112,7 +115,7 @@ class AppTheme {
       // 按钮主题
       filledButtonTheme: FilledButtonThemeData(
         style: FilledButton.styleFrom(
-          backgroundColor: primaryColor,
+          backgroundColor: accent,
           foregroundColor: Colors.white,
           elevation: 0,
           shape: RoundedRectangleBorder(
@@ -124,7 +127,7 @@ class AppTheme {
       ),
       outlinedButtonTheme: OutlinedButtonThemeData(
         style: OutlinedButton.styleFrom(
-          foregroundColor: primaryColor,
+          foregroundColor: accent,
           side: const BorderSide(color: Color(0xFFCBD5E1), width: 1),
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(14),
@@ -149,7 +152,7 @@ class AppTheme {
         ),
         focusedBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(14),
-          borderSide: const BorderSide(color: primaryColor, width: 1.5),
+          borderSide: BorderSide(color: accent, width: 1.5),
         ),
         hintStyle: const TextStyle(color: Color(0xFF94A3B8), fontSize: 14),
       ),
@@ -175,12 +178,15 @@ class AppTheme {
     );
   }
 
-  /// 深色主题
-  static ThemeData get darkTheme {
+  /// 深色主题（使用默认强调色）
+  static ThemeData get darkTheme => buildDarkTheme();
+
+  /// 构建指定强调色的深色主题
+  static ThemeData buildDarkTheme([Color accent = primaryLight]) {
     final colorScheme = ColorScheme.fromSeed(
-      seedColor: primaryColor,
+      seedColor: accent,
       brightness: Brightness.dark,
-      primary: primaryLight,
+      primary: accent,
       secondary: secondaryColor,
       surface: darkSurface,
       surfaceVariant: darkSurfaceVariant,
@@ -234,7 +240,7 @@ class AppTheme {
         backgroundColor: darkSurface,
         elevation: 0,
         surfaceTintColor: Colors.transparent,
-        indicatorColor: const Color(0xFF312E81), // Indigo 900
+        indicatorColor: accent.withOpacity(0.24),
         indicatorShape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(16),
         ),
@@ -263,7 +269,7 @@ class AppTheme {
       // 按钮主题
       filledButtonTheme: FilledButtonThemeData(
         style: FilledButton.styleFrom(
-          backgroundColor: primaryLight,
+          backgroundColor: accent,
           foregroundColor: Colors.white,
           elevation: 0,
           shape: RoundedRectangleBorder(
@@ -275,7 +281,7 @@ class AppTheme {
       ),
       outlinedButtonTheme: OutlinedButtonThemeData(
         style: OutlinedButton.styleFrom(
-          foregroundColor: primaryLight,
+          foregroundColor: accent,
           side: const BorderSide(color: darkBorder, width: 1),
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(14),
@@ -300,7 +306,7 @@ class AppTheme {
         ),
         focusedBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(14),
-          borderSide: const BorderSide(color: primaryLight, width: 1.5),
+          borderSide: BorderSide(color: accent, width: 1.5),
         ),
         hintStyle: const TextStyle(color: Color(0xFF64748B), fontSize: 14),
       ),

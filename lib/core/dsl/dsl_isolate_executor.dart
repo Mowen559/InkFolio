@@ -10,6 +10,8 @@ import 'dsl_expression_and_extractors.dart';
 import 'dsl_federation_engine.dart';
 import 'dsl_host_bridge.dart';
 import 'dsl_http_failover.dart';
+import '../toolkits/builtin_toolkit_registry.dart';
+import '../toolkits/dsl_toolkit_catalog_router.dart';
 
 class DslPipelineOutcome {
   final dynamic data;
@@ -125,8 +127,10 @@ class DslIsolateExecutor {
         .toList();
     final cacheKey = '${pkg.id}::$pipelineName::${jsonEncode(evaluatedSteps)}';
     final nowMs = DateTime.now().millisecondsSinceEpoch;
+    final skipLocalStateCache = bypassCache ||
+        steps.any((s) => s['toolkit'] == 'netdiskAccounts' || s['app'] == 'toolkit-netdisk-accounts');
 
-    if (!bypassCache) {
+    if (!skipLocalStateCache) {
       final hit = _sharedCache[cacheKey];
       if (hit != null) {
         if (nowMs - hit.timestampMs < 90000) {
@@ -198,13 +202,21 @@ class DslIsolateExecutor {
         currentData = body;
       } else if (op == 'hostQuery') {
         await flushComputeBatch();
-        currentData = await DslHostBridge.executeHostQuery(
-          step,
-          stepCtx,
-          appId: pkg.id,
-          dio: _dio,
-          cancelToken: cancelToken,
-        );
+        if (step['target']?.toString() == 'toolkit') {
+          currentData = await DslToolkitCatalogRouter.queryToolkit(
+            step,
+            _dio,
+            cancelToken: cancelToken,
+          );
+        } else {
+          currentData = await DslHostBridge.executeHostQuery(
+            step,
+            stepCtx,
+            appId: pkg.id,
+            dio: _dio,
+            cancelToken: cancelToken,
+          );
+        }
       } else if (op == 'federate') {
         await flushComputeBatch();
         currentData = await DslFederationEngine.runFederateStep(
@@ -250,7 +262,7 @@ class DslIsolateExecutor {
     await flushComputeBatch();
     final hasNonEmptyResult =
         (currentData is List && currentData.isNotEmpty) || (currentData is Map && currentData.isNotEmpty) || (currentData is String && currentData.isNotEmpty);
-    if (hasNonEmptyResult) {
+    if (hasNonEmptyResult && !skipLocalStateCache) {
       _sharedCache[cacheKey] = DslCacheEntry(currentData, DateTime.now().millisecondsSinceEpoch);
       if (customHttpAdapter == null && pipelineName == 'fetchHome') {
         unawaited(_writeSwrDiskSnapshot(cacheKey, currentData));
@@ -279,6 +291,17 @@ class DslAppRepository {
     } catch (_) {
       return const [];
     }
+  }
+
+  /// 按 appId 解析小程序（优先读取用户已安装应用，缺失时回落内置纯白盒工具包）
+  static Future<DeepAppPackage?> resolveAppById(String appId) async {
+    final cleanId = appId.trim();
+    if (cleanId.isEmpty) return null;
+    final installed = await loadInstalledApps();
+    for (final a in installed) {
+      if (a.id == cleanId) return a;
+    }
+    return BuiltinToolkitRegistry.findById(cleanId);
   }
 
   static Future<void> saveRawPackageJson(Map<String, dynamic> rawPkg) async {

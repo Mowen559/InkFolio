@@ -5,6 +5,7 @@ import '../../../core/database/app_database.dart';
 import '../../../core/engine/bridge/engine_filesystem_bridge.dart';
 import '../../../core/engine/hiker_network_bridge.dart';
 import '../../../core/engine/sandbox/hiker_storage_bridge.dart';
+import '../../../core/market/import/rule_click_import_handler.dart';
 import '../../../core/network/hybrid_cookie_bridge.dart';
 import 'embedded_webview_scripts.dart';
 
@@ -114,6 +115,12 @@ class EmbeddedWebviewBridge {
       callback: (args) {
         final url = args.isNotEmpty ? args[0].toString().trim() : '';
         if (url.isEmpty) return;
+        if (RuleClickImportHandler.isImportUrl(url)) {
+          if (isMounted()) {
+            RuleClickImportHandler.promptAndImport(contextProvider(), rawCommand: url);
+          }
+          return;
+        }
         if (url.startsWith('toast://')) {
           final msg = Uri.decodeComponent(url.substring(8));
           if (isMounted()) {
@@ -126,6 +133,16 @@ class EmbeddedWebviewBridge {
           Clipboard.setData(ClipboardData(text: text));
         } else if (url.startsWith('http://') || url.startsWith('https://')) {
           controller.loadUrl(urlRequest: URLRequest(url: WebUri(url)));
+        }
+      },
+    );
+
+    controller.addJavaScriptHandler(
+      handlerName: 'hikerBridgeImportRule',
+      callback: (args) {
+        final raw = args.isNotEmpty ? args[0].toString().trim() : '';
+        if (raw.isNotEmpty && isMounted()) {
+          RuleClickImportHandler.promptAndImport(contextProvider(), rawCommand: raw);
         }
       },
     );

@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:deepcloud_mobile/core/browser/service/headless_webview_fetcher.dart';
 import 'package:deepcloud_mobile/core/database/app_database.dart';
 import 'package:deepcloud_mobile/core/engine/sandbox/hiker_storage_bridge.dart';
 import 'package:deepcloud_mobile/core/network/http_client.dart';
@@ -50,7 +51,7 @@ void main() {
       expect(mobile.customUa, isNull);
     });
 
-    test('3. 解析 blockRules（列表/逗号串/通配符）与 blockStaticAssets 拦截器', () {
+    test('3. 解析 blockRules（列表/逗号串/通配符）与 blockStaticAssets 拦截器并保证 Windows 安全', () {
       final cfg = EmbeddedWebviewConfig.fromRaw(
         rawUrl: 'https://example.com',
         extra: {
@@ -60,9 +61,17 @@ void main() {
       );
 
       expect(cfg.blockRules, ['*.doubleclick.net*', 'ads.tracker.io']);
+      final patterns = cfg.buildBlockUrlFilterPatterns();
+      expect(patterns.length, 3);
+      expect(patterns.first, contains(r'doubleclick\.net'));
+
       final blockers = cfg.buildContentBlockers();
-      expect(blockers.length, 3);
-      expect(blockers.first.trigger.urlFilter, contains(r'doubleclick\.net'));
+      if (HeadlessWebViewFetcher.supportsContentBlockers) {
+        expect(blockers.length, 3);
+        expect(blockers.first.trigger.urlFilter, contains(r'doubleclick\.net'));
+      } else {
+        expect(blockers, isEmpty);
+      }
     });
 
     test('4. 解析 jsLoadingInject（布尔提前注入与独立脚本）与 showToolbar / autoPlaySniffed', () {

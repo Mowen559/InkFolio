@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:flutter/widgets.dart';
 import '../config/app_settings.dart';
+import 'hiker_legacy_52020_server.dart';
 import 'local_agent_mcp_server.dart';
 
 /// 按需存活的端侧 MCP 网关生命周期管理器
@@ -13,6 +14,7 @@ class AgentServerLifecycle with WidgetsBindingObserver {
   );
 
   final LocalAgentMcpServer server;
+  final HikerLegacy52020Server legacy52020Server;
   final AppSettings settings;
   bool Function()? isMediaPlayingProvider;
 
@@ -22,8 +24,10 @@ class AgentServerLifecycle with WidgetsBindingObserver {
   AgentServerLifecycle({
     required this.server,
     required this.settings,
+    HikerLegacy52020Server? legacy52020Server,
     this.isMediaPlayingProvider,
-  });
+  }) : legacy52020Server =
+            legacy52020Server ?? HikerLegacy52020Server(bus: server.bus);
 
   bool get isForeground => _isForeground;
   bool get shouldKeepAlive =>
@@ -49,6 +53,7 @@ class AgentServerLifecycle with WidgetsBindingObserver {
       _attached = false;
     }
     await server.stop();
+    await legacy52020Server.stop();
   }
 
   @override
@@ -83,8 +88,14 @@ class AgentServerLifecycle with WidgetsBindingObserver {
         allowLan: settings.enableLanAgentBridge,
         pairingToken: settings.agentPairingToken,
       );
+      if (settings.enableHiker52020Server) {
+        await legacy52020Server.start(allowLan: settings.enableLanAgentBridge);
+      } else {
+        await legacy52020Server.stop();
+      }
     } else {
       await server.stop();
+      await legacy52020Server.stop();
     }
   }
 }

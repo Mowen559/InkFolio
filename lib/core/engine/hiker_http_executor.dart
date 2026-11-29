@@ -16,7 +16,13 @@ class HikerHttpExecutor {
   HttpClient? _sharedClient;
   HttpClient? _directFallbackClient;
   final Map<String, int> _consecutiveHostFailures = {};
+  final Set<String> _preferProxyHosts = {};
   static const int _hostBreakerThreshold = 3;
+
+  static bool _isKnownOverseasHost(String host) =>
+      host.contains('github.com') || host.contains('githubusercontent.com') ||
+      host.contains('themoviedb.org') || host.contains('tmdb.org') ||
+      host.contains('youtube.com') || host.contains('youtu.be') || host.contains('googleapis.com');
 
   HttpClient get _client => _sharedClient ??= _buildClient(direct: false);
   HttpClient get _directClient => _directFallbackClient ??= _buildClient(direct: true);
@@ -188,6 +194,26 @@ class HikerHttpExecutor {
     return results;
   }
 
+  static final RegExp _jsSelfRedirectRegex = RegExp(
+    r'''window\.location(?:\.href)?\s*=\s*['"]([^'"]+)['"]''',
+    caseSensitive: false,
+  );
+
+  static String? _extractJsCookieChallengeRedirect(
+    Uri currentUri,
+    String body,
+    List<String> setCookies,
+  ) {
+    if (setCookies.isEmpty || body.isEmpty || body.length > 1800) return null;
+    final match = _jsSelfRedirectRegex.firstMatch(body);
+    if (match == null) return null;
+    final rawTarget = match.group(1)?.trim() ?? '';
+    if (rawTarget.isEmpty) return null;
+    final resolved = currentUri.resolve(rawTarget);
+    if (resolved.host.toLowerCase() != currentUri.host.toLowerCase()) return null;
+    return resolved.toString();
+  }
+
   Future<String?> _sendSingle({
     required String url,
     required String method,
@@ -202,14 +228,16 @@ class HikerHttpExecutor {
     String? ruleTitle,
     String? preloadedCookie,
     String? explicitCharset,
+    bool allowJsRedirectRetry = true,
   }) async {
     final uri = Uri.tryParse(url);
     if (uri == null) return null;
     final host = uri.host.toLowerCase();
     final isGithub = url.contains('github.com') || url.contains('githubusercontent.com');
 
+    final preferProxy = isGithub || _isKnownOverseasHost(host) || _preferProxyHosts.contains(host);
     for (int attempt = 0; attempt < 2; attempt++) {
-      final useDirect = attempt > 0;
+      final useDirect = preferProxy ? attempt > 0 : attempt == 0;
       try {
         final req = await (useDirect ? _directClient : _client)
             .openUrl(method, uri)
@@ -334,6 +362,31 @@ class HikerHttpExecutor {
       if (host.isNotEmpty) {
         _consecutiveHostFailures.remove(host);
         if (!isGithub) HikerNetworkBridge.resetHostFailure(host);
+        if (attempt > 0) {
+          if (useDirect) { _preferProxyHosts.remove(host); } else { _preferProxyHosts.add(host); }
+        }
+      }
+
+      if (allowJsRedirectRetry && redirect && !onlyHeaders && !toHex && method == 'GET') {
+        final challengeTarget = _extractJsCookieChallengeRedirect(uri, bodyOut, setCookies);
+        if (challengeTarget != null) {
+          return _sendSingle(
+            url: challengeTarget,
+            method: method,
+            headers: headers,
+            body: body,
+            timeout: timeout,
+            redirect: redirect,
+            onlyHeaders: onlyHeaders,
+            toHex: toHex,
+            wantMeta: wantMeta,
+            fallbackUa: fallbackUa,
+            ruleTitle: ruleTitle,
+            preloadedCookie: preloadedCookie,
+            explicitCharset: explicitCharset,
+            allowJsRedirectRetry: false,
+          );
+        }
       }
 
       if (wantMeta) {
@@ -346,54 +399,91 @@ class HikerHttpExecutor {
         });
       }
       return bodyOut;
-      } on SocketException {
-        if (attempt == 0) continue;
-        _recordFailureAndShouldTrip(host, isGithub: isGithub);
-        return null;
-      } on HttpException {
-        if (attempt == 0) continue;
-        _recordFailureAndShouldTrip(host, isGithub: isGithub);
-        return null;
-      } on HandshakeException {
-        if (attempt == 0) continue;
-        _recordFailureAndShouldTrip(host, isGithub: isGithub);
-        return null;
       } on TimeoutException {
+        if (attempt == 0) continue;
         _recordFailureAndShouldTrip(host, isGithub: isGithub);
         return null;
-      } catch (_) {
+      } on Object catch (e) {
+        final isTransportErr = e is SocketException || e is HttpException || e is HandshakeException;
+        if (!isTransportErr) return null;
+        if (attempt == 0) continue;
+        if (e is HandshakeException && uri.scheme == 'https') {
+          final curlFallback = _tryDesktopCurlFallback(
+            url: url, method: method, headers: headers, body: body, timeout: timeout,
+            redirect: redirect, onlyHeaders: onlyHeaders, toHex: toHex, wantMeta: wantMeta,
+            fallbackUa: fallbackUa, ruleTitle: ruleTitle, preloadedCookie: preloadedCookie,
+            explicitCharset: explicitCharset,
+          );
+          if (curlFallback != null) return curlFallback;
+          if (!isGithub && host.isNotEmpty) HikerNetworkBridge.resetHostFailure(host);
+        }
+        _recordFailureAndShouldTrip(host, isGithub: isGithub);
         return null;
       }
     }
     return null;
   }
 
+  /// 桌面端 BoringSSL 遭遇 TLS 握手拒绝（如国内 WAF/宝塔/代理重置）时，降级至系统原生 curl (Schannel) 补救
+  String? _tryDesktopCurlFallback({
+    required String url,
+    required String method,
+    required Map<String, dynamic> headers,
+    required dynamic body,
+    required Duration timeout,
+    required bool redirect,
+    required bool onlyHeaders,
+    required bool toHex,
+    required bool wantMeta,
+    String? fallbackUa,
+    String? ruleTitle,
+    String? preloadedCookie,
+    String? explicitCharset,
+  }) {
+    if (!(Platform.isWindows || Platform.isMacOS || Platform.isLinux)) return null;
+    String runCurl(String targetUrl, {bool includeMeta = false}) => HikerNetworkBridge.executeFetchSync(
+          rawUrl: targetUrl, method: method, headers: headers, body: body,
+          timeoutMs: timeout.inMilliseconds, withHeaders: includeMeta, withStatusCode: includeMeta,
+          onlyHeaders: onlyHeaders, redirect: redirect, toHex: toHex, fallbackUa: fallbackUa,
+          ruleTitle: ruleTitle, preloadedCookie: preloadedCookie,
+        );
+    try {
+      final res = runCurl(url, includeMeta: wantMeta);
+      if (res.isEmpty) return null;
+      final uri = Uri.tryParse(url);
+      if (uri != null && uri.host.isNotEmpty) {
+        _consecutiveHostFailures.remove(uri.host.toLowerCase());
+        HikerNetworkBridge.resetHostFailure(uri.host.toLowerCase());
+        if (redirect && !onlyHeaders && !toHex && !wantMeta && method == 'GET' && res.length < 1800) {
+          final target = _jsSelfRedirectRegex.firstMatch(res)?.group(1)?.trim() ?? '';
+          if (target.isNotEmpty) {
+            final nextUri = uri.resolve(target);
+            if (nextUri.host.toLowerCase() == uri.host.toLowerCase()) {
+              final nextRes = runCurl(nextUri.toString());
+              if (nextRes.isNotEmpty) return nextRes;
+            }
+          }
+        }
+      }
+      return res;
+    } catch (_) {
+      return null;
+    }
+  }
+
   String _encodeBody(dynamic body, String contentType) {
     if (body is String) return body;
     if (body is Map) {
-      if (contentType.contains('application/json')) {
-        return jsonEncode(body);
-      }
-      return body.entries
-          .map((e) => '${Uri.encodeQueryComponent(e.key.toString())}=${Uri.encodeQueryComponent(e.value?.toString() ?? '')}')
-          .join('&');
+      if (contentType.contains('application/json')) return jsonEncode(body);
+      return body.entries.map((e) => '${Uri.encodeQueryComponent(e.key.toString())}=${Uri.encodeQueryComponent(e.value?.toString() ?? '')}').join('&');
     }
     return body.toString();
   }
 
-  String _bytesToHex(List<int> bytes) {
-    final sb = StringBuffer();
-    for (final b in bytes) {
-      sb.write(b.toRadixString(16).padLeft(2, '0'));
-    }
-    return sb.toString();
-  }
+  String _bytesToHex(List<int> bytes) =>
+      bytes.map((b) => b.toRadixString(16).padLeft(2, '0')).join();
 
   String _errorMeta(String url) => jsonEncode({
-        'statusCode': 500,
-        'code': 500,
-        'headers': <String, String>{},
-        'body': '',
-        'url': url,
+        'statusCode': 500, 'code': 500, 'headers': <String, String>{}, 'body': '', 'url': url,
       });
 }

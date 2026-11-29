@@ -352,23 +352,23 @@ extension _HomeNavigationPart on _HomePageState {
     );
   }
 
-  /// 智能刷新当前视口栈帧 (多级子页面感知)
-  void _refreshCurrentFrame() {
+  /// 智能刷新当前视口栈帧 (多级子页面感知，返回 Future 便于切线等动作等待实际刷新完成)
+  Future<void> _refreshCurrentFrame() async {
     if (!mounted) return;
     if (_pageStack.length > 1) {
       final top = _pageStack.last;
       if (top.entry == 'subpage' && top.subpagePath != null) {
-        _refreshSubpageFrame(top);
+        await _refreshSubpageFrame(top);
         return;
       } else if (top.entry == 'detail') {
-        _refreshDetailFrame(top);
+        await _refreshDetailFrame(top);
         return;
       } else if (top.entry == 'search' && (top.searchKeyword ?? '').isNotEmpty) {
-        _refreshSearchFrame(top);
+        await _refreshSearchFrame(top);
         return;
       }
     }
-    _executeCurrentRule(filter: _selectedFilterValue, forceRefresh: true);
+    await _executeCurrentRule(filter: _selectedFilterValue, forceRefresh: true);
   }
 
   /// 原地刷新规则内搜索结果栈帧

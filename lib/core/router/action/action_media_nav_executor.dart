@@ -106,7 +106,7 @@ class ActionMediaNavExecutor {
           ruleTitle: rule.title,
           rule: rule,
           detailUrl: currentUrl,
-          sourceUrl: item.url,
+          sourceUrl: item.extra['__sourceActionUrl']?.toString() ?? item.url,
           onVideo: (url, title) => onPlayVideo(url, title),
         );
         return true;

@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:deepcloud_mobile/core/network/hybrid_cookie_bridge.dart';
 import 'package:deepcloud_mobile/presentation/components/hiker_image.dart';
 
 void main() {
@@ -47,6 +48,59 @@ void main() {
       expect(parsed.url, raw);
       expect(parsed.headers?['Referer'], 'https://weibo.com/');
       expect(parsed.headers?['User-Agent'], isNotEmpty);
+      expect(parsed.hasExplicitReferer, isFalse);
+    });
+
+    test('6. 兼容尾随 #noHistory# 与 ;get;utf-8;{Referer@...} 协议解析', () {
+      const raw1 = 'https://cdn.example.com/a.jpg;{Referer@https://site.example.com/}#noHistory#';
+      final parsed1 = HikerImageUrl.parse(raw1);
+      expect(parsed1.url, 'https://cdn.example.com/a.jpg');
+      expect(parsed1.headers?['Referer'], 'https://site.example.com/');
+      expect(parsed1.hasExplicitReferer, isTrue);
+
+      const raw2 = 'https://cdn.example.com/b.webp;get;utf-8;{Referer@https://portal.example.com/}';
+      final parsed2 = HikerImageUrl.parse(raw2);
+      expect(parsed2.url, 'https://cdn.example.com/b.webp');
+      expect(parsed2.headers?['Referer'], 'https://portal.example.com/');
+      expect(parsed2.hasExplicitReferer, isTrue);
+    });
+
+    test('7. 防盗链候选头生成覆盖同源 Referer、去 Referer 裸连与显式 Referer 锁定', () {
+      final unknownCandidates = HikerImageUrl.buildAntiHotlinkHeaderCandidates(
+        'https://img.unknown-vod.test/poster/1.jpg',
+        null,
+      );
+      expect(unknownCandidates.length, 2);
+      expect(unknownCandidates[0].containsKey('Referer'), isFalse);
+      expect(unknownCandidates[0]['Accept'], contains('image/'));
+      expect(unknownCandidates[1]['Referer'], 'https://img.unknown-vod.test/');
+
+      final guessedCandidates = HikerImageUrl.buildAntiHotlinkHeaderCandidates(
+        'https://tva1.sinaimg.cn/large/demo.jpg',
+        const {'Referer': 'https://weibo.com/'},
+      );
+      expect(guessedCandidates[0]['Referer'], 'https://weibo.com/');
+      expect(guessedCandidates.any((h) => h['Referer'] == 'https://tva1.sinaimg.cn/'), isTrue);
+      expect(guessedCandidates.any((h) => !h.containsKey('Referer')), isTrue);
+
+      final explicitCandidates = HikerImageUrl.buildAntiHotlinkHeaderCandidates(
+        'https://img.custom.test/a.jpg',
+        const {'Referer': 'https://locked.custom.test/'},
+        explicitReferer: true,
+      );
+      expect(explicitCandidates.length, 1);
+      expect(explicitCandidates[0]['Referer'], 'https://locked.custom.test/');
+    });
+
+    test('8. 图床请求自动携带 HybridCookieBridge 域名 Cookie 与过盾 UA', () {
+      HybridCookieBridge.instance.clear();
+      addTearDown(HybridCookieBridge.instance.clear);
+      HybridCookieBridge.instance.saveCookie('img.cf-protected.test', 'cf_clearance=cf_img_ok');
+      HybridCookieBridge.instance.saveHostUa('img.cf-protected.test', 'CustomShieldUA/1.0');
+
+      final smart = HikerImageUrl.applySmartHeaders('https://img.cf-protected.test/cover.jpg', null);
+      expect(smart.headers['Cookie'], 'cf_clearance=cf_img_ok');
+      expect(smart.headers['User-Agent'], 'CustomShieldUA/1.0');
     });
   });
 }

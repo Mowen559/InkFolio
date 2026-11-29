@@ -20,6 +20,8 @@ class SyncManager extends ChangeNotifier {
   SyncResult? _lastSyncResult;
   bool _isSyncing = false;
   Timer? _pushDebounceTimer;
+  @visibleForTesting
+  Duration asyncPushDebounce = const Duration(seconds: 3);
 
   SyncManager._init();
 
@@ -63,6 +65,7 @@ class SyncManager extends ChangeNotifier {
   Future<void> clearLocalWebDavConfig() async {
     _pushDebounceTimer?.cancel();
     _pushDebounceTimer = null;
+    _isSyncing = false;
     _webDavConfig = const WebDavConfig();
     _lastSyncResult = null;
     await AppDatabase.instance.putVar('sys_webdav_config', '');
@@ -92,14 +95,14 @@ class SyncManager extends ChangeNotifier {
     return false;
   }
 
-  /// 历史/收藏变动后异步防抖同步到 WebDAV（仅在已登录且已配置 WebDAV 时触发）
+  /// 历史/收藏/规则变动后异步防抖同步到 WebDAV（只要配置了 WebDAV 地址即触发，不再强绑云端登录）
   void scheduleAsyncWebDavPush() {
-    if (_isSyncing || !CloudAuthService.instance.isLoggedIn || _webDavConfig.url.isEmpty) {
+    if (_isSyncing || _webDavConfig.url.trim().isEmpty) {
       return;
     }
     _pushDebounceTimer?.cancel();
-    _pushDebounceTimer = Timer(const Duration(seconds: 3), () {
-      if (!_isSyncing) {
+    _pushDebounceTimer = Timer(asyncPushDebounce, () {
+      if (!_isSyncing && _webDavConfig.url.trim().isNotEmpty) {
         unawaited(pushToWebDav());
       }
     });
@@ -119,14 +122,18 @@ class SyncManager extends ChangeNotifier {
     return result;
   }
 
-  /// 从 WebDAV 拉取 (默认增量合流优先，forceFull=true 执行全量快照拉取，并探测原海阔 /hiker/ 备份单向迁入)
+  /// 从 WebDAV 拉取 (默认增量合流优先，forceFull=true 执行全量快照拉取后追加增量删除补丁，并探测原海阔 /hiker/ 备份单向迁入)
   Future<SyncResult> pullFromWebDav({bool forceFull = false}) async {
     _isSyncing = true;
     notifyListeners();
 
+    final prevTs = int.tryParse(await AppDatabase.instance.getVar('sys_last_sync_timestamp') ?? '0') ?? 0;
     var result = forceFull
         ? await WebDavSyncService.instance.pullBackup(_webDavConfig)
         : await WebDavSyncService.instance.pullDelta(_webDavConfig);
+    if (forceFull && result.success && prevTs > 0) {
+      await WebDavSyncService.instance.pullDelta(_webDavConfig, sinceTimestamp: prevTs, skipSnapshotFallback: true);
+    }
     final hikerIngest = await WebDavSyncService.instance.ingestOriginalHikerFromWebDav(_webDavConfig);
     if (hikerIngest != null && hikerIngest.success) {
       result = SyncResult(

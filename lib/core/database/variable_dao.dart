@@ -229,13 +229,67 @@ class VariableDao {
     );
   }
 
-  /// 批量清理指定前缀的存储变量（用于短效凭据失效后的沙箱缓存自动清理与自愈）
+  /// 批量清理指定前缀的存储变量（同步清理常驻内存缓存，防止 Isolate 重新读回）
   Future<void> clearVarsByPrefix(String prefix) async {
     final db = await _getDb();
+    HikerStorageBridge.clearVarsByPrefix(prefix);
     await db.delete(
       'hk_storage',
-      where: 'storage_key LIKE ?',
-      whereArgs: ['$prefix%'],
+      where: 'storage_key LIKE ? ESCAPE \'\\\'',
+      whereArgs: ['${_escapeSqlLike(prefix)}%'],
     );
+  }
+
+  /// 自愈清理命中失效播放地址的规则私有缓存变量（覆盖 `<rule>@*`、`my:<rule>:*` 与内存热缓存）
+  Future<int> clearRulePlayCachesForUrl(
+    String ruleTitle,
+    Iterable<String> failedUrls,
+  ) async {
+    final cleanTitle = ruleTitle.trim();
+    if (cleanTitle.isEmpty) return 0;
+
+    final needles = <String>{};
+    for (final raw in failedUrls) {
+      final trimmed = raw.trim();
+      if (trimmed.isEmpty) continue;
+      final uri = Uri.tryParse(trimmed);
+      final unwrapped =
+          (uri != null && uri.path == '/proxy' && (uri.queryParameters['url']?.isNotEmpty ?? false))
+              ? uri.queryParameters['url']!.trim()
+              : trimmed;
+      final noHash = unwrapped.split('#').first.trim();
+      if (noHash.length >= 12) needles.add(noHash);
+    }
+
+    await clearVarsByPrefix('$cleanTitle@bdjm_play_');
+    await clearVarsByPrefix('my:$cleanTitle:bdjm_play_');
+    if (needles.isEmpty) return 0;
+
+    final removedMem = HikerStorageBridge.clearRuleVarsMatching(cleanTitle, needles);
+    final db = await _getDb();
+    final esc = _escapeSqlLike(cleanTitle);
+    final rows = await db.query(
+      'hk_storage',
+      columns: ['storage_key', 'storage_value'],
+      where: "storage_key LIKE ? ESCAPE '\\' OR storage_key LIKE ? ESCAPE '\\' OR storage_key LIKE ? ESCAPE '\\'",
+      whereArgs: ['$esc@%', 'my:$esc:%', 'storage0:my:$esc:%'],
+    );
+
+    final matchedKeys = <String>{...removedMem};
+    for (final row in rows) {
+      final key = row['storage_key']?.toString() ?? '';
+      final val = row['storage_value']?.toString() ?? '';
+      if (key.isNotEmpty && needles.any((n) => val.contains(n))) {
+        matchedKeys.add(key);
+      }
+    }
+    if (matchedKeys.isEmpty) return 0;
+
+    HikerStorageBridge.removeMemoryKeys(matchedKeys);
+    var deleted = 0;
+    for (final key in matchedKeys) {
+      deleted += await db.delete('hk_storage', where: 'storage_key = ?', whereArgs: [key]);
+    }
+    return deleted;
   }
 }

@@ -3,6 +3,7 @@ import '../network/hybrid_cookie_bridge.dart';
 import '../router/hiker_action_parser.dart';
 import 'hiker_web_proxy_service.dart';
 import 'local_media_proxy_service.dart';
+import 'm3u8_quality_service.dart';
 
 enum RecoveryStep {
   ignore,
@@ -168,13 +169,14 @@ class PlayerRecoveryCoordinator {
     return out;
   }
 
-  /// 按需将命中 WebProxyRule（含 png2Ts）或失败回退流的链接包装进 LocalMediaProxyService
+  /// 按需将命中 WebProxyRule、远程 M3U8（自动去广告清洗）或失败回退流的链接包装进 LocalMediaProxyService
   static Future<({String url, Map<String, String> headers, bool proxied})>
       prepareMediaTarget(
     String rawUrl, {
     Map<String, String> headers = const {},
     String? ruleTitle,
     bool forceProxy = false,
+    bool autoCleanM3u8 = true,
   }) async {
     final extracted = HikerActionParser.extractUrlAndHeaders(
       rawUrl,
@@ -191,10 +193,14 @@ class PlayerRecoveryCoordinator {
     }
 
     final matchedRule = HikerWebProxyService.instance.matchUrl(cleanUrl);
-    final needsRuleProxy = matchedRule != null &&
-        (matchedRule.png2Ts ||
-            matchedRule.headers.isNotEmpty ||
-            matchedRule.rewrite.isNotEmpty);
+    final isRemoteHls = autoCleanM3u8 &&
+        M3u8QualityService.instance.isM3u8(cleanUrl) &&
+        !cleanUrl.contains('/download-live/');
+    final needsRuleProxy = (matchedRule != null &&
+            (matchedRule.png2Ts ||
+                matchedRule.headers.isNotEmpty ||
+                matchedRule.rewrite.isNotEmpty)) ||
+        isRemoteHls;
     if (!forceProxy && !needsRuleProxy) {
       return (url: cleanUrl, headers: enrichedHeaders, proxied: false);
     }

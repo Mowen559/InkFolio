@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import '../../../core/database/app_database.dart';
+import '../../../core/engine/isolate/isolate_assets_and_storage.dart';
+import '../../../core/engine/isolate/isolate_warm_pool.dart';
 import '../../../core/network/http_client.dart';
 import '../../../core/player/m3u8_quality_service.dart';
 import '../../../core/player/hiker_media_action.dart';
@@ -39,6 +41,7 @@ class PlayerTrackController {
     required Future<void> Function(String url, {Duration? inheritPosition}) initPlayer,
     required void Function(String text, IconData? icon) showOsd,
     required bool Function(Completer<void> req) isCurrentEpisode,
+    String? failedPlayUrl,
   }) async {
     if (hasRetriedLazyResolve || ruleTitle == null) return false;
 
@@ -66,7 +69,12 @@ class PlayerTrackController {
       final request = episodeRequest;
       if (request == null) return false;
       clearHikerMediaActionCache();
-      await AppDatabase.instance.clearVarsByPrefix('$ruleTitle@bdjm_play_');
+      await IsolateAssetsAndStorage.waitForPendingWrites(timeout: const Duration(milliseconds: 400));
+      await AppDatabase.instance.clearRulePlayCachesForUrl(
+        ruleTitle,
+        [if (failedPlayUrl != null) failedPlayUrl, if (currentTrack != null) currentTrack.url],
+      );
+      HikerIsolateWarmPool.instance.invalidateRule(ruleTitle);
       final resolved = await resolveHikerMediaAction(
         evalTarget,
         ruleTitle: ruleTitle,

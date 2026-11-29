@@ -1,5 +1,5 @@
-import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
+import '../hiker_image.dart';
 
 /// 拟真黑胶唱机大转盘与机械唱针组件 (VinylTurntable)
 class VinylTurntable extends StatefulWidget {
@@ -173,11 +173,11 @@ class _VinylTurntableState extends State<VinylTurntable>
               fit: StackFit.expand,
               children: [
                 if (widget.coverUrl != null && widget.coverUrl!.isNotEmpty)
-                  CachedNetworkImage(
+                  HikerImage(
                     imageUrl: widget.coverUrl!,
                     fit: BoxFit.cover,
-                    placeholder: (_, __) => _buildPlaceholder(theme),
-                    errorWidget: (_, __, ___) => _buildPlaceholder(theme),
+                    placeholder: _buildPlaceholder(theme),
+                    errorWidget: _buildPlaceholder(theme),
                   )
                 else
                   _buildPlaceholder(theme),

@@ -87,32 +87,45 @@ class _DslEmbeddedPortalViewState extends State<DslEmbeddedPortalView> {
   CancelToken? _cancelToken;
   int _epoch = 0;
 
+  String? _parseError;
+  String? _loadError;
+
   @override
   void initState() {
     super.initState();
-    final map = jsonDecode(widget.sourceJson) as Map<String, dynamic>;
-    _pkg = DeepAppPackage.fromJson(map);
-    _pipelineExecutor = DslIsolateExecutor();
+    _pipelineExecutor = DslIsolateExecutor(appResolver: DslAppRepository.resolveAppById);
     _actionExecutor = DslActionExecutor(pipelineExecutor: _pipelineExecutor);
-    final pages = _pkg.mobilePages;
-    _pageKey = pages.containsKey(_pkg.entryPage) ? _pkg.entryPage : pages.keys.first;
-    _bootInitial();
+    _loadPackage();
+    _bootInitial(fromInitState: true);
+  }
+
+  void _loadPackage() {
+    _parseError = null;
+    try {
+      dynamic decoded = jsonDecode(widget.sourceJson);
+      if (decoded is String) decoded = jsonDecode(decoded);
+      if (decoded is! Map) throw const FormatException('DSL 包根节点不是对象');
+      _pkg = DeepAppPackage.fromJson(Map<String, dynamic>.from(decoded));
+      final pages = _pkg.mobilePages;
+      _pageKey = pages.isEmpty ? '' : (pages.containsKey(_pkg.entryPage) ? _pkg.entryPage : pages.keys.first);
+    } catch (e) {
+      _parseError = '$e';
+      _pkg = const DeepAppPackage(id: 'invalid-pkg', name: '规则异常', version: 1, entryPage: 'home', pages: {});
+      _pageKey = '';
+    }
   }
 
   @override
   void didUpdateWidget(covariant DslEmbeddedPortalView oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.sourceJson != widget.sourceJson) {
-      final map = jsonDecode(widget.sourceJson) as Map<String, dynamic>;
-      _pkg = DeepAppPackage.fromJson(map);
-      final pages = _pkg.mobilePages;
-      _pageKey = pages.containsKey(_pkg.entryPage) ? _pkg.entryPage : pages.keys.first;
+      _loadPackage();
       _form = {};
       _bootInitial(bypassCache: true);
     }
   }
 
-  void _bootInitial({bool bypassCache = false}) {
+  void _bootInitial({bool bypassCache = false, bool fromInitState = false}) {
     final pageDef = _pkg.mobilePages[_pageKey];
     if (pageDef == null) return;
     _cancelToken?.cancel();
@@ -123,10 +136,15 @@ class _DslEmbeddedPortalViewState extends State<DslEmbeddedPortalView> {
     _state = Map<String, dynamic>.from(pageDef.state);
     _hasMore = true;
     _loadingMore = false;
+    _loadError = null;
     _activeFeed = DslActionExecutor.inferFeedFromActions(pageDef.onLoad);
 
     if (pageDef.onLoad.isNotEmpty) {
-      setState(() => _loading = true);
+      if (fromInitState) {
+        _loading = true;
+      } else {
+        setState(() => _loading = true);
+      }
       DslHostBridge.loadAppPrefs(_pkg.id).then((prefs) async {
         if (!mounted || myEpoch != _epoch) return;
         final savedUrl = '${prefs['custom_vod_url'] ?? ''}'.trim();
@@ -145,8 +163,12 @@ class _DslEmbeddedPortalViewState extends State<DslEmbeddedPortalView> {
             if (mounted && myEpoch == _epoch) setState(() => _state = next);
           },
           onNavigate: _openSubPage,
+          onNavigateApp: _openExternalApp,
         );
-      }).catchError((_) {}).whenComplete(() {
+      }).catchError((e, st) {
+        debugPrint('[DslEmbeddedPortalView] onLoad error (${_pkg.id}): $e\n$st');
+        if (mounted && myEpoch == _epoch) setState(() => _loadError = '$e');
+      }).whenComplete(() {
         if (mounted && myEpoch == _epoch) setState(() => _loading = false);
       });
     }
@@ -227,6 +249,35 @@ class _DslEmbeddedPortalViewState extends State<DslEmbeddedPortalView> {
     );
   }
 
+  Future<void> _openExternalApp(String appId, String targetPage, Map<String, dynamic> params) async {
+    final targetPkg = await DslAppRepository.resolveAppById(appId);
+    if (targetPkg == null || !mounted) return;
+    await Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => DeepAppHostPage(
+          pkg: targetPkg,
+          initialPage: targetPage,
+          routeParams: params,
+        ),
+      ),
+    );
+    _pipelineExecutor.evictPipelineCache(_pkg.id, 'loadNetdiskAccounts');
+    _pipelineExecutor.evictPipelineCache('toolkit-netdisk-accounts');
+    if (mounted && _pkg.pipelines.containsKey('loadNetdiskAccounts')) {
+      try {
+        final out = await _pipelineExecutor.execute(
+          _pkg,
+          'loadNetdiskAccounts',
+          {'state': _state, 'route': const {}, 'form': _form},
+          bypassCache: true,
+        );
+        if (mounted) {
+          setState(() => _state = {..._state, 'netdiskAccounts': out.data});
+        }
+      } catch (_) {}
+    }
+  }
+
   @override
   void dispose() {
     _cancelToken?.cancel();
@@ -235,6 +286,9 @@ class _DslEmbeddedPortalViewState extends State<DslEmbeddedPortalView> {
 
   @override
   Widget build(BuildContext context) {
+    if (_parseError != null) {
+      return Center(child: Padding(padding: const EdgeInsets.all(24), child: Text('原生微应用解析异常: $_parseError')));
+    }
     final pageDef = _pkg.mobilePages[_pageKey];
     if (pageDef == null) {
       return const Center(child: Text('当前原生规则无移动端页面'));
@@ -265,6 +319,7 @@ class _DslEmbeddedPortalViewState extends State<DslEmbeddedPortalView> {
         setState(() {
           _loading = true;
           _loadingMore = false;
+          _loadError = null;
         });
         _actionExecutor
             .executeActions(
@@ -283,20 +338,70 @@ class _DslEmbeddedPortalViewState extends State<DslEmbeddedPortalView> {
                 if (mounted && myEpoch == _epoch) setState(() => _state = next);
               },
               onNavigate: _openSubPage,
+              onNavigateApp: _openExternalApp,
             )
-            .catchError((_) {})
+            .catchError((e, st) {
+              debugPrint('[DslEmbeddedPortalView] action error (${_pkg.id}): $e\n$st');
+              if (mounted && myEpoch == _epoch) setState(() => _loadError = '$e');
+            })
             .whenComplete(() {
               if (mounted && myEpoch == _epoch) setState(() => _loading = false);
             });
       },
     );
 
-    if (!_pkg.isAppShell) return renderer;
+    final itemsVal = _state['items'];
+    final isToolkit = _pkg.id.startsWith('toolkit-');
+    final emptyAfterLoad =
+        !isToolkit && !_loading && pageDef.onLoad.isNotEmpty && (itemsVal is! List || itemsVal.isEmpty);
+    final showStatusPill = _loadError != null || emptyAfterLoad;
+
     return Stack(
       fit: StackFit.expand,
       children: [
         renderer,
-        DslShellWindowBar(onOpenRuleDrawer: widget.onOpenRuleDrawer),
+        if (_pkg.isAppShell) DslShellWindowBar(onOpenRuleDrawer: widget.onOpenRuleDrawer),
+        if (showStatusPill)
+          Positioned(
+            right: 20,
+            bottom: 58,
+            child: Material(
+              color: Colors.transparent,
+              child: Container(
+                constraints: const BoxConstraints(maxWidth: 420),
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                decoration: BoxDecoration(
+                  color: Theme.of(context).cardColor.withOpacity(0.94),
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(color: Theme.of(context).dividerColor),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(Icons.info_outline_rounded, size: 18, color: Theme.of(context).colorScheme.primary),
+                    const SizedBox(width: 8),
+                    Flexible(
+                      child: Text(
+                        _loadError != null
+                            ? (_loadError!.contains('未找到数据管道')
+                                ? '规则包缺少数据管道，请重新导入完整规则包（$_loadError）'
+                                : '加载异常: $_loadError')
+                            : '未获取到列表数据，请检查网络或重新导入规则包',
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontSize: 12.5),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    TextButton(
+                      onPressed: () => _bootInitial(bypassCache: true),
+                      child: const Text('重试'),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
       ],
     );
   }

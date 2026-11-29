@@ -1,12 +1,16 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import '../../presentation/toolkits/widget_repo_hub_page.dart';
 import '../../core/database/app_database.dart';
 import '../../core/market/rule_clipboard_detector.dart';
 import '../../core/market/rule_import_service.dart';
 import '../../core/market/rule_share_service.dart';
 import '../../domain/models/rule.dart';
 import 'market_page.dart';
+import 'rules/editor/deep_app_studio_guide_dialog.dart';
+import 'rules/editor/web_editor_access_dialog.dart';
 import 'rules/hiker_file_import_helper.dart';
+import 'rules/hiker_rule_editor_page.dart';
 import 'rules/rule_batch_views.dart';
 import 'rules/rule_group_dialogs.dart';
 import 'rules/rule_import_dialog.dart';
@@ -168,6 +172,31 @@ class _RulesManagerPageState extends State<RulesManagerPage> {
     });
   }
 
+  void _openRuleEditor([HikerRule? rule]) {
+    if (rule != null && rule.isDeepApp) {
+      DeepAppStudioGuideDialog.show(
+        context,
+        rule: rule,
+        onOpenShareSheet: () => RuleSingleShareSheet.show(
+          context: context,
+          rule: rule,
+          onCopyCloudShortCommand: () => _copyRuleShortCommand(rule),
+        ),
+      );
+      return;
+    }
+    Navigator.of(context)
+        .push(
+          MaterialPageRoute(
+            builder: (_) => HikerRuleEditorPage(
+              initialRule: rule,
+              availableGroups: _availableGroups,
+            ),
+          ),
+        )
+        .then((_) => _loadRules(silent: true));
+  }
+
   Future<void> _selectAndApplyRule(HikerRule rule) async {
     await AppDatabase.instance.setActiveRuleId(rule.id);
     setState(() => _activeRuleId = rule.id);
@@ -290,6 +319,25 @@ class _RulesManagerPageState extends State<RulesManagerPage> {
                   ),
                 ),
                 IconButton(
+                  icon: const Icon(Icons.widgets_rounded),
+                  tooltip: '组件仓库与自定义页面',
+                  onPressed: () {
+                    Navigator.of(context).push(
+                      MaterialPageRoute(builder: (_) => const WidgetRepoHubPage()),
+                    );
+                  },
+                ),
+                IconButton(
+                  icon: const Icon(Icons.language_rounded),
+                  tooltip: '网页规则编辑器 (Web IDE)',
+                  onPressed: () => WebEditorAccessDialog.show(context),
+                ),
+                IconButton(
+                  icon: const Icon(Icons.edit_note_rounded),
+                  tooltip: '新建规则',
+                  onPressed: () => _openRuleEditor(),
+                ),
+                IconButton(
                   icon: const Icon(Icons.add),
                   tooltip: '导入规则口令',
                   onPressed: () => RuleImportDialog.showImportDialog(
@@ -305,6 +353,7 @@ class _RulesManagerPageState extends State<RulesManagerPage> {
           : _rules.isEmpty
               ? RuleEmptyStateView(
                   onOpenRuleRepo: _openRuleRepo,
+                  onCreateRule: () => _openRuleEditor(),
                   onShowImportDialog: () => RuleImportDialog.showImportDialog(
                     context: context,
                     onReloadRules: () => _loadRules(silent: true),
@@ -390,6 +439,7 @@ class _RulesManagerPageState extends State<RulesManagerPage> {
                                         rule: rule,
                                         onCopyCloudShortCommand: () => _copyRuleShortCommand(rule),
                                       ),
+                                      onEdit: () => _openRuleEditor(rule),
                                       onDelete: () => RuleImportDialog.confirmAndDeleteRule(
                                         context: context,
                                         rule: rule,

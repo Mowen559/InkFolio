@@ -1,6 +1,7 @@
 import 'agent_context_registry.dart';
 import 'agent_models.dart';
 import 'agent_query_handlers.dart';
+import 'agent_rule_query_handlers.dart';
 import 'pending_action_queue.dart';
 
 typedef AgentActionExecutor = Future<AgentResult> Function(AgentInvocation invocation);
@@ -19,6 +20,9 @@ class AppCommandBus {
   final AgentDataSource dataSource;
   late final AgentQueryHandlers _queryHandlers = AgentQueryHandlers(
     registry: registry,
+    dataSource: dataSource,
+  );
+  late final AgentRuleQueryHandlers _ruleQueryHandlers = AgentRuleQueryHandlers(
     dataSource: dataSource,
   );
 
@@ -104,6 +108,18 @@ class AppCommandBus {
         return _queryHandlers.listHistory(invocation.args);
       case 'list_favorites':
         return _queryHandlers.listFavorites(invocation.args);
+      case 'get_rule':
+        return _ruleQueryHandlers.getRule(invocation.args);
+      case 'validate_rule':
+        return _ruleQueryHandlers.validateRule(invocation.args);
+      case 'test_rule_draft':
+        return _ruleQueryHandlers.testRuleDraft(invocation.args);
+      case 'get_rule_debug_logs':
+        return _ruleQueryHandlers.getRuleDebugLogs(invocation.args);
+      case 'get_rule_dev_guide':
+        return _ruleQueryHandlers.getRuleDevGuide(invocation.args);
+      case 'save_rule':
+        return _ruleQueryHandlers.saveRule(invocation.args);
       default:
         return AgentResult.error(
           AgentErrorCode.unknownTool,

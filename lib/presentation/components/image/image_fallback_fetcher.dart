@@ -27,51 +27,38 @@ class HikerHttpFileService extends FileService {
     return IOClient(inner);
   }
 
+  static bool _isValidHttpImageResponse(http.StreamedResponse resp) {
+    if (resp.statusCode != 200) return false;
+    final ct = resp.headers['content-type']?.toLowerCase() ?? '';
+    return !ct.contains('text/html') && !ct.contains('text/plain');
+  }
+
   @override
   Future<FileServiceResponse> get(String url, {Map<String, String>? headers}) async {
-    final smart = HikerImageUrl.applySmartHeaders(url, headers);
-    final effectiveHeaders = smart.headers;
+    final candidates = HikerImageUrl.buildAntiHotlinkHeaderCandidates(url, headers);
+    http.StreamedResponse? lastResp;
 
-    http.StreamedResponse? httpResponse;
-    try {
-      final req = http.Request('GET', Uri.parse(url));
-      req.headers.addAll(effectiveHeaders);
-      httpResponse = await _client.send(req);
-    } catch (_) {}
-
-    if (smart.guessedReferer &&
-        (httpResponse == null ||
-            httpResponse.statusCode != 200 ||
-            (httpResponse.headers['content-type']?.toLowerCase().contains('text/html') ?? false))) {
+    for (final candidateHeaders in candidates) {
       try {
-        final retryReq = http.Request('GET', Uri.parse(url));
-        effectiveHeaders.forEach((k, v) {
-          if (k.toLowerCase() != 'referer') retryReq.headers[k] = v;
-        });
-        final retryResp = await _client.send(retryReq);
-        if (retryResp.statusCode == 200) {
-          final ct = retryResp.headers['content-type']?.toLowerCase() ?? '';
-          if (!ct.contains('text/html') && !ct.contains('text/plain')) {
-            return HttpGetResponse(retryResp);
-          }
+        final req = http.Request('GET', Uri.parse(url));
+        req.headers.addAll(candidateHeaders);
+        final resp = await _client.send(req);
+        if (_isValidHttpImageResponse(resp)) {
+          return HttpGetResponse(resp);
         }
+        lastResp = resp;
+        unawaited(resp.stream.drain().catchError((_) {}));
       } catch (_) {}
     }
 
-    if (httpResponse == null) {
+    if (lastResp == null) {
       throw HttpException('Failed to connect to $url');
     }
 
-    final contentType = httpResponse.headers['content-type']?.toLowerCase() ?? '';
-    if (httpResponse.statusCode != 200 ||
-        contentType.contains('text/html') ||
-        contentType.contains('text/plain')) {
-      throw HttpException(
-        'Invalid response: status=${httpResponse.statusCode}, content-type=$contentType for $url',
-      );
-    }
-
-    return HttpGetResponse(httpResponse);
+    final contentType = lastResp.headers['content-type']?.toLowerCase() ?? '';
+    throw HttpException(
+      'Invalid response: status=${lastResp.statusCode}, content-type=$contentType for $url',
+    );
   }
 }
 
@@ -118,6 +105,9 @@ class HikerImageFallbackFetcher {
     _currentCacheBytes = 0;
   }
 
+  /// 兼容历史调用入口的内存缓存清理别名
+  void clearMemory() => clearCache();
+
   /// 读取内存缓存并刷新真实 LRU 访问位次
   Uint8List? getCached(String url, [Map<String, String>? headers]) {
     final key = buildImageCacheKey(url, headers);
@@ -152,7 +142,13 @@ class HikerImageFallbackFetcher {
     _failedCooldownMap[key] = DateTime.now();
   }
 
-  Future<Uint8List?> fetchBytes(String url, Map<String, String>? headers) {
+  Future<Uint8List?> fetchBytes(
+    String url,
+    Map<String, String>? headers, {
+    bool explicitReferer = false,
+    bool explicitNoReferer = false,
+    String? fallbackReferer,
+  }) {
     final hit = getCached(url, headers);
     if (hit != null) return Future.value(hit);
 
@@ -164,7 +160,13 @@ class HikerImageFallbackFetcher {
     return _inFlight.putIfAbsent(key, () async {
       await _acquireSlot();
       try {
-        final bytes = await _doFetch(url, headers);
+        final bytes = await _doFetch(
+          url,
+          headers,
+          explicitReferer: explicitReferer,
+          explicitNoReferer: explicitNoReferer,
+          fallbackReferer: fallbackReferer,
+        );
         if (bytes != null && isValidImageBytes(bytes)) {
           _failedCooldownMap.remove(key);
           _putCacheByKey(key, bytes);
@@ -223,25 +225,49 @@ class HikerImageFallbackFetcher {
     }
   }
 
-  Future<Uint8List?> _doFetch(String url, Map<String, String>? headers) async {
-    final effectiveHeaders = HikerImageUrl.applySmartHeaders(url, headers).headers;
+  Future<Uint8List?> _doFetch(
+    String url,
+    Map<String, String>? headers, {
+    bool explicitReferer = false,
+    bool explicitNoReferer = false,
+    String? fallbackReferer,
+  }) async {
+    final candidates = HikerImageUrl.buildAntiHotlinkHeaderCandidates(
+      url,
+      headers,
+      explicitReferer: explicitReferer,
+      explicitNoReferer: explicitNoReferer,
+      fallbackReferer: fallbackReferer,
+    );
 
     if (Platform.isWindows || Platform.isLinux || Platform.isMacOS) {
       final executable = Platform.isWindows ? 'curl.exe' : 'curl';
-      final directBytes = await _runCurl(executable, url, effectiveHeaders, noProxy: true);
-      if (directBytes != null) return directBytes;
-      return _runCurl(executable, url, effectiveHeaders, noProxy: false);
+      for (final effectiveHeaders in candidates) {
+        final directBytes = await _runCurl(executable, url, effectiveHeaders, noProxy: true);
+        if (directBytes != null) return directBytes;
+        final proxiedBytes = await _runCurl(executable, url, effectiveHeaders, noProxy: false);
+        if (proxiedBytes != null) return proxiedBytes;
+      }
+      return null;
     }
 
-    final resp = await AppHttpClient.instance.dio.get<List<int>>(
-      url,
-      options: Options(
-        responseType: ResponseType.bytes,
-        headers: effectiveHeaders,
-        receiveTimeout: const Duration(seconds: 10),
-      ),
-    );
-    return resp.data != null ? Uint8List.fromList(resp.data!) : null;
+    for (final effectiveHeaders in candidates) {
+      try {
+        final resp = await AppHttpClient.instance.dio.get<List<int>>(
+          url,
+          options: Options(
+            responseType: ResponseType.bytes,
+            headers: effectiveHeaders,
+            receiveTimeout: const Duration(seconds: 10),
+          ),
+        );
+        if (resp.data != null) {
+          final bytes = Uint8List.fromList(resp.data!);
+          if (isValidImageBytes(bytes)) return bytes;
+        }
+      } catch (_) {}
+    }
+    return null;
   }
 
   Future<Uint8List?> _runCurl(

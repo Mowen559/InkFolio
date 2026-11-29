@@ -40,7 +40,7 @@ extension _PlayerOverlaysPart on _PlayerPageState {
               ),
               SizedBox(height: compact ? 4 : 8),
               Text(
-                '正在加载...',
+                _resolvingSource ? '正在解析线路...' : '正在加载...',
                 style: TextStyle(color: Colors.white.withOpacity(0.72), fontSize: compact ? 11 : 12),
               ),
             ],
@@ -414,8 +414,8 @@ extension _PlayerOverlaysPart on _PlayerPageState {
   ) {
     final compact = screenHeight < 340 || (widget.embeddedMode && screenWidth < 520);
     return [
-      if (_isInitialized && _isBuffering && _playbackError == null && _hasRenderedFirstFrame)
-        PlayerStateViews.buildBufferingIndicator(),
+      if (_isInitialized && (_isBuffering || _resolvingSource) && _playbackError == null && _hasRenderedFirstFrame)
+        PlayerStateViews.buildBufferingIndicator(label: _resolvingSource ? '正在切换线路...' : '正在缓冲...'),
       if (_playbackError != null) _buildPlaybackErrorCard(compact),
       if (_osdPrompt != null) PlayerStateViews.buildOsdPrompt(text: _osdPrompt!, icon: _osdIcon, isTv: isTv),
       if (!widget.embeddedMode && _showControls && !_inSystemPip)

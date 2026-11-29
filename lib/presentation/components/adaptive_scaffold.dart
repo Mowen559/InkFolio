@@ -159,7 +159,7 @@ class AdaptiveScaffold extends StatelessWidget {
     if (isTv) {
       final useTopNav = useTopBarNavigation || extendBodyBehindTitleBar;
       final effectiveTitleBar = appBar ??
-          ((showTitleBar || useTopNav)
+          ((showTitleBar || useTopNav || onBackTap != null)
               ? DeepCloudTitleBar(
                   onMenuTap: onMenuTap ?? onBrandTap,
                   onBrandTap: onBrandTap,
@@ -320,9 +320,8 @@ class AdaptiveScaffold extends StatelessWidget {
       );
     }
 
-    final isDesktopPlatform = DeviceProfile.isDesktop(context);
-    if (!showTitleBar && !showNavigationBar && appBar == null && !isDesktopPlatform) {
-      return Scaffold(body: body);
+    if (!showTitleBar && !showNavigationBar && onBackTap == null && appBar == null) {
+      return Scaffold(drawer: drawer, floatingActionButton: floatingActionButton, body: body);
     }
     final shouldOverlayTitleBar = showTitleBar && extendBodyBehindTitleBar;
     final useTopNavDesktop = useTopBarNavigation || shouldOverlayTitleBar;

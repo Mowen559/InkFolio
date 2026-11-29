@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import '../../../core/browser/headless_media_sniffer.dart';
+import '../../../core/browser/service/headless_webview_fetcher.dart';
 import '../../../core/network/http_client.dart';
 import '../../../core/router/hiker_action_parser.dart';
 
@@ -107,26 +108,29 @@ class EmbeddedWebviewConfig {
     );
   }
 
-  /// 构建广告与追踪拦截器列表
-  List<ContentBlocker> buildContentBlockers() {
-    final blockers = <ContentBlocker>[];
+  /// 生成纯 Dart 跨平台 URL 拦截正则列表（不触碰原生平台枚举）
+  List<String> buildBlockUrlFilterPatterns() {
+    final patterns = <String>[];
     for (final rule in blockRules) {
       final pattern = _toUrlFilterPattern(rule);
-      if (pattern.isEmpty) continue;
-      blockers.add(ContentBlocker(
-        trigger: ContentBlockerTrigger(urlFilter: pattern),
-        action: ContentBlockerAction(type: ContentBlockerActionType.BLOCK),
-      ));
+      if (pattern.isNotEmpty) patterns.add(pattern);
     }
     if (blockStaticAssets) {
-      blockers.add(ContentBlocker(
-        trigger: ContentBlockerTrigger(
-          urlFilter: r'.*\.(?:png|jpe?g|gif|webp|ico|svg|ttf|woff2?)(?:\?.*)?$',
-        ),
-        action: ContentBlockerAction(type: ContentBlockerActionType.BLOCK),
-      ));
+      patterns.add(r'.*\.(?:png|jpe?g|gif|webp|ico|svg|ttf|woff2?)(?:\?.*)?$');
     }
-    return blockers;
+    return patterns;
+  }
+
+  /// 构建广告与追踪拦截器列表（Windows / Linux 安全跳过原生 ContentBlockerActionType.BLOCK）
+  List<ContentBlocker> buildContentBlockers() {
+    if (!HeadlessWebViewFetcher.supportsContentBlockers) return const <ContentBlocker>[];
+    return [
+      for (final pattern in buildBlockUrlFilterPatterns())
+        ContentBlocker(
+          trigger: ContentBlockerTrigger(urlFilter: pattern),
+          action: ContentBlockerAction(type: ContentBlockerActionType.BLOCK),
+        ),
+    ];
   }
 
   static ({bool isDesktop, String? customUa}) _parseUa(

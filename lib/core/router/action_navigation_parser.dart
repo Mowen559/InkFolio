@@ -1,4 +1,5 @@
 import 'dart:convert';
+import '../market/import/rule_click_import_handler.dart';
 import 'action/action_params_and_prompt.dart';
 import 'action_media_parser.dart';
 import 'action_models.dart';
@@ -216,30 +217,29 @@ class ActionNavigationParser {
     }
 
     // 8. 规则口令/载荷/标题切换
-    if (url.startsWith('rule://')) {
-      final encoded = url.substring('rule://'.length);
-      final rawText = decoded(encoded);
-      if (rawText.startsWith('{') && rawText.endsWith('}')) {
-        try {
-          final payload = jsonDecode(rawText);
-          if (payload is Map<String, dynamic>) {
-            return HikerNavigation(
-              kind: HikerNavKind.rulePayload,
-              url: url,
-              payload: payload,
-            );
-          }
-        } catch (_) {}
-      }
-      if (RegExp(r'^(?:海阔视界|云盘君|规则|插件|海阔)').hasMatch(rawText) ||
-          rawText.contains('￥') ||
-          rawText.length > 50) {
+    if (url.startsWith('rule://') || url.startsWith('hiker://import')) {
+      final importPayload = RuleClickImportHandler.extractImportPayload(url);
+      if (importPayload != null) {
+        if (importPayload.startsWith('{') && importPayload.endsWith('}')) {
+          try {
+            final payload = jsonDecode(importPayload);
+            if (payload is Map<String, dynamic>) {
+              return HikerNavigation(
+                kind: HikerNavKind.rulePayload,
+                url: url,
+                payload: payload,
+                token: importPayload,
+              );
+            }
+          } catch (_) {}
+        }
         return HikerNavigation(
           kind: HikerNavKind.ruleToken,
           url: url,
-          token: rawText,
+          token: importPayload,
         );
       }
+      final rawText = decoded(url.substring('rule://'.length));
       final parts = rawText.split('@');
       final ruleName = parts[0].trim();
       final category = parts.length > 1 ? parts[1].trim() : null;
@@ -248,6 +248,13 @@ class ActionNavigationParser {
         url: url,
         ruleTitle: ruleName,
         filterValue: category,
+      );
+    }
+    if (url.startsWith('海阔视界') || url.startsWith('dcapp1:') || url.startsWith('dccloud://')) {
+      return HikerNavigation(
+        kind: HikerNavKind.ruleToken,
+        url: url,
+        token: url,
       );
     }
     if (url.startsWith('hiker://home@')) {

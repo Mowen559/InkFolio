@@ -21,6 +21,7 @@ class HikerArchiveImportService {
     String? targetGroup,
     bool useAutoGroupRecommendation = false,
     bool activateImported = false,
+    bool respectTombstones = false,
   }) async {
     final file = File(filePath);
     if (!await file.exists()) {
@@ -60,6 +61,7 @@ class HikerArchiveImportService {
           targetGroup: targetGroup,
           useAutoGroupRecommendation: useAutoGroupRecommendation,
           activateImported: activateImported,
+          respectTombstones: respectTombstones,
         );
       }
 
@@ -105,6 +107,7 @@ class HikerArchiveImportService {
     String? targetGroup,
     bool useAutoGroupRecommendation = false,
     bool activateImported = false,
+    bool respectTombstones = false,
     int depth = 0,
   }) async {
     if (depth > 3) {
@@ -122,7 +125,9 @@ class HikerArchiveImportService {
       final dcSnap = File(p.join(tempDir.path, 'payload.dcsnap'));
       if (await dcManifest.exists() || await dcSnap.exists()) {
         final (rules, historyCount, favCount, assets, varCount) =
-            await DeepCloudBackupBundleReader.importFromExtractedDir(tempDir.path, sandboxRoot);
+            await DeepCloudBackupBundleReader.importFromExtractedDir(
+                tempDir.path, sandboxRoot,
+                respectTombstones: respectTombstones);
         await _finalizeImport(rules, activateFirst: false);
         return HikerArchiveImportResult(
           success: true,

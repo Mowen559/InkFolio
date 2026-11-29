@@ -12,9 +12,12 @@ import 'sync/rule_sources_subpage.dart';
 import 'sync/webdav_subpage.dart';
 import 'sync/agent_bridge_subpage.dart';
 import 'sync/aggregation_settings_section.dart';
+import 'sync/appearance_settings_sheet.dart';
 import 'sync/app_info_dialog.dart';
+import 'sync/app_update_tile.dart';
 import 'sync/developer_workbench_tile.dart';
 import 'sync/feedback_dialog.dart';
+import 'sync/user_agreement_tile.dart';
 import 'rules/hiker_file_export_helper.dart';
 import 'rules/hiker_file_import_helper.dart';
 import '../../core/agent/local_agent_mcp_server.dart';
@@ -141,10 +144,7 @@ class _SyncPageState extends State<SyncPage> {
     final isTv = DeviceProfile.isTv(context);
 
     final content = ListView(
-      padding: EdgeInsets.symmetric(
-        horizontal: isTv ? 28 : 16,
-        vertical: isTv ? 18 : 12,
-      ),
+      padding: EdgeInsets.symmetric(horizontal: isTv ? 28 : 16, vertical: isTv ? 18 : 12),
       children: [
         _buildInfoBanner(theme, isDark, isTv: isTv),
         SizedBox(height: isTv ? 18 : 16),
@@ -163,6 +163,8 @@ class _SyncPageState extends State<SyncPage> {
         _buildHideSearchInputTile(theme, isDark),
         SizedBox(height: isTv ? 14 : 12),
         AggregationSettingsSection(isDark: isDark),
+        SizedBox(height: isTv ? 14 : 12),
+        const AppearanceSettingsTile(),
         SizedBox(height: isTv ? 24 : 20),
         _buildSectionHeader(theme, '存储与缓存管理', isTv: isTv),
         SizedBox(height: isTv ? 12 : 10),
@@ -178,7 +180,11 @@ class _SyncPageState extends State<SyncPage> {
         SizedBox(height: isTv ? 12 : 10),
         _buildAppInfoTile(theme, isDark),
         SizedBox(height: isTv ? 14 : 12),
+        AppUpdateTile(isDark: isDark),
+        SizedBox(height: isTv ? 14 : 12),
         _buildFeedbackTile(theme, isDark),
+        SizedBox(height: isTv ? 14 : 12),
+        UserAgreementTile(isDark: isDark),
         SizedBox(height: isTv ? 14 : 12),
         DeveloperWorkbenchTile(isDark: isDark),
         SizedBox(height: isTv ? 32 : 24),
@@ -187,10 +193,7 @@ class _SyncPageState extends State<SyncPage> {
 
     return Scaffold(
       appBar: AppBar(
-        title: Text(
-          '多端协同与中枢设置',
-          style: TextStyle(fontSize: isTv ? 20 : 18, fontWeight: FontWeight.bold),
-        ),
+        title: Text('多端协同与中枢设置', style: TextStyle(fontSize: isTv ? 20 : 18, fontWeight: FontWeight.bold)),
         centerTitle: false,
       ),
       body: isTv
@@ -537,18 +540,7 @@ class _SyncPageState extends State<SyncPage> {
     );
   }
 
-  Widget _buildAppInfoTile(ThemeData theme, bool isDark) => _buildNavTile(
-        context: context, icon: Icons.info_outline, iconColor: Colors.blueAccent,
-        title: '应用与设备信息',
-        subtitle: _deviceInfo != null ? '${_deviceInfo!.osName} ${_deviceInfo!.osVersion} · ${_deviceInfo!.deviceBrand} ${_deviceInfo!.deviceModel}' : '点击查看当前应用版本、运行环境与手机品牌型号',
-        badgeText: _deviceInfo?.clientVersion ?? 'v1.0.0', badgeColor: Colors.blueAccent,
-        onTap: () => AppInfoDialog.show(context),
-      );
+  Widget _buildAppInfoTile(ThemeData theme, bool isDark) => _buildNavTile(context: context, icon: Icons.info_outline, iconColor: Colors.blueAccent, title: '应用与设备信息', subtitle: _deviceInfo != null ? '${_deviceInfo!.osName} ${_deviceInfo!.osVersion} · ${_deviceInfo!.deviceBrand} ${_deviceInfo!.deviceModel}' : '点击查看当前应用版本、运行环境与手机品牌型号', badgeText: _deviceInfo?.clientVersion ?? 'v1.0.0', badgeColor: Colors.blueAccent, onTap: () => AppInfoDialog.show(context));
 
-  Widget _buildFeedbackTile(ThemeData theme, bool isDark) => _buildNavTile(
-        context: context, icon: Icons.feedback_outlined, iconColor: Colors.pinkAccent,
-        title: '问题反馈与建议', subtitle: '对齐发版仓库，提交缺陷工单与功能需求',
-        badgeText: '官方工单', badgeColor: Colors.pinkAccent,
-        onTap: () => FeedbackDialog.show(context),
-      );
+  Widget _buildFeedbackTile(ThemeData theme, bool isDark) => _buildNavTile(context: context, icon: Icons.feedback_outlined, iconColor: Colors.pinkAccent, title: '问题反馈与建议', subtitle: '对齐发版仓库，提交缺陷工单与功能需求', badgeText: '官方工单', badgeColor: Colors.pinkAccent, onTap: () => FeedbackDialog.show(context));
 }

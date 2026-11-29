@@ -1,15 +1,18 @@
 import 'dart:async';
+import 'dart:convert';
 import 'package:flutter/material.dart';
+import '../../domain/dsl/deep_page_models.dart';
 import '../../domain/models/rule.dart';
 import '../../domain/models/rule_item.dart';
 import '../database/app_database.dart';
+import '../dsl/dsl_lan_preview_handler.dart';
 import 'agent_context_registry.dart';
 import '../history/history_replay_service.dart';
 import 'agent_fuzzy_matcher.dart';
 import 'agent_models.dart';
 import 'app_command_bus.dart';
 
-/// 注册 7 类客户端 UI 导航与交互动作处理器到统一动作总线
+/// 注册客户端 UI 导航与交互动作处理器到统一动作总线
 void registerDefaultAgentActions({
   required AppCommandBus bus,
   required GlobalKey<NavigatorState> navigatorKey,
@@ -26,6 +29,8 @@ void registerDefaultAgentActions({
     'play_episode': handlers.handlePlayEpisode,
     'toggle_favorite': handlers.handleToggleFavorite,
     'resume_history': handlers.handleResumeHistory,
+    'open_rule_editor': handlers.handleOpenRuleEditor,
+    'preview_deep_app': handlers.handlePreviewDeepApp,
   });
 }
 
@@ -240,5 +245,110 @@ class _AgentUiActionHandlers {
 
     if (ambiguous && mode == AgentChannelMode.direct) _showDirectToast('已从足迹续播「$seriesTitle」');
     return AgentResult.ok(data: {'seriesTitle': seriesTitle, 'episodeTitle': epTitle, 'progress': progress});
+  }
+
+  Future<AgentResult> handleOpenRuleEditor(AgentInvocation inv) async {
+    final createNew = inv.args['createNew'] == true;
+    final id = inv.args['id']?.toString().trim() ?? '';
+    final title = inv.args['title']?.toString().trim() ?? '';
+    HikerRule? targetRule;
+
+    if (!createNew && (id.isNotEmpty || title.isNotEmpty)) {
+      final rules = await bus.dataSource.loadRules();
+      if (id.isNotEmpty) {
+        targetRule = rules.cast<HikerRule?>().firstWhere((r) => r?.id == id, orElse: () => null);
+        if (targetRule == null && title.isEmpty) {
+          return AgentResult.error(AgentErrorCode.notFound, '未找到 id=$id 的规则');
+        }
+      }
+      if (targetRule == null && title.isNotEmpty) {
+        final ranked = AgentFuzzyMatcher.rankCandidates(
+          items: rules,
+          query: title,
+          titleOf: (r) => r.title,
+        );
+        if (ranked.isEmpty) {
+          return AgentResult.error(AgentErrorCode.notFound, '未找到小程序: $title');
+        }
+        if (inv.channelMode == AgentChannelMode.interactive && AgentFuzzyMatcher.isAmbiguous(ranked)) {
+          return AgentResult.ambiguous(candidates: _ruleCandidates(ranked));
+        }
+        targetRule = ranked.first.item;
+      }
+    }
+
+    _nav?.pushNamed('/rule_editor', arguments: {
+      if (targetRule != null) 'rule': targetRule,
+      if (createNew) 'createNew': true,
+    });
+    return AgentResult.ok(data: {
+      'opened': true,
+      'ruleKind': targetRule?.isDeepApp == true ? 'deep_app' : 'hiker',
+      'mode': targetRule == null ? 'create' : (targetRule.isDeepApp ? 'deep_app_guide' : 'edit'),
+      if (targetRule != null) 'id': targetRule.id,
+      if (targetRule != null) 'title': targetRule.title,
+    });
+  }
+
+  Future<AgentResult> handlePreviewDeepApp(AgentInvocation inv) async {
+    Map<String, dynamic>? pkgJson;
+    final rawRule = inv.args['rule'];
+    if (rawRule is Map) {
+      pkgJson = Map<String, dynamic>.from(rawRule);
+    } else if (rawRule is String && rawRule.trim().startsWith('{')) {
+      try {
+        final decoded = jsonDecode(rawRule);
+        if (decoded is Map) pkgJson = Map<String, dynamic>.from(decoded);
+      } catch (_) {}
+    }
+
+    if (pkgJson == null) {
+      final id = inv.args['id']?.toString().trim() ?? '';
+      final title = inv.args['title']?.toString().trim() ?? '';
+      if (id.isEmpty && title.isEmpty) {
+        return AgentResult.error(AgentErrorCode.invalidArgs, '请提供 DeepApp 的 rule JSON 或指定 title / id');
+      }
+      final rules = await bus.dataSource.loadRules();
+      HikerRule? found;
+      if (id.isNotEmpty) {
+        found = rules.cast<HikerRule?>().firstWhere((r) => r?.id == id, orElse: () => null);
+      }
+      if (found == null && title.isNotEmpty) {
+        final ranked = AgentFuzzyMatcher.rankCandidates(items: rules, query: title, titleOf: (r) => r.title);
+        if (ranked.isNotEmpty) found = ranked.first.item;
+      }
+      if (found == null || !found.isDeepApp || (found.sourceJson?.trim().isEmpty ?? true)) {
+        return AgentResult.error(AgentErrorCode.notFound, '未找到可预览的墨海原生 DeepApp 规则');
+      }
+      final decoded = jsonDecode(found.sourceJson!);
+      if (decoded is! Map) {
+        return AgentResult.error(AgentErrorCode.executionFailed, 'DeepApp sourceJson 解析失败');
+      }
+      pkgJson = Map<String, dynamic>.from(decoded);
+    }
+
+    if (!DeepAppPackage.isValidJson(pkgJson)) {
+      return AgentResult.error(AgentErrorCode.invalidArgs, 'DeepPage DSL v1 校验未通过，无法启动热预览');
+    }
+
+    final pkg = DeepAppPackage.fromJson(pkgJson);
+    final session = DslLanPreviewSession(
+      package: pkg,
+      rawPackageJson: pkgJson,
+      packageHash: pkgJson.hashCode.toRadixString(16),
+      senderName: 'MCP Agent',
+      receivedAtMs: DateTime.now().millisecondsSinceEpoch,
+    );
+    DslLanPreviewHandler.latestSession.value = session;
+    DslLanPreviewHandler.onPreviewPushed?.call(session);
+    _nav?.pushNamed('/dsl_preview');
+
+    return AgentResult.ok(data: {
+      'previewing': true,
+      'appId': pkg.id,
+      'title': pkg.name,
+      'pipelines': pkg.pipelines.keys.toList(),
+      'pageKeys': pkg.pages.keys.toList(),
+    });
   }
 }

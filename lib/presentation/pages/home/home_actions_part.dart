@@ -375,9 +375,9 @@ extension _HomeActionsPart on _HomePageState {
       onOpenRulesManager: () {
         Navigator.of(context).push(
           MaterialPageRoute(
-            builder: (_) => RulesManagerPage(
+            builder: (routeCtx) => RulesManagerPage(
               onRuleSelected: (rule) {
-                Navigator.of(context).pop();
+                SafeNavigator.safePop(routeCtx);
                 _switchRule(rule);
               },
             ),

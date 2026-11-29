@@ -13,6 +13,7 @@ import 'core/agent/app_command_bus.dart';
 import 'core/agent/native_agent_bridge.dart';
 import 'core/database/app_database.dart';
 import 'core/config/app_settings.dart';
+import 'core/config/appearance_config_service.dart';
 import 'core/engine/bridge/engine_filesystem_bridge.dart';
 import 'core/network/http_client.dart';
 import 'core/network/hybrid_cookie_bridge.dart';
@@ -31,6 +32,9 @@ import 'presentation/pages/home_page.dart';
 import 'presentation/pages/detail_page.dart';
 import 'presentation/pages/player_page.dart';
 import 'presentation/pages/search_page.dart';
+import 'presentation/dsl/dsl_preview_page.dart';
+import 'presentation/pages/rules/editor/deep_app_studio_guide_dialog.dart';
+import 'presentation/pages/rules/hiker_rule_editor_page.dart';
 import 'presentation/pages/rules_manager_page.dart';
 import 'presentation/pages/sync_page.dart';
 import 'presentation/pages/favorites_history_page.dart';
@@ -39,11 +43,13 @@ import 'presentation/pages/market_page.dart';
 import 'presentation/pages/novel_reader_page.dart';
 import 'presentation/pages/comic_reader_page.dart';
 import 'presentation/pages/audio_stage_page.dart';
+import 'presentation/toolkits/widget_repo_hub_page.dart';
 import 'domain/models/rule.dart';
 import 'domain/models/rule_item.dart';
 import 'presentation/components/device_simulator_wrapper.dart';
 import 'presentation/components/global_video_pip_overlay.dart';
 import 'presentation/components/global_audio_bar.dart';
+import 'presentation/components/user_agreement_gate.dart';
 
 final GlobalKey<NavigatorState> rootNavigatorKey = GlobalKey<NavigatorState>();
 
@@ -99,9 +105,10 @@ void main() async {
     debugPrint('MediaKit.ensureInitialized failed: $e\n$stack');
   }
 
-  // 1.5 确保核心 SQLite 数据库预热完成，彻底杜绝首帧多 Widget 并发访问触发 SQLITE_MISUSE (21)
+  // 1.5 确保核心 SQLite 数据库与设置预热完成，彻底杜绝首帧并发冲突及协议门禁闪烁
   try {
     await AppDatabase.instance.database;
+    await AppSettings.instance.init();
   } catch (e) {
     debugPrint('AppDatabase early init error: $e');
   }
@@ -124,6 +131,8 @@ void _initServicesAsync() async {
   try {
     await AppDatabase.instance.database;
     await AppSettings.instance.init();
+    await AppearanceConfigService.instance.init();
+    AppearanceConfigService.instance.addListener(SystemUiStyleHelper.restoreFromPlatformBrightness);
   } catch (e, stack) {
     debugPrint('AppDatabase.init failed: $e\n$stack');
   }
@@ -180,8 +189,11 @@ void _initServicesAsync() async {
     debugPrint('PythonRuntimeLoader prewarm error: $e');
   }
 
-  // 6. 仅在显式声明为客厅大屏 TV 电视模式时，才按需启动 DLNA DMR 接收端服务 (手机移动端绝不盲目争抢局域网 1900 熟知端口)
-  if (DeviceProfile.overrideMode == FormFactorOverride.tv) {
+  // 6. 仅在显式声明为 TV 模式或原生识别为真 TV 硬件时，才按需启动 DLNA DMR 接收端服务 (手机移动端绝不盲目争抢局域网 1900 熟知端口)
+  final isTvBoot = DeviceProfile.overrideMode == FormFactorOverride.tv ||
+      (DeviceProfile.overrideMode == FormFactorOverride.auto &&
+          (DeviceProfile.nativeCapabilities?.isTvHardware ?? false));
+  if (isTvBoot) {
     try {
       DlnaDmrService.instance.start(
         friendlyName: '墨海云笈 客厅电视',
@@ -216,30 +228,40 @@ class DeepCloudMobileApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return MaterialApp(
-      navigatorKey: rootNavigatorKey,
-      title: '墨海云笈',
-      debugShowCheckedModeBanner: false,
-      scrollBehavior: const AppScrollBehavior(),
-      themeMode: ThemeMode.system,
-      theme: AppTheme.lightTheme,
-      darkTheme: AppTheme.darkTheme,
-      initialRoute: '/',
-      builder: (context, child) {
-        final overlay = SystemUiStyleHelper.overlayStyle(Theme.of(context).brightness);
-        return AnnotatedRegion<SystemUiOverlayStyle>(
-          value: overlay,
-          child: DeviceSimulatorWrapper(
-            child: FloatingOverlayFocusHost(
-              navigatorChild: child ?? const SizedBox.shrink(),
-              overlays: [
-                GlobalVideoPipOverlay(navigatorKey: rootNavigatorKey),
-                GlobalFloatingAudioOverlay(navigatorKey: rootNavigatorKey),
-              ],
-            ),
-          ),
-        );
-      },
+    final appearance = AppearanceConfigService.instance;
+    return AnimatedBuilder(
+      animation: appearance,
+      builder: (context, _) {
+        final accent = appearance.accentColor;
+        return MaterialApp(
+          navigatorKey: rootNavigatorKey,
+          title: '墨海云笈',
+          debugShowCheckedModeBanner: false,
+          scrollBehavior: const AppScrollBehavior(),
+          themeMode: appearance.themeMode,
+          theme: AppTheme.buildLightTheme(accent),
+          darkTheme: AppTheme.buildDarkTheme(accent),
+          initialRoute: '/',
+          builder: (context, child) {
+            final overlay = SystemUiStyleHelper.overlayStyle(
+              Theme.of(context).brightness,
+              statusBarMode: appearance.statusBarMode,
+            );
+            return AnnotatedRegion<SystemUiOverlayStyle>(
+              value: overlay,
+              child: DeviceSimulatorWrapper(
+                child: UserAgreementGate(
+                  child: FloatingOverlayFocusHost(
+                    navigatorChild: child ?? const SizedBox.shrink(),
+                    overlays: [
+                      GlobalVideoPipOverlay(navigatorKey: rootNavigatorKey),
+                      GlobalFloatingAudioOverlay(navigatorKey: rootNavigatorKey),
+                    ],
+                  ),
+                ),
+              ),
+            );
+          },
       onGenerateRoute: (settings) {
         if (settings.name == '/') {
           return MaterialPageRoute(builder: (_) => const HomePage());
@@ -328,6 +350,27 @@ class DeepCloudMobileApp extends StatelessWidget {
           return MaterialPageRoute(builder: (_) => const RulesManagerPage());
         }
 
+        if (settings.name == '/widget_hub') {
+          return MaterialPageRoute(builder: (_) => const WidgetRepoHubPage());
+        }
+
+        if (settings.name == '/rule_editor') {
+          final args = settings.arguments as Map<String, dynamic>?;
+          final targetRule = args?['createNew'] == true ? null : (args?['rule'] as HikerRule?);
+          if (targetRule != null && targetRule.isDeepApp) {
+            return MaterialPageRoute(
+              builder: (_) => DeepAppStudioRedirectPage(rule: targetRule),
+            );
+          }
+          return MaterialPageRoute(
+            builder: (_) => HikerRuleEditorPage(initialRule: targetRule),
+          );
+        }
+
+        if (settings.name == '/dsl_preview') {
+          return MaterialPageRoute(builder: (_) => const DslSandboxPreviewPage());
+        }
+
         if (settings.name == '/sync') {
           return MaterialPageRoute(builder: (_) => const SyncPage());
         }
@@ -391,6 +434,8 @@ class DeepCloudMobileApp extends StatelessWidget {
         }
 
         return null;
+      },
+    );
       },
     );
   }

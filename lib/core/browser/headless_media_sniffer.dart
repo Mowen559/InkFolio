@@ -6,6 +6,7 @@ import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import '../engine/hiker_network_bridge.dart';
 import '../network/http_client.dart';
 import '../router/hiker_action_parser.dart';
+import 'service/headless_webview_fetcher.dart';
 
 /// 无头 WebView 渲染抓取与多维媒体流嗅探引擎
 ///
@@ -243,7 +244,7 @@ class HeadlessMediaSniffer {
         for (final entry in headerOption.entries) entry.key.toString(): entry.value.toString(),
     };
     final effectiveUa = resolveEffectiveUserAgent(options, headers, fallbackUa: fallbackUa);
-    final blockers = _buildContentBlockers(options);
+    final blockers = HeadlessWebViewFetcher.buildContentBlockers(options);
     final cleanPrefix = RegExp(r'^\s*\.?js:\s*', caseSensitive: false);
     final initJs = options['js']?.toString().replaceFirst(cleanPrefix, '') ?? '';
     final checkJs = options['checkJs']?.toString().replaceFirst(cleanPrefix, '') ?? '';
@@ -415,27 +416,6 @@ class HeadlessMediaSniffer {
   }
 
   static bool isMediaStream(String url) => HikerActionParser.parseMediaNavigation(url) != null;
-
-  static List<ContentBlocker> _buildContentBlockers(Map<String, dynamic> options) {
-    final filters = options['blockRules'];
-    return <ContentBlocker>[
-      if (filters is List)
-        ...filters
-            .map((entry) => entry.toString())
-            .where((entry) => entry.isNotEmpty)
-            .map((entry) => ContentBlocker(
-                  trigger: ContentBlockerTrigger(urlFilter: RegExp.escape(entry)),
-                  action: ContentBlockerAction(type: ContentBlockerActionType.BLOCK),
-                )),
-      if (options['blockStaticAssets'] == true)
-        ContentBlocker(
-          trigger: ContentBlockerTrigger(
-            urlFilter: r'.*\.(?:png|jpe?g|gif|webp|ico|svg|ttf|woff2?)(?:\?.*)?$',
-          ),
-          action: ContentBlockerAction(type: ContentBlockerActionType.BLOCK),
-        ),
-    ];
-  }
 
   static Future<String> _evaluatePageResult(
     InAppWebViewController controller,

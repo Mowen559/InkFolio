@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../core/database/app_database.dart';
 import '../../core/engine/hiker_reader_chapter_loader.dart';
+import '../../core/navigation/safe_navigator.dart';
 import '../../core/router/hiker_action_parser.dart';
 import '../../domain/models/rule.dart';
 import '../theme/system_ui_style_helper.dart';
@@ -279,7 +280,7 @@ class _ComicReaderPageState extends State<ComicReaderPage> {
                         icon: Icons.arrow_back,
                         color: Colors.white,
                         tooltip: '返回',
-                        onTap: () => Navigator.pop(context),
+                        onTap: () => SafeNavigator.safePop(context),
                       ),
                       const SizedBox(width: 4),
                       Expanded(

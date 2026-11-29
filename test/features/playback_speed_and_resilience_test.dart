@@ -4,8 +4,10 @@ import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
+import 'package:deepcloud_mobile/core/database/variable_dao.dart';
 import 'package:deepcloud_mobile/core/engine/hiker_http_executor.dart';
 import 'package:deepcloud_mobile/core/engine/hiker_network_bridge.dart';
+import 'package:deepcloud_mobile/core/engine/sandbox/hiker_storage_bridge.dart';
 import 'package:deepcloud_mobile/core/network/hybrid_cookie_bridge.dart';
 import 'package:deepcloud_mobile/core/player/hiker_media_action.dart';
 import 'package:deepcloud_mobile/core/player/hiker_web_proxy_service.dart';
@@ -278,6 +280,53 @@ void main() {
       );
       expect(direct.proxied, isFalse);
       expect(direct.url, equals('https://normal-cdn.example.com/video.mp4'));
+    });
+
+    test('clearRulePlayCachesForUrl 清理命中失效播放地址的站点与内存缓存，并保留常规设置', () async {
+      final db = await databaseFactoryFfi.openDatabase(
+        inMemoryDatabasePath,
+        options: OpenDatabaseOptions(
+          version: 1,
+          onCreate: (db, _) async {
+            await db.execute('''
+              CREATE TABLE hk_storage (
+                storage_key TEXT PRIMARY KEY,
+                storage_value TEXT,
+                update_time INTEGER,
+                updated_at INTEGER DEFAULT 0,
+                is_deleted INTEGER DEFAULT 0,
+                device_id TEXT DEFAULT ''
+              )
+            ''');
+          },
+        ),
+      );
+      addTearDown(() async {
+        HikerStorageBridge.clearMemoryCache();
+        await db.close();
+      });
+
+      final dao = VariableDao(() async => db);
+      const expiredCdn = 'https://v3-colds.douyinvod.com/abc/6b0811be/video/tos/stream/';
+      await dao.putVar('全看网@qkw_play_v2_1fde', expiredCdn);
+      await dao.putVar('my:全看网:qkw_play_v2_1fde', expiredCdn);
+      await dao.putVar('全看网@qkw_line', '0');
+      await dao.putVar('他规@qkw_play_v2_1fde', expiredCdn);
+
+      final wrappedProxyUrl =
+          'http://127.0.0.1:19896/proxy?url=${Uri.encodeComponent(expiredCdn)}&headers=%7B%7D';
+      final deleted = await dao.clearRulePlayCachesForUrl(
+        '全看网',
+        ['$wrappedProxyUrl#isVideo=true#'],
+      );
+
+      expect(deleted, 2);
+      expect(await dao.getVar('全看网@qkw_play_v2_1fde'), isNull);
+      expect(await dao.getVar('my:全看网:qkw_play_v2_1fde'), isNull);
+      expect(HikerStorageBridge.getMyVar('全看网@qkw_play_v2_1fde'), isEmpty);
+      expect(HikerStorageBridge.getMyVar('my:全看网:qkw_play_v2_1fde'), isEmpty);
+      expect(await dao.getVar('全看网@qkw_line'), '0');
+      expect(await dao.getVar('他规@qkw_play_v2_1fde'), expiredCdn);
     });
   });
 }

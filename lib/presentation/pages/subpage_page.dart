@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'package:flutter/material.dart';
+import '../../core/navigation/safe_navigator.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_spinkit/flutter_spinkit.dart';
 import 'package:flutter_staggered_grid_view/flutter_staggered_grid_view.dart';
@@ -138,7 +139,7 @@ class _SubpagePageState extends State<SubpagePage> {
     };
     engine.onBack = (bool refresh) {
       if (mounted) {
-        Navigator.of(context).pop(refresh);
+        SafeNavigator.safePop(context, refresh);
       }
     };
 
@@ -253,17 +254,10 @@ class _SubpagePageState extends State<SubpagePage> {
           ? null
           : AppBar(
               leading: ImmersiveBackButton(onTap: () => Navigator.of(context).maybePop()),
-              title: Text(
-                HikerRichText.getPlainText(_pageTitle),
-                style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 18),
-              ),
+              title: Text(HikerRichText.getPlainText(_pageTitle), style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 18)),
               actions: [
                 if (!flags.noRefresh)
-                  IconButton(
-                    icon: const Icon(Icons.refresh_rounded),
-                    tooltip: '刷新子页面',
-                    onPressed: _initSubpage,
-                  ),
+                  IconButton(icon: const Icon(Icons.refresh_rounded), tooltip: '刷新子页面', onPressed: _initSubpage),
               ],
             ),
       body: ImmersiveBackButton.wrapWithFloatingBack(
@@ -452,7 +446,7 @@ class _SubpagePageState extends State<SubpagePage> {
       onRefresh: _initSubpage,
       onBack: (refresh) {
         if (mounted) {
-          Navigator.of(context).pop(refresh);
+          SafeNavigator.safePop(context, refresh);
         }
       },
       onUpdateItems: (items) {

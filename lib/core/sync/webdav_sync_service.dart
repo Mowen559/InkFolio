@@ -385,9 +385,9 @@ class WebDavSyncService {
         String pad(int n) => n.toString().padLeft(2, '0');
         final tsName = 'deepcloud_backup_${now.year}${pad(now.month)}${pad(now.day)}_${pad(now.hour)}${pad(now.minute)}${pad(now.second)}.json';
         final historyUrl = resolveUrl(config.url, config.remoteDir, tsName);
-        unawaited(Future.delayed(const Duration(seconds: 2), () => _putJsonBytes(dio, historyUrl, bytes).catchError((_) => response)));
-        // 同步上传包含完整沙箱文件 (rules/data/libs) 的 .dcbackup 伴侣全量归档
-        unawaited(HikerWebDavIngestHelper.pushFullDcBackupCompanion(dio, config, _putBinaryBytes, resolveUrl));
+        unawaited(_putJsonBytes(dio, historyUrl, bytes).catchError((_) => response));
+        // 同步上传包含完整沙箱文件 (rules/data/libs) 与 tombstones 的 .dcbackup 伴侣全量归档
+        await HikerWebDavIngestHelper.pushFullDcBackupCompanion(dio, config, _putBinaryBytes, resolveUrl);
 
         final kb = (bytes.length / 1024).toStringAsFixed(0);
         return SyncResult(
@@ -555,7 +555,8 @@ class WebDavSyncService {
     final historyCount = (snapshot['history'] as List?)?.length ?? 0;
     final favoriteCount = (snapshot['favorites'] as List?)?.length ?? 0;
     final storageCount = (snapshot['storage'] as List?)?.length ?? 0;
-    if (ruleCount == 0 && ruleSourceCount == 0 && historyCount == 0 && favoriteCount == 0 && storageCount == 0) {
+    final tombstoneCount = (snapshot['tombstones'] as List?)?.length ?? 0;
+    if (ruleCount == 0 && ruleSourceCount == 0 && historyCount == 0 && favoriteCount == 0 && storageCount == 0 && tombstoneCount == 0) {
       return SyncResult(success: false, message: '快照中未包含有效业务数据');
     }
     await HikerWebDavIngestHelper.restoreSupplementalAssets(snapshot);
@@ -629,9 +630,9 @@ class WebDavSyncService {
       }
 
       await AppDatabase.instance.putVar('sys_last_sync_timestamp', delta.timestamp.toString());
-      unawaited(Future.delayed(const Duration(seconds: 3), () => pushBackup(config)));
+      await pushBackup(config);
 
-      final totalCount = delta.rules.upserts.length + delta.history.upserts.length + delta.favorites.upserts.length;
+      final totalCount = delta.rules.upserts.length + delta.rules.deletes.length + delta.ruleSources.upserts.length + delta.ruleSources.deletes.length + delta.history.upserts.length + delta.history.deletes.length + delta.favorites.upserts.length + delta.favorites.deletes.length;
       return SyncResult(
         success: true,
         message: '增量变更已成功推送到 WebDAV (同步 $totalCount 项变更)',
@@ -645,7 +646,7 @@ class WebDavSyncService {
   }
 
   /// 从 WebDAV 拉取并应用所有新增的增量补丁 (自愈拉取多端变更)
-  Future<SyncResult> pullDelta(WebDavConfig config, {int? sinceTimestamp}) async {
+  Future<SyncResult> pullDelta(WebDavConfig config, {int? sinceTimestamp, bool skipSnapshotFallback = false}) async {
     if (config.url.trim().isEmpty) {
       return SyncResult(success: false, message: '未配置 WebDAV 服务器地址');
     }
@@ -656,9 +657,8 @@ class WebDavSyncService {
       final lastSyncTime = sinceTimestamp ??
           (int.tryParse(await AppDatabase.instance.getVar('sys_last_sync_timestamp') ?? '0') ?? 0);
 
-      // 若从未同步过或本地规则库为空，优先执行一次全量快照拉取恢复
-      final existingRules = await AppDatabase.instance.getAllRules();
-      if (lastSyncTime == 0 || existingRules.isEmpty) {
+      // 若从未同步过 (lastSyncTime == 0)，优先执行一次全量快照拉取恢复
+      if (!skipSnapshotFallback && lastSyncTime == 0) {
         final fullRes = await pullBackup(config);
         await AppDatabase.instance.putVar(
           'sys_last_sync_timestamp',

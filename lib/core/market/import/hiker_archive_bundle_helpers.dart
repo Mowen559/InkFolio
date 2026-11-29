@@ -6,6 +6,7 @@ import 'package:sqflite/sqflite.dart';
 import '../../../domain/models/rule.dart';
 import '../../database/app_database.dart';
 import '../../database/database_schema_migrator.dart';
+import '../../database/sync_tombstone_helper.dart';
 import '../../engine/sandbox/hiker_storage_bridge.dart';
 import '../../sync/webdav_restore_helper.dart';
 import '../rule_merge_strategy.dart';
@@ -21,6 +22,8 @@ class HikerArchiveBundleHelpers {
     List<HikerRule> incomingList, {
     String? targetGroup,
     bool useAutoGroupRecommendation = false,
+    bool respectTombstones = false,
+    int? defaultRemoteUpdatedAtMs,
   }) async {
     if (incomingList.isEmpty) return const [];
     final mergedRules = <HikerRule>[];
@@ -54,7 +57,18 @@ class HikerArchiveBundleHelpers {
 
         final batch = txn.batch();
         final now = DateTime.now().millisecondsSinceEpoch;
+        final remoteTs = defaultRemoteUpdatedAtMs ?? 0;
         for (final incoming in incomingList) {
+          if (respectTombstones &&
+              await SyncTombstoneHelper.isSupersededByTombstone(
+                txn,
+                'hk_rules',
+                incoming.id,
+                remoteTs,
+                entityTitle: incoming.title,
+              )) {
+            continue;
+          }
           final existing = existingByTitle[incoming.title];
           final resolvedGroup = RuleGroupRecommender.resolveEffectiveGroupForImport(
             incoming,
@@ -76,6 +90,8 @@ class HikerArchiveBundleHelpers {
 
           final rawMap = merged.toMap();
           rawMap['create_time'] = now;
+          rawMap['updated_at'] = respectTombstones ? (remoteTs > 0 ? remoteTs : now) : now;
+          rawMap['is_deleted'] = 0;
           final cleanMap = _filterToTableColumns(rawMap, colNames);
           batch.insert('hk_rules', cleanMap, conflictAlgorithm: ConflictAlgorithm.replace);
         }
@@ -84,6 +100,11 @@ class HikerArchiveBundleHelpers {
           batch.delete('hk_rule_cache');
         } catch (_) {}
         await batch.commit(noResult: true);
+        if (!respectTombstones) {
+          for (final merged in mergedRules) {
+            await SyncTombstoneHelper.clearTombstonesForRule(txn, merged.id, merged.title);
+          }
+        }
       });
     });
 

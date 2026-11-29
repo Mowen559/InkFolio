@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'package:path/path.dart' as p;
 import '../../../domain/models/rule.dart';
+import '../../database/app_database.dart';
 import '../../sync/sync_storage_filter.dart';
 import 'hiker_archive_bundle_helpers.dart';
 import 'hiker_archive_extract_utils.dart';
@@ -15,8 +16,9 @@ class DeepCloudBackupBundleReader {
   static Future<(List<HikerRule> rules, int historyCount, int favoriteCount, int assetCount, int varCount)>
       importFromExtractedDir(
     String extractedDir,
-    String sandboxRoot,
-  ) async {
+    String sandboxRoot, {
+    bool respectTombstones = false,
+  }) async {
     final snapFile = File(p.join(extractedDir, 'payload.dcsnap'));
     if (!await snapFile.exists()) {
       throw const FormatException('墨海云笈备份包缺少 payload.dcsnap 数据载荷');
@@ -40,6 +42,7 @@ class DeepCloudBackupBundleReader {
       decoded,
       extractedDir: extractedDir,
       sandboxRoot: sandboxRoot,
+      respectTombstones: respectTombstones,
     );
   }
 
@@ -48,7 +51,11 @@ class DeepCloudBackupBundleReader {
     Map<dynamic, dynamic> decoded, {
     String? extractedDir,
     String? sandboxRoot,
+    bool respectTombstones = false,
   }) async {
+    if (respectTombstones && decoded['tombstones'] is List) {
+      await AppDatabase.instance.applySnapshotTombstones(decoded['tombstones'] as List);
+    }
 
     // 1. 恢复小程序规则
     final parsedRules = <HikerRule>[];
@@ -61,7 +68,11 @@ class DeepCloudBackupBundleReader {
         }
       }
     }
-    final mergedRules = await HikerArchiveBundleHelpers.mergeAndPersistRules(parsedRules);
+    final mergedRules = await HikerArchiveBundleHelpers.mergeAndPersistRules(
+      parsedRules,
+      respectTombstones: respectTombstones,
+      defaultRemoteUpdatedAtMs: (decoded['exportedAtMs'] as num?)?.toInt(),
+    );
 
     // 1.5 恢复规则订阅仓库
     final rawRuleSources = decoded['ruleSources'] ?? decoded['rule_sources'];

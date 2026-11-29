@@ -6,6 +6,7 @@ import '../components/tv_focusable_card.dart';
 import 'dsl_atomic_and_cards.dart';
 import 'dsl_cinema_sidebar.dart';
 import 'dsl_controls_and_host.dart';
+import 'dsl_floating_toolbar.dart';
 import 'dsl_freeform_widgets.dart';
 import 'dsl_shell_widgets.dart';
 
@@ -206,6 +207,18 @@ class _DeepPageRendererState extends State<DeepPageRenderer> {
 
       case 'DataList':
         final rows = bound is List ? bound.whereType<Map>().toList() : const <Map>[];
+        if (rows.isEmpty) {
+          final emptyText = '${props['emptyText'] ?? '暂无条目'}';
+          return Container(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 18),
+            decoration: BoxDecoration(
+              color: theme.cardColor,
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(color: theme.dividerColor, width: 0.8),
+            ),
+            child: Text(emptyText, style: TextStyle(fontSize: 12.5, color: theme.hintColor)),
+          );
+        }
         return Container(
           decoration: BoxDecoration(
             color: theme.cardColor,
@@ -272,6 +285,7 @@ class _DeepPageRendererState extends State<DeepPageRenderer> {
           boundData: bound,
           variant: variant,
           fullBleedHero: fullBleedHero,
+          loading: widget.loading,
           stageFocusNode: stageFocusNode,
           onJumpLeftSidebar: onJumpLeftSidebar,
           onQuickPlayFirst: onQuickPlayFirst,

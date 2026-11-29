@@ -6,6 +6,7 @@ import '../../../core/engine/hiker_debug_console.dart';
 import '../../../core/engine/hiker_isolate_runner.dart';
 import '../../../core/database/app_database.dart';
 import '../../../core/engine/hiker_x5_event_bus.dart';
+import '../../../core/market/import/rule_click_import_handler.dart';
 import '../../../core/player/audio_service.dart';
 import '../../../core/player/models/audio_metadata_cleaner.dart';
 import '../../../core/router/hiker_action_parser.dart';
@@ -274,6 +275,8 @@ class EmbeddedWebviewContentResolver {
     WebUri? uri, {
     required String currentUrl,
     String? ruleTitle,
+    BuildContext? context,
+    void Function(String command)? onRuleImportRequested,
   }) {
     if (uri == null) return NavigationActionPolicy.ALLOW;
     final scheme = uri.scheme.toLowerCase();
@@ -286,6 +289,16 @@ class EmbeddedWebviewContentResolver {
     try {
       decodedTarget = Uri.decodeComponent(rawTarget);
     } catch (_) {}
+    if (RuleClickImportHandler.isImportUrl(rawTarget) ||
+        RuleClickImportHandler.isImportUrl(decodedTarget)) {
+      final cmd = RuleClickImportHandler.isImportUrl(rawTarget) ? rawTarget : decodedTarget;
+      if (onRuleImportRequested != null) {
+        onRuleImportRequested(cmd);
+      } else if (context != null && context.mounted) {
+        RuleClickImportHandler.promptAndImport(context, rawCommand: cmd);
+      }
+      return NavigationActionPolicy.CANCEL;
+    }
     if (shouldEvaluateHikerAction(decodedTarget)) {
       evaluateFbaLazyRule(decodedTarget, currentUrl: currentUrl, ruleTitle: ruleTitle);
     }

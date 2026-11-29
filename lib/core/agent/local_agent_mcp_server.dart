@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/foundation.dart';
+import 'agent_hiker_http_bridge.dart';
 import 'agent_models.dart';
 import 'app_command_bus.dart';
 
@@ -17,6 +18,7 @@ class LocalAgentMcpServer extends ChangeNotifier {
   );
 
   final AppCommandBus bus;
+  final AgentHikerHttpBridge _hikerBridge;
   HttpServer? _server;
   int _port = 18100;
   bool _allowLan = false;
@@ -24,7 +26,10 @@ class LocalAgentMcpServer extends ChangeNotifier {
   bool _starting = false;
   List<String> _lanIps = const [];
 
-  LocalAgentMcpServer({required this.bus});
+  LocalAgentMcpServer({
+    required this.bus,
+    AgentHikerHttpBridge? hikerBridge,
+  }) : _hikerBridge = hikerBridge ?? AgentHikerHttpBridge(bus: bus);
 
   bool get isRunning => _server != null;
   int get port => _port;
@@ -33,6 +38,7 @@ class LocalAgentMcpServer extends ChangeNotifier {
   List<String> get lanIps => List.unmodifiable(_lanIps);
   String? get primaryLanIp => _lanIps.isNotEmpty ? _lanIps.first : null;
   String get mcpEndpoint => buildEndpointUrl();
+  String get webRuleEditorEndpoint => buildWebEditorUrl();
 
   /// 构建可直接访问并复制的完整 MCP 端点地址（局域网模式下返回真实局域网 IPv4）
   String buildEndpointUrl({String? lanIp, bool? allowLanOverride}) {
@@ -41,6 +47,23 @@ class LocalAgentMcpServer extends ChangeNotifier {
     final chosen = (lanIp != null && lanIp.trim().isNotEmpty) ? lanIp.trim() : primaryLanIp;
     final host = (chosen != null && chosen.isNotEmpty) ? chosen : '127.0.0.1';
     return 'http://$host:$_port/mcp';
+  }
+
+  /// 构建海阔网页规则编辑器访问地址（局域网开启时返回真实局域网 IPv4 /ruleEdit）
+  String buildWebEditorUrl({
+    String? lanIp,
+    bool? allowLanOverride,
+    String? token,
+  }) {
+    final useLan = allowLanOverride ?? _allowLan;
+    final chosen = (lanIp != null && lanIp.trim().isNotEmpty) ? lanIp.trim() : primaryLanIp;
+    final host = useLan && chosen != null && chosen.isNotEmpty ? chosen : '127.0.0.1';
+    final base = 'http://$host:$_port/ruleEdit';
+    final cleanToken = token?.trim() ?? '';
+    if (useLan && cleanToken.isNotEmpty) {
+      return '$base?token=${Uri.encodeQueryComponent(cleanToken)}';
+    }
+    return base;
   }
 
   /// 对网卡 IPv4 候选列表去重、过滤回环与链路本地地址，并按常见局域网段优先级排序
@@ -161,12 +184,28 @@ class LocalAgentMcpServer extends ChangeNotifier {
   }
 
   Future<void> _handleRequest(HttpRequest req) async {
+    await handleHttpRequest(req);
+  }
+
+  /// 处理单次 HTTP / MCP / Web IDE 请求（可由 52020 兼容端口复用核心协议）
+  Future<void> handleHttpRequest(
+    HttpRequest req, {
+    bool enforceAuth = true,
+    bool allowRootWebEditor = false,
+    AgentHikerHttpBridge? hikerBridgeOverride,
+  }) async {
     try {
-      if (req.method == 'OPTIONS') {
-        _writeJson(req, HttpStatus.noContent, const {});
+      if (AgentHikerHttpBridge.tryHandleCorsPreflight(req)) {
         return;
       }
-      if (!_isAuthorized(req)) {
+      final bridge = hikerBridgeOverride ?? _hikerBridge;
+      if (await bridge.tryServeWebEditorShell(
+        req,
+        allowRootAlias: allowRootWebEditor,
+      )) {
+        return;
+      }
+      if (enforceAuth && !_isAuthorized(req)) {
         _writeJson(req, HttpStatus.unauthorized, {
           'status': 'ERROR',
           'errorCode': AgentErrorCode.unauthorized,
@@ -197,6 +236,9 @@ class LocalAgentMcpServer extends ChangeNotifier {
       }
       if (req.method == 'POST' && path == '/mcp') {
         await _handleMcpRpc(req);
+        return;
+      }
+      if (await bridge.tryHandle(req)) {
         return;
       }
 

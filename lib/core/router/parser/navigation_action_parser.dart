@@ -1,4 +1,5 @@
 import 'dart:convert';
+import '../../market/import/rule_click_import_handler.dart';
 import '../action/action_params_and_prompt.dart';
 import 'hiker_action_models.dart';
 import 'playback_payload_parser.dart';
@@ -155,8 +156,11 @@ class NavigationActionParser {
     if (url.startsWith('hiker://page/')) {
       return HikerNavigation(kind: HikerNavKind.page, url: url);
     }
-    if (url.startsWith('rule://')) {
+    if (url.startsWith('rule://') || url.startsWith('hiker://import')) {
       return _parseRuleUri(url);
+    }
+    if (url.startsWith('海阔视界') || url.startsWith('dcapp1:') || url.startsWith('dccloud://')) {
+      return HikerNavigation(kind: HikerNavKind.ruleToken, url: url, token: url);
     }
     if (url.startsWith('hiker://home@')) {
       return HikerNavigation(
@@ -240,28 +244,28 @@ class NavigationActionParser {
   }
 
   static HikerNavigation _parseRuleUri(String url) {
-    final rawText = decoded(url.substring('rule://'.length));
-    if (rawText.startsWith('{') && rawText.endsWith('}')) {
-      try {
-        final payload = jsonDecode(rawText);
-        if (payload is Map<String, dynamic>) {
-          return HikerNavigation(
-            kind: HikerNavKind.rulePayload,
-            url: url,
-            payload: payload,
-          );
-        }
-      } catch (_) {}
-    }
-    if (RegExp(r'^(?:海阔视界|云盘君|规则|插件|海阔)').hasMatch(rawText) ||
-        rawText.contains('￥') ||
-        rawText.length > 50) {
+    final importPayload = RuleClickImportHandler.extractImportPayload(url);
+    if (importPayload != null) {
+      if (importPayload.startsWith('{') && importPayload.endsWith('}')) {
+        try {
+          final payload = jsonDecode(importPayload);
+          if (payload is Map<String, dynamic>) {
+            return HikerNavigation(
+              kind: HikerNavKind.rulePayload,
+              url: url,
+              payload: payload,
+              token: importPayload,
+            );
+          }
+        } catch (_) {}
+      }
       return HikerNavigation(
         kind: HikerNavKind.ruleToken,
         url: url,
-        token: rawText,
+        token: importPayload,
       );
     }
+    final rawText = decoded(url.substring('rule://'.length));
     final parts = rawText.split('@');
     return HikerNavigation(
       kind: HikerNavKind.rule,

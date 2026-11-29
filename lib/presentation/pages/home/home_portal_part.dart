@@ -50,9 +50,9 @@ extension _HomePortalPart on _HomePageState {
       return CodeWorkbenchPage(
         onOpenImport: () => Navigator.of(context).push(
           MaterialPageRoute(
-            builder: (_) => RulesManagerPage(
+            builder: (routeCtx) => RulesManagerPage(
               onRuleSelected: (rule) {
-                Navigator.of(context).pop();
+                SafeNavigator.safePop(routeCtx);
                 _switchRule(rule);
               },
             ),
@@ -397,7 +397,7 @@ extension _HomePortalPart on _HomePageState {
                             : null,
                       ),
                     ),
-                    if (_isRefreshing)
+                    if (_isRefreshing || effectiveLoading)
                       Positioned(
                         top: 0,
                         left: 0,

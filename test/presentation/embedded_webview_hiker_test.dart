@@ -11,14 +11,14 @@ void main() {
       expect(script.contains('window.fy_bridge_app = bridge'), isTrue);
       expect(script.contains('window.fba = bridge'), isTrue);
 
-      // 验证海阔生态高阶核心方法
-      expect(script.contains('evalPrivateJs: function'), isTrue);
+      // 验证海阔生态高阶核心方法（兼容 bridge.xxx = bridge.xxx || function(...) 幂等挂载）
+      expect(script.contains('bridge.evalPrivateJs ='), isTrue);
       expect(script.contains('hikerBridgeEvalPrivateJs'), isTrue);
-      expect(script.contains('open: function'), isTrue);
+      expect(script.contains('bridge.open ='), isTrue);
       expect(script.contains('hikerBridgeOpen'), isTrue);
-      expect(script.contains('putVar: function'), isTrue);
-      expect(script.contains('getVar: function'), isTrue);
-      expect(script.contains('openMedia: function'), isTrue);
+      expect(script.contains('bridge.putVar = function'), isTrue);
+      expect(script.contains('bridge.getVar ='), isTrue);
+      expect(script.contains('bridge.openMedia ='), isTrue);
     });
 
     test('2. 包含 XHR / Fetch 媒体流嗅探守卫', () {

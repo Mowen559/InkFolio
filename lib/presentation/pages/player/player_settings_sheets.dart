@@ -161,6 +161,7 @@ class PlayerSettingsSheets {
     int subtitleTrackCount = 0,
     String? sleepTimerStatusLabel,
     VoidCallback? onOpenAvTracks,
+    VoidCallback? onOpenPictureEq,
     VoidCallback? onOpenSleepTimer,
     VoidCallback? onToggleDanmaku,
     required VoidCallback onOpenDownload,
@@ -243,6 +244,18 @@ class PlayerSettingsSheets {
                           onTap: () {
                             Navigator.pop(ctx);
                             onOpenAvTracks();
+                          },
+                        ),
+                      if (onOpenPictureEq != null)
+                        ListTile(
+                          contentPadding: EdgeInsets.zero,
+                          leading: const Icon(Icons.tune_rounded),
+                          title: const Text('画面均衡调节', style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold)),
+                          subtitle: const Text('实时调整亮度、对比度、饱和度、色调与伽马', style: TextStyle(fontSize: 11)),
+                          trailing: const Icon(Icons.chevron_right, size: 20),
+                          onTap: () {
+                            Navigator.pop(ctx);
+                            onOpenPictureEq();
                           },
                         ),
                       if (onOpenSleepTimer != null)

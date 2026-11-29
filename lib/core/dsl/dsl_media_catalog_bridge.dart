@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart';
 import '../../domain/dsl/deep_page_models.dart';
 import '../../domain/models/col_type.dart';
 import '../../domain/models/deepcloud_spec.dart';
@@ -8,6 +9,12 @@ import '../../domain/models/rule_item.dart';
 import '../../presentation/pages/search/search_engine_controller.dart';
 import '../database/app_database.dart';
 import '../engine/hiker_isolate_runner.dart';
+import '../toolkits/dsl_hiker_catalog_normalizer.dart';
+import '../toolkits/dsl_resource_source_store.dart';
+import '../toolkits/dsl_source_projection_service.dart';
+import '../toolkits/dsl_toolkit_catalog_router.dart';
+import '../toolkits/dsl_widget_tmdb_router.dart';
+import '../util/hiker_url_resolver.dart';
 import 'dsl_expression_and_extractors.dart';
 import 'dsl_host_bridge.dart';
 import 'dsl_isolate_executor.dart';
@@ -25,10 +32,49 @@ class DslMediaCatalogBridge {
     final rawSourceId = '${step['sourceId'] ?? ''}'.trim();
     final rawApiBase = '${step['apiBaseUrl'] ?? ''}'.trim();
 
+    if (rawSourceId.startsWith('custom_page:') ||
+        rawSourceId.startsWith('widget:') ||
+        rawSourceId == 'toolkit-tmdb-scraper') {
+      final virtualOut = await DslWidgetTmdbRouter.handleVirtualSourceStage(
+        rawSourceId,
+        stage: stage,
+        step: step,
+        dio: dio,
+        cancelToken: cancelToken,
+      );
+      if (virtualOut != null) return virtualOut;
+    }
+
+    if (rawSourceId.isNotEmpty && rawSourceId != 'auto' && rawSourceId != 'custom-cms') {
+      final tkEntry = await DslResourceSourceStore.findById(rawSourceId);
+      if (tkEntry != null) {
+        return DslToolkitCatalogRouter.handleCatalogStage(
+          tkEntry,
+          stage: stage,
+          step: step,
+          dio: dio,
+          cancelToken: cancelToken,
+        );
+      }
+    }
+
     final resolved = await _resolveSource(hostAppId, rawSourceId, rawApiBase);
     if (resolved == null) {
+      if (rawSourceId.isEmpty || rawSourceId == 'auto') {
+        final tkAll = await DslResourceSourceStore.loadAll();
+        if (tkAll.isNotEmpty) {
+          return DslToolkitCatalogRouter.handleCatalogStage(
+            tkAll.first,
+            stage: stage,
+            step: step,
+            dio: dio,
+            cancelToken: cancelToken,
+          );
+        }
+      }
       if (stage == 'categories') return const [{'label': '全部频道', 'value': ''}];
       if (stage == 'detail') return const <String, dynamic>{'playlists': []};
+      if (stage == 'play') return {'url': '${step['url'] ?? step['id'] ?? ''}'};
       return const <Map<String, dynamic>>[];
     }
 
@@ -53,6 +99,8 @@ class DslMediaCatalogBridge {
         );
       case 'detail':
         return _fetchDetail(resolved, step, dio, cancelToken: cancelToken);
+      case 'play':
+        return {'url': '${step['url'] ?? step['id'] ?? ''}'};
       default:
         return const [];
     }
@@ -99,14 +147,28 @@ class DslMediaCatalogBridge {
       if (savedUrl.startsWith('http')) {
         return (kind: 'cms-json', id: 'custom-cms', apiUrl: savedUrl, rule: null, pkg: null);
       }
-      // 优先选择原生多源矩阵等非壳 DeepApp，其次选择首个可用海阔小程序
+      final scope = await DslSourceProjectionService.loadScopeConfig(hostAppId);
+      // 优先选择内容型 DeepApp，其次优先使用原生工具包源，最后按壳级源策略选择已挂载或兼容的海阔小程序
       for (final r in candidates) {
-        if (r.isDeepApp && (r.sourceJson?.isNotEmpty ?? false)) {
+        if (DslSourceProjectionService.isCatalogDeepApp(r, hostAppId)) {
           picked = r;
           break;
         }
       }
-      picked ??= candidates.isNotEmpty ? candidates.first : null;
+      if (picked == null) {
+        final tkAll = await DslResourceSourceStore.loadAll();
+        if (tkAll.isNotEmpty) return null;
+        for (final r in candidates) {
+          final isMounted = scope.mountedRuleIds.contains(r.id);
+          final tier = DslSourceProjectionService.evaluateHikerCompatibility(r);
+          if (isMounted ||
+              (scope.policy == ShellSourceScopePolicy.compatible && tier == HikerCompatTier.compatible) ||
+              (scope.policy == ShellSourceScopePolicy.all && tier != HikerCompatTier.excluded)) {
+            picked = r;
+            break;
+          }
+        }
+      }
     }
 
     if (picked == null) return null;
@@ -189,13 +251,24 @@ class DslMediaCatalogBridge {
 
     if (src.kind == 'hiker-rule' && src.rule != null) {
       final rule = src.rule!;
-      final rawUrl = rule.url.replaceAll('fypage', '$page').replaceAll('fyAll', category);
+      final defaultCat = _extractDefaultHikerCategory(rule);
+      final effectiveCate = category.trim().isNotEmpty ? category.trim() : defaultCat;
+      final rawUrl = HikerUrlResolver.resolveHikerUrl(
+        rule.url,
+        page: page,
+        category: effectiveCate,
+        defaultCategory: defaultCat,
+      );
       final items = await HikerIsolateRunner.execute(
         rule: rule,
         currentUrl: rawUrl,
         page: page,
-        myCate: category,
+        myCate: effectiveCate,
         myType: 'home',
+        initialPageParams: {
+          if (effectiveCate.isNotEmpty) 'fyAll': effectiveCate,
+          if (effectiveCate.isNotEmpty) 'fyclass': effectiveCate,
+        },
         timeout: const Duration(seconds: 15),
       );
       return _normalizeHikerItems(items, rule.id);
@@ -390,50 +463,20 @@ class DslMediaCatalogBridge {
     return {'id': id, 'title': title, 'cover': cover, 'playlists': const []};
   }
 
-  static List<Map<String, dynamic>> _normalizeHikerItems(List<RuleItem> raw, String ruleId) {
-    final out = <Map<String, dynamic>>[];
-    for (final it in raw) {
-      if (it.title.trim().isEmpty) continue;
-      if (const {
-        ArticleColType.blankBlock,
-        ArticleColType.bigBlankBlock,
-        ArticleColType.line,
-        ArticleColType.lineBlank,
-        ArticleColType.scrollButton,
-        ArticleColType.flexButton,
-        ArticleColType.input,
-      }.contains(it.colType)) {
-        continue;
-      }
-      final mapped = HikerToDeepAdapter.fromRuleItem(it);
-      final hasImg = (mapped.cover ?? '').trim().isNotEmpty;
-      final hasUrl = (it.url ?? '').trim().isNotEmpty && it.url != 'hiker://empty';
-      if (!hasImg && !hasUrl) continue;
-      out.add({
-        'id': mapped.id,
-        'title': mapped.title,
-        'cover': mapped.cover ?? '',
-        'banner': mapped.cover ?? '',
-        'badge': mapped.badge ?? '',
-        'subtitle': mapped.description ?? '',
-        'description': mapped.description ?? '',
-        'url': it.url ?? '',
-        'sourceId': ruleId,
-        'sourceType': 'hiker-rule',
-      });
-    }
-    return out;
-  }
+  @visibleForTesting
+  static String debugExtractDefaultCategory(HikerRule rule) =>
+      DslHikerCatalogNormalizer.extractDefaultHikerCategory(rule);
 
-  static List<Map<String, dynamic>> _tagRecords(dynamic data, String sourceId, String sourceType) {
-    if (data is! List) return const [];
-    return data.whereType<Map>().map((e) {
-      final m = Map<String, dynamic>.from(e);
-      return {
-        ...m,
-        'sourceId': m['sourceId'] ?? sourceId,
-        'sourceType': m['sourceType'] ?? sourceType,
-      };
-    }).toList();
-  }
+  @visibleForTesting
+  static List<Map<String, dynamic>> debugNormalizeHikerItems(List<RuleItem> raw, String ruleId) =>
+      DslHikerCatalogNormalizer.normalizeHikerItems(raw, ruleId);
+
+  static String _extractDefaultHikerCategory(HikerRule rule) =>
+      DslHikerCatalogNormalizer.extractDefaultHikerCategory(rule);
+
+  static List<Map<String, dynamic>> _normalizeHikerItems(List<RuleItem> raw, String ruleId) =>
+      DslHikerCatalogNormalizer.normalizeHikerItems(raw, ruleId);
+
+  static List<Map<String, dynamic>> _tagRecords(dynamic data, String sourceId, String sourceType) =>
+      DslHikerCatalogNormalizer.tagRecords(data, sourceId, sourceType);
 }

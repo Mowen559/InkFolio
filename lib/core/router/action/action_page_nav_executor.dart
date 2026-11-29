@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'action_file_select_helper.dart';
@@ -16,6 +17,7 @@ import '../../database/app_database.dart';
 import '../../download/download_service.dart';
 import '../../engine/bridge/js_code_sanitizer.dart';
 import '../../engine/hiker_ui_actions.dart';
+import '../../market/import/rule_click_import_handler.dart';
 import '../action_script_handler.dart';
 import '../hiker_action.dart';
 import '../hiker_action_parser.dart';
@@ -33,7 +35,7 @@ class ActionPageNavExecutor {
     required RuleItem item,
     required HikerRule rule,
     required Function(String key, String value) onVarChanged,
-    required VoidCallback onRefresh,
+    required FutureOr<void> Function() onRefresh,
     void Function(bool refresh)? onBack,
     required Function(String videoUrl, String title) onPlayVideo,
     Function(List<RuleItem> items)? onUpdateItems,
@@ -83,7 +85,7 @@ class ActionPageNavExecutor {
           url: nav.url,
           ruleTitle: rule.title,
           ua: rule.ua,
-          onVerified: onRefresh,
+          onVerified: () => onRefresh(),
         );
         break;
 
@@ -230,9 +232,19 @@ class ActionPageNavExecutor {
         }
         break;
 
-      case HikerNavKind.rule:
       case HikerNavKind.rulePayload:
       case HikerNavKind.ruleToken:
+        final rawCmd = nav.token ?? nav.url;
+        if (rawCmd.isNotEmpty) {
+          await RuleClickImportHandler.promptAndImport(
+            context,
+            rawCommand: rawCmd,
+            onImported: () => onRefresh(),
+          );
+        }
+        break;
+
+      case HikerNavKind.rule:
         final targetRuleTitle = nav.ruleTitle ?? '';
         if (targetRuleTitle.isNotEmpty) {
           if (onSwitchRule != null) {
@@ -271,7 +283,7 @@ class ActionPageNavExecutor {
     required RuleItem item,
     required HikerRule rule,
     required Function(String key, String value) onVarChanged,
-    required VoidCallback onRefresh,
+    required FutureOr<void> Function() onRefresh,
     void Function(bool refresh)? onBack,
     required Function(String videoUrl, String title) onPlayVideo,
     Function(List<RuleItem> items)? onUpdateItems,

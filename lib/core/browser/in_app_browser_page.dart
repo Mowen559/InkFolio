@@ -1,5 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
+import '../../presentation/components/webview/embedded_webview_bridge.dart';
+import '../../presentation/components/webview/embedded_webview_content_resolver.dart';
+import '../market/import/rule_click_import_handler.dart';
 import '../network/http_client.dart';
 import '../network/hybrid_cookie_bridge.dart';
 import '../router/hiker_media_router.dart';
@@ -28,6 +31,7 @@ class InAppBrowserPage extends StatefulWidget {
 
 class _InAppBrowserPageState extends State<InAppBrowserPage> {
   InAppWebViewController? _webViewController;
+  final EmbeddedWebviewBridge _bridge = EmbeddedWebviewBridge();
   double _progress = 0;
   final List<String> _detectedStreams = [];
   String _pageTitle = '';
@@ -203,7 +207,20 @@ class _InAppBrowserPageState extends State<InAppBrowserPage> {
                 javaScriptEnabled: true,
                 allowsInlineMediaPlayback: true,
               ),
-              onWebViewCreated: (c) => _webViewController = c,
+              onWebViewCreated: (c) {
+                _webViewController = c;
+                _bridge.registerHandlers(
+                  c,
+                  contextProvider: () => context,
+                  isMounted: () => mounted,
+                  onSniffedMedia: _recordMediaCandidate,
+                  onOpenMedia: _playStream,
+                  onEvalPrivateJs: (code) => EmbeddedWebviewContentResolver.evaluateFbaLazyRule(
+                    code,
+                    currentUrl: _currentUrl,
+                  ),
+                );
+              },
               onTitleChanged: (c, t) {
                 if (t != null && t.isNotEmpty && mounted) setState(() => _pageTitle = t);
               },
@@ -217,6 +234,7 @@ class _InAppBrowserPageState extends State<InAppBrowserPage> {
                 _updateNavHistoryState();
               },
               onLoadStop: (c, uri) async {
+                await EmbeddedWebviewBridge.injectInto(c);
                 if (uri != null) {
                   if (mounted) setState(() => _currentUrl = uri.toString());
                   try {
@@ -228,6 +246,19 @@ class _InAppBrowserPageState extends State<InAppBrowserPage> {
               shouldOverrideUrlLoading: (_, navAction) async {
                 final uri = navAction.request.url;
                 if (uri != null) {
+                  final raw = uri.toString();
+                  var decoded = raw;
+                  try {
+                    decoded = Uri.decodeComponent(raw);
+                  } catch (_) {}
+                  if (RuleClickImportHandler.isImportUrl(raw) ||
+                      RuleClickImportHandler.isImportUrl(decoded)) {
+                    final cmd = RuleClickImportHandler.isImportUrl(raw) ? raw : decoded;
+                    if (mounted) {
+                      RuleClickImportHandler.promptAndImport(context, rawCommand: cmd);
+                    }
+                    return NavigationActionPolicy.CANCEL;
+                  }
                   final scheme = uri.scheme.toLowerCase();
                   if (scheme != 'http' && scheme != 'https' && scheme != 'about' && scheme != 'data') {
                     return NavigationActionPolicy.CANCEL;

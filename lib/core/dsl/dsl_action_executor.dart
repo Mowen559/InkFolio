@@ -72,11 +72,13 @@ class DslActionExecutor {
     CancelToken? cancelToken,
     required void Function(Map<String, dynamic> nextState) onStateUpdated,
     required void Function(String pageKey, Map<String, dynamic> params) onNavigate,
+    void Function(String appId, String pageKey, Map<String, dynamic> params)? onNavigateApp,
     Future<bool> Function(String url, String ua)? onAuthChallenge,
     VoidCallback? onOpenRuleDrawer,
     BuildContext? uiContext,
   }) async {
     var workingState = Map<String, dynamic>.from(state);
+    var bypassNextFetchCache = false;
 
     for (final rawAct in actions) {
       if (cancelToken?.isCancelled == true) return;
@@ -118,13 +120,20 @@ class DslActionExecutor {
               onStateUpdated(next);
             },
             onNavigate: onNavigate,
+            onNavigateApp: onNavigateApp,
             onAuthChallenge: onAuthChallenge,
             onOpenRuleDrawer: onOpenRuleDrawer,
             uiContext: uiContext,
           );
         }
       } else if (type == 'openHost' && uiContext != null && uiContext.mounted) {
-        await DslHostBridge.handleOpenHost(uiContext, '${act['target'] ?? ''}', params: act, onOpenRuleDrawer: onOpenRuleDrawer);
+        await DslHostBridge.handleOpenHost(
+          uiContext,
+          '${act['target'] ?? ''}',
+          params: {...act, 'appId': act['appId'] ?? pkg.id},
+          onOpenRuleDrawer: onOpenRuleDrawer,
+        );
+        bypassNextFetchCache = true;
       } else if (type == 'fetchPipeline') {
         final pipeName = act['pipeline']?.toString() ?? '';
         final assignTo = act['assignTo']?.toString();
@@ -134,6 +143,7 @@ class DslActionExecutor {
           pipeName,
           {...scope, 'params': act['params'] ?? const {}},
           cancelToken: cancelToken,
+          bypassCache: bypassNextFetchCache || act['bypassCache'] == true,
           onPartialData: (!isAppend && assignTo != null && assignTo.isNotEmpty)
               ? (partial) {
                   if (cancelToken?.isCancelled == true) return;
@@ -171,9 +181,14 @@ class DslActionExecutor {
           }
         }
       } else if (type == 'navigate') {
+        final targetApp = act['app']?.toString().trim() ?? '';
         final nextPage = act['page']?.toString() ?? pkg.entryPage;
         final params = act['params'] is Map ? Map<String, dynamic>.from(act['params']) : <String, dynamic>{};
-        onNavigate(nextPage, params);
+        if (targetApp.isNotEmpty && targetApp != pkg.id && onNavigateApp != null) {
+          onNavigateApp(targetApp, nextPage, params);
+        } else {
+          onNavigate(nextPage, params);
+        }
       } else if (type == 'openSearch' && uiContext != null && uiContext.mounted) {
         final kw = '${act['keyword'] ?? ''}'.trim();
         if (kw.isNotEmpty) {
@@ -246,10 +261,16 @@ class DslActionExecutor {
         resolvePipe,
         {...scope, 'params': act['params'] ?? const {}},
         cancelToken: cancelToken,
+        bypassCache: true,
       );
       if (res.data is Map) {
         if (res.data['urls'] is List) candidateUrls = res.data['urls'];
         if (res.data['url'] != null) streamUrl = res.data['url'].toString();
+        final err = '${res.data['error'] ?? ''}'.trim();
+        if (err.isNotEmpty && streamUrl.trim().isEmpty && context.mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(err)));
+          return;
+        }
       } else if (res.data is String) {
         streamUrl = res.data as String;
       }

@@ -5,6 +5,7 @@ import 'package:ffi/ffi.dart';
 import 'package:flutter/foundation.dart';
 import 'package:media_kit/media_kit.dart';
 import '../network/http_client.dart';
+import 'player_picture_config_service.dart';
 
 // FFI bindings for Windows Environment Variables
 typedef _SetEnvNative = Int32 Function(Pointer<Utf16> lpName, Pointer<Utf16> lpValue);
@@ -200,6 +201,7 @@ Future<void> configurePlayerDirectAndUa(
     await Future.wait([
       configurePlayerStreamingPerformance(player),
       configurePlayerAvSync(player, rate: playbackRate),
+      PlayerPictureConfigService.applyStoredToPlayer(player),
     ]);
   }
 }

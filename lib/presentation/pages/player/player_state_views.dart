@@ -80,8 +80,8 @@ class PlayerStateViews {
     );
   }
 
-  /// 2. 缓冲中提示微气泡
-  static Widget buildBufferingIndicator() {
+  /// 2. 缓冲/切线中提示微气泡
+  static Widget buildBufferingIndicator({String label = '正在缓冲...'}) {
     return Center(
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
@@ -89,16 +89,16 @@ class PlayerStateViews {
           color: Colors.black54,
           borderRadius: BorderRadius.circular(12),
         ),
-        child: const Row(
+        child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            SizedBox(
+            const SizedBox(
               width: 18,
               height: 18,
               child: CircularProgressIndicator(strokeWidth: 2.2, color: Colors.white),
             ),
-            SizedBox(width: 10),
-            Text('正在缓冲...', style: TextStyle(color: Colors.white, fontSize: 13)),
+            const SizedBox(width: 10),
+            Text(label, style: const TextStyle(color: Colors.white, fontSize: 13)),
           ],
         ),
       ),

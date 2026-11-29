@@ -84,23 +84,27 @@ class TvBoxSpiderAdapter {
     };
   }
 
-  /// 生成执行失败时的兜底通知条目
+  /// 生成执行失败时的兜底通知条目（保留 `__err` 完整原文，避免兼容层吞错或错误缓存中毒）
   static Map<String, dynamic> createErrorFallback({
     required String method,
     required String errorMessage,
   }) {
+    final remarks = errorMessage.length > 160
+        ? '${errorMessage.substring(0, 160)}...'
+        : errorMessage;
     if (method == methodHomeContent) {
       return {
+        '__err': errorMessage,
         'class': [{'type_id': 'error', 'type_name': '运行异常'}],
         'list': [
           {
             'vod_id': 'err_notice',
             'vod_name': 'Python 爬虫执行失败',
-            'vod_remarks': errorMessage.length > 50 ? '${errorMessage.substring(0, 50)}...' : errorMessage,
+            'vod_remarks': remarks,
           }
-        ]
+        ],
       };
     }
-    return {'list': []};
+    return {'__err': errorMessage, 'list': []};
   }
 }

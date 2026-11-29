@@ -1,6 +1,10 @@
 import '../../domain/models/rule.dart';
 import '../../presentation/pages/search/search_engine_controller.dart';
 import '../database/app_database.dart';
+import '../engine/hiker_debug_console.dart';
+import '../market/rule_import_service.dart';
+import '../rules/deep_app_draft_runner.dart';
+import '../rules/hiker_rule_draft_runner.dart';
 import 'agent_context_registry.dart';
 import 'agent_fuzzy_matcher.dart';
 import 'agent_models.dart';
@@ -15,19 +19,70 @@ class AgentDataSource {
     required String keyword,
     required int limit,
   }) executeHeadlessSearch;
+  final Future<HikerRule> Function(HikerRule rule)? saveRule;
+  final Future<HikerRuleDraftRunResult> Function({
+    required HikerRule rule,
+    required HikerDraftEntry entry,
+    String? targetUrl,
+    String keyword,
+    String? pagePath,
+    int page,
+    Duration timeout,
+  })? executeDraftRun;
+  final DeepAppPipelineSandboxExecutor? executeDeepAppPipeline;
+  final List<HikerDebugLogEntry> Function({String? ruleTitle, int limit})? loadDebugLogs;
 
   const AgentDataSource({
     required this.loadRules,
     required this.loadHistory,
     required this.loadFavorites,
     required this.executeHeadlessSearch,
+    this.saveRule,
+    this.executeDraftRun,
+    this.executeDeepAppPipeline,
+    this.loadDebugLogs,
   });
+
+  List<HikerDebugLogEntry> fetchDebugLogs({String? ruleTitle, int limit = 50}) {
+    if (loadDebugLogs != null) {
+      return loadDebugLogs!(ruleTitle: ruleTitle, limit: limit);
+    }
+    var entries = HikerDebugConsole.instance.entries;
+    if (ruleTitle != null && ruleTitle.isNotEmpty) {
+      entries = entries.where((e) => e.ruleTitle == ruleTitle).toList();
+    }
+    if (entries.length <= limit) return entries;
+    return entries.sublist(entries.length - limit);
+  }
 
   factory AgentDataSource.fromAppDatabase() => AgentDataSource(
         loadRules: () => AppDatabase.instance.getAllRules(),
         loadHistory: ({int limit = 50}) => AppDatabase.instance.getHistoryList(limit: limit),
         loadFavorites: () => AppDatabase.instance.getAllFavorites(),
         executeHeadlessSearch: _defaultHeadlessSearch,
+        saveRule: (rule) async {
+          await AppDatabase.instance.insertOrUpdateRule(rule);
+          RuleImportService.changeNotifier.notifyRuleChanged();
+          return rule;
+        },
+        executeDraftRun: ({
+          required HikerRule rule,
+          required HikerDraftEntry entry,
+          String? targetUrl,
+          String keyword = '',
+          String? pagePath,
+          int page = 1,
+          Duration timeout = const Duration(seconds: 25),
+        }) =>
+            HikerRuleDraftRunner.runDraft(
+              rule: rule,
+              entry: entry,
+              targetUrl: targetUrl,
+              keyword: keyword,
+              pagePath: pagePath,
+              page: page,
+              timeout: timeout,
+            ),
       );
 
   static Future<List<Map<String, dynamic>>> _defaultHeadlessSearch({
@@ -103,6 +158,7 @@ class AgentQueryHandlers {
       return {
         'id': r.id,
         'title': r.title,
+        'kind': r.isDeepApp ? 'deep_app' : 'hiker',
         'group': (r.group ?? '默认').trim(),
         'searchable': searchable,
       };

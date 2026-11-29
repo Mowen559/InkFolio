@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import '../../core/database/app_database.dart';
 import '../../core/device/device_profile.dart';
 import '../../core/engine/hiker_reader_chapter_loader.dart';
+import '../../core/navigation/safe_navigator.dart';
 import '../../domain/models/col_type.dart';
 import '../../domain/models/reader_theme.dart';
 import '../../domain/models/rule.dart';
@@ -391,7 +392,7 @@ class _NovelReaderPageState extends State<NovelReaderPage> {
             color: theme.textColor,
             size: 20,
             tooltip: '返回',
-            onTap: () => Navigator.of(context).pop(),
+            onTap: () => SafeNavigator.safePop(context),
           ),
           const SizedBox(width: 6),
           Expanded(

@@ -58,7 +58,6 @@ class RuleShareService {
     const internalFields = [
       'id',
       'rule_id',
-      'source_json',
       'source_hash',
       'source_kind',
       'imported_at',
@@ -74,6 +73,9 @@ class RuleShareService {
     ];
     for (final f in internalFields) {
       map.remove(f);
+    }
+    if (!rule.isDeepApp) {
+      map.remove('source_json');
     }
 
     // 驼峰命名 preRule

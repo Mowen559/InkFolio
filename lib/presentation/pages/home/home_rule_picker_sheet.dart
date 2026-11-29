@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 import '../../../domain/models/rule.dart';
+import '../rules/editor/deep_app_studio_guide_dialog.dart';
+import '../rules/hiker_rule_editor_page.dart';
 
 /// 首页视界小程序/规则选择器底部弹窗
 class HomeRulePickerSheet extends StatelessWidget {
@@ -77,6 +79,35 @@ class HomeRulePickerSheet extends StatelessWidget {
                   style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
                 ),
                 const Spacer(),
+                if (currentRule != null)
+                  IconButton(
+                    tooltip: '编辑当前规则',
+                    icon: const Icon(Icons.edit_outlined, size: 19),
+                    onPressed: () {
+                      final nav = Navigator.of(context);
+                      final rule = currentRule!;
+                      if (rule.isDeepApp) {
+                        nav.pop();
+                        DeepAppStudioGuideDialog.show(nav.context, rule: rule);
+                        return;
+                      }
+                      nav.pop();
+                      nav.push(
+                        MaterialPageRoute(
+                          builder: (_) => HikerRuleEditorPage(initialRule: rule),
+                        ),
+                      );
+                    },
+                  ),
+                IconButton(
+                  tooltip: '组件仓库与自定义页面',
+                  icon: const Icon(Icons.widgets_outlined, size: 19),
+                  onPressed: () {
+                    final nav = Navigator.of(context);
+                    nav.pop();
+                    nav.pushNamed('/widget_hub');
+                  },
+                ),
                 TextButton.icon(
                   icon: const Icon(Icons.tune_rounded, size: 18),
                   label: const Text('规则管理'),

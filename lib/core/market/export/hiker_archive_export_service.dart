@@ -116,17 +116,20 @@ class HikerArchiveExportService {
         prefsMap[entry.key] = entry.value;
       }
 
+      final tombstones = await AppDatabase.instance.exportAllTombstones();
       final archive = Archive();
 
       // 1. 打包压缩二进制快照 `payload.dcsnap`（magic + zlib JSON）
       final snapshotPayload = {
         'format': deepCloudBackupFormat,
+        'exportedAtMs': DateTime.now().millisecondsSinceEpoch,
         'rules': rules.map(_ruleToExportJson).toList(),
         'ruleSources': ruleSources.map((s) => s.toMap()).toList(),
         'history': history.map(_historyToExportJson).toList(),
         'collections': favorites.map(_favoriteToExportJson).toList(),
         'prefs': prefsMap,
         'bigTexts': bigTexts,
+        'tombstones': tombstones,
         if (fastSearch != null) 'fastSearch': fastSearch,
       };
       final compressedPayload = zlib.encode(utf8.encode(jsonEncode(snapshotPayload)));
@@ -232,6 +235,7 @@ class HikerArchiveExportService {
       'icon': rule.icon ?? '',
       'group': rule.group ?? '默认',
       'ua': rule.ua ?? '',
+      if (rule.sourceJson != null && rule.sourceJson!.isNotEmpty) 'source_json': rule.sourceJson,
     };
   }
 

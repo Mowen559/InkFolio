@@ -1,49 +1,72 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import '../../core/config/appearance_config_service.dart';
 
-/// 跨平台系统状态栏与手势导航栏透明 Edge-to-Edge 样式协调器
+/// 集中管理系统状态栏和导航栏的透明 Edge-to-Edge 样式与图标亮度。
 class SystemUiStyleHelper {
   SystemUiStyleHelper._();
 
-  /// 根据当前主题明暗度构造透明系统栏覆盖样式（消除底部黑/白对比度遮罩）
   static SystemUiOverlayStyle overlayStyle(
     Brightness brightness, {
     bool forceLightStatusBar = false,
+    AppStatusBarMode? statusBarMode,
   }) {
     final isDark = brightness == Brightness.dark;
-    final statusIconBrightness = (isDark || forceLightStatusBar) ? Brightness.light : Brightness.dark;
+    final resolvedMode = statusBarMode ?? AppearanceConfigService.instance.statusBarMode;
+    final statusIconBrightness = switch (resolvedMode) {
+      AppStatusBarMode.lightIcons => Brightness.light,
+      AppStatusBarMode.darkIcons => Brightness.dark,
+      _ => (isDark || forceLightStatusBar) ? Brightness.light : Brightness.dark,
+    };
     final navIconBrightness = isDark ? Brightness.light : Brightness.dark;
+
     return SystemUiOverlayStyle(
       statusBarColor: Colors.transparent,
-      statusBarIconBrightness: statusIconBrightness,
-      statusBarBrightness: (isDark || forceLightStatusBar) ? Brightness.dark : Brightness.light,
       systemNavigationBarColor: Colors.transparent,
       systemNavigationBarDividerColor: Colors.transparent,
-      systemNavigationBarIconBrightness: navIconBrightness,
       systemNavigationBarContrastEnforced: false,
       systemStatusBarContrastEnforced: false,
+      statusBarIconBrightness: statusIconBrightness,
+      statusBarBrightness: statusIconBrightness == Brightness.light ? Brightness.dark : Brightness.light,
+      systemNavigationBarIconBrightness: navIconBrightness,
     );
   }
 
-  /// 全局启用透明 Edge-to-Edge 并应用匹配当前主题的系统栏样式
   static void applyEdgeToEdge({
     Brightness brightness = Brightness.light,
     bool forceLightStatusBar = false,
+    AppStatusBarMode? statusBarMode,
   }) {
-    SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+    final resolvedMode = statusBarMode ?? AppearanceConfigService.instance.statusBarMode;
+    SystemChrome.setEnabledSystemUIMode(
+      resolvedMode == AppStatusBarMode.hidden ? SystemUiMode.immersiveSticky : SystemUiMode.edgeToEdge,
+    );
     SystemChrome.setSystemUIOverlayStyle(
-      overlayStyle(brightness, forceLightStatusBar: forceLightStatusBar),
+      overlayStyle(
+        brightness,
+        forceLightStatusBar: forceLightStatusBar,
+        statusBarMode: resolvedMode,
+      ),
     );
   }
 
-  /// 退出全屏视频/阅读器时恢复主题对应的 Edge-to-Edge 透明系统栏
-  static void restoreFromContext(BuildContext? context) {
-    final brightness = context != null ? Theme.of(context).brightness : Brightness.light;
-    applyEdgeToEdge(brightness: brightness);
+  static void restoreFromContext(
+    BuildContext context, {
+    bool forceLightStatusBar = false,
+  }) {
+    applyEdgeToEdge(
+      brightness: Theme.of(context).brightness,
+      forceLightStatusBar: forceLightStatusBar,
+      statusBarMode: AppearanceConfigService.instance.statusBarMode,
+    );
   }
 
-  /// 在无 BuildContext 生命周期钩子（如 dispose）中按系统亮度恢复透明 Edge-to-Edge 系统栏
-  static void restoreFromPlatformBrightness() {
-    applyEdgeToEdge(brightness: WidgetsBinding.instance.platformDispatcher.platformBrightness);
+  static void restoreFromPlatformBrightness({bool forceLightStatusBar = false}) {
+    final brightness = WidgetsBinding.instance.platformDispatcher.platformBrightness;
+    applyEdgeToEdge(
+      brightness: brightness,
+      forceLightStatusBar: forceLightStatusBar,
+      statusBarMode: AppearanceConfigService.instance.statusBarMode,
+    );
   }
 }

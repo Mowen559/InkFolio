@@ -7,7 +7,9 @@ import '../../domain/models/rule.dart';
 import '../browser/hiker_browser_service.dart';
 import '../database/app_database.dart';
 import '../engine/hiker_isolate_runner.dart';
+import '../engine/isolate/isolate_warm_pool.dart';
 import '../router/hiker_action_parser.dart';
+import 'media_url_expiry_guard.dart';
 
 final Map<String, Future<String?>> _inFlightMediaActions = {};
 final Map<String, ({String? result, DateTime savedAt})> _mediaActionCache = {};
@@ -88,8 +90,26 @@ Future<String?> resolveHikerMediaAction(
               pageParams: pageParams,
               cancelled: cancelled,
             ))
-      .then((res) {
+      .then((res) async {
     if (res != null && !isInvalidResolvedMediaUrl(res)) {
+      if (!bypassCache && ruleTitle != null && MediaUrlExpiryGuard.isLikelyExpired(res)) {
+        debugPrint('[HikerMediaAction] 检测到过期签名直链，自动清缓存重拉: $ruleTitle');
+        await AppDatabase.instance.clearRulePlayCachesForUrl(ruleTitle, [res]);
+        HikerIsolateWarmPool.instance.invalidateRule(ruleTitle);
+        final refreshed = await resolveHikerMediaAction(
+          url,
+          ruleTitle: ruleTitle,
+          rule: rule,
+          detailUrl: detailUrl,
+          position: position,
+          pageParams: pageParams,
+          cancelled: cancelled,
+          bypassCache: true,
+        );
+        if (refreshed != null && !isInvalidResolvedMediaUrl(refreshed)) {
+          return refreshed;
+        }
+      }
       _mediaActionCache[cacheKey] = (result: res, savedAt: DateTime.now());
       if (_mediaActionCache.length > 48) {
         _mediaActionCache.remove(_mediaActionCache.keys.first);
@@ -276,13 +296,29 @@ Future<List<HikerPlaybackEntry>> resolveHikerVideoSource(
     final raw = entry.rawUrl ?? entry.url;
     final action = HikerActionParser.parseScriptAction(raw);
     if (action != null) {
-      final result = await resolveHikerMediaAction(raw,
+      var result = await resolveHikerMediaAction(raw,
           ruleTitle: ruleTitle,
           rule: rule,
           pageParams: pageParams,
           detailUrl: detailUrl,
           position: position,
           cancelled: cancelled);
+      // 首次求值因短暂握手/Cookie 预热失败或回落 video:// 时，绕过缓存轻重试一次再走慢速嗅探
+      if (result == null || result == raw || result.startsWith('video://')) {
+        final retried = await resolveHikerMediaAction(
+          raw,
+          ruleTitle: ruleTitle,
+          rule: rule,
+          pageParams: pageParams,
+          detailUrl: detailUrl,
+          position: position,
+          cancelled: cancelled,
+          bypassCache: true,
+        );
+        if (retried != null && retried != raw && !retried.startsWith('video://')) {
+          result = retried;
+        }
+      }
       if (result == null || result == raw) {
         final input = action.baseUrl.replaceFirst('#noLoading#', '');
         final uri = Uri.tryParse(input);

@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../../core/device/app_device_info_service.dart';
+import '../../../core/device/device_profile.dart';
+import 'app_update_dialog.dart';
 
 /// 应用与系统硬件诊断信息弹窗 (AppInfoDialog)
 class AppInfoDialog extends StatefulWidget {
@@ -95,11 +97,20 @@ class _AppInfoDialogState extends State<AppInfoDialog> {
                   _buildInfoRow('硬件型号', _info!.deviceModel),
                   _buildInfoRow('芯片架构', _info!.architecture),
                   _buildInfoRow('设备性质', _info!.isPhysicalDevice ? '物理真机' : '仿真器 / 虚拟机'),
+                  _buildInfoRow('形态判定', DeviceProfile.describeFormFactor(context)),
                 ],
               ),
       ),
       actionsPadding: const EdgeInsets.fromLTRB(16, 0, 16, 14),
       actions: [
+        TextButton.icon(
+          onPressed: () {
+            Navigator.pop(context);
+            AppUpdateDialog.show(context);
+          },
+          icon: const Icon(Icons.system_update_rounded, size: 16),
+          label: const Text('检查更新'),
+        ),
         TextButton.icon(
           onPressed: _loading ? null : _copyAll,
           icon: const Icon(Icons.copy, size: 16),

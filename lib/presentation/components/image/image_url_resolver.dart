@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'package:crypto/crypto.dart';
 import '../../../core/network/http_client.dart';
+import '../../../core/network/hybrid_cookie_bridge.dart';
 
 /// 图片 URL 与防盗链 Header 解析模型中立别名
 typedef ImageUrlSpec = HikerImageUrl;
@@ -19,8 +20,18 @@ String buildImageCacheKey(String url, Map<String, String>? headers) {
 class HikerImageUrl {
   final String url;
   final Map<String, String>? headers;
+  final bool hasExplicitReferer;
+  final bool explicitNoReferer;
 
-  const HikerImageUrl({required this.url, this.headers});
+  const HikerImageUrl({
+    required this.url,
+    this.headers,
+    this.hasExplicitReferer = false,
+    this.explicitNoReferer = false,
+  });
+
+  static const String _defaultImageAccept =
+      'image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8';
 
   static final RegExp _atHeaderStartRegex = RegExp(
     r'@(?:Headers|Referer|User-Agent|Cookie|Origin|Accept|Host|Authorization)\s*=',
@@ -29,6 +40,11 @@ class HikerImageUrl {
 
   static final RegExp _atHeaderSplitRegex = RegExp(
     r'(?:@|&)(?=(?:Headers|Referer|User-Agent|Cookie|Origin|Accept|Host|Authorization)\s*=)',
+    caseSensitive: false,
+  );
+
+  static final RegExp _trailingHikerTagRegex = RegExp(
+    r'(?:#(?:noHistory|isVideo|isMusic|fullTheme|immersiveTheme|lazyRule|noRecordHistory|noRefresh)(?:=[^#]*)?#)+\s*$',
     caseSensitive: false,
   );
 
@@ -49,33 +65,110 @@ class HikerImageUrl {
     'gtimg.cn': 'https://v.qq.com/',
     'pstatp.com': 'https://www.toutiao.com/',
     'toutiaoimg.com': 'https://www.toutiao.com/',
+    'bdstatic.com': 'https://www.baidu.com/',
   };
 
-  /// 为已知强防盗链图床补全专属 Referer 与默认浏览器 UA（不覆盖调用方显式指定值）
+  static bool _hasHeaderKey(Map<String, String> headers, String key) =>
+      headers.keys.any((k) => k.toLowerCase() == key.toLowerCase());
+
+  static String? _getHeaderValue(Map<String, String> headers, String key) {
+    for (final entry in headers.entries) {
+      if (entry.key.toLowerCase() == key.toLowerCase()) return entry.value;
+    }
+    return null;
+  }
+
+  static void _removeHeaderKey(Map<String, String> headers, String key) {
+    headers.removeWhere((k, _) => k.toLowerCase() == key.toLowerCase());
+  }
+
+  static String? _matchKnownReferer(String url) {
+    final lower = url.toLowerCase();
+    for (final entry in _knownHostReferers.entries) {
+      if (lower.contains(entry.key)) return entry.value;
+    }
+    return null;
+  }
+
+  /// 为已知强防盗链图床补全专属 Referer、浏览器 UA、图片 Accept 与站点 Cookie
   static ({Map<String, String> headers, bool guessedReferer}) applySmartHeaders(
     String url,
-    Map<String, String>? rawHeaders,
-  ) {
+    Map<String, String>? rawHeaders, {
+    bool explicitNoReferer = false,
+    String? fallbackReferer,
+  }) {
     final effective = Map<String, String>.from(rawHeaders ?? {});
     bool guessedReferer = false;
 
-    final hasExplicitReferer = effective.keys.any((k) => k.toLowerCase() == 'referer');
-    if (!hasExplicitReferer) {
-      final lower = url.toLowerCase();
-      for (final entry in _knownHostReferers.entries) {
-        if (lower.contains(entry.key)) {
-          effective['Referer'] = entry.value;
-          guessedReferer = true;
-          break;
-        }
+    if (!explicitNoReferer && !_hasHeaderKey(effective, 'referer')) {
+      final matched = _matchKnownReferer(url);
+      if (matched != null) {
+        effective['Referer'] = matched;
+        guessedReferer = true;
+      } else if (fallbackReferer != null && fallbackReferer.trim().isNotEmpty) {
+        effective['Referer'] = fallbackReferer.trim();
+        guessedReferer = true;
       }
     }
 
-    if (!effective.keys.any((k) => k.toLowerCase() == 'user-agent')) {
-      effective['User-Agent'] = AppHttpClient.defaultUa;
+    final uri = Uri.tryParse(url);
+    final host = uri?.host.trim() ?? '';
+    if (!_hasHeaderKey(effective, 'user-agent')) {
+      final boundUa = host.isNotEmpty ? HybridCookieBridge.instance.getBoundUaForHost(host) : null;
+      effective['User-Agent'] = (boundUa != null && boundUa.isNotEmpty) ? boundUa : AppHttpClient.defaultUa;
+    }
+    if (!_hasHeaderKey(effective, 'accept')) {
+      effective['Accept'] = _defaultImageAccept;
+    }
+    if (host.isNotEmpty && !_hasHeaderKey(effective, 'cookie')) {
+      final cookie = HybridCookieBridge.instance.getMergedCookieForHost(host);
+      if (cookie.isNotEmpty) {
+        effective['Cookie'] = cookie;
+      }
     }
 
     return (headers: effective, guessedReferer: guessedReferer);
+  }
+
+  /// 构建有序去重的防盗链重试请求头组合：首选策略 -> 同源 Referer -> 无 Referer 裸连
+  static List<Map<String, String>> buildAntiHotlinkHeaderCandidates(
+    String url,
+    Map<String, String>? rawHeaders, {
+    bool explicitReferer = false,
+    bool explicitNoReferer = false,
+    String? fallbackReferer,
+  }) {
+    final smart = applySmartHeaders(
+      url,
+      rawHeaders,
+      explicitNoReferer: explicitNoReferer,
+      fallbackReferer: fallbackReferer,
+    );
+    final primary = smart.headers;
+    final candidates = <Map<String, String>>[primary];
+    final uri = Uri.tryParse(url);
+    final sameOriginReferer =
+        (uri != null && (uri.scheme == 'http' || uri.scheme == 'https') && uri.host.isNotEmpty)
+            ? '${uri.scheme}://${uri.host}/'
+            : null;
+    final primaryReferer = _getHeaderValue(primary, 'referer')?.trim() ?? '';
+
+    void addCandidate(Map<String, String> next) {
+      final key = buildImageCacheKey(url, next);
+      if (candidates.any((existing) => buildImageCacheKey(url, existing) == key)) return;
+      candidates.add(next);
+    }
+
+    if (!explicitReferer && sameOriginReferer != null && primaryReferer != sameOriginReferer) {
+      addCandidate({...primary, 'Referer': sameOriginReferer});
+    }
+    if (!explicitReferer && primaryReferer.isNotEmpty) {
+      final noRef = Map<String, String>.from(primary);
+      _removeHeaderKey(noRef, 'referer');
+      _removeHeaderKey(noRef, 'origin');
+      addCandidate(noRef);
+    }
+    return candidates;
   }
 
   /// 多媒体海报与封面超清原图提纯引擎 (Ultra HD Clarity Promoter)
@@ -154,7 +247,7 @@ class HikerImageUrl {
     return url;
   }
 
-  /// 解析图片防盗链协议 (支持 @Referer= / @Headers={...} / ;{Referer@...})
+  /// 解析图片防盗链协议 (支持 @Referer= / @Headers={...} / ;{Referer@...} / url;get;...;{...})
   static HikerImageUrl parse(String? rawUrl) {
     if (rawUrl == null || rawUrl.trim().isEmpty) {
       return const HikerImageUrl(url: '');
@@ -167,19 +260,33 @@ class HikerImageUrl {
     if (trimmed.startsWith('data:image/')) {
       return HikerImageUrl(url: trimmed);
     }
+    trimmed = trimmed.replaceFirst(_trailingHikerTagRegex, '').trim();
 
     String cleanUrl = trimmed;
     final headers = <String, String>{};
+    bool hasExplicitReferer = false;
+    bool explicitNoReferer = false;
 
+    final directiveBraceMatch = RegExp(
+      r';(?:get|post|put|head)(?:;[^;{]*)?;\{',
+      caseSensitive: false,
+    ).firstMatch(trimmed);
     final semiBraceIdx = trimmed.indexOf(';{');
-    if (semiBraceIdx != -1 && trimmed.endsWith('}')) {
+    if (directiveBraceMatch != null && trimmed.endsWith('}')) {
+      cleanUrl = trimmed.substring(0, directiveBraceMatch.start).trim();
+      _parseBraceHeaders(trimmed.substring(directiveBraceMatch.end, trimmed.length - 1).trim(), headers);
+      hasExplicitReferer = _hasHeaderKey(headers, 'referer');
+    } else if (semiBraceIdx != -1 && trimmed.endsWith('}')) {
       cleanUrl = trimmed.substring(0, semiBraceIdx).trim();
       _parseBraceHeaders(trimmed.substring(semiBraceIdx + 2, trimmed.length - 1).trim(), headers);
+      hasExplicitReferer = _hasHeaderKey(headers, 'referer');
     } else {
       final match = _atHeaderStartRegex.firstMatch(trimmed);
       if (match != null) {
         cleanUrl = trimmed.substring(0, match.start).trim();
-        _parseAtHeaders(trimmed.substring(match.start + 1).trim(), headers);
+        final headerStr = trimmed.substring(match.start + 1).trim();
+        explicitNoReferer = _parseAtHeaders(headerStr, headers);
+        hasExplicitReferer = _hasHeaderKey(headers, 'referer');
       }
     }
 
@@ -187,12 +294,22 @@ class HikerImageUrl {
       cleanUrl = 'https:$cleanUrl';
     }
 
-    final hasUa = headers.keys.any((k) => k.toLowerCase() == 'user-agent');
-    if (!hasUa && cleanUrl.startsWith('http')) {
+    if (!hasExplicitReferer && !explicitNoReferer && cleanUrl.startsWith('http')) {
+      final knownRef = _matchKnownReferer(cleanUrl);
+      if (knownRef != null) {
+        headers['Referer'] = knownRef;
+      }
+    }
+    if (!_hasHeaderKey(headers, 'user-agent') && cleanUrl.startsWith('http')) {
       headers['User-Agent'] = AppHttpClient.defaultUa;
     }
 
-    return HikerImageUrl(url: cleanUrl, headers: headers.isNotEmpty ? headers : null);
+    return HikerImageUrl(
+      url: cleanUrl,
+      headers: headers.isNotEmpty ? headers : null,
+      hasExplicitReferer: hasExplicitReferer,
+      explicitNoReferer: explicitNoReferer,
+    );
   }
 
   static void _parseBraceHeaders(String braceContent, Map<String, String> headers) {
@@ -217,7 +334,7 @@ class HikerImageUrl {
     }
   }
 
-  static void _parseAtHeaders(String headerStr, Map<String, String> headers) {
+  static bool _parseAtHeaders(String headerStr, Map<String, String> headers) {
     if (headerStr.toLowerCase().startsWith('headers=')) {
       try {
         final decoded = jsonDecode(headerStr.substring(8));
@@ -227,15 +344,20 @@ class HikerImageUrl {
           });
         }
       } catch (_) {}
-      return;
+      return false;
     }
+    bool sawEmptyReferer = false;
     for (final pair in headerStr.split(_atHeaderSplitRegex)) {
       final eqIdx = pair.indexOf('=');
       if (eqIdx > 0) {
         final k = pair.substring(0, eqIdx).trim();
         final v = pair.substring(eqIdx + 1).trim();
+        if (k.toLowerCase() == 'referer' && v.isEmpty) {
+          sawEmptyReferer = true;
+        }
         if (k.isNotEmpty && v.isNotEmpty) headers[k] = v;
       }
     }
+    return sawEmptyReferer;
   }
 }

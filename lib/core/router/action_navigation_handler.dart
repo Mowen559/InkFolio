@@ -6,6 +6,7 @@ import '../../domain/models/rule.dart';
 import '../browser/hiker_browser_service.dart';
 import '../database/app_database.dart';
 import '../engine/hiker_ui_actions.dart';
+import '../market/import/rule_click_import_handler.dart';
 import '../../presentation/pages/comic_reader_page.dart';
 import '../../presentation/pages/detail_page.dart';
 import '../../presentation/pages/novel_reader_page.dart';
@@ -253,9 +254,19 @@ class ActionNavigationHandler {
         );
         break;
 
-      case HikerNavKind.rule:
       case HikerNavKind.rulePayload:
       case HikerNavKind.ruleToken:
+        final rawCmd = nav.token ?? nav.url;
+        if (rawCmd.isNotEmpty) {
+          await RuleClickImportHandler.promptAndImport(
+            context,
+            rawCommand: rawCmd,
+            onImported: onRefresh,
+          );
+        }
+        break;
+
+      case HikerNavKind.rule:
         final targetRuleTitle = nav.ruleTitle ?? '';
         if (targetRuleTitle.isNotEmpty) {
           if (onSwitchRule != null) {

@@ -89,6 +89,7 @@ class _DeviceSimulatorWrapperState extends State<DeviceSimulatorWrapper> {
           // 0. 桌面仿真模式下的外层窗口拖拽感应层 (点击空白区拖动窗口，双击最大化)
           if (_isDesktopPlatform && !kIsWeb && Platform.isWindows && _currentMode != SimulatorDeviceMode.auto)
             Positioned.fill(
+              key: const ValueKey('device_simulator_drag_layer'),
               child: GestureDetector(
                 behavior: HitTestBehavior.translucent,
                 onPanStart: (_) => WindowService.startDragging(),
@@ -98,6 +99,7 @@ class _DeviceSimulatorWrapperState extends State<DeviceSimulatorWrapper> {
 
           // 1. 核心设备仿真画布
           Center(
+            key: const ValueKey('device_simulator_canvas_center'),
             child: _buildDeviceCanvas(context, windowSize),
           ),
 
@@ -292,16 +294,19 @@ class _DeviceSimulatorWrapperState extends State<DeviceSimulatorWrapper> {
           : const <ShortcutActivator, Intent>{},
       child: Transform.scale(
         scale: scale,
-        child: Container(
+        child: SizedBox(
           width: canvasWidth,
           height: canvasHeight,
-          decoration: decoration,
-          clipBehavior: decoration != null ? Clip.antiAlias : Clip.none,
-          child: MediaQuery(
-            data: canvasMedia,
-            child: Stack(
-              children: [
-                KeyedSubtree(key: _childKey, child: widget.child),
+          child: DecoratedBox(
+            decoration: decoration ?? const BoxDecoration(),
+            child: ClipRRect(
+              borderRadius: decoration?.borderRadius ?? BorderRadius.zero,
+              clipBehavior: decoration != null ? Clip.antiAlias : Clip.none,
+              child: MediaQuery(
+                data: canvasMedia,
+                child: Stack(
+                  children: [
+                    KeyedSubtree(key: _childKey, child: widget.child),
                 if (isPhone) ...[
                   // 顶部灵动岛指示条
                   Positioned(
@@ -339,14 +344,16 @@ class _DeviceSimulatorWrapperState extends State<DeviceSimulatorWrapper> {
                       ),
                     ),
                   ),
+                  ],
                 ],
-              ],
+              ),
             ),
           ),
         ),
       ),
-    );
-  }
+    ),
+  );
+}
 
   /// 桌面调试悬浮形态控制胶囊 (支持展开与极简折叠)
   Widget _buildFloatingSimulatorController(BuildContext context) {

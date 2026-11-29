@@ -94,7 +94,7 @@ class HeadlessWebViewFetcher {
     final earlyMediaSniff = options['earlyMediaSniff'] == true;
     final jsLoadingInject = options['jsLoadingInject'] == true;
     final checkInterval = ruleWebViewCheckInterval(options);
-    final blockers = _buildContentBlockers(options);
+    final blockers = buildContentBlockers(options);
     final cleanPrefix = RegExp(r'^\s*\.?js:\s*', caseSensitive: false);
     final initJs = options['js']?.toString().replaceFirst(cleanPrefix, '') ?? '';
     final checkJs =
@@ -292,37 +292,6 @@ class HeadlessWebViewFetcher {
     }
   }
 
-  static List<ContentBlocker> _buildContentBlockers(
-      Map<String, dynamic> options) {
-    final filters = options['blockRules'];
-    return <ContentBlocker>[
-      if (filters is List)
-        ...filters
-            .map((entry) => entry.toString())
-            .where((entry) => entry.isNotEmpty)
-            .map((entry) => ContentBlocker(
-                  trigger: ContentBlockerTrigger(urlFilter: RegExp.escape(entry)),
-                  action: ContentBlockerAction(type: ContentBlockerActionType.BLOCK),
-                )),
-      if (options['blockStaticAssets'] == true)
-        ContentBlocker(
-          trigger: ContentBlockerTrigger(
-            urlFilter: r'.*\.(?:png|jpe?g|gif|webp|ico|svg|ttf|woff2?)(?:\?.*)?$',
-          ),
-          action: ContentBlockerAction(type: ContentBlockerActionType.BLOCK),
-        ),
-      if (options['blockStaticAssets'] == true ||
-          options['blockAdTrackers'] == true)
-        ContentBlocker(
-          trigger: ContentBlockerTrigger(
-            urlFilter:
-                r'^https?:\/\/[^\/]*(?:doubleclick\.net|googlesyndication\.com|google-analytics\.com|googletagmanager\.com|hm\.baidu\.com|cnzz\.com|51\.la|umeng\.com)\/.*',
-          ),
-          action: ContentBlockerAction(type: ContentBlockerActionType.BLOCK),
-        ),
-    ];
-  }
-
   static Future<String> _evalPageHtml(
     InAppWebViewController controller,
     String checkJs,
@@ -362,6 +331,44 @@ class HeadlessWebViewFetcher {
       if (rendered is String) html = rendered;
     }
     return html;
+  }
+
+  /// Windows / Linux 的 `flutter_inappwebview` 未实现 ContentBlocker，访问 `ContentBlockerActionType.BLOCK` 会触发空值强转异常
+  static bool get supportsContentBlockers =>
+      !kIsWeb &&
+      (Platform.isAndroid || Platform.isIOS || Platform.isMacOS) &&
+      (defaultTargetPlatform == TargetPlatform.android ||
+          defaultTargetPlatform == TargetPlatform.iOS ||
+          defaultTargetPlatform == TargetPlatform.macOS);
+
+  static List<ContentBlocker> buildContentBlockers(Map<String, dynamic> options) {
+    if (!supportsContentBlockers) return const <ContentBlocker>[];
+    final filters = options['blockRules'];
+    return <ContentBlocker>[
+      if (filters is List)
+        ...filters
+            .map((entry) => entry.toString())
+            .where((entry) => entry.isNotEmpty)
+            .map((entry) => ContentBlocker(
+                  trigger: ContentBlockerTrigger(urlFilter: RegExp.escape(entry)),
+                  action: ContentBlockerAction(type: ContentBlockerActionType.BLOCK),
+                )),
+      if (options['blockStaticAssets'] == true)
+        ContentBlocker(
+          trigger: ContentBlockerTrigger(
+            urlFilter: r'.*\.(?:png|jpe?g|gif|webp|ico|svg|ttf|woff2?)(?:\?.*)?$',
+          ),
+          action: ContentBlockerAction(type: ContentBlockerActionType.BLOCK),
+        ),
+      if (options['blockStaticAssets'] == true || options['blockAdTrackers'] == true)
+        ContentBlocker(
+          trigger: ContentBlockerTrigger(
+            urlFilter:
+                r'^https?:\/\/[^\/]*(?:doubleclick\.net|googlesyndication\.com|google-analytics\.com|googletagmanager\.com|hm\.baidu\.com|cnzz\.com|51\.la|umeng\.com)\/.*',
+          ),
+          action: ContentBlockerAction(type: ContentBlockerActionType.BLOCK),
+        ),
+    ];
   }
 
   static Future<String> _readCookiesSafe(WebUri current) async {

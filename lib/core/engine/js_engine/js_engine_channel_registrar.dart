@@ -165,7 +165,10 @@ class JsEngineChannelRegistrar {
         if (map == null) return null;
         final res = pythonRpcHandler != null
             ? pythonRpcHandler(map)
-            : HikerPythonRunner.dispatchSync(map);
+            : HikerPythonRunner.dispatchSync(
+                map,
+                ruleFilesDirectory: ruleFilesDirectory,
+              );
         return jsonEncode(res);
       } catch (e) {
         debugPrint('[HikerJsEngine] __native_py_rpc error: $e');

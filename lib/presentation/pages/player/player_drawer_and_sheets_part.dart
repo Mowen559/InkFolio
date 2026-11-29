@@ -256,6 +256,14 @@ extension _PlayerDrawerAndSheetsPart on _PlayerPageState {
     );
   }
 
+  void _showPictureEqSheet(BuildContext context) {
+    PlayerPictureSheet.show(
+      context,
+      player: _player,
+      onStatusToast: (msg) => _showOsd(text: msg, icon: Icons.tune_rounded),
+    );
+  }
+
   void _showPlayerMoreSettingsSheet(BuildContext context) {
     final sleep = SleepTimerService.instance;
     final sleepLabel = sleep.stopAfterCurrent
@@ -273,6 +281,7 @@ extension _PlayerDrawerAndSheetsPart on _PlayerPageState {
       subtitleTrackCount: _avTrackController.selectableSubtitleCount,
       sleepTimerStatusLabel: sleepLabel,
       onOpenAvTracks: () => _showAvTracksSheet(context),
+      onOpenPictureEq: () => _showPictureEqSheet(context),
       onOpenSleepTimer: () => _showSleepTimerSheet(context),
       onToggleDanmaku: () {
         _mutateState(() => _danmakuEnabled = !_danmakuEnabled);
@@ -336,8 +345,14 @@ extension _PlayerDrawerAndSheetsPart on _PlayerPageState {
       onToggleDownloadItem: _toggleDownloadItem,
       onStartBatchDownload: _startBatchDownload,
       onSwitchBackupLine: (lIdx, lineName, lineUrl) {
-        _mutateState(() => _currentBackupIndex = lIdx);
-        _showOsd(text: '已切换线路: $lineName', icon: Icons.shuffle);
+        _mutateState(() {
+          _currentBackupIndex = lIdx;
+          _hasRenderedFirstFrame = false;
+          _isBuffering = true;
+          _resolvingSource = true;
+          _playbackError = null;
+        });
+        _showOsd(text: '正在切换线路: $lineName...', icon: Icons.shuffle);
         _initPlayer(lineUrl, inheritPosition: _position, preserveExistingTracks: true);
       },
       onClose: _closeEpisodeDrawerAndRestoreFocus,

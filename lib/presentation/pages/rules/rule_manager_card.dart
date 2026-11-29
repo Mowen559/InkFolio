@@ -6,11 +6,13 @@ import '../../components/tv_focusable_card.dart';
 class RuleEmptyStateView extends StatelessWidget {
   final VoidCallback onOpenRuleRepo;
   final VoidCallback onShowImportDialog;
+  final VoidCallback? onCreateRule;
 
   const RuleEmptyStateView({
     super.key,
     required this.onOpenRuleRepo,
     required this.onShowImportDialog,
+    this.onCreateRule,
   });
 
   @override
@@ -55,6 +57,12 @@ class RuleEmptyStateView extends StatelessWidget {
                   icon: const Icon(Icons.add_rounded, size: 18),
                   label: const Text('导入口令'),
                 ),
+                if (onCreateRule != null)
+                  OutlinedButton.icon(
+                    onPressed: onCreateRule,
+                    icon: const Icon(Icons.edit_note_rounded, size: 18),
+                    label: const Text('新建规则'),
+                  ),
               ],
             ),
           ],
@@ -136,6 +144,7 @@ class RuleManagerCard extends StatelessWidget {
   final ValueChanged<bool?>? onSelectionChanged;
   final VoidCallback onChangeGroup;
   final VoidCallback onCopyShortCommand;
+  final VoidCallback? onEdit;
   final VoidCallback onDelete;
 
   const RuleManagerCard({
@@ -150,6 +159,7 @@ class RuleManagerCard extends StatelessWidget {
     this.onSelectionChanged,
     required this.onChangeGroup,
     required this.onCopyShortCommand,
+    this.onEdit,
     required this.onDelete,
   });
 
@@ -302,6 +312,12 @@ class RuleManagerCard extends StatelessWidget {
             ),
             if (!isBatchMode) ...[
               const SizedBox(width: 4),
+              if (onEdit != null)
+                _RuleCardActionButton(
+                  tooltip: '编辑规则',
+                  icon: Icon(Icons.edit_outlined, size: 18, color: theme.iconTheme.color),
+                  onPressed: onEdit!,
+                ),
               _RuleCardActionButton(
                 tooltip: '调整分组',
                 icon: Icon(Icons.drive_file_move_outlined, size: 19, color: theme.iconTheme.color),

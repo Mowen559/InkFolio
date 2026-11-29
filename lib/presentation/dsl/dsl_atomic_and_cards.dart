@@ -3,6 +3,7 @@ import '../../domain/dsl/deep_page_models.dart';
 import '../components/hiker_image.dart';
 import '../components/tv_focusable_card.dart';
 import 'dsl_detail_and_episodes.dart';
+import 'dsl_floating_toolbar.dart';
 import 'dsl_freeform_widgets.dart';
 import 'dsl_hero_overlays.dart';
 import 'dsl_hero_showcase.dart';
@@ -254,6 +255,7 @@ class DslAtomicAndCards {
     required dynamic boundData,
     required String variant,
     bool fullBleedHero = false,
+    bool loading = true,
     FocusNode? stageFocusNode,
     VoidCallback? onJumpLeftSidebar,
     VoidCallback? onQuickPlayFirst,
@@ -397,45 +399,13 @@ class DslAtomicAndCards {
 
       case 'IconButton':
       case 'ActionButton':
-        final iconOnly = props['iconOnly'] == true;
-        final isGhost = variant == 'ghost';
-        final iconData = switch ('${props['icon'] ?? ''}') {
-          'tune' => Icons.tune_rounded,
-          'search' => Icons.search_rounded,
-          'add' => Icons.add_rounded,
-          'check' => Icons.check_circle_outline_rounded,
-          'bolt' => Icons.monitor_heart_outlined,
-          'play' => Icons.play_arrow_rounded,
-          'back' => Icons.arrow_back_rounded,
-          _ => (props['label']?.toString().contains('返回') ?? false) ? Icons.arrow_back_rounded : Icons.refresh_rounded,
-        };
-        return Tooltip(
-          message: '${props['label'] ?? ''}',
-          child: TvFocusable(
-            scaleMultiplier: 1.04,
-            borderRadius: BorderRadius.circular(999),
-            onTap: () => onTrigger(node.onClick, item: item, index: index),
-            child: Container(
-              padding: EdgeInsets.symmetric(horizontal: iconOnly ? 9 : 15, vertical: iconOnly ? 7 : 7.5),
-              decoration: isGhost
-                  ? const BoxDecoration(shape: BoxShape.circle)
-                  : BoxDecoration(
-                      color: isDark ? const Color(0xFF1E293B) : theme.cardColor,
-                      borderRadius: BorderRadius.circular(999),
-                      border: Border.all(color: theme.dividerColor, width: 0.8),
-                    ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(iconData, size: 16, color: isGhost ? theme.colorScheme.onSurface.withOpacity(0.8) : theme.colorScheme.primary),
-                  if (!iconOnly) ...[
-                    const SizedBox(width: 6),
-                    Text(props['label']?.toString() ?? '执行', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: theme.colorScheme.onSurface)),
-                  ],
-                ],
-              ),
-            ),
-          ),
+        return DslActionIconButton(
+          node: node,
+          props: props,
+          variant: variant,
+          item: item,
+          index: index,
+          onTrigger: onTrigger,
         );
 
       case 'MediaCard':
@@ -463,6 +433,7 @@ class DslAtomicAndCards {
           slides: slides,
           variant: variant,
           fullBleed: fullBleedHero,
+          loading: loading,
           stageFocusNode: stageFocusNode,
           onJumpLeftSidebar: onJumpLeftSidebar,
           onTrigger: onTrigger,

@@ -282,6 +282,124 @@ class AgentToolCatalog {
         },
       },
     ),
+    AgentToolDescriptor(
+      name: 'get_rule',
+      description: '读取指定小程序规则的完整 JSON 定义与 pages 子页面列表',
+      category: AgentToolCategory.query,
+      inputSchema: {
+        'type': 'object',
+        'properties': {
+          'id': {'type': 'string', 'description': '规则 ID（与 title 二选一）'},
+          'title': {'type': 'string', 'description': '规则标题（支持精确与模糊匹配）'},
+        },
+      },
+    ),
+    AgentToolDescriptor(
+      name: 'validate_rule',
+      description: '对规则 JSON 或已安装规则执行静态校验（自动兼容海阔 JS 与墨海原生 DeepPage DSL v1）',
+      category: AgentToolCategory.query,
+      inputSchema: {
+        'type': 'object',
+        'properties': {
+          'rule': {'type': 'object', 'description': '待校验的规则 JSON 对象（海阔或 kind="DeepApp"）'},
+          'title': {'type': 'string', 'description': '未传 rule 时可按标题读取库内规则校验'},
+          'id': {'type': 'string', 'description': '未传 rule 时可按 ID 读取库内规则校验'},
+        },
+      },
+    ),
+    AgentToolDescriptor(
+      name: 'test_rule_draft',
+      description: '在不修改数据库的前提下试跑草稿规则（支持海阔沙箱入口或 DeepApp 指定数据管道）',
+      category: AgentToolCategory.query,
+      inputSchema: {
+        'type': 'object',
+        'properties': {
+          'rule': {'type': 'object', 'description': '待试跑的规则草稿 JSON（可选，缺省时按 title/id 加载）'},
+          'title': {'type': 'string', 'description': '可选：要加载调试的已保存规则标题'},
+          'id': {'type': 'string', 'description': '可选：要加载调试的已保存规则 ID'},
+          'entry': {
+            'type': 'string',
+            'enum': ['home', 'search', 'detail', 'page'],
+            'description': '海阔规则试跑入口类型，默认 home',
+          },
+          'keyword': {'type': 'string', 'description': '海阔 entry=search 时的测试搜索关键词'},
+          'targetUrl': {'type': 'string', 'description': '海阔可选：覆盖默认 URL'},
+          'pagePath': {'type': 'string', 'description': '海阔 entry=page 时的子页面 path'},
+          'page': {'type': 'integer', 'description': '海阔分页页码（fypage），默认 1'},
+          'pipeline': {'type': 'string', 'description': '墨海原生 DeepApp 要试跑的管道名称（如 fetchHome / search）'},
+          'state': {'type': 'object', 'description': 'DeepApp 管道试跑 state 上下文参数'},
+          'env': {'type': 'object', 'description': 'DeepApp 管道试跑 env 环境变量'},
+          'params': {'type': 'object', 'description': 'DeepApp 管道试跑 params 参数'},
+        },
+      },
+    ),
+    AgentToolDescriptor(
+      name: 'get_rule_debug_logs',
+      description: '读取客户端 HikerDebugConsole 规则运行时调试控制台近期日志',
+      category: AgentToolCategory.query,
+      inputSchema: {
+        'type': 'object',
+        'properties': {
+          'ruleTitle': {'type': 'string', 'description': '可选：按规则名过滤日志'},
+          'limit': {'type': 'integer', 'description': '返回条数上限（默认 50，最大 200）'},
+        },
+      },
+    ),
+    AgentToolDescriptor(
+      name: 'get_rule_dev_guide',
+      description: '查询客户端支持的 col_type、Hiker API 与墨海原生 DeepPage DSL v1 组件/算子中立开发手册',
+      category: AgentToolCategory.query,
+      inputSchema: {
+        'type': 'object',
+        'properties': {
+          'topic': {
+            'type': 'string',
+            'enum': ['all', 'fields', 'col_type', 'api', 'deep_app'],
+            'description': '开发指南主题过滤，默认 all',
+          },
+        },
+      },
+    ),
+    AgentToolDescriptor(
+      name: 'save_rule',
+      description: '校验并规范化海阔或墨海原生 DeepApp 规则后保存入库并通知客户端刷新',
+      category: AgentToolCategory.query,
+      inputSchema: {
+        'type': 'object',
+        'required': ['rule'],
+        'properties': {
+          'rule': {'type': 'object', 'description': '完整海阔规则或 DeepPage DSL v1 (kind="DeepApp") JSON'},
+          'group': {'type': 'string', 'description': '可选：归属规则分组名'},
+          'strictWarnings': {'type': 'boolean', 'description': '是否将软告警视为阻断（默认 false）'},
+        },
+      },
+    ),
+    AgentToolDescriptor(
+      name: 'open_rule_editor',
+      description: '打开客户端规则编辑器（海阔规则直接进入编辑；DeepApp 弹出 DeepCloud 引导面板）',
+      category: AgentToolCategory.action,
+      inputSchema: {
+        'type': 'object',
+        'properties': {
+          'title': {'type': 'string', 'description': '可选：要编辑的规则标题'},
+          'id': {'type': 'string', 'description': '可选：要编辑的规则 ID'},
+          'createNew': {'type': 'boolean', 'description': '是否强制打开空白新建编辑器'},
+        },
+      },
+    ),
+    AgentToolDescriptor(
+      name: 'preview_deep_app',
+      description: '将墨海原生 DeepApp 草稿或已安装规则推送至客户端真机沙箱热预览页（零写库污染）',
+      category: AgentToolCategory.action,
+      inputSchema: {
+        'type': 'object',
+        'properties': {
+          'rule': {'type': 'object', 'description': '待预览的 DeepPage DSL v1 JSON（可选，缺省按 title/id 加载）'},
+          'title': {'type': 'string', 'description': '可选：已安装的 DeepApp 标题'},
+          'id': {'type': 'string', 'description': '可选：已安装的 DeepApp ID'},
+        },
+      },
+    ),
   ];
 
   static AgentToolDescriptor? findByName(String name) {

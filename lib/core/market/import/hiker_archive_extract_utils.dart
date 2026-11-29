@@ -188,7 +188,12 @@ class HikerArchiveExtractUtils {
       await Directory(persistent).create(recursive: true);
       return persistent;
     }
-    final support = await getApplicationSupportDirectory();
+    Directory support;
+    try {
+      support = await getApplicationSupportDirectory();
+    } catch (_) {
+      support = Directory.systemTemp;
+    }
     final root = p.join(support.path, 'deepcloud_hiker_files');
     await Directory(root).create(recursive: true);
     return root;

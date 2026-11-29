@@ -64,6 +64,11 @@ extension _PlayerPlaybackPart on _PlayerPageState {
     _subscriptions.add(
       _player.stream.position.listen((pos) {
         if (!mounted || _handedOffToPip) return;
+        if ((_recoveringPlayback || _resolvingSource) &&
+            pos <= const Duration(seconds: 1) &&
+            _progressGuard.lastValidPosition > const Duration(seconds: 3)) {
+          return;
+        }
         _checkFirstFrameRendered(pos);
 
         if (_isResumePending && _pendingResumePosition != null) {
@@ -72,6 +77,8 @@ extension _PlayerPlaybackPart on _PlayerPageState {
             _initialResumeTarget = null;
             _clearResumeGuard();
             _position = pos;
+            _progressGuard.recordPosition(pos, isRecovering: _recoveringPlayback, isResolving: _resolvingSource, isResumePending: _isResumePending);
+            if (pos.inSeconds > 1) _progressGuard.resetRetryCountOnly();
             _clock.updatePosition(
               pos,
               totalDuration: _duration,
@@ -115,6 +122,8 @@ extension _PlayerPlaybackPart on _PlayerPageState {
         }
 
         _position = pos;
+        _progressGuard.recordPosition(pos, isRecovering: _recoveringPlayback, isResolving: _resolvingSource, isResumePending: _isResumePending);
+        if (pos.inSeconds > 1) _progressGuard.resetRetryCountOnly();
         _clock.updatePosition(
           pos,
           totalDuration: _duration,
@@ -192,14 +201,21 @@ extension _PlayerPlaybackPart on _PlayerPageState {
       }),
     ]);
 
-    _subscriptions.add(
-      _player.stream.completed.listen((completed) {
-        if (completed && mounted && !_handedOffToPip && !_resolvingSource && !_dismissAutoNext) {
-          _pipRestoreGuard.disarm();
-          _handleAutoPlayNext();
+    _subscriptions.add(_player.stream.completed.listen((completed) {
+      if (!completed || !mounted || _handedOffToPip || _resolvingSource || _dismissAutoNext) return;
+      final activeUrl = _resolvedPlayUrl ?? _currentTrack?.url ?? _effectiveVideoUrl;
+      final isStream = activeUrl.startsWith('http://') || activeUrl.startsWith('https://');
+      if (PlayerEofAndProgressGuard.shouldInterceptPrematureEof(isStream: isStream, position: _position, duration: _duration)) {
+        final jumpTo = _progressGuard.nextJumpTargetOnPrematureEof(position: _position, duration: _duration);
+        if (jumpTo != null) {
+          debugPrint('[PlayerPage] 拦截到流媒体早产 EOF (${_position.inSeconds}s/${_duration.inSeconds}s)，尝试穿透至 ${jumpTo.inSeconds}s');
+          unawaited(_player.seek(jumpTo).then((_) => _player.play()).catchError((_) {}));
         }
-      }),
-    );
+        return;
+      }
+      _pipRestoreGuard.disarm();
+      _handleAutoPlayNext();
+    }));
 
     _subscriptions.add(
       _player.stream.error.listen((err) {
@@ -242,6 +258,7 @@ extension _PlayerPlaybackPart on _PlayerPageState {
 
   void _switchEpisode(int index, {Duration? initialPosition}) {
     _pipRestoreGuard.disarm();
+    _progressGuard.resetForNewEpisode();
     _currentBackupIndex = 0;
     _resetEpisodeRecoveryState();
     _manualQualityLocked = false;

@@ -40,13 +40,49 @@ enum FormFactorOverride {
   tv,
 }
 
+/// 原生硬件与系统模式探测快照（避免仅凭分辨率/外设误判手机与 TV）
+class NativeDeviceCapabilities {
+  final bool isTelevisionUiMode;
+  final bool isTelevisionFeature;
+  final bool hasLeanback;
+  final bool hasTouchscreen;
+  final bool hasTelephony;
+
+  const NativeDeviceCapabilities({
+    this.isTelevisionUiMode = false,
+    this.isTelevisionFeature = false,
+    this.hasLeanback = false,
+    this.hasTouchscreen = true,
+    this.hasTelephony = false,
+  });
+
+  factory NativeDeviceCapabilities.fromMap(Map<dynamic, dynamic> map) => NativeDeviceCapabilities(
+        isTelevisionUiMode: map['isTelevisionUiMode'] == true,
+        isTelevisionFeature: map['isTelevisionFeature'] == true,
+        hasLeanback: map['hasLeanback'] == true,
+        hasTouchscreen: map['hasTouchscreen'] != false,
+        hasTelephony: map['hasTelephony'] == true,
+      );
+
+  bool get isTvHardware =>
+      isTelevisionUiMode || isTelevisionFeature || (hasLeanback && !hasTouchscreen);
+}
+
 /// 工业级多端设备形态探测与自适应响应式配置中枢 (DeviceProfile)
 class DeviceProfile {
+  static const MethodChannel _deviceChannel = MethodChannel('deepcloud/device');
+
   /// 用户手动覆盖模式 (持久化由 AppDatabase 恢复)
   static FormFactorOverride overrideMode = FormFactorOverride.auto;
+  static NativeDeviceCapabilities? nativeCapabilities;
   static final ValueNotifier<FormFactorOverride> overrideModeNotifier =
       ValueNotifier<FormFactorOverride>(FormFactorOverride.auto);
   static final ValueNotifier<bool> playerFullscreenNotifier = ValueNotifier<bool>(false);
+
+  @visibleForTesting
+  static void setNativeCapabilitiesForTest(NativeDeviceCapabilities? caps) {
+    nativeCapabilities = caps;
+  }
 
   /// 向下兼容旧属性开关
   static bool get forceTvMode => overrideMode == FormFactorOverride.tv;
@@ -55,8 +91,16 @@ class DeviceProfile {
     overrideModeNotifier.value = overrideMode;
   }
 
-  /// 初始化并从本地加载用户自定义的形态配置
+  /// 初始化并从本地加载用户自定义的形态配置及 Android 原生硬件特征
   static Future<void> init() async {
+    if (!kIsWeb && Platform.isAndroid) {
+      try {
+        final raw = await _deviceChannel.invokeMapMethod<String, dynamic>('getDeviceCapabilities');
+        if (raw != null) {
+          nativeCapabilities = NativeDeviceCapabilities.fromMap(raw);
+        }
+      } catch (_) {}
+    }
     final modeStr = await AppDatabase.instance.getVar('sys_device_override_mode');
     if (modeStr != null) {
       switch (modeStr) {
@@ -111,6 +155,7 @@ class DeviceProfile {
         orientation: media.orientation,
         navigationMode: media.navigationMode,
         isLinux: isLinux,
+        capabilities: isLinux ? null : nativeCapabilities,
       );
     }
 
@@ -126,20 +171,32 @@ class DeviceProfile {
   /// 纯函数判定非桌面平台（Android / iOS / Linux 盒子 / Tablet）的设备形态
   ///
   /// 规则：
-  /// - 明确的定向遥控器导航（`NavigationMode.directional`）直接认定为 TV；
-  /// - 嵌入式 Linux 或符合 16:9 电视宽屏比例（`aspectRatio >= 1.72`、`width >= 960`、`shortestSide >= 540`）横屏认定为 TV；
-  /// - 其余 `16:10` / `3:2` / `4:3` 等主流 Android 大尺寸触控平板保持 `tablet`，避免误入 TV 模式。
+  /// 1. 若存在原生硬件特征（`capabilities != null`）：
+  ///    - 电视 UI 模式 / 电视硬件特征 / (Leanback 且无触屏) 直接判为 TV（抵抗低分辨率 DPI 与外接飞鼠干扰）；
+  ///    - 带触屏的非电视设备绝不因外接键盘 `directional` 或 16:9 横屏误入 TV，按 `shortestSide >= 600` 区分平板与手机；
+  /// 2. 无原生特征时回退尺寸与导航模式启发式，且小屏（`< 500dp`）禁止仅凭 `directional` 判 TV。
   @visibleForTesting
   static DeviceFormFactor resolveNonDesktopFormFactor({
     required Size size,
     required Orientation orientation,
     required NavigationMode navigationMode,
     bool isLinux = false,
+    NativeDeviceCapabilities? capabilities,
   }) {
-    if (navigationMode == NavigationMode.directional) {
+    final shortestSide = size.shortestSide;
+    if (capabilities != null) {
+      if (capabilities.isTvHardware || !capabilities.hasTouchscreen) {
+        return DeviceFormFactor.tv;
+      }
+      if (shortestSide >= 600) {
+        return DeviceFormFactor.tablet;
+      }
+      return DeviceFormFactor.phone;
+    }
+
+    if (navigationMode == NavigationMode.directional && shortestSide >= 500) {
       return DeviceFormFactor.tv;
     }
-    final shortestSide = size.shortestSide;
     final aspectRatio = size.height > 0 ? size.width / size.height : 1.0;
     if (orientation == Orientation.landscape &&
         shortestSide >= 540 &&
@@ -151,6 +208,48 @@ class DeviceProfile {
       return DeviceFormFactor.tablet;
     }
     return DeviceFormFactor.phone;
+  }
+
+  /// 人类可读的当前形态描述（供关于页与排查诊断）
+  static String describeFormFactor(BuildContext context) {
+    final factor = getFormFactor(context);
+    final label = switch (factor) {
+      DeviceFormFactor.phone => '手机端',
+      DeviceFormFactor.tablet => '平板端',
+      DeviceFormFactor.tv => 'TV 电视端',
+      DeviceFormFactor.desktop => '桌面端',
+    };
+    final source = overrideMode != FormFactorOverride.auto
+        ? '手动指定'
+        : (nativeCapabilities != null ? '硬件识别' : '尺寸自适应');
+    return '$label ($source)';
+  }
+
+  /// 依据设备形态与可用宽度统一解析 DSL 网格列数（避免横屏手机与低宽缩放 TV 错配）
+  static int resolveGridColumns(
+    BuildContext context,
+    Map<dynamic, dynamic> columns, {
+    required double availableWidth,
+    int tvFallback = 6,
+    int desktopFallback = 4,
+    int mobileFallback = 3,
+    int minCols = 1,
+    int maxCols = 8,
+  }) {
+    final factor = getFormFactor(context);
+    final int raw;
+    if (factor == DeviceFormFactor.tv) {
+      raw = int.tryParse('${columns['tv'] ?? columns['desktop'] ?? tvFallback}') ?? tvFallback;
+    } else if (factor == DeviceFormFactor.phone) {
+      raw = int.tryParse('${columns['mobile'] ?? mobileFallback}') ?? mobileFallback;
+    } else if (availableWidth >= 1100) {
+      raw = int.tryParse('${columns['tv'] ?? columns['desktop'] ?? tvFallback}') ?? tvFallback;
+    } else if (availableWidth >= 720) {
+      raw = int.tryParse('${columns['desktop'] ?? desktopFallback}') ?? desktopFallback;
+    } else {
+      raw = int.tryParse('${columns['mobile'] ?? mobileFallback}') ?? mobileFallback;
+    }
+    return raw.clamp(minCols, maxCols);
   }
 
   /// 根据设备形态给出退出全屏后应当恢复的默认屏幕方向列表

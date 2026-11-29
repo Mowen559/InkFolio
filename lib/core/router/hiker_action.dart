@@ -43,7 +43,7 @@ class HikerActionDispatcher {
     required RuleItem item,
     required HikerRule rule,
     required Function(String key, String value) onVarChanged,
-    required VoidCallback onRefresh,
+    required FutureOr<void> Function() onRefresh,
     required Function(String videoUrl, String title) onPlayVideo,
     Function(List<RuleItem> items)? onUpdateItems,
     Function(RuleItem oldItem, RuleItem newItem)? onReplaceSingleItem,
@@ -114,7 +114,7 @@ class HikerActionDispatcher {
     required RuleItem item,
     required HikerRule rule,
     required Function(String key, String value) onVarChanged,
-    required VoidCallback onRefresh,
+    required FutureOr<void> Function() onRefresh,
     required Function(String videoUrl, String title) onPlayVideo,
     Function(List<RuleItem> items)? onUpdateItems,
     Function(RuleItem oldItem, RuleItem newItem)? onReplaceSingleItem,
@@ -161,7 +161,7 @@ class HikerActionDispatcher {
         url: targetCaptchaUrl,
         ruleTitle: rule.title,
         ua: rule.ua,
-        onVerified: onRefresh,
+        onVerified: () => onRefresh(),
       );
       return;
     }

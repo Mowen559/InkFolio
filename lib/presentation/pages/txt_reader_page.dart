@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../core/database/app_database.dart';
 import '../../core/device/device_profile.dart';
+import '../../core/navigation/safe_navigator.dart';
 import '../../core/reader/txt_content_processor.dart';
 import '../../core/reader/txt_tts_controller.dart';
 import '../../domain/models/reader_theme.dart';
@@ -309,7 +310,7 @@ class _TxtReaderPageState extends State<TxtReaderPage> {
               isPageFlipMode: _isPageFlipMode,
               isTtsSpeaking: speaking,
               backFocusNode: _topBackFocusNode,
-              onBack: () => Navigator.of(context).pop(),
+              onBack: () => SafeNavigator.safePop(context),
               onToggleTts: () {
                 if (speaking) {
                   _ttsController.stop();

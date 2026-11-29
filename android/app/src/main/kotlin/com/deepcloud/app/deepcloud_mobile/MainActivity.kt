@@ -1,6 +1,8 @@
 package com.deepcloud.app.deepcloud_mobile
 
 import android.app.PictureInPictureParams
+import android.app.UiModeManager
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.Configuration
@@ -96,15 +98,48 @@ class MainActivity : FlutterActivity() {
                         result.error("DEVICE_ERROR", e.message, null)
                     }
                 }
+                "getDeviceCapabilities" -> {
+                    try {
+                        val uiModeMgr = getSystemService(Context.UI_MODE_SERVICE) as? UiModeManager
+                        val configUiTv = (resources.configuration.uiMode and Configuration.UI_MODE_TYPE_MASK) == Configuration.UI_MODE_TYPE_TELEVISION
+                        val mgrUiTv = uiModeMgr?.currentModeType == Configuration.UI_MODE_TYPE_TELEVISION
+                        result.success(
+                            mapOf(
+                                "isTelevisionUiMode" to (configUiTv || mgrUiTv),
+                                "isTelevisionFeature" to packageManager.hasSystemFeature("android.hardware.type.television"),
+                                "hasLeanback" to packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK),
+                                "hasTouchscreen" to packageManager.hasSystemFeature(PackageManager.FEATURE_TOUCHSCREEN),
+                                "hasTelephony" to packageManager.hasSystemFeature(PackageManager.FEATURE_TELEPHONY)
+                            )
+                        )
+                    } catch (e: Throwable) {
+                        result.error("DEVICE_CAP_ERROR", e.message, null)
+                    }
+                }
                 else -> result.notImplemented()
             }
         }
+
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "deepcloud/tvbox_jar")
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "checkSupport" -> result.success(
+                        mapOf(
+                            "supported" to true,
+                            "platform" to "android",
+                            "sdkInt" to Build.VERSION.SDK_INT
+                        )
+                    )
+                    else -> result.notImplemented()
+                }
+            }
 
         ThunderBridge.registerWith(flutterEngine.dartExecutor.binaryMessenger, this)
         AgentBridge.registerWith(flutterEngine.dartExecutor.binaryMessenger, this)
         AndroidMediaStoreBridge.registerWith(flutterEngine.dartExecutor.binaryMessenger, this)
         AndroidTtsBridge.registerWith(flutterEngine.dartExecutor.binaryMessenger, this)
         AndroidStoragePermissionBridge.registerWith(flutterEngine.dartExecutor.binaryMessenger, this)
+        AndroidApkInstaller.registerWith(flutterEngine.dartExecutor.binaryMessenger, this)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {

@@ -131,6 +131,31 @@ class HikerStorageBridge {
     }
   }
 
+  /// 按前缀批量移除内存变量（确保 clearVarsByPrefix 后 Isolate 不再命中残留缓存）
+  static void clearVarsByPrefix(String prefix) {
+    if (prefix.isEmpty) return;
+    _globalVarCache.removeWhere((k, _) => k.startsWith(prefix));
+  }
+
+  /// 按规则作用域与值关键字移除内存变量（清理失效果断的短效播放链接缓存）
+  static List<String> clearRuleVarsMatching(String ruleTitle, Iterable<String> needles) {
+    final cleanTitle = ruleTitle.trim();
+    final validNeedles = needles.where((n) => n.length >= 12).toList();
+    if (cleanTitle.isEmpty || validNeedles.isEmpty) return const [];
+    final atPrefix = '$cleanTitle@';
+    final myPrefix = 'my:$cleanTitle:';
+    final storagePrefix = 'storage0:my:$cleanTitle:';
+    final removed = <String>[];
+    _globalVarCache.removeWhere((k, v) {
+      final inScope = k.startsWith(atPrefix) || k.startsWith(myPrefix) || k.startsWith(storagePrefix);
+      if (!inScope) return false;
+      final hit = validNeedles.any((n) => v.contains(n));
+      if (hit) removed.add(k);
+      return hit;
+    });
+    return removed;
+  }
+
   /// 全局公共变量 (getPublicItem / setPublicItem) 默认单例处理器 (双向兼容 __public__: 与 __public__@)
   static String defaultPublicItemHandler(String op, String key, String? val) {
     final cleanKey = key.trim();

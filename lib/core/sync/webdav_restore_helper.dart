@@ -171,6 +171,7 @@ class WebDavRestoreHelper {
     List<int> bytes,
     String fileName, {
     String? sandboxRootOverride,
+    bool respectTombstones = true,
   }) async {
     Directory? tempDir;
     try {
@@ -187,6 +188,7 @@ class WebDavRestoreHelper {
       final res = await HikerArchiveImportService.instance.importFile(
         zipFile.path,
         sandboxRootOverride: sandboxRootOverride,
+        respectTombstones: respectTombstones,
       );
       if (res.success) {
         return SyncResult(

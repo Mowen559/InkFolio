@@ -5,6 +5,7 @@ import '../../core/browser/hiker_browser_service.dart';
 import '../../core/config/app_settings.dart';
 import '../../core/database/app_database.dart';
 import '../../core/device/device_profile.dart';
+import '../../core/navigation/safe_navigator.dart';
 import '../../core/router/hiker_page_flags.dart';
 import '../../domain/models/rule.dart';
 import '../../domain/models/rule_item.dart';
@@ -453,7 +454,7 @@ class _DetailPageState extends State<DetailPage> {
       onPopInvokedWithResult: (didPop, _) {
         if (didPop) return;
         if (hasInlinePlayer && _inlineBridge.handleBack()) return;
-        Navigator.of(context).pop();
+        SafeNavigator.safePop(context);
       },
       child: Scaffold(
         appBar: useCinemaTheater

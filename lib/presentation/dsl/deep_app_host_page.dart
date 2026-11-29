@@ -1,0 +1,214 @@
+import 'package:dio/dio.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import '../../core/dsl/dsl_action_executor.dart';
+import '../../core/dsl/dsl_isolate_executor.dart';
+import '../../domain/dsl/deep_page_models.dart';
+import '../components/tv_focusable_card.dart';
+import 'deep_page_renderer.dart';
+
+/// 无生硬 AppBar 的全沉浸子页面与详情页承载容器（支持 ESC / 遥控器返回键与静默取消）
+class DeepAppHostPage extends StatefulWidget {
+  final DeepAppPackage pkg;
+  final String? initialPage;
+  final Map<String, dynamic> routeParams;
+  final DslIsolateExecutor? customExecutor;
+
+  const DeepAppHostPage({
+    super.key,
+    required this.pkg,
+    this.initialPage,
+    this.routeParams = const {},
+    this.customExecutor,
+  });
+
+  @override
+  State<DeepAppHostPage> createState() => _DeepAppHostPageState();
+}
+
+class _DeepAppHostPageState extends State<DeepAppHostPage> {
+  late final DslIsolateExecutor _pipelineExecutor;
+  late final DslActionExecutor _actionExecutor;
+  late String _pageKey;
+  Map<String, dynamic> _state = {};
+  Map<String, dynamic> _form = {};
+  bool _loading = false;
+  CancelToken? _cancelToken;
+  int _executionEpoch = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _pipelineExecutor = widget.customExecutor ?? DslIsolateExecutor(appResolver: DslAppRepository.resolveAppById);
+    _actionExecutor = DslActionExecutor(pipelineExecutor: _pipelineExecutor);
+    final pages = widget.pkg.mobilePages;
+    _pageKey = (widget.initialPage != null && pages.containsKey(widget.initialPage))
+        ? widget.initialPage!
+        : (pages.containsKey(widget.pkg.entryPage) ? widget.pkg.entryPage : pages.keys.first);
+    _bootPage();
+  }
+
+  Future<void> _navigateApp(String appId, String targetPage, Map<String, dynamic> params) async {
+    final targetPkg = await DslAppRepository.resolveAppById(appId);
+    if (targetPkg == null || !mounted) return;
+    await Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => DeepAppHostPage(
+          pkg: targetPkg,
+          initialPage: targetPage,
+          routeParams: params,
+        ),
+      ),
+    );
+  }
+
+  void _bootPage() {
+    _cancelToken?.cancel();
+    _cancelToken = CancelToken();
+    final epoch = ++_executionEpoch;
+    final pageDef = widget.pkg.mobilePages[_pageKey];
+    if (pageDef == null) return;
+    _state = Map<String, dynamic>.from(pageDef.state);
+    _form = {};
+
+    if (pageDef.onLoad.isNotEmpty) {
+      _loading = true;
+      _actionExecutor
+          .executeActions(
+            actions: pageDef.onLoad,
+            pkg: widget.pkg,
+            state: _state,
+            route: widget.routeParams,
+            form: _form,
+            cancelToken: _cancelToken,
+            onStateUpdated: (next) {
+              if (mounted && epoch == _executionEpoch) setState(() => _state = next);
+            },
+            onNavigate: _navigate,
+            onNavigateApp: _navigateApp,
+          )
+          .catchError((_) {})
+          .whenComplete(() {
+            if (mounted && epoch == _executionEpoch) setState(() => _loading = false);
+          });
+    }
+  }
+
+  void _navigate(String targetPage, Map<String, dynamic> params) {
+    if (!widget.pkg.mobilePages.containsKey(targetPage) || !mounted) return;
+    if (targetPage == widget.pkg.entryPage && Navigator.of(context).canPop()) {
+      Navigator.of(context).pop();
+      return;
+    }
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => DeepAppHostPage(
+          pkg: widget.pkg,
+          initialPage: targetPage,
+          routeParams: params,
+          customExecutor: _pipelineExecutor,
+        ),
+      ),
+    );
+  }
+
+  @override
+  void dispose() {
+    _cancelToken?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final pageDef = widget.pkg.mobilePages[_pageKey];
+    if (pageDef == null) {
+      return const Scaffold(body: Center(child: Text('当前应用无可用页面')));
+    }
+    final hasDetailHeader = pageDef.root.children.any((n) => n.type == 'DetailHeader');
+
+    return CallbackShortcuts(
+      bindings: {
+        const SingleActivator(LogicalKeyboardKey.escape): () => Navigator.of(context).maybePop(),
+        const SingleActivator(LogicalKeyboardKey.goBack): () => Navigator.of(context).maybePop(),
+      },
+      child: Scaffold(
+        appBar: hasDetailHeader
+            ? null
+            : AppBar(
+                elevation: 0,
+                scrolledUnderElevation: 0,
+                title: Text(
+                  pageDef.title.isNotEmpty ? pageDef.title : widget.pkg.name,
+                  style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+                ),
+              ),
+        body: Stack(
+          children: [
+            DeepPageRenderer(
+              pkg: widget.pkg,
+              root: pageDef.root,
+              state: _state,
+              route: widget.routeParams,
+              form: _form,
+              loading: _loading,
+              immersiveTopBleed: hasDetailHeader,
+              onFormChanged: (f, v) => setState(() => _form = {..._form, f: v}),
+              onTriggerActions: (acts, {item, index, event}) {
+                final epoch = _executionEpoch;
+                setState(() => _loading = true);
+                _actionExecutor
+                    .executeActions(
+                      actions: acts,
+                      pkg: widget.pkg,
+                      state: _state,
+                      route: widget.routeParams,
+                      form: _form,
+                      item: item,
+                      index: index,
+                      event: event,
+                      cancelToken: _cancelToken,
+                      uiContext: context,
+                      onStateUpdated: (next) {
+                        if (mounted && epoch == _executionEpoch) setState(() => _state = next);
+                      },
+                      onNavigate: _navigate,
+                      onNavigateApp: _navigateApp,
+                    )
+                    .catchError((_) {})
+                    .whenComplete(() {
+                      if (mounted && epoch == _executionEpoch) setState(() => _loading = false);
+                    });
+              },
+            ),
+            if (hasDetailHeader)
+              Positioned(
+                top: MediaQuery.of(context).viewPadding.top + 14,
+                left: 18,
+                child: TvFocusable(
+                  scaleMultiplier: 1.08,
+                  borderRadius: BorderRadius.circular(999),
+                  onTap: () => Navigator.of(context).maybePop(),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                    decoration: BoxDecoration(
+                      color: Colors.black.withOpacity(0.45),
+                      borderRadius: BorderRadius.circular(999),
+                      border: Border.all(color: Colors.white.withOpacity(0.24)),
+                    ),
+                    child: const Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(Icons.arrow_back_ios_new_rounded, size: 14, color: Colors.white),
+                        SizedBox(width: 5),
+                        Text('返回片库', style: TextStyle(color: Colors.white, fontSize: 12.5, fontWeight: FontWeight.w600)),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}

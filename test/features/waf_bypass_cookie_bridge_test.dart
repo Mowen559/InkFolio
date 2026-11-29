@@ -4,7 +4,6 @@ import 'package:path/path.dart' as p;
 import 'package:deepcloud_mobile/core/network/hybrid_cookie_bridge.dart';
 import 'package:deepcloud_mobile/core/engine/hiker_network_bridge.dart';
 import 'package:deepcloud_mobile/domain/models/rule_item.dart';
-import 'package:deepcloud_mobile/domain/models/col_type.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -71,6 +70,13 @@ void main() {
       expect(readMerged.contains('cf_clearance=shield_passed_999'), isTrue);
       expect(readMerged.contains('token=abc_secure'), isTrue);
 
+      // 验证同根域子域名仍可读取，但第三方外部 CDN 域（如 douyinvod.com）绝不串味注入规则站点 Session Cookie
+      final subDomainMerged = bridge.getMergedCookieForHost('cdn.$host', ruleTitle: ruleTitle);
+      expect(subDomainMerged.contains('cf_clearance=shield_passed_999'), isTrue);
+      final externalCdnCookie = bridge.getMergedCookieForHost('v3-colds.douyinvod.com', ruleTitle: ruleTitle);
+      expect(externalCdnCookie.contains('cf_clearance=shield_passed_999'), isFalse);
+      expect(externalCdnCookie.contains('token=abc_secure'), isFalse);
+
       // 清理临时文件
       try {
         if (hostFile.existsSync()) hostFile.deleteSync();
@@ -130,8 +136,6 @@ void main() {
         extra: {'isCaptchaShield': true, 'captchaUrl': 'https://cf.example.com/cdn-cgi/challenge-platform'},
       );
 
-      final items = [item1, item2, item3];
-
       // 验证特征匹配
       bool isShieldItem(RuleItem it) {
         return it.extra['isCaptchaShield'] == true ||
@@ -141,9 +145,7 @@ void main() {
                 it.url!.startsWith('http'));
       }
 
-      expect(isShieldItem(item1), isTrue);
-      expect(isShieldItem(item2), isFalse);
-      expect(isShieldItem(item3), isTrue);
+      expect([item1, item2, item3].map(isShieldItem).toList(), [isTrue, isFalse, isTrue]);
     });
 
     test('6. 验证过盾弹窗防抖守卫时间窗口', () {
@@ -160,7 +162,7 @@ void main() {
       }
 
       const host = 'security.duse0.com';
-      final t0 = 1000000;
+      const t0 = 1000000;
 
       // 第一次触发：允许弹窗
       expect(shouldPrompt(host, t0), isTrue);

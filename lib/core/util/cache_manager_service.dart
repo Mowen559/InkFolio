@@ -128,7 +128,7 @@ class CacheManagerService {
     } catch (_) {}
     PaintingBinding.instance.imageCache.clear();
     PaintingBinding.instance.imageCache.clearLiveImages();
-    HikerImageFallbackFetcher.instance.clearMemory();
+    HikerImageFallbackFetcher.instance.clearCache();
   }
 
   /// 清理本地弹幕缓存

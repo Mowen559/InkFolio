@@ -72,7 +72,21 @@ void main() {
       expect(listResp.statusCode, 200);
       final listBody = jsonDecode(listResp.body) as Map<String, dynamic>;
       final tools = listBody['result']['tools'] as List;
-      expect(tools.length, 12);
+      expect(tools.length, 20);
+      final toolNames = tools.map((e) => (e as Map)['name']).toList();
+      expect(
+        toolNames,
+        containsAll([
+          'get_rule',
+          'validate_rule',
+          'test_rule_draft',
+          'get_rule_debug_logs',
+          'get_rule_dev_guide',
+          'save_rule',
+          'open_rule_editor',
+          'preview_deep_app',
+        ]),
+      );
 
       final callResp = await postJson(server.port, '/mcp', {
         'jsonrpc': '2.0',

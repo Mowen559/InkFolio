@@ -404,6 +404,7 @@ class HikerIsolateRunner {
           onWebViewRequest: () => webViewRequests++,
           onWebViewFailure: () => webViewFailures++,
           trackWrite: (write) => _writes = write,
+          filesDirectory: ruleFilesDirectory ?? EngineFileSystemBridge.persistentRootDirectory,
         );
         _hostRequests.add(request);
         request.whenComplete(() => _hostRequests.remove(request)).ignore();
@@ -446,9 +447,7 @@ class HikerIsolateRunner {
     _disposed = true;
     if (!_cancelled.isCompleted) _cancelled.complete();
     final pending = _pending;
-    if (pending != null && !pending.isCompleted) {
-      pending.completeError(StateError('规则执行已取消'));
-    }
+    if (pending != null && !pending.isCompleted) pending.completeError(StateError('规则执行已取消'));
     if (!_ready.isCompleted) {
       _ready.future.ignore();
       _ready.completeError(StateError('规则执行已取消'));
@@ -473,23 +472,14 @@ class HikerIsolateRunner {
     void Function(Map<String, dynamic>)? onPageParamsUpdated,
     Duration timeout = const Duration(seconds: 60),
   }) async {
-    final engine = HikerIsolateRunner.acquire(rule: rule, timeout: timeout)
-      ..onUiAction = onUiAction;
+    final engine = HikerIsolateRunner.acquire(rule: rule, timeout: timeout)..onUiAction = onUiAction;
     try {
       await engine.initSandbox(
-        currentUrl: currentUrl,
-        page: page,
-        keyword: keyword,
-        input: input,
-        myCate: myCate,
-        myIndex: myIndex,
-        initialHtml: initialHtml,
-        initialPageParams: initialPageParams,
-        myType: myType,
+        currentUrl: currentUrl, page: page, keyword: keyword, input: input,
+        myCate: myCate, myIndex: myIndex, initialHtml: initialHtml,
+        initialPageParams: initialPageParams, myType: myType,
       );
-      final items = codeToExecute.isEmpty
-          ? await engine.executeHome()
-          : await engine.executeCode(codeToExecute);
+      final items = codeToExecute.isEmpty ? await engine.executeHome() : await engine.executeCode(codeToExecute);
       onPageParamsUpdated?.call(engine.pageParams);
       return items;
     } finally {

@@ -83,6 +83,7 @@ class IsolateHostRpcHandler {
     required void Function() onWebViewRequest,
     required void Function() onWebViewFailure,
     required void Function(Future<void> write) trackWrite,
+    String? filesDirectory,
   }) async {
     final (id, kind, payload) = request;
     Object? response;
@@ -96,6 +97,7 @@ class IsolateHostRpcHandler {
         onWebViewRequest: onWebViewRequest,
         onWebViewFailure: onWebViewFailure,
         trackWrite: trackWrite,
+        filesDirectory: filesDirectory,
       );
     } catch (error) {
       if (kind == 'webview') onWebViewFailure();
@@ -116,6 +118,7 @@ class IsolateHostRpcHandler {
     required void Function() onWebViewRequest,
     required void Function() onWebViewFailure,
     required void Function(Future<void> write) trackWrite,
+    String? filesDirectory,
   }) async {
     switch (kind) {
       case 'rule':
@@ -240,6 +243,7 @@ class IsolateHostRpcHandler {
       case 'python_rpc':
         return HikerPythonRunner.dispatch(
           Map<String, dynamic>.from(payload as Map),
+          ruleFilesDirectory: filesDirectory,
         );
 
       case 'media_store_audio':

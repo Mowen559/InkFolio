@@ -15,6 +15,7 @@ class DslHeroShowcase extends StatefulWidget {
   final List<Map<String, dynamic>> slides;
   final String variant;
   final bool fullBleed;
+  final bool loading;
   final FocusNode? stageFocusNode;
   final VoidCallback? onJumpLeftSidebar;
   final DslActionCallback onTrigger;
@@ -25,6 +26,7 @@ class DslHeroShowcase extends StatefulWidget {
     required this.slides,
     required this.variant,
     this.fullBleed = false,
+    this.loading = true,
     this.stageFocusNode,
     this.onJumpLeftSidebar,
     required this.onTrigger,
@@ -102,7 +104,9 @@ class _DslHeroShowcaseState extends State<DslHeroShowcase> {
         height: stageHeight,
         color: canvasColor,
         alignment: Alignment.center,
-        child: SizedBox(width: 24, height: 24, child: CircularProgressIndicator(strokeWidth: 2.2, color: Theme.of(context).colorScheme.primary)),
+        child: widget.loading
+            ? SizedBox(width: 24, height: 24, child: CircularProgressIndicator(strokeWidth: 2.2, color: Theme.of(context).colorScheme.primary))
+            : const Text('暂无片单数据', style: TextStyle(color: Colors.white54, fontSize: 13)),
       );
     }
 

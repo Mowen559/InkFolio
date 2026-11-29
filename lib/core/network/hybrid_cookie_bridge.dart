@@ -235,10 +235,22 @@ class HybridCookieBridge {
     }
   }
 
+  /// 校验 Netscape Cookie 条目域名是否归属于目标请求 Host（防止规则站点的 Session Cookie 泄露到第三方 CDN）
+  static bool _cookieDomainMatchesHost(String cookieDomain, String targetHost) {
+    var domain = cookieDomain.trim().toLowerCase();
+    final host = targetHost.trim().toLowerCase();
+    if (domain.isEmpty || host.isEmpty) return false;
+    if (domain.startsWith('.')) domain = domain.substring(1);
+    if (domain == host || host.endsWith('.$domain')) return true;
+    final hostRoot = getRootDomain(host);
+    final domainRoot = getRootDomain(domain);
+    return hostRoot.isNotEmpty && hostRoot == domainRoot;
+  }
+
   /// 读取 Netscape CookieJar 文件
   String _readCookiesFromJarFiles(String host, {String? ruleTitle}) {
     final Map<String, String> map = {};
-    void readOneFile(File f) {
+    void readOneFile(File f, {bool filterByHost = false}) {
       if (!f.existsSync()) return;
       try {
         final lines = f.readAsLinesSync();
@@ -247,6 +259,9 @@ class HybridCookieBridge {
           if (t.isEmpty || t.startsWith('#')) continue;
           final parts = t.split('\t');
           if (parts.length >= 7) {
+            if (filterByHost && !_cookieDomainMatchesHost(parts[0], host)) {
+              continue;
+            }
             final name = parts[5].trim();
             final value = parts[6].trim();
             if (name.isNotEmpty) map[name] = value;
@@ -256,10 +271,13 @@ class HybridCookieBridge {
     }
 
     final tempDir = persistentCookieDirectory ?? Directory.systemTemp.path;
-    // 规则专属 CookieJar
+    // 规则专属 CookieJar：按条目域名过滤，避免站点登录态污染无关媒体/图片 CDN
     if (ruleTitle != null && ruleTitle.isNotEmpty) {
       final safeTitle = ruleTitle.replaceAll(RegExp(r'[\\/:*?"<>|]'), '_');
-      readOneFile(File(p.join(tempDir, 'deepcloud_cookie_$safeTitle.txt')));
+      readOneFile(
+        File(p.join(tempDir, 'deepcloud_cookie_$safeTitle.txt')),
+        filterByHost: true,
+      );
     }
     // 主机专属 CookieJar
     final safeHost = host.replaceAll(RegExp(r'[\\/:*?"<>|]'), '_');

@@ -76,7 +76,7 @@ class HikerRule {
     Map<String, dynamic> fields, {
     required bool importing,
   }) {
-    final rawSource = fields['source_json'];
+    final rawSource = fields['source_json'] ?? fields['sourceJson'];
     Map<dynamic, dynamic> source = const {};
     try {
       final decoded = rawSource is String ? jsonDecode(rawSource) : rawSource;

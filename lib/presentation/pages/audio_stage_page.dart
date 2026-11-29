@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../core/audio/audio_service.dart';
 import '../../core/device/device_profile.dart';
+import '../../core/navigation/safe_navigator.dart';
 import '../../core/player/models/audio_metadata_cleaner.dart';
 import '../components/audio/audio_stage_controls_panel.dart';
 import '../components/audio/audio_stage_more_sheet.dart';
@@ -132,7 +133,7 @@ class _AudioStagePageState extends State<AudioStagePage> {
               child: TvFocusable(
                 autoFocus: DeviceProfile.isTv(context),
                 borderRadius: BorderRadius.circular(20),
-                onTap: () => Navigator.of(context).pop(),
+                onTap: () => SafeNavigator.safePop(context),
                 child: const Icon(Icons.close_rounded),
               ),
             ),
@@ -205,7 +206,7 @@ class _AudioStagePageState extends State<AudioStagePage> {
                 scaleMultiplier: isTv ? 1.15 : 1.05,
                 showFocusBorder: isTv,
                 onCustomKeyEvent: (n, e) => _handleTopBarKeyEvent(n, e, isWide: isWide),
-                onTap: () => Navigator.of(context).pop(),
+                onTap: () => SafeNavigator.safePop(context),
                 child: Container(
                   alignment: Alignment.center,
                   decoration: BoxDecoration(

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import '../../../domain/models/col_type.dart';
 import '../../../domain/models/rule.dart';
@@ -29,7 +30,10 @@ class ActionRuleNavHelper {
         clean.contains('.webm') ||
         clean.contains('.ts') ||
         clean.contains('.mov') ||
-        clean.contains('/hls/')) {
+        clean.contains('/hls/') ||
+        clean.contains('/video/tos/') ||
+        clean.contains('mime_type=video') ||
+        RegExp(r'^https?:\/\/[^\/]*(?:douyinvod|bytevod|bilivideo|upos-)[^\/]*\/').hasMatch(clean)) {
       return false;
     }
     return true;
@@ -42,7 +46,7 @@ class ActionRuleNavHelper {
     required RuleItem item,
     required HikerRule rule,
     required Function(String key, String value) onVarChanged,
-    required VoidCallback onRefresh,
+    required FutureOr<void> Function() onRefresh,
     required Function(String videoUrl, String title) onPlayVideo,
     Function(List<RuleItem> items)? onUpdateItems,
     Function(RuleItem oldItem, RuleItem newItem)? onReplaceSingleItem,

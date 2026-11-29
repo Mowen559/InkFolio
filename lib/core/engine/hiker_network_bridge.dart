@@ -422,13 +422,14 @@ class HikerNetworkBridge {
 
       for (final candidate in candidateUrls) {
         if (isCancelled?.call() ?? false) break;
-        final curlArgs = List<String>.from(baseCurlArgs)..add(candidate);
-        final attemptSw = Stopwatch()..start();
+        final rawArgs = List<String>.from(baseCurlArgs)..add(candidate);
+        final firstArgs = isGithub ? rawArgs : ['--noproxy', '*', ...rawArgs];
+        final secondArgs = isGithub ? ['--noproxy', '*', ...rawArgs] : rawArgs;
         ProcessResult? res;
         try {
           res = Process.runSync(
             executable,
-            curlArgs,
+            firstArgs,
             runInShell: false,
             stdoutEncoding: const Utf8Codec(allowMalformed: true),
           );
@@ -439,7 +440,7 @@ class HikerNetworkBridge {
         final stdoutStr = res?.stdout?.toString() ?? '';
         final hasHttpHeader = (stdoutStr.contains('\r\n\r\n') || stdoutStr.contains('\n\n')) &&
             (stdoutStr.contains('HTTP/1.') || stdoutStr.contains('HTTP/2'));
-        final isExitOk = res != null &&
+        var isExitOk = res != null &&
             (res.exitCode == 0 ||
                 ((res.exitCode == 18 || res.exitCode == 28 || res.exitCode == 1 || res.exitCode == 56) &&
                     hasHttpHeader));
@@ -448,27 +449,25 @@ class HikerNetworkBridge {
           if (res != null) {
             stderr.writeln('[HikerNetworkBridge] curl 失败 exitCode: ${res.exitCode}, candidate: $candidate, stderr: ${res.stderr}');
           }
-          // 若首次已连接/读取超时或已取消，不再叠跑第二次全超时 --noproxy curl
-          final timedOutSlow = res?.exitCode == 28 && attemptSw.elapsedMilliseconds >= 5000;
-          ProcessResult? directRes;
-          if (!timedOutSlow && !(isCancelled?.call() ?? false)) {
-            final noProxyArgs = ['--noproxy', '*', ...curlArgs];
+          ProcessResult? fallbackRes;
+          if (!(isCancelled?.call() ?? false)) {
             try {
-              directRes = Process.runSync(
+              fallbackRes = Process.runSync(
                 executable,
-                noProxyArgs,
+                secondArgs,
                 runInShell: false,
                 stdoutEncoding: const Utf8Codec(allowMalformed: true),
               );
             } catch (_) {}
           }
-          if (directRes != null && directRes.exitCode == 0 && directRes.stdout.toString().trim().isNotEmpty) {
-            res = directRes;
+          if (fallbackRes != null && fallbackRes.exitCode == 0 && fallbackRes.stdout.toString().trim().isNotEmpty) {
+            res = fallbackRes;
+            isExitOk = true;
             if (!isGithub && host.isNotEmpty) {
               resetHostFailure(host);
             }
           } else {
-            final failCode = directRes != null && directRes.exitCode != 0 ? directRes.exitCode : (res?.exitCode ?? -1);
+            final failCode = fallbackRes != null && fallbackRes.exitCode != 0 ? fallbackRes.exitCode : (res?.exitCode ?? -1);
             if ((failCode == 28 || failCode == 6) && !isGithub && host.isNotEmpty) {
               recordHostFailure(host, 15000);
             }
@@ -486,7 +485,7 @@ class HikerNetworkBridge {
              bodyStr.contains('<title>404: Not Found</title>') ||
              bodyStr.contains('403 Forbidden'));
 
-        if (isExitOk && stdoutStr.trim().isNotEmpty && !isHtmlError) {
+        if (isExitOk && bodyStr.trim().isNotEmpty && !isHtmlError) {
           result = res;
           break;
         } else {

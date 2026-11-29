@@ -261,6 +261,7 @@ class DslExpressionAndExtractors {
 
     var playlists = <Map<String, dynamic>>[];
     for (var i = 0; i < groups.length; i++) {
+      final lineName = i < names.length ? names[i] : '线路 ${i + 1}';
       final eps = <Map<String, dynamic>>[];
       final tokens = groups[i].split(eDelim).map((s) => s.trim()).where((s) => s.isNotEmpty).toList();
       for (var j = 0; j < tokens.length; j++) {
@@ -269,13 +270,13 @@ class DslExpressionAndExtractors {
         final name = idx != -1 ? t.substring(0, idx).trim() : '第 ${j + 1} 集';
         final url = idx != -1 ? t.substring(idx + kvDelim.length).trim() : t;
         if (url.isNotEmpty) {
-          eps.add({'id': '${i}_$j', 'name': name, 'url': url});
+          eps.add({'id': '${i}_$j', 'name': name, 'url': url, 'flag': lineName});
         }
       }
       if (eps.isNotEmpty) {
         playlists.add({
           'sourceId': 'line_$i',
-          'sourceName': i < names.length ? names[i] : '线路 ${i + 1}',
+          'sourceName': lineName,
           'episodes': eps,
         });
       }

@@ -125,6 +125,20 @@ class DeepNodeDefinition {
       };
 }
 
+Map<String, dynamic> _coerceJsonMap(dynamic raw) {
+  if (raw is Map) return Map<String, dynamic>.from(raw);
+  if (raw is String) {
+    final trimmed = raw.trim();
+    if (trimmed.startsWith('{') && trimmed.endsWith('}')) {
+      try {
+        final decoded = jsonDecode(trimmed);
+        if (decoded is Map) return Map<String, dynamic>.from(decoded);
+      } catch (_) {}
+    }
+  }
+  return const <String, dynamic>{};
+}
+
 class CompositeComponentDef {
   final String name;
   final Map<String, dynamic> defaultProps;
@@ -138,10 +152,8 @@ class CompositeComponentDef {
 
   factory CompositeComponentDef.fromJson(Map<String, dynamic> json) => CompositeComponentDef(
         name: json['name']?.toString() ?? '自定义组件',
-        defaultProps: json['defaultProps'] is Map
-            ? Map<String, dynamic>.from(json['defaultProps'])
-            : const {},
-        root: DeepNodeDefinition.fromJson(Map<String, dynamic>.from(json['root'] as Map? ?? {})),
+        defaultProps: _coerceJsonMap(json['defaultProps']),
+        root: DeepNodeDefinition.fromJson(_coerceJsonMap(json['root'])),
       );
 
   Map<String, dynamic> toJson() => {
@@ -175,14 +187,14 @@ class DeepPageDefinition {
         targets: (json['targets'] is List)
             ? (json['targets'] as List).map((e) => e.toString()).toList()
             : const ['desktop', 'mobile'],
-        state: json['state'] is Map ? Map<String, dynamic>.from(json['state']) : const {},
+        state: _coerceJsonMap(json['state']),
         onLoad: (json['onLoad'] is List)
             ? (json['onLoad'] as List).whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList()
             : const [],
         onReachBottom: (json['onReachBottom'] is List)
             ? (json['onReachBottom'] as List).whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList()
             : const [],
-        root: DeepNodeDefinition.fromJson(Map<String, dynamic>.from(json['root'] as Map? ?? {})),
+        root: DeepNodeDefinition.fromJson(_coerceJsonMap(json['root'])),
       );
 
   Map<String, dynamic> toJson() => {
@@ -232,31 +244,35 @@ class DeepAppPackage {
 
   factory DeepAppPackage.fromJson(Map<String, dynamic> rawJson) {
     final json = _expandDataTemplates(rawJson);
-    final app = Map<String, dynamic>.from(json['app'] as Map? ?? {});
-    final rawPages = Map<String, dynamic>.from(json['pages'] as Map? ?? {});
-    final rawPipelines = Map<String, dynamic>.from(json['pipelines'] as Map? ?? {});
-    final rawComps = Map<String, dynamic>.from(json['components'] as Map? ?? {});
+    final app = _coerceJsonMap(json['app']);
+    final rawPages = _coerceJsonMap(json['pages']);
+    final rawPipelines = _coerceJsonMap(json['pipelines']);
+    final rawComps = _coerceJsonMap(json['components']);
+    final styleMap = _coerceJsonMap(json['styleRecipe']);
+
+    final comps = <String, CompositeComponentDef>{};
+    rawComps.forEach((k, v) { final m = _coerceJsonMap(v); if (m.isNotEmpty) comps[k] = CompositeComponentDef.fromJson(m); });
+    final pages = <String, DeepPageDefinition>{};
+    rawPages.forEach((k, v) { final m = _coerceJsonMap(v); if (m.isNotEmpty) pages[k] = DeepPageDefinition.fromJson(m); });
 
     return DeepAppPackage(
       id: app['id']?.toString() ?? 'unknown-app',
       name: app['name']?.toString() ?? '微应用',
       version: int.tryParse(app['version']?.toString() ?? '1') ?? 1,
-      entryPage: app['entryPage']?.toString() ?? (rawPages.keys.isNotEmpty ? rawPages.keys.first : 'home'),
-      styleRecipe: DeepStyleRecipe.fromJson(
-        json['styleRecipe'] is Map ? Map<String, dynamic>.from(json['styleRecipe']) : null,
-      ),
+      entryPage: app['entryPage']?.toString() ?? (pages.keys.isNotEmpty ? pages.keys.first : 'home'),
+      styleRecipe: DeepStyleRecipe.fromJson(styleMap.isNotEmpty ? styleMap : null),
       roles: (json['roles'] is List) ? (json['roles'] as List).map((e) => e.toString()).toList() : const [],
-      exports: json['exports'] is Map ? Map<String, dynamic>.from(json['exports']) : const {},
-      components: rawComps.map(
-        (k, v) => MapEntry(k, CompositeComponentDef.fromJson(Map<String, dynamic>.from(v as Map))),
-      ),
+      exports: _coerceJsonMap(json['exports']),
+      components: comps,
       pipelines: rawPipelines.map((k, v) {
-        final steps = (v is Map && v['steps'] is List) ? (v['steps'] as List) : const [];
+        dynamic stepsRaw = _coerceJsonMap(v)['steps'];
+        if (stepsRaw == null && v is String && v.trim().startsWith('[')) {
+          try { stepsRaw = jsonDecode(v.trim()); } catch (_) {}
+        }
+        final steps = stepsRaw is List ? stepsRaw : (v is List ? v : const []);
         return MapEntry(k, steps.whereType<Map>().map((s) => Map<String, dynamic>.from(s)).toList());
       }),
-      pages: rawPages.map(
-        (k, v) => MapEntry(k, DeepPageDefinition.fromJson(Map<String, dynamic>.from(v as Map))),
-      ),
+      pages: pages,
     );
   }
 

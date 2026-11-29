@@ -76,6 +76,7 @@ class EmbeddedWebviewScripts {
         bridge.clearMyVar = bridge.clearMyVar || function(k) { call('hikerBridgeClearVar', String(k || '')); };
         bridge.openMedia = bridge.openMedia || function(url) { call('hikerBridgeOpenMedia', String(url || '')); };
         bridge.open = bridge.open || function(url) { call('hikerBridgeOpen', String(url || '')); };
+        bridge.importRule = bridge.importRule || function(rule) { call('hikerBridgeImportRule', stringify(rule)); };
         bridge.evalPrivateJs = bridge.evalPrivateJs || function(code) { return call('hikerBridgeEvalPrivateJs', String(code || '')); };
         bridge.parseLazyRule = bridge.parseLazyRule || function(ruleStr) {
           call('hikerBridgeParseLazyRule', stringify(ruleStr));
@@ -87,6 +88,25 @@ class EmbeddedWebviewScripts {
         window.fba = bridge;
         if (!window.back) window.back = bridge.back;
         if (!window.refreshPage) window.refreshPage = bridge.refreshPage;
+      }
+
+      if (!window.__dcRuleLinkImportHook && typeof document !== 'undefined') {
+        window.__dcRuleLinkImportHook = true;
+        document.addEventListener('click', function(e) {
+          try {
+            var el = e.target;
+            while (el && el.tagName !== 'A') el = el.parentElement;
+            if (!el) return;
+            var href = (el.getAttribute('href') || '').trim();
+            if (/^(?:rule:\/\/|hiker:\/\/import|海阔视界|dcapp1:|dccloud:\/\/)/i.test(href)) {
+              e.preventDefault();
+              e.stopPropagation();
+              if (window.fy_bridge_app && window.fy_bridge_app.importRule) {
+                window.fy_bridge_app.importRule(href);
+              }
+            }
+          } catch(_) {}
+        }, true);
       }
 
       if (!window.__dcEmbeddedSniffHook) {

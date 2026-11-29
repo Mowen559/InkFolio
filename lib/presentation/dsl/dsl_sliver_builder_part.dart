@@ -45,11 +45,14 @@ extension _DslSliverBuilderPart on _DeepPageRendererState {
       final baseOffset = skipHeroDock ? 8 : 0;
 
       final colsMap = props['columns'] is Map ? props['columns'] as Map : const {};
-      final cols = stageWidth >= 1120
-          ? (int.tryParse('${colsMap['tv'] ?? 6}') ?? 6)
-          : stageWidth >= 760
-              ? (int.tryParse('${colsMap['desktop'] ?? 5}') ?? 5)
-              : (int.tryParse('${colsMap['mobile'] ?? 3}') ?? 3);
+      final cols = DeviceProfile.resolveGridColumns(
+        context,
+        colsMap,
+        availableWidth: stageWidth,
+        desktopFallback: 5,
+        minCols: 2,
+        maxCols: 7,
+      );
 
       if (isCinemaPortal && isWide && heroNodes.isNotEmpty) {
         final keyword = '${widget.state['keyword'] ?? ''}'.trim();
@@ -94,7 +97,7 @@ extension _DslSliverBuilderPart on _DeepPageRendererState {
                         borderRadius: BorderRadius.circular(11),
                       ),
                     ),
-                    childCount: cols * 2,
+                    childCount: widget.loading ? cols * 2 : 0,
                   )
                 : SliverChildBuilderDelegate(
                     (ctx, idx) => gridNode.itemTemplate != null

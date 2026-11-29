@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../../core/agent/agent_models.dart';
+import '../../../core/agent/hiker_legacy_52020_server.dart';
 import '../../../core/agent/local_agent_mcp_server.dart';
 import '../../../core/config/app_settings.dart';
 
@@ -91,8 +92,10 @@ class _AgentBridgeSubpageState extends State<AgentBridgeSubpage> {
     final theme = Theme.of(context);
     final mcpEnabled = AppSettings.instance.enableAgentMcpServer;
     final allowLan = AppSettings.instance.enableLanAgentBridge;
+    final enable52020 = AppSettings.instance.enableHiker52020Server;
     final token = AppSettings.instance.agentPairingToken;
     final server = LocalAgentMcpServer.instance;
+    final legacyServer = HikerLegacy52020Server.instance;
 
     return Scaffold(
       appBar: AppBar(title: const Text('AI 助手与 MCP 网关')),
@@ -124,6 +127,48 @@ class _AgentBridgeSubpageState extends State<AgentBridgeSubpage> {
                 },
               ),
             ),
+            const SizedBox(height: 12),
+            Card(
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+              child: SwitchListTile(
+                title: const Text('启用海阔 52020 传统兼容端口', style: TextStyle(fontWeight: FontWeight.w600)),
+                subtitle: Text(
+                  allowLan
+                      ? '开启后同时开放 52020 免令牌海阔协议（支持 Web IDE、.js 插件读写与旧工具），请仅在可信局域网使用'
+                      : '仅监听 127.0.0.1:52020，兼容本机传统海阔工具与浏览器直接访问 /ruleEdit',
+                ),
+                value: enable52020,
+                onChanged: (val) => AppSettings.instance.setEnableHiker52020Server(val),
+              ),
+            ),
+            if (enable52020) ...[
+              const SizedBox(height: 8),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 4),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: SelectableText(
+                        '52020 兼容入口: http://${(allowLan && server.primaryLanIp != null) ? server.primaryLanIp : '127.0.0.1'}:${legacyServer.isRunning ? legacyServer.port : HikerLegacy52020Server.defaultPort}/ruleEdit',
+                        style: TextStyle(
+                          fontFamily: 'monospace',
+                          fontSize: 12,
+                          color: allowLan ? theme.colorScheme.error : theme.colorScheme.primary,
+                        ),
+                      ),
+                    ),
+                    TextButton.icon(
+                      onPressed: () => _copyText(
+                        '52020 Web 编辑器地址',
+                        'http://${(allowLan && server.primaryLanIp != null) ? server.primaryLanIp : '127.0.0.1'}:${legacyServer.isRunning ? legacyServer.port : HikerLegacy52020Server.defaultPort}/ruleEdit',
+                      ),
+                      icon: const Icon(Icons.copy, size: 15),
+                      label: const Text('复制'),
+                    ),
+                  ],
+                ),
+              ),
+            ],
             if (allowLan) ...[
               const SizedBox(height: 12),
               _buildTokenCard(theme, token),
@@ -178,6 +223,12 @@ class _AgentBridgeSubpageState extends State<AgentBridgeSubpage> {
         : server.primaryLanIp;
     final hasLanIp = activeLanIp != null && activeLanIp.isNotEmpty;
     final endpoint = server.buildEndpointUrl(lanIp: activeLanIp, allowLanOverride: allowLan);
+    final webEditorUrl = server.buildWebEditorUrl(lanIp: activeLanIp, allowLanOverride: allowLan);
+    final webEditorTokenUrl = server.buildWebEditorUrl(
+      lanIp: activeLanIp,
+      allowLanOverride: allowLan,
+      token: token,
+    );
 
     return Card(
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
@@ -218,6 +269,11 @@ class _AgentBridgeSubpageState extends State<AgentBridgeSubpage> {
               '协议端点: $endpoint',
               style: const TextStyle(fontFamily: 'monospace', fontSize: 12.5, fontWeight: FontWeight.w600),
             ),
+            const SizedBox(height: 4),
+            SelectableText(
+              '网页规则编辑器: $webEditorUrl',
+              style: TextStyle(fontFamily: 'monospace', fontSize: 12, color: theme.colorScheme.primary),
+            ),
             if (allowLan && !hasLanIp) ...[
               const SizedBox(height: 6),
               Text(
@@ -251,6 +307,13 @@ class _AgentBridgeSubpageState extends State<AgentBridgeSubpage> {
               spacing: 8,
               runSpacing: 6,
               children: [
+                OutlinedButton.icon(
+                  onPressed: (allowLan && !hasLanIp)
+                      ? null
+                      : () => _copyText('网页规则编辑器链接', allowLan ? webEditorTokenUrl : webEditorUrl),
+                  icon: const Icon(Icons.language_rounded, size: 16),
+                  label: const Text('复制 Web IDE'),
+                ),
                 if (allowLan && hasLanIp)
                   OutlinedButton.icon(
                     onPressed: () => _copyMcpJsonConfig(endpoint, token),
@@ -318,6 +381,11 @@ class _AgentBridgeSubpageState extends State<AgentBridgeSubpage> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text('已开放能力契约 (${AgentToolCatalog.tools.length} 个)', style: const TextStyle(fontWeight: FontWeight.bold)),
+            const SizedBox(height: 6),
+            Text(
+              '兼容海阔开发接口（同走上方令牌鉴权）：/getAllRuleTitles、/getRuleContent、/getColTypes、/checkRuleExist、/saveRule',
+              style: TextStyle(fontSize: 11, color: theme.colorScheme.primary),
+            ),
             const SizedBox(height: 8),
             for (final tool in AgentToolCatalog.tools)
               Padding(

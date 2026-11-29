@@ -1,0 +1,216 @@
+import 'package:flutter/material.dart';
+import '../../presentation/pages/player/player_picture_sheet.dart';
+import '../../presentation/pages/sync/appearance_settings_sheet.dart';
+import '../../presentation/toolkits/dsl_add_resource_sheet.dart';
+import '../../presentation/toolkits/dsl_resource_manage_sheet.dart';
+import '../../presentation/toolkits/dsl_shell_source_mount_sheet.dart';
+import '../../presentation/toolkits/env_detector_sheet.dart';
+import '../../presentation/toolkits/netdisk_account_login_sheet.dart';
+import '../../presentation/toolkits/tmdb_match_and_settings_sheet.dart';
+import '../../presentation/toolkits/widget_repo_hub_page.dart';
+import '../dsl/dsl_host_bridge.dart';
+import 'dsl_resource_source_store.dart';
+import 'local_resource_import_service.dart';
+import 'toolkit_models.dart';
+import 'tvbox_live_parser.dart';
+
+/// 小程序能力工具包交互弹窗与本地资源批量导入动作中枢
+class DslToolkitHostActions {
+  DslToolkitHostActions._();
+
+  static Future<bool> handleTarget(
+    BuildContext context,
+    String target, {
+    Map<String, dynamic>? params,
+  }) async {
+    if (!context.mounted) return false;
+    switch (target) {
+      case 'toolkitAddResourceSheet':
+        final selected = await DslAddResourceSheet.show(context);
+        if (selected == null || !context.mounted) return false;
+        return handleTarget(context, selected, params: params);
+      case 'toolkitConfigEmby':
+        return _promptServerConfig(context, defaultKind: 'emby', title: '连接 Emby 服务器');
+      case 'toolkitConfigFnOs':
+        return _promptServerConfig(
+          context,
+          defaultKind: 'fnos',
+          allowKindSwitch: true,
+          title: '连接 飞牛影视 (fnOS) / Jellyfin',
+        );
+      case 'toolkitConfigTvBox':
+        return _promptTvBoxOrLiveUrl(context, isLive: false);
+      case 'toolkitConfigLive':
+        return _promptTvBoxOrLiveUrl(context, isLive: true);
+      case 'toolkitConfigNetdisk':
+        return _promptNetdiskConfig(context);
+      case 'toolkitNetdiskAccount':
+        return NetdiskAccountLoginSheet.show(
+          context,
+          provider: '${params?['provider'] ?? 'quark'}'.trim(),
+        );
+      case 'toolkitWidgetHub':
+        await Navigator.of(context).push(MaterialPageRoute(builder: (_) => const WidgetRepoHubPage()));
+        return true;
+      case 'toolkitConfigTmdb':
+        return TmdbMatchAndSettingsSheet.showSettingsDialog(context);
+      case 'toolkitTmdbMatch':
+        final picked = await TmdbMatchAndSettingsSheet.showManualMatchDialog(
+          context,
+          initialQuery: '${params?['query'] ?? ''}',
+        );
+        return picked != null;
+      case 'toolkitImportFiles':
+        return _runImportWithFeedback(context, () => LocalResourceImportService.pickAndImportFiles());
+      case 'toolkitImportLiveFiles':
+        return _runImportWithFeedback(context, () => LocalResourceImportService.pickAndImportFiles(liveOnly: true));
+      case 'toolkitImportFolder':
+        return _runImportWithFeedback(context, () => LocalResourceImportService.pickAndImportDirectory());
+      case 'toolkitImportZip':
+        return _runImportWithFeedback(context, () => LocalResourceImportService.pickAndImportZip());
+      case 'toolkitImportCatVod':
+        return _runImportWithFeedback(context, () => LocalResourceImportService.pickAndImportCatVodPackage());
+      case 'toolkitManageSources':
+        return DslResourceManageSheet.show(context);
+      case 'toolkitConfigPictureEq':
+        await PlayerPictureSheet.show(context);
+        return true;
+      case 'toolkitEnvDetector':
+        await EnvDetectorSheet.show(context);
+        return true;
+      case 'toolkitAppearance':
+        await AppearanceSettingsSheet.show(context);
+        return true;
+      case 'toolkitSourceScope':
+        return DslShellSourceMountSheet.show(
+          context,
+          appId: '${params?['appId'] ?? 'biecuile-shell-template'}'.trim().isNotEmpty
+              ? '${params?['appId'] ?? 'biecuile-shell-template'}'.trim()
+              : 'biecuile-shell-template',
+        );
+      default:
+        return false;
+    }
+  }
+
+  static Future<bool> _runImportWithFeedback(
+    BuildContext context,
+    Future<LocalResourceImportSummary?> Function() action,
+  ) async {
+    try {
+      final summary = await action();
+      if (summary == null || !context.mounted) return false;
+      _snack(context, summary.describe());
+      return true;
+    } catch (e) {
+      if (context.mounted) _snack(context, '导入失败: $e', isError: true);
+      return false;
+    }
+  }
+
+  static Future<bool> _promptServerConfig(
+    BuildContext context, {
+    required String defaultKind,
+    required String title,
+    bool allowKindSwitch = false,
+  }) async {
+    final fields = <Map<String, dynamic>>[
+      if (allowKindSwitch)
+        {'field': 'kind', 'label': '服务类型 (fnos 或 jellyfin)', 'defaultValue': defaultKind, 'placeholder': 'fnos / jellyfin'},
+      {'field': 'name', 'label': '名称', 'placeholder': '例如：我的家庭影音库'},
+      {'field': 'baseUrl', 'label': '服务器地址', 'placeholder': 'http://192.168.1.x:8096'},
+      {'field': 'username', 'label': '账号', 'placeholder': '用户名'},
+      {'field': 'secret', 'label': '密码', 'placeholder': '密码（可留空）'},
+    ];
+    final form = await DslHostBridge.showDslModal(context, {
+      'title': title,
+      'submitLabel': '保存接入',
+      'fields': fields,
+    });
+    if (form == null) return false;
+    final url = '${form['baseUrl'] ?? ''}'.trim();
+    if (url.isEmpty) return false;
+    final rawKind = allowKindSwitch ? '${form['kind'] ?? defaultKind}'.trim().toLowerCase() : defaultKind;
+    final kind = (rawKind == 'jellyfin' || rawKind == 'emby') ? rawKind : 'fnos';
+    final name = '${form['name'] ?? ''}'.trim();
+    final username = '${form['username'] ?? ''}'.trim();
+    final entry = ToolkitResourceEntry(
+      id: TvBoxLiveParser.stableId(kind, '$url|$username'),
+      kind: kind,
+      title: name.isNotEmpty ? name : '$kind (${Uri.tryParse(url)?.host ?? url})',
+      baseUrl: url,
+      username: username,
+      secret: '${form['secret'] ?? ''}'.trim(),
+      group: '媒体服务器',
+    );
+    await DslResourceSourceStore.upsert(entry);
+    if (context.mounted) _snack(context, '已接入 ${entry.badgeLabel}「${entry.title}」');
+    return true;
+  }
+
+  static Future<bool> _promptTvBoxOrLiveUrl(BuildContext context, {required bool isLive}) async {
+    final form = await DslHostBridge.showDslModal(context, {
+      'title': isLive ? '添加 M3U / TXT 直播频道地址' : '添加 TVBox 影视源 / CMS 接口',
+      'submitLabel': '保存并解析',
+      'fields': [
+        {'field': 'name', 'label': '源名称（可选）', 'placeholder': isLive ? '例如：高清直播列表' : '例如：自建 TVBox 源'},
+        {'field': 'url', 'label': isLive ? '直播列表地址' : 'TVBox 配置 JSON 或 CMS 地址', 'placeholder': 'https://...'},
+      ],
+    });
+    if (form == null) return false;
+    final url = '${form['url'] ?? ''}'.trim();
+    if (url.isEmpty) return false;
+    final name = '${form['name'] ?? ''}'.trim();
+    final kind = isLive ? 'live_playlist' : 'tvbox_cms';
+    final entry = ToolkitResourceEntry(
+      id: TvBoxLiveParser.stableId(kind, url),
+      kind: kind,
+      title: name.isNotEmpty ? name : (Uri.tryParse(url)?.host ?? '自定义源'),
+      baseUrl: url,
+      group: isLive ? '直播频道' : 'TVBox 影视源',
+    );
+    await DslResourceSourceStore.upsert(entry);
+    if (context.mounted) _snack(context, '已保存「${entry.title}」');
+    return true;
+  }
+
+  static Future<bool> _promptNetdiskConfig(BuildContext context) async {
+    final form = await DslHostBridge.showDslModal(context, {
+      'title': '挂载网盘 / WebDAV / AList',
+      'message': '所有账号凭证与 Token 仅保存于本地沙箱，绝不预置或上传任何第三方域名凭证。',
+      'submitLabel': '保存挂载',
+      'fields': [
+        {'field': 'kind', 'label': '驱动类型 (webdav / alist / alipan / quark)', 'defaultValue': 'webdav', 'placeholder': 'webdav'},
+        {'field': 'name', 'label': '显示名称', 'placeholder': '例如：家庭 NAS WebDAV'},
+        {'field': 'baseUrl', 'label': '服务器地址（阿里云/夸克可留空）', 'placeholder': 'https://dav.example.com/dav'},
+        {'field': 'username', 'label': '用户名（WebDAV 需要）', 'placeholder': 'username'},
+        {'field': 'secret', 'label': '密码 / Token / Cookie', 'placeholder': '密码、refresh_token 或 Cookie'},
+      ],
+    });
+    if (form == null) return false;
+    final kindRaw = '${form['kind'] ?? 'webdav'}'.trim().toLowerCase();
+    final kind = const {'webdav', 'alist', 'alipan', 'quark'}.contains(kindRaw) ? kindRaw : 'webdav';
+    final baseUrl = '${form['baseUrl'] ?? ''}'.trim();
+    final secret = '${form['secret'] ?? ''}'.trim();
+    final name = '${form['name'] ?? ''}'.trim();
+    if (baseUrl.isEmpty && secret.isEmpty) return false;
+    final entry = ToolkitResourceEntry(
+      id: TvBoxLiveParser.stableId(kind, '$baseUrl|$name|${form['username'] ?? ''}'),
+      kind: kind,
+      title: name.isNotEmpty ? name : kind.toUpperCase(),
+      baseUrl: baseUrl,
+      username: '${form['username'] ?? ''}'.trim(),
+      secret: secret,
+      group: '网盘挂载',
+    );
+    await DslResourceSourceStore.upsert(entry);
+    if (context.mounted) _snack(context, '已挂载 ${entry.badgeLabel}「${entry.title}」');
+    return true;
+  }
+
+  static void _snack(BuildContext context, String msg, {bool isError = false}) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(msg), backgroundColor: isError ? Colors.red.shade700 : null),
+    );
+  }
+}

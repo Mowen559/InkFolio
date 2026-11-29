@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import '../../domain/dsl/deep_page_models.dart';
 import '../components/tv_focusable_card.dart';
 import 'dsl_atomic_and_cards.dart';
+import 'dsl_floating_toolbar.dart';
 
 /// 设置分组列表卡片容器 & 行条目
 class DslListGroup extends StatelessWidget {
@@ -78,6 +80,22 @@ class DslListRow extends StatelessWidget {
         return Icons.link_rounded;
       case 'swap':
         return Icons.swap_horiz_rounded;
+      case 'server':
+        return Icons.dns_rounded;
+      case 'nas':
+        return Icons.storage_rounded;
+      case 'layers':
+        return Icons.layers_rounded;
+      case 'live':
+        return Icons.sensors_rounded;
+      case 'file':
+        return Icons.insert_drive_file_rounded;
+      case 'folder':
+        return Icons.folder_rounded;
+      case 'zip':
+        return Icons.folder_zip_rounded;
+      case 'cloud':
+        return Icons.cloud_queue_rounded;
       default:
         return Icons.tune_rounded;
     }
@@ -128,8 +146,8 @@ class DslListRow extends StatelessWidget {
   }
 }
 
-/// 源状态卡片（对齐 BieCuiLe「资源」页卡片布局）
-class DslSourceCard extends StatelessWidget {
+/// 源状态卡片（支持 TV 遥控器上键自动跳回右上角浮动工具栏、左键返回侧边栏）
+class DslSourceCard extends StatefulWidget {
   final DeepNodeDefinition node;
   final Map<String, dynamic> props;
   final Map<String, dynamic> record;
@@ -139,21 +157,59 @@ class DslSourceCard extends StatelessWidget {
   const DslSourceCard({super.key, required this.node, required this.props, required this.record, required this.index, required this.onTrigger});
 
   @override
+  State<DslSourceCard> createState() => _DslSourceCardState();
+}
+
+class _DslSourceCardState extends State<DslSourceCard> {
+  final FocusNode _focusNode = FocusNode();
+
+  @override
+  void dispose() {
+    _focusNode.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final ctrl = DslStageFocusScope.maybeOf(context);
+    if (widget.index == 0 && ctrl != null) {
+      ctrl.focusGrid = () {
+        if (mounted && _focusNode.canRequestFocus) _focusNode.requestFocus();
+      };
+    }
+
     final theme = Theme.of(context);
-    final active = props['active'] == true || record['active'] == true;
-    final title = '${props['title'] ?? record['title'] ?? '未命名源'}';
-    final badge = '${props['badge'] ?? record['badge'] ?? ''}'.trim();
-    final statusText = '${props['statusText'] ?? record['statusText'] ?? '未检测'}';
-    final mLeft = '${props['metricLeft'] ?? record['metricLeft'] ?? '-'}';
-    final mRight = '${props['metricRight'] ?? record['metricRight'] ?? '-'}';
+    final active = widget.props['active'] == true || widget.record['active'] == true;
+    final title = '${widget.props['title'] ?? widget.record['title'] ?? '未命名源'}';
+    final badge = '${widget.props['badge'] ?? widget.record['badge'] ?? ''}'.trim();
+    final statusText = '${widget.props['statusText'] ?? widget.record['statusText'] ?? '未检测'}';
+    final mLeft = '${widget.props['metricLeft'] ?? widget.record['metricLeft'] ?? '-'}';
+    final mRight = '${widget.props['metricRight'] ?? widget.record['metricRight'] ?? '-'}';
 
     return TvFocusable(
+      focusNode: _focusNode,
       scaleMultiplier: 1.02,
       borderRadius: BorderRadius.circular(16),
       showFocusBorder: true,
       focusBorderColor: theme.colorScheme.primary,
-      onTap: node.onClick.isEmpty ? null : () => onTrigger(node.onClick, item: record, index: index),
+      onTap: widget.node.onClick.isEmpty ? null : () => widget.onTrigger(widget.node.onClick, item: widget.record, index: widget.index),
+      onCustomKeyEvent: (node, event) {
+        if (event is! KeyDownEvent || !node.hasPrimaryFocus) return KeyEventResult.ignored;
+        if (event.logicalKey == LogicalKeyboardKey.arrowUp) {
+          if (!node.focusInDirection(TraversalDirection.up) && ctrl?.focusToolbar != null) {
+            ctrl!.focusToolbar!();
+            return KeyEventResult.handled;
+          }
+          return KeyEventResult.handled;
+        }
+        if (event.logicalKey == LogicalKeyboardKey.arrowLeft && widget.index == 0) {
+          if (!node.focusInDirection(TraversalDirection.left) && ctrl?.focusSidebar != null) {
+            ctrl!.focusSidebar!();
+            return KeyEventResult.handled;
+          }
+        }
+        return KeyEventResult.ignored;
+      },
       builder: (_, focused) => Container(
         padding: const EdgeInsets.all(14),
         decoration: BoxDecoration(
@@ -212,8 +268,8 @@ class DslSourceCard extends StatelessWidget {
   }
 }
 
-/// 浮动胶囊下拉选择器（支持桌面弹窗菜单与 TV 选择）
-class DslSelectPill extends StatelessWidget {
+/// 浮动胶囊下拉选择器（支持桌面弹窗菜单与 TV 遥控器 OK 唤起）
+class DslSelectPill extends StatefulWidget {
   final DeepNodeDefinition node;
   final Map<String, dynamic> props;
   final DslActionCallback onTrigger;
@@ -221,73 +277,84 @@ class DslSelectPill extends StatelessWidget {
   const DslSelectPill({super.key, required this.node, required this.props, required this.onTrigger});
 
   @override
+  State<DslSelectPill> createState() => _DslSelectPillState();
+}
+
+class _DslSelectPillState extends State<DslSelectPill> {
+  final GlobalKey<PopupMenuButtonState<Map>> _menuKey = GlobalKey<PopupMenuButtonState<Map>>();
+
+  @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final opts = props['options'] is List ? (props['options'] as List).whereType<Map>().toList() : const <Map>[];
-    final curVal = '${props['value'] ?? ''}';
-    var displayLabel = '${props['label'] ?? '选择'}';
+    final opts = widget.props['options'] is List
+        ? (widget.props['options'] as List).whereType<Map>().toList()
+        : const <Map>[];
+    final curVal = '${widget.props['value'] ?? ''}';
+    var displayLabel = '${widget.props['label'] ?? '选择'}';
     for (final o in opts) {
       if ('${o['value'] ?? o['id'] ?? ''}' == curVal) {
         displayLabel = '${o['label'] ?? o['title'] ?? displayLabel}';
         break;
       }
     }
-    final iconData = props['icon'] == 'layers' ? Icons.layers_outlined : Icons.code_rounded;
+    final iconData = widget.props['icon'] == 'layers' ? Icons.layers_outlined : Icons.code_rounded;
+    final accent = theme.colorScheme.primary;
 
-    return PopupMenuButton<Map>(
-      tooltip: displayLabel,
-      onSelected: (opt) => onTrigger(node.onChange, event: {
-        'value': '${opt['value'] ?? opt['id'] ?? ''}',
-        'label': '${opt['label'] ?? opt['title'] ?? ''}',
-        'url': '${opt['url'] ?? opt['value'] ?? ''}',
-      }),
-      itemBuilder: (_) => opts
-          .map((o) => PopupMenuItem<Map>(
-                value: o,
-                child: Text('${o['label'] ?? o['title'] ?? o['value'] ?? ''}'),
-              ))
-          .toList(),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
-        decoration: BoxDecoration(
-          color: theme.cardColor,
-          borderRadius: BorderRadius.circular(999),
-          border: Border.all(color: theme.dividerColor, width: 0.8),
-          boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.05), blurRadius: 8, offset: const Offset(0, 2))],
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(iconData, size: 14, color: theme.hintColor),
-            const SizedBox(width: 6),
-            Text(displayLabel, style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: theme.colorScheme.onSurface)),
-            const SizedBox(width: 4),
-            Icon(Icons.keyboard_arrow_down_rounded, size: 15, color: theme.hintColor),
-          ],
+    return TvFocusable(
+      scaleMultiplier: 1.04,
+      borderRadius: BorderRadius.circular(999),
+      showFocusBorder: true,
+      focusBorderColor: accent,
+      onTap: () => _menuKey.currentState?.showButtonMenu(),
+      builder: (_, focused) => PopupMenuButton<Map>(
+        key: _menuKey,
+        tooltip: displayLabel,
+        onSelected: (opt) => widget.onTrigger(widget.node.onChange, event: {
+          'value': '${opt['value'] ?? opt['id'] ?? ''}',
+          'label': '${opt['label'] ?? opt['title'] ?? ''}',
+          'url': '${opt['url'] ?? opt['value'] ?? ''}',
+        }),
+        itemBuilder: (_) {
+          final menuItems = <PopupMenuEntry<Map>>[];
+          String? lastGroup;
+          for (final o in opts) {
+            final g = '${o['group'] ?? ''}'.trim();
+            if (g.isNotEmpty && g != lastGroup) {
+              if (menuItems.isNotEmpty) menuItems.add(const PopupMenuDivider(height: 8));
+              menuItems.add(PopupMenuItem<Map>(
+                enabled: false,
+                height: 26,
+                child: Text(g, style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: accent)),
+              ));
+              lastGroup = g;
+            }
+            menuItems.add(PopupMenuItem<Map>(
+              value: o,
+              child: Text('${o['label'] ?? o['title'] ?? o['value'] ?? ''}'),
+            ));
+          }
+          return menuItems;
+        },
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+          decoration: BoxDecoration(
+            color: focused ? accent.withOpacity(0.12) : theme.cardColor,
+            borderRadius: BorderRadius.circular(999),
+            border: Border.all(color: focused ? accent : theme.dividerColor, width: 0.8),
+            boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.05), blurRadius: 8, offset: const Offset(0, 2))],
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(iconData, size: 14, color: focused ? accent : theme.hintColor),
+              const SizedBox(width: 6),
+              Text(displayLabel, style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: focused ? accent : theme.colorScheme.onSurface)),
+              const SizedBox(width: 4),
+              Icon(Icons.keyboard_arrow_down_rounded, size: 15, color: focused ? accent : theme.hintColor),
+            ],
+          ),
         ),
       ),
-    );
-  }
-}
-
-/// 浮动白色胶囊工具条
-class DslFloatingBar extends StatelessWidget {
-  final List<Widget> children;
-
-  const DslFloatingBar({super.key, required this.children});
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-      decoration: BoxDecoration(
-        color: theme.cardColor,
-        borderRadius: BorderRadius.circular(999),
-        border: Border.all(color: theme.dividerColor, width: 0.8),
-        boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.06), blurRadius: 12, offset: const Offset(0, 3))],
-      ),
-      child: Row(mainAxisSize: MainAxisSize.min, children: children),
     );
   }
 }

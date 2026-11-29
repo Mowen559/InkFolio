@@ -185,17 +185,19 @@ class HikerJavaChaquopyShim {
             return 'ok';
           }
           if (attrName === 'stat') {
-            return JSON.stringify({
-              ver: '3.13.0 (DeepCloud Virtual Chaquopy)',
-              mods: { 'requests': true, 'bs4': true, 'Crypto': true, 'lxml': true },
-              inst: ['default'],
-              path: ['virtual://libs_py']
-            });
+            return JSON.stringify(PythonHiker.runtimeStat());
+          }
+          if (attrName === 'inspect_file') {
+            return JSON.stringify(PythonHiker.inspectFile(args[0]));
+          }
+          if (attrName === 'probe_json') {
+            return JSON.stringify(PythonHiker.probeSource(args[1], args[2], args[3]));
           }
           if (attrName === 'invoke') {
             var sid = args[0];
             var pyPath = args[1];
             var ext = args[2];
+            var pb = args[3];
             var namesJson = args[4];
             var candsJson = args[5];
 
@@ -204,13 +206,18 @@ class HikerJavaChaquopyShim {
             try { names = typeof namesJson === 'string' ? JSON.parse(namesJson) : namesJson; } catch (_) {}
             try { cands = typeof candsJson === 'string' ? JSON.parse(candsJson) : candsJson; } catch (_) {}
 
-            var method = (names && names.length > 0) ? names[0] : 'homeContent';
-            var methodArgs = (cands && cands.length > 0) ? cands[0] : [];
-
             var spiderProxy = new PySpiderProxy(pyPath, sid, 'Spider');
             if (ext) spiderProxy.put('extendInfo', ext);
 
-            var result = PythonHiker.callFunc.apply(PythonHiker, [spiderProxy, method].concat(methodArgs));
+            var result = PythonHiker.callCandidates(spiderProxy, names, cands, pb);
+            if (result && typeof result === 'object') {
+              if (typeof result.__err === 'string' && result.__err.length > 0) {
+                return JSON.stringify({ __err: result.__err });
+              }
+              if (Array.isArray(result.list) && result.list.length > 0 && result.list[0] && result.list[0].vod_id === 'err_notice') {
+                return JSON.stringify({ __err: String(result.list[0].vod_remarks || result.list[0].vod_name || 'Python 爬虫执行失败') });
+              }
+            }
             if (result === null || result === undefined) {
               return 'null';
             }
@@ -220,7 +227,9 @@ class HikerJavaChaquopyShim {
             return JSON.stringify(result);
           }
           if (attrName === 'many') {
-            return '[]';
+            var tasks = [];
+            try { tasks = typeof args[0] === 'string' ? JSON.parse(args[0]) : (args[0] || []); } catch (_) {}
+            return JSON.stringify(PythonHiker.callBatch(tasks, args[1], args[2]));
           }
           return 'null';
         }

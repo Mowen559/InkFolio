@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
+import 'pyspider_daemon_source.dart';
 import 'pyspider_embedded_script.dart';
 
 /// 跨平台 Python 运行时双源资源加载器
@@ -17,6 +18,7 @@ class PythonRuntimeLoader {
   static const String markerFileName = '.runtime_ready';
 
   static String? _cachedRuntimePath;
+  static String? _lastBaseFilesDir;
 
   /// 获取当前已解析的运行时目录缓存 (若存在)
   static Directory? getCachedRuntimeDirectory() {
@@ -24,6 +26,69 @@ class PythonRuntimeLoader {
       return Directory(_cachedRuntimePath!);
     }
     return null;
+  }
+
+  /// 同步获取并按需初始化 Python 运行时目录（供 QuickJS 阻塞桥接冷启动兜底）
+  static Directory? getOrInitRuntimeDirectorySync({String? baseFilesDir}) {
+    final cached = getCachedRuntimeDirectory();
+    if (cached != null) {
+      _ensureScaffoldFilesSync(cached);
+      return cached;
+    }
+    final candidateBase = (baseFilesDir != null && baseFilesDir.trim().isNotEmpty)
+        ? baseFilesDir.trim()
+        : _lastBaseFilesDir;
+    Directory? target;
+    if (candidateBase != null && candidateBase.isNotEmpty) {
+      final baseName = p.basename(candidateBase);
+      final parentDir = baseName == 'deepcloud_hiker_files'
+          ? p.dirname(candidateBase)
+          : candidateBase;
+      target = Directory(p.join(parentDir, runtimeFolderName));
+    }
+    if (target != null) {
+      try {
+        if (!target.existsSync()) target.createSync(recursive: true);
+        _ensureScaffoldFilesSync(target);
+        _cachedRuntimePath = target.path;
+        return target;
+      } catch (_) {}
+    }
+    return null;
+  }
+
+  /// 安全发现当前沙箱目录内的用户自装 `libs_py` 库目录（零硬编码外部路径）
+  static List<String> discoverExtraLibDirs({String? filesDir}) {
+    final base = (filesDir != null && filesDir.trim().isNotEmpty)
+        ? filesDir.trim()
+        : _lastBaseFilesDir;
+    if (base == null || base.isEmpty) return const <String>[];
+    final dataDir = Directory(p.join(base, 'data'));
+    if (!dataDir.existsSync()) return const <String>[];
+    final found = <String>{};
+    void walk(Directory dir, int depth) {
+      if (depth > 4) return;
+      List<FileSystemEntity> children;
+      try {
+        children = dir.listSync(followLinks: false);
+      } catch (_) {
+        return;
+      }
+      for (final entity in children) {
+        if (entity is! Directory) continue;
+        final name = p.basename(entity.path).toLowerCase();
+        if (name == 'libs_py') {
+          found.add(entity.path);
+          continue;
+        }
+        if (name == '__pycache__' || name == 'arm64-v8a' || name == 'cache') {
+          continue;
+        }
+        walk(entity, depth + 1);
+      }
+    }
+    walk(dataDir, 0);
+    return found.toList(growable: false);
   }
 
   /// 获取已就绪的本地 Python 运行时根目录
@@ -150,19 +215,25 @@ class PythonRuntimeLoader {
     }
   }
 
+  /// 确保通用的 BaseSpider 与调度脚手架文件就绪（同步）
+  static void _ensureScaffoldFilesSync(Directory targetDir) {
+    try {
+      final baseDir = Directory(p.join(targetDir.path, 'base'));
+      if (!baseDir.existsSync()) baseDir.createSync(recursive: true);
+      File(p.join(baseDir.path, 'spider.py')).writeAsStringSync(PySpiderEmbeddedScript.baseSpiderSource);
+      final initPy = File(p.join(baseDir.path, '__init__.py'));
+      if (!initPy.existsSync()) {
+        initPy.writeAsStringSync('from .spider import Spider, BaseSpider\n');
+      }
+      File(p.join(targetDir.path, 'pyspider_entry.py')).writeAsStringSync(PySpiderEmbeddedScript.entrySource);
+      File(p.join(targetDir.path, 'pyspider_daemon.py')).writeAsStringSync(PySpiderDaemonSource.source);
+    } catch (_) {}
+  }
+
   /// 确保通用的 BaseSpider 与调度脚手架文件就绪
   static Future<void> _ensureScaffoldFiles(Directory targetDir) async {
     try {
-      final baseDir = Directory(p.join(targetDir.path, 'base'));
-      if (!await baseDir.exists()) await baseDir.create(recursive: true);
-      final baseSpider = File(p.join(baseDir.path, 'spider.py'));
-      await baseSpider.writeAsString(PySpiderEmbeddedScript.baseSpiderSource);
-      final initPy = File(p.join(baseDir.path, '__init__.py'));
-      if (!await initPy.exists()) {
-        await initPy.writeAsString('from .spider import Spider, BaseSpider\n');
-      }
-      final entryPy = File(p.join(targetDir.path, 'pyspider_entry.py'));
-      await entryPy.writeAsString(PySpiderEmbeddedScript.entrySource);
+      _ensureScaffoldFilesSync(targetDir);
       await ensureChaquopyVirtualStubs(baseFilesDir: targetDir.parent.path);
     } catch (_) {}
   }
@@ -172,6 +243,7 @@ class PythonRuntimeLoader {
     try {
       final base = baseFilesDir;
       if (base == null || base.isEmpty) return;
+      _lastBaseFilesDir = base;
       final candidates = [
         p.join(base, 'data', 'chaquopy'),
         p.join(base, 'data', 'PyHub', 'chaquopy'),

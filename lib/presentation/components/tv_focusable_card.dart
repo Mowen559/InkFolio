@@ -92,36 +92,54 @@ class _TvFocusableState extends State<TvFocusable> with SingleTickerProviderStat
     );
   }
 
-  void _handleFocusChange() {
-    if (mounted) {
-      final focused = _effectiveFocusNode.hasPrimaryFocus;
-      setState(() => _isFocused = focused);
-
-      if (focused) {
+  @override
+  void didUpdateWidget(covariant TvFocusable oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.focusNode != widget.focusNode) {
+      _effectiveFocusNode.removeListener(_handleFocusChange);
+      if (oldWidget.focusNode == null) {
+        _effectiveFocusNode.dispose();
+      }
+      _effectiveFocusNode = widget.focusNode ?? FocusNode();
+      _effectiveFocusNode.addListener(_handleFocusChange);
+      _isFocused = _effectiveFocusNode.hasPrimaryFocus;
+      if (_isFocused) {
         _animationController.forward();
-        // 仅在 TV 设备或真实方向键/Tab 寻焦触发时平滑跟焦，杜绝鼠标点击/触控/浮层恢复焦点导致页面整体上拉跳动
-        final isTvDevice = DeviceProfile.isTv(context);
-        final isRecentKeyNav = (DateTime.now().millisecondsSinceEpoch - _lastDirectionalKeyMs) <= 380;
-        final shouldEnsureVisible =
-            (isTvDevice && FocusManager.instance.highlightMode == FocusHighlightMode.traditional) || isRecentKeyNav;
-        if (shouldEnsureVisible) {
-          WidgetsBinding.instance.addPostFrameCallback((_) {
-            if (mounted && _effectiveFocusNode.hasPrimaryFocus && Scrollable.maybeOf(context) != null) {
-              Scrollable.ensureVisible(
-                context,
-                alignment: isTvDevice ? 0.5 : 0.35,
-                alignmentPolicy: isTvDevice
-                    ? ScrollPositionAlignmentPolicy.explicit
-                    : ScrollPositionAlignmentPolicy.keepVisibleAtEnd,
-                duration: const Duration(milliseconds: 220),
-                curve: Curves.easeOutCubic,
-              );
-            }
-          });
-        }
       } else {
         _animationController.reverse();
       }
+    }
+  }
+
+  void _handleFocusChange() {
+    if (!mounted || !context.mounted) return;
+    final focused = _effectiveFocusNode.hasPrimaryFocus;
+    setState(() => _isFocused = focused);
+
+    if (focused) {
+      _animationController.forward();
+      // 仅在 TV 设备或真实方向键/Tab 寻焦触发时平滑跟焦，杜绝鼠标点击/触控/浮层恢复焦点导致页面整体上拉跳动
+      final isTvDevice = DeviceProfile.isTv(context);
+      final isRecentKeyNav = (DateTime.now().millisecondsSinceEpoch - _lastDirectionalKeyMs) <= 380;
+      final shouldEnsureVisible =
+          (isTvDevice && FocusManager.instance.highlightMode == FocusHighlightMode.traditional) || isRecentKeyNav;
+      if (shouldEnsureVisible) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted && context.mounted && _effectiveFocusNode.hasPrimaryFocus && Scrollable.maybeOf(context) != null) {
+            Scrollable.ensureVisible(
+              context,
+              alignment: isTvDevice ? 0.5 : 0.35,
+              alignmentPolicy: isTvDevice
+                  ? ScrollPositionAlignmentPolicy.explicit
+                  : ScrollPositionAlignmentPolicy.keepVisibleAtEnd,
+              duration: const Duration(milliseconds: 220),
+              curve: Curves.easeOutCubic,
+            );
+          }
+        });
+      }
+    } else {
+      _animationController.reverse();
     }
   }
 

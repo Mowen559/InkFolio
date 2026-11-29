@@ -366,6 +366,7 @@ class _HikerEmbeddedWebviewState extends State<HikerEmbeddedWebview> {
             navAction.request.url,
             currentUrl: widget.url,
             ruleTitle: widget.ruleTitle,
+            context: context,
           ),
           onReceivedError: (_, request, error) {
             if (request.isForMainFrame != true) return;

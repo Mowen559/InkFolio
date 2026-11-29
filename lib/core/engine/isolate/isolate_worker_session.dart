@@ -264,8 +264,13 @@ HikerJsEngine _buildWorkerEngine({
     onRuleConfigUpdated: (config) => output.send(('rule_config', config)),
     webProxyHandler: (op, id, config) =>
         askHost('web_proxy', (op, id, config), const Duration(seconds: 3))?.toString() ?? '',
-    pythonRpcHandler: (payload) =>
-        askHost('python_rpc', payload, const Duration(seconds: 12)),
+    pythonRpcHandler: (payload) => askHost(
+      'python_rpc',
+      payload,
+      payload['action'] == 'batch'
+          ? const Duration(seconds: 25)
+          : const Duration(seconds: 12),
+    ),
     mediaStoreAudioHandler: (uri) {
       final res = askHost('media_store_audio', uri, const Duration(seconds: 45));
       if (res is List) {

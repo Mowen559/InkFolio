@@ -1,0 +1,148 @@
+/// 模块化小程序能力工具包的统一中立资源模型（零内置商业域名/凭证）
+class ToolkitResourceEntry {
+  final String id;
+  final String kind; // emby | jellyfin | fnos | tvbox_cms | tvbox_py | tvbox_cat | tvbox_jar | live_playlist | webdav | alist | alipan | quark
+  final String title;
+  final String baseUrl;
+  final String username;
+  final String secret;
+  final String remoteUserId;
+  final String ext;
+  final String group;
+  final int updatedAtMs;
+  final List<Map<String, dynamic>> cachedChannels;
+
+  const ToolkitResourceEntry({
+    required this.id,
+    required this.kind,
+    required this.title,
+    this.baseUrl = '',
+    this.username = '',
+    this.secret = '',
+    this.remoteUserId = '',
+    this.ext = '',
+    this.group = '',
+    this.updatedAtMs = 0,
+    this.cachedChannels = const [],
+  });
+
+  bool get isDesktopUnsupportedJar => kind == 'tvbox_jar';
+  bool get isMediaServer => kind == 'emby' || kind == 'jellyfin' || kind == 'fnos';
+  bool get isNetdisk => kind == 'webdav' || kind == 'alist' || kind == 'alipan' || kind == 'quark';
+
+  String get canonicalGroup {
+    if (isMediaServer) return '媒体服务器';
+    if (kind == 'live_playlist') return '直播频道';
+    if (isNetdisk) return '网盘挂载';
+    if (kind.startsWith('tvbox_')) return 'TVBox / 爬虫';
+    return group.trim().isNotEmpty ? group.trim() : '其他资源';
+  }
+
+  String get badgeLabel {
+    switch (kind) {
+      case 'emby':
+        return 'Emby';
+      case 'jellyfin':
+        return 'Jellyfin';
+      case 'fnos':
+        return '飞牛影视';
+      case 'tvbox_cms':
+        return 'TVBox/CMS';
+      case 'tvbox_py':
+        return 'TVBox/Py';
+      case 'tvbox_cat':
+        return 'CatVod/JS';
+      case 'tvbox_jar':
+        return 'Jar(仅手机)';
+      case 'live_playlist':
+        return '直播';
+      case 'webdav':
+        return 'WebDAV';
+      case 'alist':
+        return 'AList/OpenList';
+      case 'alipan':
+        return '阿里云盘';
+      case 'quark':
+        return '夸克网盘';
+      default:
+        return kind;
+    }
+  }
+
+  ToolkitResourceEntry copyWith({
+    String? title,
+    String? baseUrl,
+    String? username,
+    String? secret,
+    String? remoteUserId,
+    String? ext,
+    String? group,
+    int? updatedAtMs,
+    List<Map<String, dynamic>>? cachedChannels,
+  }) =>
+      ToolkitResourceEntry(
+        id: id,
+        kind: kind,
+        title: title ?? this.title,
+        baseUrl: baseUrl ?? this.baseUrl,
+        username: username ?? this.username,
+        secret: secret ?? this.secret,
+        remoteUserId: remoteUserId ?? this.remoteUserId,
+        ext: ext ?? this.ext,
+        group: group ?? this.group,
+        updatedAtMs: updatedAtMs ?? this.updatedAtMs,
+        cachedChannels: cachedChannels ?? this.cachedChannels,
+      );
+
+  factory ToolkitResourceEntry.fromJson(Map<String, dynamic> j) => ToolkitResourceEntry(
+        id: j['id']?.toString() ?? '',
+        kind: j['kind']?.toString() ?? '',
+        title: j['title']?.toString() ?? '',
+        baseUrl: j['baseUrl']?.toString() ?? '',
+        username: j['username']?.toString() ?? '',
+        secret: j['secret']?.toString() ?? '',
+        remoteUserId: j['remoteUserId']?.toString() ?? '',
+        ext: j['ext']?.toString() ?? '',
+        group: j['group']?.toString() ?? '',
+        updatedAtMs: int.tryParse('${j['updatedAtMs'] ?? 0}') ?? 0,
+        cachedChannels: j['cachedChannels'] is List
+            ? (j['cachedChannels'] as List)
+                .whereType<Map>()
+                .map((e) => Map<String, dynamic>.from(e))
+                .toList()
+            : const [],
+      );
+
+  Map<String, dynamic> toJson({bool redactSecret = false}) => {
+        'id': id,
+        'kind': kind,
+        'title': title,
+        'baseUrl': baseUrl,
+        'username': username,
+        'secret': redactSecret ? '' : secret,
+        'remoteUserId': remoteUserId,
+        'ext': ext,
+        'group': group,
+        'updatedAtMs': updatedAtMs,
+        if (cachedChannels.isNotEmpty) 'cachedChannels': cachedChannels,
+      };
+
+  /// 转为 `SourceCard` / `SelectPill` 统一数据源条目（脱敏，绝不泄漏密码/Token）
+  Map<String, dynamic> toSourceCardMap({bool isActive = false}) => {
+        'id': id,
+        'value': id,
+        'label': title,
+        'title': title,
+        'group': canonicalGroup,
+        'badge': badgeLabel,
+        'statusText': isDesktopUnsupportedJar
+            ? 'jar 站点仅手机可运行'
+            : (isActive ? '当前使用' : '已接入'),
+        'active': isActive,
+        'url': baseUrl,
+        'metricLeft': badgeLabel,
+        'metricRight': cachedChannels.isNotEmpty
+            ? '${cachedChannels.length} 频道'
+            : (remoteUserId.isNotEmpty ? '已认证' : '就绪'),
+      };
+}

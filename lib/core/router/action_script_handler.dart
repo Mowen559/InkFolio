@@ -10,6 +10,7 @@ import '../engine/hiker_isolate_runner.dart';
 import '../engine/hiker_ui_actions.dart';
 import '../../presentation/components/hiker_rich_text.dart';
 import '../../presentation/pages/subpage_page.dart';
+import 'action/action_loading_overlay.dart';
 import 'action_dialog_helper.dart';
 import 'action_media_parser.dart';
 import 'action_models.dart';
@@ -19,7 +20,7 @@ typedef ActionClickDispatcher = Future<void> Function({
   required RuleItem item,
   required HikerRule rule,
   required Function(String key, String value) onVarChanged,
-  required VoidCallback onRefresh,
+  required FutureOr<void> Function() onRefresh,
   required Function(String videoUrl, String title) onPlayVideo,
   void Function(bool refresh)? onBack,
   Function(List<RuleItem> items)? onUpdateItems,
@@ -42,7 +43,7 @@ typedef ActionRuleNavHandler = Future<void> Function({
   required RuleItem item,
   required HikerRule rule,
   required Function(String key, String value) onVarChanged,
-  required VoidCallback onRefresh,
+  required FutureOr<void> Function() onRefresh,
   required Function(String videoUrl, String title) onPlayVideo,
   void Function(bool refresh)? onBack,
   Function(List<RuleItem> items)? onUpdateItems,
@@ -77,7 +78,7 @@ class ActionScriptHandler {
     required ActionRuleNavHandler handleRuleNavAction,
     required PageParamsExtractor extractPageParams,
     required Function(String key, String value) onVarChanged,
-    required VoidCallback onRefresh,
+    required FutureOr<void> Function() onRefresh,
     required Function(String videoUrl, String title) onPlayVideo,
     void Function(bool refresh)? onBack,
     Function(List<RuleItem> items)? onUpdateItems,
@@ -315,7 +316,7 @@ class ActionScriptHandler {
     required ActionClickDispatcher dispatchClick,
     required PageParamsExtractor extractPageParams,
     required Function(String key, String value) onVarChanged,
-    required VoidCallback onRefresh,
+    required FutureOr<void> Function() onRefresh,
     required Function(String videoUrl, String title) onPlayVideo,
     void Function(bool refresh)? onBack,
     Function(List<RuleItem> items)? onUpdateItems,
@@ -329,58 +330,27 @@ class ActionScriptHandler {
     List<RuleItem>? currentItems,
   }) async {
     final showLoading = !item.url.toString().contains('#noLoading#');
-    BuildContext? dialogCtx;
-    Timer? loadingWatchdog;
-    void closeLoading() {
-      final dialog = dialogCtx;
-      dialogCtx = null;
-      if (dialog != null &&
-          dialog.mounted &&
-          ModalRoute.of(dialog)?.isCurrent == true) {
-        Navigator.of(dialog).pop();
-      }
-    }
-
-    if (showLoading && context.mounted) {
-      showDialog(
-        context: context,
-        barrierDismissible: false,
-        barrierColor: Colors.black26,
-        builder: (ctx) {
-          dialogCtx = ctx;
-          return const Center(
-            child: SizedBox(
-              width: 48,
-              height: 48,
-              child: CircularProgressIndicator(strokeWidth: 3),
-            ),
-          );
-        },
-      );
-      loadingWatchdog = Timer(const Duration(seconds: 3), closeLoading);
-    }
+    final loading = ActionLoadingOverlay();
+    if (showLoading && context.mounted) loading.show(context);
 
     final engine =
         HikerIsolateRunner.acquire(rule: rule, timeout: const Duration(seconds: 40));
     bool didTriggerRefresh = false;
     bool didTriggerBack = false;
     HikerUiAction? pendingSelectAction;
-    engine.onRefresh = () {
-      didTriggerRefresh = true;
-    };
+    engine.onRefresh = () => didTriggerRefresh = true;
     engine.onVarChanged = onVarChanged;
     engine.onUiAction = (action) {
       if (action.action == 'showSelectOptions') {
         pendingSelectAction = action;
-        loadingWatchdog?.cancel();
-        closeLoading();
+        loading.close();
         return;
       }
       onUiAction?.call(action);
     };
     engine.onBack = (refresh) {
       didTriggerBack = true;
-      closeLoading();
+      loading.close();
       if (onBack != null) {
         onBack(refresh);
       } else if (context.mounted && Navigator.of(context).canPop()) {
@@ -390,25 +360,21 @@ class ActionScriptHandler {
 
     List<RuleItem> jsResult = [];
     try {
+      final initParams = {...extractPageParams(null, currentUrl), ...extractPageParams(item, null)};
       await engine.initSandbox(
-        currentUrl: currentUrl,
-        page: 1,
-        input: inputVal,
-        myIndex: myIndex,
-        initialHtml: currentHtml,
-        initialPageParams: {
-          ...extractPageParams(null, currentUrl),
-          ...extractPageParams(item, null),
-        },
-        initialItems: currentItems,
+        currentUrl: currentUrl, page: 1, input: inputVal, myIndex: myIndex,
+        initialHtml: currentHtml, initialPageParams: initParams, initialItems: currentItems,
       );
 
       jsResult = await engine.executeCode('js:$code', fromAction: true);
-
-      loadingWatchdog?.cancel();
-      closeLoading();
+      jsResult = await ActionLoadingOverlay.refreshIfExpiredSingleMedia(
+        jsResult: jsResult, rule: rule, code: code, currentUrl: currentUrl,
+        inputVal: inputVal, myIndex: myIndex, currentHtml: currentHtml,
+        pageParams: initParams, currentItems: currentItems,
+      );
 
       if (pendingSelectAction != null && context.mounted) {
+        loading.close();
         final payload = pendingSelectAction!.payload;
         if (payload is Map) {
           final selectTitle = payload['title']?.toString() ?? '请选择';
@@ -461,6 +427,7 @@ class ActionScriptHandler {
           if (targetTitle.startsWith('toast://') ||
               targetUrl.startsWith('toast://') ||
               targetTitle.startsWith('⚠️')) {
+            loading.close();
             final rawToast = targetTitle.startsWith('toast://')
                 ? targetTitle.replaceFirst('toast://', '')
                 : (targetUrl.startsWith('toast://') ? targetUrl.replaceFirst('toast://', '') : targetTitle);
@@ -512,9 +479,12 @@ class ActionScriptHandler {
             return;
           }
 
-          // 规则结果和原始点击使用相同的导航分流
+          // 规则结果和原始点击使用相同的导航分流（保持加载遮罩贯穿嗅探与起播切换，无缝衔接到播放器）
           if (targetUrl.isNotEmpty && targetUrl != 'hiker://empty') {
             final media = ActionMediaParser.parseMediaNavigation(targetUrl);
+            final srcExtra = (item.url != null && item.url!.isNotEmpty)
+                ? {...firstItem.extra, '__sourceActionUrl': item.url}
+                : firstItem.extra;
             final resultItem = media != null &&
                     (targetTitle.isEmpty ||
                         targetTitle == targetUrl ||
@@ -522,8 +492,9 @@ class ActionScriptHandler {
                 ? firstItem.copyWith(
                     title: item.title.isNotEmpty ? item.title : (targetTitle.isNotEmpty ? targetTitle : '播放'),
                     img: firstItem.img ?? item.img,
+                    extra: srcExtra,
                   )
-                : firstItem;
+                : firstItem.copyWith(extra: srcExtra);
             if (context.mounted) {
               await dispatchClick(
                 context: context,
@@ -531,13 +502,26 @@ class ActionScriptHandler {
                 rule: rule,
                 onVarChanged: onVarChanged,
                 onRefresh: onRefresh,
-                onPlayVideo: onPlayVideo,
+                onPlayVideo: (u, t) {
+                  loading.close();
+                  onPlayVideo(u, t);
+                },
                 onBack: onBack,
                 onUpdateItems: onUpdateItems,
                 onReplaceSingleItem: onReplaceSingleItem,
                 onUiAction: onUiAction,
-                onForwardSubpage: onForwardSubpage,
-                onForwardDetail: onForwardDetail,
+                onForwardSubpage: onForwardSubpage == null
+                    ? null
+                    : (it, path, url, {inlineRule}) {
+                        loading.close();
+                        return onForwardSubpage(it, path, url, inlineRule: inlineRule);
+                      },
+                onForwardDetail: onForwardDetail == null
+                    ? null
+                    : (it, url, {inlineRule}) {
+                        loading.close();
+                        return onForwardDetail(it, url, inlineRule: inlineRule);
+                      },
                 currentUrl: currentUrl,
                 currentHtml: currentHtml,
               );
@@ -575,6 +559,7 @@ class ActionScriptHandler {
           onUpdateItems(jsResult);
           return;
         } else if (context.mounted) {
+          loading.close();
           final targetTitle = item.title.isNotEmpty ? item.title : '页面内容';
           final subFuture = Navigator.of(context).push<bool>(
             MaterialPageRoute(
@@ -601,7 +586,7 @@ class ActionScriptHandler {
       if (didTriggerRefresh) {
         await HikerIsolateRunner.drainStorageWrites();
         await AppDatabase.instance.clearRuleCache('${rule.id}_');
-        if (context.mounted) onRefresh();
+        if (context.mounted) await Future.sync(onRefresh);
         return;
       }
       if (engine.collectedUiActions.isNotEmpty) {
@@ -610,9 +595,9 @@ class ActionScriptHandler {
 
       await Future.delayed(const Duration(milliseconds: 80));
       await HikerIsolateRunner.drainStorageWrites();
-      onRefresh();
+      if (context.mounted) await Future.sync(onRefresh);
     } catch (e, st) {
-      closeLoading();
+      loading.close();
       debugPrint('[ActionScriptHandler] 脚本执行异常: $e\n$st');
       if (context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -620,8 +605,7 @@ class ActionScriptHandler {
         );
       }
     } finally {
-      loadingWatchdog?.cancel();
-      closeLoading();
+      loading.close();
       engine.recycleOrDispose();
     }
   }

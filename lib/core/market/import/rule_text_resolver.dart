@@ -251,6 +251,13 @@ class RuleTextResolver {
       }
     }
 
+    if (current.toLowerCase().startsWith('rule://')) {
+      final inner = current.substring(7).trim();
+      if (inner.isNotEmpty && inner != current) {
+        return await resolveRulesFromText(inner, depth: depth + 1);
+      }
+    }
+
     if (current.startsWith('http://') || current.startsWith('https://')) {
       final urlMatch =
           RegExp(r'''(https?:\/\/[^\s"'<>]+)''').firstMatch(current);

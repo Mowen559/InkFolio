@@ -2,8 +2,10 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/foundation.dart';
+import '../toolkits/netdisk_account_store.dart';
 import 'hiker_web_proxy_service.dart';
 import 'local_download_live_handler.dart';
+import 'local_spider_proxy_handler.dart';
 import 'm3u8_cleaner_service.dart';
 
 /// 海阔视界脱机自治本地媒体流防盗链代理服务器
@@ -174,6 +176,7 @@ class LocalMediaProxyService {
   Future<void> _handleRequest(HttpRequest request) async {
     try {
       if (await LocalDownloadLiveHandler.tryHandle(request, _port)) return;
+      if (await LocalSpiderProxyHandler.tryHandle(request)) return;
       final path = request.uri.path;
       if (path.startsWith('/cached-m3u8/')) {
         final key = path.substring('/cached-m3u8/'.length).replaceAll('.m3u8', '');
@@ -208,8 +211,12 @@ class LocalMediaProxyService {
         return;
       }
 
-      // 提取待注入的自定义请求头，并叠加已注册的 WebProxyRule 请求头
+      // 提取待注入的自定义请求头，并叠加本机网盘账号及已注册的 WebProxyRule 请求头
       final Map<String, String> requestHeaders = {};
+      final cloudHeaders = NetdiskAccountStore.matchCloudStreamHeadersSync(targetUrl);
+      if (cloudHeaders.isNotEmpty) {
+        requestHeaders.addAll(cloudHeaders);
+      }
       final matchedProxyRule = HikerWebProxyService.instance.matchUrl(targetUrl);
       if (matchedProxyRule != null && matchedProxyRule.headers.isNotEmpty) {
         requestHeaders.addAll(matchedProxyRule.headers);
@@ -222,32 +229,35 @@ class LocalMediaProxyService {
         } catch (_) {}
       }
 
-      final client = HttpClient();
-      // 允许自签名或有证书异常的媒体源
-      client.badCertificateCallback = (cert, host, port) => true;
-
-      final remoteReq = await client.getUrl(Uri.parse(targetUrl));
-
-      // 1. 注入防盗链 Headers
-      requestHeaders.forEach((k, v) {
-        remoteReq.headers.set(k, v);
-      });
-
-      // 默认 User-Agent 补齐
-      if (!requestHeaders.keys.any((k) => k.toLowerCase() == 'user-agent')) {
-        remoteReq.headers.set(
-          HttpHeaders.userAgentHeader,
-          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
-        );
+      Future<HttpClientResponse> openUpstream({required bool direct}) async {
+        final client = HttpClient();
+        client.badCertificateCallback = (cert, host, port) => true;
+        client.connectionTimeout = const Duration(seconds: 8);
+        if (direct) client.findProxy = (_) => 'DIRECT';
+        final remoteReq = await client.getUrl(Uri.parse(targetUrl));
+        requestHeaders.forEach((k, v) => remoteReq.headers.set(k, v));
+        if (!requestHeaders.keys.any((k) => k.toLowerCase() == 'user-agent')) {
+          remoteReq.headers.set(
+            HttpHeaders.userAgentHeader,
+            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
+          );
+        }
+        final clientRange = request.headers.value(HttpHeaders.rangeHeader);
+        if (clientRange != null) remoteReq.headers.set(HttpHeaders.rangeHeader, clientRange);
+        return remoteReq.close();
       }
 
-      // 2. 透传客户端的 Range 头 (支持视频秒拖、切片拉取与断点续传)
-      final clientRange = request.headers.value(HttpHeaders.rangeHeader);
-      if (clientRange != null) {
-        remoteReq.headers.set(HttpHeaders.rangeHeader, clientRange);
+      late final HttpClientResponse remoteRes;
+      try {
+        remoteRes = await openUpstream(direct: true);
+      } catch (_) {
+        remoteRes = await openUpstream(direct: false);
       }
-
-      final remoteRes = await remoteReq.close();
+      if (remoteRes.statusCode >= 400) {
+        final cdnErr = remoteRes.headers.value('x-tengine-error') ?? '';
+        final detail = cdnErr.isNotEmpty ? ' ($cdnErr)' : '';
+        debugPrint('[LocalMediaProxy] 上游响应异常: ${remoteRes.statusCode}$detail | url=$targetUrl');
+      }
       final contentType = remoteRes.headers.contentType?.toString().toLowerCase() ?? '';
       final isM3u8 = targetUrl.toLowerCase().contains('.m3u8') ||
           contentType.contains('mpegurl') ||
@@ -274,13 +284,15 @@ class LocalMediaProxyService {
       }
 
       if (isM3u8 && remoteRes.statusCode == HttpStatus.ok) {
-        // M3U8 播放列表深度解析与重写
+        // M3U8 播放列表深度解析、自动中插广告清洗与重写
         final rawBody = await remoteRes.transform(utf8.decoder).join();
+        final cleanAds = request.uri.queryParameters['clean_ads'] != '0';
         final rewrittenM3u8 = _rewriteM3u8(
           m3u8Content: rawBody,
           baseUrl: targetUrl,
           proxyHost: request.headers.host ?? '127.0.0.1:$_port',
           headersJson: rawHeaders,
+          cleanAds: cleanAds,
         );
 
         request.response.statusCode = HttpStatus.ok;
@@ -317,15 +329,19 @@ class LocalMediaProxyService {
     }
   }
 
-  /// 动态重写 M3U8 内容中的所有分片与密钥 URI
+  /// 动态重写 M3U8 内容中的所有分片与密钥 URI（默认执行中插广告清洗与断层修复）
   String _rewriteM3u8({
     required String m3u8Content,
     required String baseUrl,
     required String proxyHost,
     String? headersJson,
+    bool cleanAds = true,
   }) {
+    final cleanedContent = (cleanAds && m3u8Content.contains('#EXTM3U') && !m3u8Content.contains('#EXT-X-STREAM-INF'))
+        ? M3u8CleanerService.instance.fixM3u8(baseUrl, m3u8Content)
+        : m3u8Content;
     final baseUri = Uri.parse(baseUrl);
-    final lines = m3u8Content.split('\n');
+    final lines = cleanedContent.split('\n');
     final sb = StringBuffer();
 
     for (int i = 0; i < lines.length; i++) {
@@ -335,7 +351,7 @@ class LocalMediaProxyService {
         continue;
       }
 
-      if (line.startsWith('#EXT-X-KEY')) {
+      if (line.startsWith('#EXT-X-KEY') || line.startsWith('#EXT-X-MAP')) {
         // 重写加密密钥 URI: #EXT-X-KEY:METHOD=AES-128,URI="key.php"
         final uriMatch = RegExp(r'URI="([^"]+)"').firstMatch(line);
         if (uriMatch != null) {

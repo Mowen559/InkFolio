@@ -1,10 +1,16 @@
 import 'dart:convert';
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
-import '../../domain/dsl/deep_page_models.dart';
+import '../engine/catvod/catvod_node_host_client.dart';
+import '../engine/python/hiker_python_runner.dart';
+import '../toolkits/dsl_source_projection_service.dart';
+import '../toolkits/dsl_toolkit_catalog_router.dart';
+import '../toolkits/dsl_toolkit_host_actions.dart';
+import '../toolkits/series_tracker_service.dart';
 import '../../domain/models/rule_item.dart';
 import '../../presentation/pages/detail_page.dart';
 import '../../presentation/pages/rules/rule_import_dialog.dart';
+import '../../presentation/pages/sync/appearance_settings_sheet.dart';
 import '../database/app_database.dart';
 import 'dsl_media_catalog_bridge.dart';
 
@@ -12,7 +18,12 @@ import 'dsl_media_catalog_bridge.dart';
 class DslHostBridge {
   static String prefStorageKey(String appId) => 'dsl_app_pref:$appId';
 
+  @visibleForTesting
+  static Future<Map<String, dynamic>> Function(String appId)? debugLoadAppPrefsOverride;
+
   static Future<Map<String, dynamic>> loadAppPrefs(String appId) async {
+    final override = debugLoadAppPrefsOverride;
+    if (override != null) return override(appId);
     try {
       final raw = await AppDatabase.instance.getVar(prefStorageKey(appId));
       if (raw == null || raw.trim().isEmpty) return <String, dynamic>{};
@@ -24,11 +35,16 @@ class DslHostBridge {
   }
 
   static Future<Map<String, dynamic>> saveAppPref(String appId, String key, dynamic value) async {
+    if (key.trim().isEmpty) return loadAppPrefs(appId);
+    return saveAppPrefs(appId, {key: value});
+  }
+
+  static Future<Map<String, dynamic>> saveAppPrefs(String appId, Map<String, dynamic> patch) async {
     final prefs = await loadAppPrefs(appId);
-    if (key.trim().isNotEmpty) {
-      prefs[key] = value;
-      await AppDatabase.instance.putVar(prefStorageKey(appId), jsonEncode(prefs));
+    for (final entry in patch.entries) {
+      if (entry.key.trim().isNotEmpty) prefs[entry.key] = entry.value;
     }
+    await AppDatabase.instance.putVar(prefStorageKey(appId), jsonEncode(prefs));
     return prefs;
   }
 
@@ -47,10 +63,17 @@ class DslHostBridge {
         return _loadFavorites();
       case 'history':
         return _loadHistory();
+      case 'tracking':
+        return (await SeriesTrackerService.loadTracked()).map((e) => e.toCardMap()).toList();
       case 'installedRules':
-        return _loadInstalledSources(appId);
+        return _loadInstalledSources(
+          appId,
+          activeSourceId: '${step['activeSourceId'] ?? ''}'.trim(),
+        );
       case 'mediaCatalog':
         return DslMediaCatalogBridge.queryCatalog(step, hostAppId: appId, dio: dio, cancelToken: cancelToken);
+      case 'toolkit':
+        return DslToolkitCatalogRouter.queryToolkit(step, dio, cancelToken: cancelToken);
       case 'probeUrl':
         return _probeSources(step['urls'], dio, cancelToken: cancelToken);
       default:
@@ -97,58 +120,14 @@ class DslHostBridge {
     }
   }
 
-  static Future<List<Map<String, dynamic>>> _loadInstalledSources(String appId) async {
-    final out = <Map<String, dynamic>>[];
-    final prefs = await loadAppPrefs(appId);
-    final customUrl = '${prefs['custom_vod_url'] ?? ''}'.trim();
-    final customName = '${prefs['custom_vod_name'] ?? '自定义 VOD 接口'}'.trim();
-    if (customUrl.isNotEmpty) {
-      out.add({
-        'id': 'custom-cms',
-        'title': customName.isNotEmpty ? customName : '自定义接口',
-        'badge': 'CMS',
-        'statusText': '当前接入',
-        'active': true,
-        'url': customUrl,
-        'metricLeft': 'JSON',
-        'metricRight': '直连',
-      });
-    }
-    try {
-      final rules = await AppDatabase.instance.getAllRules();
-      final activeId = await AppDatabase.instance.getActiveRuleId();
-      for (final r in rules) {
-        if (r.type == 'rule_interface' || r.type == 'sub_rule' || r.id == appId) continue;
-        if (r.isDeepApp && DeepAppPackage.isAppShellSourceJson(r.sourceJson)) continue;
-        final isActive = (r.id == activeId || out.isEmpty) && customUrl.isEmpty;
-        out.add({
-          'id': r.id,
-          'value': r.id,
-          'label': r.title,
-          'title': r.title,
-          'badge': r.isDeepApp ? '矩阵/DSL' : ((r.group ?? '').isNotEmpty ? r.group! : '海阔'),
-          'statusText': isActive ? '当前使用' : '已就绪',
-          'active': isActive,
-          'url': r.url,
-          'metricLeft': r.isDeepApp ? 'DSL' : '海阔小程序',
-          'metricRight': 'v${r.version}',
-        });
-      }
-    } catch (_) {}
-    if (out.isEmpty) {
-      out.add(const {
-        'id': 'whitebox-empty',
-        'title': '待接入白盒源',
-        'badge': '白盒',
-        'statusText': '点击右上角 + 接入源',
-        'active': false,
-        'url': '',
-        'metricLeft': '-',
-        'metricRight': '-',
-      });
-    }
-    return out;
-  }
+  static Future<List<Map<String, dynamic>>> _loadInstalledSources(
+    String appId, {
+    String activeSourceId = '',
+  }) =>
+      DslSourceProjectionService.loadProjectedSources(
+        appId,
+        activeSourceId: activeSourceId,
+      );
 
   static Future<List<Map<String, dynamic>>> _probeSources(
     dynamic rawSources,
@@ -159,6 +138,36 @@ class DslHostBridge {
     if (list.isEmpty) return const [];
     return Future.wait(list.map((src) async {
       final url = '${src['url'] ?? ''}'.trim();
+      final kind = '${src['kind'] ?? ''}'.trim().toLowerCase();
+      if (kind == 'tvbox_jar') {
+        return {...src, 'statusText': '仅 Android 支持 Jar'};
+      }
+      if (kind == 'tvbox_cat') {
+        final probed = await CatVodNodeHostClient.instance.probeSource('${src['id'] ?? 'cat'}', url, dio);
+        final ok = probed['ok'] == true;
+        final note = '${probed['note'] ?? (ok ? '可用' : '加载失败')}';
+        return {...src, 'statusText': ok ? '${probed['ms']}ms · $note' : note};
+      }
+      if (kind == 'tvbox_py' || url.toLowerCase().endsWith('.py')) {
+        final sw = Stopwatch()..start();
+        try {
+          final probed = await HikerPythonRunner.dispatch({
+            'action': 'probe',
+            'pyPath': url,
+            'extend': '${src['ext'] ?? ''}',
+          });
+          sw.stop();
+          if (probed is Map) {
+            final ok = probed['ok'] == true;
+            final note = '${probed['note'] ?? (ok ? '可用' : '执行失败')}';
+            final ms = probed['ms'] ?? sw.elapsedMilliseconds;
+            return {...src, 'statusText': ok ? '${ms}ms · $note' : note};
+          }
+        } catch (e) {
+          sw.stop();
+          return {...src, 'statusText': '探测异常: $e'};
+        }
+      }
       if (!url.startsWith('http://') && !url.startsWith('https://')) {
         return {...src, 'statusText': '未配置网络地址'};
       }
@@ -205,14 +214,16 @@ class DslHostBridge {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   if (message.isNotEmpty) Padding(padding: const EdgeInsets.only(bottom: 12), child: Text(message, style: const TextStyle(fontSize: 13.5))),
-                  for (final f in fields)
+                  for (var i = 0; i < fields.length; i++)
                     Padding(
                       padding: const EdgeInsets.only(bottom: 12),
                       child: TextField(
-                        controller: controllers['${f['field'] ?? ''}'],
+                        autofocus: i == 0,
+                        textInputAction: i + 1 < fields.length ? TextInputAction.next : TextInputAction.done,
+                        controller: controllers['${fields[i]['field'] ?? ''}'],
                         decoration: InputDecoration(
-                          labelText: '${f['label'] ?? f['field'] ?? ''}',
-                          hintText: '${f['placeholder'] ?? ''}',
+                          labelText: '${fields[i]['label'] ?? fields[i]['field'] ?? ''}',
+                          hintText: '${fields[i]['placeholder'] ?? ''}',
                           border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
                           isDense: true,
                         ),
@@ -225,6 +236,7 @@ class DslHostBridge {
           actions: [
             TextButton(onPressed: () => Navigator.of(ctx).pop(), child: const Text('取消')),
             FilledButton(
+              autofocus: fields.isEmpty,
               onPressed: () {
                 final values = <String, dynamic>{};
                 for (final entry in controllers.entries) {
@@ -244,18 +256,21 @@ class DslHostBridge {
     return result;
   }
 
-  static Future<void> handleOpenHost(
+  static Future<bool> handleOpenHost(
     BuildContext context,
     String target, {
     Map<String, dynamic>? params,
     VoidCallback? onOpenRuleDrawer,
   }) async {
-    if (!context.mounted) return;
+    if (!context.mounted) return false;
+    if (target.startsWith('toolkit')) {
+      return DslToolkitHostActions.handleTarget(context, target, params: params);
+    }
     switch (target) {
       case 'hikerDetail':
         final srcId = '${params?['sourceId'] ?? ''}'.trim();
         final detailUrl = '${params?['detailUrl'] ?? ''}'.trim();
-        if (srcId.isEmpty || detailUrl.isEmpty) return;
+        if (srcId.isEmpty || detailUrl.isEmpty) return false;
         final rules = await AppDatabase.instance.getAllRules();
         final matched = rules.where((r) => r.id == srcId || r.title == srcId).toList();
         if (matched.isNotEmpty && context.mounted) {
@@ -268,27 +283,31 @@ class DslHostBridge {
           await Navigator.of(context).push(
             MaterialPageRoute(builder: (_) => DetailPage(rule: rule, item: item, targetUrl: detailUrl.split(';').first)),
           );
+          return true;
         }
-        return;
+        return false;
       case 'ruleDrawer':
         onOpenRuleDrawer?.call();
-        return;
+        return true;
       case 'importDialog':
         RuleImportDialog.showImportDialog(context: context, onReloadRules: () async {});
-        return;
+        return true;
       case 'ruleManager':
         await Navigator.of(context).pushNamed('/rules_manager');
-        return;
+        return true;
       case 'search':
         await Navigator.of(context).pushNamed('/search');
-        return;
+        return true;
       case 'favorites':
         await Navigator.of(context).pushNamed('/favorites_history');
-        return;
+        return true;
       case 'sync':
-      case 'hostSettings':
         await Navigator.of(context).pushNamed('/sync');
-        return;
+        return true;
+      case 'hostSettings':
+        await AppearanceSettingsSheet.show(context);
+        return true;
     }
+    return false;
   }
 }

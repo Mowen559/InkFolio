@@ -1,51 +1,12 @@
+import 'dart:ui' show ImageFilter;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import '../../core/config/appearance_config_service.dart';
 import '../../core/device/device_profile.dart';
 import '../../core/window/window_service.dart';
 import '../components/tv_focusable_card.dart';
-
-/// 自由/编辑风主题域（尊重宿主深浅色与 `surfaceMode`，仅按显式需要切换暖灰白底或深色画布）
-class DslEditorialThemeScope extends StatelessWidget {
-  final String surfaceMode;
-  final bool enabled;
-  final Widget child;
-
-  const DslEditorialThemeScope({
-    super.key,
-    required this.surfaceMode,
-    required this.enabled,
-    required this.child,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    if (!enabled) return child;
-    final parent = Theme.of(context);
-    final wantsDark = surfaceMode == 'dark' || (surfaceMode == 'auto' && parent.brightness == Brightness.dark);
-    final bgColor = wantsDark ? const Color(0xFF141519) : const Color(0xFFF5F4F0);
-    final cardColor = wantsDark ? const Color(0xFF1D1F26) : Colors.white;
-    final onSurface = wantsDark ? const Color(0xFFF4F4F5) : const Color(0xFF18181B);
-    final hintColor = wantsDark ? const Color(0xFF9CA3AF) : const Color(0xFF71717A);
-
-    final themed = (wantsDark ? ThemeData.dark(useMaterial3: true) : ThemeData.light(useMaterial3: true)).copyWith(
-      scaffoldBackgroundColor: bgColor,
-      cardColor: cardColor,
-      dividerColor: wantsDark ? Colors.white.withOpacity(0.08) : Colors.black.withOpacity(0.06),
-      hintColor: hintColor,
-      colorScheme: (wantsDark ? const ColorScheme.dark() : const ColorScheme.light()).copyWith(
-        primary: const Color(0xFFE11D48),
-        surface: bgColor,
-        onSurface: onSurface,
-        surfaceContainerHighest: wantsDark ? const Color(0xFF262933) : const Color(0xFFECEAE4),
-      ),
-    );
-
-    return Theme(
-      data: themed,
-      child: ColoredBox(color: bgColor, child: child),
-    );
-  }
-}
+import 'dsl_floating_toolbar.dart';
+export 'dsl_editorial_theme_scope.dart';
 
 /// 自由可复用应用外壳容器（左侧分组导航 + 底部固定入口 + 右侧自由画布 + 移动端底栏降级 + TV 遥控器接力寻焦）
 class DslSidebarShell extends StatefulWidget {
@@ -80,6 +41,14 @@ class DslSidebarShell extends StatefulWidget {
 
 class _DslSidebarShellState extends State<DslSidebarShell> {
   final List<FocusNode> _navNodes = [];
+  final DslStageFocusController _stageFocusCtrl = DslStageFocusController();
+
+  void _focusSelectedNav() {
+    final items = _flatItems;
+    final idx = items.indexWhere((e) => '${e['value'] ?? ''}' == widget.activeValue);
+    final safeIdx = (idx >= 0 && idx < _navNodes.length) ? idx : 0;
+    if (_navNodes.isNotEmpty) _navNodes[safeIdx].requestFocus();
+  }
 
   List<Map<String, dynamic>> get _flatItems {
     final all = <Map<String, dynamic>>[];
@@ -130,15 +99,37 @@ class _DslSidebarShellState extends State<DslSidebarShell> {
         return Icons.smart_display_rounded;
       case 'favorite':
         return Icons.favorite_rounded;
+      case 'tracking':
+        return Icons.bookmark_added_rounded;
       case 'history':
         return Icons.watch_later_rounded;
       case 'source':
         return Icons.inbox_rounded;
       case 'settings':
         return Icons.settings_rounded;
+      case 'cloud':
+        return Icons.cloud_queue_rounded;
       default:
         return Icons.circle_outlined;
     }
+  }
+
+  void _focusStageFirstTarget() {
+    if (_stageFocusCtrl.focusToolbar != null) {
+      _stageFocusCtrl.focusToolbar!();
+      return;
+    }
+    if (_stageFocusCtrl.focusGrid != null) {
+      _stageFocusCtrl.focusGrid!();
+      return;
+    }
+    for (final desc in widget.stageFocusNode.descendants) {
+      if (desc != widget.stageFocusNode && desc.canRequestFocus && !desc.skipTraversal) {
+        desc.requestFocus();
+        return;
+      }
+    }
+    widget.stageFocusNode.requestFocus();
   }
 
   Widget _buildNavItem(BuildContext context, Map<String, dynamic> item, int flatIdx, {bool compact = false}) {
@@ -165,7 +156,7 @@ class _DslSidebarShellState extends State<DslSidebarShell> {
       onCustomKeyEvent: (node, event) {
         if (event is! KeyDownEvent || !node.hasPrimaryFocus) return KeyEventResult.ignored;
         if (event.logicalKey == LogicalKeyboardKey.arrowRight) {
-          widget.stageFocusNode.requestFocus();
+          _focusStageFirstTarget();
           return KeyEventResult.handled;
         }
         if (event.logicalKey == LogicalKeyboardKey.arrowUp && flatIdx > 0) {
@@ -219,62 +210,108 @@ class _DslSidebarShellState extends State<DslSidebarShell> {
     );
   }
 
+  Widget _glassChrome(
+    ThemeData theme, {
+    double? width,
+    double? height,
+    EdgeInsetsGeometry? padding,
+    AlignmentGeometry? alignment,
+    required Border border,
+    required Widget child,
+  }) {
+    final glass = AppearanceConfigService.instance.liquidGlassEnabled;
+    final box = Container(
+      width: width,
+      height: height,
+      padding: padding,
+      alignment: alignment,
+      decoration: BoxDecoration(color: glass ? theme.cardColor.withOpacity(0.72) : theme.cardColor, border: border),
+      child: child,
+    );
+    return glass ? ClipRect(child: BackdropFilter(filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16), child: box)) : box;
+  }
+
   @override
   Widget build(BuildContext context) {
+    return AnimatedBuilder(
+      animation: AppearanceConfigService.instance,
+      builder: (context, _) => _buildShell(context),
+    );
+  }
+
+  Widget _buildShell(BuildContext context) {
+    _stageFocusCtrl.focusSidebar = _focusSelectedNav;
     final theme = Theme.of(context);
     final isWide = MediaQuery.sizeOf(context).width >= 720 || DeviceProfile.isTv(context);
+    final topPad = isWide
+        ? ((DeviceProfile.isDesktop(context) && WindowService.isWindows && !DeviceProfile.isTv(context)) ? 38.0 : 22.0)
+        : 12.0;
     final items = _flatItems;
     var cursor = 0;
 
-    final stageBody = Stack(
-      children: [
-        Focus(
-          focusNode: widget.stageFocusNode,
-          skipTraversal: true,
-          child: SingleChildScrollView(
-            controller: widget.scrollController,
-            physics: const AlwaysScrollableScrollPhysics(),
-            padding: EdgeInsets.fromLTRB(isWide ? 28 : 14, isWide ? 22 : 12, isWide ? 28 : 14, 36),
-            child: widget.child,
+    final stageBody = DslStageFocusScope(
+      controller: _stageFocusCtrl,
+      child: Stack(
+        children: [
+          Focus(
+            focusNode: widget.stageFocusNode,
+            skipTraversal: true,
+            child: SingleChildScrollView(
+              controller: widget.scrollController,
+              physics: const AlwaysScrollableScrollPhysics(),
+              padding: EdgeInsets.fromLTRB(isWide ? 28 : 14, topPad, isWide ? 28 : 14, 36),
+              child: widget.child,
+            ),
           ),
-        ),
-        if (widget.loading)
-          Positioned(
-            top: 0,
-            left: 0,
-            right: 0,
-            child: LinearProgressIndicator(minHeight: 2, backgroundColor: Colors.transparent, color: theme.colorScheme.primary),
-          ),
-      ],
+          if (widget.loading)
+            Positioned(
+              top: 0,
+              left: 0,
+              right: 0,
+              child: LinearProgressIndicator(minHeight: 2, backgroundColor: Colors.transparent, color: theme.colorScheme.primary),
+            ),
+        ],
+      ),
     );
 
     if (!isWide) {
       return Column(
         children: [
-          Container(
+          _glassChrome(
+            theme,
             height: 46,
             padding: const EdgeInsets.symmetric(horizontal: 16),
-            decoration: BoxDecoration(
-              color: theme.cardColor,
-              border: Border(bottom: BorderSide(color: theme.dividerColor, width: 0.8)),
-            ),
+            border: Border(bottom: BorderSide(color: theme.dividerColor, width: 0.8)),
             alignment: Alignment.centerLeft,
             child: Text(widget.brandTitle, style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w900)),
           ),
           Expanded(child: stageBody),
-          Container(
+          _glassChrome(
+            theme,
             padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
-            decoration: BoxDecoration(
-              color: theme.cardColor,
-              border: Border(top: BorderSide(color: theme.dividerColor, width: 0.8)),
-            ),
+            border: Border(top: BorderSide(color: theme.dividerColor, width: 0.8)),
             child: SafeArea(
               top: false,
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.spaceAround,
-                children: [
-                  for (var i = 0; i < items.length && i < 6; i++) Expanded(child: _buildNavItem(context, items[i], i, compact: true)),
-                ],
+              child: LayoutBuilder(
+                builder: (context, constraints) {
+                  if (items.length <= 5) {
+                    return Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceAround,
+                      children: [
+                        for (var i = 0; i < items.length; i++) Expanded(child: _buildNavItem(context, items[i], i, compact: true)),
+                      ],
+                    );
+                  }
+                  final itemW = (constraints.maxWidth / items.length).clamp(56.0, 88.0);
+                  return SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: Row(
+                      children: [
+                        for (var i = 0; i < items.length; i++) SizedBox(width: itemW, child: _buildNavItem(context, items[i], i, compact: true)),
+                      ],
+                    ),
+                  );
+                },
               ),
             ),
           ),
@@ -285,12 +322,10 @@ class _DslSidebarShellState extends State<DslSidebarShell> {
     return Row(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Container(
+        _glassChrome(
+          theme,
           width: widget.sidebarWidth,
-          decoration: BoxDecoration(
-            color: theme.cardColor,
-            border: Border(right: BorderSide(color: theme.dividerColor, width: 0.8)),
-          ),
+          border: Border(right: BorderSide(color: theme.dividerColor, width: 0.8)),
           padding: const EdgeInsets.fromLTRB(12, 20, 12, 14),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -378,18 +413,21 @@ class DslShellWindowBar extends StatelessWidget {
           if (onOpenRuleDrawer != null)
             Tooltip(
               message: '切换墨海其他小程序',
-              child: InkWell(
-                borderRadius: BorderRadius.circular(999),
-                onTap: onOpenRuleDrawer,
-                child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                  margin: const EdgeInsets.only(right: 4),
-                  decoration: BoxDecoration(
-                    color: theme.cardColor.withOpacity(0.72),
-                    borderRadius: BorderRadius.circular(999),
-                    border: Border.all(color: theme.dividerColor, width: 0.8),
+              child: Padding(
+                padding: const EdgeInsets.only(right: 4),
+                child: TvFocusable(
+                  scaleMultiplier: 1.05,
+                  borderRadius: BorderRadius.circular(999),
+                  onTap: onOpenRuleDrawer,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                    decoration: BoxDecoration(
+                      color: theme.cardColor.withOpacity(0.72),
+                      borderRadius: BorderRadius.circular(999),
+                      border: Border.all(color: theme.dividerColor, width: 0.8),
+                    ),
+                    child: Icon(Icons.apps_rounded, size: 15, color: theme.colorScheme.onSurface.withOpacity(0.72)),
                   ),
-                  child: Icon(Icons.apps_rounded, size: 15, color: theme.colorScheme.onSurface.withOpacity(0.72)),
                 ),
               ),
             ),

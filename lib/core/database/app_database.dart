@@ -13,6 +13,7 @@ import 'delta_sync_dao.dart';
 import 'download_and_search_dao.dart';
 import 'favorite_history_dao.dart';
 import 'rule_dao.dart';
+import 'sync_tombstone_helper.dart';
 import 'variable_dao.dart';
 
 /// 移动端本地核心 SQLite 数据库门面 (支持规则、隔离变量、历史记录、收藏夹、离线下载与多端增量同步)
@@ -21,20 +22,33 @@ class AppDatabase {
   static Database? _database;
   static bool _ffiInitialized = false;
 
+  /// 数据库实例是否已完成打开（避免无状态单测误触发 SQLite 初始化）
+  static bool get isInitialized => _database != null;
+
   /// 全局数据库操作互斥锁 (解决 Windows FFI 环境下并发访问产生 SQLITE_MISUSE (21))
   final Lock _dbLock = Lock(reentrant: true);
 
   /// 供外部共享调用安全的数据库同步门禁
   Future<T> withLock<T>(Future<T> Function() action) => _dbLock.synchronized(action);
 
-  /// 用户历史/收藏变更回调（用于登录且已配置 WebDAV 时异步防抖推送）
+  /// 用户历史/收藏变更回调（用于配置了 WebDAV 时异步防抖推送）
   void Function()? onUserDataChanged;
+  int _lockDepth = 0;
+  bool _pendingUserDataChanged = false;
+
+  void _emitUserDataChanged() {
+    if (_lockDepth > 0) {
+      _pendingUserDataChanged = true;
+      return;
+    }
+    onUserDataChanged?.call();
+  }
 
   Completer<Database>? _openCompleter;
 
   late final VariableDao _variableDao = VariableDao(
     () => database,
-    onUserDataChanged: () => onUserDataChanged?.call(),
+    onUserDataChanged: _emitUserDataChanged,
   );
 
   late final CacheAndSourceDao _cacheAndSourceDao = CacheAndSourceDao(
@@ -42,7 +56,7 @@ class AppDatabase {
     isMisuseException: isMisuseException,
     getDeviceId: getDeviceId,
     recordTombstone: recordTombstone,
-    onUserDataChanged: () => onUserDataChanged?.call(),
+    onUserDataChanged: _emitUserDataChanged,
   );
 
   late final DownloadAndSearchDao _downloadAndSearchDao = DownloadAndSearchDao(() => database);
@@ -60,12 +74,12 @@ class AppDatabase {
     getVar: getVar,
     getDeviceId: getDeviceId,
     clearRuleCache: clearRuleCache,
-    onUserDataChanged: () => onUserDataChanged?.call(),
+    onUserDataChanged: _emitUserDataChanged,
   );
 
   late final FavoriteHistoryDao _favoriteHistoryDao = FavoriteHistoryDao(
     () => database,
-    onUserDataChanged: () => onUserDataChanged?.call(),
+    onUserDataChanged: _emitUserDataChanged,
     putVar: putVar,
     getVar: getVar,
     getDeviceId: getDeviceId,
@@ -76,6 +90,8 @@ class AppDatabase {
   /// 供单元测试注入隔离的内存数据库或 Mock
   void setDatabaseForTesting(Database? db) {
     _database = db;
+    _pendingUserDataChanged = false;
+    DatabaseSchemaMigrator.cachedRuleColumns = null;
     RuleDao.clearMemoryRuleCache();
   }
 
@@ -105,22 +121,32 @@ class AppDatabase {
     }
   }
 
-  /// 统一的高阶自愈数据库执行器：全局互斥锁 + SQLITE_MISUSE (21) 自动重连重试
+  /// 统一的高阶自愈数据库执行器：全局互斥锁 + SQLITE_MISUSE (21) 自动重连重试（锁外派发变更通知，避免同步器继承锁 Zone）
   Future<T> runWithDb<T>(Future<T> Function(Database db) action) async {
-    return _dbLock.synchronized(() async {
+    final result = await _dbLock.synchronized(() async {
+      _lockDepth++;
       try {
-        final db = await database;
-        return await action(db);
-      } catch (e) {
-        if (isMisuseException(e)) {
-          debugPrint('[AppDatabase] 检测到底层 SQLite 原生句柄失效 (SQLITE_MISUSE 21)，正在自愈重连并自动重试...');
-          await invalidateAndResetDatabase();
-          final freshDb = await database;
-          return await action(freshDb);
+        try {
+          final db = await database;
+          return await action(db);
+        } catch (e) {
+          if (isMisuseException(e)) {
+            debugPrint('[AppDatabase] 检测到底层 SQLite 原生句柄失效 (SQLITE_MISUSE 21)，正在自愈重连并自动重试...');
+            await invalidateAndResetDatabase();
+            final freshDb = await database;
+            return await action(freshDb);
+          }
+          rethrow;
         }
-        rethrow;
+      } finally {
+        _lockDepth--;
       }
     });
+    if (_lockDepth == 0 && _pendingUserDataChanged) {
+      _pendingUserDataChanged = false;
+      onUserDataChanged?.call();
+    }
+    return result;
   }
 
   static bool isMisuseException(dynamic e) {
@@ -207,6 +233,8 @@ class AppDatabase {
   Future<Map<String, String>> getAllVars() => runWithDb((_) => _variableDao.getAllVars());
   Future<void> clearVar(String key) => runWithDb((_) => _variableDao.clearVar(key));
   Future<void> clearVarsByPrefix(String prefix) => runWithDb((_) => _variableDao.clearVarsByPrefix(prefix));
+  Future<int> clearRulePlayCachesForUrl(String ruleTitle, Iterable<String> failedUrls) =>
+      runWithDb((_) => _variableDao.clearRulePlayCachesForUrl(ruleTitle, failedUrls));
 
   // --- 3. 播放足迹与收藏夹 (委托 FavoriteHistoryDao) ---
   Future<void> recordHistory({
@@ -322,6 +350,13 @@ class AppDatabase {
       );
   Future<DeltaChangeSet> exportDelta({required int sinceTimestamp}) =>
       runWithDb((_) => _deltaSyncDao.exportDelta(sinceTimestamp: sinceTimestamp));
+  Future<List<Map<String, dynamic>>> exportAllTombstones() =>
+      runWithDb((db) => SyncTombstoneHelper.exportAllTombstones(db));
+  Future<int> applySnapshotTombstones(List<dynamic> tombstones) => runWithDb((db) async {
+        final count = await db.transaction((txn) => SyncTombstoneHelper.applySnapshotTombstones(txn, tombstones));
+        if (count > 0) RuleDao.clearMemoryRuleCache();
+        return count;
+      });
   Future<int> applyDelta(DeltaChangeSet delta) async {
     final count = await runWithDb((_) => _deltaSyncDao.applyDelta(delta));
     if (count > 0) RuleDao.clearMemoryRuleCache();

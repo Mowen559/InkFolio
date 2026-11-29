@@ -94,13 +94,11 @@ extension _DslFreeformBuilderPart on _DeepPageRendererState {
         final maxItems = int.tryParse('${props['maxItems'] ?? 0}') ?? 0;
         final recs = maxItems > 0 && fullRecs.length > maxItems ? fullRecs.take(maxItems).toList() : fullRecs;
         final colsMap = props['columns'] is Map ? props['columns'] as Map : const {};
-        final w = MediaQuery.sizeOf(context).width;
-        final cols = (w >= 1100
-                ? (int.tryParse('${colsMap['tv'] ?? colsMap['desktop'] ?? 6}') ?? 6)
-                : w >= 720
-                    ? (int.tryParse('${colsMap['desktop'] ?? 4}') ?? 4)
-                    : (int.tryParse('${colsMap['mobile'] ?? 3}') ?? 3))
-            .clamp(1, 8);
+        final cols = DeviceProfile.resolveGridColumns(
+          context,
+          colsMap,
+          availableWidth: MediaQuery.sizeOf(context).width,
+        );
         final gap = double.tryParse('${props['gap'] ?? 14}') ?? 14;
         final isSourceGrid = node.itemTemplate?.type == 'SourceCard';
         final aspect = isSourceGrid ? (cols == 1 ? 2.6 : 1.72) : 0.64;

@@ -1,0 +1,250 @@
+import 'dart:convert';
+import 'package:crypto/crypto.dart';
+import 'package:path/path.dart' as p;
+import 'toolkit_models.dart';
+
+/// TVBox 配置文件与 M3U / TXT 直播列表纯白盒解析器
+class TvBoxLiveParser {
+  TvBoxLiveParser._();
+
+  static String stableId(String prefix, String seed) {
+    final digest = md5.convert(utf8.encode(seed)).toString().substring(0, 12);
+    return '${prefix}_$digest';
+  }
+
+  /// 剥离 TVBox JSON 中常见的单行/块注释（安全跳过字符串字面量，防止误删 `https://`）
+  static String stripJsonComments(String raw) {
+    final out = StringBuffer();
+    var inStr = false;
+    var escaped = false;
+    var inLineComment = false;
+    var inBlockComment = false;
+
+    for (var i = 0; i < raw.length; i++) {
+      final ch = raw[i];
+      final next = i + 1 < raw.length ? raw[i + 1] : '';
+      if (inLineComment) {
+        if (ch == '\n' || ch == '\r') {
+          inLineComment = false;
+          out.write(ch);
+        }
+        continue;
+      }
+      if (inBlockComment) {
+        if (ch == '*' && next == '/') {
+          inBlockComment = false;
+          i++;
+        }
+        continue;
+      }
+      if (inStr) {
+        out.write(ch);
+        if (escaped) {
+          escaped = false;
+        } else if (ch == r'\') {
+          escaped = true;
+        } else if (ch == '"') {
+          inStr = false;
+        }
+        continue;
+      }
+      if (ch == '"') {
+        inStr = true;
+        out.write(ch);
+        continue;
+      }
+      if (ch == '/' && next == '/') {
+        inLineComment = true;
+        i++;
+        continue;
+      }
+      if (ch == '/' && next == '*') {
+        inBlockComment = true;
+        i++;
+        continue;
+      }
+      if (ch == '#' && (i == 0 || raw[i - 1] == '\n' || raw[i - 1] == '\r')) {
+        inLineComment = true;
+        continue;
+      }
+      out.write(ch);
+    }
+    return out.toString();
+  }
+
+  static bool looksLikeTvBoxConfig(dynamic decoded) =>
+      decoded is Map && (decoded['sites'] is List || decoded['lives'] is List);
+
+  /// 解析 TVBox JSON 配置（支持相对路径 `./xxx.py` 绑定本地解包脚本）
+  static List<ToolkitResourceEntry> parseTvBoxConfigText(
+    String rawText, {
+    String sourceLabel = 'TVBox配置',
+    Map<String, String> localPyFilesByName = const {},
+    String? baseDir,
+  }) {
+    final cleaned = stripJsonComments(rawText.replaceFirst('\uFEFF', '').trim());
+    final decoded = jsonDecode(cleaned);
+    if (decoded is! Map) return const [];
+    final out = <ToolkitResourceEntry>[];
+
+    final sites = decoded['sites'];
+    if (sites is List) {
+      for (final rawSite in sites) {
+        if (rawSite is! Map) continue;
+        final key = '${rawSite['key'] ?? ''}'.trim();
+        final name = '${rawSite['name'] ?? key}'.trim();
+        final api = '${rawSite['api'] ?? ''}'.trim();
+        final typeInt = int.tryParse('${rawSite['type'] ?? 0}') ?? 0;
+        if (name.isEmpty || api.isEmpty) continue;
+
+        final extRaw = rawSite['ext'];
+        final extStr = extRaw is String ? extRaw : (extRaw != null ? jsonEncode(extRaw) : '');
+
+        if (api.toLowerCase().endsWith('.py') ||
+            api.toLowerCase().contains('.py?') ||
+            typeInt == 3 && localPyFilesByName.containsKey(p.basename(api))) {
+          final pyName = p.basename(api.split('?').first);
+          final resolvedPath = localPyFilesByName[pyName] ??
+              (baseDir != null && !api.startsWith('http')
+                  ? p.normalize(p.join(baseDir, api.replaceFirst(RegExp(r'^\.?[\\/]+'), '')))
+                  : api);
+          out.add(ToolkitResourceEntry(
+            id: stableId('tvbox_py', '$sourceLabel|$key|$name|$resolvedPath'),
+            kind: 'tvbox_py',
+            title: name,
+            baseUrl: resolvedPath,
+            ext: extStr,
+            group: sourceLabel,
+          ));
+        } else if ((typeInt == 0 || typeInt == 1) &&
+            (api.startsWith('http://') || api.startsWith('https://'))) {
+          out.add(ToolkitResourceEntry(
+            id: stableId('tvbox_cms', '$key|$name|$api'),
+            kind: 'tvbox_cms',
+            title: name,
+            baseUrl: api,
+            ext: extStr,
+            group: sourceLabel,
+          ));
+        } else if (typeInt == 3 || api.startsWith('csp_')) {
+          out.add(ToolkitResourceEntry(
+            id: stableId('tvbox_jar', '$key|$name|$api'),
+            kind: 'tvbox_jar',
+            title: name,
+            baseUrl: api,
+            ext: extStr,
+            group: sourceLabel,
+          ));
+        }
+      }
+    }
+
+    final lives = decoded['lives'];
+    if (lives is List) {
+      for (final rawLive in lives) {
+        if (rawLive is! Map) continue;
+        final liveName = '${rawLive['name'] ?? 'TVBox直播'}'.trim();
+        final liveUrl = '${rawLive['url'] ?? ''}'.trim();
+        final channels = <Map<String, dynamic>>[];
+        if (rawLive['channels'] is List) {
+          for (final g in (rawLive['channels'] as List).whereType<Map>()) {
+            final grp = '${g['name'] ?? '默认分组'}';
+            final urls = g['urls'] is List ? g['urls'] as List : const [];
+            for (final u in urls) {
+              final line = '$u';
+              final idx = line.indexOf(',');
+              if (idx > 0) {
+                channels.add({
+                  'group': grp,
+                  'title': line.substring(0, idx).trim(),
+                  'url': line.substring(idx + 1).trim(),
+                });
+              }
+            }
+          }
+        }
+        if (liveUrl.isNotEmpty || channels.isNotEmpty) {
+          out.add(ToolkitResourceEntry(
+            id: stableId('live', '$liveName|$liveUrl'),
+            kind: 'live_playlist',
+            title: liveName,
+            baseUrl: liveUrl,
+            group: sourceLabel,
+            cachedChannels: channels,
+          ));
+        }
+      }
+    }
+    return out;
+  }
+
+  /// 解析标准 M3U 或 TXT (`频道,URL` / `#genre#`) 直播列表文本
+  static List<Map<String, dynamic>> parseLivePlaylistText(String rawText) {
+    final text = rawText.replaceFirst('\uFEFF', '').trim();
+    if (text.isEmpty) return const [];
+    final lines = text.split(RegExp(r'\r?\n')).map((l) => l.trim()).where((l) => l.isNotEmpty).toList();
+    if (lines.any((l) => l.toUpperCase().startsWith('#EXTINF'))) {
+      return _parseM3uLines(lines);
+    }
+    return _parseTxtLines(lines);
+  }
+
+  static List<Map<String, dynamic>> _parseM3uLines(List<String> lines) {
+    final out = <Map<String, dynamic>>[];
+    String pendingTitle = '';
+    String pendingGroup = '全部频道';
+    String pendingLogo = '';
+
+    for (final line in lines) {
+      if (line.startsWith('#EXTINF')) {
+        final logoMatch = RegExp(r'tvg-logo="([^"]*)"', caseSensitive: false).firstMatch(line);
+        final grpMatch = RegExp(r'group-title="([^"]*)"', caseSensitive: false).firstMatch(line);
+        pendingLogo = logoMatch?.group(1)?.trim() ?? '';
+        pendingGroup = grpMatch?.group(1)?.trim() ?? '全部频道';
+        if (pendingGroup.isEmpty) pendingGroup = '全部频道';
+        final commaIdx = line.lastIndexOf(',');
+        pendingTitle = commaIdx >= 0 ? line.substring(commaIdx + 1).trim() : '';
+        continue;
+      }
+      if (line.startsWith('#')) continue;
+      if (line.contains('://')) {
+        out.add({
+          'title': pendingTitle.isNotEmpty ? pendingTitle : line.split('/').last,
+          'group': pendingGroup,
+          'cover': pendingLogo,
+          'url': line,
+        });
+        pendingTitle = '';
+        pendingLogo = '';
+      }
+    }
+    return out;
+  }
+
+  static List<Map<String, dynamic>> _parseTxtLines(List<String> lines) {
+    final out = <Map<String, dynamic>>[];
+    String currentGroup = '全部频道';
+    for (final line in lines) {
+      if (line.startsWith('#')) continue;
+      if (line.endsWith(',#genre#') || line.contains(',#genre#')) {
+        currentGroup = line.split(',#genre#').first.trim();
+        if (currentGroup.isEmpty) currentGroup = '全部频道';
+        continue;
+      }
+      final sep = line.indexOf(',');
+      if (sep <= 0) continue;
+      final name = line.substring(0, sep).trim();
+      final rawUrl = line.substring(sep + 1).trim();
+      if (name.isEmpty || !rawUrl.contains('://')) continue;
+      final firstUrl = rawUrl.split('#').first.trim();
+      out.add({
+        'title': name,
+        'group': currentGroup,
+        'cover': '',
+        'url': firstUrl,
+        'altUrls': rawUrl.split('#').map((s) => s.trim()).where((s) => s.isNotEmpty).toList(),
+      });
+    }
+    return out;
+  }
+}

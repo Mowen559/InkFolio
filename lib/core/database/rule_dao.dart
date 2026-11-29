@@ -5,6 +5,7 @@ import 'package:sqflite/sqflite.dart';
 import '../../domain/models/rule.dart';
 import '../engine/builtin_meta_templates.dart';
 import 'database_schema_migrator.dart';
+import 'sync_tombstone_helper.dart';
 
 /// 视界小程序规则数据访问对象 (RuleDao)
 /// 负责规则增删改查、内存缓存、元模板自动注册、墓碑同步与分组管理
@@ -140,8 +141,8 @@ class RuleDao {
     }
     final clearRuleCache = _clearRuleCache;
     if (clearRuleCache != null) {
-      unawaited(clearRuleCache(rule.id));
-      unawaited(clearRuleCache(rule.title));
+      await clearRuleCache(rule.id);
+      await clearRuleCache(rule.title);
     }
     final db = await _getDb();
     if (DatabaseSchemaMigrator.cachedRuleColumns == null ||
@@ -150,7 +151,10 @@ class RuleDao {
     }
 
     final map = rule.toMap();
-    map['create_time'] = DateTime.now().millisecondsSinceEpoch;
+    final now = DateTime.now().millisecondsSinceEpoch;
+    map['create_time'] = now;
+    map['updated_at'] = now;
+    map['is_deleted'] = 0;
 
     final colNames = DatabaseSchemaMigrator.cachedRuleColumns ??
         (await db.rawQuery('PRAGMA table_info(hk_rules)'))
@@ -175,7 +179,10 @@ class RuleDao {
     }
 
     try {
-      return await db.insert('hk_rules', cleanMap, conflictAlgorithm: ConflictAlgorithm.replace);
+      final res = await db.insert('hk_rules', cleanMap, conflictAlgorithm: ConflictAlgorithm.replace);
+      await SyncTombstoneHelper.clearTombstonesForRule(db, rule.id, rule.title);
+      _onUserDataChanged?.call();
+      return res;
     } catch (e) {
       final match = RegExp(r'table hk_rules has no column named (\w+)').firstMatch(e.toString());
       if (match != null) {
@@ -184,7 +191,10 @@ class RuleDao {
           await db.execute('ALTER TABLE hk_rules ADD COLUMN "$missingCol" TEXT');
           DatabaseSchemaMigrator.cachedRuleColumns?.add(missingCol);
           cleanMap[missingCol] = map[missingCol];
-          return await db.insert('hk_rules', cleanMap, conflictAlgorithm: ConflictAlgorithm.replace);
+          final res = await db.insert('hk_rules', cleanMap, conflictAlgorithm: ConflictAlgorithm.replace);
+          await SyncTombstoneHelper.clearTombstonesForRule(db, rule.id, rule.title);
+          _onUserDataChanged?.call();
+          return res;
         } catch (_) {}
       }
       rethrow;
@@ -222,8 +232,8 @@ class RuleDao {
       await _insertRuleTombstone(db, actualId, title, devId);
       final clearRuleCache = _clearRuleCache;
       if (clearRuleCache != null) {
-        unawaited(clearRuleCache(actualId));
-        if (title.isNotEmpty) unawaited(clearRuleCache(title));
+        await clearRuleCache(actualId);
+        if (title.isNotEmpty) await clearRuleCache(title);
       }
       _onUserDataChanged?.call();
     }
@@ -332,7 +342,7 @@ class RuleDao {
     }
     final count = await db.update(
       'hk_rules',
-      {'rule_group': cleanGroup},
+      {'rule_group': cleanGroup, 'updated_at': DateTime.now().millisecondsSinceEpoch},
       where: 'id = ?',
       whereArgs: [ruleId],
     );
@@ -343,6 +353,7 @@ class RuleDao {
           break;
         }
       }
+      _onUserDataChanged?.call();
     }
     return count;
   }

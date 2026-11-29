@@ -27,6 +27,7 @@ import '../../core/player/multi_line_racing_engine.dart';
 import '../../core/player/pip_restore_guard.dart';
 import '../../core/player/player_av_track_controller.dart';
 import '../../core/player/player_config.dart';
+import '../../core/player/player_eof_and_progress_guard.dart';
 import '../../core/player/player_recovery_coordinator.dart';
 import '../../core/player/player_interaction_math.dart';
 import '../../core/player/player_playback_clock.dart';
@@ -52,6 +53,7 @@ import 'player/inline_player_bridge.dart';
 import 'player/player_av_tracks_sheet.dart';
 import 'player/player_bottom_controls_layout.dart';
 import 'player/player_episode_drawer.dart';
+import 'player/player_picture_sheet.dart';
 import 'player/player_session_handoff.dart';
 import 'player/player_settings_sheets.dart';
 import 'player/player_skip_settings_section.dart';
@@ -203,6 +205,7 @@ class _PlayerPageState extends State<PlayerPage> {
   Completer<void>? _episodeRequest;
   bool _resolvingSource = false, _recoveringPlayback = false, _manualQualityLocked = false, _preloadedNextForCurrent = false;
   final EpisodeRecoveryTracker _recoveryTracker = EpisodeRecoveryTracker();
+  final PlayerEofAndProgressGuard _progressGuard = PlayerEofAndProgressGuard();
   final PlayerStallWatchdog _stallWatchdog = PlayerStallWatchdog();
   Timer? _stallCheckTimer;
 

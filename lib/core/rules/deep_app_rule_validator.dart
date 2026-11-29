@@ -1,0 +1,396 @@
+import 'dart:convert';
+import '../../domain/dsl/deep_page_models.dart';
+import 'deep_app_dev_guide.dart';
+import 'hiker_rule_validator.dart';
+
+/// 墨海原生 DeepPage DSL v1 静态结构与跨端安全性校验器
+///
+/// 对标 packages/deep-page-dsl/src/validator.js，覆盖协议版本、app 元信息、
+/// 管道算子、${...} 表达式作用域根、页面引用、复合组件循环依赖及移动端降级提醒。
+class DeepAppRuleValidator {
+  DeepAppRuleValidator._();
+
+  static final RegExp _appIdRegex = RegExp(r'^[a-z0-9][a-z0-9._-]{1,63}$');
+  static final RegExp _exprTokenRegex = RegExp(r'\$\{([^}]*)\}');
+  static final RegExp _validPathRegex = RegExp(r'^[a-zA-Z_][a-zA-Z0-9_]*(?:\.[a-zA-Z0-9_]+|\[\d+\])*$');
+
+  static HikerRuleValidationResult validateRawJson(String rawJson) {
+    try {
+      final decoded = jsonDecode(rawJson);
+      if (decoded is! Map) {
+        return const HikerRuleValidationResult(
+          valid: false,
+          errors: [HikerValidationIssue(field: r'$', severity: 'error', message: 'DeepApp 规则必须为 JSON 对象')],
+          warnings: [],
+        );
+      }
+      return validatePackageMap(Map<String, dynamic>.from(decoded));
+    } catch (e) {
+      return HikerRuleValidationResult(
+        valid: false,
+        errors: [HikerValidationIssue(field: r'$', severity: 'error', message: 'JSON 解析失败: $e')],
+        warnings: const [],
+      );
+    }
+  }
+
+  static HikerRuleValidationResult validatePackageMap(Map<String, dynamic> input) {
+    final errors = <HikerValidationIssue>[];
+    final warnings = <HikerValidationIssue>[];
+
+    if (input['kind'] != 'DeepApp') {
+      errors.add(const HikerValidationIssue(
+        field: 'kind',
+        severity: 'error',
+        message: '顶层 kind 必须为 "DeepApp"',
+      ));
+    }
+    if (input['schemaVersion'] != '1.0') {
+      errors.add(const HikerValidationIssue(
+        field: 'schemaVersion',
+        severity: 'error',
+        message: 'schemaVersion 必须为 "1.0"',
+      ));
+    }
+
+    _validateAppMeta(input['app'], errors);
+
+    final extendsData = input['extendsData'];
+    if (extendsData != null) {
+      if (extendsData is! Map) {
+        errors.add(const HikerValidationIssue(
+          field: 'extendsData',
+          severity: 'error',
+          message: 'extendsData 必须为对象',
+        ));
+      } else {
+        final tpl = extendsData['template']?.toString() ?? '';
+        if (!DeepAppDevGuide.dataConnectorTemplates.contains(tpl)) {
+          errors.add(HikerValidationIssue(
+            field: 'extendsData.template',
+            severity: 'error',
+            message: '未知的数据连接器模板 "$tpl"',
+          ));
+        }
+      }
+    }
+
+    final rawPages = input['pages'];
+    if (rawPages is! Map || rawPages.isEmpty) {
+      errors.add(const HikerValidationIssue(
+        field: 'pages',
+        severity: 'error',
+        message: 'pages 必须包含至少一个页面定义',
+      ));
+    }
+
+    final expanded = DeepAppPackage.fromJson(input);
+    final rawComps = input['components'] is Map
+        ? Map<String, dynamic>.from(input['components'] as Map)
+        : const <String, dynamic>{};
+    _detectComponentCycles(rawComps, errors);
+
+    for (final entry in expanded.pipelines.entries) {
+      final pName = entry.key;
+      final steps = entry.value;
+      if (steps.isEmpty) {
+        errors.add(HikerValidationIssue(
+          field: 'pipelines.$pName',
+          severity: 'error',
+          message: '数据管道 "$pName" 的 steps 不能为空',
+        ));
+        continue;
+      }
+      for (var i = 0; i < steps.length; i++) {
+        final step = steps[i];
+        final sPath = 'pipelines.$pName.steps[$i]';
+        final op = step['op']?.toString() ?? '';
+        if (!DeepAppDevGuide.pipelineOperators.contains(op)) {
+          errors.add(HikerValidationIssue(
+            field: sPath,
+            severity: 'error',
+            message: '未知的管道算子 "$op"',
+          ));
+          continue;
+        }
+        _checkExpressions(step, sPath, errors);
+        if (op == 'federate' && (step['sources'] is! List || (step['sources'] as List).isEmpty)) {
+          errors.add(HikerValidationIssue(
+            field: '$sPath.sources',
+            severity: 'error',
+            message: 'federate 算子缺少非空 sources 列表',
+          ));
+        }
+      }
+    }
+
+    if (rawPages is Map) {
+      final pageKeys = rawPages.keys.map((e) => e.toString()).toSet();
+      if (!pageKeys.contains(expanded.entryPage)) {
+        errors.add(HikerValidationIssue(
+          field: 'app.entryPage',
+          severity: 'error',
+          message: '入口页 entryPage="${expanded.entryPage}" 未在 pages 中注册',
+        ));
+      }
+      for (final entry in rawPages.entries) {
+        final pKey = entry.key.toString();
+        final pVal = entry.value;
+        if (pVal is! Map) continue;
+        final pMap = Map<String, dynamic>.from(pVal);
+        final targets = pMap['targets'] is List
+            ? (pMap['targets'] as List).map((e) => e.toString()).toList()
+            : const ['desktop', 'mobile'];
+        final supportsMobile = targets.contains('mobile');
+        final root = pMap['root'];
+        if (root is Map) {
+          _validateNode(
+            Map<String, dynamic>.from(root),
+            'pages.$pKey.root',
+            pageKeys: pageKeys,
+            components: rawComps,
+            supportsMobile: supportsMobile,
+            errors: errors,
+            warnings: warnings,
+          );
+        } else {
+          errors.add(HikerValidationIssue(
+            field: 'pages.$pKey.root',
+            severity: 'error',
+            message: '页面 "$pKey" 缺少 root 根节点对象',
+          ));
+        }
+      }
+    }
+
+    return HikerRuleValidationResult(
+      valid: errors.isEmpty,
+      errors: errors,
+      warnings: warnings,
+    );
+  }
+
+  static void _validateAppMeta(dynamic app, List<HikerValidationIssue> errors) {
+    if (app is! Map) {
+      errors.add(const HikerValidationIssue(
+        field: 'app',
+        severity: 'error',
+        message: '缺少 app 元信息对象',
+      ));
+      return;
+    }
+    final appId = app['id']?.toString() ?? '';
+    if (!_appIdRegex.hasMatch(appId)) {
+      errors.add(const HikerValidationIssue(
+        field: 'app.id',
+        severity: 'error',
+        message: 'app.id 必须为 2~64 位小写字母、数字、点、下划线或连字符',
+      ));
+    }
+    final appName = app['name']?.toString().trim() ?? '';
+    if (appName.isEmpty) {
+      errors.add(const HikerValidationIssue(
+        field: 'app.name',
+        severity: 'error',
+        message: 'app.name 不能为空',
+      ));
+    }
+    final rawVer = app['version'];
+    final ver = rawVer is int ? rawVer : int.tryParse(rawVer?.toString() ?? '');
+    if (ver == null || ver < 1) {
+      errors.add(const HikerValidationIssue(
+        field: 'app.version',
+        severity: 'error',
+        message: 'app.version 必须为正整数（如 1, 2）',
+      ));
+    }
+  }
+
+  static void _checkExpressions(dynamic value, String path, List<HikerValidationIssue> errors) {
+    if (value is String) {
+      if (value.contains(r'${') && !RegExp(r'\$\{[^}]+\}').hasMatch(value)) {
+        errors.add(HikerValidationIssue(
+          field: path,
+          severity: 'error',
+          message: '未闭合或语法非法的绑定表达式: "$value"',
+        ));
+        return;
+      }
+      for (final m in _exprTokenRegex.allMatches(value)) {
+        final expr = (m.group(1) ?? '').trim();
+        if (expr.isEmpty || !_validPathRegex.hasMatch(expr)) {
+          errors.add(HikerValidationIssue(
+            field: path,
+            severity: 'error',
+            message: '非法表达式路径 "\${$expr}"',
+          ));
+          continue;
+        }
+        final root = expr.split(RegExp(r'[.\[]')).first;
+        if (!DeepAppDevGuide.expressionRoots.contains(root)) {
+          errors.add(HikerValidationIssue(
+            field: path,
+            severity: 'error',
+            message: '未知表达式作用域根 "$root"（在 "\${$expr}" 中）',
+          ));
+        }
+      }
+      return;
+    }
+    if (value is List) {
+      for (var i = 0; i < value.length; i++) {
+        _checkExpressions(value[i], '$path[$i]', errors);
+      }
+    } else if (value is Map) {
+      for (final e in value.entries) {
+        _checkExpressions(e.value, '$path.${e.key}', errors);
+      }
+    }
+  }
+
+  static void _validateNode(
+    Map<String, dynamic> node,
+    String path, {
+    required Set<String> pageKeys,
+    required Map<String, dynamic> components,
+    required bool supportsMobile,
+    required List<HikerValidationIssue> errors,
+    required List<HikerValidationIssue> warnings,
+  }) {
+    final type = node['type']?.toString() ?? '';
+    if (type.startsWith('custom:')) {
+      final compKey = type.substring('custom:'.length);
+      if (!components.containsKey(compKey)) {
+        errors.add(HikerValidationIssue(
+          field: '$path.type',
+          severity: 'error',
+          message: '引用了未在 components 中定义的自定义复合组件 "$type"',
+        ));
+      }
+    } else if (!DeepAppDevGuide.allBuiltinComponents.contains(type)) {
+      errors.add(HikerValidationIssue(
+        field: '$path.type',
+        severity: 'error',
+        message: '未知组件类型 "$type"',
+      ));
+    }
+
+    if (supportsMobile &&
+        DeepAppDevGuide.desktopSupersetComponents.contains(type) &&
+        node['mobileFallback'] == null) {
+      warnings.add(HikerValidationIssue(
+        field: path,
+        severity: 'warning',
+        message: '桌面高阶组件 "$type" 未显式声明 mobileFallback，Flutter 端将使用系统默认降级',
+      ));
+    }
+
+    if (node['props'] != null) _checkExpressions(node['props'], '$path.props', errors);
+    if (node['bind'] != null) _checkExpressions(node['bind'], '$path.bind', errors);
+
+    for (final actKey in const ['onClick', 'onChange', 'onSubmit']) {
+      final actions = node[actKey];
+      if (actions is! List) continue;
+      for (var i = 0; i < actions.length; i++) {
+        final act = actions[i];
+        if (act is! Map) continue;
+        final aType = act['type']?.toString() ?? '';
+        if (!DeepAppDevGuide.actionTypes.contains(aType)) {
+          errors.add(HikerValidationIssue(
+            field: '$path.$actKey[$i]',
+            severity: 'error',
+            message: '未知动作类型 "$aType"',
+          ));
+          continue;
+        }
+        _checkExpressions(act, '$path.$actKey[$i]', errors);
+        if (aType == 'navigate' && act['app'] == null) {
+          final targetPage = act['page']?.toString() ?? '';
+          if (targetPage.isNotEmpty && !targetPage.contains(r'${') && !pageKeys.contains(targetPage)) {
+            errors.add(HikerValidationIssue(
+              field: '$path.$actKey[$i].page',
+              severity: 'error',
+              message: '导航引用了未注册的页面 "$targetPage"',
+            ));
+          }
+        }
+      }
+    }
+
+    if (node['itemTemplate'] is Map) {
+      _validateNode(
+        Map<String, dynamic>.from(node['itemTemplate'] as Map),
+        '$path.itemTemplate',
+        pageKeys: pageKeys,
+        components: components,
+        supportsMobile: supportsMobile,
+        errors: errors,
+        warnings: warnings,
+      );
+    }
+    if (node['mobileFallback'] is Map) {
+      _validateNode(
+        Map<String, dynamic>.from(node['mobileFallback'] as Map),
+        '$path.mobileFallback',
+        pageKeys: pageKeys,
+        components: components,
+        supportsMobile: supportsMobile,
+        errors: errors,
+        warnings: warnings,
+      );
+    }
+    if (node['children'] is List) {
+      final list = node['children'] as List;
+      for (var i = 0; i < list.length; i++) {
+        if (list[i] is Map) {
+          _validateNode(
+            Map<String, dynamic>.from(list[i] as Map),
+            '$path.children[$i]',
+            pageKeys: pageKeys,
+            components: components,
+            supportsMobile: supportsMobile,
+            errors: errors,
+            warnings: warnings,
+          );
+        }
+      }
+    }
+  }
+
+  static void _detectComponentCycles(
+    Map<String, dynamic> components,
+    List<HikerValidationIssue> errors,
+  ) {
+    void visit(String key, List<String> stack) {
+      if (stack.contains(key)) {
+        errors.add(HikerValidationIssue(
+          field: 'components.$key',
+          severity: 'error',
+          message: '复合组件存在循环嵌套引用: ${[...stack, key].join(' -> ')}',
+        ));
+        return;
+      }
+      final comp = components[key];
+      if (comp is! Map || comp['root'] is! Map) return;
+      void walk(dynamic node) {
+        if (node is! Map) return;
+        final t = node['type']?.toString() ?? '';
+        if (t.startsWith('custom:')) {
+          visit(t.substring('custom:'.length), [...stack, key]);
+        }
+        if (node['children'] is List) {
+          for (final c in node['children'] as List) {
+            walk(c);
+          }
+        }
+        if (node['itemTemplate'] is Map) walk(node['itemTemplate']);
+      }
+
+      walk(comp['root']);
+    }
+
+    for (final key in components.keys) {
+      visit(key, const []);
+    }
+  }
+}

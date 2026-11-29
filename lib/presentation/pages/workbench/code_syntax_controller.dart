@@ -1,13 +1,17 @@
 import 'package:flutter/material.dart';
 import '../../../core/workbench/code_language.dart';
 
-/// JetBrains New UI / Darcula 风格轻量级多语言语法高亮编辑器控制器
+/// JetBrains New UI / Darcula 风格轻量级多语言与 Hiker JS 语法高亮控制器
 class CodeSyntaxController extends TextEditingController {
   CodeLanguage language;
+  String searchHighlightQuery;
+  int activeSearchMatchIndex;
 
   CodeSyntaxController({
     required this.language,
     super.text,
+    this.searchHighlightQuery = '',
+    this.activeSearchMatchIndex = -1,
   });
 
   static final RegExp _tokenRegex = RegExp(
@@ -34,6 +38,37 @@ class CodeSyntaxController extends TextEditingController {
     'println', 'fmt', 'len', 'range', 'runtime', 'document', 'window', 'Main',
   };
 
+  static const Set<String> _hikerApis = {
+    'setResult', 'addListener', 'fetch', 'request', 'fetchAsync', 'pdfa', 'pdfh', 'pd',
+    'parseDomForArray', 'parseDomForHtml', 'parseDom', 'getVar', 'putVar', 'clearVar',
+    'getMyVar', 'putMyVar', 'clearMyVar', 'getItem', 'setItem', 'clearItem', 'getPublicItem',
+    'setPublicItem', 'clearPublicItem', 'initConfig', 'getRule', 'require', 'exports', 'log',
+    'toast', 'confirm', 'refreshPage', 'back', 'setPageTitle', 'setPagePicUrl', 'evalPrivate',
+    'md5', 'base64Encode', 'base64Decode',
+  };
+
+  static const Set<String> _hikerGlobals = {
+    'MY_URL', 'MY_PAGE', 'MY_RULE', 'MY_HOME', 'MY_TYPE', 'MY_PARAMS', 'MY_PRE_HTML',
+    'MY_CATE', 'MY_INDEX', 'MY_KEYWORD', 'MOBILE_UA', 'PC_UA', 'input', 'js',
+  };
+
+  /// 计算查找词在文本中的所有匹配区间
+  List<({int start, int end})> findMatches(String query) {
+    final q = query.trim();
+    if (q.isEmpty || text.isEmpty) return const [];
+    final lowerText = text.toLowerCase();
+    final lowerQ = q.toLowerCase();
+    final matches = <({int start, int end})>[];
+    var offset = 0;
+    while (true) {
+      final idx = lowerText.indexOf(lowerQ, offset);
+      if (idx < 0) break;
+      matches.add((start: idx, end: idx + q.length));
+      offset = idx + q.length;
+    }
+    return matches;
+  }
+
   @override
   TextSpan buildTextSpan({
     required BuildContext context,
@@ -44,22 +79,60 @@ class CodeSyntaxController extends TextEditingController {
     final src = text;
     if (src.isEmpty) return TextSpan(style: base, text: src);
 
+    final matches = findMatches(searchHighlightQuery);
     final spans = <InlineSpan>[];
     var cursor = 0;
 
     for (final m in _tokenRegex.allMatches(src)) {
       if (m.start > cursor) {
-        spans.add(TextSpan(text: src.substring(cursor, m.start), style: base));
+        _appendSegmentWithSearch(spans, src, cursor, m.start, base, matches);
       }
       final tok = m.group(0)!;
-      spans.add(TextSpan(text: tok, style: _styleForToken(tok, base)));
+      _appendSegmentWithSearch(spans, src, m.start, m.end, _styleForToken(tok, base), matches);
       cursor = m.end;
     }
 
     if (cursor < src.length) {
-      spans.add(TextSpan(text: src.substring(cursor), style: base));
+      _appendSegmentWithSearch(spans, src, cursor, src.length, base, matches);
     }
     return TextSpan(style: base, children: spans);
+  }
+
+  void _appendSegmentWithSearch(
+    List<InlineSpan> spans,
+    String src,
+    int segStart,
+    int segEnd,
+    TextStyle tokenStyle,
+    List<({int start, int end})> matches,
+  ) {
+    if (matches.isEmpty) {
+      spans.add(TextSpan(text: src.substring(segStart, segEnd), style: tokenStyle));
+      return;
+    }
+    var pos = segStart;
+    for (var i = 0; i < matches.length; i++) {
+      final match = matches[i];
+      if (match.end <= pos) continue;
+      if (match.start >= segEnd) break;
+      final hitStart = match.start > pos ? match.start : pos;
+      final hitEnd = match.end < segEnd ? match.end : segEnd;
+      if (hitStart > pos) {
+        spans.add(TextSpan(text: src.substring(pos, hitStart), style: tokenStyle));
+      }
+      final isCurrent = i == activeSearchMatchIndex;
+      spans.add(TextSpan(
+        text: src.substring(hitStart, hitEnd),
+        style: tokenStyle.copyWith(
+          backgroundColor: isCurrent ? const Color(0xFFE5A00D) : const Color(0x66E5A00D),
+          color: isCurrent ? const Color(0xFF1A1A1A) : tokenStyle.color,
+        ),
+      ));
+      pos = hitEnd;
+    }
+    if (pos < segEnd) {
+      spans.add(TextSpan(text: src.substring(pos, segEnd), style: tokenStyle));
+    }
   }
 
   TextStyle _styleForToken(String tok, TextStyle base) {
@@ -78,6 +151,12 @@ class CodeSyntaxController extends TextEditingController {
     }
     if (_keywords.contains(tok)) {
       return base.copyWith(color: const Color(0xFFCF8E6D), fontWeight: FontWeight.w600);
+    }
+    if (_hikerGlobals.contains(tok)) {
+      return base.copyWith(color: const Color(0xFFC77DBB), fontWeight: FontWeight.w600);
+    }
+    if (_hikerApis.contains(tok)) {
+      return base.copyWith(color: const Color(0xFF4EC9B0), fontWeight: FontWeight.w500);
     }
     if (_builtins.contains(tok)) {
       return base.copyWith(color: const Color(0xFF56A8F5));
