@@ -4,6 +4,7 @@ import '../../core/audio/audio_service.dart';
 import '../../core/device/device_profile.dart';
 import '../../core/player/floating_overlay_focus_bridge.dart';
 import '../../core/player/models/audio_metadata_cleaner.dart';
+import '../../core/player/player_launch_guard.dart';
 import '../pages/audio_stage_page.dart';
 import 'tv_focusable_card.dart';
 
@@ -80,17 +81,15 @@ class _GlobalAudioBarState extends State<GlobalAudioBar>
 
   void _openAudioStage() {
     FloatingOverlayFocusBridge.instance.releaseToPageFocus();
-    GlobalAudioService.instance.isStageOpen = true;
     final nav = widget.navigatorKey?.currentState ?? Navigator.of(context);
-    nav.push(
-      MaterialPageRoute(
+    PlayerLaunchGuard.pushAudioStageIfClosed(
+      nav,
+      () => MaterialPageRoute(
         builder: (_) => const AudioStagePage(),
         fullscreenDialog: true,
         settings: const RouteSettings(name: '/audio_stage'),
       ),
-    ).whenComplete(() {
-      GlobalAudioService.instance.isStageOpen = false;
-    });
+    );
   }
 
   KeyEventResult _handleSiblingArrows(int index, KeyEvent event) {

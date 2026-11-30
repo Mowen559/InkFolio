@@ -18,6 +18,7 @@ import '../../core/engine/js_engine.dart';
 import '../../core/market/rule_clipboard_detector.dart';
 import '../../core/market/rule_import_service.dart';
 import '../../core/player/multi_line_tab_extractor.dart';
+import '../../core/player/player_launch_guard.dart';
 import '../../core/router/hiker_action.dart';
 import '../../core/router/hiker_media_router.dart';
 import '../../core/sync/cloud_handoff_service.dart';

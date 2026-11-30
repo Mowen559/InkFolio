@@ -1,0 +1,16 @@
+# 移动端嵌入式 Python（Android / iOS）公共三方解析与加解密依赖清单
+# 严格遵循白盒中立原则，仅包含通用网络、HTML/XML 解析与通用加解密标准生态库
+requests
+urllib3
+certifi
+idna
+charset-normalizer
+beautifulsoup4
+soupsieve
+pyquery
+cssselect
+lxml
+pycryptodome
+pycryptodomex
+chardet
+six

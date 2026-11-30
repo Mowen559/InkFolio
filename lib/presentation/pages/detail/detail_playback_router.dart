@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import '../../../core/config/app_settings.dart';
 import '../../../core/database/app_database.dart';
@@ -7,6 +8,7 @@ import '../../../core/engine/hiker_isolate_runner.dart';
 import '../../../core/engine/hiker_ui_actions.dart';
 import '../../../core/player/audio_service.dart';
 import '../../../core/player/models/audio_metadata_cleaner.dart';
+import '../../../core/player/player_launch_guard.dart';
 import '../../../core/player/video_pip_manager.dart';
 import '../../../core/router/hiker_action.dart';
 import '../../../core/router/hiker_action_parser.dart';
@@ -98,6 +100,12 @@ class DetailPlaybackRouter {
   }
 
   void dispatchItemClick(RuleItem item) {
+    if (isOpeningMedia) return;
+    isOpeningMedia = true;
+    if (isMounted()) setState(() {});
+    _scheduleLockTimeout();
+
+    var routedToPlayer = false;
     HikerActionDispatcher.dispatchClick(
       context: context,
       item: item,
@@ -112,9 +120,16 @@ class DetailPlaybackRouter {
           onUpdateDetailItems(HikerUiActions.applyActions(_detailItems, [action]));
         }
       },
-      onPlayVideo: (url, title) => navigateToMedia(url: url, title: title, resolvedVideo: true),
+      onPlayVideo: (url, title) {
+        routedToPlayer = true;
+        navigateToMedia(url: url, title: title, resolvedVideo: true);
+      },
       currentUrl: cleanTargetUrl,
-    );
+    ).whenComplete(() {
+      if (!routedToPlayer && PlayerLaunchGuard.activeVideoRouteCount == 0 && isOpeningMedia) {
+        _unlock();
+      }
+    });
   }
 
   void navigateToMedia({
@@ -172,7 +187,6 @@ class DetailPlaybackRouter {
             url.startsWith('select://') ||
             url.startsWith('confirm://') ||
             (url.startsWith('hiker://') && !url.startsWith('hiker://video')))) {
-      _unlock();
       _dispatchProtocolAction(url, title, index);
       return;
     }
@@ -234,13 +248,18 @@ class DetailPlaybackRouter {
     }
 
     if (playAsAudio) {
-      _unlock();
       final playlist = [
         for (var i = 0; i < _episodes.length; i++)
           _audioTrack(_episodes[i]['url'] ?? '', _episodes[i]['title'] ?? '', episodeIndex: i),
       ];
       final track = isEpisode ? playlist[resolvedIndex] : _audioTrack(url, title);
-      HikerMediaRouter.openAudio(context, track, playlist: playlist);
+      unawaited(
+        HikerMediaRouter.openAudioWithNavigator(
+          Navigator.of(context),
+          track,
+          playlist: playlist,
+        ).whenComplete(_unlock),
+      );
       return;
     }
 
@@ -306,8 +325,8 @@ class DetailPlaybackRouter {
       return;
     }
 
-    Navigator.of(context).pushNamed(
-      '/player',
+    PlayerLaunchGuard.pushNamedVideoPlayer(
+      context,
       arguments: {
         'videoUrl': effectiveVideoUrl,
         'sourceUrl': effectiveSourceUrl,
@@ -361,6 +380,7 @@ class DetailPlaybackRouter {
   }
 
   void _dispatchProtocolAction(String url, String title, int index) {
+    var routedToPlayer = false;
     HikerActionDispatcher.dispatchClick(
       context: context,
       item: RuleItem(title: title, url: url),
@@ -375,10 +395,16 @@ class DetailPlaybackRouter {
           onUpdateDetailItems(HikerUiActions.applyActions(_detailItems, [action]));
         }
       },
-      onPlayVideo: (playUrl, playTitle) =>
-          navigateToMedia(url: playUrl, title: playTitle, index: index, resolvedVideo: true),
+      onPlayVideo: (playUrl, playTitle) {
+        routedToPlayer = true;
+        navigateToMedia(url: playUrl, title: playTitle, index: index, resolvedVideo: true);
+      },
       currentUrl: cleanTargetUrl,
-    );
+    ).whenComplete(() {
+      if (!routedToPlayer && PlayerLaunchGuard.activeVideoRouteCount == 0 && isOpeningMedia) {
+        _unlock();
+      }
+    });
   }
 
   List<Map<String, dynamic>> _readerChapters(String url, String title, bool isEpisode) {

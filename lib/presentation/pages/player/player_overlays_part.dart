@@ -87,7 +87,7 @@ extension _PlayerOverlaysPart on _PlayerPageState {
       widget.onEmbeddedBack?.call();
     } else if (widget.returnSessionOnPop) {
       unawaited(_popReturningFullscreenSession());
-    } else if (_isFullscreen) {
+    } else if (_isFullscreen && _hasRenderedFirstFrame && _playbackError == null) {
       _setFullscreen(false);
     } else {
       Navigator.of(context).pop();
@@ -266,7 +266,7 @@ extension _PlayerOverlaysPart on _PlayerPageState {
           IconButton(
             icon: const Icon(Icons.picture_in_picture_rounded, color: Colors.white, size: 20),
             tooltip: '系统画中画 (切出桌面)',
-            onPressed: () => VideoPipManager.instance.enterSystemPip(),
+            onPressed: _tryEnterSystemPipSafely,
           ),
         ],
         const SizedBox(width: 4),
@@ -321,7 +321,7 @@ extension _PlayerOverlaysPart on _PlayerPageState {
             onCustomKeyEvent: _handleTopBarKeyEvent,
             borderRadius: BorderRadius.circular(8),
             onTap: () {
-              _mutateState(() => _danmakuEnabled = !_danmakuEnabled);
+              _setDanmakuEnabled(!_danmakuEnabled);
               _showOsd(
                 text: _danmakuEnabled ? '弹幕已开启' : '弹幕已关闭',
                 icon: _danmakuEnabled ? Icons.comment : Icons.comments_disabled,
@@ -433,6 +433,15 @@ extension _PlayerOverlaysPart on _PlayerPageState {
         ),
       if (_showControls && !_isLocked && !_inSystemPip && !_showEpisodeDrawer)
         _buildTopBar(isSmallScreen, screenWidth, compact: compact),
+      if (!widget.embeddedMode && !_inSystemPip && !_showEpisodeDrawer && (!_hasRenderedFirstFrame || _playbackError != null) && (!_showControls || _isLocked))
+        Positioned(
+          top: 8,
+          left: 12,
+          child: SafeArea(
+            bottom: false,
+            child: ImmersiveBackButton(overMedia: true, onTap: _handleTopBackAction),
+          ),
+        ),
       if (widget.embeddedMode && (!_showControls || _isLocked) && !_inSystemPip && !_showEpisodeDrawer)
         Positioned(
           top: 6,

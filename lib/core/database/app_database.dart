@@ -33,16 +33,39 @@ class AppDatabase {
 
   /// 用户历史/收藏变更回调（用于配置了 WebDAV 时异步防抖推送）
   void Function()? onUserDataChanged;
+  void Function()? onUrgentUserDataChanged;
+  int lastUrgentMutationAt = 0;
   int _lockDepth = 0;
+  int _suppressChangeNotificationDepth = 0;
   bool _pendingUserDataChanged = false;
+  bool _pendingUrgentUserDataChanged = false;
 
-  void _emitUserDataChanged() {
+  /// 在导入快照 / 合流远端增量期间暂时屏蔽变更通知，防止拉取反弹触发重复上传
+  Future<T> runWithoutChangeNotification<T>(Future<T> Function() action) async {
+    _suppressChangeNotificationDepth++;
+    try {
+      return await action();
+    } finally {
+      _suppressChangeNotificationDepth--;
+    }
+  }
+
+  void _emitUserDataChanged({bool urgent = false}) {
+    if (_suppressChangeNotificationDepth > 0) return;
     if (_lockDepth > 0) {
       _pendingUserDataChanged = true;
+      if (urgent) _pendingUrgentUserDataChanged = true;
       return;
     }
-    onUserDataChanged?.call();
+    if (urgent) lastUrgentMutationAt = DateTime.now().millisecondsSinceEpoch;
+    if (urgent && onUrgentUserDataChanged != null) {
+      onUrgentUserDataChanged!.call();
+    } else {
+      onUserDataChanged?.call();
+    }
   }
+
+  void _emitUrgentUserDataChanged() => _emitUserDataChanged(urgent: true);
 
   Completer<Database>? _openCompleter;
 
@@ -56,7 +79,7 @@ class AppDatabase {
     isMisuseException: isMisuseException,
     getDeviceId: getDeviceId,
     recordTombstone: recordTombstone,
-    onUserDataChanged: _emitUserDataChanged,
+    onUserDataChanged: _emitUrgentUserDataChanged,
   );
 
   late final DownloadAndSearchDao _downloadAndSearchDao = DownloadAndSearchDao(() => database);
@@ -74,12 +97,13 @@ class AppDatabase {
     getVar: getVar,
     getDeviceId: getDeviceId,
     clearRuleCache: clearRuleCache,
-    onUserDataChanged: _emitUserDataChanged,
+    onUserDataChanged: _emitUrgentUserDataChanged,
   );
 
   late final FavoriteHistoryDao _favoriteHistoryDao = FavoriteHistoryDao(
     () => database,
     onUserDataChanged: _emitUserDataChanged,
+    onUrgentUserDataChanged: _emitUrgentUserDataChanged,
     putVar: putVar,
     getVar: getVar,
     getDeviceId: getDeviceId,
@@ -91,6 +115,10 @@ class AppDatabase {
   void setDatabaseForTesting(Database? db) {
     _database = db;
     _pendingUserDataChanged = false;
+    _pendingUrgentUserDataChanged = false;
+    _suppressChangeNotificationDepth = 0;
+    lastUrgentMutationAt = 0;
+    DeltaSyncDao.clearCachedDeviceId();
     DatabaseSchemaMigrator.cachedRuleColumns = null;
     RuleDao.clearMemoryRuleCache();
   }
@@ -112,6 +140,7 @@ class AppDatabase {
   static Future<void> invalidateAndResetDatabase() async {
     final oldDb = _database;
     _database = null;
+    DeltaSyncDao.clearCachedDeviceId();
     DatabaseSchemaMigrator.cachedRuleColumns = null;
     RuleDao.clearMemoryRuleCache();
     if (oldDb != null && oldDb.isOpen) {
@@ -143,8 +172,17 @@ class AppDatabase {
       }
     });
     if (_lockDepth == 0 && _pendingUserDataChanged) {
+      final isUrgent = _pendingUrgentUserDataChanged;
       _pendingUserDataChanged = false;
-      onUserDataChanged?.call();
+      _pendingUrgentUserDataChanged = false;
+      if (_suppressChangeNotificationDepth == 0) {
+        if (isUrgent) lastUrgentMutationAt = DateTime.now().millisecondsSinceEpoch;
+        if (isUrgent && onUrgentUserDataChanged != null) {
+          onUrgentUserDataChanged!.call();
+        } else {
+          onUserDataChanged?.call();
+        }
+      }
     }
     return result;
   }
@@ -193,6 +231,7 @@ class AppDatabase {
   static HikerRule? getCachedRuleByTitle(String title) => RuleDao.getCachedRuleByTitle(title);
   static Set<String>? get loadedRuleTitlesSnapshot => RuleDao.loadedRuleTitlesSnapshot;
   static int get ruleCacheEpoch => RuleDao.ruleCacheEpoch;
+  static String? get lastRuleLoadWarning => RuleDao.lastLoadWarning;
   static void clearMemoryRuleCache() => RuleDao.clearMemoryRuleCache();
   static const List<String> builtinStandardGroups = RuleDao.builtinStandardGroups;
 
@@ -329,10 +368,11 @@ class AppDatabase {
 
   // --- 4. 全端快照与多端增量同步 (委托 DeltaSyncDao) ---
   Future<Map<String, dynamic>> exportSnapshot() => runWithDb((_) => _deltaSyncDao.exportSnapshot());
-  Future<void> importSnapshot(Map<String, dynamic> snapshot) async {
-    await runWithDb((_) => _deltaSyncDao.importSnapshot(snapshot));
-    RuleDao.clearMemoryRuleCache();
-  }
+  Future<void> importSnapshot(Map<String, dynamic> snapshot, {bool respectTombstones = true}) =>
+      runWithoutChangeNotification(() async {
+        await runWithDb((_) => _deltaSyncDao.importSnapshot(snapshot, respectTombstones: respectTombstones));
+        RuleDao.clearMemoryRuleCache();
+      });
   Future<String> getDeviceId() => _deltaSyncDao.getDeviceId();
   Future<void> recordTombstone(
     String tableName,
@@ -352,16 +392,18 @@ class AppDatabase {
       runWithDb((_) => _deltaSyncDao.exportDelta(sinceTimestamp: sinceTimestamp));
   Future<List<Map<String, dynamic>>> exportAllTombstones() =>
       runWithDb((db) => SyncTombstoneHelper.exportAllTombstones(db));
-  Future<int> applySnapshotTombstones(List<dynamic> tombstones) => runWithDb((db) async {
-        final count = await db.transaction((txn) => SyncTombstoneHelper.applySnapshotTombstones(txn, tombstones));
+  Future<int> applySnapshotTombstones(List<dynamic> tombstones) =>
+      runWithoutChangeNotification(() => runWithDb((db) async {
+            final count = await db.transaction((txn) => SyncTombstoneHelper.applySnapshotTombstones(txn, tombstones));
+            if (count > 0) RuleDao.clearMemoryRuleCache();
+            return count;
+          }));
+  Future<int> applyDelta(DeltaChangeSet delta) =>
+      runWithoutChangeNotification(() async {
+        final count = await runWithDb((_) => _deltaSyncDao.applyDelta(delta));
         if (count > 0) RuleDao.clearMemoryRuleCache();
         return count;
       });
-  Future<int> applyDelta(DeltaChangeSet delta) async {
-    final count = await runWithDb((_) => _deltaSyncDao.applyDelta(delta));
-    if (count > 0) RuleDao.clearMemoryRuleCache();
-    return count;
-  }
 
   // --- 5. 离线下载与搜索历史 (委托 DownloadAndSearchDao) ---
   Future<void> insertDownload(Map<String, dynamic> download) => runWithDb((_) => _downloadAndSearchDao.insertDownload(download));

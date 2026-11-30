@@ -99,6 +99,7 @@ class _NovelReaderPageState extends State<NovelReaderPage> {
       episodeTitle: _currentChapterTitle,
       detailUrl: widget.detailUrl ?? '',
       videoUrl: 'read://',
+      mediaType: 'novel',
       progress: _currentIndex,
       duration: widget.chapters.isNotEmpty ? widget.chapters.length : 1,
     );

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../../core/audio/audio_service.dart';
 import '../../core/player/floating_overlay_focus_bridge.dart';
+import '../../core/player/player_launch_guard.dart';
 import '../../core/player/video_pip_manager.dart';
 import '../pages/audio_stage_page.dart';
 import 'tv_focusable_card.dart';
@@ -64,16 +65,14 @@ class TitleBarMediaActions extends StatelessWidget {
                 onLongPress: () => FloatingOverlayFocusBridge.instance.focusAudioBar(),
                 onTap: () {
                   FloatingOverlayFocusBridge.instance.releaseToPageFocus();
-                  audio.isStageOpen = true;
-                  Navigator.of(context).push(
-                    MaterialPageRoute(
+                  PlayerLaunchGuard.pushAudioStageIfClosed(
+                    Navigator.of(context),
+                    () => MaterialPageRoute(
                       builder: (_) => const AudioStagePage(),
                       fullscreenDialog: true,
                       settings: const RouteSettings(name: '/audio_stage'),
                     ),
-                  ).whenComplete(() {
-                    audio.isStageOpen = false;
-                  });
+                  );
                 },
               ),
           ],

@@ -39,6 +39,7 @@ class VideoPipSession {
   final bool wasPlaying;
   final BoxFit fitMode;
   final double volume;
+  final bool isMediaOpened;
 
   VideoPipSession({
     required this.player,
@@ -67,6 +68,7 @@ class VideoPipSession {
     this.wasPlaying = true,
     this.fitMode = BoxFit.contain,
     this.volume = 80.0,
+    this.isMediaOpened = true,
   });
 
   /// 返回携带最新播放快照的会话副本（用于小窗还原大屏时的零漂移锚点）
@@ -102,7 +104,54 @@ class VideoPipSession {
       wasPlaying: wasPlaying ?? this.wasPlaying,
       fitMode: fitMode,
       volume: volume,
+      isMediaOpened: isMediaOpened,
     );
+  }
+}
+
+/// 系统画中画准入与未起播兜底退出策略（纯函数，便于单测验证）
+class SystemPipReadiness {
+  SystemPipReadiness._();
+
+  /// 仅当视频已出首帧、未在解析、无报错且处于播放中时，才允许切回桌面自动进入系统画中画
+  static bool shouldAllowAutoPip({
+    required bool embeddedMode,
+    required bool handedOffToPip,
+    required bool isInitialized,
+    required bool hasRenderedFirstFrame,
+    required bool resolvingSource,
+    required bool hasPlaybackError,
+    required bool isPlaying,
+  }) {
+    if (embeddedMode || handedOffToPip) return false;
+    return isInitialized &&
+        hasRenderedFirstFrame &&
+        !resolvingSource &&
+        !hasPlaybackError &&
+        isPlaying;
+  }
+
+  /// 是否允许手动点击触发系统画中画（未加载出首帧或解析/出错期间禁止拉起，避免卡死）
+  static bool canEnterManualPip({
+    required bool isInitialized,
+    required bool hasRenderedFirstFrame,
+    required bool resolvingSource,
+    required bool hasPlaybackError,
+  }) {
+    return isInitialized &&
+        hasRenderedFirstFrame &&
+        !resolvingSource &&
+        !hasPlaybackError;
+  }
+
+  /// 视频尚未出首帧或已播放失败时，若未打开选集抽屉，系统返回键应直接退出播放器
+  static bool shouldAllowDirectExit({
+    required bool hasRenderedFirstFrame,
+    required bool hasPlaybackError,
+    required bool showEpisodeDrawer,
+  }) {
+    if (showEpisodeDrawer) return false;
+    return !hasRenderedFirstFrame || hasPlaybackError;
   }
 }
 
@@ -115,7 +164,9 @@ class VideoPipManager extends ChangeNotifier {
 
   VideoPipSession? _session;
   bool _channelInitialized = false;
+  bool? _lastAutoPipEnabled;
   final ValueNotifier<bool> isInSystemPip = ValueNotifier<bool>(false);
+  final ValueNotifier<int> systemPipDismissedTick = ValueNotifier<int>(0);
 
   VideoPipSession? get session => _session;
   bool get hasActivePip => _session != null;
@@ -126,7 +177,13 @@ class VideoPipManager extends ChangeNotifier {
     _pipChannel.setMethodCallHandler((call) async {
       if (call.method == 'onSystemPipChanged') {
         final active = call.arguments == true;
-        isInSystemPip.value = active;
+        if (isInSystemPip.value != active) {
+          isInSystemPip.value = active;
+          notifyListeners();
+        }
+      } else if (call.method == 'onSystemPipDismissed') {
+        isInSystemPip.value = false;
+        systemPipDismissedTick.value = systemPipDismissedTick.value + 1;
         notifyListeners();
       }
     });
@@ -248,11 +305,51 @@ class VideoPipManager extends ChangeNotifier {
   }
 
   /// 设置在播放器页面按 Home 键离开 App 时是否自动进入 Android 系统画中画
-  Future<void> setAutoPipOnLeave(bool enabled) async {
+  Future<void> setAutoPipOnLeave(bool enabled, {bool force = false}) async {
     if (kIsWeb || !Platform.isAndroid) return;
     ensureChannelInitialized();
+    if (!force && _lastAutoPipEnabled == enabled) return;
+    _lastAutoPipEnabled = enabled;
     try {
       await _pipChannel.invokeMethod('setAutoPipOnLeave', {'enabled': enabled});
     } catch (_) {}
+  }
+
+  /// 按当前播放就绪状态同步自动系统画中画开关
+  Future<void> syncAutoPipPolicy({
+    required bool embeddedMode,
+    required bool handedOffToPip,
+    required bool isInitialized,
+    required bool hasRenderedFirstFrame,
+    required bool resolvingSource,
+    required bool hasPlaybackError,
+    required bool isPlaying,
+  }) {
+    final allow = SystemPipReadiness.shouldAllowAutoPip(
+      embeddedMode: embeddedMode,
+      handedOffToPip: handedOffToPip,
+      isInitialized: isInitialized,
+      hasRenderedFirstFrame: hasRenderedFirstFrame,
+      resolvingSource: resolvingSource,
+      hasPlaybackError: hasPlaybackError,
+      isPlaying: isPlaying,
+    );
+    return setAutoPipOnLeave(allow);
+  }
+
+  /// 向原生查询并校正当前真实的系统画中画状态，防止回到前台后控制栏仍被误隐藏
+  Future<bool> syncSystemPipState() async {
+    if (kIsWeb || !Platform.isAndroid) return false;
+    ensureChannelInitialized();
+    try {
+      final active = await _pipChannel.invokeMethod<bool>('isInSystemPip') == true;
+      if (isInSystemPip.value != active) {
+        isInSystemPip.value = active;
+        notifyListeners();
+      }
+      return active;
+    } catch (_) {
+      return isInSystemPip.value;
+    }
   }
 }

@@ -80,6 +80,7 @@ class _RulesManagerPageState extends State<RulesManagerPage> {
     }
     try {
       final rules = await AppDatabase.instance.getAllRules();
+      final loadWarn = AppDatabase.lastRuleLoadWarning;
       final mainRules = rules.where((r) => r.type != 'rule_interface' && r.type != 'sub_rule').toList();
       final activeId = await AppDatabase.instance.getActiveRuleId();
       final groups = await AppDatabase.instance.getAllRuleGroups();
@@ -92,8 +93,16 @@ class _RulesManagerPageState extends State<RulesManagerPage> {
           _selectedGroup = '全部';
         }
       });
+      if (!silent && loadWarn != null) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('⚠️ $loadWarn')));
+      }
     } catch (e) {
       debugPrint('[RulesManagerPage] 加载规则失败: $e');
+      if (mounted && !silent) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(backgroundColor: Colors.red.shade700, content: Text('⚠️ 加载小程序列表失败: $e')),
+        );
+      }
     } finally {
       if (mounted && _isLoading) {
         setState(() => _isLoading = false);

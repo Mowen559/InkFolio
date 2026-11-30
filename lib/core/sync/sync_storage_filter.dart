@@ -15,13 +15,24 @@ class SyncStorageFilter {
     'sys_device_id',
     'sysUa',
     'sys_webdav_config',
+    'sys_webdav_sync_state',
     'sys_last_sync_timestamp',
+    'sys_last_push_timestamp',
+    'sys_last_pull_timestamp',
     '__system_active_rule_id__',
   };
 
   static const List<String> localOnlyPrefixes = [
     'cloud_device_',
     'last_delta_sync_',
+    'sys_webdav_',
+    'sys_hiker_webdav_',
+    'sys_last_',
+    'play_pos:',
+    'danmaku_match_cache_v1:',
+    'lyric_match_cache_v1:',
+    '__rule_cache__',
+    'app_update_',
   ];
 
   /// 判断 `hk_storage` 键是否属于本机私有状态（禁止跨端导出与导入覆盖）

@@ -66,8 +66,13 @@ extension _PlayerDrawerAndSheetsPart on _PlayerPageState {
   }
 
   Future<void> _enterInAppMiniWindow() async {
+    if (!_isInitialized || _resolvingSource || !_hasRenderedFirstFrame || _playbackError != null) {
+      _showOsd(text: '视频起播后再使用小窗播放', icon: Icons.picture_in_picture_alt_rounded);
+      return;
+    }
     if (_isFullscreen && !widget.returnSessionOnPop) await _setFullscreen(false, showOsd: false);
     _handedOffToPip = true;
+    _syncAutoPipPolicy();
     VideoPipManager.instance.enterInAppPip(_capturePipSession());
     if (widget.embeddedMode) {
       widget.onEmbeddedClose?.call();
@@ -213,7 +218,7 @@ extension _PlayerDrawerAndSheetsPart on _PlayerPageState {
       opacity: _danmakuOpacity,
       danmakuSourceLabel: _danmakuSourceLabel,
       danmakuCount: _danmakuList.length,
-      onEnabledChanged: (val) => _mutateState(() => _danmakuEnabled = val),
+      onEnabledChanged: _setDanmakuEnabled,
       onFontSizeChanged: (val) => _mutateState(() => _danmakuFontSize = val),
       onOpacityChanged: (val) => _mutateState(() => _danmakuOpacity = val),
       onOpenDanmakuMatcher: () {
@@ -230,9 +235,8 @@ extension _PlayerDrawerAndSheetsPart on _PlayerPageState {
             _mutateState(() {
               _danmakuList = res.items;
               _danmakuSourceLabel = res.sourceLabel;
-              _danmakuEnabled = true;
             });
-            _syncClockForDanmaku();
+            _setDanmakuEnabled(true);
             _showOsd(text: '${res.sourceLabel}已装载 ${res.items.length} 条弹幕', icon: Icons.comment);
           },
         );
@@ -284,7 +288,7 @@ extension _PlayerDrawerAndSheetsPart on _PlayerPageState {
       onOpenPictureEq: () => _showPictureEqSheet(context),
       onOpenSleepTimer: () => _showSleepTimerSheet(context),
       onToggleDanmaku: () {
-        _mutateState(() => _danmakuEnabled = !_danmakuEnabled);
+        _setDanmakuEnabled(!_danmakuEnabled);
         _showOsd(
           text: _danmakuEnabled ? '弹幕已开启' : '弹幕已关闭',
           icon: _danmakuEnabled ? Icons.comment : Icons.comments_disabled,
@@ -300,7 +304,7 @@ extension _PlayerDrawerAndSheetsPart on _PlayerPageState {
       onSelectFitMode: (fit) => _mutateState(() => _fitMode = fit),
       onOpenDanmakuSettings: _showDanmakuSettingsSheet,
       onEnterInAppPip: _enterInAppMiniWindow,
-      onEnterSystemPip: () => VideoPipManager.instance.enterSystemPip(),
+      onEnterSystemPip: _tryEnterSystemPipSafely,
       seriesName: _displaySeriesTitle,
       skipRule: _skipController.rule,
       currentPosition: _position,

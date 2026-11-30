@@ -3,6 +3,7 @@ import '../../../core/auth/cloud_auth_service.dart';
 import '../../../core/sync/sync_manager.dart';
 import '../../../core/sync/sync_models.dart';
 import '../../../core/sync/webdav_sync_service.dart';
+import 'webdav_sync_policy_card.dart';
 
 /// WebDAV 私有云时光机设置子页面（单列舒展表单 + 保存即校验有效性）
 class WebDavSubpage extends StatefulWidget {
@@ -19,6 +20,10 @@ class _WebDavSubpageState extends State<WebDavSubpage> {
   final _dirController = TextEditingController();
 
   bool _autoSync = false;
+  bool _autoPush = true;
+  bool _wifiOnly = true;
+  int _syncIntervalMinutes = 15;
+  int _snapshotIntervalHours = 24;
   bool _obscurePassword = true;
   bool _isSavingAndTesting = false;
   bool _isSyncing = false;
@@ -44,7 +49,7 @@ class _WebDavSubpageState extends State<WebDavSubpage> {
   }
 
   String _signatureOf(WebDavConfig cfg) =>
-      '${cfg.url}|${cfg.username}|${cfg.password}|${cfg.remoteDir}|${cfg.autoSyncOnStartup}';
+      '${cfg.url}|${cfg.username}|${cfg.password}|${cfg.remoteDir}|${cfg.autoSyncOnStartup}|${cfg.autoPushEnabled}|${cfg.wifiOnly}|${cfg.syncIntervalMinutes}|${cfg.snapshotIntervalHours}';
 
   void _applyConfigToFields(WebDavConfig cfg) {
     _lastSyncedSignature = _signatureOf(cfg);
@@ -54,6 +59,10 @@ class _WebDavSubpageState extends State<WebDavSubpage> {
     _dirController.text =
         (cfg.remoteDir.isEmpty || cfg.remoteDir == '/hiker') ? '/deepcloud' : cfg.remoteDir;
     _autoSync = cfg.autoSyncOnStartup;
+    _autoPush = cfg.autoPushEnabled;
+    _wifiOnly = cfg.wifiOnly;
+    _syncIntervalMinutes = cfg.syncIntervalMinutes;
+    _snapshotIntervalHours = cfg.snapshotIntervalHours;
   }
 
   void _loadConfig() {
@@ -76,6 +85,10 @@ class _WebDavSubpageState extends State<WebDavSubpage> {
       password: _passController.text.trim(),
       remoteDir: _dirController.text.trim(),
       autoSyncOnStartup: _autoSync,
+      autoPushEnabled: _autoPush,
+      wifiOnly: _wifiOnly,
+      syncIntervalMinutes: _syncIntervalMinutes,
+      snapshotIntervalHours: _snapshotIntervalHours,
     );
   }
 
@@ -139,7 +152,7 @@ class _WebDavSubpageState extends State<WebDavSubpage> {
     );
   }
 
-  Future<void> _handlePullBackup() async {
+  Future<void> _handlePullBackup({bool forceFull = true}) async {
     FocusScope.of(context).unfocus();
     final messenger = ScaffoldMessenger.of(context);
     setState(() {
@@ -147,13 +160,17 @@ class _WebDavSubpageState extends State<WebDavSubpage> {
       _statusMessage = null;
     });
     await _persistConfig();
-    final res = await SyncManager.instance.pullFromWebDav(forceFull: true);
+    final res = await SyncManager.instance.pullFromWebDav(forceFull: forceFull);
     if (!mounted) return;
     setState(() {
       _isSyncing = false;
       _statusSuccess = res.success;
       _statusMessage = res.message;
     });
+    if (res.cloudDeleted) {
+      await _showCloudDeletedDialog(res.message);
+      return;
+    }
     messenger.showSnackBar(
       SnackBar(
         content: Text(res.message),
@@ -162,6 +179,56 @@ class _WebDavSubpageState extends State<WebDavSubpage> {
       ),
     );
   }
+
+  Future<void> _handleIncrementalSync() async {
+    FocusScope.of(context).unfocus();
+    final messenger = ScaffoldMessenger.of(context);
+    setState(() {
+      _isSyncing = true;
+      _statusMessage = null;
+    });
+    await _persistConfig();
+    final pullRes = await SyncManager.instance.pullFromWebDav(forceFull: false);
+    if (!mounted) return;
+    if (pullRes.cloudDeleted) {
+      setState(() {
+        _isSyncing = false;
+        _statusSuccess = false;
+        _statusMessage = pullRes.message;
+      });
+      await _showCloudDeletedDialog(pullRes.message);
+      return;
+    }
+    final pushRes = await SyncManager.instance.pushToWebDav(forceFull: false);
+    if (!mounted) return;
+    final ok = pullRes.success && pushRes.success;
+    final msg = !pullRes.success ? pullRes.message : (pushRes.skipped ? pullRes.message : pushRes.message);
+    setState(() {
+      _isSyncing = false;
+      _statusSuccess = ok;
+      _statusMessage = msg;
+    });
+    messenger.showSnackBar(
+      SnackBar(content: Text(msg), backgroundColor: ok ? Colors.green : Colors.red, duration: const Duration(seconds: 4)),
+    );
+  }
+
+  Future<void> _handleResetSyncState() async {
+    await SyncManager.instance.resetSyncState();
+    if (!mounted) return;
+    setState(() {
+      _statusSuccess = true;
+      _statusMessage = '已重置同步游标（本地规则与历史均完整保留）';
+    });
+  }
+
+  Future<void> _showCloudDeletedDialog(String detail) =>
+      WebDavSyncPolicySection.showCloudDeletedDialog(
+        context,
+        detail: detail,
+        onReuploadSnapshot: _handlePushBackup,
+        onResetSyncState: _handleResetSyncState,
+      );
 
   Future<void> _handleRefreshFromCloud() async {
     FocusScope.of(context).unfocus();
@@ -293,18 +360,39 @@ class _WebDavSubpageState extends State<WebDavSubpage> {
                       ),
                     ),
                     const SizedBox(height: 12),
-                    SwitchListTile(
-                      contentPadding: EdgeInsets.zero,
-                      title: const Text('启动应用时静默自动从 WebDAV 拉取', style: TextStyle(fontSize: 14)),
-                      subtitle: const Text('保持本地与私有云规则库最新状态', style: TextStyle(fontSize: 12)),
-                      value: _autoSync,
-                      onChanged: busy
-                          ? null
-                          : (val) {
-                              setState(() => _autoSync = val);
-                              _persistConfig();
-                            },
+                    WebDavSyncPolicySection(
+                      busy: busy,
+                      autoSyncOnStartup: _autoSync,
+                      autoPushEnabled: _autoPush,
+                      wifiOnly: _wifiOnly,
+                      syncIntervalMinutes: _syncIntervalMinutes,
+                      snapshotIntervalHours: _snapshotIntervalHours,
+                      showCloudDeletedBanner: SyncManager.instance.syncState.isCloudDeleted ||
+                          (SyncManager.instance.lastSyncResult?.cloudDeleted ?? false),
+                      onAutoSyncChanged: (val) {
+                        setState(() => _autoSync = val);
+                        _persistConfig();
+                      },
+                      onAutoPushChanged: (val) {
+                        setState(() => _autoPush = val);
+                        _persistConfig();
+                      },
+                      onWifiOnlyChanged: (val) {
+                        setState(() => _wifiOnly = val);
+                        _persistConfig();
+                      },
+                      onSyncIntervalChanged: (val) {
+                        setState(() => _syncIntervalMinutes = val);
+                        _persistConfig();
+                      },
+                      onSnapshotIntervalChanged: (val) {
+                        setState(() => _snapshotIntervalHours = val);
+                        _persistConfig();
+                      },
+                      onReuploadSnapshot: _handlePushBackup,
+                      onResetSyncState: _handleResetSyncState,
                     ),
+                    const SizedBox(height: 12),
                     if (_statusMessage != null) ...[
                       const SizedBox(height: 8),
                       Container(
@@ -343,6 +431,14 @@ class _WebDavSubpageState extends State<WebDavSubpage> {
                       onPressed: busy ? null : _saveAndVerifyWebDav,
                     ),
                     const SizedBox(height: 12),
+                    const SizedBox(height: 10),
+                    OutlinedButton.icon(
+                      style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(44)),
+                      icon: const Icon(Icons.sync_rounded, size: 18),
+                      label: const Text('立即双向增量同步（省流推荐）'),
+                      onPressed: busy ? null : _handleIncrementalSync,
+                    ),
+                    const SizedBox(height: 10),
                     Row(
                       children: [
                         Expanded(
@@ -369,7 +465,7 @@ class _WebDavSubpageState extends State<WebDavSubpage> {
                             ),
                             icon: const Icon(Icons.download_rounded, size: 18),
                             label: const Text('拉取恢复'),
-                            onPressed: busy ? null : _handlePullBackup,
+                            onPressed: busy ? null : () => _handlePullBackup(forceFull: true),
                           ),
                         ),
                       ],

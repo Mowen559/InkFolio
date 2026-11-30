@@ -3,8 +3,8 @@ import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
-import 'package:serious_python/serious_python.dart';
 import '../bridge/engine_filesystem_bridge.dart';
+import 'mobile_persistent_python.dart';
 import 'python_daemon_client.dart';
 import 'python_executable_resolver.dart';
 import 'python_runtime_loader.dart';
@@ -20,6 +20,23 @@ class HikerPythonRunner {
   static const Duration executionTimeout = Duration(seconds: 15);
   static const Duration batchExecutionTimeout = Duration(seconds: 22);
   static const Duration probeHttpTimeout = Duration(milliseconds: 1500);
+  static Future<void> _seriousPythonQueue = Future<void>.value();
+
+  @visibleForTesting
+  static Future<dynamic> runViaSeriousPythonForTest(
+    String scriptPath,
+    String jsonArg,
+    String workingDir, {
+    String action = 'invoke',
+    String method = '',
+  }) =>
+      _runViaSeriousPython(
+        scriptPath,
+        jsonArg,
+        workingDir,
+        action: action,
+        method: method,
+      );
 
   static String _safeDecodeUri(String raw) {
     if (raw.isEmpty) return raw;
@@ -377,8 +394,38 @@ class HikerPythonRunner {
     );
   }
 
-  /// 全平台 (含 iOS/Android) 嵌入式 SeriousPython 执行
+  /// 全平台 (含 iOS/Android) 嵌入式 SeriousPython 执行（串行排队防止 CPython 并发重入崩溃）
   static Future<dynamic> _runViaSeriousPython(
+    String scriptPath,
+    String jsonArg,
+    String workingDir, {
+    String action = 'invoke',
+    String method = '',
+  }) {
+    final completer = Completer<dynamic>();
+    _seriousPythonQueue = _seriousPythonQueue.then((_) async {
+      try {
+        final res = await _runViaSeriousPythonSerial(
+          scriptPath,
+          jsonArg,
+          workingDir,
+          action: action,
+          method: method,
+        );
+        if (!completer.isCompleted) completer.complete(res);
+      } catch (e) {
+        if (!completer.isCompleted) {
+          completer.complete(TvBoxSpiderAdapter.createErrorFallback(
+            method: method,
+            errorMessage: '嵌入式 Python 解释器执行失败: $e',
+          ));
+        }
+      }
+    });
+    return completer.future;
+  }
+
+  static Future<dynamic> _runViaSeriousPythonSerial(
     String scriptPath,
     String jsonArg,
     String workingDir, {
@@ -387,18 +434,25 @@ class HikerPythonRunner {
   }) async {
     final tempFile = File(p.join(workingDir, 'tmp_sp_${DateTime.now().microsecondsSinceEpoch}.json'));
     final resFile = File('${tempFile.path}.res.json');
+    String? lastError;
     try {
       await tempFile.writeAsString(jsonArg, flush: true);
-      final normalizedScript = scriptPath.replaceAll(r'\', '/');
-      final normalizedArg = tempFile.path.replaceAll(r'\', '/');
-      final bootstrapPy = 'import sys; sys.argv = ["$normalizedScript", "$normalizedArg"]; globals()["__file__"] = "$normalizedScript"; exec(open("$normalizedScript", encoding="utf-8").read(), globals())';
+      final bootstrapPy = MobilePersistentPython.buildBootstrapPy(
+        scriptPath,
+        tempFile.path,
+        workingDir,
+      );
       try {
-        await SeriousPython.runProgram(
-          scriptPath,
-          script: bootstrapPy,
-          sync: true,
+        final rc = await MobilePersistentPython.runScriptWithFallback(
+          scriptPath: scriptPath,
+          workingDir: workingDir,
+          bootstrapPy: bootstrapPy,
         );
+        if (rc != 0 && !await resFile.exists()) {
+          lastError = 'Python 脚本执行返回非零退出码 ($rc)';
+        }
       } catch (e) {
+        lastError = e.toString().replaceFirst('Exception: ', '').trim();
         debugPrint('[HikerPythonRunner] SeriousPython.runProgram call note: $e');
       }
 
@@ -410,6 +464,7 @@ class HikerPythonRunner {
         }
       }
     } catch (e) {
+      lastError = e.toString().replaceFirst('Exception: ', '').trim();
       debugPrint('[HikerPythonRunner] SeriousPython 执行失败: $e');
     } finally {
       try { if (await tempFile.exists()) await tempFile.delete(); } catch (_) {}
@@ -417,7 +472,9 @@ class HikerPythonRunner {
     }
     return TvBoxSpiderAdapter.createErrorFallback(
       method: method,
-      errorMessage: '嵌入式 Python 解释器未能生成结果',
+      errorMessage: (lastError != null && lastError.isNotEmpty)
+          ? '嵌入式 Python 解释器执行失败: $lastError'
+          : '嵌入式 Python 解释器未能生成结果',
     );
   }
 }

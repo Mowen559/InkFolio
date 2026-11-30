@@ -11,6 +11,38 @@ import 'rule_command_classifier.dart';
 class RuleTextResolver {
   RuleTextResolver._();
 
+  @visibleForTesting
+  static Future<HttpTextFetchResult> Function(String url)? testTextFetcher;
+
+  static Future<HttpTextFetchResult> _fetchRuleUrlDetailed(String url) {
+    if (testTextFetcher != null) return testTextFetcher!(url);
+    return AppHttpClient.instance.fetchTextDetailed(url, timeoutMs: 15000);
+  }
+
+  static String? _extractFirstHttpUrl(String raw) =>
+      RegExp(r'''(https?:\/\/[^\s"'<>]+)''').firstMatch(raw)?.group(1)?.trim();
+
+  static Future<List<HikerRule>> _resolveRemoteRuleUrl(
+    String targetUrl, {
+    required int depth,
+  }) async {
+    final res = await _fetchRuleUrlDetailed(targetUrl);
+    if (res.body.trim().isNotEmpty) {
+      try {
+        return await resolveRulesFromText(res.body, depth: depth + 1);
+      } catch (e) {
+        final code = res.statusCode;
+        if (code != null && code >= 400) {
+          throw Exception('未能从规则直链下载到有效规则内容 (HTTP $code): $targetUrl');
+        }
+        rethrow;
+      }
+    }
+    final reason = res.error ?? (res.statusCode != null ? 'HTTP ${res.statusCode}' : null);
+    final suffix = (reason != null && reason.isNotEmpty) ? ' ($reason)' : '';
+    throw Exception('未能从规则直链下载到有效规则内容$suffix: $targetUrl');
+  }
+
   /// 递归多层解包，最终提纯出 HikerRule 列表
   static Future<List<HikerRule>> resolveRulesFromText(
     String input, {
@@ -227,13 +259,9 @@ class RuleTextResolver {
       final tag = hikerTokenMatch.group(1)!.trim();
       final payload = hikerTokenMatch.group(2)!.trim();
       if (tag == 'home_rule_url') {
-        debugPrint('[RuleImportService] 提取到 home_rule_url: $payload');
-        final resp =
-            await AppHttpClient.instance.fetchText(payload, timeoutMs: 15000);
-        if (resp.isNotEmpty) {
-          return await resolveRulesFromText(resp, depth: depth + 1);
-        }
-        throw Exception('未能从规则直链下载到有效规则内容: $payload');
+        final targetUrl = _extractFirstHttpUrl(payload) ?? payload;
+        debugPrint('[RuleImportService] 提取到 home_rule_url: $targetUrl');
+        return await _resolveRemoteRuleUrl(targetUrl, depth: depth);
       }
       return await resolveRulesFromText(payload, depth: depth + 1);
     }
@@ -259,16 +287,10 @@ class RuleTextResolver {
     }
 
     if (current.startsWith('http://') || current.startsWith('https://')) {
-      final urlMatch =
-          RegExp(r'''(https?:\/\/[^\s"'<>]+)''').firstMatch(current);
-      if (urlMatch != null) {
-        final url = urlMatch.group(1)!;
+      final url = _extractFirstHttpUrl(current);
+      if (url != null) {
         debugPrint('[RuleImportService] 尝试请求 HTTP 规则直链: $url');
-        final resp =
-            await AppHttpClient.instance.fetchText(url, timeoutMs: 15000);
-        if (resp.isNotEmpty) {
-          return await resolveRulesFromText(resp, depth: depth + 1);
-        }
+        return await _resolveRemoteRuleUrl(url, depth: depth);
       }
     }
 

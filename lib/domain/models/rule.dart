@@ -81,8 +81,8 @@ class HikerRule {
     try {
       final decoded = rawSource is String ? jsonDecode(rawSource) : rawSource;
       if (decoded is Map) source = decoded;
-    } on FormatException {
-      // Older SQLite rows may have a damaged snapshot but usable columns.
+    } catch (_) {
+      // Older or malformed SQLite rows may have a damaged snapshot but usable columns.
     }
 
     Object? pick(List<String> keys) {
@@ -146,21 +146,39 @@ class HikerRule {
       ]),
       preRule:
           text(['preRule', 'prerule', 'pre_rule', 'preprocess', 'preProcess']),
-      pages: pages is String || pages == null
-          ? pages as String?
-          : jsonEncode(pages),
+      pages: _encodePagesFieldSafely(pages),
       icon: text(['icon']),
       group: text(importing
               ? ['group_lpcolumn', 'group', 'rule_group']
               : ['rule_group', 'group_lpcolumn', 'group']) ??
           '默认',
       ua: text(['ua']),
-      sourceJson: rawSource is String
-          ? rawSource
-          : rawSource != null || importing
-              ? jsonEncode(rawSource ?? fields)
-              : null,
+      sourceJson: _encodeSourceJsonFieldSafely(rawSource, fields, importing: importing),
     );
+  }
+
+  static String? _encodePagesFieldSafely(Object? pages) {
+    if (pages == null) return null;
+    if (pages is String) return pages;
+    try {
+      return jsonEncode(pages);
+    } catch (_) {
+      return pages.toString();
+    }
+  }
+
+  static String? _encodeSourceJsonFieldSafely(
+    Object? rawSource,
+    Map<String, dynamic> fields, {
+    required bool importing,
+  }) {
+    if (rawSource is String) return rawSource;
+    if (rawSource == null && !importing) return null;
+    try {
+      return jsonEncode(rawSource ?? fields);
+    } catch (_) {
+      return null;
+    }
   }
 
   Map<String, dynamic> toMap() {

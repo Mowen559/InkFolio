@@ -41,7 +41,7 @@ class HikerSqliteBackupReader {
     return tempCopy.path;
   }
 
-  static Future<HikerSqliteReadSummary> importFromSqliteFile(String dbPath) async {
+  static Future<HikerSqliteReadSummary> importFromSqliteFile(String dbPath, {bool respectTombstones = false}) async {
     AppDatabase.ensureFfiInitialized();
     final absDbPath = File(dbPath).absolute.path;
     final warnings = <String>[];
@@ -120,7 +120,7 @@ class HikerSqliteBackupReader {
         warnings.add('跳过异常规则行: $e');
       }
     }
-    final importedRules = await HikerArchiveBundleHelpers.mergeAndPersistRules(parsedRules);
+    final importedRules = await HikerArchiveBundleHelpers.mergeAndPersistRules(parsedRules, respectTombstones: respectTombstones);
 
     // 2. 解析断点映射与历史足迹并批量入库
     final posMap = <String, int>{};

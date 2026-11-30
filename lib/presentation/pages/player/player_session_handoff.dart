@@ -3,6 +3,7 @@ import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 import '../../../core/player/danmaku_service.dart';
 import '../../../core/player/m3u8_quality_service.dart';
+import '../../../core/player/player_launch_guard.dart';
 import '../../../core/player/video_pip_manager.dart';
 import '../player_page.dart';
 
@@ -38,6 +39,7 @@ class PlayerSessionHandoff {
     required bool isPlaying,
     required BoxFit fitMode,
     required double volume,
+    bool isMediaOpened = true,
   }) {
     final livePos = player.state.position;
     final liveBuf = player.state.buffer;
@@ -68,6 +70,7 @@ class PlayerSessionHandoff {
       wasPlaying: player.state.playing || isPlaying,
       fitMode: fitMode,
       volume: volume,
+      isMediaOpened: isMediaOpened,
     );
   }
 
@@ -76,7 +79,8 @@ class PlayerSessionHandoff {
     BuildContext context,
     VideoPipSession session,
   ) {
-    return Navigator.of(context, rootNavigator: true).push<VideoPipSession?>(
+    return PlayerLaunchGuard.pushVideoPlayerRoute<VideoPipSession?>(
+      context,
       PageRouteBuilder<VideoPipSession?>(
         transitionDuration: const Duration(milliseconds: 180),
         reverseTransitionDuration: const Duration(milliseconds: 180),
@@ -98,6 +102,7 @@ class PlayerSessionHandoff {
         transitionsBuilder: (_, animation, __, child) =>
             FadeTransition(opacity: animation, child: child),
       ),
+      rootNavigator: true,
     );
   }
 }

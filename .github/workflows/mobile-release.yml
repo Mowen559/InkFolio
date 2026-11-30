@@ -133,13 +133,12 @@ jobs:
             sleep 5
           done
 
-      - name: Prepare serious_python Android Site-Packages Dir
+      - name: Prepare serious_python Android Site-Packages
         shell: bash
         run: |
-          mkdir -p "${GITHUB_WORKSPACE}/.ci-python-site-packages/armeabi-v7a" \
-                   "${GITHUB_WORKSPACE}/.ci-python-site-packages/arm64-v8a" \
-                   "${GITHUB_WORKSPACE}/.ci-python-site-packages/x86_64"
-          echo "SERIOUS_PYTHON_SITE_PACKAGES=${GITHUB_WORKSPACE}/.ci-python-site-packages" >> "$GITHUB_ENV"
+          export SERIOUS_PYTHON_SITE_PACKAGES="${GITHUB_WORKSPACE}/.ci-python-site-packages"
+          dart run tool/prepare_mobile_python_site_packages.dart --platform Android --output "${SERIOUS_PYTHON_SITE_PACKAGES}"
+          echo "SERIOUS_PYTHON_SITE_PACKAGES=${SERIOUS_PYTHON_SITE_PACKAGES}" >> "$GITHUB_ENV"
 
       - name: Decode & Enforce Unified Release Keystore
         shell: bash
@@ -247,10 +246,9 @@ jobs:
         env:
           SERIOUS_PYTHON_SITE_PACKAGES: ${{ github.workspace }}/.ci-python-site-packages
         run: |
-          mkdir -p "${SERIOUS_PYTHON_SITE_PACKAGES}/iphoneos.arm64" \
-                   "${SERIOUS_PYTHON_SITE_PACKAGES}/iphonesimulator.arm64" \
-                   "${SERIOUS_PYTHON_SITE_PACKAGES}/iphonesimulator.x86_64"
           for i in 1 2 3; do flutter pub get && break; sleep 5; done
+          dart run tool/prepare_mobile_python_site_packages.dart --platform iOS --output "${SERIOUS_PYTHON_SITE_PACKAGES}"
+          echo "SERIOUS_PYTHON_SITE_PACKAGES=${SERIOUS_PYTHON_SITE_PACKAGES}" >> "$GITHUB_ENV"
           flutter build ios --config-only --no-codesign
           cd ios && pod install && cd ..
 

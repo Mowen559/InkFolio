@@ -13,6 +13,7 @@ import '../../core/engine/js_engine.dart';
 import '../../core/engine/hiker_isolate_runner.dart';
 import '../../core/engine/hiker_ui_actions.dart';
 import '../../core/engine/episode_cluster.dart';
+import '../../core/player/player_launch_guard.dart';
 import '../../core/router/hiker_action.dart';
 import '../../core/router/hiker_media_router.dart';
 import '../../core/router/hiker_page_flags.dart';
@@ -472,7 +473,8 @@ class _SubpagePageState extends State<SubpagePage> {
           resolvedUrl: safeVideoUrl,
         );
         final playlist = EpisodeCluster.buildPlayerPlaylist(_items, item);
-        Navigator.of(context).push(
+        PlayerLaunchGuard.pushVideoPlayerRoute(
+          context,
           MaterialPageRoute(
             builder: (_) => PlayerPage(
               videoUrl: fusedUrl.isNotEmpty ? fusedUrl : safeVideoUrl,

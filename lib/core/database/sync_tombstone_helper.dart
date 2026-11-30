@@ -8,7 +8,26 @@ class SyncTombstoneHelper {
     DatabaseExecutor db,
   ) async {
     try {
-      return await db.query('hk_sync_tombstones', orderBy: 'deleted_at DESC');
+      final rows = await db.query('hk_sync_tombstones', orderBy: 'deleted_at DESC');
+      final deduped = <String, Map<String, dynamic>>{};
+      for (final row in rows) {
+        final table = row['table_name']?.toString().trim() ?? '';
+        final rawEntity = row['entity_id']?.toString().trim() ?? '';
+        final entityId = normalizeEntityId(table, rawEntity);
+        if (table.isEmpty || entityId.isEmpty) continue;
+        final key = '$table|$entityId';
+        final ts = (row['deleted_at'] as num?)?.toInt() ?? 0;
+        final prev = deduped[key];
+        final prevTs = prev != null ? ((prev['deleted_at'] as num?)?.toInt() ?? 0) : -1;
+        if (prev == null || ts > prevTs) {
+          deduped[key] = {
+            ...row,
+            'id': '${table}_$entityId',
+            'entity_id': entityId,
+          };
+        }
+      }
+      return deduped.values.toList();
     } catch (_) {
       return const [];
     }
@@ -50,7 +69,8 @@ class SyncTombstoneHelper {
     final cleanId = entityId.trim();
     final cleanTitle = entityTitle.trim();
     if (cleanId.isEmpty && cleanTitle.isEmpty) return false;
-    final byTitle = table == 'hk_rules' && cleanTitle.isNotEmpty;
+    final byTitle = cleanTitle.isNotEmpty &&
+        (table == 'hk_rules' || table == 'hk_favorites' || table == 'hk_history' || table == 'hk_rule_sources');
     try {
       final rows = await db.query(
         'hk_sync_tombstones',
@@ -69,6 +89,20 @@ class SyncTombstoneHelper {
     }
   }
 
+  static String normalizeEntityId(String table, String rawId) {
+    var current = rawId.trim();
+    if (current.isEmpty) return '';
+    final pattern = RegExp('^${RegExp.escape(table)}_(.+)_(\\d{13,})\$');
+    while (true) {
+      final m = pattern.firstMatch(current);
+      if (m == null) break;
+      final inner = m.group(1)?.trim() ?? '';
+      if (inner.isEmpty || inner == current) break;
+      current = inner;
+    }
+    return current;
+  }
+
   static Future<int> applyDeletes(
     DatabaseExecutor txn,
     String table,
@@ -80,8 +114,16 @@ class SyncTombstoneHelper {
   }) async {
     int merged = 0;
     for (final del in deletes) {
-      final entityId = del['id']?.toString().trim() ?? del['entity_id']?.toString().trim() ?? '';
-      final entityTitle = del['title']?.toString().trim() ?? del['entity_title']?.toString().trim() ?? '';
+      // 优先读取 entity_id，避免把 exportAllTombstones() 导出的墓碑记录主键 id 当成目标实体 ID 反复套娃
+      final rawId = del['entity_id']?.toString().trim();
+      final fallbackId = del['id']?.toString().trim();
+      final entityId = normalizeEntityId(
+        table,
+        (rawId != null && rawId.isNotEmpty) ? rawId : (fallbackId ?? ''),
+      );
+      final entityTitle = (del['entity_title']?.toString().trim().isNotEmpty == true)
+          ? del['entity_title']!.toString().trim()
+          : (del['title']?.toString().trim() ?? '');
       if (entityId.isEmpty && entityTitle.isEmpty) continue;
       final deletedAt = (del['deleted_at'] as num?)?.toInt() ?? now;
 
@@ -97,12 +139,18 @@ class SyncTombstoneHelper {
       }
 
       if (recordTomb) {
+        final stableKey = entityId.isNotEmpty ? entityId : entityTitle;
+        await txn.delete(
+          'hk_sync_tombstones',
+          where: 'table_name = ? AND entity_id = ? AND deleted_at <= ?',
+          whereArgs: [table, stableKey, deletedAt],
+        );
         await txn.insert(
           'hk_sync_tombstones',
           {
-            'id': '${table}_${entityId.isNotEmpty ? entityId : entityTitle}_$now',
+            'id': '${table}_$stableKey',
             'table_name': table,
-            'entity_id': entityId.isNotEmpty ? entityId : entityTitle,
+            'entity_id': stableKey,
             'entity_title': entityTitle,
             'deleted_at': deletedAt,
             'device_id': deviceId,
@@ -163,6 +211,7 @@ class SyncTombstoneHelper {
     String entityId,
     String entityTitle,
   ) {
+    final key = entityId.isNotEmpty ? entityId : entityTitle;
     if (table == 'hk_rules') {
       if (entityId.isNotEmpty && entityTitle.isNotEmpty) {
         return txn.delete(table, where: 'id = ? OR title = ?', whereArgs: [entityId, entityTitle]);
@@ -172,6 +221,15 @@ class SyncTombstoneHelper {
       }
       return txn.delete(table, where: 'title = ?', whereArgs: [entityTitle]);
     }
-    return txn.delete(table, where: 'id = ?', whereArgs: [entityId.isNotEmpty ? entityId : entityTitle]);
+    if (table == 'hk_favorites') {
+      if (entityId.isNotEmpty && entityTitle.isNotEmpty) {
+        return txn.delete(table, where: 'id = ? OR detail_url = ? OR detail_url = ?', whereArgs: [entityId, entityId, entityTitle]);
+      }
+      return txn.delete(table, where: 'id = ? OR detail_url = ?', whereArgs: [key, key]);
+    }
+    if (table == 'hk_history') {
+      return txn.delete(table, where: 'detail_url = ? OR id = ?', whereArgs: [key, key]);
+    }
+    return txn.delete(table, where: 'id = ?', whereArgs: [key]);
   }
 }

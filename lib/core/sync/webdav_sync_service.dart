@@ -8,7 +8,9 @@ import '../database/app_database.dart';
 import 'hiker_webdav_ingest_helper.dart';
 import 'sync_manager.dart';
 import 'sync_models.dart';
+import 'webdav_remote_probe_helper.dart';
 import 'webdav_restore_helper.dart';
+import 'webdav_sync_state.dart';
 
 /// 跨端 WebDAV 同步中枢 (对齐 PC 端 HikerWebDavSyncManager)
 ///
@@ -135,87 +137,9 @@ class WebDavSyncService {
     return e.toString();
   }
 
-  /// 递归探测并确保远端目录存在 (先 PROPFIND 探测，不存在时才执行 MKCOL)
-  Future<void> _ensureRemoteDir(Dio dio, WebDavConfig config) async {
-    final dirUrl = resolveUrl(config.url, config.remoteDir);
-    // 若目标目录即为 WebDAV 根，直接视为存在
-    final rootUrl = config.url.trim().replaceAll(RegExp(r'/+$'), '');
-    if (dirUrl.replaceAll(RegExp(r'/+$'), '') == rootUrl) {
-      return;
-    }
-
-    final testDirUrl = dirUrl.endsWith('/') ? dirUrl : '$dirUrl/';
-
-    // 1. 先用 PROPFIND 检查目录是否已存在
-    final checkRes = await dio.request(
-      testDirUrl,
-      options: Options(
-        method: 'PROPFIND',
-        headers: {'Depth': '0'},
-      ),
-    );
-
-    if (checkRes.statusCode == 200 || checkRes.statusCode == 207) {
-      return; // 目录已存在，直接返回
-    }
-
-    // 2. 目录不存在，尝试 MKCOL 创建
-    final mkRes = await dio.request(
-      testDirUrl,
-      options: Options(method: 'MKCOL'),
-    );
-
-    if (mkRes.statusCode == 201 || mkRes.statusCode == 405) {
-      return; // 创建成功或已存在
-    }
-
-    if (mkRes.statusCode == 403) {
-      throw Exception(
-        '远端目录【${config.remoteDir}】不存在，且 WebDAV 服务端（如坚果云）禁止通过客户端自动创建根目录。请先在坚果云/网盘网页端手动创建该文件夹后再同步！',
-      );
-    }
-
-    // 若返回 409 Conflict，说明父级存在多层缺失，尝试拆解各级目录
-    if (mkRes.statusCode == 409) {
-      await _ensureMultiLevelDir(dio, config);
-    }
-  }
-
-  /// 逐级递归创建多层目录
-  Future<void> _ensureMultiLevelDir(Dio dio, WebDavConfig config) async {
-    final cleanDir = config.remoteDir.replaceAll(RegExp(r'^/+|/+$'), '');
-    final segments = cleanDir.split('/').where((s) => s.isNotEmpty).toList();
-    var currentSub = '';
-
-    for (final seg in segments) {
-      currentSub += '/$seg';
-      final currentUrl = resolveUrl(config.url, currentSub);
-      final testUrl = currentUrl.endsWith('/') ? currentUrl : '$currentUrl/';
-
-      final check = await dio.request(
-        testUrl,
-        options: Options(
-          method: 'PROPFIND',
-          headers: {'Depth': '0'},
-        ),
-      );
-
-      if (check.statusCode == 200 || check.statusCode == 207) {
-        continue;
-      }
-
-      final mk = await dio.request(
-        testUrl,
-        options: Options(method: 'MKCOL'),
-      );
-
-      if (mk.statusCode == 403) {
-        throw Exception(
-          '创建目录【$currentSub】被服务端拒绝 (HTTP 403)。如使用坚果云，请先在坚果云网页端手动创建顶层文件夹！',
-        );
-      }
-    }
-  }
+  /// 递归探测并确保远端目录存在 (委托 WebDavRemoteProbeHelper)
+  Future<void> _ensureRemoteDir(Dio dio, WebDavConfig config) =>
+      WebDavRemoteProbeHelper.ensureRemoteDir(dio, config, resolveUrl);
 
   /// 测试 WebDAV 连接 (保留原 bool 签名以便向后兼容)
   Future<bool> testConnection(WebDavConfig config) async {
@@ -352,7 +276,11 @@ class WebDavSyncService {
   }
 
   /// 上传全量快照至 WebDAV
-  Future<SyncResult> pushBackup(WebDavConfig config) async {
+  Future<SyncResult> pushBackup(
+    WebDavConfig config, {
+    bool createHistoryCopy = true,
+    bool includeCompanionZip = true,
+  }) async {
     if (config.url.trim().isEmpty) {
       return SyncResult(success: false, message: '未配置 WebDAV 服务器地址');
     }
@@ -360,7 +288,6 @@ class WebDavSyncService {
     final dio = _createDio(config);
 
     try {
-      // 1. 确保远端同步目录存在
       try {
         await _ensureRemoteDir(dio, config);
       } catch (dirError) {
@@ -370,24 +297,37 @@ class WebDavSyncService {
         );
       }
 
-      // 2. 提取本地 SQLite 全量数据
       final snapshot = await AppDatabase.instance.exportSnapshot();
       final bytes = utf8.encode(jsonEncode(snapshot));
 
-      // 3. 构造上传目标文件地址 (包含 latest 主指针与带时间戳历史备份)
       final targetUrl = resolveUrl(config.url, config.remoteDir, 'deepcloud_sync_latest.json');
       final response = await _putJsonBytes(dio, targetUrl, bytes);
-
       final success = response.statusCode == 200 || response.statusCode == 201 || response.statusCode == 204;
 
       if (success) {
         final now = DateTime.now();
-        String pad(int n) => n.toString().padLeft(2, '0');
-        final tsName = 'deepcloud_backup_${now.year}${pad(now.month)}${pad(now.day)}_${pad(now.hour)}${pad(now.minute)}${pad(now.second)}.json';
-        final historyUrl = resolveUrl(config.url, config.remoteDir, tsName);
-        unawaited(_putJsonBytes(dio, historyUrl, bytes).catchError((_) => response));
-        // 同步上传包含完整沙箱文件 (rules/data/libs) 与 tombstones 的 .dcbackup 伴侣全量归档
-        await HikerWebDavIngestHelper.pushFullDcBackupCompanion(dio, config, _putBinaryBytes, resolveUrl);
+        final exportedAt = (snapshot['exported_at'] as num?)?.toInt() ?? now.millisecondsSinceEpoch;
+        if (createHistoryCopy) {
+          String pad(int n) => n.toString().padLeft(2, '0');
+          final tsName = 'deepcloud_backup_${now.year}${pad(now.month)}${pad(now.day)}_${pad(now.hour)}${pad(now.minute)}${pad(now.second)}.json';
+          final historyUrl = resolveUrl(config.url, config.remoteDir, tsName);
+          unawaited(_putJsonBytes(dio, historyUrl, bytes).catchError((_) => response));
+        }
+        if (includeCompanionZip) {
+          await HikerWebDavIngestHelper.pushFullDcBackupCompanion(dio, config, _putBinaryBytes, resolveUrl);
+        }
+
+        final state = await WebDavSyncState.load();
+        final normDir = WebDavSyncState.normalizeRemoteDir(config.remoteDir);
+        await WebDavSyncState.savePushCursor(exportedAt);
+        await WebDavSyncState.save(state.copyWith(
+          hasSyncedBefore: true,
+          remoteDir: normDir,
+          hadSnapshotFile: true,
+          lastSnapshotAt: exportedAt,
+          lastFullCompactionAt: now.millisecondsSinceEpoch,
+          cloudDeletedDetectedAt: 0,
+        ));
 
         final kb = (bytes.length / 1024).toStringAsFixed(0);
         return SyncResult(
@@ -396,6 +336,7 @@ class WebDavSyncService {
           ruleCount: (snapshot['rules'] as List?)?.length ?? 0,
           historyCount: (snapshot['history'] as List?)?.length ?? 0,
           favoriteCount: (snapshot['favorites'] as List?)?.length ?? 0,
+          bytesTransferred: bytes.length,
         );
       }
 
@@ -408,34 +349,55 @@ class WebDavSyncService {
     }
   }
 
-  /// 从 WebDAV 拉取最新快照并合流至本地数据库 (具备多目录自愈探测与海阔归档跨格式兼容)
-  Future<SyncResult> pullBackup(WebDavConfig config) async {
+  /// 从 WebDAV 拉取最新快照并合流至本地数据库（支持云端删除告警 + 增量补丁重放）
+  Future<SyncResult> pullBackup(WebDavConfig config, {bool replayDeltas = true}) async {
     if (config.url.trim().isEmpty) {
       return SyncResult(success: false, message: '未配置 WebDAV 服务器地址');
     }
 
     final dio = _createDio(config);
+    final state = await WebDavSyncState.load();
+    final normDir = WebDavSyncState.normalizeRemoteDir(config.remoteDir);
 
-    // 候选探测目录：优先探测真实数据存放目录 /deepcloud 与 /hiker，再探测配置目录与其它备选
-    final candidateDirs = <String>[];
-    for (final dir in const ['/deepcloud', '/hiker']) {
-      if (!candidateDirs.contains(dir)) candidateDirs.add(dir);
+    // 若此前已在配置目录成功同步过，先校验该目录与备份是否被服务端删除，避免误回退到无关目录或静默吞掉删除状态
+    if (state.hasSyncedBefore && state.remoteDir == normDir) {
+      final presence = await WebDavRemoteProbeHelper.inspectDirectory(dio, config, config.remoteDir, resolveUrl);
+      if (WebDavRemoteProbeHelper.detectCloudDeleted(state: state, normalizedTargetDir: normDir, presence: presence)) {
+        await WebDavSyncState.save(state.copyWith(cloudDeletedDetectedAt: DateTime.now().millisecondsSinceEpoch));
+        return WebDavRemoteProbeHelper.buildCloudDeletedResult(normDir);
+      }
+      if (presence.backupFiles.isEmpty && presence.deltaEntries.isNotEmpty) {
+        return await pullDelta(config, skipSnapshotFallback: true);
+      }
     }
-    if (config.remoteDir.trim().isNotEmpty && !candidateDirs.contains(config.remoteDir.trim())) {
-      candidateDirs.add(config.remoteDir.trim());
-    }
-    if (!candidateDirs.contains('/DeepCloud_Backups')) {
-      candidateDirs.add('/DeepCloud_Backups');
-    }
+
+    final candidateDirs = <String>[
+      if (config.remoteDir.trim().isNotEmpty) config.remoteDir.trim(),
+      '/deepcloud',
+      '/hiker',
+      '/DeepCloud_Backups',
+    ];
+    final visited = <String>{};
 
     SyncResult? lastResult;
     for (final testDir in candidateDirs) {
+      if (!visited.add(testDir)) continue;
       try {
-        final res = await _pullFromDirectory(dio, config, testDir);
+        final res = await _pullFromDirectory(dio, config, testDir, replayDeltas: replayDeltas);
         if (res.success) {
           if (testDir != config.remoteDir) {
-            unawaited(SyncManager.instance.saveWebDavConfig(config.copyWith(remoteDir: testDir)));
+            unawaited(SyncManager.instance.saveWebDavConfig(config.copyWith(remoteDir: testDir), syncToCloud: false));
           }
+          final freshState = await WebDavSyncState.load();
+          final now = DateTime.now().millisecondsSinceEpoch;
+          await WebDavSyncState.save(freshState.copyWith(
+            hasSyncedBefore: true,
+            remoteDir: WebDavSyncState.normalizeRemoteDir(testDir),
+            hadSnapshotFile: true,
+            lastSnapshotAt: now,
+            cloudDeletedDetectedAt: 0,
+          ));
+          await WebDavSyncState.savePullCursor(now);
           return res;
         }
         lastResult = res;
@@ -447,28 +409,37 @@ class WebDavSyncService {
     return lastResult ?? SyncResult(success: false, message: '远端存储中未检索到任何可用备份文件');
   }
 
-  /// 从特定远端目录尝试提取并恢复最新备份
-  Future<SyncResult> _pullFromDirectory(Dio dio, WebDavConfig config, String targetDir) async {
+  /// 从特定远端目录尝试提取并恢复最新备份，并在恢复后重放增量补丁确保删改不丢失
+  Future<SyncResult> _pullFromDirectory(Dio dio, WebDavConfig config, String targetDir, {bool replayDeltas = true}) async {
     try {
-      // 1. 优先尝试拉取包含完整沙箱资产的 deepcloud_sync_latest.dcbackup
+      SyncResult? result;
+      int snapshotExportedAt = 0;
       final dcUrl = resolveUrl(config.url, targetDir, 'deepcloud_sync_latest.dcbackup');
       final dcRes = await dio.get<List<int>>(dcUrl, options: Options(responseType: ResponseType.bytes));
       if (dcRes.statusCode == 200 && dcRes.data != null && dcRes.data!.isNotEmpty) {
-        return await WebDavRestoreHelper.restoreFromZipBytes(dcRes.data!, 'deepcloud_sync_latest.dcbackup');
+        result = await WebDavRestoreHelper.restoreFromZipBytes(dcRes.data!, 'deepcloud_sync_latest.dcbackup');
+      } else {
+        final targetUrl = resolveUrl(config.url, targetDir, 'deepcloud_sync_latest.json');
+        final response = await dio.get<String>(targetUrl, options: Options(responseType: ResponseType.plain));
+        if (response.statusCode == 200 && response.data != null && response.data!.isNotEmpty) {
+          final parsed = HikerWebDavIngestHelper.normalizeIncomingSnapshot(jsonDecode(response.data!));
+          if (parsed == null) return SyncResult(success: false, message: '快照数据格式不合法');
+          snapshotExportedAt = (parsed['exported_at'] as num?)?.toInt() ?? 0;
+          result = await _applySnapshotMap(parsed);
+        } else if (response.statusCode == 401 || dcRes.statusCode == 401) {
+          return SyncResult(success: false, message: 'WebDAV 认证失败：用户名或密码错误');
+        } else {
+          result = await _pullFromDirectoryListing(dio, config, targetDir);
+        }
       }
-
-      // 2. 其次尝试直接读取 deepcloud_sync_latest.json
-      final targetUrl = resolveUrl(config.url, targetDir, 'deepcloud_sync_latest.json');
-      final response = await dio.get<String>(targetUrl, options: Options(responseType: ResponseType.plain));
-      if (response.statusCode == 200 && response.data != null && response.data!.isNotEmpty) {
-        return await _applySnapshot(response.data!);
+      if (result.success && replayDeltas) {
+        await pullDelta(
+          config.copyWith(remoteDir: targetDir),
+          sinceTimestamp: snapshotExportedAt > 0 ? (snapshotExportedAt - 60000).clamp(0, snapshotExportedAt) : 0,
+          skipSnapshotFallback: true,
+        );
       }
-      if (response.statusCode == 401 || dcRes.statusCode == 401) {
-        return SyncResult(success: false, message: 'WebDAV 认证失败：用户名或密码错误');
-      }
-
-      // 3. 启动远端目录扫描 (PROPFIND Depth: 1)
-      return await _pullFromDirectoryListing(dio, config, targetDir);
+      return result;
     } catch (e) {
       return SyncResult(success: false, message: '探测目录【$targetDir】异常: $e');
     }
@@ -559,8 +530,10 @@ class WebDavSyncService {
     if (ruleCount == 0 && ruleSourceCount == 0 && historyCount == 0 && favoriteCount == 0 && storageCount == 0 && tombstoneCount == 0) {
       return SyncResult(success: false, message: '快照中未包含有效业务数据');
     }
-    await HikerWebDavIngestHelper.restoreSupplementalAssets(snapshot);
-    await AppDatabase.instance.importSnapshot(snapshot);
+    await AppDatabase.instance.runWithoutChangeNotification(() async {
+      await HikerWebDavIngestHelper.restoreSupplementalAssets(snapshot);
+      await AppDatabase.instance.importSnapshot(snapshot);
+    });
     debugPrint('[WebDavSyncService] WebDAV 快照恢复成功: 规则 $ruleCount 条, 仓库 $ruleSourceCount 个, 历史 $historyCount 条, 收藏 $favoriteCount 条');
     return SyncResult(
       success: true,
@@ -575,8 +548,12 @@ class WebDavSyncService {
     return await HikerWebDavIngestHelper.ingestOriginalHikerFromWebDav(_createDio(config), config, resolveUrl, force: force);
   }
 
-  /// 推送增量变更集至 WebDAV (/deepcloud/deltas/delta_<device>_<timestamp>.json)
-  Future<SyncResult> pushDelta(WebDavConfig config, {int? sinceTimestamp}) async {
+  /// 推送轻量增量变更集至 WebDAV (/deepcloud/deltas/delta_<device>_<timestamp>.json)
+  Future<SyncResult> pushDelta(
+    WebDavConfig config, {
+    int? sinceTimestamp,
+    bool? compactSnapshot,
+  }) async {
     if (config.url.trim().isEmpty) {
       return SyncResult(success: false, message: '未配置 WebDAV 服务器地址');
     }
@@ -584,17 +561,12 @@ class WebDavSyncService {
     final dio = _createDio(config);
 
     try {
-      // 1. 确保远端主目录存在
       try {
         await _ensureRemoteDir(dio, config);
       } catch (dirError) {
-        return SyncResult(
-          success: false,
-          message: dirError.toString().replaceFirst('Exception: ', ''),
-        );
+        return SyncResult(success: false, message: dirError.toString().replaceFirst('Exception: ', ''));
       }
 
-      // 2. 确保 /deepcloud/deltas/ 目录存在
       final deltasDirUrl = resolveUrl(config.url, '${config.remoteDir}/deltas');
       try {
         final probe = await dio.request(
@@ -606,19 +578,12 @@ class WebDavSyncService {
         }
       } catch (_) {}
 
-      // 3. 提取本地增量
-      final lastSyncTime = sinceTimestamp ??
-          (int.tryParse(await AppDatabase.instance.getVar('sys_last_sync_timestamp') ?? '0') ?? 0);
-      final delta = await AppDatabase.instance.exportDelta(sinceTimestamp: lastSyncTime);
-
+      final lastPushTime = sinceTimestamp ?? await WebDavSyncState.getPushCursor();
+      final delta = await AppDatabase.instance.exportDelta(sinceTimestamp: lastPushTime);
       if (delta.isEmpty) {
-        return SyncResult(
-          success: true,
-          message: '本地暂无新增或修改的数据变更，无需上传',
-        );
+        return SyncResult(success: true, skipped: true, message: '本地暂无新增或修改的数据变更，无需上传');
       }
 
-      // 4. 分块流式上传增量文件
       final deltaFileName = 'delta_${delta.deviceId}_${delta.timestamp}.json';
       final deltaUrl = resolveUrl(config.url, '${config.remoteDir}/deltas', deltaFileName);
       final jsonBytes = utf8.encode(jsonEncode(delta.toMap()));
@@ -629,23 +594,44 @@ class WebDavSyncService {
         return SyncResult(success: false, message: '增量补丁上传异常 (HTTP ${response.statusCode})');
       }
 
-      await AppDatabase.instance.putVar('sys_last_sync_timestamp', delta.timestamp.toString());
-      await pushBackup(config);
+      await WebDavSyncState.savePushCursor(delta.timestamp);
+      final state = await WebDavSyncState.load();
+      final normDir = WebDavSyncState.normalizeRemoteDir(config.remoteDir);
+      final nowMs = DateTime.now().millisecondsSinceEpoch;
+      final dueCompaction = compactSnapshot ??
+          (config.snapshotIntervalHours > 0 &&
+              state.lastFullCompactionAt > 0 &&
+              (nowMs - state.lastFullCompactionAt) >= config.snapshotIntervalHours * 3600 * 1000);
+      await WebDavSyncState.save(state.copyWith(
+        hasSyncedBefore: true,
+        remoteDir: normDir,
+        hadDeltaFiles: true,
+        lastAutoPushAt: nowMs,
+        lastFullCompactionAt: state.lastFullCompactionAt == 0 ? nowMs : state.lastFullCompactionAt,
+        cloudDeletedDetectedAt: 0,
+      ));
+
+      if (dueCompaction) {
+        await pushBackup(config, createHistoryCopy: false, includeCompanionZip: true);
+      }
 
       final totalCount = delta.rules.upserts.length + delta.rules.deletes.length + delta.ruleSources.upserts.length + delta.ruleSources.deletes.length + delta.history.upserts.length + delta.history.deletes.length + delta.favorites.upserts.length + delta.favorites.deletes.length;
+      final kb = (jsonBytes.length / 1024).toStringAsFixed(1);
       return SyncResult(
         success: true,
-        message: '增量变更已成功推送到 WebDAV (同步 $totalCount 项变更)',
-        ruleCount: delta.rules.upserts.length,
-        historyCount: delta.history.upserts.length,
-        favoriteCount: delta.favorites.upserts.length,
+        message: '增量变更已成功推送到 WebDAV（同步 $totalCount 项，${kb}KB）',
+        ruleCount: delta.rules.upserts.length + delta.rules.deletes.length,
+        ruleSourceCount: delta.ruleSources.upserts.length + delta.ruleSources.deletes.length,
+        historyCount: delta.history.upserts.length + delta.history.deletes.length,
+        favoriteCount: delta.favorites.upserts.length + delta.favorites.deletes.length,
+        bytesTransferred: jsonBytes.length,
       );
     } catch (e) {
       return SyncResult(success: false, message: '增量推送失败: ${_formatTransferError(e)}');
     }
   }
 
-  /// 从 WebDAV 拉取并应用所有新增的增量补丁 (自愈拉取多端变更)
+  /// 从 WebDAV 拉取并应用新增增量补丁（支持云端删除检测与独立游标防漏同步）
   Future<SyncResult> pullDelta(WebDavConfig config, {int? sinceTimestamp, bool skipSnapshotFallback = false}) async {
     if (config.url.trim().isEmpty) {
       return SyncResult(success: false, message: '未配置 WebDAV 服务器地址');
@@ -654,98 +640,93 @@ class WebDavSyncService {
     final dio = _createDio(config);
 
     try {
-      final lastSyncTime = sinceTimestamp ??
-          (int.tryParse(await AppDatabase.instance.getVar('sys_last_sync_timestamp') ?? '0') ?? 0);
+      var state = await WebDavSyncState.load();
+      final normDir = WebDavSyncState.normalizeRemoteDir(config.remoteDir);
+      final lastPullTime = sinceTimestamp ?? await WebDavSyncState.getPullCursor();
 
-      // 若从未同步过 (lastSyncTime == 0)，优先执行一次全量快照拉取恢复
-      if (!skipSnapshotFallback && lastSyncTime == 0) {
-        final fullRes = await pullBackup(config);
-        await AppDatabase.instance.putVar(
-          'sys_last_sync_timestamp',
-          DateTime.now().millisecondsSinceEpoch.toString(),
-        );
-        return fullRes;
-      }
-
-      // 扫描 /deepcloud/deltas/
-      final deltasDirUrl = resolveUrl(config.url, '${config.remoteDir}/deltas');
-      final testDirUrl = deltasDirUrl.endsWith('/') ? deltasDirUrl : '$deltasDirUrl/';
-
-      final listRes = await dio.request(
-        testDirUrl,
-        options: Options(
-          method: 'PROPFIND',
-          headers: {'Depth': '1'},
-        ),
-      );
-
-      // 若 deltas 目录不存在，回退到全量快照拉取
-      if (listRes.statusCode != 200 && listRes.statusCode != 207) {
-        return await pullBackup(config);
-      }
-
-      // 解析 deltas 列表
-      final body = listRes.data?.toString() ?? '';
-      final myDeviceId = await AppDatabase.instance.getDeviceId();
-      final matches = RegExp(r'delta_(.+)_(\d+)\.json', caseSensitive: false).allMatches(body);
-
-      final deltaItems = <Map<String, dynamic>>[];
-      for (final m in matches) {
-        final devId = m.group(1) ?? '';
-        final ts = int.tryParse(m.group(2) ?? '0') ?? 0;
-        final fileName = m.group(0)!;
-        // 忽略本设备生成的增量，且只拉取大于本地 lastSyncTime 的增量
-        if (devId != myDeviceId && ts > lastSyncTime) {
-          deltaItems.add({
-            'fileName': fileName,
-            'timestamp': ts,
-            'deviceId': devId,
-          });
+      RemoteWebDavPresence? presence;
+      if (sinceTimestamp == null) {
+        presence = await WebDavRemoteProbeHelper.inspectDirectory(dio, config, config.remoteDir, resolveUrl);
+        if (WebDavRemoteProbeHelper.detectCloudDeleted(state: state, normalizedTargetDir: normDir, presence: presence)) {
+          await WebDavSyncState.save(state.copyWith(cloudDeletedDetectedAt: DateTime.now().millisecondsSinceEpoch));
+          return WebDavRemoteProbeHelper.buildCloudDeletedResult(normDir);
+        }
+        if (!skipSnapshotFallback && lastPullTime == 0 && !state.hasSyncedBefore) {
+          if (presence.backupFiles.isNotEmpty) {
+            return await pullBackup(config);
+          }
+          if (presence.deltaEntries.isEmpty) {
+            return SyncResult(success: true, skipped: true, message: '远端目录【${config.remoteDir}】中暂无备份或增量数据');
+          }
         }
       }
 
-      if (deltaItems.isEmpty) {
-        return SyncResult(
-          success: true,
-          message: '多端已是对齐最新状态，无新增变更补丁',
-        );
+      List<({String fileName, int timestamp, String deviceId})> rawEntries;
+      if (presence != null) {
+        rawEntries = presence.deltaEntries;
+      } else {
+        final deltasDirUrl = resolveUrl(config.url, '${config.remoteDir}/deltas');
+        final testDirUrl = deltasDirUrl.endsWith('/') ? deltasDirUrl : '$deltasDirUrl/';
+        final listRes = await dio.request(testDirUrl, options: Options(method: 'PROPFIND', headers: {'Depth': '1'}));
+        if (listRes.statusCode != 200 && listRes.statusCode != 207) {
+          return skipSnapshotFallback
+              ? SyncResult(success: true, skipped: true, message: '远端暂无增量补丁')
+              : await pullBackup(config);
+        }
+        rawEntries = WebDavRemoteProbeHelper.parseDeltaEntries(listRes.data?.toString() ?? '');
       }
 
-      // 按时间戳升序排序逐个应用
-      deltaItems.sort((a, b) => (a['timestamp'] as int).compareTo(b['timestamp'] as int));
+      final myDeviceId = await AppDatabase.instance.getDeviceId();
+      final seenSet = state.appliedDeltaIds.toSet();
+      final deltaItems = rawEntries.where((e) {
+        if (e.deviceId == myDeviceId) return false;
+        if (sinceTimestamp != null) return e.timestamp > sinceTimestamp;
+        if (seenSet.contains(e.fileName)) return false;
+        return lastPullTime == 0 || e.timestamp > (lastPullTime - 300000);
+      }).toList();
+
+      if (deltaItems.isEmpty) {
+        return SyncResult(success: true, skipped: true, message: '多端已是对齐最新状态，无新增变更补丁');
+      }
 
       int totalMerged = 0;
-      int maxTs = lastSyncTime;
+      int maxTs = lastPullTime;
+      int bytesTotal = 0;
+      final newlyApplied = <String>[];
 
       for (final item in deltaItems) {
-        final fName = item['fileName'] as String;
-        final fileUrl = resolveUrl(config.url, '${config.remoteDir}/deltas', fName);
-        final fileRes = await dio.get<String>(
-          fileUrl,
-          options: Options(responseType: ResponseType.plain),
-        );
+        final fileUrl = resolveUrl(config.url, '${config.remoteDir}/deltas', item.fileName);
+        final fileRes = await dio.get<String>(fileUrl, options: Options(responseType: ResponseType.plain));
         if (fileRes.statusCode == 200 && fileRes.data != null && fileRes.data!.isNotEmpty) {
+          bytesTotal += utf8.encode(fileRes.data!).length;
           try {
             final json = jsonDecode(fileRes.data!) as Map<String, dynamic>;
             final delta = DeltaChangeSet.fromMap(json);
             final count = await AppDatabase.instance.applyDelta(delta);
             totalMerged += count;
-            if (delta.timestamp > maxTs) {
-              maxTs = delta.timestamp;
-            }
+            newlyApplied.add(item.fileName);
+            if (delta.timestamp > maxTs) maxTs = delta.timestamp;
           } catch (_) {}
         }
       }
 
-      // 更新本地最新同步时间戳
-      if (maxTs > lastSyncTime) {
-        await AppDatabase.instance.putVar('sys_last_sync_timestamp', maxTs.toString());
+      if (maxTs > lastPullTime) await WebDavSyncState.savePullCursor(maxTs);
+      if (newlyApplied.isNotEmpty) {
+        state = await WebDavSyncState.load();
+        await WebDavSyncState.save(state.copyWith(
+          hasSyncedBefore: true,
+          remoteDir: normDir,
+          hadDeltaFiles: true,
+          cloudDeletedDetectedAt: 0,
+          appliedDeltaIds: WebDavSyncState.appendAppliedDeltaIds(state.appliedDeltaIds, newlyApplied),
+        ));
       }
 
       return SyncResult(
         success: true,
         message: '增量合流完成：已融合 $totalMerged 项多端变更',
         ruleCount: totalMerged,
+        bytesTransferred: bytesTotal,
       );
     } catch (e) {
       return SyncResult(success: false, message: '增量拉取失败: $e');

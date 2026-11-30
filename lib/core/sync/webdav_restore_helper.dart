@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:sqflite/sqflite.dart';
+import '../database/app_database.dart';
 import '../market/import/hiker_archive_import_service.dart';
 import 'sync_models.dart';
 import 'sync_storage_filter.dart';
@@ -219,11 +220,19 @@ class WebDavRestoreHelper {
       final zipFile = File(p.join(tempDir.path, fileName));
       await zipFile.writeAsBytes(bytes, flush: true);
 
-      final res = await HikerArchiveImportService.instance.importFile(
-        zipFile.path,
-        sandboxRootOverride: sandboxRootOverride,
-        respectTombstones: respectTombstones,
-      );
+      final res = respectTombstones
+          ? await AppDatabase.instance.runWithoutChangeNotification(
+              () => HikerArchiveImportService.instance.importFile(
+                zipFile.path,
+                sandboxRootOverride: sandboxRootOverride,
+                respectTombstones: true,
+              ),
+            )
+          : await HikerArchiveImportService.instance.importFile(
+              zipFile.path,
+              sandboxRootOverride: sandboxRootOverride,
+              respectTombstones: false,
+            );
       if (res.success) {
         return SyncResult(
           success: true,

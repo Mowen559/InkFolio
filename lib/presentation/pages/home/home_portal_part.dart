@@ -46,7 +46,7 @@ extension _HomePortalPart on _HomePageState {
     if (_isLoading && _pageStack.isEmpty) {
       return HomeStateViews.buildLoading(context);
     }
-    if (_currentRule == null && _rules.isEmpty && _pageStack.isEmpty) {
+    if (_currentRule == null && _rules.isEmpty && _pageStack.isEmpty && _errorMessage == null) {
       return CodeWorkbenchPage(
         onOpenImport: () => Navigator.of(context).push(
           MaterialPageRoute(
@@ -478,9 +478,12 @@ extension _HomePortalPart on _HomePageState {
     final p = CloudHandoffService.instance.activePointer;
     if (p == null) return;
     CloudHandoffService.instance.dismissPointer();
-    Navigator.of(context).pushNamed('/player', arguments: {
-      'videoUrl': p.videoUrl, 'title': '${p.seriesTitle} - ${p.episodeTitle}', 'ruleTitle': p.ruleTitle,
-      'detailUrl': p.detailUrl, if (p.positionSeconds > 3) 'initialPosition': Duration(seconds: p.positionSeconds),
-    });
+    PlayerLaunchGuard.pushNamedVideoPlayer(
+      context,
+      arguments: {
+        'videoUrl': p.videoUrl, 'title': '${p.seriesTitle} - ${p.episodeTitle}', 'ruleTitle': p.ruleTitle,
+        'detailUrl': p.detailUrl, if (p.positionSeconds > 3) 'initialPosition': Duration(seconds: p.positionSeconds),
+      },
+    );
   }
 }

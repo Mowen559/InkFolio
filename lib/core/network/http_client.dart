@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:dio/dio.dart';
@@ -5,6 +6,10 @@ import 'package:dio/io.dart';
 import 'package:cookie_jar/cookie_jar.dart';
 import 'package:dio_cookie_manager/dio_cookie_manager.dart';
 import 'hiker_virtual_protocol_resolver.dart';
+import 'resilient_http_connector.dart';
+import 'response_charset_decoder.dart';
+
+typedef HttpTextFetchResult = ({String body, int? statusCode, String? error});
 
 /// 移动端网络请求中枢 (统一管理 Header, CookieJar, Timeout, 证书穿透)
 class AppHttpClient {
@@ -135,7 +140,7 @@ class AppHttpClient {
     return (url: pureUrl, method: method, headers: parsedHeaders);
   }
 
-  /// 执行通用 GET/POST 文本抓取 (海阔 fetch / request 底层支撑，支持 silent 静默降级与 GitHub 镜像智能容错)
+  /// 执行通用 GET/POST 文本抓取（失败时返回空串，内部复用高可用回退通道）
   Future<String> fetchText(
     String url, {
     String method = 'GET',
@@ -145,25 +150,144 @@ class AppHttpClient {
     bool silent = false,
     bool direct = false,
   }) async {
-    // 提纯海阔增强 URL 参数 (剥离 ;get;utf-8;{...} 并自动提纯 Headers 与 Method)
+    final res = await fetchTextDetailed(
+      url,
+      method: method,
+      headers: headers,
+      data: data,
+      timeoutMs: timeoutMs,
+      silent: silent,
+      direct: direct,
+    );
+    return res.body;
+  }
+
+  /// 执行通用 GET/POST 文本抓取并返回结构化状态码与诊断错误信息
+  Future<HttpTextFetchResult> fetchTextDetailed(
+    String url, {
+    String method = 'GET',
+    Map<String, dynamic>? headers,
+    dynamic data,
+    int? timeoutMs,
+    bool silent = false,
+    bool direct = false,
+  }) async {
     final parsedHiker = parseHikerUrl(url);
-    String requestUrl = parsedHiker.url;
+    final requestUrl = parsedHiker.url;
     if (HikerVirtualProtocolResolver.isVirtualProtocol(requestUrl)) {
       final vRes = await HikerVirtualProtocolResolver.resolve(requestUrl);
-      if (vRes.handled) return vRes.body;
+      if (vRes.handled) return (body: vRes.body, statusCode: 200, error: null);
     }
-    String effectiveMethod = method != 'GET' ? method : parsedHiker.method;
+    final effectiveMethod = method != 'GET' ? method : parsedHiker.method;
+    final effectiveHeaders = _buildEffectiveHeaders(headers, parsedHiker.headers);
+    final isGithub = _isGithubUrl(requestUrl);
+    final urlsToTry = _buildCandidateUrls(requestUrl, effectiveMethod, isGithub);
+    final clients = direct ? [directDio] : (isGithub ? [dio, directDio] : [directDio, dio]);
+
+    int? lastStatusCode;
+    String? lastError;
+
+    for (final targetUrl in urlsToTry) {
+      for (int ci = 0; ci < clients.length; ci++) {
+        final isFirstOfMany = clients.length > 1 && ci == 0;
+        final hopTimeoutMs = (isFirstOfMany && timeoutMs != null && timeoutMs > 6000)
+            ? 6000
+            : timeoutMs;
+        final options = Options(
+          method: effectiveMethod.toUpperCase(),
+          responseType: ResponseType.plain,
+          headers: effectiveHeaders,
+          connectTimeout: hopTimeoutMs != null ? Duration(milliseconds: hopTimeoutMs) : null,
+          sendTimeout: hopTimeoutMs != null ? Duration(milliseconds: hopTimeoutMs) : null,
+          receiveTimeout: hopTimeoutMs != null ? Duration(milliseconds: hopTimeoutMs) : null,
+          validateStatus: (status) => status != null && status > 0,
+        );
+
+        try {
+          final response = await clients[ci].request<String>(
+            targetUrl,
+            data: data,
+            options: options,
+          );
+          final body = response.data ?? '';
+          lastStatusCode = response.statusCode;
+          if (body.trim().isNotEmpty && !_isHtmlErrorPage(targetUrl, body)) {
+            return (body: body, statusCode: response.statusCode, error: null);
+          }
+          lastError = response.statusCode != null
+              ? 'HTTP ${response.statusCode} 空响应'
+              : '服务端返回空响应';
+        } on DioException catch (e) {
+          final respData = e.response?.data?.toString();
+          if (respData != null && respData.trim().isNotEmpty) {
+            return (body: respData, statusCode: e.response?.statusCode, error: null);
+          }
+          lastStatusCode = e.response?.statusCode ?? lastStatusCode;
+          lastError = _formatDioError(e);
+          if (!silent && ci == clients.length - 1 && targetUrl == urlsToTry.last) {
+            debugPrint('[AppHttpClient] fetchText 异常 ($url): $e');
+          }
+          if (e.response != null) break;
+        } catch (e) {
+          lastError = e.toString();
+          if (!silent && ci == clients.length - 1 && targetUrl == urlsToTry.last) {
+            debugPrint('[AppHttpClient] fetchText 异常 ($url): $e');
+          }
+        }
+      }
+
+      if (!direct) {
+        final resilient = await _fetchViaResilientFallback(
+          targetUrl: targetUrl,
+          method: effectiveMethod,
+          headers: effectiveHeaders,
+          data: data,
+          timeoutMs: timeoutMs,
+        );
+        if (resilient.body.trim().isNotEmpty) {
+          return resilient;
+        }
+        lastStatusCode = resilient.statusCode ?? lastStatusCode;
+        lastError ??= resilient.error;
+      }
+    }
+
+    return (body: '', statusCode: lastStatusCode, error: lastError);
+  }
+
+  Map<String, dynamic> _buildEffectiveHeaders(
+    Map<String, dynamic>? headers,
+    Map<String, String> parsedHeaders,
+  ) {
     final effectiveHeaders = Map<String, dynamic>.from(headers ?? {});
-    parsedHiker.headers.forEach((k, v) {
+    parsedHeaders.forEach((k, v) {
       if (!effectiveHeaders.keys.any((key) => key.toLowerCase() == k.toLowerCase())) {
         effectiveHeaders[k] = v;
       }
     });
+    final uaKey = effectiveHeaders.keys.firstWhere(
+      (key) => key.toLowerCase() == 'user-agent',
+      orElse: () => '',
+    );
+    if (uaKey.isEmpty) {
+      effectiveHeaders['User-Agent'] = platformDefaultUa;
+    } else {
+      effectiveHeaders[uaKey] = resolveUserAgent(effectiveHeaders[uaKey]?.toString());
+    }
+    effectiveHeaders.putIfAbsent(
+      'Accept',
+      () => 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+    );
+    effectiveHeaders.putIfAbsent('Accept-Language', () => 'zh-CN,zh;q=0.9,en;q=0.8');
+    return effectiveHeaders;
+  }
 
-    final isGithub = requestUrl.contains('raw.githubusercontent.com') ||
-        requestUrl.contains('github.com') ||
-        requestUrl.contains('gist.githubusercontent.com');
+  bool _isGithubUrl(String requestUrl) =>
+      requestUrl.contains('raw.githubusercontent.com') ||
+      requestUrl.contains('github.com') ||
+      requestUrl.contains('gist.githubusercontent.com');
 
+  List<String> _buildCandidateUrls(String requestUrl, String method, bool isGithub) {
     final urlsToTry = <String>[requestUrl];
     if (isGithub && method.toUpperCase() == 'GET') {
       String rawTargetUrl = requestUrl;
@@ -182,77 +306,84 @@ class AppHttpClient {
       urlsToTry.add('https://mirror.ghproxy.com/$rawTargetUrl');
       urlsToTry.add('https://gh-proxy.com/$rawTargetUrl');
     }
+    return urlsToTry;
+  }
 
-    final uaKey = effectiveHeaders.keys.firstWhere(
-      (key) => key.toLowerCase() == 'user-agent',
-      orElse: () => '',
+  bool _isHtmlErrorPage(String targetUrl, String body) {
+    if (!targetUrl.contains('.js')) return false;
+    final trimmedLeft = body.trimLeft();
+    return trimmedLeft.startsWith('<!DOCTYPE') ||
+        trimmedLeft.startsWith('<html') ||
+        body.contains('<title>404: Not Found</title>') ||
+        body.contains('403 Forbidden');
+  }
+
+  Future<HttpTextFetchResult> _fetchViaResilientFallback({
+    required String targetUrl,
+    required String method,
+    required Map<String, dynamic> headers,
+    dynamic data,
+    int? timeoutMs,
+  }) async {
+    final uri = Uri.tryParse(targetUrl);
+    if (uri == null || (uri.scheme != 'http' && uri.scheme != 'https')) {
+      return (body: '', statusCode: null, error: null);
+    }
+    final strHeaders = <String, String>{
+      for (final entry in headers.entries)
+        if (entry.value != null) entry.key: entry.value.toString(),
+    };
+    List<int>? bodyBytes;
+    if (data is List<int>) {
+      bodyBytes = data;
+    } else if (data is String && data.isNotEmpty) {
+      bodyBytes = utf8.encode(data);
+    }
+    final budgetMs = (timeoutMs ?? 12000).clamp(3500, 12000);
+    final resp = await ResilientHttpConnector.send(
+      uri: uri,
+      method: method,
+      headers: strHeaders,
+      bodyBytes: bodyBytes,
+      totalTimeout: Duration(milliseconds: budgetMs),
+      followRedirects: true,
     );
-    if (uaKey.isEmpty) {
-      effectiveHeaders['User-Agent'] = platformDefaultUa;
-    } else {
-      effectiveHeaders[uaKey] = resolveUserAgent(effectiveHeaders[uaKey]?.toString());
+    if (resp == null) {
+      return (body: '', statusCode: null, error: null);
     }
-    effectiveHeaders.putIfAbsent('Accept', () => 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8');
-    effectiveHeaders.putIfAbsent('Accept-Language', () => 'zh-CN,zh;q=0.9,en;q=0.8');
-
-    for (final targetUrl in urlsToTry) {
-      try {
-        final options = Options(
-          method: effectiveMethod.toUpperCase(),
-          responseType: ResponseType.plain,
-          headers: effectiveHeaders,
-          connectTimeout: timeoutMs != null ? Duration(milliseconds: timeoutMs) : null,
-          sendTimeout: timeoutMs != null ? Duration(milliseconds: timeoutMs) : null,
-          receiveTimeout: timeoutMs != null ? Duration(milliseconds: timeoutMs) : null,
-          validateStatus: (status) => status != null && status > 0,
-        );
-
-        final clients = direct ? [directDio] : (isGithub ? [dio, directDio] : [directDio, dio]);
-        DioException? lastDioError;
-        for (int ci = 0; ci < clients.length; ci++) {
-          try {
-            final response = await clients[ci].request<String>(
-              targetUrl,
-              data: data,
-              options: options,
-            );
-            final body = response.data ?? '';
-            final isHtmlError = targetUrl.contains('.js') &&
-                (body.trimLeft().startsWith('<!DOCTYPE') ||
-                 body.trimLeft().startsWith('<html') ||
-                 body.contains('<title>404: Not Found</title>') ||
-                 body.contains('403 Forbidden'));
-            if (body.trim().isNotEmpty && !isHtmlError) {
-              return body;
-            }
-            break;
-          } on DioException catch (e) {
-            final respData = e.response?.data?.toString();
-            if (respData != null && respData.isNotEmpty) {
-              return respData;
-            }
-            lastDioError = e;
-            // 仅在网络/TLS 握手/代理异常且无响应时尝试直连兜底
-            if (e.response != null || ci == clients.length - 1) {
-              rethrow;
-            }
-          }
-        }
-        if (lastDioError != null) throw lastDioError;
-      } on DioException catch (e) {
-        final respData = e.response?.data?.toString();
-        if (respData != null && respData.isNotEmpty) {
-          return respData;
-        }
-        if (!silent && targetUrl == urlsToTry.last) {
-          debugPrint('[AppHttpClient] fetchText 异常 ($url): $e');
-        }
-      } catch (e) {
-        if (!silent && targetUrl == urlsToTry.last) {
-          debugPrint('[AppHttpClient] fetchText 异常 ($url): $e');
-        }
-      }
+    final decoded = ResponseCharsetDecoder.decodeBytes(
+      resp.bytes,
+      contentType: resp.headers['content-type'],
+    );
+    if (decoded.trim().isNotEmpty && !_isHtmlErrorPage(targetUrl, decoded)) {
+      return (body: decoded, statusCode: resp.statusCode, error: null);
     }
-    return '';
+    return (
+      body: '',
+      statusCode: resp.statusCode,
+      error: 'HTTP ${resp.statusCode} 空响应',
+    );
+  }
+
+  String _formatDioError(DioException e) {
+    if (e.response?.statusCode != null) {
+      return 'HTTP ${e.response!.statusCode}';
+    }
+    switch (e.type) {
+      case DioExceptionType.connectionTimeout:
+      case DioExceptionType.sendTimeout:
+        return '连接超时';
+      case DioExceptionType.receiveTimeout:
+        return '响应读取超时';
+      case DioExceptionType.badCertificate:
+        return 'SSL 证书校验失败';
+      case DioExceptionType.connectionError:
+        final inner = e.error;
+        if (inner is HandshakeException) return 'TLS 握手失败';
+        if (inner is SocketException) return '网络/DNS 连接失败';
+        return '网络连接异常';
+      default:
+        return e.message?.trim().isNotEmpty == true ? e.message!.trim() : e.type.name;
+    }
   }
 }

@@ -3,6 +3,8 @@ import '../../core/database/app_database.dart';
 import '../../core/download/download_media_classifier.dart';
 import '../../core/download/download_service.dart';
 import '../../core/util/cache_manager_service.dart';
+import 'downloads/download_series_group_card.dart';
+import 'downloads/download_series_grouping.dart';
 import 'downloads/download_task_card.dart';
 
 /// 全品类离线下载与缓存管理中心（视频 / 音乐 / 听书 / 小说 / 图片）
@@ -19,6 +21,9 @@ class _DownloadsPageState extends State<DownloadsPage> with SingleTickerProvider
   DownloadMediaType? _selectedType; // null 代表全部品类
   String _searchQuery = '';
   bool _isLoading = true;
+  bool _groupBySeries = true;
+  bool _sortAscending = true;
+  final Set<String> _collapsedSeriesKeys = <String>{};
 
   @override
   void initState() {
@@ -60,6 +65,12 @@ class _DownloadsPageState extends State<DownloadsPage> with SingleTickerProvider
   int _bytesOf(Map<String, dynamic> t) =>
       DownloadService.instance.getDiskBytes(t['id'] as String, (t['total_bytes'] as num?)?.toInt() ?? 0);
 
+  String _statusOf(Map<String, dynamic> t) =>
+      DownloadService.instance.getStatus(t['id'] as String, t['status'] as String? ?? 'pending');
+
+  double _progressOf(Map<String, dynamic> t) =>
+      DownloadService.instance.getProgress(t['id'] as String, (t['progress'] as num?)?.toDouble() ?? 0.0);
+
   List<Map<String, dynamic>> _applyFilters(List<Map<String, dynamic>> raw) {
     return raw.where((t) {
       if (_selectedType != null && _typeOf(t) != _selectedType) return false;
@@ -95,12 +106,23 @@ class _DownloadsPageState extends State<DownloadsPage> with SingleTickerProvider
           ],
         ),
         actions: [
-          if (_filteredAll.isNotEmpty)
+          if (_filteredAll.isNotEmpty) ...[
+            IconButton(
+              icon: Icon(_sortAscending ? Icons.arrow_upward_rounded : Icons.arrow_downward_rounded, size: 19),
+              tooltip: _sortAscending ? '剧集从小到大（点击切为倒序）' : '剧集从大到小（点击切为正序）',
+              onPressed: () => setState(() => _sortAscending = !_sortAscending),
+            ),
+            IconButton(
+              icon: Icon(_groupBySeries ? Icons.folder_copy_outlined : Icons.view_agenda_outlined, size: 19),
+              tooltip: _groupBySeries ? '按剧统合（点击切为平铺）' : '平铺列表（点击切为按剧统合）',
+              onPressed: () => setState(() => _groupBySeries = !_groupBySeries),
+            ),
             TextButton.icon(
               icon: const Icon(Icons.delete_sweep_outlined, size: 19),
               label: Text(_selectedType == null ? '清理已完成' : '清理${_selectedType!.label}'),
               onPressed: _selectedType == null ? _confirmClearCompleted : _confirmClearCurrentType,
             ),
+          ],
         ],
         bottom: PreferredSize(
           preferredSize: const Size.fromHeight(132),
@@ -188,23 +210,127 @@ class _DownloadsPageState extends State<DownloadsPage> with SingleTickerProvider
         ),
       );
     }
+
+    if (!_groupBySeries) {
+      final flatSorted = List<Map<String, dynamic>>.from(tasks)
+        ..sort((a, b) => DownloadSeriesGrouping.compareTasks(
+              a,
+              b,
+              ascending: _sortAscending,
+              compareSeriesFirst: true,
+            ));
+      return ListView.separated(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+        itemCount: flatSorted.length,
+        separatorBuilder: (_, __) => const SizedBox(height: 10),
+        itemBuilder: (_, index) {
+          final task = flatSorted[index];
+          final id = task['id'] as String;
+          return DownloadTaskCard(
+            task: task,
+            mediaType: _typeOf(task),
+            liveStatus: _statusOf(task),
+            liveProgress: _progressOf(task),
+            liveBytes: _bytesOf(task),
+            onDelete: () => _confirmDeleteTask(id, task['series_title'] as String? ?? '该任务'),
+          );
+        },
+      );
+    }
+
+    final groups = DownloadSeriesGrouping.groupAndSort(
+      tasks,
+      typeResolver: _typeOf,
+      statusResolver: _statusOf,
+      progressResolver: _progressOf,
+      bytesResolver: _bytesOf,
+      ascending: _sortAscending,
+    );
+    final multiGroupKeys = groups.where((g) => g.isMultiEpisode).map((g) => g.groupKey).toList();
+    final hasAnyExpandedMulti = multiGroupKeys.any((k) => !_collapsedSeriesKeys.contains(k));
+
     return ListView.separated(
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-      itemCount: tasks.length,
+      itemCount: groups.length + (multiGroupKeys.isNotEmpty ? 1 : 0),
       separatorBuilder: (_, __) => const SizedBox(height: 10),
-      itemBuilder: (_, index) {
-        final task = tasks[index];
-        final id = task['id'] as String;
-        return DownloadTaskCard(
-          task: task,
-          mediaType: _typeOf(task),
-          liveStatus: DownloadService.instance.getStatus(id, task['status'] as String? ?? 'pending'),
-          liveProgress: DownloadService.instance.getProgress(id, (task['progress'] as num?)?.toDouble() ?? 0.0),
-          liveBytes: _bytesOf(task),
-          onDelete: () => _confirmDeleteTask(id, task['series_title'] as String? ?? '该任务'),
+      itemBuilder: (_, rawIdx) {
+        if (multiGroupKeys.isNotEmpty && rawIdx == 0) {
+          return Row(
+            children: [
+              Text(
+                '共 ${groups.length} 部作品 · ${_sortAscending ? "剧集从小到大" : "剧集从大到小"}',
+                style: TextStyle(fontSize: 12, color: Theme.of(context).hintColor),
+              ),
+              const Spacer(),
+              TextButton.icon(
+                style: TextButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                  minimumSize: const Size(0, 28),
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                ),
+                icon: Icon(hasAnyExpandedMulti ? Icons.unfold_less_rounded : Icons.unfold_more_rounded, size: 16),
+                label: Text(hasAnyExpandedMulti ? '全部收拢' : '全部展开', style: const TextStyle(fontSize: 12)),
+                onPressed: () {
+                  setState(() {
+                    if (hasAnyExpandedMulti) {
+                      _collapsedSeriesKeys.addAll(multiGroupKeys);
+                    } else {
+                      _collapsedSeriesKeys.removeAll(multiGroupKeys);
+                    }
+                  });
+                },
+              ),
+            ],
+          );
+        }
+        final idx = multiGroupKeys.isNotEmpty ? rawIdx - 1 : rawIdx;
+        final group = groups[idx];
+        if (!group.isMultiEpisode) {
+          final task = group.tasks.single;
+          final id = task['id'] as String;
+          return DownloadTaskCard(
+            task: task,
+            mediaType: group.mediaType,
+            liveStatus: _statusOf(task),
+            liveProgress: _progressOf(task),
+            liveBytes: _bytesOf(task),
+            onDelete: () => _confirmDeleteTask(id, task['series_title'] as String? ?? '该任务'),
+          );
+        }
+        return DownloadSeriesGroupCard(
+          group: group,
+          isCollapsed: _collapsedSeriesKeys.contains(group.groupKey),
+          statusResolver: _statusOf,
+          progressResolver: _progressOf,
+          bytesResolver: _bytesOf,
+          onToggleCollapse: () {
+            setState(() {
+              if (!_collapsedSeriesKeys.add(group.groupKey)) {
+                _collapsedSeriesKeys.remove(group.groupKey);
+              }
+            });
+          },
+          onDeleteSeries: () => _confirmDeleteSeriesGroup(group),
+          onDeleteTask: (t) => _confirmDeleteTask(
+            t['id'] as String,
+            '${group.seriesName} ${t['episode_title'] ?? ''}'.trim(),
+          ),
         );
       },
     );
+  }
+
+  Future<void> _confirmDeleteSeriesGroup(DownloadSeriesGroup group) async {
+    final ok = await _confirmDialog(
+      '删除整剧缓存',
+      '确定要删除“${group.seriesName}”全部 ${group.tasks.length} 集任务并清理本地文件吗？',
+    );
+    if (ok) {
+      for (final t in group.tasks) {
+        await DownloadService.instance.deleteTask(t['id'] as String);
+      }
+      _loadTasks(showLoading: false);
+    }
   }
 
   Future<void> _confirmDeleteTask(String id, String title) async {

@@ -63,29 +63,29 @@ class HistoryDisplayFormatter {
 
     if (series.isEmpty) {
       series = fallbackTitle;
-      for (final suffix in [cleanEp, cleanInitialEp]) {
-        series = _stripEpisodeSuffix(series, suffix);
-      }
-      final matched = _trailingEpisodeRegex.firstMatch(series);
-      if (matched != null) {
-        final head = (matched.group(1) ?? '').trim();
-        final tail = (matched.group(2) ?? '').trim();
-        if (head.isNotEmpty) {
-          series = head;
-          if (cleanEp.isEmpty || cleanEp == fallbackTitle) {
-            cleanEp = tail;
-          }
+    }
+    for (final suffix in [cleanEp, cleanInitialEp]) {
+      series = _stripEpisodeSuffix(series, suffix);
+    }
+    final matched = _trailingEpisodeRegex.firstMatch(series);
+    if (matched != null) {
+      final head = (matched.group(1) ?? '').trim();
+      final tail = (matched.group(2) ?? '').trim();
+      if (head.isNotEmpty && !_episodeLikeOnlyRegex.hasMatch(head)) {
+        series = head;
+        if (cleanEp.isEmpty || cleanEp == fallbackTitle || cleanEp == series) {
+          cleanEp = tail;
         }
-      } else {
-        final numTail = _separatorNumericSuffixRegex.firstMatch(series);
-        if (numTail != null) {
-          final head = (numTail.group(1) ?? '').trim();
-          final tail = (numTail.group(2) ?? '').trim();
-          if (head.isNotEmpty) {
-            series = head;
-            if (cleanEp.isEmpty || cleanEp == fallbackTitle) {
-              cleanEp = tail;
-            }
+      }
+    } else {
+      final numTail = _separatorNumericSuffixRegex.firstMatch(series);
+      if (numTail != null) {
+        final head = (numTail.group(1) ?? '').trim();
+        final tail = (numTail.group(2) ?? '').trim();
+        if (head.isNotEmpty && !_episodeLikeOnlyRegex.hasMatch(head)) {
+          series = head;
+          if (cleanEp.isEmpty || cleanEp == fallbackTitle || cleanEp == series) {
+            cleanEp = tail;
           }
         }
       }

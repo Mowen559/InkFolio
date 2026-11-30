@@ -32,21 +32,14 @@ class HikerArchiveImportService {
       final signature = await HikerArchiveExtractUtils.detectFileSignature(filePath);
       final lowerName = p.basename(filePath).toLowerCase();
 
-      if (signature == HikerFileSignature.sqlite ||
-          (lowerName.endsWith('.db') && signature != HikerFileSignature.zip)) {
-        final summary = await HikerSqliteBackupReader.importFromSqliteFile(filePath);
+      if (signature == HikerFileSignature.sqlite || (lowerName.endsWith('.db') && signature != HikerFileSignature.zip)) {
+        final summary = await HikerSqliteBackupReader.importFromSqliteFile(filePath, respectTombstones: respectTombstones);
         await _finalizeImport(summary.importedRules, activateFirst: activateImported);
         return HikerArchiveImportResult(
-          success: summary.importedRules.isNotEmpty ||
-              summary.historyCount > 0 ||
-              summary.favoriteCount > 0,
-          kind: HikerArchiveKind.sqliteDatabase,
-          message: '海阔备份数据库导入完成',
-          importedRules: summary.importedRules,
-          historyCount: summary.historyCount,
-          favoriteCount: summary.favoriteCount,
-          varCount: summary.varCount,
-          warnings: summary.warnings,
+          success: summary.importedRules.isNotEmpty || summary.historyCount > 0 || summary.favoriteCount > 0,
+          kind: HikerArchiveKind.sqliteDatabase, message: '海阔备份数据库导入完成',
+          importedRules: summary.importedRules, historyCount: summary.historyCount,
+          favoriteCount: summary.favoriteCount, varCount: summary.varCount, warnings: summary.warnings,
         );
       }
 
@@ -147,11 +140,8 @@ class HikerArchiveImportService {
         (_, lower) => lower.endsWith('.db'),
       );
       if (dbFiles.isNotEmpty) {
-        final primaryDb = dbFiles.firstWhere(
-          (f) => RegExp(r'^hiker.*\.db$', caseSensitive: false).hasMatch(p.basename(f.path)),
-          orElse: () => dbFiles.first,
-        );
-        return await _importFullHikerBackup(tempDir.path, primaryDb.path, sandboxRoot);
+        final primaryDb = dbFiles.firstWhere((f) => RegExp(r'^hiker.*\.db$', caseSensitive: false).hasMatch(p.basename(f.path)), orElse: () => dbFiles.first);
+        return await _importFullHikerBackup(tempDir.path, primaryDb.path, sandboxRoot, respectTombstones: respectTombstones);
       }
 
       // 2. 识别单小程序包或含多个 rule.json 的小程序合集（*.hk小程序.zip / *.hkzip）
@@ -171,12 +161,14 @@ class HikerArchiveImportService {
             tempDir.path, ruleJsonFiles.first, sandboxRoot,
             activateRule: depth == 0 && activateImported,
             targetGroup: targetGroup, useAutoGroupRecommendation: useAutoGroupRecommendation,
+            respectTombstones: respectTombstones,
           );
         }
         return await _importMultiRuleJsonPackages(
           tempDir.path, ruleJsonFiles, sandboxRoot,
           activateFirst: depth == 0 && activateImported,
           targetGroup: targetGroup, useAutoGroupRecommendation: useAutoGroupRecommendation,
+          respectTombstones: respectTombstones,
         );
       }
 
@@ -186,7 +178,7 @@ class HikerArchiveImportService {
         (_, lower) => lower == 'rules.json',
       );
       if (rulesJsonFiles.isNotEmpty) {
-        return await _importJsonBackupBundle(tempDir.path, rulesJsonFiles.first, sandboxRoot);
+        return await _importJsonBackupBundle(tempDir.path, rulesJsonFiles.first, sandboxRoot, respectTombstones: respectTombstones);
       }
 
       // 4. 识别小程序合集包（*.hk合集.zip / *.hkpkg，或多规则压缩包）
@@ -194,6 +186,7 @@ class HikerArchiveImportService {
         tempDir.path, sandboxRoot,
         sandboxRootOverride: sandboxRootOverride, depth: depth,
         targetGroup: targetGroup, useAutoGroupRecommendation: useAutoGroupRecommendation,
+        respectTombstones: respectTombstones,
       );
     } finally {
       try {
@@ -205,9 +198,10 @@ class HikerArchiveImportService {
   Future<HikerArchiveImportResult> _importFullHikerBackup(
     String extractedDir,
     String dbPath,
-    String sandboxRoot,
-  ) async {
-    final sqlSummary = await HikerSqliteBackupReader.importFromSqliteFile(dbPath);
+    String sandboxRoot, {
+    bool respectTombstones = false,
+  }) async {
+    final sqlSummary = await HikerSqliteBackupReader.importFromSqliteFile(dbPath, respectTombstones: respectTombstones);
     final warnings = List<String>.from(sqlSummary.warnings);
     int assets = 0;
 
@@ -248,7 +242,7 @@ class HikerArchiveImportService {
   Future<HikerArchiveImportResult> _importSingleHkZipPackage(
     String extractedDir, File ruleJsonFile, String sandboxRoot, {
     required bool activateRule, bool finalize = true,
-    String? targetGroup, bool useAutoGroupRecommendation = false,
+    String? targetGroup, bool useAutoGroupRecommendation = false, bool respectTombstones = false,
   }) async {
     final warnings = <String>[];
     final raw = (await ruleJsonFile.readAsString()).replaceFirst('\uFEFF', '').trim();
@@ -260,8 +254,11 @@ class HikerArchiveImportService {
     }
 
     final mergedRules = await HikerArchiveBundleHelpers.mergeAndPersistRules(
-      parsed, targetGroup: targetGroup, useAutoGroupRecommendation: useAutoGroupRecommendation,
+      parsed, targetGroup: targetGroup, useAutoGroupRecommendation: useAutoGroupRecommendation, respectTombstones: respectTombstones,
     );
+    if (mergedRules.isEmpty) {
+      return HikerArchiveImportResult(success: true, kind: HikerArchiveKind.hkZipPackage, message: '已跳过被本地墓碑拦截的规则', warnings: warnings);
+    }
     final originalTitle = mergedRules.first.title;
     final safeRuleFolder = HikerArchiveExtractUtils.sanitizeFolderName(originalTitle);
     final packageDir = ruleJsonFile.parent.path;
@@ -336,7 +333,7 @@ class HikerArchiveImportService {
 
   Future<HikerArchiveImportResult> _importMultiRuleJsonPackages(
     String extractedDir, List<File> ruleJsonFiles, String sandboxRoot, {
-    required bool activateFirst, String? targetGroup, bool useAutoGroupRecommendation = false,
+    required bool activateFirst, String? targetGroup, bool useAutoGroupRecommendation = false, bool respectTombstones = false,
   }) async {
     final allRules = <HikerRule>[];
     final warnings = <String>[];
@@ -345,7 +342,7 @@ class HikerArchiveImportService {
       final sub = await _importSingleHkZipPackage(
         extractedDir, rf, sandboxRoot,
         activateRule: false, finalize: false,
-        targetGroup: targetGroup, useAutoGroupRecommendation: useAutoGroupRecommendation,
+        targetGroup: targetGroup, useAutoGroupRecommendation: useAutoGroupRecommendation, respectTombstones: respectTombstones,
       );
       if (sub.success) {
         allRules.addAll(sub.importedRules);
@@ -376,7 +373,7 @@ class HikerArchiveImportService {
   Future<HikerArchiveImportResult> _importCollectionPackage(
     String extractedDir, String sandboxRoot, {
     String? sandboxRootOverride, required int depth,
-    String? targetGroup, bool useAutoGroupRecommendation = false,
+    String? targetGroup, bool useAutoGroupRecommendation = false, bool respectTombstones = false,
   }) async {
     final allRules = <HikerRule>[];
     final warnings = <String>[];
@@ -394,7 +391,7 @@ class HikerArchiveImportService {
     for (final nested in nestedArchives) {
       final sub = await _importZipArchive(
         nested.path, sandboxRootOverride: sandboxRootOverride, depth: depth + 1,
-        targetGroup: targetGroup, useAutoGroupRecommendation: useAutoGroupRecommendation,
+        targetGroup: targetGroup, useAutoGroupRecommendation: useAutoGroupRecommendation, respectTombstones: respectTombstones,
       );
       if (sub.success) {
         allRules.addAll(sub.importedRules);
@@ -430,7 +427,7 @@ class HikerArchiveImportService {
         if (raw.isEmpty) continue;
         final rules = await RuleImportService.instance.resolveRulesFromText(raw);
         allRules.addAll(await HikerArchiveBundleHelpers.mergeAndPersistRules(
-          rules, targetGroup: targetGroup, useAutoGroupRecommendation: useAutoGroupRecommendation,
+          rules, targetGroup: targetGroup, useAutoGroupRecommendation: useAutoGroupRecommendation, respectTombstones: respectTombstones,
         ));
       } catch (e) {
         warnings.add('跳过非规则文件 ${p.basename(rf.path)}: $e');
@@ -459,14 +456,12 @@ class HikerArchiveImportService {
   }
 
   Future<HikerArchiveImportResult> _importJsonBackupBundle(
-    String extractedDir,
-    File rulesJsonFile,
-    String sandboxRoot,
+    String extractedDir, File rulesJsonFile, String sandboxRoot, {bool respectTombstones = false,}
   ) async {
     final warnings = <String>[];
     final raw = (await rulesJsonFile.readAsString()).replaceFirst('\uFEFF', '').trim();
     final rules = await RuleImportService.instance.resolveRulesFromText(raw);
-    final mergedRules = await HikerArchiveBundleHelpers.mergeAndPersistRules(rules);
+    final mergedRules = await HikerArchiveBundleHelpers.mergeAndPersistRules(rules, respectTombstones: respectTombstones);
 
     final assets = await HikerArchiveBundleHelpers.copyDirectAssetFolders(extractedDir, sandboxRoot);
     final vars = await HikerArchiveBundleHelpers.importSharedPrefs(extractedDir, warnings);

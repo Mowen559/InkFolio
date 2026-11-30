@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import '../../domain/dsl/deep_page_models.dart';
+import '../player/player_launch_guard.dart';
 import '../router/hiker_action_parser.dart';
 import '../router/hiker_media_router.dart';
 import 'dsl_expression_and_extractors.dart';
@@ -252,78 +253,86 @@ class DslActionExecutor {
     Map<String, dynamic> scope,
     CancelToken? cancelToken,
   ) async {
-    var streamUrl = act['url']?.toString() ?? '';
-    dynamic candidateUrls = act['urls'] ?? (scope['item'] is Map ? (scope['item'] as Map)['urls'] : null);
-    final resolvePipe = act['resolvePlayPipeline']?.toString();
-    if (resolvePipe != null && resolvePipe.isNotEmpty) {
-      final res = await pipelineExecutor.execute(
-        pkg,
-        resolvePipe,
-        {...scope, 'params': act['params'] ?? const {}},
-        cancelToken: cancelToken,
-        bypassCache: true,
-      );
-      if (res.data is Map) {
-        if (res.data['urls'] is List) candidateUrls = res.data['urls'];
-        if (res.data['url'] != null) streamUrl = res.data['url'].toString();
-        final err = '${res.data['error'] ?? ''}'.trim();
-        if (err.isNotEmpty && streamUrl.trim().isEmpty && context.mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(err)));
+    await PlayerLaunchGuard.runGuardedAction(
+      dedupeKey: 'dsl:${pkg.id}:${act['url'] ?? act['episodeTitle'] ?? ''}',
+      () async {
+        var streamUrl = act['url']?.toString() ?? '';
+        dynamic candidateUrls = act['urls'] ?? (scope['item'] is Map ? (scope['item'] as Map)['urls'] : null);
+        final resolvePipe = act['resolvePlayPipeline']?.toString();
+        if (resolvePipe != null && resolvePipe.isNotEmpty) {
+          final res = await pipelineExecutor.execute(
+            pkg,
+            resolvePipe,
+            {...scope, 'params': act['params'] ?? const {}},
+            cancelToken: cancelToken,
+            bypassCache: true,
+          );
+          if (res.data is Map) {
+            if (res.data['urls'] is List) candidateUrls = res.data['urls'];
+            if (res.data['url'] != null) streamUrl = res.data['url'].toString();
+            final err = '${res.data['error'] ?? ''}'.trim();
+            if (err.isNotEmpty && streamUrl.trim().isEmpty && context.mounted) {
+              ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(err)));
+              return;
+            }
+          } else if (res.data is String) {
+            streamUrl = res.data as String;
+          }
+        }
+
+        final playPayload = encodeMultiSourcePayload(candidateUrls, streamUrl);
+        if (playPayload.isEmpty || !context.mounted) return;
+
+        final isAudio = act['mediaType']?.toString() == 'audio';
+        final seriesTitle = '${act['title'] ?? pkg.name}'.trim();
+        final epTitle = '${act['episodeTitle'] ?? ''}'.trim();
+        final fullTitle = '$seriesTitle $epTitle'.trim();
+        final sourceRef = jsonEncode({
+          'engine': 'deep-dsl-v1',
+          'appId': pkg.id,
+          'resolvePlayPipeline': resolvePipe,
+          'params': act['params'] ?? const {},
+        });
+
+        if (isAudio) {
+          HikerMediaRouter.open(
+            context,
+            HikerNavigation(kind: HikerNavKind.audio, url: streamUrl.isNotEmpty ? streamUrl : playPayload),
+            title: fullTitle,
+            ruleTitle: pkg.name,
+            sourceUrl: sourceRef,
+          );
           return;
         }
-      } else if (res.data is String) {
-        streamUrl = res.data as String;
-      }
-    }
 
-    final playPayload = encodeMultiSourcePayload(candidateUrls, streamUrl);
-    if (playPayload.isEmpty || !context.mounted) return;
+        final drawerEpisodes = _extractDrawerEpisodes(scope);
+        var epIndex = scope['index'] is int ? scope['index'] as int : 0;
+        if (drawerEpisodes != null && epTitle.isNotEmpty) {
+          final hitIdx = drawerEpisodes.indexWhere((e) => e['title'] == epTitle);
+          if (hitIdx >= 0) epIndex = hitIdx;
+        }
 
-    final isAudio = act['mediaType']?.toString() == 'audio';
-    final seriesTitle = '${act['title'] ?? pkg.name}'.trim();
-    final epTitle = '${act['episodeTitle'] ?? ''}'.trim();
-    final fullTitle = '$seriesTitle $epTitle'.trim();
-    final sourceRef = jsonEncode({
-      'engine': 'deep-dsl-v1',
-      'appId': pkg.id,
-      'resolvePlayPipeline': resolvePipe,
-      'params': act['params'] ?? const {},
-    });
-
-    if (isAudio) {
-      HikerMediaRouter.open(
-        context,
-        HikerNavigation(kind: HikerNavKind.audio, url: streamUrl.isNotEmpty ? streamUrl : playPayload),
-        title: fullTitle,
-        ruleTitle: pkg.name,
-        sourceUrl: sourceRef,
-      );
-      return;
-    }
-
-    final drawerEpisodes = _extractDrawerEpisodes(scope);
-    var epIndex = scope['index'] is int ? scope['index'] as int : 0;
-    if (drawerEpisodes != null && epTitle.isNotEmpty) {
-      final hitIdx = drawerEpisodes.indexWhere((e) => e['title'] == epTitle);
-      if (hitIdx >= 0) epIndex = hitIdx;
-    }
-
-    HikerMediaRouter.open(
-      context,
-      HikerNavigation(kind: HikerNavKind.video, url: playPayload),
-      title: fullTitle,
-      ruleTitle: pkg.name,
-      sourceUrl: sourceRef,
-      onVideo: (url, title) {
-        Navigator.of(context).pushNamed('/player', arguments: {
-          'videoUrl': url,
-          'sourceUrl': sourceRef,
-          'title': title,
-          'seriesTitle': seriesTitle,
-          'ruleTitle': pkg.name,
-          if (drawerEpisodes != null) 'episodes': drawerEpisodes,
-          'initialEpisodeIndex': drawerEpisodes != null ? epIndex.clamp(0, drawerEpisodes.length - 1) : 0,
-        });
+        HikerMediaRouter.open(
+          context,
+          HikerNavigation(kind: HikerNavKind.video, url: playPayload),
+          title: fullTitle,
+          ruleTitle: pkg.name,
+          sourceUrl: sourceRef,
+          onVideo: (url, title) {
+            PlayerLaunchGuard.pushNamedVideoPlayer(
+              context,
+              arguments: {
+                'videoUrl': url,
+                'sourceUrl': sourceRef,
+                'title': title,
+                'seriesTitle': seriesTitle,
+                'ruleTitle': pkg.name,
+                if (drawerEpisodes != null) 'episodes': drawerEpisodes,
+                'initialEpisodeIndex': drawerEpisodes != null ? epIndex.clamp(0, drawerEpisodes.length - 1) : 0,
+              },
+            );
+          },
+        );
       },
     );
   }

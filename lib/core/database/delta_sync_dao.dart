@@ -1,4 +1,5 @@
 import 'package:sqflite/sqflite.dart';
+import '../history/history_dedupe_helper.dart';
 import '../sync/sync_models.dart';
 import '../sync/sync_storage_filter.dart';
 import '../sync/webdav_restore_helper.dart';
@@ -11,6 +12,10 @@ class DeltaSyncDao {
   final Future<void> Function(String key, String value) _putVar;
 
   static String? _cachedDeviceId;
+
+  static void clearCachedDeviceId() {
+    _cachedDeviceId = null;
+  }
 
   const DeltaSyncDao(
     this._getDb, {
@@ -157,6 +162,19 @@ class DeltaSyncDao {
             final clean = WebDavRestoreHelper.cleanFavoriteItem(f, favCols);
             if (clean != null) {
               try {
+                final fId = clean['id']?.toString() ?? '';
+                final detailUrl = clean['detail_url']?.toString() ?? '';
+                final remoteUpdated = (f['updated_at'] as num?)?.toInt() ?? (f['create_time'] as num?)?.toInt() ?? 0;
+                if (respectTombstones &&
+                    await SyncTombstoneHelper.isSupersededByTombstone(
+                      txn,
+                      'hk_favorites',
+                      fId,
+                      remoteUpdated,
+                      entityTitle: detailUrl,
+                    )) {
+                  continue;
+                }
                 await txn.insert('hk_favorites', clean, conflictAlgorithm: ConflictAlgorithm.replace);
               } catch (_) {}
             }
@@ -166,7 +184,12 @@ class DeltaSyncDao {
 
       final rawSources = snapshot['rule_sources'] ?? snapshot['ruleSources'];
       if (rawSources is List) {
-        await _upsertRuleSources(txn, rawSources.whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList(), checkUpdatedAt: false);
+        await _upsertRuleSources(
+          txn,
+          rawSources.whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList(),
+          checkUpdatedAt: false,
+          respectTombstones: respectTombstones,
+        );
       }
 
       if (snapshot['history'] is List) {
@@ -177,29 +200,13 @@ class DeltaSyncDao {
               try {
                 final rTitle = clean['rule_title']?.toString() ?? '';
                 final dUrl = clean['detail_url']?.toString() ?? '';
-                if (rTitle.isNotEmpty && dUrl.isNotEmpty) {
-                  final ex = await txn.query(
-                    'hk_history',
-                    columns: ['id', 'update_time'],
-                    where: 'rule_title = ? AND detail_url = ?',
-                    whereArgs: [rTitle, dUrl],
-                    limit: 1,
-                  );
-                  if (ex.isNotEmpty) {
-                    final oldTs = (ex.first['update_time'] as num?)?.toInt() ?? 0;
-                    final newTs = (clean['update_time'] as num?)?.toInt() ?? 0;
-                    if (newTs >= oldTs) {
-                      await txn.update(
-                        'hk_history',
-                        clean,
-                        where: 'id = ?',
-                        whereArgs: [ex.first['id']],
-                      );
-                    }
-                    continue;
-                  }
+                final remoteUpdated = (clean['updated_at'] as num?)?.toInt() ?? (clean['update_time'] as num?)?.toInt() ?? 0;
+                if (respectTombstones &&
+                    dUrl.isNotEmpty &&
+                    await SyncTombstoneHelper.isSupersededByTombstone(txn, 'hk_history', dUrl, remoteUpdated, entityTitle: rTitle)) {
+                  continue;
                 }
-                await txn.insert('hk_history', clean);
+                await HistoryDedupeHelper.upsertDeduplicatedHistory(txn, clean, skipIfOlder: true);
               } catch (_) {}
             }
           }
@@ -273,24 +280,9 @@ class DeltaSyncDao {
     );
   }
 
-  Future<List<Map<String, dynamic>>> _queryTombstones(
-    Database db,
-    String tableName,
-    int sinceTimestamp, {
-    bool includeTitle = false,
-  }) async {
-    final rows = await db.query(
-      'hk_sync_tombstones',
-      where: 'table_name = ? AND deleted_at > ?',
-      whereArgs: [tableName, sinceTimestamp],
-    );
-    return rows.map((r) {
-      return <String, dynamic>{
-        'id': r['entity_id'],
-        if (includeTitle) 'title': r['entity_title'],
-        'deleted_at': r['deleted_at'],
-      };
-    }).toList();
+  Future<List<Map<String, dynamic>>> _queryTombstones(Database db, String tableName, int sinceTimestamp, {bool includeTitle = false}) async {
+    final rows = await db.query('hk_sync_tombstones', where: 'table_name = ? AND deleted_at > ?', whereArgs: [tableName, sinceTimestamp]);
+    return rows.map((r) => {'id': r['entity_id'], if (includeTitle) 'title': r['entity_title'], 'deleted_at': r['deleted_at']}).toList();
   }
 
   /// 应用外部增量变更包 (LWW 时间戳仲裁 + 墓碑物理删除 + 播放进度防倒退)
@@ -305,29 +297,18 @@ class DeltaSyncDao {
 
     await db.transaction((txn) async {
       final now = DateTime.now().millisecondsSinceEpoch;
-      mergedCount += await _applyDeletes(txn, 'hk_rules', delta.rules.deletes, delta.deviceId, now, recordTomb: true);
-      mergedCount += await _applyDeletes(txn, 'hk_rule_sources', delta.ruleSources.deletes, delta.deviceId, now, recordTomb: true);
-      mergedCount += await _applyDeletes(txn, 'hk_favorites', delta.favorites.deletes, delta.deviceId, now, recordTomb: true);
-      mergedCount += await _applyDeletes(txn, 'hk_history', delta.history.deletes, delta.deviceId, now, recordTomb: false);
+      mergedCount += await SyncTombstoneHelper.applyDeletes(txn, 'hk_rules', delta.rules.deletes, delta.deviceId, now, recordTomb: true);
+      mergedCount += await SyncTombstoneHelper.applyDeletes(txn, 'hk_rule_sources', delta.ruleSources.deletes, delta.deviceId, now, recordTomb: true);
+      mergedCount += await SyncTombstoneHelper.applyDeletes(txn, 'hk_favorites', delta.favorites.deletes, delta.deviceId, now, recordTomb: true);
+      mergedCount += await SyncTombstoneHelper.applyDeletes(txn, 'hk_history', delta.history.deletes, delta.deviceId, now, recordTomb: true);
       mergedCount += await _upsertRules(txn, delta.rules.upserts);
       mergedCount += await _upsertRuleSources(txn, delta.ruleSources.upserts);
       mergedCount += await _upsertFavorites(txn, delta.favorites.upserts);
       mergedCount += await _upsertHistory(txn, delta.history.upserts);
       mergedCount += await _upsertStorage(txn, delta.storage.upserts);
     });
-
     return mergedCount;
   }
-
-  Future<int> _applyDeletes(
-    Transaction txn,
-    String table,
-    List<Map<String, dynamic>> deletes,
-    String deviceId,
-    int now, {
-    required bool recordTomb,
-  }) =>
-      SyncTombstoneHelper.applyDeletes(txn, table, deletes, deviceId, now, recordTomb: recordTomb);
 
   Future<int> _upsertRules(Transaction txn, List<Map<String, dynamic>> upserts) async {
     int merged = 0;
@@ -368,7 +349,13 @@ class DeltaSyncDao {
       final favId = clean['id']!.toString();
       final detailUrl = clean['detail_url']?.toString() ?? '';
       final remoteUpdated = (f['updated_at'] as num?)?.toInt() ?? (f['create_time'] as num?)?.toInt() ?? 0;
-      if (await _isSupersededByTombstone(txn, 'hk_favorites', favId, remoteUpdated)) continue;
+      if (await SyncTombstoneHelper.isSupersededByTombstone(
+        txn,
+        'hk_favorites',
+        favId,
+        remoteUpdated,
+        entityTitle: detailUrl,
+      )) continue;
 
       final local = await txn.query(
         'hk_favorites',
@@ -389,14 +376,6 @@ class DeltaSyncDao {
     return merged;
   }
 
-  Future<bool> _isSupersededByTombstone(
-    Transaction txn,
-    String table,
-    String entityId,
-    int remoteUpdated,
-  ) =>
-      SyncTombstoneHelper.isSupersededByTombstone(txn, table, entityId, remoteUpdated);
-
   Future<int> _upsertHistory(Transaction txn, List<Map<String, dynamic>> upserts) async {
     int merged = 0;
     final validCols = await WebDavRestoreHelper.getTableColumns(txn, 'hk_history');
@@ -405,29 +384,11 @@ class DeltaSyncDao {
       if (clean == null) continue;
       final ruleTitle = clean['rule_title']?.toString() ?? '';
       final detailUrl = clean['detail_url']?.toString() ?? '';
-      if (ruleTitle.isEmpty || detailUrl.isEmpty) continue;
-
-      final remoteProgress = (clean['progress'] as num?)?.toInt() ?? 0;
-      final remoteUpdated = (clean['updated_at'] as num?)?.toInt() ?? (clean['update_time'] as num?)?.toInt() ?? 0;
-
-      final existing = await txn.query(
-        'hk_history',
-        where: 'rule_title = ? AND detail_url = ?',
-        whereArgs: [ruleTitle, detailUrl],
-        limit: 1,
-      );
-
-      if (existing.isNotEmpty) {
-        final localProgress = (existing.first['progress'] as num?)?.toInt() ?? 0;
-        final localUpdated = (existing.first['updated_at'] as num?)?.toInt() ?? (existing.first['update_time'] as num?)?.toInt() ?? 0;
-        if (localProgress > remoteProgress && (remoteUpdated - localUpdated).abs() < 12 * 3600 * 1000) {
-          clean['progress'] = localProgress;
-        }
+      final seriesTitle = clean['series_title']?.toString() ?? '';
+      if (ruleTitle.isEmpty && detailUrl.isEmpty && seriesTitle.isEmpty) continue;
+      if (await HistoryDedupeHelper.upsertDeduplicatedHistory(txn, clean, preserveForwardProgressWithin12h: true)) {
+        merged++;
       }
-
-      await txn.delete('hk_history', where: 'rule_title = ? AND detail_url = ?', whereArgs: [ruleTitle, detailUrl]);
-      await txn.insert('hk_history', clean, conflictAlgorithm: ConflictAlgorithm.replace);
-      merged++;
     }
     return merged;
   }
@@ -448,6 +409,7 @@ class DeltaSyncDao {
     Transaction txn,
     List<Map<String, dynamic>> upserts, {
     bool checkUpdatedAt = true,
+    bool respectTombstones = true,
   }) async {
     if (upserts.isEmpty) return 0;
     int merged = 0;
@@ -460,7 +422,10 @@ class DeltaSyncDao {
       final sourceId = clean['id']!.toString();
       final url = clean['url']!.toString();
       final remoteUpdated = (s['updated_at'] as num?)?.toInt() ?? (s['created_at'] as num?)?.toInt() ?? 0;
-      if (checkUpdatedAt && await _isSupersededByTombstone(txn, 'hk_rule_sources', sourceId, remoteUpdated)) continue;
+      if (respectTombstones &&
+          await SyncTombstoneHelper.isSupersededByTombstone(txn, 'hk_rule_sources', sourceId, remoteUpdated)) {
+        continue;
+      }
 
       final local = await txn.query(
         'hk_rule_sources',

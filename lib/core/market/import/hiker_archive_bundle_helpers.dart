@@ -8,6 +8,7 @@ import '../../database/app_database.dart';
 import '../../database/database_schema_migrator.dart';
 import '../../database/sync_tombstone_helper.dart';
 import '../../engine/sandbox/hiker_storage_bridge.dart';
+import '../../history/history_dedupe_helper.dart';
 import '../../sync/webdav_restore_helper.dart';
 import '../rule_merge_strategy.dart';
 import 'hiker_archive_extract_utils.dart';
@@ -24,6 +25,7 @@ class HikerArchiveBundleHelpers {
     bool useAutoGroupRecommendation = false,
     bool respectTombstones = false,
     int? defaultRemoteUpdatedAtMs,
+    Map<String, int>? perRuleUpdatedAtMs,
   }) async {
     if (incomingList.isEmpty) return const [];
     final mergedRules = <HikerRule>[];
@@ -57,8 +59,11 @@ class HikerArchiveBundleHelpers {
 
         final batch = txn.batch();
         final now = DateTime.now().millisecondsSinceEpoch;
-        final remoteTs = defaultRemoteUpdatedAtMs ?? 0;
+        final fallbackRemoteTs = defaultRemoteUpdatedAtMs ?? 0;
         for (final incoming in incomingList) {
+          final remoteTs = perRuleUpdatedAtMs?[incoming.id] ??
+              perRuleUpdatedAtMs?['title:${incoming.title}'] ??
+              fallbackRemoteTs;
           if (respectTombstones &&
               await SyncTombstoneHelper.isSupersededByTombstone(
                 txn,
@@ -134,25 +139,14 @@ class HikerArchiveBundleHelpers {
     return cleanMap;
   }
 
-  /// 单事务批量导入历史记录
+  /// 单事务批量导入历史记录（自动按规范化剧集键去重，避免重出同剧重复条目）
   static Future<int> batchImportHistory(List<Map<String, Object?>> records) async {
     if (records.isEmpty) return 0;
     await AppDatabase.instance.runWithDb((db) async {
       await db.transaction((txn) async {
-        final batch = txn.batch();
         for (final row in records) {
-          final ruleTitle = row['rule_title']?.toString() ?? '';
-          final detailUrl = row['detail_url']?.toString().trim() ?? '';
-          if (detailUrl.isNotEmpty && detailUrl != 'hiker://empty') {
-            batch.delete(
-              'hk_history',
-              where: 'rule_title = ? AND detail_url = ?',
-              whereArgs: [ruleTitle, detailUrl],
-            );
-          }
-          batch.insert('hk_history', row, conflictAlgorithm: ConflictAlgorithm.replace);
+          await HistoryDedupeHelper.upsertDeduplicatedHistory(txn, Map<String, dynamic>.from(row));
         }
-        await batch.commit(noResult: true);
       });
     });
     AppDatabase.instance.onUserDataChanged?.call();

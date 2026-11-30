@@ -128,6 +128,13 @@ android {
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
         }
     }
+
+    packaging {
+        jniLibs {
+            // serious_python_android 通过磁盘路径读取 libpythonbundle.so，必须开启传统解压打包
+            useLegacyPackaging = true
+        }
+    }
 }
 
 flutter {

@@ -13,6 +13,8 @@ class DownloadTaskCard extends StatelessWidget {
   final String liveStatus;
   final double liveProgress;
   final int liveBytes;
+  final bool compactInGroup;
+  final VoidCallback? onOpenCompleted;
   final VoidCallback onDelete;
 
   const DownloadTaskCard({
@@ -22,6 +24,8 @@ class DownloadTaskCard extends StatelessWidget {
     required this.liveStatus,
     required this.liveProgress,
     required this.liveBytes,
+    this.compactInGroup = false,
+    this.onOpenCompleted,
     required this.onDelete,
   });
 
@@ -67,7 +71,11 @@ class DownloadTaskCard extends StatelessWidget {
     return TvFocusableCard(
       onTap: () {
         if (isCompleted) {
-          DownloadItemOpener.openCompleted(context, task, mediaType);
+          if (onOpenCompleted != null) {
+            onOpenCompleted!();
+          } else {
+            DownloadItemOpener.openCompleted(context, task, mediaType);
+          }
         } else if (isDownloading) {
           DownloadService.instance.pauseTask(id);
         } else {
@@ -99,25 +107,28 @@ class DownloadTaskCard extends StatelessWidget {
     final seriesTitle = task['series_title'] as String? ?? '未知作品';
     final episodeTitle = task['episode_title'] as String? ?? '';
     final ruleTitle = task['rule_title'] as String? ?? '默认规则';
+    final headline = (compactInGroup && episodeTitle.isNotEmpty) ? episodeTitle : seriesTitle;
 
     return Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        CircleAvatar(
-          radius: 19,
-          backgroundColor: theme.colorScheme.primary.withAlpha(28),
-          child: Icon(iconForType(mediaType), size: 19, color: theme.colorScheme.primary),
-        ),
-        const SizedBox(width: 10),
+        if (!compactInGroup) ...[
+          CircleAvatar(
+            radius: 19,
+            backgroundColor: theme.colorScheme.primary.withAlpha(28),
+            child: Icon(iconForType(mediaType), size: 19, color: theme.colorScheme.primary),
+          ),
+          const SizedBox(width: 10),
+        ],
         Expanded(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(
-                seriesTitle,
+                headline,
                 maxLines: 2,
                 overflow: TextOverflow.ellipsis,
-                style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700, height: 1.25),
+                style: TextStyle(fontSize: compactInGroup ? 14 : 15, fontWeight: FontWeight.w700, height: 1.25),
               ),
               const SizedBox(height: 5),
               Wrap(
@@ -125,18 +136,19 @@ class DownloadTaskCard extends StatelessWidget {
                 runSpacing: 4,
                 crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-                    decoration: BoxDecoration(
-                      color: theme.colorScheme.secondaryContainer,
-                      borderRadius: BorderRadius.circular(6),
+                  if (!compactInGroup)
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                      decoration: BoxDecoration(
+                        color: theme.colorScheme.secondaryContainer,
+                        borderRadius: BorderRadius.circular(6),
+                      ),
+                      child: Text(
+                        mediaType.label,
+                        style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: theme.colorScheme.onSecondaryContainer),
+                      ),
                     ),
-                    child: Text(
-                      mediaType.label,
-                      style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: theme.colorScheme.onSecondaryContainer),
-                    ),
-                  ),
-                  if (episodeTitle.isNotEmpty)
+                  if (!compactInGroup && episodeTitle.isNotEmpty)
                     Text(episodeTitle, style: TextStyle(fontSize: 12, color: theme.colorScheme.primary, fontWeight: FontWeight.w600)),
                   Text('$ruleTitle · ${CacheManagerService.formatBytes(liveBytes)}', style: TextStyle(fontSize: 12, color: theme.hintColor)),
                 ],
@@ -212,7 +224,13 @@ class DownloadTaskCard extends StatelessWidget {
             style: FilledButton.styleFrom(padding: compactPad, minimumSize: compactMin, tapTargetSize: MaterialTapTargetSize.shrinkWrap, textStyle: compactText),
             icon: Icon(iconForType(mediaType), size: 16),
             label: Text(openLabelForType(mediaType)),
-            onPressed: () => DownloadItemOpener.openCompleted(context, task, mediaType),
+            onPressed: () {
+              if (onOpenCompleted != null) {
+                onOpenCompleted!();
+              } else {
+                DownloadItemOpener.openCompleted(context, task, mediaType);
+              }
+            },
           )
         else if (mediaType == DownloadMediaType.video)
           FilledButton.tonalIcon(

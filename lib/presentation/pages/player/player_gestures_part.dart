@@ -56,10 +56,18 @@ extension _PlayerGesturesPart on _PlayerPageState {
     _dragStartY = details.localPosition.dy;
   }
 
-  void _handleHorizontalDragStart(DragStartDetails details) {
-    if (_isLocked) return;
+  void _handleHorizontalDragStart(DragStartDetails details, double screenWidth) {
+    if (_isLocked || !_isInitialized || !_hasRenderedFirstFrame || _resolvingSource || _duration <= Duration.zero) {
+      _dragMode = 'none';
+      return;
+    }
+    final dx = details.localPosition.dx;
+    if (dx < 24.0 || dx > screenWidth - 24.0) {
+      _dragMode = 'none';
+      return;
+    }
     _dragMode = 'horizontal';
-    _dragStartX = details.localPosition.dx;
+    _dragStartX = dx;
     _horizontalAccumulatedDelta = 0.0;
     _isRealDragging = false;
     _seekTarget = _position;
@@ -97,7 +105,7 @@ extension _PlayerGesturesPart on _PlayerPageState {
   }
 
   void _handleDoubleTap([double? screenWidth]) {
-    if (_isLocked) return;
+    if (_isLocked || !_isInitialized || !_hasRenderedFirstFrame || _resolvingSource) return;
     final w = screenWidth ?? (mounted ? MediaQuery.of(context).size.width : 1080.0);
     final dx = _doubleTapDetails?.localPosition.dx ?? (w * 0.5);
     if (dx < w * 0.28) {
@@ -112,7 +120,7 @@ extension _PlayerGesturesPart on _PlayerPageState {
   }
 
   void _handleLongPressStart(LongPressStartDetails details) {
-    if (_isLocked) return;
+    if (_isLocked || !_isInitialized || !_hasRenderedFirstFrame || _resolvingSource) return;
     _isLongPressing2x = true;
     unawaited(_applyPlaybackRate(2.0));
     _showOsd(text: '2.0X 倍速播放中', icon: Icons.speed);

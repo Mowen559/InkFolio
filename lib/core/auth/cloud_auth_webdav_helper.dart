@@ -10,6 +10,8 @@ class CloudAuthWebDavHelper {
 
   static Future<({bool pulled, String? status})> pull({
     required Future<Response<dynamic>?> Function(String method, String path, {dynamic data}) executeRequest,
+    bool triggerDataSync = true,
+    bool forceFull = false,
   }) async {
     const path = '/api/v1/media/sync/webdav';
     try {
@@ -20,11 +22,28 @@ class CloudAuthWebDavHelper {
       if (response.data is Map && (response.data['code'] == 200 || response.data['code'] == '200')) {
         final rawData = response.data['data'];
         if (rawData is Map && rawData.isNotEmpty) {
-          final webDavConfig = WebDavConfig.fromMap(Map<String, dynamic>.from(rawData));
+          final remoteMap = Map<String, dynamic>.from(rawData);
+          final local = SyncManager.instance.webDavConfig;
+          final mergedMap = <String, dynamic>{
+            ...local.toMap(),
+            ...remoteMap,
+          };
+          // 保留本机流量/频率防护策略，除非云端显式下发了对应策略字段
+          if (!remoteMap.containsKey('wifiOnly')) mergedMap['wifiOnly'] = local.wifiOnly;
+          if (!remoteMap.containsKey('autoPushEnabled')) mergedMap['autoPushEnabled'] = local.autoPushEnabled;
+          if (!remoteMap.containsKey('syncIntervalMinutes')) mergedMap['syncIntervalMinutes'] = local.syncIntervalMinutes;
+          if (!remoteMap.containsKey('snapshotIntervalHours')) mergedMap['snapshotIntervalHours'] = local.snapshotIntervalHours;
+          if (!remoteMap.containsKey('autoSyncOnStartup') && local.url.isNotEmpty) {
+            mergedMap['autoSyncOnStartup'] = local.autoSyncOnStartup;
+          }
+          final webDavConfig = WebDavConfig.fromMap(mergedMap);
           if (webDavConfig.url.isNotEmpty) {
             await SyncManager.instance.saveWebDavConfig(webDavConfig, syncToCloud: false);
-            unawaited(SyncManager.instance.pullFromWebDav(forceFull: true));
-            return (pulled: true, status: '已自动同步云端 WebDAV 配置并全量合流');
+            if (triggerDataSync && (forceFull || webDavConfig.autoSyncOnStartup)) {
+              unawaited(SyncManager.instance.pullFromWebDav(forceFull: forceFull));
+              return (pulled: true, status: forceFull ? '已同步云端 WebDAV 配置并拉取快照' : '已同步云端 WebDAV 配置并触发增量合流');
+            }
+            return (pulled: true, status: '已同步云端 WebDAV 配置（未触发自动下载）');
           }
         }
         return (pulled: false, status: '云端暂未保存 WebDAV 配置');

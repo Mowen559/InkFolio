@@ -145,7 +145,7 @@ class RuntimeEnvDetectorService {
   }) async {
     final cfg = config ?? await CodeEnvironmentConfig.load();
     final plat = platformOverride ?? (kIsWeb ? 'web' : Platform.operatingSystem);
-    if (plat == 'ios' || plat == 'web') {
+    if (plat == 'web') {
       return RuntimeEnvItem(
         id: 'python',
         name: 'Python 运行时',
@@ -155,16 +155,17 @@ class RuntimeEnvDetectorService {
         note: '$plat 系统沙箱禁止外部 Python 子进程，请使用桌面端或配置远端执行器。',
       );
     }
-    if (plat == 'android') {
-      return const RuntimeEnvItem(
+    if (plat == 'android' || plat == 'ios') {
+      final label = plat == 'ios' ? 'iOS' : 'Android';
+      return RuntimeEnvItem(
         id: 'python',
         name: 'Python 运行时',
         category: '移动端受限沙箱',
         available: true,
         requiredFor: 'TVBox .py 爬虫与海阔 Python RPC',
-        binaryPath: 'serious_python (内置桥接)',
-        version: 'Embedded',
-        note: 'Android 已内置 serious_python 桥接；未附带离线三方库包时仅支持标准库或自配远端 Runner。',
+        binaryPath: 'MobilePersistentPython / serious_python (内置持久化桥接)',
+        version: 'Embedded (3.12)',
+        note: '$label 已内置持久化嵌入式 CPython 运行时（外部子进程受系统沙箱禁止）；未附带离线三方库包时仅支持标准库或自配远端 Runner。',
       );
     }
 

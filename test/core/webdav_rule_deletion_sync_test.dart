@@ -278,15 +278,18 @@ void main() {
         await AppDatabase.instance.putVar('sys_last_sync_timestamp', '${DateTime.now().millisecondsSinceEpoch - 100}');
         await Future<void>.delayed(const Duration(milliseconds: 30));
         await AppDatabase.instance.deleteRule('r_e2e');
+        final filesBeforeDelta = Map<String, List<int>>.from(files);
         final pushRes = await WebDavSyncService.instance.pushDelta(cfg);
         expect(pushRes.success, isTrue);
 
-        // 验证 WebDAV 上的 deepcloud_sync_latest.json 与 .dcbackup 均已同步移除（且无 3s 漂移残留）
-        final latestJsonKey = files.keys.firstWhere((k) => k.endsWith('deepcloud_sync_latest.json'));
-        final latestSnap = jsonDecode(utf8.decode(files[latestJsonKey]!)) as Map<String, dynamic>;
-        expect((latestSnap['rules'] as List).any((r) => r['title'] == '端到端删规'), isFalse);
+        // 验证 pushDelta 仅上传轻量 delta 墓碑（不重复重传全量 JSON/.dcbackup 浪费流量），且拉取快照会自动重放 delta 删除规则
+        final deltaKeys = files.keys.where((k) => k.contains('/deltas/delta_') && !filesBeforeDelta.containsKey(k)).toList();
+        expect(deltaKeys, isNotEmpty);
+        final deltaMap = jsonDecode(utf8.decode(files[deltaKeys.first]!)) as Map<String, dynamic>;
+        final deletes = ((deltaMap['changes'] as Map)['rules'] as Map)['deletes'] as List;
+        expect(deletes.any((d) => d['title'] == '端到端删规'), isTrue);
 
-        // 对端 DB B 全量拉取（pullBackup）后，也应同步删掉自己库里的同名规则
+        // 对端 DB B 全量拉取（pullBackup）后，也应自动重放 /deltas/ 同步删掉自己库里的同名规则
         final dbB = await databaseFactoryFfi.openDatabase(
           p.join(tempDir.path, 'sync_e2e_b.db'),
           options: OpenDatabaseOptions(version: 9, singleInstance: false, onCreate: DatabaseSchemaMigrator.createDB, onOpen: DatabaseSchemaMigrator.onOpen),

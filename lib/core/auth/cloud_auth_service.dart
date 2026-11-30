@@ -455,10 +455,17 @@ class CloudAuthService extends ChangeNotifier {
         refreshAccessToken: refreshAccessToken,
       );
 
-  /// 从云端拉取当前用户已绑定的 WebDAV 凭据 (免去在手机/电视上手动输入的麻烦，并自动拉取它端历史)
-  Future<bool> pullWebDavConfigFromCloud() async {
+  /// 从云端拉取当前用户已绑定的 WebDAV 凭据 (默认不强制全量拉取数据，按用户自同步策略决定)
+  Future<bool> pullWebDavConfigFromCloud({
+    bool triggerDataSync = true,
+    bool forceFull = false,
+  }) async {
     if (!_isLoggedIn || _token == null) return false;
-    final res = await CloudAuthWebDavHelper.pull(executeRequest: executeAuthorizedRequest);
+    final res = await CloudAuthWebDavHelper.pull(
+      executeRequest: executeAuthorizedRequest,
+      triggerDataSync: triggerDataSync,
+      forceFull: forceFull,
+    );
     _lastWebDavSyncStatus = res.status;
     return res.pulled;
   }

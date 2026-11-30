@@ -6,6 +6,7 @@ import '../../domain/models/rule.dart';
 import '../../presentation/pages/audio_stage_page.dart';
 import '../player/audio_service.dart';
 import '../player/models/audio_metadata_cleaner.dart';
+import '../player/player_launch_guard.dart';
 import 'hiker_action_parser.dart';
 
 class HikerMediaRouter {
@@ -64,13 +65,16 @@ class HikerMediaRouter {
     } else if (onVideo != null) {
       onVideo(media.url, title);
     } else {
-      Navigator.of(context).pushNamed('/player', arguments: {
-        'videoUrl': media.url,
-        'title': title,
-        'ruleTitle': effectiveRuleTitle,
-        'detailUrl': detailUrl,
-        if (sourceUrl != null && sourceUrl.trim().isNotEmpty) 'sourceUrl': sourceUrl,
-      });
+      PlayerLaunchGuard.pushNamedVideoPlayer(
+        context,
+        arguments: {
+          'videoUrl': media.url,
+          'title': title,
+          'ruleTitle': effectiveRuleTitle,
+          'detailUrl': detailUrl,
+          if (sourceUrl != null && sourceUrl.trim().isNotEmpty) 'sourceUrl': sourceUrl,
+        },
+      );
     }
   }
 
@@ -122,27 +126,30 @@ class HikerMediaRouter {
     List<AudioTrack>? playlist,
     Duration? initialPosition,
   }) async {
-    if (AudioService.instance.isStageOpen) {
-      // 舞台已开启时就地切歌，不再重复 push 新的 AudioStagePage 路由
-      unawaited(AudioService.instance.playTrack(
-        track,
-        playlist: playlist,
-        initialPosition: initialPosition,
-      ));
+    final skipSameTrack = PlayerLaunchGuard.shouldSkipDuplicateAudioTrack(track.url, track.title);
+    if (AudioService.instance.isStageOpen || PlayerLaunchGuard.activeAudioStageCount > 0) {
+      // 舞台已开启时就地切歌，不再重复 push 新的 AudioStagePage 路由；拦截 1.2s 内同曲重复触发
+      if (!skipSameTrack) {
+        unawaited(AudioService.instance.playTrack(
+          track,
+          playlist: playlist,
+          initialPosition: initialPosition,
+        ));
+      }
       return;
     }
-    AudioService.instance.isStageOpen = true;
     unawaited(AudioService.instance.playTrack(
       track,
       playlist: playlist,
       initialPosition: initialPosition,
     ));
-    await navigator.push(MaterialPageRoute(
-      builder: (_) => const AudioStagePage(),
-      fullscreenDialog: true,
-      settings: const RouteSettings(name: '/audio_stage'),
-    )).whenComplete(() {
-      AudioService.instance.isStageOpen = false;
-    });
+    await PlayerLaunchGuard.pushAudioStageIfClosed(
+      navigator,
+      () => MaterialPageRoute(
+        builder: (_) => const AudioStagePage(),
+        fullscreenDialog: true,
+        settings: const RouteSettings(name: '/audio_stage'),
+      ),
+    );
   }
 }

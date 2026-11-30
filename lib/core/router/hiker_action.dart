@@ -5,6 +5,7 @@ import '../../domain/models/rule.dart';
 import '../../domain/models/rule_item.dart';
 import '../browser/hiker_browser_service.dart';
 import '../engine/hiker_ui_actions.dart';
+import '../player/player_launch_guard.dart';
 import 'action/action_page_nav_executor.dart';
 import 'action/action_params_and_prompt.dart';
 import 'action/action_rule_nav_helper.dart';
@@ -63,13 +64,38 @@ class HikerActionDispatcher {
     final rawUrl = (item.url ?? '').trim();
     if (ActionParamsAndPrompt.isNoOpEmptyUrl(rawUrl)) return;
 
-    final pipeline = HikerActionParser.splitActionPipeline(rawUrl);
-    if (pipeline.length > 1) {
-      for (final singleAction in pipeline) {
-        if (!context.mounted) break;
+    await PlayerLaunchGuard.runGuardedAction(
+      dedupeKey: '${rule.title}|${item.title}|$rawUrl',
+      () async {
+        final pipeline = HikerActionParser.splitActionPipeline(rawUrl);
+        if (pipeline.length > 1) {
+          for (final singleAction in pipeline) {
+            if (!context.mounted) break;
+            await _dispatchSingleAction(
+              context: context,
+              item: item.copyWith(url: singleAction),
+              rule: rule,
+              onVarChanged: onVarChanged,
+              onRefresh: onRefresh,
+              onPlayVideo: onPlayVideo,
+              onUpdateItems: onUpdateItems,
+              onReplaceSingleItem: onReplaceSingleItem,
+              onUiAction: onUiAction,
+              onForwardSubpage: onForwardSubpage,
+              onForwardDetail: onForwardDetail,
+              onSwitchRule: onSwitchRule,
+              onBack: onBack,
+              currentUrl: currentUrl,
+              currentHtml: currentHtml,
+              currentItems: currentItems,
+            );
+          }
+          return;
+        }
+
         await _dispatchSingleAction(
           context: context,
-          item: item.copyWith(url: singleAction),
+          item: item,
           rule: rule,
           onVarChanged: onVarChanged,
           onRefresh: onRefresh,
@@ -85,27 +111,7 @@ class HikerActionDispatcher {
           currentHtml: currentHtml,
           currentItems: currentItems,
         );
-      }
-      return;
-    }
-
-    await _dispatchSingleAction(
-      context: context,
-      item: item,
-      rule: rule,
-      onVarChanged: onVarChanged,
-      onRefresh: onRefresh,
-      onPlayVideo: onPlayVideo,
-      onUpdateItems: onUpdateItems,
-      onReplaceSingleItem: onReplaceSingleItem,
-      onUiAction: onUiAction,
-      onForwardSubpage: onForwardSubpage,
-      onForwardDetail: onForwardDetail,
-      onSwitchRule: onSwitchRule,
-      onBack: onBack,
-      currentUrl: currentUrl,
-      currentHtml: currentHtml,
-      currentItems: currentItems,
+      },
     );
   }
 

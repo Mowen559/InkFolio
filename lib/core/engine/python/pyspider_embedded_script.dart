@@ -67,6 +67,15 @@ def _ensure_base(extra_lib_paths=None):
             if base is not None and os.path.isdir(sub_base) and hasattr(base, "__path__"):
                 if sub_base not in base.__path__:
                     base.__path__.append(sub_base)
+    if not os.environ.get("SSL_CERT_FILE"):
+        try:
+            import certifi
+            _ca = certifi.where()
+            if _ca and os.path.isfile(_ca):
+                os.environ["SSL_CERT_FILE"] = _ca
+                os.environ.setdefault("REQUESTS_CA_BUNDLE", _ca)
+        except Exception:
+            pass
     _inject_fallback_base_modules()
 
 def _strip_file(p_str):
@@ -307,7 +316,12 @@ def _handle_stat(payload):
     return {
         "code": "200",
         "message": "success",
-        "data": {"ver": f"{platform.python_version()} (DeepCloud Virtual Chaquopy)", "mods": mods, "inst": [], "path": sys.path[:8]},
+        "data": {
+            "ver": f"{platform.python_version()} (DeepCloud Virtual Chaquopy)",
+            "mods": mods,
+            "inst": [k for k, ok in mods.items() if ok],
+            "path": sys.path[:8],
+        },
     }
 
 def _handle_inspect(payload):
@@ -372,7 +386,7 @@ if __name__ == "__main__":
                     rf.write(json_out)
             except Exception:
                 pass
-    except Exception as e:
+    except BaseException as e:
         err_resp = {"code": "500", "message": str(e), "data": None}
         json_out = json.dumps(err_resp, ensure_ascii=True)
         _proto_stdout.write(json_out + "\n")
@@ -383,5 +397,7 @@ if __name__ == "__main__":
                     rf.write(json_out)
             except Exception:
                 pass
+    finally:
+        sys.stdout = _proto_stdout
 ''';
 }

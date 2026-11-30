@@ -23,6 +23,7 @@ class AppSettings extends ChangeNotifier {
   static const String keyAgentPairingToken = '__setting_agent_pairing_token__';
   static const String keyEnableHiker52020Server = '__setting_enable_hiker_52020_server__';
   static const String keyCenterPlayerBottomControls = '__setting_center_player_bottom_controls__';
+  static const String keyDanmakuEnabled = '__setting_danmaku_enabled__';
   static const String keyUserAgreementAcceptedVersion = '__setting_user_agreement_accepted_version__';
   static const String keyUserAgreementAcceptedAt = '__setting_user_agreement_accepted_at__';
   static const String keyUpdateMirrorPrefix = '__setting_update_mirror_prefix__';
@@ -38,6 +39,7 @@ class AppSettings extends ChangeNotifier {
   String _agentPairingToken = '';
   bool _enableHiker52020Server = false; // 默认关闭 52020 传统兼容端口，需显式开启
   bool _centerPlayerBottomControls = false;
+  bool _danmakuEnabled = true;
   String _acceptedUserAgreementVersion = '';
   String _acceptedUserAgreementAt = '';
   String _updateMirrorPrefix = ReleaseMirror.defaultMirrorPrefix;
@@ -66,6 +68,7 @@ class AppSettings extends ChangeNotifier {
   String get agentPairingToken => _agentPairingToken;
   bool get enableHiker52020Server => _enableHiker52020Server;
   bool get centerPlayerBottomControls => _centerPlayerBottomControls;
+  bool get danmakuEnabled => _danmakuEnabled;
   bool get hasAcceptedUserAgreement => _acceptedUserAgreementVersion == currentUserAgreementVersion;
   String get acceptedUserAgreementVersion => _acceptedUserAgreementVersion;
   String get acceptedUserAgreementAt => _acceptedUserAgreementAt;
@@ -109,6 +112,9 @@ class AppSettings extends ChangeNotifier {
       final valCenterCtrls = await AppDatabase.instance.getVar(keyCenterPlayerBottomControls);
       _centerPlayerBottomControls = valCenterCtrls != null && (valCenterCtrls == '1' || valCenterCtrls == 'true');
 
+      final valDanmaku = await AppDatabase.instance.getVar(keyDanmakuEnabled);
+      _danmakuEnabled = valDanmaku == null ? true : (valDanmaku == '1' || valDanmaku == 'true');
+
       _acceptedUserAgreementVersion = (await AppDatabase.instance.getVar(keyUserAgreementAcceptedVersion))?.trim() ?? '';
       _acceptedUserAgreementAt = (await AppDatabase.instance.getVar(keyUserAgreementAcceptedAt))?.trim() ?? '';
       final valMirror = await AppDatabase.instance.getVar(keyUpdateMirrorPrefix);
@@ -131,6 +137,7 @@ class AppSettings extends ChangeNotifier {
       _enableLanAgentBridge = false;
       _enableHiker52020Server = false;
       _centerPlayerBottomControls = false;
+      _danmakuEnabled = true;
       _acceptedUserAgreementVersion = '';
       _acceptedUserAgreementAt = '';
       _updateMirrorPrefix = ReleaseMirror.defaultMirrorPrefix;
@@ -350,6 +357,16 @@ class AppSettings extends ChangeNotifier {
     notifyListeners();
     try {
       await _writeVar(keyCenterPlayerBottomControls, centered ? '1' : '0');
+    } catch (_) {}
+  }
+
+  /// 持久化视频播放器弹幕开关（关闭后下次打开视频保持关闭）
+  Future<void> setDanmakuEnabled(bool enabled) async {
+    if (_danmakuEnabled == enabled) return;
+    _danmakuEnabled = enabled;
+    notifyListeners();
+    try {
+      await _writeVar(keyDanmakuEnabled, enabled ? '1' : '0');
     } catch (_) {}
   }
 

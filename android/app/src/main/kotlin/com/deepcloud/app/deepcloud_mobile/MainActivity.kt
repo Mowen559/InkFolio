@@ -6,8 +6,12 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.Configuration
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.provider.Settings
 import android.util.Rational
 import android.view.WindowManager
@@ -17,13 +21,43 @@ import com.deepcloud.app.deepcloud_mobile.thunder.ThunderBridge
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
+import java.lang.ref.WeakReference
 
 class MainActivity : FlutterActivity() {
+    companion object {
+        @Volatile
+        private var activeInstance: WeakReference<MainActivity>? = null
+
+        fun forceClosePipOnTaskRemoved() {
+            AgentBridge.release()
+            val activity = activeInstance?.get() ?: return
+            activity.runOnUiThread {
+                try {
+                    activity.autoPipOnLeave = false
+                    activity.updateAutoPipParams(false)
+                    if (!activity.isFinishing && !activity.isDestroyed) {
+                        activity.finishAndRemoveTask()
+                    }
+                } catch (_: Throwable) {}
+            }
+        }
+    }
+
     private var pipChannel: MethodChannel? = null
     private var windowChannel: MethodChannel? = null
     private var autoPipOnLeave: Boolean = false
     private var pipAspectWidth: Int = 16
     private var pipAspectHeight: Int = 9
+    private var isActivityStarted: Boolean = false
+    private var isActivityResumed: Boolean = false
+    private var lastReportedPipState: Boolean = false
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val dismissCheckRunnable = Runnable {
+        val currentlyInPip = Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && isInPictureInPictureMode
+        if (!currentlyInPip && !isActivityResumed && !isActivityStarted && !isFinishing && !isDestroyed) {
+            pipChannel?.invokeMethod("onSystemPipDismissed", null)
+        }
+    }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -35,8 +69,15 @@ class MainActivity : FlutterActivity() {
                         packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)
                     result.success(supported)
                 }
+                "isInSystemPip" -> {
+                    val inPip = Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && isInPictureInPictureMode
+                    lastReportedPipState = inPip
+                    result.success(inPip)
+                }
                 "setAutoPipOnLeave" -> {
                     autoPipOnLeave = call.argument<Boolean>("enabled") ?: false
+                    updateAutoPipParams(autoPipOnLeave)
+                    syncPipTaskMonitorService()
                     result.success(true)
                 }
                 "enterSystemPip" -> {
@@ -44,7 +85,11 @@ class MainActivity : FlutterActivity() {
                     val h = (call.argument<Int>("height") ?: 9).coerceAtLeast(1)
                     pipAspectWidth = w
                     pipAspectHeight = h
-                    result.success(tryEnterSystemPip(w, h))
+                    val entered = tryEnterSystemPip(w, h)
+                    if (entered) {
+                        startPipTaskMonitorService()
+                    }
+                    result.success(entered)
                 }
                 else -> result.notImplemented()
             }
@@ -116,6 +161,49 @@ class MainActivity : FlutterActivity() {
                         result.error("DEVICE_CAP_ERROR", e.message, null)
                     }
                 }
+                "getNetworkStatus" -> {
+                    try {
+                        val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+                        var isConnected = false
+                        var isWifiOrEthernet = false
+                        var isMetered = false
+                        if (cm != null) {
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                                val net = cm.activeNetwork
+                                val caps = if (net != null) cm.getNetworkCapabilities(net) else null
+                                if (caps != null && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) {
+                                    isConnected = true
+                                    isWifiOrEthernet = caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
+                                        caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) ||
+                                        caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
+                                    isMetered = !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED) &&
+                                        !caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) &&
+                                        !caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
+                                }
+                            } else {
+                                @Suppress("DEPRECATION")
+                                val info = cm.activeNetworkInfo
+                                @Suppress("DEPRECATION")
+                                if (info != null && info.isConnected) {
+                                    isConnected = true
+                                    @Suppress("DEPRECATION")
+                                    isWifiOrEthernet = info.type == ConnectivityManager.TYPE_WIFI ||
+                                        info.type == ConnectivityManager.TYPE_ETHERNET
+                                    isMetered = !isWifiOrEthernet
+                                }
+                            }
+                        }
+                        result.success(
+                            mapOf(
+                                "isConnected" to isConnected,
+                                "isWifiOrEthernet" to isWifiOrEthernet,
+                                "isMetered" to isMetered
+                            )
+                        )
+                    } catch (_: Throwable) {
+                        result.success(mapOf("isConnected" to true, "isWifiOrEthernet" to false, "isMetered" to false))
+                    }
+                }
                 else -> result.notImplemented()
             }
         }
@@ -144,13 +232,33 @@ class MainActivity : FlutterActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        activeInstance = WeakReference(this)
         applyDisplayCutoutSymmetry()
         AgentBridge.handleIncomingIntent(intent)
     }
 
+    override fun onStart() {
+        super.onStart()
+        isActivityStarted = true
+        mainHandler.removeCallbacks(dismissCheckRunnable)
+    }
+
     override fun onResume() {
         super.onResume()
+        isActivityResumed = true
+        mainHandler.removeCallbacks(dismissCheckRunnable)
         applyDisplayCutoutSymmetry()
+        syncActualPipStateOnResume()
+    }
+
+    override fun onPause() {
+        isActivityResumed = false
+        super.onPause()
+    }
+
+    override fun onStop() {
+        isActivityStarted = false
+        super.onStop()
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
@@ -200,6 +308,11 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onDestroy() {
+        mainHandler.removeCallbacks(dismissCheckRunnable)
+        stopPipTaskMonitorService()
+        if (activeInstance?.get() === this) {
+            activeInstance = null
+        }
         AndroidStoragePermissionBridge.release()
         AndroidTtsBridge.release()
         AndroidMediaStoreBridge.release()
@@ -207,16 +320,64 @@ class MainActivity : FlutterActivity() {
         super.onDestroy()
     }
 
+    private fun buildPipParams(width: Int, height: Int, autoEnter: Boolean): PictureInPictureParams {
+        val safeW = width.coerceAtLeast(1)
+        val safeH = height.coerceAtLeast(1)
+        val builder = PictureInPictureParams.Builder()
+            .setAspectRatio(Rational(safeW, safeH))
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            builder.setAutoEnterEnabled(autoEnter)
+            builder.setSeamlessResizeEnabled(true)
+        }
+        return builder.build()
+    }
+
+    private fun updateAutoPipParams(enabled: Boolean) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
+        if (!packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)) return
+        try {
+            setPictureInPictureParams(buildPipParams(pipAspectWidth, pipAspectHeight, enabled))
+        } catch (_: Throwable) {}
+    }
+
+    private fun startPipTaskMonitorService() {
+        val currentlyInPip = Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && isInPictureInPictureMode
+        if (!isActivityStarted && !isActivityResumed && !currentlyInPip) return
+        try {
+            startService(Intent(this, PipTaskMonitorService::class.java))
+        } catch (_: Throwable) {}
+    }
+
+    private fun stopPipTaskMonitorService() {
+        try {
+            stopService(Intent(this, PipTaskMonitorService::class.java))
+        } catch (_: Throwable) {}
+    }
+
+    private fun syncPipTaskMonitorService() {
+        val currentlyInPip = Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && isInPictureInPictureMode
+        if (autoPipOnLeave || currentlyInPip) {
+            startPipTaskMonitorService()
+        } else {
+            stopPipTaskMonitorService()
+        }
+    }
+
+    private fun syncActualPipStateOnResume() {
+        val currentlyInPip = Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && isInPictureInPictureMode
+        if (lastReportedPipState && !currentlyInPip) {
+            lastReportedPipState = false
+            pipChannel?.invokeMethod("onSystemPipChanged", false)
+        }
+        syncPipTaskMonitorService()
+    }
+
     private fun tryEnterSystemPip(width: Int, height: Int): Boolean {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return false
+        if (isFinishing || isDestroyed) return false
         if (!packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)) return false
         return try {
-            val safeW = width.coerceAtLeast(1)
-            val safeH = height.coerceAtLeast(1)
-            val params = PictureInPictureParams.Builder()
-                .setAspectRatio(Rational(safeW, safeH))
-                .build()
-            enterPictureInPictureMode(params)
+            enterPictureInPictureMode(buildPipParams(width, height, autoPipOnLeave))
         } catch (_: Throwable) {
             false
         }
@@ -224,9 +385,11 @@ class MainActivity : FlutterActivity() {
 
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
-        if (autoPipOnLeave && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        if (autoPipOnLeave && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !isFinishing && !isDestroyed) {
             if (!isInPictureInPictureMode) {
-                tryEnterSystemPip(pipAspectWidth, pipAspectHeight)
+                if (tryEnterSystemPip(pipAspectWidth, pipAspectHeight)) {
+                    startPipTaskMonitorService()
+                }
             }
         }
     }
@@ -236,6 +399,15 @@ class MainActivity : FlutterActivity() {
         newConfig: Configuration
     ) {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        lastReportedPipState = isInPictureInPictureMode
         pipChannel?.invokeMethod("onSystemPipChanged", isInPictureInPictureMode)
+        if (isInPictureInPictureMode) {
+            mainHandler.removeCallbacks(dismissCheckRunnable)
+            startPipTaskMonitorService()
+        } else {
+            syncPipTaskMonitorService()
+            mainHandler.removeCallbacks(dismissCheckRunnable)
+            mainHandler.postDelayed(dismissCheckRunnable, 260L)
+        }
     }
 }

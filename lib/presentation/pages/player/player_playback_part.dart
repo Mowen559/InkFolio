@@ -244,6 +244,7 @@ extension _PlayerPlaybackPart on _PlayerPageState {
           isPlaying: playing, positionMs: _position.inMilliseconds, durationMs: _duration.inMilliseconds,
         );
         _checkFirstFrameRendered();
+        _syncAutoPipPolicy();
         if (!playing) {
           _hideControlsTimer?.cancel();
         } else if (_showControls) {
@@ -293,6 +294,7 @@ extension _PlayerPlaybackPart on _PlayerPageState {
       _firstShortDurationAt = null;
       _hasRenderedFirstFrame = false;
     });
+    _syncAutoPipPolicy();
     _clock.reset();
     _skipController.resetForNewEpisode();
     _avTrackController.resetForNewEpisode();

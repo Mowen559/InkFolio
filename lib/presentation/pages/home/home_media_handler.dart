@@ -3,6 +3,7 @@ import '../../../core/database/app_database.dart';
 import '../../../core/engine/episode_cluster.dart';
 import '../../../core/engine/hiker_isolate_runner.dart';
 import '../../../core/engine/hiker_ui_actions.dart';
+import '../../../core/player/player_launch_guard.dart';
 import '../../../core/router/hiker_action.dart';
 import '../../../core/router/hiker_media_router.dart';
 import '../../../domain/models/col_type.dart';
@@ -211,8 +212,8 @@ class HomeMediaHandler {
         ? EpisodeCluster.buildPlayerPlaylist(topFrame.items, item)
         : (episodes: const <Map<String, String>>[], initialIndex: 0);
 
-    Navigator.of(context).pushNamed(
-      '/player',
+    PlayerLaunchGuard.pushNamedVideoPlayer(
+      context,
       arguments: {
         'videoUrl': url,
         'title': displayTitle,

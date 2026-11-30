@@ -21,13 +21,15 @@
         android:icon="@mipmap/ic_launcher"
         android:banner="@mipmap/ic_launcher"
         android:requestLegacyExternalStorage="true"
+        android:extractNativeLibs="true"
+        android:allowNativeHeapPointerTagging="false"
         android:usesCleartextTraffic="true"
         android:networkSecurityConfig="@xml/network_security_config">
         <activity
             android:name=".MainActivity"
             android:banner="@mipmap/ic_launcher"
             android:exported="true"
-            android:launchMode="singleTop"
+            android:launchMode="singleTask"
             android:supportsPictureInPicture="true"
             android:taskAffinity=""
             android:theme="@style/LaunchTheme"
@@ -50,6 +52,10 @@
                 <data android:scheme="deepcloud" android:host="agent"/>
             </intent-filter>
         </activity>
+        <service
+            android:name=".PipTaskMonitorService"
+            android:exported="false"
+            android:stopWithTask="false" />
         <service
             android:name=".agent.DeepCloudAppFunctionService"
             android:exported="true"

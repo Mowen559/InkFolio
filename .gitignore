@@ -12,6 +12,7 @@
 .history
 .svn/
 migrate_working_dir/
+.ci-python-site-packages/
 
 # IntelliJ related
 *.iml

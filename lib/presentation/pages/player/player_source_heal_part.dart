@@ -30,12 +30,12 @@ extension _PlayerSourceHealPart on _PlayerPageState {
     );
     await configurePlayerExternalAudio(_player, audioUrl: preparedAudio);
     if (!_isCurrentEpisode(request)) return false;
-
-    await _player.open(
-      Media(prepared.url, httpHeaders: prepared.headers.isNotEmpty ? prepared.headers : null, start: startOffset),
-    );
+    try {
+      await _player.open(Media(prepared.url, httpHeaders: prepared.headers.isNotEmpty ? prepared.headers : null, start: startOffset));
+    } catch (_) { return false; }
     if (!_isCurrentEpisode(request)) return false;
     _mutateState(() => _resolvingSource = false);
+    _syncAutoPipPolicy();
     if (_pendingRuleSubtitles.isNotEmpty) unawaited(_avTrackController.mountRuleSubtitles(_pendingRuleSubtitles));
     await _applyPlaybackRate();
     if (!_isCurrentEpisode(request)) return false;
@@ -77,7 +77,7 @@ extension _PlayerSourceHealPart on _PlayerPageState {
       await stopFuture;
       if (_isCurrentEpisode(request)) {
         _resolvingSource = false;
-        _mutateState(() { _isBuffering = false; _isInitialized = true; _playbackError = '未能解析出有效播放地址'; });
+        _mutateState(() { _isBuffering = false; _isInitialized = true; _playbackError = '未能解析出有效播放地址'; }); _syncAutoPipPolicy();
       }
       return;
     }
@@ -129,6 +129,7 @@ extension _PlayerSourceHealPart on _PlayerPageState {
       _duration = Duration.zero;
       if (clearInit) _bufferPosition = Duration.zero;
     });
+    _syncAutoPipPolicy();
   }
 
   void _handleMagnetTarget(String trimmedTarget, Completer<void> request, Duration? inheritPosition) {
@@ -338,10 +339,7 @@ extension _PlayerSourceHealPart on _PlayerPageState {
       showOsd: (text, icon) => _showOsd(text: text, icon: icon),
     ).catchError((_) => false).then((recovered) {
       if (!recovered && act == StallRecoveryAction.hardStallFailover && !_hasRenderedFirstFrame && mounted && _isCurrentEpisode(req)) {
-        _mutateState(() {
-          _isBuffering = false; _isInitialized = true; _hasRenderedFirstFrame = true;
-          _playbackError ??= '起播超时，请切换线路或重试';
-        });
+        _mutateState(() { _isBuffering = false; _isInitialized = true; _hasRenderedFirstFrame = true; _playbackError ??= '起播超时，请切换线路或重试'; }); _syncAutoPipPolicy();
       }
     }).whenComplete(() => _recoveringPlayback = false));
   }

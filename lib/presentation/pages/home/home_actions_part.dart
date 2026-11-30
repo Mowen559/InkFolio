@@ -44,11 +44,12 @@ extension _HomeActionsPart on _HomePageState {
       });
     } catch (e) {
       debugPrint('[HomePage] _refreshRulesList error: $e');
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('⚠️ 刷新小程序列表失败: $e')));
     }
   }
 
   Future<void> _loadRulesAndInit() async {
-    _mutateState(() => _isLoading = true);
+    _mutateState(() { _isLoading = true; _errorMessage = null; });
     try {
       try {
         final builtin = await AppDatabase.instance.getRuleByTitle('模板汇盒');
@@ -80,7 +81,7 @@ extension _HomeActionsPart on _HomePageState {
       }
     } catch (e, stack) {
       debugPrint('_loadRulesAndInit error: $e\n$stack');
-      if (mounted) _mutateState(() => _isLoading = false);
+      if (mounted) _mutateState(() { _errorMessage = '读取本地小程序列表失败: $e'; _isLoading = false; });
     } finally {
       if (mounted && _pageStack.isNotEmpty) {
         _mutateState(() => _isLoading = false);

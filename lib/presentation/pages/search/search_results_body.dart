@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_staggered_grid_view/flutter_staggered_grid_view.dart';
 import '../../../core/database/app_database.dart';
 import '../../../core/dsl/dsl_isolate_executor.dart';
+import '../../../core/player/player_launch_guard.dart';
 import '../../../core/router/hiker_action.dart';
 import '../../../core/router/hiker_action_parser.dart';
 import '../../../core/router/hiker_media_router.dart';
@@ -59,8 +60,8 @@ class SearchPlaybackLauncher {
       onRefresh: onRefresh,
       onUpdateItems: onUpdateItems,
       onPlayVideo: (url, title) {
-        Navigator.of(context).pushNamed(
-          '/player',
+        PlayerLaunchGuard.pushNamedVideoPlayer(
+          context,
           arguments: {'videoUrl': url, 'title': title, 'ruleTitle': parentRule.title, 'detailUrl': item.url},
         );
       },
@@ -73,58 +74,69 @@ class SearchPlaybackLauncher {
     required SearchTopHitDetail detail,
     required SearchFeaturedEpisode episode,
   }) async {
-    final fullTitle = '${detail.title} ${episode.title}'.trim();
-    final epList = detail.toPlayerEpisodesList();
+    await PlayerLaunchGuard.runGuardedAction(
+      dedupeKey: 'search:${detail.rule.title}:${episode.url}:${episode.title}',
+      () async {
+        final fullTitle = '${detail.title} ${episode.title}'.trim();
+        final epList = detail.toPlayerEpisodesList();
 
-    if (detail.rule.isDeepApp && detail.rule.sourceJson != null) {
-      var playUrl = episode.url;
-      final pipe = detail.resolvePlayPipeline;
-      if (pipe != null && pipe.isNotEmpty) {
-        try {
-          final pkg = DeepAppPackage.fromJson(jsonDecode(detail.rule.sourceJson!) as Map<String, dynamic>);
-          final res = await DslIsolateExecutor().execute(pkg, pipe, {
-            'item': {'name': episode.title, 'url': episode.url},
-            'route': detail.deepAppItem ?? const {},
-            'params': const {},
-          });
-          if (res.data is Map && res.data['url'] != null) {
-            playUrl = res.data['url'].toString();
-          } else if (res.data is String && (res.data as String).trim().isNotEmpty) {
-            playUrl = (res.data as String).trim();
+        if (detail.rule.isDeepApp && detail.rule.sourceJson != null) {
+          var playUrl = episode.url;
+          final pipe = detail.resolvePlayPipeline;
+          if (pipe != null && pipe.isNotEmpty) {
+            try {
+              final pkg = DeepAppPackage.fromJson(jsonDecode(detail.rule.sourceJson!) as Map<String, dynamic>);
+              final res = await DslIsolateExecutor().execute(pkg, pipe, {
+                'item': {'name': episode.title, 'url': episode.url},
+                'route': detail.deepAppItem ?? const {},
+                'params': const {},
+              });
+              if (res.data is Map && res.data['url'] != null) {
+                playUrl = res.data['url'].toString();
+              } else if (res.data is String && (res.data as String).trim().isNotEmpty) {
+                playUrl = (res.data as String).trim();
+              }
+            } catch (_) {}
           }
-        } catch (_) {}
-      }
-      if (!context.mounted || playUrl.trim().isEmpty) return;
-      Navigator.of(context).pushNamed('/player', arguments: {
-        'videoUrl': playUrl,
-        'title': fullTitle,
-        'seriesTitle': detail.title,
-        'coverUrl': detail.cover,
-        'ruleTitle': detail.rule.title,
-        'episodes': epList,
-        'initialEpisodeIndex': episode.index.clamp(0, epList.isEmpty ? 0 : epList.length - 1),
-      });
-      return;
-    }
+          if (!context.mounted || playUrl.trim().isEmpty) return;
+          PlayerLaunchGuard.pushNamedVideoPlayer(
+            context,
+            arguments: {
+              'videoUrl': playUrl,
+              'title': fullTitle,
+              'seriesTitle': detail.title,
+              'coverUrl': detail.cover,
+              'ruleTitle': detail.rule.title,
+              'episodes': epList,
+              'initialEpisodeIndex': episode.index.clamp(0, epList.isEmpty ? 0 : epList.length - 1),
+            },
+          );
+          return;
+        }
 
-    HikerMediaRouter.open(
-      context,
-      HikerNavigation(kind: HikerNavKind.video, url: episode.url),
-      title: fullTitle,
-      ruleTitle: detail.rule.title,
-      sourceUrl: detail.detailUrl ?? detail.item.url ?? '',
-      onVideo: (url, title) {
-        if (!context.mounted) return;
-        Navigator.of(context).pushNamed('/player', arguments: {
-          'videoUrl': url,
-          'title': title,
-          'seriesTitle': detail.title,
-          'coverUrl': detail.cover,
-          'ruleTitle': detail.rule.title,
-          'detailUrl': detail.detailUrl ?? detail.item.url,
-          'episodes': epList,
-          'initialEpisodeIndex': episode.index.clamp(0, epList.isEmpty ? 0 : epList.length - 1),
-        });
+        HikerMediaRouter.open(
+          context,
+          HikerNavigation(kind: HikerNavKind.video, url: episode.url),
+          title: fullTitle,
+          ruleTitle: detail.rule.title,
+          sourceUrl: detail.detailUrl ?? detail.item.url ?? '',
+          onVideo: (url, title) {
+            if (!context.mounted) return;
+            PlayerLaunchGuard.pushNamedVideoPlayer(
+              context,
+              arguments: {
+                'videoUrl': url,
+                'title': title,
+                'seriesTitle': detail.title,
+                'coverUrl': detail.cover,
+                'ruleTitle': detail.rule.title,
+                'detailUrl': detail.detailUrl ?? detail.item.url,
+                'episodes': epList,
+                'initialEpisodeIndex': episode.index.clamp(0, epList.isEmpty ? 0 : epList.length - 1),
+              },
+            );
+          },
+        );
       },
     );
   }

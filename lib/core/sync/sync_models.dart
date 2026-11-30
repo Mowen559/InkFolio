@@ -5,6 +5,10 @@ class WebDavConfig {
   final String password;
   final String remoteDir;
   final bool autoSyncOnStartup;
+  final bool autoPushEnabled;
+  final bool wifiOnly;
+  final int syncIntervalMinutes;
+  final int snapshotIntervalHours;
 
   const WebDavConfig({
     this.url = '',
@@ -12,6 +16,10 @@ class WebDavConfig {
     this.password = '',
     this.remoteDir = '/deepcloud',
     this.autoSyncOnStartup = false,
+    this.autoPushEnabled = true,
+    this.wifiOnly = true,
+    this.syncIntervalMinutes = 15,
+    this.snapshotIntervalHours = 24,
   });
 
   Map<String, dynamic> toMap() => {
@@ -20,17 +28,35 @@ class WebDavConfig {
         'password': password,
         'remoteDir': remoteDir,
         'autoSyncOnStartup': autoSyncOnStartup,
+        'autoPushEnabled': autoPushEnabled,
+        'wifiOnly': wifiOnly,
+        'syncIntervalMinutes': syncIntervalMinutes,
+        'snapshotIntervalHours': snapshotIntervalHours,
       };
 
-  factory WebDavConfig.fromMap(Map<String, dynamic> map) => WebDavConfig(
-        url: map['url'] ?? '',
-        username: map['username'] ?? '',
-        password: map['password'] ?? '',
-        remoteDir: (map['remoteDir'] == null || map['remoteDir'] == '/hiker')
-            ? '/deepcloud'
-            : map['remoteDir'],
-        autoSyncOnStartup: map['autoSyncOnStartup'] == true,
-      );
+  factory WebDavConfig.fromMap(Map<String, dynamic> map) {
+    final rawSyncMin = map['syncIntervalMinutes'];
+    final syncMin = rawSyncMin is num
+        ? rawSyncMin.toInt().clamp(0, 1440)
+        : (int.tryParse(rawSyncMin?.toString() ?? '') ?? 15).clamp(0, 1440);
+    final rawSnapHours = map['snapshotIntervalHours'];
+    final snapHours = rawSnapHours is num
+        ? rawSnapHours.toInt().clamp(0, 720)
+        : (int.tryParse(rawSnapHours?.toString() ?? '') ?? 24).clamp(0, 720);
+    return WebDavConfig(
+      url: map['url']?.toString() ?? '',
+      username: map['username']?.toString() ?? '',
+      password: map['password']?.toString() ?? '',
+      remoteDir: (map['remoteDir'] == null || map['remoteDir'] == '/hiker')
+          ? '/deepcloud'
+          : map['remoteDir'].toString(),
+      autoSyncOnStartup: map['autoSyncOnStartup'] == true,
+      autoPushEnabled: map['autoPushEnabled'] is bool ? map['autoPushEnabled'] as bool : true,
+      wifiOnly: map['wifiOnly'] is bool ? map['wifiOnly'] as bool : true,
+      syncIntervalMinutes: syncMin,
+      snapshotIntervalHours: snapHours,
+    );
+  }
 
   WebDavConfig copyWith({
     String? url,
@@ -38,6 +64,10 @@ class WebDavConfig {
     String? password,
     String? remoteDir,
     bool? autoSyncOnStartup,
+    bool? autoPushEnabled,
+    bool? wifiOnly,
+    int? syncIntervalMinutes,
+    int? snapshotIntervalHours,
   }) =>
       WebDavConfig(
         url: url ?? this.url,
@@ -45,6 +75,10 @@ class WebDavConfig {
         password: password ?? this.password,
         remoteDir: remoteDir ?? this.remoteDir,
         autoSyncOnStartup: autoSyncOnStartup ?? this.autoSyncOnStartup,
+        autoPushEnabled: autoPushEnabled ?? this.autoPushEnabled,
+        wifiOnly: wifiOnly ?? this.wifiOnly,
+        syncIntervalMinutes: syncIntervalMinutes ?? this.syncIntervalMinutes,
+        snapshotIntervalHours: snapshotIntervalHours ?? this.snapshotIntervalHours,
       );
 }
 
@@ -56,6 +90,9 @@ class SyncResult {
   final int ruleSourceCount;
   final int historyCount;
   final int favoriteCount;
+  final bool cloudDeleted;
+  final bool skipped;
+  final int bytesTransferred;
   final DateTime syncTime;
 
   SyncResult({
@@ -65,6 +102,9 @@ class SyncResult {
     this.ruleSourceCount = 0,
     this.historyCount = 0,
     this.favoriteCount = 0,
+    this.cloudDeleted = false,
+    this.skipped = false,
+    this.bytesTransferred = 0,
     DateTime? syncTime,
   }) : syncTime = syncTime ?? DateTime.now();
 }

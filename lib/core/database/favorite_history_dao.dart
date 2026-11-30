@@ -1,10 +1,12 @@
 import 'package:flutter/foundation.dart';
 import 'package:sqflite/sqflite.dart';
+import '../history/history_dedupe_helper.dart';
 
 /// 收藏、播放足迹历史与断点续播查询 (hk_favorites / hk_history) 数据访问对象
 class FavoriteHistoryDao {
   final Future<Database> Function() _getDb;
   final VoidCallback? onUserDataChanged;
+  final VoidCallback? onUrgentUserDataChanged;
   final Future<void> Function(String key, String value)? _putVar;
   final Future<String?> Function(String key)? _getVar;
   final Future<String> Function()? _getDeviceId;
@@ -12,6 +14,7 @@ class FavoriteHistoryDao {
   const FavoriteHistoryDao(
     this._getDb, {
     this.onUserDataChanged,
+    this.onUrgentUserDataChanged,
     Future<void> Function(String key, String value)? putVar,
     Future<String?> Function(String key)? getVar,
     Future<String> Function()? getDeviceId,
@@ -42,9 +45,15 @@ class FavoriteHistoryDao {
     int effectiveDuration = duration;
     String? effectivePicUrl = (picUrl != null && picUrl.trim().isNotEmpty) ? picUrl.trim() : null;
     final normalizedType = (mediaType ?? '').trim().toLowerCase();
-    final trimmedDetail = detailUrl.trim();
-    final hasRealDetail = trimmedDetail.isNotEmpty && trimmedDetail != 'hiker://empty';
-    final isStandaloneAudio = normalizedType == 'audio' && !hasRealDetail;
+    final standaloneAudio = HistoryDedupeHelper.isStandaloneAudio(mediaType: normalizedType, detailUrl: detailUrl);
+    final normalizedTitles = HistoryDedupeHelper.normalizeIncomingTitles(
+      seriesTitle: seriesTitle,
+      episodeTitle: episodeTitle,
+      ruleTitle: ruleTitle,
+      isStandaloneAudio: standaloneAudio,
+    );
+    final effectiveSeries = normalizedTitles.seriesTitle.isNotEmpty ? normalizedTitles.seriesTitle : seriesTitle.trim();
+    final effectiveEpisode = normalizedTitles.episodeTitle;
 
     // 1. 智能完播判定：若播放达到 92% 或最后 15 秒内，断点重置为 0
     if (effectiveDuration > 30) {
@@ -54,76 +63,92 @@ class FavoriteHistoryDao {
       }
     }
 
-    if (hasRealDetail && !isStandaloneAudio) {
-      final existing = await db.query(
-        'hk_history',
-        columns: ['progress', 'duration', 'episode_title', 'pic_url'],
-        where: 'rule_title = ? AND detail_url = ?',
-        whereArgs: [ruleTitle, detailUrl],
-        limit: 1,
+    String effectiveRuleTitle = ruleTitle.trim();
+    String effectiveDetailUrl = detailUrl.trim();
+    String effectiveSourceUrl = (sourceUrl ?? '').trim();
+    String effectiveExtraJson = (extraJson ?? '').trim();
+    String effectiveMediaType = normalizedType;
+    final now = DateTime.now().millisecondsSinceEpoch;
+
+    await db.transaction((txn) async {
+      final matchedRows = await HistoryDedupeHelper.findMatchingSeriesRows(
+        txn,
+        ruleTitle: effectiveRuleTitle,
+        seriesTitle: effectiveSeries,
+        episodeTitle: effectiveEpisode,
+        detailUrl: effectiveDetailUrl,
+        sourceUrl: effectiveSourceUrl,
+        videoUrl: videoUrl,
+        standaloneAudio: standaloneAudio,
       );
-      if (existing.isNotEmpty) {
-        final oldPic = existing.first['pic_url']?.toString().trim() ?? '';
-        if (effectivePicUrl == null && oldPic.isNotEmpty) {
-          effectivePicUrl = oldPic;
+
+      for (final old in matchedRows) {
+        final oldRule = old['rule_title']?.toString().trim() ?? '';
+        if (HistoryDedupeHelper.isPlaceholderRule(effectiveRuleTitle) && !HistoryDedupeHelper.isPlaceholderRule(oldRule)) {
+          effectiveRuleTitle = oldRule;
         }
+        final oldDetail = old['detail_url']?.toString().trim() ?? '';
+        if (!HistoryDedupeHelper.isRealDetailUrl(effectiveDetailUrl) && HistoryDedupeHelper.isRealDetailUrl(oldDetail)) {
+          effectiveDetailUrl = oldDetail;
+        }
+        final oldPic = old['pic_url']?.toString().trim() ?? '';
+        if (effectivePicUrl == null && oldPic.isNotEmpty) effectivePicUrl = oldPic;
+        final oldSource = old['source_url']?.toString().trim() ?? '';
+        if (effectiveSourceUrl.isEmpty && oldSource.isNotEmpty) effectiveSourceUrl = oldSource;
+        final oldExtra = old['extra_json']?.toString().trim() ?? '';
+        if (effectiveExtraJson.isEmpty && oldExtra.isNotEmpty) effectiveExtraJson = oldExtra;
+        final oldType = old['media_type']?.toString().trim() ?? '';
+        if (effectiveMediaType.isEmpty && oldType.isNotEmpty) effectiveMediaType = oldType;
+
         if (!allowResetProgress) {
-          final oldProgress = existing.first['progress'] as int? ?? 0;
-          final oldDuration = existing.first['duration'] as int? ?? 0;
-          final oldEp = existing.first['episode_title']?.toString() ?? '';
-          if (_isSameEpisode(oldEp, episodeTitle)) {
-            if (progress <= 3 && oldProgress > 3) {
-              effectiveProgress = oldProgress;
-            }
-            if (effectiveDuration <= 0 && oldDuration > 0) {
-              effectiveDuration = oldDuration;
-            }
+          final oldProgress = (old['progress'] as num?)?.toInt() ?? 0;
+          final oldDuration = (old['duration'] as num?)?.toInt() ?? 0;
+          final oldEp = old['episode_title']?.toString() ?? '';
+          if (_isSameEpisode(oldEp, effectiveEpisode)) {
+            if (effectiveProgress <= 3 && oldProgress > 3) effectiveProgress = oldProgress;
+            if (effectiveDuration <= 0 && oldDuration > 0) effectiveDuration = oldDuration;
           }
         }
       }
 
-      // 2. 单集独立进度持久化（在保护逻辑完成后落库，各集断点互不覆盖）
-      final putVar = _putVar;
-      if (episodeTitle.isNotEmpty && putVar != null) {
-        final epKey = 'play_pos:$detailUrl#${_cleanTitleText(episodeTitle)}';
-        if (effectiveProgress > 3 || allowResetProgress || effectiveProgress == 0) {
-          try {
-            await putVar(epKey, '$effectiveProgress|$effectiveDuration|${DateTime.now().millisecondsSinceEpoch}');
-          } catch (_) {}
+      if (matchedRows.isNotEmpty) {
+        final ids = matchedRows.map((r) => r['id']).where((id) => id != null).toList();
+        if (ids.isNotEmpty) {
+          final placeholders = List.filled(ids.length, '?').join(',');
+          await txn.delete('hk_history', where: 'id IN ($placeholders)', whereArgs: ids);
         }
       }
-      await db.delete(
-        'hk_history',
-        where: 'rule_title = ? AND detail_url = ?',
-        whereArgs: [ruleTitle, detailUrl],
-      );
-    } else if (episodeTitle.isNotEmpty || seriesTitle.isNotEmpty) {
-      // 单曲音频或无独立详情页的直出条目：按规则+主副标题去重，既不互相覆盖也不重复堆叠
-      await db.delete(
-        'hk_history',
-        where: 'rule_title = ? AND series_title = ? AND episode_title = ?',
-        whereArgs: [ruleTitle, seriesTitle, episodeTitle],
-      );
-    }
 
-    await db.insert(
-      'hk_history',
-      {
-        'rule_title': ruleTitle,
-        'series_title': seriesTitle,
-        'episode_title': episodeTitle,
-        'detail_url': detailUrl,
-        'video_url': videoUrl,
-        'pic_url': effectivePicUrl,
-        'media_type': normalizedType,
-        'source_url': sourceUrl ?? '',
-        'extra_json': extraJson ?? '',
-        'progress': effectiveProgress,
-        'duration': effectiveDuration,
-        'update_time': DateTime.now().millisecondsSinceEpoch,
-      },
-      conflictAlgorithm: ConflictAlgorithm.replace,
-    );
+      await txn.insert(
+        'hk_history',
+        {
+          'rule_title': effectiveRuleTitle,
+          'series_title': effectiveSeries,
+          'episode_title': effectiveEpisode,
+          'detail_url': effectiveDetailUrl,
+          'video_url': videoUrl,
+          'pic_url': effectivePicUrl,
+          'media_type': effectiveMediaType,
+          'source_url': effectiveSourceUrl,
+          'extra_json': effectiveExtraJson,
+          'progress': effectiveProgress,
+          'duration': effectiveDuration,
+          'update_time': now,
+        },
+        conflictAlgorithm: ConflictAlgorithm.replace,
+      );
+    });
+
+    // 2. 单集独立进度持久化（在保护逻辑完成后落库，各集断点互不覆盖）
+    final putVar = _putVar;
+    if (HistoryDedupeHelper.isRealDetailUrl(effectiveDetailUrl) && !standaloneAudio && effectiveEpisode.isNotEmpty && putVar != null) {
+      final epKey = 'play_pos:$effectiveDetailUrl#${_cleanTitleText(effectiveEpisode)}';
+      if (effectiveProgress > 3 || allowResetProgress || effectiveProgress == 0) {
+        try {
+          await putVar(epKey, '$effectiveProgress|$effectiveDuration|$now');
+        } catch (_) {}
+      }
+    }
     onUserDataChanged?.call();
   }
 
@@ -171,19 +196,63 @@ class FavoriteHistoryDao {
 
   Future<List<Map<String, dynamic>>> getHistoryList({int limit = 50}) async {
     final db = await _getDb();
-    return await db.query('hk_history', orderBy: 'update_time DESC', limit: limit);
+    return await HistoryDedupeHelper.pruneDuplicateSeriesRows(db, limit: limit);
   }
 
   Future<void> clearAllHistory() async {
+    final getDeviceId = _getDeviceId;
+    final devId = getDeviceId != null ? await getDeviceId() : '';
     final db = await _getDb();
+    final rows = await db.query('hk_history', columns: ['detail_url', 'rule_title']);
     await db.delete('hk_history');
-    onUserDataChanged?.call();
+    final now = DateTime.now().millisecondsSinceEpoch;
+    for (final row in rows) {
+      final url = row['detail_url']?.toString() ?? '';
+      if (url.isEmpty) continue;
+      try {
+        await db.insert(
+          'hk_sync_tombstones',
+          {
+            'id': 'hk_history_${url.hashCode.abs()}_$now',
+            'table_name': 'hk_history',
+            'entity_id': url,
+            'entity_title': row['rule_title']?.toString() ?? '',
+            'deleted_at': now,
+            'device_id': devId,
+          },
+          conflictAlgorithm: ConflictAlgorithm.replace,
+        );
+      } catch (_) {}
+    }
+    (onUrgentUserDataChanged ?? onUserDataChanged)?.call();
   }
 
   Future<void> deleteHistoryByRule(String ruleTitle) async {
+    final getDeviceId = _getDeviceId;
+    final devId = getDeviceId != null ? await getDeviceId() : '';
     final db = await _getDb();
+    final rows = await db.query('hk_history', columns: ['detail_url'], where: 'rule_title = ?', whereArgs: [ruleTitle]);
     await db.delete('hk_history', where: 'rule_title = ?', whereArgs: [ruleTitle]);
-    onUserDataChanged?.call();
+    final now = DateTime.now().millisecondsSinceEpoch;
+    for (final row in rows) {
+      final url = row['detail_url']?.toString() ?? '';
+      if (url.isEmpty) continue;
+      try {
+        await db.insert(
+          'hk_sync_tombstones',
+          {
+            'id': 'hk_history_${url.hashCode.abs()}_$now',
+            'table_name': 'hk_history',
+            'entity_id': url,
+            'entity_title': ruleTitle,
+            'deleted_at': now,
+            'device_id': devId,
+          },
+          conflictAlgorithm: ConflictAlgorithm.replace,
+        );
+      } catch (_) {}
+    }
+    (onUrgentUserDataChanged ?? onUserDataChanged)?.call();
   }
 
   Future<int> clearZeroProgressHistory() async {
@@ -217,7 +286,7 @@ class FavoriteHistoryDao {
       },
       conflictAlgorithm: ConflictAlgorithm.replace,
     );
-    onUserDataChanged?.call();
+    (onUrgentUserDataChanged ?? onUserDataChanged)?.call();
   }
 
   Future<bool> isFavorite(String id) async {
@@ -230,23 +299,38 @@ class FavoriteHistoryDao {
     final getDeviceId = _getDeviceId;
     final devId = getDeviceId != null ? await getDeviceId() : '';
     final db = await _getDb();
-    await db.delete('hk_favorites', where: 'id = ?', whereArgs: [id]);
+    final existing = await db.query(
+      'hk_favorites',
+      columns: ['id', 'detail_url', 'title'],
+      where: 'id = ? OR detail_url = ?',
+      whereArgs: [id, id],
+    );
+    await db.delete('hk_favorites', where: 'id = ? OR detail_url = ?', whereArgs: [id, id]);
     final now = DateTime.now().millisecondsSinceEpoch;
-    try {
-      await db.insert(
-        'hk_sync_tombstones',
-        {
-          'id': 'hk_favorites_${id}_$now',
-          'table_name': 'hk_favorites',
-          'entity_id': id,
-          'entity_title': '',
-          'deleted_at': now,
-          'device_id': devId,
-        },
-        conflictAlgorithm: ConflictAlgorithm.replace,
-      );
-    } catch (_) {}
-    onUserDataChanged?.call();
+    final tombTargets = existing.isNotEmpty
+        ? existing
+        : [
+            {'id': id, 'detail_url': id, 'title': ''}
+          ];
+    for (final row in tombTargets) {
+      final eid = row['id']?.toString() ?? id;
+      final dUrl = row['detail_url']?.toString() ?? '';
+      try {
+        await db.insert(
+          'hk_sync_tombstones',
+          {
+            'id': 'hk_favorites_${eid.hashCode.abs()}_$now',
+            'table_name': 'hk_favorites',
+            'entity_id': eid,
+            'entity_title': dUrl.isNotEmpty ? dUrl : (row['title']?.toString() ?? ''),
+            'deleted_at': now,
+            'device_id': devId,
+          },
+          conflictAlgorithm: ConflictAlgorithm.replace,
+        );
+      } catch (_) {}
+    }
+    (onUrgentUserDataChanged ?? onUserDataChanged)?.call();
   }
 
   Future<List<Map<String, dynamic>>> getAllFavorites() async {

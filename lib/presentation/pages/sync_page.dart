@@ -439,16 +439,21 @@ class _SyncPageState extends State<SyncPage> {
   }
 
   Widget _buildWebDavTile(ThemeData theme, bool isDark) {
-    final url = SyncManager.instance.webDavConfig.url;
+    final cfg = SyncManager.instance.webDavConfig;
+    final url = cfg.url;
     final hasConfig = url.isNotEmpty;
+    final cloudDeleted = SyncManager.instance.syncState.isCloudDeleted ||
+        (SyncManager.instance.lastSyncResult?.cloudDeleted ?? false);
     return _buildNavTile(
       context: context,
-      icon: Icons.storage_outlined,
-      iconColor: Colors.orange,
+      icon: cloudDeleted ? Icons.warning_amber_rounded : Icons.storage_outlined,
+      iconColor: cloudDeleted ? Colors.deepOrange : Colors.orange,
       title: 'WebDAV 私有时光机',
-      subtitle: hasConfig ? '已配置: $url' : '未配置私有云 (支持坚果云/AList/群晖)',
-      badgeText: hasConfig ? '已配置' : '未开启',
-      badgeColor: hasConfig ? Colors.orange : Colors.grey,
+      subtitle: cloudDeleted
+          ? '检测到云端备份文件已被删除，请进入处理'
+          : (hasConfig ? '已配置: $url · ${cfg.wifiOnly ? "仅Wi-Fi自动" : "不限网络"}' : '未配置私有云 (支持坚果云/AList/群晖)'),
+      badgeText: cloudDeleted ? '云端已删除' : (hasConfig ? '已配置' : '未开启'),
+      badgeColor: cloudDeleted ? Colors.deepOrange : (hasConfig ? Colors.orange : Colors.grey),
       targetPage: const WebDavSubpage(),
     );
   }

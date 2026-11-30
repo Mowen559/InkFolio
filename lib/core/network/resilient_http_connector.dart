@@ -107,11 +107,8 @@ class ResilientHttpConnector {
 
     if (isLocalOrIp) return null;
 
-    // 记录系统 DNS 返回的首个可能死节点 IP（供 DoH 竞速优先绕开）
+    // 记录系统 DNS 返回的候选 IP（Track 1 可能因 IPv6 或代理失败，不提前拉黑 IPv4，仅优先尝试异构 DoH IP）
     final failedSysIps = await _captureSystemIpsQuickly(host);
-    for (final badIp in failedSysIps) {
-      ResilientDnsResolver.markDeadIp(host, badIp);
-    }
 
     // 轨道 2：仅当环境确实存在系统代理时，才尝试直连绕过失效代理（无代理直接跳过，不浪费 1ms）
     if (_hasActiveSystemProxy(uri)) {
@@ -138,12 +135,14 @@ class ResilientHttpConnector {
     }
 
     final dohTimeout = Duration(milliseconds: (remainingForDoh.inMilliseconds * 0.4).round().clamp(1200, 2600));
-    final candidates = await ResilientDnsResolver.resolveCandidateIpv4s(
+    final allCandidates = await ResilientDnsResolver.resolveCandidateIpv4s(
       host,
       timeout: dohTimeout,
-      excludeIps: failedSysIps,
     );
-    if (candidates.isEmpty) return null;
+    if (allCandidates.isEmpty) return null;
+    final preferred = allCandidates.where((ip) => !failedSysIps.contains(ip)).toList();
+    final fallback = allCandidates.where((ip) => failedSysIps.contains(ip)).toList();
+    final candidates = preferred.isNotEmpty ? [...preferred, ...fallback] : allCandidates;
 
     final raceBudget = _sliceBudget(deadline, maxMs: 5000);
     if (raceBudget == null || raceBudget.inMilliseconds < 1000) return null;

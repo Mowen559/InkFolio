@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:media_kit/media_kit.dart';
 import '../../../core/database/app_database.dart';
+import '../../../core/history/history_display_formatter.dart';
 import 'player_download_manager.dart';
 
 /// 播放器断点续播与历史记录中枢
@@ -48,16 +49,25 @@ class PlayerResumeController {
       return;
     }
     if (position.inSeconds > 3 && detailUrl != null) {
-      final epTitle = episodes != null && currentEpIndex < episodes.length
-          ? episodes[currentEpIndex]['title'] ?? seriesTitle
-          : seriesTitle;
+      final rawEp = episodes != null && currentEpIndex < episodes.length
+          ? (episodes[currentEpIndex]['title']?.toString() ?? '')
+          : '';
+      final parsed = HistoryDisplayFormatter.extractSeriesAndEpisode(
+        rawTitle: seriesTitle,
+        explicitSeriesTitle: seriesTitle,
+        episodeTitle: rawEp,
+        ruleTitle: ruleTitle,
+        episodeIndex: currentEpIndex,
+        episodeCount: episodes?.length ?? 0,
+      );
 
       AppDatabase.instance.recordHistory(
         ruleTitle: ruleTitle ?? '未知规则',
-        seriesTitle: seriesTitle,
-        episodeTitle: epTitle,
+        seriesTitle: parsed.seriesTitle,
+        episodeTitle: parsed.episodeTitle,
         detailUrl: detailUrl,
         videoUrl: currentVideoUrl,
+        mediaType: 'video',
         progress: position.inSeconds,
         duration: duration.inSeconds,
       );

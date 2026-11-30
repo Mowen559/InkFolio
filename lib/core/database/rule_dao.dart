@@ -5,6 +5,7 @@ import 'package:sqflite/sqflite.dart';
 import '../../domain/models/rule.dart';
 import '../engine/builtin_meta_templates.dart';
 import 'database_schema_migrator.dart';
+import 'rule_dao_resilient_loader.dart';
 import 'sync_tombstone_helper.dart';
 
 /// 视界小程序规则数据访问对象 (RuleDao)
@@ -36,6 +37,12 @@ class RuleDao {
   static final Map<String, HikerRule> _titleRuleCache = {};
   static bool _allRulesLoaded = false;
   static int ruleCacheEpoch = 0;
+  static String? lastLoadWarning;
+
+  @visibleForTesting
+  static Future<List<Map<String, dynamic>>> Function(Database db)? testQueryAllRules;
+  @visibleForTesting
+  static Future<HikerRule?> Function(Database db, String id)? testReadWholeRowById;
 
   static HikerRule? getCachedRuleByTitle(String title) => _titleRuleCache[title];
 
@@ -45,6 +52,7 @@ class RuleDao {
   /// 清空规则实体内存缓存
   static void clearMemoryRuleCache() {
     _allRulesLoaded = false;
+    lastLoadWarning = null;
     ruleCacheEpoch++;
     _titleRuleCache.clear();
   }
@@ -84,53 +92,83 @@ class RuleDao {
 
   Future<List<HikerRule>> getAllRules() async {
     final db = await _getDb();
+    lastLoadWarning = null;
     try {
-      final result = await db.query('hk_rules', orderBy: 'create_time DESC');
-      final list = <HikerRule>[];
-      for (final json in result) {
-        list.add(await _normalizeAndCacheRule(db, HikerRule.fromMap(json)));
+      final result = testQueryAllRules != null
+          ? await testQueryAllRules!(db)
+          : await db.query('hk_rules', orderBy: 'create_time DESC');
+      final outcome = await RuleDaoResilientLoader.parseRowsIsolated(
+        db,
+        result,
+        _normalizeAndCacheRule,
+      );
+      if (outcome.skippedCount > 0) {
+        lastLoadWarning = '有 ${outcome.skippedCount} 条异常规则未能解析，已自动隔离跳过';
       }
       _allRulesLoaded = true;
-      return list;
+      return outcome.rules;
     } catch (e) {
-      if (e.toString().contains('CursorWindow')) {
-        debugPrint('[RuleDao] 遇到 CursorWindow 溢出，启动逐行容错加载: $e');
-        final idRows = await db.query('hk_rules', columns: ['id'], orderBy: 'create_time DESC');
-        final list = <HikerRule>[];
-        for (final row in idRows) {
-          final id = row['id']?.toString() ?? '';
-          if (id.isNotEmpty) {
-            try {
-              final rule = await getRuleById(id);
-              if (rule != null) {
-                list.add(await _normalizeAndCacheRule(db, rule));
-              }
-            } catch (itemErr) {
-              debugPrint('[RuleDao] 跳过超大异常行【$id】: $itemErr');
-            }
-          }
+      if (RuleDaoResilientLoader.isCursorWindowOrTooBigError(e)) {
+        debugPrint('[RuleDao] 遇到 CursorWindow/超限异常，启动逐行分段容错加载: $e');
+        final outcome = await RuleDaoResilientLoader.loadRowByRowWithChunkFallback(
+          db,
+          readWholeRowById: (id) => _readRawRuleById(db, id),
+          normalizeAndCache: _normalizeAndCacheRule,
+        );
+        if (outcome.skippedCount > 0) {
+          lastLoadWarning = '有 ${outcome.skippedCount} 条超限或损坏规则未能加载，其余规则已恢复';
         }
         _allRulesLoaded = true;
-        return list;
+        return outcome.rules;
       }
       rethrow;
     }
   }
 
+  Future<HikerRule?> _readRawRuleById(Database db, String id) async {
+    if (testReadWholeRowById != null) {
+      return await testReadWholeRowById!(db, id);
+    }
+    final maps = await db.query('hk_rules', where: 'id = ?', whereArgs: [id], limit: 1);
+    return maps.isNotEmpty ? HikerRule.fromMap(maps.first) : null;
+  }
+
   Future<HikerRule?> getRuleByTitle(String title) async {
     final db = await _getDb();
-    final maps = await db.query('hk_rules', where: 'title = ?', whereArgs: [title]);
-    if (maps.isNotEmpty) {
-      return _normalizeAndCacheRule(db, HikerRule.fromMap(maps.first));
+    try {
+      final maps = await db.query('hk_rules', where: 'title = ?', whereArgs: [title]);
+      if (maps.isNotEmpty) {
+        return _normalizeAndCacheRule(db, HikerRule.fromMap(maps.first));
+      }
+      _titleRuleCache.remove(title);
+      return null;
+    } catch (e) {
+      if (RuleDaoResilientLoader.isCursorWindowOrTooBigError(e)) {
+        final idRows = await db.query('hk_rules', columns: ['id'], where: 'title = ?', whereArgs: [title], limit: 1);
+        if (idRows.isNotEmpty) {
+          final id = idRows.first['id']?.toString() ?? '';
+          if (id.isNotEmpty) {
+            final chunked = await RuleDaoResilientLoader.loadSingleRuleChunked(db, id);
+            if (chunked != null) return _normalizeAndCacheRule(db, chunked);
+          }
+        }
+      }
+      rethrow;
     }
-    _titleRuleCache.remove(title);
-    return null;
   }
 
   Future<HikerRule?> getRuleById(String id) async {
     final db = await _getDb();
-    final maps = await db.query('hk_rules', where: 'id = ?', whereArgs: [id], limit: 1);
-    return maps.isNotEmpty ? HikerRule.fromMap(maps.first) : null;
+    try {
+      final raw = await _readRawRuleById(db, id);
+      return raw != null ? await _normalizeAndCacheRule(db, raw) : null;
+    } catch (e) {
+      if (RuleDaoResilientLoader.isCursorWindowOrTooBigError(e)) {
+        final chunked = await RuleDaoResilientLoader.loadSingleRuleChunked(db, id);
+        return chunked != null ? await _normalizeAndCacheRule(db, chunked) : null;
+      }
+      rethrow;
+    }
   }
 
   Future<int> insertOrUpdateRule(HikerRule rule) async {

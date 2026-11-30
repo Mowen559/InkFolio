@@ -95,6 +95,7 @@ class _ComicReaderPageState extends State<ComicReaderPage> {
       episodeTitle: _currentEpisodeTitle,
       detailUrl: widget.detailUrl ?? '',
       videoUrl: '',
+      mediaType: 'comic',
       progress: _currentIndex,
       duration: widget.episodes.isNotEmpty ? widget.episodes.length : 1,
     );

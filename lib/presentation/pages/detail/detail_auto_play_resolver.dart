@@ -6,6 +6,7 @@ import '../../../core/database/app_database.dart';
 import '../../../core/engine/episode_cluster.dart';
 import '../../../core/player/multi_line_aggregator.dart';
 import '../../../core/player/multi_line_tab_extractor.dart';
+import '../../../core/player/player_launch_guard.dart';
 import '../../../core/router/hiker_action_parser.dart';
 import '../../../core/router/hiker_page_flags.dart';
 import '../../../domain/models/page_frame.dart';
@@ -307,13 +308,16 @@ class DetailAutoPlayResolver {
       onStartInline(req);
       return;
     }
-    Navigator.of(context).pushNamed('/player', arguments: {
-      'videoUrl': req.videoUrl, 'sourceUrl': req.sourceUrl, 'title': req.title,
-      if (req.seriesTitle != null) 'seriesTitle': req.seriesTitle,
-      'ruleTitle': req.ruleTitle, 'detailUrl': req.detailUrl,
-      'episodes': req.episodes, 'initialEpisodeIndex': req.initialEpisodeIndex,
-      if (req.initialPosition != null) 'initialPosition': req.initialPosition,
-    });
+    PlayerLaunchGuard.pushNamedVideoPlayer(
+      context,
+      arguments: {
+        'videoUrl': req.videoUrl, 'sourceUrl': req.sourceUrl, 'title': req.title,
+        if (req.seriesTitle != null) 'seriesTitle': req.seriesTitle,
+        'ruleTitle': req.ruleTitle, 'detailUrl': req.detailUrl,
+        'episodes': req.episodes, 'initialEpisodeIndex': req.initialEpisodeIndex,
+        if (req.initialPosition != null) 'initialPosition': req.initialPosition,
+      },
+    );
   }
 
   /// 在帧揭示前零延迟预解析首集内嵌播放请求（复用已预热聚合适配并在 500ms 内完成断点查询）

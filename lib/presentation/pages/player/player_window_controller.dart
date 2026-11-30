@@ -6,6 +6,7 @@ import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 import '../../../core/database/app_database.dart';
 import '../../../core/device/device_profile.dart';
+import '../../../core/history/history_display_formatter.dart';
 import '../../../core/player/danmaku_service.dart';
 import '../../../core/player/m3u8_quality_service.dart';
 import '../../../core/player/video_pip_manager.dart';
@@ -32,7 +33,7 @@ class PlayerWindowController {
 
     VideoPipManager.instance.ensureChannelInitialized();
     VideoPipManager.instance.isInSystemPip.addListener(onSystemPipChanged);
-    VideoPipManager.instance.setAutoPipOnLeave(true);
+    VideoPipManager.instance.setAutoPipOnLeave(false, force: true);
     VideoPipManager.instance.isSystemPipSupported().then(onPipSupportDetected);
 
     if (!kIsWeb && Platform.isAndroid) {
@@ -149,23 +150,32 @@ class PlayerWindowController {
         detailUrl != null;
     if (!canSave) return;
 
-    final epTitle = episodes != null && currentEpIndex < episodes.length
-        ? episodes[currentEpIndex]['title'] ?? seriesTitle
-        : seriesTitle;
+    final rawEp = episodes != null && currentEpIndex < episodes.length
+        ? (episodes[currentEpIndex]['title'] ?? '')
+        : '';
+    final parsed = HistoryDisplayFormatter.extractSeriesAndEpisode(
+      rawTitle: seriesTitle,
+      explicitSeriesTitle: seriesTitle,
+      episodeTitle: rawEp,
+      ruleTitle: ruleTitle,
+      episodeIndex: currentEpIndex,
+      episodeCount: episodes?.length ?? 0,
+    );
 
     AppDatabase.instance.recordHistory(
       ruleTitle: ruleTitle ?? '未知规则',
-      seriesTitle: seriesTitle,
-      episodeTitle: epTitle,
+      seriesTitle: parsed.seriesTitle,
+      episodeTitle: parsed.episodeTitle,
       detailUrl: detailUrl,
       videoUrl: currentVideoUrl,
+      mediaType: 'video',
       progress: position.inSeconds,
       duration: duration.inSeconds,
     );
 
     CloudHandoffService.instance.reportPlaybackPointer(
-      seriesTitle: seriesTitle,
-      episodeTitle: epTitle,
+      seriesTitle: parsed.seriesTitle,
+      episodeTitle: parsed.episodeTitle,
       ruleTitle: ruleTitle ?? '未知规则',
       positionSeconds: position.inSeconds,
       durationSeconds: duration.inSeconds,

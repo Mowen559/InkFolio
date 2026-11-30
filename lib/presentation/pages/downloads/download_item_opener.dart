@@ -4,7 +4,8 @@ import 'package:flutter/material.dart';
 import 'package:path/path.dart' as p;
 import '../../../core/audio/audio_service.dart';
 import '../../../core/download/download_service.dart';
-import '../audio_stage_page.dart';
+import '../../../core/player/player_launch_guard.dart';
+import '../../../core/router/hiker_media_router.dart';
 import '../comic_reader_page.dart';
 import '../novel_reader_page.dart';
 import '../player_page.dart';
@@ -45,7 +46,8 @@ class DownloadItemOpener {
         return;
       }
 
-      Navigator.of(context).push(
+      PlayerLaunchGuard.pushVideoPlayerRoute(
+        context,
         MaterialPageRoute(
           builder: (_) => PlayerPage(
             videoUrl: proxyUrl,
@@ -63,8 +65,10 @@ class DownloadItemOpener {
   static Future<void> openCompleted(
     BuildContext context,
     Map<String, dynamic> task,
-    DownloadMediaType type,
-  ) async {
+    DownloadMediaType type, {
+    List<Map<String, String>>? seriesEpisodes,
+    int initialEpisodeIndex = 0,
+  }) async {
     final localPath = task['local_path']?.toString() ?? '';
     if (localPath.isEmpty || !File(localPath).existsSync()) {
       _toast(context, '本地离线文件缺失或已被移动');
@@ -88,11 +92,8 @@ class DownloadItemOpener {
           ruleTitle: ruleTitle,
           isAudiobook: type == DownloadMediaType.audiobook,
         );
-        await GlobalAudioService.instance.playTrack(track);
         if (context.mounted) {
-          Navigator.of(context).push(
-            MaterialPageRoute(builder: (_) => const AudioStagePage()),
-          );
+          HikerMediaRouter.openAudio(context, track);
         }
         return;
 
@@ -168,12 +169,19 @@ class DownloadItemOpener {
 
       case DownloadMediaType.video:
       case DownloadMediaType.other:
-        Navigator.of(context).push(
+        final safeIdx = (seriesEpisodes != null && seriesEpisodes.isNotEmpty)
+            ? initialEpisodeIndex.clamp(0, seriesEpisodes.length - 1)
+            : 0;
+        PlayerLaunchGuard.pushVideoPlayerRoute(
+          context,
           MaterialPageRoute(
             builder: (_) => PlayerPage(
               videoUrl: 'file://$localPath',
               title: fullTitle,
+              seriesTitle: seriesTitle,
               ruleTitle: ruleTitle,
+              episodes: (seriesEpisodes != null && seriesEpisodes.isNotEmpty) ? seriesEpisodes : null,
+              initialEpisodeIndex: safeIdx,
             ),
           ),
         );

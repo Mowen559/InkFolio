@@ -57,21 +57,28 @@ class DeepCloudBackupBundleReader {
       await AppDatabase.instance.applySnapshotTombstones(decoded['tombstones'] as List);
     }
 
-    // 1. 恢复小程序规则
+    // 1. 恢复小程序规则（逐条提取真实 updated_at，避免导出时间 exportedAtMs 误覆盖较新的本地删除墓碑）
     final parsedRules = <HikerRule>[];
+    final perRuleUpdatedAtMs = <String, int>{};
     if (decoded['rules'] is List) {
       for (final r in decoded['rules'] as List) {
-        if (r is Map<String, dynamic>) {
-          parsedRules.add(HikerRule.fromJson(r));
-        } else if (r is Map) {
-          parsedRules.add(HikerRule.fromJson(Map<String, dynamic>.from(r)));
+        if (r is! Map) continue;
+        final ruleMap = r is Map<String, dynamic> ? r : Map<String, dynamic>.from(r);
+        final rule = HikerRule.fromJson(ruleMap);
+        parsedRules.add(rule);
+        final ts = (ruleMap['updated_at'] as num?)?.toInt() ??
+            (ruleMap['create_time'] as num?)?.toInt() ??
+            0;
+        if (ts > 0) {
+          if (rule.id.isNotEmpty) perRuleUpdatedAtMs[rule.id] = ts;
+          if (rule.title.isNotEmpty) perRuleUpdatedAtMs['title:${rule.title}'] = ts;
         }
       }
     }
     final mergedRules = await HikerArchiveBundleHelpers.mergeAndPersistRules(
       parsedRules,
       respectTombstones: respectTombstones,
-      defaultRemoteUpdatedAtMs: (decoded['exportedAtMs'] as num?)?.toInt(),
+      perRuleUpdatedAtMs: perRuleUpdatedAtMs,
     );
 
     // 1.5 恢复规则订阅仓库

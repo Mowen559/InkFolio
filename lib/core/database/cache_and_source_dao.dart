@@ -249,6 +249,13 @@ class CacheAndSourceDao {
 
   Future<void> clearAllRuleSources() async {
     final db = await _getDb();
+    final existing = await db.query('hk_rule_sources', columns: ['id', 'name']);
     await db.delete('hk_rule_sources');
+    for (final row in existing) {
+      final sid = row['id']?.toString() ?? '';
+      if (sid.isEmpty) continue;
+      await _recordTombstone?.call('hk_rule_sources', sid, entityTitle: row['name']?.toString() ?? '');
+    }
+    if (existing.isNotEmpty) _onUserDataChanged?.call();
   }
 }

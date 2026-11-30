@@ -226,7 +226,7 @@ extension _PlayerControlsPart on _PlayerPageState {
     } else if (key == LogicalKeyboardKey.keyM) {
       _toggleMute();
     } else if (key == LogicalKeyboardKey.keyD) {
-      _mutateState(() => _danmakuEnabled = !_danmakuEnabled);
+      _setDanmakuEnabled(!_danmakuEnabled);
       _showOsd(text: _danmakuEnabled ? '弹幕已开启' : '弹幕已关闭', icon: _danmakuEnabled ? Icons.comment : Icons.comments_disabled);
     } else if (key == LogicalKeyboardKey.keyF || key == LogicalKeyboardKey.f11) {
       _setFullscreen(!_isFullscreen);
@@ -390,7 +390,7 @@ extension _PlayerControlsPart on _PlayerPageState {
       _closeEpisodeDrawerAndRestoreFocus();
       return false;
     }
-    if (widget.embeddedMode) {
+    if (widget.embeddedMode || !_hasRenderedFirstFrame || _playbackError != null) {
       return true;
     }
     if (_showControls) {

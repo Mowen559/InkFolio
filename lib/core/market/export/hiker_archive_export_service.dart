@@ -90,6 +90,22 @@ class HikerArchiveExportService {
   }) async {
     try {
       final rules = await AppDatabase.instance.getAllRules();
+      final ruleTimestampMap = <String, Map<String, int>>{};
+      try {
+        final rawRows = await AppDatabase.instance.runWithDb(
+          (db) => db.query('hk_rules', columns: ['id', 'title', 'updated_at', 'create_time']),
+        );
+        for (final row in rawRows) {
+          final ts = {
+            'updated_at': (row['updated_at'] as num?)?.toInt() ?? 0,
+            'create_time': (row['create_time'] as num?)?.toInt() ?? 0,
+          };
+          final id = row['id']?.toString() ?? '';
+          final title = row['title']?.toString() ?? '';
+          if (id.isNotEmpty) ruleTimestampMap[id] = ts;
+          if (title.isNotEmpty) ruleTimestampMap['title:$title'] = ts;
+        }
+      } catch (_) {}
       final ruleSources = await AppDatabase.instance.getRuleSources();
       final history = await AppDatabase.instance.getHistoryList(limit: 5000);
       final favorites = await AppDatabase.instance.getAllFavorites();
@@ -123,7 +139,15 @@ class HikerArchiveExportService {
       final snapshotPayload = {
         'format': deepCloudBackupFormat,
         'exportedAtMs': DateTime.now().millisecondsSinceEpoch,
-        'rules': rules.map(_ruleToExportJson).toList(),
+        'rules': rules.map((r) {
+          final m = _ruleToExportJson(r);
+          final ts = ruleTimestampMap[r.id] ?? ruleTimestampMap['title:${r.title}'];
+          if (ts != null) {
+            m['updated_at'] = ts['updated_at'] ?? 0;
+            m['create_time'] = ts['create_time'] ?? 0;
+          }
+          return m;
+        }).toList(),
         'ruleSources': ruleSources.map((s) => s.toMap()).toList(),
         'history': history.map(_historyToExportJson).toList(),
         'collections': favorites.map(_favoriteToExportJson).toList(),
@@ -217,6 +241,7 @@ class HikerArchiveExportService {
   static Map<String, dynamic> _ruleToExportJson(HikerRule rule) {
     final verMatch = RegExp(r'\d+').firstMatch(rule.version);
     return {
+      'id': rule.id,
       'title': rule.title,
       'author': rule.author,
       'version': verMatch != null ? int.tryParse(verMatch.group(0)!) ?? 0 : 0,

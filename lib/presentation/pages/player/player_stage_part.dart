@@ -2,6 +2,12 @@ part of '../player_page.dart';
 
 /// 播放器视频渲染舞台、内嵌控制桥接与全屏双向无损会话交接切片
 extension _PlayerStagePart on _PlayerPageState {
+  void _setDanmakuEnabled(bool enabled) {
+    _mutateState(() => _danmakuEnabled = enabled);
+    unawaited(AppSettings.instance.setDanmakuEnabled(enabled));
+    _syncClockForDanmaku();
+  }
+
   void _attachInlineBridge() {
     widget.inlineBridge?.attach(
       onSwitchEpisode: _handleExternalSwitchEpisode,
@@ -70,8 +76,13 @@ extension _PlayerStagePart on _PlayerPageState {
     _duration = _player.state.duration;
     _clock.syncVisibleControls(currentPosition: _position, currentDuration: _duration, currentBuffer: _bufferPosition);
     _isPlaying = restored.wasPlaying || _player.state.playing;
-    _isInitialized = true;
-    _hasRenderedFirstFrame = true;
+    if (restored.isMediaOpened) {
+      _isInitialized = true;
+      _hasRenderedFirstFrame = _player.state.width != null && (_player.state.width ?? 0) > 0 || _position > Duration.zero;
+    } else {
+      _isInitialized = false;
+      _hasRenderedFirstFrame = false;
+    }
   }
 
   VideoPipSession _capturePipSession() => PlayerSessionHandoff.captureSession(
@@ -101,6 +112,7 @@ extension _PlayerStagePart on _PlayerPageState {
         isPlaying: _isPlaying,
         fitMode: _fitMode,
         volume: _volume,
+        isMediaOpened: _isInitialized && !_resolvingSource && (_resolvedPlayUrl?.isNotEmpty == true || _player.state.playlist.medias.isNotEmpty),
       );
 
   Future<void> _expandEmbeddedToFullscreen() async {
@@ -129,9 +141,13 @@ extension _PlayerStagePart on _PlayerPageState {
       _isFullscreen = false;
     });
     _avTrackController.attach(_player, () => _mutateState(() {}));
-    _pipRestoreGuard.arm(_position, wasPlaying: returned.wasPlaying);
-    _attachPlayerListeners();
-    _schedulePipContinuityCheck(wasPlaying: returned.wasPlaying);
+    if (returned.isMediaOpened) {
+      _pipRestoreGuard.arm(_position, wasPlaying: returned.wasPlaying);
+      _attachPlayerListeners();
+      _schedulePipContinuityCheck(wasPlaying: returned.wasPlaying);
+    } else {
+      _initPlayer(_effectiveVideoUrl, inheritPosition: returned.lastPosition > Duration.zero ? returned.lastPosition : null);
+    }
     _registerPlayerAgentHandle();
     _startHideTimer();
     widget.onEpisodeChanged?.call(_currentEpIndex);
@@ -140,11 +156,14 @@ extension _PlayerStagePart on _PlayerPageState {
   Future<void> _popReturningFullscreenSession() async {
     if (!mounted) return;
     _handedOffToPip = true;
+    _syncAutoPipPolicy();
     final session = _capturePipSession();
     DeviceProfile.playerFullscreenNotifier.value = false;
     if (!kIsWeb && (Platform.isAndroid || Platform.isIOS)) {
-      if (mounted) SystemUiStyleHelper.restoreFromContext(context);
-      if (mounted) await DeviceProfile.restoreDefaultOrientations(context);
+      try {
+        if (mounted) SystemUiStyleHelper.restoreFromContext(context);
+        if (mounted) await DeviceProfile.restoreDefaultOrientations(context).timeout(const Duration(milliseconds: 250));
+      } catch (_) {}
     } else if (!kIsWeb && Platform.isWindows && _isFullscreen) {
       try {
         await _PlayerPageState._windowChannel.invokeMethod('setFullscreen', {'fullscreen': false});
@@ -186,7 +205,7 @@ extension _PlayerStagePart on _PlayerPageState {
             onVerticalDragStart: (d) => _handleVerticalDragStart(d, viewWidth),
             onVerticalDragUpdate: (d) => _handleVerticalDragUpdate(d, viewHeight),
             onVerticalDragEnd: _handleDragEnd,
-            onHorizontalDragStart: _handleHorizontalDragStart,
+            onHorizontalDragStart: (d) => _handleHorizontalDragStart(d, viewWidth),
             onHorizontalDragUpdate: (d) => _handleHorizontalDragUpdate(d, viewWidth),
             onHorizontalDragEnd: _handleDragEnd,
             child: Stack(
@@ -274,6 +293,7 @@ extension _PlayerStagePart on _PlayerPageState {
         _hasRenderedFirstFrame = true;
         _playbackError = _formatPlaybackError(errText, _resolvedPlayUrl);
       });
+      _syncAutoPipPolicy();
     }
   }
 }
