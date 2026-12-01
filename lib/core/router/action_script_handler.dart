@@ -354,10 +354,18 @@ class ActionScriptHandler {
 
     List<RuleItem> jsResult = [];
     try {
-      final initParams = {...extractPageParams(null, currentUrl), ...extractPageParams(item, null)};
+      final initParams = {
+        ...extractPageParams(null, currentUrl),
+        ...extractPageParams(item, null),
+        '__clickedItem': item.toJson(),
+      };
+      final mergedItems = <RuleItem>[
+        ...?currentItems,
+        if (currentItems == null || !currentItems.any((e) => identical(e, item) || (e.url == item.url && e.title == item.title))) item,
+      ];
       await engine.initSandbox(
         currentUrl: currentUrl, page: 1, input: inputVal, myIndex: myIndex,
-        initialHtml: currentHtml, initialPageParams: initParams, initialItems: currentItems,
+        initialHtml: currentHtml, initialPageParams: initParams, initialItems: mergedItems,
       );
 
       jsResult = await engine.executeCode('js:$code', fromAction: true);

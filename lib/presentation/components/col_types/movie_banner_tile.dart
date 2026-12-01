@@ -4,6 +4,7 @@ import '../../../domain/models/rule_item.dart';
 import '../../../domain/models/col_type.dart';
 import '../hiker_rich_text.dart';
 import '../hiker_image.dart';
+import '../image/adaptive_hiker_cover.dart';
 import '../tv_focusable_card.dart';
 import 'icon_card_tile.dart';
 
@@ -265,19 +266,12 @@ class MovieBannerTile {
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              ClipRRect(
+              AdaptiveHikerCover(
+                imageUrl: promotedImg,
+                fallbackReferer: fallbackRef,
+                isListLeftMode: true,
+                defaultAspectRatio: item.colType == ArticleColType.movie1VerticalPic ? 0.73 : 1.45,
                 borderRadius: BorderRadius.circular(8),
-                child: SizedBox(
-                  width: 95,
-                  height: 130,
-                  child: HikerImage(
-                    imageUrl: promotedImg,
-                    width: 95,
-                    height: 130,
-                    fit: BoxFit.cover,
-                    fallbackReferer: fallbackRef,
-                  ),
-                ),
               ),
               const SizedBox(width: 14),
               Expanded(

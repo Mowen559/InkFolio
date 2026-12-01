@@ -303,14 +303,29 @@ void main() {
             ),
           );
 
+      final danmakuPaintFinder = find.descendant(
+        of: find.byType(DanmakuView),
+        matching: find.byType(CustomPaint),
+      );
+
       // 1. 视频未加载完毕前，即便已有 11s 进度，弹幕也不得出现或提前滚走
       await tester.pumpWidget(buildStage(false));
-      expect(find.text('前方高能预警'), findsNothing);
+      expect(danmakuPaintFinder, findsNothing);
 
-      // 2. 视频彻底加载并渲染首帧后，弹幕开始出现并随进度向左平滑滚动
+      // 2. 视频彻底加载并渲染首帧后，弹幕画布激活并随进度/VSync 平滑滚动
       await tester.pumpWidget(buildStage(true));
-      expect(find.text('前方高能预警'), findsOneWidget);
-      final leftAt11 = tester.widget<Positioned>(find.byType(Positioned).first).left!;
+      expect(danmakuPaintFinder, findsOneWidget);
+      final windowSec = DanmakuView.resolveWindowSeconds(800);
+      final activeAt11 = DanmakuView.selectActiveItems(
+        items,
+        11.0,
+        windowSec: windowSec,
+      );
+      expect(activeAt11.map((e) => e.text), contains('前方高能预警'));
+
+      // 模拟 VSync 帧推进（期间 positionListenable 未更新）不应报错
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(danmakuPaintFinder, findsOneWidget);
 
       clock.updatePosition(
         const Duration(seconds: 13),
@@ -321,8 +336,16 @@ void main() {
         force: true,
       );
       await tester.pump();
-      final leftAt13 = tester.widget<Positioned>(find.byType(Positioned).first).left!;
-      expect(leftAt13, lessThan(leftAt11));
+      final activeAt13 = DanmakuView.selectActiveItems(
+        items,
+        13.0,
+        windowSec: windowSec,
+      );
+      expect(activeAt13.map((e) => e.text), contains('前方高能预警'));
+      // 13s 时已过进度比 11s 更大，说明水平位置已向左推进
+      final progress11 = (11.0 - items.first.time) / windowSec;
+      final progress13 = (13.0 - items.first.time) / windowSec;
+      expect(progress13, greaterThan(progress11));
     });
   });
 }

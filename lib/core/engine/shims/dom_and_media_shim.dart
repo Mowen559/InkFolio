@@ -198,39 +198,19 @@ class HikerDomAndMediaShim {
       window.combinPath = global.combinPath;
       window.combinePath = global.combinePath;
 
-      // 核心对齐 4: 动态项检索 _findItem / _findItemsByCls
-      global._findItem = function(id) {
-        var targetId = String(id != null ? id : '');
-        var list = (Array.isArray(global.d) ? global.d : (global.__HK_ITEMS__ && Array.isArray(global.__HK_ITEMS__) ? global.__HK_ITEMS__ : null));
-        if (list) {
-          for (var i = 0; i < list.length; i++) {
-            var it = list[i];
-            if (it && (String(it.id) === targetId || (it.extra && String(it.extra.id) === targetId))) {
-              if (it && (!it.extra || typeof it.extra !== 'object')) {
-                it.extra = {};
-              }
-              return it;
-            }
-          }
-        }
-        return { id: targetId, title: '', url: '', extra: {} };
-      };
-      global._findItemsByCls = function(cls) {
-        var targetCls = String(cls != null ? cls : '');
-        var list = (Array.isArray(global.d) ? global.d : (global.__HK_ITEMS__ && Array.isArray(global.__HK_ITEMS__) ? global.__HK_ITEMS__ : null));
-        if (!list) return [];
-        return list.filter(function(it) {
-          var c = (it && it.cls) || (it && it.extra && it.extra.cls);
-          if (!c) return false;
-          return typeof c === 'string' && (c === targetCls || c.split(' ').indexOf(targetCls) !== -1);
-        });
-      };
-      global.findItem = global._findItem;
-      global.findItemsByCls = global._findItemsByCls;
-      window._findItem = global._findItem;
-      window._findItemsByCls = global._findItemsByCls;
-      window.findItem = global.findItem;
-      window.findItemsByCls = global.findItemsByCls;
+      // 核心对齐 4: 动态项检索 _findItem / _findItemsByCls（单一来源复用 SandboxUiActionsScript，禁止重复覆盖）
+      if (typeof global.findItem === 'function') {
+        global._findItem = global.findItem;
+      }
+      if (typeof global.findItemsByCls === 'function') {
+        global._findItemsByCls = global.findItemsByCls;
+      }
+      if (typeof window !== 'undefined') {
+        window._findItem = global._findItem || global.findItem;
+        window._findItemsByCls = global._findItemsByCls || global.findItemsByCls;
+        window.findItem = global.findItem;
+        window.findItemsByCls = global.findItemsByCls;
+      }
 
       // 核心对齐 5: 编码转换函数 decodeStr 与 encodeStr
       global.decodeStr = function(str, charset) {

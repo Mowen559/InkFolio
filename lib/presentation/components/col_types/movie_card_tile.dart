@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import '../../../domain/models/rule_item.dart';
 import '../hiker_rich_text.dart';
 import '../hiker_image.dart';
+import '../image/adaptive_hiker_cover.dart';
 import '../tv_focusable_card.dart';
 
 /// 电影与海报卡片组件构建器 (MovieCardTile)
@@ -90,27 +91,46 @@ class MovieCardTile {
   }
 
   static Widget _buildPosterFrame(RuleItem item, String? statusBadge) {
-    final stack = Stack(
-      fit: StackFit.expand,
-      children: [
-        HikerImage(
-          imageUrl: HikerImageUrl.promoteToUltraHd(item.img ?? ''),
-          fit: BoxFit.cover,
-        ),
-        if (statusBadge != null)
-          Positioned(
+    final promotedImg = HikerImageUrl.promoteToUltraHd(item.img ?? '');
+    final overlay = statusBadge != null
+        ? Positioned(
             bottom: 0,
             left: 0,
             right: 0,
             child: _buildPosterGradientOverlay(statusBadge),
-          ),
-      ],
-    );
+          )
+        : null;
 
     if (item.customHeight != null && item.customHeight! > 0) {
-      return SizedBox(height: item.customHeight, width: double.infinity, child: stack);
+      return SizedBox(
+        height: item.customHeight,
+        width: double.infinity,
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            HikerImage(imageUrl: promotedImg, fit: BoxFit.cover),
+            if (overlay != null) overlay,
+          ],
+        ),
+      );
     }
-    return AspectRatio(aspectRatio: item.customAspectRatio ?? 0.72, child: stack);
+    if (item.customAspectRatio != null && item.customAspectRatio! > 0) {
+      return AspectRatio(
+        aspectRatio: item.customAspectRatio!,
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            HikerImage(imageUrl: promotedImg, fit: BoxFit.cover),
+            if (overlay != null) overlay,
+          ],
+        ),
+      );
+    }
+    return AdaptiveHikerCover(
+      imageUrl: promotedImg,
+      defaultAspectRatio: 0.72,
+      overlay: overlay,
+    );
   }
 
   static Widget _buildPosterGradientOverlay(String cleanStatus) {

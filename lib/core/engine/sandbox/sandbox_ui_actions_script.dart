@@ -107,18 +107,39 @@ class SandboxUiActionsScript {
         sendMessage('__native_uiAction', JSON.stringify(payload));
       };
 
+      function _normalizeFoundItem(it) {
+        if (!it || typeof it !== 'object') return it;
+        if (typeof it.extra === 'string') {
+          try { it.extra = JSON.parse(it.extra); } catch (_) { it.extra = {}; }
+        }
+        if (!it.extra || typeof it.extra !== 'object') {
+          it.extra = {};
+        }
+        return it;
+      }
+
       function findItem(targetId) {
-        var tid = String(targetId);
-        if (Array.isArray(global.d)) {
-          for (var i = 0; i < global.d.length; i++) {
-            var it = global.d[i];
-            if (_matchItemId(it, tid)) {
-              if (it && (!it.extra || typeof it.extra !== 'object')) {
-                it.extra = {};
+        var tid = String(targetId != null ? targetId : '');
+        var lists = [];
+        if (Array.isArray(global.d)) lists.push(global.d);
+        if (Array.isArray(global.__HK_ITEMS__)) lists.push(global.__HK_ITEMS__);
+        for (var li = 0; li < lists.length; li++) {
+          var list = lists[li];
+          for (var i = 0; i < list.length; i++) {
+            var cand = _normalizeFoundItem(list[i]);
+            if (_matchItemId(cand, tid)) return cand;
+          }
+          if (tid) {
+            for (var j = 0; j < list.length; j++) {
+              var it = _normalizeFoundItem(list[j]);
+              if (it && (String(it.url || '').split('#')[0] === tid.split('#')[0] || String(it.title || '') === tid)) {
+                return it;
               }
-              return it;
             }
           }
+        }
+        if (global.MY_PARAMS && global.MY_PARAMS.__clickedItem && typeof global.MY_PARAMS.__clickedItem === 'object') {
+          return _normalizeFoundItem(global.MY_PARAMS.__clickedItem);
         }
         return { id: tid, title: '', url: '', extra: {} };
       }
@@ -134,8 +155,11 @@ class SandboxUiActionsScript {
 
       var findItemsByCls = function(cls) {
         var targetCls = String(cls || '').trim();
-        if (!targetCls || !Array.isArray(global.d)) return [];
-        return global.d.filter(function(it) { return _matchItemCls(it, targetCls); });
+        var list = (Array.isArray(global.d) && global.d.length > 0)
+            ? global.d
+            : (Array.isArray(global.__HK_ITEMS__) ? global.__HK_ITEMS__ : null);
+        if (!targetCls || !list) return [];
+        return list.map(_normalizeFoundItem).filter(function(it) { return _matchItemCls(it, targetCls); });
       };
 
       global.addItemBefore = addItemBefore;
@@ -144,6 +168,8 @@ class SandboxUiActionsScript {
       global.updateItem = updateItem;
       global.deleteItem = deleteItem;
       global.deleteItemByCls = deleteItemByCls;
+      global._findItem = findItem;
+      global._findItemsByCls = findItemsByCls;
       global.findItem = findItem;
       global.hasItem = hasItem;
       global.findItemsByCls = findItemsByCls;
@@ -153,6 +179,9 @@ class SandboxUiActionsScript {
         window.updateItem = updateItem;
         window.deleteItem = deleteItem;
         window.deleteItemByCls = deleteItemByCls;
+        window._findItem = findItem;
+        window._findItemsByCls = findItemsByCls;
+        window.findItem = findItem;
         window.findItemsByCls = findItemsByCls;
       }
 

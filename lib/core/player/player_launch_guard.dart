@@ -18,6 +18,7 @@ class PlayerLaunchGuard {
 
   static int _activeActionCount = 0;
   static DateTime? _activeActionStartedAt;
+  static final Map<String, DateTime> _inFlightKeys = {};
   static String? _lastCompletedActionKey;
   static DateTime? _lastCompletedActionAt;
 
@@ -29,8 +30,8 @@ class PlayerLaunchGuard {
   static String? _lastAudioTrackKey;
   static DateTime? _lastAudioTrackAt;
 
-  static const Duration _actionLeaseTimeout = Duration(seconds: 12);
-  static const Duration _actionCooldown = Duration(milliseconds: 450);
+  static const Duration _actionLeaseTimeout = Duration(seconds: 6);
+  static const Duration _actionCooldown = Duration(milliseconds: 350);
   static const Duration _routeDebounce = Duration(milliseconds: 500);
   static const Duration _sameAudioWindow = Duration(milliseconds: 1200);
 
@@ -45,6 +46,7 @@ class PlayerLaunchGuard {
   static void resetForTest() {
     _activeActionCount = 0;
     _activeActionStartedAt = null;
+    _inFlightKeys.clear();
     _lastCompletedActionKey = null;
     _lastCompletedActionAt = null;
     _activeVideoRoutes = 0;
@@ -67,7 +69,7 @@ class PlayerLaunchGuard {
     return true;
   }
 
-  /// 顶层交互/选集点击单飞门禁（同一调用链内递归调用自动放行，不自锁）
+  /// 顶层交互/选集点击单飞门禁（按条目 dedupeKey 隔离，不同条目互不阻塞；同一调用链内递归自动放行）
   static Future<T?> runGuardedAction<T>(
     FutureOr<T> Function() action, {
     String? dedupeKey,
@@ -75,36 +77,39 @@ class PlayerLaunchGuard {
     if (Zone.current[_actionZoneKey] == true) {
       return await action();
     }
-    if (isActionBusy) {
-      debugPrint('[PlayerLaunchGuard] 拦截并发重复点击动作 ($dedupeKey)');
+    final now = DateTime.now();
+    _inFlightKeys.removeWhere((_, startedAt) => now.difference(startedAt) > _actionLeaseTimeout);
+    final effectiveKey = (dedupeKey != null && dedupeKey.isNotEmpty) ? dedupeKey : null;
+    if (effectiveKey != null && _inFlightKeys.containsKey(effectiveKey)) {
+      debugPrint('[PlayerLaunchGuard] 拦截同条目并发重复点击 ($effectiveKey)');
       return null;
     }
-    final now = DateTime.now();
-    if (dedupeKey != null &&
-        dedupeKey.isNotEmpty &&
-        _lastCompletedActionKey == dedupeKey &&
+    if (effectiveKey != null &&
+        _lastCompletedActionKey == effectiveKey &&
         _lastCompletedActionAt != null &&
         now.difference(_lastCompletedActionAt!) < _actionCooldown) {
-      debugPrint('[PlayerLaunchGuard] 拦截短时连点冷却期动作 ($dedupeKey)');
+      debugPrint('[PlayerLaunchGuard] 拦截短时连点冷却期动作 ($effectiveKey)');
       return null;
     }
 
     _activeActionCount++;
     _activeActionStartedAt = now;
+    if (effectiveKey != null) _inFlightKeys[effectiveKey] = now;
     try {
       return await runZoned(
         () async => await action(),
         zoneValues: <Object?, Object?>{_actionZoneKey: true},
       );
     } finally {
+      if (effectiveKey != null) _inFlightKeys.remove(effectiveKey);
       if (_activeActionCount > 0) {
         _activeActionCount--;
       }
       if (_activeActionCount == 0) {
         _activeActionStartedAt = null;
       }
-      if (dedupeKey != null && dedupeKey.isNotEmpty) {
-        _lastCompletedActionKey = dedupeKey;
+      if (effectiveKey != null) {
+        _lastCompletedActionKey = effectiveKey;
         _lastCompletedActionAt = DateTime.now();
       }
     }

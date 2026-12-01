@@ -81,10 +81,11 @@ class JsEngineCodeExecutor {
     code = JsCodeSanitizer.sanitizeCodeBeforeEval(code);
     if (code.isEmpty) return [];
 
+    final encodedCode = JsCodeSanitizer.sanitizeJsonForJs(jsonEncode(code));
     final bool hasTopReturn = JsCodeSanitizer.hasTopLevelReturn(code);
     final String evalExpr = hasTopReturn
         ? '(function() {\n$code\n})()'
-        : 'eval.call(global, ${JsCodeSanitizer.sanitizeJsonForJs(jsonEncode(code))})';
+        : 'eval.call(global, __hkSrc)';
 
     final fallbackPageListJson =
         JsCodeSanitizer.sanitizeJsonForJs(jsonEncode(jsonEncode(parsedPageList)));
@@ -92,14 +93,17 @@ class JsEngineCodeExecutor {
     try {
       final evalRet = jsRuntime.evaluate(_buildEvalWrapper(
         evalExpr: evalExpr,
+        encodedSource: hasTopReturn ? 'null' : encodedCode,
         fallbackPageListJson: fallbackPageListJson,
         fromAction: fromAction,
       ));
 
       if (evalRet.isError) {
-        final errText = evalRet.stringResult.trim().isNotEmpty
+        final rawErr = evalRet.stringResult.trim().isNotEmpty
             ? evalRet.stringResult.trim()
             : '脚本编译或执行异常';
+        final lineCtx = formatSourceLineContext(code, stackOrError: rawErr);
+        final errText = lineCtx.isNotEmpty ? '$rawErr\n$lineCtx' : rawErr;
         debugPrint('[HikerJsEngine][${rule.title}] EVAL ERROR: $errText');
         if (resultItems.isEmpty) {
           resultItems.add(RuleItem(
@@ -125,6 +129,11 @@ class JsEngineCodeExecutor {
 
       if (resultItems.any((it) => it.title.startsWith('⚠️'))) {
         debugPrint('[HikerJsEngine][${rule.title}] 异常脚本摘要: ${_safeCodePreview(code)}');
+        final lines = code.split('\n');
+        if (lines.length >= 15) {
+          final slice = [for (int i = 18; i < lines.length && i < 36; i++) 'L${i + 1}: ${lines[i].trim()}'].join(' | ');
+          debugPrint('[HikerJsEngine][${rule.title}] 异常行上下文: $slice');
+        }
       }
 
       if (!alreadyCompleted) {
@@ -150,8 +159,43 @@ class JsEngineCodeExecutor {
     return masked.length > 100 ? '${masked.substring(0, 100)}...' : masked;
   }
 
+  /// 提取异常行前后源码上下文切片（仅在异常发生时按需调用，正常执行零开销）
+  @visibleForTesting
+  static String formatSourceLineContext(
+    String source, {
+    int? lineNumber,
+    String? stackOrError,
+    int radius = 2,
+  }) {
+    if (source.isEmpty) return '';
+    int? targetLine = (lineNumber != null && lineNumber > 0) ? lineNumber : null;
+    if (targetLine == null && stackOrError != null && stackOrError.isNotEmpty) {
+      final match = RegExp(r':(\d+)(?::\d+)?').firstMatch(stackOrError);
+      if (match != null) {
+        targetLine = int.tryParse(match.group(1) ?? '');
+      }
+    }
+    if (targetLine == null || targetLine <= 0) return '';
+
+    final lines = source.split('\n');
+    if (targetLine > lines.length) return '';
+
+    final start = (targetLine - 1 - radius).clamp(0, lines.length - 1);
+    final end = (targetLine - 1 + radius).clamp(0, lines.length - 1);
+    final buf = StringBuffer('[异常行上下文 L$targetLine]');
+    for (int i = start; i <= end; i++) {
+      final lineNo = i + 1;
+      final marker = lineNo == targetLine ? '>>' : '  ';
+      final raw = lines[i].replaceAll('\r', '');
+      final clipped = raw.length > 160 ? '${raw.substring(0, 160)}...' : raw;
+      buf.write('\n$marker $lineNo | $clipped');
+    }
+    return buf.toString();
+  }
+
   static String _buildEvalWrapper({
     required String evalExpr,
+    required String encodedSource,
     required String fallbackPageListJson,
     required bool fromAction,
   }) {
@@ -220,6 +264,7 @@ class JsEngineCodeExecutor {
           global.__uiActions = [];
           d = [];
 
+          var __hkSrc = $encodedSource;
           var __ret = $evalExpr;
           if (typeof __ret === 'function') {
             try { __ret = __ret(); } catch (_) {}
@@ -259,12 +304,33 @@ class JsEngineCodeExecutor {
           try {
             var errMsg = (e && (e.message || (typeof e === 'string' ? e : ''))) || String(e || '脚本执行异常');
             var errStack = (e && e.stack) ? ('\\n' + String(e.stack).slice(0, 600)) : '';
-            var errDesc = (e && e.lineNumber) ? ('位置: 第 ' + e.lineNumber + ' 行') : '请检查网络连接或规则脚本';
-            sendMessage('__native_log', '执行报错: ' + errMsg + errStack);
+            var lineNum = (e && e.lineNumber) ? Number(e.lineNumber) : 0;
+            if (!lineNum && errStack) {
+              var m = errStack.match(/:(\\d+)(?::\\d+)?/);
+              if (m) lineNum = Number(m[1]) || 0;
+            }
+            var lineCtx = '';
+            if (typeof __hkSrc === 'string' && lineNum > 0) {
+              var srcLines = __hkSrc.split('\\n');
+              if (lineNum <= srcLines.length) {
+                var sIdx = Math.max(0, lineNum - 3);
+                var eIdx = Math.min(srcLines.length - 1, lineNum + 1);
+                var out = ['[异常行上下文 L' + lineNum + ']'];
+                for (var li = sIdx; li <= eIdx; li++) {
+                  var ln = li + 1;
+                  var rawLine = String(srcLines[li] || '').replace(/\\r/g, '');
+                  if (rawLine.length > 160) rawLine = rawLine.slice(0, 160) + '...';
+                  out.push((ln === lineNum ? '>> ' : '   ') + ln + ' | ' + rawLine);
+                }
+                lineCtx = '\\n' + out.join('\\n');
+              }
+            }
+            var errDesc = lineNum > 0 ? ('位置: 第 ' + lineNum + ' 行') : '请检查网络连接或规则脚本';
+            sendMessage('__native_log', '执行报错: ' + errMsg + errStack + lineCtx);
             setResult([{
               title: '⚠️ 规则执行异常: ' + errMsg,
               col_type: 'long_text',
-              desc: errDesc + errStack
+              desc: errDesc + errStack + lineCtx
             }]);
           } catch(_) {}
         }
