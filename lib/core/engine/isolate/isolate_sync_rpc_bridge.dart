@@ -1,0 +1,194 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
+
+typedef SyncRpcSessionHandler = Future<Object?> Function(
+  String op,
+  Object? payload,
+);
+
+/// Worker Isolate <-> 宿主 Isolate 内存环回同步 RPC 桥（基于 `RawSynchronousSocket`）
+///
+/// 彻底替代“写临时 `$id.json` 磁盘文件 + `sleep()` 死轮询”的跨 Isolate 同步机制，
+/// 消除磁盘 I/O 与 Windows Defender 文件锁竞争，实现 0ms 内核级阻塞唤醒。
+class IsolateSyncRpcBridge {
+  IsolateSyncRpcBridge._();
+
+  static ServerSocket? _server;
+  static Future<int>? _starting;
+  static int _port = 0;
+  static final Map<String, SyncRpcSessionHandler> _sessions = {};
+
+  static int get port => _port;
+
+  static Future<int> ensureStarted() {
+    if (_server != null && _port > 0) return Future.value(_port);
+    return _starting ??= _startServer();
+  }
+
+  static Future<int> _startServer() async {
+    try {
+      final server = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
+      _server = server;
+      _port = server.port;
+      server.listen(
+        _handleClient,
+        onError: (_) {},
+        onDone: () {
+          _server = null;
+          _port = 0;
+          _starting = null;
+        },
+      );
+      return _port;
+    } catch (_) {
+      _starting = null;
+      return 0;
+    }
+  }
+
+  static Future<int> registerSession(
+    String token,
+    SyncRpcSessionHandler handler,
+  ) async {
+    if (token.isEmpty) return 0;
+    _sessions[token] = handler;
+    return ensureStarted();
+  }
+
+  static void unregisterSession(String? token) {
+    if (token == null || token.isEmpty) return;
+    _sessions.remove(token);
+  }
+
+  static Future<void> shutdown() async {
+    _sessions.clear();
+    final srv = _server;
+    _server = null;
+    _port = 0;
+    _starting = null;
+    if (srv != null) {
+      await srv.close();
+    }
+  }
+
+  static Future<void> _handleClient(Socket socket) async {
+    try {
+      final reqBytes = await _readAsyncFrame(socket);
+      if (reqBytes == null) {
+        socket.destroy();
+        return;
+      }
+      final req = jsonDecode(utf8.decode(reqBytes)) as Map<String, dynamic>;
+      final token = req['token']?.toString() ?? '';
+      final op = req['op']?.toString() ?? '';
+      final payload = req['payload'];
+      final handler = _sessions[token];
+
+      Object? respObj;
+      if (handler == null) {
+        respObj = {'ok': false, 'error': 'SESSION_CLOSED'};
+      } else {
+        try {
+          final data = await handler(op, payload);
+          respObj = {'ok': true, 'data': data};
+        } catch (err) {
+          respObj = {'ok': false, 'error': err.toString()};
+        }
+      }
+      final respBytes = utf8.encode(jsonEncode(respObj));
+      socket.add(_encodeLength(respBytes.length));
+      socket.add(respBytes);
+      await socket.flush();
+    } catch (_) {
+      // 忽略客户端提前断开
+    } finally {
+      try {
+        socket.destroy();
+      } catch (_) {}
+    }
+  }
+
+  static Future<Uint8List?> _readAsyncFrame(Socket socket) async {
+    final builder = BytesBuilder(copy: false);
+    int? expectedLength;
+    await for (final chunk in socket) {
+      builder.add(chunk);
+      if (expectedLength == null && builder.length >= 4) {
+        final header = builder.toBytes();
+        expectedLength =
+            ByteData.sublistView(header, 0, 4).getUint32(0, Endian.big);
+        if (expectedLength > 32 * 1024 * 1024) return null;
+      }
+      if (expectedLength != null && builder.length >= 4 + expectedLength) {
+        final full = builder.takeBytes();
+        return Uint8List.sublistView(full, 4, 4 + expectedLength);
+      }
+    }
+    return null;
+  }
+
+  static Uint8List _encodeLength(int len) {
+    final bd = ByteData(4)..setUint32(0, len, Endian.big);
+    return bd.buffer.asUint8List();
+  }
+
+  /// Worker Isolate 同步阻塞调用宿主（内核级唤醒，零磁盘、零轮询）
+  static ({bool handled, Object? data}) callSync({
+    required int port,
+    required String token,
+    required String op,
+    required Object? payload,
+  }) {
+    if (port <= 0 || token.isEmpty) {
+      return (handled: false, data: null);
+    }
+    RawSynchronousSocket? socket;
+    try {
+      socket = RawSynchronousSocket.connectSync(InternetAddress.loopbackIPv4, port);
+      final reqBytes = utf8.encode(jsonEncode({
+        'token': token,
+        'op': op,
+        'payload': payload,
+      }));
+      socket.writeFromSync(_encodeLength(reqBytes.length));
+      socket.writeFromSync(reqBytes);
+
+      final lenBuf = _readExactSync(socket, 4);
+      if (lenBuf == null) return (handled: false, data: null);
+      final respLen = ByteData.sublistView(lenBuf, 0, 4).getUint32(0, Endian.big);
+      if (respLen <= 0 || respLen > 32 * 1024 * 1024) {
+        return (handled: false, data: null);
+      }
+      final bodyBuf = _readExactSync(socket, respLen);
+      if (bodyBuf == null) return (handled: false, data: null);
+
+      final decoded = jsonDecode(utf8.decode(bodyBuf));
+      if (decoded is Map && decoded['ok'] == true) {
+        return (handled: true, data: decoded['data']);
+      }
+      if (decoded is Map && decoded['error'] == 'SESSION_CLOSED') {
+        return (handled: false, data: null);
+      }
+      return (handled: true, data: null);
+    } catch (_) {
+      return (handled: false, data: null);
+    } finally {
+      try {
+        socket?.closeSync();
+      } catch (_) {}
+    }
+  }
+
+  static Uint8List? _readExactSync(RawSynchronousSocket socket, int length) {
+    final out = Uint8List(length);
+    var offset = 0;
+    while (offset < length) {
+      final read = socket.readIntoSync(out, offset, length);
+      if (read <= 0) return null;
+      offset += read;
+    }
+    return out;
+  }
+}

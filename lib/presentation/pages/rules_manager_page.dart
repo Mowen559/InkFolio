@@ -16,6 +16,7 @@ import 'rules/rule_group_dialogs.dart';
 import 'rules/rule_import_dialog.dart';
 import 'rules/rule_manager_card.dart';
 import 'rules/rule_manager_more_sheet.dart';
+import 'rules/rule_health_check_sheet.dart';
 import 'rules/rule_single_share_sheet.dart';
 import 'sync/cloud_share_drive_page.dart';
 
@@ -79,7 +80,7 @@ class _RulesManagerPageState extends State<RulesManagerPage> {
       setState(() => _isLoading = true);
     }
     try {
-      final rules = await AppDatabase.instance.getAllRules();
+      final rules = await AppDatabase.instance.getAllRuleMetadata();
       final loadWarn = AppDatabase.lastRuleLoadWarning;
       final mainRules = rules.where((r) => r.type != 'rule_interface' && r.type != 'sub_rule').toList();
       final activeId = await AppDatabase.instance.getActiveRuleId();
@@ -136,7 +137,8 @@ class _RulesManagerPageState extends State<RulesManagerPage> {
     if (_copyingRuleId == rule.id) return;
     setState(() => _copyingRuleId = rule.id);
     try {
-      final result = await RuleShareService.instance.generateShortCommand(rule);
+      final fullRule = await _hydrateFullRule(rule);
+      final result = await RuleShareService.instance.generateShortCommand(fullRule);
       RuleClipboardDetector.instance.markAsExported(result.command);
       await Clipboard.setData(ClipboardData(text: result.command));
       if (!mounted) return;
@@ -182,15 +184,21 @@ class _RulesManagerPageState extends State<RulesManagerPage> {
     });
   }
 
-  void _openRuleEditor([HikerRule? rule]) {
-    if (rule != null && rule.isDeepApp) {
+  Future<HikerRule> _hydrateFullRule(HikerRule meta) async {
+    return (await AppDatabase.instance.getRuleById(meta.id)) ?? meta;
+  }
+
+  Future<void> _openRuleEditor([HikerRule? rule]) async {
+    final fullRule = rule != null ? await _hydrateFullRule(rule) : null;
+    if (!mounted) return;
+    if (fullRule != null && fullRule.isDeepApp) {
       DeepAppStudioGuideDialog.show(
         context,
-        rule: rule,
+        rule: fullRule,
         onOpenShareSheet: () => RuleSingleShareSheet.show(
           context: context,
-          rule: rule,
-          onCopyCloudShortCommand: () => _copyRuleShortCommand(rule),
+          rule: fullRule,
+          onCopyCloudShortCommand: () => _copyRuleShortCommand(fullRule),
         ),
       );
       return;
@@ -199,7 +207,7 @@ class _RulesManagerPageState extends State<RulesManagerPage> {
         .push(
           MaterialPageRoute(
             builder: (_) => HikerRuleEditorPage(
-              initialRule: rule,
+              initialRule: fullRule,
               availableGroups: _availableGroups,
             ),
           ),
@@ -208,20 +216,22 @@ class _RulesManagerPageState extends State<RulesManagerPage> {
   }
 
   Future<void> _selectAndApplyRule(HikerRule rule) async {
-    await AppDatabase.instance.setActiveRuleId(rule.id);
-    setState(() => _activeRuleId = rule.id);
-    RuleImportService.changeNotifier.requestOpenRule(rule);
+    final fullRule = await _hydrateFullRule(rule);
+    if (!mounted) return;
+    await AppDatabase.instance.setActiveRuleId(fullRule.id);
+    setState(() => _activeRuleId = fullRule.id);
+    RuleImportService.changeNotifier.requestOpenRule(fullRule);
     if (!mounted) return;
     ScaffoldMessenger.of(context).hideCurrentSnackBar();
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         backgroundColor: Theme.of(context).colorScheme.primary,
-        content: Text('已成功切换为小程序「${rule.title}」'),
+        content: Text('已成功切换为小程序「${fullRule.title}」'),
         duration: const Duration(seconds: 2),
       ),
     );
     if (widget.onRuleSelected != null) {
-      widget.onRuleSelected!(rule);
+      widget.onRuleSelected!(fullRule);
     } else if (Navigator.of(context).canPop()) {
       Navigator.of(context).popUntil((route) => route.isFirst);
     }
@@ -261,6 +271,7 @@ class _RulesManagerPageState extends State<RulesManagerPage> {
         _isBatchMode = true;
         _selectedRuleIds.clear();
       }),
+      onHealthCheck: () => RuleHealthCheckSheet.show(context, rules: _rules, onRulesChanged: () => _loadRules(silent: true)),
       onManageGroups: () => RuleGroupDialogs.showGroupManagementDialog(
         context: context,
         availableGroupsProvider: () => _availableGroups,

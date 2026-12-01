@@ -200,5 +200,55 @@ void main() {
         warm.dispose();
       }
     });
+
+    test('search 作用域与 default 池隔离且温热复用前清空 globalThis 自定义全局属性', () async {
+      final rule = HikerRule(
+        id: 'warm_search_scope_rule',
+        title: 'SearchScopeApp',
+        url: 'hiker://empty',
+        findRule: 'js:setResult([]);',
+        searchFind: 'js:var leaked = String(globalThis.__searchLeakedVar || "clean"); globalThis.__searchLeakedVar = "dirty"; setResult([{ title: leaked, url: "hiker://empty" }]);',
+      );
+      final sandboxDir = EngineFileSystemBridge.persistentRootDirectory!;
+
+      final defaultSig = HikerIsolateWarmPool.computeSignature(rule, sandboxDir);
+      final searchSig = HikerIsolateWarmPool.computeSignature(rule, sandboxDir, poolScope: 'search');
+      expect(searchSig, isNot(equals(defaultSig)));
+
+      final search1 = HikerIsolateRunner.acquire(
+        rule: rule,
+        ruleFilesDirectory: sandboxDir,
+        poolScope: 'search',
+      );
+      await search1.initSandbox(myType: 'search', currentUrl: 'hiker://empty', page: 1, keyword: 'abc');
+      final res1 = await search1.executeCode(rule.searchFind!);
+      expect(res1.single.title, equals('clean'));
+      search1.recycleOrDispose();
+      expect(HikerIsolateWarmPool.instance.debugIdleCount, equals(1));
+
+      // default 作用域不应命中 search 池的空闲 Isolate
+      final defaultRunner = HikerIsolateRunner.acquire(
+        rule: rule,
+        ruleFilesDirectory: sandboxDir,
+      );
+      await defaultRunner.initSandbox(myType: 'home', currentUrl: 'hiker://empty', page: 1);
+      expect(HikerIsolateWarmPool.instance.debugIdleCount, equals(1));
+      defaultRunner.dispose();
+
+      // search 作用域再次 acquire 应温热复用，且 __searchLeakedVar 已被重置清理
+      final search2 = HikerIsolateRunner.acquire(
+        rule: rule,
+        ruleFilesDirectory: sandboxDir,
+        poolScope: 'search',
+      );
+      try {
+        await search2.initSandbox(myType: 'search', currentUrl: 'hiker://empty', page: 1, keyword: 'xyz');
+        expect(HikerIsolateWarmPool.instance.debugIdleCount, equals(0));
+        final res2 = await search2.executeCode(rule.searchFind!);
+        expect(res2.single.title, equals('clean'));
+      } finally {
+        search2.dispose();
+      }
+    });
   });
 }

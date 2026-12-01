@@ -134,6 +134,144 @@ extension _DslFreeformBuilderPart on _DeepPageRendererState {
       case 'FloatingBar':
         return DslFloatingBar(children: [for (final c in node.children) _buildBoxWidget(context, c, item: item, index: index)]);
 
+      case 'BentoBoard':
+        final bentoCols = MediaQuery.sizeOf(context).width >= 600
+            ? (int.tryParse('${props['columns'] ?? 2}') ?? 2).clamp(1, 4)
+            : 1;
+        final bentoGap = double.tryParse('${props['gap'] ?? 12}') ?? 12;
+        if (bentoCols == 1) {
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              for (var i = 0; i < node.children.length; i++) ...[
+                if (i > 0) SizedBox(height: bentoGap),
+                _buildBoxWidget(context, node.children[i], item: item, index: index),
+              ],
+            ],
+          );
+        }
+        return LayoutBuilder(
+          builder: (ctx, c) {
+            final cellW = ((c.maxWidth - bentoGap * (bentoCols - 1)) / bentoCols).clamp(120.0, double.infinity);
+            return Wrap(
+              spacing: bentoGap,
+              runSpacing: bentoGap,
+              children: [
+                for (final child in node.children)
+                  SizedBox(width: cellW, child: _buildBoxWidget(ctx, child, item: item, index: index)),
+              ],
+            );
+          },
+        );
+
+      case 'ProDataTable':
+        final rawRows = (bound is List ? bound : props['rows']) is List
+            ? ((bound is List ? bound : props['rows']) as List).whereType<Map>().toList()
+            : const <Map>[];
+        final rawCols = props['columns'] is List ? (props['columns'] as List).whereType<Map>().toList() : const <Map>[];
+        if (rawRows.isEmpty) {
+          return Padding(
+            padding: const EdgeInsets.symmetric(vertical: 16),
+            child: Center(child: Text('${props['emptyText'] ?? '暂无表格数据'}', style: TextStyle(color: theme.hintColor, fontSize: 12.5))),
+          );
+        }
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            for (final row in rawRows.take(50))
+              Container(
+                margin: const EdgeInsets.only(bottom: 8),
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: theme.cardColor,
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: theme.dividerColor.withOpacity(0.2)),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: rawCols.isNotEmpty
+                      ? [
+                          for (final col in rawCols.take(5))
+                            Padding(
+                              padding: const EdgeInsets.symmetric(vertical: 1.5),
+                              child: Row(
+                                children: [
+                                  Text('${col['label'] ?? col['key'] ?? ''}: ', style: TextStyle(fontSize: 11.5, color: theme.hintColor)),
+                                  Expanded(child: Text('${row[col['key']] ?? '-'}', maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w500))),
+                                ],
+                              ),
+                            ),
+                        ]
+                      : [
+                          for (final entry in row.entries.take(4))
+                            Padding(
+                              padding: const EdgeInsets.symmetric(vertical: 1.5),
+                              child: Row(
+                                children: [
+                                  Text('${entry.key}: ', style: TextStyle(fontSize: 11.5, color: theme.hintColor)),
+                                  Expanded(child: Text('${entry.value ?? '-'}', maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12))),
+                                ],
+                              ),
+                            ),
+                        ],
+                ),
+              ),
+          ],
+        );
+
+      case 'ChartCard':
+        final chartTitle = '${props['title'] ?? '数据概览'}';
+        final series = (bound is List ? bound : props['data']) is List
+            ? ((bound is List ? bound : props['data']) as List).whereType<Map>().toList()
+            : const <Map>[];
+        double maxVal = 1;
+        for (final s in series) {
+          final v = double.tryParse('${s['value'] ?? s['y'] ?? 0}') ?? 0;
+          if (v > maxVal) maxVal = v;
+        }
+        return Container(
+          padding: const EdgeInsets.all(12),
+          decoration: BoxDecoration(
+            color: theme.cardColor,
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(color: theme.dividerColor.withOpacity(0.2)),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(chartTitle, style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700)),
+              const SizedBox(height: 8),
+              if (series.isEmpty)
+                Text('暂无图表数据', style: TextStyle(fontSize: 12, color: theme.hintColor))
+              else
+                for (final s in series.take(8))
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 3),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Expanded(child: Text('${s['label'] ?? s['name'] ?? s['x'] ?? ''}', maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 11.5))),
+                            Text('${s['value'] ?? s['y'] ?? 0}', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: theme.colorScheme.primary)),
+                          ],
+                        ),
+                        const SizedBox(height: 3),
+                        ClipRRect(
+                          borderRadius: BorderRadius.circular(4),
+                          child: LinearProgressIndicator(
+                            value: ((double.tryParse('${s['value'] ?? s['y'] ?? 0}') ?? 0) / maxVal).clamp(0.0, 1.0),
+                            minHeight: 5,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+            ],
+          ),
+        );
+
       default:
         return null;
     }

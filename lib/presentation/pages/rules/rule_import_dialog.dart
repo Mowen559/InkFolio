@@ -218,7 +218,7 @@ class _ManualRuleImportDialogState extends State<_ManualRuleImportDialog> {
 
   Future<void> _initGroups() async {
     final groups = await AppDatabase.instance.getAllRuleGroups();
-    final rules = await AppDatabase.instance.getAllRules();
+    final rules = await AppDatabase.instance.getAllRuleMetadata();
     if (!mounted) return;
     setState(() {
       _availableGroups = RuleGroupRecommender.buildOrderedGroups(groups);

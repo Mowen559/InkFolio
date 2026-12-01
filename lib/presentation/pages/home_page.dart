@@ -13,6 +13,7 @@ import '../../core/database/app_database.dart';
 import '../../core/device/device_profile.dart';
 import '../../core/engine/hiker_isolate_runner.dart';
 import '../../core/engine/hiker_ui_actions.dart';
+import '../../core/engine/hiker_ui_action_batcher.dart';
 import '../../core/engine/isolate/isolate_assets_and_storage.dart';
 import '../../core/engine/js_engine.dart';
 import '../../core/market/rule_clipboard_detector.dart';
@@ -243,6 +244,7 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
     CloudHandoffService.instance.removeListener(_onHandoffUpdate);
     AppSettings.instance.removeListener(_onSettingsChanged);
     _asyncFrameTabTimer?.cancel();
+    HikerUiActionBatcher.disposeFor(this);
     _scrollController.dispose();
     _homeSearchController.dispose();
     _minusOneController.dispose();
@@ -250,6 +252,16 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
     unawaited(_jsEngine?.dispatchLifecycleEvent('onClose'));
     _jsEngine?.dispose();
     super.dispose();
+  }
+
+  void _enqueueHomeUiAction(HikerUiAction action) {
+    HikerUiActionBatcher.enqueueFor(this, action, (batch) {
+      if (!mounted || _pageStack.isEmpty) return;
+      final updated = HikerUiActions.applyActions(_pageStack.last.items, batch);
+      _mutateState(() {
+        _pageStack[_pageStack.length - 1] = _pageStack.last.copyWith(items: updated);
+      });
+    });
   }
 
   bool get _isMinusOneOpen => _minusOneController.value > 0.05;

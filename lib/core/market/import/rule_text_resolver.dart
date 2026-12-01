@@ -6,6 +6,7 @@ import '../../network/http_client.dart';
 import '../cloud_share_drive_service.dart';
 import '../rule_command_splitter.dart';
 import 'rule_command_classifier.dart';
+import 'rule_large_json_isolate_helper.dart';
 
 /// 规则口令递归解包器（云剪贴板 / ￥home_rule￥ / Base64 / HTTP / JSON，支持多口令批量拆包）
 class RuleTextResolver {
@@ -71,6 +72,13 @@ class RuleTextResolver {
     }
     if (current.isEmpty) {
       return (rules: const <HikerRule>[], errors: const ['输入内容为空']);
+    }
+
+    if (depth == 0 && RuleLargeJsonIsolateHelper.isCandidateLargeJson(current)) {
+      final bgRules = await RuleLargeJsonIsolateHelper.tryParseInBackground(current);
+      if (bgRules != null && bgRules.isNotEmpty) {
+        return (rules: bgRules, errors: const <String>[]);
+      }
     }
 
     if (depth <= 1) {

@@ -110,6 +110,30 @@ class RuleDaoResilientLoader {
     return (rules: list, skippedCount: skipped);
   }
 
+  /// 仅加载轻元数据列（排除 find_rule/pages/source_json 等大字段），用于列表展示与查重
+  static Future<List<HikerRule>> loadAllRuleMetadata(Database db) async {
+    final availableCols = await _resolveRuleColumns(db);
+    final selectLight = _lightColumns.where(availableCols.contains).toList();
+    if (selectLight.isEmpty) return const [];
+    try {
+      final rows = await db.query(
+        'hk_rules',
+        columns: selectLight,
+        orderBy: availableCols.contains('create_time') ? 'create_time DESC' : null,
+      );
+      return rows.map(HikerRule.fromMap).where((r) => r.title.trim().isNotEmpty || r.id.trim().isNotEmpty).toList();
+    } catch (e) {
+      if (!isCursorWindowOrTooBigError(e)) rethrow;
+      final minimalCols = selectLight.where((c) => c != 'icon' && c != 'url').toList();
+      final rows = await db.query(
+        'hk_rules',
+        columns: minimalCols.isNotEmpty ? minimalCols : ['id', 'title'],
+        orderBy: availableCols.contains('create_time') ? 'create_time DESC' : null,
+      );
+      return rows.map(HikerRule.fromMap).where((r) => r.title.trim().isNotEmpty || r.id.trim().isNotEmpty).toList();
+    }
+  }
+
   /// 绕开单行 2MB CursorWindow 限制：先读轻列，再对超长大字段按 Unicode 字符分片拼接
   static Future<HikerRule?> loadSingleRuleChunked(
     Database db,

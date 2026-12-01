@@ -12,6 +12,7 @@ import '../bridge/engine_filesystem_bridge.dart';
 import '../hiker_network_bridge.dart';
 import '../js_engine.dart';
 import 'isolate_assets_and_storage.dart';
+import 'isolate_sync_rpc_bridge.dart';
 
 typedef WorkerSpawnContext = (
   SendPort,
@@ -20,6 +21,7 @@ typedef WorkerSpawnContext = (
   String,
   RuleVaultSnapshot,
   String?,
+  int,
 );
 
 bool _isReplySessionClosed(String replyPath) =>
@@ -28,7 +30,7 @@ bool _isReplySessionClosed(String replyPath) =>
 
 /// Worker Isolate 入口点：初始化 HikerJsEngine 并在独立 Isolate 中处理命令循环
 void runHikerWorkerSession(WorkerSpawnContext context) async {
-  final (output, rule, assets, replyPath, vault, filesDirectory) = context;
+  final (output, rule, assets, replyPath, vault, filesDirectory, syncRpcPort) = context;
   if (filesDirectory != null && filesDirectory.isNotEmpty) {
     EngineFileSystemBridge.setPersistentRootDirectory(filesDirectory);
   }
@@ -36,9 +38,33 @@ void runHikerWorkerSession(WorkerSpawnContext context) async {
   final commands = ReceivePort();
   var hostId = 0;
 
+  Object? toJsonSafePayload(Object payload) {
+    if (payload is (String, String)) return [payload.$1, payload.$2];
+    if (payload is (String, String?)) return [payload.$1, payload.$2];
+    if (payload is (String, int)) return [payload.$1, payload.$2];
+    if (payload is (String, Map<String, dynamic>)) return [payload.$1, payload.$2];
+    if (payload is (String, String, Object?)) return [payload.$1, payload.$2, payload.$3];
+    if (payload is (List<Map<String, dynamic>>, String?, String?, String?)) {
+      return [payload.$1, payload.$2, payload.$3, payload.$4];
+    }
+    return payload;
+  }
+
   Object? askHost(String operation, Object payload, Duration timeout) {
     if (_isReplySessionClosed(replyPath)) {
       throw StateError('HikerIsolateRunner session cancelled');
+    }
+    if (syncRpcPort > 0) {
+      final syncRes = IsolateSyncRpcBridge.callSync(
+        port: syncRpcPort,
+        token: replyPath,
+        op: operation,
+        payload: toJsonSafePayload(payload),
+      );
+      if (_isReplySessionClosed(replyPath)) {
+        throw StateError('HikerIsolateRunner session cancelled');
+      }
+      if (syncRes.handled) return syncRes.data;
     }
     final id = ++hostId;
     final file = File(path.join(replyPath, '$id.json'));

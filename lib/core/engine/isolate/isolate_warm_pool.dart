@@ -115,9 +115,13 @@ class HikerIsolateWarmPool {
       slot.globalGeneration == _globalGeneration &&
       slot.generation == (_ruleGenerations[slot.ruleTitle.trim()] ?? 0);
 
-  static String computeSignature(HikerRule rule, String? ruleFilesDirectory) {
+  static String computeSignature(
+    HikerRule rule,
+    String? ruleFilesDirectory, {
+    String poolScope = 'default',
+  }) {
     return '${rule.id}|${rule.title}|${rule.version}|${rule.url.hashCode}|'
-        '${rule.preRule.hashCode}|${rule.pages.hashCode}|${ruleFilesDirectory ?? ''}';
+        '${rule.preRule.hashCode}|${rule.pages.hashCode}|${ruleFilesDirectory ?? ''}|$poolScope';
   }
 
   WarmWorkerSlot? acquire(String signature) {

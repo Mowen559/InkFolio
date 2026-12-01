@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import '../tv_focusable_card.dart';
 import 'embedded_webview_config.dart';
 
 /// 内嵌 WebView 顶部控制栏（零溢出、支持加载停止切换、实时地址复制、Cookie 同步与 UA 切换）
@@ -125,7 +126,7 @@ class EmbeddedWebviewToolbar extends StatelessWidget {
     String tooltip, {
     Color? color,
   }) {
-    return IconButton(
+    final btn = IconButton(
       icon: Icon(icon, size: size, color: color),
       tooltip: tooltip,
       padding: EdgeInsets.zero,
@@ -137,6 +138,13 @@ class EmbeddedWebviewToolbar extends StatelessWidget {
         padding: EdgeInsets.zero,
       ),
       onPressed: onPressed,
+    );
+    if (onPressed == null) return btn;
+    return TvFocusable(
+      onTap: onPressed,
+      borderRadius: BorderRadius.circular(8),
+      scaleMultiplier: 1.05,
+      child: btn,
     );
   }
 
@@ -221,9 +229,13 @@ class EmbeddedWebviewMediaCapsule extends StatelessWidget {
                   _pillAction('选源', () => _showStreamPicker(context)),
                 ],
                 const SizedBox(width: 6),
-                GestureDetector(
+                TvFocusable(
                   onTap: onDismiss,
-                  child: const Icon(Icons.close_rounded, color: Colors.white70, size: 18),
+                  borderRadius: BorderRadius.circular(14),
+                  child: const Padding(
+                    padding: EdgeInsets.all(2),
+                    child: Icon(Icons.close_rounded, color: Colors.white70, size: 18),
+                  ),
                 ),
               ],
             ),
@@ -234,9 +246,10 @@ class EmbeddedWebviewMediaCapsule extends StatelessWidget {
   }
 
   Widget _pillAction(String label, VoidCallback onTap) {
-    return InkWell(
+    return TvFocusable(
       onTap: onTap,
       borderRadius: BorderRadius.circular(18),
+      scaleMultiplier: 1.05,
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
         decoration: BoxDecoration(
@@ -360,10 +373,15 @@ class EmbeddedWebviewErrorOverlay extends StatelessWidget {
                 ),
               ],
               const SizedBox(height: 16),
-              FilledButton.icon(
-                onPressed: onRetry,
-                icon: const Icon(Icons.refresh_rounded, size: 16),
-                label: const Text('重新加载'),
+              TvFocusable(
+                autoFocus: true,
+                onTap: onRetry,
+                borderRadius: BorderRadius.circular(24),
+                child: FilledButton.icon(
+                  onPressed: onRetry,
+                  icon: const Icon(Icons.refresh_rounded, size: 16),
+                  label: const Text('重新加载'),
+                ),
               ),
             ],
           ),

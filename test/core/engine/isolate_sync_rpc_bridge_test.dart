@@ -1,0 +1,65 @@
+import 'dart:isolate';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:deepcloud_mobile/core/engine/isolate/isolate_sync_rpc_bridge.dart';
+
+void _workerEchoEntry((SendPort, int, String) args) {
+  final (replyPort, port, token) = args;
+  final res1 = IsolateSyncRpcBridge.callSync(
+    port: port,
+    token: token,
+    op: 'http_fetch',
+    payload: {'url': 'https://example.com'},
+  );
+  final res2 = IsolateSyncRpcBridge.callSync(
+    port: port,
+    token: token,
+    op: 'batch_fetch',
+    payload: [
+      [{'url': 'https://a.test'}],
+      null,
+      'DemoRule',
+      null,
+    ],
+  );
+  replyPort.send((res1.handled, res1.data, res2.handled, res2.data));
+}
+
+void main() {
+  tearDownAll(() async {
+    await IsolateSyncRpcBridge.shutdown();
+  });
+
+  test('IsolateSyncRpcBridge handles synchronous cross-isolate RPC over 127.0.0.1 without disk polling', () async {
+    const token = 'test-session-token-1';
+    final port = await IsolateSyncRpcBridge.registerSession(token, (op, payload) async {
+      if (op == 'http_fetch') {
+        return 'ok:${(payload as Map)['url']}';
+      }
+      if (op == 'batch_fetch') {
+        return ['item0', 'item1'];
+      }
+      return null;
+    });
+    expect(port, greaterThan(0));
+
+    final receive = ReceivePort();
+    await Isolate.spawn(_workerEchoEntry, (receive.sendPort, port, token));
+    final result = await receive.first as (bool, Object?, bool, Object?);
+    expect(result.$1, isTrue);
+    expect(result.$2, 'ok:https://example.com');
+    expect(result.$3, isTrue);
+    expect(result.$4, ['item0', 'item1']);
+    receive.close();
+
+    IsolateSyncRpcBridge.unregisterSession(token);
+    final closedHandled = await Isolate.run(() {
+      return IsolateSyncRpcBridge.callSync(
+        port: port,
+        token: token,
+        op: 'http_fetch',
+        payload: const {'url': 'https://example.com'},
+      ).handled;
+    });
+    expect(closedHandled, isFalse);
+  });
+}

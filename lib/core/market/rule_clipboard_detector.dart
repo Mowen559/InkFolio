@@ -6,6 +6,7 @@ import '../../presentation/pages/rules/rule_import_post_prompt.dart';
 import '../config/app_settings.dart';
 import '../database/app_database.dart';
 import 'import/rule_command_classifier.dart';
+import 'clipboard_import_cooldown.dart';
 import 'cloud_share_drive_service.dart';
 import 'cloud_share_import_coordinator.dart';
 import 'rule_import_service.dart';
@@ -59,6 +60,10 @@ class RuleClipboardDetector {
       if (text.isEmpty || text.length < 5) return null;
 
       if (text == _lastHandledText || text == _lastExportedText) {
+        return null;
+      }
+
+      if (await ClipboardImportCooldown.isInCooldown(text)) {
         return null;
       }
 
@@ -122,6 +127,8 @@ class RuleClipboardDetector {
     }
 
     if (importRes != null && importRes.success && context.mounted) {
+      await ClipboardImportCooldown.recordImported(detection.rawText);
+      if (!context.mounted) return;
       await RuleImportPostPrompt.showAndMaybeOpen(
         context: context,
         importedRules: importRes.rules,
@@ -213,7 +220,7 @@ class _ClipboardImportDialogState extends State<_ClipboardImportDialog> {
 
   Future<void> _loadGroupsAndRefinePreview() async {
     final groups = await AppDatabase.instance.getAllRuleGroups();
-    final existing = await AppDatabase.instance.getAllRules();
+    final existing = await AppDatabase.instance.getAllRuleMetadata();
     if (!mounted) return;
 
     var rec = RuleGroupRecommender.recommendFromPreview(

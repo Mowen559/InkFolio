@@ -311,22 +311,8 @@ class DeepAppPackage {
         cur = _interpolateCustomProps(def.root, mergedProps, '${cur.id}__${def.root.id}', cur.onClick);
       }
     }
-    if (desktopSupersetTypes.contains(cur.type)) {
-      if (cur.mobileFallback != null) {
-        cur = cur.mobileFallback!;
-      } else {
-        final fbType = cur.type == 'BentoBoard' ? 'Section' : 'DataList';
-        final fbVar = cur.type == 'ProDataTable' ? 'compact' : (cur.type == 'ChartCard' ? 'ranked' : 'minimal-clean');
-        cur = DeepNodeDefinition(
-          id: cur.id,
-          type: fbType,
-          variant: fbVar,
-          props: cur.props,
-          bind: cur.bind,
-          children: cur.children,
-          onClick: cur.onClick,
-        );
-      }
+    if (desktopSupersetTypes.contains(cur.type) && cur.mobileFallback != null) {
+      cur = cur.mobileFallback!;
     }
     return DeepNodeDefinition(
       id: cur.id,

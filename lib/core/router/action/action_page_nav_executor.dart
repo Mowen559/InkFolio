@@ -219,6 +219,18 @@ class ActionPageNavExecutor {
         }
         break;
 
+      case HikerNavKind.explore:
+        _showHint(context, '请通过首页频道分类或「规则仓库」浏览发现内容');
+        break;
+
+      case HikerNavKind.localMedia:
+        _showHint(context, '本地媒体与离线缓存请前往「我的 -> 离线缓存/下载管理」查看');
+        break;
+
+      case HikerNavKind.jsPlugin:
+        _showHint(context, '移动端暂不支持原生 JS 插件管理页，请在规则编辑器中管理脚本');
+        break;
+
       case HikerNavKind.filter:
         final filterVal = (nav.filterValue ?? '').trim();
         final filterKind = (nav.filterKind ?? 'fyclass').trim();
@@ -446,5 +458,12 @@ class ActionPageNavExecutor {
         ),
       );
     }
+  }
+
+  static void _showHint(BuildContext context, String message) {
+    if (!context.mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(message), duration: const Duration(seconds: 2)),
+    );
   }
 }

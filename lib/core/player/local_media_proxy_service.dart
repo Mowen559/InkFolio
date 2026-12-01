@@ -2,10 +2,12 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/foundation.dart';
+import '../network/hybrid_cookie_bridge.dart';
 import '../router/parser/hiker_action_models.dart';
 import '../toolkits/netdisk_account_store.dart';
 import 'hiker_web_proxy_service.dart';
 import 'local_download_live_handler.dart';
+import 'local_ephemeral_html_handler.dart';
 import 'local_media_proxy_router.dart';
 import 'local_spider_proxy_handler.dart';
 import 'm3u8_cleaner_service.dart';
@@ -212,6 +214,7 @@ class LocalMediaProxyService {
   /// 内部请求调度器
   Future<void> _handleRequest(HttpRequest request) async {
     try {
+      if (await LocalEphemeralHtmlHandler.tryHandle(request)) return;
       if (await LocalDownloadLiveHandler.tryHandle(request, _port)) return;
       if (await LocalSpiderProxyHandler.tryHandle(request)) return;
       final path = request.uri.path;
@@ -267,6 +270,14 @@ class LocalMediaProxyService {
       }
 
       final targetUri = Uri.parse(targetUrl);
+      if (!requestHeaders.keys.any((k) => k.toLowerCase() == 'cookie') &&
+          targetUri.host.isNotEmpty) {
+        final bridgedCookie = HybridCookieBridge.instance
+            .getMergedCookieForHost(targetUri.host);
+        if (bridgedCookie.isNotEmpty) {
+          requestHeaders['Cookie'] = bridgedCookie;
+        }
+      }
       final looksLikeM3u8Target = targetUrl.toLowerCase().contains('.m3u8');
       Future<HttpClientResponse> openUpstream({required bool direct}) async {
         final client = _getUpstreamClient(direct: direct);
@@ -373,7 +384,23 @@ class LocalMediaProxyService {
         request.response.headers.set('Access-Control-Allow-Origin', '*');
         request.response.headers.set('Access-Control-Allow-Headers', '*');
 
-        await remoteRes.pipe(request.response);
+        bool clientClosed = false;
+        unawaited(request.response.done.then((_) {
+          clientClosed = true;
+        }, onError: (_) {
+          clientClosed = true;
+        }));
+        try {
+          await for (final chunk in remoteRes) {
+            if (clientClosed) break;
+            request.response.add(chunk);
+          }
+          await request.response.close();
+        } catch (_) {
+          try {
+            await request.response.close();
+          } catch (_) {}
+        }
       }
     } catch (e) {
       try {

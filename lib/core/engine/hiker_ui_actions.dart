@@ -1,5 +1,4 @@
 import '../../domain/models/rule_item.dart';
-import '../../domain/models/col_type.dart';
 
 /// 海阔视界 UI Action 模型
 class HikerUiAction {
@@ -51,6 +50,7 @@ class HikerUiActions {
   /// 纯函数变换：将一组 UI Actions 应用到现有列表中
   static List<RuleItem> applyActions(List<RuleItem> currentItems, List<HikerUiAction> actions) {
     final List<RuleItem> next = List.from(currentItems);
+    Map<String, int>? idIndex = actions.length > 1 ? _buildIdIndex(next) : null;
 
     for (final act in actions) {
       final targetId = act.targetId;
@@ -58,6 +58,7 @@ class HikerUiActions {
       // 1. deleteItem
       if (act.action == 'deleteItem' && targetId != null) {
         next.removeWhere((it) => getItemId(it) == targetId);
+        idIndex = null;
         continue;
       }
 
@@ -68,15 +69,19 @@ class HikerUiActions {
           final itemCls = it.extra['cls']?.toString() ?? '';
           return itemCls == targetCls || itemCls.split(' ').contains(targetCls);
         });
+        idIndex = null;
         continue;
       }
 
-      // 3. updateItem (增量合并更新并继承原 item 的 extra 与 ID)
+      // 3. updateItem (增量合并更新并继承原 item 的 extra、样式属性与 ID)
       if (act.action == 'updateItem' && act.payload is Map) {
         final payloadMap = Map<String, dynamic>.from(act.payload);
         final target = targetId ?? payloadMap['id']?.toString() ?? payloadMap['extra']?['id']?.toString();
-        final idx = next.indexWhere((it) => target != null && getItemId(it) == target);
-        if (idx >= 0) {
+        idIndex ??= actions.length > 1 ? _buildIdIndex(next) : null;
+        final idx = target == null
+            ? -1
+            : (idIndex != null ? (idIndex[target] ?? -1) : next.indexWhere((it) => getItemId(it) == target));
+        if (idx >= 0 && idx < next.length) {
           final old = next[idx];
           final mergedExtra = Map<String, dynamic>.from(old.extra);
           if (payloadMap['extra'] is Map) {
@@ -85,24 +90,35 @@ class HikerUiActions {
           if (target != null && !mergedExtra.containsKey('id')) {
             mergedExtra['id'] = target;
           }
-          next[idx] = RuleItem(
+          final hasNewColType = payloadMap.containsKey('col_type');
+          final parsedCol = hasNewColType ? RuleItem.fromJson({'col_type': payloadMap['col_type'], 'extra': mergedExtra}) : null;
+          final updated = RuleItem(
             title: payloadMap['title']?.toString() ?? old.title,
             desc: payloadMap.containsKey('desc') ? payloadMap['desc']?.toString() : old.desc,
             img: payloadMap['img']?.toString() ?? payloadMap['pic']?.toString() ?? old.img,
             url: payloadMap.containsKey('url') ? payloadMap['url']?.toString() : old.url,
-            colType: payloadMap.containsKey('col_type')
-                ? ArticleColType.fromString(payloadMap['col_type']?.toString())
-                : old.colType,
+            colType: parsedCol?.colType ?? old.colType,
             content: payloadMap.containsKey('content') ? payloadMap['content']?.toString() : old.content,
             extra: mergedExtra,
             input: payloadMap.containsKey('input') ? payloadMap['input']?.toString() : old.input,
+            customHeight: parsedCol?.customHeight ?? old.customHeight,
+            customAspectRatio: parsedCol?.customAspectRatio ?? old.customAspectRatio,
+            isBlur: parsedCol?.isBlur ?? old.isBlur,
           );
+          next[idx] = updated;
+          if (idIndex != null) {
+            final nextId = getItemId(updated);
+            if (nextId != target && target != null) idIndex.remove(target);
+            idIndex[nextId] = idx;
+          }
         } else {
           // 若原有列表中未找到，则尝试通过普通 ID 匹配或作为新 item
           final updatedItem = RuleItem.fromJson(payloadMap);
           final fallbackId = target ?? getItemId(updatedItem);
-          final fIdx = next.indexWhere((it) => getItemId(it) == fallbackId);
-          if (fIdx >= 0) {
+          final fIdx = idIndex != null
+              ? (idIndex[fallbackId] ?? -1)
+              : next.indexWhere((it) => getItemId(it) == fallbackId);
+          if (fIdx >= 0 && fIdx < next.length) {
             next[fIdx] = updatedItem;
           }
         }
@@ -136,6 +152,7 @@ class HikerUiActions {
       if (anchorIdx < 0) {
         // 容错自愈：若找不到锚点，追加到列表末尾
         next.addAll(additions);
+        idIndex = null;
         continue;
       }
 
@@ -144,8 +161,17 @@ class HikerUiActions {
       } else if (act.action == 'addItemAfter') {
         next.insertAll(anchorIdx + 1, additions);
       }
+      idIndex = null;
     }
 
     return next;
+  }
+
+  static Map<String, int> _buildIdIndex(List<RuleItem> items) {
+    final map = <String, int>{};
+    for (var i = 0; i < items.length; i++) {
+      map[getItemId(items[i])] = i;
+    }
+    return map;
   }
 }

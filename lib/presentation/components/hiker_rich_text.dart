@@ -143,12 +143,36 @@ class HikerRichText extends StatelessWidget {
     return strippedQuotes.contains('✓') || strippedQuotes.contains('✔');
   }
 
+  /// 根据当前主题明暗度与透明混合后的真实视觉亮度，自动修正极浅/极深文字颜色，防止白底浅字或黑底深字不可见
+  static Color _adaptColorForBrightness(Color color, Brightness? brightness, Color? fallbackColor) {
+    if (brightness == null || color.alpha == 0) return color;
+    final bg = brightness == Brightness.light ? Colors.white : const Color(0xFF1E1E1E);
+    final blended = color.alpha < 255 ? Color.alphaBlend(color, bg) : color;
+    final lum = blended.computeLuminance();
+    if (brightness == Brightness.light && lum > 0.40) {
+      final hsl = HSLColor.fromColor(blended);
+      if (hsl.saturation > 0.25) {
+        return hsl.withLightness(0.38).toColor();
+      }
+      return fallbackColor ?? const Color(0xFF4B5563);
+    }
+    if (brightness == Brightness.dark && lum < 0.12) {
+      final hsl = HSLColor.fromColor(blended);
+      if (hsl.saturation > 0.25) {
+        return hsl.withLightness(0.72).toColor();
+      }
+      return fallbackColor ?? const Color(0xFFD1D5DB);
+    }
+    return color;
+  }
+
   /// 将带 HTML 标签的海阔文本解析为 List<InlineSpan>
   static InlineSpan parseSpans(
     String rawText,
     TextStyle baseStyle, {
     void Function(String url)? onLinkTap,
     Color? linkColor,
+    Brightness? brightness,
   }) {
     final clean = stripQuotes(rawText);
 
@@ -248,7 +272,10 @@ class HikerRichText extends StatelessWidget {
               fontWeight: FontWeight.w600,
             );
           } else if (activeColor != null) {
-            s = s.copyWith(color: activeColor);
+            final effectiveColor = activeBackgroundColor != null
+                ? activeColor
+                : _adaptColorForBrightness(activeColor, brightness, baseStyle.color);
+            s = s.copyWith(color: effectiveColor);
           }
 
           spans.add(buildSpan(textSegment, s));
@@ -342,7 +369,10 @@ class HikerRichText extends StatelessWidget {
             fontWeight: FontWeight.w600,
           );
         } else if (activeColor != null) {
-          s = s.copyWith(color: activeColor);
+          final effectiveColor = activeBackgroundColor != null
+              ? activeColor
+              : _adaptColorForBrightness(activeColor, brightness, baseStyle.color);
+          s = s.copyWith(color: effectiveColor);
         }
 
         spans.add(buildSpan(tail, s));
@@ -458,6 +488,7 @@ class HikerRichText extends StatelessWidget {
         effectiveStyle,
         onLinkTap: onLinkTap,
         linkColor: theme.colorScheme.primary,
+        brightness: theme.brightness,
       ),
       textAlign: textAlign,
       maxLines: maxLines,

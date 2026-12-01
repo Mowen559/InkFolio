@@ -196,13 +196,14 @@ class SyncTombstoneHelper {
     String entityId,
     String entityTitle,
   ) {
+    const cols = ['id', 'updated_at', 'create_time'];
     if (entityId.isNotEmpty && entityTitle.isNotEmpty) {
-      return txn.query('hk_rules', where: 'id = ? OR title = ?', whereArgs: [entityId, entityTitle]);
+      return txn.query('hk_rules', columns: cols, where: 'id = ? OR title = ?', whereArgs: [entityId, entityTitle]);
     }
     if (entityId.isNotEmpty) {
-      return txn.query('hk_rules', where: 'id = ?', whereArgs: [entityId]);
+      return txn.query('hk_rules', columns: cols, where: 'id = ?', whereArgs: [entityId]);
     }
-    return txn.query('hk_rules', where: 'title = ?', whereArgs: [entityTitle]);
+    return txn.query('hk_rules', columns: cols, where: 'title = ?', whereArgs: [entityTitle]);
   }
 
   static Future<int> _deleteMatchingRows(

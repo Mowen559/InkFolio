@@ -1,4 +1,5 @@
 import 'dart:convert';
+import '../../network/hybrid_cookie_bridge.dart';
 import '../../router/hiker_action_parser.dart';
 import '../headless_media_sniffer.dart';
 import 'headless_webview_fetcher.dart';
@@ -62,7 +63,7 @@ class HeadlessMediaUrlSniffer {
         if (nested) streams.push(nested);
       }
 
-      const PROBE_REG = /(?:speed_?test|probe|stat_|beacon|ping|test_speed|check_stream|blank\.mp4|doubleclick|googlesyndication|\/ads?\/|[?&]ad_|advert|promo_video|preroll)/i;
+      const PROBE_REG = /(?:speed_?test|probe|stat_|beacon|ping|test_speed|check_stream|blank\.mp4|doubleclick\.net|googlesyndication\.com|googleadservices\.com|pos\.baidu\.com|cpro\.baidu\.com|tanx\.com|miaozhen\.com|admaster\.com\.cn|\/(?:ad|ads|advert|preroll|pre[-_]?roll|midroll|postroll|guanggao|sponsor|ad[-_]?video|advideo|adplay)(?:\/|[?#._-]|$)|[?&](?:ad_type|adid|ad_id|ad_|preroll)=|promo_video)/i;
       const STREAM_REG = /(?:\.m3u8|\/m3u8\/|getm3u8|\/hls\/|\.mp4|\.flv|\.mkv|\.webm|\.mpd)(?:$|[?#&])/i;
 
       const valid = [];
@@ -121,16 +122,49 @@ class HeadlessMediaUrlSniffer {
         !const {'http', 'https'}.contains(stream.scheme)) {
       return null;
     }
+    final streamCookie = stream.host.isNotEmpty
+        ? HybridCookieBridge.instance.getMergedCookieForHost(stream.host)
+        : '';
     final requestHeaders = HeadlessMediaSniffer.buildPlaybackHeaders(
       streamUri: stream,
       pageUri: Uri.tryParse(result.url),
       baseHeaders: headers,
       pageUrl: result.url,
       cookie: result.cookie,
+      streamCookie: streamCookie,
     );
     return (url: stream.toString(), headers: requestHeaders);
   }
 
+  /// 桌面端运行移动端 UA 时的全息移动环境仿真脚本（对齐 Electron hiker-browser-preload.js）
+  static const String mobileEnvironmentPatchJs = r'''
+    (() => {
+      try {
+        const ua = String(navigator.userAgent || '');
+        if (!/Android|iPhone|iPad|iPod|Mobile/i.test(ua)) return;
+        const targetPlatform = /iPhone|iPad|iPod/i.test(ua) ? 'iPhone' : 'Linux armv8l';
+        const define = (obj, prop, getter) => {
+          try { Object.defineProperty(obj, prop, { get: getter, configurable: true, enumerable: true }); } catch (_) {}
+        };
+        define(navigator, 'platform', () => targetPlatform);
+        define(navigator, 'maxTouchPoints', () => 5);
+        define(navigator, 'webdriver', () => false);
+        if (navigator.userAgentData) {
+          const isAndroid = /Android/i.test(ua);
+          define(navigator.userAgentData, 'platform', () => (isAndroid ? 'Android' : 'iOS'));
+          define(navigator.userAgentData, 'mobile', () => true);
+        }
+        if (typeof window !== 'undefined') {
+          if (!('ontouchstart' in window)) window.ontouchstart = null;
+          if (window.screen && !window.screen.orientation) {
+            define(window.screen, 'orientation', () => ({ angle: 0, type: 'portrait-primary', onchange: null }));
+          }
+        }
+      } catch (_) {}
+    })();
+  ''';
+
   static bool isMediaStream(String url) =>
+      !HeadlessMediaSniffer.isProbeOrAdUrl(url) &&
       HikerActionParser.parseMediaNavigation(url) != null;
 }

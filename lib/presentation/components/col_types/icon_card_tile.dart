@@ -110,7 +110,7 @@ class IconCardTile {
     );
   }
 
-  /// 构建图标网格项 (icon_2, icon_3, icon_4, icon_5)
+  /// 构建图标网格项 (icon_2, icon_3, icon_4, icon_4_card, icon_small_4, icon_5, icon_5_no_crop)
   static Widget buildIconCard(
     BuildContext context,
     RuleItem item,
@@ -118,55 +118,94 @@ class IconCardTile {
     void Function(RuleItem)? onLongPress,
   ]) {
     final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
     final rawImg = item.img ?? '';
     final hasValidHttpImg = rawImg.startsWith('http://') || rawImg.startsWith('https://');
     final semanticInfo = resolveSemanticIcon(item);
+
+    final colType = item.colType;
+    final isCard = colType == ArticleColType.icon4Card;
+    final isSmall = colType == ArticleColType.icon3Small ||
+        colType == ArticleColType.icon4Small ||
+        colType == ArticleColType.icon4RoundSmall;
+    final isRound = colType == ArticleColType.icon2Round ||
+        colType == ArticleColType.icon3RoundFill ||
+        colType == ArticleColType.icon4Round ||
+        colType == ArticleColType.icon4RoundSmall;
+    final isNoCrop = colType == ArticleColType.icon5NoCrop;
+
+    final double boxSize = isSmall ? 36 : 48;
+    final double iconSize = isSmall ? 18 : 24;
+    final iconContent = hasValidHttpImg
+        ? HikerImage(
+            imageUrl: rawImg,
+            fit: isNoCrop ? BoxFit.contain : BoxFit.cover,
+            errorWidget: Icon(semanticInfo.icon, color: theme.colorScheme.primary, size: iconSize),
+          )
+        : Icon(semanticInfo.icon, color: theme.colorScheme.primary, size: iconSize);
 
     return GestureDetector(
       onLongPress: onLongPress != null ? () => onLongPress(item) : null,
       child: TvFocusable(
         onTap: onTap,
-        borderRadius: BorderRadius.circular(14),
+        borderRadius: BorderRadius.circular(isCard ? 12 : 14),
         scaleMultiplier: 1.06,
         child: Container(
           width: double.infinity,
           alignment: Alignment.center,
-          padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 4),
+          padding: EdgeInsets.symmetric(vertical: isSmall ? 4 : 8, horizontal: isSmall ? 2 : 4),
+          decoration: isCard
+              ? BoxDecoration(
+                  color: theme.cardColor,
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(
+                    color: isDark ? Colors.white.withOpacity(0.08) : Colors.black.withOpacity(0.06),
+                    width: 0.8,
+                  ),
+                  boxShadow: [
+                    BoxShadow(
+                      color: Colors.black.withOpacity(isDark ? 0.18 : 0.04),
+                      blurRadius: 4,
+                      offset: const Offset(0, 1),
+                    ),
+                  ],
+                )
+              : null,
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.center,
             children: [
               Container(
-                width: 48,
-                height: 48,
+                width: boxSize,
+                height: boxSize,
                 decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  color: theme.colorScheme.surfaceContainerHighest.withOpacity(0.4),
-                  boxShadow: [
-                    BoxShadow(
-                      color: Colors.black.withOpacity(0.06),
-                      blurRadius: 6,
-                      offset: const Offset(0, 2),
-                    ),
-                  ],
+                  shape: isRound ? BoxShape.circle : BoxShape.rectangle,
+                  borderRadius: isRound ? null : BorderRadius.circular(isSmall ? 9 : 12),
+                  color: theme.colorScheme.surfaceContainerHighest.withOpacity(isCard ? 0.25 : 0.4),
+                  boxShadow: isCard
+                      ? null
+                      : [
+                          BoxShadow(
+                            color: Colors.black.withOpacity(0.06),
+                            blurRadius: 6,
+                            offset: const Offset(0, 2),
+                          ),
+                        ],
                 ),
-                child: ClipOval(
-                  child: hasValidHttpImg
-                      ? HikerImage(
-                          imageUrl: rawImg,
-                          fit: BoxFit.cover,
-                          errorWidget: Icon(semanticInfo.icon, color: theme.colorScheme.primary, size: 24),
-                        )
-                      : Icon(semanticInfo.icon, color: theme.colorScheme.primary, size: 24),
-                ),
+                child: isRound
+                    ? ClipOval(child: iconContent)
+                    : ClipRRect(
+                        borderRadius: BorderRadius.circular(isSmall ? 9 : 12),
+                        child: iconContent,
+                      ),
               ),
-              const SizedBox(height: 6),
+              SizedBox(height: isSmall ? 4 : 6),
               HikerRichText(
                 text: item.title,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 textAlign: TextAlign.center,
-                style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                style: TextStyle(fontSize: isSmall ? 11 : 12, fontWeight: FontWeight.w600),
               ),
             ],
           ),

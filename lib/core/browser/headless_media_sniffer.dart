@@ -16,9 +16,14 @@ class HeadlessMediaSniffer {
   HeadlessMediaSniffer._();
 
   static final RegExp _probeOrAdReg = RegExp(
-    r'(?:speed_?test|probe|stat_|beacon|ping|test_speed|check_stream|blank\.mp4|doubleclick|googlesyndication|\/ads?\/|[?&]ad_|advert|promo_video|preroll)',
+    r'(?:speed_?test|probe|stat_|beacon|ping|test_speed|check_stream|blank\.mp4|doubleclick\.net|googlesyndication\.com|googleadservices\.com|pos\.baidu\.com|cpro\.baidu\.com|tanx\.com|miaozhen\.com|admaster\.com\.cn|\/(?:ad|ads|advert|preroll|pre[-_]?roll|midroll|postroll|guanggao|sponsor|ad[-_]?video|advideo|adplay)(?:\/|[?#._-]|$)|[?&](?:ad_type|adid|ad_id|ad_|preroll)=|promo_video)',
     caseSensitive: false,
   );
+
+  static bool isProbeOrAdUrl(String url) {
+    final trimmed = url.trim();
+    return trimmed.isEmpty || _probeOrAdReg.hasMatch(trimmed);
+  }
 
   static final RegExp _streamPatternReg = RegExp(
     r'(?:\.m3u8|\/m3u8\/|getm3u8|\/hls\/|\.mp4|\.flv|\.mkv|\.webm|\.mpd)(?:$|[?#&])',
@@ -98,7 +103,7 @@ class HeadlessMediaSniffer {
     return Duration(milliseconds: value != null && value >= 1000 && value <= 30000 ? value : 12000);
   }
 
-  /// 安全提取最终生效的 User-Agent（严禁误用 Content-Type 兜底）
+  /// 安全提取并归一化最终生效的 User-Agent（将 mobile/pc 等海阔别名转换为真实 UA，严禁传入字面量 "mobile"）
   static String resolveEffectiveUserAgent(
     Map<String, dynamic> options,
     Map<String, String> headers, {
@@ -108,8 +113,25 @@ class HeadlessMediaSniffer {
       for (final entry in headers.entries) entry.key.toLowerCase(): entry.value,
     };
     final headerUa = normalizedHeaders['user-agent'] ?? normalizedHeaders['ua'];
-    final candidate = (options['ua'] ?? headerUa ?? fallbackUa)?.toString().trim();
-    return (candidate != null && candidate.isNotEmpty) ? candidate : AppHttpClient.defaultUa;
+    final candidate = (options['ua'] ?? headerUa ?? fallbackUa)?.toString().trim() ?? '';
+    if (candidate.isEmpty) return AppHttpClient.defaultUa;
+    switch (candidate.toLowerCase()) {
+      case 'mobile':
+      case 'mobile_ua':
+      case 'phone':
+      case 'android':
+      case 'system':
+      case 'auto':
+      case 'default':
+        return AppHttpClient.defaultUa;
+      case 'pc':
+      case 'pc_ua':
+      case 'desktop':
+      case 'windows':
+        return AppHttpClient.defaultDesktopUa;
+      default:
+        return candidate;
+    }
   }
 
   /// 递归解包播放器代理参数并按优先级选出最优正片媒体流
@@ -188,13 +210,14 @@ class HeadlessMediaSniffer {
     return score;
   }
 
-  /// 构造媒体直链播放请求头（跨域剥离敏感凭据并自动维护 Referer / Origin / UA）
+  /// 构造媒体直链播放请求头（跨域剥离页面站敏感凭据、支持目标流自有 Cookie 并自动维护 Referer / Origin / UA）
   static Map<String, String> buildPlaybackHeaders({
     required Uri streamUri,
     required Uri? pageUri,
     required Map<String, String> baseHeaders,
     required String pageUrl,
     required String cookie,
+    String? streamCookie,
   }) {
     final requestHeaders = <String, String>{...baseHeaders};
     final isSameOrigin = pageUri != null && pageUri.origin == streamUri.origin;
@@ -209,11 +232,14 @@ class HeadlessMediaSniffer {
     if (!requestHeaders.keys.any((k) => k.toLowerCase() == 'referer') && pageUri != null) {
       requestHeaders['Referer'] = isSameOrigin ? pageUrl : '${pageUri.origin}/';
     }
-    if (!requestHeaders.keys.any((k) => k.toLowerCase() == 'origin') && pageUri != null && !isSameOrigin) {
+    if (!requestHeaders.keys.any((k) => k.toLowerCase() == 'origin') && pageUri != null) {
       requestHeaders['Origin'] = pageUri.origin;
     }
-    if (isSameOrigin && cookie.isNotEmpty && !requestHeaders.keys.any((k) => k.toLowerCase() == 'cookie')) {
-      requestHeaders['Cookie'] = cookie;
+    final effectiveCookie = isSameOrigin
+        ? (cookie.isNotEmpty ? cookie : (streamCookie ?? ''))
+        : (streamCookie ?? '');
+    if (effectiveCookie.isNotEmpty && !requestHeaders.keys.any((k) => k.toLowerCase() == 'cookie')) {
+      requestHeaders['Cookie'] = effectiveCookie;
     }
     return requestHeaders;
   }

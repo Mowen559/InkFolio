@@ -11,6 +11,7 @@ class RuleManagerMoreSheet {
     required BuildContext context,
     required bool hasRules,
     required VoidCallback onEnterBatchMode,
+    VoidCallback? onHealthCheck,
     required VoidCallback onManageGroups,
     required VoidCallback onImportPackageFile,
     required VoidCallback onOpenCloudDrive,
@@ -134,6 +135,15 @@ class RuleManagerMoreSheet {
                   enabled: hasRules,
                   onTap: onEnterBatchMode,
                 ),
+                if (onHealthCheck != null)
+                  buildTile(
+                    icon: Icons.health_and_safety_rounded,
+                    title: '规则失效检测',
+                    subtitle: '并发探测规则可用性并一键清理失效源',
+                    accent: Colors.teal,
+                    enabled: hasRules,
+                    onTap: onHealthCheck,
+                  ),
                 buildTile(
                   icon: Icons.tune_rounded,
                   title: '管理分组',

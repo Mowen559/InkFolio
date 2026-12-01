@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../../domain/models/col_type.dart';
 import '../../../domain/models/rule_item.dart';
 import '../hiker_rich_text.dart';
 import '../hiker_image.dart';
@@ -76,7 +77,7 @@ class PicCardTile {
     );
   }
 
-  /// 构建双列方块图片卡片 (card_pic_2, pic_2_card, card_pic_2_2)
+  /// 构建双列方块/图文图片卡片 (card_pic_2, pic_2_card, card_pic_2_2, card_pic_2_2_left)
   static Widget buildCardPic2(
     BuildContext context,
     RuleItem item,
@@ -85,6 +86,71 @@ class PicCardTile {
   ]) {
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
+
+    if (item.colType == ArticleColType.cardPic22Left) {
+      return TvFocusable(
+        onTap: onTap,
+        onLongPress: onLongPress != null ? () => onLongPress(item) : null,
+        borderRadius: BorderRadius.circular(10),
+        scaleMultiplier: 1.03,
+        child: Container(
+          padding: const EdgeInsets.all(8),
+          decoration: BoxDecoration(
+            color: theme.cardColor,
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(
+              color: isDark ? Colors.white.withOpacity(0.06) : Colors.black.withOpacity(0.05),
+              width: 0.8,
+            ),
+            boxShadow: [
+              BoxShadow(
+                color: Colors.black.withOpacity(isDark ? 0.2 : 0.04),
+                blurRadius: 5,
+                offset: const Offset(0, 1.5),
+              ),
+            ],
+          ),
+          child: Row(
+            children: [
+              ClipRRect(
+                borderRadius: BorderRadius.circular(8),
+                child: SizedBox(
+                  width: 56,
+                  height: 56,
+                  child: HikerImage(imageUrl: item.img, fit: BoxFit.cover),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    HikerRichText(
+                      text: item.title,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, height: 1.3),
+                    ),
+                    if (item.desc != null && item.desc!.trim().isNotEmpty) ...[
+                      const SizedBox(height: 3),
+                      HikerRichText(
+                        text: item.desc!,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(fontSize: 11, color: theme.textTheme.bodySmall?.color),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    final defaultAspect = item.colType == ArticleColType.cardPic22 ? 1.6 : 1.0;
 
     return TvFocusable(
       onTap: onTap,
@@ -112,13 +178,19 @@ class PicCardTile {
           crossAxisAlignment: CrossAxisAlignment.start,
           mainAxisSize: MainAxisSize.min,
           children: [
-            AspectRatio(
-              aspectRatio: 1.0,
-              child: HikerImage(
-                imageUrl: item.img,
-                fit: BoxFit.cover,
-              ),
-            ),
+            item.customHeight != null && item.customHeight! > 0
+                ? SizedBox(
+                    height: item.customHeight,
+                    width: double.infinity,
+                    child: HikerImage(imageUrl: item.img, fit: BoxFit.cover),
+                  )
+                : AspectRatio(
+                    aspectRatio: item.customAspectRatio ?? defaultAspect,
+                    child: HikerImage(
+                      imageUrl: item.img,
+                      fit: BoxFit.cover,
+                    ),
+                  ),
             Padding(
               padding: const EdgeInsets.all(7),
               child: Column(

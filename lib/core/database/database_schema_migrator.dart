@@ -114,6 +114,23 @@ class DatabaseSchemaMigrator {
     } catch (_) {}
     await ensureTableColumns(db);
     await createAuxiliaryTables(db);
+    await ensureIndexes(db);
+  }
+
+  /// 为高频查询列补齐二级索引，消除全表扫描与临时排序
+  static Future<void> ensureIndexes(Database db) async {
+    const indexSqls = <String>[
+      'CREATE INDEX IF NOT EXISTS idx_hk_rules_create_time ON hk_rules(create_time DESC)',
+      'CREATE INDEX IF NOT EXISTS idx_hk_rules_group ON hk_rules(rule_group)',
+      'CREATE INDEX IF NOT EXISTS idx_hk_rules_sync_state ON hk_rules(is_deleted, updated_at)',
+      'CREATE INDEX IF NOT EXISTS idx_hk_rule_cache_title ON hk_rule_cache(rule_title)',
+      'CREATE INDEX IF NOT EXISTS idx_hk_history_rule_time ON hk_history(rule_title, update_time DESC)',
+    ];
+    for (final sql in indexSqls) {
+      try {
+        await db.execute(sql);
+      } catch (_) {}
+    }
   }
 
   /// 确保运行时缓存、搜索历史与订阅源表就绪

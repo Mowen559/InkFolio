@@ -59,6 +59,7 @@ class _SearchPageState extends State<SearchPage> {
   List<String> _suggestions = [];
   bool _showSuggestions = false;
   Timer? _suggestionDebounce;
+  Timer? _resultsFlushTimer;
   int _suggestionRequestId = 0;
 
   Map<String, List<RuleItem>> get _ruleResultsMap => _engineController.ruleResultsMap;
@@ -118,6 +119,7 @@ class _SearchPageState extends State<SearchPage> {
   void dispose() {
     _engineController.dispose();
     _suggestionDebounce?.cancel();
+    _resultsFlushTimer?.cancel();
     _searchController.removeListener(_onSearchControllerChanged);
     _searchController.dispose();
     _searchFocusNode.removeListener(_onSearchFocusChanged);
@@ -255,7 +257,7 @@ class _SearchPageState extends State<SearchPage> {
     final epoch = _engineController.currentEpoch;
 
     _suggestionDebounce?.cancel();
-    _suggestionRequestId++;
+    _resultsFlushTimer?.cancel();
     _searchFocusNode.unfocus();
     setState(() {
       _isSearching = true;
@@ -292,11 +294,16 @@ class _SearchPageState extends State<SearchPage> {
       epoch: epoch,
       isMounted: () => mounted,
       onResultsUpdated: () {
-        if (!mounted) return;
-        setState(() => _ensureTopHitHydration(_currentDisplayItems()));
+        if (!mounted || (_resultsFlushTimer?.isActive ?? false)) return;
+        _resultsFlushTimer = Timer(const Duration(milliseconds: 150), () {
+          if (mounted && epoch == _engineController.currentEpoch) {
+            setState(() => _ensureTopHitHydration(_currentDisplayItems()));
+          }
+        });
       },
     );
 
+    _resultsFlushTimer?.cancel();
     if (mounted && epoch == _engineController.currentEpoch) {
       setState(() {
         _isSearching = false;

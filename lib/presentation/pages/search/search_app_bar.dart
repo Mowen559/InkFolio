@@ -1,9 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter_staggered_grid_view/flutter_staggered_grid_view.dart';
 import '../../../core/device/device_profile.dart';
 import '../../../domain/models/rule_item.dart';
-import '../../components/col_type_resolver.dart';
+import '../../components/col_type_sliver_builder.dart';
 import '../../components/tv_focusable_card.dart';
 import 'search_scope.dart';
 
@@ -366,26 +365,14 @@ class SearchResultsGrid extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return SingleChildScrollView(
-      padding: EdgeInsets.symmetric(horizontal: isTv ? 24 : (isExpanded ? 20 : 12), vertical: 8),
-      child: Center(
-        child: ConstrainedBox(
-          constraints: BoxConstraints(maxWidth: isTv ? 1680 : double.infinity),
-          child: LayoutBuilder(
-            builder: (ctx, constraints) => StaggeredGrid.count(
-              crossAxisCount: ColTypeResolver.gridCrossAxisCount,
-              mainAxisSpacing: isTv ? 14 : 8,
-              crossAxisSpacing: isTv ? 14 : 8,
-              children: ColTypeResolver.buildFlowTiles(
-                context: context,
-                items: items,
-                availableWidth: constraints.maxWidth,
-                onItemTap: onItemTap,
-              ),
-            ),
-          ),
-        ),
-      ),
+    return ColTypeSliverBuilder.buildPortalScrollView(
+      horizontalPadding: isTv ? 24.0 : (isExpanded ? 20.0 : 12.0),
+      verticalPadding: 8,
+      maxWidth: isTv ? 1680.0 : double.infinity,
+      mainAxisSpacing: isTv ? 14 : 8,
+      crossAxisSpacing: isTv ? 14 : 8,
+      items: items,
+      onItemTap: onItemTap,
     );
   }
 }

@@ -11,6 +11,7 @@ import '../../../domain/dsl/deep_page_models.dart';
 import '../../../domain/models/rule.dart';
 import '../../../domain/models/rule_item.dart';
 import '../../components/col_type_resolver.dart';
+import '../../components/col_type_sliver_builder.dart';
 import '../../dsl/deep_page_renderer.dart';
 import 'search_featured_hero_card.dart';
 import 'search_hot_sidebar.dart';
@@ -183,6 +184,41 @@ class SearchResultsBody extends StatelessWidget {
       builder: (context, viewport) {
         final showSidebar = viewport.maxWidth >= 1080 && hotKeywords.isNotEmpty;
         final horizontalPad = isTv ? 24.0 : (isExpanded ? 20.0 : 12.0);
+
+        if (gridItems.length > ColTypeSliverBuilder.virtualizeThreshold && !showSidebar) {
+          return ColTypeSliverBuilder.buildPortalScrollView(
+            horizontalPadding: horizontalPad,
+            verticalPadding: 12,
+            maxWidth: isTv ? 1680.0 : 1440.0,
+            mainAxisSpacing: isTv ? 14 : 8,
+            crossAxisSpacing: isTv ? 14 : 8,
+            items: gridItems,
+            onItemTap: onItemTap,
+            header: hasFeaturedHero
+                ? Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      SearchFeaturedHeroCard(
+                        detail: topHitDetail!,
+                        primaryPlayFocusNode: primaryPlayFocusNode,
+                        onOpenDetail: onOpenTopDetail,
+                        onPlayEpisode: onPlayEpisode,
+                      ),
+                      Padding(
+                        padding: const EdgeInsets.only(top: 22, bottom: 12, left: 2),
+                        child: Row(
+                          children: [
+                            Text('更多相关结果', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: theme.colorScheme.onSurface)),
+                            const SizedBox(width: 8),
+                            Text('共 ${gridItems.length} 条', style: TextStyle(fontSize: 12, color: theme.hintColor)),
+                          ],
+                        ),
+                      ),
+                    ],
+                  )
+                : null,
+          );
+        }
 
         return SingleChildScrollView(
           padding: EdgeInsets.symmetric(horizontal: horizontalPad, vertical: 12),

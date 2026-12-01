@@ -3,9 +3,11 @@ import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import '../../core/browser/hiker_ad_blocker.dart';
 import '../../core/database/app_database.dart';
+import '../../core/device/tv_remote_key_mapper.dart';
 import '../../core/engine/hiker_network_bridge.dart';
 import '../../core/engine/hiker_x5_event_bus.dart';
 import '../../core/network/http_client.dart';
@@ -309,9 +311,11 @@ class _HikerEmbeddedWebviewState extends State<HikerEmbeddedWebview> {
     final effectiveHeight = _dynamicHeight ?? widget.height;
     final isCompactCard = EmbeddedWebviewScrollSupport.isCompactCardHeight(effectiveHeight);
 
-    final webContent = Stack(
-      children: [
-        InAppWebView(
+    final webContent = ColoredBox(
+      color: theme.scaffoldBackgroundColor,
+      child: Stack(
+        children: [
+          InAppWebView(
           gestureRecognizers: EmbeddedWebviewScrollSupport.buildGestureRecognizers(
             isCompactCard: isCompactCard,
           ),
@@ -397,18 +401,23 @@ class _HikerEmbeddedWebviewState extends State<HikerEmbeddedWebview> {
             if (_isMediaStream(resUrl)) _onMediaFound(resUrl);
           },
         ),
-        if (_loadProgress < 1.0)
-          Positioned(
-            top: 0,
-            left: 0,
-            right: 0,
-            child: LinearProgressIndicator(
-              value: _loadProgress,
-              minHeight: 2.5,
-              backgroundColor: Colors.transparent,
-              valueColor: AlwaysStoppedAnimation<Color>(theme.colorScheme.primary),
+        Positioned(
+          top: 0,
+          left: 0,
+          right: 0,
+          child: IgnorePointer(
+            child: AnimatedOpacity(
+              opacity: (_loadProgress > 0 && _loadProgress < 1.0 && !_hasError) ? 1.0 : 0.0,
+              duration: const Duration(milliseconds: 220),
+              child: LinearProgressIndicator(
+                value: _loadProgress.clamp(0.05, 1.0),
+                minHeight: 2.5,
+                backgroundColor: Colors.transparent,
+                valueColor: AlwaysStoppedAnimation<Color>(theme.colorScheme.primary),
+              ),
             ),
           ),
+        ),
         if (!_capsuleDismissed && _mediaPool.streams.isNotEmpty)
           EmbeddedWebviewMediaCapsule(
             streams: _mediaPool.streams,
@@ -421,7 +430,8 @@ class _HikerEmbeddedWebviewState extends State<HikerEmbeddedWebview> {
             failedUrl: _currentUrl,
             onRetry: () => _webViewController?.reload(),
           ),
-      ],
+        ],
+      ),
     );
 
     final toolbar = EmbeddedWebviewToolbar(
@@ -453,6 +463,25 @@ class _HikerEmbeddedWebviewState extends State<HikerEmbeddedWebview> {
       if (effectiveHeight <= 0) return const SizedBox.shrink();
       return EmbeddedWebviewCardFrame(height: effectiveHeight, child: content);
     }
-    return content;
+    return Focus(
+      onKeyEvent: (_, event) {
+        if (event is! KeyDownEvent) return KeyEventResult.ignored;
+        final key = event.logicalKey;
+        if (TvRemoteKeyMapper.isPreviousEpisodeKey(key) || key == LogicalKeyboardKey.pageUp) {
+          _webViewController?.scrollBy(x: 0, y: -320, animated: true);
+          return KeyEventResult.handled;
+        }
+        if (TvRemoteKeyMapper.isNextEpisodeKey(key) || key == LogicalKeyboardKey.pageDown) {
+          _webViewController?.scrollBy(x: 0, y: 320, animated: true);
+          return KeyEventResult.handled;
+        }
+        if (TvRemoteKeyMapper.isBackKey(key) && _canGoBack) {
+          _webViewController?.goBack();
+          return KeyEventResult.handled;
+        }
+        return KeyEventResult.ignored;
+      },
+      child: content,
+    );
   }
 }

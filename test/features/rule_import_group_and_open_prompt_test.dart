@@ -190,8 +190,11 @@ void main() {
 
       expect(find.textContaining('算法推荐：「工具」'), findsOneWidget);
       expect(find.text('工具 · 推荐'), findsOneWidget);
+      expect(find.byType(ChoiceChip), findsNothing);
 
-      await tester.tap(find.widgetWithText(ChoiceChip, '小说'));
+      await tester.tap(find.byType(DropdownButtonFormField<String>));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('小说').last);
       await tester.pumpAndSettle();
 
       await tester.tap(find.text('确认导入'));

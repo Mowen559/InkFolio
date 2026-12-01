@@ -192,7 +192,11 @@ class SearchEngineController {
       return;
     }
 
-    final engine = HikerIsolateRunner.acquire(rule: rule, timeout: const Duration(seconds: 10));
+    final engine = HikerIsolateRunner.acquire(
+      rule: rule,
+      timeout: const Duration(seconds: 10),
+      poolScope: 'search',
+    );
     _activeSearches.add(engine);
     try {
       final hasSearchFind = rule.searchFind != null && rule.searchFind!.trim().isNotEmpty;

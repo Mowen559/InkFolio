@@ -66,7 +66,7 @@ class _FavoritesHistoryPageState extends State<FavoritesHistoryPage>
     setState(() => _isLoading = true);
     final favs = await AppDatabase.instance.getAllFavorites();
     final hist = await AppDatabase.instance.getHistoryList(limit: 100);
-    final rules = await AppDatabase.instance.getAllRules();
+    final rules = await AppDatabase.instance.getAllRuleMetadata();
     final ruleMap = <String, HikerRule>{};
     for (final r in rules) {
       ruleMap[r.title] = r;

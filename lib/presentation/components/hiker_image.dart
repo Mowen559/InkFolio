@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../../core/engine/bridge/filesystem_path_resolver.dart';
 import 'image/image_fallback_fetcher.dart';
 import 'image/image_url_resolver.dart';
+import 'image/hiker_builtin_icons.dart';
 export 'image/image_fallback_fetcher.dart';
 export 'image/image_url_resolver.dart';
 
@@ -38,6 +39,11 @@ class HikerImage extends StatelessWidget {
 
     if (parsed.url.isEmpty || parsed.url.startsWith('hiker://images/null')) {
       return _buildFallback(context);
+    }
+
+    final builtinIcon = HikerBuiltinIcons.tryBuild(parsed.url, width: width, height: height);
+    if (builtinIcon != null) {
+      return SizedBox(width: width, height: height, child: builtinIcon);
     }
 
     // 支持 data:image/...;base64,... 内联图片（常用于规则内联验证码或图标）

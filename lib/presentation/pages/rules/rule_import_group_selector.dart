@@ -41,7 +41,7 @@ class RuleImportGroupSelector extends StatelessWidget {
     String? badgeLabel,
   }) async {
     final groups = await AppDatabase.instance.getAllRuleGroups();
-    final existingRules = await AppDatabase.instance.getAllRules();
+    final existingRules = await AppDatabase.instance.getAllRuleMetadata();
     if (!context.mounted) return null;
 
     final rec = RuleGroupRecommender.recommendForBatch(
@@ -172,14 +172,24 @@ class RuleImportGroupSelector extends StatelessWidget {
     }
   }
 
+  static const String _autoGroupToken = '__auto_group_recommendation__';
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
     final rec = recommendation;
-    final ordered = RuleGroupRecommender.buildOrderedGroups(
-      availableGroups,
-      extraGroup: rec?.recommendedGroup,
+    final recommendedGroup = (rec != null && rec.isConfident) ? rec.recommendedGroup : null;
+    final baseOrdered = RuleGroupRecommender.buildOrderedGroups(
+      [...availableGroups, if (selectedGroup != null) selectedGroup!],
+      extraGroup: recommendedGroup,
     );
+    // 将算法推荐分组置顶，方便在下拉框中优先选择
+    final ordered = recommendedGroup != null && baseOrdered.contains(recommendedGroup)
+        ? [recommendedGroup, ...baseOrdered.where((g) => g != recommendedGroup)]
+        : baseOrdered;
+
+    final String? dropdownValue = selectedGroup ?? (allowAutoMode ? _autoGroupToken : null);
 
     return Column(
       mainAxisSize: MainAxisSize.min,
@@ -204,7 +214,7 @@ class RuleImportGroupSelector extends StatelessWidget {
           ],
         ),
         if (rec != null && rec.isConfident) ...[
-          const SizedBox(height: 4),
+          const SizedBox(height: 6),
           InkWell(
             borderRadius: BorderRadius.circular(8),
             onTap: () => onGroupSelected(rec.recommendedGroup),
@@ -232,33 +242,79 @@ class RuleImportGroupSelector extends StatelessWidget {
           ),
         ],
         const SizedBox(height: 8),
-        Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          children: [
+        DropdownButtonFormField<String>(
+          value: dropdownValue,
+          isExpanded: true,
+          menuMaxHeight: 320,
+          icon: const Icon(Icons.keyboard_arrow_down_rounded, size: 20),
+          hint: const Text('请选择导入分组', style: TextStyle(fontSize: 13)),
+          decoration: InputDecoration(
+            isDense: true,
+            filled: true,
+            fillColor: isDark ? Colors.white.withOpacity(0.04) : Colors.black.withOpacity(0.025),
+            contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            border: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(10),
+              borderSide: BorderSide(color: theme.dividerColor.withOpacity(0.25)),
+            ),
+            enabledBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(10),
+              borderSide: BorderSide(color: theme.dividerColor.withOpacity(0.25)),
+            ),
+            focusedBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(10),
+              borderSide: BorderSide(color: theme.colorScheme.primary, width: 1.2),
+            ),
+          ),
+          items: [
             if (allowAutoMode)
-              ChoiceChip(
-                visualDensity: VisualDensity.compact,
-                avatar: const Icon(Icons.auto_awesome_rounded, size: 14),
-                label: const Text('按算法自动归类', style: TextStyle(fontSize: 12)),
-                selected: selectedGroup == null,
-                onSelected: (_) => onGroupSelected(null),
+              const DropdownMenuItem<String>(
+                value: _autoGroupToken,
+                child: Row(
+                  children: [
+                    Icon(Icons.auto_awesome_rounded, size: 15, color: Colors.teal),
+                    SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        '按算法自动归类',
+                        style: TextStyle(fontSize: 13),
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                  ],
+                ),
               ),
             ...ordered.map((group) {
-              final isRecommended = rec != null && rec.isConfident && rec.recommendedGroup == group;
-              final isSelected = selectedGroup == group;
-              return ChoiceChip(
-                visualDensity: VisualDensity.compact,
-                avatar: isRecommended ? const Icon(Icons.auto_awesome_rounded, size: 14) : null,
-                label: Text(
-                  isRecommended ? '$group · 推荐' : group,
-                  style: const TextStyle(fontSize: 12),
+              final isRecommended = recommendedGroup == group;
+              return DropdownMenuItem<String>(
+                value: group,
+                child: Row(
+                  children: [
+                    Icon(
+                      isRecommended ? Icons.auto_awesome_rounded : Icons.folder_outlined,
+                      size: 15,
+                      color: isRecommended ? Colors.teal : theme.hintColor,
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        isRecommended ? '$group · 推荐' : group,
+                        style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: isRecommended ? FontWeight.w600 : FontWeight.normal,
+                        ),
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                  ],
                 ),
-                selected: isSelected,
-                onSelected: (_) => onGroupSelected(group),
               );
             }),
           ],
+          onChanged: (val) {
+            if (val == null) return;
+            onGroupSelected(val == _autoGroupToken ? null : val);
+          },
         ),
       ],
     );

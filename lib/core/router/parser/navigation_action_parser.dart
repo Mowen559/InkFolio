@@ -169,8 +169,19 @@ class NavigationActionParser {
         ruleTitle: decoded(url.substring('hiker://home@'.length)),
       );
     }
-    if (url.startsWith('hiker://collection')) {
+    if (url.startsWith('hiker://collection') ||
+        url.startsWith('hiker://bookmark') ||
+        url.startsWith('hiker://history')) {
       return HikerNavigation(kind: HikerNavKind.collection, url: url);
+    }
+    if (url.startsWith('hiker://explore')) {
+      return HikerNavigation(kind: HikerNavKind.explore, url: url);
+    }
+    if (url.startsWith('hiker://localMedia')) {
+      return HikerNavigation(kind: HikerNavKind.localMedia, url: url);
+    }
+    if (url.startsWith('hiker://js')) {
+      return HikerNavigation(kind: HikerNavKind.jsPlugin, url: url);
     }
     if (url.startsWith('hiker://filter?')) {
       final uri =

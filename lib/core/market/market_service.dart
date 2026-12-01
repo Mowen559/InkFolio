@@ -272,7 +272,7 @@ class MarketService {
 
   /// 检查规则是否已经安装在本地 SQLite
   Future<Map<String, HikerRule>> getInstalledRuleMap() async {
-    final installedRules = await AppDatabase.instance.getAllRules();
+    final installedRules = await AppDatabase.instance.getAllRuleMetadata();
     final Map<String, HikerRule> map = {};
     for (final r in installedRules) {
       map[r.title] = r;

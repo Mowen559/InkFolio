@@ -7,6 +7,8 @@ import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import '../../engine/hiker_network_bridge.dart';
 import '../../network/http_client.dart';
 import '../../network/hybrid_cookie_bridge.dart';
+import '../../player/local_ephemeral_html_handler.dart';
+import '../../player/local_media_proxy_service.dart';
 import '../headless_media_sniffer.dart';
 import 'headless_media_url_sniffer.dart';
 
@@ -35,9 +37,9 @@ class HeadlessWebViewFetcher {
     if (!isDataUriString(trimmed)) return null;
     final commaIdx = trimmed.indexOf(',');
     if (commaIdx <= 0) return null;
-    final hashIdx = trimmed.lastIndexOf('#');
-    if (hashIdx > commaIdx && !trimmed.substring(hashIdx).contains('<')) {
-      trimmed = trimmed.substring(0, hashIdx);
+    final trailingFragment = RegExp(r'#[A-Za-z0-9._-]{1,64}$').firstMatch(trimmed);
+    if (trailingFragment != null && trailingFragment.start > commaIdx) {
+      trimmed = trimmed.substring(0, trailingFragment.start);
     }
     try {
       final parsed = Uri.tryParse(trimmed);
@@ -140,6 +142,12 @@ class HeadlessWebViewFetcher {
     InAppWebViewController? activeController;
     WebUri? lastMainUri = WebUri(target.url);
 
+    final isDesktopMobileEmulation =
+        (Platform.isWindows || Platform.isMacOS) &&
+            RegExp(r'Android|iPhone|iPad|iPod|Mobile', caseSensitive: false)
+                .hasMatch(effectiveUa);
+    final String? inlineDataHtml = isDataUri ? tryDecodeDataHtml(target.url) : null;
+
     void finishEmpty() {
       if (!completion.isCompleted) completion.complete(empty);
     }
@@ -160,7 +168,19 @@ class HeadlessWebViewFetcher {
         final html = await _evalPageHtml(controller, checkJs, resources);
         if (completion.isCompleted || html.isEmpty) return;
         if (isDataUri && checkJs.isEmpty && html.contains('>WVWAIT<')) return;
-        if (isDataUri) debugPrint('[HikerBrowserService] dataUri html(${html.length}): ${html.length > 180 ? html.substring(0, 180) : html}');
+        if (isDataUri) {
+          debugPrint(
+            '[HikerBrowserService] dataUri ua=$effectiveUa mobilePatch=$isDesktopMobileEmulation html(${html.length}): ${html.length > 180 ? html.substring(0, 180) : html}',
+          );
+          if (html.contains('PLATFORM_NOT_ALLOWED') && inlineDataHtml != null) {
+            final idx = inlineDataHtml.indexOf('PLATFORM_NOT_ALLOWED');
+            final start = (idx - 350).clamp(0, inlineDataHtml.length);
+            final end = (idx + 250).clamp(0, inlineDataHtml.length);
+            debugPrint(
+              '[HikerBrowserService] PLATFORM_NOT_ALLOWED context: ${inlineDataHtml.substring(start, end)}',
+            );
+          }
+        }
         final current =
             await controller.getUrl() ?? navTarget ?? WebUri(target.url);
         final cookie = await _readCookiesSafe(current);
@@ -188,6 +208,11 @@ class HeadlessWebViewFetcher {
     }
 
     final scriptsList = <UserScript>[
+      if (isDesktopMobileEmulation)
+        UserScript(
+          source: HeadlessMediaUrlSniffer.mobileEnvironmentPatchJs,
+          injectionTime: UserScriptInjectionTime.AT_DOCUMENT_START,
+        ),
       if (observeMedia)
         UserScript(
           source: HeadlessMediaSniffer.xhrFetchHookJs,
@@ -202,9 +227,28 @@ class HeadlessWebViewFetcher {
     final initialScripts =
         scriptsList.isNotEmpty ? UnmodifiableListView<UserScript>(scriptsList) : null;
 
-    final String? inlineDataHtml = isDataUri ? tryDecodeDataHtml(target.url) : null;
+    final preparedInlineHtml = (inlineDataHtml != null && isDesktopMobileEmulation)
+        ? LocalEphemeralHtmlHandler.injectHeadScript(
+            inlineDataHtml,
+            HeadlessMediaUrlSniffer.mobileEnvironmentPatchJs,
+          )
+        : inlineDataHtml;
+    String? ephemeralHtmlToken;
+    String? ephemeralHtmlUrl;
+    if (preparedInlineHtml != null) {
+      try {
+        final proxyPort = await LocalMediaProxyService.instance.start();
+        ephemeralHtmlToken = LocalEphemeralHtmlHandler.registerHtml(preparedInlineHtml);
+        ephemeralHtmlUrl =
+            LocalEphemeralHtmlHandler.buildLocalUrl(proxyPort, ephemeralHtmlToken);
+        lastMainUri = WebUri(ephemeralHtmlUrl);
+      } catch (e) {
+        debugPrint('[HikerBrowserService] 本地安全上下文托管失败，回退 initialData: $e');
+      }
+    }
+    final effectiveLoadUrl = ephemeralHtmlUrl ?? target.url;
     final view = HeadlessInAppWebView(
-      initialData: inlineDataHtml != null
+      initialData: inlineDataHtml != null && ephemeralHtmlUrl == null
           ? InAppWebViewInitialData(
               data: inlineDataHtml,
               mimeType: 'text/html',
@@ -212,10 +256,10 @@ class HeadlessWebViewFetcher {
               baseUrl: WebUri('about:blank'),
             )
           : null,
-      initialUrlRequest: inlineDataHtml != null
+      initialUrlRequest: inlineDataHtml != null && ephemeralHtmlUrl == null
           ? null
           : URLRequest(
-              url: WebUri(target.url),
+              url: WebUri(effectiveLoadUrl),
               headers: isDataUri || headers.isEmpty ? null : headers,
             ),
       initialUserScripts: initialScripts,
@@ -316,11 +360,18 @@ class HeadlessWebViewFetcher {
           }
           if (!allowRedirect &&
               navigationAction.isForMainFrame == true &&
-              uri.toString() != target.url) {
+              uri.toString() != effectiveLoadUrl) {
             return NavigationActionPolicy.CANCEL;
           }
         }
         return NavigationActionPolicy.ALLOW;
+      },
+      onConsoleMessage: (_, consoleMessage) {
+        if (isDataUri || consoleMessage.messageLevel == ConsoleMessageLevel.ERROR) {
+          debugPrint(
+            '[HikerBrowserService] WebView[${consoleMessage.messageLevel}]: ${consoleMessage.message}',
+          );
+        }
       },
       onReceivedError: (_, request, error) {
         if (request.isForMainFrame == true) {
@@ -345,6 +396,7 @@ class HeadlessWebViewFetcher {
     } finally {
       timeout.cancel();
       cancelProbeTimers();
+      LocalEphemeralHtmlHandler.unregister(ephemeralHtmlToken);
       try {
         await view.dispose().timeout(const Duration(seconds: 2));
       } catch (error) {

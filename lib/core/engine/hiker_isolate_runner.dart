@@ -30,6 +30,7 @@ class HikerIsolateRunner {
     this.webViewFetcher,
     this.ruleFilesDirectory,
     this.poolable = false,
+    this.poolScope = 'default',
   });
 
   factory HikerIsolateRunner.acquire({
@@ -37,6 +38,7 @@ class HikerIsolateRunner {
     Duration timeout = const Duration(seconds: 60),
     HikerWebViewFetcher? webViewFetcher,
     String? ruleFilesDirectory,
+    String poolScope = 'default',
   }) =>
       HikerIsolateRunner(
         rule: rule,
@@ -44,6 +46,7 @@ class HikerIsolateRunner {
         webViewFetcher: webViewFetcher,
         ruleFilesDirectory: ruleFilesDirectory,
         poolable: true,
+        poolScope: poolScope,
       );
 
   static bool _purgedLegacyMirrors = false;
@@ -53,6 +56,7 @@ class HikerIsolateRunner {
   final HikerWebViewFetcher? webViewFetcher;
   final String? ruleFilesDirectory;
   final bool poolable;
+  final String poolScope;
   final _ready = Completer<SendPort>();
   final _cancelled = Completer<void>();
   WarmWorkerSlot? _slot;
@@ -225,7 +229,7 @@ class HikerIsolateRunner {
   }
 
   Future<void> _start() async {
-    final signature = HikerIsolateWarmPool.computeSignature(rule, ruleFilesDirectory);
+    final signature = HikerIsolateWarmPool.computeSignature(rule, ruleFilesDirectory, poolScope: poolScope);
     if (poolable) {
       final pooled = HikerIsolateWarmPool.instance.acquire(signature);
       if (pooled != null) {
@@ -248,20 +252,18 @@ class HikerIsolateRunner {
     }
     final messages = ReceivePort();
     _ready.future.ignore();
+    final effectiveFilesDir = ruleFilesDirectory ?? EngineFileSystemBridge.persistentRootDirectory;
+    final syncPort = await IsolateHostRpcHandler.registerSyncSession(
+      token: replies.path, rule: rule, webViewFetcher: webViewFetcher,
+      cancelled: _cancelled.future, isDisposed: () => _disposed,
+      onWebViewRequest: () => webViewRequests++, onWebViewFailure: () => webViewFailures++,
+      trackWrite: (write) => _writes = write, filesDirectory: effectiveFilesDir,
+    );
     try {
       final isolate = await Isolate.spawn(
         runHikerWorkerSession,
-        (
-          messages.sendPort,
-          rule,
-          assets,
-          replies.path,
-          RuleKeyVaultService.instance.snapshot,
-          ruleFilesDirectory ?? EngineFileSystemBridge.persistentRootDirectory,
-        ),
-        debugName: 'hiker:${rule.title}',
-        onError: messages.sendPort,
-        onExit: messages.sendPort,
+        (messages.sendPort, rule, assets, replies.path, RuleKeyVaultService.instance.snapshot, effectiveFilesDir, syncPort),
+        debugName: 'hiker:${rule.title}', onError: messages.sendPort, onExit: messages.sendPort,
       );
       final slot = WarmWorkerSlot(
         signature: signature,
@@ -458,6 +460,7 @@ class HikerIsolateRunner {
       _ready.future.ignore();
       _ready.completeError(StateError('规则执行已取消'));
     }
+    IsolateHostRpcHandler.unregisterSyncSession(_slot?.replies.path);
     _slot?.terminate();
     _markWorkerStopped();
   }

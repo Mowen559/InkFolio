@@ -127,7 +127,7 @@ class HikerFileImportHelper {
       }
 
       final size = await file.length();
-      if (size > 20 * 1024 * 1024) return null;
+      if (size > 2 * 1024 * 1024) return null;
 
       if (sig == HikerFileSignature.zip ||
           lower.endsWith('.zip') ||

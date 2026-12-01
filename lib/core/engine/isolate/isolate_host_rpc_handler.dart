@@ -16,6 +16,7 @@ import '../../player/m3u8_cleaner_service.dart';
 import '../hiker_http_executor.dart';
 import '../python/hiker_python_runner.dart';
 import 'isolate_assets_and_storage.dart';
+import 'isolate_sync_rpc_bridge.dart';
 
 typedef IsolateWebViewFetcher = Future<String> Function(
   String url,
@@ -73,6 +74,40 @@ class IsolateHostRpcHandler {
     return found.toMap();
   }
 
+  static Future<int> registerSyncSession({
+    required String token,
+    required HikerRule rule,
+    required IsolateWebViewFetcher? webViewFetcher,
+    required Future<void> cancelled,
+    required bool Function() isDisposed,
+    required void Function() onWebViewRequest,
+    required void Function() onWebViewFailure,
+    required void Function(Future<void> write) trackWrite,
+    String? filesDirectory,
+  }) =>
+      IsolateSyncRpcBridge.registerSession(token, (op, payload) async {
+        try {
+          return await _dispatchOperation(
+            kind: op,
+            payload: payload ?? '',
+            rule: rule,
+            webViewFetcher: webViewFetcher,
+            cancelled: cancelled,
+            onWebViewRequest: onWebViewRequest,
+            onWebViewFailure: onWebViewFailure,
+            trackWrite: trackWrite,
+            filesDirectory: filesDirectory,
+          );
+        } catch (error) {
+          if (op == 'webview') onWebViewFailure();
+          debugPrint('[HikerIsolateRunner] syncRpc($op): $error');
+          return null;
+        }
+      });
+
+  static void unregisterSyncSession(String? token) =>
+      IsolateSyncRpcBridge.unregisterSession(token);
+
   static Future<void> handle({
     required (int, String, Object) request,
     required HikerRule rule,
@@ -126,7 +161,15 @@ class IsolateHostRpcHandler {
 
       case 'webview':
         onWebViewRequest();
-        final (url, options) = payload as (String, Map<String, dynamic>);
+        final String url;
+        final Map<String, dynamic> options;
+        if (payload is (String, Map<String, dynamic>)) {
+          (url, options) = payload;
+        } else {
+          final pair = payload as List;
+          url = pair[0]?.toString() ?? '';
+          options = pair[1] is Map ? Map<String, dynamic>.from(pair[1] as Map) : const {};
+        }
         final content = webViewFetcher != null
             ? (html: await webViewFetcher(url, options), url: '', cookie: '')
             : await HikerBrowserService.instance.fetchCodeByWebView(
@@ -143,7 +186,15 @@ class IsolateHostRpcHandler {
         };
 
       case 'm3u8_cache':
-        final (url, cleaned) = payload as (String, String);
+        final String url;
+        final String cleaned;
+        if (payload is (String, String)) {
+          (url, cleaned) = payload;
+        } else {
+          final pair = payload as List;
+          url = pair[0]?.toString() ?? '';
+          cleaned = pair[1]?.toString() ?? '';
+        }
         if (!LocalMediaProxyService.instance.isRunning) {
           try {
             await LocalMediaProxyService.instance.start();
@@ -152,7 +203,15 @@ class IsolateHostRpcHandler {
         return M3u8CleanerService.instance.registerPlaylist(url, cleaned);
 
       case 'share_paste':
-        final (content, preferred) = payload as (String, String?);
+        final String content;
+        final String? preferred;
+        if (payload is (String, String?)) {
+          (content, preferred) = payload;
+        } else {
+          final pair = payload as List;
+          content = pair[0]?.toString() ?? '';
+          preferred = pair[1]?.toString();
+        }
         return RuleShareService.instance
             .uploadTextPaste(content, preferred: preferred);
 
@@ -182,8 +241,22 @@ class IsolateHostRpcHandler {
         );
 
       case 'batch_fetch':
-        final (tasks, ua, title, cookie) =
-            payload as (List<Map<String, dynamic>>, String?, String?, String?);
+        final List<Map<String, dynamic>> tasks;
+        final String? ua;
+        final String? title;
+        final String? cookie;
+        if (payload is (List<Map<String, dynamic>>, String?, String?, String?)) {
+          (tasks, ua, title, cookie) = payload;
+        } else {
+          final tuple = payload as List;
+          tasks = (tuple[0] as List)
+              .whereType<Map>()
+              .map((e) => Map<String, dynamic>.from(e))
+              .toList();
+          ua = tuple[1]?.toString();
+          title = tuple[2]?.toString();
+          cookie = tuple[3]?.toString();
+        }
         return HikerHttpExecutor.instance.executeBatch(
           tasks,
           fallbackUa: ua,
@@ -208,7 +281,7 @@ class IsolateHostRpcHandler {
         return true;
 
       case 'public_item':
-        final (op, key, value) = payload as (String, String, String?);
+        final (op, key, value) = _asStringTriple(payload);
         return IsolateAssetsAndStorage.handlePublicItem(
           op: op,
           key: key,
@@ -217,7 +290,7 @@ class IsolateHostRpcHandler {
         );
 
       case 'web_proxy':
-        final (op, id, config) = payload as (String, String, Object?);
+        final (op, id, config) = _asObjectTriple(payload);
         if (op == 'add') return HikerWebProxyService.instance.addRule(id, config);
         if (op == 'refresh') {
           return HikerWebProxyService.instance.refreshRule(id, config);
@@ -232,7 +305,7 @@ class IsolateHostRpcHandler {
         return '';
 
       case 'rules_meta':
-        final (op, count) = payload as (String, int);
+        final (op, count) = _asRulesMetaArgs(payload);
         final all = await AppDatabase.instance.getAllRules();
         if (op == 'count') return all.length.toString();
         final slice = all.take(count > 0 ? count : 10);
@@ -267,6 +340,24 @@ class IsolateHostRpcHandler {
       debugPrint('[IsolateHostRpcHandler] queryAudioFiles error: $e');
       return const <Map<String, dynamic>>[];
     }
+  }
+
+  static (String, String, String?) _asStringTriple(Object payload) {
+    if (payload is (String, String, String?)) return payload;
+    final list = payload as List;
+    return (list[0]?.toString() ?? '', list[1]?.toString() ?? '', list[2]?.toString());
+  }
+
+  static (String, String, Object?) _asObjectTriple(Object payload) {
+    if (payload is (String, String, Object?)) return payload;
+    final list = payload as List;
+    return (list[0]?.toString() ?? '', list[1]?.toString() ?? '', list[2]);
+  }
+
+  static (String, int) _asRulesMetaArgs(Object payload) {
+    if (payload is (String, int)) return payload;
+    final list = payload as List;
+    return (list[0]?.toString() ?? '', (list[1] as num?)?.toInt() ?? 10);
   }
 
   static (String, String) _extractCookiePair(Object payload) {

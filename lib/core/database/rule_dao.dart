@@ -5,6 +5,7 @@ import 'package:sqflite/sqflite.dart';
 import '../../domain/models/rule.dart';
 import '../engine/builtin_meta_templates.dart';
 import 'database_schema_migrator.dart';
+import 'rule_batch_upsert_helper.dart';
 import 'rule_dao_resilient_loader.dart';
 import 'sync_tombstone_helper.dart';
 
@@ -125,6 +126,12 @@ class RuleDao {
     }
   }
 
+  /// 轻元数据列表查询（不加载 find_rule/pages/source_json 等大字段，供管理页/查重使用）
+  Future<List<HikerRule>> getAllRuleMetadata() async {
+    final db = await _getDb();
+    return RuleDaoResilientLoader.loadAllRuleMetadata(db);
+  }
+
   Future<HikerRule?> _readRawRuleById(Database db, String id) async {
     if (testReadWholeRowById != null) {
       return await testReadWholeRowById!(db, id);
@@ -183,38 +190,12 @@ class RuleDao {
       await clearRuleCache(rule.title);
     }
     final db = await _getDb();
-    if (DatabaseSchemaMigrator.cachedRuleColumns == null ||
-        DatabaseSchemaMigrator.cachedRuleColumns!.isEmpty) {
-      await _ensureTableColumns(db);
-    }
-
-    final map = rule.toMap();
-    final now = DateTime.now().millisecondsSinceEpoch;
-    map['create_time'] = now;
-    map['updated_at'] = now;
-    map['is_deleted'] = 0;
-
-    final colNames = DatabaseSchemaMigrator.cachedRuleColumns ??
-        (await db.rawQuery('PRAGMA table_info(hk_rules)'))
-            .map((c) => c['name']?.toString())
-            .whereType<String>()
-            .toSet();
-    DatabaseSchemaMigrator.cachedRuleColumns = colNames;
-
-    final cleanMap = <String, dynamic>{};
-    for (final col in colNames) {
-      if (map.containsKey(col)) {
-        cleanMap[col] = map[col];
-      } else {
-        final lower = col.toLowerCase();
-        for (final entry in map.entries) {
-          if (entry.key.toLowerCase() == lower) {
-            cleanMap[col] = entry.value;
-            break;
-          }
-        }
-      }
-    }
+    final colNames = await RuleBatchUpsertHelper.resolveRuleColumns(db, _ensureTableColumns);
+    final cleanMap = RuleBatchUpsertHelper.buildCleanRowMap(
+      rule,
+      colNames,
+      DateTime.now().millisecondsSinceEpoch,
+    );
 
     try {
       final res = await db.insert('hk_rules', cleanMap, conflictAlgorithm: ConflictAlgorithm.replace);
@@ -228,7 +209,7 @@ class RuleDao {
         try {
           await db.execute('ALTER TABLE hk_rules ADD COLUMN "$missingCol" TEXT');
           DatabaseSchemaMigrator.cachedRuleColumns?.add(missingCol);
-          cleanMap[missingCol] = map[missingCol];
+          cleanMap[missingCol] = rule.toMap()[missingCol];
           final res = await db.insert('hk_rules', cleanMap, conflictAlgorithm: ConflictAlgorithm.replace);
           await SyncTombstoneHelper.clearTombstonesForRule(db, rule.id, rule.title);
           _onUserDataChanged?.call();
@@ -237,6 +218,32 @@ class RuleDao {
       }
       rethrow;
     }
+  }
+
+  /// 单事务批量写入/更新规则列表，避免逐条开事务与重复通知开销
+  Future<int> insertOrUpdateRulesBatch(List<HikerRule> rules) async {
+    if (rules.isEmpty) return 0;
+    if (rules.length == 1) return insertOrUpdateRule(rules.first);
+    final db = await _getDb();
+    final count = await RuleBatchUpsertHelper.upsertBatch(
+      db,
+      rules,
+      ensureTableColumns: _ensureTableColumns,
+    );
+    for (final rule in rules) {
+      _titleRuleCache[rule.title] = rule;
+      if (_shouldRegisterMetaTemplate(rule)) {
+        BuiltinMetaTemplateRegistry.instance.registerTemplate(rule);
+      }
+      final clearRuleCache = _clearRuleCache;
+      if (clearRuleCache != null) {
+        await clearRuleCache(rule.id);
+        await clearRuleCache(rule.title);
+      }
+    }
+    ruleCacheEpoch++;
+    _onUserDataChanged?.call();
+    return count;
   }
 
   Future<int> deleteRule(String id) async {

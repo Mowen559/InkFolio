@@ -248,7 +248,6 @@ class HikerImageFallbackFetcher {
         final proxiedBytes = await _runCurl(executable, url, effectiveHeaders, noProxy: false);
         if (proxiedBytes != null) return proxiedBytes;
       }
-      return null;
     }
 
     for (final effectiveHeaders in candidates) {
@@ -279,12 +278,13 @@ class HikerImageFallbackFetcher {
     final args = <String>[
       '-s',
       '-L',
+      '-k',
       if (noProxy) ...['--noproxy', '*'],
       '--fail',
       '--max-time',
-      '8',
+      '12',
       '--connect-timeout',
-      '3',
+      '5',
     ];
     headers.forEach((k, v) => args.addAll(['-H', '$k: $v']));
     args.add(url);

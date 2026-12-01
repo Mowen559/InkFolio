@@ -2,17 +2,24 @@ part of '../home_page.dart';
 
 /// 首页规则加载初始化、切换、条目交互、上下文菜单与过盾/规则选择弹窗切片
 extension _HomeActionsPart on _HomePageState {
+  Future<HikerRule> _hydrateRuleIfNeeded(HikerRule rule) async {
+    if (rule.findRule != null || rule.pages != null || rule.sourceJson != null) return rule;
+    return (await AppDatabase.instance.getRuleById(rule.id)) ?? rule;
+  }
+
   Future<void> _refreshRulesList() async {
     try {
       final pendingOpen = RuleImportService.changeNotifier.consumePendingOpenRule();
-      final dbRules = await AppDatabase.instance.getAllRules();
+      final dbRules = await AppDatabase.instance.getAllRuleMetadata();
       final activeId = await AppDatabase.instance.getActiveRuleId();
       if (!mounted) return;
       if (pendingOpen != null) {
-        final matched = dbRules.firstWhere(
+        final rawMatched = dbRules.firstWhere(
           (r) => r.id == pendingOpen.id || r.title == pendingOpen.title,
           orElse: () => pendingOpen,
         );
+        final matched = await _hydrateRuleIfNeeded(rawMatched);
+        if (!mounted) return;
         _closeMinusOnePanel();
         _mutateState(() {
           _rules = dbRules;
@@ -21,17 +28,19 @@ extension _HomeActionsPart on _HomePageState {
         _switchRule(matched);
         return;
       }
+      final hasActive = activeId != null && dbRules.any((r) => r.id == activeId);
+      final currentRemoved = _currentRule != null && !dbRules.any((r) => r.id == _currentRule?.id);
+      final HikerRule? nextMeta = hasActive
+          ? dbRules.firstWhere((r) => r.id == activeId)
+          : (currentRemoved ? (dbRules.isNotEmpty ? dbRules.first : null) : _currentRule);
+      final clearingEmpty = dbRules.isEmpty || (currentRemoved && nextMeta == null);
+      final switched = nextMeta != null && _currentRule?.id != nextMeta.id;
+      final HikerRule? hydratedNext = switched ? await _hydrateRuleIfNeeded(nextMeta) : null;
+      if (!mounted) return;
       _mutateState(() {
         _rules = dbRules;
-        final hasActive = activeId != null && _rules.any((r) => r.id == activeId);
-        final currentRemoved = _currentRule != null && !_rules.any((r) => r.id == _currentRule?.id);
-        final HikerRule? nextRule = hasActive
-            ? _rules.firstWhere((r) => r.id == activeId)
-            : (currentRemoved ? (_rules.isNotEmpty ? _rules.first : null) : _currentRule);
-        final clearingEmpty = _rules.isEmpty || (currentRemoved && nextRule == null);
-        final switched = nextRule != null && _currentRule?.id != nextRule.id;
         if (clearingEmpty || switched) {
-          _currentRule = switched ? nextRule : null;
+          _currentRule = switched ? hydratedNext : null;
           _pageStack.clear();
           _activeInlinePlayback = null;
           _autoPlayedFrameIds.clear();
@@ -60,14 +69,16 @@ extension _HomeActionsPart on _HomePageState {
         debugPrint('[HomePage] 清理内置模板汇盒异常: $e');
       }
 
-      final rules = await AppDatabase.instance.getAllRules();
+      final rules = await AppDatabase.instance.getAllRuleMetadata();
       _rules = List<HikerRule>.from(rules);
 
       if (_rules.isNotEmpty) {
         final activeId = await AppDatabase.instance.getActiveRuleId();
-        _currentRule = (activeId != null && _rules.any((r) => r.id == activeId))
+        final selectedMeta = (activeId != null && _rules.any((r) => r.id == activeId))
             ? _rules.firstWhere((r) => r.id == activeId)
             : _rules.first;
+        _currentRule = await _hydrateRuleIfNeeded(selectedMeta);
+        if (!mounted) return;
         _initCategorySelection();
         await _executeCurrentRule(purgeTransientSearch: true);
       } else {
@@ -96,6 +107,12 @@ extension _HomeActionsPart on _HomePageState {
     final isTransientHome = hasValidContent && RulePageCacheLifecycle.isTransientSnapshot(_pageStack.first.items);
     if (isSameRule && _pageStack.length <= 1 && hasValidContent && !isTransientHome) return;
     if (isSameRule && _isExecutingRule) return;
+    if (rule.findRule == null && rule.pages == null && rule.sourceJson == null) {
+      unawaited(_hydrateRuleIfNeeded(rule).then((full) {
+        if (mounted) _switchRule(full);
+      }));
+      return;
+    }
     if (!isSameRule && prevRule != null) unawaited(RulePageCacheLifecycle.purgeTransientSearchVars(prevRule.title));
 
     AppDatabase.instance.setActiveRuleId(rule.id);
@@ -127,10 +144,7 @@ extension _HomeActionsPart on _HomePageState {
     if (_isCaptchaPrompting || !mounted) return;
 
     final shieldItem = items.firstWhere(
-      (it) =>
-          it.extra['isCaptchaShield'] == true ||
-          it.extra['captchaUrl'] != null ||
-          RegExp(r'(?:点击过盾|人机验证|触发安全验证|5秒盾|过盾自愈)', caseSensitive: false).hasMatch(it.title),
+      (it) => it.extra['isCaptchaShield'] == true || it.extra['captchaUrl'] != null || RegExp(r'(?:点击过盾|人机验证|触发安全验证|5秒盾|过盾自愈)', caseSensitive: false).hasMatch(it.title),
       orElse: () => RuleItem.empty(),
     );
     final hasShieldItem = shieldItem.title.isNotEmpty;
@@ -139,42 +153,25 @@ extension _HomeActionsPart on _HomePageState {
       rule: hasShieldItem ? targetRule : null,
       detectedCaptchaUrl: detectedCaptchaUrl,
     );
-
     if (captchaTargetUrl.isEmpty) return;
 
     final uri = Uri.tryParse(captchaTargetUrl);
     final host = uri?.host.toLowerCase() ?? '';
     final now = DateTime.now().millisecondsSinceEpoch;
-    if (host.isNotEmpty && host == _lastPromptedCaptchaHost && (now - _lastPromptedCaptchaTime < 15000)) {
-      return;
-    }
-
+    if (host.isNotEmpty && host == _lastPromptedCaptchaHost && (now - _lastPromptedCaptchaTime < 15000)) return;
     _lastPromptedCaptchaHost = host;
     _lastPromptedCaptchaTime = now;
     _isCaptchaPrompting = true;
 
     WidgetsBinding.instance.addPostFrameCallback((_) async {
-      if (!mounted) {
-        _isCaptchaPrompting = false;
-        return;
-      }
+      if (!mounted) { _isCaptchaPrompting = false; return; }
       try {
         await HikerBrowserService.instance.openCaptchaModal(
-          context,
-          url: captchaTargetUrl,
-          title: '源站安全人机验证',
-          ruleTitle: targetRule.title,
-          ua: HomeShieldBanner.resolveCaptchaUa(
-            shieldItem: hasShieldItem ? shieldItem : null,
-            rule: targetRule,
-          ),
-          onVerified: () {
-            if (mounted) _refreshCurrentFrame();
-          },
+          context, url: captchaTargetUrl, title: '源站安全人机验证', ruleTitle: targetRule.title,
+          ua: HomeShieldBanner.resolveCaptchaUa(shieldItem: hasShieldItem ? shieldItem : null, rule: targetRule),
+          onVerified: () { if (mounted) _refreshCurrentFrame(); },
         );
-      } finally {
-        _isCaptchaPrompting = false;
-      }
+      } finally { _isCaptchaPrompting = false; }
     });
   }
 
@@ -273,10 +270,7 @@ extension _HomeActionsPart on _HomePageState {
       },
       onUiAction: (action) {
         if (mounted && _pageStack.isNotEmpty) {
-          final updated = HikerUiActions.applyActions(_pageStack.last.items, [action]);
-          _mutateState(() {
-            _pageStack[_pageStack.length - 1] = _pageStack.last.copyWith(items: updated);
-          });
+          _enqueueHomeUiAction(action);
         }
       },
       onForwardSubpage: (it, path, targetUrl, {inlineRule}) =>

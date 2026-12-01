@@ -1,18 +1,12 @@
 import 'dart:async';
-import 'dart:convert';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
-import '../../domain/models/col_type.dart';
 import '../../domain/models/rule_item.dart';
 import '../../domain/models/rule.dart';
-import '../database/app_database.dart';
 import '../engine/hiker_isolate_runner.dart';
 import '../engine/hiker_ui_actions.dart';
-import '../../presentation/components/hiker_rich_text.dart';
-import '../../presentation/pages/subpage_page.dart';
 import 'action/action_loading_overlay.dart';
+import 'action/action_script_result_dispatcher.dart';
 import 'action_dialog_helper.dart';
-import 'action_media_parser.dart';
 import 'action_models.dart';
 
 typedef ActionClickDispatcher = Future<void> Function({
@@ -303,13 +297,6 @@ class ActionScriptHandler {
     );
   }
 
-  static Future<void> _flushPendingRefresh(BuildContext context, HikerRule rule, bool triggered, FutureOr<void> Function() onRefresh) async {
-    if (!triggered) return;
-    await HikerIsolateRunner.drainStorageWrites();
-    await AppDatabase.instance.clearRuleCache('${rule.id}_');
-    if (context.mounted) await Future.sync(onRefresh);
-  }
-
   /// 在 HikerIsolateRunner 隔离沙箱中执行 JS 代码段，并根据产出结果递归路由
   static Future<void> executeScriptAndDispatch({
     required BuildContext context,
@@ -397,18 +384,18 @@ class ActionScriptHandler {
                 final actionScript = ActionDialogHelper.buildSelectCallbackScript(callbackJs, selected);
                 final cbItems = await engine.executeCode('js:$actionScript', fromAction: true);
                 await HikerIsolateRunner.drainStorageWrites();
-                final first = cbItems.length == 1 ? cbItems.first : null;
-                final msg = first == null ? '' : (first.title.startsWith('toast://')
-                    ? first.title.replaceFirst('toast://', '')
-                    : ((first.url ?? '').startsWith('toast://') ? first.url!.replaceFirst('toast://', '') : ''));
-                if (msg.isNotEmpty && context.mounted) {
-                  ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
-                }
-                if (msg.isEmpty || didTriggerRefresh) {
-                  HikerIsolateRunner.invalidateRulePool(rule.title);
-                  await AppDatabase.instance.clearRuleCache('${rule.id}_');
-                  if (context.mounted) onRefresh();
-                }
+                if (!context.mounted) return;
+                await ActionScriptResultDispatcher.dispatch(
+                  context: context, jsResult: cbItems, rule: rule, item: item,
+                  currentUrl: currentUrl, currentHtml: currentHtml, loading: loading,
+                  didTriggerBack: didTriggerBack, didTriggerRefresh: didTriggerRefresh,
+                  hasUiActions: engine.collectedUiActions.isNotEmpty,
+                  invalidatePoolOnRefresh: true,
+                  dispatchClick: dispatchClick, onVarChanged: onVarChanged, onRefresh: onRefresh,
+                  onPlayVideo: onPlayVideo, onBack: onBack, onUpdateItems: onUpdateItems,
+                  onReplaceSingleItem: onReplaceSingleItem, onUiAction: onUiAction,
+                  onForwardSubpage: onForwardSubpage, onForwardDetail: onForwardDetail,
+                );
                 return;
               }
             }
@@ -417,172 +404,18 @@ class ActionScriptHandler {
         }
       }
 
-      if (jsResult.isNotEmpty) {
-        if (jsResult.length == 1) {
-          final firstItem = jsResult.first;
-          final targetUrl = (firstItem.url ?? '').trim();
-          final targetTitle = firstItem.title.trim();
-
-          // 1.1 Toast 提示
-          if (targetTitle.startsWith('toast://') || targetUrl.startsWith('toast://') || targetTitle.startsWith('⚠️')) {
-            loading.close();
-            final rawToast = targetTitle.startsWith('toast://')
-                ? targetTitle.replaceFirst('toast://', '')
-                : (targetUrl.startsWith('toast://') ? targetUrl.replaceFirst('toast://', '') : targetTitle);
-            final toastMsg = ActionDialogHelper.safeDecodeUriComponent(rawToast);
-            if (context.mounted) {
-              final rootCtx = Navigator.maybeOf(context)?.context ?? context;
-              if (rootCtx.mounted) ScaffoldMessenger.of(rootCtx).showSnackBar(SnackBar(content: Text(toastMsg)));
-            }
-            if (targetUrl.isNotEmpty && targetUrl != 'hiker://empty' && !targetUrl.startsWith('toast://')) {
-              if (!context.mounted) return;
-              await dispatchClick(
-                context: context,
-                item: firstItem,
-                rule: rule,
-                onVarChanged: onVarChanged,
-                onRefresh: onRefresh,
-                onPlayVideo: onPlayVideo,
-                onBack: onBack,
-                onUpdateItems: onUpdateItems,
-                onReplaceSingleItem: onReplaceSingleItem,
-                onUiAction: onUiAction,
-                onForwardSubpage: onForwardSubpage,
-                onForwardDetail: onForwardDetail,
-                currentUrl: currentUrl,
-                currentHtml: currentHtml,
-              );
-            }
-            if (context.mounted) await _flushPendingRefresh(context, rule, didTriggerRefresh, onRefresh);
-            return;
-          }
-
-          // 1.2 复制指令 copy://
-          if (targetUrl.startsWith('copy://')) {
-            final textToCopy = ActionDialogHelper.safeDecodeUriComponent(targetUrl.replaceFirst(RegExp(r'^copy:\/\/'), ''));
-            await Clipboard.setData(ClipboardData(text: textToCopy));
-            if (context.mounted) {
-              ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('已复制到剪贴板'), duration: Duration(seconds: 2)));
-              await _flushPendingRefresh(context, rule, didTriggerRefresh, onRefresh);
-            }
-            return;
-          }
-
-          // 规则结果和原始点击使用相同的导航分流（保持加载遮罩贯穿嗅探与起播切换，无缝衔接到播放器）
-          if (targetUrl.isNotEmpty && targetUrl != 'hiker://empty') {
-            final media = ActionMediaParser.parseMediaNavigation(targetUrl);
-            final srcExtra = (item.url != null && item.url!.isNotEmpty)
-                ? {...firstItem.extra, '__sourceActionUrl': item.url}
-                : firstItem.extra;
-            final resultItem = media != null &&
-                    (targetTitle.isEmpty ||
-                        targetTitle == targetUrl ||
-                        targetTitle.startsWith(RegExp(r'^(?:[\[{]|\w+://)')))
-                ? firstItem.copyWith(
-                    title: item.title.isNotEmpty ? item.title : (targetTitle.isNotEmpty ? targetTitle : '播放'),
-                    img: firstItem.img ?? item.img,
-                    extra: srcExtra,
-                  )
-                : firstItem.copyWith(extra: srcExtra);
-            if (context.mounted) {
-              await dispatchClick(
-                context: context,
-                item: resultItem,
-                rule: rule,
-                onVarChanged: onVarChanged,
-                onRefresh: onRefresh,
-                onPlayVideo: (u, t) {
-                  loading.close();
-                  onPlayVideo(u, t);
-                },
-                onBack: onBack,
-                onUpdateItems: onUpdateItems,
-                onReplaceSingleItem: onReplaceSingleItem,
-                onUiAction: onUiAction,
-                onForwardSubpage: onForwardSubpage == null
-                    ? null
-                    : (it, path, url, {inlineRule}) {
-                        loading.close();
-                        return onForwardSubpage(it, path, url, inlineRule: inlineRule);
-                      },
-                onForwardDetail: onForwardDetail == null
-                    ? null
-                    : (it, url, {inlineRule}) {
-                        loading.close();
-                        return onForwardDetail(it, url, inlineRule: inlineRule);
-                      },
-                currentUrl: currentUrl,
-                currentHtml: currentHtml,
-              );
-            }
-            return;
-          }
-        }
-
-        // 场景 1.5：富文本/简介卡片点击展开
-        if (jsResult.length == 1 &&
-            (item.colType == ArticleColType.richText ||
-                item.colType == ArticleColType.longText) &&
-            (jsResult.first.colType == ArticleColType.richText ||
-                jsResult.first.colType == ArticleColType.longText ||
-                jsResult.first.colType == ArticleColType.text1 ||
-                jsResult.first.colType == ArticleColType.textCenter1)) {
-          final expanded = jsResult.first;
-          final cleanExpandedTitle =
-              HikerRichText.getPlainText(expanded.title).trim();
-          if (cleanExpandedTitle.isEmpty ||
-              cleanExpandedTitle == 'immersiveTheme') {
-            return;
-          }
-          if (onReplaceSingleItem != null) {
-            onReplaceSingleItem(
-              item,
-              expanded.copyWith(colType: item.colType),
-            );
-            return;
-          }
-        }
-
-        // 场景 2：返回了多项数据或普通条目列表
-        if (onUpdateItems != null) {
-          onUpdateItems(jsResult);
-          return;
-        } else if (context.mounted) {
-          loading.close();
-          final targetTitle = item.title.isNotEmpty ? item.title : '页面内容';
-          final subFuture = Navigator.of(context).push<bool>(
-            MaterialPageRoute(
-              builder: (_) => SubpagePage(
-                rule: rule,
-                subpagePath: targetTitle,
-                initialTitle: targetTitle,
-                targetUrl: item.url ?? currentUrl,
-                inlineRule:
-                    'setResult(${jsonEncode(jsResult.map((e) => e.toJson()).toList())});',
-                parentItem: item,
-                parentHtml: currentHtml,
-              ),
-            ),
-          );
-          subFuture.then((didRefresh) {
-            if (didRefresh == true) onRefresh();
-          });
-          return;
-        }
-      }
-
-      if (didTriggerBack) return;
-      if (didTriggerRefresh) {
-        if (context.mounted) await _flushPendingRefresh(context, rule, true, onRefresh);
-        return;
-      }
-      if (engine.collectedUiActions.isNotEmpty) {
-        return;
-      }
-
-      await Future.delayed(const Duration(milliseconds: 80));
-      await HikerIsolateRunner.drainStorageWrites();
-      if (context.mounted) await Future.sync(onRefresh);
+      if (!context.mounted) return;
+      await ActionScriptResultDispatcher.dispatch(
+        context: context, jsResult: jsResult, rule: rule, item: item,
+        currentUrl: currentUrl, currentHtml: currentHtml, loading: loading,
+        didTriggerBack: didTriggerBack, didTriggerRefresh: didTriggerRefresh,
+        hasUiActions: engine.collectedUiActions.isNotEmpty,
+        invalidatePoolOnRefresh: false,
+        dispatchClick: dispatchClick, onVarChanged: onVarChanged, onRefresh: onRefresh,
+        onPlayVideo: onPlayVideo, onBack: onBack, onUpdateItems: onUpdateItems,
+        onReplaceSingleItem: onReplaceSingleItem, onUiAction: onUiAction,
+        onForwardSubpage: onForwardSubpage, onForwardDetail: onForwardDetail,
+      );
     } catch (e, st) {
       loading.close();
       debugPrint('[ActionScriptHandler] 脚本执行异常: $e\n$st');

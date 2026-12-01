@@ -85,6 +85,26 @@ class RuleCommandSplitter {
     return [for (final u in units) singleTitleExtractor(u)];
   }
 
+  static bool _unitHasPayload(String u) =>
+      u.contains('@import=') ||
+      _tokenTagReg.hasMatch(u) ||
+      RuleCloudPasteResolver.anyCloudShortReg.hasMatch(u) ||
+      _base64TokenReg.hasMatch(u) ||
+      tryParseJsonPayload(u) != null;
+
+  static bool _isHeaderLine(String line) =>
+      line.startsWith('海阔视界') ||
+      line.startsWith('小程序：') ||
+      line.startsWith('小程序:') ||
+      line.startsWith('云口令：') ||
+      line.startsWith('云口令:');
+
+  static bool _hasPayloadLine(String line) =>
+      line.contains('@import=') ||
+      _tokenTagReg.hasMatch(line) ||
+      RuleCloudPasteResolver.anyCloudShortReg.hasMatch(line) ||
+      _base64TokenReg.hasMatch(line);
+
   /// 按语义段落/行拆分混合多条口令（兼容「标题在前+口令在后」与「云口令在前+小程序说明在后」两种配对格式）
   static List<String> _splitMultiTokenBlocks(String text) {
     final lines = text.split(RegExp(r'\r?\n'));
@@ -103,22 +123,31 @@ class RuleCommandSplitter {
       bufferHasHeader = false;
     }
 
-    for (final rawLine in lines) {
-      final line = rawLine.trim();
+    for (var i = 0; i < lines.length; i++) {
+      final line = lines[i].trim();
       if (line.isEmpty) {
-        if (bufferHasPayload) flush();
+        if (bufferHasPayload) {
+          if (!bufferHasHeader) {
+            // 若空行后紧跟纯说明标题（如 云口令\n\n小程序：名称），保留缓冲区待标题贴合后再收口
+            String? nextNonEmpty;
+            for (var j = i + 1; j < lines.length; j++) {
+              final candidate = lines[j].trim();
+              if (candidate.isNotEmpty) {
+                nextNonEmpty = candidate;
+                break;
+              }
+            }
+            if (nextNonEmpty != null && _isHeaderLine(nextNonEmpty) && !_hasPayloadLine(nextNonEmpty)) {
+              continue;
+            }
+          }
+          flush();
+        }
         continue;
       }
 
-      final lineIsHeader = line.startsWith('海阔视界') ||
-          line.startsWith('小程序：') ||
-          line.startsWith('小程序:') ||
-          line.startsWith('云口令：') ||
-          line.startsWith('云口令:');
-      final lineHasPayload = line.contains('@import=') ||
-          _tokenTagReg.hasMatch(line) ||
-          RuleCloudPasteResolver.anyCloudShortReg.hasMatch(line) ||
-          _base64TokenReg.hasMatch(line);
+      final lineIsHeader = _isHeaderLine(line);
+      final lineHasPayload = _hasPayloadLine(line);
 
       // 载荷在前 + 说明标题在后（如 云6oooole/...\n小程序：名称）：将标题贴合到当前口令单元后立刻收口
       if (bufferHasPayload && !bufferHasHeader && lineIsHeader && !lineHasPayload) {
@@ -141,14 +170,8 @@ class RuleCommandSplitter {
     }
     flush();
 
-    final payloadUnitCount = units.where((u) =>
-        u.contains('@import=') ||
-        _tokenTagReg.hasMatch(u) ||
-        RuleCloudPasteResolver.anyCloudShortReg.hasMatch(u) ||
-        _base64TokenReg.hasMatch(u) ||
-        tryParseJsonPayload(u) != null).length;
-
-    return payloadUnitCount > 1 ? units : [text];
+    final payloadUnits = units.where(_unitHasPayload).toList();
+    return payloadUnits.length > 1 ? payloadUnits : [text];
   }
 
   static List<String> _sliceByMatchStarts(String text, List<int> starts) {

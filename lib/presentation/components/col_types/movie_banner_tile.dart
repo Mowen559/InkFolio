@@ -220,6 +220,14 @@ class MovieBannerTile {
     );
   }
 
+  static String? _resolveFallbackReferer(String? rawUrl) {
+    final trimmed = (rawUrl ?? '').trim();
+    if (!trimmed.startsWith('http://') && !trimmed.startsWith('https://')) return null;
+    final uri = Uri.tryParse(trimmed.split('#')[0].split('@')[0]);
+    if (uri == null || uri.host.isEmpty) return null;
+    return '${uri.scheme}://${uri.host}/';
+  }
+
   static Widget _buildStandardBanner(
     BuildContext context,
     RuleItem item,
@@ -228,6 +236,8 @@ class MovieBannerTile {
   ) {
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
+    final promotedImg = HikerImageUrl.promoteToUltraHd(item.img ?? '');
+    final fallbackRef = _resolveFallbackReferer(item.url);
 
     return GestureDetector(
       onLongPress: onLongPress != null ? () => onLongPress(item) : null,
@@ -260,7 +270,13 @@ class MovieBannerTile {
                 child: SizedBox(
                   width: 95,
                   height: 130,
-                  child: HikerImage(imageUrl: item.img, fit: BoxFit.cover),
+                  child: HikerImage(
+                    imageUrl: promotedImg,
+                    width: 95,
+                    height: 130,
+                    fit: BoxFit.cover,
+                    fallbackReferer: fallbackRef,
+                  ),
                 ),
               ),
               const SizedBox(width: 14),
@@ -271,7 +287,7 @@ class MovieBannerTile {
                   children: [
                     HikerRichText(
                       text: item.title,
-                      style: const TextStyle(fontSize: 15.5, fontWeight: FontWeight.bold),
+                      style: const TextStyle(fontSize: 15.5, fontWeight: FontWeight.bold, height: 1.3),
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                     ),
@@ -279,7 +295,11 @@ class MovieBannerTile {
                     if (item.desc != null && item.desc!.isNotEmpty)
                       HikerRichText(
                         text: item.desc!,
-                        style: TextStyle(fontSize: 12, color: theme.hintColor),
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          height: 1.4,
+                          color: theme.colorScheme.onSurfaceVariant,
+                        ),
                         maxLines: 4,
                         overflow: TextOverflow.ellipsis,
                       ),

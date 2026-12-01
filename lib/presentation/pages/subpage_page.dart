@@ -3,7 +3,6 @@ import 'package:flutter/material.dart';
 import '../../core/navigation/safe_navigator.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_spinkit/flutter_spinkit.dart';
-import 'package:flutter_staggered_grid_view/flutter_staggered_grid_view.dart';
 import '../../domain/models/rule.dart';
 import '../../domain/models/rule_item.dart';
 import '../../domain/models/rule_item_filter.dart';
@@ -13,13 +12,14 @@ import '../../core/database/app_database.dart';
 import '../../core/engine/js_engine.dart';
 import '../../core/engine/hiker_isolate_runner.dart';
 import '../../core/engine/hiker_ui_actions.dart';
+import '../../core/engine/hiker_ui_action_batcher.dart';
 import '../../core/engine/episode_cluster.dart';
 import '../../core/player/player_launch_guard.dart';
 import '../../core/router/hiker_action.dart';
 import '../../core/router/hiker_media_router.dart';
 import '../../core/router/hiker_page_flags.dart';
 import '../../core/device/device_profile.dart';
-import '../components/col_type_resolver.dart';
+import '../components/col_type_sliver_builder.dart';
 import '../components/col_types/interactive_input_tile.dart';
 import '../components/hiker_embedded_webview.dart';
 import '../components/hiker_rich_text.dart';
@@ -59,6 +59,7 @@ class SubpagePage extends StatefulWidget {
 
 class _SubpagePageState extends State<SubpagePage> {
   HikerIsolateRunner? _jsEngine;
+  HikerRule? _effectiveRule;
   List<RuleItem> _items = [];
   bool _isLoading = true;
   String? _errorMessage;
@@ -85,11 +86,12 @@ class _SubpagePageState extends State<SubpagePage> {
         DeviceOrientation.landscapeRight,
       ]);
     }
-    _jsEngine?.recycleOrDispose();
+    HikerUiActionBatcher.disposeFor(this);
+    _jsEngine?.dispose();
     super.dispose();
   }
 
-  Future<HikerRule> _resolveEffectiveRule() async {
+  Future<(HikerRule, String?)> _resolveEffectiveRule() async {
     final norm = _activeUrl.replaceAll('？？', '?').replaceAll('＆＆', '&');
     final m = RegExp(r'[?&]rule=([^&#]+)').firstMatch(norm);
     if (m != null) {
@@ -97,10 +99,11 @@ class _SubpagePageState extends State<SubpagePage> {
       final targetTitle = (() { try { return Uri.decodeComponent(rawTitle).trim(); } catch (_) { return rawTitle.trim(); } })();
       if (targetTitle.isNotEmpty && targetTitle != widget.rule.title) {
         final found = await AppDatabase.instance.getRuleByTitle(targetTitle);
-        if (found != null) return found;
+        if (found != null) return (found, null);
+        return (widget.rule, targetTitle);
       }
     }
-    return widget.rule;
+    return (widget.rule, null);
   }
 
   /// 提取并执行子页面脚本
@@ -111,54 +114,36 @@ class _SubpagePageState extends State<SubpagePage> {
     }
     setState(() { _isLoading = true; _errorMessage = null; });
 
-    final effectiveRule = await _resolveEffectiveRule();
+    final (effectiveRule, missingTargetRule) = await _resolveEffectiveRule();
     if (!mounted) return;
+    _effectiveRule = effectiveRule;
     final savedParams = _jsEngine?.pageParams;
-    _jsEngine?.recycleOrDispose();
-    final engine = HikerIsolateRunner.acquire(rule: effectiveRule);
+    HikerUiActionBatcher.disposeFor(this);
+    _jsEngine?.dispose();
+    final engine = HikerIsolateRunner(rule: effectiveRule);
     _jsEngine = engine;
 
     // 挂载动态 UI 动作与页面刷新回调
     bool hasReceivedUiAction = false;
     engine.onInitialResult = (initialItems) {
-      if (mounted) {
-        setState(() {
-          _items = initialItems;
-          _isLoading = false;
-        });
-      }
+      if (mounted) setState(() { _items = initialItems; _isLoading = false; });
     };
     engine.onPageTitleChanged = (title) {
-      if (mounted && title.trim().isNotEmpty) {
-        setState(() {
-          _pageTitle = title.trim();
-        });
-      }
+      if (mounted && title.trim().isNotEmpty) setState(() => _pageTitle = title.trim());
     };
     engine.onUiAction = (action) {
       hasReceivedUiAction = true;
-      if (mounted) {
-        setState(() {
-          _items = HikerUiActions.applyActions(_items, [action]);
-          _isLoading = false;
-        });
-      }
+      HikerUiActionBatcher.enqueueFor(this, action, (batch) {
+        if (mounted) setState(() { _items = HikerUiActions.applyActions(_items, batch); _isLoading = false; });
+      });
     };
-    engine.onRefresh = () {
-      if (mounted) {
-        _initSubpage();
-      }
-    };
-    engine.onBack = (bool refresh) {
-      if (mounted) {
-        SafeNavigator.safePop(context, refresh);
-      }
-    };
+    engine.onRefresh = () { if (mounted) _initSubpage(); };
+    engine.onBack = (bool refresh) { if (mounted) SafeNavigator.safePop(context, refresh); };
 
-    await _executeSubpageRule(engine, effectiveRule, savedParams, hasReceivedUiActionChecker: () => hasReceivedUiAction);
+    await _executeSubpageRule(engine, effectiveRule, savedParams, missingTargetRule: missingTargetRule, hasReceivedUiActionChecker: () => hasReceivedUiAction);
   }
 
-  Future<void> _executeSubpageRule(HikerIsolateRunner engine, HikerRule effectiveRule, Map<String, dynamic>? savedParams, {bool Function()? hasReceivedUiActionChecker}) async {
+  Future<void> _executeSubpageRule(HikerIsolateRunner engine, HikerRule effectiveRule, Map<String, dynamic>? savedParams, {String? missingTargetRule, bool Function()? hasReceivedUiActionChecker}) async {
     try {
       final currentUrl = _activeUrl;
       final pageParams = HikerActionDispatcher.extractPageParams(
@@ -224,6 +209,9 @@ class _SubpagePageState extends State<SubpagePage> {
       }
 
       if (code.isEmpty) {
+        if (missingTargetRule != null && missingTargetRule.isNotEmpty) {
+          throw Exception('未安装跨规则目标小程序「$missingTargetRule」，无法打开子页面 [$cleanPath]，请先在规则管理或市场中导入该小程序');
+        }
         throw Exception('未找到子页面 [$cleanPath] 的执行规则 (rule 为空)');
       }
 
@@ -360,38 +348,18 @@ class _SubpagePageState extends State<SubpagePage> {
       path: widget.subpagePath,
     );
 
-    // 采用与主页同构的 60 栅格排版体系，全端自适应宽屏与 TV 空间寻焦
+    // 采用与主页同构的 60 栅格虚拟化排版体系，大列表自动走 Sliver 懒加载
     return RefreshIndicator(
       onRefresh: _initSubpage,
-      child: SingleChildScrollView(
-        physics: const AlwaysScrollableScrollPhysics(),
-        padding: EdgeInsets.symmetric(
-          horizontal: isTv ? 24 : (isExpanded ? 24 : 12),
-          vertical: 8,
-        ),
-        child: Center(
-          child: ConstrainedBox(
-            constraints: BoxConstraints(
-              maxWidth: isTv ? 1680 : double.infinity,
-            ),
-            child: LayoutBuilder(
-              builder: (lbCtx, constraints) {
-                return StaggeredGrid.count(
-                  crossAxisCount: ColTypeResolver.gridCrossAxisCount,
-                  mainAxisSpacing: 8,
-                  crossAxisSpacing: 8,
-                  children: ColTypeResolver.buildFlowTiles(
-                    context: context,
-                    items: displayItems,
-                    availableWidth: constraints.maxWidth,
-                    onItemTap: _handleSubpageItemTap,
-                    onPlayMedia: _playDetectedMedia,
-                  ),
-                );
-              },
-            ),
-          ),
-        ),
+      child: ColTypeSliverBuilder.buildPortalScrollView(
+        horizontalPadding: isTv ? 24.0 : (isExpanded ? 24.0 : 12.0),
+        verticalPadding: 8,
+        maxWidth: isTv ? 1680.0 : double.infinity,
+        mainAxisSpacing: 8,
+        crossAxisSpacing: 8,
+        items: displayItems,
+        onItemTap: _handleSubpageItemTap,
+        onPlayMedia: _playDetectedMedia,
       ),
     );
   }
@@ -401,12 +369,13 @@ class _SubpagePageState extends State<SubpagePage> {
       context,
       url,
       title: _pageTitle,
-      rule: widget.rule,
+      rule: _effectiveRule ?? widget.rule,
       detailUrl: _activeUrl,
     );
   }
 
   void _handleSubpageItemTap(RuleItem item) {
+    final activeRule = _effectiveRule ?? widget.rule;
     final targetUrl = (item.url ?? '').trim();
 
     // 智能提交联动：在动态子页面 (如验证码输入页) 中，当用户按回车或点输入框右侧确认按钮时，
@@ -415,7 +384,7 @@ class _SubpagePageState extends State<SubpagePage> {
       InteractiveInputTile.syncOnChange(
         item.extra['onChange']?.toString(),
         item.input ?? '',
-        ruleTitle: widget.rule.title,
+        ruleTitle: activeRule.title,
       );
       final nextActionItem = _items.cast<RuleItem?>().firstWhere(
         (it) {
@@ -446,8 +415,8 @@ class _SubpagePageState extends State<SubpagePage> {
     HikerActionDispatcher.dispatchClick(
       context: context,
       item: item.copyWith(extra: {...?_jsEngine?.pageParams, ...item.extra}),
-      rule: widget.rule,
-      onVarChanged: (k, v) => HikerIsolateRunner.enqueueVarWrite(k, v, widget.rule.title),
+      rule: activeRule,
+      onVarChanged: (k, v) => HikerIsolateRunner.enqueueVarWrite(k, v, activeRule.title),
       onRefresh: _initSubpage,
       onBack: (refresh) {
         if (mounted) {
@@ -462,11 +431,13 @@ class _SubpagePageState extends State<SubpagePage> {
         }
       },
       onUiAction: (action) {
-        if (mounted) {
-          setState(() {
-            _items = HikerUiActions.applyActions(_items, [action]);
-          });
-        }
+        HikerUiActionBatcher.enqueueFor(this, action, (batch) {
+          if (mounted) {
+            setState(() {
+              _items = HikerUiActions.applyActions(_items, batch);
+            });
+          }
+        });
       },
       onPlayVideo: (videoUrl, title) {
         final safeVideoUrl = videoUrl.trim();
@@ -483,7 +454,7 @@ class _SubpagePageState extends State<SubpagePage> {
             builder: (_) => PlayerPage(
               videoUrl: fusedUrl.isNotEmpty ? fusedUrl : safeVideoUrl,
               title: safeTitle.isNotEmpty ? safeTitle : '播放',
-              ruleTitle: widget.rule.title,
+              ruleTitle: activeRule.title,
               detailUrl: _activeUrl,
               episodes: playlist.episodes.isNotEmpty ? playlist.episodes : null,
               initialEpisodeIndex: playlist.initialIndex,

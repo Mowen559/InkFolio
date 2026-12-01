@@ -297,7 +297,7 @@ class ColTypeSliverBuilder {
   /// 构建首页门户滚动视图（超阈值且无沉浸横幅时自动走 Sliver 懒加载，否则复用 StaggeredGrid）
   static Widget buildPortalScrollView({
     Key? scrollKey,
-    required ScrollController controller,
+    ScrollController? controller,
     required double horizontalPadding,
     required double verticalPadding,
     required double maxWidth,

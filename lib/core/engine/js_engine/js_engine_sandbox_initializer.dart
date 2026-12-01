@@ -213,6 +213,7 @@ class JsEngineSandboxInitializer {
       rawPages: subpageRegistry.rawPages,
       evalPrivateKeys: RuleKeyVaultService.instance.evalPrivateKeys,
     );
+    jsRuntime.evaluate('try { globalThis.__baseGlobalKeys = Object.keys(globalThis); } catch(_) {}');
 
     await executePreRule();
     _injectInitialItems(jsRuntime, initialItems);
@@ -380,6 +381,15 @@ class JsEngineSandboxInitializer {
         g.__uiActions = [];
         g.__moduleCache = {};
         delete g.__HK_ITEMS__;
+        if ($typeJson === 'search' && Array.isArray(g.__baseGlobalKeys)) {
+          var baseSet = Object.create(null);
+          for (var bi = 0; bi < g.__baseGlobalKeys.length; bi++) baseSet[g.__baseGlobalKeys[bi]] = true;
+          var curKeys = Object.keys(g);
+          for (var ci = 0; ci < curKeys.length; ci++) {
+            var ck = curKeys[ci];
+            if (!baseSet[ck]) { try { delete g[ck]; } catch (_) {} }
+          }
+        }
         MY_URL = g.MY_URL;
         MY_PAGE = g.MY_PAGE;
         MY_CATE = g.MY_CATE;

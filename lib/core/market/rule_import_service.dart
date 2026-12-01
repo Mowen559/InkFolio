@@ -6,6 +6,7 @@ import 'import/rule_command_classifier.dart';
 import 'import/rule_group_recommender.dart';
 import 'import/rule_import_models.dart';
 import 'import/rule_interface_importer.dart';
+import 'import/rule_media_externalizer.dart';
 import 'import/rule_text_resolver.dart';
 import 'rule_command_splitter.dart';
 import 'rule_merge_strategy.dart';
@@ -137,7 +138,7 @@ class RuleImportService {
           ? await AppDatabase.instance.getAllRuleGroups()
           : const <String>[];
       final existingRules = useAutoGroupRecommendation
-          ? await AppDatabase.instance.getAllRules()
+          ? await AppDatabase.instance.getAllRuleMetadata()
           : const <HikerRule>[];
 
       final mergedRules = <HikerRule>[];
@@ -159,9 +160,9 @@ class RuleImportService {
         final effectiveRule = (targetGroup != null && targetGroup.trim().isNotEmpty)
             ? merged.copyWith(group: targetGroup.trim())
             : merged;
-        await AppDatabase.instance.insertOrUpdateRule(effectiveRule);
-        mergedRules.add(effectiveRule);
+        mergedRules.add(await RuleMediaExternalizer.externalizeIfNeeded(effectiveRule));
       }
+      await AppDatabase.instance.insertOrUpdateRulesBatch(mergedRules);
 
       final allImported = <HikerRule>[...mergedRules, ...importedInterfaces];
       if (activateImported && allImported.isNotEmpty) {

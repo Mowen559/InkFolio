@@ -1,8 +1,11 @@
 import 'package:sqflite/sqflite.dart';
+import '../../domain/models/rule.dart';
 import '../history/history_dedupe_helper.dart';
 import '../sync/sync_models.dart';
 import '../sync/sync_storage_filter.dart';
 import '../sync/webdav_restore_helper.dart';
+import 'rule_dao_resilient_loader.dart';
+import 'sync_rule_payload_optimizer.dart';
 import 'sync_tombstone_helper.dart';
 
 /// 多端全量快照与增量变更集 (DeltaChangeSet + 墓碑机制) 数据访问对象
@@ -72,10 +75,34 @@ class DeltaSyncDao {
   Future<Map<String, dynamic>> exportSnapshot() async {
     final db = await _getDb();
     final ruleCols = await WebDavRestoreHelper.getTableColumns(db, 'hk_rules');
-    final rules = await db.query(
-      'hk_rules',
-      where: ruleCols.contains('is_deleted') ? 'is_deleted = 0 OR is_deleted IS NULL' : null,
-    );
+    final hasIsDeleted = ruleCols.contains('is_deleted');
+    List<Map<String, dynamic>> rules;
+    try {
+      rules = await db.query(
+        'hk_rules',
+        where: hasIsDeleted ? 'is_deleted = 0 OR is_deleted IS NULL' : null,
+      );
+    } catch (e) {
+      if (!RuleDaoResilientLoader.isCursorWindowOrTooBigError(e)) rethrow;
+      final loaded = await RuleDaoResilientLoader.loadRowByRowWithChunkFallback(
+        db,
+        readWholeRowById: (id) async {
+          final rows = await db.query('hk_rules', where: 'id = ?', whereArgs: [id], limit: 1);
+          return rows.isNotEmpty ? HikerRule.fromMap(rows.first) : null;
+        },
+        normalizeAndCache: (_, r) async => r,
+      );
+      final activeIds = hasIsDeleted
+          ? (await db.query('hk_rules', columns: ['id'], where: 'is_deleted = 0 OR is_deleted IS NULL'))
+              .map((r) => r['id']?.toString())
+              .whereType<String>()
+              .toSet()
+          : null;
+      rules = loaded.rules
+          .where((r) => activeIds == null || activeIds.contains(r.id))
+          .map((r) => r.toMap())
+          .toList();
+    }
     final ruleSources = await db.query(
       'hk_rule_sources',
       where: 'is_deleted = 0 OR is_deleted IS NULL',
@@ -91,7 +118,7 @@ class DeltaSyncDao {
     return {
       'version': 1,
       'exported_at': DateTime.now().millisecondsSinceEpoch,
-      'rules': rules,
+      'rules': rules.map((r) => SyncRulePayloadOptimizer.compactOutgoingRule(r)).toList(),
       'rule_sources': ruleSources,
       'storage': storage,
       'history': history,
@@ -221,17 +248,37 @@ class DeltaSyncDao {
     final now = DateTime.now().millisecondsSinceEpoch;
     final devId = await getDeviceId();
 
-    final rawRules = await db.query(
-      'hk_rules',
-      where: '(updated_at > ? OR (updated_at = 0 AND create_time > ?)) AND (is_deleted = 0 OR is_deleted IS NULL)',
-      whereArgs: [sinceTimestamp, sinceTimestamp],
-    );
-    final outgoingRules = rawRules.map((r) {
-      final m = Map<String, dynamic>.from(r);
-      m['group_name'] = r['rule_group'] ?? '默认';
-      m['prerule'] = r['preRule'] ?? '';
-      return m;
-    }).toList();
+    List<Map<String, dynamic>> rawRules;
+    try {
+      rawRules = await db.query(
+        'hk_rules',
+        where: '(updated_at > ? OR (updated_at = 0 AND create_time > ?)) AND (is_deleted = 0 OR is_deleted IS NULL)',
+        whereArgs: [sinceTimestamp, sinceTimestamp],
+      );
+    } catch (e) {
+      if (!RuleDaoResilientLoader.isCursorWindowOrTooBigError(e)) rethrow;
+      final loaded = await RuleDaoResilientLoader.loadRowByRowWithChunkFallback(
+        db,
+        readWholeRowById: (id) async {
+          final rows = await db.query('hk_rules', where: 'id = ?', whereArgs: [id], limit: 1);
+          return rows.isNotEmpty ? HikerRule.fromMap(rows.first) : null;
+        },
+        normalizeAndCache: (_, r) async => r,
+      );
+      final targetIds = (await db.query(
+        'hk_rules',
+        columns: ['id'],
+        where: '(updated_at > ? OR (updated_at = 0 AND create_time > ?)) AND (is_deleted = 0 OR is_deleted IS NULL)',
+        whereArgs: [sinceTimestamp, sinceTimestamp],
+      ))
+          .map((r) => r['id']?.toString())
+          .whereType<String>()
+          .toSet();
+      rawRules = loaded.rules.where((r) => targetIds.contains(r.id)).map((r) => r.toMap()).toList();
+    }
+    final outgoingRules = rawRules
+        .map((r) => SyncRulePayloadOptimizer.compactOutgoingRule(r, includeLegacyAliases: true))
+        .toList();
     final ruleDeletes = await _queryTombstones(db, 'hk_rules', sinceTimestamp, includeTitle: true);
 
     final rawHistory = await db.query(

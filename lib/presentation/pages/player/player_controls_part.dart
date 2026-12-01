@@ -160,10 +160,7 @@ extension _PlayerControlsPart on _PlayerPageState {
       _startHideTimer(const Duration(seconds: 8));
       return KeyEventResult.handled;
     }
-    if (key == LogicalKeyboardKey.select ||
-        key == LogicalKeyboardKey.enter ||
-        key == LogicalKeyboardKey.numpadEnter ||
-        key == LogicalKeyboardKey.space) {
+    if (TvRemoteKeyMapper.isSelectKey(key)) {
       _togglePlayPauseWithOsd(keepControlsAwake: true);
       return KeyEventResult.handled;
     }
@@ -177,18 +174,13 @@ extension _PlayerControlsPart on _PlayerPageState {
     final key = event.logicalKey;
 
     if (_showEpisodeDrawer) {
-      if (key == LogicalKeyboardKey.escape || key == LogicalKeyboardKey.goBack) {
+      if (TvRemoteKeyMapper.isBackKey(key)) {
         _closeEpisodeDrawerAndRestoreFocus();
       }
       return;
     }
 
-    if (key == LogicalKeyboardKey.select ||
-        key == LogicalKeyboardKey.enter ||
-        key == LogicalKeyboardKey.numpadEnter ||
-        key == LogicalKeyboardKey.space ||
-        key == LogicalKeyboardKey.keyK ||
-        key == LogicalKeyboardKey.mediaPlayPause) {
+    if (TvRemoteKeyMapper.isPlayPauseTrigger(key)) {
       if (!_showControls) {
         _focusControls(defaultNode: _playPauseFocusNode);
       } else if (!_focusOnControls) {
@@ -202,7 +194,7 @@ extension _PlayerControlsPart on _PlayerPageState {
       _player.pause();
       _showOsd(text: '暂停', icon: Icons.pause);
       _hideControlsTimer?.cancel();
-    } else if (key == LogicalKeyboardKey.contextMenu) {
+    } else if (TvRemoteKeyMapper.isMenuKey(key)) {
       if (_episodes != null && _episodes!.isNotEmpty) _openEpisodeDrawer();
     } else if (key == LogicalKeyboardKey.arrowLeft || key == LogicalKeyboardKey.mediaRewind) {
       if (_showControls && _focusOnControls) return;
@@ -212,10 +204,10 @@ extension _PlayerControlsPart on _PlayerPageState {
       if (_showControls && _focusOnControls) return;
       _seekRelative(10, osdText: '快进 10 秒', icon: Icons.fast_forward);
       _startHideTimer();
-    } else if ((key == LogicalKeyboardKey.bracketLeft || key == LogicalKeyboardKey.mediaTrackPrevious) &&
+    } else if (TvRemoteKeyMapper.isPreviousEpisodeKey(key) &&
         _currentEpIndex > 0) {
       _switchEpisode(_currentEpIndex - 1);
-    } else if ((key == LogicalKeyboardKey.bracketRight || key == LogicalKeyboardKey.mediaTrackNext) &&
+    } else if (TvRemoteKeyMapper.isNextEpisodeKey(key) &&
         _episodes != null &&
         _currentEpIndex + 1 < _episodes!.length) {
       _switchEpisode(_currentEpIndex + 1);
@@ -230,7 +222,7 @@ extension _PlayerControlsPart on _PlayerPageState {
       _showOsd(text: _danmakuEnabled ? '弹幕已开启' : '弹幕已关闭', icon: _danmakuEnabled ? Icons.comment : Icons.comments_disabled);
     } else if (key == LogicalKeyboardKey.keyF || key == LogicalKeyboardKey.f11) {
       _setFullscreen(!_isFullscreen);
-    } else if (key == LogicalKeyboardKey.escape || key == LogicalKeyboardKey.goBack) {
+    } else if (TvRemoteKeyMapper.isBackKey(key)) {
       if (_handleBackAction()) Navigator.maybePop(context);
     }
   }

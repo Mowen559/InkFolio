@@ -236,9 +236,11 @@ class AppDatabase {
   static const List<String> builtinStandardGroups = RuleDao.builtinStandardGroups;
 
   Future<List<HikerRule>> getAllRules() => runWithDb((_) => _ruleDao.getAllRules());
+  Future<List<HikerRule>> getAllRuleMetadata() => runWithDb((_) => _ruleDao.getAllRuleMetadata());
   Future<HikerRule?> getRuleByTitle(String title) => runWithDb((_) => _ruleDao.getRuleByTitle(title));
   Future<HikerRule?> getRuleById(String id) => runWithDb((_) => _ruleDao.getRuleById(id));
   Future<int> insertOrUpdateRule(HikerRule rule) => runWithDb((_) => _ruleDao.insertOrUpdateRule(rule));
+  Future<int> insertOrUpdateRulesBatch(List<HikerRule> rules) => runWithDb((_) => _ruleDao.insertOrUpdateRulesBatch(rules));
   Future<int> deleteRule(String id) => runWithDb((_) => _ruleDao.deleteRule(id));
   Future<int> deleteRules(Iterable<String> ids) => runWithDb((_) => _ruleDao.deleteRules(ids));
   Future<void> setActiveRuleId(String ruleId) => _ruleDao.setActiveRuleId(ruleId);

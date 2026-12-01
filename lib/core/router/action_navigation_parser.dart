@@ -265,12 +265,23 @@ class ActionNavigationParser {
       );
     }
 
-    // 9. 收藏夹
-    if (url.startsWith('hiker://collection')) {
+    // 9. 收藏夹 / 书签 / 历史 / 内置生态页回退
+    if (url.startsWith('hiker://collection') ||
+        url.startsWith('hiker://bookmark') ||
+        url.startsWith('hiker://history')) {
       return HikerNavigation(
         kind: HikerNavKind.collection,
         url: url,
       );
+    }
+    if (url.startsWith('hiker://explore')) {
+      return HikerNavigation(kind: HikerNavKind.explore, url: url);
+    }
+    if (url.startsWith('hiker://localMedia')) {
+      return HikerNavigation(kind: HikerNavKind.localMedia, url: url);
+    }
+    if (url.startsWith('hiker://js')) {
+      return HikerNavigation(kind: HikerNavKind.jsPlugin, url: url);
     }
 
     // 10. 分类过滤
