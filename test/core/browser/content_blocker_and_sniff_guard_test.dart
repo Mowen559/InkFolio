@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:deepcloud_mobile/core/browser/service/headless_webview_fetcher.dart';
 import 'package:deepcloud_mobile/core/router/action/action_rule_nav_helper.dart';
@@ -58,5 +59,12 @@ void main() {
       HeadlessWebViewFetcher.tryDecodeDataHtml('data:text/html;charset=utf-8;base64,PGh0bWw+V1ZXQUlUPC9odG1sPg=='),
       '<html>WVWAIT</html>',
     );
+  });
+
+  test('Shared hiker-core-shim.bundle.js provides Java Integer hex/byteValue and ByteArrayOutputStream shims', () {
+    final bundle = File('assets/shims/hiker-core-shim.bundle.js').readAsStringSync();
+    expect(bundle, contains('toHexString'));
+    expect(bundle, contains('byteValue'));
+    expect(bundle, contains('ByteArrayOutputStream'));
   });
 }

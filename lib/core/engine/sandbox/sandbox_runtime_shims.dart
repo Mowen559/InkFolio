@@ -17,7 +17,7 @@ class SandboxRuntimeShims {
       };
       global.java.lang.String = global.java.lang.String || String;
       global.java.lang.Integer = global.java.lang.Integer || Number;
-      global.java.lang.Long = global.java.lang.Long || Number;
+      global.java.lang.Long = global.java.lang.Long || global.java.lang.Integer;
       global.java.lang.Boolean = global.java.lang.Boolean || Boolean;
       global.java.lang.Thread.sleep = function(ms) { return; };
       global.java.lang.Thread.currentThread = function() {
