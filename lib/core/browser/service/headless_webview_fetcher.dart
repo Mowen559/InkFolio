@@ -18,13 +18,43 @@ class HeadlessWebViewFetcher {
     final value = int.tryParse(options['timeout']?.toString() ?? '');
     return Duration(
       milliseconds:
-          value != null && value >= 1000 && value <= 30000 ? value : 12000,
+          value != null && value >= 1000 && value <= 60000 ? value : 30000,
     );
   }
 
   static Duration ruleWebViewCheckInterval(Map<String, dynamic> options) {
     final value = int.tryParse(options['checkTime']?.toString() ?? '');
-    return Duration(milliseconds: value != null ? value.clamp(50, 5000) : 250);
+    return Duration(milliseconds: value != null ? value.clamp(50, 5000) : 100);
+  }
+
+  static bool isDataUriString(String raw) =>
+      raw.trim().toLowerCase().startsWith('data:');
+
+  static String? tryDecodeDataHtml(String rawDataUrl) {
+    var trimmed = rawDataUrl.trim();
+    if (!isDataUriString(trimmed)) return null;
+    final commaIdx = trimmed.indexOf(',');
+    if (commaIdx <= 0) return null;
+    final hashIdx = trimmed.lastIndexOf('#');
+    if (hashIdx > commaIdx && !trimmed.substring(hashIdx).contains('<')) {
+      trimmed = trimmed.substring(0, hashIdx);
+    }
+    try {
+      final parsed = Uri.tryParse(trimmed);
+      if (parsed?.data != null) {
+        return parsed!.data!.contentAsString();
+      }
+    } catch (_) {}
+    final meta = trimmed.substring(5, commaIdx).toLowerCase();
+    final body = trimmed.substring(commaIdx + 1);
+    try {
+      if (meta.contains(';base64')) {
+        return utf8.decode(base64Decode(body), allowMalformed: true);
+      }
+      return Uri.decodeComponent(body);
+    } catch (_) {
+      return body;
+    }
   }
 
   static Future<({String html, String url, String cookie})> executeWebRule(
@@ -54,10 +84,12 @@ class HeadlessWebViewFetcher {
     final target = AppHttpClient.parseHikerUrl(
       rawUrl.trim().replaceFirst(RegExp(r'^webview://', caseSensitive: false), ''),
     );
+    final isDataUri = isDataUriString(target.url);
     final url = Uri.tryParse(target.url);
-    final isDataUri = url != null && url.scheme.toLowerCase() == 'data';
-    if (url == null ||
-        (!isDataUri && (!['http', 'https'].contains(url.scheme) || url.host.isEmpty))) {
+    if (!isDataUri &&
+        (url == null ||
+            !['http', 'https', 'about', 'blob'].contains(url.scheme.toLowerCase()) ||
+            (url.scheme.startsWith('http') && url.host.isEmpty))) {
       return empty;
     }
     if (!(Platform.isAndroid ||
@@ -105,7 +137,8 @@ class HeadlessWebViewFetcher {
     Timer? earlyProbe;
     Timer? hitDebounce;
     bool reading = false;
-    WebUri? lastMainUri = WebUri(url.toString());
+    InAppWebViewController? activeController;
+    WebUri? lastMainUri = WebUri(target.url);
 
     void finishEmpty() {
       if (!completion.isCompleted) completion.complete(empty);
@@ -120,7 +153,7 @@ class HeadlessWebViewFetcher {
       hitDebounce = null;
     }
 
-    Future<void> read(InAppWebViewController controller, WebUri? target) async {
+    Future<void> read(InAppWebViewController controller, WebUri? navTarget) async {
       if (reading || completion.isCompleted) return;
       reading = true;
       try {
@@ -129,7 +162,7 @@ class HeadlessWebViewFetcher {
         if (isDataUri && checkJs.isEmpty && html.contains('>WVWAIT<')) return;
         if (isDataUri) debugPrint('[HikerBrowserService] dataUri html(${html.length}): ${html.length > 180 ? html.substring(0, 180) : html}');
         final current =
-            await controller.getUrl() ?? target ?? WebUri(url.toString());
+            await controller.getUrl() ?? navTarget ?? WebUri(target.url);
         final cookie = await _readCookiesSafe(current);
         if (completion.isCompleted) return;
         if (current.host.isNotEmpty) {
@@ -169,25 +202,38 @@ class HeadlessWebViewFetcher {
     final initialScripts =
         scriptsList.isNotEmpty ? UnmodifiableListView<UserScript>(scriptsList) : null;
 
-    final String? inlineDataHtml = (isDataUri && url.data != null) ? url.data!.contentAsString() : null;
+    final String? inlineDataHtml = isDataUri ? tryDecodeDataHtml(target.url) : null;
     final view = HeadlessInAppWebView(
-      initialData: inlineDataHtml != null ? InAppWebViewInitialData(data: inlineDataHtml) : null,
+      initialData: inlineDataHtml != null
+          ? InAppWebViewInitialData(
+              data: inlineDataHtml,
+              mimeType: 'text/html',
+              encoding: 'utf-8',
+              baseUrl: WebUri('about:blank'),
+            )
+          : null,
       initialUrlRequest: inlineDataHtml != null
           ? null
           : URLRequest(
-              url: WebUri(url.toString()),
+              url: WebUri(target.url),
               headers: isDataUri || headers.isEmpty ? null : headers,
             ),
       initialUserScripts: initialScripts,
       initialSettings: InAppWebViewSettings(
         userAgent: effectiveUa,
         javaScriptEnabled: true,
+        domStorageEnabled: true,
+        databaseEnabled: true,
+        mixedContentMode: MixedContentMode.MIXED_CONTENT_ALWAYS_ALLOW,
         useOnLoadResource: checkJs.isNotEmpty,
         useShouldInterceptRequest: !Platform.isWindows && observeMedia,
         mediaPlaybackRequiresUserGesture: options['allowMediaAutoplay'] != true,
         allowsInlineMediaPlayback: true,
         contentBlockers: blockers,
       ),
+      onWebViewCreated: (controller) {
+        activeController = controller;
+      },
       onLoadStart: (controller, navUri) {
         cancelProbeTimers();
         resources.clear();
@@ -263,13 +309,14 @@ class HeadlessWebViewFetcher {
           if (scheme != 'http' &&
               scheme != 'https' &&
               scheme != 'about' &&
+              scheme != 'blob' &&
               scheme != 'data') {
             debugPrint('[HikerBrowserService] 嗅探无头会话拦截恶意协议跳转: $uri');
             return NavigationActionPolicy.CANCEL;
           }
           if (!allowRedirect &&
               navigationAction.isForMainFrame == true &&
-              uri.toString() != url.toString()) {
+              uri.toString() != target.url) {
             return NavigationActionPolicy.CANCEL;
           }
         }
@@ -283,7 +330,12 @@ class HeadlessWebViewFetcher {
       },
     );
 
-    final timeout = Timer(ruleWebViewTimeout(options), finishEmpty);
+    final timeout = Timer(ruleWebViewTimeout(options), () async {
+      if (!completion.isCompleted && activeController != null) {
+        await read(activeController!, lastMainUri);
+      }
+      finishEmpty();
+    });
     unawaited(cancelled.then((_) => finishEmpty()));
     try {
       unawaited(view.run().catchError((Object error, StackTrace stack) {

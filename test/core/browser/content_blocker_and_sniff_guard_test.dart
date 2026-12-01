@@ -40,4 +40,23 @@ void main() {
       isTrue,
     );
   });
+
+  test('HeadlessWebViewFetcher aligns data URI decoding, timeout (30s), and checkTime (100ms) with Electron', () {
+    expect(HeadlessWebViewFetcher.ruleWebViewTimeout({}), const Duration(milliseconds: 30000));
+    expect(HeadlessWebViewFetcher.ruleWebViewCheckInterval({}), const Duration(milliseconds: 100));
+
+    final encoded = Uri.encodeComponent('<!DOCTYPE html><html><body>WVWAIT<script>var a={中文:1};</script></body></html>');
+    expect(
+      HeadlessWebViewFetcher.tryDecodeDataHtml('data:text/html;charset=utf-8,$encoded#r123456'),
+      '<!DOCTYPE html><html><body>WVWAIT<script>var a={中文:1};</script></body></html>',
+    );
+    expect(
+      HeadlessWebViewFetcher.tryDecodeDataHtml('data:text/html,<html><body>{unencoded space}</body></html>#r1'),
+      '<html><body>{unencoded space}</body></html>',
+    );
+    expect(
+      HeadlessWebViewFetcher.tryDecodeDataHtml('data:text/html;charset=utf-8;base64,PGh0bWw+V1ZXQUlUPC9odG1sPg=='),
+      '<html>WVWAIT</html>',
+    );
+  });
 }
