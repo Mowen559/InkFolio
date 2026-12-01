@@ -274,7 +274,7 @@ extension _PlayerStagePart on _PlayerPageState {
       episodes: _episodes,
       currentEpIndex: _currentEpIndex,
       currentBackupIndex: _currentBackupIndex,
-      defaultVideoUrl: _effectiveVideoUrl,
+      defaultVideoUrl: (_effectiveSourceUrl?.isNotEmpty == true) ? _effectiveSourceUrl! : _effectiveVideoUrl,
       isCurrentEpisode: _isCurrentEpisode,
       disableHwDecode: () => setPlayerHardwareDecodeEnabled(_player, enabled: false),
       reopenMedia: (url, {required bool forceProxy}) =>
@@ -287,6 +287,16 @@ extension _PlayerStagePart on _PlayerPageState {
       trySelfHealLazy: _trySelfHealWithFreshLazyUrl,
     );
     if (!recovered && _isCurrentEpisode(request)) {
+      if (PlayerRecoveryCoordinator.shouldSuppressErrorForActivePlayback(
+        errorText: errText,
+        hasRenderedFirstFrame: _hasRenderedFirstFrame,
+        isPlaying: _isPlaying,
+        isBuffering: _isBuffering,
+        duration: _duration,
+        lastPositionAdvanceAt: _lastPositionAdvanceAt,
+      )) {
+        return;
+      }
       _mutateState(() {
         _isBuffering = false;
         _isInitialized = true;

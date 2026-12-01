@@ -263,7 +263,7 @@ class DslExtendedToolkitRouter {
     return {
       'supported': false,
       'platform': kIsWeb ? 'web' : Platform.operatingSystem,
-      'reason': '桌面端不直接运行 Android .jar Dalvik 字节码插件，请优先使用 CMS / Python / CatVod 源。',
+      'reason': '桌面端不直接运行 Android .jar 插件，请优先使用 CMS / Python / CatVod 源。',
     };
   }
 }

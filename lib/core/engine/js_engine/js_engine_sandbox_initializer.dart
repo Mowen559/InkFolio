@@ -8,6 +8,7 @@ import '../../database/app_database.dart';
 import '../../market/rule_key_vault_service.dart';
 import '../../network/http_client.dart';
 import '../../util/hiker_url_resolver.dart';
+import '../bridge/engine_filesystem_bridge.dart';
 import '../bridge/js_code_sanitizer.dart';
 import '../builtin_meta_templates.dart';
 import '../sandbox/hiker_module_loader.dart';
@@ -74,7 +75,10 @@ class JsEngineSandboxInitializer {
 
     try {
       if (isWarmReuse) {
-        HikerStorageBridge.removeMemoryKeys(removedVarKeys);
+        EngineFileSystemBridge.invalidateDirCache();
+        for (final rk in removedVarKeys) {
+          HikerStorageBridge.clearVarMemoryCache(rk, rule.title);
+        }
       } else if (initialVariables != null) {
         HikerStorageBridge.clearMemoryCache();
       }
@@ -155,6 +159,7 @@ class JsEngineSandboxInitializer {
         initialRuleConfig: initialRuleConfig,
         engineRuleConfig: engineRuleConfig,
         persistVariable: persistVariable,
+        isWarmReuse: true,
       );
       _injectInitialItems(jsRuntime, initialItems);
       return SandboxInitSnapshot(
@@ -296,6 +301,7 @@ class JsEngineSandboxInitializer {
     required Map<String, dynamic>? initialRuleConfig,
     required Map<String, dynamic>? engineRuleConfig,
     required Future<void> Function(String key, String? value)? persistVariable,
+    bool isWarmReuse = false,
   }) async {
     try {
       final persistedConfig = initialRuleConfig ??
@@ -305,8 +311,11 @@ class JsEngineSandboxInitializer {
               : null);
       if (persistedConfig != null && persistedConfig.isNotEmpty) {
         final cfgObj = jsonEncode(persistedConfig);
+        final mergeExpr = isWarmReuse
+            ? 'Object.assign({}, global.config || {}, $cfgObj)'
+            : 'Object.assign({}, $cfgObj, global.config || {})';
         jsRuntime.evaluate('''
-          global.config = Object.assign({}, $cfgObj, global.config || {});
+          global.config = $mergeExpr;
           window.config = global.config;
         ''');
       }
@@ -346,8 +355,15 @@ class JsEngineSandboxInitializer {
           if (Object.prototype.hasOwnProperty.call(delta, k)) g.__varCache[k] = delta[k];
         }
         var rm = $removedJson;
+        var rPrefix = (g.MY_RULE && g.MY_RULE.title) ? (g.MY_RULE.title + '@') : '';
         for (var i = 0; i < rm.length; i++) {
-          delete g.__varCache[rm[i]];
+          var rk = rm[i];
+          delete g.__varCache[rk];
+          if (rPrefix && rk.indexOf(rPrefix) === 0) {
+            delete g.__varCache[rk.substring(rPrefix.length)];
+          } else if (rPrefix && rk.indexOf('@') === -1) {
+            delete g.__varCache[rPrefix + rk];
+          }
         }
         g.MY_URL = $urlJson;
         g.MY_PAGE = $page;

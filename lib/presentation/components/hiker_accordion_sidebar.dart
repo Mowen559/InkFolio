@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import '../../domain/models/rule.dart';
 import 'tv_focusable_card.dart';
 
@@ -36,9 +37,11 @@ class _HikerAccordionSidebarState extends State<HikerAccordionSidebar> {
   String _selectedCategory = '全部';
   final Set<String> _collapsedGroups = {};
   final TextEditingController _searchController = TextEditingController();
+  final FocusNode _searchFocusNode = FocusNode();
 
   @override
   void dispose() {
+    _searchFocusNode.dispose();
     _searchController.dispose();
     super.dispose();
   }
@@ -165,50 +168,43 @@ class _HikerAccordionSidebarState extends State<HikerAccordionSidebar> {
             child: Row(
               children: [
                 Expanded(
-                  child: Container(
-                    height: 38,
-                    decoration: BoxDecoration(
-                      color: isDark
-                          ? theme.colorScheme.surfaceVariant.withOpacity(0.35)
-                          : theme.colorScheme.surfaceVariant.withOpacity(0.55),
-                      borderRadius: BorderRadius.circular(10),
-                      border: Border.all(
-                        color: isDark ? Colors.white.withOpacity(0.08) : Colors.black.withOpacity(0.06),
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: () {
+                      if (!_searchFocusNode.hasFocus) _searchFocusNode.requestFocus();
+                      SystemChannels.textInput.invokeMethod<void>('TextInput.show');
+                    },
+                    child: Container(
+                      height: 38,
+                      decoration: BoxDecoration(
+                        color: isDark ? theme.colorScheme.surfaceContainerHighest.withOpacity(0.35) : theme.colorScheme.surfaceContainerHighest.withOpacity(0.55),
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(color: isDark ? Colors.white.withOpacity(0.08) : Colors.black.withOpacity(0.06)),
                       ),
-                    ),
-                    padding: const EdgeInsets.symmetric(horizontal: 10),
-                    child: Row(
-                      children: [
-                        Icon(Icons.search_rounded, size: 18, color: theme.hintColor),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: TextField(
-                            controller: _searchController,
-                            style: const TextStyle(fontSize: 13),
-                            decoration: InputDecoration(
-                              hintText: '搜索小程序、作者或分组',
-                              hintStyle: TextStyle(fontSize: 12.5, color: theme.hintColor),
-                              filled: false,
-                              border: InputBorder.none,
-                              enabledBorder: InputBorder.none,
-                              focusedBorder: InputBorder.none,
-                              isDense: true,
-                              contentPadding: EdgeInsets.zero,
+                      padding: const EdgeInsets.symmetric(horizontal: 10),
+                      child: Row(
+                        children: [
+                          Icon(Icons.search_rounded, size: 18, color: theme.hintColor),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: TextField(
+                              controller: _searchController, focusNode: _searchFocusNode, textAlignVertical: TextAlignVertical.center,
+                              style: const TextStyle(fontSize: 13),
+                              decoration: InputDecoration(
+                                hintText: '搜索小程序、作者或分组', hintStyle: TextStyle(fontSize: 12.5, color: theme.hintColor),
+                                filled: false, border: InputBorder.none, enabledBorder: InputBorder.none, focusedBorder: InputBorder.none,
+                                isDense: true, contentPadding: const EdgeInsets.symmetric(vertical: 9),
+                              ),
+                              onChanged: (val) => setState(() => _searchQuery = val),
                             ),
-                            onChanged: (val) {
-                              setState(() => _searchQuery = val);
-                            },
                           ),
-                        ),
-                        if (_searchQuery.isNotEmpty)
-                          GestureDetector(
-                            onTap: () {
-                              _searchController.clear();
-                              setState(() => _searchQuery = '');
-                            },
-                            child: Icon(Icons.close_rounded, size: 16, color: theme.hintColor),
-                          ),
-                      ],
+                          if (_searchQuery.isNotEmpty)
+                            GestureDetector(
+                              onTap: () { _searchController.clear(); setState(() => _searchQuery = ''); },
+                              child: Icon(Icons.close_rounded, size: 16, color: theme.hintColor),
+                            ),
+                        ],
+                      ),
                     ),
                   ),
                 ),

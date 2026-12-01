@@ -72,7 +72,15 @@ class RuleCloudPasteResolver {
       final resp = await AppHttpClient.instance.fetchText(apiUrl, timeoutMs: 12000);
       if (resp.isNotEmpty) {
         final preMatch = RegExp(r'<pre[^>]*>([\s\S]*?)<\/pre>', caseSensitive: false).firstMatch(resp);
-        final rawContent = preMatch != null ? preMatch.group(1)! : resp;
+        final boxMatch = RegExp(
+          r'<div[^>]*class=["\x27][^"\x27]*\btest_box\b[^"\x27]*["\x27][^>]*>([\s\S]*?)<\/div>',
+          caseSensitive: false,
+        ).firstMatch(resp);
+        final textareaMatch = RegExp(r'<textarea[^>]*>([\s\S]*?)<\/textarea>', caseSensitive: false).firstMatch(resp);
+        final rawContent = preMatch?.group(1) ??
+            boxMatch?.group(1) ??
+            textareaMatch?.group(1) ??
+            resp;
         return decodeHtmlEntities(rawContent.trim());
       }
       throw Exception('无法从 cmd.im 获取有效规则内容');

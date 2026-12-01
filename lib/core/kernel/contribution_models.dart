@@ -1,0 +1,350 @@
+import '../../domain/dsl/deep_page_models.dart';
+
+enum ViewerCarrier { dsl, webSurface, builtin }
+
+enum ViewerKind { video, audio, image, document, novel, comic, text, custom }
+
+/// 统一查看器打开上下文（双端一致）
+class ViewerOpenContext {
+  final String uri;
+  final String title;
+  final ViewerKind kind;
+  final String ext;
+  final String? mimeType;
+  final Map<String, String> headers;
+  final String? coverUrl;
+  final String? ruleTitle;
+  final String? detailUrl;
+  final String? sourceUrl;
+  final List<Map<String, dynamic>>? playlist;
+  final int episodeIndex;
+  final Map<String, dynamic> extra;
+
+  const ViewerOpenContext({
+    required this.uri,
+    this.title = '',
+    this.kind = ViewerKind.custom,
+    this.ext = '',
+    this.mimeType,
+    this.headers = const {},
+    this.coverUrl,
+    this.ruleTitle,
+    this.detailUrl,
+    this.sourceUrl,
+    this.playlist,
+    this.episodeIndex = 0,
+    this.extra = const {},
+  });
+
+  static String normalizeExt(String raw) =>
+      raw.trim().replaceFirst(RegExp(r'^\.+'), '').toLowerCase();
+
+  static String extractExtension(String pathOrUrl) {
+    final clean = pathOrUrl.split(RegExp(r'[?#;]')).first.trim();
+    final name = clean.split(RegExp(r'[/\\]')).last.toLowerCase();
+    final idx = name.lastIndexOf('.');
+    return idx >= 0 ? name.substring(idx + 1) : '';
+  }
+
+  Map<String, dynamic> toJson() => {
+        'uri': uri,
+        'title': title,
+        'kind': kind.name,
+        'ext': ext,
+        if (mimeType != null) 'mimeType': mimeType,
+        'headers': headers,
+        if (coverUrl != null) 'coverUrl': coverUrl,
+        if (ruleTitle != null) 'ruleTitle': ruleTitle,
+        if (detailUrl != null) 'detailUrl': detailUrl,
+        if (sourceUrl != null) 'sourceUrl': sourceUrl,
+        if (playlist != null) 'playlist': playlist,
+        'episodeIndex': episodeIndex,
+        'extra': extra,
+      };
+}
+
+class ContributedViewerDescriptor {
+  final String id;
+  final String providerId;
+  final String title;
+  final ViewerKind kind;
+  final ViewerCarrier carrier;
+  final String? entryPage;
+  final String? entryUrl;
+  final String? entryHtml;
+  final List<String> extensions;
+  final List<String> mimeTypes;
+  final int priority;
+  final Future<bool> Function(ViewerOpenContext ctx)? onDispatch;
+
+  const ContributedViewerDescriptor({
+    required this.id,
+    required this.providerId,
+    required this.title,
+    this.kind = ViewerKind.custom,
+    required this.carrier,
+    this.entryPage,
+    this.entryUrl,
+    this.entryHtml,
+    this.extensions = const [],
+    this.mimeTypes = const [],
+    this.priority = 0,
+    this.onDispatch,
+  });
+
+  bool get isBuiltin => providerId == 'builtin';
+}
+
+class ContributedSlotDescriptor {
+  final String id;
+  final String providerId;
+  final String slot;
+  final String label;
+  final String? icon;
+  final String? when;
+  final int order;
+  final Map<String, dynamic>? action;
+  final List<Map<String, dynamic>> actions;
+  final Map<String, dynamic>? component;
+
+  const ContributedSlotDescriptor({
+    required this.id,
+    required this.providerId,
+    required this.slot,
+    this.label = '',
+    this.icon,
+    this.when,
+    this.order = 100,
+    this.action,
+    this.actions = const [],
+    this.component,
+  });
+
+  String get uniqueKey => '$providerId::$id';
+}
+
+class ContributedProviderDescriptor {
+  final String id;
+  final String providerId;
+  final String role;
+  final String pipeline;
+  final String description;
+  final int priority;
+  final bool fromLegacyRole;
+  final Future<dynamic> Function(Map<String, dynamic> params)? customInvoker;
+
+  const ContributedProviderDescriptor({
+    required this.id,
+    required this.providerId,
+    required this.role,
+    required this.pipeline,
+    this.description = '',
+    this.priority = 0,
+    this.fromLegacyRole = false,
+    this.customInvoker,
+  });
+
+  String get uniqueKey => '$providerId::$id';
+}
+
+class ContributedThemeDescriptor {
+  final String id;
+  final String providerId;
+  final String name;
+  final String layer;
+  final String? target;
+  final Map<String, String> tokens;
+  final Map<String, dynamic> template;
+
+  const ContributedThemeDescriptor({
+    required this.id,
+    required this.providerId,
+    required this.name,
+    required this.layer,
+    this.target,
+    this.tokens = const {},
+    this.template = const {},
+  });
+
+  String get uniqueKey => '$providerId::$id';
+}
+
+class ContributedMcpToolDescriptor {
+  final String name;
+  final String providerId;
+  final String description;
+  final String pipeline;
+  final Map<String, dynamic> inputSchema;
+  final Future<dynamic> Function(Map<String, dynamic> args)? customInvoker;
+
+  const ContributedMcpToolDescriptor({
+    required this.name,
+    required this.providerId,
+    required this.description,
+    required this.pipeline,
+    this.inputSchema = const {'type': 'object', 'properties': {}},
+    this.customInvoker,
+  });
+}
+
+class ContributionBundle {
+  final String providerId;
+  final List<ContributedViewerDescriptor> viewers;
+  final List<ContributedSlotDescriptor> slots;
+  final List<ContributedProviderDescriptor> providers;
+  final List<ContributedThemeDescriptor> themes;
+  final List<ContributedMcpToolDescriptor> mcpTools;
+
+  const ContributionBundle({
+    required this.providerId,
+    this.viewers = const [],
+    this.slots = const [],
+    this.providers = const [],
+    this.themes = const [],
+    this.mcpTools = const [],
+  });
+
+  static const Map<String, List<String>> _roleDefaultPipelines = {
+    'searchable-source': ['search'],
+    'stream-resolver': ['resolveSharePlay', 'resolveShare', 'resolvePlay', 'resolveUrl'],
+    'danmaku-provider': ['fetchDanmaku', 'searchDanmaku'],
+    'lyrics-provider': ['fetchLyrics', 'searchLyrics'],
+    'subtitle-provider': ['fetchSubtitle', 'searchSubtitle'],
+    'metadata-provider': ['searchMetadata', 'scrapeMetadata'],
+  };
+
+  static ViewerKind parseViewerKind(String? raw) {
+    for (final k in ViewerKind.values) {
+      if (k.name == raw?.trim()) return k;
+    }
+    return ViewerKind.custom;
+  }
+
+  static ViewerCarrier parseCarrier(String? raw) {
+    if (raw == 'web-surface') return ViewerCarrier.webSurface;
+    if (raw == 'builtin') return ViewerCarrier.builtin;
+    return ViewerCarrier.dsl;
+  }
+
+  static ContributionBundle fromDeepApp(DeepAppPackage pkg) {
+    final c = pkg.contributes;
+    final viewers = (c['viewers'] is List ? c['viewers'] as List : const [])
+        .whereType<Map>()
+        .map((m) => ContributedViewerDescriptor(
+              id: '${pkg.id}:${m['id'] ?? 'viewer'}',
+              providerId: pkg.id,
+              title: '${m['title'] ?? pkg.name}',
+              kind: parseViewerKind(m['kind']?.toString()),
+              carrier: parseCarrier(m['carrier']?.toString()),
+              entryPage: m['entryPage']?.toString(),
+              entryUrl: m['entryUrl']?.toString(),
+              entryHtml: m['entryHtml']?.toString(),
+              extensions: (m['extensions'] is List ? m['extensions'] as List : const [])
+                  .map((e) => ViewerOpenContext.normalizeExt('$e'))
+                  .where((e) => e.isNotEmpty)
+                  .toList(),
+              mimeTypes: (m['mimeTypes'] is List ? m['mimeTypes'] as List : const []).map((e) => '$e'.toLowerCase()).toList(),
+              priority: int.tryParse('${m['priority'] ?? 0}') ?? 0,
+            ))
+        .toList();
+
+    final slots = (c['slots'] is List ? c['slots'] as List : const [])
+        .whereType<Map>()
+        .map((m) => ContributedSlotDescriptor(
+              id: '${m['id'] ?? 'slot'}',
+              providerId: pkg.id,
+              slot: '${m['slot'] ?? ''}',
+              label: '${m['label'] ?? ''}',
+              icon: m['icon']?.toString(),
+              when: m['when']?.toString(),
+              order: int.tryParse('${m['order'] ?? 100}') ?? 100,
+              action: m['action'] is Map ? Map<String, dynamic>.from(m['action'] as Map) : null,
+              actions: (m['actions'] is List ? m['actions'] as List : const [])
+                  .whereType<Map>()
+                  .map((e) => Map<String, dynamic>.from(e))
+                  .toList(),
+              component: m['component'] is Map ? Map<String, dynamic>.from(m['component'] as Map) : null,
+            ))
+        .where((s) => s.slot.isNotEmpty)
+        .toList();
+
+    final providers = <ContributedProviderDescriptor>[];
+    final seenProviders = <String>{};
+    for (final raw in (c['providers'] is List ? c['providers'] as List : const []).whereType<Map>()) {
+      final role = '${raw['role'] ?? ''}'.trim();
+      final pipe = '${raw['pipeline'] ?? ''}'.trim();
+      if (role.isEmpty || pipe.isEmpty) continue;
+      seenProviders.add('$role::$pipe');
+      providers.add(ContributedProviderDescriptor(
+        id: '${raw['id'] ?? '$role:$pipe'}',
+        providerId: pkg.id,
+        role: role,
+        pipeline: pipe,
+        description: '${raw['description'] ?? ''}',
+        priority: int.tryParse('${raw['priority'] ?? 0}') ?? 0,
+      ));
+    }
+
+    final exportedPipes = pkg.exports['pipelines'] is Map ? (pkg.exports['pipelines'] as Map) : const {};
+    for (final role in pkg.roles) {
+      final candidates = _roleDefaultPipelines[role] ?? const <String>[];
+      var picked = '';
+      for (final cand in candidates) {
+        if (pkg.pipelines.containsKey(cand) || exportedPipes.containsKey(cand)) {
+          picked = cand;
+          break;
+        }
+      }
+      if (picked.isEmpty && exportedPipes.length == 1) {
+        picked = '${exportedPipes.keys.first}';
+      }
+      if (picked.isNotEmpty && seenProviders.add('$role::$picked')) {
+        providers.add(ContributedProviderDescriptor(
+          id: '$role:$picked',
+          providerId: pkg.id,
+          role: role,
+          pipeline: picked,
+          fromLegacyRole: true,
+        ));
+      }
+    }
+
+    final themes = (c['themes'] is List ? c['themes'] as List : const [])
+        .whereType<Map>()
+        .map((m) => ContributedThemeDescriptor(
+              id: '${m['id'] ?? 'theme'}',
+              providerId: pkg.id,
+              name: '${m['name'] ?? m['id'] ?? pkg.name}',
+              layer: '${m['layer'] ?? 'skin-tokens'}',
+              target: m['target']?.toString(),
+              tokens: m['tokens'] is Map
+                  ? (m['tokens'] as Map).map((k, v) => MapEntry('$k', '$v'))
+                  : const {},
+              template: m['template'] is Map ? Map<String, dynamic>.from(m['template'] as Map) : const {},
+            ))
+        .toList();
+
+    final mcpTools = (c['mcpTools'] is List ? c['mcpTools'] as List : const [])
+        .whereType<Map>()
+        .map((m) => ContributedMcpToolDescriptor(
+              name: '${m['name'] ?? ''}'.trim(),
+              providerId: pkg.id,
+              description: '${m['description'] ?? ''}',
+              pipeline: '${m['pipeline'] ?? ''}'.trim(),
+              inputSchema: m['inputSchema'] is Map
+                  ? Map<String, dynamic>.from(m['inputSchema'] as Map)
+                  : const {'type': 'object', 'properties': {}},
+            ))
+        .where((t) => t.name.isNotEmpty && t.pipeline.isNotEmpty)
+        .toList();
+
+    return ContributionBundle(
+      providerId: pkg.id,
+      viewers: viewers,
+      slots: slots,
+      providers: providers,
+      themes: themes,
+      mcpTools: mcpTools,
+    );
+  }
+}

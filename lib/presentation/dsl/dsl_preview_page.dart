@@ -235,9 +235,9 @@ class _DslEmbeddedPortalViewState extends State<DslEmbeddedPortalView> {
     }
   }
 
-  void _openSubPage(String targetPage, Map<String, dynamic> params) {
+  Future<void> _openSubPage(String targetPage, Map<String, dynamic> params) async {
     if (!_pkg.mobilePages.containsKey(targetPage) || !mounted) return;
-    Navigator.of(context).push(
+    await Navigator.of(context).push(
       MaterialPageRoute(
         builder: (_) => DeepAppHostPage(
           pkg: _pkg,
@@ -247,6 +247,27 @@ class _DslEmbeddedPortalViewState extends State<DslEmbeddedPortalView> {
         ),
       ),
     );
+    if (!mounted) return;
+    await _refreshLocalCollectionsQuietly();
+  }
+
+  Future<void> _refreshLocalCollectionsQuietly() async {
+    final patch = <String, dynamic>{};
+    for (final entry in const {'loadFavorites': 'favorites', 'loadHistory': 'history', 'loadTracking': 'tracking'}.entries) {
+      if (!_pkg.pipelines.containsKey(entry.key)) continue;
+      try {
+        final out = await _pipelineExecutor.execute(
+          _pkg,
+          entry.key,
+          {'state': _state, 'route': const {}, 'form': _form},
+          bypassCache: true,
+        );
+        patch[entry.value] = out.data;
+      } catch (_) {}
+    }
+    if (mounted && patch.isNotEmpty) {
+      setState(() => _state = {..._state, ...patch});
+    }
   }
 
   Future<void> _openExternalApp(String appId, String targetPage, Map<String, dynamic> params) async {

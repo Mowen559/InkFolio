@@ -1,0 +1,195 @@
+import 'dart:convert';
+import '../../domain/models/rule.dart';
+import 'contribution_models.dart';
+import 'contribution_registry.dart';
+
+typedef HikerRuleProviderExecutor = Future<dynamic> Function(
+  HikerRule rule,
+  String role,
+  Map<String, dynamic> params,
+);
+
+typedef HikerMcpToolExecutor = Future<dynamic> Function(
+  HikerRule rule,
+  Map<String, dynamic> args,
+);
+
+/// 存量海阔视界规则双向适配器 (HikerAdapter)
+///
+/// 1. 上行反哺：将启用中的海阔规则按显式元清单或确定性特征投影为标准 ContributionBundle；
+/// 2. 下行接管：统一把海阔媒体/文档打开请求转为 ViewerOpenContext 经 ViewerRegistry 分发。
+class HikerAdapter {
+  HikerAdapter._();
+
+  static String providerIdForRule(String ruleId) => 'hiker:$ruleId';
+
+  /// 从一条存量 HikerRule 生成标准 ContributionBundle
+  static ContributionBundle projectRule(
+    HikerRule rule, {
+    HikerRuleProviderExecutor? providerExecutor,
+    HikerMcpToolExecutor? mcpExecutor,
+  }) {
+    final pid = providerIdForRule(rule.id);
+    final lowerTitle = rule.title.toLowerCase();
+    final lowerGroup = (rule.group ?? '').toLowerCase();
+    final providers = <ContributedProviderDescriptor>[];
+    final mcpTools = <ContributedMcpToolDescriptor>[];
+    final viewers = <ContributedViewerDescriptor>[];
+
+    final hasSearch = (rule.searchUrl?.trim().isNotEmpty ?? false) || (rule.searchFind?.trim().isNotEmpty ?? false);
+    if (hasSearch) {
+      providers.add(ContributedProviderDescriptor(
+        id: 'search',
+        providerId: pid,
+        role: 'searchable-source',
+        pipeline: 'hiker:search',
+        description: '海阔规则搜索源: ${rule.title}',
+        customInvoker: providerExecutor != null ? (p) => providerExecutor(rule, 'searchable-source', p) : null,
+      ));
+    }
+
+    if (lowerTitle.contains('dm盒子') || lowerTitle.contains('弹幕') || lowerTitle.contains('danmaku')) {
+      providers.add(ContributedProviderDescriptor(
+        id: 'danmaku',
+        providerId: pid,
+        role: 'danmaku-provider',
+        pipeline: 'hiker:danmaku',
+        description: '海阔弹幕插件: ${rule.title}',
+        customInvoker: providerExecutor != null ? (p) => providerExecutor(rule, 'danmaku-provider', p) : null,
+      ));
+    }
+
+    if (lowerTitle.contains('歌词适配') || lowerTitle.contains('歌词') || lowerTitle.contains('lrc')) {
+      providers.add(ContributedProviderDescriptor(
+        id: 'lyrics',
+        providerId: pid,
+        role: 'lyrics-provider',
+        pipeline: 'hiker:lyrics',
+        description: '海阔歌词插件: ${rule.title}',
+        customInvoker: providerExecutor != null ? (p) => providerExecutor(rule, 'lyrics-provider', p) : null,
+      ));
+    }
+
+    if (rule.type == 'rule_interface' || lowerGroup.contains('解析') || lowerTitle.contains('解析')) {
+      providers.add(ContributedProviderDescriptor(
+        id: 'resolver',
+        providerId: pid,
+        role: 'stream-resolver',
+        pipeline: 'hiker:resolve',
+        description: '海阔解析规则: ${rule.title}',
+        customInvoker: providerExecutor != null ? (p) => providerExecutor(rule, 'stream-resolver', p) : null,
+      ));
+    }
+
+    // 尝试解析规则 sourceJson 内可选的轻量 contributes 声明（如自定义 mcpTools/viewers）
+    final extraManifest = _tryExtractManifest(rule.sourceJson);
+    if (extraManifest != null) {
+      if (extraManifest['mcpTools'] is List) {
+        for (final rawTool in (extraManifest['mcpTools'] as List).whereType<Map>()) {
+          final toolName = '${rawTool['name'] ?? ''}'.trim();
+          if (toolName.isEmpty) continue;
+          mcpTools.add(ContributedMcpToolDescriptor(
+            name: toolName,
+            providerId: pid,
+            description: '${rawTool['description'] ?? '海阔规则工具: ${rule.title}'}',
+            pipeline: 'hiker:mcp',
+            inputSchema: rawTool['inputSchema'] is Map
+                ? Map<String, dynamic>.from(rawTool['inputSchema'] as Map)
+                : const {'type': 'object', 'properties': {}},
+            customInvoker: mcpExecutor != null ? (args) => mcpExecutor(rule, args) : null,
+          ));
+        }
+      }
+      if (extraManifest['viewers'] is List) {
+        for (final rawViewer in (extraManifest['viewers'] as List).whereType<Map>()) {
+          final vid = '${rawViewer['id'] ?? ''}'.trim();
+          if (vid.isEmpty) continue;
+          viewers.add(ContributedViewerDescriptor(
+            id: '$pid:$vid',
+            providerId: pid,
+            title: '${rawViewer['title'] ?? rule.title}',
+            kind: ContributionBundle.parseViewerKind(rawViewer['kind']?.toString()),
+            carrier: ContributionBundle.parseCarrier(rawViewer['carrier']?.toString()),
+            entryUrl: rawViewer['entryUrl']?.toString(),
+            entryHtml: rawViewer['entryHtml']?.toString(),
+            extensions: (rawViewer['extensions'] is List ? rawViewer['extensions'] as List : const [])
+                .map((e) => ViewerOpenContext.normalizeExt('$e'))
+                .where((e) => e.isNotEmpty)
+                .toList(),
+          ));
+        }
+      }
+    }
+
+    // 所有海阔规则默认投影一个标准化规则求值 MCP 工具（支持无侵入调用）
+    if (mcpTools.isEmpty && (rule.findRule?.trim().isNotEmpty == true || hasSearch)) {
+      final safeSuffix = rule.id.replaceAll(RegExp(r'[^a-zA-Z0-9_.-]'), '_');
+      mcpTools.add(ContributedMcpToolDescriptor(
+        name: 'hiker_rule_$safeSuffix',
+        providerId: pid,
+        description: '调用海阔规则「${rule.title}」执行发现/搜索/解析',
+        pipeline: 'hiker:eval',
+        inputSchema: const {
+          'type': 'object',
+          'properties': {
+            'targetUrl': {'type': 'string', 'description': '目标 URL 或参数'},
+            'keyword': {'type': 'string', 'description': '可选搜索关键词'},
+            'evalType': {'type': 'string', 'enum': ['find', 'search', 'detail', 'sniff']},
+          },
+        },
+        customInvoker: mcpExecutor != null ? (args) => mcpExecutor(rule, args) : null,
+      ));
+    }
+
+    return ContributionBundle(
+      providerId: pid,
+      viewers: viewers,
+      providers: providers,
+      mcpTools: mcpTools,
+    );
+  }
+
+  static void syncRules(
+    ContributionRegistry registry,
+    List<HikerRule> rules, {
+    HikerRuleProviderExecutor? providerExecutor,
+    HikerMcpToolExecutor? mcpExecutor,
+  }) {
+    final incoming = <String>{};
+    for (final r in rules) {
+      if (r.isDeepApp) continue;
+      final bundle = projectRule(r, providerExecutor: providerExecutor, mcpExecutor: mcpExecutor);
+      incoming.add(bundle.providerId);
+      registry.registerBundle(bundle);
+    }
+    final stale = registry.registeredPackageIds
+        .where((id) => id.startsWith('hiker:') && !incoming.contains(id))
+        .toList();
+    for (final id in stale) {
+      registry.unregisterPackage(id);
+    }
+  }
+
+  /// 下行路由判断：仅当用户选中了第三方贡献查看器（非 builtin）时，才优先交给 ViewerRegistry 接管
+  static ContributedViewerDescriptor? resolveExternalOverride(
+    ContributionRegistry registry,
+    ViewerOpenContext ctx,
+  ) {
+    final resolved = registry.viewers.resolve(ctx);
+    if (resolved != null && !resolved.isBuiltin) {
+      return resolved;
+    }
+    return null;
+  }
+
+  static Map<String, dynamic>? _tryExtractManifest(String? sourceJson) {
+    if (sourceJson == null || sourceJson.trim().isEmpty) return null;
+    try {
+      final decoded = jsonDecode(sourceJson);
+      if (decoded is Map && decoded['mohaiContributes'] is Map) {
+        return Map<String, dynamic>.from(decoded['mohaiContributes'] as Map);
+      }
+    } catch (_) {}
+    return null;
+  }
+}

@@ -9,6 +9,7 @@ import '../../domain/models/rule_item.dart';
 import '../../domain/models/rule_item_filter.dart';
 import '../../domain/models/col_type.dart';
 import '../../core/config/app_settings.dart';
+import '../../core/database/app_database.dart';
 import '../../core/engine/js_engine.dart';
 import '../../core/engine/hiker_isolate_runner.dart';
 import '../../core/engine/hiker_ui_actions.dart';
@@ -88,23 +89,33 @@ class _SubpagePageState extends State<SubpagePage> {
     super.dispose();
   }
 
+  Future<HikerRule> _resolveEffectiveRule() async {
+    final norm = _activeUrl.replaceAll('？？', '?').replaceAll('＆＆', '&');
+    final m = RegExp(r'[?&]rule=([^&#]+)').firstMatch(norm);
+    if (m != null) {
+      final rawTitle = m.group(1) ?? '';
+      final targetTitle = (() { try { return Uri.decodeComponent(rawTitle).trim(); } catch (_) { return rawTitle.trim(); } })();
+      if (targetTitle.isNotEmpty && targetTitle != widget.rule.title) {
+        final found = await AppDatabase.instance.getRuleByTitle(targetTitle);
+        if (found != null) return found;
+      }
+    }
+    return widget.rule;
+  }
+
   /// 提取并执行子页面脚本
   Future<void> _initSubpage() async {
     final flags = HikerPageFlags.parse(_activeUrl);
     if (flags.preferLandscape) {
-      SystemChrome.setPreferredOrientations([
-        DeviceOrientation.landscapeLeft,
-        DeviceOrientation.landscapeRight,
-      ]);
+      SystemChrome.setPreferredOrientations([DeviceOrientation.landscapeLeft, DeviceOrientation.landscapeRight]);
     }
-    setState(() {
-      _isLoading = true;
-      _errorMessage = null;
-    });
+    setState(() { _isLoading = true; _errorMessage = null; });
 
+    final effectiveRule = await _resolveEffectiveRule();
+    if (!mounted) return;
     final savedParams = _jsEngine?.pageParams;
     _jsEngine?.recycleOrDispose();
-    final engine = HikerIsolateRunner.acquire(rule: widget.rule);
+    final engine = HikerIsolateRunner.acquire(rule: effectiveRule);
     _jsEngine = engine;
 
     // 挂载动态 UI 动作与页面刷新回调
@@ -144,10 +155,10 @@ class _SubpagePageState extends State<SubpagePage> {
       }
     };
 
-    await _executeSubpageRule(engine, savedParams, hasReceivedUiActionChecker: () => hasReceivedUiAction);
+    await _executeSubpageRule(engine, effectiveRule, savedParams, hasReceivedUiActionChecker: () => hasReceivedUiAction);
   }
 
-  Future<void> _executeSubpageRule(HikerIsolateRunner engine, Map<String, dynamic>? savedParams, {bool Function()? hasReceivedUiActionChecker}) async {
+  Future<void> _executeSubpageRule(HikerIsolateRunner engine, HikerRule effectiveRule, Map<String, dynamic>? savedParams, {bool Function()? hasReceivedUiActionChecker}) async {
     try {
       final currentUrl = _activeUrl;
       final pageParams = HikerActionDispatcher.extractPageParams(
@@ -192,9 +203,9 @@ class _SubpagePageState extends State<SubpagePage> {
       }
 
       // 如果依然为空，尝试匹配模糊路径
-      if (code.isEmpty && widget.rule.pages != null) {
+      if (code.isEmpty && effectiveRule.pages != null) {
         try {
-          final pagesList = jsonDecode(widget.rule.pages!);
+          final pagesList = jsonDecode(effectiveRule.pages!);
           if (pagesList is List) {
             for (final p in pagesList) {
               if (p is Map &&
@@ -226,19 +237,12 @@ class _SubpagePageState extends State<SubpagePage> {
       if (mounted) {
         setState(() {
           final hasAct = hasReceivedUiActionChecker?.call() ?? false;
-          if (!hasAct || _items.isEmpty) {
-            _items = resultItems;
-          }
+          if (!hasAct || _items.isEmpty) _items = resultItems;
           _isLoading = false;
         });
       }
     } catch (e) {
-      if (mounted && _jsEngine == engine) {
-        setState(() {
-          _errorMessage = e.toString();
-          _isLoading = false;
-        });
-      }
+      if (mounted && _jsEngine == engine) setState(() { _errorMessage = e.toString(); _isLoading = false; });
     }
   }
 

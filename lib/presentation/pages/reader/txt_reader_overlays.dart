@@ -4,6 +4,7 @@ import '../../../core/reader/txt_content_processor.dart';
 import '../../../core/reader/txt_tts_controller.dart';
 import '../../../domain/models/reader_theme.dart';
 import '../../components/tv_focusable_card.dart';
+import '../../kernel/kernel_slot_bar.dart';
 import 'reader_tv_helper.dart';
 
 /// TXT 阅读器顶部控制栏
@@ -77,6 +78,7 @@ class TxtReaderTopBar extends StatelessWidget {
               size: 22,
               onTap: onToggleTts,
             ),
+          KernelSlotBar(slotName: 'reader.toolbar', evalContext: const {'mediaType': 'novel'}, foregroundColor: theme.textColor),
           ReaderTvIconButton(
             tooltip: isPageFlipMode ? '切换为卷轴滚动' : '切换为左右翻页',
             icon: isPageFlipMode ? Icons.view_day_outlined : Icons.menu_book_outlined,

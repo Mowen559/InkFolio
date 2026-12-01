@@ -1,8 +1,11 @@
 import 'dart:convert';
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:deepcloud_mobile/core/engine/js_engine.dart';
 import 'package:deepcloud_mobile/domain/models/col_type.dart';
 import 'package:deepcloud_mobile/domain/models/rule.dart';
+import 'package:deepcloud_mobile/domain/models/rule_item.dart';
+import 'package:deepcloud_mobile/presentation/components/col_type_resolver.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -271,6 +274,145 @@ void main() {
       expect(res.isNotEmpty, isTrue);
       expect(res.first.title, equals('PASS_GATE_AND_PARSE'));
       engine.dispose();
+    });
+
+    test('7. 合集沙箱动态切换 MY_RULE.pages 时 fetch 与 \$.require 优先命中当前子站且按规则标题隔离缓存', () async {
+      final outerRule = HikerRule(
+        id: 'synth_coll_test',
+        title: '合成测试合集',
+        author: '测试作者',
+        url: 'hiker://empty',
+        version: '1',
+        pagesJson: jsonEncode([
+          {
+            'name': '函数',
+            'path': 'hs',
+            'rule': '$.exports = { tag: function() { return "OUTER_HS"; } }; "OUTER_FETCH";',
+          }
+        ]),
+      );
+      final engine = HikerJsEngine(rule: outerRule);
+      await engine.initSandbox(currentUrl: 'hiker://empty', page: 1);
+
+      final dynamicSwitchJs = '''
+        (function() {
+          var subA = {
+            title: '合成子站A',
+            pages: [{
+              name: '子站函数A',
+              path: 'hs',
+              rule: '$.exports = { tag: function() { return "SUB_A_HS"; } }; "SUB_A_FETCH";'
+            }]
+          };
+          var subB = {
+            title: '合成子站B',
+            pages: [{
+              name: '子站函数B',
+              path: 'hs',
+              rule: '$.exports = { tag: function() { return "SUB_B_HS"; } }; "SUB_B_FETCH";'
+            }]
+          };
+
+          MY_RULE = subA;
+          var fetchA = String(fetch('hiker://page/hs') || '');
+          var modA = \$.require('hiker://page/hs').tag();
+          var explicitOuter = String(fetch('hiker://page/hs?rule=合成测试合集') || '');
+
+          MY_RULE = subB;
+          var fetchB = String(fetch('hiker://page/hs') || '');
+          var modB = \$.require('hiker://page/hs').tag();
+
+          return [fetchA.indexOf('SUB_A_FETCH') !== -1, modA, explicitOuter.indexOf('OUTER_FETCH') !== -1, fetchB.indexOf('SUB_B_FETCH') !== -1, modB].join('|');
+        })()
+      ''';
+      final res = await engine.executeCode('js:$dynamicSwitchJs');
+      expect(res.isNotEmpty, isTrue);
+      expect(res.first.title, equals('true|SUB_A_HS|true|true|SUB_B_HS'));
+      engine.dispose();
+    });
+
+    test('8. x5ui.show 升级 banner_carousel 时保留 cfg.mark 锚点后缀', () async {
+      final rule = HikerRule(
+        id: 'synth_x5ui_test',
+        title: '合成测试影视',
+        author: '测试作者',
+        url: 'hiker://empty',
+        version: '1',
+        pagesJson: jsonEncode([
+          {
+            'name': 'x5ui',
+            'path': 'x5ui',
+            'rule': '$.exports = { sdata: {}, show: function() {} };',
+          }
+        ]),
+      );
+      final engine = HikerJsEngine(rule: rule);
+      await engine.initSandbox(currentUrl: 'hiker://empty', page: 1);
+
+      final carouselJs = '''
+        (function() {
+          var x5ui = \$.require('hiker://page/x5ui');
+          var arr = [];
+          x5ui.show(arr, [
+            { title: '轮播A', img: 'https://example.com/a.jpg', url: 'https://example.com/v/1', desc: '更新中' }
+          ], {
+            url: 'hiker://page/erji?rule=合成子站&url={url}',
+            mark: '#immersiveTheme#'
+          });
+          return arr;
+        })()
+      ''';
+      final res = await engine.executeCode('js:$carouselJs');
+      expect(res.isNotEmpty, isTrue);
+      final banner = res.firstWhere((it) => it.colType == ArticleColType.bannerCarousel);
+      expect(banner.url, equals('hiker://page/erji?rule=合成子站&url=https://example.com/v/1#immersiveTheme#'));
+      final slides = banner.extra['slides'] as List;
+      expect(slides.length, equals(1));
+      expect((slides.first as Map)['url'], equals('hiker://page/erji?rule=合成子站&url=https://example.com/v/1#immersiveTheme#'));
+      engine.dispose();
+    });
+
+    testWidgets('9. SlideX x5_webview_single 升级渲染轮播时点击应触发 onItemTap 导航回调', (tester) async {
+      RuleItem? tappedItem;
+      final webviewBanner = RuleItem(
+        title: '推荐轮播',
+        colType: ArticleColType.x5WebviewSingle,
+        url: 'hiker://files/rules/zetalpha/SlideX.html',
+        desc: '190&&list',
+        extra: {
+          'cls': 'elelist',
+          'id': 'x5_db_poster',
+          'slides': [
+            {
+              'title': '合成轮播条目',
+              'desc': '全12集',
+              'img': '',
+              'url': 'hiker://page/erji?id=101#immersiveTheme#',
+            },
+          ],
+        },
+      );
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Builder(
+              builder: (context) => ColTypeResolver.buildItemWidget(
+                context: context,
+                item: webviewBanner,
+                onTap: () => tappedItem = webviewBanner,
+                onItemTapWithParam: (it) => tappedItem = it,
+              ),
+            ),
+          ),
+        ),
+      );
+
+      await tester.tap(find.text('立即播放'));
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(tappedItem, isNotNull);
+      expect(tappedItem!.title, equals('合成轮播条目'));
+      expect(tappedItem!.url, equals('hiker://page/erji?id=101#immersiveTheme#'));
     });
   });
 }

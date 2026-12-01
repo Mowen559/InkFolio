@@ -1,0 +1,204 @@
+import 'dart:io';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:sqflite_common_ffi/sqflite_ffi.dart';
+import 'package:deepcloud_mobile/core/database/app_database.dart';
+import 'package:deepcloud_mobile/core/engine/bridge/engine_filesystem_bridge.dart';
+import 'package:deepcloud_mobile/core/engine/hiker_isolate_runner.dart';
+import 'package:deepcloud_mobile/core/engine/isolate/isolate_warm_pool.dart';
+import 'package:deepcloud_mobile/core/engine/sandbox/hiker_storage_bridge.dart';
+import 'package:deepcloud_mobile/domain/models/rule.dart';
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  setUpAll(() {
+    sqfliteFfiInit();
+    databaseFactory = databaseFactoryFfi;
+  });
+
+  group('温热 Isolate 复用池变量差量同步、代际围栏与配置覆盖回归测试', () {
+    late Directory tempRoot;
+    String? prevPersistentRoot;
+
+    setUp(() async {
+      tempRoot = Directory.systemTemp.createTempSync('dc_warm_sync_');
+      prevPersistentRoot = EngineFileSystemBridge.persistentRootDirectory;
+      EngineFileSystemBridge.setPersistentRootDirectory(
+        '${tempRoot.path}${Platform.pathSeparator}sandbox',
+      );
+      HikerStorageBridge.clearMemoryCache();
+      HikerIsolateWarmPool.instance.clear();
+      await AppDatabase.instance.clearVarsByPrefix('MultiSourceApp@');
+      await AppDatabase.instance.clearVar('active_source_cache');
+      await AppDatabase.instance.clearVar('revert_key');
+      await AppDatabase.instance.clearVar('__rule_config__:MultiSourceApp');
+    });
+
+    tearDown(() {
+      HikerIsolateWarmPool.instance.clear();
+      HikerStorageBridge.clearMemoryCache();
+      EngineFileSystemBridge.setPersistentRootDirectory(prevPersistentRoot);
+      if (tempRoot.existsSync()) {
+        try {
+          tempRoot.deleteSync(recursive: true);
+        } catch (_) {}
+      }
+    });
+
+    HikerRule buildMultiSourceRule() => HikerRule(
+          id: 'warm_sync_multi_source_rule',
+          title: 'MultiSourceApp',
+          url: 'hiker://empty',
+          findRule: r'''js:
+            var cached = storage0.getMyVar('active_source_cache') || {};
+            if (!cached.name) {
+              var diskRaw = readFile('hiker://files/rules/test/active_source.json');
+              var active = diskRaw ? JSON.parse(diskRaw) : { name: 'SourceA' };
+              cached = active;
+              storage0.putMyVar('active_source_cache', cached);
+            }
+            setResult([{ title: cached.name, url: 'hiker://empty' }]);
+          ''',
+        );
+
+    test('跨 Worker 连续三次切源（A写缓存 -> B清缓存并改磁盘 -> A温热复用）不再命中陈旧缓存', () async {
+      final rule = buildMultiSourceRule();
+      final sandboxDir = EngineFileSystemBridge.persistentRootDirectory!;
+
+      Future<void> switchViaConcurrentWorker(HikerIsolateRunner heldHomeRunner, String nextName) async {
+        final actionRunner = HikerIsolateRunner.acquire(
+          rule: rule,
+          ruleFilesDirectory: sandboxDir,
+        );
+        try {
+          await actionRunner.initSandbox(currentUrl: 'hiker://empty', page: 1);
+          await actionRunner.executeCode('''js:
+            var keys = listMyVarKeys();
+            for (var i = 0; i < keys.length; i++) {
+              clearMyVar(keys[i]);
+            }
+            writeFile('hiker://files/rules/test/active_source.json', JSON.stringify({ name: '$nextName' }));
+            setResult([]);
+          ''', fromAction: true);
+          await HikerIsolateRunner.drainStorageWrites();
+        } finally {
+          actionRunner.recycleOrDispose();
+        }
+        // 保持与 HomePage._executeCurrentRule 一致的回收顺序：先回收首页旧引擎，再 LIFO 复用同一 Worker
+        heldHomeRunner.recycleOrDispose();
+      }
+
+      // 初始冷启渲染 SourceA（Worker A 自己写入 storage0.putMyVar）
+      var homeRunner = HikerIsolateRunner.acquire(rule: rule, ruleFilesDirectory: sandboxDir);
+      await homeRunner.initSandbox(currentUrl: 'hiker://empty', page: 1);
+      var items = await homeRunner.executeHome();
+      await HikerIsolateRunner.drainStorageWrites();
+      expect(items.single.title, equals('SourceA'));
+
+      // 连续切换 SourceB -> SourceC -> SourceD（均复用 Worker A，不调用 invalidateRulePool）
+      for (final nextSource in ['SourceB', 'SourceC', 'SourceD']) {
+        await switchViaConcurrentWorker(homeRunner, nextSource);
+        homeRunner = HikerIsolateRunner.acquire(rule: rule, ruleFilesDirectory: sandboxDir);
+        await homeRunner.initSandbox(currentUrl: 'hiker://empty', page: 1);
+        items = await homeRunner.executeHome();
+        await HikerIsolateRunner.drainStorageWrites();
+        expect(items.single.title, equals(nextSource));
+      }
+      homeRunner.dispose();
+    });
+
+    test('Worker A 改写变量 V1->V2 后被 Worker B 还原为 V1，Worker A 温热复用必须读到 V1', () async {
+      final rule = HikerRule(
+        id: 'warm_sync_revert_rule',
+        title: 'MultiSourceApp',
+        url: 'hiker://empty',
+        findRule: 'js:setResult([{ title: getMyVar("revert_key", ""), url: "hiker://empty" }]);',
+      );
+      final sandboxDir = EngineFileSystemBridge.persistentRootDirectory!;
+      await HikerIsolateRunner.enqueueVarWrite('MultiSourceApp@revert_key', 'V1', rule.title);
+      await HikerIsolateRunner.drainStorageWrites();
+
+      final workerA = HikerIsolateRunner.acquire(rule: rule, ruleFilesDirectory: sandboxDir);
+      await workerA.initSandbox(currentUrl: 'hiker://empty', page: 1);
+      await workerA.executeCode('js:putMyVar("revert_key", "V2"); setResult([]);');
+      await HikerIsolateRunner.drainStorageWrites();
+
+      // Worker B 在 Worker A 仍被持有期间将变量还原回 V1
+      final workerB = HikerIsolateRunner.acquire(rule: rule, ruleFilesDirectory: sandboxDir);
+      await workerB.initSandbox(currentUrl: 'hiker://empty', page: 1);
+      await workerB.executeCode('js:putMyVar("revert_key", "V1"); setResult([]);');
+      await HikerIsolateRunner.drainStorageWrites();
+      workerB.recycleOrDispose();
+
+      // 回收 Worker A 并立刻 LIFO 复用 Worker A
+      workerA.recycleOrDispose();
+      final reusedA = HikerIsolateRunner.acquire(rule: rule, ruleFilesDirectory: sandboxDir);
+      try {
+        await reusedA.initSandbox(currentUrl: 'hiker://empty', page: 1);
+        final res = await reusedA.executeHome();
+        expect(res.single.title, equals('V1'));
+      } finally {
+        reusedA.dispose();
+      }
+    });
+
+    test('invalidateRulePool 代际围栏可阻止失效前在途 Worker 被误回收进池', () async {
+      final rule = HikerRule(
+        id: 'warm_sync_gen_rule',
+        title: 'MultiSourceApp',
+        url: 'hiker://empty',
+        findRule: 'js:setResult([{ title: String(global.__heapMarker || "CLEAN"), url: "hiker://empty" }]);',
+      );
+      final sandboxDir = EngineFileSystemBridge.persistentRootDirectory!;
+
+      final inFlight = HikerIsolateRunner.acquire(rule: rule, ruleFilesDirectory: sandboxDir);
+      await inFlight.initSandbox(currentUrl: 'hiker://empty', page: 1);
+      await inFlight.executeCode('js:global.__heapMarker = "STALE_GM"; setResult([]);');
+
+      // 在 Worker 仍被页面持有期间触发规则池失效（模拟切源回调）
+      HikerIsolateRunner.invalidateRulePool(rule.title);
+
+      // 在途 Worker 回收时应因代际过期被直接销毁，而非进入空闲队列
+      inFlight.recycleOrDispose();
+      expect(HikerIsolateWarmPool.instance.debugIdleCount, equals(0));
+
+      final fresh = HikerIsolateRunner.acquire(rule: rule, ruleFilesDirectory: sandboxDir);
+      try {
+        await fresh.initSandbox(currentUrl: 'hiker://empty', page: 1);
+        final res = await fresh.executeHome();
+        expect(res.single.title, equals('CLEAN'));
+      } finally {
+        fresh.dispose();
+      }
+    });
+
+    test('温热复用时最新持久化 config 覆盖旧 global.config 键值', () async {
+      final rule = HikerRule(
+        id: 'warm_sync_cfg_rule',
+        title: 'MultiSourceApp',
+        url: 'hiker://empty',
+        findRule: 'js:setResult([{ title: String((config && config.endpoint) || ""), url: "hiker://empty" }]);',
+      );
+      final sandboxDir = EngineFileSystemBridge.persistentRootDirectory!;
+
+      final first = HikerIsolateRunner.acquire(rule: rule, ruleFilesDirectory: sandboxDir);
+      await first.initSandbox(currentUrl: 'hiker://empty', page: 1);
+      await first.executeCode('js:initConfig({ endpoint: "v1" }); setResult([]);');
+      await HikerIsolateRunner.drainStorageWrites();
+      first.recycleOrDispose();
+      expect(HikerIsolateWarmPool.instance.debugIdleCount, equals(1));
+
+      // 宿主持久化配置更新为 v2
+      await AppDatabase.instance.saveRuleConfig(rule.title, {'endpoint': 'v2'});
+
+      final warm = HikerIsolateRunner.acquire(rule: rule, ruleFilesDirectory: sandboxDir);
+      try {
+        await warm.initSandbox(currentUrl: 'hiker://empty', page: 1);
+        final res = await warm.executeHome();
+        expect(res.single.title, equals('v2'));
+      } finally {
+        warm.dispose();
+      }
+    });
+  });
+}

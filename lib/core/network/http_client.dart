@@ -102,6 +102,9 @@ class AppHttpClient {
   /// 解析海阔视界增强 URL: url;method;charset;{Header1@Val1&&Header2@Val2}
   static ({String url, String method, Map<String, String> headers}) parseHikerUrl(String rawUrl) {
     var u = rawUrl.trim();
+    if (u.toLowerCase().startsWith('data:')) {
+      return (url: u, method: 'GET', headers: <String, String>{});
+    }
     if (u.contains('#')) {
       u = u.split('#')[0].trim();
     }

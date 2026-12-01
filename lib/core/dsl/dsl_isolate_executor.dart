@@ -128,7 +128,17 @@ class DslIsolateExecutor {
     final cacheKey = '${pkg.id}::$pipelineName::${jsonEncode(evaluatedSteps)}';
     final nowMs = DateTime.now().millisecondsSinceEpoch;
     final skipLocalStateCache = bypassCache ||
-        steps.any((s) => s['toolkit'] == 'netdiskAccounts' || s['app'] == 'toolkit-netdisk-accounts');
+        steps.any((s) {
+          final target = s['target']?.toString() ?? '';
+          final toolkit = s['toolkit']?.toString() ?? '';
+          return target == 'favorites' ||
+              target == 'history' ||
+              target == 'tracking' ||
+              target == 'appPrefs' ||
+              toolkit == 'tracker' ||
+              toolkit == 'netdiskAccounts' ||
+              s['app'] == 'toolkit-netdisk-accounts';
+        });
 
     if (!skipLocalStateCache) {
       final hit = _sharedCache[cacheKey];
@@ -213,6 +223,7 @@ class DslIsolateExecutor {
             step,
             stepCtx,
             appId: pkg.id,
+            appName: pkg.name,
             dio: _dio,
             cancelToken: cancelToken,
           );
@@ -293,7 +304,7 @@ class DslAppRepository {
     }
   }
 
-  /// 按 appId 解析小程序（优先读取用户已安装应用，缺失时回落内置纯白盒工具包）
+  /// 按 appId 解析小程序（优先读取用户已安装应用与 hk_rules 中的 DeepApp，缺失时回落内置纯白盒工具包）
   static Future<DeepAppPackage?> resolveAppById(String appId) async {
     final cleanId = appId.trim();
     if (cleanId.isEmpty) return null;
@@ -301,6 +312,19 @@ class DslAppRepository {
     for (final a in installed) {
       if (a.id == cleanId) return a;
     }
+    try {
+      final rules = await AppDatabase.instance.getAllRules();
+      for (final r in rules) {
+        if (!r.isDeepApp || (r.sourceJson?.trim().isEmpty ?? true)) continue;
+        if (r.id == cleanId || r.title == cleanId) {
+          final decoded = jsonDecode(r.sourceJson!);
+          if (decoded is Map) {
+            final map = Map<String, dynamic>.from(decoded);
+            if (DeepAppPackage.isValidJson(map)) return DeepAppPackage.fromJson(map);
+          }
+        }
+      }
+    } catch (_) {}
     return BuiltinToolkitRegistry.findById(cleanId);
   }
 

@@ -202,6 +202,7 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
   bool _listenersAttached = false;
   bool _isBuffering = false;
   Duration _bufferPosition = Duration.zero;
+  DateTime? _lastPositionAdvanceAt;
   String? _playbackError;
   String? _resolvedPlayUrl;
   Completer<void>? _episodeRequest;

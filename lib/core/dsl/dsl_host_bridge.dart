@@ -12,6 +12,7 @@ import '../../presentation/pages/detail_page.dart';
 import '../../presentation/pages/rules/rule_import_dialog.dart';
 import '../../presentation/pages/sync/appearance_settings_sheet.dart';
 import '../database/app_database.dart';
+import 'dsl_history_favorite_bridge.dart';
 import 'dsl_media_catalog_bridge.dart';
 
 /// DeepPage DSL 宿主只读数据查询、应用级隔离偏好、内嵌模态表单与受控宿主导航桥接
@@ -52,6 +53,7 @@ class DslHostBridge {
     Map<String, dynamic> step,
     Map<String, dynamic> ctx, {
     required String appId,
+    String? appName,
     required Dio dio,
     CancelToken? cancelToken,
   }) async {
@@ -60,9 +62,9 @@ class DslHostBridge {
       case 'appPrefs':
         return loadAppPrefs(appId);
       case 'favorites':
-        return _loadFavorites();
+        return DslHistoryFavoriteBridge.executeFavoritesQuery(appId, step, appName: appName);
       case 'history':
-        return _loadHistory();
+        return DslHistoryFavoriteBridge.loadHistoryForDsl(appId);
       case 'tracking':
         return (await SeriesTrackerService.loadTracked()).map((e) => e.toCardMap()).toList();
       case 'installedRules':
@@ -78,45 +80,6 @@ class DslHostBridge {
         return _probeSources(step['urls'], dio, cancelToken: cancelToken);
       default:
         return step['fallback'] ?? const [];
-    }
-  }
-
-  static Future<List<Map<String, dynamic>>> _loadFavorites() async {
-    try {
-      final rows = await AppDatabase.instance.getAllFavorites();
-      return rows.map((r) {
-        final ruleTitle = '${r['rule_title'] ?? ''}'.trim();
-        return <String, dynamic>{
-          'id': '${r['id'] ?? ''}',
-          'title': '${r['title'] ?? '未命名'}',
-          'cover': '${r['pic_url'] ?? ''}',
-          'badge': ruleTitle.isNotEmpty ? ruleTitle : '收藏',
-          'subtitle': ruleTitle,
-          'url': '${r['detail_url'] ?? ''}',
-        };
-      }).toList();
-    } catch (_) {
-      return const [];
-    }
-  }
-
-  static Future<List<Map<String, dynamic>>> _loadHistory() async {
-    try {
-      final rows = await AppDatabase.instance.getHistoryList(limit: 40);
-      return rows.map((r) {
-        final ep = '${r['episode_title'] ?? ''}'.trim();
-        final ruleTitle = '${r['rule_title'] ?? ''}'.trim();
-        return <String, dynamic>{
-          'id': '${r['detail_url'] ?? r['id'] ?? ''}',
-          'title': '${r['series_title'] ?? '未命名'}',
-          'cover': '${r['pic_url'] ?? ''}',
-          'badge': ep.isNotEmpty ? ep : ruleTitle,
-          'subtitle': ruleTitle,
-          'url': '${r['video_url'] ?? r['detail_url'] ?? ''}',
-        };
-      }).toList();
-    } catch (_) {
-      return const [];
     }
   }
 

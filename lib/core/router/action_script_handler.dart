@@ -303,6 +303,13 @@ class ActionScriptHandler {
     );
   }
 
+  static Future<void> _flushPendingRefresh(BuildContext context, HikerRule rule, bool triggered, FutureOr<void> Function() onRefresh) async {
+    if (!triggered) return;
+    await HikerIsolateRunner.drainStorageWrites();
+    await AppDatabase.instance.clearRuleCache('${rule.id}_');
+    if (context.mounted) await Future.sync(onRefresh);
+  }
+
   /// 在 HikerIsolateRunner 隔离沙箱中执行 JS 代码段，并根据产出结果递归路由
   static Future<void> executeScriptAndDispatch({
     required BuildContext context,
@@ -382,10 +389,7 @@ class ActionScriptHandler {
           final selectedIdx = payload['selectedIndex'] is num ? (payload['selectedIndex'] as num).toInt() : null;
           if (optionLabels.isNotEmpty) {
             final selected = await ActionDialogHelper.showSelectBottomSheet(
-              context,
-              title: selectTitle,
-              options: optionLabels,
-              initialSelectedIndex: selectedIdx,
+              context, title: selectTitle, options: optionLabels, initialSelectedIndex: selectedIdx,
             );
             if (selected != null && context.mounted) {
               final callbackJs = (payload['js'] ?? payload['callback'])?.toString();
@@ -393,22 +397,18 @@ class ActionScriptHandler {
                 final actionScript = ActionDialogHelper.buildSelectCallbackScript(callbackJs, selected);
                 final cbItems = await engine.executeCode('js:$actionScript', fromAction: true);
                 await HikerIsolateRunner.drainStorageWrites();
-                if (cbItems.length == 1) {
-                  final first = cbItems.first;
-                  final msg = first.title.startsWith('toast://')
-                      ? first.title.replaceFirst('toast://', '')
-                      : ((first.url ?? '').startsWith('toast://') ? first.url!.replaceFirst('toast://', '') : '');
-                  if (msg.isNotEmpty && context.mounted) {
-                    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
-                    if (didTriggerRefresh) {
-                      await AppDatabase.instance.clearRuleCache('${rule.id}_');
-                      onRefresh();
-                    }
-                    return;
-                  }
+                final first = cbItems.length == 1 ? cbItems.first : null;
+                final msg = first == null ? '' : (first.title.startsWith('toast://')
+                    ? first.title.replaceFirst('toast://', '')
+                    : ((first.url ?? '').startsWith('toast://') ? first.url!.replaceFirst('toast://', '') : ''));
+                if (msg.isNotEmpty && context.mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
                 }
-                await AppDatabase.instance.clearRuleCache('${rule.id}_');
-                if (context.mounted) onRefresh();
+                if (msg.isEmpty || didTriggerRefresh) {
+                  HikerIsolateRunner.invalidateRulePool(rule.title);
+                  await AppDatabase.instance.clearRuleCache('${rule.id}_');
+                  if (context.mounted) onRefresh();
+                }
                 return;
               }
             }
@@ -424,9 +424,7 @@ class ActionScriptHandler {
           final targetTitle = firstItem.title.trim();
 
           // 1.1 Toast 提示
-          if (targetTitle.startsWith('toast://') ||
-              targetUrl.startsWith('toast://') ||
-              targetTitle.startsWith('⚠️')) {
+          if (targetTitle.startsWith('toast://') || targetUrl.startsWith('toast://') || targetTitle.startsWith('⚠️')) {
             loading.close();
             final rawToast = targetTitle.startsWith('toast://')
                 ? targetTitle.replaceFirst('toast://', '')
@@ -434,15 +432,9 @@ class ActionScriptHandler {
             final toastMsg = ActionDialogHelper.safeDecodeUriComponent(rawToast);
             if (context.mounted) {
               final rootCtx = Navigator.maybeOf(context)?.context ?? context;
-              if (rootCtx.mounted) {
-                ScaffoldMessenger.of(rootCtx).showSnackBar(
-                  SnackBar(content: Text(toastMsg)),
-                );
-              }
+              if (rootCtx.mounted) ScaffoldMessenger.of(rootCtx).showSnackBar(SnackBar(content: Text(toastMsg)));
             }
-            if (targetUrl.isNotEmpty &&
-                targetUrl != 'hiker://empty' &&
-                !targetUrl.startsWith('toast://')) {
+            if (targetUrl.isNotEmpty && targetUrl != 'hiker://empty' && !targetUrl.startsWith('toast://')) {
               if (!context.mounted) return;
               await dispatchClick(
                 context: context,
@@ -461,20 +453,17 @@ class ActionScriptHandler {
                 currentHtml: currentHtml,
               );
             }
+            if (context.mounted) await _flushPendingRefresh(context, rule, didTriggerRefresh, onRefresh);
             return;
           }
 
           // 1.2 复制指令 copy://
           if (targetUrl.startsWith('copy://')) {
-            final textToCopy = ActionDialogHelper.safeDecodeUriComponent(
-              targetUrl.replaceFirst(RegExp(r'^copy:\/\/'), ''),
-            );
+            final textToCopy = ActionDialogHelper.safeDecodeUriComponent(targetUrl.replaceFirst(RegExp(r'^copy:\/\/'), ''));
             await Clipboard.setData(ClipboardData(text: textToCopy));
             if (context.mounted) {
-              ScaffoldMessenger.of(context).showSnackBar(
-                const SnackBar(
-                    content: Text('已复制到剪贴板'), duration: Duration(seconds: 2)),
-              );
+              ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('已复制到剪贴板'), duration: Duration(seconds: 2)));
+              await _flushPendingRefresh(context, rule, didTriggerRefresh, onRefresh);
             }
             return;
           }
@@ -584,9 +573,7 @@ class ActionScriptHandler {
 
       if (didTriggerBack) return;
       if (didTriggerRefresh) {
-        await HikerIsolateRunner.drainStorageWrites();
-        await AppDatabase.instance.clearRuleCache('${rule.id}_');
-        if (context.mounted) await Future.sync(onRefresh);
+        if (context.mounted) await _flushPendingRefresh(context, rule, true, onRefresh);
         return;
       }
       if (engine.collectedUiActions.isNotEmpty) {

@@ -121,6 +121,7 @@ extension _PlayerSourceHealPart on _PlayerPageState {
   }
 
   void _resetStreamLoadState({bool clearInit = true}) {
+    _lastPositionAdvanceAt = null;
     _mutateState(() {
       _playbackError = null;
       if (clearInit) _isInitialized = false;
@@ -339,7 +340,8 @@ extension _PlayerSourceHealPart on _PlayerPageState {
       showOsd: (text, icon) => _showOsd(text: text, icon: icon),
     ).catchError((_) => false).then((recovered) {
       if (!recovered && act == StallRecoveryAction.hardStallFailover && !_hasRenderedFirstFrame && mounted && _isCurrentEpisode(req)) {
-        _mutateState(() { _isBuffering = false; _isInitialized = true; _hasRenderedFirstFrame = true; _playbackError ??= '起播超时，请切换线路或重试'; }); _syncAutoPipPolicy();
+        final activelyPlaying = _player.state.playing && (_player.state.width ?? 0) > 0 && _player.state.position > Duration.zero;
+        _mutateState(() { _isBuffering = false; _isInitialized = true; _hasRenderedFirstFrame = true; if (!activelyPlaying) _playbackError ??= '起播超时，请切换线路或重试'; }); _syncAutoPipPolicy();
       }
     }).whenComplete(() => _recoveringPlayback = false));
   }

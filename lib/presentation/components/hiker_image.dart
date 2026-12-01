@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import '../../core/engine/bridge/filesystem_path_resolver.dart';
 import 'image/image_fallback_fetcher.dart';
 import 'image/image_url_resolver.dart';
 export 'image/image_fallback_fetcher.dart';
@@ -60,6 +61,22 @@ class HikerImage extends StatelessWidget {
           return errorWidget ?? _buildFallback(context);
         }
       }
+    }
+
+    if (parsed.url.startsWith('hiker://files/') || parsed.url.startsWith('file://')) {
+      final localFile = FilesystemPathResolver.resolveHikerFile(parsed.url);
+      if (localFile != null && localFile.existsSync()) {
+        Widget fileImg = Image.file(
+          localFile,
+          fit: fit,
+          width: width,
+          height: height,
+          errorBuilder: (ctx, err, stack) => errorWidget ?? _buildFallback(context),
+        );
+        if (borderRadius != null) fileImg = ClipRRect(borderRadius: borderRadius!, child: fileImg);
+        return fileImg;
+      }
+      return _buildFallback(context);
     }
 
     if (!parsed.url.startsWith('http://') && !parsed.url.startsWith('https://')) {

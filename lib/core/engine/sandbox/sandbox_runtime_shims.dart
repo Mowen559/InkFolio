@@ -260,6 +260,8 @@ class SandboxRuntimeShims {
             var codeId5 = seg5[seg5.length - 1];
             var html = global.fetch('https://cmd.im/' + codeId5);
             if (html) {
+              var boxMatch = new RegExp('<(?:div|pre)[^>]*class=["\\x27][^"\\x27]*\\\\btest_box\\\\b[^"\\x27]*["\\x27][^>]*>([\\\\s\\\\S]*?)</(?:div|pre)>', 'i').exec(html);
+              if (boxMatch && boxMatch[1]) return _decodeHtmlEntities(boxMatch[1].trim());
               var pIdx = html.indexOf('<pre');
               if (pIdx !== -1) {
                 var start = html.indexOf('>', pIdx) + 1;

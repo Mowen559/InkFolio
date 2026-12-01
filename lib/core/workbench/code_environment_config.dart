@@ -178,7 +178,7 @@ class CodeEnvironmentProbe {
   }
 
   static Future<ToolchainProbeResult> _probeJs(CodeEnvironmentConfig cfg) async {
-    String note = '内置 flutter_js (QuickJS / JavaScriptCore) 全平台可用';
+    String note = '内置脚本引擎全平台可用';
     if (isDesktopPlatform) {
       final node = await _probeCli(
         language: CodeLanguage.javascript,
@@ -187,30 +187,25 @@ class CodeEnvironmentProbe {
         missingHint: '',
       );
       if (node.availableLocally) {
-        note = '内置 QuickJS 就绪 · 同时检测到本机 Node.js ${node.versionText}';
+        note = '内置脚本引擎就绪 · 同时检测到本机 Node.js ${node.versionText}';
       }
     }
     return ToolchainProbeResult(
       language: CodeLanguage.javascript,
       availableLocally: true,
-      resolvedBinary: 'QuickJS / JSC (内置)',
+      resolvedBinary: '内置脚本引擎',
       versionText: 'ES2020+',
       diagnosticNote: note,
     );
   }
 
   static ToolchainProbeResult _probeHtml() {
-    final engine = kIsWeb
-        ? 'Browser DOM'
-        : (Platform.isIOS || Platform.isMacOS
-            ? 'WKWebView'
-            : (Platform.isWindows ? 'WebView2' : 'Android WebView'));
-    return ToolchainProbeResult(
+    return const ToolchainProbeResult(
       language: CodeLanguage.html,
       availableLocally: true,
-      resolvedBinary: engine,
+      resolvedBinary: '内置网页引擎',
       versionText: 'HTML5 / ES6',
-      diagnosticNote: '使用原生 $engine 实时渲染 DOM 并捕获控制台日志',
+      diagnosticNote: '使用内置网页引擎实时渲染页面并捕获控制台日志',
     );
   }
 

@@ -46,6 +46,8 @@ void main() {
       );
 
       expect(report.byId('quickjs')?.available, isTrue);
+      expect(report.byId('quickjs')?.name, isNot(contains('QuickJS')));
+      expect(report.byId('quickjs')?.binaryPath, isNot(contains('flutter_js')));
 
       final py = report.byId('python')!;
       expect(py.available, isTrue);
@@ -80,10 +82,11 @@ void main() {
       final java = report.byId('java')!;
       expect(java.available, isFalse);
       expect(java.missingItems, containsAll(['java', 'javac']));
-      expect(java.note, contains('不内置 JDK'));
+      expect(java.note, contains('JDK'));
+      expect(java.note, isNot(contains('墨海不内置')));
     });
 
-    test('Android 端如实上报 Jar 原生通道与受限沙箱边界', () async {
+    test('Android 端如实上报 Jar 原生通道且不暴露内部技术栈实现词', () async {
       final report = await RuntimeEnvDetectorService.probeAll(
         configOverride: const CodeEnvironmentConfig(),
         platformOverride: 'android',
@@ -93,7 +96,10 @@ void main() {
       expect(report.byId('node')?.available, isFalse);
       expect(report.byId('java')?.available, isTrue);
       expect(report.byId('java')?.version, 'SDK 34');
-      expect(report.byId('python')?.binaryPath, contains('serious_python'));
+      expect(report.byId('java')?.binaryPath, isNot(contains('Dalvik')));
+      expect(report.byId('python')?.available, isTrue);
+      expect(report.byId('python')?.binaryPath, isEmpty);
+      expect(report.byId('python')?.note, isNot(contains('CPython')));
     });
 
     test('PythonExecutableResolver 优先置顶自定义路径 & DslToolkitCatalogRouter 支持 envDetector', () async {
@@ -125,18 +131,18 @@ void main() {
                   items: [
                     RuntimeEnvItem(
                       id: 'quickjs',
-                      name: 'QuickJS / HTML5',
+                      name: '内置脚本与网页引擎',
                       category: '内置核心',
                       available: true,
-                      requiredFor: '海阔 JS 与组件',
-                      version: 'ES2020+',
+                      requiredFor: '常规规则脚本与组件',
+                      version: '已内置',
                     ),
                     RuntimeEnvItem(
                       id: 'java',
                       name: 'Java / Jar 运行时',
                       category: '外部按需依赖',
                       available: false,
-                      requiredFor: '桌面 JVM 工具 & Android .jar',
+                      requiredFor: '桌面 Java 工具 & Android .jar',
                       note: '未检测到 JDK',
                     ),
                   ],
@@ -149,8 +155,10 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('运行环境检测'), findsOneWidget);
-      expect(find.text('QuickJS / HTML5'), findsOneWidget);
+      expect(find.text('内置脚本与网页引擎'), findsOneWidget);
       expect(find.text('Java / Jar 运行时'), findsOneWidget);
+      expect(find.textContaining('QuickJS'), findsNothing);
+      expect(find.textContaining('轻量化宿主'), findsNothing);
       expect(probeCount, 1);
 
       await tester.tap(find.byTooltip('重新检测'));

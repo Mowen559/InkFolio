@@ -31,7 +31,7 @@ class CloudAuthTokenHelper {
         'type': tvMode ? 'TV' : (isDesktop ? 'FLUTTER_PC' : 'PHONE'),
         'fingerprint': deviceId,
         'publicKey': publicKeyBase64,
-        'name': tvMode ? 'DeepCloud TV' : (isDesktop ? 'DeepCloud Flutter ($osLabel)' : 'DeepCloud Flutter Mobile'),
+        'name': tvMode ? 'DeepCloud TV' : (isDesktop ? 'DeepCloud Desktop ($osLabel)' : 'DeepCloud Mobile'),
       },
     );
   }

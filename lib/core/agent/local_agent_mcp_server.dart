@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/foundation.dart';
+import '../kernel/mcp_contribution_bridge.dart';
 import 'agent_hiker_http_bridge.dart';
 import 'agent_models.dart';
 import 'app_command_bus.dart';
@@ -187,6 +188,38 @@ class LocalAgentMcpServer extends ChangeNotifier {
     await handleHttpRequest(req);
   }
 
+  List<Map<String, dynamic>> _listAllToolsJson() {
+    final builtin = AgentToolCatalog.tools.map((t) => t.toMcpJson()).toList();
+    final reserved = AgentToolCatalog.tools.map((t) => t.name).toSet();
+    final dynamicTools = McpContributionBridge.instance
+        .resolveTools(reservedNames: reserved)
+        .map((e) => e.toMcpJson())
+        .toList();
+    return [...builtin, ...dynamicTools];
+  }
+
+  Future<AgentResult> _dispatchUnified(AgentInvocation invocation) async {
+    if (AgentToolCatalog.findByName(invocation.tool) != null) {
+      return bus.dispatch(invocation);
+    }
+    final reserved = AgentToolCatalog.tools.map((t) => t.name).toSet();
+    if (McpContributionBridge.instance.findByExposedName(invocation.tool, reservedNames: reserved) != null) {
+      final res = await McpContributionBridge.instance.invokeTool(
+        invocation.tool,
+        invocation.args,
+        reservedNames: reserved,
+      );
+      if (res['ok'] == true) {
+        return AgentResult.ok(data: res['data']);
+      }
+      return AgentResult.error(
+        '${res['errorCode'] ?? AgentErrorCode.executionFailed}',
+        '${res['message'] ?? '动态工具执行失败'}',
+      );
+    }
+    return bus.dispatch(invocation);
+  }
+
   /// 处理单次 HTTP / MCP / Web IDE 请求（可由 52020 兼容端口复用核心协议）
   Future<void> handleHttpRequest(
     HttpRequest req, {
@@ -216,17 +249,18 @@ class LocalAgentMcpServer extends ChangeNotifier {
 
       final path = req.uri.path;
       if (req.method == 'GET' && path == '/health') {
+        final tools = _listAllToolsJson();
         _writeJson(req, HttpStatus.ok, {
           'status': 'ok',
           'port': _port,
           'allowLan': _allowLan,
-          'toolsCount': AgentToolCatalog.tools.length,
+          'toolsCount': tools.length,
         });
         return;
       }
       if (req.method == 'GET' && path == '/api/agent/tools') {
         _writeJson(req, HttpStatus.ok, {
-          'tools': AgentToolCatalog.tools.map((t) => t.toMcpJson()).toList(),
+          'tools': _listAllToolsJson(),
         });
         return;
       }
@@ -266,7 +300,7 @@ class LocalAgentMcpServer extends ChangeNotifier {
       });
       return;
     }
-    final result = await bus.dispatch(AgentInvocation.fromJson(body));
+    final result = await _dispatchUnified(AgentInvocation.fromJson(body));
     _writeJson(req, HttpStatus.ok, result.toJson());
   }
 
@@ -289,13 +323,13 @@ class LocalAgentMcpServer extends ChangeNotifier {
         }));
       case 'tools/list':
         _writeJson(req, HttpStatus.ok, _rpcResult(id, {
-          'tools': AgentToolCatalog.tools.map((t) => t.toMcpJson()).toList(),
+          'tools': _listAllToolsJson(),
         }));
       case 'tools/call':
         final name = params['name']?.toString().trim() ?? '';
         final rawArgs = params['arguments'];
         final args = rawArgs is Map ? Map<String, dynamic>.from(rawArgs) : const <String, dynamic>{};
-        final result = await bus.dispatch(AgentInvocation(
+        final result = await _dispatchUnified(AgentInvocation(
           tool: name,
           args: args,
           channelMode: AgentChannelMode.interactive,

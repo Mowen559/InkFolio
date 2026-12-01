@@ -215,6 +215,7 @@ class DeepAppPackage {
   final DeepStyleRecipe styleRecipe;
   final List<String> roles;
   final Map<String, dynamic> exports;
+  final Map<String, dynamic> contributes;
   final Map<String, CompositeComponentDef> components;
   final Map<String, List<Map<String, dynamic>>> pipelines;
   final Map<String, DeepPageDefinition> pages;
@@ -227,6 +228,7 @@ class DeepAppPackage {
     this.styleRecipe = const DeepStyleRecipe(),
     this.roles = const [],
     this.exports = const {},
+    this.contributes = const {},
     this.components = const {},
     this.pipelines = const {},
     required this.pages,
@@ -263,6 +265,7 @@ class DeepAppPackage {
       styleRecipe: DeepStyleRecipe.fromJson(styleMap.isNotEmpty ? styleMap : null),
       roles: (json['roles'] is List) ? (json['roles'] as List).map((e) => e.toString()).toList() : const [],
       exports: _coerceJsonMap(json['exports']),
+      contributes: _coerceJsonMap(json['contributes']),
       components: comps,
       pipelines: rawPipelines.map((k, v) {
         dynamic stepsRaw = _coerceJsonMap(v)['steps'];

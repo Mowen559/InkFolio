@@ -206,7 +206,7 @@ class _ConsoleTextView extends StatelessWidget {
             else if (res == null && htmlConsoleLines.isEmpty)
               Text(
                 '点击右上角「编译运行」执行真实 ${selectedLang.label} 代码。'
-                '\nJavaScript 由内置 QuickJS/JSC 引擎直接求值；Python / Go / Java 在桌面端调用本机工具链，在移动端可配置远程沙箱。',
+                '\nJavaScript 由内置脚本引擎直接求值；Python / Go / Java 在桌面端调用本机工具链，在移动端可配置远程沙箱。',
                 style: const TextStyle(
                   color: IdeaPalette.textMuted,
                   fontFamily: 'monospace',

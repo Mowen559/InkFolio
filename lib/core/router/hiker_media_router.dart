@@ -4,6 +4,9 @@ import 'package:flutter/material.dart';
 
 import '../../domain/models/rule.dart';
 import '../../presentation/pages/audio_stage_page.dart';
+import '../kernel/contribution_models.dart';
+import '../kernel/contribution_registry.dart';
+import '../kernel/hiker_adapter.dart';
 import '../player/audio_service.dart';
 import '../player/models/audio_metadata_cleaner.dart';
 import '../player/player_launch_guard.dart';
@@ -45,6 +48,23 @@ class HikerMediaRouter {
     final effectiveRuleTitle = ruleTitle ?? rule?.title;
     final isAudioPref = media.kind == HikerNavKind.audio ||
         prefersAudio(rule ?? HikerRule(id: '', title: effectiveRuleTitle ?? '', url: ''));
+
+    final openCtx = ViewerOpenContext(
+      uri: media.url,
+      title: title,
+      kind: isAudioPref ? ViewerKind.audio : ViewerKind.video,
+      ext: ViewerOpenContext.extractExtension(media.url),
+      coverUrl: coverUrl,
+      ruleTitle: effectiveRuleTitle,
+      detailUrl: detailUrl,
+      sourceUrl: sourceUrl,
+      extra: pageParams ?? const {},
+    );
+    final extOverride = HikerAdapter.resolveExternalOverride(ContributionRegistry.instance, openCtx);
+    if (extOverride != null) {
+      unawaited(ContributionRegistry.instance.viewers.dispatch(openCtx, overrideViewerId: extOverride.id));
+      return;
+    }
 
     if (isAudioPref) {
       openAudio(

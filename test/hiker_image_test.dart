@@ -102,5 +102,14 @@ void main() {
       expect(smart.headers['Cookie'], 'cf_clearance=cf_img_ok');
       expect(smart.headers['User-Agent'], 'CustomShieldUA/1.0');
     });
+
+    test('9. 规范化 https://// 多斜杠图床 URL（如哔哩搜索 //i0.hdslb.com 拼接结果）并保留防盗链规则', () {
+      final parsed = HikerImageUrl.parse('https:////i0.hdslb.com/bfs/archive/abc.jpg@Referer=');
+      expect(parsed.url, 'https://i0.hdslb.com/bfs/archive/abc.jpg');
+      expect(parsed.explicitNoReferer, isTrue);
+
+      final parsedHttp = HikerImageUrl.parse('http:///cdn.example.com/poster.jpg');
+      expect(parsedHttp.url, 'http://cdn.example.com/poster.jpg');
+    });
   });
 }

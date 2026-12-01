@@ -174,7 +174,10 @@ class SearchResultsBody extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final remaining = items.length > 1 ? items.sublist(1) : const <RuleItem>[];
+    final hasFeaturedHero = topHitDetail != null;
+    final gridItems = hasFeaturedHero
+        ? (items.length > 1 ? items.sublist(1) : const <RuleItem>[])
+        : items;
 
     return LayoutBuilder(
       builder: (context, viewport) {
@@ -193,34 +196,35 @@ class SearchResultsBody extends StatelessWidget {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        if (topHitDetail != null)
+                        if (hasFeaturedHero)
                           SearchFeaturedHeroCard(
                             detail: topHitDetail!,
                             primaryPlayFocusNode: primaryPlayFocusNode,
                             onOpenDetail: onOpenTopDetail,
                             onPlayEpisode: onPlayEpisode,
                           ),
-                        if (remaining.isNotEmpty) ...[
-                          Padding(
-                            padding: const EdgeInsets.only(top: 22, bottom: 12, left: 2),
-                            child: Row(
-                              children: [
-                                Text(
-                                  '更多相关结果',
-                                  style: TextStyle(
-                                    fontSize: 16,
-                                    fontWeight: FontWeight.w800,
-                                    color: theme.colorScheme.onSurface,
+                        if (gridItems.isNotEmpty) ...[
+                          if (hasFeaturedHero)
+                            Padding(
+                              padding: const EdgeInsets.only(top: 22, bottom: 12, left: 2),
+                              child: Row(
+                                children: [
+                                  Text(
+                                    '更多相关结果',
+                                    style: TextStyle(
+                                      fontSize: 16,
+                                      fontWeight: FontWeight.w800,
+                                      color: theme.colorScheme.onSurface,
+                                    ),
                                   ),
-                                ),
-                                const SizedBox(width: 8),
-                                Text(
-                                  '共 ${remaining.length} 条',
-                                  style: TextStyle(fontSize: 12, color: theme.hintColor),
-                                ),
-                              ],
+                                  const SizedBox(width: 8),
+                                  Text(
+                                    '共 ${gridItems.length} 条',
+                                    style: TextStyle(fontSize: 12, color: theme.hintColor),
+                                  ),
+                                ],
+                              ),
                             ),
-                          ),
                           LayoutBuilder(
                             builder: (ctx, constraints) => StaggeredGrid.count(
                               crossAxisCount: ColTypeResolver.gridCrossAxisCount,
@@ -228,7 +232,7 @@ class SearchResultsBody extends StatelessWidget {
                               crossAxisSpacing: isTv ? 14 : 8,
                               children: ColTypeResolver.buildFlowTiles(
                                 context: context,
-                                items: remaining,
+                                items: gridItems,
                                 availableWidth: constraints.maxWidth,
                                 onItemTap: onItemTap,
                               ),

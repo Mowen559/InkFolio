@@ -129,59 +129,67 @@ class SearchTopAppBar extends StatelessWidget implements PreferredSizeWidget {
           : null,
       title: TapRegion(
         groupId: tapGroupId,
-        child: Container(
-          height: 40,
-          margin: EdgeInsets.only(left: canPop ? 0 : 14, right: 8),
-          decoration: BoxDecoration(
-            color: isDark
-                ? theme.colorScheme.surfaceContainerHighest.withOpacity(0.35)
-                : theme.colorScheme.surfaceContainerHighest.withOpacity(0.65),
-            borderRadius: BorderRadius.circular(20),
-            border: Border.all(
-              color: focusNode.hasFocus
-                  ? theme.colorScheme.primary
-                  : (isDark ? Colors.white.withOpacity(0.08) : Colors.black.withOpacity(0.06)),
-              width: focusNode.hasFocus ? 1.8 : 1.0,
-            ),
-          ),
-          child: Row(
-            children: [
-              const SizedBox(width: 12),
-              Icon(Icons.search_rounded, size: 19, color: theme.colorScheme.primary),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Semantics(
-                  label: '搜索输入框',
-                  textField: true,
-                  child: TextField(
-                  controller: controller,
-                  focusNode: focusNode,
-                  autofocus: false,
-                  style: const TextStyle(fontSize: 13.5),
-                  decoration: InputDecoration(
-                    filled: false,
-                    isDense: true,
-                    contentPadding: EdgeInsets.zero,
-                    hintText: hintText,
-                    hintStyle: TextStyle(fontSize: 13, color: theme.hintColor.withOpacity(0.7)),
-                    border: InputBorder.none,
-                    enabledBorder: InputBorder.none,
-                    focusedBorder: InputBorder.none,
-                  ),
-                  onChanged: onChanged,
-                  onSubmitted: onSubmitted,
-                ),
-                ),
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: () {
+            if (!focusNode.hasFocus) focusNode.requestFocus();
+            SystemChannels.textInput.invokeMethod<void>('TextInput.show');
+          },
+          child: Container(
+            height: 40,
+            margin: EdgeInsets.only(left: canPop ? 0 : 14, right: 8),
+            decoration: BoxDecoration(
+              color: isDark
+                  ? theme.colorScheme.surfaceContainerHighest.withOpacity(0.35)
+                  : theme.colorScheme.surfaceContainerHighest.withOpacity(0.65),
+              borderRadius: BorderRadius.circular(20),
+              border: Border.all(
+                color: focusNode.hasFocus
+                    ? theme.colorScheme.primary
+                    : (isDark ? Colors.white.withOpacity(0.08) : Colors.black.withOpacity(0.06)),
+                width: focusNode.hasFocus ? 1.8 : 1.0,
               ),
-              if (controller.text.isNotEmpty)
-                IconButton(
-                  icon: const Icon(Icons.close_rounded, size: 18),
-                  visualDensity: VisualDensity.compact,
-                  constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
-                  padding: EdgeInsets.zero,
-                  onPressed: onClear,
+            ),
+            child: Row(
+              children: [
+                const SizedBox(width: 12),
+                Icon(Icons.search_rounded, size: 19, color: theme.colorScheme.primary),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Semantics(
+                    label: '搜索输入框',
+                    textField: true,
+                    child: TextField(
+                      controller: controller,
+                      focusNode: focusNode,
+                      autofocus: false,
+                      textAlignVertical: TextAlignVertical.center,
+                      style: const TextStyle(fontSize: 13.5),
+                      decoration: InputDecoration(
+                        filled: false,
+                        isDense: true,
+                        contentPadding: const EdgeInsets.symmetric(vertical: 10),
+                        hintText: hintText,
+                        hintStyle: TextStyle(fontSize: 13, color: theme.hintColor.withOpacity(0.7)),
+                        border: InputBorder.none,
+                        enabledBorder: InputBorder.none,
+                        focusedBorder: InputBorder.none,
+                      ),
+                      onChanged: onChanged,
+                      onSubmitted: onSubmitted,
+                    ),
+                  ),
                 ),
-            ],
+                if (controller.text.isNotEmpty)
+                  IconButton(
+                    icon: const Icon(Icons.close_rounded, size: 18),
+                    visualDensity: VisualDensity.compact,
+                    constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+                    padding: EdgeInsets.zero,
+                    onPressed: onClear,
+                  ),
+              ],
+            ),
           ),
         ),
       ),

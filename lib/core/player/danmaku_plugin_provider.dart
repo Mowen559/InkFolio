@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import '../../domain/models/rule.dart';
 import '../database/app_database.dart';
+import '../kernel/contribution_registry.dart';
 import '../engine/bridge/engine_filesystem_bridge.dart';
 import '../engine/hiker_isolate_runner.dart';
 import '../network/http_client.dart';
@@ -269,6 +270,23 @@ class DanmakuPluginProvider {
     required String seriesTitle,
     required String episodeTitle,
   }) async {
+    final contributed = ContributionRegistry.instance.providers.listByRole('danmaku-provider');
+    for (final p in contributed) {
+      if (p.customInvoker == null) continue;
+      try {
+        final raw = await p.customInvoker!({
+          'videoUrl': videoUrl,
+          'seriesTitle': seriesTitle,
+          'episodeTitle': episodeTitle,
+        }).timeout(const Duration(seconds: 4));
+        if (raw is DanmakuMatchResult && raw.items.isNotEmpty) return raw;
+        if (raw is String && raw.trim().isNotEmpty) {
+          final loaded = await _loadDanmakuFromPath(raw.trim(), label: p.description.isNotEmpty ? p.description : p.providerId);
+          if (loaded != null && loaded.items.isNotEmpty) return loaded;
+        }
+      } catch (_) {}
+    }
+
     try {
       final rules = await AppDatabase.instance.getAllRules();
       HikerRule? dmRule;

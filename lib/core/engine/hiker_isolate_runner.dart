@@ -81,6 +81,10 @@ class HikerIsolateRunner {
   static Future<void> drainStorageWrites() =>
       IsolateAssetsAndStorage.drainStorageWrites();
 
+  /// 使指定规则的温热 Worker 池失效并递增代际，防止切源后在途旧 Worker 被复用
+  static void invalidateRulePool(String ruleTitle) =>
+      HikerIsolateWarmPool.instance.invalidateRule(ruleTitle);
+
   void Function(List<RuleItem>)? onInitialResult;
   void Function(HikerUiAction)? onUiAction;
   void Function()? onRefresh;
@@ -233,6 +237,8 @@ class HikerIsolateRunner {
       }
     }
 
+    final (globalGen, ruleGen) =
+        HikerIsolateWarmPool.instance.currentGeneration(rule.title);
     final assets = await (IsolateAssetsAndStorage.assetsFuture ??=
         IsolateAssetsAndStorage.loadAssets());
     final replies = await Directory.systemTemp.createTemp('deepcloud-rule-');
@@ -259,9 +265,12 @@ class HikerIsolateRunner {
       );
       final slot = WarmWorkerSlot(
         signature: signature,
+        ruleTitle: rule.title,
         isolate: isolate,
         messages: messages,
         replies: replies,
+        generation: ruleGen,
+        globalGeneration: globalGen,
       )
         ..onMessage = _onMessage
         ..attachMessageLoop();
@@ -382,6 +391,7 @@ class HikerIsolateRunner {
         }
       case 'variable':
         final (key, value) = payload as (String, String?);
+        _slot?.recordWorkerVariableMutation(key, value);
         _writes = IsolateAssetsAndStorage.enqueueVarWrite(key, value, rule.title);
         if (value != null) {
           onVarChanged?.call(key, value);
@@ -389,10 +399,11 @@ class HikerIsolateRunner {
           onVarRemoved?.call(key);
         }
       case 'rule_config':
-        _writes = IsolateAssetsAndStorage.persistRuleConfig(
-          rule.title,
-          payload as Map<String, dynamic>,
-        );
+        final cfgMap = payload as Map<String, dynamic>;
+        if (rule.title.trim().isNotEmpty) {
+          _slot?.recordWorkerVariableMutation('__rule_config__:${rule.title.trim()}', jsonEncode(cfgMap));
+        }
+        _writes = IsolateAssetsAndStorage.persistRuleConfig(rule.title, cfgMap);
       case 'host':
         final request = IsolateHostRpcHandler.handle(
           request: payload as (int, String, Object),
@@ -430,14 +441,9 @@ class HikerIsolateRunner {
     }
     _recycled = true;
     _disposed = true;
-    onInitialResult = null;
-    onUiAction = null;
-    onRefresh = null;
-    onBack = null;
-    onVarChanged = null;
-    onVarRemoved = null;
-    onPageTitleChanged = null;
-    onPagePicUrlChanged = null;
+    onInitialResult = null; onUiAction = null; onRefresh = null; onBack = null;
+    onVarChanged = null; onVarRemoved = null;
+    onPageTitleChanged = null; onPagePicUrlChanged = null;
     _markWorkerStopped();
     HikerIsolateWarmPool.instance.release(slot);
   }

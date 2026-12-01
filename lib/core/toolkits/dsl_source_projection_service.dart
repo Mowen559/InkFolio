@@ -206,7 +206,7 @@ class DslSourceProjectionService {
         'statusText': '${w.modules.length} 个模块',
         'active': wKey == activeSourceId,
         'url': w.sourceUrl,
-        'metricLeft': 'QuickJS',
+        'metricLeft': '脚本组件',
         'metricRight': '${w.modules.length} 模块',
       });
     }

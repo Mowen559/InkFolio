@@ -2,6 +2,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../core/dsl/dsl_action_executor.dart';
+import '../../core/dsl/dsl_history_favorite_bridge.dart';
 import '../../core/dsl/dsl_isolate_executor.dart';
 import '../../domain/dsl/deep_page_models.dart';
 import '../components/tv_focusable_card.dart';
@@ -33,6 +34,7 @@ class _DeepAppHostPageState extends State<DeepAppHostPage> {
   Map<String, dynamic> _state = {};
   Map<String, dynamic> _form = {};
   bool _loading = false;
+  bool _isFavorited = false;
   CancelToken? _cancelToken;
   int _executionEpoch = 0;
 
@@ -70,6 +72,9 @@ class _DeepAppHostPageState extends State<DeepAppHostPage> {
     if (pageDef == null) return;
     _state = Map<String, dynamic>.from(pageDef.state);
     _form = {};
+    if (pageDef.root.children.any((n) => n.type == 'DetailHeader')) {
+      _syncNativeFavoriteState();
+    }
 
     if (pageDef.onLoad.isNotEmpty) {
       _loading = true;
@@ -82,7 +87,13 @@ class _DeepAppHostPageState extends State<DeepAppHostPage> {
             form: _form,
             cancelToken: _cancelToken,
             onStateUpdated: (next) {
-              if (mounted && epoch == _executionEpoch) setState(() => _state = next);
+              if (mounted && epoch == _executionEpoch) {
+                setState(() {
+                  _state = next;
+                  final fs = next['favoriteState'];
+                  if (fs is Map && fs['favorited'] is bool) _isFavorited = fs['favorited'] == true;
+                });
+              }
             },
             onNavigate: _navigate,
             onNavigateApp: _navigateApp,
@@ -109,6 +120,42 @@ class _DeepAppHostPageState extends State<DeepAppHostPage> {
           customExecutor: _pipelineExecutor,
         ),
       ),
+    );
+  }
+
+  Future<void> _syncNativeFavoriteState() async {
+    final res = await DslHistoryFavoriteBridge.executeFavoritesQuery(
+      widget.pkg.id,
+      {'action': 'isFavorite', ...widget.routeParams},
+      appName: widget.pkg.name,
+    );
+    if (mounted && res is Map) {
+      setState(() => _isFavorited = res['favorited'] == true);
+    }
+  }
+
+  Future<void> _toggleNativeFavorite() async {
+    final detail = _state['detail'] is Map ? Map<String, dynamic>.from(_state['detail'] as Map) : const <String, dynamic>{};
+    final res = await DslHistoryFavoriteBridge.executeFavoritesQuery(
+      widget.pkg.id,
+      {
+        'action': 'toggle',
+        ...widget.routeParams,
+        if ('${widget.routeParams['title'] ?? ''}'.trim().isEmpty && detail['title'] != null) 'title': detail['title'],
+        if ('${widget.routeParams['cover'] ?? ''}'.trim().isEmpty && detail['cover'] != null) 'cover': detail['cover'],
+      },
+      appName: widget.pkg.name,
+    );
+    if (!mounted || res is! Map) return;
+    final fav = res['favorited'] == true;
+    setState(() {
+      _isFavorited = fav;
+      if (_state.containsKey('favoriteState')) {
+        _state = {..._state, 'favoriteState': Map<String, dynamic>.from(res)};
+      }
+    });
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(fav ? '已加入墨海收藏夹' : '已从收藏夹移除')),
     );
   }
 
@@ -169,7 +216,13 @@ class _DeepAppHostPageState extends State<DeepAppHostPage> {
                       cancelToken: _cancelToken,
                       uiContext: context,
                       onStateUpdated: (next) {
-                        if (mounted && epoch == _executionEpoch) setState(() => _state = next);
+                        if (mounted && epoch == _executionEpoch) {
+                          setState(() {
+                            _state = next;
+                            final fs = next['favoriteState'];
+                            if (fs is Map && fs['favorited'] is bool) _isFavorited = fs['favorited'] == true;
+                          });
+                        }
                       },
                       onNavigate: _navigate,
                       onNavigateApp: _navigateApp,
@@ -201,6 +254,39 @@ class _DeepAppHostPageState extends State<DeepAppHostPage> {
                         Icon(Icons.arrow_back_ios_new_rounded, size: 14, color: Colors.white),
                         SizedBox(width: 5),
                         Text('返回片库', style: TextStyle(color: Colors.white, fontSize: 12.5, fontWeight: FontWeight.w600)),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            if (hasDetailHeader)
+              Positioned(
+                top: MediaQuery.of(context).viewPadding.top + 14,
+                right: 18,
+                child: TvFocusable(
+                  scaleMultiplier: 1.08,
+                  borderRadius: BorderRadius.circular(999),
+                  onTap: _toggleNativeFavorite,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                    decoration: BoxDecoration(
+                      color: Colors.black.withOpacity(0.45),
+                      borderRadius: BorderRadius.circular(999),
+                      border: Border.all(color: Colors.white.withOpacity(0.24)),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          _isFavorited ? Icons.favorite_rounded : Icons.favorite_border_rounded,
+                          size: 15,
+                          color: _isFavorited ? Colors.redAccent : Colors.white,
+                        ),
+                        const SizedBox(width: 5),
+                        Text(
+                          _isFavorited ? '已收藏' : '收藏',
+                          style: const TextStyle(color: Colors.white, fontSize: 12.5, fontWeight: FontWeight.w600),
+                        ),
                       ],
                     ),
                   ),

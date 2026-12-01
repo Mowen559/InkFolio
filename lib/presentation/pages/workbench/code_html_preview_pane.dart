@@ -48,7 +48,7 @@ class _CodeHtmlPreviewPaneState extends State<CodeHtmlPreviewPane> {
           border: Border.all(color: Colors.white.withOpacity(0.1)),
         ),
         child: Text(
-          'WebView 渲染预览需在桌面或移动设备运行环境激活（当前为无头测试模式）。',
+          '网页渲染预览需在桌面或移动设备运行环境激活。',
           textAlign: TextAlign.center,
           style: TextStyle(fontSize: 12, color: theme.hintColor),
         ),

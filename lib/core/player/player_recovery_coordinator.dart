@@ -85,6 +85,36 @@ class PlayerRecoveryCoordinator {
     return false;
   }
 
+  /// 识别外挂音轨路径解析/挂载报错（如 Unix path-list 分隔符或外挂音轨打开失败），避免误杀主视频画质
+  static bool isExternalAudioLoadError(String errorText) {
+    final lower = errorText.trim().toLowerCase();
+    if (lower.isEmpty) return false;
+    return lower.contains("cannot open file 'http'") ||
+        lower.contains('cannot open file "http"') ||
+        lower.contains('audio-files') ||
+        lower.contains('failed to open audio');
+  }
+
+  /// 判断当前是否处于健康出画推进态，防止外挂音轨/非致命错误误触发降级或覆盖「播放失败」卡片
+  static bool shouldSuppressErrorForActivePlayback({
+    required String errorText,
+    required bool hasRenderedFirstFrame,
+    required bool isPlaying,
+    required bool isBuffering,
+    required Duration duration,
+    required DateTime? lastPositionAdvanceAt,
+    DateTime? now,
+  }) {
+    if (isExternalAudioLoadError(errorText) &&
+        (hasRenderedFirstFrame || (isPlaying && duration > Duration.zero))) {
+      return true;
+    }
+    if (!hasRenderedFirstFrame || !isPlaying || isBuffering || duration <= Duration.zero || lastPositionAdvanceAt == null) {
+      return false;
+    }
+    return (now ?? DateTime.now()).difference(lastPositionAdvanceAt) < const Duration(seconds: 3);
+  }
+
   static bool isHardwareDecodeError(String errorText) =>
       _hardwareDecodeErrorReg.hasMatch(errorText);
 

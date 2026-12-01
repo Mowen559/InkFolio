@@ -16,6 +16,7 @@ import '../toolkits/dsl_toolkit_catalog_router.dart';
 import '../toolkits/dsl_widget_tmdb_router.dart';
 import '../util/hiker_url_resolver.dart';
 import 'dsl_expression_and_extractors.dart';
+import 'dsl_history_favorite_bridge.dart';
 import 'dsl_host_bridge.dart';
 import 'dsl_isolate_executor.dart';
 
@@ -29,8 +30,11 @@ class DslMediaCatalogBridge {
     CancelToken? cancelToken,
   }) async {
     final stage = '${step['stage'] ?? 'list'}'.trim();
-    final rawSourceId = '${step['sourceId'] ?? ''}'.trim();
-    final rawApiBase = '${step['apiBaseUrl'] ?? ''}'.trim();
+    final effectiveStep = (stage == 'detail' || stage == 'play')
+        ? {...step, ...DslHistoryFavoriteBridge.unwrapRouteParams(step)}
+        : step;
+    final rawSourceId = '${effectiveStep['sourceId'] ?? ''}'.trim();
+    final rawApiBase = '${effectiveStep['apiBaseUrl'] ?? effectiveStep['apiBase'] ?? ''}'.trim();
 
     if (rawSourceId.startsWith('custom_page:') ||
         rawSourceId.startsWith('widget:') ||
@@ -38,7 +42,7 @@ class DslMediaCatalogBridge {
       final virtualOut = await DslWidgetTmdbRouter.handleVirtualSourceStage(
         rawSourceId,
         stage: stage,
-        step: step,
+        step: effectiveStep,
         dio: dio,
         cancelToken: cancelToken,
       );
@@ -51,7 +55,7 @@ class DslMediaCatalogBridge {
         return DslToolkitCatalogRouter.handleCatalogStage(
           tkEntry,
           stage: stage,
-          step: step,
+          step: effectiveStep,
           dio: dio,
           cancelToken: cancelToken,
         );
@@ -66,7 +70,7 @@ class DslMediaCatalogBridge {
           return DslToolkitCatalogRouter.handleCatalogStage(
             tkAll.first,
             stage: stage,
-            step: step,
+            step: effectiveStep,
             dio: dio,
             cancelToken: cancelToken,
           );
@@ -98,9 +102,9 @@ class DslMediaCatalogBridge {
           cancelToken: cancelToken,
         );
       case 'detail':
-        return _fetchDetail(resolved, step, dio, cancelToken: cancelToken);
+        return _fetchDetail(resolved, effectiveStep, dio, cancelToken: cancelToken);
       case 'play':
-        return {'url': '${step['url'] ?? step['id'] ?? ''}'};
+        return {'url': '${effectiveStep['url'] ?? effectiveStep['id'] ?? ''}'};
       default:
         return const [];
     }

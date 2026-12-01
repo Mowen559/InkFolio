@@ -194,7 +194,7 @@ class _WidgetRepoHubPageState extends State<WidgetRepoHubPage> {
                   contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
                   leading: _roundBadge(const Color(0xFF10B981), Icons.verified_rounded),
                   title: const Text('全端组件引擎已就绪（桌面与移动端通用）', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14.5)),
-                  subtitle: const Text('已在跨端 QuickJS 沙箱内置 Widget.http / Widget.html / Widget.tmdb / Widget.storage，突破仅限安卓限制', style: TextStyle(fontSize: 12.5)),
+                  subtitle: const Text('已在跨端隔离沙箱内置 Widget.http / Widget.html / Widget.tmdb / Widget.storage，突破仅限安卓限制', style: TextStyle(fontSize: 12.5)),
                 ),
               ),
               const SizedBox(height: 18),
@@ -266,7 +266,7 @@ class _WidgetRepoHubPageState extends State<WidgetRepoHubPage> {
               Padding(
                 padding: const EdgeInsets.fromLTRB(6, 8, 6, 18),
                 child: Text(
-                  '兼容 CapyPlayer / Forward 组件 (WidgetMetadata + 数据源函数)。组件运行在隔离 QuickJS 沙箱里，但仍可通过宿主网络访问外部接口，请只安装可信来源的组件。',
+                  '兼容 CapyPlayer / Forward 组件 (WidgetMetadata + 数据源函数)。组件运行在隔离安全沙箱里，但仍可通过宿主网络访问外部接口，请只安装可信来源的组件。',
                   style: TextStyle(fontSize: 12, color: theme.hintColor, height: 1.45),
                 ),
               ),

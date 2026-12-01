@@ -119,7 +119,7 @@ class CodeSandboxRunner {
           stderr: res.stringResult,
           exitCode: 1,
           durationMs: sw.elapsedMilliseconds,
-          engineLabel: 'QuickJS / JSC (内置真运行)',
+          engineLabel: '内置脚本引擎',
         );
       }
 
@@ -130,7 +130,7 @@ class CodeSandboxRunner {
         returnValue: (retStr.isEmpty || retStr == 'null' || retStr == 'undefined') ? null : retStr,
         exitCode: 0,
         durationMs: sw.elapsedMilliseconds,
-        engineLabel: 'QuickJS / JSC (内置真运行)',
+        engineLabel: '内置脚本引擎',
       );
     } catch (e) {
       sw.stop();
@@ -139,7 +139,7 @@ class CodeSandboxRunner {
         stderr: '$e',
         exitCode: 1,
         durationMs: sw.elapsedMilliseconds,
-        engineLabel: 'QuickJS / JSC (内置真运行)',
+        engineLabel: '内置脚本引擎',
       );
     } finally {
       try {

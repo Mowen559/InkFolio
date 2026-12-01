@@ -73,6 +73,7 @@ dev_dependencies:
   flutter_test:
     sdk: flutter
   flutter_lints: ^3.0.0
+  msix: ^3.18.0
 
 dependency_overrides:
   volume_controller: 3.4.1
@@ -83,3 +84,16 @@ flutter:
     - assets/images/
     - assets/shims/
     - assets/python/
+
+msix_config:
+  display_name: DeepCloud
+  publisher_display_name: DeepCloud Team
+  identity_name: com.deepcloud.mobile
+  msix_version: 1.0.6.0
+  logo_path: assets/images/brand_icon.png
+  capabilities: internetClient, privateNetworkClientServer
+  install_certificate: false
+  languages: zh-CN, en-US
+  output_path: dist
+  output_name: DeepCloud_Windows_v1.0.6
+

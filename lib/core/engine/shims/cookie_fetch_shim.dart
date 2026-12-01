@@ -138,22 +138,50 @@ class HikerCookieFetchShim {
       global.fetch = function(url, options) {
         url = String(url || '');
 
-        // 核心同步拦截 1: hiker://page/xxx 返回该子页面的原始完整对象 (包含 rule, path, name，支持跨规则与内置元模板)
+        // 核心同步拦截 1: hiker://page/xxx 返回该子页面的原始完整对象 (包含 rule, path, name，支持动态 MY_RULE.pages 与跨规则)
         if (url.indexOf('hiker://page/') === 0) {
-          var pathAndQuery = url.substring(13);
+          var pathAndQuery = url.substring(13).replace(/(?:\?\?|？？)/g, '?').replace(/＆＆/g, '&');
           var qIdx = pathAndQuery.indexOf('?');
-          var p = (qIdx !== -1 ? pathAndQuery.substring(0, qIdx) : pathAndQuery).trim();
+          var p = (qIdx !== -1 ? pathAndQuery.substring(0, qIdx) : pathAndQuery).split('#')[0].trim();
           var targetRule = '';
           if (qIdx !== -1) {
-            var qStr = pathAndQuery.substring(qIdx + 1);
+            var qStr = pathAndQuery.substring(qIdx + 1).split('#')[0];
             var mRule = qStr.match(/(?:^|&)rule=([^&]+)/);
             if (mRule) {
               try { targetRule = decodeURIComponent(mRule[1]); } catch(e) { targetRule = mRule[1]; }
             }
           }
 
-          // 1. 若为当前规则且当前规则已有该 page
-          if (!targetRule || (typeof MY_RULE !== 'undefined' && targetRule === MY_RULE.title)) {
+          var findInDynamicPages = function(pageKey) {
+            if (typeof MY_RULE === 'undefined' || !MY_RULE) return null;
+            var rawPages = MY_RULE.pageList || MY_RULE.pages;
+            var arr = Array.isArray(rawPages) ? rawPages : null;
+            if (!arr && typeof rawPages === 'string' && rawPages.trim()) {
+              try { arr = JSON.parse(rawPages); } catch (_) { arr = null; }
+            }
+            if (!Array.isArray(arr)) return null;
+            var pLow = String(pageKey || '').replace(/\.js$/i, '').toLowerCase();
+            for (var pi = 0; pi < arr.length; pi++) {
+              var item = arr[pi];
+              if (!item || typeof item !== 'object') continue;
+              if (item.path === pageKey || item.name === pageKey || item.title === pageKey) return item;
+            }
+            for (var pj = 0; pj < arr.length; pj++) {
+              var item2 = arr[pj];
+              if (!item2 || typeof item2 !== 'object') continue;
+              var ip = String(item2.path || '').replace(/\.js$/i, '').toLowerCase();
+              var iname = String(item2.name || '').replace(/\.js$/i, '').toLowerCase();
+              if ((ip && ip === pLow) || (iname && iname === pLow)) return item2;
+            }
+            return null;
+          };
+
+          // 1. 若为当前规则（含合集动态切换后的 MY_RULE.pages）且存在该 page
+          if (!targetRule || (typeof MY_RULE !== 'undefined' && MY_RULE && targetRule === MY_RULE.title)) {
+            var dynObj = findInDynamicPages(p);
+            if (dynObj && dynObj.rule) {
+              return JSON.stringify(dynObj);
+            }
             var rawObj = (global.__rawPagesMap && global.__rawPagesMap[p]);
             if (rawObj && rawObj.rule) {
               return JSON.stringify(rawObj);

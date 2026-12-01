@@ -1,9 +1,9 @@
 import 'package:flutter/material.dart';
 import '../../core/database/app_database.dart';
 import '../../core/device/device_profile.dart';
+import '../../core/dsl/dsl_history_favorite_bridge.dart';
 import '../../core/history/history_display_formatter.dart';
 import '../../core/history/history_replay_service.dart';
-import '../../domain/models/rule_item.dart';
 import '../../domain/models/rule.dart';
 import '../components/hiker_image.dart';
 import '../components/hiker_rich_text.dart';
@@ -271,29 +271,18 @@ class _FavoritesHistoryPageState extends State<FavoritesHistoryPage>
         final detailUrl = item['detail_url']?.toString() ?? '';
 
         return TvFocusable(
-          onTap: () {
-            final matchedRule = _rulesByTitle[ruleTitle] ??
-                HikerRule(
-                  id: 'fav_$idx',
-                  title: ruleTitle,
-                  author: '',
-                  version: '1.0',
-                  url: detailUrl,
-                );
-            final fakeItem = RuleItem(
-              title: title,
-              img: picUrl,
-              url: detailUrl,
-            );
-            Navigator.of(context).pushNamed(
-              '/detail',
-              arguments: {
-                'rule': matchedRule,
-                'item': fakeItem,
-                'targetUrl': detailUrl,
-              },
-            ).then((_) => _loadData());
-          },
+          onTap: () => DslHistoryFavoriteBridge.openFavoriteEntry(
+            context,
+            item,
+            title: title,
+            ruleTitle: ruleTitle,
+            detailUrl: detailUrl,
+            picUrl: picUrl,
+            matchedRule: _rulesByTitle[ruleTitle],
+            fallbackIndex: idx,
+          ).then((_) {
+            if (mounted) _loadData();
+          }),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [

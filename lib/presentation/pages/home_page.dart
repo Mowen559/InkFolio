@@ -246,6 +246,7 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
     _scrollController.dispose();
     _homeSearchController.dispose();
     _minusOneController.dispose();
+    if (_currentRule != null) unawaited(RulePageCacheLifecycle.purgeTransientSearchVars(_currentRule!.title));
     unawaited(_jsEngine?.dispatchLifecycleEvent('onClose'));
     _jsEngine?.dispose();
     super.dispose();

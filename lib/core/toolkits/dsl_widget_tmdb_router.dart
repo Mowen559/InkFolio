@@ -24,7 +24,7 @@ class DslWidgetTmdbRouter {
             'badge': '组件 · v${w.version}',
             'statusText': '${w.modules.length} 个模块 · ${w.author.isNotEmpty ? w.author : '外部脚本'}',
             'url': w.sourceUrl,
-            'metricLeft': 'QuickJS 全端',
+            'metricLeft': '全端组件',
             'metricRight': '${w.modules.length} 模块',
           },
       ];

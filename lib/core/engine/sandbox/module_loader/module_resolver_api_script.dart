@@ -164,7 +164,8 @@ class ModuleResolverApiScript {
           }
         }
 
-        var cacheKey = targetRuleTitle ? (targetRuleTitle + '@' + cleanPath) : cleanPath;
+        var effOwner = targetRuleTitle || (typeof MY_RULE === 'object' && MY_RULE && MY_RULE.title ? String(MY_RULE.title) : '');
+        var cacheKey = effOwner ? (effOwner + '@' + cleanPath) : cleanPath;
 
         if (global.__moduleCache[cacheKey]) {
           var _cached = global.__moduleCache[cacheKey];
@@ -188,10 +189,27 @@ class ModuleResolverApiScript {
           var mergedOptions = Object.assign({}, urlParams, (options && typeof options === "object") ? options : {});
 
           var cleanNoExt = cleanPath.replace(/\\.js\$/, '');
-          if ((!targetRuleTitle || targetRuleTitle === MY_RULE.title) && global.__subPages) {
-            var matchedSub = global.__subPages[cleanPath] || global.__subPages[cleanNoExt];
-            if (matchedSub) {
-              return _evalModuleSource(matchedSub, cacheKey, mergedOptions, 'subPage', isInlineRequire, true);
+          if (!targetRuleTitle || (typeof MY_RULE === 'object' && MY_RULE && targetRuleTitle === MY_RULE.title)) {
+            if (typeof MY_RULE === 'object' && MY_RULE && (MY_RULE.pageList || MY_RULE.pages)) {
+              var dynPages = Array.isArray(MY_RULE.pageList) ? MY_RULE.pageList : (Array.isArray(MY_RULE.pages) ? MY_RULE.pages : null);
+              if (!dynPages && typeof MY_RULE.pages === 'string' && MY_RULE.pages.trim()) {
+                try { dynPages = JSON.parse(MY_RULE.pages); } catch (_) { dynPages = null; }
+              }
+              if (Array.isArray(dynPages)) {
+                for (var dpi = 0; dpi < dynPages.length; dpi++) {
+                  var dp = dynPages[dpi];
+                  if (dp && typeof dp === 'object' && dp.rule &&
+                      (dp.path === cleanPath || dp.path === cleanNoExt || dp.name === cleanPath || dp.name === cleanNoExt)) {
+                    return _evalModuleSource(dp.rule, cacheKey, mergedOptions, 'subPage', isInlineRequire, true);
+                  }
+                }
+              }
+            }
+            if (global.__subPages) {
+              var matchedSub = global.__subPages[cleanPath] || global.__subPages[cleanNoExt];
+              if (matchedSub) {
+                return _evalModuleSource(matchedSub, cacheKey, mergedOptions, 'subPage', isInlineRequire, true);
+              }
             }
           }
 

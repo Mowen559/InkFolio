@@ -80,7 +80,7 @@ class SearchEngineController {
     }
   }
 
-  /// 并发限流（最多 3 路 QuickJS Isolate）流式聚合执行多源搜索
+  /// 并发限流（最多 6 路 QuickJS Isolate 温热池复用）流式聚合执行多源搜索
   Future<void> executeConcurrentSearch({
     required List<HikerRule> targetRules,
     required String keyword,
@@ -89,7 +89,7 @@ class SearchEngineController {
     required VoidCallback onResultsUpdated,
   }) async {
     var nextRule = 0;
-    await Future.wait(targetRules.take(3).map((_) async {
+    await Future.wait(targetRules.take(6).map((_) async {
       while (isMounted() && epoch == _searchEpoch && nextRule < targetRules.length) {
         await _searchSingleRule(
           rule: targetRules[nextRule++],
@@ -192,7 +192,7 @@ class SearchEngineController {
       return;
     }
 
-    final engine = HikerIsolateRunner(rule: rule, timeout: const Duration(seconds: 15));
+    final engine = HikerIsolateRunner.acquire(rule: rule, timeout: const Duration(seconds: 10));
     _activeSearches.add(engine);
     try {
       final hasSearchFind = rule.searchFind != null && rule.searchFind!.trim().isNotEmpty;
@@ -231,7 +231,7 @@ class SearchEngineController {
       debugPrint('[SearchEngineController] search rule "${rule.title}" error: $e');
     } finally {
       _activeSearches.remove(engine);
-      engine.dispose();
+      engine.recycleOrDispose();
     }
   }
 

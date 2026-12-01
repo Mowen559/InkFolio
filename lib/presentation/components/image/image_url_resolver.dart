@@ -290,6 +290,10 @@ class HikerImageUrl {
       }
     }
 
+    cleanUrl = cleanUrl.replaceFirstMapped(
+      RegExp(r'^(https?):/{3,}', caseSensitive: false),
+      (m) => '${m[1]!.toLowerCase()}://',
+    );
     if (cleanUrl.startsWith('//')) {
       cleanUrl = 'https:$cleanUrl';
     }

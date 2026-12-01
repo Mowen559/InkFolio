@@ -272,6 +272,8 @@ class AppDatabase {
   Future<Map<String, String>> getAllVars() => runWithDb((_) => _variableDao.getAllVars());
   Future<void> clearVar(String key) => runWithDb((_) => _variableDao.clearVar(key));
   Future<void> clearVarsByPrefix(String prefix) => runWithDb((_) => _variableDao.clearVarsByPrefix(prefix));
+  Future<int> clearTransientSearchVars([String? ruleTitle]) =>
+      runWithDb((_) => _variableDao.clearTransientSearchVars(ruleTitle));
   Future<int> clearRulePlayCachesForUrl(String ruleTitle, Iterable<String> failedUrls) =>
       runWithDb((_) => _variableDao.clearRulePlayCachesForUrl(ruleTitle, failedUrls));
 

@@ -4,6 +4,7 @@ import '../../domain/models/rule.dart';
 import '../database/app_database.dart';
 import '../engine/bridge/engine_filesystem_bridge.dart';
 import '../engine/hiker_isolate_runner.dart';
+import '../engine/isolate/isolate_warm_pool.dart';
 import '../engine/js_engine.dart';
 import '../network/http_client.dart';
 import 'rule_cloud_paste_resolver.dart';
@@ -263,6 +264,9 @@ class RuleSubcommandImporter {
         }
       }
 
+      EngineFileSystemBridge.invalidateDirCache();
+      HikerIsolateWarmPool.instance.invalidateRule(motherRule.title);
+
       return SubcommandImportOutcome(
         success: true,
         affectedMother: motherRule,
@@ -366,26 +370,51 @@ class RuleSubcommandImporter {
     return candidate.isNotEmpty ? '$candidate$countBadge' : '$motherTitle扩展接口';
   }
 
+  static bool _hasExecutableSearchLogic(Map item) {
+    final find = item['find']?.toString().trim() ?? '';
+    final ruleType = item['ruleType']?.toString().trim().toUpperCase() ?? '';
+    return find.isNotEmpty || ruleType == 'JSON' || ruleType == 'HTML';
+  }
+
   static Future<SubcommandImportOutcome?> _tryDirectCloudListImport({
     required HikerRule motherRule,
     required String contentPart,
     required String title,
     String? ruleFilesDirectory,
   }) async {
-    if (!contentPart.contains('\$') || !contentPart.contains('b')) return null;
+    if (!contentPart.contains('\$')) return null;
     final passParts = contentPart.split('\$');
-    if (passParts.length < 3 || passParts[2].trim() != 'b') return null;
+    if (passParts.length < 3) return null;
+    final type = passParts[2].trim().toLowerCase();
+    if (type != 'a' && type != 'b') return null;
 
-    final cloudUrl = passParts[1].trim();
-    final rawB64 = await RuleCloudPasteResolver.fetchCloudPasteRaw(cloudUrl);
+    final rawSegment = passParts[1].trim();
+    final rawB64 = type == 'a'
+        ? rawSegment
+        : await RuleCloudPasteResolver.fetchCloudPasteRaw(rawSegment);
     if (rawB64.isEmpty) return null;
 
     final decodedStr = RuleCloudPasteResolver.safeDecodeBase64(rawB64);
     if (decodedStr == null || decodedStr.isEmpty) return null;
 
     try {
-      final decodedJson = jsonDecode(decodedStr);
-      if (decodedJson is! List) return null;
+      final decodedRaw = jsonDecode(decodedStr);
+      final List<dynamic> decodedJson = decodedRaw is List
+          ? decodedRaw
+          : (decodedRaw is Map ? [decodedRaw] : const []);
+      if (decodedJson.isEmpty) return null;
+
+      final executableIncoming = decodedJson
+          .whereType<Map>()
+          .where(_hasExecutableSearchLogic)
+          .toList();
+      if (executableIncoming.isEmpty) {
+        return SubcommandImportOutcome(
+          success: false,
+          affectedMother: motherRule,
+          message: '导入失败：子规则载荷为空壳（缺少可执行 find/ruleType 搜索逻辑），请更新规则仓库源后重试',
+        );
+      }
 
       const savePath = 'hiker://files/rules/LoyDgIk/aliSimpleRules.json';
       List<dynamic> existingRules = [];
@@ -406,32 +435,38 @@ class RuleSubcommandImporter {
       }
 
       int newCount = 0;
-      for (final item in decodedJson) {
-        if (item is Map) {
-          final idx = existingRules.indexWhere((e) => e is Map && e['name'] == item['name']);
-          if (idx >= 0) {
-            existingRules[idx] = Map<String, dynamic>.from(existingRules[idx])
-              ..addAll(Map<String, dynamic>.from(item));
-          } else {
-            newCount++;
-            existingRules.add(item);
+      for (final item in executableIncoming) {
+        final incomingMap = Map<String, dynamic>.from(item);
+        final idx = existingRules.indexWhere((e) => e is Map && e['name'] == incomingMap['name']);
+        if (idx >= 0) {
+          final merged = Map<String, dynamic>.from(existingRules[idx] as Map);
+          for (final entry in incomingMap.entries) {
+            if (entry.value != null && entry.value.toString().isNotEmpty) {
+              merged[entry.key] = entry.value;
+            }
           }
+          existingRules[idx] = merged;
+        } else {
+          newCount++;
+          existingRules.add(incomingMap);
         }
       }
 
       final newContent = jsonEncode(existingRules);
-      // 双写闭环：同步写入真实沙箱文件系统 + AppDatabase，确保主程序 readFile 立即可读
+      // 双写闭环：同步写入真实沙箱文件系统 + AppDatabase，并失效目录缓存与温热 Isolate
       if (sandboxFile != null) {
         await sandboxFile.parent.create(recursive: true);
         await sandboxFile.writeAsString(newContent);
       }
       await AppDatabase.instance.putVar('${motherRule.title}@$savePath', newContent);
       await AppDatabase.instance.putVar('${motherRule.title}@aliSimpleRules', newContent);
+      EngineFileSystemBridge.invalidateDirCache();
+      HikerIsolateWarmPool.instance.invalidateRule(motherRule.title);
 
       return SubcommandImportOutcome(
         success: true,
         affectedMother: motherRule,
-        message: '成功导入「$title」到主程序「${motherRule.title}」！新增：$newCount，覆盖更新：${decodedJson.length - newCount}',
+        message: '成功导入「$title」到主程序「${motherRule.title}」！新增：$newCount，覆盖更新：${executableIncoming.length - newCount}',
       );
     } catch (e) {
       debugPrint('[RuleSubcommandImporter] 直通入库解析异常: $e');

@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:deepcloud_mobile/core/player/local_media_proxy_service.dart';
 import 'package:deepcloud_mobile/core/player/m3u8_quality_service.dart';
 import 'package:deepcloud_mobile/core/player/multi_line_racing_engine.dart';
+import 'package:deepcloud_mobile/core/player/player_config.dart';
 import 'package:deepcloud_mobile/core/player/player_recovery_coordinator.dart';
 import 'package:deepcloud_mobile/core/router/hiker_action_parser.dart';
 
@@ -159,6 +160,56 @@ void main() {
         await upstream.close(force: true);
         HttpOverrides.global = prevOverrides;
       }
+    });
+
+    test('5. buildExternalAudioMpvCommands 采用 clr + append 避免 Unix : 分割 URL', () {
+      const proxyAudio = 'http://127.0.0.1:19896/proxy?url=https%3A%2F%2Fcdn.example.com%2Fa.m4s';
+      expect(
+        buildExternalAudioMpvCommands(proxyAudio),
+        equals([
+          ['change-list', 'audio-files', 'clr', ''],
+          ['change-list', 'audio-files', 'append', proxyAudio],
+        ]),
+      );
+      expect(
+        buildExternalAudioMpvCommands(null),
+        equals([
+          ['change-list', 'audio-files', 'clr', ''],
+        ]),
+      );
+    });
+
+    test('6. 外挂音轨错误与活跃推进期非致命错误不触发降级与假失败弹窗', () {
+      final now = DateTime(2026, 12, 1, 14, 45, 0);
+      expect(
+        PlayerRecoveryCoordinator.isExternalAudioLoadError("Cannot open file 'http': No such file or directory"),
+        isTrue,
+      );
+      expect(
+        PlayerRecoveryCoordinator.shouldSuppressErrorForActivePlayback(
+          errorText: "Cannot open file 'http': No such file or directory",
+          hasRenderedFirstFrame: true,
+          isPlaying: true,
+          isBuffering: false,
+          duration: const Duration(minutes: 3),
+          lastPositionAdvanceAt: now.subtract(const Duration(milliseconds: 500)),
+          now: now,
+        ),
+        isTrue,
+      );
+      // 尚未出首帧且无进度推进的真实硬失败不应被抑制
+      expect(
+        PlayerRecoveryCoordinator.shouldSuppressErrorForActivePlayback(
+          errorText: 'HTTP error 403 Forbidden',
+          hasRenderedFirstFrame: false,
+          isPlaying: false,
+          isBuffering: true,
+          duration: Duration.zero,
+          lastPositionAdvanceAt: null,
+          now: now,
+        ),
+        isFalse,
+      );
     });
   });
 }

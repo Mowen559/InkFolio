@@ -96,6 +96,8 @@ class TrackedSeriesEntry {
       'badge': badgeText,
       'subtitle': episodeCount > 0 ? '已跟进 $episodeCount 集' : '等待剧集同步',
       'url': itemId,
+      'detailUrl': itemId,
+      'apiBase': '',
       'episodeCount': episodeCount,
       'hasUpdate': hasUpdate,
       'tracking': true,

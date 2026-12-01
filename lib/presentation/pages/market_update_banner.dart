@@ -1,0 +1,151 @@
+import 'package:flutter/material.dart';
+import '../../core/market/market_service.dart';
+
+/// 规则仓库批量更新提示横幅（展示可更新数量、实时批量更新进度与一键升级入口）
+class MarketUpdateBanner extends StatelessWidget {
+  final int updatableCount;
+  final bool isBatchUpdating;
+  final int doneCount;
+  final int totalCount;
+  final VoidCallback onBatchUpdate;
+
+  const MarketUpdateBanner({
+    super.key,
+    required this.updatableCount,
+    required this.isBatchUpdating,
+    required this.doneCount,
+    required this.totalCount,
+    required this.onBatchUpdate,
+  });
+
+  static Future<void> runBatchUpdate(
+    BuildContext context,
+    List<MarketRuleItem> items, {
+    required void Function(int done, int total) onProgress,
+    required Future<void> Function() onComplete,
+  }) async {
+    final res = await MarketService.instance.batchUpdateRules(items, onProgress: onProgress);
+    await onComplete();
+    if (!context.mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(res.failed == 0
+            ? '已完成 ${res.updated} 个规则更新'
+            : '更新完成：成功 ${res.updated} 个，失败 ${res.failed} 个'),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (updatableCount <= 0 && !isBatchUpdating) return const SizedBox.shrink();
+    final theme = Theme.of(context);
+    final cs = theme.colorScheme;
+    final progress = (isBatchUpdating && totalCount > 0) ? (doneCount / totalCount).clamp(0.0, 1.0) : null;
+
+    return Container(
+      margin: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      decoration: BoxDecoration(
+        color: cs.primaryContainer.withOpacity(0.45),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: cs.primary.withOpacity(0.25)),
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Row(
+            children: [
+              Icon(Icons.system_update_alt_rounded, size: 18, color: cs.primary),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  isBatchUpdating
+                      ? '正在同步更新规则 ($doneCount / $totalCount)...'
+                      : '发现 $updatableCount 个已安装规则有新版本',
+                  style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: cs.onSurface),
+                ),
+              ),
+              const SizedBox(width: 8),
+              FilledButton.tonal(
+                style: FilledButton.styleFrom(
+                  visualDensity: VisualDensity.compact,
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                ),
+                onPressed: isBatchUpdating ? null : onBatchUpdate,
+                child: Text(isBatchUpdating ? '更新中...' : '一键全部更新', style: const TextStyle(fontSize: 12)),
+              ),
+            ],
+          ),
+          if (progress != null) ...[
+            const SizedBox(height: 8),
+            ClipRRect(
+              borderRadius: BorderRadius.circular(4),
+              child: LinearProgressIndicator(value: progress, minHeight: 4),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+/// 规则市场空态引导视图
+class MarketEmptyStateView extends StatelessWidget {
+  final bool hasConfiguredSource;
+  final bool hasAnyRemoteRules;
+  final VoidCallback onManageSources;
+
+  const MarketEmptyStateView({
+    super.key,
+    required this.hasConfiguredSource,
+    required this.hasAnyRemoteRules,
+    required this.onManageSources,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Center(
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 32),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(
+              !hasConfiguredSource
+                  ? Icons.source_outlined
+                  : (!hasAnyRemoteRules ? Icons.cloud_off_rounded : Icons.storefront_outlined),
+              size: 56,
+              color: Colors.grey.withOpacity(0.4),
+            ),
+            const SizedBox(height: 16),
+            Text(
+              !hasConfiguredSource
+                  ? '未配置规则仓库'
+                  : (!hasAnyRemoteRules ? '未拉取到规则列表' : '未找到匹配的小程序规则'),
+              style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              !hasConfiguredSource
+                  ? '请先在「规则仓库」中填写并启用您的订阅地址，市场列表将仅从已配置仓库拉取。'
+                  : (!hasAnyRemoteRules
+                      ? '当前激活的规则仓库未返回有效数据或连接超时，请检查仓库地址后重试。'
+                      : '未找到符合当前搜索或筛选条件的小程序规则，请尝试切换分类或更换搜索关键词。'),
+              style: const TextStyle(color: Colors.grey, fontSize: 13, height: 1.5),
+              textAlign: TextAlign.center,
+            ),
+            if (!hasAnyRemoteRules) ...[
+              const SizedBox(height: 20),
+              FilledButton.icon(
+                icon: const Icon(Icons.source_outlined, size: 18),
+                label: Text(!hasConfiguredSource ? '前往添加规则仓库' : '管理规则仓库'),
+                onPressed: onManageSources,
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}

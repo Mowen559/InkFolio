@@ -183,7 +183,7 @@ class _LanSyncSubpageState extends State<LanSyncSubpage> {
           ]),
           const SizedBox(height: 6),
           Text(
-            '开启接收后，同一 Wi-Fi 下的电脑 (Electron) 或手机可自动发现本机，一键投送播放进度或规则/收藏/历史。',
+            '开启接收后，同一 Wi-Fi 下的电脑或手机可自动发现本机，一键投送播放进度或规则/收藏/历史。',
             style: TextStyle(fontSize: 13, color: theme.hintColor, height: 1.4),
           ),
         ],

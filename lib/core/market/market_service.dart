@@ -3,6 +3,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 import '../database/app_database.dart';
 import '../../domain/models/rule.dart';
+import 'market_index_cache.dart';
 import 'rule_import_service.dart';
 import 'rule_subcommand_importer.dart';
 
@@ -17,6 +18,7 @@ class MarketRuleItem {
   final String description;
   final String icon;
   final String ruleUrl;
+  final String contentHash;
   final String? updatedAt;
   final String? findRule;
   final String? searchRule;
@@ -34,6 +36,7 @@ class MarketRuleItem {
     required this.description,
     required this.icon,
     required this.ruleUrl,
+    this.contentHash = '',
     this.updatedAt,
     this.findRule,
     this.searchRule,
@@ -73,6 +76,7 @@ class MarketRuleItem {
       description: json['description']?.toString() ?? '海阔视界精选生态规则',
       icon: json['icon']?.toString() ?? '',
       ruleUrl: rawUrl,
+      contentHash: json['contentHash']?.toString() ?? '',
       updatedAt: json['updatedAt']?.toString(),
       findRule: json['findRule']?.toString() ?? json['find_rule']?.toString(),
       searchRule: json['searchRule']?.toString() ?? json['search_find']?.toString(),
@@ -215,7 +219,16 @@ class MarketService {
   /// 预置高品质生态规则精选集（离线兜底，纯净空列表，遵循用户设置零内置原则）
   static const List<MarketRuleItem> defaultPresetRules = <MarketRuleItem>[];
 
-  /// 获取市场规则列表（严格仅从用户已填写并激活的规则仓库拉取；未填写返回空列表）
+  List<MarketRuleItem> _parseRulesPayload(dynamic data) {
+    final out = <MarketRuleItem>[];
+    final list = (data is Map && data['rules'] is List) ? data['rules'] as List : (data is List ? data : const []);
+    for (final item in list) {
+      if (item is Map) out.add(MarketRuleItem.fromJson(Map<String, dynamic>.from(item)));
+    }
+    return out;
+  }
+
+  /// 获取市场规则列表（支持 ETag/304 零流量条件请求 + 离线持久化快照回退）
   Future<List<MarketRuleItem>> fetchMarketRules({
     String? subscriptionUrl,
     bool forceRefresh = false,
@@ -229,40 +242,31 @@ class MarketService {
     }
 
     final nowMs = DateTime.now().millisecondsSinceEpoch;
-    final cacheValid = !forceRefresh &&
+    if (!forceRefresh &&
         _cachedRemoteRules != null &&
         _cachedSubscriptionUrl == targetUrl &&
-        (nowMs - _cachedAtMs < _cacheTtlMs);
-    if (cacheValid) {
+        (nowMs - _cachedAtMs < _cacheTtlMs)) {
       return List.from(_cachedRemoteRules!);
     }
 
-    final List<MarketRuleItem> remoteRules = [];
     final expanded = _buildMirrorUrls(targetUrl, preferFreshOrigin: forceRefresh);
-    final sources = expanded.isNotEmpty ? expanded : [targetUrl];
-
-    final data = await _fetchJsonWithFallback(sources);
-    if (data is Map && data['rules'] is List) {
-      for (final item in data['rules']) {
-        if (item is Map) {
-          remoteRules.add(MarketRuleItem.fromJson(Map<String, dynamic>.from(item)));
+    final rawBody = await MarketIndexCache.fetchIndexBodyWithCache(
+      dio: _dio,
+      targetUrl: targetUrl,
+      sources: expanded.isNotEmpty ? expanded : [targetUrl],
+      forceRefresh: forceRefresh,
+    );
+    if (rawBody != null && rawBody.isNotEmpty) {
+      try {
+        final parsed = _parseRulesPayload(jsonDecode(rawBody));
+        if (parsed.isNotEmpty) {
+          _cachedRemoteRules = List.from(parsed);
+          _cachedSubscriptionUrl = targetUrl;
+          _cachedAtMs = nowMs;
+          return parsed;
         }
-      }
-    } else if (data is List) {
-      for (final item in data) {
-        if (item is Map) {
-          remoteRules.add(MarketRuleItem.fromJson(Map<String, dynamic>.from(item)));
-        }
-      }
+      } catch (_) {}
     }
-
-    if (remoteRules.isNotEmpty) {
-      _cachedRemoteRules = List.from(remoteRules);
-      _cachedSubscriptionUrl = targetUrl;
-      _cachedAtMs = DateTime.now().millisecondsSinceEpoch;
-      return remoteRules;
-    }
-
     return List.from(defaultPresetRules);
   }
 
@@ -274,6 +278,74 @@ class MarketService {
       map[r.title] = r;
     }
     return map;
+  }
+
+  static const String _installedInterfacesVarKey = 'market_installed_interfaces';
+
+  /// 获取已注入母体的子规则扩展版本映射 (`item.id -> version`)
+  Future<Map<String, String>> getInstalledInterfaceVersions() async {
+    try {
+      final raw = await AppDatabase.instance.getVar(_installedInterfacesVarKey);
+      if (raw != null && raw.trim().isNotEmpty) {
+        final decoded = jsonDecode(raw);
+        if (decoded is Map) {
+          return decoded.map((k, v) => MapEntry(k.toString(), v.toString()));
+        }
+      }
+    } catch (_) {}
+    return <String, String>{};
+  }
+
+  Future<void> _markInterfaceInstalled(String itemId, String version) async {
+    if (itemId.trim().isEmpty) return;
+    final current = await getInstalledInterfaceVersions();
+    current[itemId] = version;
+    await AppDatabase.instance.putVar(_installedInterfacesVarKey, jsonEncode(current));
+  }
+
+  Future<Map<String, String>> getInstalledHashes() => MarketIndexCache.getInstalledHashes();
+
+  /// 判断远端规则是否有可用更新（版本号递增 或 同版本内容指纹变更）
+  static bool isRuleUpdateAvailable(
+    MarketRuleItem item, {
+    required Map<String, HikerRule> installedMap,
+    required Map<String, String> installedInterfaces,
+    Map<String, String> installedHashes = const {},
+  }) {
+    final installedRule = installedMap[item.title];
+    final installedInterfaceVer = installedInterfaces[item.id];
+    if (installedRule == null && installedInterfaceVer == null) return false;
+    final localVer = installedRule?.version ?? installedInterfaceVer ?? '';
+    if (compareVersions(item.version, localVer) > 0) return true;
+    final localHash = (installedHashes[item.id] ?? '').trim();
+    if (item.contentHash.isNotEmpty && localHash.isNotEmpty && item.contentHash != localHash) return true;
+    return false;
+  }
+
+  /// 批量并发限流升级所有可更新规则
+  Future<({int updated, int failed})> batchUpdateRules(
+    List<MarketRuleItem> items, {
+    int concurrency = 3,
+    void Function(int done, int total)? onProgress,
+  }) async {
+    var done = 0;
+    var updated = 0;
+    var failed = 0;
+    for (var i = 0; i < items.length; i += concurrency) {
+      final chunk = items.sublist(i, (i + concurrency) > items.length ? items.length : i + concurrency);
+      await Future.wait(chunk.map((item) async {
+        try {
+          await installOrUpdateRule(item);
+          updated++;
+        } catch (_) {
+          failed++;
+        } finally {
+          done++;
+          onProgress?.call(done, items.length);
+        }
+      }));
+    }
+    return (updated: updated, failed: failed);
   }
 
   /// 一键下载并安装/升级规则至本地 SQLite（默认不自动切换激活规则）
@@ -305,14 +377,20 @@ class MarketService {
           (jsonMap['fullText'] != null && jsonMap['fullText'].toString().contains('@import='));
       if (isInterface) {
         final fullText = jsonMap['fullText']?.toString() ?? jsonMap['rawInput']?.toString() ?? '';
-        if (fullText.isNotEmpty) {
-          final outcome = await RuleSubcommandImporter.importRuleInterfaceCommand(fullText);
-          if (outcome.success && outcome.affectedMother != null) {
-            RuleImportService.changeNotifier.notifyRuleChanged();
-            return outcome.affectedMother!;
-          }
+        if (fullText.isEmpty) {
+          throw Exception('子规则扩展包缺少有效的 @import= 导入指令');
         }
+        final outcome = await RuleSubcommandImporter.importRuleInterfaceCommand(fullText);
+        if (outcome.success && outcome.affectedMother != null) {
+          await _markInterfaceInstalled(item.id, item.version);
+          await MarketIndexCache.markInstalledHash(item.id, item.contentHash);
+          RuleImportService.changeNotifier.notifyRuleChanged();
+          return outcome.affectedMother!;
+        }
+        throw Exception(outcome.message.isNotEmpty ? outcome.message : '子规则扩展导入失败');
       }
+
+      await MarketIndexCache.syncDeepAppIfApplicable(rawData is Map<String, dynamic> ? rawData : jsonMap);
 
       // 补全/对齐元信息
       jsonMap['title'] ??= item.title;
@@ -369,6 +447,7 @@ class MarketService {
     finalRule = finalRule.copyWith(group: resolvedGroup);
 
     await AppDatabase.instance.insertOrUpdateRule(finalRule);
+    await MarketIndexCache.markInstalledHash(item.id, item.contentHash);
     if (setActive) {
       await AppDatabase.instance.setActiveRuleId(finalRule.id);
     }

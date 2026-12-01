@@ -336,7 +336,12 @@ class ColTypeResolver {
       case ArticleColType.footer:
         return TextLayoutTile.buildHeaderFooter(context, item, onTap);
       case ArticleColType.x5WebviewSingle:
-        return MediaWebviewTile.buildEmbeddedWebviewItem(context, item, onPlayMedia);
+        return MediaWebviewTile.buildEmbeddedWebviewItem(
+          context,
+          item,
+          onPlayMedia,
+          onItemTap: onItemTapWithParam ?? (it) => onTap(),
+        );
       case ArticleColType.video:
         return MediaWebviewTile.buildMediaBannerPlaceholder(context, item, onTap);
     }

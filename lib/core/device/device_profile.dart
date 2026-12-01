@@ -129,7 +129,17 @@ class DeviceProfile {
 
   /// 获取当前环境的权威物理设备形态 (单一事实源)
   static DeviceFormFactor getFormFactor(BuildContext context) {
-    // 1. 优先尊重用户显式配置的手动覆盖模式
+    // 1. 桌面平台生产环境防御：在 Windows / macOS / Linux 桌面端正式 Release 运行时，
+    // 严禁将应用误降级为 Phone 触控底栏形态（杜绝开发期历史调试变量持久化污染，除非显式切换为 TV 模式）
+    final isDesktopPlatform = !kIsWeb && (Platform.isWindows || Platform.isMacOS || Platform.isLinux);
+    if (isDesktopPlatform && kReleaseMode) {
+      if (overrideMode == FormFactorOverride.tv) {
+        return DeviceFormFactor.tv;
+      }
+      return DeviceFormFactor.desktop;
+    }
+
+    // 2. 优先尊重用户显式配置的手动覆盖模式
     switch (overrideMode) {
       case FormFactorOverride.phone:
         return DeviceFormFactor.phone;
@@ -141,7 +151,7 @@ class DeviceProfile {
         break;
     }
 
-    // 2. 桌面端平台判定 (Windows / macOS)
+    // 3. 桌面端平台判定 (Windows / macOS)
     if (!kIsWeb && (Platform.isWindows || Platform.isMacOS)) {
       return DeviceFormFactor.desktop;
     }

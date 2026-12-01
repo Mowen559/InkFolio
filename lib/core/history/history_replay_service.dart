@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/material.dart';
 import '../../domain/models/rule.dart';
+import '../dsl/dsl_history_favorite_bridge.dart';
 import '../player/hiker_media_action.dart';
 import '../player/models/audio_metadata_cleaner.dart';
 import '../player/models/music_track.dart';
@@ -442,56 +443,49 @@ class HistoryReplayService {
     final plan = planReplay(row, matchedRule: matchedRule);
     final initPos = plan.progressSec > 3 ? Duration(seconds: plan.progressSec) : null;
 
+    if (plan.strategy != HistoryReplayStrategy.openVideoLocal &&
+        plan.strategy != HistoryReplayStrategy.openAudioLocal) {
+      final openedDsl = await DslHistoryFavoriteBridge.tryOpenDslDetail(
+        navigator,
+        detailUrl: plan.detailUrl,
+        sourceUrl: plan.sourceUrl,
+        extra: plan.extra,
+        matchedRule: plan.matchedRule,
+        title: plan.seriesTitle,
+        cover: plan.picUrl,
+        autoPlayEpisodeTitle: plan.episodeTitle,
+        progressSec: plan.progressSec,
+      );
+      if (openedDsl) return true;
+    }
+
     switch (plan.strategy) {
       case HistoryReplayStrategy.openAudioLocal:
       case HistoryReplayStrategy.openAudioResolvable:
       case HistoryReplayStrategy.openAudioFallback:
         final track = plan.audioTrack;
         if (track == null || track.url.trim().isEmpty) return false;
-        await HikerMediaRouter.openAudioWithNavigator(
-          navigator,
-          track,
-          initialPosition: initPos,
-        );
+        await HikerMediaRouter.openAudioWithNavigator(navigator, track, initialPosition: initPos);
         return true;
 
       case HistoryReplayStrategy.openDetailAutoPlay:
         if (plan.detailUrl.isEmpty) return false;
-        await navigator.pushNamed(
-          '/detail',
-          arguments: HistoryEpisodeSnapshot.buildDetailRouteArgs(
-            matchedRule: plan.matchedRule,
-            ruleTitle: plan.ruleTitle,
-            seriesTitle: plan.seriesTitle,
-            detailUrl: plan.detailUrl,
-            episodeTitle: plan.episodeTitle,
-            progressSec: plan.progressSec,
-            sourceUrl: plan.sourceUrl,
-            picUrl: plan.picUrl,
-            videoUrl: row['video_url']?.toString(),
-            extra: plan.extra,
-          ),
-        );
+        await navigator.pushNamed('/detail', arguments: HistoryEpisodeSnapshot.buildDetailRouteArgs(
+          matchedRule: plan.matchedRule, ruleTitle: plan.ruleTitle, seriesTitle: plan.seriesTitle,
+          detailUrl: plan.detailUrl, episodeTitle: plan.episodeTitle, progressSec: plan.progressSec,
+          sourceUrl: plan.sourceUrl, picUrl: plan.picUrl, videoUrl: row['video_url']?.toString(), extra: plan.extra,
+        ));
         return true;
 
       case HistoryReplayStrategy.openVideoLocal:
       case HistoryReplayStrategy.openVideoResolvable:
       case HistoryReplayStrategy.openVideoFallback:
         if (plan.targetUrl.trim().isEmpty) return false;
-        await navigator.pushNamed(
-          '/player',
-          arguments: HistoryEpisodeSnapshot.buildPlayerRouteArgs(
-            targetUrl: plan.targetUrl,
-            displayTitle: plan.displayTitle,
-            seriesTitle: plan.seriesTitle,
-            ruleTitle: plan.ruleTitle,
-            detailUrl: plan.detailUrl,
-            episodeTitle: plan.episodeTitle,
-            sourceUrl: plan.sourceUrl,
-            initialPosition: initPos,
-            extra: plan.extra,
-          ),
-        );
+        await navigator.pushNamed('/player', arguments: HistoryEpisodeSnapshot.buildPlayerRouteArgs(
+          targetUrl: plan.targetUrl, displayTitle: plan.displayTitle, seriesTitle: plan.seriesTitle,
+          ruleTitle: plan.ruleTitle, detailUrl: plan.detailUrl, episodeTitle: plan.episodeTitle,
+          sourceUrl: plan.sourceUrl, initialPosition: initPos, extra: plan.extra,
+        ));
         return true;
     }
   }

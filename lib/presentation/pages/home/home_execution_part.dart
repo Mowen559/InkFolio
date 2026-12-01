@@ -86,6 +86,7 @@ extension _HomeExecutionPart on _HomePageState {
     String? filter,
     bool forceRefresh = false,
     bool isUserInitiated = true,
+    bool purgeTransientSearch = false,
   }) async {
     final targetRule = _currentRule;
     if (targetRule == null) return;
@@ -152,8 +153,18 @@ extension _HomeExecutionPart on _HomePageState {
       });
     }
 
-    unawaited(_jsEngine?.dispatchLifecycleEvent(forceRefresh ? 'onRefresh' : 'onClose'));
-    _jsEngine?.recycleOrDispose();
+    final prevEngine = _jsEngine;
+    if (prevEngine != null) {
+      await prevEngine
+          .dispatchLifecycleEvent(forceRefresh ? 'onRefresh' : 'onClose')
+          .timeout(const Duration(milliseconds: 250), onTimeout: () {});
+      prevEngine.recycleOrDispose();
+      if (myEpoch != _executionEpoch || !mounted) return;
+    }
+    if (purgeTransientSearch) {
+      await RulePageCacheLifecycle.purgeTransientSearchVars(targetRule.title);
+      if (myEpoch != _executionEpoch || !mounted) return;
+    }
 
     final engine = HikerIsolateRunner.acquire(rule: targetRule);
     _jsEngine = engine;
@@ -234,7 +245,7 @@ extension _HomeExecutionPart on _HomePageState {
     if (allowCacheFallback) {
       final cachedRecord = await AppDatabase.instance.getRuleCache(cacheKey);
       final cachedItems = _decodeCachedItems(cachedRecord);
-      if (cachedItems != null && cachedItems.isNotEmpty && mounted) {
+      if (cachedItems != null && cachedItems.isNotEmpty && !_isTransientCacheItems(cachedItems) && mounted) {
         _applyHomeFrameItems(cachedItems, activeCate);
         return;
       }

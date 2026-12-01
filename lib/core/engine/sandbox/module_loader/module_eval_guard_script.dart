@@ -291,10 +291,14 @@ class ModuleEvalGuardScript {
             try {
               if (Array.isArray(data) && data.length > 0 && Array.isArray(arr)) {
                 var cfgUrl = (cfg && cfg.url) ? String(cfg.url) : '';
+                var cfgMark = (cfg && cfg.mark) ? String(cfg.mark) : '';
                 var slides = data.map(function(it) {
                   var tUrl = it.url || '';
                   if (cfgUrl) {
                     tUrl = cfgUrl.indexOf('{url}') !== -1 ? cfgUrl.replace('{url}', tUrl) : (cfgUrl + tUrl);
+                  }
+                  if (cfgMark && tUrl && tUrl.indexOf('#') === -1) {
+                    tUrl = tUrl + cfgMark;
                   }
                   return {
                     title: it.title || '',

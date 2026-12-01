@@ -10,15 +10,21 @@ import 'isolate_assets_and_storage.dart';
 class WarmWorkerSlot {
   WarmWorkerSlot({
     required this.signature,
+    required this.ruleTitle,
     required this.isolate,
     required this.messages,
     required this.replies,
+    this.generation = 0,
+    this.globalGeneration = 0,
   });
 
   final String signature;
+  final String ruleTitle;
   final Isolate isolate;
   final ReceivePort messages;
   final Directory replies;
+  final int generation;
+  final int globalGeneration;
   SendPort? commands;
   void Function(dynamic message)? onMessage;
   void Function()? onUnexpectedExit;
@@ -26,6 +32,25 @@ class WarmWorkerSlot {
   Timer? _idleTimer;
   Map<String, String> lastPushedVars = <String, String>{};
   int lastWriteRevision = -1;
+
+  /// 记录 Worker 执行期间自身写入/删除的变量，防止下次温热复用差量同步时漏删或漏覆写
+  void recordWorkerVariableMutation(String key, String? value) {
+    final cleanTitle = ruleTitle.trim();
+    final String? mirrorKey = cleanTitle.isEmpty
+        ? null
+        : (!key.contains('@')
+            ? '$cleanTitle@$key'
+            : (key.startsWith('$cleanTitle@')
+                ? key.substring('$cleanTitle@'.length)
+                : null));
+    if (value == null) {
+      lastPushedVars.remove(key);
+      if (mirrorKey != null) lastPushedVars.remove(mirrorKey);
+    } else {
+      lastPushedVars[key] = value;
+      if (mirrorKey != null) lastPushedVars[mirrorKey] = value;
+    }
+  }
 
   void attachMessageLoop() {
     messages.listen((dynamic message) {
@@ -79,6 +104,16 @@ class HikerIsolateWarmPool {
   static const Duration _idleTtl = Duration(seconds: 60);
 
   final Queue<WarmWorkerSlot> _idleQueue = Queue<WarmWorkerSlot>();
+  final Map<String, int> _ruleGenerations = <String, int>{};
+  int _globalGeneration = 0;
+
+  /// 获取当前规则所属代际令牌，用于阻断失效前在途 Worker 被误回收到池中
+  (int, int) currentGeneration(String ruleTitle) =>
+      (_globalGeneration, _ruleGenerations[ruleTitle.trim()] ?? 0);
+
+  bool _isCurrentGeneration(WarmWorkerSlot slot) =>
+      slot.globalGeneration == _globalGeneration &&
+      slot.generation == (_ruleGenerations[slot.ruleTitle.trim()] ?? 0);
 
   static String computeSignature(HikerRule rule, String? ruleFilesDirectory) {
     return '${rule.id}|${rule.title}|${rule.version}|${rule.url.hashCode}|'
@@ -92,6 +127,10 @@ class HikerIsolateWarmPool {
         _idleQueue.remove(slot);
         slot.cancelIdleTimer();
         slot.onUnexpectedExit = null;
+        if (!_isCurrentGeneration(slot)) {
+          slot.terminate();
+          continue;
+        }
         return slot;
       }
     }
@@ -99,7 +138,7 @@ class HikerIsolateWarmPool {
   }
 
   void release(WarmWorkerSlot slot) {
-    if (slot.disposed || slot.commands == null) {
+    if (slot.disposed || slot.commands == null || !_isCurrentGeneration(slot)) {
       slot.terminate();
       return;
     }
@@ -117,8 +156,14 @@ class HikerIsolateWarmPool {
   }
 
   void invalidateRule(String ruleTitle) {
+    final cleanTitle = ruleTitle.trim();
+    if (cleanTitle.isNotEmpty) {
+      _ruleGenerations[cleanTitle] = (_ruleGenerations[cleanTitle] ?? 0) + 1;
+    }
     final targetPrefix = '|$ruleTitle|';
-    final toRemove = _idleQueue.where((s) => s.signature.contains(targetPrefix)).toList();
+    final toRemove = _idleQueue
+        .where((s) => s.ruleTitle.trim() == cleanTitle || s.signature.contains(targetPrefix))
+        .toList();
     for (final slot in toRemove) {
       _idleQueue.remove(slot);
       slot.terminate();
@@ -126,6 +171,8 @@ class HikerIsolateWarmPool {
   }
 
   void clear() {
+    _globalGeneration++;
+    _ruleGenerations.clear();
     while (_idleQueue.isNotEmpty) {
       _idleQueue.removeFirst().terminate();
     }

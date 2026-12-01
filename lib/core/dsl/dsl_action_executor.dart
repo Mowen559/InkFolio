@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
@@ -6,6 +7,7 @@ import '../player/player_launch_guard.dart';
 import '../router/hiker_action_parser.dart';
 import '../router/hiker_media_router.dart';
 import 'dsl_expression_and_extractors.dart';
+import 'dsl_history_favorite_bridge.dart';
 import 'dsl_host_bridge.dart';
 import 'dsl_isolate_executor.dart';
 
@@ -287,48 +289,72 @@ class DslActionExecutor {
         final seriesTitle = '${act['title'] ?? pkg.name}'.trim();
         final epTitle = '${act['episodeTitle'] ?? ''}'.trim();
         final fullTitle = '$seriesTitle $epTitle'.trim();
-        final sourceRef = jsonEncode({
-          'engine': 'deep-dsl-v1',
-          'appId': pkg.id,
-          'resolvePlayPipeline': resolvePipe,
-          'params': act['params'] ?? const {},
-        });
-
-        if (isAudio) {
-          HikerMediaRouter.open(
-            context,
-            HikerNavigation(kind: HikerNavKind.audio, url: streamUrl.isNotEmpty ? streamUrl : playPayload),
-            title: fullTitle,
-            ruleTitle: pkg.name,
-            sourceUrl: sourceRef,
-          );
-          return;
-        }
-
+        final playbackCtx = DslHistoryFavoriteBridge.buildPlaybackContext(
+          pkg: pkg,
+          act: act,
+          scope: scope,
+        );
         final drawerEpisodes = _extractDrawerEpisodes(scope);
         var epIndex = scope['index'] is int ? scope['index'] as int : 0;
         if (drawerEpisodes != null && epTitle.isNotEmpty) {
           final hitIdx = drawerEpisodes.indexWhere((e) => e['title'] == epTitle);
           if (hitIdx >= 0) epIndex = hitIdx;
         }
+        final safeEpIndex = drawerEpisodes != null ? epIndex.clamp(0, drawerEpisodes.length - 1) : 0;
+        final routeInitPos = scope['route'] is Map ? (scope['route']['initialProgress'] as num?)?.toInt() : null;
+
+        unawaited(
+          DslHistoryFavoriteBridge.recordInitialPlaybackHistory(
+            pkg: pkg,
+            seriesTitle: seriesTitle,
+            episodeTitle: epTitle,
+            detailUri: playbackCtx.detailUri,
+            videoUrl: isAudio && streamUrl.isNotEmpty ? streamUrl : playPayload,
+            coverUrl: playbackCtx.coverUrl,
+            mediaType: isAudio ? 'audio' : 'video',
+            sourceRef: playbackCtx.sourceRef,
+            detailExtra: playbackCtx.detailExtra,
+            episodes: drawerEpisodes,
+            episodeIndex: safeEpIndex,
+          ),
+        );
+
+        if (isAudio) {
+          HikerMediaRouter.open(
+            context,
+            HikerNavigation(kind: HikerNavKind.audio, url: streamUrl.isNotEmpty ? streamUrl : playPayload),
+            title: fullTitle,
+            coverUrl: playbackCtx.coverUrl.isNotEmpty ? playbackCtx.coverUrl : null,
+            ruleTitle: pkg.name,
+            detailUrl: playbackCtx.detailUri.isNotEmpty ? playbackCtx.detailUri : null,
+            sourceUrl: playbackCtx.sourceRef,
+            pageParams: playbackCtx.detailExtra,
+          );
+          return;
+        }
 
         HikerMediaRouter.open(
           context,
           HikerNavigation(kind: HikerNavKind.video, url: playPayload),
           title: fullTitle,
+          coverUrl: playbackCtx.coverUrl.isNotEmpty ? playbackCtx.coverUrl : null,
           ruleTitle: pkg.name,
-          sourceUrl: sourceRef,
+          detailUrl: playbackCtx.detailUri.isNotEmpty ? playbackCtx.detailUri : null,
+          sourceUrl: playbackCtx.sourceRef,
           onVideo: (url, title) {
             PlayerLaunchGuard.pushNamedVideoPlayer(
               context,
               arguments: {
                 'videoUrl': url,
-                'sourceUrl': sourceRef,
+                'sourceUrl': playbackCtx.sourceRef,
                 'title': title,
                 'seriesTitle': seriesTitle,
                 'ruleTitle': pkg.name,
+                if (playbackCtx.detailUri.isNotEmpty) 'detailUrl': playbackCtx.detailUri,
+                'detailExtra': playbackCtx.detailExtra,
                 if (drawerEpisodes != null) 'episodes': drawerEpisodes,
-                'initialEpisodeIndex': drawerEpisodes != null ? epIndex.clamp(0, drawerEpisodes.length - 1) : 0,
+                'initialEpisodeIndex': safeEpIndex,
+                if (routeInitPos != null && routeInitPos > 3) 'initialPosition': Duration(seconds: routeInitPos),
               },
             );
           },

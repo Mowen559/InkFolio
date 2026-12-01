@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'package:flutter/foundation.dart';
 import '../database/app_database.dart';
+import '../kernel/contribution_registry.dart';
 import '../../domain/models/rule.dart';
 import '../../domain/models/rule_item.dart';
 import '../engine/bridge/engine_filesystem_bridge.dart';
@@ -49,6 +50,21 @@ class LyricPluginProvider {
   }) async {
     final cleanTitle = title.trim();
     if (cleanTitle.isEmpty || cleanTitle == '未知音频') return null;
+
+    final contributed = ContributionRegistry.instance.providers.listByRole('lyrics-provider');
+    for (final p in contributed) {
+      if (p.customInvoker == null) continue;
+      try {
+        final raw = await p.customInvoker!({
+          'title': cleanTitle,
+          'artist': artist,
+        }).timeout(const Duration(seconds: 4));
+        if (raw is LyricMatchResult && raw.content.isNotEmpty) return raw;
+        if (raw is String && _isLrcText(raw)) {
+          return LyricMatchResult(content: raw, sourceLabel: p.description.isNotEmpty ? p.description : p.providerId);
+        }
+      } catch (_) {}
+    }
 
     final rule = await findInstalledLyricRule();
     if (rule == null) return null;

@@ -3,9 +3,9 @@ import 'package:flutter/foundation.dart';
 import '../../../domain/models/rule.dart';
 import '../../database/app_database.dart';
 import '../../engine/js_engine.dart';
+import '../rule_subcommand_importer.dart';
 import 'juyue_direct_importer.dart';
 import 'rule_import_models.dart';
-import 'rule_text_resolver.dart';
 
 /// 海阔视界子接口扩展口令 (@import= 钩子) 导入协调器
 class RuleInterfaceImporter {
@@ -49,12 +49,23 @@ class RuleInterfaceImporter {
       bool handledDirect = false;
       String directMessage = '';
 
-      if (contentPart.contains('\$') && contentPart.contains('b')) {
-        final directMsg =
-            await _tryAliSimpleImport(contentPart, motherRule, title);
-        if (directMsg != null) {
-          handledDirect = true;
-          directMessage = directMsg;
+      if (contentPart.contains('\$')) {
+        final passParts = contentPart.split('\$');
+        final typeTag = passParts.length >= 3 ? passParts[2].trim().toLowerCase() : '';
+        if (typeTag == 'a' || typeTag == 'b') {
+          final outcome = await RuleSubcommandImporter.importRuleInterfaceCommand(
+            text,
+            preferredMother: motherRule,
+          );
+          if (outcome.success) {
+            onRuleChanged();
+            return RuleImportResult(
+              success: true,
+              rules: [outcome.affectedMother ?? motherRule],
+              message: outcome.message,
+            );
+          }
+          return RuleImportResult(success: false, message: outcome.message);
         }
       }
 
@@ -164,61 +175,5 @@ class RuleInterfaceImporter {
       if (r.title.contains(targetRule) || targetRule.contains(r.title)) return r;
     }
     return null;
-  }
-
-  static Future<String?> _tryAliSimpleImport(
-    String contentPart,
-    HikerRule motherRule,
-    String title,
-  ) async {
-    final passParts = contentPart.split('\$');
-    if (passParts.length < 3 || passParts[2].trim() != 'b') return null;
-
-    final rawB64 =
-        await RuleTextResolver.fetchCloudPasteRaw(passParts[1].trim());
-    if (rawB64.isEmpty) return null;
-    final decodedStr = RuleTextResolver.safeDecodeBase64(rawB64);
-    if (decodedStr == null || decodedStr.isEmpty) return null;
-
-    try {
-      final decodedJson = jsonDecode(decodedStr);
-      if (decodedJson is! List) return null;
-
-      const savePath = 'hiker://files/rules/LoyDgIk/aliSimpleRules.json';
-      List<dynamic> existingRules = [];
-      final existingStr =
-          await AppDatabase.instance.getVar('${motherRule.title}@$savePath');
-      if (existingStr != null && existingStr.isNotEmpty) {
-        try {
-          final parsedExisting = jsonDecode(existingStr);
-          if (parsedExisting is List) existingRules = parsedExisting;
-        } catch (_) {}
-      }
-
-      int newCount = 0;
-      for (final item in decodedJson) {
-        if (item is Map) {
-          final idx = existingRules
-              .indexWhere((e) => e is Map && e['name'] == item['name']);
-          if (idx >= 0) {
-            existingRules[idx] = Map<String, dynamic>.from(existingRules[idx])
-              ..addAll(Map<String, dynamic>.from(item));
-          } else {
-            newCount++;
-            existingRules.add(item);
-          }
-        }
-      }
-
-      final newContent = jsonEncode(existingRules);
-      await AppDatabase.instance
-          .putVar('${motherRule.title}@$savePath', newContent);
-      await AppDatabase.instance
-          .putVar('${motherRule.title}@aliSimpleRules', newContent);
-      return '成功导入「$title」到母体「${motherRule.title}」！新增：$newCount，覆盖更新：${decodedJson.length - newCount}';
-    } catch (e) {
-      debugPrint('[RuleImportService] 云盘君简直通入库解析异常: $e');
-      return null;
-    }
   }
 }

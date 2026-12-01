@@ -231,9 +231,9 @@ class _SearchPageState extends State<SearchPage> {
       _topHitDetail = null;
       return;
     }
-    final initial = SearchTopHitHydrator.initialFromItem(item: top, rule: parentRule);
+    final initial = SearchTopHitHydrator.tryBuildFeaturedDetail(item: top, rule: parentRule);
     _topHitDetail = initial;
-    if (initial.needsAsyncHydration) {
+    if (initial != null && initial.needsAsyncHydration) {
       unawaited(
         SearchTopHitHydrator.hydrateAsync(
           base: initial,

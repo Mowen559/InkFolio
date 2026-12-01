@@ -55,9 +55,9 @@ class HeadlessWebViewFetcher {
       rawUrl.trim().replaceFirst(RegExp(r'^webview://', caseSensitive: false), ''),
     );
     final url = Uri.tryParse(target.url);
+    final isDataUri = url != null && url.scheme.toLowerCase() == 'data';
     if (url == null ||
-        !['http', 'https'].contains(url.scheme) ||
-        url.host.isEmpty) {
+        (!isDataUri && (!['http', 'https'].contains(url.scheme) || url.host.isEmpty))) {
       return empty;
     }
     if (!(Platform.isAndroid ||
@@ -126,6 +126,8 @@ class HeadlessWebViewFetcher {
       try {
         final html = await _evalPageHtml(controller, checkJs, resources);
         if (completion.isCompleted || html.isEmpty) return;
+        if (isDataUri && checkJs.isEmpty && html.contains('>WVWAIT<')) return;
+        if (isDataUri) debugPrint('[HikerBrowserService] dataUri html(${html.length}): ${html.length > 180 ? html.substring(0, 180) : html}');
         final current =
             await controller.getUrl() ?? target ?? WebUri(url.toString());
         final cookie = await _readCookiesSafe(current);
@@ -146,7 +148,7 @@ class HeadlessWebViewFetcher {
     }
 
     void startPollingLoop(InAppWebViewController controller, WebUri? target) {
-      if (completion.isCompleted || checkJs.isEmpty || probe != null) return;
+      if (completion.isCompleted || (checkJs.isEmpty && !isDataUri) || probe != null) return;
       probe = Timer.periodic(checkInterval, (_) {
         unawaited(read(controller, target ?? lastMainUri));
       });
@@ -167,8 +169,15 @@ class HeadlessWebViewFetcher {
     final initialScripts =
         scriptsList.isNotEmpty ? UnmodifiableListView<UserScript>(scriptsList) : null;
 
+    final String? inlineDataHtml = (isDataUri && url.data != null) ? url.data!.contentAsString() : null;
     final view = HeadlessInAppWebView(
-      initialUrlRequest: URLRequest(url: WebUri(url.toString()), headers: headers),
+      initialData: inlineDataHtml != null ? InAppWebViewInitialData(data: inlineDataHtml) : null,
+      initialUrlRequest: inlineDataHtml != null
+          ? null
+          : URLRequest(
+              url: WebUri(url.toString()),
+              headers: isDataUri || headers.isEmpty ? null : headers,
+            ),
       initialUserScripts: initialScripts,
       initialSettings: InAppWebViewSettings(
         userAgent: effectiveUa,

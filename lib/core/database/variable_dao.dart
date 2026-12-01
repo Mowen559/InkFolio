@@ -229,6 +229,56 @@ class VariableDao {
     );
   }
 
+  static const List<String> transientSearchVarKeys = <String>[
+    's',
+    'refs',
+    'sou',
+    'searchTerms',
+    'keyword',
+    'word',
+  ];
+
+  /// 清理瞬态搜索关键词变量（覆盖 SQLite `hk_storage` 与 `HikerStorageBridge` 内存热缓存）
+  /// 当 [ruleTitle] 为空时清理全量规则的瞬态搜索键；非空时清理指定规则作用域与无前缀全局键。
+  Future<int> clearTransientSearchVars([String? ruleTitle]) async {
+    final db = await _getDb();
+    final cleanTitle = ruleTitle?.trim() ?? '';
+    if (cleanTitle.isNotEmpty) {
+      final keysToClear = <String>{
+        ...transientSearchVarKeys,
+        for (final k in transientSearchVarKeys) '$cleanTitle@$k',
+      };
+      HikerStorageBridge.removeMemoryKeys(keysToClear);
+      final placeholders = List.filled(keysToClear.length, '?').join(', ');
+      return db.delete(
+        'hk_storage',
+        where: 'storage_key IN ($placeholders)',
+        whereArgs: keysToClear.toList(),
+      );
+    }
+
+    final memKeys = HikerStorageBridge.snapshot.keys.where((k) {
+      if (transientSearchVarKeys.contains(k)) return true;
+      final atIdx = k.lastIndexOf('@');
+      return atIdx >= 0 && transientSearchVarKeys.contains(k.substring(atIdx + 1));
+    }).toList();
+    HikerStorageBridge.removeMemoryKeys(memKeys);
+
+    final whereClauses = <String>[];
+    final args = <Object>[];
+    for (final k in transientSearchVarKeys) {
+      whereClauses.add('storage_key = ?');
+      args.add(k);
+      whereClauses.add("storage_key LIKE ? ESCAPE '\\'");
+      args.add('%@${_escapeSqlLike(k)}');
+    }
+    return db.delete(
+      'hk_storage',
+      where: whereClauses.join(' OR '),
+      whereArgs: args,
+    );
+  }
+
   /// 批量清理指定前缀的存储变量（同步清理常驻内存缓存，防止 Isolate 重新读回）
   Future<void> clearVarsByPrefix(String prefix) async {
     final db = await _getDb();

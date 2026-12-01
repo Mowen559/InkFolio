@@ -34,7 +34,7 @@ enum CodeLanguage {
       this == CodeLanguage.javascript || this == CodeLanguage.html;
 
   String get defaultTemplate => switch (this) {
-        CodeLanguage.javascript => '''// 运行于内嵌 QuickJS / JSC 沙箱引擎（全平台真运行）
+        CodeLanguage.javascript => '''// 运行于内置脚本沙箱（全平台可用）
 function fibonacci(n) {
   let a = 0, b = 1;
   for (let i = 0; i < n; i++) [a, b] = [b, a + b];
@@ -44,7 +44,7 @@ function fibonacci(n) {
 const nums = [1, 2, 3, 4, 5, 6, 7, 8];
 console.log("Fib(10) =", fibonacci(10));
 console.log("Squares =", nums.map(x => x * x).join(", "));
-({ engine: "QuickJS/JSC", status: "ready", fib10: fibonacci(10) });
+({ engine: "builtin-js", status: "ready", fib10: fibonacci(10) });
 ''',
         CodeLanguage.html => '''<!DOCTYPE html>
 <html lang="zh-CN">

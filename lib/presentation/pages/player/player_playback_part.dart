@@ -121,20 +121,16 @@ extension _PlayerPlaybackPart on _PlayerPageState {
           return;
         }
 
+        if (pos > _position && pos > Duration.zero) {
+          _lastPositionAdvanceAt = DateTime.now();
+          if (_playbackError != null && !_resolvingSource && !_isBuffering) _mutateState(() => _playbackError = null);
+        }
         _position = pos;
         _progressGuard.recordPosition(pos, isRecovering: _recoveringPlayback, isResolving: _resolvingSource, isResumePending: _isResumePending);
         if (pos.inSeconds > 1) _progressGuard.resetRetryCountOnly();
         _clock.updatePosition(
-          pos,
-          totalDuration: _duration,
-          danmakuActive: _isDanmakuRenderReady,
-          controlsVisible: _showControls,
-          canAutoNext: _isInitialized &&
-              !_isLocked &&
-              !_dismissAutoNext &&
-              !SleepTimerService.instance.stopAfterCurrent &&
-              _episodes != null &&
-              _currentEpIndex < _episodes!.length - 1,
+          pos, totalDuration: _duration, danmakuActive: _isDanmakuRenderReady, controlsVisible: _showControls,
+          canAutoNext: _isInitialized && !_isLocked && !_dismissAutoNext && !SleepTimerService.instance.stopAfterCurrent && _episodes != null && _currentEpIndex < _episodes!.length - 1,
         );
         _checkAndApplyResumeIfReady(pos);
         _evaluateSkipIntroOutro(pos);
@@ -222,6 +218,10 @@ extension _PlayerPlaybackPart on _PlayerPageState {
         final request = _episodeRequest;
         final errText = err.toString();
         if (_handedOffToPip || _resolvingSource || _recoveringPlayback || request == null) return;
+        if (PlayerRecoveryCoordinator.shouldSuppressErrorForActivePlayback(
+          errorText: errText, hasRenderedFirstFrame: _hasRenderedFirstFrame, isPlaying: _isPlaying,
+          isBuffering: _isBuffering, duration: _duration, lastPositionAdvanceAt: _lastPositionAdvanceAt,
+        )) return;
         if (_isPlaying && _duration > Duration.zero && _position.inSeconds > 0 &&
             !PlayerRecoveryCoordinator.shouldBypassMidPlaySwallow(errText)) return;
         _recoveringPlayback = true;

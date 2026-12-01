@@ -173,7 +173,7 @@ extension _HomePortalPart on _HomePageState {
           ruleTitle: _currentRule?.title,
           isSubpage: canPopStack,
           onBack: _popFrame,
-          onRefresh: canPopStack ? _refreshCurrentFrame : () => _executeCurrentRule(forceRefresh: true),
+          onRefresh: canPopStack ? _refreshCurrentFrame : () => _executeCurrentRule(forceRefresh: true, purgeTransientSearch: true),
           onOpenMarket: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const MarketPage())),
           onSwitchRule: _showRulePickerSheet,
           onOpenSettings: () => _mutateState(() => _currentNavIndex = 3),
@@ -338,7 +338,7 @@ extension _HomePortalPart on _HomePageState {
               : Stack(
                   children: [
                     RefreshIndicator(
-                      onRefresh: () => _executeCurrentRule(filter: _selectedFilterValue, forceRefresh: true),
+                      onRefresh: () => _executeCurrentRule(filter: _selectedFilterValue, forceRefresh: true, purgeTransientSearch: true),
                       child: ColTypeSliverBuilder.buildPortalScrollView(
                         scrollKey: PageStorageKey('home_scroll_${currentFrame?.sessionId ?? "root"}'),
                         controller: _scrollController,

@@ -43,13 +43,16 @@ void main() {
       ]);
     });
 
-    test('RuntimeEnvDetectorService 识别 Android 与 iOS 内置持久化 Python', () async {
+    test('RuntimeEnvDetectorService 识别 Android 与 iOS 内置持久化 Python 且不暴露内部实现词', () async {
       final ios = await RuntimeEnvDetectorService.probePython(platformOverride: 'ios');
       expect(ios.available, isTrue);
-      expect(ios.binaryPath, contains('MobilePersistentPython'));
+      expect(ios.binaryPath, isEmpty);
+      expect(ios.version, contains('内置'));
+      expect(ios.note, isNot(contains('CPython')));
 
       final android = await RuntimeEnvDetectorService.probePython(platformOverride: 'android');
       expect(android.available, isTrue);
+      expect(android.binaryPath, isEmpty);
 
       final web = await RuntimeEnvDetectorService.probePython(platformOverride: 'web');
       expect(web.available, isFalse);

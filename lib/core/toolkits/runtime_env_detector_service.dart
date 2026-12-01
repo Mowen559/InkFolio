@@ -127,15 +127,15 @@ class RuntimeEnvDetectorService {
     );
   }
 
-  static RuntimeEnvItem _probeQuickJs(String plat) => RuntimeEnvItem(
+  static RuntimeEnvItem _probeQuickJs(String plat) => const RuntimeEnvItem(
         id: 'quickjs',
-        name: 'QuickJS / HTML5',
+        name: '内置脚本与网页引擎',
         category: '内置核心',
         available: true,
-        requiredFor: '海阔 JS 规则、Forward 组件与网页渲染',
-        binaryPath: 'flutter_js (内置)',
-        version: 'ES2020+',
-        note: '随客户端内置就绪（$plat），无需外部依赖',
+        requiredFor: '常规规则脚本、组件扩展与网页渲染',
+        binaryPath: '',
+        version: '已内置',
+        note: '已随应用内置就绪，无需额外配置',
       );
 
   static Future<RuntimeEnvItem> probePython({
@@ -156,16 +156,15 @@ class RuntimeEnvDetectorService {
       );
     }
     if (plat == 'android' || plat == 'ios') {
-      final label = plat == 'ios' ? 'iOS' : 'Android';
-      return RuntimeEnvItem(
+      return const RuntimeEnvItem(
         id: 'python',
         name: 'Python 运行时',
-        category: '移动端受限沙箱',
+        category: '移动端内置环境',
         available: true,
-        requiredFor: 'TVBox .py 爬虫与海阔 Python RPC',
-        binaryPath: 'MobilePersistentPython / serious_python (内置持久化桥接)',
-        version: 'Embedded (3.12)',
-        note: '$label 已内置持久化嵌入式 CPython 运行时（外部子进程受系统沙箱禁止）；未附带离线三方库包时仅支持标准库或自配远端 Runner。',
+        requiredFor: 'TVBox .py 扩展与 Python 规则',
+        binaryPath: '',
+        version: '内置 (3.12)',
+        note: '已内置基础脚本运行时；未安装扩展三方库时仅支持标准库或自定义远端执行器。',
       );
     }
 
@@ -204,8 +203,8 @@ class RuntimeEnvDetectorService {
       name: 'Python 运行时',
       category: '外部按需依赖',
       available: false,
-      requiredFor: 'TVBox .py 爬虫与海阔 Python RPC',
-      note: '未检测到系统 Python（墨海不内置 Python 二进制），请按需安装 Python 3.10+ 或指定路径。',
+      requiredFor: 'TVBox .py 扩展与 Python 规则',
+      note: '未检测到系统 Python，请按需安装 Python 3.10+ 或指定可执行文件路径。',
       canConfigurePath: true,
     );
   }
@@ -218,13 +217,13 @@ class RuntimeEnvDetectorService {
     final cfg = config ?? await CodeEnvironmentConfig.load();
     final plat = platformOverride ?? (kIsWeb ? 'web' : Platform.operatingSystem);
     if (plat != 'windows' && plat != 'macos' && plat != 'linux') {
-      return RuntimeEnvItem(
+      return const RuntimeEnvItem(
         id: 'node',
         name: 'Node.js (CatVod)',
         category: '外部按需依赖',
         available: false,
-        requiredFor: 'CatVod 猫源 index.js (worker_threads)',
-        note: '仅桌面端支持 CatVod Node Worker，$plat 端暂不支持。',
+        requiredFor: 'CatVod 猫源扩展脚本',
+        note: '仅桌面端支持外部 Node.js 运行环境，当前平台暂不支持。',
       );
     }
 
@@ -250,10 +249,10 @@ class RuntimeEnvDetectorService {
           name: 'Node.js (CatVod)',
           category: '外部按需依赖',
           available: ok,
-          requiredFor: 'CatVod 猫源 index.js (worker_threads)',
+          requiredFor: 'CatVod 猫源扩展脚本',
           binaryPath: bin,
           version: ver,
-          note: ok ? 'Node.js 版本满足 CatVod worker_threads 要求' : '当前版本 $ver 过低，CatVod 需 Node 18+',
+          note: ok ? 'Node.js 版本满足运行要求' : '当前版本 $ver 过低，需安装 Node 18+',
           canConfigurePath: true,
         );
       } catch (_) {}
@@ -263,8 +262,8 @@ class RuntimeEnvDetectorService {
       name: 'Node.js (CatVod)',
       category: '外部按需依赖',
       available: false,
-      requiredFor: 'CatVod 猫源 index.js (worker_threads)',
-      note: '未检测到 Node.js（墨海不内置 Node 二进制），如需运行 CatVod 请安装 Node 18+ 或指定路径。',
+      requiredFor: 'CatVod 猫源扩展脚本',
+      note: '未检测到 Node.js，如需运行相关扩展请安装 Node 18+ 或指定路径。',
       canConfigurePath: true,
     );
   }
@@ -287,19 +286,19 @@ class RuntimeEnvDetectorService {
         category: '平台能力',
         available: supported,
         requiredFor: 'TVBox Android .jar 插件与 Java 工具',
-        binaryPath: 'Android Dalvik / ART',
+        binaryPath: '',
         version: sdk.isNotEmpty ? 'SDK $sdk' : 'Android',
         note: supported ? 'Android 原生 .jar 运行通道就绪' : '当前设备不支持 Jar 通道',
       );
     }
     if (plat == 'ios' || plat == 'web') {
-      return RuntimeEnvItem(
+      return const RuntimeEnvItem(
         id: 'java',
         name: 'Java / Jar 运行时',
         category: '外部按需依赖',
         available: false,
-        requiredFor: '桌面 JVM 工具 & Android TVBox .jar',
-        note: '$plat 沙箱禁止 JVM 与 Dalvik .jar 运行，建议使用远端执行器。',
+        requiredFor: '桌面 Java 工具 & Android TVBox .jar',
+        note: '当前平台受系统限制不支持本地 Java 与 .jar 运行，建议使用远端执行器。',
       );
     }
 
@@ -322,7 +321,7 @@ class RuntimeEnvDetectorService {
           ? (hasJavac
               ? '本机 JDK 就绪（java + javac）；注：TVBox Android .jar 插件仅移动端支持'
               : '检测到 java 运行时（缺少 javac 编译器）；TVBox Android .jar 仅移动端支持')
-          : '未检测到本机 java/javac（墨海不内置 JDK），如需 Java 支持请按需安装 JDK 17/21 或配置路径',
+          : '未检测到本机 java/javac，如需 Java 支持请按需安装 JDK 17/21 或配置路径',
       canConfigurePath: true,
     );
   }

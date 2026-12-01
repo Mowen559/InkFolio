@@ -195,8 +195,9 @@ class MediaWebviewTile {
   static Widget buildEmbeddedWebviewItem(
     BuildContext context,
     RuleItem item,
-    Function(String streamUrl)? onPlayMedia,
-  ) {
+    Function(String streamUrl)? onPlayMedia, {
+    void Function(RuleItem item)? onItemTap,
+  }) {
     final rawDesc = (item.desc ?? '').trim();
     if (rawDesc == '0' || item.extra['height'] == '0' || item.extra['height'] == 0) {
       return const SizedBox.shrink();
@@ -209,7 +210,7 @@ class MediaWebviewTile {
       if (rawSlides is List && rawSlides.isNotEmpty) {
         return HikerBannerCarousel(
           item: item,
-          onItemClick: (it) {},
+          onItemClick: onItemTap ?? (it) {},
           onPlayMedia: onPlayMedia,
         );
       }

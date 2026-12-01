@@ -38,7 +38,7 @@ extension _HomeActionsPart on _HomePageState {
           _tabProbingFrameIds.clear();
           if (switched) {
             _initCategorySelection();
-            _executeCurrentRule();
+            _executeCurrentRule(purgeTransientSearch: true);
           }
         }
       });
@@ -69,7 +69,7 @@ extension _HomeActionsPart on _HomePageState {
             ? _rules.firstWhere((r) => r.id == activeId)
             : _rules.first;
         _initCategorySelection();
-        await _executeCurrentRule();
+        await _executeCurrentRule(purgeTransientSearch: true);
       } else {
         _currentRule = null;
         if (mounted) {
@@ -90,10 +90,13 @@ extension _HomeActionsPart on _HomePageState {
   }
 
   void _switchRule(HikerRule rule) {
-    final isSameRule = _currentRule?.id == rule.id;
+    final prevRule = _currentRule;
+    final isSameRule = prevRule?.id == rule.id;
     final hasValidContent = _pageStack.isNotEmpty && _pageStack.first.items.isNotEmpty;
-    if (isSameRule && _pageStack.length <= 1 && hasValidContent) return;
+    final isTransientHome = hasValidContent && RulePageCacheLifecycle.isTransientSnapshot(_pageStack.first.items);
+    if (isSameRule && _pageStack.length <= 1 && hasValidContent && !isTransientHome) return;
     if (isSameRule && _isExecutingRule) return;
+    if (!isSameRule && prevRule != null) unawaited(RulePageCacheLifecycle.purgeTransientSearchVars(prevRule.title));
 
     AppDatabase.instance.setActiveRuleId(rule.id);
     AgentContextRegistry.instance.updateMetadata('home_root', ruleTitle: rule.title);
@@ -115,10 +118,8 @@ extension _HomeActionsPart on _HomePageState {
       }
       _initCategorySelection();
     });
-    if (_scrollController.hasClients) {
-      _scrollController.jumpTo(0);
-    }
-    _executeCurrentRule(forceRefresh: false);
+    if (_scrollController.hasClients) _scrollController.jumpTo(0);
+    _executeCurrentRule(forceRefresh: isTransientHome, purgeTransientSearch: true);
   }
 
   /// 透明感知 WAF 盾与验证码，自动唤起过盾半屏浮层并在验证通过后自愈刷新
@@ -205,7 +206,7 @@ extension _HomeActionsPart on _HomePageState {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('已确认使用条款，正在进入主页...'), duration: Duration(seconds: 1)),
       );
-      _executeCurrentRule(filter: _selectedFilterValue, forceRefresh: true);
+      _executeCurrentRule(filter: _selectedFilterValue, forceRefresh: true, purgeTransientSearch: true);
       return;
     }
 

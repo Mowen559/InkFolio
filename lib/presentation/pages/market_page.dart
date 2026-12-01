@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import '../../core/market/market_service.dart';
 import '../../domain/models/rule.dart';
 import '../components/tv_focusable_card.dart';
+import 'market_update_banner.dart';
 import 'rules/rule_import_group_selector.dart';
 import 'rules/rule_import_post_prompt.dart';
 import 'sync/rule_sources_subpage.dart';
@@ -20,8 +21,13 @@ class _MarketPageState extends State<MarketPage> {
 
   List<MarketRuleItem> _allMarketRules = [];
   Map<String, HikerRule> _installedMap = {};
+  Map<String, String> _installedInterfaces = {};
+  Map<String, String> _installedHashes = {};
   bool _hasConfiguredSource = false;
   bool _isLoading = true;
+  bool _isBatchUpdating = false;
+  int _batchDone = 0;
+  int _batchTotal = 0;
   String? _installingId;
 
   /// 从远程市场返回的数据动态聚合分类，绝对不硬编码静态分类
@@ -52,18 +58,60 @@ class _MarketPageState extends State<MarketPage> {
           )
         : const <MarketRuleItem>[];
     final installed = await MarketService.instance.getInstalledRuleMap();
+    final installedInterfaces = await MarketService.instance.getInstalledInterfaceVersions();
+    final installedHashes = await MarketService.instance.getInstalledHashes();
 
     if (mounted) {
       setState(() {
         _hasConfiguredSource = hasSource;
         _allMarketRules = rules;
         _installedMap = installed;
+        _installedInterfaces = installedInterfaces;
+        _installedHashes = installedHashes;
         _isLoading = false;
         if (!_categories.contains(_selectedCategory)) {
           _selectedCategory = '全部';
         }
       });
     }
+  }
+
+  List<MarketRuleItem> get _updatableRules => _allMarketRules
+      .where((item) => MarketService.isRuleUpdateAvailable(
+            item,
+            installedMap: _installedMap,
+            installedInterfaces: _installedInterfaces,
+            installedHashes: _installedHashes,
+          ))
+      .toList();
+
+  Future<void> _handleBatchUpdate(List<MarketRuleItem> items) async {
+    if (items.isEmpty || _isBatchUpdating) return;
+    setState(() {
+      _isBatchUpdating = true;
+      _batchDone = 0;
+      _batchTotal = items.length;
+    });
+    await MarketUpdateBanner.runBatchUpdate(
+      context,
+      items,
+      onProgress: (done, total) {
+        if (mounted) setState(() => _batchDone = done);
+      },
+      onComplete: () async {
+        final installed = await MarketService.instance.getInstalledRuleMap();
+        final installedInterfaces = await MarketService.instance.getInstalledInterfaceVersions();
+        final installedHashes = await MarketService.instance.getInstalledHashes();
+        if (mounted) {
+          setState(() {
+            _installedMap = installed;
+            _installedInterfaces = installedInterfaces;
+            _installedHashes = installedHashes;
+            _isBatchUpdating = false;
+          });
+        }
+      },
+    );
   }
 
   List<MarketRuleItem> get _filteredRules {
@@ -150,58 +198,28 @@ class _MarketPageState extends State<MarketPage> {
             ),
           ),
           const SizedBox(height: 8),
+          MarketUpdateBanner(
+            updatableCount: _updatableRules.length,
+            isBatchUpdating: _isBatchUpdating,
+            doneCount: _batchDone,
+            totalCount: _batchTotal,
+            onBatchUpdate: () => _handleBatchUpdate(_updatableRules),
+          ),
 
           // 3. 市场规则卡片列表
           Expanded(
             child: _isLoading
                 ? const Center(child: CircularProgressIndicator())
                 : _filteredRules.isEmpty
-                    ? Center(
-                        child: SingleChildScrollView(
-                          padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 32),
-                          child: Column(
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            children: [
-                              Icon(
-                                !_hasConfiguredSource
-                                    ? Icons.source_outlined
-                                    : (_allMarketRules.isEmpty ? Icons.cloud_off_rounded : Icons.storefront_outlined),
-                                size: 56,
-                                color: Colors.grey.withOpacity(0.4),
-                              ),
-                              const SizedBox(height: 16),
-                              Text(
-                                !_hasConfiguredSource
-                                    ? '未配置规则仓库'
-                                    : (_allMarketRules.isEmpty ? '未拉取到规则列表' : '未找到匹配的小程序规则'),
-                                style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
-                              ),
-                              const SizedBox(height: 8),
-                              Text(
-                                !_hasConfiguredSource
-                                    ? '请先在「规则仓库」中填写并启用您的订阅地址，市场列表将仅从已配置仓库拉取。'
-                                    : (_allMarketRules.isEmpty
-                                        ? '当前激活的规则仓库未返回有效数据或连接超时，请检查仓库地址后重试。'
-                                        : '未找到符合当前搜索或筛选条件的小程序规则，请尝试切换分类或更换搜索关键词。'),
-                                style: const TextStyle(color: Colors.grey, fontSize: 13, height: 1.5),
-                                textAlign: TextAlign.center,
-                              ),
-                              if (_allMarketRules.isEmpty) ...[
-                                const SizedBox(height: 20),
-                                FilledButton.icon(
-                                  icon: const Icon(Icons.source_outlined, size: 18),
-                                  label: Text(!_hasConfiguredSource ? '前往添加规则仓库' : '管理规则仓库'),
-                                  onPressed: () {
-                                    Navigator.push(
-                                      context,
-                                      MaterialPageRoute(builder: (_) => const RuleSourcesSubpage()),
-                                    ).then((_) => _loadMarketData(forceRefresh: true));
-                                  },
-                                ),
-                              ],
-                            ],
-                          ),
-                        ),
+                    ? MarketEmptyStateView(
+                        hasConfiguredSource: _hasConfiguredSource,
+                        hasAnyRemoteRules: _allMarketRules.isNotEmpty,
+                        onManageSources: () {
+                          Navigator.push(
+                            context,
+                            MaterialPageRoute(builder: (_) => const RuleSourcesSubpage()),
+                          ).then((_) => _loadMarketData(forceRefresh: true));
+                        },
                       )
                     : ListView.separated(
                         padding: const EdgeInsets.symmetric(
@@ -223,9 +241,14 @@ class _MarketPageState extends State<MarketPage> {
 
   Widget _buildMarketCard(MarketRuleItem item) {
     final installedRule = _installedMap[item.title];
-    final isInstalled = installedRule != null;
-    final hasUpdate = isInstalled &&
-        MarketService.compareVersions(item.version, installedRule.version) > 0;
+    final installedInterfaceVersion = _installedInterfaces[item.id];
+    final isInstalled = installedRule != null || installedInterfaceVersion != null;
+    final hasUpdate = MarketService.isRuleUpdateAvailable(
+      item,
+      installedMap: _installedMap,
+      installedInterfaces: _installedInterfaces,
+      installedHashes: _installedHashes,
+    );
 
     return TvFocusableCard(
       onTap: () => _handleInstall(item),
@@ -404,7 +427,7 @@ class _MarketPageState extends State<MarketPage> {
   }
 
   Future<void> _handleInstall(MarketRuleItem item) async {
-    final alreadyInstalled = _installedMap.containsKey(item.title);
+    final alreadyInstalled = _installedMap.containsKey(item.title) || _installedInterfaces.containsKey(item.id);
     PreImportGroupChoice? groupChoice;
     if (!alreadyInstalled) {
       final previewRule = item.toHikerRule();
@@ -426,15 +449,22 @@ class _MarketPageState extends State<MarketPage> {
         useAutoGroupRecommendation: groupChoice?.useAutoRecommendation ?? false,
       );
       final installed = await MarketService.instance.getInstalledRuleMap();
+      final installedInterfaces = await MarketService.instance.getInstalledInterfaceVersions();
+      final installedHashes = await MarketService.instance.getInstalledHashes();
       if (mounted) {
         setState(() {
           _installedMap = installed;
+          _installedInterfaces = installedInterfaces;
+          _installedHashes = installedHashes;
           _installingId = null;
         });
+        final isSubRuleInjection = importedRule.title != item.title;
         await RuleImportPostPrompt.showAndMaybeOpen(
           context: context,
           importedRules: [importedRule],
-          message: '成功导入小程序: ${importedRule.title}',
+          message: isSubRuleInjection
+              ? '已将子规则「${item.title}」导入至主程序「${importedRule.title}」'
+              : '成功导入小程序: ${importedRule.title}',
           onOpenRule: (rule) {
             if (mounted) Navigator.of(context).pop(rule);
           },

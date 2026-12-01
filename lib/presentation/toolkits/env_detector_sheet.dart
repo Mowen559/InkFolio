@@ -53,7 +53,7 @@ class _EnvDetectorSheetState extends State<EnvDetectorSheet> {
     if (!mounted) return;
     final form = await DslHostBridge.showDslModal(context, {
       'title': '配置本机运行时路径（留空则自动探测 PATH）',
-      'message': '墨海坚持轻量化原则，不内置 Python / Node / JDK 二进制；如安装于非系统目录，可在此指定可执行文件路径。',
+      'message': '如外部扩展运行环境安装于非系统目录，可在此指定对应的可执行文件路径。',
       'submitLabel': '保存并重测',
       'fields': [
         {'field': 'pythonPath', 'label': 'Python 路径', 'defaultValue': cur.pythonPath, 'placeholder': '例如 C:\\Python312\\python.exe'},
@@ -131,7 +131,7 @@ class _EnvDetectorSheetState extends State<EnvDetectorSheet> {
               children: [
                 const Text('运行环境检测', style: TextStyle(fontSize: 16.5, fontWeight: FontWeight.w800)),
                 Text(
-                  '轻量化宿主：仅内置 QuickJS，外部环境按需复用本机运行时',
+                  '按需检测扩展运行环境与本机自定义路径',
                   style: TextStyle(fontSize: 11.5, color: theme.hintColor),
                 ),
               ],

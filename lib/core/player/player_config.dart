@@ -41,6 +41,7 @@ const List<String> kDeepCloudProtocolWhitelist = [
 
 bool _nativeDirectEnvApplied = false;
 final Expando<bool> _configuredStaticPlayers = Expando<bool>('dc_mpv_static_cfg');
+final Expando<Future<void>> _configuringStaticPlayers = Expando<Future<void>>('dc_mpv_static_cfg_future');
 final Expando<String> _lastAppliedPlayerUa = Expando<String>('dc_mpv_last_ua');
 
 /// 针对 Windows / 桌面端通过 FFI 注入无代理直连环境变量，
@@ -101,7 +102,6 @@ Future<void> configurePlayerAvSync(
       platform.setProperty('hr-seek', 'yes'),
       platform.setProperty('hr-seek-framedrop', 'yes'),
       platform.setProperty('audio-pitch-correction', 'yes'),
-      platform.setProperty('audio-stream-silence', 'yes'),
       platform.setProperty('mc', '0.2'),
     ].cast<Future<dynamic>>());
   } catch (e) {
@@ -174,20 +174,28 @@ Future<void> configurePlayerStreamingPerformance(
   }));
 }
 
+/// 生成 libmpv 外挂音轨命令序列：先 `clr` 再单条 `append`，避免 Unix `:` / Windows `;` 分隔符切割 URL
+List<List<String>> buildExternalAudioMpvCommands(String? audioUrl) {
+  final clean = audioUrl?.trim() ?? '';
+  return <List<String>>[
+    ['change-list', 'audio-files', 'clr', ''],
+    if (clean.isNotEmpty) ['change-list', 'audio-files', 'append', clean],
+  ];
+}
+
 /// 在 open() 前原子设置或清空 libmpv 外挂音轨（用于 DASH 音视频分离流如 B 站 m4s）
-/// 采用 `change-list audio-files set/clr`，避免 Unix `:` / Windows `;` path-list 分隔符切割 URL
 Future<void> configurePlayerExternalAudio(
   Player player, {
   String? audioUrl,
 }) async {
   try {
     final platform = player.platform as dynamic;
-    final clean = audioUrl?.trim() ?? '';
-    if (clean.isNotEmpty) {
-      await platform.command(['change-list', 'audio-files', 'set', clean]);
+    final cmds = buildExternalAudioMpvCommands(audioUrl);
+    for (final cmd in cmds) {
+      await platform.command(cmd);
+    }
+    if ((audioUrl?.trim() ?? '').isNotEmpty) {
       await platform.setProperty('aid', 'auto');
-    } else {
-      await platform.command(['change-list', 'audio-files', 'clr', '']);
     }
   } catch (e) {
     debugPrint('[PlayerConfig] 配置 mpv 外挂音轨失败: $e');
@@ -221,12 +229,14 @@ Future<void> configurePlayerDirectAndUa(
   }
 
   if (_configuredStaticPlayers[player] != true) {
-    _configuredStaticPlayers[player] = true;
-    await Future.wait([
+    final inFlight = _configuringStaticPlayers[player] ??= Future.wait([
       configurePlayerStreamingPerformance(player),
       configurePlayerAvSync(player, rate: playbackRate),
       PlayerPictureConfigService.applyStoredToPlayer(player),
-    ]);
+    ]).whenComplete(() {
+      _configuredStaticPlayers[player] = true;
+    });
+    await inFlight;
   }
 }
 

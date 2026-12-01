@@ -14,6 +14,7 @@ import '../../../domain/models/col_type.dart';
 import '../../../domain/models/rule.dart';
 import '../../../domain/models/rule_item.dart';
 import '../../components/hiker_rich_text.dart';
+import 'search_featured_hero_gate.dart';
 
 /// 搜索页精选首条命中（Top Hit）的单个可直达播放剧集项
 class SearchFeaturedEpisode {
@@ -121,23 +122,18 @@ class SearchTopHitDetail {
 class SearchTopHitHydrator {
   SearchTopHitHydrator._();
 
-  static bool isEligibleForEpisodeHydration(HikerRule rule, RuleItem item) {
-    final col = rule.colType.toLowerCase();
-    final rt = (rule.type ?? '').toLowerCase();
-    final combined = '${rule.title}${item.title}'.toLowerCase();
-    final isNonVideo = rt == 'read' ||
-        col.contains('comic') ||
-        col.contains('novel') ||
-        col.contains('book') ||
-        combined.contains('漫画') ||
-        combined.contains('小说') ||
-        combined.contains('听书');
-    if (isNonVideo) return false;
-    final url = (item.url ?? '').trim();
-    if (url.isEmpty || url.startsWith('toast://') || url.startsWith('hiker://empty')) {
-      return rule.isDeepApp;
+  static bool isEligibleForEpisodeHydration(HikerRule rule, RuleItem item) =>
+      SearchFeaturedHeroGate.isEligibleForEpisodeHydration(rule, item);
+
+  /// 仅当规则与首条命中满足影视巨幕准入条件时构建首条详情模型，否则返回 null 走原生排版
+  static SearchTopHitDetail? tryBuildFeaturedDetail({
+    required RuleItem item,
+    required HikerRule rule,
+  }) {
+    if (!SearchFeaturedHeroGate.shouldRenderAsFeaturedHero(rule, item)) {
+      return null;
     }
-    return true;
+    return initialFromItem(item: item, rule: rule);
   }
 
   /// 同步从搜索条目（含 DeepApp inline playlists）构建首条命中卡片快照
