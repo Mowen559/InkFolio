@@ -2,7 +2,6 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
-import 'package:flutter/foundation.dart';
 import '../../domain/models/rule.dart';
 import '../../domain/models/rule_item.dart';
 import '../database/app_database.dart';
@@ -16,7 +15,6 @@ import 'isolate/isolate_assets_and_storage.dart';
 import 'isolate/isolate_host_rpc_handler.dart';
 import 'isolate/isolate_warm_pool.dart';
 import 'isolate/isolate_worker_session.dart';
-import 'sandbox/hiker_storage_bridge.dart';
 
 typedef HikerWebViewFetcher = Future<String> Function(
     String url, Map<String, dynamic> options);
@@ -128,21 +126,7 @@ class HikerIsolateRunner {
         timeout: const Duration(milliseconds: 600),
       );
     }
-    Map<String, String> variables = {};
-    try {
-      variables = await AppDatabase.instance.getScopedVars(rule.title);
-    } catch (error) {
-      debugPrint('[HikerIsolateRunner] 作用域变量预读失败：$error');
-    }
-    final mergedVariables = <String, String>{
-      ...variables,
-      ...HikerStorageBridge.scopedSnapshot(rule.title),
-    };
-    for (final e in mergedVariables.entries) {
-      if (e.key.startsWith('__public__@') || e.key.startsWith('__public__:')) {
-        IsolateAssetsAndStorage.publicItemMemory[e.key] = e.value;
-      }
-    }
+    final mergedVariables = await IsolateAssetsAndStorage.loadAndPurgeScopedVariables(rule.title);
     final initialRuleConfig = _decodeRuleConfigSnapshot(rule.title, mergedVariables);
     (IsolateAssetsAndStorage.vaultSync ??= RuleKeyVaultService.instance
             .syncVault()
@@ -189,6 +173,7 @@ class HikerIsolateRunner {
       prefetchUrl,
       AppDatabase.loadedRuleTitlesSnapshot?.toList(),
       AppDatabase.ruleCacheEpoch,
+      RuleKeyVaultService.instance.evalPrivateKeys,
     ]);
   }
 

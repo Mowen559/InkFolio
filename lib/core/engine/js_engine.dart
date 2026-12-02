@@ -51,6 +51,7 @@ class HikerJsEngine {
   bool _isDisposed = false;
   bool _preRuleExecuted = false;
   bool _sandboxBootstrapped = false;
+  bool _channelsRegistered = false;
 
   final HikerRule? Function(String title)? findInstalledRule;
   final Future<void> Function(String key, String? value)? persistVariable;
@@ -68,6 +69,8 @@ class HikerJsEngine {
   final String Function(String op, String id, dynamic config)? webProxyHandler;
   final dynamic Function(Map<String, dynamic> payload)? pythonRpcHandler;
   final List<Map<String, dynamic>> Function(String uri)? mediaStoreAudioHandler;
+  final String Function()? clipboardGetHandler;
+  final void Function(String text)? clipboardSetHandler;
   final Map<String, dynamic>? initialRuleConfig;
   final void Function(Map<String, dynamic> config)? onRuleConfigUpdated;
 
@@ -101,6 +104,8 @@ class HikerJsEngine {
     this.webProxyHandler,
     this.pythonRpcHandler,
     this.mediaStoreAudioHandler,
+    this.clipboardGetHandler,
+    this.clipboardSetHandler,
     this.initialRuleConfig,
     this.onRuleConfigUpdated,
     this.onPageTitleChanged,
@@ -168,7 +173,8 @@ class HikerJsEngine {
         _preloadedVars
           ..clear()
           ..addAll(vars);
-        if (!useWarmFastPath) {
+        if (!_channelsRegistered) {
+          _channelsRegistered = true;
           _registerCommunicationChannels();
         }
       },
@@ -223,6 +229,8 @@ class HikerJsEngine {
         _detectedCaptchaUrl = url;
       },
       onPostResult: _handlePostResult,
+      clipboardGetHandler: clipboardGetHandler,
+      clipboardSetHandler: clipboardSetHandler,
     );
   }
 

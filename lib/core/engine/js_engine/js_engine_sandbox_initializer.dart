@@ -105,7 +105,7 @@ class JsEngineSandboxInitializer {
       nextPageParams.addAll(initialPageParams);
     }
 
-    final resolved = await _resolveAndPrefetch(
+    final resolved = await resolveAndPrefetch(
       rule: rule,
       subpageRegistry: subpageRegistry,
       currentUrl: currentUrl,
@@ -136,10 +136,16 @@ class JsEngineSandboxInitializer {
         ? myType.trim()
         : (currentUrl.contains('search') ? 'search' : 'home');
 
+    final safeRuleJson = JsCodeSanitizer.sanitizeJsonForJs(jsonEncode(safeRuleMap));
+    final pageListJson = JsCodeSanitizer.sanitizeJsonForJs(
+        jsonEncode(jsonEncode(subpageRegistry.parsedPageList)));
+
     if (isWarmReuse) {
       final deltaVars = initialVariables ?? preloadedVars;
       _applyWarmReset(
         jsRuntime: jsRuntime,
+        safeRuleJson: safeRuleJson,
+        pageListJson: pageListJson,
         currentUrl: currentUrl,
         page: page,
         myCate: myCate,
@@ -171,9 +177,8 @@ class JsEngineSandboxInitializer {
     }
 
     final envScript = HikerSandboxKernel.buildEnvironmentScript(
-      ruleJson: JsCodeSanitizer.sanitizeJsonForJs(jsonEncode(safeRuleMap)),
-      pageListJson: JsCodeSanitizer.sanitizeJsonForJs(
-          jsonEncode(jsonEncode(subpageRegistry.parsedPageList))),
+      ruleJson: safeRuleJson,
+      pageListJson: pageListJson,
       currentUrlJson: JsCodeSanitizer.sanitizeJsonForJs(jsonEncode(currentUrl)),
       page: page,
       myCateJson: JsCodeSanitizer.sanitizeJsonForJs(jsonEncode(myCate)),
@@ -213,9 +218,23 @@ class JsEngineSandboxInitializer {
       rawPages: subpageRegistry.rawPages,
       evalPrivateKeys: RuleKeyVaultService.instance.evalPrivateKeys,
     );
-    jsRuntime.evaluate('try { globalThis.__baseGlobalKeys = Object.keys(globalThis); } catch(_) {}');
+    jsRuntime.evaluate('''
+      try {
+        globalThis.__baseCoreBindings = {
+          setResult: globalThis.setResult,
+          setPreResult: globalThis.setPreResult,
+          setHomeResult: globalThis.setHomeResult,
+          getResult: globalThis.getResult,
+          clearResult: globalThis.clearResult,
+          setError: globalThis.setError,
+          getResCode: globalThis.getResCode,
+          getCode: globalThis.getCode
+        };
+      } catch(_) {}
+    ''');
 
     await executePreRule();
+    jsRuntime.evaluate('try { globalThis.__baseGlobalKeys = Object.keys(globalThis); } catch(_) {}');
     _injectInitialItems(jsRuntime, initialItems);
 
     return SandboxInitSnapshot(
@@ -226,8 +245,9 @@ class JsEngineSandboxInitializer {
     );
   }
 
+  @visibleForTesting
   static Future<({String preloadedHtml, String preloadedUrl})>
-      _resolveAndPrefetch({
+      resolveAndPrefetch({
     required HikerRule rule,
     required JsEngineSubpageRegistry subpageRegistry,
     required String currentUrl,
@@ -235,6 +255,9 @@ class JsEngineSandboxInitializer {
     required String myCate,
     required String? initialHtml,
     bool prefetchUrl = true,
+    Duration prefetchWallTimeout = const Duration(seconds: 15),
+    Future<String> Function(String url, Map<String, String>? headers)?
+        prefetchFetcher,
   }) async {
     String defaultCate = '';
     if (rule.classUrl != null && rule.classUrl!.isNotEmpty) {
@@ -281,13 +304,25 @@ class JsEngineSandboxInitializer {
       preloadedHtml = initialHtml;
     } else if (prefetchUrl &&
         (fetchUrl.startsWith('http://') || fetchUrl.startsWith('https://'))) {
+      final headers = rule.ua != null && rule.ua!.isNotEmpty
+          ? <String, String>{'User-Agent': rule.ua!}
+          : null;
       try {
-        preloadedHtml = await AppHttpClient.instance.fetchText(
-          fetchUrl,
-          headers: rule.ua != null && rule.ua!.isNotEmpty
-              ? {'User-Agent': rule.ua!}
-              : null,
-          timeoutMs: 12000,
+        final fetchFuture = prefetchFetcher != null
+            ? prefetchFetcher(fetchUrl, headers)
+            : AppHttpClient.instance.fetchText(
+                fetchUrl,
+                headers: headers,
+                timeoutMs: 12000,
+              );
+        preloadedHtml = await fetchFuture.timeout(
+          prefetchWallTimeout,
+          onTimeout: () {
+            debugPrint(
+              '[HikerJsEngine] 预取网页超时（${prefetchWallTimeout.inSeconds}s 上限已降级跳过）: $fetchUrl',
+            );
+            return '';
+          },
         );
       } catch (e) {
         debugPrint('[HikerJsEngine] 预取网页失败或脱网: $e');
@@ -325,6 +360,8 @@ class JsEngineSandboxInitializer {
 
   static void _applyWarmReset({
     required JavascriptRuntime jsRuntime,
+    required String safeRuleJson,
+    required String pageListJson,
     required String currentUrl,
     required int page,
     required String myCate,
@@ -348,8 +385,42 @@ class JsEngineSandboxInitializer {
     final paramsJson = JsCodeSanitizer.sanitizeJsonForJs(jsonEncode(paramsMap));
     final htmlJson = JsCodeSanitizer.sanitizeJsonForJs(jsonEncode(preloadedHtml));
     final preUrlJson = JsCodeSanitizer.sanitizeJsonForJs(jsonEncode(preloadedUrl));
+    final vaultKeysJson = jsonEncode(RuleKeyVaultService.instance.evalPrivateKeys);
     final res = jsRuntime.evaluate('''
       (function(g) {
+        g.__dynamicEvalPrivateKeys = $vaultKeysJson;
+        if (Array.isArray(g.__baseGlobalKeys)) {
+          var baseSet = Object.create(null);
+          for (var bi = 0; bi < g.__baseGlobalKeys.length; bi++) baseSet[g.__baseGlobalKeys[bi]] = true;
+          var curKeys = Object.keys(g);
+          for (var ci = 0; ci < curKeys.length; ci++) {
+            var ck = curKeys[ci];
+            if (!baseSet[ck] && ck !== '__baseGlobalKeys' && ck !== '__baseCoreBindings') {
+              try { delete g[ck]; } catch (_) {}
+            }
+          }
+        }
+        g.MY_RULE = $safeRuleJson;
+        try { g.MY_RULE.pageList = JSON.parse($pageListJson); } catch (_) { g.MY_RULE.pageList = []; }
+        g.MY_RULE.pages = g.MY_RULE.pageList;
+        MY_RULE = g.MY_RULE;
+        if (g.__baseCoreBindings && typeof g.__baseCoreBindings === 'object') {
+          for (var bk in g.__baseCoreBindings) {
+            if (Object.prototype.hasOwnProperty.call(g.__baseCoreBindings, bk) &&
+                typeof g.__baseCoreBindings[bk] === 'function') {
+              g[bk] = g.__baseCoreBindings[bk];
+              if (typeof window !== 'undefined') window[bk] = g.__baseCoreBindings[bk];
+            }
+          }
+          if (typeof g.setResult === 'function') setResult = g.setResult;
+          if (typeof g.setPreResult === 'function') setPreResult = g.setPreResult;
+          if (typeof g.setHomeResult === 'function') setHomeResult = g.setHomeResult;
+          if (typeof g.getResult === 'function') getResult = g.getResult;
+          if (typeof g.clearResult === 'function') clearResult = g.clearResult;
+          if (typeof g.setError === 'function') setError = g.setError;
+          if (typeof g.getResCode === 'function') getResCode = g.getResCode;
+          if (typeof g.getCode === 'function') getCode = g.getCode;
+        }
         g.__varCache = g.__varCache || {};
         var delta = $varsJson;
         for (var k in delta) {
@@ -377,19 +448,12 @@ class JsEngineSandboxInitializer {
         g.html = $htmlJson;
         g.__preloadedUrl = $preUrlJson;
         g.d = [];
+        g.d_ = [];
         g.__hasSetResult = false;
+        g.__hasPreResult = false;
         g.__uiActions = [];
         g.__moduleCache = {};
         delete g.__HK_ITEMS__;
-        if ($typeJson === 'search' && Array.isArray(g.__baseGlobalKeys)) {
-          var baseSet = Object.create(null);
-          for (var bi = 0; bi < g.__baseGlobalKeys.length; bi++) baseSet[g.__baseGlobalKeys[bi]] = true;
-          var curKeys = Object.keys(g);
-          for (var ci = 0; ci < curKeys.length; ci++) {
-            var ck = curKeys[ci];
-            if (!baseSet[ck]) { try { delete g[ck]; } catch (_) {} }
-          }
-        }
         MY_URL = g.MY_URL;
         MY_PAGE = g.MY_PAGE;
         MY_CATE = g.MY_CATE;

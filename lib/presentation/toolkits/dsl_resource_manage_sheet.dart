@@ -8,6 +8,7 @@ import '../../core/engine/python/hiker_python_runner.dart';
 import '../../core/toolkits/dsl_resource_source_store.dart';
 import '../../core/toolkits/toolkit_models.dart';
 import '../components/tv_focusable_card.dart';
+import 'dsl_resource_edit_dialog.dart';
 
 /// 影客 / 自由壳「资源批量管理」弹窗抽屉（支持遥控器 D-Pad 多选、批量改分组、批量测速与删除）
 class DslResourceManageSheet extends StatefulWidget {
@@ -271,45 +272,64 @@ class _DslResourceManageSheetState extends State<DslResourceManageSheet> {
                                 final e = _entries[idx];
                                 final checked = _selectedIds.contains(e.id);
                                 final probeNote = _probeNotes[e.id];
-                                return TvFocusable(
-                                  autoFocus: idx == 0,
-                                  borderRadius: BorderRadius.circular(14),
-                                  onTap: () => _toggleSelect(e.id),
-                                  child: Container(
-                                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
-                                    decoration: BoxDecoration(
-                                      color: cardBg,
-                                      borderRadius: BorderRadius.circular(14),
-                                      border: Border.all(
-                                        color: checked ? theme.colorScheme.primary : Colors.grey.withOpacity(0.18),
-                                        width: checked ? 1.4 : 1,
-                                      ),
+                                return Container(
+                                  decoration: BoxDecoration(
+                                    color: cardBg,
+                                    borderRadius: BorderRadius.circular(14),
+                                    border: Border.all(
+                                      color: checked ? theme.colorScheme.primary : Colors.grey.withOpacity(0.18),
+                                      width: checked ? 1.4 : 1,
                                     ),
-                                    child: Row(
-                                      children: [
-                                        Icon(
-                                          checked ? Icons.check_box_rounded : Icons.check_box_outline_blank_rounded,
-                                          color: checked ? theme.colorScheme.primary : Colors.grey,
-                                          size: 20,
-                                        ),
-                                        const SizedBox(width: 10),
-                                        Expanded(
-                                          child: Column(
-                                            crossAxisAlignment: CrossAxisAlignment.start,
-                                            children: [
-                                              Text(e.title, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600), maxLines: 1, overflow: TextOverflow.ellipsis),
-                                              const SizedBox(height: 2),
-                                              Text(
-                                                '${e.badgeLabel}${e.group.isNotEmpty ? " · ${e.group}" : ""}${probeNote != null ? " · $probeNote" : ""}',
-                                                style: TextStyle(fontSize: 11.5, color: theme.textTheme.bodySmall?.color?.withOpacity(0.75)),
-                                                maxLines: 1,
-                                                overflow: TextOverflow.ellipsis,
-                                              ),
-                                            ],
+                                  ),
+                                  child: Row(
+                                    children: [
+                                      Expanded(
+                                        child: TvFocusable(
+                                          autoFocus: idx == 0,
+                                          borderRadius: BorderRadius.circular(14),
+                                          onTap: () => _toggleSelect(e.id),
+                                          child: Padding(
+                                            padding: const EdgeInsets.fromLTRB(14, 11, 4, 11),
+                                            child: Row(
+                                              children: [
+                                                Icon(
+                                                  checked ? Icons.check_box_rounded : Icons.check_box_outline_blank_rounded,
+                                                  color: checked ? theme.colorScheme.primary : Colors.grey,
+                                                  size: 20,
+                                                ),
+                                                const SizedBox(width: 10),
+                                                Expanded(
+                                                  child: Column(
+                                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                                    children: [
+                                                      Text(e.title, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600), maxLines: 1, overflow: TextOverflow.ellipsis),
+                                                      const SizedBox(height: 2),
+                                                      Text(
+                                                        '${e.badgeLabel}${e.group.isNotEmpty ? " · ${e.group}" : ""}${probeNote != null ? " · $probeNote" : ""}',
+                                                        style: TextStyle(fontSize: 11.5, color: theme.textTheme.bodySmall?.color?.withOpacity(0.75)),
+                                                        maxLines: 1,
+                                                        overflow: TextOverflow.ellipsis,
+                                                      ),
+                                                    ],
+                                                  ),
+                                                ),
+                                              ],
+                                            ),
                                           ),
                                         ),
-                                      ],
-                                    ),
+                                      ),
+                                      IconButton(
+                                        tooltip: '编辑资源',
+                                        icon: Icon(Icons.edit_outlined, size: 18, color: theme.hintColor),
+                                        onPressed: () async {
+                                          final saved = await DslResourceEditDialog.show(context, e);
+                                          if (saved != null) {
+                                            _mutated = true;
+                                            await _reload();
+                                          }
+                                        },
+                                      ),
+                                    ],
                                   ),
                                 );
                               },

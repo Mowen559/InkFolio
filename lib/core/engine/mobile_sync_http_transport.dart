@@ -7,6 +7,7 @@ import '../network/hybrid_cookie_bridge.dart';
 import '../network/resilient_dns_resolver.dart';
 import '../network/resilient_http_connector.dart';
 import '../network/response_charset_decoder.dart';
+import 'hiker_github_mirror_router.dart';
 import 'hiker_network_bridge.dart';
 import 'rule_execution_diagnostics.dart';
 
@@ -24,13 +25,6 @@ class MobileSyncHttpTransport {
 
   static final Map<String, int> _circuitBreakerHosts = {};
   static final Map<String, int> _hostFailureCounts = {};
-
-  static const List<String> _githubProxyPrefixes = [
-    'https://ghproxy.net/',
-    'https://mirror.ghproxy.com/',
-    'https://gh-proxy.com/',
-    'https://ghproxy.cn/',
-  ];
 
   /// 供测试或重置会话时清空熔断器与 DNS 优选缓存
   static void resetCircuitBreaker() {
@@ -59,21 +53,12 @@ class MobileSyncHttpTransport {
       explicitHeaders: headers,
     );
     final cleanUrl = cleaned.cleanUrl;
-    if (HikerVirtualProtocolResolver.isVirtualProtocol(cleanUrl)) {
-      final vRes = await HikerVirtualProtocolResolver.resolve(cleanUrl, ruleTitle: ruleTitle);
-      if (vRes.handled) {
-        if (withHeaders) {
-          return jsonEncode({
-            'statusCode': vRes.statusCode,
-            'code': vRes.statusCode,
-            'headers': {},
-            'body': vRes.body,
-            'url': cleanUrl,
-          });
-        }
-        return vRes.body;
-      }
-    }
+    final virtualRes = await HikerVirtualProtocolResolver.resolveForFetch(
+      cleanUrl,
+      ruleTitle: ruleTitle,
+      withHeaders: withHeaders,
+    );
+    if (virtualRes != null) return virtualRes;
     final uri = Uri.tryParse(cleanUrl);
     if (uri == null || !const {'http', 'https'}.contains(uri.scheme.toLowerCase()) || uri.host.isEmpty) {
       return _emptyResult(withHeaders, cleanUrl);
@@ -111,7 +96,10 @@ class MobileSyncHttpTransport {
         totalTimeout: effectiveTimeout,
         followRedirects: followRedirects,
       );
-      if (resp == null) continue;
+      if (resp == null) {
+        if (isGithub) HikerGithubMirrorRouter.markFailed(candidate);
+        continue;
+      }
       if (!isGithub) _hostFailureCounts[host] = 0;
 
       final decodedPreview = toHex
@@ -129,11 +117,14 @@ class MobileSyncHttpTransport {
 
       bestResp = resp;
       if (!isHtmlErrorForJs && (resp.bytes.isNotEmpty || !followRedirects || resp.statusCode < 400)) {
-        if (!isGithub && candidateUri.host.toLowerCase() != host) {
+        if (isGithub) {
+          HikerGithubMirrorRouter.rememberWinner(candidate);
+        } else if (candidateUri.host.toLowerCase() != host) {
           DomainMirrorRegistry.promoteMirror(host, candidateUri.host);
         }
         break;
       }
+      if (isGithub) HikerGithubMirrorRouter.markFailed(candidate);
     }
 
     if (bestResp == null) {
@@ -272,20 +263,7 @@ class MobileSyncHttpTransport {
     if (!isGithub) {
       return DomainMirrorRegistry.resolveCandidateUrls(cleanUrl);
     }
-    var raw = cleanUrl;
-    for (final prefix in _githubProxyPrefixes) {
-      if (raw.startsWith(prefix)) {
-        raw = raw.substring(prefix.length);
-        break;
-      }
-    }
-    final candidates = <String>[for (final prefix in _githubProxyPrefixes) '$prefix$raw'];
-    if (raw.contains('raw.githubusercontent.com/')) {
-      final sub = raw.substring(raw.indexOf('raw.githubusercontent.com/') + 26);
-      candidates.add('https://raw.gitmirror.com/$sub');
-    }
-    candidates.add(raw);
-    return candidates;
+    return HikerGithubMirrorRouter.buildCandidateUrls(cleanUrl);
   }
 
   static bool _isCircuitBroken(String host) {

@@ -4,14 +4,24 @@ class HikerDomAndMediaShim {
 
   static String build() {
     return r'''
-      global.hexToBytes = function(hex) {
-        var clean = String(hex || '').replace(/[^0-9a-fA-F]/g, '');
-        var out = [];
-        for (var i = 0; i + 1 < clean.length; i += 2) {
-          out.push(parseInt(clean.substr(i, 2), 16));
-        }
-        return out;
-      };
+      if (typeof HikerCoreShim !== 'undefined' && typeof HikerCoreShim.attachDomMediaAliases === 'function') {
+        HikerCoreShim.attachDomMediaAliases(global);
+      } else {
+        global.hexToBytes = function(hex) {
+          var clean = String(hex || '').replace(/[^0-9a-fA-F]/g, '');
+          var out = [];
+          for (var i = 0; i + 1 < clean.length; i += 2) out.push(parseInt(clean.substr(i, 2), 16));
+          return out;
+        };
+        global.createQRCode = function(text) {
+          var raw = String(text || '');
+          if (!raw) return '';
+          var escaped = raw.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+          return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="240" height="240"><rect width="100%" height="100%" fill="#fff"/><text x="12" y="120" font-size="12" fill="#111">' + escaped.slice(0, 64) + '</text></svg>');
+        };
+        window.hexToBytes = global.hexToBytes;
+        window.createQRCode = global.createQRCode;
+      }
       global.hexToBase64 = function(hex) {
         try {
           var res = sendMessage('__native_codec', JSON.stringify({ op: 'hexToBase64', value: String(hex || '') }));
@@ -38,18 +48,9 @@ class HikerDomAndMediaShim {
         }
         return dst;
       };
-      global.createQRCode = function(text) {
-        var raw = String(text || '');
-        if (!raw) return '';
-        var escaped = raw.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-        var svg = '<svg xmlns="http://www.w3.org/2000/svg" width="240" height="240"><rect width="100%" height="100%" fill="#fff"/><text x="12" y="120" font-size="12" fill="#111">' + escaped.slice(0, 64) + '</text></svg>';
-        return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
-      };
-      window.hexToBytes = global.hexToBytes;
       window.hexToBase64 = global.hexToBase64;
       window.writeHexFile = global.writeHexFile;
       window.saveImage = global.saveImage;
-      window.createQRCode = global.createQRCode;
 
       global.showSelectOptions = function(titleOrOpts, options, callback) {
         var payload = (titleOrOpts && typeof titleOrOpts === 'object')
@@ -141,62 +142,12 @@ class HikerDomAndMediaShim {
       };
       window.md5 = global.md5;
 
-      // 核心对齐 2: DOM 带下划线基础函数与多级列表拆解
-      global._pd = function(html, rule, baseUrl) {
-        return typeof global.pd === 'function' ? global.pd(html, rule, baseUrl) : '';
-      };
-      global._pdfh = function(html, rule) {
-        return typeof global.pdfh === 'function' ? global.pdfh(html, rule) : '';
-      };
-      global._pdfa = function(html, rule) {
-        return typeof global.pdfa === 'function' ? global.pdfa(html, rule) : [];
-      };
-      global._pdfl = function(html, r1, r2, r3, r4, r5) {
-        var list = global._pdfa(html, r1);
-        if (!Array.isArray(list)) return [];
-        return list.map(function(item) {
-          return {
-            v1: r2 ? global._pdfh(item, r2) : '',
-            v2: r3 ? global._pdfh(item, r3) : '',
-            v3: r4 ? global._pdfh(item, r4) : '',
-            v4: r5 ? global._pdfh(item, r5) : ''
-          };
-        });
-      };
-      global.pdfl = global._pdfl;
-      window._pd = global._pd;
-      window._pdfh = global._pdfh;
-      window._pdfa = global._pdfa;
-      window._pdfl = global._pdfl;
-      window.pdfl = global.pdfl;
-
-      // 核心对齐 3: joinUrl 与路径智能拼接 (combinPath / combinePath)
-      global.joinUrl = function(base, rel) {
-        if (!rel) return String(base || '');
-        if (!base) return String(rel || '');
-        try {
-          if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(rel)) return rel;
-          if (rel.indexOf('//') === 0) {
-            var scheme = base.indexOf('https:') === 0 ? 'https:' : 'http:';
-            return scheme + rel;
-          }
-          var cleanBase = String(base).split(';')[0].trim();
-          var bUrl = cleanBase.match(/^https?:\/\/[^\/]+/i);
-          var root = bUrl ? bUrl[0] : '';
-          if (rel.charAt(0) === '/') return root + rel;
-          var pathPart = cleanBase.replace(/\?.*$/, '').replace(/#.*$/, '');
-          var lastSlash = pathPart.lastIndexOf('/');
-          var dir = lastSlash > 8 ? pathPart.substring(0, lastSlash + 1) : cleanBase + '/';
-          return dir + rel;
-        } catch (_) {
-          return rel;
-        }
-      };
-      global.combinPath = global.joinUrl;
-      global.combinePath = global.joinUrl;
-      window.joinUrl = global.joinUrl;
-      window.combinPath = global.combinPath;
-      window.combinePath = global.combinePath;
+      // 核心对齐 2 & 3: DOM 别名 (_pd/_pdfh/_pdfa/_pdfl) 与 joinUrl 已收敛至 HikerCoreShim.attachDomMediaAliases
+      if (typeof global.joinUrl !== 'function') {
+        global.joinUrl = function(base, rel) { return !rel ? String(base || '') : String(rel); };
+        global.combinPath = global.joinUrl;
+        global.combinePath = global.joinUrl;
+      }
 
       // 核心对齐 4: 动态项检索 _findItem / _findItemsByCls（单一来源复用 SandboxUiActionsScript，禁止重复覆盖）
       if (typeof global.findItem === 'function') {

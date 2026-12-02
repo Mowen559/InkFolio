@@ -111,14 +111,17 @@ class EngineNetworkBridge {
           parsedPageList: parsedPageList,
           ruleFilesDirectory: ruleFilesDirectory,
           toHex: toHex,
+          allowAsyncDataFallback: httpFetchSync == null,
         );
         if (hikerResolved != null) {
           if (withHeaders || withStatusCode || onlyHeaders) {
-            final statusCode = hikerResolved.isNotEmpty ? 200 : 404;
+            final isMissingTarget = hikerResolved.isEmpty &&
+                (rawUrl.startsWith('hiker://home@') || rawUrl.startsWith('rule://'));
+            final statusCode = isMissingTarget ? 404 : 200;
             return jsonEncode({
               'statusCode': statusCode,
               'code': statusCode,
-              'headers': {'content-type': 'text/plain; charset=utf-8'},
+              'headers': {'content-type': 'application/json; charset=utf-8'},
               'body': onlyHeaders ? '' : hikerResolved,
               'url': rawUrl,
             });
@@ -135,6 +138,11 @@ class EngineNetworkBridge {
         final preloadedCookie =
             preloadedVars['${currentRule.title}@cookie'] ?? preloadedVars['cookie'];
 
+        final rawBodyB64 = map['bodyBase64']?.toString() ?? '';
+        final dynamic reqBody = rawBodyB64.isNotEmpty
+            ? base64Decode(rawBodyB64)
+            : map['body'];
+
         String resp = '';
         bool dartTimedOut = false;
         if (httpFetchSync != null) {
@@ -145,7 +153,7 @@ class EngineNetworkBridge {
             'rawUrl': rawUrl,
             'method': map['method']?.toString(),
             'headers': reqHeaders,
-            'body': map['body'],
+            'body': reqBody,
             'timeout': timeoutMs,
             'timeoutMs': timeoutMs,
             'withHeaders': withHeaders,
@@ -169,20 +177,22 @@ class EngineNetworkBridge {
 
         // 仅在非移动端、未取消且宿主 HTTP 未触发超时/熔断时回退系统 curl，严禁超时后再叠跑 24s 同步 curl
         final host = Uri.tryParse(rawUrl)?.host.toLowerCase() ?? '';
+        final isVirtualScheme = rawUrl.startsWith('hiker://') || rawUrl.startsWith('rule://');
         final hostBlockedAfterDartFetch =
             httpFetchSync != null && host.isNotEmpty && HikerNetworkBridge.isHostBlocked(host);
-        final canFallbackCurl = !Platform.isAndroid &&
+        final canFallbackCurl = !isVirtualScheme &&
+            !Platform.isAndroid &&
             !Platform.isIOS &&
             followRedirects &&
             !toHex &&
             !hostBlockedAfterDartFetch &&
             !dartTimedOut;
-        if (resp.isEmpty && (httpFetchSync == null || canFallbackCurl)) {
+        if (resp.isEmpty && !isVirtualScheme && (httpFetchSync == null || canFallbackCurl)) {
           resp = HikerNetworkBridge.executeFetchSync(
             rawUrl: rawUrl,
             method: map['method']?.toString(),
             headers: reqHeaders,
-            body: map['body'],
+            body: reqBody,
             timeoutMs: httpFetchSync != null ? ((timeoutMs ?? 5000).clamp(1500, 5000)) : timeoutMs,
             withHeaders: withHeaders,
             withStatusCode: withStatusCode,
@@ -242,6 +252,7 @@ class EngineNetworkBridge {
             currentRule: currentRule,
             parsedPageList: parsedPageList,
             ruleFilesDirectory: ruleFilesDirectory,
+            allowAsyncDataFallback: batchFetchHandler == null,
           );
           if (hikerResolved != null) {
             preResolved[i] = hikerResolved;

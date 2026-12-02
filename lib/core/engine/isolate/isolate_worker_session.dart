@@ -103,6 +103,8 @@ void runHikerWorkerSession(WorkerSpawnContext context) async {
   }
 
   final lookedUpRules = <String, HikerRule?>{};
+  final publicItemSessionCache = <String, String>{};
+  final cookieSessionCache = <String, String>{};
   Set<String>? knownInstalledRuleTitles;
   int? knownRuleEpoch;
   final engine = _buildWorkerEngine(
@@ -112,6 +114,8 @@ void runHikerWorkerSession(WorkerSpawnContext context) async {
     replyPath: replyPath,
     filesDirectory: filesDirectory,
     lookedUpRules: lookedUpRules,
+    publicItemSessionCache: publicItemSessionCache,
+    cookieSessionCache: cookieSessionCache,
     getKnownRuleTitles: () => knownInstalledRuleTitles,
     askHost: askHost,
   );
@@ -127,6 +131,8 @@ void runHikerWorkerSession(WorkerSpawnContext context) async {
         Object? result;
         switch (kind) {
           case 'init':
+            publicItemSessionCache.clear();
+            cookieSessionCache.clear();
             publishedCookies = _parseCookiesMap(args.length > 10 ? args[10] : null);
             HikerNetworkBridge.restoreCookies(publishedCookies);
             final rawItems = (args.length > 11 && args[11] != null) ? args[11] as List : null;
@@ -148,6 +154,11 @@ void runHikerWorkerSession(WorkerSpawnContext context) async {
             if (nextRuleEpoch != null && knownRuleEpoch != nextRuleEpoch) {
               knownRuleEpoch = nextRuleEpoch;
               lookedUpRules.clear();
+            }
+            if (args.length > 18 && args[18] is List) {
+              RuleKeyVaultService.instance.updateEvalPrivateKeys(
+                (args[18] as List).map((e) => e.toString()).toList(),
+              );
             }
             await engine.initSandbox(
               currentUrl: args.isNotEmpty && args[0] != null ? args[0].toString() : '',
@@ -242,6 +253,8 @@ HikerJsEngine _buildWorkerEngine({
   required String replyPath,
   required String? filesDirectory,
   required Map<String, HikerRule?> lookedUpRules,
+  required Map<String, String> publicItemSessionCache,
+  required Map<String, String> cookieSessionCache,
   required Set<String>? Function() getKnownRuleTitles,
   required Object? Function(String operation, Object payload, Duration timeout) askHost,
 }) {
@@ -281,12 +294,34 @@ HikerJsEngine _buildWorkerEngine({
       if (res is List) return res.map((e) => e?.toString() ?? '').toList();
       return List<String>.filled(tasks.length, '');
     },
-    cookieLookupHandler: (url) =>
-        askHost('get_cookie', url, const Duration(seconds: 3))?.toString() ?? '',
-    cookieSaveHandler: (url, cookie) =>
-        askHost('set_cookie', (url, cookie), const Duration(seconds: 3)),
-    publicItemHandler: (op, key, value) =>
-        askHost('public_item', (op, key, value), const Duration(seconds: 10))?.toString() ?? '',
+    cookieLookupHandler: (url) {
+      if (cookieSessionCache.containsKey(url)) return cookieSessionCache[url]!;
+      final val = askHost('get_cookie', url, const Duration(seconds: 3))?.toString() ?? '';
+      cookieSessionCache[url] = val;
+      return val;
+    },
+    cookieSaveHandler: (url, cookie) {
+      cookieSessionCache[url] = cookie;
+      askHost('set_cookie', (url, cookie), const Duration(seconds: 3));
+    },
+    publicItemHandler: (op, key, value) {
+      if (op == 'get') {
+        if (publicItemSessionCache.containsKey(key)) return publicItemSessionCache[key]!;
+        final val = askHost('public_item', (op, key, value), const Duration(seconds: 10))?.toString() ?? '';
+        if (val.isNotEmpty) publicItemSessionCache[key] = val;
+        return val;
+      }
+      if (op == 'set') {
+        publicItemSessionCache[key] = value?.toString() ?? '';
+      } else if (op == 'clear') {
+        if (key.isEmpty) {
+          publicItemSessionCache.clear();
+        } else {
+          publicItemSessionCache.remove(key);
+        }
+      }
+      return askHost('public_item', (op, key, value), const Duration(seconds: 10))?.toString() ?? '';
+    },
     onRuleConfigUpdated: (config) => output.send(('rule_config', config)),
     webProxyHandler: (op, id, config) =>
         askHost('web_proxy', (op, id, config), const Duration(seconds: 3))?.toString() ?? '',
@@ -307,6 +342,10 @@ HikerJsEngine _buildWorkerEngine({
       }
       return const <Map<String, dynamic>>[];
     },
+    clipboardGetHandler: () =>
+        askHost('get_clipboard', '', const Duration(seconds: 3))?.toString() ?? '',
+    clipboardSetHandler: (text) =>
+        askHost('set_clipboard', text, const Duration(seconds: 3)),
     webViewFetch: (url, options) {
       final response = askHost(
         'webview',

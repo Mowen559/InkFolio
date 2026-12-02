@@ -1,7 +1,7 @@
 import 'dart:convert';
-import 'dart:typed_data';
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:deepcloud_mobile/core/auth/cloud_auth_service.dart';
 import 'package:deepcloud_mobile/core/market/rule_repo_contribution_service.dart';
@@ -88,7 +88,15 @@ void main() {
       expect(captured?['description'], '修复首页解析逻辑');
       expect(captured?['targetRepo'], 'cloudcat223/deepcloud-rules');
 
-      // 网关异常时降级为 GitHub IssueOps 链接
+      expect(
+        RuleRepoContributionService.gatewayUrls,
+        [
+          'https://mowen.mcccd.cc.cd/api/v1/community/submit-rule',
+          'https://deepcloud-rules-bot.mowen2478.workers.dev/api/v1/community/submit-rule',
+        ],
+      );
+
+      // 网关异常时降级为 IssueOps 链接，且不向用户透传原始 DioException 或仓库名称
       final failDio = Dio()..httpClientAdapter = _FailingAdapter();
       final fallback = await RuleRepoContributionService.instance.submitRule(
         rule: rule,
@@ -101,6 +109,9 @@ void main() {
       expect(fallback.success, isTrue);
       expect(fallback.isFallback, isTrue);
       expect(fallback.prUrl, startsWith('https://github.com/cloudcat223/deepcloud-rules/issues/new'));
+      expect(fallback.message, isNot(contains('DioException')));
+      expect(fallback.message, isNot(contains('GitHub')));
+      expect(fallback.message, isNot(contains('cloudcat223')));
     });
 
     testWidgets('RuleRepoShareDialog 自动预填用户名且校验简短说明必填', (tester) async {
@@ -110,6 +121,9 @@ void main() {
       CloudAuthService.instance.setSessionForTesting(loggedIn: false, username: '');
       await tester.pumpWidget(MaterialApp(home: Scaffold(body: RuleRepoShareDialog(rule: rule))));
       expect(find.text('分享到规则仓库'), findsOneWidget);
+      expect(find.text('当前规则：纯净工具'), findsOneWidget);
+      expect(find.textContaining('cloudcat223'), findsNothing);
+      expect(find.textContaining('deepcloud-rules'), findsNothing);
       expect(find.widgetWithText(TextField, '匿名用户'), findsOneWidget);
 
       // 不填简短说明直接点击提交，触发校验错误
@@ -125,6 +139,67 @@ void main() {
         ),
       );
       expect(find.widgetWithText(TextField, 'sea_user'), findsOneWidget);
+    });
+
+    testWidgets('RuleRepoShareDialog 结果态在窄屏下展示水平并排按钮与 PR 卡片且无溢出', (tester) async {
+      tester.view.physicalSize = const Size(360, 700);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      String? copiedText;
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        (call) async {
+          if (call.method == 'Clipboard.setData') {
+            copiedText = (call.arguments as Map)['text']?.toString();
+          }
+          return null;
+        },
+      );
+      addTearDown(() {
+        tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, null);
+      });
+
+      final rule = HikerRule(id: 'd2', title: '纯净工具', url: 'deepapp://d2', type: 'deep_app', version: '1');
+      const result = RuleRepoSubmissionResult(
+        success: true,
+        isFallback: false,
+        prNumber: 21,
+        prUrl: 'https://github.com/cloudcat223/deepcloud-rules/pull/21',
+        message: '🎉 成功创建社区 Pull Request #21！已交由自动化流水线接管。',
+      );
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: RuleRepoShareDialog(rule: rule, initialResult: result),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('已提交至规则仓库审核队列'), findsOneWidget);
+      expect(find.text('成功创建社区 Pull Request #21！已交由自动化流水线接管。'), findsOneWidget);
+      expect(find.text('社区审核单 #21'), findsOneWidget);
+      expect(find.text('审核队列中'), findsOneWidget);
+      expect(find.text('复制链接'), findsOneWidget);
+      expect(find.text('查看 PR'), findsOneWidget);
+      expect(find.text('完成'), findsOneWidget);
+      expect(find.textContaining('cloudcat223'), findsNothing);
+      expect(find.textContaining('github.com'), findsNothing);
+
+      // 验证「查看 PR」与「完成」处于同一水平行（Y 坐标一致）
+      final prCenter = tester.getCenter(find.text('查看 PR'));
+      final doneCenter = tester.getCenter(find.text('完成'));
+      expect((prCenter.dy - doneCenter.dy).abs(), lessThan(2.0));
+      expect(prCenter.dx, lessThan(doneCenter.dx));
+
+      // 点击「复制链接」后切换为「已复制」并弹出提示
+      await tester.tap(find.text('复制链接'));
+      await tester.pumpAndSettle();
+      expect(copiedText, result.prUrl);
+      expect(find.text('已复制'), findsOneWidget);
+      expect(find.text('已复制投递链接'), findsOneWidget);
     });
 
     testWidgets('RuleSingleShareSheet 展示「分享到规则仓库」入口', (tester) async {

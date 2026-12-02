@@ -28,65 +28,89 @@ class MovieCardTile {
     return TvFocusable(
       onTap: onTap,
       onLongPress: onLongPress != null ? () => onLongPress(item) : null,
-      borderRadius: BorderRadius.circular(12),
+      borderRadius: BorderRadius.circular(14),
       scaleMultiplier: 1.04,
-      child: Container(
-        decoration: BoxDecoration(
-          color: theme.cardColor,
-          borderRadius: BorderRadius.circular(12),
-          border: Border.all(
-            color: isDark ? Colors.white.withOpacity(0.08) : Colors.black.withOpacity(0.06),
-            width: 0.8,
-          ),
-          boxShadow: [
-            BoxShadow(
-              color: Colors.black.withOpacity(isDark ? 0.28 : 0.06),
-              blurRadius: 8,
-              offset: const Offset(0, 2.5),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(
+            decoration: BoxDecoration(
+              color: theme.colorScheme.surfaceContainerHighest.withOpacity(0.35),
+              borderRadius: BorderRadius.circular(14),
+              boxShadow: [
+                BoxShadow(
+                  color: Colors.black.withOpacity(isDark ? 0.34 : 0.08),
+                  blurRadius: 12,
+                  offset: const Offset(0, 4),
+                ),
+              ],
             ),
-          ],
-        ),
-        clipBehavior: Clip.antiAlias,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.center,
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            _buildPosterFrame(item, hasStatus ? cleanStatus : null, coverGroupKey),
-            Container(
-              constraints: const BoxConstraints(minHeight: 46),
-              padding: const EdgeInsets.fromLTRB(6, 6, 6, 6),
-              alignment: Alignment.center,
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.center,
-                mainAxisSize: MainAxisSize.min,
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(14),
+              child: Stack(
                 children: [
-                  HikerRichText(
-                    text: item.title,
-                    textAlign: TextAlign.center,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: 12.5,
-                      fontWeight: FontWeight.w600,
-                      height: 1.25,
-                      color: theme.textTheme.bodyMedium?.color,
+                  _buildPosterFrame(item, hasStatus ? cleanStatus : null, coverGroupKey),
+                  Positioned.fill(
+                    child: IgnorePointer(
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(14),
+                          border: Border.all(
+                            color: isDark
+                                ? Colors.white.withOpacity(0.11)
+                                : Colors.black.withOpacity(0.06),
+                            width: 0.75,
+                          ),
+                        ),
+                      ),
                     ),
                   ),
-                  if (!hasStatus && rawDesc.isNotEmpty) ...[
-                    const SizedBox(height: 2),
-                    Text(
-                      HikerRichText.getPlainText(rawDesc),
-                      textAlign: TextAlign.center,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(fontSize: 10.5, color: theme.hintColor),
-                    ),
-                  ],
                 ],
               ),
             ),
-          ],
-        ),
+          ),
+          Container(
+            constraints: const BoxConstraints(minHeight: 40),
+            padding: const EdgeInsets.fromLTRB(2, 7, 2, 2),
+            alignment: Alignment.topLeft,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                HikerRichText(
+                  text: item.title,
+                  textAlign: TextAlign.left,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                    height: 1.28,
+                    letterSpacing: -0.1,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                    color: theme.textTheme.bodyMedium?.color,
+                  ),
+                ),
+                if (!hasStatus && rawDesc.isNotEmpty) ...[
+                  const SizedBox(height: 2.5),
+                  Text(
+                    HikerRichText.getPlainText(rawDesc),
+                    textAlign: TextAlign.left,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 11,
+                      height: 1.25,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                      color: theme.colorScheme.onSurfaceVariant.withOpacity(0.78),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -102,7 +126,7 @@ class MovieCardTile {
             bottom: 0,
             left: 0,
             right: 0,
-            child: _buildPosterGradientOverlay(statusBadge),
+            child: _buildPosterStatusPillOverlay(statusBadge),
           )
         : null;
 
@@ -135,35 +159,50 @@ class MovieCardTile {
       imageUrl: promotedImg,
       defaultAspectRatio: 0.72,
       groupKey: coverGroupKey,
+      borderRadius: BorderRadius.zero,
       overlay: overlay,
     );
   }
 
-  static Widget _buildPosterGradientOverlay(String cleanStatus) {
+  static Widget _buildPosterStatusPillOverlay(String cleanStatus) {
     return Container(
-      padding: const EdgeInsets.fromLTRB(4, 16, 4, 5),
+      padding: const EdgeInsets.fromLTRB(7, 16, 7, 7),
       decoration: BoxDecoration(
         gradient: LinearGradient(
           begin: Alignment.bottomCenter,
           end: Alignment.topCenter,
           colors: [
-            Colors.black.withOpacity(0.85),
-            Colors.black.withOpacity(0.4),
+            Colors.black.withOpacity(0.38),
             Colors.transparent,
           ],
         ),
       ),
-      alignment: Alignment.center,
-      child: Text(
-        cleanStatus,
-        textAlign: TextAlign.center,
-        maxLines: 1,
-        overflow: TextOverflow.ellipsis,
-        style: const TextStyle(
-          color: Colors.white,
-          fontSize: 10.5,
-          fontWeight: FontWeight.w600,
-          letterSpacing: 0.2,
+      alignment: Alignment.bottomLeft,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 160),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2.5),
+          decoration: BoxDecoration(
+            color: Colors.black.withOpacity(0.58),
+            borderRadius: BorderRadius.circular(999),
+            border: Border.all(
+              color: Colors.white.withOpacity(0.18),
+              width: 0.7,
+            ),
+          ),
+          child: Text(
+            cleanStatus,
+            textAlign: TextAlign.left,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(
+              color: Colors.white,
+              fontSize: 10,
+              fontWeight: FontWeight.w600,
+              letterSpacing: 0.15,
+              fontFeatures: [FontFeature.tabularFigures()],
+            ),
+          ),
         ),
       ),
     );

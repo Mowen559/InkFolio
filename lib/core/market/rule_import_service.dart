@@ -41,6 +41,8 @@ class RuleImportService {
     String? targetGroup,
     bool useAutoGroupRecommendation = false,
     bool activateImported = false,
+    int depth = 0,
+    String? ruleFilesDirectory,
   }) async {
     final text = rawInput.trim();
     if (text.isEmpty) {
@@ -89,8 +91,21 @@ class RuleImportService {
       final res = await RuleInterfaceImporter.importRuleInterface(
         units.first,
         onRuleChanged: changeNotifier.notifyRuleChanged,
+        ruleFilesDirectory: ruleFilesDirectory,
+        depth: depth,
+        onRecursiveImport: (nestedRaw, nextDepth) => parseAndImport(
+          nestedRaw,
+          targetGroup: targetGroup,
+          useAutoGroupRecommendation: useAutoGroupRecommendation,
+          activateImported: activateImported,
+          depth: nextDepth,
+          ruleFilesDirectory: ruleFilesDirectory,
+        ),
       );
-      if (activateImported && res.success && res.rules.isNotEmpty) {
+      if (activateImported &&
+          res.success &&
+          res.rules.isNotEmpty &&
+          res.targetPageUrl == null) {
         await AppDatabase.instance.setActiveRuleId(res.rules.first.id);
       }
       return res;
@@ -107,6 +122,8 @@ class RuleImportService {
           final subRes = await RuleInterfaceImporter.importRuleInterface(
             unit,
             onRuleChanged: () {},
+            ruleFilesDirectory: ruleFilesDirectory,
+            depth: depth,
           );
           if (subRes.success) {
             importedInterfaces.addAll(subRes.rules);

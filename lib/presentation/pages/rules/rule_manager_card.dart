@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../../../core/device/device_profile.dart';
 import '../../../domain/models/rule.dart';
+import '../../components/hiker_rule_avatar.dart';
 import '../../components/tv_focusable_card.dart';
 export 'rule_batch_views.dart' show RuleEmptyStateView, RuleGroupFilterBar;
 
@@ -149,11 +150,18 @@ class RuleManagerCard extends StatelessWidget {
         color: (isBatchMode && isSelected)
             ? cs.primary.withOpacity(0.11)
             : (isActive ? cs.primary.withOpacity(0.06) : cs.surfaceContainerLowest),
-        borderRadius: BorderRadius.circular(16),
+        borderRadius: BorderRadius.circular(18),
         border: Border.all(
-          color: highlightBorder ? cs.primary.withOpacity(0.75) : cs.outlineVariant.withOpacity(0.42),
-          width: highlightBorder ? 1.4 : 0.85,
+          color: highlightBorder ? cs.primary.withOpacity(0.65) : cs.outlineVariant.withOpacity(0.32),
+          width: highlightBorder ? 1.2 : 0.75,
         ),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withOpacity(theme.brightness == Brightness.dark ? 0.16 : 0.035),
+            blurRadius: 10,
+            offset: const Offset(0, 2.5),
+          ),
+        ],
       ),
       clipBehavior: Clip.antiAlias,
       child: Padding(
@@ -181,17 +189,22 @@ class RuleManagerCard extends StatelessWidget {
                         ),
                         const SizedBox(width: 4),
                       ],
-                      Container(
-                        width: 42,
-                        height: 42,
-                        decoration: BoxDecoration(
-                          color: isActive ? cs.primary : visual.tint.withOpacity(0.11),
-                          borderRadius: BorderRadius.circular(12),
-                        ),
-                        child: Icon(
-                          visual.icon,
-                          size: 21,
-                          color: isActive ? cs.onPrimary : visual.tint,
+                      HikerRuleAvatar(
+                        rule: rule,
+                        size: 42,
+                        borderRadius: 12,
+                        fallback: Container(
+                          width: 42,
+                          height: 42,
+                          decoration: BoxDecoration(
+                            color: isActive ? cs.primary : visual.tint.withOpacity(0.11),
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                          child: Icon(
+                            visual.icon,
+                            size: 21,
+                            color: isActive ? cs.onPrimary : visual.tint,
+                          ),
                         ),
                       ),
                       const SizedBox(width: 12),
@@ -217,18 +230,30 @@ class RuleManagerCard extends StatelessWidget {
                                 if (isActive) ...[
                                   const SizedBox(width: 6),
                                   Container(
-                                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
+                                    padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
                                     decoration: BoxDecoration(
-                                      color: cs.primary,
-                                      borderRadius: BorderRadius.circular(5),
+                                      color: cs.primary.withOpacity(0.14),
+                                      borderRadius: BorderRadius.circular(999),
+                                      border: Border.all(color: cs.primary.withOpacity(0.3), width: 0.7),
                                     ),
-                                    child: Text(
-                                      '使用中',
-                                      style: TextStyle(
-                                        fontSize: 10,
-                                        color: cs.onPrimary,
-                                        fontWeight: FontWeight.w700,
-                                      ),
+                                    child: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Container(
+                                          width: 5,
+                                          height: 5,
+                                          decoration: BoxDecoration(color: cs.primary, shape: BoxShape.circle),
+                                        ),
+                                        const SizedBox(width: 4),
+                                        Text(
+                                          '使用中',
+                                          style: TextStyle(
+                                            fontSize: 10,
+                                            color: cs.primary,
+                                            fontWeight: FontWeight.w700,
+                                          ),
+                                        ),
+                                      ],
                                     ),
                                   ),
                                 ],

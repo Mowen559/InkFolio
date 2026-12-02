@@ -2,7 +2,6 @@ import 'dart:convert';
 import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:deepcloud_mobile/domain/models/rule.dart';
-import 'package:deepcloud_mobile/domain/models/rule_item.dart';
 import 'package:deepcloud_mobile/core/engine/js_engine.dart';
 import 'package:deepcloud_mobile/core/engine/hiker_network_bridge.dart';
 import 'package:deepcloud_mobile/core/engine/hiker_http_executor.dart';
@@ -255,6 +254,51 @@ void main() {
         final count = int.tryParse(countStr) ?? 0;
         expect(count, greaterThan(0));
         expect(count, lessThan(45), reason: '嵌套批处理在超过 3500ms 时必须安全截断，防止死等全部任务');
+      } finally {
+        engine.dispose();
+      }
+    });
+
+    test('6. QuickJS 真实加载 hiker-core-shim.bundle.js 与 __hostBridge，验证 method_* / CALLBACK_KEY 与文件级 fetchCache', () async {
+      var fetchCalls = 0;
+      final engine = HikerJsEngine(
+        rule: createTestRule('统一垫片QuickJS验真'),
+        ruleFilesDirectory: tempDir.path,
+        httpFetchHandler: (spec) {
+          fetchCalls++;
+          return '{"dict":"ok_$fetchCalls"}';
+        },
+      );
+
+      try {
+        final cacheUrl = 'https://cache.test/dict_${DateTime.now().microsecondsSinceEpoch}.json';
+        await engine.initSandbox(currentUrl: 'https://example.com', page: 1);
+        final items = await engine.executeCode('''
+          method_setLastChapterRule.invoke(javaContext, 'js:1');
+          var XmlBuilder = findJavaClass('com.example.hikerview.service.parser.XmlToJson\$Builder');
+          var xmlData = XmlBuilder.source('<rss><channel><title>X</title></channel></rss>').build().toJson();
+          var jUrl = joinUrl('https://a.test/p/1.html', '/v/2.m3u8');
+          var d1 = fetchCache('$cacheUrl', 24);
+          var d2 = fetchCache('$cacheUrl', 24);
+          method_setResult.invoke(javaContext, [{
+            title: d1 + '|' + d2 + '|xml:' + xmlData.rss.channel.title + '|u:' + jUrl + '|cb:' + CALLBACK_KEY + '|type:' + MY_TYPE,
+            url: 'hiker://empty'
+          }], CALLBACK_KEY, MY_RULE, MY_TYPE);
+        ''');
+
+        expect(fetchCalls, equals(1));
+        expect(items.length, equals(1));
+        expect(items.first.title, contains('{"dict":"ok_1"}|{"dict":"ok_1"}|xml:X|u:https://a.test/v/2.m3u8|cb:|type:'));
+        final libsDir = Directory('${tempDir.path}/libs');
+        expect(libsDir.existsSync(), isTrue);
+        expect(
+          libsDir.listSync().where((e) => e.path.endsWith('.js')).isNotEmpty,
+          isTrue,
+        );
+        expect(
+          libsDir.listSync().where((e) => e.path.endsWith('.meta.json')).isNotEmpty,
+          isTrue,
+        );
       } finally {
         engine.dispose();
       }

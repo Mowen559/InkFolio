@@ -58,69 +58,21 @@ class _ScrollButtonBarState extends State<ScrollButtonBar> {
   }
 
   _PillStyle _resolvePillStyle(ThemeData theme, RuleItem it) {
-    final isDark = theme.brightness == Brightness.dark;
     final rawTitle = HikerRichText.getPlainText(it.title).trim();
     final hasOriginalCheck = it.title.contains('✓') || it.title.contains('✔');
     final isTagOnly = (rawTitle == '线路' || rawTitle == '选集') && (it.url == null || it.url == 'hiker://empty');
-
-    final customBg = HikerRichText.parseColor((it.extra['backgroundColor'] ?? it.extra['bgColor'])?.toString());
-    final customTextColor = HikerRichText.parseColor((it.extra['textColor'] ?? it.extra['color'])?.toString());
-
-    final int? bgArgb = customBg?.value;
-    final isGreenActive = bgArgb != null &&
-        (bgArgb == 0xFF4CAF50 ||
-            bgArgb == 0xFF22D59C ||
-            bgArgb == 0xFF00C853 ||
-            bgArgb == 0xFF43A047 ||
-            (customBg!.green > 140 && customBg.red < 110 && customBg.blue < 130));
-
-    final isSelected = !isTagOnly &&
-        (it.extra['isSelected'] == true ||
-            hasOriginalCheck ||
-            isGreenActive ||
-            (customBg == null && HikerRichText.isHighlighted(it.title)));
-
-    final Color btnBgColor;
-    final Color borderColor;
-    final Color textColor;
-    List<BoxShadow>? shadows;
-
-    if (isTagOnly) {
-      btnBgColor = theme.colorScheme.primary.withOpacity(isDark ? 0.20 : 0.10);
-      borderColor = theme.colorScheme.primary.withOpacity(isDark ? 0.40 : 0.25);
-      textColor = theme.colorScheme.primary;
-    } else if (isSelected) {
-      btnBgColor = (customBg != null && bgArgb != 0xFFE91E63) ? customBg : theme.colorScheme.primary;
-      borderColor = btnBgColor;
-      textColor = customTextColor ??
-          ActionButtonGroup.getContrastingTextColor(
-            backgroundColor: btnBgColor,
-            isDark: isDark,
-            preferredDarkText: const Color(0xFF0F172A),
-            preferredLightText: Colors.white,
-          );
-      shadows = [
-        BoxShadow(color: btnBgColor.withOpacity(isDark ? 0.40 : 0.28), blurRadius: 8, offset: const Offset(0, 2)),
-      ];
-    } else if (customBg != null && customBg.computeLuminance() <= 0.85) {
-      btnBgColor = customBg.withOpacity(isDark ? 0.22 : 0.12);
-      borderColor = customBg.withOpacity(isDark ? 0.45 : 0.35);
-      textColor = customTextColor ??
-          (isDark
-              ? Colors.white.withOpacity(0.9)
-              : (customBg.computeLuminance() < 0.4 ? customBg : const Color(0xFF334155)));
-    } else {
-      btnBgColor = isDark ? const Color(0xFF1E293B) : const Color(0xFFF1F5F9);
-      borderColor = isDark ? const Color(0xFF334155) : const Color(0xFFE2E8F0);
-      textColor = customTextColor ?? (isDark ? const Color(0xFFCBD5E1) : const Color(0xFF334155));
-    }
+    final spec = ActionButtonGroup.resolvePillColors(
+      theme: theme,
+      item: it,
+      isTagOnly: isTagOnly,
+    );
 
     return _PillStyle(
-      bgColor: btnBgColor,
-      borderColor: borderColor,
-      textColor: textColor,
-      shadows: shadows,
-      isSelected: isSelected,
+      bgColor: spec.bgColor,
+      borderColor: spec.borderColor,
+      textColor: spec.textColor,
+      shadows: spec.shadows,
+      isSelected: spec.isSelected,
       isTagOnly: isTagOnly,
       isSortBtn: rawTitle.contains('正序') || rawTitle.contains('倒序'),
       hasOriginalCheck: hasOriginalCheck,

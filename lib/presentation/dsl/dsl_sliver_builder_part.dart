@@ -41,8 +41,11 @@ extension _DslSliverBuilderPart on _DeepPageRendererState {
       final fullList = bound is List ? bound.whereType<Map>().toList() : const <Map>[];
       // 宽屏巨幕海报坞已展示前 8 部大片时，下方「猜你在追」自动从第 9 部起排布，杜绝上下重复
       final skipHeroDock = isCinemaPortal && isWide && heroBind != null && gridNode.bind == heroBind && fullList.length > 10;
-      final list = skipHeroDock ? fullList.sublist(8) : fullList;
-      final baseOffset = skipHeroDock ? 8 : 0;
+      final explicitOffset = int.tryParse('${props['offset'] ?? 0}') ?? 0;
+      final baseOffset = (skipHeroDock ? 8 : explicitOffset).clamp(0, fullList.length);
+      final afterOffset = baseOffset > 0 ? fullList.skip(baseOffset).toList() : fullList;
+      final maxItems = int.tryParse('${props['maxItems'] ?? 0}') ?? 0;
+      final list = maxItems > 0 && afterOffset.length > maxItems ? afterOffset.take(maxItems).toList() : afterOffset;
 
       final colsMap = props['columns'] is Map ? props['columns'] as Map : const {};
       final cols = DeviceProfile.resolveGridColumns(
@@ -176,6 +179,13 @@ extension _DslSliverBuilderPart on _DeepPageRendererState {
         appendGridSliver(node);
       } else if (node.type == 'Section' && node.children.any((c) => c.type == 'Grid')) {
         final secProps = _resolveProps(node);
+        if (secProps['hideWhenEmpty'] == true) {
+          final hasBound = node.children.any((c) {
+            final b = _resolveBind(c);
+            return b is List && b.isNotEmpty;
+          });
+          if (!hasBound) continue;
+        }
         if ((secProps['title']?.toString() ?? '').isNotEmpty && !isWide) {
           slivers.add(SliverToBoxAdapter(child: _constrainWidth(context, _buildSectionHeader(context, secProps), bottomGap: 2)));
         }

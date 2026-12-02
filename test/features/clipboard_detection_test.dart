@@ -65,6 +65,67 @@ void main() {
       expect(importService.isRuleCommand('https://www.baidu.com'), isFalse);
       expect(importService.isRuleCommand('hello world 12345'), isFalse);
     });
+
+    test('8. 货币价格清单、开发日志堆栈、普通代码/JSON、普通CDN/文档URL 与 apidb 路径绝不误判', () {
+      // 跨行价格清单 / 货币符号
+      expect(importService.isRuleCommand('¥100\n¥200\n¥300\n¥400\n¥500'), isFalse);
+      expect(importService.isRuleCommand('￥50 ￥100 ￥150 ￥200 ￥250'), isFalse);
+      expect(importService.isRuleCommand('合计：¥99，优惠：¥20'), isFalse);
+
+      // 开发日志与异常堆栈
+      expect(importService.isRuleCommand('[HK Trace] url=hiker://empty @import=js:test()'), isFalse);
+      expect(importService.isRuleCommand('#0      RuleClipboardDetector.detect (package:deepcloud_mobile/core/market/rule_clipboard_detector.dart:71:12)'), isFalse);
+      expect(importService.isRuleCommand('TypeError: Cannot read properties of undefined\n    at Object.<anonymous> (index.js:12:5)'), isFalse);
+      expect(importService.isRuleCommand('flutter test test/features/clipboard_detection_test.dart'), isFalse);
+
+      // 代码/文档中的 @import= 与普通 JSON / 多对象代码块
+      expect(importService.isRuleCommand('window.open("@import=js:doSomething();");'), isFalse);
+      expect(importService.isRuleCommand('// 注释说明 @import=js:foo()\n/* @import=js:bar() */'), isFalse);
+      expect(importService.isRuleCommand('{"title": "项目说明", "name": "deepcloud", "url": "https://example.com"}'), isFalse);
+      expect(
+        importService.isRuleCommand(
+          '{\n'
+          '  "title": "列表",\n'
+          '  "items": [\n'
+          '    {"name": "a", "url": "https://a.com"},\n'
+          '    {"name": "b", "url": "https://b.com"},\n'
+          '    {"name": "c", "url": "https://c.com"},\n'
+          '    {"name": "d", "url": "https://d.com"}\n'
+          '  ]\n'
+          '}',
+        ),
+        isFalse,
+      );
+
+      // 普通 GitHub/CDN/JSON/规则文档 URL 与本地路径
+      expect(importService.isRuleCommand('https://raw.githubusercontent.com/org/repo/main/README.md'), isFalse);
+      expect(importService.isRuleCommand('https://cdn.jsdelivr.net/npm/vue@3/dist/vue.global.js'), isFalse);
+      expect(importService.isRuleCommand('https://example.com/package.json'), isFalse);
+      expect(importService.isRuleCommand('https://eslint.org/docs/latest/rules/no-unused-vars'), isFalse);
+      expect(importService.isRuleCommand('src/apidb/schema.sql\ndocs/apidb/v1\nlib/apidb/a\ntest/apidb/b'), isFalse);
+      expect(importService.isRuleCommand('https://cmd.im/ 说明文档'), isFalse);
+    });
+
+    test('9. RuleClipboardDetector 对伪造或损坏的纯本地口令做解码预校验且不弹窗', () async {
+      for (final badClip in [
+        '¥100\n¥200\n¥300\n¥400',
+        'rule://not_valid_base64_payload',
+        '￥home_rule_v2￥base64://@坏口令@!!!BROKEN!!!',
+        '{"title":"普通文章","author":"Alice"}',
+      ]) {
+        RuleClipboardDetector.instance.resetHistory();
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(SystemChannels.platform, (MethodCall call) async {
+          if (call.method == 'Clipboard.getData') {
+            return {'text': badClip};
+          }
+          return null;
+        });
+        await AppSettings.instance.setAutoDetectClipboard(true);
+        final detected = await RuleClipboardDetector.instance.detect();
+        expect(detected, isNull, reason: '不应误弹窗: $badClip');
+      }
+    });
   });
 
   group('RuleClipboardDetector Deduplication & Anti-spam Guards', () {

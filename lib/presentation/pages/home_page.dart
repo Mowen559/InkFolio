@@ -16,6 +16,7 @@ import '../../core/engine/hiker_ui_actions.dart';
 import '../../core/engine/hiker_ui_action_batcher.dart';
 import '../../core/engine/isolate/isolate_assets_and_storage.dart';
 import '../../core/engine/js_engine.dart';
+import '../../core/history/recent_rules_store.dart';
 import '../../core/market/rule_clipboard_detector.dart';
 import '../../core/market/rule_import_service.dart';
 import '../../core/player/multi_line_tab_extractor.dart';
@@ -318,7 +319,7 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
     const destinations = [
       AdaptiveNavigationItem(icon: Icons.home_outlined, selectedIcon: Icons.home, label: '主页'),
       AdaptiveNavigationItem(icon: Icons.search_outlined, selectedIcon: Icons.search, label: '搜索'),
-      AdaptiveNavigationItem(icon: Icons.video_library_outlined, selectedIcon: Icons.video_library, label: '收藏'),
+      AdaptiveNavigationItem(icon: Icons.history_outlined, selectedIcon: Icons.history, label: '最近'),
       AdaptiveNavigationItem(icon: Icons.settings_outlined, selectedIcon: Icons.settings, label: '设置'),
     ];
 
@@ -354,7 +355,13 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
 
     final Widget bodyWidget = switch (_currentNavIndex) {
       1 => SearchPage(rule: _currentRule),
-      2 => const FavoritesHistoryPage(),
+      2 => FavoritesHistoryPage(
+            currentRuleId: _currentRule?.id,
+            onSelectRule: (rule) {
+              setState(() => _currentNavIndex = 0);
+              _switchRule(rule);
+            },
+          ),
       3 => const SyncPage(),
       _ => _buildResponsiveViewport(allowTopBleed: allowTopBleed),
     };
@@ -365,7 +372,7 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
               ? _pageStack.last.pageTitle
               : (_pageStack.last.parentItem?.title ?? _currentRule?.title),
       1 => '全网搜索',
-      2 => '我的收藏与足迹',
+      2 => '最近与收藏',
       3 => '多端协同与设置',
       _ => null,
     };

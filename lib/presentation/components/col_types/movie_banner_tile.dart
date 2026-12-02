@@ -47,12 +47,16 @@ class MovieBannerTile {
         child: Container(
           margin: const EdgeInsets.symmetric(vertical: 6),
           decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(16),
+            borderRadius: BorderRadius.circular(18),
+            border: Border.all(
+              color: Colors.white.withOpacity(0.12),
+              width: 0.8,
+            ),
             boxShadow: [
               BoxShadow(
-                color: Colors.black.withOpacity(isDark ? 0.4 : 0.15),
-                blurRadius: 12,
-                offset: const Offset(0, 4),
+                color: Colors.black.withOpacity(isDark ? 0.42 : 0.16),
+                blurRadius: 16,
+                offset: const Offset(0, 5),
               ),
             ],
           ),
@@ -250,16 +254,17 @@ class MovieBannerTile {
           margin: const EdgeInsets.symmetric(vertical: 4),
           padding: const EdgeInsets.all(12),
           decoration: BoxDecoration(
-            color: theme.cardColor,
-            borderRadius: BorderRadius.circular(14),
+            color: theme.cardColor.withOpacity(isDark ? 0.88 : 0.96),
+            borderRadius: BorderRadius.circular(16),
             border: Border.all(
-              color: isDark ? Colors.white.withOpacity(0.06) : Colors.black.withOpacity(0.05),
+              color: isDark ? Colors.white.withOpacity(0.08) : Colors.black.withOpacity(0.05),
+              width: 0.7,
             ),
             boxShadow: [
               BoxShadow(
-                color: Colors.black.withOpacity(isDark ? 0.2 : 0.04),
-                blurRadius: 8,
-                offset: const Offset(0, 2),
+                color: Colors.black.withOpacity(isDark ? 0.22 : 0.045),
+                blurRadius: 10,
+                offset: const Offset(0, 2.5),
               ),
             ],
           ),
@@ -271,7 +276,7 @@ class MovieBannerTile {
                 fallbackReferer: fallbackRef,
                 isListLeftMode: true,
                 defaultAspectRatio: item.colType == ArticleColType.movie1VerticalPic ? 0.73 : 1.45,
-                borderRadius: BorderRadius.circular(8),
+                borderRadius: BorderRadius.circular(10),
               ),
               const SizedBox(width: 14),
               Expanded(

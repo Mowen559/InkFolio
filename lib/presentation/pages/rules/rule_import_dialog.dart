@@ -86,6 +86,7 @@ class RuleImportDialog {
           importedRules: result.rules,
           message: result.message,
           warnings: result.warnings,
+          targetPageUrl: result.targetPageUrl,
           onOpenRule: onOpenRule,
         );
       } else {

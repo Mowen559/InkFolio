@@ -76,11 +76,24 @@ class TvBoxSpiderAdapter {
   /// 归一化播放地址与解析配置 (playerContent)
   static Map<String, dynamic> normalizePlayerContent(dynamic raw) {
     final map = safeMap(raw);
+    final rawHeader = map['header'];
+    var headerStr = '';
+    if (rawHeader is Map) {
+      final clean = <String, String>{};
+      rawHeader.forEach((k, v) {
+        final ks = '$k'.trim();
+        final vs = v == null ? '' : '$v'.trim();
+        if (ks.isNotEmpty && vs.isNotEmpty) clean[ks] = vs;
+      });
+      if (clean.isNotEmpty) headerStr = jsonEncode(clean);
+    } else if (rawHeader != null) {
+      headerStr = rawHeader.toString().trim();
+    }
     return {
       'parse': map['parse'] ?? 0,
       'playUrl': map['playUrl']?.toString() ?? '',
       'url': map['url']?.toString() ?? '',
-      'header': map['header']?.toString() ?? '',
+      'header': headerStr,
     };
   }
 

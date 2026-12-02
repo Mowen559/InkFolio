@@ -6,6 +6,8 @@ import '../../domain/dsl/deep_page_models.dart';
 import '../player/player_launch_guard.dart';
 import '../router/hiker_action_parser.dart';
 import '../router/hiker_media_router.dart';
+import '../toolkits/dsl_detail_enrichment_service.dart';
+import '../toolkits/dsl_toolkit_host_actions.dart';
 import 'dsl_expression_and_extractors.dart';
 import 'dsl_history_favorite_bridge.dart';
 import 'dsl_host_bridge.dart';
@@ -78,6 +80,7 @@ class DslActionExecutor {
     void Function(String appId, String pageKey, Map<String, dynamic> params)? onNavigateApp,
     Future<bool> Function(String url, String ua)? onAuthChallenge,
     VoidCallback? onOpenRuleDrawer,
+    VoidCallback? onSourcesChanged,
     BuildContext? uiContext,
   }) async {
     var workingState = Map<String, dynamic>.from(state);
@@ -97,12 +100,40 @@ class DslActionExecutor {
       final type = act['type']?.toString() ?? '';
 
       if (type == 'setState' && act['patch'] is Map) {
-        workingState = {...workingState, ...Map<String, dynamic>.from(act['patch'])};
+        final patch = Map<String, dynamic>.from(act['patch']);
+        workingState = {...workingState, ...patch};
+        final prefPatch = <String, dynamic>{};
+        if (patch.containsKey('activeSourceId')) {
+          final sid = '${patch['activeSourceId'] ?? ''}'.trim();
+          if (sid.isNotEmpty && sid != 'whitebox-empty') {
+            prefPatch['activeSourceId'] = sid;
+            if (!patch.containsKey('category') && !patch.containsKey('activeCategory')) {
+              prefPatch['category'] = '';
+              prefPatch['activeCategory'] = '';
+            }
+          }
+        }
+        if (patch.containsKey('category') || patch.containsKey('activeCategory')) {
+          final cat = '${patch['category'] ?? patch['activeCategory'] ?? ''}'.trim();
+          prefPatch['category'] = cat;
+          prefPatch['activeCategory'] = cat;
+        }
+        if (prefPatch.isNotEmpty) {
+          final nextPrefs = await DslHostBridge.saveAppPrefs(pkg.id, prefPatch);
+          workingState = {...workingState, 'prefs': nextPrefs};
+        }
         onStateUpdated(workingState);
       } else if (type == 'setPref') {
         final key = '${act['key'] ?? ''}';
         final prefs = await DslHostBridge.saveAppPref(pkg.id, key, act['value']);
-        workingState = {...workingState, 'prefs': prefs};
+        workingState = {
+          ...workingState,
+          'prefs': prefs,
+          if (key == 'activeSourceId' && '${act['value'] ?? ''}'.trim().isNotEmpty)
+            'activeSourceId': '${act['value']}'.trim(),
+          if (key == 'category' || key == 'activeCategory')
+            'category': '${act['value'] ?? ''}'.trim(),
+        };
         onStateUpdated(workingState);
       } else if (type == 'openModal' && uiContext != null && uiContext.mounted) {
         final modalForm = await DslHostBridge.showDslModal(uiContext, act);
@@ -130,13 +161,54 @@ class DslActionExecutor {
           );
         }
       } else if (type == 'openHost' && uiContext != null && uiContext.mounted) {
-        await DslHostBridge.handleOpenHost(
-          uiContext,
-          '${act['target'] ?? ''}',
-          params: {...act, 'appId': act['appId'] ?? pkg.id},
-          onOpenRuleDrawer: onOpenRuleDrawer,
-        );
+        final target = '${act['target'] ?? ''}'.trim();
+        var changed = false;
+        if (target == 'toolkitTmdbMatch') {
+          final detailMap = workingState['detail'] is Map ? Map<String, dynamic>.from(workingState['detail'] as Map) : <String, dynamic>{};
+          final matched = await DslToolkitHostActions.pickAndBindTmdbMatch(uiContext, {
+            ...route,
+            ...detailMap,
+            ...act,
+            'appId': act['appId'] ?? pkg.id,
+          });
+          if (matched != null) {
+            final baseDetail = detailMap.isNotEmpty
+                ? detailMap
+                : <String, dynamic>{
+                    'id': route['id'] ?? '',
+                    'title': route['title'] ?? '',
+                    'cover': route['cover'] ?? '',
+                    'detailUrl': route['detailUrl'] ?? '',
+                    'sourceId': route['sourceId'] ?? '',
+                  };
+            final merged = DslDetailEnrichmentService.mergeTmdbIntoDetail(baseDetail, matched, preferTmdbCover: true);
+            final assignTo = '${act['assignTo'] ?? 'state.detail'}';
+            workingState = writeStatePath(workingState, assignTo, merged);
+            onStateUpdated(workingState);
+            changed = true;
+          }
+        } else {
+          final detailMap = workingState['detail'] is Map ? workingState['detail'] as Map : const {};
+          changed = await DslHostBridge.handleOpenHost(
+            uiContext,
+            target,
+            params: {
+              ...act,
+              'appId': act['appId'] ?? pkg.id,
+              if (target == 'batchDownload') ...{
+                'playlists': act['playlists'] ?? detailMap['playlists'] ?? detailMap['rawPlaylists'] ?? const [],
+                'title': act['title'] ?? detailMap['title'] ?? route['title'] ?? pkg.name,
+                'ruleTitle': act['ruleTitle'] ?? pkg.name,
+              },
+            },
+            onOpenRuleDrawer: onOpenRuleDrawer,
+          );
+        }
         bypassNextFetchCache = true;
+        if (changed) {
+          pipelineExecutor.evictPipelineCache(pkg.id);
+          onSourcesChanged?.call();
+        }
       } else if (type == 'fetchPipeline') {
         final pipeName = act['pipeline']?.toString() ?? '';
         final assignTo = act['assignTo']?.toString();

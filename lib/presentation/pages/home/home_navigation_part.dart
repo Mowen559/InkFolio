@@ -181,7 +181,7 @@ extension _HomeNavigationPart on _HomePageState {
     required Future<String> Function(HikerIsolateRunner engine) resolveCode,
     required VoidCallback onEmptyCode,
   }) async {
-    final engine = HikerIsolateRunner(rule: targetFrame.rule);
+    final engine = HikerIsolateRunner.acquire(rule: targetFrame.rule);
     _attachFrameEngineCallbacks(
       engine,
       targetFrame,
@@ -249,7 +249,7 @@ extension _HomeNavigationPart on _HomePageState {
         });
       }
     } finally {
-      engine.dispose();
+      engine.recycleOrDispose();
     }
   }
 
@@ -429,7 +429,7 @@ extension _HomeNavigationPart on _HomePageState {
         });
       }
     } finally {
-      engine.dispose();
+      engine.recycleOrDispose();
     }
   }
 

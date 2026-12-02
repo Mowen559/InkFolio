@@ -21,11 +21,17 @@ class HikerCryptoChannels {
     });
 
     jsRuntime.onMessage('__native_base64Encode', (dynamic args) {
-      return HikerCryptoAlgorithms.base64Encode(args?.toString() ?? '');
+      final raw = (args is Map && args.containsKey('v'))
+          ? (args['v']?.toString() ?? '')
+          : (args?.toString() ?? '');
+      return HikerCryptoAlgorithms.base64Encode(raw);
     });
 
     jsRuntime.onMessage('__native_base64Decode', (dynamic args) {
-      return HikerCryptoAlgorithms.base64Decode(args?.toString() ?? '');
+      final raw = (args is Map && args.containsKey('v'))
+          ? (args['v']?.toString() ?? '')
+          : (args?.toString() ?? '');
+      return HikerCryptoAlgorithms.base64Decode(raw);
     });
 
     jsRuntime.onMessage('__native_aesEncode', (dynamic args) {
@@ -52,6 +58,7 @@ class HikerCryptoChannels {
       return HikerCryptoAlgorithms.hikerRsaEncrypt(
         map['data']?.toString() ?? '',
         map['key']?.toString() ?? '',
+        dataB64: map['dataB64']?.toString(),
         options:
             map['options'] is Map ? Map<String, dynamic>.from(map['options']) : null,
       );

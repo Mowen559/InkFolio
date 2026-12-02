@@ -23,9 +23,19 @@ class DslDetailUriCodec {
 
   static String str(dynamic value) => value == null ? '' : value.toString().trim();
 
+  /// 规范化 DeepApp 主机标识：优先从 `deepapp://` 规则地址提取，剥离 `group:` 前缀与非法冒号，防止 `Uri(host: ...)` 误判为 IPv6
+  static String canonicalAppId(String rawAppId, {String? ruleUrl}) {
+    final fromUrl = parseDetailUri(ruleUrl);
+    var id = (fromUrl?.appId ?? rawAppId).trim();
+    if (id.contains(':')) {
+      id = id.split(':').last.trim();
+    }
+    return id.replaceAll(':', '').trim();
+  }
+
   /// 构建稳定的 `deepapp://<appId>/detail?...` 主键 URI（收藏、历史、单集断点共用同一身份）
   static String buildDetailUri(String appId, Map<String, dynamic> rawParams) {
-    final cleanAppId = appId.trim();
+    final cleanAppId = canonicalAppId(appId);
     if (cleanAppId.isEmpty) return '';
     final merged = unwrapRouteParams(rawParams);
     final query = <String, String>{};
@@ -119,10 +129,11 @@ class DslDetailUriCodec {
       } catch (_) {}
     }
     if (appId.isEmpty && matchedRule != null && matchedRule.isDeepApp) {
-      appId = matchedRule.id.trim();
+      appId = canonicalAppId(matchedRule.id, ruleUrl: matchedRule.url);
       final rawDetail = (detailUrl ?? '').trim();
       if (rawDetail.isNotEmpty && str(merged['detailUrl']).isEmpty) merged['detailUrl'] = rawDetail;
     }
+    appId = canonicalAppId(appId);
     if (appId.isEmpty) return null;
 
     if (str(merged['title']).isEmpty && (title ?? '').trim().isNotEmpty) merged['title'] = title!.trim();

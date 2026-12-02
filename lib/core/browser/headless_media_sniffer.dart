@@ -6,6 +6,7 @@ import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import '../engine/hiker_network_bridge.dart';
 import '../network/http_client.dart';
 import '../router/hiker_action_parser.dart';
+import 'service/headless_webview_eval_helper.dart';
 import 'service/headless_webview_fetcher.dart';
 
 /// 无头 WebView 渲染抓取与多维媒体流嗅探引擎
@@ -271,6 +272,7 @@ class HeadlessMediaSniffer {
     };
     final effectiveUa = resolveEffectiveUserAgent(options, headers, fallbackUa: fallbackUa);
     final blockers = HeadlessWebViewFetcher.buildContentBlockers(options);
+    final isWebRule = options['isWebRule'] == true;
     final cleanPrefix = RegExp(r'^\s*\.?js:\s*', caseSensitive: false);
     final initJs = options['js']?.toString().replaceFirst(cleanPrefix, '') ?? '';
     final checkJs = options['checkJs']?.toString().replaceFirst(cleanPrefix, '') ?? '';
@@ -287,7 +289,12 @@ class HeadlessMediaSniffer {
       if (reading || completion.isCompleted) return;
       reading = true;
       try {
-        final html = await _evaluatePageResult(controller, checkJs, resources);
+        final html = await HeadlessWebViewEvalHelper.evaluatePageResult(
+          controller,
+          checkJs,
+          resources,
+          isWebRule: isWebRule,
+        );
         if (completion.isCompleted || html.isEmpty) return;
 
         final current = await controller.getUrl() ?? targetUri ?? WebUri(url.toString());
@@ -409,6 +416,7 @@ class HeadlessMediaSniffer {
         'allowMediaAutoplay': true,
         'observeMediaRequests': true,
         'blockStaticAssets': true,
+        'isWebRule': true,
         'checkJs': _mediaCollectCheckJs,
       },
       cancelled: cancelled,
@@ -442,47 +450,6 @@ class HeadlessMediaSniffer {
   }
 
   static bool isMediaStream(String url) => HikerActionParser.parseMediaNavigation(url) != null;
-
-  static Future<String> _evaluatePageResult(
-    InAppWebViewController controller,
-    String checkJs,
-    Set<String> resources,
-  ) async {
-    String html = '';
-    if (checkJs.trim().isNotEmpty) {
-      final checkResult = await controller.evaluateJavascript(source: '''
-        (() => {
-          window._capturedUrls = ${jsonEncode(resources.toList())};
-          const source = ${jsonEncode(checkJs)};
-          try {
-            let value;
-            try { value = (0, eval)(source); }
-            catch (_) { value = new Function(source)(); }
-            if (typeof value === 'function') value = value();
-            return value == null ? null : value;
-          } catch (_) { return null; }
-        })()
-      ''');
-      if (checkResult == null ||
-          checkResult == false ||
-          checkResult == '' ||
-          checkResult == 'false' ||
-          checkResult == 'undefined' ||
-          (checkResult is List && checkResult.isEmpty)) {
-        return '';
-      }
-      if (checkResult != true && checkResult != 'true') {
-        html = checkResult is String ? checkResult : jsonEncode(checkResult);
-      }
-    }
-    if (html.isEmpty) {
-      final rendered = await controller.evaluateJavascript(
-        source: 'document.documentElement && document.documentElement.outerHTML',
-      );
-      if (rendered is String) html = rendered;
-    }
-    return html;
-  }
 
   static Future<String> _readCookiesSafe(WebUri current) async {
     if (Platform.isWindows) return '';

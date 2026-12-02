@@ -58,6 +58,8 @@ class JsEngineChannelRegistrar {
     required void Function(String action, String payload)? onX5Action,
     required void Function(String host, String url) onCaptchaDetected,
     required void Function(dynamic data) onPostResult,
+    String Function()? clipboardGetHandler,
+    void Function(String text)? clipboardSetHandler,
   }) {
     domBridge.registerChannels(jsRuntime);
     HikerCryptoBridge.registerChannels(jsRuntime);
@@ -115,6 +117,8 @@ class JsEngineChannelRegistrar {
       rulesMetaHandler: rulesMetaHandler,
       persistVariable: persistVariable,
       preloadedVars: preloadedVars,
+      clipboardGetHandler: clipboardGetHandler,
+      clipboardSetHandler: clipboardSetHandler,
     );
 
     _registerCookieChannels(

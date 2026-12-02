@@ -76,14 +76,18 @@ class _MarketPageState extends State<MarketPage> {
     }
   }
 
-  List<MarketRuleItem> get _updatableRules => _allMarketRules
-      .where((item) => MarketService.isRuleUpdateAvailable(
-            item,
-            installedMap: _installedMap,
-            installedInterfaces: _installedInterfaces,
-            installedHashes: _installedHashes,
-          ))
-      .toList();
+  bool _hasItemUpdate(MarketRuleItem item) => MarketService.isRuleUpdateAvailable(
+        item,
+        installedMap: _installedMap,
+        installedInterfaces: _installedInterfaces,
+        installedHashes: _installedHashes,
+      );
+
+  bool _isItemInstalled(MarketRuleItem item) =>
+      _installedMap.containsKey(item.title) || _installedInterfaces.containsKey(item.id);
+
+  List<MarketRuleItem> get _updatableRules =>
+      _allMarketRules.where(_hasItemUpdate).toList();
 
   Future<void> _handleBatchUpdate(List<MarketRuleItem> items) async {
     if (items.isEmpty || _isBatchUpdating) return;
@@ -115,7 +119,7 @@ class _MarketPageState extends State<MarketPage> {
   }
 
   List<MarketRuleItem> get _filteredRules {
-    return _allMarketRules.where((r) {
+    final filtered = _allMarketRules.where((r) {
       final matchCategory =
           _selectedCategory == '全部' || r.category == _selectedCategory;
       final matchKeyword = _searchKeyword.isEmpty ||
@@ -124,6 +128,17 @@ class _MarketPageState extends State<MarketPage> {
           r.description.toLowerCase().contains(_searchKeyword.toLowerCase());
       return matchCategory && matchKeyword;
     }).toList();
+    // 有可用更新的小程序置顶展示，方便用户直接定位并点击更新
+    final updatable = <MarketRuleItem>[];
+    final others = <MarketRuleItem>[];
+    for (final item in filtered) {
+      if (_hasItemUpdate(item)) {
+        updatable.add(item);
+      } else {
+        others.add(item);
+      }
+    }
+    return [...updatable, ...others];
   }
 
   @override
@@ -240,18 +255,12 @@ class _MarketPageState extends State<MarketPage> {
   }
 
   Widget _buildMarketCard(MarketRuleItem item) {
-    final installedRule = _installedMap[item.title];
-    final installedInterfaceVersion = _installedInterfaces[item.id];
-    final isInstalled = installedRule != null || installedInterfaceVersion != null;
-    final hasUpdate = MarketService.isRuleUpdateAvailable(
-      item,
-      installedMap: _installedMap,
-      installedInterfaces: _installedInterfaces,
-      installedHashes: _installedHashes,
-    );
+    final isInstalled = _isItemInstalled(item);
+    final hasUpdate = _hasItemUpdate(item);
+    final canTriggerAction = (!isInstalled || hasUpdate) && _installingId == null;
 
     return TvFocusableCard(
-      onTap: () => _handleInstall(item),
+      onTap: canTriggerAction ? () => _handleInstall(item) : null,
       child: Container(
         padding: const EdgeInsets.all(16),
         decoration: BoxDecoration(
@@ -393,13 +402,14 @@ class _MarketPageState extends State<MarketPage> {
     }
 
     if (hasUpdate) {
-      return FilledButton.tonal(
+      return FilledButton.tonalIcon(
         style: FilledButton.styleFrom(
           visualDensity: VisualDensity.compact,
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
         ),
+        icon: const Icon(Icons.system_update_alt_rounded, size: 16),
         onPressed: _installingId != null ? null : () => _handleInstall(item),
-        child: const Text('更新升级'),
+        label: const Text('更新'),
       );
     }
 
@@ -408,10 +418,12 @@ class _MarketPageState extends State<MarketPage> {
         style: OutlinedButton.styleFrom(
           visualDensity: VisualDensity.compact,
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          disabledForegroundColor: Colors.green.withOpacity(0.75),
+          side: BorderSide(color: Colors.green.withOpacity(0.35)),
         ),
-        icon: const Icon(Icons.check_circle_outline, size: 16, color: Colors.green),
-        label: const Text('已导入', style: TextStyle(color: Colors.green)),
-        onPressed: _installingId != null ? null : () => _handleInstall(item),
+        icon: Icon(Icons.check_circle_outline, size: 16, color: Colors.green.withOpacity(0.75)),
+        label: const Text('已导入'),
+        onPressed: null,
       );
     }
 
@@ -427,7 +439,9 @@ class _MarketPageState extends State<MarketPage> {
   }
 
   Future<void> _handleInstall(MarketRuleItem item) async {
-    final alreadyInstalled = _installedMap.containsKey(item.title) || _installedInterfaces.containsKey(item.id);
+    final alreadyInstalled = _isItemInstalled(item);
+    final hasUpdate = _hasItemUpdate(item);
+    if (alreadyInstalled && !hasUpdate) return;
     PreImportGroupChoice? groupChoice;
     if (!alreadyInstalled) {
       final previewRule = item.toHikerRule();

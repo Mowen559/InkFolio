@@ -3,7 +3,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:deepcloud_mobile/core/engine/js_engine/js_engine_code_executor.dart';
 import 'package:deepcloud_mobile/core/engine/sandbox/sandbox_ui_actions_script.dart';
 import 'package:deepcloud_mobile/core/engine/shims/dom_and_media_shim.dart';
+import 'package:deepcloud_mobile/core/engine/shims/host_bridge_shim.dart';
 import 'package:deepcloud_mobile/core/engine/shims/java_chaquopy_shim.dart';
+import 'package:deepcloud_mobile/core/engine/shims/lifecycle_and_proxy_shim.dart';
 import 'package:deepcloud_mobile/core/player/player_launch_guard.dart';
 import 'package:deepcloud_mobile/domain/models/col_type.dart';
 import 'package:deepcloud_mobile/domain/models/rule_item.dart';
@@ -72,17 +74,20 @@ void main() {
     expect(keys[5], isNot(keys[1]));
   });
 
-  test('HikerJavaChaquopyShim injects Android Hiker javaContext and method_* reflection stubs', () {
-    final shim = HikerJavaChaquopyShim.build();
-    expect(shim, contains('global.javaContext'));
-    expect(shim, contains('global.CALLBACK_KEY'));
-    expect(shim, contains('global.method_setLastChapterRule'));
-    expect(shim, contains('global.method_setResult'));
-    expect(shim, contains('global.method_addItemBefore'));
-    expect(shim, contains('global.method_addItemAfter'));
-    expect(shim, contains('global.method_request'));
-    expect(shim, contains('global.method_require'));
-    expect(shim, contains('global.method_requireCache'));
+  test('HikerHostBridgeShim & shims delegate to single-source HikerCoreShim without duplicating logic', () {
+    final hostShim = HikerHostBridgeShim.build();
+    expect(hostShim, contains('global.__hostBridge'));
+    expect(hostShim, contains('__native_getFileMtime'));
+    expect(hostShim, contains('__native_setLastChapterRule'));
+
+    final javaShim = HikerJavaChaquopyShim.build();
+    expect(javaShim, contains('HikerCoreShim.attachJavaReflectionStubs'));
+    expect(javaShim, contains('global.CALLBACK_KEY'));
+    expect(javaShim, contains('method_setLastChapterRule'));
+
+    final lifeShim = HikerLifecycleAndProxyShim.build();
+    expect(lifeShim, contains('HikerCoreShim.createFetchCache'));
+    expect(lifeShim, isNot(contains('__fetchCache_')));
   });
 
   test('PlayerLaunchGuard isolates dedupeKey locks so different items never swallow each other clicks', () async {

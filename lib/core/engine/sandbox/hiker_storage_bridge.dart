@@ -14,9 +14,42 @@ class HikerStorageBridge {
   /// 全局常驻内存变量缓存
   static final Map<String, String> _globalVarCache = {};
 
+  /// 合集规则与其动态子站点前缀映射（用于跨引擎加载如 `稀饭动漫NextAPP@sessiontoken`）
+  static final Map<String, Set<String>> _collectionSubRules = {};
+
+  static bool _recordSubRulePrefix(String key, String? ruleTitle) {
+    final cleanHost = ruleTitle?.trim() ?? '';
+    if (cleanHost.isEmpty) return false;
+    if (key == '__subrules__:$cleanHost') {
+      try {
+        final decoded = jsonDecode(_globalVarCache[key] ?? '[]');
+        if (decoded is List) {
+          final set = _collectionSubRules.putIfAbsent(cleanHost, () => <String>{});
+          for (final e in decoded) {
+            final s = e.toString().trim();
+            if (s.isNotEmpty) set.add(s);
+          }
+        }
+      } catch (_) {}
+      return false;
+    }
+    final atIdx = key.indexOf('@');
+    if (atIdx <= 0) return false;
+    final subTitle = key.substring(0, atIdx).trim();
+    if (subTitle.isEmpty ||
+        subTitle == cleanHost ||
+        subTitle.startsWith('__public__') ||
+        key.startsWith('hiker://') ||
+        key.startsWith('file://')) {
+      return false;
+    }
+    return _collectionSubRules.putIfAbsent(cleanHost, () => <String>{}).add(subTitle);
+  }
+
   /// 实时更新常驻内存变量缓存 (用于 UI 输入框、WebView 回传等即时同步，消除写库延迟)
   static void updateVarMemoryCache(String key, String value, [String? ruleTitle]) {
     _globalVarCache[key] = value;
+    _recordSubRulePrefix(key, ruleTitle);
     if (ruleTitle != null && ruleTitle.isNotEmpty) {
       final prefix = '$ruleTitle@';
       if (!key.contains('@')) {
@@ -55,11 +88,24 @@ class HikerStorageBridge {
       }
     }
     onVarChanged?.call(key, value);
+    final addedSub = _recordSubRulePrefix(key, ruleTitle);
     if (persistVariable != null) {
       unawaited(persistVariable(key, value));
+      if (addedSub && ruleTitle != null && ruleTitle.trim().isNotEmpty) {
+        final subKey = '__subrules__:${ruleTitle.trim()}';
+        final subJson = jsonEncode(_collectionSubRules[ruleTitle.trim()]!.toList());
+        _globalVarCache[subKey] = subJson;
+        unawaited(persistVariable(subKey, subJson));
+      }
     } else {
       try {
         unawaited(AppDatabase.instance.putVar(key, value));
+        if (addedSub && ruleTitle != null && ruleTitle.trim().isNotEmpty) {
+          final subKey = '__subrules__:${ruleTitle.trim()}';
+          final subJson = jsonEncode(_collectionSubRules[ruleTitle.trim()]!.toList());
+          _globalVarCache[subKey] = subJson;
+          unawaited(AppDatabase.instance.putVar(subKey, subJson));
+        }
       } catch (_) {}
     }
   }
@@ -104,16 +150,23 @@ class HikerStorageBridge {
     final cleanTitle = ruleTitle.trim();
     final prefix = cleanTitle.isNotEmpty ? '$cleanTitle@' : '';
     final cfgKey = cleanTitle.isNotEmpty ? '__rule_config__:$cleanTitle' : '';
+    final subKey = cleanTitle.isNotEmpty ? '__subrules__:$cleanTitle' : '';
+    final subRules = cleanTitle.isNotEmpty ? (_collectionSubRules[cleanTitle] ?? const <String>{}) : const <String>{};
     final filtered = <String, String>{};
     for (final e in _globalVarCache.entries) {
       final k = e.key;
       if (k.contains('hiker://') || k.contains('file://')) continue;
       if (k.startsWith('__public__@') || k.startsWith('__public__:')) {
         filtered[k] = e.value;
-      } else if (prefix.isNotEmpty && (k.startsWith(prefix) || k == cfgKey)) {
+      } else if (prefix.isNotEmpty && (k.startsWith(prefix) || k == cfgKey || k == subKey)) {
+        filtered[k] = e.value;
+      } else if (subRules.isNotEmpty &&
+          e.value.length <= maxUnscopedBytes &&
+          subRules.any((s) => k.startsWith('$s@'))) {
         filtered[k] = e.value;
       } else if (!k.contains('@') &&
           !k.startsWith('__rule_config__:') &&
+          !k.startsWith('__subrules__:') &&
           e.value.length <= maxUnscopedBytes) {
         filtered[k] = e.value;
       }
@@ -122,7 +175,10 @@ class HikerStorageBridge {
   }
 
   /// 清空内存缓存 (通常用于单测或特定隔离沙箱)
-  static void clearMemoryCache() => _globalVarCache.clear();
+  static void clearMemoryCache() {
+    _globalVarCache.clear();
+    _collectionSubRules.clear();
+  }
 
   /// 从内存缓存中批量移除指定键（用于温热 Isolate 差量同步）
   static void removeMemoryKeys(Iterable<String> keys) {
@@ -257,6 +313,24 @@ class HikerStorageBridge {
         }
       }
       return null;
+    });
+
+    jsRuntime.onMessage('__native_getMyVar', (dynamic args) {
+      if (isDisposed?.call() == true) return '';
+      final map = _safeMap(args);
+      if (map == null) return '';
+      final k = map['key']?.toString() ?? '';
+      final rawKey = map['rawKey']?.toString() ?? '';
+      String? val;
+      if (k.isNotEmpty && _globalVarCache.containsKey(k)) {
+        val = _globalVarCache[k];
+      } else if (rawKey.isNotEmpty && _globalVarCache.containsKey(rawKey)) {
+        val = _globalVarCache[rawKey];
+      } else if (ruleTitle.isNotEmpty && rawKey.isNotEmpty && _globalVarCache.containsKey('$ruleTitle@$rawKey')) {
+        val = _globalVarCache['$ruleTitle@$rawKey'];
+      }
+      if (val == null) return '';
+      return jsonEncode({'found': true, 'value': val});
     });
 
     jsRuntime.onMessage('__native_listMyVarKeys', (dynamic args) {

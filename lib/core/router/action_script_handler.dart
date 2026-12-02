@@ -359,13 +359,35 @@ class ActionScriptHandler {
         ...extractPageParams(item, null),
         '__clickedItem': item.toJson(),
       };
+      final needsSiblingItems = code.contains('findItem') ||
+          code.contains('__HK_ITEMS__') ||
+          code.contains('ItemsByCls');
+      RuleItem compactItem(RuleItem e) {
+        if (identical(e, item) || e.extra.isEmpty) return e;
+        final ruleStr = e.extra['RULE'];
+        if (ruleStr is String && ruleStr.length > 8192) {
+          final trimmedExtra = Map<String, dynamic>.from(e.extra)..remove('RULE');
+          return e.copyWith(extra: trimmedExtra);
+        }
+        return e;
+      }
       final mergedItems = <RuleItem>[
-        ...?currentItems,
-        if (currentItems == null || !currentItems.any((e) => identical(e, item) || (e.url == item.url && e.title == item.title))) item,
+        if (needsSiblingItems && currentItems != null)
+          ...currentItems.map(compactItem),
+        if (!needsSiblingItems ||
+            currentItems == null ||
+            !currentItems.any((e) => identical(e, item) || (e.url == item.url && e.title == item.title)))
+          item,
       ];
       await engine.initSandbox(
-        currentUrl: currentUrl, page: 1, input: inputVal, myIndex: myIndex,
-        initialHtml: currentHtml, initialPageParams: initParams, initialItems: mergedItems,
+        currentUrl: currentUrl,
+        page: 1,
+        input: inputVal,
+        myIndex: myIndex,
+        initialHtml: currentHtml,
+        initialPageParams: initParams,
+        initialItems: mergedItems,
+        prefetchUrl: false,
       );
 
       jsResult = await engine.executeCode('js:$code', fromAction: true);
@@ -377,38 +399,43 @@ class ActionScriptHandler {
 
       if (pendingSelectAction != null && context.mounted) {
         loading.close();
-        final payload = pendingSelectAction!.payload;
-        if (payload is Map) {
+        var usedSelectDialog = false;
+        List<RuleItem> latestSelectItems = jsResult;
+        for (var chainStep = 0; chainStep < 5 && pendingSelectAction != null; chainStep++) {
+          if (!context.mounted) return;
+          final payload = pendingSelectAction!.payload;
+          pendingSelectAction = null;
+          if (payload is! Map) break;
           final selectTitle = payload['title']?.toString() ?? '请选择';
           final optionLabels = ActionDialogHelper.extractOptionLabels(payload['options']);
           final selectedIdx = payload['selectedIndex'] is num ? (payload['selectedIndex'] as num).toInt() : null;
-          if (optionLabels.isNotEmpty) {
-            final selected = await ActionDialogHelper.showSelectBottomSheet(
-              context, title: selectTitle, options: optionLabels, initialSelectedIndex: selectedIdx,
-            );
-            if (selected != null && context.mounted) {
-              final callbackJs = (payload['js'] ?? payload['callback'])?.toString();
-              if (callbackJs != null && callbackJs.trim().isNotEmpty) {
-                final actionScript = ActionDialogHelper.buildSelectCallbackScript(callbackJs, selected);
-                final cbItems = await engine.executeCode('js:$actionScript', fromAction: true);
-                await HikerIsolateRunner.drainStorageWrites();
-                if (!context.mounted) return;
-                await ActionScriptResultDispatcher.dispatch(
-                  context: context, jsResult: cbItems, rule: rule, item: item,
-                  currentUrl: currentUrl, currentHtml: currentHtml, loading: loading,
-                  didTriggerBack: didTriggerBack, didTriggerRefresh: didTriggerRefresh,
-                  hasUiActions: engine.collectedUiActions.isNotEmpty,
-                  invalidatePoolOnRefresh: true,
-                  dispatchClick: dispatchClick, onVarChanged: onVarChanged, onRefresh: onRefresh,
-                  onPlayVideo: onPlayVideo, onBack: onBack, onUpdateItems: onUpdateItems,
-                  onReplaceSingleItem: onReplaceSingleItem, onUiAction: onUiAction,
-                  onForwardSubpage: onForwardSubpage, onForwardDetail: onForwardDetail,
-                );
-                return;
-              }
-            }
-            return;
-          }
+          if (optionLabels.isEmpty) break;
+          final selected = await ActionDialogHelper.showSelectBottomSheet(
+            context, title: selectTitle, options: optionLabels, initialSelectedIndex: selectedIdx,
+          );
+          if (selected == null || !context.mounted) return;
+          usedSelectDialog = true;
+          final callbackJs = (payload['js'] ?? payload['callback'])?.toString();
+          if (callbackJs == null || callbackJs.trim().isEmpty) return;
+          if (context.mounted) loading.show(context, message: '正在切换...');
+          final actionScript = ActionDialogHelper.buildSelectCallbackScript(callbackJs, selected);
+          latestSelectItems = await engine.executeCode('js:$actionScript', fromAction: true);
+          await HikerIsolateRunner.drainStorageWrites();
+        }
+        if (usedSelectDialog) {
+          if (!context.mounted) return;
+          await ActionScriptResultDispatcher.dispatch(
+            context: context, jsResult: latestSelectItems, rule: rule, item: item,
+            currentUrl: currentUrl, currentHtml: currentHtml, loading: loading,
+            didTriggerBack: didTriggerBack, didTriggerRefresh: didTriggerRefresh,
+            hasUiActions: engine.collectedUiActions.isNotEmpty,
+            invalidatePoolOnRefresh: true,
+            dispatchClick: dispatchClick, onVarChanged: onVarChanged, onRefresh: onRefresh,
+            onPlayVideo: onPlayVideo, onBack: onBack, onUpdateItems: onUpdateItems,
+            onReplaceSingleItem: onReplaceSingleItem, onUiAction: onUiAction,
+            onForwardSubpage: onForwardSubpage, onForwardDetail: onForwardDetail,
+          );
+          return;
         }
       }
 

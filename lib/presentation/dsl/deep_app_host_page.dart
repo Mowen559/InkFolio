@@ -3,9 +3,11 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../core/dsl/dsl_action_executor.dart';
 import '../../core/dsl/dsl_history_favorite_bridge.dart';
+import '../../core/dsl/dsl_host_bridge.dart';
 import '../../core/dsl/dsl_isolate_executor.dart';
 import '../../domain/dsl/deep_page_models.dart';
 import '../components/tv_focusable_card.dart';
+import '../toolkits/dsl_source_card_actions.dart';
 import 'deep_page_renderer.dart';
 
 /// 无生硬 AppBar 的全沉浸子页面与详情页承载容器（支持 ESC / 遥控器返回键与静默取消）
@@ -78,30 +80,43 @@ class _DeepAppHostPageState extends State<DeepAppHostPage> {
 
     if (pageDef.onLoad.isNotEmpty) {
       _loading = true;
-      _actionExecutor
-          .executeActions(
-            actions: pageDef.onLoad,
-            pkg: widget.pkg,
-            state: _state,
-            route: widget.routeParams,
-            form: _form,
-            cancelToken: _cancelToken,
-            onStateUpdated: (next) {
-              if (mounted && epoch == _executionEpoch) {
-                setState(() {
-                  _state = next;
-                  final fs = next['favoriteState'];
-                  if (fs is Map && fs['favorited'] is bool) _isFavorited = fs['favorited'] == true;
-                });
-              }
-            },
-            onNavigate: _navigate,
-            onNavigateApp: _navigateApp,
-          )
-          .catchError((_) {})
-          .whenComplete(() {
-            if (mounted && epoch == _executionEpoch) setState(() => _loading = false);
-          });
+      DslHostBridge.loadAppPrefs(widget.pkg.id).then((prefs) async {
+        if (!mounted || epoch != _executionEpoch) return;
+        final savedUrl = '${prefs['custom_vod_url'] ?? ''}'.trim();
+        final savedSourceId = '${prefs['activeSourceId'] ?? ''}'.trim();
+        final savedCat = '${prefs['category'] ?? prefs['activeCategory'] ?? ''}'.trim();
+        final curSourceId = '${_state['activeSourceId'] ?? ''}'.trim();
+        final curCat = '${_state['category'] ?? ''}'.trim();
+        _state = {
+          ..._state,
+          'prefs': prefs,
+          if (savedUrl.isNotEmpty && '${_state['apiBaseUrl'] ?? ''}'.isEmpty) 'apiBaseUrl': savedUrl,
+          if (savedSourceId.isNotEmpty && (curSourceId.isEmpty || curSourceId == 'auto')) 'activeSourceId': savedSourceId,
+          if (savedCat.isNotEmpty && curCat.isEmpty) 'category': savedCat,
+        };
+        await _actionExecutor.executeActions(
+          actions: pageDef.onLoad,
+          pkg: widget.pkg,
+          state: _state,
+          route: widget.routeParams,
+          form: _form,
+          cancelToken: _cancelToken,
+          onSourcesChanged: _bootPage,
+          onStateUpdated: (next) {
+            if (mounted && epoch == _executionEpoch) {
+              setState(() {
+                _state = next;
+                final fs = next['favoriteState'];
+                if (fs is Map && fs['favorited'] is bool) _isFavorited = fs['favorited'] == true;
+              });
+            }
+          },
+          onNavigate: _navigate,
+          onNavigateApp: _navigateApp,
+        );
+      }).catchError((_) {}).whenComplete(() {
+        if (mounted && epoch == _executionEpoch) setState(() => _loading = false);
+      });
     }
   }
 
@@ -111,7 +126,8 @@ class _DeepAppHostPageState extends State<DeepAppHostPage> {
       Navigator.of(context).pop();
       return;
     }
-    Navigator.of(context).push(
+    Navigator.of(context)
+        .push(
       MaterialPageRoute(
         builder: (_) => DeepAppHostPage(
           pkg: widget.pkg,
@@ -120,7 +136,24 @@ class _DeepAppHostPageState extends State<DeepAppHostPage> {
           customExecutor: _pipelineExecutor,
         ),
       ),
-    );
+    )
+        .then((_) async {
+      if (!mounted) return;
+      final patch = <String, dynamic>{};
+      for (final e in const {'loadFavorites': 'favorites', 'loadHistory': 'history', 'loadTracking': 'tracking'}.entries) {
+        if (!_state.containsKey(e.value) || !widget.pkg.pipelines.containsKey(e.key)) continue;
+        try {
+          final out = await _pipelineExecutor.execute(
+            widget.pkg,
+            e.key,
+            {'state': _state, 'route': widget.routeParams, 'form': _form},
+            bypassCache: true,
+          );
+          patch[e.value] = out.data;
+        } catch (_) {}
+      }
+      if (mounted && patch.isNotEmpty) setState(() => _state = {..._state, ...patch});
+    });
   }
 
   Future<void> _syncNativeFavoriteState() async {
@@ -130,7 +163,12 @@ class _DeepAppHostPageState extends State<DeepAppHostPage> {
       appName: widget.pkg.name,
     );
     if (mounted && res is Map) {
-      setState(() => _isFavorited = res['favorited'] == true);
+      setState(() {
+        _isFavorited = res['favorited'] == true;
+        if (_state.containsKey('favoriteState')) {
+          _state = {..._state, 'favoriteState': Map<String, dynamic>.from(res)};
+        }
+      });
     }
   }
 
@@ -189,9 +227,12 @@ class _DeepAppHostPageState extends State<DeepAppHostPage> {
                   style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
                 ),
               ),
-        body: Stack(
-          children: [
-            DeepPageRenderer(
+        body: DslSourceMutationScope(
+          appId: widget.pkg.id,
+          onSourcesChanged: _bootPage,
+          child: Stack(
+            children: [
+              DeepPageRenderer(
               pkg: widget.pkg,
               root: pageDef.root,
               state: _state,
@@ -214,6 +255,7 @@ class _DeepAppHostPageState extends State<DeepAppHostPage> {
                       index: index,
                       event: event,
                       cancelToken: _cancelToken,
+                      onSourcesChanged: _bootPage,
                       uiContext: context,
                       onStateUpdated: (next) {
                         if (mounted && epoch == _executionEpoch) {
@@ -292,7 +334,8 @@ class _DeepAppHostPageState extends State<DeepAppHostPage> {
                   ),
                 ),
               ),
-          ],
+            ],
+          ),
         ),
       ),
     );

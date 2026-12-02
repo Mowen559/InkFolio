@@ -9,10 +9,10 @@ import 'package:deepcloud_mobile/core/database/database_schema_migrator.dart';
 import 'package:deepcloud_mobile/core/dsl/dsl_history_favorite_bridge.dart';
 import 'package:deepcloud_mobile/core/dsl/dsl_host_bridge.dart';
 import 'package:deepcloud_mobile/core/dsl/dsl_isolate_executor.dart';
-import 'package:deepcloud_mobile/core/history/history_replay_service.dart';
+import 'package:deepcloud_mobile/core/toolkits/series_tracker_service.dart';
 import 'package:deepcloud_mobile/domain/dsl/deep_page_models.dart';
 import 'package:deepcloud_mobile/domain/models/rule.dart';
-import 'package:deepcloud_mobile/presentation/dsl/deep_app_host_page.dart';
+import 'package:deepcloud_mobile/presentation/dsl/deep_page_renderer.dart';
 
 DeepAppPackage _buildMockYingkePkg() => DeepAppPackage.fromJson({
       'kind': 'DeepApp',
@@ -342,5 +342,191 @@ void main() {
     expect(find.byType(DeepAppHostPage), findsOneWidget);
     expect(find.text('盗梦空间'), findsOneWidget);
     expect(find.text('收藏'), findsOneWidget);
+  });
+
+  testWidgets('6. 市场带分组前缀主键 (tool:biecuile-shell-template) 与轻量 metadata matchedRule 可从墨海「我的收藏」回跳详情页',
+      (tester) async {
+    final pkg = _buildMockYingkePkg();
+    final rawJson = jsonEncode({
+      'kind': 'DeepApp',
+      'schemaVersion': '1.0',
+      'engine': 'deep-dsl-v1',
+      'app': {'id': pkg.id, 'name': pkg.name, 'version': 3, 'entryPage': 'home'},
+      'styleRecipe': {'preset': 'editorial', 'chrome': 'app-shell', 'surfaceMode': 'auto'},
+      'pipelines': pkg.pipelines,
+      'pages': {
+        'home': {'title': '影客', 'targets': ['mobile'], 'state': {}, 'root': {'id': 'r', 'type': 'Page', 'children': []}},
+        'detail': {
+          'title': '影片详情',
+          'targets': ['mobile'],
+          'state': {'detail': {}, 'playlists': []},
+          'root': {
+            'id': 'detail_root',
+            'type': 'Page',
+            'children': [
+              {'id': 'detail_header', 'type': 'DetailHeader', 'props': {'title': r'${route.title}', 'cover': r'${route.cover}'}},
+            ],
+          },
+        },
+      },
+    });
+    await tester.runAsync(() async {
+      await AppDatabase.instance.insertOrUpdateRule(
+        HikerRule(
+          id: 'tool:biecuile-shell-template',
+          title: '影客',
+          url: 'deepapp://biecuile-shell-template',
+          type: 'deep_dsl',
+          sourceJson: rawJson,
+        ),
+      );
+
+      final resolved = await DslAppRepository.resolveAppById('biecuile-shell-template');
+      expect(resolved, isNotNull);
+      expect(resolved!.id, equals('biecuile-shell-template'));
+    });
+
+    final lightMatched = HikerRule(
+      id: 'tool:biecuile-shell-template',
+      title: '影客',
+      url: 'deepapp://biecuile-shell-template',
+      type: 'deep_dsl',
+    );
+    const favUrl = 'deepapp://biecuile-shell-template/detail?sourceId=tvbox_py_7fcb8555f4be&id=608807420&sourceType=tvbox_py&detailUrl=608807420';
+    late BuildContext hostCtx;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Builder(
+          builder: (ctx) {
+            hostCtx = ctx;
+            return const Scaffold(body: Text('收藏宿主'));
+          },
+        ),
+      ),
+    );
+
+    await tester.runAsync(() async {
+      unawaited(
+        DslHistoryFavoriteBridge.openFavoriteEntry(
+          hostCtx,
+          const {},
+          title: 'CCTV1综合',
+          ruleTitle: '影客',
+          detailUrl: favUrl,
+          matchedRule: lightMatched,
+        ),
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 150));
+    });
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.byType(DeepAppHostPage), findsOneWidget);
+    expect(find.text('CCTV1综合'), findsOneWidget);
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 80)));
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump();
+  });
+
+  test('7. 多规则超过 50 条历史记录时 loadHistoryForDsl 仍保留影客自身记录，且追更保留 sourceType/apiBase/detailUrl', () async {
+    final pkg = _buildMockYingkePkg();
+    await AppDatabase.instance.recordHistory(
+      ruleTitle: pkg.name,
+      seriesTitle: 'CCTV1综合',
+      episodeTitle: '直播',
+      detailUrl: 'deepapp://biecuile-shell-template/detail?sourceId=tvbox_py_1&id=608807420&sourceType=tvbox_py&detailUrl=608807420',
+      videoUrl: 'http://live.example/cctv1.m3u8',
+      mediaType: 'video',
+    );
+    await db.transaction((txn) async {
+      final baseTs = DateTime.now().millisecondsSinceEpoch + 1000;
+      for (var i = 0; i < 60; i++) {
+        await txn.insert('hk_history', {
+          'rule_title': '其他规则',
+          'series_title': '外来影片_$i',
+          'episode_title': '第1集',
+          'detail_url': 'https://other.example/vod/$i',
+          'video_url': 'https://other.example/v/$i.m3u8',
+          'progress': 0,
+          'duration': 0,
+          'update_time': baseTs + i,
+          'media_type': 'video',
+        });
+      }
+    });
+
+    final dslHistory = await DslHistoryFavoriteBridge.loadHistoryForDsl('biecuile-shell-template');
+    expect(dslHistory.any((e) => e['title'] == 'CCTV1综合'), isTrue);
+
+    final trackOn = await SeriesTrackerService.toggleTrack(
+      sourceId: 'tvbox_py_1',
+      sourceType: 'tvbox_py',
+      apiBase: '/py/miguzb.py',
+      detailUrl: '608807420',
+      itemId: '608807420',
+      title: 'CCTV1综合',
+    );
+    expect(trackOn['tracked'], isTrue);
+    final trackedCards = (await SeriesTrackerService.loadTracked()).map((e) => e.toCardMap()).toList();
+    expect(trackedCards.single['sourceType'], equals('tvbox_py'));
+    expect(trackedCards.single['apiBase'], equals('/py/miguzb.py'));
+    expect(trackedCards.single['detailUrl'], equals('608807420'));
+  });
+
+  testWidgets('8. DeepPageRenderer 支持裸 bind 路径与 \${state.*} 两种写法并正确渲染网格卡片', (tester) async {
+    final pkg = DeepAppPackage.fromJson({
+      'kind': 'DeepApp',
+      'schemaVersion': '1.0',
+      'engine': 'deep-dsl-v1',
+      'app': {'id': 'bind-test', 'name': '影客', 'version': 3, 'entryPage': 'home'},
+      'styleRecipe': {'preset': 'editorial', 'chrome': 'app-shell', 'surfaceMode': 'auto'},
+      'pipelines': const {},
+      'pages': {
+        'home': {
+          'title': '影客',
+          'targets': ['mobile'],
+          'state': const {},
+          'root': {'id': 'r', 'type': 'Page', 'children': []},
+        }
+      },
+    });
+    final rootNode = DeepNodeDefinition.fromJson({
+      'id': 'col',
+      'type': 'Column',
+      'children': [
+        {
+          'id': 'bare_grid',
+          'type': 'Grid',
+          'props': {'columns': {'desktop': 3, 'mobile': 2}, 'gap': 8},
+          'bind': 'state.favorites',
+          'itemTemplate': {'id': 'c1', 'type': 'MediaCard', 'props': {'showCornerRibbon': false}},
+        },
+        {
+          'id': 'braced_grid',
+          'type': 'Grid',
+          'props': {'columns': {'desktop': 3, 'mobile': 2}, 'gap': 8},
+          'bind': r'${state.history}',
+          'itemTemplate': {'id': 'c2', 'type': 'MediaCard', 'props': {'showCornerRibbon': false}},
+        },
+      ],
+    });
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: DeepPageRenderer(
+            pkg: pkg,
+            root: rootNode,
+            state: const {
+              'favorites': [{'id': '1', 'title': '裸路径收藏片'}],
+              'history': [{'id': '2', 'title': '插值路径历史片'}],
+            },
+            onTriggerActions: (_, {item, index, event}) {},
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(find.text('裸路径收藏片'), findsOneWidget);
+    expect(find.text('插值路径历史片'), findsOneWidget);
   });
 }

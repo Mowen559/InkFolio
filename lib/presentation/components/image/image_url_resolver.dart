@@ -32,6 +32,8 @@ class HikerImageUrl {
 
   static const String _defaultImageAccept =
       'image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8';
+  static const String _desktopImageUa =
+      'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36';
 
   static final RegExp _atHeaderStartRegex = RegExp(
     r'@(?:Headers|Referer|User-Agent|Cookie|Origin|Accept|Host|Authorization)\s*=',
@@ -65,8 +67,47 @@ class HikerImageUrl {
     'gtimg.cn': 'https://v.qq.com/',
     'pstatp.com': 'https://www.toutiao.com/',
     'toutiaoimg.com': 'https://www.toutiao.com/',
+    'byteimg.com': 'https://www.toutiao.com/',
+    'snssdk.com': 'https://www.toutiao.com/',
+    'douyinpic.com': 'https://www.douyin.com/',
+    'alicdn.com': 'https://www.taobao.com/',
+    '126.net': 'https://www.163.com/',
+    '163.com': 'https://www.163.com/',
+    'bgm.tv': 'https://bgm.tv/',
+    'lain.bgm.tv': 'https://bgm.tv/',
     'bdstatic.com': 'https://www.baidu.com/',
   };
+
+  /// 分离纯图片 URL 与海阔 `@Referer=` / `@Headers=` / `;{...}` 请求头后缀
+  static ({String url, String suffix}) splitHeaderSuffix(String rawUrl) {
+    final trimmed = rawUrl.trim();
+    if (trimmed.isEmpty) return const (url: '', suffix: '');
+    final directiveBraceMatch = RegExp(
+      r';(?:get|post|put|head)(?:;[^;{]*)?;\{',
+      caseSensitive: false,
+    ).firstMatch(trimmed);
+    if (directiveBraceMatch != null && trimmed.endsWith('}')) {
+      return (
+        url: trimmed.substring(0, directiveBraceMatch.start).trim(),
+        suffix: trimmed.substring(directiveBraceMatch.start).trim(),
+      );
+    }
+    final semiBraceIdx = trimmed.indexOf(';{');
+    if (semiBraceIdx != -1 && trimmed.endsWith('}')) {
+      return (
+        url: trimmed.substring(0, semiBraceIdx).trim(),
+        suffix: trimmed.substring(semiBraceIdx).trim(),
+      );
+    }
+    final match = _atHeaderStartRegex.firstMatch(trimmed);
+    if (match != null) {
+      return (
+        url: trimmed.substring(0, match.start).trim(),
+        suffix: trimmed.substring(match.start).trim(),
+      );
+    }
+    return (url: trimmed, suffix: '');
+  }
 
   static bool _hasHeaderKey(Map<String, String> headers, String key) =>
       headers.keys.any((k) => k.toLowerCase() == key.toLowerCase());
@@ -162,6 +203,17 @@ class HikerImageUrl {
     if (!explicitReferer && sameOriginReferer != null && primaryReferer != sameOriginReferer) {
       addCandidate({...primary, 'Referer': sameOriginReferer});
     }
+    if (!explicitReferer && !_hasHeaderKey(primary, 'origin') && primaryReferer.isNotEmpty) {
+      final refUri = Uri.tryParse(primaryReferer);
+      if (refUri != null && refUri.host.isNotEmpty) {
+        addCandidate({...primary, 'Origin': '${refUri.scheme}://${refUri.host}'});
+      }
+    }
+    if (!explicitReferer &&
+        (primaryReferer.isNotEmpty || (rawHeaders != null && _hasHeaderKey(rawHeaders, 'user-agent'))) &&
+        (primary['User-Agent'] ?? '') != _desktopImageUa) {
+      addCandidate({...primary, 'User-Agent': _desktopImageUa});
+    }
     if (!explicitReferer && primaryReferer.isNotEmpty) {
       final noRef = Map<String, String>.from(primary);
       _removeHeaderKey(noRef, 'referer');
@@ -171,10 +223,12 @@ class HikerImageUrl {
     return candidates;
   }
 
-  /// 多媒体海报与封面超清原图提纯引擎 (Ultra HD Clarity Promoter)
+  /// 多媒体海报与封面超清原图提纯引擎 (Ultra HD Clarity Promoter，严格保留 @Referer/@Headers 后缀)
   static String promoteToUltraHd(String rawUrl) {
     if (rawUrl.isEmpty) return '';
-    var url = rawUrl.trim();
+    final split = splitHeaderSuffix(rawUrl);
+    var url = split.url;
+    if (url.isEmpty) return '';
 
     // 1. 豆瓣电影海报：s_ratio/m_ratio 提升为 l_ratio 超清原画
     if (url.contains('doubanio.com') || url.contains('douban.com')) {
@@ -244,11 +298,11 @@ class HikerImageUrl {
       }
     }
 
-    return url;
+    return split.suffix.isEmpty ? url : '$url${split.suffix}';
   }
 
-  /// 解析图片防盗链协议 (支持 @Referer= / @Headers={...} / ;{Referer@...} / url;get;...;{...})
-  static HikerImageUrl parse(String? rawUrl) {
+  /// 解析图片防盗链协议 (支持 @Referer= / @Headers={...} / ;{Referer@...} / url;get;...;{...} 及外部 fallbackReferer)
+  static HikerImageUrl parse(String? rawUrl, {String? fallbackReferer}) {
     if (rawUrl == null || rawUrl.trim().isEmpty) {
       return const HikerImageUrl(url: '');
     }
@@ -302,7 +356,12 @@ class HikerImageUrl {
       final knownRef = _matchKnownReferer(cleanUrl);
       if (knownRef != null) {
         headers['Referer'] = knownRef;
+      } else if (fallbackReferer != null && fallbackReferer.trim().isNotEmpty) {
+        headers['Referer'] = fallbackReferer.trim();
       }
+    }
+    if (cleanUrl.contains(' ')) {
+      cleanUrl = cleanUrl.replaceAll(' ', '%20');
     }
     if (!_hasHeaderKey(headers, 'user-agent') && cleanUrl.startsWith('http')) {
       headers['User-Agent'] = AppHttpClient.defaultUa;

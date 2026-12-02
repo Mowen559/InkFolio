@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import '../network/hiker_virtual_protocol_resolver.dart';
 import '../network/http_client.dart';
 import '../network/http_redirect_executor.dart';
 import '../network/hybrid_cookie_bridge.dart';
@@ -82,6 +83,14 @@ class HikerHttpExecutor {
     );
     final cleanUrl = cleaned.cleanUrl;
     final wantMeta = withHeaders || withStatusCode || onlyHeaders;
+    final virtualRes = await HikerVirtualProtocolResolver.resolveForFetch(
+      cleanUrl,
+      ruleTitle: ruleTitle,
+      withHeaders: withHeaders,
+      withStatusCode: withStatusCode,
+      onlyHeaders: onlyHeaders,
+    );
+    if (virtualRes != null) return virtualRes;
     if (cleanUrl.isEmpty || (!cleanUrl.startsWith('http://') && !cleanUrl.startsWith('https://'))) {
       return wantMeta ? _errorMeta(cleanUrl) : '';
     }
@@ -292,13 +301,13 @@ class HikerHttpExecutor {
         if (contentType.isEmpty && body is Map) {
           reqHeaders[HttpHeaders.contentTypeHeader] = 'application/x-www-form-urlencoded; charset=utf-8';
         }
-        bodyBytes = utf8.encode(encodedBody);
+        bodyBytes = encodedBody is List<int> ? encodedBody : utf8.encode(encodedBody.toString());
       }
 
       final sendResult = await HttpRedirectExecutor.send(
         client: useDirect ? _directClient : _client,
         uri: uri, method: method, headers: reqHeaders, bodyBytes: bodyBytes,
-        timeout: timeout, followRedirects: redirect,
+        timeout: timeout, followRedirects: redirect, preserveHeaderCase: true,
       );
       final resp = sendResult.response;
       final respHeaders = <String, String>{};
@@ -460,7 +469,8 @@ class HikerHttpExecutor {
     }
   }
 
-  String _encodeBody(dynamic body, String contentType) {
+  dynamic _encodeBody(dynamic body, String contentType) {
+    if (body is List<int>) return body;
     if (body is String) return body;
     if (body is Map) {
       if (contentType.contains('application/json')) return jsonEncode(body);

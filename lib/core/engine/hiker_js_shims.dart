@@ -1,5 +1,6 @@
 import 'shims/cookie_fetch_shim.dart';
 import 'shims/dom_and_media_shim.dart';
+import 'shims/host_bridge_shim.dart';
 import 'shims/java_chaquopy_shim.dart';
 import 'shims/lifecycle_and_proxy_shim.dart';
 import 'shims/network_helpers_shim.dart';
@@ -22,6 +23,7 @@ class HikerJsShims {
       ..writeln(HikerDomAndMediaShim.build())
       ..writeln(HikerLifecycleAndProxyShim.build())
       ..writeln(HikerPythonHikerShim.build())
+      ..writeln(HikerHostBridgeShim.build())
       ..writeln(HikerJavaChaquopyShim.build())
       ..writeln(
         "})(typeof globalThis !== 'undefined' ? globalThis : (typeof window !== 'undefined' ? window : this));",

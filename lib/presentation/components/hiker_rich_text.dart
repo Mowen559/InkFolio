@@ -1,5 +1,6 @@
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'hiker_rich_html_tokenizer.dart';
 
 /// 海阔视界富文本与高亮标记渲染组件 (HikerRichText)
 ///
@@ -29,16 +30,10 @@ class HikerRichText extends StatelessWidget {
   static final RegExp _emptyQuotesReg = RegExp(r'''(?:[\u2018\u2019'`][\s\u00A0\u3000]*[\u2018\u2019'`]|[\u201C\u201D"][\s\u00A0\u3000]*[\u201C\u201D"]|[“”‘’"']{2,})''');
   static final RegExp _leadingEdgeQuotesReg = RegExp(r'''^[“”‘’"'\s\u3000\uFEFF\u200B\\]+''');
   static final RegExp _trailingEdgeQuotesReg = RegExp(r'''[“”‘’"'\s\u3000\uFEFF\u200B\\]+$''');
-  static final RegExp _hasHtmlTagReg = RegExp(r'<[a-zA-Z0-9]+[^>]*>');
-  static final RegExp _tagSplitReg = RegExp(r'''(<(?:[^>"']|"[^"]*"|'[^']*')+>)''');
   static final RegExp _htmlNumericEntityReg = RegExp(r'&#(\d+);');
-  static final RegExp _brTagReg = RegExp(r'<br\s*/?>', caseSensitive: false);
-  static final RegExp _anyHtmlTagReg = RegExp(r'<[^>]*>');
   static final RegExp _multiSpaceReg = RegExp(r'[ \t]{2,}');
   static final RegExp _smartQuoteHighlightReg = RegExp(r'[“\u201c][^”\u201d]+[”\u201d]');
   static final RegExp _fontColorAttrReg = RegExp(r'<font[^>]*color=[\"\x27]?([^\"\\x27>]+)[\"\x27]?', caseSensitive: false);
-  static final RegExp _spanTagRegex = RegExp(r'''<(/)?([a-zA-Z0-9]+)((?:[^>"']|"[^"]*"|'[^']*')*)>''', caseSensitive: false);
-  static final RegExp _hrefAttrReg = RegExp(r'''href\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))''', caseSensitive: false);
   static final RegExp _colorAttrReg = RegExp(r'color\s*=\s*["\x27]?([^"\x27\s>]+)["\x27]?', caseSensitive: false);
   static final RegExp _styleColorAttrReg = RegExp(r'color\s*:\s*([^;"\x27\s>]+)', caseSensitive: false);
   static final RegExp _bgAttrReg = RegExp(r'background(?:-color)?\s*=\s*["\x27]?([^"\x27\s>]+)["\x27]?', caseSensitive: false);
@@ -53,26 +48,25 @@ class HikerRichText extends StatelessWidget {
   /// 剥离文本与 HTML 内部文本片段中残存的无语义引号（含““””、””、""""、''），完美保护 HTML 标签结构
   static String stripQuotes(String s) {
     if (s.isEmpty) return s;
-    var value = s.trim();
-
-    if (_hasHtmlTagReg.hasMatch(value)) {
-      final matches = _tagSplitReg.allMatches(value);
-      final List<String> resultTokens = [];
-      int cursor = 0;
-      for (final m in matches) {
-        if (m.start > cursor) {
-          resultTokens.add(cleanEmptyQuotesPart(value.substring(cursor, m.start).replaceAll('&nbsp;', ' ')));
-        }
-        resultTokens.add(m.group(0)!);
-        cursor = m.end;
-      }
-      if (cursor < value.length) {
-        resultTokens.add(cleanEmptyQuotesPart(value.substring(cursor).replaceAll('&nbsp;', ' ')));
-      }
-      return resultTokens.join('').trim();
+    final value = s.trim();
+    if (!value.contains('<') || !value.contains('>')) {
+      return cleanEmptyQuotesPart(value).trim();
     }
 
-    return cleanEmptyQuotesPart(value).trim();
+    final tokens = HikerRichHtmlTokenizer.tokenize(value);
+    if (tokens.length == 1 && !tokens.first.isTag) {
+      return cleanEmptyQuotesPart(value).trim();
+    }
+
+    final buf = StringBuffer();
+    for (final token in tokens) {
+      if (token.isTag) {
+        buf.write(token.raw);
+      } else {
+        buf.write(cleanEmptyQuotesPart(token.raw.replaceAll('&nbsp;', ' ')));
+      }
+    }
+    return buf.toString().trim();
   }
 
   /// 迭代解码 HTML 字符实体（兼容源站双重转义 `&amp;nbsp;` -> `&nbsp;` -> 空格）
@@ -106,11 +100,18 @@ class HikerRichText extends StatelessWidget {
 
   /// 提取纯净文本 (剥离所有引号与 HTML 标签并还原字符实体)
   static String getPlainText(String rawText) {
-    var clean = stripQuotes(rawText)
-        .replaceAll(_brTagReg, '\n')
-        .replaceAll(_anyHtmlTagReg, '');
-    clean = decodeHtmlEntities(clean);
-    return clean.replaceAll(_multiSpaceReg, ' ').trim();
+    final cleaned = stripQuotes(rawText);
+    final tokens = HikerRichHtmlTokenizer.tokenize(cleaned);
+    final buf = StringBuffer();
+    for (final token in tokens) {
+      if (token.isTag) {
+        if (token.tagName == 'br') buf.write('\n');
+      } else {
+        buf.write(token.raw);
+      }
+    }
+    final decoded = decodeHtmlEntities(buf.toString());
+    return decoded.replaceAll(_multiSpaceReg, ' ').trim();
   }
 
   /// 判定是否包含海阔高亮/选中标记
@@ -182,9 +183,6 @@ class HikerRichText extends StatelessWidget {
     }
 
     final List<InlineSpan> spans = [];
-    final tagRegex = _spanTagRegex;
-    int lastIndex = 0;
-
     bool isBold = false;
     bool isItalic = false;
     bool isSmall = false;
@@ -217,16 +215,10 @@ class HikerRichText extends StatelessWidget {
 
         if (currentHref != null && onLinkTap != null) {
           final href = currentHref;
-          badge = GestureDetector(
-            onTap: () => onLinkTap(href),
-            child: badge,
-          );
+          badge = GestureDetector(onTap: () => onLinkTap(href), child: badge);
         }
 
-        return WidgetSpan(
-          alignment: PlaceholderAlignment.middle,
-          child: badge,
-        );
+        return WidgetSpan(alignment: PlaceholderAlignment.middle, child: badge);
       }
 
       if (currentHref != null && onLinkTap != null) {
@@ -234,57 +226,54 @@ class HikerRichText extends StatelessWidget {
         return TextSpan(
           text: textSeg,
           style: s,
-          recognizer: TapGestureRecognizer()
-            ..onTap = () {
-              onLinkTap(href);
-            },
+          recognizer: TapGestureRecognizer()..onTap = () => onLinkTap(href),
         );
       }
 
       return TextSpan(text: textSeg, style: s);
     }
 
-    for (final match in tagRegex.allMatches(clean)) {
-      if (match.start > lastIndex) {
-        var textSegment = clean.substring(lastIndex, match.start);
-        textSegment = cleanEmptyQuotesPart(textSegment)
+    for (final token in HikerRichHtmlTokenizer.tokenize(clean)) {
+      if (!token.isTag) {
+        final textSegment = cleanEmptyQuotesPart(token.raw)
             .replaceAll('&nbsp;', ' ')
             .replaceAll('&amp;', '&')
             .replaceAll('&lt;', '<')
             .replaceAll('&gt;', '>');
-        if (textSegment.isNotEmpty) {
-          var s = baseStyle;
-          if (isBold) s = s.copyWith(fontWeight: FontWeight.bold);
-          if (isItalic) s = s.copyWith(fontStyle: FontStyle.italic);
-          if (isSmall) s = s.copyWith(fontSize: (s.fontSize ?? 14) * 0.85);
-          if (isBig) s = s.copyWith(fontSize: (s.fontSize ?? 14) * 1.2, fontWeight: FontWeight.bold);
-          if (isUnderline || currentHref != null) {
-            s = s.copyWith(
-              decoration: TextDecoration.underline,
-              decorationColor: currentHref != null ? (linkColor ?? Colors.blue) : null,
-            );
-          }
-          if (isStrike) s = s.copyWith(decoration: TextDecoration.lineThrough);
+        if (textSegment.isEmpty) continue;
 
-          if (currentHref != null) {
-            s = s.copyWith(
-              color: linkColor ?? Colors.blue,
-              fontWeight: FontWeight.w600,
-            );
-          } else if (activeColor != null) {
-            final effectiveColor = activeBackgroundColor != null
-                ? activeColor
-                : _adaptColorForBrightness(activeColor, brightness, baseStyle.color);
-            s = s.copyWith(color: effectiveColor);
-          }
-
-          spans.add(buildSpan(textSegment, s));
+        var s = baseStyle;
+        if (isBold) s = s.copyWith(fontWeight: FontWeight.bold);
+        if (isItalic) s = s.copyWith(fontStyle: FontStyle.italic);
+        if (isSmall) s = s.copyWith(fontSize: (s.fontSize ?? 14) * 0.85);
+        if (isBig) s = s.copyWith(fontSize: (s.fontSize ?? 14) * 1.2, fontWeight: FontWeight.bold);
+        if (isUnderline || currentHref != null) {
+          s = s.copyWith(
+            decoration: TextDecoration.underline,
+            decorationColor: currentHref != null ? (linkColor ?? Colors.blue) : null,
+          );
         }
+        if (isStrike) s = s.copyWith(decoration: TextDecoration.lineThrough);
+
+        if (currentHref != null) {
+          s = s.copyWith(
+            color: linkColor ?? Colors.blue,
+            fontWeight: (isBold || isBig) ? FontWeight.bold : FontWeight.w600,
+          );
+        } else if (activeColor != null) {
+          final effectiveColor = activeBackgroundColor != null
+              ? activeColor
+              : _adaptColorForBrightness(activeColor, brightness, baseStyle.color);
+          s = s.copyWith(color: effectiveColor);
+        }
+
+        spans.add(buildSpan(textSegment, s));
+        continue;
       }
 
-      final isClosing = match.group(1) == '/';
-      final tagName = match.group(2)?.toLowerCase() ?? '';
-      final rawAttrs = match.group(3) ?? '';
+      final isClosing = token.isClosing;
+      final tagName = token.tagName;
+      final rawAttrs = token.rawAttrs;
 
       if (tagName == 'br') {
         spans.add(const TextSpan(text: '\n'));
@@ -301,21 +290,7 @@ class HikerRichText extends StatelessWidget {
       } else if (tagName == 'strike' || tagName == 's') {
         isStrike = !isClosing;
       } else if (tagName == 'a') {
-        if (isClosing) {
-          currentHref = null;
-        } else {
-          final hrefMatch = _hrefAttrReg.firstMatch(rawAttrs);
-          if (hrefMatch != null) {
-            final rawHref = hrefMatch.group(1) ?? hrefMatch.group(2) ?? hrefMatch.group(3) ?? '';
-            currentHref = rawHref
-                .replaceAll('&amp;', '&')
-                .replaceAll('&quot;', '"')
-                .replaceAll('&#39;', "'")
-                .replaceAll('&apos;', "'")
-                .replaceAll('&lt;', '<')
-                .replaceAll('&gt;', '>');
-          }
-        }
+        currentHref = isClosing ? null : HikerRichHtmlTokenizer.extractHref(rawAttrs);
       } else if (tagName == 'font' || tagName == 'span') {
         if (isClosing) {
           activeColor = null;
@@ -337,45 +312,6 @@ class HikerRichText extends StatelessWidget {
             if (styleBgMatch != null) activeBackgroundColor = parseColor(styleBgMatch.group(1));
           }
         }
-      }
-
-      lastIndex = match.end;
-    }
-
-    if (lastIndex < clean.length) {
-      var tail = clean.substring(lastIndex);
-      tail = cleanEmptyQuotesPart(tail)
-          .replaceAll('&nbsp;', ' ')
-          .replaceAll('&amp;', '&')
-          .replaceAll('&lt;', '<')
-          .replaceAll('&gt;', '>');
-      if (tail.isNotEmpty) {
-        var s = baseStyle;
-        if (isBold) s = s.copyWith(fontWeight: FontWeight.bold);
-        if (isItalic) s = s.copyWith(fontStyle: FontStyle.italic);
-        if (isSmall) s = s.copyWith(fontSize: (s.fontSize ?? 14) * 0.85);
-        if (isBig) s = s.copyWith(fontSize: (s.fontSize ?? 14) * 1.2, fontWeight: FontWeight.bold);
-        if (isUnderline || currentHref != null) {
-          s = s.copyWith(
-            decoration: TextDecoration.underline,
-            decorationColor: currentHref != null ? (linkColor ?? Colors.blue) : null,
-          );
-        }
-        if (isStrike) s = s.copyWith(decoration: TextDecoration.lineThrough);
-
-        if (currentHref != null) {
-          s = s.copyWith(
-            color: linkColor ?? Colors.blue,
-            fontWeight: FontWeight.w600,
-          );
-        } else if (activeColor != null) {
-          final effectiveColor = activeBackgroundColor != null
-              ? activeColor
-              : _adaptColorForBrightness(activeColor, brightness, baseStyle.color);
-          s = s.copyWith(color: effectiveColor);
-        }
-
-        spans.add(buildSpan(tail, s));
       }
     }
 

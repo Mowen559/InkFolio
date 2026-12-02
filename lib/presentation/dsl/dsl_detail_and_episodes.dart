@@ -27,14 +27,21 @@ class DslDetailHeroHeader extends StatelessWidget {
     final isWide = MediaQuery.sizeOf(context).width >= 760;
     final topPad = fullBleed ? MediaQuery.of(context).viewPadding.top + 56.0 : 24.0;
     final cover = HikerImageUrl.promoteToUltraHd((props['cover'] ?? '').toString());
+    final backdrop = HikerImageUrl.promoteToUltraHd((props['backdrop'] ?? '').toString());
+    final bgImage = backdrop.isNotEmpty ? backdrop : cover;
+    final referer = '${props['referer'] ?? ''}'.trim();
     final title = HikerRichText.getPlainText((props['title'] ?? '影片详情').toString());
     final desc = HikerRichText.getPlainText((props['description'] ?? '').toString());
     final year = (props['year'] ?? '').toString();
     final region = (props['region'] ?? '').toString();
+    final genres = (props['genres'] ?? '').toString().trim();
+    final tmdbMatched = props['tmdbMatched'] == true;
     final ratingNum = double.tryParse('${props['rating'] ?? 0}') ?? 0;
     final tags = [
+      if (tmdbMatched) 'TMDB',
       if (year.isNotEmpty) year,
       if (region.isNotEmpty) region,
+      if (genres.isNotEmpty) genres,
       if (ratingNum > 0) '★ ${ratingNum.toStringAsFixed(1)}',
     ];
 
@@ -47,13 +54,13 @@ class DslDetailHeroHeader extends StatelessWidget {
       ),
       child: Stack(
         children: [
-          if (cover.isNotEmpty)
+          if (bgImage.isNotEmpty)
             Positioned.fill(
               child: ImageFiltered(
-                imageFilter: ImageFilter.blur(sigmaX: 32, sigmaY: 32),
+                imageFilter: ImageFilter.blur(sigmaX: backdrop.isNotEmpty ? 14 : 32, sigmaY: backdrop.isNotEmpty ? 14 : 32),
                 child: Transform.scale(
-                  scale: 1.22,
-                  child: Opacity(opacity: 0.48, child: HikerImage(imageUrl: cover, fit: BoxFit.cover)),
+                  scale: 1.15,
+                  child: Opacity(opacity: backdrop.isNotEmpty ? 0.62 : 0.48, child: HikerImage(imageUrl: bgImage, fit: BoxFit.cover, fallbackReferer: referer.isNotEmpty ? referer : null)),
                 ),
               ),
             ),
@@ -101,7 +108,7 @@ class DslDetailHeroHeader extends StatelessWidget {
                           boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.5), blurRadius: 22, offset: const Offset(0, 10))],
                         ),
                         clipBehavior: Clip.antiAlias,
-                        child: AspectRatio(aspectRatio: 3 / 4, child: HikerImage(imageUrl: cover, fit: BoxFit.cover)),
+                        child: AspectRatio(aspectRatio: 3 / 4, child: HikerImage(imageUrl: cover, fit: BoxFit.cover, fallbackReferer: referer.isNotEmpty ? referer : null)),
                       ),
                       SizedBox(width: isWide ? 28 : 18),
                     ],
@@ -179,10 +186,11 @@ class DslDetailHeroHeader extends StatelessWidget {
   }
 }
 
-/// 精致石板质感选集矩阵卡片（原生聚合模式下自动隐藏源名称标签，支持 TV 首集自动获焦与正/倒序切换）
+/// 精致石板质感选集矩阵卡片（原生收敛模式下自动合并同类线路并支持一键切回全部原线、TV 首集自动获焦与正/倒序切换）
 class DslEpisodeMatrixCard extends StatefulWidget {
   final DeepNodeDefinition node;
   final List<Map<String, dynamic>> playlists;
+  final List<Map<String, dynamic>> rawPlaylists;
   final bool hideSourceTabs;
   final DslActionCallback onTrigger;
 
@@ -190,6 +198,7 @@ class DslEpisodeMatrixCard extends StatefulWidget {
     super.key,
     required this.node,
     required this.playlists,
+    this.rawPlaylists = const [],
     this.hideSourceTabs = false,
     required this.onTrigger,
   });
@@ -201,14 +210,17 @@ class DslEpisodeMatrixCard extends StatefulWidget {
 class _DslEpisodeMatrixCardState extends State<DslEpisodeMatrixCard> {
   int _lineIdx = 0;
   bool _reversed = false;
+  bool _showRawLines = false;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
     final isTv = DeviceProfile.isTv(context);
+    final hasRawLines = widget.rawPlaylists.length > 1;
+    final activePlaylists = (_showRawLines && hasRawLines) ? widget.rawPlaylists : widget.playlists;
 
-    if (widget.playlists.isEmpty) {
+    if (activePlaylists.isEmpty) {
       return Container(
         padding: const EdgeInsets.all(22),
         decoration: BoxDecoration(
@@ -226,15 +238,15 @@ class _DslEpisodeMatrixCardState extends State<DslEpisodeMatrixCard> {
       );
     }
 
-    final safeIdx = _lineIdx.clamp(0, widget.playlists.length - 1);
-    final activeLine = widget.playlists[safeIdx];
+    final safeIdx = _lineIdx.clamp(0, activePlaylists.length - 1);
+    final activeLine = activePlaylists[safeIdx];
     final rawEps = (activeLine['episodes'] is List)
         ? (activeLine['episodes'] as List).whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList()
         : const <Map<String, dynamic>>[];
     final episodes = _reversed ? rawEps.reversed.toList() : rawEps;
     final width = MediaQuery.sizeOf(context).width;
     final crossCount = width >= 1100 ? 8 : (width >= 760 ? 6 : 3);
-    final showLineTabs = widget.playlists.length > 1 && !widget.hideSourceTabs && activeLine['unified'] != true;
+    final showLineTabs = activePlaylists.length > 1 && !widget.hideSourceTabs && activeLine['unified'] != true;
 
     return Container(
       padding: const EdgeInsets.all(20),
@@ -247,7 +259,7 @@ class _DslEpisodeMatrixCardState extends State<DslEpisodeMatrixCard> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          if (showLineTabs || rawEps.length > 1) ...[
+          if (showLineTabs || hasRawLines || rawEps.length > 1) ...[
             Row(
               children: [
                 if (showLineTabs)
@@ -256,7 +268,7 @@ class _DslEpisodeMatrixCardState extends State<DslEpisodeMatrixCard> {
                       scrollDirection: Axis.horizontal,
                       child: Row(
                         children: [
-                          for (var i = 0; i < widget.playlists.length; i++)
+                          for (var i = 0; i < activePlaylists.length; i++)
                             Padding(
                               padding: const EdgeInsets.only(right: 8),
                               child: TvFocusable(
@@ -274,7 +286,7 @@ class _DslEpisodeMatrixCardState extends State<DslEpisodeMatrixCard> {
                                     borderRadius: BorderRadius.circular(20),
                                   ),
                                   child: Text(
-                                    (widget.playlists[i]['sourceName'] ?? '线路 ${i + 1}').toString(),
+                                    (activePlaylists[i]['sourceName'] ?? activePlaylists[i]['name'] ?? '线路 ${i + 1}').toString(),
                                     style: TextStyle(
                                       fontSize: 12,
                                       fontWeight: FontWeight.w700,
@@ -290,8 +302,33 @@ class _DslEpisodeMatrixCardState extends State<DslEpisodeMatrixCard> {
                   )
                 else
                   Expanded(
-                    child: Text('选集 · 共 ${rawEps.length} 集', style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700, color: theme.colorScheme.onSurface)),
+                    child: Text(
+                      hasRawLines ? '选集 · 已收敛 ${widget.rawPlaylists.length} 路共 ${rawEps.length} 集' : '选集 · 共 ${rawEps.length} 集',
+                      style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700, color: theme.colorScheme.onSurface),
+                    ),
                   ),
+                if (hasRawLines) ...[
+                  TvFocusable(
+                    scaleMultiplier: 1.04,
+                    borderRadius: BorderRadius.circular(20),
+                    onTap: () => setState(() {
+                      _showRawLines = !_showRawLines;
+                      _lineIdx = 0;
+                    }),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6.5),
+                      decoration: BoxDecoration(
+                        color: isDark ? const Color(0xFF1E293B) : const Color(0xFFF1F5F9),
+                        borderRadius: BorderRadius.circular(20),
+                      ),
+                      child: Text(
+                        _showRawLines ? '收敛线路' : '查看 ${widget.rawPlaylists.length} 线',
+                        style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: theme.colorScheme.primary),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                ],
                 if (rawEps.length > 1)
                   TvFocusable(
                     scaleMultiplier: 1.04,

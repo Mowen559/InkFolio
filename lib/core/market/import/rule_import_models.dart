@@ -7,12 +7,14 @@ class RuleImportResult {
   final List<HikerRule> rules;
   final String message;
   final List<String> warnings;
+  final String? targetPageUrl;
 
   RuleImportResult({
     required this.success,
     this.rules = const [],
     required this.message,
     this.warnings = const [],
+    this.targetPageUrl,
   });
 }
 

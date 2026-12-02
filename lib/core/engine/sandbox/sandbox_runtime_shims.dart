@@ -73,21 +73,7 @@ class SandboxRuntimeShims {
           VERSION_CODES: { O: 26, P: 28, Q: 29, R: 30, S: 31, T: 33, U: 34 }
         };
       }
-      global.JavaAdapter = global.JavaAdapter || function() {
-        var obj = {};
-        for (var i = 1; i < arguments.length; i++) {
-          if (arguments[i] && typeof arguments[i] === 'object') Object.assign(obj, arguments[i]);
-        }
-        return obj;
-      };
-      global.importClass = global.importClass || function() {};
-      global.importPackage = global.importPackage || function() {};
-      global.JavaImporter = global.JavaImporter || function() { return {}; };
-      if (typeof window !== 'undefined') {
-        window.importClass = global.importClass;
-        window.importPackage = global.importPackage;
-        window.JavaImporter = global.JavaImporter;
-      }
+      // JavaAdapter / JavaImporter / importClass / importPackage 由 @deepcloud/hiker-shims 统一提供
 
       // 2. 标准 + URL-Safe Base64 编解码与 atob / btoa 挂载
       var _b64Chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/=';
@@ -121,6 +107,11 @@ class SandboxRuntimeShims {
           }
           return res;
         }
+        try {
+          if (typeof sendMessage === 'function') {
+            return String(sendMessage('__native_base64Encode', JSON.stringify({ v: String(str) })) || '');
+          }
+        } catch (_) {}
         var utf8Str = unescape(encodeURIComponent(String(str)));
         var output = '';
         var i = 0;
@@ -141,6 +132,11 @@ class SandboxRuntimeShims {
 
       function _b64Decode(str) {
         if (!str) return '';
+        try {
+          if (typeof sendMessage === 'function') {
+            return String(sendMessage('__native_base64Decode', JSON.stringify({ v: String(str) })) || '');
+          }
+        } catch (_) {}
         var normalized = String(str).replace(/-/g, '+').replace(/_/g, '/').replace(/[^A-Za-z0-9+/=]/g, '');
         while (normalized.length % 4 !== 0) normalized += '=';
         var output = '';
@@ -253,7 +249,9 @@ class SandboxRuntimeShims {
       }
 
       global.parsePaste = function(url) {
-        url = String(url || '').trim();
+        var rawInput = String(url || '');
+        url = rawInput.split('小程序：')[0].split('插件：')[0].split(/[\\r\\n]+/)[0].trim();
+        if (!url) return '';
         try {
           if (url.indexOf('云5') !== -1 || url.indexOf('cmd.im') !== -1) {
             var seg5 = url.split('/').filter(function(s) { return s.length > 0; });
@@ -276,17 +274,21 @@ class SandboxRuntimeShims {
             var codeParam = seg6[seg6.length - 1] || '';
             if (codeParam.indexOf('@') === -1 && seg6.length >= 2) {
               var maybePwd = seg6[seg6.length - 2];
-              if (maybePwd && maybePwd !== 'xxxxxx' && maybePwd.indexOf('云6') === -1 && maybePwd.indexOf('pasteme') === -1) {
+              if (maybePwd && maybePwd !== 'xxxxxx' && maybePwd !== 'getContent' &&
+                  maybePwd.indexOf('云6') === -1 && maybePwd.indexOf('pasteme') === -1) {
                 codeParam = codeParam + '@' + maybePwd;
               }
             }
-            var resp = global.fetch('https://pasteme.tyrantg.com/api/getContent/' + codeParam);
+            var resp = global.fetch('https://pasteme.tyrantg.com/api/getContent/' + codeParam, {
+              headers: { 'Referer': 'https://pasteme.tyrantg.com/' }
+            });
             if (resp) {
               try {
                 var j = JSON.parse(resp);
                 if (j && j.data) return _decodeHtmlEntities(String(j.data).trim());
               } catch (_) {}
             }
+            try { sendMessage('__native_log', '[parsePaste] PasteMe 获取失败: ' + codeParam); } catch (_) {}
           }
           if (url.indexOf('云2') !== -1 || url.indexOf('textdb') !== -1 || url.indexOf('netcut') !== -1) {
             var seg2 = url.split('/').filter(function(s) { return s.length > 0; });

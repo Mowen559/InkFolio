@@ -47,6 +47,10 @@ class HikerGithubMirrorRouter {
     if (customPrefix != null) addCandidate('$customPrefix$raw');
     addCandidate('https://gh-proxy.com/$raw');
     addCandidate('https://ghproxy.net/$raw');
+    if (raw.contains('raw.githubusercontent.com/')) {
+      final subPath = raw.substring(raw.indexOf('raw.githubusercontent.com/') + 26);
+      addCandidate('https://raw.gitmirror.com/$subPath');
+    }
     addCandidate(raw);
     return ordered.isNotEmpty ? ordered : [raw];
   }

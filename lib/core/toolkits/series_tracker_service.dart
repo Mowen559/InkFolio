@@ -8,6 +8,9 @@ import 'dsl_toolkit_catalog_router.dart';
 class TrackedSeriesEntry {
   final String entryId;
   final String sourceId;
+  final String sourceType;
+  final String apiBase;
+  final String detailUrl;
   final String itemId;
   final String title;
   final String cover;
@@ -19,6 +22,9 @@ class TrackedSeriesEntry {
   const TrackedSeriesEntry({
     required this.entryId,
     required this.sourceId,
+    this.sourceType = '',
+    this.apiBase = '',
+    this.detailUrl = '',
     required this.itemId,
     required this.title,
     this.cover = '',
@@ -32,6 +38,9 @@ class TrackedSeriesEntry {
       '${sourceId.trim()}::${itemId.trim()}';
 
   TrackedSeriesEntry copyWith({
+    String? sourceType,
+    String? apiBase,
+    String? detailUrl,
     String? title,
     String? cover,
     String? badge,
@@ -42,6 +51,9 @@ class TrackedSeriesEntry {
     return TrackedSeriesEntry(
       entryId: entryId,
       sourceId: sourceId,
+      sourceType: sourceType ?? this.sourceType,
+      apiBase: apiBase ?? this.apiBase,
+      detailUrl: detailUrl ?? this.detailUrl,
       itemId: itemId,
       title: title ?? this.title,
       cover: cover ?? this.cover,
@@ -55,6 +67,9 @@ class TrackedSeriesEntry {
   Map<String, dynamic> toJson() => {
         'entryId': entryId,
         'sourceId': sourceId,
+        if (sourceType.isNotEmpty) 'sourceType': sourceType,
+        if (apiBase.isNotEmpty) 'apiBase': apiBase,
+        if (detailUrl.isNotEmpty) 'detailUrl': detailUrl,
         'itemId': itemId,
         'title': title,
         'cover': cover,
@@ -71,6 +86,9 @@ class TrackedSeriesEntry {
     return TrackedSeriesEntry(
       entryId: rawId.isNotEmpty ? rawId : buildId(sourceId, itemId),
       sourceId: sourceId,
+      sourceType: '${json['sourceType'] ?? ''}'.trim(),
+      apiBase: '${json['apiBase'] ?? ''}'.trim(),
+      detailUrl: '${json['detailUrl'] ?? ''}'.trim(),
       itemId: itemId,
       title: '${json['title'] ?? ''}'.trim(),
       cover: '${json['cover'] ?? ''}'.trim(),
@@ -86,18 +104,20 @@ class TrackedSeriesEntry {
     final badgeText = hasUpdate
         ? '更新${episodeCount > 0 ? "·$episodeCount集" : ""}'
         : (badge.isNotEmpty ? badge : '追更中');
+    final effectiveDetailUrl = detailUrl.isNotEmpty ? detailUrl : itemId;
     return {
       'id': itemId,
       'entryId': entryId,
       'sourceId': sourceId,
+      if (sourceType.isNotEmpty) 'sourceType': sourceType,
       'title': title,
       'cover': cover,
       'banner': cover,
       'badge': badgeText,
       'subtitle': episodeCount > 0 ? '已跟进 $episodeCount 集' : '等待剧集同步',
-      'url': itemId,
-      'detailUrl': itemId,
-      'apiBase': '',
+      'url': effectiveDetailUrl,
+      'detailUrl': effectiveDetailUrl,
+      'apiBase': apiBase,
       'episodeCount': episodeCount,
       'hasUpdate': hasUpdate,
       'tracking': true,
@@ -140,6 +160,9 @@ class SeriesTrackerService {
     required String sourceId,
     required String itemId,
     required String title,
+    String sourceType = '',
+    String apiBase = '',
+    String detailUrl = '',
     String cover = '',
     String badge = '',
     int episodeCount = 0,
@@ -160,6 +183,9 @@ class SeriesTrackerService {
     final added = TrackedSeriesEntry(
       entryId: targetId,
       sourceId: sourceId.trim(),
+      sourceType: sourceType.trim(),
+      apiBase: apiBase.trim(),
+      detailUrl: detailUrl.trim(),
       itemId: cleanItemId,
       title: cleanTitle,
       cover: cover.trim(),
@@ -177,6 +203,10 @@ class SeriesTrackerService {
     final current = List<TrackedSeriesEntry>.from(await loadTracked());
     current.removeWhere((e) => e.entryId == entryId || e.itemId == entryId);
     await _saveAll(current);
+  }
+
+  static Future<void> clearAll() async {
+    await _saveAll(const []);
   }
 
   /// 向关联影视源检查追更剧集数量增量并更新提醒状态

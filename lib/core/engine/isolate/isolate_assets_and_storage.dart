@@ -147,6 +147,37 @@ class IsolateAssetsAndStorage {
     return (crypto: files[0], shims: files[1], template: files[2]);
   }
 
+  /// 读取并合并作用域变量快照，同步剔除历史大体积 __fetchCache_* 变量避免 init 序列化膨胀
+  static Future<Map<String, String>> loadAndPurgeScopedVariables(String ruleTitle) async {
+    Map<String, String> variables = {};
+    try {
+      variables = await AppDatabase.instance.getScopedVars(ruleTitle);
+    } catch (error) {
+      debugPrint('[HikerIsolateRunner] 作用域变量预读失败：$error');
+    }
+    final merged = <String, String>{
+      ...variables,
+      ...HikerStorageBridge.scopedSnapshot(ruleTitle),
+    };
+    final legacyKeys = <String>[];
+    merged.removeWhere((k, v) {
+      final isLegacyBig =
+          (k.startsWith('__fetchCache_') || k.contains('@__fetchCache_')) &&
+          v.length > 2048;
+      if (isLegacyBig) legacyKeys.add(k);
+      return isLegacyBig;
+    });
+    for (final lk in legacyKeys) {
+      AppDatabase.instance.clearVar(lk).ignore();
+    }
+    for (final e in merged.entries) {
+      if (e.key.startsWith('__public__@') || e.key.startsWith('__public__:')) {
+        publicItemMemory[e.key] = e.value;
+      }
+    }
+    return merged;
+  }
+
   static Future<void> removeRepliesDirectory(Directory directory) async {
     try {
       await for (final file in directory.list(followLinks: false)) {

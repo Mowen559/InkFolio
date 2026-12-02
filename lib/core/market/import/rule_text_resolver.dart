@@ -407,11 +407,7 @@ class RuleTextResolver {
             HikerRule.fromJson(decoded['rule'] as Map<String, dynamic>)
           ];
         }
-        if (decoded.containsKey('title') ||
-            decoded.containsKey('rule_name') ||
-            decoded.containsKey('name') ||
-            decoded.containsKey('find_rule') ||
-            decoded.containsKey('url')) {
+        if (RuleCommandSplitter.isHomeRuleJsonMap(decoded)) {
           return [HikerRule.fromJson(decoded)];
         }
       }

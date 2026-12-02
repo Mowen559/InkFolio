@@ -1,12 +1,15 @@
 import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import '../../domain/models/rule.dart';
+import '../../domain/models/rule_item.dart';
 import '../database/app_database.dart';
 import '../engine/bridge/engine_filesystem_bridge.dart';
 import '../engine/hiker_isolate_runner.dart';
+import '../engine/hiker_ui_actions.dart';
 import '../engine/isolate/isolate_warm_pool.dart';
 import '../engine/js_engine.dart';
 import '../network/http_client.dart';
+import 'import/auto_import_result_dispatcher.dart';
 import 'rule_cloud_paste_resolver.dart';
 
 /// 子口令导入结果
@@ -14,11 +17,13 @@ class SubcommandImportOutcome {
   final bool success;
   final HikerRule? affectedMother;
   final String message;
+  final String? targetPageUrl;
 
   const SubcommandImportOutcome({
     required this.success,
     this.affectedMother,
     required this.message,
+    this.targetPageUrl,
   });
 }
 
@@ -183,7 +188,9 @@ class RuleSubcommandImporter {
         return const SubcommandImportOutcome(success: false, message: '未能识别 @import= 接口口令指令');
       }
 
-      final contentPart = importMatch.group(1)!.trim();
+      final contentPart = AutoImportResultDispatcher.extractEffectiveInput(
+        importMatch.group(1)!,
+      );
       final importCodeRaw = importMatch.group(2)!.trim();
       final importCode = HikerJsEngine.cleanJsCodePrefix(importCodeRaw);
 
@@ -217,35 +224,30 @@ class RuleSubcommandImporter {
         rule: motherRule,
         ruleFilesDirectory: ruleFilesDirectory,
       );
+      List<RuleItem> resultItems = const [];
+      List<HikerUiAction> uiActions = const [];
       try {
         await engine.initSandbox(
           currentUrl: 'hiker://page/$pagePath?rule=${Uri.encodeComponent(motherRule.title)}',
           input: contentPart,
           page: 1,
+          prefetchUrl: false,
         );
 
         final importPageRule = await engine.getSubPageRule(pagePath);
-        final safePass = jsonEncode(contentPart);
-        String execCode = '';
-
-        if (importCode.isNotEmpty) {
-          // 优先执行子口令自身携带的完整海阔标准 @import= JS，确保 input 变量精确传入
-          execCode = 'js:(function(input){ var MY_INPUT = input;\n$importCode\n})($safePass);';
-        } else if (importPageRule != null && importPageRule.isNotEmpty) {
-          execCode = '''js:(function(input){
-            var MY_INPUT = input;
-            var exported = (function(){ $importPageRule\n; return typeof \$.exports !== 'undefined' ? \$.exports : null; })();
-            if (typeof exported === 'function') return exported(input);
-            if (exported && typeof exported.import === 'function') return exported.import(input);
-            if (exported && typeof exported.add === 'function') return exported.add(input);
-          })($safePass);''';
-        }
+        final execCode = AutoImportResultDispatcher.buildExecutionCode(
+          importCode: importCode,
+          importPageRule: importPageRule,
+          inputText: contentPart,
+        );
 
         if (execCode.isNotEmpty) {
-          await engine.executeCode(execCode);
+          resultItems = await engine.executeCode(execCode);
+          uiActions = List<HikerUiAction>.from(engine.collectedUiActions);
         }
       } finally {
         engine.dispose();
+        await HikerIsolateRunner.drainStorageWrites();
       }
 
       // 真实落盘与数据写入守卫：校验是否真正生成了非空规则文件或数据库持久化
@@ -267,10 +269,25 @@ class RuleSubcommandImporter {
       EngineFileSystemBridge.invalidateDirCache();
       HikerIsolateWarmPool.instance.invalidateRule(motherRule.title);
 
+      final outcome = AutoImportResultDispatcher.inspectOutcome(
+        resultItems: resultItems,
+        uiActions: uiActions,
+      );
+      if (outcome.errorMessage != null) {
+        return SubcommandImportOutcome(
+          success: false,
+          affectedMother: motherRule,
+          message: outcome.errorMessage!,
+        );
+      }
+
       return SubcommandImportOutcome(
         success: true,
         affectedMother: motherRule,
-        message: '成功导入「$title」到主程序「${motherRule.title}」',
+        message: outcome.toastMessage?.isNotEmpty == true
+            ? outcome.toastMessage!
+            : '成功导入「$title」到主程序「${motherRule.title}」',
+        targetPageUrl: outcome.targetPageUrl,
       );
     } catch (e) {
       debugPrint('[RuleSubcommandImporter] 子接口扩展导入异常: $e');

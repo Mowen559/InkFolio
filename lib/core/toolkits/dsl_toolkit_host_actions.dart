@@ -9,8 +9,11 @@ import '../../presentation/toolkits/netdisk_account_login_sheet.dart';
 import '../../presentation/toolkits/tmdb_match_and_settings_sheet.dart';
 import '../../presentation/toolkits/widget_repo_hub_page.dart';
 import '../dsl/dsl_host_bridge.dart';
+import '../network/http_client.dart';
+import 'dsl_detail_enrichment_service.dart';
 import 'dsl_resource_source_store.dart';
 import 'local_resource_import_service.dart';
+import 'tmdb_toolkit_service.dart';
 import 'toolkit_models.dart';
 import 'tvbox_live_parser.dart';
 
@@ -55,11 +58,10 @@ class DslToolkitHostActions {
       case 'toolkitConfigTmdb':
         return TmdbMatchAndSettingsSheet.showSettingsDialog(context);
       case 'toolkitTmdbMatch':
-        final picked = await TmdbMatchAndSettingsSheet.showManualMatchDialog(
-          context,
-          initialQuery: '${params?['query'] ?? ''}',
-        );
-        return picked != null;
+        return (await pickAndBindTmdbMatch(context, params ?? const {})) != null;
+      case 'toolkitBatchDownload':
+        DslDetailEnrichmentService.openBatchDownloadSheet(context, params ?? const {});
+        return true;
       case 'toolkitImportFiles':
         return _runImportWithFeedback(context, () => LocalResourceImportService.pickAndImportFiles());
       case 'toolkitImportLiveFiles':
@@ -91,6 +93,35 @@ class DslToolkitHostActions {
       default:
         return false;
     }
+  }
+
+  /// 手动选择 TMDB 条目，持久化绑定当前详情页标识，并拉取完整元数据用于立刻回写展示
+  static Future<Map<String, dynamic>?> pickAndBindTmdbMatch(
+    BuildContext context,
+    Map<String, dynamic> params,
+  ) async {
+    final initialQuery = '${params['query'] ?? params['title'] ?? ''}'.trim();
+    final picked = await TmdbMatchAndSettingsSheet.showManualMatchDialog(
+      context,
+      initialQuery: initialQuery,
+    );
+    if (picked == null) return null;
+
+    final seed = '${params['bindingSeed'] ?? DslDetailEnrichmentService.buildDetailBindingSeed(params)}'.trim();
+    await DslDetailEnrichmentService.saveManualTmdbBinding(seed, picked);
+
+    final tmdbId = '${picked['tmdbId'] ?? picked['id'] ?? ''}'.trim();
+    final mediaType = '${picked['mediaType'] ?? 'movie'}'.trim();
+    if (tmdbId.isNotEmpty) {
+      try {
+        return await TmdbToolkitService.fetchDetail(
+          AppHttpClient.instance.directDio,
+          tmdbId: tmdbId,
+          mediaType: mediaType == 'tv' ? 'tv' : 'movie',
+        );
+      } catch (_) {}
+    }
+    return picked;
   }
 
   static Future<bool> _runImportWithFeedback(

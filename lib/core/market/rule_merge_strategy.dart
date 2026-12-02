@@ -51,8 +51,8 @@ class RuleMergeStrategy {
       pages: effectivePages,
       url: incoming.url,
       colType: incoming.colType,
-      ua: incoming.ua ?? existing.ua,
-      icon: incoming.icon ?? existing.icon,
+      ua: (incoming.ua != null && incoming.ua!.trim().isNotEmpty) ? incoming.ua : existing.ua,
+      icon: (incoming.icon != null && incoming.icon!.trim().isNotEmpty) ? incoming.icon : existing.icon,
       sourceJson: effectiveSourceJson,
     );
   }

@@ -35,12 +35,20 @@ class DslMediaCatalogBridge {
         : step;
     final rawSourceId = '${effectiveStep['sourceId'] ?? ''}'.trim();
     final rawApiBase = '${effectiveStep['apiBaseUrl'] ?? effectiveStep['apiBase'] ?? ''}'.trim();
+    var effectiveSourceId = rawSourceId;
+    if (effectiveSourceId.isEmpty || effectiveSourceId == 'auto') {
+      final prefs = await DslHostBridge.loadAppPrefs(hostAppId);
+      final savedSourceId = '${prefs['activeSourceId'] ?? ''}'.trim();
+      if (savedSourceId.isNotEmpty && savedSourceId != 'whitebox-empty') {
+        effectiveSourceId = savedSourceId;
+      }
+    }
 
-    if (rawSourceId.startsWith('custom_page:') ||
-        rawSourceId.startsWith('widget:') ||
-        rawSourceId == 'toolkit-tmdb-scraper') {
+    if (effectiveSourceId.startsWith('custom_page:') ||
+        effectiveSourceId.startsWith('widget:') ||
+        effectiveSourceId == 'toolkit-tmdb-scraper') {
       final virtualOut = await DslWidgetTmdbRouter.handleVirtualSourceStage(
-        rawSourceId,
+        effectiveSourceId,
         stage: stage,
         step: effectiveStep,
         dio: dio,
@@ -49,8 +57,8 @@ class DslMediaCatalogBridge {
       if (virtualOut != null) return virtualOut;
     }
 
-    if (rawSourceId.isNotEmpty && rawSourceId != 'auto' && rawSourceId != 'custom-cms') {
-      final tkEntry = await DslResourceSourceStore.findById(rawSourceId);
+    if (effectiveSourceId.isNotEmpty && effectiveSourceId != 'auto' && effectiveSourceId != 'custom-cms') {
+      final tkEntry = await DslResourceSourceStore.findById(effectiveSourceId);
       if (tkEntry != null) {
         return DslToolkitCatalogRouter.handleCatalogStage(
           tkEntry,
@@ -62,9 +70,12 @@ class DslMediaCatalogBridge {
       }
     }
 
-    final resolved = await _resolveSource(hostAppId, rawSourceId, rawApiBase);
+    final resolved = await _resolveSource(hostAppId, effectiveSourceId, rawApiBase) ??
+        (effectiveSourceId.isNotEmpty && effectiveSourceId != 'auto'
+            ? await _resolveSource(hostAppId, '', rawApiBase)
+            : null);
     if (resolved == null) {
-      if (rawSourceId.isEmpty || rawSourceId == 'auto') {
+      if (effectiveSourceId.isEmpty || effectiveSourceId == 'auto') {
         final tkAll = await DslResourceSourceStore.loadAll();
         if (tkAll.isNotEmpty) {
           return DslToolkitCatalogRouter.handleCatalogStage(
@@ -275,7 +286,7 @@ class DslMediaCatalogBridge {
         },
         timeout: const Duration(seconds: 15),
       );
-      return _normalizeHikerItems(items, rule.id);
+      return _normalizeHikerItems(items, rule.id, sourceUrl: rawUrl);
     }
 
     if (src.kind == 'cms-json') {
@@ -354,7 +365,7 @@ class DslMediaCatalogBridge {
         myType: 'search',
         timeout: const Duration(seconds: 15),
       );
-      return _normalizeHikerItems(items, rule.id);
+      return _normalizeHikerItems(items, rule.id, sourceUrl: searchUrl);
     }
 
     if (src.kind == 'cms-json') {
@@ -478,8 +489,8 @@ class DslMediaCatalogBridge {
   static String _extractDefaultHikerCategory(HikerRule rule) =>
       DslHikerCatalogNormalizer.extractDefaultHikerCategory(rule);
 
-  static List<Map<String, dynamic>> _normalizeHikerItems(List<RuleItem> raw, String ruleId) =>
-      DslHikerCatalogNormalizer.normalizeHikerItems(raw, ruleId);
+  static List<Map<String, dynamic>> _normalizeHikerItems(List<RuleItem> raw, String ruleId, {String? sourceUrl}) =>
+      DslHikerCatalogNormalizer.normalizeHikerItems(raw, ruleId, sourceUrl: sourceUrl);
 
   static List<Map<String, dynamic>> _tagRecords(dynamic data, String sourceId, String sourceType) =>
       DslHikerCatalogNormalizer.tagRecords(data, sourceId, sourceType);

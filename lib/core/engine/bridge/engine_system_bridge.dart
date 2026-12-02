@@ -48,6 +48,8 @@ class EngineSystemBridge {
     Object? Function(String op, int count)? rulesMetaHandler,
     Future<void> Function(String key, String value)? persistVariable,
     Map<String, String>? preloadedVars,
+    String Function()? clipboardGetHandler,
+    void Function(String text)? clipboardSetHandler,
   }) {
     jsRuntime.onMessage('__native_log', (dynamic args) {
       final msg = args?.toString() ?? '';
@@ -84,13 +86,26 @@ class EngineSystemBridge {
     jsRuntime.onMessage('__native_setClipboard', (dynamic args) {
       final text = args?.toString() ?? '';
       _clipboardCache = text;
-      try {
-        Clipboard.setData(ClipboardData(text: text)).catchError((_) {});
-      } catch (_) {}
+      if (clipboardSetHandler != null) {
+        try {
+          clipboardSetHandler(text);
+        } catch (_) {}
+      } else {
+        try {
+          Clipboard.setData(ClipboardData(text: text)).catchError((_) {});
+        } catch (_) {}
+      }
       return true;
     });
 
     jsRuntime.onMessage('__native_getClipboard', (dynamic _) {
+      if (clipboardGetHandler != null) {
+        try {
+          final latest = clipboardGetHandler();
+          _clipboardCache = latest;
+          return latest;
+        } catch (_) {}
+      }
       try {
         Clipboard.getData(Clipboard.kTextPlain).then((data) {
           if (data?.text != null) _clipboardCache = data!.text!;

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../../../domain/models/rule.dart';
+import '../../components/hiker_rule_avatar.dart';
 import '../rules/editor/deep_app_studio_guide_dialog.dart';
 import '../rules/hiker_rule_editor_page.dart';
 
@@ -153,14 +154,20 @@ class HomeRulePickerSheet extends StatelessWidget {
         ),
         child: Row(
           children: [
-            CircleAvatar(
-              radius: 18,
-              backgroundColor:
-                  isSelected ? theme.colorScheme.primary : theme.colorScheme.surfaceContainerHighest,
-              child: Icon(
-                Icons.extension_rounded,
-                size: 18,
-                color: isSelected ? Colors.white : Colors.grey,
+            HikerRuleAvatar(
+              rule: r,
+              size: 36,
+              borderRadius: 18,
+              fallback: CircleAvatar(
+                radius: 18,
+                backgroundColor: isSelected
+                    ? theme.colorScheme.primary
+                    : theme.colorScheme.surfaceContainerHighest,
+                child: Icon(
+                  Icons.extension_rounded,
+                  size: 18,
+                  color: isSelected ? Colors.white : Colors.grey,
+                ),
               ),
             ),
             const SizedBox(width: 12),

@@ -137,7 +137,7 @@ class VariableDao {
       .replaceAll('%', '\\%')
       .replaceAll('_', '\\_');
 
-  /// 按当前规则作用域按需预加载变量切片（隔离他规巨型快照与历史 writeFile 冗余镜像）
+  /// 按当前规则作用域按需预加载变量切片（隔离他规巨型快照与历史 writeFile 冗余镜像，并保留合集子站点变量）
   Future<Map<String, String>> getScopedVars(
     String ruleTitle, {
     int maxUnscopedBytes = 65536,
@@ -146,6 +146,31 @@ class VariableDao {
     final cleanTitle = ruleTitle.trim();
     final escapedPrefix = cleanTitle.isNotEmpty ? '${_escapeSqlLike(cleanTitle)}@%' : '';
     final ruleConfigKey = cleanTitle.isNotEmpty ? '__rule_config__:$cleanTitle' : '';
+    final subRulesKey = cleanTitle.isNotEmpty ? '__subrules__:$cleanTitle' : '';
+    final subClauses = <String>[];
+    final extraArgs = <Object>[];
+    if (subRulesKey.isNotEmpty) {
+      final subRows = await db.rawQuery(
+        'SELECT storage_value FROM hk_storage WHERE storage_key = ? LIMIT 1',
+        [subRulesKey],
+      );
+      if (subRows.isNotEmpty) {
+        try {
+          final decoded = jsonDecode(subRows.first['storage_value']?.toString() ?? '[]');
+          if (decoded is List) {
+            for (final item in decoded) {
+              final s = item.toString().trim();
+              if (s.isNotEmpty) {
+                subClauses.add("(storage_key LIKE ? ESCAPE '\\' AND LENGTH(storage_value) <= ?)");
+                extraArgs.add('${_escapeSqlLike(s)}@%');
+                extraArgs.add(maxUnscopedBytes);
+              }
+            }
+          }
+        } catch (_) {}
+      }
+    }
+    final subSql = subClauses.isEmpty ? '' : ' OR ${subClauses.join(' OR ')}';
     final maps = await db.rawQuery(
       '''
       SELECT storage_key, storage_value FROM hk_storage
@@ -156,15 +181,16 @@ class VariableDao {
         AND (
           storage_key LIKE '__public__@%'
           OR storage_key LIKE '__public__:%'
-          OR (? != '' AND (storage_key LIKE ? ESCAPE '\\' OR storage_key = ?))
+          OR (? != '' AND (storage_key LIKE ? ESCAPE '\\' OR storage_key = ? OR storage_key = ?))
           OR (
             instr(storage_key, '@') = 0
             AND storage_key NOT LIKE '__rule_config__:%'
+            AND storage_key NOT LIKE '__subrules__:%'
             AND LENGTH(storage_value) <= ?
-          )
+          )$subSql
         )
       ''',
-      [cleanTitle, escapedPrefix, ruleConfigKey, maxUnscopedBytes],
+      [cleanTitle, escapedPrefix, ruleConfigKey, subRulesKey, maxUnscopedBytes, ...extraArgs],
     );
     return _rowsToStringMap(maps);
   }

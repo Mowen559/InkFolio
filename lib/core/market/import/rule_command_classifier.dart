@@ -1,3 +1,6 @@
+import 'dart:convert';
+import '../../../domain/dsl/deep_page_models.dart';
+import '../rule_cloud_paste_resolver.dart';
 import '../rule_command_splitter.dart';
 import '../rule_repo_auto_registrar.dart';
 
@@ -5,56 +8,202 @@ import '../rule_repo_auto_registrar.dart';
 class RuleCommandClassifier {
   RuleCommandClassifier._();
 
+  static final RegExp _devLogTagReg = RegExp(
+    r'\[(?:LocalGateway|Sidecar|HK Trace|HK UI|HK Log|HK Engine|HK Sandbox|RuleClipboardDetector|HikerIsolate|Fast Refresh|BrowserView)[^\]]*\]',
+    caseSensitive: false,
+  );
+  static final RegExp _consoleNoiseReg = RegExp(
+    r'(?:CONSOLE:\d+|node_modules|webpack-internal|_next\/static|\[\d+:\d+\/\d+\.\d+:INFO:CONSOLE)',
+    caseSensitive: false,
+  );
+  static final RegExp _timestampPrefixReg = RegExp(
+    r'^(\[?[0-9a-f]{8}-[0-9a-f]{4}-|\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}|\d{2}:\d{2}:\d{2}\.\d{3})',
+    caseSensitive: false,
+  );
+  static final RegExp _jsStackTraceReg = RegExp(
+    r'(?:\bat (?:Object|async|Function|processTicksAndRejections|Module\._compile)\b|^\s*at\s+[\w\W]+:\d+:\d+)',
+    multiLine: true,
+  );
+  static final RegExp _dartStackTraceReg = RegExp(
+    r'^#\d+\s+\S+\s+\((?:package|dart|file):',
+    multiLine: true,
+  );
+  static final RegExp _errorPrefixReg = RegExp(
+    r'(?:SyntaxError|TypeError|ReferenceError|RangeError|FormatException|StateError):\s',
+  );
+  static final RegExp _shellCommandReg = RegExp(
+    r'^(?:npm run|pnpm |node --|flutter (?:test|run|build|analyze)|dart (?:test|analyze)|git (?:checkout|merge|commit|push|status|diff|grep))\b',
+    multiLine: true,
+  );
+  static final RegExp _nonRuleJsonFileReg = RegExp(
+    r'\/(?:package|package-lock|tsconfig|manifest|composer|settings|launch|launchsettings|firebase|vercel|deno|angular|eslint|prettierrc|renovate)\.json(?:$|\?)',
+    caseSensitive: false,
+  );
+
   static bool isRuleRepoUrl(String rawInput) =>
       RuleRepoAutoRegistrar.looksLikeRepoIndexUrl(rawInput);
+
+  /// 识别开发控制台日志、异常堆栈与命令行文本（绝不触发规则口令弹窗）
+  static bool isDevLogOrStackText(String rawInput) {
+    final text = rawInput.trim();
+    if (text.isEmpty) return false;
+    if (_devLogTagReg.hasMatch(text) ||
+        _consoleNoiseReg.hasMatch(text) ||
+        _timestampPrefixReg.hasMatch(text) ||
+        _jsStackTraceReg.hasMatch(text) ||
+        _dartStackTraceReg.hasMatch(text) ||
+        _errorPrefixReg.hasMatch(text) ||
+        _shellCommandReg.hasMatch(text)) {
+      return true;
+    }
+    return false;
+  }
 
   /// 智能嗅探文本是否为可解析的海阔规则口令或云剪切板短口令
   static bool isRuleCommand(String rawInput) {
     final text = rawInput.trim();
     if (text.isEmpty || text.length < 5) return false;
-    if (text.startsWith('dcapp1:') ||
-        text.startsWith('dcapp1j:') ||
-        RegExp(r'^dccloud:\/\/[A-Za-z0-9]{6,32}', caseSensitive: false).hasMatch(text) ||
-        RegExp(r'"engine"\s*:\s*"deep-dsl-v1"').hasMatch(text) ||
-        RegExp(r'"kind"\s*:\s*"DeepApp"').hasMatch(text)) {
+    if (isDevLogOrStackText(text)) return false;
+
+    if (RegExp(r'^dcapp1j?:[A-Za-z0-9+/_=-]{8,}').hasMatch(text) ||
+        RegExp(r'^dccloud:\/\/[A-Za-z0-9]{6,32}(?:@[^\s\r\n]+)?$', caseSensitive: false).hasMatch(text)) {
       return true;
     }
 
-    if (RegExp(r'(?:https?:\/\/pasteme(?:\.tyrantg\.com|\.cn|\.net)?\/|云6[o0]+le\/)', caseSensitive: false).hasMatch(text) ||
-        RegExp(r'(?:https?:\/\/(?:www\.)?cmd\.im\/|云5[o0]+le\/)', caseSensitive: false).hasMatch(text) ||
-        RegExp(r'(?:https?:\/\/(?:www\.)?(?:netcut\.cn|textdb\.online)\/|(?:https?:\/\/)?云2[o0]+le\/|apidb\/)', caseSensitive: false).hasMatch(text) ||
-        RegExp(r'云[0-9]+[o0]+le\/', caseSensitive: false).hasMatch(text)) {
+    if (RuleCloudPasteResolver.anyCloudShortReg.hasMatch(text) ||
+        RegExp(r'云[0-9]+[o0]+le\/[a-zA-Z0-9_\-\/@]{2,}', caseSensitive: false).hasMatch(text)) {
       return true;
     }
 
-    if (RegExp(r'[￥¥]\s*[a-zA-Z0-9_]+\s*[￥¥]').hasMatch(text) ||
-        text.contains('海阔视界规则分享') ||
-        (text.contains('海阔视界') && text.contains('小程序【')) ||
-        text.contains('base64://@') ||
-        text.startsWith('rule://')) {
+    if (RuleCommandSplitter.hasValidTokenTag(text) ||
+        RegExp(r'base64:\/\/@[^@\r\n]+@[A-Za-z0-9+/=_\-]{4,}', caseSensitive: false).hasMatch(text) ||
+        RegExp(r'^rule:\/\/[A-Za-z0-9+/=_\-]{8,}', caseSensitive: false).hasMatch(text)) {
       return true;
     }
 
-    if (text.contains('@import=')) return true;
+    if (RuleCommandSplitter.hasImportCommandPattern(text)) return true;
 
-    if ((text.startsWith('{') && text.endsWith('}')) ||
-        (text.startsWith('[') && text.endsWith(']'))) {
-      if (text.contains('"title"') ||
-          text.contains('"find_rule"') ||
-          text.contains('"search_find"') ||
-          text.contains('"searchFind"')) {
-        return true;
+    if (_looksLikeJsonRuleBlock(text)) return true;
+
+    if (_looksLikeRuleHttpUrl(text)) return true;
+
+    return false;
+  }
+
+  static bool _looksLikeJsonRuleBlock(String text) {
+    final isJsonLike = (text.startsWith('{') && text.endsWith('}')) ||
+        (text.startsWith('[') && text.endsWith(']'));
+    if (!isJsonLike) return false;
+    const hints = [
+      '"find_rule"',
+      '"findRule"',
+      '"findrule"',
+      '"search_find"',
+      '"searchFind"',
+      '"col_type"',
+      '"colType"',
+      '"detail_find"',
+      '"detailFind"',
+      '"preRule"',
+      '"pre_rule"',
+      '"class_url"',
+      '"classUrl"',
+      '"last_chapter_rule"',
+      '"home_rule_list"',
+      '"DeepApp"',
+      '"deep-dsl-v1"',
+      '"pages"',
+      '"rules"',
+    ];
+    if (!hints.any(text.contains)) return false;
+    if (text.length > 200000) return true;
+    if (RuleCommandSplitter.tryParseJsonPayload(text) != null) return true;
+    final blocks = RuleCommandSplitter.extractBalancedJsonBlocks(text);
+    return blocks.any((b) => RuleCommandSplitter.tryParseJsonPayload(b) != null);
+  }
+
+  static bool _looksLikeRuleHttpUrl(String text) {
+    if ((!text.startsWith('http://') && !text.startsWith('https://')) ||
+        RegExp(r'\s').hasMatch(text)) {
+      return false;
+    }
+    final uri = Uri.tryParse(text);
+    if (uri == null || uri.host.isEmpty) return false;
+    if (isRuleRepoUrl(text)) return true;
+    final path = uri.path.toLowerCase();
+    if (path.endsWith('.hiker') || path.endsWith('.hkzip')) return true;
+    if (path.endsWith('.json') && !_nonRuleJsonFileReg.hasMatch(path)) {
+      return path.contains('rule') ||
+          path.contains('hiker') ||
+          path.contains('market') ||
+          path.contains('repo') ||
+          path.contains('catalog') ||
+          uri.query.contains('id=');
+    }
+    return false;
+  }
+
+  /// 对无需网络/运行时请求的纯本地口令做解码预校验，拦截伪装或损坏载荷防止误弹窗
+  static bool canLocallyResolveClipboardCommand(String rawInput) {
+    final text = rawInput.trim();
+    if (!isRuleCommand(text)) return false;
+    final units = RuleCommandSplitter.splitCommandUnits(text);
+    if (units.isEmpty) return false;
+    for (final unit in units) {
+      if (_needsRemoteOrRuntimeResolution(unit)) return true;
+      if (_canDecodeSingleLocalUnit(unit)) return true;
+    }
+    return false;
+  }
+
+  static bool _needsRemoteOrRuntimeResolution(String unit) {
+    final u = unit.trim();
+    return RuleCloudPasteResolver.anyCloudShortReg.hasMatch(u) ||
+        RegExp(r'云[0-9]+[o0]+le\/', caseSensitive: false).hasMatch(u) ||
+        RegExp(r'^dccloud:\/\/', caseSensitive: false).hasMatch(u) ||
+        RuleCommandSplitter.hasImportCommandPattern(u) ||
+        _looksLikeRuleHttpUrl(u) ||
+        RegExp(r'[￥¥][ \t]*home_rule_url[ \t]*[￥¥]', caseSensitive: false).hasMatch(u);
+  }
+
+  static bool _canDecodeSingleLocalUnit(String unit) {
+    final u = unit.trim();
+    if (u.startsWith('dcapp1:') || u.startsWith('dcapp1j:')) {
+      try {
+        final decoded = DeepAppPackage.decodeShareCommandMap(u);
+        return decoded['kind'] == 'DeepApp';
+      } catch (_) {
+        return false;
       }
     }
+    if (u.length > 200000 && _looksLikeJsonRuleBlock(u)) return true;
+    if (RuleCommandSplitter.tryParseJsonPayload(u) != null) return true;
 
-    if ((text.startsWith('http://') || text.startsWith('https://')) &&
-        (text.endsWith('.json') ||
-            text.contains('/rule') ||
-            text.contains('raw.githubusercontent.com') ||
-            text.contains('jsdelivr.net'))) {
-      return true;
+    final tagMatch = RegExp(
+      r'[￥¥][ \t]*([a-zA-Z0-9_+/=]+)[ \t]*[￥¥][ \t]*([\s\S]+)',
+    ).firstMatch(u);
+    if (tagMatch != null) {
+      final afterTag = tagMatch.group(2)!.trim();
+      if (RuleCommandSplitter.tryParseJsonPayload(afterTag) != null) return true;
     }
 
+    final b64Match = RegExp(
+      r'(?:base64:\/\/|rule:\/\/)(?:@[^@\r\n]+@)?([a-zA-Z0-9+/=_\-]+)',
+      caseSensitive: false,
+    ).firstMatch(u);
+    if (b64Match != null) {
+      final decoded = RuleCloudPasteResolver.safeDecodeBase64(b64Match.group(1)!);
+      if (decoded == null || decoded.trim().isEmpty) return false;
+      final trimmed = decoded.trim();
+      if (trimmed.contains('home_rule_url') && trimmed.contains('http')) return true;
+      if (RuleCommandSplitter.tryParseJsonPayload(trimmed) != null) return true;
+      try {
+        final json = jsonDecode(trimmed);
+        return json is Map && (json.containsKey('title') || json.containsKey('find_rule'));
+      } catch (_) {
+        return _canDecodeSingleLocalUnit(trimmed);
+      }
+    }
     return false;
   }
 

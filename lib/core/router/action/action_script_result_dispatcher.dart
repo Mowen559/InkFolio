@@ -23,9 +23,11 @@ class ActionScriptResultDispatcher {
     BuildContext context,
     HikerRule rule,
     bool triggered,
-    FutureOr<void> Function() onRefresh,
-  ) async {
+    FutureOr<void> Function() onRefresh, {
+    bool invalidatePool = false,
+  }) async {
     if (!triggered) return;
+    if (invalidatePool) HikerIsolateRunner.invalidateRulePool(rule.title);
     await HikerIsolateRunner.drainStorageWrites();
     await AppDatabase.instance.clearRuleCache('${rule.id}_');
     if (context.mounted) await Future.sync(onRefresh);
@@ -90,7 +92,10 @@ class ActionScriptResultDispatcher {
               currentHtml: currentHtml,
             );
           }
-          if (context.mounted) await flushPendingRefresh(context, rule, didTriggerRefresh, onRefresh);
+          if (context.mounted) {
+            await flushPendingRefresh(context, rule, didTriggerRefresh, onRefresh,
+                invalidatePool: invalidatePoolOnRefresh);
+          }
           return;
         }
 
@@ -100,7 +105,8 @@ class ActionScriptResultDispatcher {
           await Clipboard.setData(ClipboardData(text: textToCopy));
           if (context.mounted) {
             ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('已复制到剪贴板'), duration: Duration(seconds: 2)));
-            await flushPendingRefresh(context, rule, didTriggerRefresh, onRefresh);
+            await flushPendingRefresh(context, rule, didTriggerRefresh, onRefresh,
+                invalidatePool: invalidatePoolOnRefresh);
           }
           return;
         }
@@ -108,7 +114,10 @@ class ActionScriptResultDispatcher {
         // 1.3 空协议 hiker://empty（原地不动 / No-Op），避免穿透到 onUpdateItems 或 onRefresh 误刷首页
         if (targetUrl == 'hiker://empty' && (targetTitle.isEmpty || targetTitle == 'hiker://empty')) {
           loading.close();
-          if (context.mounted) await flushPendingRefresh(context, rule, didTriggerRefresh, onRefresh);
+          if (context.mounted) {
+            await flushPendingRefresh(context, rule, didTriggerRefresh, onRefresh,
+                invalidatePool: invalidatePoolOnRefresh);
+          }
           return;
         }
 
@@ -208,8 +217,10 @@ class ActionScriptResultDispatcher {
 
     if (didTriggerBack) return;
     if (didTriggerRefresh) {
-      if (invalidatePoolOnRefresh) HikerIsolateRunner.invalidateRulePool(rule.title);
-      if (context.mounted) await flushPendingRefresh(context, rule, true, onRefresh);
+      if (context.mounted) {
+        await flushPendingRefresh(context, rule, true, onRefresh,
+            invalidatePool: invalidatePoolOnRefresh);
+      }
       return;
     }
     if (hasUiActions) return;

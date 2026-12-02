@@ -123,6 +123,12 @@ class SandboxUiActionsScript {
         var lists = [];
         if (Array.isArray(global.d)) lists.push(global.d);
         if (Array.isArray(global.__HK_ITEMS__)) lists.push(global.__HK_ITEMS__);
+        var clicked = (global.MY_PARAMS && global.MY_PARAMS.__clickedItem && typeof global.MY_PARAMS.__clickedItem === 'object')
+            ? global.MY_PARAMS.__clickedItem
+            : null;
+        if (typeof HikerCoreShim !== 'undefined' && typeof HikerCoreShim.findItemInList === 'function') {
+          return HikerCoreShim.findItemInList(lists, tid, clicked) || { id: tid, title: '', url: '', extra: {} };
+        }
         for (var li = 0; li < lists.length; li++) {
           var list = lists[li];
           for (var i = 0; i < list.length; i++) {
@@ -138,9 +144,7 @@ class SandboxUiActionsScript {
             }
           }
         }
-        if (global.MY_PARAMS && global.MY_PARAMS.__clickedItem && typeof global.MY_PARAMS.__clickedItem === 'object') {
-          return _normalizeFoundItem(global.MY_PARAMS.__clickedItem);
-        }
+        if (clicked) return _normalizeFoundItem(clicked);
         return { id: tid, title: '', url: '', extra: {} };
       }
 
@@ -159,9 +163,15 @@ class SandboxUiActionsScript {
             ? global.d
             : (Array.isArray(global.__HK_ITEMS__) ? global.__HK_ITEMS__ : null);
         if (!targetCls || !list) return [];
+        if (typeof HikerCoreShim !== 'undefined' && typeof HikerCoreShim.findItemsByClsInList === 'function') {
+          return HikerCoreShim.findItemsByClsInList(list, targetCls);
+        }
         return list.map(_normalizeFoundItem).filter(function(it) { return _matchItemCls(it, targetCls); });
       };
 
+      global.__nativeHostApi = global.__nativeHostApi || {};
+      global.__nativeHostApi.addItemBefore = addItemBefore;
+      global.__nativeHostApi.addItemAfter = addItemAfter;
       global.addItemBefore = addItemBefore;
       global.addItemAfter = addItemAfter;
       global.addItem = addItemAfter;

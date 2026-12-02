@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../domain/models/rule.dart';
+import 'hiker_rule_avatar.dart';
 import 'tv_focusable_card.dart';
 
 /// 海阔视界小程序手风琴折叠分组侧边栏 (HikerAccordionSidebar)
@@ -424,18 +425,6 @@ class _HikerAccordionSidebarState extends State<HikerAccordionSidebar> {
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
 
-    // 根据规则名称计算稳定的单字徽标底色
-    final initialChar = rule.title.isNotEmpty ? rule.title.characters.first : '视';
-    final colors = [
-      const Color(0xFF3B82F6), // 蓝
-      const Color(0xFF10B981), // 绿
-      const Color(0xFF8B5CF6), // 紫
-      const Color(0xFFF59E0B), // 琥珀
-      const Color(0xFFEC4899), // 粉
-      const Color(0xFF06B6D4), // 青
-    ];
-    final avatarBg = colors[rule.title.hashCode.abs() % colors.length];
-
     return TvFocusable(
       onTap: () => widget.onSelectRule(rule),
       borderRadius: BorderRadius.circular(10),
@@ -459,24 +448,8 @@ class _HikerAccordionSidebarState extends State<HikerAccordionSidebar> {
         ),
         child: Row(
           children: [
-            // 单字彩质头像 / 网络图标
-            Container(
-              width: 32,
-              height: 32,
-              decoration: BoxDecoration(
-                color: avatarBg.withOpacity(0.15),
-                borderRadius: BorderRadius.circular(8),
-              ),
-              alignment: Alignment.center,
-              child: Text(
-                initialChar,
-                style: TextStyle(
-                  fontSize: 15,
-                  fontWeight: FontWeight.bold,
-                  color: avatarBg,
-                ),
-              ),
-            ),
+            // 小程序图标（加载中/无图时自动回退至单字彩质头像）
+            HikerRuleAvatar(rule: rule, size: 32, borderRadius: 8),
             const SizedBox(width: 10),
 
             // 规则名 + 作者

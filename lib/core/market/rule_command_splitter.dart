@@ -26,11 +26,70 @@ class ParsedJsonBatch {
 class RuleCommandSplitter {
   RuleCommandSplitter._();
 
-  static final RegExp _tokenTagReg = RegExp(r'[￥¥]\s*([a-zA-Z0-9_]+)\s*[￥¥]');
-  static final RegExp _base64TokenReg = RegExp(
-    r'(?:base64:\/\/|rule:\/\/)(?:@[^@\r\n]+@)?[a-zA-Z0-9+/=_\-\s]+',
+  static final RegExp _tokenTagReg = RegExp(r'[￥¥][ \t]*([a-zA-Z0-9_+/=]+)[ \t]*[￥¥]');
+  static final RegExp _knownHikerTagReg = RegExp(
+    r'^(?:home_rule(?:_v2|_url)?|my_home(?:_theme|_element)?|sharepaste|rule(?:_v2)?)$',
     caseSensitive: false,
   );
+  static final RegExp _importCmdReg = RegExp(
+    r'@import=[ \t]*(?:(?:\.|\*|#)?js:|hiker:\/\/|\$\.)',
+    caseSensitive: false,
+  );
+  static final RegExp _base64TokenReg = RegExp(
+    r'(?:base64:\/\/|rule:\/\/)(?:@[^@\r\n]+@)?[a-zA-Z0-9+/=_\-]{6,}',
+    caseSensitive: false,
+  );
+
+  /// 校验文本中是否包含真实的 Hiker `@import=` 子接口指令（排除代码字符串或注释）
+  static bool hasImportCommandPattern(String text) {
+    final m = _importCmdReg.firstMatch(text);
+    if (m == null) return false;
+    final prefix = text.substring(0, m.start);
+    if (prefix.trim().isEmpty) return false;
+    final trimmedLeft = text.trimLeft();
+    if (trimmedLeft.startsWith('//') ||
+        trimmedLeft.startsWith('/*') ||
+        trimmedLeft.startsWith('* ')) {
+      return false;
+    }
+    if (prefix.endsWith('"') || prefix.endsWith("'")) return false;
+    final lineStart = prefix.lastIndexOf('\n') + 1;
+    final sameLinePrefix = prefix.substring(lineStart);
+    if (RegExp(r'''(?:^|[\s=(,:])["'][^"']*$''').hasMatch(sameLinePrefix) &&
+        !sameLinePrefix.contains('￥') &&
+        !sameLinePrefix.contains('云口令') &&
+        !sameLinePrefix.contains('海阔视界')) {
+      return false;
+    }
+    return true;
+  }
+
+  /// 校验文本中是否包含合法的海阔 `￥tag￥` 分享口令标记（排除货币金额与跨行误匹配）
+  static bool hasValidTokenTag(String text) {
+    for (final m in _tokenTagReg.allMatches(text)) {
+      final tag = m.group(1)!.trim();
+      if (RegExp(r'^\d+$').hasMatch(tag)) continue;
+      final after = text.substring(m.end).trim();
+      if (_knownHikerTagReg.hasMatch(tag)) {
+        if (after.length >= 3 ||
+            text.contains('海阔视界') ||
+            text.contains('小程序') ||
+            text.contains('base64://')) {
+          return true;
+        }
+        continue;
+      }
+      final hasHikerContext = text.contains('云口令') ||
+          text.contains('海阔') ||
+          text.contains('小程序') ||
+          text.contains('云剪贴板') ||
+          hasImportCommandPattern(text);
+      if (hasHikerContext && tag.length >= 12 && RegExp(r'[a-zA-Z]').hasMatch(tag)) {
+        return true;
+      }
+    }
+    return false;
+  }
 
   /// 将一段可能包含多条规则/子口令的混合文本，精准切分为独立口令单元
   static List<String> splitCommandUnits(String rawInput) {
@@ -57,13 +116,18 @@ class RuleCommandSplitter {
     }
 
     // 4. 若同一段落中含多个 ￥tag￥ 口令（无换行或紧凑拼接）
-    final tagMatches = _tokenTagReg.allMatches(text).toList();
-    if (tagMatches.length > 1) {
-      return _sliceByMatchStarts(text, tagMatches.map((m) => m.start).toList());
+    if (hasValidTokenTag(text)) {
+      final tagMatches = _tokenTagReg.allMatches(text).where((m) {
+        final tag = m.group(1)!.trim();
+        return !RegExp(r'^\d+$').hasMatch(tag);
+      }).toList();
+      if (tagMatches.length > 1) {
+        return _sliceByMatchStarts(text, tagMatches.map((m) => m.start).toList());
+      }
     }
 
     // 5. 若非 @import= 钩子且包含多个云剪贴板短链（例如一口气粘贴 5 个 云6oooole/...）
-    if (!text.contains('@import=')) {
+    if (!hasImportCommandPattern(text)) {
       final cloudMatches = RuleCloudPasteResolver.anyCloudShortReg.allMatches(text).toList();
       if (cloudMatches.length > 1) {
         return cloudMatches.map((m) => m.group(0)!.trim()).toSet().toList();
@@ -86,8 +150,8 @@ class RuleCommandSplitter {
   }
 
   static bool _unitHasPayload(String u) =>
-      u.contains('@import=') ||
-      _tokenTagReg.hasMatch(u) ||
+      hasImportCommandPattern(u) ||
+      hasValidTokenTag(u) ||
       RuleCloudPasteResolver.anyCloudShortReg.hasMatch(u) ||
       _base64TokenReg.hasMatch(u) ||
       tryParseJsonPayload(u) != null;
@@ -100,8 +164,8 @@ class RuleCommandSplitter {
       line.startsWith('云口令:');
 
   static bool _hasPayloadLine(String line) =>
-      line.contains('@import=') ||
-      _tokenTagReg.hasMatch(line) ||
+      hasImportCommandPattern(line) ||
+      hasValidTokenTag(line) ||
       RuleCloudPasteResolver.anyCloudShortReg.hasMatch(line) ||
       _base64TokenReg.hasMatch(line);
 
@@ -253,7 +317,9 @@ class RuleCommandSplitter {
         }
         if (node is String) {
           final trimmed = node.trim();
-          if (trimmed.length >= 6) nestedCommands.add(trimmed);
+          if (_looksLikeNestedCommandString(trimmed)) {
+            nestedCommands.add(trimmed);
+          }
           return;
         }
         if (node is Map) {
@@ -295,7 +361,7 @@ class RuleCommandSplitter {
           }
 
           // 3. 判定为主小程序规则
-          if (_isHomeRuleObject(map)) {
+          if (isHomeRuleJsonMap(map)) {
             try {
               rules.add(HikerRule.fromJson(map));
             } catch (e) {
@@ -317,6 +383,19 @@ class RuleCommandSplitter {
     }
   }
 
+  static bool _looksLikeNestedCommandString(String s) {
+    if (s.length < 6) return false;
+    return s.startsWith('dcapp1:') ||
+        s.startsWith('dcapp1j:') ||
+        s.startsWith('rule://') ||
+        s.startsWith('base64://') ||
+        s.startsWith('http://') ||
+        s.startsWith('https://') ||
+        hasValidTokenTag(s) ||
+        hasImportCommandPattern(s) ||
+        RuleCloudPasteResolver.anyCloudShortReg.hasMatch(s);
+  }
+
   static bool _isStandalonePageObject(Map<String, dynamic> map) {
     final hasPagePath = (map['path']?.toString().trim().isNotEmpty ?? false);
     final hasPageRule = (map['rule']?.toString().trim().isNotEmpty ?? false);
@@ -329,22 +408,52 @@ class RuleCommandSplitter {
     return hasPagePath && hasPageRule && !hasHomeFields;
   }
 
-  static bool _isHomeRuleObject(Map<String, dynamic> map) {
-    if (map.containsKey('changelog') &&
-        map['kind'] != 'DeepApp' &&
+  /// 校验 JSON 对象是否具备海阔小程序或 DeepApp 规则特征（排除普通业务 JSON 误判）
+  static bool isHomeRuleJsonMap(Map<String, dynamic> map) {
+    if (map['kind'] == 'DeepApp' && map['app'] is Map) return true;
+    if (map.containsKey('ruleUrl') &&
         !map.containsKey('find_rule') &&
-        !map.containsKey('findRule') &&
-        !map.containsKey('pages') &&
-        !map.containsKey('url')) {
+        !map.containsKey('findRule')) {
       return false;
     }
-    return map.containsKey('title') ||
-        map.containsKey('rule_name') ||
-        map.containsKey('name') ||
-        map.containsKey('find_rule') ||
-        map.containsKey('findRule') ||
-        map.containsKey('search_find') ||
-        map.containsKey('searchFind') ||
-        map.containsKey('url');
+    const hikerKeys = [
+      'find_rule',
+      'findRule',
+      'findrule',
+      'home_rule',
+      'homeRule',
+      'search_find',
+      'searchFind',
+      'searchfind',
+      'searchRule',
+      'search_rule',
+      'detail_find_rule',
+      'detailFindRule',
+      'detail_find',
+      'detailFind',
+      'detail_rule',
+      'sdetail_find_rule',
+      'sdetailFindRule',
+      'sdetail_find',
+      'search_detail_find',
+      'preRule',
+      'prerule',
+      'pre_rule',
+      'class_url',
+      'classUrl',
+      'col_type',
+      'colType',
+      'last_chapter_rule',
+      'group_lpcolumn',
+    ];
+    if (hikerKeys.any(map.containsKey)) return true;
+    if (map['pages'] is List && (map['pages'] as List).isNotEmpty) return true;
+    if (map['pages'] is String && (map['pages'] as String).trim().isNotEmpty) {
+      return true;
+    }
+    final hasTitle = (map['title']?.toString().trim().isNotEmpty ?? false) ||
+        (map['rule_name']?.toString().trim().isNotEmpty ?? false);
+    final urlStr = map['url']?.toString().trim() ?? '';
+    return hasTitle && urlStr.startsWith('hiker://');
   }
 }

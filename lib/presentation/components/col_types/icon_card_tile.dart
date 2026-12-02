@@ -148,25 +148,25 @@ class IconCardTile {
       onLongPress: onLongPress != null ? () => onLongPress(item) : null,
       child: TvFocusable(
         onTap: onTap,
-        borderRadius: BorderRadius.circular(isCard ? 12 : 14),
+        borderRadius: BorderRadius.circular(isCard ? 14 : 16),
         scaleMultiplier: 1.06,
         child: Container(
           width: double.infinity,
           alignment: Alignment.center,
-          padding: EdgeInsets.symmetric(vertical: isSmall ? 4 : 8, horizontal: isSmall ? 2 : 4),
+          padding: EdgeInsets.symmetric(vertical: isSmall ? 5 : 8, horizontal: isSmall ? 2 : 4),
           decoration: isCard
               ? BoxDecoration(
-                  color: theme.cardColor,
-                  borderRadius: BorderRadius.circular(12),
+                  color: theme.cardColor.withOpacity(isDark ? 0.88 : 0.96),
+                  borderRadius: BorderRadius.circular(14),
                   border: Border.all(
-                    color: isDark ? Colors.white.withOpacity(0.08) : Colors.black.withOpacity(0.06),
-                    width: 0.8,
+                    color: isDark ? Colors.white.withOpacity(0.08) : Colors.black.withOpacity(0.05),
+                    width: 0.7,
                   ),
                   boxShadow: [
                     BoxShadow(
-                      color: Colors.black.withOpacity(isDark ? 0.18 : 0.04),
-                      blurRadius: 4,
-                      offset: const Offset(0, 1),
+                      color: Colors.black.withOpacity(isDark ? 0.2 : 0.04),
+                      blurRadius: 8,
+                      offset: const Offset(0, 2),
                     ),
                   ],
                 )
@@ -180,32 +180,47 @@ class IconCardTile {
                 height: boxSize,
                 decoration: BoxDecoration(
                   shape: isRound ? BoxShape.circle : BoxShape.rectangle,
-                  borderRadius: isRound ? null : BorderRadius.circular(isSmall ? 9 : 12),
-                  color: theme.colorScheme.surfaceContainerHighest.withOpacity(isCard ? 0.25 : 0.4),
-                  boxShadow: isCard
-                      ? null
-                      : [
-                          BoxShadow(
-                            color: Colors.black.withOpacity(0.06),
-                            blurRadius: 6,
-                            offset: const Offset(0, 2),
-                          ),
-                        ],
+                  borderRadius: isRound ? null : BorderRadius.circular(isSmall ? 10 : 14),
+                  gradient: !hasValidHttpImg
+                      ? LinearGradient(
+                          begin: Alignment.topLeft,
+                          end: Alignment.bottomRight,
+                          colors: [
+                            theme.colorScheme.primary.withOpacity(isDark ? 0.16 : 0.12),
+                            theme.colorScheme.primary.withOpacity(isDark ? 0.06 : 0.04),
+                          ],
+                        )
+                      : null,
+                  color: hasValidHttpImg
+                      ? theme.colorScheme.surfaceContainerHighest.withOpacity(isCard ? 0.35 : 0.45)
+                      : null,
+                ),
+                foregroundDecoration: BoxDecoration(
+                  shape: isRound ? BoxShape.circle : BoxShape.rectangle,
+                  borderRadius: isRound ? null : BorderRadius.circular(isSmall ? 10 : 14),
+                  border: Border.all(
+                    color: isDark ? Colors.white.withOpacity(0.08) : Colors.black.withOpacity(0.05),
+                    width: 0.7,
+                  ),
                 ),
                 child: isRound
                     ? ClipOval(child: iconContent)
                     : ClipRRect(
-                        borderRadius: BorderRadius.circular(isSmall ? 9 : 12),
+                        borderRadius: BorderRadius.circular(isSmall ? 10 : 14),
                         child: iconContent,
                       ),
               ),
-              SizedBox(height: isSmall ? 4 : 6),
+              SizedBox(height: isSmall ? 5 : 7),
               HikerRichText(
                 text: item.title,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 textAlign: TextAlign.center,
-                style: TextStyle(fontSize: isSmall ? 11 : 12, fontWeight: FontWeight.w600),
+                style: TextStyle(
+                  fontSize: isSmall ? 11 : 12,
+                  fontWeight: FontWeight.w500,
+                  letterSpacing: -0.1,
+                ),
               ),
             ],
           ),
@@ -223,17 +238,17 @@ class IconCardTile {
 
     return TvFocusable(
       onTap: onTap,
-      borderRadius: BorderRadius.circular(12),
+      borderRadius: BorderRadius.circular(16),
       scaleMultiplier: 1.02,
       child: Container(
-        margin: const EdgeInsets.symmetric(vertical: 3, horizontal: 2),
-        padding: const EdgeInsets.symmetric(vertical: 9, horizontal: 14),
+        margin: const EdgeInsets.symmetric(vertical: 4, horizontal: 2),
+        padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 14),
         decoration: BoxDecoration(
-          color: theme.cardColor,
-          borderRadius: BorderRadius.circular(12),
+          color: theme.colorScheme.surfaceContainerHighest.withOpacity(isDark ? 0.36 : 0.48),
+          borderRadius: BorderRadius.circular(16),
           border: Border.all(
-            color: isDark ? Colors.white.withOpacity(0.06) : Colors.black.withOpacity(0.05),
-            width: 0.8,
+            color: isDark ? Colors.white.withOpacity(0.08) : Colors.black.withOpacity(0.05),
+            width: 0.7,
           ),
         ),
         child: Row(
@@ -281,12 +296,17 @@ class IconCardTile {
     final hasDesc = !isRightIcon && item.desc != null && item.desc!.trim().isNotEmpty;
     final semanticInfo = resolveSemanticIcon(item);
 
+    final isDark = theme.brightness == Brightness.dark;
     final avatarBox = Container(
       width: 28,
       height: 28,
       decoration: BoxDecoration(
         shape: BoxShape.circle,
-        color: theme.colorScheme.surfaceContainerHighest.withOpacity(0.5),
+        color: theme.colorScheme.surfaceContainerHighest.withOpacity(0.55),
+        border: Border.all(
+          color: isDark ? Colors.white.withOpacity(0.1) : Colors.black.withOpacity(0.06),
+          width: 0.7,
+        ),
       ),
       child: ClipOval(
         child: hasValidImg

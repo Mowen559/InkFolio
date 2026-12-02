@@ -34,10 +34,10 @@ class HikerLifecycleAndProxyShim {
         }
       };
       global.findJavaClass = global.loadJavaClass || function() { return {}; };
-      global.evalPrivateJS = function(key) {
-        var code = typeof global.getPrivateJS === 'function' ? global.getPrivateJS(key) : '';
-        return code ? (1, eval)(code) : null;
-      };
+      global.getCopy = global.getCopy || global.getClipboard;
+      global.getClip = global.getClip || global.getClipboard;
+      global.getClipText = global.getClipText || global.getClipboard;
+      global.setClip = global.setClip || global.setClipboard || global.copy;
       global.cacheCode0 = function(code) {
         if (typeof global.cacheCode === 'function') global.cacheCode(code);
       };
@@ -101,6 +101,8 @@ class HikerLifecycleAndProxyShim {
       function setLastChapterRule(ruleStr) {
         sendMessage('__native_setLastChapterRule', String(ruleStr || ''));
       }
+      global.__nativeHostApi = global.__nativeHostApi || {};
+      global.__nativeHostApi.setLastChapterRule = setLastChapterRule;
       global.setLastChapterRule = setLastChapterRule;
 
       function refreshX5WebView(url) {
@@ -149,48 +151,15 @@ class HikerLifecycleAndProxyShim {
       global.fetchAsync = fetchAsync;
       global.requestAsync = requestAsync;
 
-      function fetchCache(url, hours, options) {
-        var u = String(url || '');
-        if (!u) return '';
-        var hNum = (hours === undefined || hours === null || hours === '') ? 24 : Number(hours);
-        var hashStr = (typeof global.md5 === 'function') ? global.md5(u) : encodeURIComponent(u);
-        var cacheKey = '__fetchCache_' + hashStr;
-        var staleData = '';
-        try {
-          var rawCached = (typeof global.getMyVar === 'function') ? global.getMyVar(cacheKey, '') : '';
-          if (rawCached) {
-            var parsed = JSON.parse(rawCached);
-            if (parsed && typeof parsed.d === 'string' && parsed.d.length > 0) {
-              staleData = parsed.d;
-              if (hNum < 0) return staleData;
-              if (hNum > 0 && parsed.t && (Date.now() - parsed.t) < hNum * 3600000) {
-                return staleData;
-              }
-            }
-          }
-        } catch (_) {}
-        var body = (typeof global.fetch === 'function') ? global.fetch(u, options || {}) : '';
-        var trimmed = String(body || '').trim();
-        var isInvalid = trimmed.length === 0 ||
-            trimmed.indexOf('<!DOCTYPE') === 0 ||
-            trimmed.indexOf('<html') === 0 ||
-            (trimmed.length < 2000 && (
-              trimmed.indexOf('404: Not Found') !== -1 ||
-              trimmed.indexOf('403 Forbidden') !== -1 ||
-              trimmed.indexOf('502 Bad Gateway') !== -1
-            ));
-        if (isInvalid && staleData) {
-          return staleData;
-        }
-        if (!isInvalid && body && body.length < 200000) {
-          try {
-            if (typeof global.putMyVar === 'function') {
-              global.putMyVar(cacheKey, JSON.stringify({ t: Date.now(), d: body }));
-            }
-          } catch (_) {}
-        }
-        return body || '';
-      }
+      // 统一 fetchCache：优先复用共享包 HikerCoreShim.createFetchCache (libs/ 文件缓存 + 炸站降级)
+      var fetchCache = (typeof HikerCoreShim !== 'undefined' && typeof HikerCoreShim.createFetchCache === 'function')
+          ? HikerCoreShim.createFetchCache(global, global.__hostBridge)
+          : (typeof global.fetchCache === 'function'
+              ? global.fetchCache
+              : function(url, _hours, options) {
+                  var u = String(url || '');
+                  return (u && typeof global.fetch === 'function') ? global.fetch(u, options || {}) : '';
+                });
       global.fetchCache = fetchCache;
       global.fc = fetchCache;
       if (typeof window !== 'undefined') {
@@ -208,7 +177,11 @@ class HikerLifecycleAndProxyShim {
       function getPrivateJS(key) {
         return (typeof global.getMyVar === 'function') ? global.getMyVar('__private_js_' + String(key || ''), '') : '';
       }
+      function setPrivateJS(key, code) {
+        if (typeof global.putMyVar === 'function') global.putMyVar('__private_js_' + String(key || ''), String(code != null ? code : ''));
+      }
       global.getPrivateJS = getPrivateJS;
+      global.setPrivateJS = setPrivateJS;
 
       var _listeners = {};
       global._listeners = _listeners;

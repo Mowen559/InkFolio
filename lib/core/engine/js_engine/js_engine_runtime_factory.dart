@@ -52,8 +52,6 @@ class JsEngineRuntimeFactory {
       'preRule': rule.preRule,
       'ua': rule.ua,
       'icon': rule.icon,
-      'source_json': rule.sourceJson,
-      'sourceJson': rule.sourceJson,
     };
   }
 

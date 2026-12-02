@@ -139,26 +139,32 @@ class ActionDialogHelper {
     return labels;
   }
 
+  static String _encodeJsLiteral(String raw) => jsonEncode(raw)
+      .replaceAll('\u2028', r'\u2028')
+      .replaceAll('\u2029', r'\u2029');
+
   /// 构造 showSelectOptions 选中后的 JS 回调执行脚本文本
   static String buildSelectCallbackScript(
     String callbackJs,
     HikerSelectResult selected,
   ) {
-    final encodedVal = jsonEncode(selected.value)
-        .replaceAll('\u2028', r'\u2028')
-        .replaceAll('\u2029', r'\u2029');
+    final encodedVal = _encodeJsLiteral(selected.value);
+    final encodedCallback = _encodeJsLiteral(callbackJs);
     return '''(() => {
       var input = $encodedVal;
       var MY_INDEX = ${selected.index};
+      var __cbSrc = $encodedCallback;
+      var __cbFn;
       try {
-        return (function() {
-          return ($callbackJs);
-        })();
+        __cbFn = new Function('input', 'MY_INDEX', 'return (' + __cbSrc + ');');
       } catch (_) {
-        return (function() {
-          $callbackJs
-        })();
+        __cbFn = new Function('input', 'MY_INDEX', __cbSrc);
       }
+      var __cbRes = __cbFn(input, MY_INDEX);
+      if (typeof __cbRes === 'function') {
+        __cbRes = __cbRes(input, MY_INDEX);
+      }
+      return __cbRes;
     })()''';
   }
 

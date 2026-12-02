@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
@@ -122,6 +123,15 @@ class RuleKeyVaultService {
       ..addAll(services);
   }
 
+  void updateEvalPrivateKeys(List<String> keys) {
+    for (final k in keys) {
+      final clean = k.trim();
+      if (clean.isNotEmpty && !_evalPrivateKeys.contains(clean)) {
+        _evalPrivateKeys.add(clean);
+      }
+    }
+  }
+
   List<String> get evalPrivateKeys => List.unmodifiable(_evalPrivateKeys);
 
   ServiceSecret? getService(String serviceKey) => _services[serviceKey];
@@ -132,7 +142,7 @@ class RuleKeyVaultService {
     return Map<String, dynamic>.from(s.credentials);
   }
 
-  /// 异步从远端密钥库增量拉取并注入本地引擎
+  /// 异步从远端密钥库并发竞速拉取并注入本地引擎（消除串行超时等待）
   Future<bool> syncVault({bool force = false}) async {
     if (_isSynced && !force) return true;
     final now = DateTime.now().millisecondsSinceEpoch;
@@ -140,45 +150,60 @@ class RuleKeyVaultService {
     if (!force && (now - _lastSyncAttempt) < 300000) return false;
     _lastSyncAttempt = now;
 
-    final ts = now;
-    for (final base in keyVaultSources) {
+    final completer = Completer<bool>();
+    var remaining = keyVaultSources.length;
+
+    Future<void> probeSource(String base) async {
       final sep = base.contains('?') ? '&' : '?';
-      final url = '$base${sep}_t=$ts';
+      final url = '$base${sep}_t=$now';
       try {
         final resp = await _dio.get<String>(url);
-        if (resp.statusCode != null && resp.statusCode! >= 200 && resp.statusCode! < 300 && resp.data != null) {
+        if (resp.statusCode != null &&
+            resp.statusCode! >= 200 &&
+            resp.statusCode! < 300 &&
+            resp.data != null) {
           final data = jsonDecode(resp.data!);
-          if (data is Map) {
-            // 1. 同步 evalPrivateJS 密钥
-            if (data['evalPrivateJS'] is Map && data['evalPrivateJS']['keys'] is List) {
-              final newKeys = (data['evalPrivateJS']['keys'] as List).map((e) => e.toString()).toList();
-              for (final k in newKeys) {
-                if (k.trim().isNotEmpty && !_evalPrivateKeys.contains(k.trim())) {
-                  _evalPrivateKeys.add(k.trim());
-                }
-              }
-            }
-
-            // 2. 同步 services 凭据
-            if (data['services'] is Map) {
-              final sMap = data['services'] as Map;
-              sMap.forEach((k, v) {
-                if (v is Map) {
-                  _services[k.toString()] = ServiceSecret.fromJson(Map<String, dynamic>.from(v));
-                }
-              });
-            }
-
+          if (data is Map && !completer.isCompleted) {
+            _applyRemoteVaultPayload(data);
             _isSynced = true;
             debugPrint('[RuleKeyVaultService] 成功从远端密钥库同步最新凭据 (${_services.keys.join(", ")})');
-            return true;
+            completer.complete(true);
+            return;
           }
         }
-      } catch (e) {
-        // 多镜像并发/轮询重试期间静默忽略单点网络抖动，避免控制台产生大量超时报警噪音
+      } catch (_) {
+        // 并发竞速期间忽略单源失败，由下方计数收口
+      } finally {
+        remaining--;
+        if (remaining <= 0 && !completer.isCompleted) {
+          debugPrint('[RuleKeyVaultService] 远端密钥库所有镜像源均不可达，保留本地默认密钥池');
+          completer.complete(false);
+        }
       }
     }
-    debugPrint('[RuleKeyVaultService] 远端密钥库所有镜像源均不可达，保留本地默认密钥池');
-    return false;
+
+    for (final base in keyVaultSources) {
+      unawaited(probeSource(base));
+    }
+    return completer.future;
+  }
+
+  void _applyRemoteVaultPayload(Map data) {
+    if (data['evalPrivateJS'] is Map && data['evalPrivateJS']['keys'] is List) {
+      final newKeys = (data['evalPrivateJS']['keys'] as List).map((e) => e.toString()).toList();
+      for (final k in newKeys) {
+        if (k.trim().isNotEmpty && !_evalPrivateKeys.contains(k.trim())) {
+          _evalPrivateKeys.add(k.trim());
+        }
+      }
+    }
+    if (data['services'] is Map) {
+      final sMap = data['services'] as Map;
+      sMap.forEach((k, v) {
+        if (v is Map) {
+          _services[k.toString()] = ServiceSecret.fromJson(Map<String, dynamic>.from(v));
+        }
+      });
+    }
   }
 }

@@ -1,24 +1,37 @@
+import 'dart:convert';
 import 'package:flutter/material.dart';
+import '../../../core/browser/hiker_browser_service.dart';
 import '../../../core/database/app_database.dart';
 import '../../../core/market/rule_import_service.dart';
 import '../../../domain/models/rule.dart';
+import '../subpage_page.dart';
 
 /// 小程序导入成功后的“打开 / 不打开”交互提示与显式唤醒协调器
 class RuleImportPostPrompt {
   RuleImportPostPrompt._();
 
-  /// 展示导入完成确认框：绝不默认跳转；用户可选「不打开」或「立即打开」
+  /// 展示导入完成确认框；若为 `@import=` 返回子页面/网页路由则直接拉起目标页对齐海阔原生逻辑
   static Future<bool> showAndMaybeOpen({
     required BuildContext context,
     required List<HikerRule> importedRules,
     required String message,
     List<String> statLines = const [],
     List<String> warnings = const [],
+    String? targetPageUrl,
     ValueChanged<HikerRule>? onOpenRule,
   }) async {
     if (!context.mounted) return false;
     final messenger = ScaffoldMessenger.of(context);
     messenger.removeCurrentSnackBar();
+
+    final cleanTarget = targetPageUrl?.trim() ?? '';
+    if (cleanTarget.isNotEmpty) {
+      return await _openFollowUpTargetPage(
+        context,
+        cleanTarget: cleanTarget,
+        importedRules: importedRules,
+      );
+    }
 
     if (importedRules.isEmpty) {
       messenger.showSnackBar(
@@ -152,6 +165,63 @@ class RuleImportPostPrompt {
           ),
         ),
       );
+    }
+    return false;
+  }
+
+  static Future<bool> _openFollowUpTargetPage(
+    BuildContext context, {
+    required String cleanTarget,
+    required List<HikerRule> importedRules,
+  }) async {
+    if (cleanTarget.startsWith('web://')) {
+      final url = cleanTarget.substring(6).trim();
+      if (url.isNotEmpty) {
+        HikerBrowserService.instance.openInAppBrowser(
+          context,
+          url: url,
+          title: '云口令',
+        );
+        return true;
+      }
+    } else if (cleanTarget.startsWith('x5://')) {
+      final x5Url = cleanTarget.substring(5).trim();
+      if (x5Url.isNotEmpty) {
+        final hostRule = importedRules.isNotEmpty
+            ? importedRules.first
+            : HikerRule(id: '__x5_import__', title: '云口令', url: 'hiker://empty');
+        await Navigator.of(context).push<bool>(
+          MaterialPageRoute(
+            builder: (_) => SubpagePage(
+              rule: hostRule,
+              subpagePath: 'x5_import',
+              initialTitle: '云口令',
+              targetUrl: 'hiker://empty',
+              inlineRule:
+                  'js:setResult([{url:${jsonEncode(x5Url)},desc:"100%&&float",col_type:"x5_webview_single",extra:{canBack:true}}]);',
+            ),
+          ),
+        );
+        return true;
+      }
+    } else if (cleanTarget.startsWith('hiker://page/') &&
+        importedRules.isNotEmpty) {
+      final primary = importedRules.first;
+      final path = cleanTarget
+          .replaceFirst(RegExp(r'^hiker:\/\/page\/'), '')
+          .split('?')[0]
+          .split('#')[0]
+          .trim();
+      await Navigator.of(context).push<bool>(
+        MaterialPageRoute(
+          builder: (_) => SubpagePage(
+            rule: primary,
+            subpagePath: path.isNotEmpty ? path : 'import',
+            targetUrl: cleanTarget,
+          ),
+        ),
+      );
+      return true;
     }
     return false;
   }

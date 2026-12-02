@@ -68,7 +68,8 @@ class RuleClipboardDetector {
       }
 
       final importService = RuleImportService.instance;
-      if (!importService.isRuleCommand(text)) {
+      if (!importService.isRuleCommand(text) ||
+          !RuleCommandClassifier.canLocallyResolveClipboardCommand(text)) {
         return null;
       }
 
@@ -134,6 +135,7 @@ class RuleClipboardDetector {
         importedRules: importRes.rules,
         message: importRes.message,
         warnings: importRes.warnings,
+        targetPageUrl: importRes.targetPageUrl,
       );
     }
   }

@@ -62,6 +62,19 @@ class SandboxStorageScript {
             }
           } catch (_) {}
         }
+        if (!found && fullKey) {
+          try {
+            var nativeRaw = sendMessage('__native_getMyVar', JSON.stringify({ key: fullKey, rawKey: String(key || '') }));
+            if (typeof nativeRaw === 'string' && nativeRaw.length > 0) {
+              var nativeParsed = JSON.parse(nativeRaw);
+              if (nativeParsed && nativeParsed.found) {
+                global.__varCache = global.__varCache || {};
+                global.__varCache[fullKey] = nativeParsed.value;
+                return normalizeStorage0Value(nativeParsed.value, defaultVal);
+              }
+            }
+          } catch (_) {}
+        }
         return normalizeStorage0Value(found ? rawVal : (defaultVal !== undefined ? defaultVal : ''), defaultVal);
       }
 
@@ -161,14 +174,17 @@ class SandboxStorageScript {
       global.fileToString = global.readFile;
 
       global.writeFile = function(filename, content) {
-        if (!filename) return;
+        if (!filename) return false;
         var pathStr = String(filename).trim();
         var text = (content === null || content === undefined)
           ? ''
           : (typeof content === 'object' ? JSON.stringify(content) : String(content));
         try {
-          sendMessage('__native_writeFile', JSON.stringify({ path: pathStr, content: text }));
-        } catch (_) {}
+          var ok = sendMessage('__native_writeFile', JSON.stringify({ path: pathStr, content: text }));
+          return ok === true || ok === 'true' || ok === undefined;
+        } catch (_) {
+          return false;
+        }
       };
       global.saveFile = global.writeFile;
 

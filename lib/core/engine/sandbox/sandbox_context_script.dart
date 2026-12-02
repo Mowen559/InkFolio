@@ -93,29 +93,25 @@ class SandboxContextScript {
         } else if (rule !== undefined && rule !== null && String(rule).trim()) {
           opts.checkJs = String(rule);
         }
-        return global.fetchCodeByWebView(url, opts);
+        opts.isWebRule = true; return global.fetchCodeByWebView(url, opts);
       };
       global.ewr = global.executeWebRule;
       window.executeWebRule = global.executeWebRule;
       window.ewr = global.executeWebRule;
 
-      var _nativeSendMessage = (typeof sendMessage !== 'undefined') ? sendMessage : function() {};
+      var _nativeSendMessage = global.__hkRawSendMessage || ((typeof sendMessage === 'function' && !sendMessage.__hkSafeSend) ? sendMessage : function() {});
+      global.__hkRawSendMessage = _nativeSendMessage;
       function safeSendMessage(channel, payload) {
         var str = '';
         if (typeof payload === 'string') {
-          var trimmed = payload.trim();
-          if ((trimmed.startsWith('{') && trimmed.endsWith('}')) ||
-              (trimmed.startsWith('[') && trimmed.endsWith(']')) ||
-              (trimmed.startsWith('"') && trimmed.endsWith('"'))) {
-            str = payload;
-          } else {
-            str = JSON.stringify(payload);
-          }
+          var t = payload.trim();
+          str = ((t.startsWith('{') && t.endsWith('}')) || (t.startsWith('[') && t.endsWith(']')) || (t.startsWith('"') && t.endsWith('"'))) ? payload : JSON.stringify(payload);
         } else {
           str = JSON.stringify(payload !== undefined ? payload : '');
         }
         return _nativeSendMessage(channel, str);
       }
+      safeSendMessage.__hkSafeSend = true;
       sendMessage = safeSendMessage;
       global.sendMessage = safeSendMessage;
 
@@ -333,7 +329,7 @@ class SandboxContextScript {
       };
       global.header = header;
 
-      var requireCache = function(u, h) {
+      var requireCache = global.requireCache || global.rc || function(u, h) {
         return typeof global.require === 'function' ? global.require(u, h) : (typeof global.fetchCache === 'function' ? global.fetchCache(u, h) : '');
       };
       global.requireCache = requireCache;

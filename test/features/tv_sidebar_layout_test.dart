@@ -14,7 +14,7 @@ void main() {
     const destinations = [
       AdaptiveNavigationItem(icon: Icons.home_outlined, selectedIcon: Icons.home, label: '主页'),
       AdaptiveNavigationItem(icon: Icons.search_outlined, selectedIcon: Icons.search, label: '搜索'),
-      AdaptiveNavigationItem(icon: Icons.video_library_outlined, selectedIcon: Icons.video_library, label: '收藏'),
+      AdaptiveNavigationItem(icon: Icons.history_outlined, selectedIcon: Icons.history, label: '最近'),
       AdaptiveNavigationItem(icon: Icons.settings_outlined, selectedIcon: Icons.settings, label: '设置'),
     ];
 
@@ -45,7 +45,7 @@ void main() {
     // 校验所有导航文字中心 X 坐标严格对齐同一中轴线（无左右错位/歪斜）
     final homeCenter = tester.getCenter(find.text('主页'));
     final searchCenter = tester.getCenter(find.text('搜索'));
-    final favCenter = tester.getCenter(find.text('收藏'));
+    final favCenter = tester.getCenter(find.text('最近'));
     final settingsCenter = tester.getCenter(find.text('设置'));
 
     expect((homeCenter.dx - 50.0).abs(), lessThan(1.0));

@@ -174,14 +174,16 @@ class LocalResourceImportService {
     var rulesCount = 0;
     final notes = <String>[];
     final localPyMap = <String, String>{};
+    final standalonePyEntries = <ToolkitResourceEntry>[];
+    final consumedPyPaths = <String>{};
 
-    // 先处理并拷入 .py 文件，便于同批次 TVBox JSON 相对路径直接绑定
+    // 先处理并拷入 .py 文件，便于同批次 TVBox JSON 相对路径直接绑定，未被引用的再独立入库
     for (final filePath in paths) {
       if (p.extension(filePath).toLowerCase() != '.py') continue;
       final copied = await _copyPyIntoSandbox(filePath, sandboxPyDirOverride: sandboxPyDirOverride);
       if (copied != null) {
         localPyMap[p.basename(filePath)] = copied;
-        toResources.add(ToolkitResourceEntry(
+        standalonePyEntries.add(ToolkitResourceEntry(
           id: TvBoxLiveParser.stableId('tvbox_py', copied),
           kind: 'tvbox_py',
           title: p.basenameWithoutExtension(copied),
@@ -231,6 +233,9 @@ class LocalResourceImportService {
               localPyFilesByName: localPyMap,
               baseDir: p.dirname(filePath),
             );
+            for (final r in parsed) {
+              if (r.kind == 'tvbox_py') consumedPyPaths.add(r.baseUrl);
+            }
             toResources.addAll(parsed);
             continue;
           }
@@ -256,6 +261,12 @@ class LocalResourceImportService {
 
       final hikerRes = await RuleImportService.instance.parseAndImport(raw, activateImported: false);
       if (hikerRes.success) rulesCount += hikerRes.rules.length;
+    }
+
+    for (final pyEntry in standalonePyEntries) {
+      if (!consumedPyPaths.contains(pyEntry.baseUrl)) {
+        toResources.add(pyEntry);
+      }
     }
 
     final savedResources = await DslResourceSourceStore.upsertAll(toResources);

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../domain/dsl/deep_page_models.dart';
 import '../components/tv_focusable_card.dart';
+import '../toolkits/dsl_source_card_actions.dart';
 import 'dsl_atomic_and_cards.dart';
 import 'dsl_floating_toolbar.dart';
 
@@ -193,6 +194,13 @@ class _DslSourceCardState extends State<DslSourceCard> {
       showFocusBorder: true,
       focusBorderColor: theme.colorScheme.primary,
       onTap: widget.node.onClick.isEmpty ? null : () => widget.onTrigger(widget.node.onClick, item: widget.record, index: widget.index),
+      onLongPress: () => DslSourceCardActions.showMenu(
+        context,
+        record: widget.record,
+        onActivate: widget.node.onClick.isEmpty
+            ? null
+            : () => widget.onTrigger(widget.node.onClick, item: widget.record, index: widget.index),
+      ),
       onCustomKeyEvent: (node, event) {
         if (event is! KeyDownEvent || !node.hasPrimaryFocus) return KeyEventResult.ignored;
         if (event.logicalKey == LogicalKeyboardKey.arrowUp) {
@@ -244,7 +252,23 @@ class _DslSourceCardState extends State<DslSourceCard> {
                     ],
                   ),
                 ),
-                Icon(Icons.more_horiz_rounded, size: 16, color: theme.hintColor),
+                MouseRegion(
+                  cursor: SystemMouseCursors.click,
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: () => DslSourceCardActions.showMenu(
+                      context,
+                      record: widget.record,
+                      onActivate: widget.node.onClick.isEmpty
+                          ? null
+                          : () => widget.onTrigger(widget.node.onClick, item: widget.record, index: widget.index),
+                    ),
+                    child: Padding(
+                      padding: const EdgeInsets.all(6),
+                      child: Icon(Icons.more_horiz_rounded, size: 16, color: theme.hintColor),
+                    ),
+                  ),
+                ),
               ],
             ),
             const SizedBox(height: 12),

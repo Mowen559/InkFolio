@@ -62,6 +62,7 @@ class DslHeroShowcaseDock extends StatelessWidget {
               final it = items[idx];
               final selected = idx == safeIdx;
               final cover = HikerImageUrl.promoteToUltraHd((it['cover'] ?? it['pic'] ?? '').toString());
+              final referer = '${it['referer'] ?? ''}'.trim();
               final title = (it['title'] ?? it['name'] ?? '').toString();
               final badge = (it['badge'] ?? '').toString();
               final subtitle = (it['subtitle'] ?? '').toString();
@@ -135,7 +136,7 @@ class DslHeroShowcaseDock extends StatelessWidget {
                               child: Stack(
                                 fit: StackFit.expand,
                                 children: [
-                                  HikerImage(imageUrl: cover, fit: BoxFit.cover),
+                                  HikerImage(imageUrl: cover, fit: BoxFit.cover, fallbackReferer: referer.isNotEmpty ? referer : null),
                                   // 左上角优酷式榜单角标
                                   Positioned(
                                     top: 0,

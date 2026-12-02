@@ -5,6 +5,9 @@ class ModuleEvalGuardScript {
   static String build() {
     return '''
       function _evalModuleSource(rawCode, cacheKey, modOptions, label, isInlineRequire, isPreSanitized) {
+        if (typeof cacheKey === 'string') {
+          cacheKey = cacheKey.replace(/^[^/]+@(?=https?:\\/\\/|hiker:\\/\\/|file:\\/\\/)/, '');
+        }
         log('[ModuleLoader _evalModuleSource] ' + label + ': ' + cacheKey);
         var prevLoadingUrl = global.__currentLoadingModuleUrl;
         global.__currentLoadingModuleUrl = cacheKey;
@@ -65,7 +68,11 @@ class ModuleEvalGuardScript {
             try {
               var methodUrl = cacheKey.replace(/[^/]*\$/, 'SrcJuMethod.js');
               if (methodUrl !== cacheKey) {
-                global.require(methodUrl);
+                if (typeof _requireInContext === 'function') {
+                  _requireInContext(methodUrl, undefined, false);
+                } else {
+                  global.require(methodUrl);
+                }
               }
             } catch(mErr) {
               log('SrcJuMethod.js auto preload notice: ' + mErr);
@@ -177,7 +184,15 @@ class ModuleEvalGuardScript {
 
         var res = undefined;
         var postActive\$ = (global && global.\$) ? global.\$ : active\$;
-        if (typeof module.exports === 'function') {
+        var explicitActiveExports = (active\$.exports !== initialExports)
+            ? active\$.exports
+            : ((postActive\$ && postActive\$.exports !== initialExports) ? postActive\$.exports : undefined);
+        var hasExplicitActiveExports = typeof explicitActiveExports === 'function' ||
+            (explicitActiveExports && typeof explicitActiveExports === 'object' && Object.keys(explicitActiveExports).length > 0);
+        var modOnlyFromChild = module.__propagatedExports !== undefined && module.exports === module.__propagatedExports;
+        if (modOnlyFromChild && hasExplicitActiveExports) {
+          res = explicitActiveExports;
+        } else if (typeof module.exports === 'function') {
           res = module.exports;
         } else if (typeof active\$.exports === 'function') {
           res = active\$.exports;

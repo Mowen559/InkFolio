@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'package:path/path.dart' as p;
 import 'bridge/engine_filesystem_bridge.dart';
+import 'hiker_github_mirror_router.dart';
 import '../util/hiker_url_resolver.dart';
 import '../network/http_client.dart';
 import '../network/hybrid_cookie_bridge.dart';
@@ -372,13 +373,15 @@ class HikerNetworkBridge {
         baseCurlArgs.addAll(['-H', 'Connection: close']);
       }
 
+      File? tempBodyFile;
       if (reqMethod != 'GET' && reqMethod != 'HEAD') {
         baseCurlArgs.addAll(['-X', reqMethod]);
-        if (body != null) {
+        if (body is List<int>) {
+          tempBodyFile = File(p.join(Directory.systemTemp.path, 'dc_curl_${DateTime.now().microsecondsSinceEpoch}.bin'))..writeAsBytesSync(body);
+          baseCurlArgs.addAll(['--data-binary', '@${tempBodyFile.path}']);
+        } else if (body != null) {
           final encoded = body is Map
-              ? body.entries
-                  .map((e) => '${Uri.encodeQueryComponent(e.key.toString())}=${Uri.encodeQueryComponent(e.value?.toString() ?? '')}')
-                  .join('&')
+              ? body.entries.map((e) => '${Uri.encodeQueryComponent(e.key.toString())}=${Uri.encodeQueryComponent(e.value?.toString() ?? '')}').join('&')
               : body.toString();
           baseCurlArgs.addAll(['--data-raw', encoded]);
         }
@@ -391,32 +394,9 @@ class HikerNetworkBridge {
         executable = File('/system/bin/curl').existsSync() ? '/system/bin/curl' : 'curl';
       }
 
-      final List<String> candidateUrls = [];
-      if (isGithub) {
-        String rawTargetUrl = cleanUrl;
-        for (final prefix in [
-          'https://ghproxy.net/',
-          'https://mirror.ghproxy.com/',
-          'https://gh-proxy.com/',
-          'https://ghproxy.cn/',
-        ]) {
-          if (rawTargetUrl.startsWith(prefix)) {
-            rawTargetUrl = rawTargetUrl.substring(prefix.length);
-            break;
-          }
-        }
-        candidateUrls.add('https://ghproxy.net/$rawTargetUrl');
-        candidateUrls.add('https://mirror.ghproxy.com/$rawTargetUrl');
-        candidateUrls.add('https://gh-proxy.com/$rawTargetUrl');
-        candidateUrls.add('https://ghproxy.cn/$rawTargetUrl');
-        if (rawTargetUrl.contains('raw.githubusercontent.com/')) {
-          final subPath = rawTargetUrl.substring(rawTargetUrl.indexOf('raw.githubusercontent.com/') + 24);
-          candidateUrls.add('https://raw.gitmirror.com/$subPath');
-        }
-        candidateUrls.add(rawTargetUrl);
-      } else {
-        candidateUrls.add(cleanUrl);
-      }
+      final List<String> candidateUrls = isGithub
+          ? HikerGithubMirrorRouter.buildCandidateUrls(cleanUrl)
+          : [cleanUrl];
 
       ProcessResult? result;
 
@@ -486,25 +466,21 @@ class HikerNetworkBridge {
              bodyStr.contains('403 Forbidden'));
 
         if (isExitOk && bodyStr.trim().isNotEmpty && !isHtmlError) {
+          if (isGithub) HikerGithubMirrorRouter.rememberWinner(candidate);
           result = res;
           break;
         } else {
+          if (isGithub) HikerGithubMirrorRouter.markFailed(candidate);
           result = res;
         }
       }
+      try { tempBodyFile?.deleteSync(); } catch (_) {}
 
       final hasResultHttp = result != null &&
-          (result.stdout.toString().contains('\r\n\r\n') ||
-              result.stdout.toString().contains('\n\n')) &&
-          (result.stdout.toString().contains('HTTP/1.') ||
-              result.stdout.toString().contains('HTTP/2'));
+          (result.stdout.toString().contains('\r\n\r\n') || result.stdout.toString().contains('\n\n')) &&
+          (result.stdout.toString().contains('HTTP/1.') || result.stdout.toString().contains('HTTP/2'));
       final isResultOk = result != null &&
-          (result.exitCode == 0 ||
-              ((result.exitCode == 18 ||
-                      result.exitCode == 28 ||
-                      result.exitCode == 1 ||
-                      result.exitCode == 56) &&
-                  hasResultHttp));
+          (result.exitCode == 0 || ((result.exitCode == 18 || result.exitCode == 28 || result.exitCode == 1 || result.exitCode == 56) && hasResultHttp));
 
       if (isResultOk) {
         final rawOutput = result.stdout.toString();

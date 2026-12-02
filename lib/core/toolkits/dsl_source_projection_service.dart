@@ -130,9 +130,13 @@ class DslSourceProjectionService {
     final rules = await _safe(() => AppDatabase.instance.getAllRules(), const <HikerRule>[]);
     final activeRuleId = await _safe(() => AppDatabase.instance.getActiveRuleId(), null);
 
+    final effectiveActive = (activeSourceId.isNotEmpty && activeSourceId != 'auto')
+        ? activeSourceId
+        : '${prefs['activeSourceId'] ?? ''}'.trim();
+
     return projectSources(
       hostAppId: appId,
-      activeSourceId: activeSourceId,
+      activeSourceId: effectiveActive,
       prefs: prefs,
       scope: scope,
       customPages: customPages,

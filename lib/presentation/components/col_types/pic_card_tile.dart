@@ -91,36 +91,36 @@ class PicCardTile {
       return TvFocusable(
         onTap: onTap,
         onLongPress: onLongPress != null ? () => onLongPress(item) : null,
-        borderRadius: BorderRadius.circular(10),
+        borderRadius: BorderRadius.circular(14),
         scaleMultiplier: 1.03,
         child: Container(
-          padding: const EdgeInsets.all(8),
+          padding: const EdgeInsets.all(10),
           decoration: BoxDecoration(
-            color: theme.cardColor,
-            borderRadius: BorderRadius.circular(10),
+            color: theme.cardColor.withOpacity(isDark ? 0.88 : 0.96),
+            borderRadius: BorderRadius.circular(14),
             border: Border.all(
-              color: isDark ? Colors.white.withOpacity(0.06) : Colors.black.withOpacity(0.05),
-              width: 0.8,
+              color: isDark ? Colors.white.withOpacity(0.08) : Colors.black.withOpacity(0.05),
+              width: 0.7,
             ),
             boxShadow: [
               BoxShadow(
-                color: Colors.black.withOpacity(isDark ? 0.2 : 0.04),
-                blurRadius: 5,
-                offset: const Offset(0, 1.5),
+                color: Colors.black.withOpacity(isDark ? 0.22 : 0.045),
+                blurRadius: 8,
+                offset: const Offset(0, 2),
               ),
             ],
           ),
           child: Row(
             children: [
               ClipRRect(
-                borderRadius: BorderRadius.circular(8),
+                borderRadius: BorderRadius.circular(10),
                 child: SizedBox(
                   width: 56,
                   height: 56,
                   child: HikerImage(imageUrl: item.img, fit: BoxFit.cover),
                 ),
               ),
-              const SizedBox(width: 10),
+              const SizedBox(width: 11),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -130,7 +130,12 @@ class PicCardTile {
                       text: item.title,
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, height: 1.3),
+                      style: const TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                        height: 1.3,
+                        letterSpacing: -0.1,
+                      ),
                     ),
                     if (item.desc != null && item.desc!.trim().isNotEmpty) ...[
                       const SizedBox(height: 3),
@@ -138,7 +143,11 @@ class PicCardTile {
                         text: item.desc!,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: TextStyle(fontSize: 11, color: theme.textTheme.bodySmall?.color),
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                          color: theme.colorScheme.onSurfaceVariant.withOpacity(0.78),
+                        ),
                       ),
                     ],
                   ],
@@ -151,71 +160,98 @@ class PicCardTile {
     }
 
     final defaultAspect = item.colType == ArticleColType.cardPic22 ? 1.6 : 1.0;
+    final mediaBox = item.customHeight != null && item.customHeight! > 0
+        ? SizedBox(
+            height: item.customHeight,
+            width: double.infinity,
+            child: HikerImage(imageUrl: item.img, fit: BoxFit.cover),
+          )
+        : AspectRatio(
+            aspectRatio: item.customAspectRatio ?? defaultAspect,
+            child: HikerImage(
+              imageUrl: item.img,
+              fit: BoxFit.cover,
+            ),
+          );
 
     return TvFocusable(
       onTap: onTap,
       onLongPress: onLongPress != null ? () => onLongPress(item) : null,
-      borderRadius: BorderRadius.circular(10),
+      borderRadius: BorderRadius.circular(14),
       scaleMultiplier: 1.04,
-      child: Container(
-        decoration: BoxDecoration(
-          color: theme.cardColor,
-          borderRadius: BorderRadius.circular(10),
-          border: Border.all(
-            color: isDark ? Colors.white.withOpacity(0.06) : Colors.black.withOpacity(0.05),
-            width: 0.8,
-          ),
-          boxShadow: [
-            BoxShadow(
-              color: Colors.black.withOpacity(isDark ? 0.2 : 0.04),
-              blurRadius: 5,
-              offset: const Offset(0, 1.5),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(
+            decoration: BoxDecoration(
+              color: theme.colorScheme.surfaceContainerHighest.withOpacity(0.35),
+              borderRadius: BorderRadius.circular(14),
+              boxShadow: [
+                BoxShadow(
+                  color: Colors.black.withOpacity(isDark ? 0.28 : 0.06),
+                  blurRadius: 10,
+                  offset: const Offset(0, 3),
+                ),
+              ],
             ),
-          ],
-        ),
-        clipBehavior: Clip.antiAlias,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            item.customHeight != null && item.customHeight! > 0
-                ? SizedBox(
-                    height: item.customHeight,
-                    width: double.infinity,
-                    child: HikerImage(imageUrl: item.img, fit: BoxFit.cover),
-                  )
-                : AspectRatio(
-                    aspectRatio: item.customAspectRatio ?? defaultAspect,
-                    child: HikerImage(
-                      imageUrl: item.img,
-                      fit: BoxFit.cover,
-                    ),
-                  ),
-            Padding(
-              padding: const EdgeInsets.all(7),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(14),
+              child: Stack(
                 children: [
-                  HikerRichText(
-                    text: item.title,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
-                  ),
-                  if (item.desc != null && item.desc!.isNotEmpty) ...[
-                    const SizedBox(height: 2),
-                    Text(
-                      HikerRichText.getPlainText(item.desc!),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(fontSize: 10.5, color: theme.hintColor),
+                  mediaBox,
+                  Positioned.fill(
+                    child: IgnorePointer(
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(14),
+                          border: Border.all(
+                            color: isDark
+                                ? Colors.white.withOpacity(0.1)
+                                : Colors.black.withOpacity(0.05),
+                            width: 0.7,
+                          ),
+                        ),
+                      ),
                     ),
-                  ],
+                  ),
                 ],
               ),
             ),
-          ],
-        ),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(2, 7, 2, 2),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                HikerRichText(
+                  text: item.title,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                    height: 1.28,
+                    letterSpacing: -0.1,
+                  ),
+                ),
+                if (item.desc != null && item.desc!.isNotEmpty) ...[
+                  const SizedBox(height: 2.5),
+                  Text(
+                    HikerRichText.getPlainText(item.desc!),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                      color: theme.colorScheme.onSurfaceVariant.withOpacity(0.78),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -229,53 +265,75 @@ class PicCardTile {
   ]) {
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
+    final isCenter = item.colType == ArticleColType.cardPic3Center;
 
     return GestureDetector(
       onLongPress: onLongPress != null ? () => onLongPress(item) : null,
       child: TvFocusable(
         onTap: onTap,
-        borderRadius: BorderRadius.circular(8),
+        borderRadius: BorderRadius.circular(12),
         scaleMultiplier: 1.04,
-        child: Container(
-          decoration: BoxDecoration(
-            color: theme.cardColor,
-            borderRadius: BorderRadius.circular(8),
-            border: Border.all(
-              color: isDark ? Colors.white.withOpacity(0.06) : Colors.black.withOpacity(0.05),
-              width: 0.8,
+        child: Column(
+          crossAxisAlignment: isCenter ? CrossAxisAlignment.center : CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              decoration: BoxDecoration(
+                color: theme.colorScheme.surfaceContainerHighest.withOpacity(0.35),
+                borderRadius: BorderRadius.circular(12),
+                boxShadow: [
+                  BoxShadow(
+                    color: Colors.black.withOpacity(isDark ? 0.24 : 0.05),
+                    blurRadius: 8,
+                    offset: const Offset(0, 2.5),
+                  ),
+                ],
+              ),
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(12),
+                child: Stack(
+                  children: [
+                    AspectRatio(
+                      aspectRatio: 1.0,
+                      child: HikerImage(
+                        imageUrl: item.img,
+                        fit: BoxFit.cover,
+                      ),
+                    ),
+                    Positioned.fill(
+                      child: IgnorePointer(
+                        child: DecoratedBox(
+                          decoration: BoxDecoration(
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(
+                              color: isDark
+                                  ? Colors.white.withOpacity(0.1)
+                                  : Colors.black.withOpacity(0.05),
+                              width: 0.7,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
             ),
-            boxShadow: [
-              BoxShadow(
-                color: Colors.black.withOpacity(isDark ? 0.2 : 0.04),
-                blurRadius: 4,
-                offset: const Offset(0, 1),
-              ),
-            ],
-          ),
-          clipBehavior: Clip.antiAlias,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.center,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              AspectRatio(
-                aspectRatio: 1.0,
-                child: HikerImage(
-                  imageUrl: item.img,
-                  fit: BoxFit.cover,
+            Padding(
+              padding: const EdgeInsets.fromLTRB(2, 6, 2, 2),
+              child: HikerRichText(
+                text: item.title,
+                textAlign: isCenter ? TextAlign.center : TextAlign.left,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                  letterSpacing: -0.1,
                 ),
               ),
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 5),
-                child: HikerRichText(
-                  text: item.title,
-                  textAlign: TextAlign.center,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w500),
-                ),
-              ),
-            ],
-          ),
+            ),
+          ],
         ),
       ),
     );

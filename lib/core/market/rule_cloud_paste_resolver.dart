@@ -22,9 +22,9 @@ class RuleCloudPasteResolver {
   );
 
   static final RegExp anyCloudShortReg = RegExp(
-    r'(?:https?:\/\/pasteme(?:\.tyrantg\.com|\.cn|\.net)?\/|云6[o0]+le\/)[a-zA-Z0-9_\-\/@]+'
-    r'|(?:https?:\/\/(?:www\.)?cmd\.im\/|云5[o0]+le\/)[a-zA-Z0-9_\-\/]+'
-    r'|(?:https?:\/\/(?:www\.)?(?:netcut\.cn|textdb\.online)\/|(?:https?:\/\/)?云2[o0]+le\/(?:apidb\/)?|apidb\/)[a-zA-Z0-9_\-]+',
+    r'(?:https?:\/\/pasteme(?:\.tyrantg\.com|\.cn|\.net)?\/|云6[o0]+le\/)[a-zA-Z0-9_\-\/@]{2,}'
+    r'|(?:https?:\/\/(?:www\.)?cmd\.im\/|云5[o0]+le\/)[a-zA-Z0-9_\-\/]{2,}'
+    r'|(?:https?:\/\/(?:www\.)?(?:netcut\.cn|textdb\.online)\/|(?:https?:\/\/)?云2[o0]+le\/(?:apidb\/)?|(?:^|(?<=[\s\$]))apidb\/)[a-zA-Z0-9_\-]{2,}',
     caseSensitive: false,
   );
 

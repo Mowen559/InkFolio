@@ -5,6 +5,7 @@ import 'package:dio/dio.dart';
 import 'package:dio/io.dart';
 import 'package:cookie_jar/cookie_jar.dart';
 import 'package:dio_cookie_manager/dio_cookie_manager.dart';
+import '../engine/hiker_github_mirror_router.dart';
 import 'hiker_virtual_protocol_resolver.dart';
 import 'resilient_http_connector.dart';
 import 'response_charset_decoder.dart';
@@ -291,25 +292,10 @@ class AppHttpClient {
       requestUrl.contains('gist.githubusercontent.com');
 
   List<String> _buildCandidateUrls(String requestUrl, String method, bool isGithub) {
-    final urlsToTry = <String>[requestUrl];
     if (isGithub && method.toUpperCase() == 'GET') {
-      String rawTargetUrl = requestUrl;
-      for (final prefix in [
-        'https://ghproxy.net/',
-        'https://mirror.ghproxy.com/',
-        'https://gh-proxy.com/',
-        'https://ghproxy.cn/',
-      ]) {
-        if (rawTargetUrl.startsWith(prefix)) {
-          rawTargetUrl = rawTargetUrl.substring(prefix.length);
-          break;
-        }
-      }
-      urlsToTry.insert(0, 'https://ghproxy.net/$rawTargetUrl');
-      urlsToTry.add('https://mirror.ghproxy.com/$rawTargetUrl');
-      urlsToTry.add('https://gh-proxy.com/$rawTargetUrl');
+      return HikerGithubMirrorRouter.buildCandidateUrls(requestUrl);
     }
-    return urlsToTry;
+    return <String>[requestUrl];
   }
 
   bool _isHtmlErrorPage(String targetUrl, String body) {

@@ -91,8 +91,10 @@ extension _DslFreeformBuilderPart on _DeepPageRendererState {
 
       case 'Grid':
         final fullRecs = bound is List ? bound.whereType<Map>().toList() : const <Map>[];
+        final offset = (int.tryParse('${props['offset'] ?? 0}') ?? 0).clamp(0, fullRecs.length);
+        final afterOffset = offset > 0 ? fullRecs.skip(offset).toList() : fullRecs;
         final maxItems = int.tryParse('${props['maxItems'] ?? 0}') ?? 0;
-        final recs = maxItems > 0 && fullRecs.length > maxItems ? fullRecs.take(maxItems).toList() : fullRecs;
+        final recs = maxItems > 0 && afterOffset.length > maxItems ? afterOffset.take(maxItems).toList() : afterOffset;
         final colsMap = props['columns'] is Map ? props['columns'] as Map : const {};
         final cols = DeviceProfile.resolveGridColumns(
           context,

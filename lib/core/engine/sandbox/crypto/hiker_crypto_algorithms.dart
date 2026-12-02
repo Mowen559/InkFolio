@@ -23,7 +23,14 @@ class HikerCryptoAlgorithms {
 
   static String base64Decode(String input) {
     try {
-      final clean = input.replaceAll(RegExp(r'\s+'), '');
+      var clean = input
+          .replaceAll(RegExp(r'\s+'), '')
+          .replaceAll('-', '+')
+          .replaceAll('_', '/')
+          .replaceAll(RegExp(r'[^A-Za-z0-9+/=]'), '');
+      if (clean.isEmpty) return '';
+      final mod = clean.length % 4;
+      if (mod != 0) clean = clean.padRight(clean.length + (4 - mod), '=');
       return utf8.decode(base64.decode(clean), allowMalformed: true);
     } catch (_) {
       return '';
@@ -76,8 +83,8 @@ class HikerCryptoAlgorithms {
   }
 
   static String hikerRsaEncrypt(String data, String key,
-      {Map<String, dynamic>? options}) {
-    if (data.isEmpty || key.isEmpty) return '';
+      {String? dataB64, Map<String, dynamic>? options}) {
+    if ((data.isEmpty && (dataB64 == null || dataB64.isEmpty)) || key.isEmpty) return '';
     try {
       final parser = enc.RSAKeyParser();
       final pem = formatRsaPemKey(key, isPrivate: false);
@@ -86,7 +93,9 @@ class HikerCryptoAlgorithms {
         enc.RSA(publicKey: publicKey, encoding: enc.RSAEncoding.PKCS1),
       );
 
-      final bytes = utf8.encode(data);
+      final bytes = (dataB64 != null && dataB64.isNotEmpty)
+          ? base64.decode(dataB64)
+          : utf8.encode(data);
       final modulusBytes = (publicKey.modulus!.bitLength + 7) ~/ 8;
       final maxBlock = (modulusBytes > 11) ? (modulusBytes - 11) : 117;
 

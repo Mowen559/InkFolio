@@ -172,8 +172,21 @@ class DslActionIconButton extends StatelessWidget {
         return Icons.monitor_heart_outlined;
       case 'play':
         return Icons.play_arrow_rounded;
+      case 'favorite':
+        return Icons.favorite_border_rounded;
+      case 'bookmark':
+        return Icons.bookmark_border_rounded;
+      case 'download':
+        return Icons.download_rounded;
+      case 'sparkles':
+      case 'tmdb':
+        return Icons.auto_awesome_rounded;
       case 'back':
         return Icons.arrow_back_rounded;
+      case 'delete':
+      case 'clear':
+      case 'trash':
+        return Icons.delete_outline_rounded;
       default:
         return (label != null && label.contains('返回'))
             ? Icons.arrow_back_rounded

@@ -62,6 +62,7 @@ class DeepNodeDefinition {
   final DeepNodeDefinition? itemTemplate;
   final DeepNodeDefinition? mobileFallback;
   final List<Map<String, dynamic>> onClick;
+  final List<Map<String, dynamic>> onRemove;
   final List<Map<String, dynamic>> onChange;
   final List<Map<String, dynamic>> onSubmit;
   final List<DeepNodeDefinition> children;
@@ -75,6 +76,7 @@ class DeepNodeDefinition {
     this.itemTemplate,
     this.mobileFallback,
     this.onClick = const [],
+    this.onRemove = const [],
     this.onChange = const [],
     this.onSubmit = const [],
     this.children = const [],
@@ -99,6 +101,7 @@ class DeepNodeDefinition {
           ? DeepNodeDefinition.fromJson(Map<String, dynamic>.from(json['mobileFallback']))
           : null,
       onClick: parseActs(json['onClick']),
+      onRemove: parseActs(json['onRemove']),
       onChange: parseActs(json['onChange']),
       onSubmit: parseActs(json['onSubmit']),
       children: (json['children'] is List)
@@ -119,6 +122,7 @@ class DeepNodeDefinition {
         if (itemTemplate != null) 'itemTemplate': itemTemplate!.toJson(),
         if (mobileFallback != null) 'mobileFallback': mobileFallback!.toJson(),
         if (onClick.isNotEmpty) 'onClick': onClick,
+        if (onRemove.isNotEmpty) 'onRemove': onRemove,
         if (onChange.isNotEmpty) 'onChange': onChange,
         if (onSubmit.isNotEmpty) 'onSubmit': onSubmit,
         if (children.isNotEmpty) 'children': children.map((e) => e.toJson()).toList(),

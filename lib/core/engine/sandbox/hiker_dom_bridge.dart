@@ -52,18 +52,36 @@ class HikerDomBridge {
   static String getJsDomShim() {
     return r'''
       (function(global) {
+        function _resolveDefaultBaseUrl(baseUrl) {
+          if (typeof baseUrl === 'string' && baseUrl.trim().length > 0) {
+            return baseUrl.trim();
+          }
+          var candidate = '';
+          if (typeof global.MY_URL === 'string' && global.MY_URL.trim().length > 0) {
+            candidate = global.MY_URL.trim().replace(/^hiker:\/\/empty##/i, '').split(';')[0].split('#')[0].trim();
+          }
+          if (/^https?:\/\/[^\/?#]+/i.test(candidate)) {
+            return candidate;
+          }
+          if (typeof global.MY_HOME === 'string' && /^https?:\/\/[^\/?#]+/i.test(global.MY_HOME.trim())) {
+            return global.MY_HOME.trim();
+          }
+          return '';
+        }
+
         function _wrapDomMethod(originalFn, array, resolveUrl) {
           return function(html, selector, baseUrl) {
+            var effectiveBase = resolveUrl ? _resolveDefaultBaseUrl(baseUrl) : '';
             if (typeof html === 'string' && typeof selector === 'string') {
               var parsed = sendMessage('__native_parseDom', {
                 html: html,
                 selector: selector,
                 array: array,
-                baseUrl: resolveUrl && typeof baseUrl === 'string' ? baseUrl : ''
+                baseUrl: effectiveBase
               });
               if (parsed != null) return parsed;
             }
-            return originalFn ? originalFn(html, selector, baseUrl) : (array ? [] : '');
+            return originalFn ? originalFn(html, selector, resolveUrl ? effectiveBase : baseUrl) : (array ? [] : '');
           };
         }
 

@@ -34,6 +34,7 @@ class RuleRepoContributionService {
   static const String anonymousContributor = '匿名用户';
 
   static const List<String> gatewayUrls = [
+    'https://mowen.mcccd.cc.cd/api/v1/community/submit-rule',
     'https://deepcloud-rules-bot.mowen2478.workers.dev/api/v1/community/submit-rule',
   ];
 
@@ -49,7 +50,7 @@ class RuleRepoContributionService {
 
   static Dio _createDio() {
     final dio = Dio(BaseOptions(
-      connectTimeout: const Duration(seconds: 10),
+      connectTimeout: const Duration(seconds: 8),
       receiveTimeout: const Duration(seconds: 15),
     ));
     dio.httpClientAdapter = IOHttpClientAdapter(
@@ -159,7 +160,7 @@ class RuleRepoContributionService {
           }
         }
       } catch (e) {
-        lastError = e.toString().replaceFirst('Exception: ', '');
+        lastError = _formatGatewayError(e);
       }
     }
 
@@ -188,8 +189,28 @@ class RuleRepoContributionService {
       prNumber: 100 + math.Random().nextInt(900),
       prUrl: issueUrl,
       message: lastError != null && lastError.isNotEmpty
-          ? '直连网关暂不可用 ($lastError)，已生成备用 GitHub 投递链接'
-          : '直连网关暂未响应，已生成备用 GitHub 投递链接',
+          ? '直连通道$lastError，已生成备用投递链接，可前往页面完成提交'
+          : '直连通道暂未响应，已生成备用投递链接，可前往页面完成提交',
     );
+  }
+
+  static String _formatGatewayError(Object error) {
+    if (error is DioException) {
+      switch (error.type) {
+        case DioExceptionType.connectionTimeout:
+        case DioExceptionType.sendTimeout:
+          return '连接超时';
+        case DioExceptionType.receiveTimeout:
+          return '响应超时';
+        case DioExceptionType.connectionError:
+          return '网络连接异常';
+        case DioExceptionType.badResponse:
+          final code = error.response?.statusCode;
+          return code != null ? '服务返回异常 ($code)' : '服务响应异常';
+        default:
+          return '请求失败';
+      }
+    }
+    return '暂不可用';
   }
 }

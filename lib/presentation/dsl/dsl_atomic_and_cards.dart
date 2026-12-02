@@ -57,6 +57,7 @@ class _DslModernMediaCardState extends State<DslModernMediaCard> {
     final badge = (widget.props['badge'] ?? rec['badge'] ?? '').toString();
     final subtitle = (widget.props['subtitle'] ?? rec['subtitle'] ?? '').toString();
     final rating = double.tryParse('${widget.props['rating'] ?? rec['rating'] ?? 0}') ?? 0;
+    final referer = '${widget.props['referer'] ?? rec['referer'] ?? ''}'.trim();
     final (rTop, rSub, rColors) = DslHeroShowcaseDock.resolveCornerRibbon(rec, widget.index);
 
     return RepaintBoundary(
@@ -106,7 +107,11 @@ class _DslModernMediaCardState extends State<DslModernMediaCard> {
                           scale: active ? 1.05 : 1.0,
                           duration: const Duration(milliseconds: 240),
                           curve: Curves.easeOutCubic,
-                          child: DslAtomicAndCards.buildNetworkOrPlaceholderImage(cover, ratio: 0.72),
+                          child: DslAtomicAndCards.buildNetworkOrPlaceholderImage(
+                            cover,
+                            ratio: 0.72,
+                            fallbackReferer: referer.isNotEmpty ? referer : null,
+                          ),
                         ),
                         // 左上角优酷式热度/高分角标
                         Positioned(
@@ -235,7 +240,7 @@ class DslAtomicAndCards {
     }
   }
 
-  static Widget buildNetworkOrPlaceholderImage(String src, {double ratio = 16 / 9, int memCacheWidth = 480}) {
+  static Widget buildNetworkOrPlaceholderImage(String src, {double ratio = 16 / 9, int memCacheWidth = 480, String? fallbackReferer}) {
     if (src.trim().isEmpty) {
       return Container(
         decoration: const BoxDecoration(
@@ -245,7 +250,11 @@ class DslAtomicAndCards {
         child: const Icon(Icons.movie_filter_rounded, size: 28, color: Colors.white38),
       );
     }
-    return HikerImage(imageUrl: HikerImageUrl.promoteToUltraHd(src), fit: BoxFit.cover);
+    return HikerImage(
+      imageUrl: HikerImageUrl.promoteToUltraHd(src),
+      fit: BoxFit.cover,
+      fallbackReferer: fallbackReferer,
+    );
   }
 
   static Widget buildAtomicOrCard({
@@ -447,9 +456,13 @@ class DslAtomicAndCards {
         final playlists = rawList is List
             ? rawList.whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList()
             : const <Map<String, dynamic>>[];
+        final rawPls = props['rawPlaylists'] is List
+            ? (props['rawPlaylists'] as List).whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList()
+            : const <Map<String, dynamic>>[];
         return DslEpisodeMatrixCard(
           node: node,
           playlists: playlists,
+          rawPlaylists: rawPls,
           hideSourceTabs: props['hideSourceTabs'] == true,
           onTrigger: onTrigger,
         );

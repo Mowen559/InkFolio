@@ -162,6 +162,12 @@ class EngineFileSystemBridge {
       return inspectPathStat(args?.toString() ?? '', ruleFilesDirectory: ruleFilesDirectory);
     });
 
+    jsRuntime.onMessage('__native_getFileMtime', (dynamic args) {
+      if (isDisposed()) return 0;
+      final stat = inspectPathStat(args?.toString() ?? '', ruleFilesDirectory: ruleFilesDirectory);
+      return stat['exists'] == true ? (stat['mtime'] ?? 0) : 0;
+    });
+
     jsRuntime.onMessage('__native_deleteFile', (dynamic args) {
       if (isDisposed()) return false;
       final target = resolveHikerFile(args?.toString() ?? '', ruleFilesDirectory: ruleFilesDirectory);

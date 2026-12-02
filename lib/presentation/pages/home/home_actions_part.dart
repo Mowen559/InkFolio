@@ -79,6 +79,9 @@ extension _HomeActionsPart on _HomePageState {
             : _rules.first;
         _currentRule = await _hydrateRuleIfNeeded(selectedMeta);
         if (!mounted) return;
+        if (_currentRule != null) {
+          unawaited(RecentRulesStore.instance.recordVisit(_currentRule!));
+        }
         _initCategorySelection();
         await _executeCurrentRule(purgeTransientSearch: true);
       } else {
@@ -116,6 +119,7 @@ extension _HomeActionsPart on _HomePageState {
     if (!isSameRule && prevRule != null) unawaited(RulePageCacheLifecycle.purgeTransientSearchVars(prevRule.title));
 
     AppDatabase.instance.setActiveRuleId(rule.id);
+    unawaited(RecentRulesStore.instance.recordVisit(rule));
     AgentContextRegistry.instance.updateMetadata('home_root', ruleTitle: rule.title);
     _mutateState(() {
       _currentRule = rule;

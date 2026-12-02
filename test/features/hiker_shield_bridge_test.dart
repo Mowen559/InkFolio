@@ -165,9 +165,11 @@ void main() {
         expect(firstOpts['jsLoadingInject'], true);
         expect(firstOpts['referer'], 'https://duse.example.test/');
         expect(firstOpts['isRedirect'], false);
+        expect(firstOpts['isWebRule'], true);
 
         final secondOpts = capturedCalls[1]['options'] as Map<String, dynamic>;
         expect(secondOpts['checkJs'].toString(), contains('fn_ok'));
+        expect(secondOpts['isWebRule'], true);
         expect(secondOpts['checkTime'], 300);
 
         final syncedToHost = HybridCookieBridge.instance

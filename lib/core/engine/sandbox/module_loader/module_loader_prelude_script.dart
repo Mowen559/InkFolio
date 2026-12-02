@@ -28,10 +28,21 @@ class ModuleLoaderPreludeScript {
       };
       \$.getSecret = global.getSecret;
 
-      global.evalPrivateJS = global.evalPrivateJS || function(encrypted) {
+      global.__dynamicEvalPrivateKeys = $dynamicVaultKeysJson || [];
+      global.evalPrivateJS = function(encrypted, evalFn) {
         if (!encrypted || typeof encrypted !== 'string') return null;
 
-        var vaultKeys = $dynamicVaultKeysJson || [];
+        var evalTarget = (typeof evalFn === 'function' && evalFn !== global.eval && evalFn !== eval) ? evalFn : null;
+        var runDecoded = function(codeStr) {
+          return evalTarget ? evalTarget(codeStr) : eval.call(global, codeStr);
+        };
+
+        var directCode = typeof global.getPrivateJS === 'function' ? global.getPrivateJS(encrypted) : '';
+        if (directCode) return runDecoded(String(directCode));
+
+        var vaultKeys = Array.isArray(global.__dynamicEvalPrivateKeys)
+            ? global.__dynamicEvalPrivateKeys
+            : ($dynamicVaultKeysJson || []);
         var candidateKeys = [
           typeof getVar === 'function' ? getVar('PRIVATE_JS_KEY') : null,
           typeof getItem === 'function' ? getItem('PRIVATE_JS_KEY') : null,
@@ -66,7 +77,12 @@ class ModuleLoaderPreludeScript {
           } catch (_) {}
         }
 
-        if (!decryptedSource) return null;
+        if (!decryptedSource) {
+          try {
+            sendMessage('__native_log', '[evalPrivateJS] 未匹配到可用密钥 (keys=' + candidateKeys.length + ', len=' + encrypted.length + ')');
+          } catch (_) {}
+          return null;
+        }
 
         var srcToEval = String(decryptedSource);
         var trimmedSrc = srcToEval.trim();
@@ -78,7 +94,7 @@ class ModuleLoaderPreludeScript {
           return p1 + p2 + 'var ' + varName + ' = global.' + varName + ' = ';
         });
 
-        return eval.call(global, srcToEval);
+        return runDecoded(srcToEval);
       };
 
       \$.evalPrivateJS = global.evalPrivateJS;
@@ -92,25 +108,29 @@ class ModuleLoaderPreludeScript {
       var _requireDepth = 0;
 
       function propagateExportsToParent(exported, parentExports, parentModule, isInlineRequire) {
-        if (!exported) return;
+        if (!exported || exported.__isDummyModule) return;
         if (typeof exported === 'function') {
           if (isInlineRequire && parentModule && parentModule.exports && typeof parentModule.exports === 'object' && Object.keys(parentModule.exports).length === 0) {
             parentModule.exports = exported;
+            parentModule.__propagatedExports = exported;
           }
           return;
         }
         if (typeof exported === 'object' && Object.keys(exported).length > 0) {
+          var parentModEmpty = !!(isInlineRequire && parentModule && parentModule.exports && typeof parentModule.exports === 'object' && Object.keys(parentModule.exports).length === 0);
           if (parentExports && typeof parentExports === 'object' && isInlineRequire) {
             Object.assign(parentExports, exported);
           }
-          if (isInlineRequire && parentModule && parentModule.exports && typeof parentModule.exports === 'object' && Object.keys(parentModule.exports).length === 0) {
+          if (parentModEmpty) {
             parentModule.exports = exported;
+            parentModule.__propagatedExports = exported;
           }
         }
       }
 
       function _createDummyModule() {
         var dummy = function() { return []; };
+        dummy.__isDummyModule = true;
         dummy.home = function() { return []; };
         dummy.search = function() { return []; };
         dummy.latestvideo = function() { return []; };
@@ -294,6 +314,7 @@ class ModuleLoaderPreludeScript {
         chunks.push(source.slice(lastFlush));
         return chunks.join('');
       }
+      global.__safeNormalizeDeclarations = _safeNormalizeDeclarations;
     ''';
   }
 }

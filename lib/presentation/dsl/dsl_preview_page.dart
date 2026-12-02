@@ -6,6 +6,7 @@ import '../../core/dsl/dsl_host_bridge.dart';
 import '../../core/dsl/dsl_isolate_executor.dart';
 import '../../core/dsl/dsl_lan_preview_handler.dart';
 import '../../domain/dsl/deep_page_models.dart';
+import '../toolkits/dsl_source_card_actions.dart';
 import 'deep_page_renderer.dart';
 import 'dsl_shell_widgets.dart';
 
@@ -148,9 +149,17 @@ class _DslEmbeddedPortalViewState extends State<DslEmbeddedPortalView> {
       DslHostBridge.loadAppPrefs(_pkg.id).then((prefs) async {
         if (!mounted || myEpoch != _epoch) return;
         final savedUrl = '${prefs['custom_vod_url'] ?? ''}'.trim();
-        if (savedUrl.isNotEmpty && '${_state['apiBaseUrl'] ?? ''}'.isEmpty) {
-          _state = {..._state, 'apiBaseUrl': savedUrl, 'prefs': prefs};
-        }
+        final savedSourceId = '${prefs['activeSourceId'] ?? ''}'.trim();
+        final savedCat = '${prefs['category'] ?? prefs['activeCategory'] ?? ''}'.trim();
+        final curSourceId = '${_state['activeSourceId'] ?? ''}'.trim();
+        final curCat = '${_state['category'] ?? ''}'.trim();
+        _state = {
+          ..._state,
+          'prefs': prefs,
+          if (savedUrl.isNotEmpty && '${_state['apiBaseUrl'] ?? ''}'.isEmpty) 'apiBaseUrl': savedUrl,
+          if (savedSourceId.isNotEmpty && (curSourceId.isEmpty || curSourceId == 'auto')) 'activeSourceId': savedSourceId,
+          if (savedCat.isNotEmpty && curCat.isEmpty) 'category': savedCat,
+        };
         await _actionExecutor.executeActions(
           actions: pageDef.onLoad,
           pkg: _pkg,
@@ -159,6 +168,7 @@ class _DslEmbeddedPortalViewState extends State<DslEmbeddedPortalView> {
           form: _form,
           cancelToken: _cancelToken,
           onOpenRuleDrawer: widget.onOpenRuleDrawer,
+          onSourcesChanged: _refreshSourcesAndFeed,
           onStateUpdated: (next) {
             if (mounted && myEpoch == _epoch) setState(() => _state = next);
           },
@@ -249,6 +259,45 @@ class _DslEmbeddedPortalViewState extends State<DslEmbeddedPortalView> {
     );
     if (!mounted) return;
     await _refreshLocalCollectionsQuietly();
+  }
+
+  Future<void> _refreshSourcesAndFeed() async {
+    _pipelineExecutor.evictPipelineCache(_pkg.id);
+    final prefs = await DslHostBridge.loadAppPrefs(_pkg.id);
+    if (!mounted) return;
+    final savedSourceId = '${prefs['activeSourceId'] ?? ''}'.trim();
+    var working = {
+      ..._state,
+      'prefs': prefs,
+      if (savedSourceId.isEmpty && _state.containsKey('activeSourceId')) 'activeSourceId': 'auto',
+    };
+    setState(() => _state = working);
+
+    final runPipes = <String>[];
+    for (final entry in _pkg.pipelines.entries) {
+      final hasInstalledRules = entry.value.any((s) => s['op'] == 'hostQuery' && s['target'] == 'installedRules');
+      if (hasInstalledRules || entry.key == 'loadSources' || entry.key == 'fetchSources') {
+        runPipes.add(entry.key);
+      }
+    }
+    for (final pipeName in runPipes) {
+      try {
+        final out = await _pipelineExecutor.execute(_pkg, pipeName, {'state': working, 'route': const {}, 'form': _form}, bypassCache: true);
+        if (out.data is List) working = {...working, 'sources': out.data};
+      } catch (_) {}
+    }
+    for (final p in ['fetchCategories', if (_activeFeed != null) _activeFeed!.pipeline]) {
+      if (!_pkg.pipelines.containsKey(p)) continue;
+      try {
+        final out = await _pipelineExecutor.execute(_pkg, p, {'state': working, 'route': const {}, 'form': _form}, bypassCache: true);
+        if (p == 'fetchCategories' && out.data is List) {
+          working = {...working, 'categories': out.data};
+        } else if (_activeFeed != null && p == _activeFeed!.pipeline) {
+          working = DslActionExecutor.writeStatePath(working, _activeFeed!.assignTo, out.data);
+        }
+      } catch (_) {}
+    }
+    if (mounted) setState(() => _state = working);
   }
 
   Future<void> _refreshLocalCollectionsQuietly() async {
@@ -355,6 +404,7 @@ class _DslEmbeddedPortalViewState extends State<DslEmbeddedPortalView> {
               cancelToken: _cancelToken,
               uiContext: context,
               onOpenRuleDrawer: widget.onOpenRuleDrawer,
+              onSourcesChanged: _refreshSourcesAndFeed,
               onStateUpdated: (next) {
                 if (mounted && myEpoch == _epoch) setState(() => _state = next);
               },
@@ -377,10 +427,13 @@ class _DslEmbeddedPortalViewState extends State<DslEmbeddedPortalView> {
         !isToolkit && !_loading && pageDef.onLoad.isNotEmpty && (itemsVal is! List || itemsVal.isEmpty);
     final showStatusPill = _loadError != null || emptyAfterLoad;
 
-    return Stack(
-      fit: StackFit.expand,
-      children: [
-        renderer,
+    return DslSourceMutationScope(
+      appId: _pkg.id,
+      onSourcesChanged: _refreshSourcesAndFeed,
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          renderer,
         if (_pkg.isAppShell) DslShellWindowBar(onOpenRuleDrawer: widget.onOpenRuleDrawer),
         if (showStatusPill)
           Positioned(
@@ -423,7 +476,8 @@ class _DslEmbeddedPortalViewState extends State<DslEmbeddedPortalView> {
               ),
             ),
           ),
-      ],
+        ],
+      ),
     );
   }
 }

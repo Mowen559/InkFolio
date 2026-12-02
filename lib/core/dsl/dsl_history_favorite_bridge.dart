@@ -60,10 +60,15 @@ class DslHistoryFavoriteBridge {
       final fav = matched != null;
       return {'favorited': fav, 'label': fav ? '已收藏 · 点击取消' : '加入收藏', 'favoriteId': matched ?? favId};
     }
+    if (action == 'clear') {
+      await AppDatabase.instance.clearAllFavorites();
+      return const <Map<String, dynamic>>[];
+    }
     if (action == 'remove') {
       for (final id in fallbackIds) {
         await AppDatabase.instance.removeFavorite(id);
       }
+      if (step['returnList'] == true) return loadFavoritesForDsl(appId);
       return {'favorited': false, 'label': '加入收藏', 'favoriteId': favId};
     }
 
@@ -92,51 +97,84 @@ class DslHistoryFavoriteBridge {
     return loadFavoritesForDsl(appId);
   }
 
+  /// 处理 DSL `hostQuery(target: "history")` 的查询、单条删除与全部清空（直连墨海 `hk_history`）
+  static Future<dynamic> executeHistoryQuery(
+    String appId,
+    Map<String, dynamic> step, {
+    String? appName,
+  }) async {
+    final action = _str(step['action']).toLowerCase();
+    if (action == 'clear') {
+      await AppDatabase.instance.clearAllHistory();
+      return const <Map<String, dynamic>>[];
+    }
+    if (action == 'clearzero') {
+      await AppDatabase.instance.clearZeroProgressHistory();
+      return loadHistoryForDsl(appId);
+    }
+    if (action == 'remove') {
+      final rowId = int.tryParse(_str(step['historyId'] ?? step['id']));
+      final detailUrl = _str(step['detailUri']).isNotEmpty ? _str(step['detailUri']) : _str(step['detailUrl']);
+      await AppDatabase.instance.removeHistoryEntry(
+        rowId: rowId,
+        detailUrl: detailUrl,
+        title: _str(step['title']),
+      );
+      return loadHistoryForDsl(appId);
+    }
+    return loadHistoryForDsl(appId);
+  }
+
   /// 读取墨海统一收藏列表并投影为 DSL 完整可打开卡片
   static Future<List<Map<String, dynamic>>> loadFavoritesForDsl(String hostAppId) async {
     try {
       final rows = await AppDatabase.instance.getAllFavorites();
       final ruleLookup = await _loadRuleLookup();
-      return rows.map((r) {
-        final rawId = _str(r['id']);
-        final rawDetail = _str(r['detail_url']);
-        final ruleTitle = _str(r['rule_title']);
-        final title = _str(r['title']).isNotEmpty ? _str(r['title']) : '未命名';
-        final cover = _str(r['pic_url']);
-        final parsed = parseDetailUri(rawDetail) ?? parseDetailUri(rawId);
-        if (parsed != null) {
-          final rp = parsed.routeParams;
-          final originUrl = _str(rp['detailUrl']).isNotEmpty ? _str(rp['detailUrl']) : (rawDetail.isNotEmpty ? rawDetail : rawId);
-          return <String, dynamic>{
-            'id': _str(rp['id']).isNotEmpty ? _str(rp['id']) : rawId,
+      final out = <Map<String, dynamic>>[];
+      for (final r in rows) {
+        try {
+          final rawId = _str(r['id']);
+          final rawDetail = _str(r['detail_url']);
+          final ruleTitle = _str(r['rule_title']);
+          final title = _str(r['title']).isNotEmpty ? _str(r['title']) : '未命名';
+          final cover = _str(r['pic_url']);
+          final parsed = parseDetailUri(rawDetail) ?? parseDetailUri(rawId);
+          if (parsed != null) {
+            final rp = parsed.routeParams;
+            final originUrl = _str(rp['detailUrl']).isNotEmpty ? _str(rp['detailUrl']) : (rawDetail.isNotEmpty ? rawDetail : rawId);
+            out.add(<String, dynamic>{
+              'id': _str(rp['id']).isNotEmpty ? _str(rp['id']) : rawId,
+              'favoriteId': rawId,
+              'detailUri': rawDetail.isNotEmpty ? rawDetail : rawId,
+              'title': title,
+              'cover': cover,
+              'badge': ruleTitle.isNotEmpty ? ruleTitle : '收藏',
+              'subtitle': ruleTitle,
+              'url': originUrl,
+              'detailUrl': originUrl,
+              'sourceId': _str(rp['sourceId']),
+              'sourceType': _str(rp['sourceType']),
+              'apiBase': _str(rp['apiBase']),
+            });
+            continue;
+          }
+          final matchedRule = ruleLookup[ruleTitle];
+          out.add(<String, dynamic>{
+            'id': rawDetail.isNotEmpty ? rawDetail : rawId,
             'favoriteId': rawId,
-            'detailUri': rawDetail.isNotEmpty ? rawDetail : rawId,
             'title': title,
             'cover': cover,
             'badge': ruleTitle.isNotEmpty ? ruleTitle : '收藏',
             'subtitle': ruleTitle,
-            'url': originUrl,
-            'detailUrl': originUrl,
-            'sourceId': _str(rp['sourceId']),
-            'sourceType': _str(rp['sourceType']),
-            'apiBase': _str(rp['apiBase']),
-          };
-        }
-        final matchedRule = ruleLookup[ruleTitle];
-        return <String, dynamic>{
-          'id': rawDetail.isNotEmpty ? rawDetail : rawId,
-          'favoriteId': rawId,
-          'title': title,
-          'cover': cover,
-          'badge': ruleTitle.isNotEmpty ? ruleTitle : '收藏',
-          'subtitle': ruleTitle,
-          'url': rawDetail,
-          'detailUrl': rawDetail,
-          'sourceId': matchedRule?.id ?? ruleTitle,
-          'sourceType': matchedRule?.isDeepApp == true ? 'deep-app' : 'hiker-rule',
-          'apiBase': '',
-        };
-      }).toList();
+            'url': rawDetail,
+            'detailUrl': rawDetail,
+            'sourceId': matchedRule?.id ?? ruleTitle,
+            'sourceType': matchedRule?.isDeepApp == true ? 'deep-app' : 'hiker-rule',
+            'apiBase': '',
+          });
+        } catch (_) {}
+      }
+      return out;
     } catch (_) {
       return const [];
     }
@@ -145,57 +183,79 @@ class DslHistoryFavoriteBridge {
   /// 读取墨海统一观看历史并投影为 DSL 完整可打开卡片（不拿过期 video_url 冒充 detailUrl）
   static Future<List<Map<String, dynamic>>> loadHistoryForDsl(String hostAppId) async {
     try {
-      final rows = await AppDatabase.instance.getHistoryList(limit: 50);
-      final ruleLookup = await _loadRuleLookup();
-      return rows.map((r) {
-        final ep = _str(r['episode_title']);
-        final ruleTitle = _str(r['rule_title']);
+      final rows = await AppDatabase.instance.getHistoryList(limit: 200);
+      final cleanAppId = hostAppId.trim();
+      final matchedHost = <Map<String, dynamic>>[];
+      final others = <Map<String, dynamic>>[];
+      for (final r in rows) {
         final rawDetail = _str(r['detail_url']);
-        final extra = HistoryReplayService.parseExtraJson(r['extra_json']);
-        final cover = HistoryEpisodeSnapshot.extractPersistedCoverUrl(extra, rowPicUrl: r['pic_url']?.toString()) ?? '';
-        final matchedRule = ruleLookup[ruleTitle];
-        final dslRef = resolveDetailRef(
-          detailUrl: rawDetail,
-          sourceUrl: r['source_url']?.toString(),
-          extra: extra,
-          matchedRule: matchedRule,
-          title: r['series_title']?.toString(),
-          cover: cover,
-        );
-        final base = <String, dynamic>{
-          'title': _str(r['series_title']).isNotEmpty ? _str(r['series_title']) : '未命名',
-          'cover': cover,
-          'badge': ep.isNotEmpty ? ep : ruleTitle,
-          'subtitle': ruleTitle,
-          'episodeTitle': ep,
-          'progress': (r['progress'] as num?)?.toInt() ?? 0,
-          'duration': (r['duration'] as num?)?.toInt() ?? 0,
-        };
-        if (dslRef != null) {
-          final rp = dslRef.routeParams;
-          final originDetail = _str(rp['detailUrl']);
-          final canonical = rawDetail.startsWith('$scheme://') ? rawDetail : buildDetailUri(dslRef.appId, rp);
-          return {
-            ...base,
-            'id': _str(rp['id']).isNotEmpty ? _str(rp['id']) : canonical,
-            'detailUri': canonical,
-            'url': originDetail.isNotEmpty ? originDetail : canonical,
-            'detailUrl': originDetail.isNotEmpty ? originDetail : canonical,
-            'sourceId': _str(rp['sourceId']),
-            'sourceType': _str(rp['sourceType']),
-            'apiBase': _str(rp['apiBase']),
-          };
+        final extraStr = _str(r['extra_json']);
+        final isOwn = cleanAppId.isNotEmpty &&
+            (rawDetail.startsWith('$scheme://$cleanAppId/') || extraStr.contains(cleanAppId));
+        if (isOwn) {
+          matchedHost.add(r);
+        } else {
+          others.add(r);
         }
-        return {
-          ...base,
-          'id': rawDetail.isNotEmpty ? rawDetail : '${r['id'] ?? ''}',
-          'url': rawDetail,
-          'detailUrl': rawDetail,
-          'sourceId': matchedRule?.id ?? ruleTitle,
-          'sourceType': matchedRule?.isDeepApp == true ? 'deep-app' : 'hiker-rule',
-          'apiBase': '',
-        };
-      }).toList();
+      }
+      final combined = <Map<String, dynamic>>[...matchedHost, ...others];
+      final scopedRows = combined.length > 50 ? combined.take(50).toList() : combined;
+      final ruleLookup = await _loadRuleLookup();
+      final out = <Map<String, dynamic>>[];
+      for (final r in scopedRows) {
+        try {
+          final ep = _str(r['episode_title']);
+          final ruleTitle = _str(r['rule_title']);
+          final rawDetail = _str(r['detail_url']);
+          final extra = HistoryReplayService.parseExtraJson(r['extra_json']);
+          final cover = HistoryEpisodeSnapshot.extractPersistedCoverUrl(extra, rowPicUrl: r['pic_url']?.toString()) ?? '';
+          final matchedRule = ruleLookup[ruleTitle];
+          final dslRef = resolveDetailRef(
+            detailUrl: rawDetail,
+            sourceUrl: r['source_url']?.toString(),
+            extra: extra,
+            matchedRule: matchedRule,
+            title: r['series_title']?.toString(),
+            cover: cover,
+          );
+          final base = <String, dynamic>{
+            if (r['id'] != null) 'historyId': r['id'],
+            'title': _str(r['series_title']).isNotEmpty ? _str(r['series_title']) : '未命名',
+            'cover': cover,
+            'badge': ep.isNotEmpty ? ep : ruleTitle,
+            'subtitle': ruleTitle,
+            'episodeTitle': ep,
+            'progress': (r['progress'] as num?)?.toInt() ?? 0,
+            'duration': (r['duration'] as num?)?.toInt() ?? 0,
+          };
+          if (dslRef != null) {
+            final rp = dslRef.routeParams;
+            final originDetail = _str(rp['detailUrl']);
+            final canonical = rawDetail.startsWith('$scheme://') ? rawDetail : buildDetailUri(dslRef.appId, rp);
+            out.add({
+              ...base,
+              'id': _str(rp['id']).isNotEmpty ? _str(rp['id']) : canonical,
+              'detailUri': canonical,
+              'url': originDetail.isNotEmpty ? originDetail : canonical,
+              'detailUrl': originDetail.isNotEmpty ? originDetail : canonical,
+              'sourceId': _str(rp['sourceId']),
+              'sourceType': _str(rp['sourceType']),
+              'apiBase': _str(rp['apiBase']),
+            });
+            continue;
+          }
+          out.add({
+            ...base,
+            'id': rawDetail.isNotEmpty ? rawDetail : '${r['id'] ?? ''}',
+            'url': rawDetail,
+            'detailUrl': rawDetail,
+            'sourceId': matchedRule?.id ?? ruleTitle,
+            'sourceType': matchedRule?.isDeepApp == true ? 'deep-app' : 'hiker-rule',
+            'apiBase': '',
+          });
+        } catch (_) {}
+      }
+      return out;
     } catch (_) {
       return const [];
     }
@@ -302,10 +362,17 @@ class DslHistoryFavoriteBridge {
     if (ref == null) return false;
 
     DeepAppPackage? pkg = await DslAppRepository.resolveAppById(ref.appId);
-    if (pkg == null && matchedRule != null && matchedRule.isDeepApp && (matchedRule.sourceJson?.isNotEmpty ?? false)) {
-      try {
-        pkg = DeepAppPackage.fromJson(jsonDecode(matchedRule.sourceJson!) as Map<String, dynamic>);
-      } catch (_) {}
+    if (pkg == null && matchedRule != null && matchedRule.isDeepApp) {
+      var sourceJson = matchedRule.sourceJson;
+      if (sourceJson == null || sourceJson.trim().isEmpty) {
+        final fullRule = await AppDatabase.instance.getRuleById(matchedRule.id);
+        sourceJson = fullRule?.sourceJson;
+      }
+      if (sourceJson != null && sourceJson.trim().isNotEmpty) {
+        try {
+          pkg = DeepAppPackage.fromJson(jsonDecode(sourceJson) as Map<String, dynamic>);
+        } catch (_) {}
+      }
     }
     if (pkg == null || !pkg.mobilePages.containsKey(ref.page)) return false;
 
@@ -388,7 +455,7 @@ class DslHistoryFavoriteBridge {
 
   static Future<Map<String, HikerRule>> _loadRuleLookup() async {
     try {
-      final rules = await AppDatabase.instance.getAllRules();
+      final rules = await AppDatabase.instance.getAllRuleMetadata();
       return {for (final r in rules) r.title: r, for (final r in rules) r.id: r};
     } catch (_) {
       return const {};

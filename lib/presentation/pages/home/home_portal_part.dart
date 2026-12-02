@@ -402,12 +402,18 @@ extension _HomePortalPart on _HomePageState {
                         top: 0,
                         left: 0,
                         right: 0,
-                        child: SizedBox(
-                          height: 2.5,
-                          child: LinearProgressIndicator(
-                            backgroundColor: Colors.transparent,
-                            valueColor: AlwaysStoppedAnimation(theme.colorScheme.primary),
-                          ),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            SizedBox(
+                              height: 2.5,
+                              child: LinearProgressIndicator(
+                                backgroundColor: Colors.transparent,
+                                valueColor: AlwaysStoppedAnimation(theme.colorScheme.primary),
+                              ),
+                            ),
+                            if (_isRefreshing) HomeStateViews.buildRefreshingBanner(context),
+                          ],
                         ),
                       ),
                   ],

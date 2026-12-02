@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:deepcloud_mobile/core/browser/headless_media_sniffer.dart';
 import 'package:deepcloud_mobile/core/browser/service/headless_media_url_sniffer.dart';
+import 'package:deepcloud_mobile/core/browser/service/headless_webview_eval_helper.dart';
 import 'package:deepcloud_mobile/core/browser/service/headless_webview_fetcher.dart';
 import 'package:deepcloud_mobile/core/player/local_ephemeral_html_handler.dart';
 import 'package:deepcloud_mobile/core/router/action/action_rule_nav_helper.dart';
@@ -145,5 +146,37 @@ void main() {
     expect(mobileUa, isNot('mobile'));
     final pcUa = HeadlessMediaSniffer.resolveEffectiveUserAgent(const {'ua': 'pc'}, const {});
     expect(pcUa, contains('Windows NT'));
+  });
+
+  test('HeadlessWebViewEvalHelper separates fcbw readiness from ewr extraction and guards window.define', () {
+    // 1. fcbw (isWebRule: false): 非布尔真值（DOM 对象 {}、'ok'、1）只代表就绪，必须返回 '' 以继续抓取 outerHTML
+    expect(HeadlessWebViewEvalHelper.resolveExtractedResult(null, isWebRule: false), isNull);
+    expect(HeadlessWebViewEvalHelper.resolveExtractedResult(false, isWebRule: false), isNull);
+    expect(HeadlessWebViewEvalHelper.resolveExtractedResult('false', isWebRule: false), isNull);
+    expect(HeadlessWebViewEvalHelper.resolveExtractedResult(const [], isWebRule: false), isNull);
+    expect(HeadlessWebViewEvalHelper.resolveExtractedResult(const <String, dynamic>{}, isWebRule: false), '');
+    expect(HeadlessWebViewEvalHelper.resolveExtractedResult('ok', isWebRule: false), '');
+    expect(HeadlessWebViewEvalHelper.resolveExtractedResult(1, isWebRule: false), '');
+
+    // 2. ewr / 嗅探 (isWebRule: true): 直接提取 checkJs 返回结果；布尔 true 回退读 outerHTML
+    expect(HeadlessWebViewEvalHelper.resolveExtractedResult('https://v.example.com/1.m3u8', isWebRule: true), 'https://v.example.com/1.m3u8');
+    expect(HeadlessWebViewEvalHelper.resolveExtractedResult(const ['https://a.m3u8'], isWebRule: true), '["https://a.m3u8"]');
+    expect(HeadlessWebViewEvalHelper.resolveExtractedResult(true, isWebRule: true), '');
+
+    // 3. checkJs 脚本必须屏蔽并恢复 window.define；waitFor 上限钳制 5000ms
+    final script = HeadlessWebViewEvalHelper.buildCheckJsSource('document.querySelector("[data-bg]")', {'https://cdn.example.com/a.wasm'});
+    expect(script, contains('window.define = undefined'));
+    expect(script, contains('prevDefine'));
+    expect(script.contains("document.readyState === 'loading'"), isFalse);
+
+    final guardedScript = HeadlessWebViewEvalHelper.buildCheckJsSource(
+      'document.querySelector("[data-bg]")',
+      const <String>{},
+      requireDomParsed: true,
+    );
+    expect(guardedScript, contains("document.readyState === 'loading'"));
+    expect(HeadlessWebViewEvalHelper.resolveWaitForDuration(const {'waitFor': 8000}), const Duration(milliseconds: 5000));
+    expect(HeadlessWebViewEvalHelper.resolveWaitForDuration(const {'waitFor': 200}), const Duration(milliseconds: 200));
+    expect(HeadlessWebViewEvalHelper.resolveWaitForDuration(const {}), Duration.zero);
   });
 }

@@ -4,6 +4,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:deepcloud_mobile/domain/models/col_type.dart';
 import 'package:deepcloud_mobile/domain/models/rule_item.dart';
 import 'package:deepcloud_mobile/presentation/components/col_type_resolver.dart';
+import 'package:deepcloud_mobile/presentation/components/col_types/action_button_group.dart';
+import 'package:deepcloud_mobile/presentation/components/col_types/scroll_button_bar.dart';
 
 void main() {
   testWidgets('IconCardTile centers icon and title horizontally inside grid cell', (tester) async {
@@ -167,5 +169,76 @@ void main() {
     expect(tester.getSize(iconFinder.first).width, lessThanOrEqualTo(28.0));
     expect((tester.getCenter(iconFinder.first).dy - titleRect.center.dy).abs(), lessThan(4.0));
     expect(tester.getCenter(iconFinder.last).dx, greaterThan(tester.getCenter(find.text('右图条目')).dx));
+  });
+
+  testWidgets('聚阅 scroll_button/flex_button 使用 #20RRGGBB 半透明底色与浅青内联字时强制全不透明且满足 WCAG >=4.5 对比度', (tester) async {
+    final juyueLineItem = RuleItem(
+      title: '““””<span style="color: #66CCEE">线路3</span>',
+      url: 'hiker://empty',
+      colType: ArticleColType.scrollButton,
+      extra: const {'backgroundColor': '#2066CCEE'},
+    );
+    final juyueHexItem = RuleItem(
+      title: '““””<span style="color: #3399cc">线路2</span>',
+      url: 'hiker://empty',
+      colType: ArticleColType.flexButton,
+      extra: const {'backgroundColor': '#203399cc'},
+    );
+
+    for (final brightness in [Brightness.light, Brightness.dark]) {
+      final canvasBg = brightness == Brightness.dark ? const Color(0xFF0F172A) : Colors.white;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: ThemeData(brightness: brightness),
+          home: Scaffold(
+            body: Builder(
+              builder: (ctx) => Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  ScrollButtonBar(group: [juyueLineItem], onItemTap: (_) {}),
+                  ActionButtonGroup.buildFlexButtonGroup(ctx, [juyueHexItem], (_) {}),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+
+      final line3Text = tester.widget<Text>(find.text('线路3'));
+      final line2Text = tester.widget<Text>(find.text('线路2'));
+      expect(line3Text.style?.color?.alpha, equals(255));
+      expect(line2Text.style?.color?.alpha, equals(255));
+
+      final spec3 = ActionButtonGroup.resolvePillColors(
+        theme: ThemeData(brightness: brightness),
+        item: juyueLineItem,
+      );
+      final spec2 = ActionButtonGroup.resolvePillColors(
+        theme: ThemeData(brightness: brightness),
+        item: juyueHexItem,
+      );
+      expect(
+        ActionButtonGroup.contrastRatio(
+          spec3.textColor,
+          Color.alphaBlend(spec3.bgColor, canvasBg),
+        ),
+        greaterThanOrEqualTo(4.5),
+      );
+      expect(
+        ActionButtonGroup.contrastRatio(
+          spec2.textColor,
+          Color.alphaBlend(spec2.bgColor, canvasBg),
+        ),
+        greaterThanOrEqualTo(4.5),
+      );
+    }
+
+    // 额外校验半透明底色传给 getContrastingTextColor 不会因忽略 Alpha 返回白字
+    final contrastFg = ActionButtonGroup.getContrastingTextColor(
+      backgroundColor: const Color(0x203399CC),
+      isDark: false,
+    );
+    expect(contrastFg.computeLuminance(), lessThan(0.2));
   });
 }

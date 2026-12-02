@@ -49,27 +49,32 @@ class HikerMicroKernelScript {
 
       }
 
-      global.getCryptoJS = global.getCryptoJS || function() { return "/* ready */"; };
+      global.getCryptoJS = global.getCryptoJS || function() { return "(typeof globalThis!=='undefined'&&globalThis.CryptoJS?globalThis.CryptoJS:(typeof global!=='undefined'?global.CryptoJS:undefined))"; };
 
       window.getCryptoJS = global.getCryptoJS;
 
-      // 全局 JSON.parse 鲁棒性加固与标准 Rhino / ECMAScript 契约对齐
-      // 关键修复：当 cleaned === '' 时必须保留 SyntaxError 抛出，以激活海阔规则原作者常见的 try { JSON.parse(readFile(file)) } catch (e) { ... return []; } 自动初始化与容错逻辑，严禁武断返回 {} 导致下游 .map() 抛出 TypeError: not a function
-      var NativeJSONParse = global.JSON.parse;
-      global.JSON.parse = function(text, reviver) {
-        if (text === null || text === undefined) return {};
-        if (typeof text === 'object') return text;
-        if (typeof text === 'string') {
-          var cleaned = text.replace(/^[\\uFEFF\\u200B-\\u200D]+/, '').trim();
-          if (cleaned === '') {
-            throw new SyntaxError('Unexpected end of JSON input');
+      // 全局 JSON.parse 鲁棒性加固与标准 Rhino / ECMAScript 契约对齐（幂等 IIFE 防止非热复用二次注入自递归溢出）
+      (function() {
+        var nativeParse = global.__hkNativeJSONParse || global.JSON.parse;
+        global.__hkNativeJSONParse = nativeParse;
+        if (global.JSON.parse && global.JSON.parse.__hkGuarded) return;
+        var safeParse = function(text, reviver) {
+          if (text === null || text === undefined) return {};
+          if (typeof text === 'object') return text;
+          if (typeof text === 'string') {
+            var cleaned = text.replace(/^[\\uFEFF\\u200B-\\u200D]+/, '').trim();
+            if (cleaned === '') {
+              throw new SyntaxError('Unexpected end of JSON input');
+            }
+            if (cleaned === 'null') return null;
+            if (cleaned === 'undefined') return undefined;
+            return nativeParse.call(global.JSON, cleaned, reviver);
           }
-          if (cleaned === 'null') return null;
-          if (cleaned === 'undefined') return undefined;
-          return NativeJSONParse.call(global.JSON, cleaned, reviver);
-        }
-        return NativeJSONParse.call(global.JSON, text, reviver);
-      };
+          return nativeParse.call(global.JSON, text, reviver);
+        };
+        safeParse.__hkGuarded = true;
+        global.JSON.parse = safeParse;
+      })();
 
       // 全局非枚举 Object.prototype 数组方法弹性防御垫片
       // 专为兜底第三方规则从异常接口、文件读取出空对象 {} 并链式调用 .map/.forEach/.filter/.find 等数组方法时提供防爆破防护
@@ -93,61 +98,39 @@ class HikerMicroKernelScript {
         }
       })();
 
-      // 100% 对齐 PC 端 Function 构造器兼容性 (海阔视界 ES6 对象方法简写与形参重复声明自愈)
-
-      var NativeFunction = global.Function;
-
-      var CompatibleFunction = function() {
-
-        var args = Array.prototype.slice.call(arguments);
-
-        var bodyIndex = args.length - 1;
-
-        if (bodyIndex >= 0 && typeof args[bodyIndex] === 'string') {
-
-          var method = args[bodyIndex].match(/^\\s*[A-Za-z_\$][\\w\$]*\\s*\\([^)]*\\)\\s*\\{([\\s\\S]*)\\}\\s*\$/);
-
-          if (method && method.index !== -1) args[bodyIndex] = method[1];
-
-          for (var p = 0; p < bodyIndex; p++) {
-
-            var param = args[p];
-
-            if (typeof param !== 'string' || !/^[A-Za-z_\$][\\w\$]*\$/.test(param)) continue;
-
-            var decl = new RegExp('\\\\b(?:let|const|var)\\\\s+' + param + '\\\\s*=', 'g');
-
-            args[bodyIndex] = args[bodyIndex].replace(decl, param + ' =');
-
+      // 100% 对齐 PC 端 Function 构造器兼容性（幂等 IIFE 防止二次注入自递归溢出）
+      (function() {
+        var nativeFn = global.__hkNativeFunction || global.Function;
+        global.__hkNativeFunction = nativeFn;
+        if (global.Function && global.Function.__hkGuarded) return;
+        var CompatibleFunction = function() {
+          var args = Array.prototype.slice.call(arguments);
+          var bodyIndex = args.length - 1;
+          if (bodyIndex >= 0 && typeof args[bodyIndex] === 'string') {
+            var method = args[bodyIndex].match(/^\\s*[A-Za-z_\$][\\w\$]*\\s*\\([^)]*\\)\\s*\\{([\\s\\S]*)\\}\\s*\$/);
+            if (method && method.index !== -1) args[bodyIndex] = method[1];
+            for (var p = 0; p < bodyIndex; p++) {
+              var param = args[p];
+              if (typeof param !== 'string' || !/^[A-Za-z_\$][\\w\$]*\$/.test(param)) continue;
+              var decl = new RegExp('\\\\b(?:let|const|var)\\\\s+' + param + '\\\\s*=', 'g');
+              args[bodyIndex] = args[bodyIndex].replace(decl, param + ' =');
+            }
           }
-
-        }
-
-        try {
-
-          return NativeFunction.apply(this, args);
-
-        } catch (error) {
-
-          var body = bodyIndex >= 0 ? args[bodyIndex] : '';
-
-          var isSyntax = error instanceof SyntaxError || (error && error.name === 'SyntaxError');
-
-          if (!isSyntax || typeof body !== 'string' || !body.trim().endsWith('}')) throw error;
-
-          args[bodyIndex] = body.trim().slice(0, -1);
-
-          return NativeFunction.apply(this, args);
-
-        }
-
-      };
-
-      CompatibleFunction.prototype = NativeFunction.prototype;
-
-      global.Function = CompatibleFunction;
-
-      if (typeof globalThis !== 'undefined') globalThis.Function = CompatibleFunction;
+          try {
+            return nativeFn.apply(this, args);
+          } catch (error) {
+            var body = bodyIndex >= 0 ? args[bodyIndex] : '';
+            var isSyntax = error instanceof SyntaxError || (error && error.name === 'SyntaxError');
+            if (!isSyntax || typeof body !== 'string' || !body.trim().endsWith('}')) throw error;
+            args[bodyIndex] = body.trim().slice(0, -1);
+            return nativeFn.apply(this, args);
+          }
+        };
+        CompatibleFunction.__hkGuarded = true;
+        CompatibleFunction.prototype = nativeFn.prototype;
+        global.Function = CompatibleFunction;
+        if (typeof globalThis !== 'undefined') globalThis.Function = CompatibleFunction;
+      })();
 
       (function() {
 

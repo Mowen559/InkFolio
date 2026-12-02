@@ -147,7 +147,7 @@ class HikerRule {
       preRule:
           text(['preRule', 'prerule', 'pre_rule', 'preprocess', 'preProcess']),
       pages: _encodePagesFieldSafely(pages),
-      icon: text(['icon']),
+      icon: text(['icon', 'icon_url', 'iconUrl']) ?? appMeta?['icon']?.toString(),
       group: text(importing
               ? ['group_lpcolumn', 'group', 'rule_group']
               : ['rule_group', 'group_lpcolumn', 'group']) ??

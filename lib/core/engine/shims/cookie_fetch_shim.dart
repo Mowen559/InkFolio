@@ -176,15 +176,33 @@ class HikerCookieFetchShim {
             return null;
           };
 
+          var _cloneNormalizedPage = function(obj) {
+            if (!obj || typeof obj !== 'object') return obj;
+            var out = {};
+            for (var pk in obj) {
+              if (Object.prototype.hasOwnProperty.call(obj, pk)) out[pk] = obj[pk];
+            }
+            if (typeof out.rule === 'string' && out.rule.length > 0) {
+              var cleanedRule = out.rule
+                .replace(/^[\uFEFF\u200B-\u200D]+/, '')
+                .replace(/^\s*(?:\.js:|js:)\s*/, '');
+              if (typeof global.__safeNormalizeDeclarations === 'function') {
+                cleanedRule = global.__safeNormalizeDeclarations(cleanedRule);
+              }
+              out.rule = cleanedRule;
+            }
+            return out;
+          };
+
           // 1. 若为当前规则（含合集动态切换后的 MY_RULE.pages）且存在该 page
           if (!targetRule || (typeof MY_RULE !== 'undefined' && MY_RULE && targetRule === MY_RULE.title)) {
             var dynObj = findInDynamicPages(p);
             if (dynObj && dynObj.rule) {
-              return JSON.stringify(dynObj);
+              return JSON.stringify(_cloneNormalizedPage(dynObj));
             }
             var rawObj = (global.__rawPagesMap && global.__rawPagesMap[p]);
             if (rawObj && rawObj.rule) {
-              return JSON.stringify(rawObj);
+              return JSON.stringify(_cloneNormalizedPage(rawObj));
             }
           }
 
@@ -192,25 +210,36 @@ class HikerCookieFetchShim {
           try {
             var pageObjStr = sendMessage('__native_getPageObjectByRuleAndPath', JSON.stringify({ rule: targetRule, path: p }));
             if (pageObjStr && typeof pageObjStr === 'string' && pageObjStr.length > 0) {
+              try {
+                var parsedPage = JSON.parse(pageObjStr);
+                if (parsedPage && typeof parsedPage === 'object') {
+                  return JSON.stringify(_cloneNormalizedPage(parsedPage));
+                }
+              } catch (_) {}
               return pageObjStr;
             }
           } catch(e) {}
 
           var fallbackObj = (global.__rawPagesMap && global.__rawPagesMap[p]) || { path: p, rule: '' };
-          return JSON.stringify(fallbackObj);
+          return JSON.stringify(_cloneNormalizedPage(fallbackObj));
         }
 
-        // 核心同步拦截 2: hiker://home@xxx 返回规则信息 (对齐海阔生态: 真实探测已安装规则，未安装则返回空字符串防假阳性)
-        if (url.indexOf('hiker://home@') === 0) {
-          var homeTitle = url.substring(13).split('?')[0];
-          if (typeof MY_RULE !== 'undefined' && homeTitle === MY_RULE.title) {
+        // 核心同步拦截 2: hiker://home@xxx / rule://xxx 返回规则信息 (未命中时继续回落宿主 DB 探测，缺失则最终返回空串防假阳性)
+        var wantsEnvelope = options && typeof options === 'object' && (options.withHeaders || options.withStatusCode || options.onlyHeaders);
+        if (!wantsEnvelope && (url.indexOf('hiker://home@') === 0 || url.indexOf('rule://') === 0)) {
+          var prefixLen = url.indexOf('rule://') === 0 ? 7 : 13;
+          var homeTitle = '';
+          try { homeTitle = decodeURIComponent(url.substring(prefixLen).split('?')[0].split('#')[0]); } catch(_) { homeTitle = url.substring(prefixLen).split('?')[0].split('#')[0]; }
+          if (typeof MY_RULE !== 'undefined' && homeTitle && homeTitle === MY_RULE.title) {
             return JSON.stringify(MY_RULE);
           }
           var ruleInfo = '';
           try {
             ruleInfo = sendMessage('__native_getRuleByTitle', homeTitle);
           } catch(e) {}
-          return (typeof ruleInfo === 'string' && ruleInfo.length > 0) ? ruleInfo : '';
+          if (typeof ruleInfo === 'string' && ruleInfo.length > 0) {
+            return ruleInfo;
+          }
         }
 
         // 核心同步拦截 3: hiker://files/ 与 file:// 本地沙箱文件读取 (对齐原生 fetch('hiker://files/...') 与 fetch('file:///...'))
@@ -220,11 +249,6 @@ class HikerCookieFetchShim {
             try { return String(global.readFile(url) || ''); } catch (_) {}
           }
           return '';
-        }
-
-        // 核心同步拦截 3.5: hiker://assets/beautify.js 等脚本垫片
-        if (url.indexOf('beautify.js') !== -1) {
-          return 'window.js_beautify = function(code) { return String(code || ""); };';
         }
 
         // 核心同步拦截 4: 如果请求的是当前预取的网页且已成功预取，直接同步返回；若要求特殊选项则放行真实网络请求

@@ -3,6 +3,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import '../engine/catvod/catvod_node_host_client.dart';
 import '../engine/python/hiker_python_runner.dart';
+import '../toolkits/dsl_detail_enrichment_service.dart';
 import '../toolkits/dsl_source_projection_service.dart';
 import '../toolkits/dsl_toolkit_catalog_router.dart';
 import '../toolkits/dsl_toolkit_host_actions.dart';
@@ -64,7 +65,7 @@ class DslHostBridge {
       case 'favorites':
         return DslHistoryFavoriteBridge.executeFavoritesQuery(appId, step, appName: appName);
       case 'history':
-        return DslHistoryFavoriteBridge.loadHistoryForDsl(appId);
+        return DslHistoryFavoriteBridge.executeHistoryQuery(appId, step, appName: appName);
       case 'tracking':
         return (await SeriesTrackerService.loadTracked()).map((e) => e.toCardMap()).toList();
       case 'installedRules':
@@ -73,7 +74,11 @@ class DslHostBridge {
           activeSourceId: '${step['activeSourceId'] ?? ''}'.trim(),
         );
       case 'mediaCatalog':
-        return DslMediaCatalogBridge.queryCatalog(step, hostAppId: appId, dio: dio, cancelToken: cancelToken);
+        final catalogRes = await DslMediaCatalogBridge.queryCatalog(step, hostAppId: appId, dio: dio, cancelToken: cancelToken);
+        if (step['stage'] == 'detail' && step['unifyPlaylists'] == true && catalogRes is Map) {
+          return DslDetailEnrichmentService.convergeDetailPlaylists(Map<String, dynamic>.from(catalogRes));
+        }
+        return catalogRes;
       case 'toolkit':
         return DslToolkitCatalogRouter.queryToolkit(step, dio, cancelToken: cancelToken);
       case 'probeUrl':
@@ -266,6 +271,12 @@ class DslHostBridge {
         return true;
       case 'sync':
         await Navigator.of(context).pushNamed('/sync');
+        return true;
+      case 'downloads':
+        await Navigator.of(context).pushNamed('/downloads');
+        return true;
+      case 'batchDownload':
+        DslDetailEnrichmentService.openBatchDownloadSheet(context, params ?? const {});
         return true;
       case 'hostSettings':
         await AppearanceSettingsSheet.show(context);

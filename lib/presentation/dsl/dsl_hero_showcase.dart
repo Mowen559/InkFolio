@@ -114,6 +114,7 @@ class _DslHeroShowcaseState extends State<DslHeroShowcase> {
     final current = items[safeIdx];
     final title = (current['title'] ?? current['name'] ?? '').toString();
     final cover = HikerImageUrl.promoteToUltraHd((current['banner'] ?? current['cover'] ?? current['pic'] ?? '').toString());
+    final referer = '${current['referer'] ?? ''}'.trim();
     final badge = (current['badge'] ?? '').toString();
     final desc = (current['description'] ?? current['subtitle'] ?? '').toString();
     final year = (current['year'] ?? '').toString();
@@ -146,7 +147,7 @@ class _DslHeroShowcaseState extends State<DslHeroShowcase> {
                           imageFilter: ImageFilter.blur(sigmaX: 34, sigmaY: 34),
                           child: Transform.scale(
                             scale: 1.18,
-                            child: Opacity(opacity: 0.36, child: HikerImage(imageUrl: cover, fit: BoxFit.cover)),
+                            child: Opacity(opacity: 0.36, child: HikerImage(imageUrl: cover, fit: BoxFit.cover, fallbackReferer: referer.isNotEmpty ? referer : null)),
                           ),
                         ),
                         Align(
@@ -162,7 +163,7 @@ class _DslHeroShowcaseState extends State<DslHeroShowcase> {
                                 stops: [0.0, 0.30, 1.0],
                               ).createShader(rect),
                               blendMode: BlendMode.dstIn,
-                              child: HikerImage(imageUrl: cover, fit: BoxFit.cover),
+                              child: HikerImage(imageUrl: cover, fit: BoxFit.cover, fallbackReferer: referer.isNotEmpty ? referer : null),
                             ),
                           ),
                         ),

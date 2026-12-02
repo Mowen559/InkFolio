@@ -1,0 +1,278 @@
+import 'package:flutter/material.dart';
+import '../../../core/history/history_display_formatter.dart';
+import '../../../core/history/history_replay_service.dart';
+import '../../../domain/models/rule.dart';
+import '../../components/tv_focusable_card.dart';
+
+/// 播放足迹列表页签（支持按小程序分组筛选与断点续播）
+class HistoryListTabView extends StatelessWidget {
+  final List<Map<String, dynamic>> history;
+  final List<String> historyRules;
+  final Map<String, int> historyRuleCounts;
+  final List<Map<String, dynamic>> displayList;
+  final String selectedHistoryRule;
+  final Map<String, HikerRule> rulesByTitle;
+  final ValueChanged<String> onSelectHistoryRule;
+  final ValueChanged<Map<String, dynamic>> onOpenHistoryItem;
+
+  const HistoryListTabView({
+    super.key,
+    required this.history,
+    required this.historyRules,
+    required this.historyRuleCounts,
+    required this.displayList,
+    required this.selectedHistoryRule,
+    required this.rulesByTitle,
+    required this.onSelectHistoryRule,
+    required this.onOpenHistoryItem,
+  });
+
+  static String formatTime(int seconds) {
+    final h = seconds ~/ 3600;
+    final m = ((seconds % 3600) ~/ 60).toString().padLeft(2, '0');
+    final s = (seconds % 60).toString().padLeft(2, '0');
+    if (h > 0) return '$h:$m:$s';
+    return '$m:$s';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (history.isEmpty) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(32),
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Container(
+                width: 76,
+                height: 76,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: Theme.of(context).colorScheme.primary.withOpacity(0.08),
+                ),
+                child: Icon(
+                  Icons.history_toggle_off_rounded,
+                  size: 38,
+                  color: Theme.of(context).colorScheme.primary,
+                ),
+              ),
+              const SizedBox(height: 16),
+              const Text('暂无播放足迹', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+              const SizedBox(height: 6),
+              Text(
+                '播放任意视频或听书节目后，系统将自动在此记录断点续播进度',
+                textAlign: TextAlign.center,
+                style: TextStyle(fontSize: 12, color: Theme.of(context).hintColor),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    return Column(
+      children: [
+        if (historyRules.length > 2)
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            decoration: BoxDecoration(
+              color: Theme.of(context).colorScheme.surface,
+              border: Border(
+                bottom: BorderSide(color: Theme.of(context).dividerColor.withOpacity(0.08)),
+              ),
+            ),
+            child: SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                children: historyRules.map((r) {
+                  final isSelected = selectedHistoryRule == r;
+                  final count = (r == '全部') ? history.length : (historyRuleCounts[r] ?? 0);
+                  return Padding(
+                    padding: const EdgeInsets.only(right: 8),
+                    child: TvFocusable(
+                      borderRadius: BorderRadius.circular(20),
+                      onTap: () => onSelectHistoryRule(r),
+                      child: FilterChip(
+                        label: Text('$r ($count)'),
+                        selected: isSelected,
+                        showCheckmark: false,
+                        avatar: r == '全部'
+                            ? const Icon(Icons.apps_rounded, size: 16)
+                            : const Icon(Icons.widgets_outlined, size: 16),
+                        onSelected: (_) => onSelectHistoryRule(r),
+                      ),
+                    ),
+                  );
+                }).toList(),
+              ),
+            ),
+          ),
+        Expanded(
+          child: displayList.isEmpty
+              ? Center(
+                  child: Padding(
+                    padding: const EdgeInsets.all(32),
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Icon(Icons.filter_list_off_rounded, size: 36, color: Colors.grey.withOpacity(0.5)),
+                        const SizedBox(height: 12),
+                        Text('「$selectedHistoryRule」暂无播放记录', style: const TextStyle(color: Colors.grey)),
+                      ],
+                    ),
+                  ),
+                )
+              : ListView.separated(
+                  padding: const EdgeInsets.all(12),
+                  itemCount: displayList.length,
+                  separatorBuilder: (_, __) => const SizedBox(height: 8),
+                  itemBuilder: (ctx, idx) => _buildHistoryCard(context, displayList[idx]),
+                ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildHistoryCard(BuildContext context, Map<String, dynamic> item) {
+    final rawRule = item['rule_title']?.toString() ?? '';
+    final progress = (item['progress'] as int?) ?? 0;
+    final duration = (item['duration'] as int?) ?? 0;
+    final percent = duration > 0 ? ((progress / duration) * 100).toInt() : 0;
+    final isZeroProgress = progress <= 0 && duration <= 0;
+    final mediaKind = HistoryReplayService.resolveMediaKind(
+      item,
+      matchedRule: rulesByTitle[rawRule],
+    );
+    final display = HistoryDisplayFormatter.format(item, kind: mediaKind);
+    final isAudioKind = mediaKind == HistoryMediaKind.audio || mediaKind == HistoryMediaKind.audiobook;
+    final itemIcon = mediaKind == HistoryMediaKind.audiobook
+        ? Icons.headphones_rounded
+        : (mediaKind == HistoryMediaKind.audio
+            ? Icons.music_note_rounded
+            : Icons.play_circle_outline_rounded);
+    final actionLabel = mediaKind == HistoryMediaKind.audiobook
+        ? '继续听书'
+        : (mediaKind == HistoryMediaKind.audio ? '继续听歌' : '继续观看');
+    final colorScheme = Theme.of(context).colorScheme;
+
+    return TvFocusable(
+      onTap: () => onOpenHistoryItem(item),
+      child: Card(
+        margin: EdgeInsets.zero,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        child: Padding(
+          padding: const EdgeInsets.all(12),
+          child: Row(
+            children: [
+              Container(
+                width: 42,
+                height: 42,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: colorScheme.primaryContainer.withOpacity(0.4),
+                ),
+                child: Icon(itemIcon, color: colorScheme.primary, size: 26),
+              ),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Flexible(
+                          child: Text(
+                            display.title,
+                            style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                        if (display.episodeBadge.isNotEmpty) ...[
+                          const SizedBox(width: 6),
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
+                            decoration: BoxDecoration(
+                              color: colorScheme.primaryContainer.withOpacity(0.75),
+                              borderRadius: BorderRadius.circular(6),
+                            ),
+                            child: Text(
+                              display.episodeBadge,
+                              style: TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w600,
+                                color: colorScheme.onPrimaryContainer,
+                              ),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                    if (display.artistSubtitle.isNotEmpty) ...[
+                      const SizedBox(height: 3),
+                      Text(
+                        display.artistSubtitle,
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: Theme.of(context).textTheme.bodyMedium?.color?.withOpacity(0.78),
+                        ),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ],
+                    const SizedBox(height: 4),
+                    Row(
+                      children: [
+                        Flexible(
+                          child: Text(
+                            isZeroProgress
+                                ? (display.episodeBadge.isNotEmpty
+                                    ? '${isAudioKind ? '上次听到' : '上次看到'} ${display.episodeBadge}'
+                                    : (isAudioKind ? '点击播放音频' : '点击开始播放'))
+                                : '${isAudioKind ? '已收听至' : '已观看至'} ${formatTime(progress)} / ${formatTime(duration)} ($percent%)',
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              color: isZeroProgress ? Colors.grey : colorScheme.primary,
+                              fontWeight: FontWeight.w600,
+                            ),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                        if (display.ruleLabel.isNotEmpty) ...[
+                          const SizedBox(width: 8),
+                          Text(
+                            display.ruleLabel,
+                            style: TextStyle(
+                              fontSize: 10.5,
+                              color: Theme.of(context).hintColor.withOpacity(0.72),
+                            ),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ],
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              FilledButton.tonal(
+                style: FilledButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                  visualDensity: VisualDensity.compact,
+                ),
+                onPressed: () => onOpenHistoryItem(item),
+                child: Text(actionLabel),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}

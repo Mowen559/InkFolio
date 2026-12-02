@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:math' as math;
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
+import '../../domain/models/hiker_rule_export_serializer.dart';
 import '../../domain/models/rule.dart';
 import '../auth/cloud_auth_service.dart';
 import 'cloud_share_drive_service.dart';
@@ -49,74 +50,8 @@ class RuleShareService {
   );
 
   /// 字段清洗与规范化：对齐 PC 端及海阔视界官方移动端规范
-  /// 1. 彻底剔除 id, rule_id, source_json, source_hash 等本地数据库私有字段，避免移动端 SQLite 主键冲突
-  /// 2. 字段名归一化：prerule -> preRule (驼峰), searchfind -> searchFind, detail_find -> detail_find_rule
-  /// 3. version 严格整型数值化，彻底根除 Android FastJSON "cast error, field : version, value 0.0"
-  /// 4. pages 规整为标准 JSON 字符串
-  Map<String, dynamic> sanitizeRuleForExport(HikerRule rule) {
-    final map = Map<String, dynamic>.from(rule.toMap());
-    const internalFields = [
-      'id',
-      'rule_id',
-      'source_hash',
-      'source_kind',
-      'imported_at',
-      'is_deleted',
-      'deleted_at',
-      'create_time',
-      'update_time',
-      'ext',
-      'dependent',
-      'group_lpcolumn',
-      '_ruleObj',
-      'lastusetime',
-    ];
-    for (final f in internalFields) {
-      map.remove(f);
-    }
-    if (!rule.isDeepApp) {
-      map.remove('source_json');
-    }
-
-    // 驼峰命名 preRule
-    if (map['prerule'] != null && map['preRule'] == null) {
-      map['preRule'] = map['prerule'];
-    }
-    map.remove('prerule');
-    map.remove('pre_rule');
-
-    // 字段映射归一化
-    if (map['search_find'] != null && map['searchFind'] == null) {
-      map['searchFind'] = map['search_find'];
-    }
-    map.remove('search_find');
-
-    if (map['detail_find'] != null && map['detail_find_rule'] == null) {
-      map['detail_find_rule'] = map['detail_find'];
-    }
-    map.remove('detail_find');
-
-    if (map['sdetail_find'] != null && map['sdetail_find_rule'] == null) {
-      map['sdetail_find_rule'] = map['sdetail_find'];
-    }
-    map.remove('sdetail_find');
-
-    // 严格整数 version，彻底根除 FastJSON "cast error, field : version, value 0.0"
-    final rawVerStr = rule.version.trim().replaceFirst(RegExp(r'^[vV]'), '');
-    final intVer = int.tryParse(rawVerStr);
-    map['version'] = intVer ?? 0;
-
-    // pages 规整为标准 JSON 字符串
-    if (map['pages'] != null && map['pages'] is! String) {
-      try {
-        map['pages'] = jsonEncode(map['pages']);
-      } catch (_) {
-        map['pages'] = '[]';
-      }
-    }
-
-    return map;
-  }
+  Map<String, dynamic> sanitizeRuleForExport(HikerRule rule) =>
+      HikerRuleExportSerializer.sanitize(rule);
 
   /// 构造标准离线分享口令（携带海阔官方小程序识别前缀，供云剪贴板托管与离线兜底）
   String buildStandardRuleCommand(HikerRule rule) {

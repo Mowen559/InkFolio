@@ -11,6 +11,7 @@ import '../../player/local_ephemeral_html_handler.dart';
 import '../../player/local_media_proxy_service.dart';
 import '../headless_media_sniffer.dart';
 import 'headless_media_url_sniffer.dart';
+import 'headless_webview_eval_helper.dart';
 
 /// 无头 WebView 渲染抓取器 (支持 executeWebRule / fetchCodeByWebView)
 class HeadlessWebViewFetcher {
@@ -67,6 +68,7 @@ class HeadlessWebViewFetcher {
     String? fallbackUa,
   }) {
     final merged = Map<String, dynamic>.from(options);
+    merged['isWebRule'] = true;
     if (rule.trim().isNotEmpty) merged['checkJs'] = rule;
     return fetchCodeByWebView(
       rawUrl,
@@ -127,6 +129,8 @@ class HeadlessWebViewFetcher {
     final observeMedia = options['observeMediaRequests'] == true;
     final earlyMediaSniff = options['earlyMediaSniff'] == true;
     final jsLoadingInject = options['jsLoadingInject'] == true;
+    final isWebRule = options['isWebRule'] == true;
+    final waitForDelay = HeadlessWebViewEvalHelper.resolveWaitForDuration(options);
     final checkInterval = ruleWebViewCheckInterval(options);
     final blockers = buildContentBlockers(options);
     final cleanPrefix = RegExp(r'^\s*\.?js:\s*', caseSensitive: false);
@@ -139,6 +143,7 @@ class HeadlessWebViewFetcher {
     Timer? earlyProbe;
     Timer? hitDebounce;
     bool reading = false;
+    bool mainFrameLoaded = false;
     InAppWebViewController? activeController;
     WebUri? lastMainUri = WebUri(target.url);
 
@@ -165,7 +170,13 @@ class HeadlessWebViewFetcher {
       if (reading || completion.isCompleted) return;
       reading = true;
       try {
-        final html = await _evalPageHtml(controller, checkJs, resources);
+        final html = await HeadlessWebViewEvalHelper.evaluatePageResult(
+          controller,
+          checkJs,
+          resources,
+          isWebRule: isWebRule,
+          requireDomParsed: !mainFrameLoaded && !isDataUri,
+        );
         if (completion.isCompleted || html.isEmpty) return;
         if (isDataUri && checkJs.isEmpty && html.contains('>WVWAIT<')) return;
         if (isDataUri) {
@@ -280,6 +291,7 @@ class HeadlessWebViewFetcher {
       },
       onLoadStart: (controller, navUri) {
         cancelProbeTimers();
+        mainFrameLoaded = false;
         resources.clear();
         if (navUri != null) lastMainUri = navUri;
         if (observeMedia) {
@@ -287,8 +299,13 @@ class HeadlessWebViewFetcher {
               .evaluateJavascript(source: HeadlessMediaSniffer.xhrFetchHookJs)
               .catchError((_) {}));
         }
-        if (checkJs.isNotEmpty) {
-          earlyProbe = Timer(const Duration(milliseconds: 350), () {
+        final isTransientBlank = navUri?.toString() == 'about:blank' &&
+            !isDataUri &&
+            url?.scheme.toLowerCase() != 'about';
+        if (!isTransientBlank &&
+            checkJs.isNotEmpty &&
+            (jsLoadingInject || initJs.trim().isEmpty)) {
+          earlyProbe = Timer(const Duration(milliseconds: 2500), () {
             if (completion.isCompleted) return;
             unawaited(read(controller, navUri ?? lastMainUri));
             startPollingLoop(controller, navUri ?? lastMainUri);
@@ -328,6 +345,12 @@ class HeadlessWebViewFetcher {
       },
       onLoadStop: (controller, target) async {
         if (completion.isCompleted) return;
+        if (target?.toString() == 'about:blank' &&
+            !isDataUri &&
+            url?.scheme.toLowerCase() != 'about') {
+          return;
+        }
+        mainFrameLoaded = true;
         if (target != null) lastMainUri = target;
         if (observeMedia) {
           try {
@@ -342,6 +365,10 @@ class HeadlessWebViewFetcher {
           } catch (error) {
             debugPrint('[HikerBrowserService] WebView js: $error');
           }
+        }
+        if (waitForDelay > Duration.zero) {
+          await Future<void>.delayed(waitForDelay);
+          if (completion.isCompleted) return;
         }
         await read(controller, target);
         startPollingLoop(controller, target);
@@ -385,6 +412,11 @@ class HeadlessWebViewFetcher {
       if (!completion.isCompleted && activeController != null) {
         await read(activeController!, lastMainUri);
       }
+      if (!completion.isCompleted) {
+        debugPrint(
+          '[HikerBrowserService] WebView 抓取超时 ($lastMainUri): isWebRule=$isWebRule hasCheckJs=${checkJs.trim().isNotEmpty}',
+        );
+      }
       finishEmpty();
     });
     unawaited(cancelled.then((_) => finishEmpty()));
@@ -403,47 +435,6 @@ class HeadlessWebViewFetcher {
         debugPrint('[HikerBrowserService] 规则 WebView 释放失败: $error');
       }
     }
-  }
-
-  static Future<String> _evalPageHtml(
-    InAppWebViewController controller,
-    String checkJs,
-    Set<String> resources,
-  ) async {
-    String html = '';
-    if (checkJs.trim().isNotEmpty) {
-      final checkResult = await controller.evaluateJavascript(source: '''
-        (() => {
-          window._capturedUrls = ${jsonEncode(resources.toList())};
-          const source = ${jsonEncode(checkJs)};
-          try {
-            let value;
-            try { value = (0, eval)(source); }
-            catch (_) { value = new Function(source)(); }
-            if (typeof value === 'function') value = value();
-            return value == null ? null : value;
-          } catch (_) { return null; }
-        })()
-      ''');
-      if (checkResult == null ||
-          checkResult == false ||
-          checkResult == '' ||
-          checkResult == 'false' ||
-          checkResult == 'undefined' ||
-          (checkResult is List && checkResult.isEmpty)) {
-        return '';
-      }
-      if (checkResult != true && checkResult != 'true') {
-        html = checkResult is String ? checkResult : jsonEncode(checkResult);
-      }
-    }
-    if (html.isEmpty) {
-      final rendered = await controller.evaluateJavascript(
-        source: 'document.documentElement && document.documentElement.outerHTML',
-      );
-      if (rendered is String) html = rendered;
-    }
-    return html;
   }
 
   /// Windows / Linux 的 `flutter_inappwebview` 未实现 ContentBlocker，访问 `ContentBlockerActionType.BLOCK` 会触发空值强转异常

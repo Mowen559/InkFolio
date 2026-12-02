@@ -1,4 +1,5 @@
 import 'package:dio/dio.dart';
+import 'dsl_detail_enrichment_service.dart';
 import 'tmdb_toolkit_service.dart';
 import 'widget_models.dart';
 import 'widget_repository_store.dart';
@@ -128,6 +129,27 @@ class DslWidgetTmdbRouter {
           dio,
           tmdbId: '${step['id'] ?? step['tmdbId'] ?? step['detailUrl'] ?? ''}',
           mediaType: '${step['mediaType'] ?? 'movie'}',
+          cancelToken: cancelToken,
+        );
+      case 'enrichDetail':
+        final baseMap = step['detail'] is Map
+            ? Map<String, dynamic>.from(step['detail'] as Map)
+            : Map<String, dynamic>.from(step);
+        for (final k in const ['id', 'title', 'cover', 'backdrop', 'referer', 'sourceId', 'sourceType', 'detailUrl', 'year', 'rating', 'description']) {
+          final v = '${step[k] ?? ''}'.trim();
+          if ('${baseMap[k] ?? ''}'.trim().isEmpty && v.isNotEmpty) {
+            baseMap[k] = v;
+          }
+        }
+        final converged = DslDetailEnrichmentService.convergeDetailPlaylists(
+          baseMap,
+          enable: step['unifyPlaylists'] != false,
+        );
+        return DslDetailEnrichmentService.enrichDetailWithTmdb(
+          dio,
+          converged,
+          sourceType: '${step['sourceType'] ?? ''}',
+          badge: '${step['badge'] ?? ''}',
           cancelToken: cancelToken,
         );
       default:

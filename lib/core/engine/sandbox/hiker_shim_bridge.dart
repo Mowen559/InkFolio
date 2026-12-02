@@ -3,6 +3,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart' show rootBundle;
 import 'package:flutter_js/flutter_js.dart';
 import '../hiker_js_shims.dart';
+import '../shims/host_bridge_shim.dart';
 import 'hiker_crypto_bridge.dart';
 import 'hiker_dom_bridge.dart';
 import 'hiker_dsl_builder.dart';
@@ -72,7 +73,8 @@ class HikerShimBridge {
         debugPrint('[HikerShimBridge] shimCode evaluate 异常: ${res1.stringResult}');
       }
 
-      // 2. 挂载 HikerCoreShim 宿主桥并恢复原生关键通道
+      // 2. 先挂载统一宿主原语契约 __hostBridge，再由 HikerCoreShim 绑定标准库、fetchCache 与原生反射桩
+      jsRuntime.evaluate(HikerHostBridgeShim.build());
       jsRuntime.evaluate('''
         (function() {
           var savedSetResult = global.setResult;
@@ -92,23 +94,10 @@ class HikerShimBridge {
 
           if (typeof HikerCoreShim !== 'undefined' && HikerCoreShim.attachHikerCoreBuiltins) {
             try {
-              var _inHostHttp = false;
-              var hostBridge = {
-                httpRequest: function(url, options) {
-                  if (_inHostHttp) return '';
-                  _inHostHttp = true;
-                  try { return global.fetch(url, options); } finally { _inHostHttp = false; }
-                },
-                onResult: function(data) { if (savedSetResult) savedSetResult(data); },
-                toast: function(msg) { sendMessage('__native_toast', String(msg)); },
-                showLoading: function(text) { sendMessage('__native_showLoading', String(text || '')); },
-                hideLoading: function() { sendMessage('__native_hideLoading', ''); },
-                storage: {
-                  setItem: function(k, v) { global.putMyVar(k, v); },
-                  getItem: function(k, def) { return global.getMyVar(k, def); },
-                  clearItem: function(k) { global.clearMyVar(k); }
-                }
-              };
+              var hostBridge = global.__hostBridge || {};
+              hostBridge.toast = function(msg) { sendMessage('__native_toast', String(msg)); };
+              hostBridge.showLoading = function(text) { sendMessage('__native_showLoading', String(text || '')); };
+              hostBridge.hideLoading = function() { sendMessage('__native_hideLoading', ''); };
               var initialCtx = {
                 input: global.input, MY_URL: global.MY_URL, MY_PAGE: global.MY_PAGE,
                 MY_CATE: global.MY_CATE, MY_KEYWORD: global.MY_KEYWORD, KEYWORD: global.KEYWORD,
@@ -197,7 +186,7 @@ class HikerShimBridge {
           global.storage0 = storage0;
           global.storage = storage0;
 
-          global.getCryptoJS = function() { return "/* ready */"; };
+          global.getCryptoJS = function() { return "(typeof globalThis!=='undefined'&&globalThis.CryptoJS?globalThis.CryptoJS:(typeof global!=='undefined'?global.CryptoJS:undefined))"; };
           window.getCryptoJS = global.getCryptoJS;
           if (typeof CryptoJS !== 'undefined') {
             global.CryptoJS = CryptoJS;

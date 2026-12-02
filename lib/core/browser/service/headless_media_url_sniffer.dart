@@ -98,6 +98,7 @@ class HeadlessMediaUrlSniffer {
         'observeMediaRequests': true,
         'earlyMediaSniff': true,
         'blockStaticAssets': true,
+        'isWebRule': true,
         'checkJs': _sniffCheckJs,
       },
       cancelled: cancelled,

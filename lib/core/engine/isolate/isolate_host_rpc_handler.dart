@@ -13,6 +13,7 @@ import '../../network/hybrid_cookie_bridge.dart';
 import '../../player/hiker_web_proxy_service.dart';
 import '../../player/local_media_proxy_service.dart';
 import '../../player/m3u8_cleaner_service.dart';
+import '../bridge/engine_system_bridge.dart';
 import '../hiker_http_executor.dart';
 import '../python/hiker_python_runner.dart';
 import 'isolate_assets_and_storage.dart';
@@ -321,6 +322,25 @@ class IsolateHostRpcHandler {
 
       case 'media_store_audio':
         return _queryAndroidMediaStoreAudio();
+
+      case 'get_clipboard':
+        try {
+          final data = await Clipboard.getData(Clipboard.kTextPlain);
+          final text = data?.text;
+          if (text != null) {
+            EngineSystemBridge.setClipboardCache(text);
+            return text;
+          }
+        } catch (_) {}
+        return EngineSystemBridge.clipboardCache;
+
+      case 'set_clipboard':
+        final clipText = payload.toString();
+        EngineSystemBridge.setClipboardCache(clipText);
+        try {
+          await Clipboard.setData(ClipboardData(text: clipText));
+        } catch (_) {}
+        return true;
 
       default:
         return null;

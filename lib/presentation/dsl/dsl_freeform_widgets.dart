@@ -58,6 +58,7 @@ class _DslSplitHeroBannerState extends State<DslSplitHeroBanner> {
     final title = '${cur['title'] ?? cur['name'] ?? ''}';
     final badge = '${cur['badge'] ?? cur['subtitle'] ?? ''}'.trim();
     final cover = HikerImageUrl.promoteToUltraHd('${cur['banner'] ?? cur['cover'] ?? cur['pic'] ?? ''}');
+    final referer = '${cur['referer'] ?? ''}'.trim();
     final isWide = MediaQuery.sizeOf(context).width >= 600;
 
     return MouseRegion(
@@ -82,7 +83,7 @@ class _DslSplitHeroBannerState extends State<DslSplitHeroBanner> {
                 if (cover.isNotEmpty)
                   ImageFiltered(
                     imageFilter: ImageFilter.blur(sigmaX: 28, sigmaY: 28),
-                    child: Transform.scale(scale: 1.15, child: Opacity(opacity: 0.72, child: HikerImage(imageUrl: cover, fit: BoxFit.cover))),
+                    child: Transform.scale(scale: 1.15, child: Opacity(opacity: 0.72, child: HikerImage(imageUrl: cover, fit: BoxFit.cover, fallbackReferer: referer.isNotEmpty ? referer : null))),
                   ),
                 const DecoratedBox(
                   decoration: BoxDecoration(
@@ -140,7 +141,7 @@ class _DslSplitHeroBannerState extends State<DslSplitHeroBanner> {
                             boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.35), blurRadius: 18, offset: const Offset(0, 6))],
                           ),
                           clipBehavior: Clip.antiAlias,
-                          child: DslAtomicAndCards.buildNetworkOrPlaceholderImage(cover, ratio: 0.72),
+                          child: DslAtomicAndCards.buildNetworkOrPlaceholderImage(cover, ratio: 0.72, fallbackReferer: referer.isNotEmpty ? referer : null),
                         ),
                       ),
                     ],
@@ -170,6 +171,7 @@ class DslEditorialMediaCard extends StatelessWidget {
     final theme = Theme.of(context);
     final title = '${props['title'] ?? record['title'] ?? record['name'] ?? '未命名'}';
     final cover = HikerImageUrl.promoteToUltraHd('${props['cover'] ?? record['cover'] ?? record['pic'] ?? ''}');
+    final referer = '${props['referer'] ?? record['referer'] ?? ''}'.trim();
     final badge = '${props['badge'] ?? record['badge'] ?? ''}'.trim();
     final isBottomLeft = props['badgePosition'] == 'bottom-left';
 
@@ -188,7 +190,27 @@ class DslEditorialMediaCard extends StatelessWidget {
               child: Stack(
                 fit: StackFit.expand,
                 children: [
-                  DslAtomicAndCards.buildNetworkOrPlaceholderImage(cover, ratio: 0.72),
+                  DslAtomicAndCards.buildNetworkOrPlaceholderImage(cover, ratio: 0.72, fallbackReferer: referer.isNotEmpty ? referer : null),
+                  if (node.onRemove.isNotEmpty)
+                    Positioned(
+                      top: 6,
+                      right: 6,
+                      child: Tooltip(
+                        message: '删除',
+                        child: Material(
+                          color: Colors.black.withOpacity(0.54),
+                          shape: const CircleBorder(),
+                          child: InkWell(
+                            customBorder: const CircleBorder(),
+                            onTap: () => onTrigger(node.onRemove, item: record, index: index),
+                            child: const Padding(
+                              padding: EdgeInsets.all(5),
+                              child: Icon(Icons.close_rounded, color: Colors.white, size: 15),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
                   if (badge.isNotEmpty)
                     Positioned(
                       bottom: 6,
@@ -229,12 +251,16 @@ class DslHorizontalRail extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final offset = (int.tryParse('${props['offset'] ?? 0}') ?? 0).clamp(0, records.length);
+    final afterOffset = offset > 0 ? records.skip(offset).toList() : records;
+    final maxItems = int.tryParse('${props['maxItems'] ?? 0}') ?? 0;
+    final sliced = maxItems > 0 && afterOffset.length > maxItems ? afterOffset.take(maxItems).toList() : afterOffset;
     final cardW = double.tryParse('${props['cardWidth'] ?? 136}') ?? 136;
     final gap = double.tryParse('${props['gap'] ?? 14}') ?? 14;
     final aspect = DslAtomicAndCards.parseAspectRatio(props['ratio']?.toString(), 0.72);
     final cardH = (cardW / aspect) + 34;
 
-    if (records.isEmpty && node.children.isEmpty) {
+    if (sliced.isEmpty && node.children.isEmpty) {
       return SizedBox(
         height: cardH,
         child: ListView.separated(
@@ -249,7 +275,7 @@ class DslHorizontalRail extends StatelessWidget {
       );
     }
 
-    final count = node.itemTemplate != null ? records.length : node.children.length;
+    final count = node.itemTemplate != null ? sliced.length : node.children.length;
     return SizedBox(
       height: cardH,
       child: ListView.separated(
@@ -261,7 +287,7 @@ class DslHorizontalRail extends StatelessWidget {
           width: cardW,
           height: cardH,
           child: node.itemTemplate != null
-              ? buildChild(node.itemTemplate!, item: Map<String, dynamic>.from(records[idx]), index: idx)
+              ? buildChild(node.itemTemplate!, item: Map<String, dynamic>.from(sliced[idx]), index: idx)
               : buildChild(node.children[idx]),
         ),
       ),

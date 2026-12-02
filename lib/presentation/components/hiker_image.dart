@@ -35,7 +35,7 @@ class HikerImage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final parsed = HikerImageUrl.parse(imageUrl);
+    final parsed = HikerImageUrl.parse(imageUrl, fallbackReferer: fallbackReferer);
 
     if (parsed.url.isEmpty || parsed.url.startsWith('hiker://images/null')) {
       return _buildFallback(context);
@@ -51,7 +51,8 @@ class HikerImage extends StatelessWidget {
       final commaIdx = parsed.url.indexOf(',');
       if (commaIdx != -1) {
         try {
-          final Uint8List bytes = base64Decode(parsed.url.substring(commaIdx + 1).trim());
+          final cleanedB64 = parsed.url.substring(commaIdx + 1).replaceAll(RegExp(r'\s+'), '');
+          final Uint8List bytes = base64Decode(cleanedB64);
           Widget memImg = Image.memory(
             bytes,
             fit: fit,
@@ -121,18 +122,10 @@ class HikerImage extends StatelessWidget {
       height: height,
       memCacheWidth: cacheW,
       memCacheHeight: cacheH,
+      fadeInDuration: const Duration(milliseconds: 260),
+      fadeInCurve: Curves.easeOut,
       placeholder: (ctx, url) =>
-          placeholder ??
-          Container(
-            color: Theme.of(context).colorScheme.surfaceContainerHighest.withOpacity(0.3),
-            child: const Center(
-              child: SizedBox(
-                width: 20,
-                height: 20,
-                child: CircularProgressIndicator(strokeWidth: 2),
-              ),
-            ),
-          ),
+          placeholder ?? _buildSerenePlaceholder(ctx, width: width, height: height),
       errorWidget: (ctx, url, error) {
         // 静默清理可能被缓存的 HTML 盾页/无效响应，防止后续持续命中坏缓存
         HikerImageCacheManager.instance.removeFile(cacheKey);
@@ -145,6 +138,7 @@ class HikerImage extends StatelessWidget {
           fit: fit,
           width: width,
           height: height,
+          placeholder: placeholder,
           fallback: errorWidget ?? _buildFallback(context),
         );
       },
@@ -167,11 +161,37 @@ class HikerImage extends StatelessWidget {
       color: Theme.of(context).colorScheme.surfaceContainerHighest.withOpacity(0.3),
       child: Icon(
         Icons.movie_outlined,
-        color: Theme.of(context).hintColor.withOpacity(0.4),
-        size: 28,
+        color: Theme.of(context).hintColor.withOpacity(0.35),
+        size: 26,
       ),
     );
   }
+}
+
+/// 静谧柔和的图片加载占位容器（避免瀑布流多图并发加载时密集转圈闪烁）
+Widget _buildSerenePlaceholder(BuildContext context, {double? width, double? height}) {
+  final cs = Theme.of(context).colorScheme;
+  return Container(
+    width: width,
+    height: height,
+    decoration: BoxDecoration(
+      gradient: LinearGradient(
+        begin: Alignment.topLeft,
+        end: Alignment.bottomRight,
+        colors: [
+          cs.surfaceContainerHighest.withOpacity(0.42),
+          cs.surfaceContainerHighest.withOpacity(0.22),
+        ],
+      ),
+    ),
+    child: Center(
+      child: Icon(
+        Icons.image_outlined,
+        size: 22,
+        color: cs.onSurfaceVariant.withOpacity(0.18),
+      ),
+    ),
+  );
 }
 
 /// 兜底图片拉取组件：主通道遇 403/盾页或解码失败时，依次尝试智能 Referer、同源 Referer 与裸连策略
@@ -184,6 +204,7 @@ class _FallbackFetchImage extends StatefulWidget {
   final BoxFit fit;
   final double? width;
   final double? height;
+  final Widget? placeholder;
   final Widget fallback;
 
   const _FallbackFetchImage({
@@ -195,6 +216,7 @@ class _FallbackFetchImage extends StatefulWidget {
     required this.fit,
     required this.width,
     required this.height,
+    this.placeholder,
     required this.fallback,
   });
 
@@ -255,18 +277,8 @@ class _FallbackFetchImageState extends State<_FallbackFetchImage> {
       );
     }
     if (_loading) {
-      return Container(
-        width: widget.width,
-        height: widget.height,
-        color: Theme.of(context).colorScheme.surfaceContainerHighest.withOpacity(0.3),
-        child: const Center(
-          child: SizedBox(
-            width: 18,
-            height: 18,
-            child: CircularProgressIndicator(strokeWidth: 2),
-          ),
-        ),
-      );
+      return widget.placeholder ??
+          _buildSerenePlaceholder(context, width: widget.width, height: widget.height);
     }
     return widget.fallback;
   }

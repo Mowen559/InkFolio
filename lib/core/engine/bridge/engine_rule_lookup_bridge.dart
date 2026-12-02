@@ -1,7 +1,10 @@
 import 'dart:convert';
 import 'package:flutter_js/flutter_js.dart';
+import '../../../domain/models/hiker_rule_export_serializer.dart';
 import '../../../domain/models/rule.dart';
 import '../../database/app_database.dart';
+import '../../database/rule_dao.dart';
+import '../../network/hiker_virtual_protocol_resolver.dart';
 import '../builtin_meta_templates.dart';
 import 'engine_filesystem_bridge.dart';
 import 'js_code_sanitizer.dart';
@@ -46,16 +49,45 @@ class EngineRuleLookupBridge {
     return null;
   }
 
-  /// 同步解析 `hiker://` 协议资源（如微页面对象、本地文件内容等）
+  /// 同步解析 `hiker://` / `rule://` 协议资源（微页面、本地文件、规则与同步回退）
   static String? resolveHikerProtocolSync(
     String rawUrl, {
     required HikerRule currentRule,
     required List<Map<String, String>> parsedPageList,
     required String? ruleFilesDirectory,
     bool toHex = false,
+    bool allowAsyncDataFallback = false,
   }) {
-    if (!rawUrl.startsWith('hiker://') && !rawUrl.startsWith('file://')) return null;
-    if (rawUrl == 'hiker://empty') return '';
+    final trimmed = rawUrl.trim();
+    if (!trimmed.startsWith('hiker://') && !trimmed.startsWith('rule://') && !trimmed.startsWith('file://')) {
+      return null;
+    }
+    if (trimmed == 'hiker://empty' || trimmed.startsWith('hiker://empty?') || trimmed.startsWith('hiker://empty#')) {
+      return '';
+    }
+    if (allowAsyncDataFallback) {
+      if (trimmed == 'hiker://home' || trimmed.startsWith('hiker://home?') || trimmed.startsWith('hiker://home#')) {
+        final cachedRules = RuleDao.loadedRulesSnapshot;
+        if (cachedRules != null) {
+          return jsonEncode(cachedRules.map(HikerRuleExportSerializer.sanitize).toList());
+        }
+        return jsonEncode([HikerRuleExportSerializer.sanitize(currentRule)]);
+      }
+      if (trimmed.startsWith('hiker://home@') || trimmed.startsWith('rule://')) {
+        final prefixLen = trimmed.startsWith('rule://') ? 7 : 13;
+        final name = Uri.decodeComponent(trimmed.substring(prefixLen).split('?')[0].split('#')[0]).trim();
+        if (name.isEmpty) return '';
+        if (name == currentRule.title) return HikerRuleExportSerializer.encode(currentRule);
+        final cached = AppDatabase.getCachedRuleByTitle(name) ?? BuiltinMetaTemplateRegistry.instance.findTemplate(name);
+        return cached != null ? HikerRuleExportSerializer.encode(cached) : '';
+      }
+      if (trimmed.startsWith('hiker://history') ||
+          trimmed.startsWith('hiker://collection') ||
+          trimmed.startsWith('hiker://download') ||
+          trimmed.startsWith('hiker://bookmark')) {
+        return '[]';
+      }
+    }
 
     if (rawUrl.startsWith('hiker://page/')) {
       final pagePart = rawUrl.substring('hiker://page/'.length);
@@ -108,6 +140,25 @@ class EngineRuleLookupBridge {
       return '';
     }
 
+    if (rawUrl.startsWith('hiker://assets/')) {
+      final assetName = rawUrl.substring(15).split('?')[0].split('#')[0];
+      if (assetName.startsWith('translate/')) {
+        final localFile = EngineFileSystemBridge.resolveHikerFile(assetName);
+        if (localFile != null && localFile.existsSync()) {
+          try {
+            return localFile.readAsStringSync();
+          } catch (_) {}
+        }
+        return allowAsyncDataFallback ? '' : null;
+      }
+      final syncAsset = HikerVirtualProtocolResolver.resolveBuiltinAssetSync(
+        assetName,
+        fallbackToStub: allowAsyncDataFallback,
+      );
+      if (syncAsset != null) return syncAsset;
+      return allowAsyncDataFallback ? '' : null;
+    }
+
     if (rawUrl.startsWith('hiker://files/') || rawUrl.startsWith('file://')) {
       final target = EngineFileSystemBridge.resolveReadableHikerFile(
         rawUrl,
@@ -139,27 +190,15 @@ class EngineRuleLookupBridge {
       final queryTitle = args?.toString().trim() ?? '';
       if (queryTitle.isEmpty) return '';
       if (queryTitle == currentRule.title) {
-        return jsonEncode({
-          'title': currentRule.title,
-          'url': currentRule.url,
-          'find_rule': currentRule.findRule ?? '',
-        });
+        return HikerRuleExportSerializer.encode(currentRule);
       }
       final cached = findInstalledRule?.call(queryTitle) ?? AppDatabase.getCachedRuleByTitle(queryTitle);
       if (cached != null) {
-        return jsonEncode({
-          'title': cached.title,
-          'url': cached.url,
-          'find_rule': cached.findRule ?? '',
-        });
+        return HikerRuleExportSerializer.encode(cached);
       }
       final builtin = BuiltinMetaTemplateRegistry.instance.findTemplate(queryTitle);
       if (builtin != null) {
-        return jsonEncode({
-          'title': builtin.title,
-          'url': builtin.url,
-          'find_rule': builtin.findRule ?? '',
-        });
+        return HikerRuleExportSerializer.encode(builtin);
       }
       return '';
     });

@@ -134,6 +134,7 @@ class ActionLoadingOverlay {
         initialHtml: currentHtml,
         initialPageParams: pageParams,
         initialItems: currentItems,
+        prefetchUrl: false,
       );
       final retried = await freshEngine.executeCode('js:$code', fromAction: true);
       return retried.isNotEmpty ? retried : jsResult;

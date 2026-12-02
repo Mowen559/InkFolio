@@ -109,28 +109,67 @@ class ModuleResolverApiScript {
         return '';
       }
 
-      function _requireInContext(path, options, isInlineRequire) {
+      function _findLocalSubpageCode(key, targetRuleTitle) {
+        if (targetRuleTitle && (!(typeof MY_RULE === 'object' && MY_RULE && targetRuleTitle === MY_RULE.title))) return '';
+        var noExt = String(key || '').replace(/\\.js\$/, '');
+        if (typeof MY_RULE === 'object' && MY_RULE && (MY_RULE.pageList || MY_RULE.pages)) {
+          var dynPages = Array.isArray(MY_RULE.pageList) ? MY_RULE.pageList : (Array.isArray(MY_RULE.pages) ? MY_RULE.pages : null);
+          if (!dynPages && typeof MY_RULE.pages === 'string' && MY_RULE.pages.trim()) {
+            try { dynPages = JSON.parse(MY_RULE.pages); } catch (_) { dynPages = null; }
+          }
+          if (Array.isArray(dynPages)) {
+            for (var dpi = 0; dpi < dynPages.length; dpi++) {
+              var dp = dynPages[dpi];
+              if (dp && dp.rule && (dp.path === key || dp.path === noExt || dp.name === key || dp.name === noExt)) return dp.rule;
+            }
+          }
+        }
+        return (global.__subPages && (global.__subPages[key] || global.__subPages[noExt])) || '';
+      }
+
+      function _isCacheExpired(cleanPath, cacheHours) {
+        if (typeof cacheHours !== 'number' || !(cacheHours > 0) || typeof global.md5 !== 'function' || typeof global.readFile !== 'function') return false;
+        try {
+          var metaPath = 'hiker://files/libs/' + global.md5(cleanPath) + '.json';
+          var rawMeta = global.fileExist && global.fileExist(metaPath) ? String(global.readFile(metaPath) || '') : '';
+          if (!rawMeta) return true;
+          var fetchedAt = Number((JSON.parse(rawMeta) || {}).fetchedAt) || 0;
+          return !fetchedAt || (Date.now() - fetchedAt) >= (cacheHours * 3600000);
+        } catch (_) { return true; }
+      }
+
+      function _stripRuleSchemePrefix(v) {
+        var s = String(v || '');
+        var m = s.match(/^[^/]+@(https?:\\/\\/|hiker:\\/\\/|file:\\/\\/)/);
+        return m ? s.substring(s.indexOf('@') + 1) : s;
+      }
+
+      function _requireInContext(path, options, isInlineRequire, cacheHours) {
         if (!path) return function() { return []; };
 
-        var pathStr = String(path || '');
+        var pathStr = _stripRuleSchemePrefix(path);
+        path = pathStr;
         log('[require call] ' + pathStr);
         if (pathStr === 'hiker://assets/crypto-java.js' && global.CryptoUtil) {
           return global.CryptoUtil;
         }
         var cleanPath = pathStr;
         if (cleanPath.indexOf('http://') !== 0 && cleanPath.indexOf('https://') !== 0 && cleanPath.indexOf('hiker://') !== 0 && cleanPath.indexOf('file://') !== 0) {
-          var juBase = (global.config && (global.config.聚阅 || global.config.依赖)) ||
-                       (typeof global.getPublicItem === 'function' ? global.getPublicItem('聚阅', '') : '') ||
-                       (global.__currentLoadingModuleUrl && String(global.__currentLoadingModuleUrl).indexOf('://') !== -1 ? String(global.__currentLoadingModuleUrl) : '') ||
-                       'https://cnb.cool/src48597962/Juyue/-/git/raw/master/SrcJu.js';
-          if (juBase && typeof juBase === 'string' && (cleanPath.indexOf('.js') !== -1 || cleanPath.indexOf('Src') === 0 || cleanPath.indexOf('jiexi/') === 0 || cleanPath.indexOf('plugins/') === 0)) {
-            var prefix = juBase.replace(/[^/]*\$/, '');
-            var relPath = cleanPath;
-            if (relPath.indexOf('./') === 0) relPath = relPath.substring(2);
-            else if (relPath.indexOf('/') === 0) relPath = relPath.substring(1);
-            cleanPath = prefix + relPath;
-            pathStr = cleanPath;
-            path = cleanPath;
+          if (!_findLocalSubpageCode(cleanPath.split('?')[0], '')) {
+            var curLoading = _stripRuleSchemePrefix(global.__currentLoadingModuleUrl || '');
+            var juBase = (global.config && (global.config.聚阅 || global.config.依赖)) ||
+                         (typeof global.getPublicItem === 'function' ? global.getPublicItem('聚阅', '') : '') ||
+                         (curLoading.indexOf('://') !== -1 ? curLoading : '') ||
+                         'https://cnb.cool/src48597962/Juyue/-/git/raw/master/SrcJu.js';
+            if (juBase && typeof juBase === 'string' && (cleanPath.indexOf('.js') !== -1 || cleanPath.indexOf('Src') === 0 || cleanPath.indexOf('jiexi/') === 0 || cleanPath.indexOf('plugins/') === 0)) {
+              var prefix = juBase.replace(/[^/]*\$/, '');
+              var relPath = cleanPath;
+              if (relPath.indexOf('./') === 0) relPath = relPath.substring(2);
+              else if (relPath.indexOf('/') === 0) relPath = relPath.substring(1);
+              cleanPath = prefix + relPath;
+              pathStr = cleanPath;
+              path = cleanPath;
+            }
           }
         }
         var targetRuleTitle = '';
@@ -164,8 +203,10 @@ class ModuleResolverApiScript {
           }
         }
 
+        var isExternalOrFile = pathStr.indexOf('http://') === 0 || pathStr.indexOf('https://') === 0 ||
+                               pathStr.indexOf('hiker://files/') === 0 || pathStr.indexOf('file://') === 0;
         var effOwner = targetRuleTitle || (typeof MY_RULE === 'object' && MY_RULE && MY_RULE.title ? String(MY_RULE.title) : '');
-        var cacheKey = effOwner ? (effOwner + '@' + cleanPath) : cleanPath;
+        var cacheKey = isExternalOrFile ? cleanPath : (effOwner ? (effOwner + '@' + cleanPath) : cleanPath);
 
         if (global.__moduleCache[cacheKey]) {
           var _cached = global.__moduleCache[cacheKey];
@@ -187,48 +228,29 @@ class ModuleResolverApiScript {
 
         try {
           var mergedOptions = Object.assign({}, urlParams, (options && typeof options === "object") ? options : {});
-
           var cleanNoExt = cleanPath.replace(/\\.js\$/, '');
-          if (!targetRuleTitle || (typeof MY_RULE === 'object' && MY_RULE && targetRuleTitle === MY_RULE.title)) {
-            if (typeof MY_RULE === 'object' && MY_RULE && (MY_RULE.pageList || MY_RULE.pages)) {
-              var dynPages = Array.isArray(MY_RULE.pageList) ? MY_RULE.pageList : (Array.isArray(MY_RULE.pages) ? MY_RULE.pages : null);
-              if (!dynPages && typeof MY_RULE.pages === 'string' && MY_RULE.pages.trim()) {
-                try { dynPages = JSON.parse(MY_RULE.pages); } catch (_) { dynPages = null; }
-              }
-              if (Array.isArray(dynPages)) {
-                for (var dpi = 0; dpi < dynPages.length; dpi++) {
-                  var dp = dynPages[dpi];
-                  if (dp && typeof dp === 'object' && dp.rule &&
-                      (dp.path === cleanPath || dp.path === cleanNoExt || dp.name === cleanPath || dp.name === cleanNoExt)) {
-                    return _evalModuleSource(dp.rule, cacheKey, mergedOptions, 'subPage', isInlineRequire, true);
-                  }
-                }
-              }
+          if (!isExternalOrFile) {
+            var localSubCode = _findLocalSubpageCode(cleanPath, targetRuleTitle);
+            if (localSubCode) {
+              return _evalModuleSource(localSubCode, cacheKey, mergedOptions, 'subPage', isInlineRequire, true);
             }
-            if (global.__subPages) {
-              var matchedSub = global.__subPages[cleanPath] || global.__subPages[cleanNoExt];
-              if (matchedSub) {
-                return _evalModuleSource(matchedSub, cacheKey, mergedOptions, 'subPage', isInlineRequire, true);
-              }
-            }
-          }
-
-          try {
-            var crossCode = sendMessage('__native_getPageByRuleAndPath', JSON.stringify({
-              rule: targetRuleTitle || '',
-              path: cleanPath
-            }));
-            if ((!crossCode || crossCode.trim().length === 0) && cleanNoExt !== cleanPath) {
-              crossCode = sendMessage('__native_getPageByRuleAndPath', JSON.stringify({
+            try {
+              var crossCode = sendMessage('__native_getPageByRuleAndPath', JSON.stringify({
                 rule: targetRuleTitle || '',
-                path: cleanNoExt
+                path: cleanPath
               }));
+              if ((!crossCode || crossCode.trim().length === 0) && cleanNoExt !== cleanPath) {
+                crossCode = sendMessage('__native_getPageByRuleAndPath', JSON.stringify({
+                  rule: targetRuleTitle || '',
+                  path: cleanNoExt
+                }));
+              }
+              if (crossCode && typeof crossCode === 'string' && crossCode.trim().length > 0) {
+                return _evalModuleSource(crossCode, cacheKey, mergedOptions, 'crossRuleOrBuiltin', isInlineRequire);
+              }
+            } catch (crossErr) {
+              log('跨规则/内置元模板加载异常 [' + (targetRuleTitle || 'default') + '@' + cleanPath + ']: ' + crossErr);
             }
-            if (crossCode && typeof crossCode === 'string' && crossCode.trim().length > 0) {
-              return _evalModuleSource(crossCode, cacheKey, mergedOptions, 'crossRuleOrBuiltin', isInlineRequire);
-            }
-          } catch (crossErr) {
-            log('跨规则/内置元模板加载异常 [' + (targetRuleTitle || 'default') + '@' + cleanPath + ']: ' + crossErr);
           }
 
           if (pathStr.indexOf('hiker://files/') === 0 || pathStr.indexOf('file://') === 0) {
@@ -280,7 +302,9 @@ class ModuleResolverApiScript {
 
           if (pathStr.indexOf('http://') === 0 || pathStr.indexOf('https://') === 0) {
             var offlineCode = _tryLoadOfflineLib(pathStr, cleanPath);
-            if (offlineCode && offlineCode.trim().length > 0) {
+            var hasValidOffline = !!(offlineCode && offlineCode.trim().length > 0);
+            var needCacheRefresh = hasValidOffline && typeof cacheHours === 'number' && cacheHours > 0 && _isCacheExpired(cleanPath, cacheHours);
+            if (hasValidOffline && !needCacheRefresh) {
               return _evalModuleSource(offlineCode, cacheKey, mergedOptions, 'localLib', isInlineRequire);
             }
             try {
@@ -300,17 +324,26 @@ class ModuleResolverApiScript {
                                   (trimmedNet.length < 50 && !/[;{}=]/.test(trimmedNet) && trimmedNet.indexOf('function') === -1 && trimmedNet.indexOf('var') === -1 && trimmedNet.indexOf('let') === -1 && trimmedNet.indexOf('const') === -1);
               if (isBadResponse) {
                 log('require network response invalid or error text [' + cleanPath + ']: ' + trimmedNet.substring(0, 80));
+                if (hasValidOffline) {
+                  return _evalModuleSource(offlineCode, cacheKey, mergedOptions, 'localLibStale', isInlineRequire);
+                }
                 return _createDummyModule();
               }
               if (typeof global.writeFile === 'function' && typeof global.md5 === 'function') {
                 try {
                   var cacheMd5 = global.md5(cleanPath);
-                  if (cacheMd5) global.writeFile('hiker://files/libs/' + cacheMd5 + '.js', netCode);
+                  if (cacheMd5) {
+                    global.writeFile('hiker://files/libs/' + cacheMd5 + '.js', netCode);
+                    global.writeFile('hiker://files/libs/' + cacheMd5 + '.json', JSON.stringify({ url: cleanPath, version: 1, fetchedAt: Date.now() }));
+                  }
                 } catch (_) {}
               }
               return _evalModuleSource(netCode, cleanPath, mergedOptions, 'network', isInlineRequire);
             } catch(e) {
               log('require network error: ' + e);
+              if (hasValidOffline) {
+                return _evalModuleSource(offlineCode, cacheKey, mergedOptions, 'localLibStale', isInlineRequire);
+              }
             }
           }
 
@@ -344,8 +377,12 @@ class ModuleResolverApiScript {
       global.\$.importRequire = \$.importRequire;
 
       global.rc = global.requireCache = function(url, time) {
-        return _requireInContext(url, undefined, false);
+        var hours = (typeof time === 'number' && !isNaN(time)) ? time : (Number(time) || 0);
+        return _requireInContext(url, undefined, false, hours);
       };
+      global.__nativeHostApi = global.__nativeHostApi || {};
+      global.__nativeHostApi.require = global.require;
+      global.__nativeHostApi.requireCache = global.requireCache;
       \$.rc = \$.requireCache = global.rc;
       global.\$.rc = global.rc;
       global.\$.requireCache = global.rc;

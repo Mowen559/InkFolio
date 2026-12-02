@@ -120,7 +120,7 @@ class _SubpagePageState extends State<SubpagePage> {
     final savedParams = _jsEngine?.pageParams;
     HikerUiActionBatcher.disposeFor(this);
     _jsEngine?.dispose();
-    final engine = HikerIsolateRunner(rule: effectiveRule);
+    final engine = HikerIsolateRunner.acquire(rule: effectiveRule);
     _jsEngine = engine;
 
     // 挂载动态 UI 动作与页面刷新回调
@@ -231,6 +231,8 @@ class _SubpagePageState extends State<SubpagePage> {
       }
     } catch (e) {
       if (mounted && _jsEngine == engine) setState(() { _errorMessage = e.toString(); _isLoading = false; });
+    } finally {
+      engine.recycleOrDispose();
     }
   }
 

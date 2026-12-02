@@ -4,8 +4,16 @@ class HikerCryptoJavaCipherShim {
 
   static String build() {
     return r'''
-      // 5. ECDH (KeyPairGenerator, KeyAgreement, KeyFactory, ECPoint, ECPublicKeySpec)
+      // 5. ECDH + X.509/PKCS8 (保留原有 spec 构造器)
       var realSpec = {
+        X509EncodedKeySpec: function(encoded) {
+          this._encoded = encoded;
+          this.getEncoded = function() { return this._encoded; };
+        },
+        PKCS8EncodedKeySpec: function(encoded) {
+          this._encoded = encoded;
+          this.getEncoded = function() { return this._encoded; };
+        },
         ECGenParameterSpec: function(name) { this.name = name; },
         ECPoint: function(x, y) {
           this.x = x;
@@ -15,7 +23,7 @@ class HikerCryptoJavaCipherShim {
         },
         ECPublicKeySpec: function(point, params) { this.point = point; this.params = params; }
       };
-      global.java.security.spec = realSpec;
+      global.java.security.spec = Object.assign(global.java.security.spec || {}, realSpec);
 
       global.java.security.KeyPairGenerator = {
         getInstance: function(algo) {
@@ -55,7 +63,18 @@ class HikerCryptoJavaCipherShim {
         getInstance: function(algo) {
           return {
             generatePublic: function(spec) {
-              return { spec: spec };
+              return {
+                spec: spec,
+                getAlgorithm: function() { return algo; },
+                getEncoded: function() { return (spec && spec.getEncoded) ? spec.getEncoded() : []; }
+              };
+            },
+            generatePrivate: function(spec) {
+              return {
+                spec: spec,
+                getAlgorithm: function() { return algo; },
+                getEncoded: function() { return (spec && spec.getEncoded) ? spec.getEncoded() : []; }
+              };
             }
           };
         }
@@ -187,6 +206,40 @@ class HikerCryptoJavaCipherShim {
         ENCRYPT_MODE: 1,
         getInstance: function(algo, provider) {
           var normAlgo = String(algo || '').toUpperCase();
+          if (normAlgo.indexOf('RSA') === 0) {
+            var _rMode = 1, _rKeyB64 = '';
+            return {
+              init: function(mode, keyObj) {
+                _rMode = (typeof mode === 'number') ? mode : 1;
+                var rawKey = (keyObj && typeof keyObj.getEncoded === 'function')
+                    ? keyObj.getEncoded()
+                    : ((keyObj && keyObj.spec && typeof keyObj.spec.getEncoded === 'function')
+                        ? keyObj.spec.getEncoded()
+                        : keyObj);
+                _rKeyB64 = _bytesToB64(rawKey);
+              },
+              doFinal: function(data) {
+                if (_rMode === 1) {
+                  var outB64 = sendMessage('__native_rsaEncrypt', JSON.stringify({
+                    dataB64: _bytesToB64(data),
+                    key: _rKeyB64
+                  }));
+                  if (!outB64) throw new Error('RSA 加密失败');
+                  var outBuf = (typeof Buffer !== 'undefined') ? Buffer.from(outB64, 'base64') : null;
+                  if (outBuf) return outBuf;
+                  var binStr = (typeof atob === 'function') ? atob(outB64) : '';
+                  var u8 = new Uint8Array(binStr.length);
+                  for (var ri = 0; ri < binStr.length; ri++) u8[ri] = binStr.charCodeAt(ri) & 0xff;
+                  return u8;
+                }
+                var plainStr = sendMessage('__native_rsaDecrypt', JSON.stringify({
+                  data: _bytesToB64(data),
+                  key: _rKeyB64
+                }));
+                return (typeof Buffer !== 'undefined') ? Buffer.from(String(plainStr || ''), 'utf8') : [];
+              }
+            };
+          }
           if (normAlgo.indexOf('GCM') !== -1) {
             var _gMode = 2, _gKey = null, _gIv = null, _gAad = null;
             return {

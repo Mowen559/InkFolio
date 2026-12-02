@@ -157,14 +157,14 @@ void main() {
       expect(find.text('搜索影片、番剧、演员'), findsNWidgets(2));
     });
 
-    testWidgets('方案 A：PC 与 TV 启用统一顶栏导航后移除左侧白柱，顶栏承载 主页/收藏/设置', (tester) async {
+    testWidgets('方案 A：PC 与 TV 启用统一顶栏导航后移除左侧白柱，顶栏承载 主页/最近/设置', (tester) async {
       addTearDown(() => DeviceProfile.overrideMode = FormFactorOverride.auto);
       int selected = 0;
 
       const destinations = [
         AdaptiveNavigationItem(icon: Icons.home_outlined, selectedIcon: Icons.home, label: '主页'),
         AdaptiveNavigationItem(icon: Icons.search_outlined, selectedIcon: Icons.search, label: '搜索'),
-        AdaptiveNavigationItem(icon: Icons.video_library_outlined, selectedIcon: Icons.video_library, label: '收藏'),
+        AdaptiveNavigationItem(icon: Icons.history_outlined, selectedIcon: Icons.history, label: '最近'),
         AdaptiveNavigationItem(icon: Icons.settings_outlined, selectedIcon: Icons.settings, label: '设置'),
       ];
 
@@ -192,11 +192,11 @@ void main() {
 
       expect(find.byType(NavigationRail), findsNothing);
       expect(find.text('主页'), findsOneWidget);
-      expect(find.text('收藏'), findsOneWidget);
+      expect(find.text('最近'), findsOneWidget);
       expect(find.text('设置'), findsOneWidget);
       expect(find.text('搜索'), findsNothing); // 搜索框已承担搜索入口，避免重复
 
-      await tester.tap(find.text('收藏'));
+      await tester.tap(find.text('最近'));
       await tester.pump();
       expect(selected, 2);
 
@@ -225,7 +225,7 @@ void main() {
 
       expect(find.byType(NavigationRail), findsNothing);
       expect(find.text('主页'), findsOneWidget);
-      expect(find.text('收藏'), findsOneWidget);
+      expect(find.text('最近'), findsOneWidget);
       expect(find.text('设置'), findsOneWidget);
 
       // 3. Pad 平板验证（同步取消左侧白柱，且绝不展示 PC 窗口按钮）
@@ -248,7 +248,7 @@ void main() {
 
       expect(find.byType(NavigationRail), findsNothing);
       expect(find.text('主页'), findsOneWidget);
-      expect(find.text('收藏'), findsOneWidget);
+      expect(find.text('最近'), findsOneWidget);
       expect(find.text('设置'), findsOneWidget);
       expect(find.byTooltip('最小化'), findsNothing);
       expect(find.byTooltip('关闭'), findsNothing);

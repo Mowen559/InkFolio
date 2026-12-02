@@ -98,8 +98,14 @@ class _DeepPageRendererState extends State<DeepPageRenderer> {
   }
 
   dynamic _resolveBind(DeepNodeDefinition node, {Map<String, dynamic>? item, int? index}) {
-    if (node.bind == null || node.bind!.isEmpty) return null;
-    return DslExpressionAndExtractors.evaluate(node.bind, _scope(item: item, index: index));
+    final raw = node.bind?.trim();
+    if (raw == null || raw.isEmpty) return null;
+    final scope = _scope(item: item, index: index);
+    if (!raw.contains(r'${') &&
+        (raw.startsWith('state.') || raw.startsWith('route.') || raw.startsWith('item.') || raw.startsWith('form.'))) {
+      return DslExpressionAndExtractors.readPath(scope, raw);
+    }
+    return DslExpressionAndExtractors.evaluate(raw, scope);
   }
 
   Widget _constrainWidth(BuildContext context, Widget child, {double bottomGap = 14}) {
@@ -253,6 +259,13 @@ class _DeepPageRendererState extends State<DeepPageRenderer> {
 
       case 'Section':
       case 'Page':
+        if (props['hideWhenEmpty'] == true && node.children.isNotEmpty) {
+          final hasBoundData = node.children.any((c) {
+            final b = _resolveBind(c, item: item, index: index);
+            return b is List && b.isNotEmpty;
+          });
+          if (!hasBoundData) return const SizedBox.shrink();
+        }
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [

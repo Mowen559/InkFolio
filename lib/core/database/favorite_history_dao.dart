@@ -199,59 +199,59 @@ class FavoriteHistoryDao {
     return await HistoryDedupeHelper.pruneDuplicateSeriesRows(db, limit: limit);
   }
 
+  Future<void> _recordTombstones(
+    Database db,
+    String tableName,
+    List<Map<String, dynamic>> rows,
+    String Function(Map<String, dynamic>) entityIdOf,
+    String Function(Map<String, dynamic>) entityTitleOf,
+  ) async {
+    final devId = await _getDeviceId?.call() ?? '';
+    final now = DateTime.now().millisecondsSinceEpoch;
+    for (final row in rows) {
+      final eid = entityIdOf(row).trim();
+      if (eid.isEmpty) continue;
+      try {
+        await db.insert('hk_sync_tombstones', {
+          'id': '${tableName}_${eid.hashCode.abs()}_$now',
+          'table_name': tableName,
+          'entity_id': eid,
+          'entity_title': entityTitleOf(row),
+          'deleted_at': now,
+          'device_id': devId,
+        }, conflictAlgorithm: ConflictAlgorithm.replace);
+      } catch (_) {}
+    }
+  }
+
   Future<void> clearAllHistory() async {
-    final getDeviceId = _getDeviceId;
-    final devId = getDeviceId != null ? await getDeviceId() : '';
     final db = await _getDb();
     final rows = await db.query('hk_history', columns: ['detail_url', 'rule_title']);
     await db.delete('hk_history');
-    final now = DateTime.now().millisecondsSinceEpoch;
-    for (final row in rows) {
-      final url = row['detail_url']?.toString() ?? '';
-      if (url.isEmpty) continue;
-      try {
-        await db.insert(
-          'hk_sync_tombstones',
-          {
-            'id': 'hk_history_${url.hashCode.abs()}_$now',
-            'table_name': 'hk_history',
-            'entity_id': url,
-            'entity_title': row['rule_title']?.toString() ?? '',
-            'deleted_at': now,
-            'device_id': devId,
-          },
-          conflictAlgorithm: ConflictAlgorithm.replace,
-        );
-      } catch (_) {}
-    }
+    await _recordTombstones(db, 'hk_history', rows, (r) => '${r['detail_url'] ?? ''}', (r) => '${r['rule_title'] ?? ''}');
     (onUrgentUserDataChanged ?? onUserDataChanged)?.call();
   }
 
   Future<void> deleteHistoryByRule(String ruleTitle) async {
-    final getDeviceId = _getDeviceId;
-    final devId = getDeviceId != null ? await getDeviceId() : '';
     final db = await _getDb();
     final rows = await db.query('hk_history', columns: ['detail_url'], where: 'rule_title = ?', whereArgs: [ruleTitle]);
     await db.delete('hk_history', where: 'rule_title = ?', whereArgs: [ruleTitle]);
-    final now = DateTime.now().millisecondsSinceEpoch;
-    for (final row in rows) {
-      final url = row['detail_url']?.toString() ?? '';
-      if (url.isEmpty) continue;
-      try {
-        await db.insert(
-          'hk_sync_tombstones',
-          {
-            'id': 'hk_history_${url.hashCode.abs()}_$now',
-            'table_name': 'hk_history',
-            'entity_id': url,
-            'entity_title': ruleTitle,
-            'deleted_at': now,
-            'device_id': devId,
-          },
-          conflictAlgorithm: ConflictAlgorithm.replace,
-        );
-      } catch (_) {}
-    }
+    await _recordTombstones(db, 'hk_history', rows, (r) => '${r['detail_url'] ?? ''}', (_) => ruleTitle);
+    (onUrgentUserDataChanged ?? onUserDataChanged)?.call();
+  }
+
+  Future<void> removeHistoryEntry({int? rowId, String? detailUrl, String? title}) async {
+    final db = await _getDb();
+    final cleanDetail = (detailUrl ?? '').trim();
+    final cleanTitle = (title ?? '').trim();
+    final where = (rowId != null && rowId > 0)
+        ? 'id = ?'
+        : (cleanDetail.isNotEmpty ? 'detail_url = ?' : (cleanTitle.isNotEmpty ? 'series_title = ?' : ''));
+    if (where.isEmpty) return;
+    final arg = (rowId != null && rowId > 0) ? rowId : (cleanDetail.isNotEmpty ? cleanDetail : cleanTitle);
+    final rows = await db.query('hk_history', columns: ['detail_url', 'rule_title'], where: where, whereArgs: [arg]);
+    await db.delete('hk_history', where: where, whereArgs: [arg]);
+    await _recordTombstones(db, 'hk_history', rows, (r) => '${r['detail_url'] ?? ''}', (r) => '${r['rule_title'] ?? ''}');
     (onUrgentUserDataChanged ?? onUserDataChanged)?.call();
   }
 
@@ -295,41 +295,25 @@ class FavoriteHistoryDao {
     return maps.isNotEmpty;
   }
 
+  static String _favTombTitle(Map<String, dynamic> r) {
+    final d = '${r['detail_url'] ?? ''}'.trim();
+    return d.isNotEmpty ? d : '${r['title'] ?? ''}';
+  }
+
   Future<void> removeFavorite(String id) async {
-    final getDeviceId = _getDeviceId;
-    final devId = getDeviceId != null ? await getDeviceId() : '';
     final db = await _getDb();
-    final existing = await db.query(
-      'hk_favorites',
-      columns: ['id', 'detail_url', 'title'],
-      where: 'id = ? OR detail_url = ?',
-      whereArgs: [id, id],
-    );
+    final existing = await db.query('hk_favorites', columns: ['id', 'detail_url', 'title'], where: 'id = ? OR detail_url = ?', whereArgs: [id, id]);
     await db.delete('hk_favorites', where: 'id = ? OR detail_url = ?', whereArgs: [id, id]);
-    final now = DateTime.now().millisecondsSinceEpoch;
-    final tombTargets = existing.isNotEmpty
-        ? existing
-        : [
-            {'id': id, 'detail_url': id, 'title': ''}
-          ];
-    for (final row in tombTargets) {
-      final eid = row['id']?.toString() ?? id;
-      final dUrl = row['detail_url']?.toString() ?? '';
-      try {
-        await db.insert(
-          'hk_sync_tombstones',
-          {
-            'id': 'hk_favorites_${eid.hashCode.abs()}_$now',
-            'table_name': 'hk_favorites',
-            'entity_id': eid,
-            'entity_title': dUrl.isNotEmpty ? dUrl : (row['title']?.toString() ?? ''),
-            'deleted_at': now,
-            'device_id': devId,
-          },
-          conflictAlgorithm: ConflictAlgorithm.replace,
-        );
-      } catch (_) {}
-    }
+    final targets = existing.isNotEmpty ? existing : [{'id': id, 'detail_url': id, 'title': ''}];
+    await _recordTombstones(db, 'hk_favorites', targets, (r) => r['id']?.toString() ?? id, _favTombTitle);
+    (onUrgentUserDataChanged ?? onUserDataChanged)?.call();
+  }
+
+  Future<void> clearAllFavorites() async {
+    final db = await _getDb();
+    final rows = await db.query('hk_favorites', columns: ['id', 'detail_url', 'title']);
+    await db.delete('hk_favorites');
+    await _recordTombstones(db, 'hk_favorites', rows, (r) => '${r['id'] ?? ''}', _favTombTitle);
     (onUrgentUserDataChanged ?? onUserDataChanged)?.call();
   }
 

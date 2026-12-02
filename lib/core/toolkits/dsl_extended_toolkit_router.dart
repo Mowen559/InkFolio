@@ -212,6 +212,9 @@ class DslExtendedToolkitRouter {
       case 'toggle':
         return SeriesTrackerService.toggleTrack(
           sourceId: sourceId,
+          sourceType: '${step['sourceType'] ?? ''}',
+          apiBase: '${step['apiBase'] ?? ''}',
+          detailUrl: '${step['detailUrl'] ?? ''}',
           itemId: itemId,
           title: '${step['title'] ?? ''}',
           cover: '${step['cover'] ?? ''}',
@@ -220,7 +223,14 @@ class DslExtendedToolkitRouter {
         );
       case 'remove':
         await SeriesTrackerService.removeTracked('${step['entryId'] ?? itemId}');
+        if (step['returnList'] == true) {
+          final items = await SeriesTrackerService.loadTracked();
+          return items.map((e) => e.toCardMap()).toList();
+        }
         return const {'removed': true};
+      case 'clear':
+        await SeriesTrackerService.clearAll();
+        return const <Map<String, dynamic>>[];
       case 'checkUpdates':
         return SeriesTrackerService.checkUpdates(dio, cancelToken: cancelToken);
       case 'list':

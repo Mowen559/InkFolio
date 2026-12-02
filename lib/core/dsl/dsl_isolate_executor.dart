@@ -135,6 +135,7 @@ class DslIsolateExecutor {
               target == 'history' ||
               target == 'tracking' ||
               target == 'appPrefs' ||
+              target == 'installedRules' ||
               toolkit == 'tracker' ||
               toolkit == 'netdiskAccounts' ||
               s['app'] == 'toolkit-netdisk-accounts';
@@ -316,13 +317,21 @@ class DslAppRepository {
       final rules = await AppDatabase.instance.getAllRules();
       for (final r in rules) {
         if (!r.isDeepApp || (r.sourceJson?.trim().isEmpty ?? true)) continue;
-        if (r.id == cleanId || r.title == cleanId) {
+        final rawUrl = r.url.trim();
+        final directMatch = r.id == cleanId ||
+            r.title == cleanId ||
+            rawUrl == 'deepapp://$cleanId' ||
+            r.id.endsWith(':$cleanId');
+        try {
           final decoded = jsonDecode(r.sourceJson!);
           if (decoded is Map) {
             final map = Map<String, dynamic>.from(decoded);
-            if (DeepAppPackage.isValidJson(map)) return DeepAppPackage.fromJson(map);
+            final pkgAppId = (map['app'] is Map ? map['app']['id']?.toString().trim() : '') ?? '';
+            if ((directMatch || pkgAppId == cleanId) && DeepAppPackage.isValidJson(map)) {
+              return DeepAppPackage.fromJson(map);
+            }
           }
-        }
+        } catch (_) {}
       }
     } catch (_) {}
     return BuiltinToolkitRegistry.findById(cleanId);

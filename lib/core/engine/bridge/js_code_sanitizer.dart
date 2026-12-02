@@ -1,5 +1,6 @@
 import 'dart:convert';
 import '../sandbox/hiker_dsl_builder.dart';
+import 'js_code_lexical_scanner.dart';
 
 /// JavaScript 代码清洗与预处理工具集
 ///
@@ -37,16 +38,6 @@ class JsCodeSanitizer {
   /// 判断代码是否存在顶层 return 语句（不在内层 function/箭头函数中）
   static bool hasTopLevelReturn(String code) {
     if (!code.contains('return')) return false;
-    final trimmed = code.trim();
-    // 核心保护：若整段代码本身即为 IIFE 自执行闭包（如 (() => { ... })() 或 (function(){...})()），
-    // 其内部的 return 为该闭包函数的返回值，外部求值即可直接获得该值，绝非顶层裸 return，严禁二次包装吞没返回值
-    if (trimmed.startsWith('(') && (trimmed.endsWith(')()') || trimmed.endsWith(')'))) {
-      final isSelfCalling = RegExp(
-        r'^\s*\((?:async\s+)?(?:function\b|(?:\([^)]*\)|[A-Za-z_$][\w$]*)\s*=>)[\s\S]*\)\s*(?:\([^)]*\))?\s*;?\s*$',
-      ).hasMatch(trimmed);
-      if (isSelfCalling) return false;
-    }
-
     final len = code.length;
     int funcDepth = 0;
     bool pendingFnBody = false;
@@ -55,88 +46,26 @@ class JsCodeSanitizer {
     String prevToken = '';
     int i = 0;
 
-    bool isIdentStart(int c) =>
-        (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 95 || c == 36;
-    bool isIdentPart(int c) => isIdentStart(c) || (c >= 48 && c <= 57);
-
     while (i < len) {
-      final ch = code[i];
-      if (ch == ' ' || ch == '\t' || ch == '\n' || ch == '\r') {
-        i++;
-        continue;
-      }
-      // 单行注释：必须未被反斜杠转义（排除正则中转义的 \/\/）
-      if (ch == '/' && i + 1 < len && code[i + 1] == '/' && (i == 0 || code[i - 1] != '\\')) {
-        i += 2;
-        while (i < len && code[i] != '\n') {
-          i++;
-        }
-        continue;
-      }
-      // 多行注释
-      if (ch == '/' && i + 1 < len && code[i + 1] == '*' && (i == 0 || code[i - 1] != '\\')) {
-        i += 2;
-        while (i + 1 < len && !(code[i] == '*' && code[i + 1] == '/')) {
-          i++;
-        }
-        i += 2;
-        continue;
-      }
-      // 正则表达式字面量跳过（前驱为操作符或起始标点，非除号场景）
-      if (ch == '/' && (i == 0 || code[i - 1] != '\\')) {
-        const regexPrevTokens = {
-          '', '(', '[', '{', ',', ';', ':', '=', '!', '?', '~', '&', '|',
-          '+', '-', '*', '/', '%', '^', '=>', 'return', 'typeof', 'void'
-        };
-        if (regexPrevTokens.contains(prevToken)) {
-          i++; // 跳过起始 /
-          while (i < len) {
-            if (code[i] == '\\') {
-              i += 2; // 转义跳过
-              continue;
-            }
-            if (code[i] == '/') {
-              i++; // 正则结束
-              // 跳过正则标志 (g, i, m, s, u, y)
-              while (i < len && isIdentPart(code.codeUnitAt(i))) {
-                i++;
-              }
-              break;
-            }
-            if (code[i] == '\n') break;
-            i++;
-          }
-          prevToken = 'regex';
-          continue;
-        }
-      }
-      if (ch == "'" || ch == '"' || ch == '`') {
-        final quote = ch;
-        i++;
-        while (i < len) {
-          if (code[i] == '\\') {
-            i += 2;
-            continue;
-          }
-          if (code[i] == quote) {
-            i++;
-            break;
-          }
-          i++;
-        }
+      final skipped = JsCodeLexicalScanner.skipLiteralOrComment(code, i, prevToken);
+      if (skipped > i) {
         pendingArrowBrace = false;
-        prevToken = 'str';
+        prevToken = code.startsWith('/', i) ? 'regex' : 'str';
+        i = skipped;
         continue;
       }
-      if (ch == '=') {
-        if (i + 1 < len && code[i + 1] == '>') {
-          pendingArrowBrace = true;
-          i += 2;
-          prevToken = '=>';
-          continue;
-        }
+      final ch = code.codeUnitAt(i);
+      if (JsCodeLexicalScanner.isWhitespace(ch)) {
+        i++;
+        continue;
       }
-      if (ch == '{') {
+      if (ch == 61 && i + 1 < len && code.codeUnitAt(i + 1) == 62) {
+        pendingArrowBrace = true;
+        i += 2;
+        prevToken = '=>';
+        continue;
+      }
+      if (ch == 123) {
         final isFnScope = pendingFnBody || pendingArrowBrace;
         braceScopes.add(isFnScope);
         if (isFnScope) funcDepth++;
@@ -147,17 +76,16 @@ class JsCodeSanitizer {
         continue;
       }
       pendingArrowBrace = false;
-      if (ch == '}') {
+      if (ch == 125) {
         if (braceScopes.isNotEmpty && braceScopes.removeLast()) funcDepth--;
         i++;
         prevToken = '}';
         continue;
       }
-      final codeUnit = code.codeUnitAt(i);
-      if (isIdentStart(codeUnit)) {
+      if (JsCodeLexicalScanner.isIdentStart(ch)) {
         final start = i;
         i++;
-        while (i < len && isIdentPart(code.codeUnitAt(i))) {
+        while (i < len && JsCodeLexicalScanner.isIdentPart(code.codeUnitAt(i))) {
           i++;
         }
         final word = code.substring(start, i);
@@ -171,74 +99,15 @@ class JsCodeSanitizer {
         prevToken = word;
         continue;
       }
-      prevToken = ch;
+      prevToken = code[i];
       i++;
     }
     return false;
   }
 
-  /// 自动修复函数形参被 `let` / `const` 重复定义的语法错误
-  static String healParameterRedefinitions(String code) {
-    if (!code.contains('function') && !code.contains('=>')) return code;
-    final funcHeaderRegex = RegExp(
-      r'(?:function(?:\s+[A-Za-z0-9_$]+)?\s*\(([^)]*)\)|(?:\(([^)]*)\)|([A-Za-z0-9_$]+))\s*=>)\s*\{',
-    );
-    final sb = StringBuffer();
-    int lastIndex = 0;
-
-    for (final match in funcHeaderRegex.allMatches(code)) {
-      if (match.start < lastIndex) continue;
-      sb.write(code.substring(lastIndex, match.end));
-      lastIndex = match.end;
-
-      final paramStr = (match.group(1) ?? match.group(2) ?? match.group(3) ?? '').trim();
-      final params = paramStr
-          .split(',')
-          .map((p) => p.trim())
-          .map((p) => p.split('=').first.trim())
-          .where((p) => RegExp(r'^[A-Za-z_$][\w$]*$').hasMatch(p))
-          .toSet();
-
-      if (params.isEmpty) continue;
-
-      int depth = 1;
-      int bodyEnd = lastIndex;
-      bool inSingle = false, inDouble = false, inTick = false;
-
-      while (bodyEnd < code.length && depth > 0) {
-        final ch = code[bodyEnd];
-        final prev = bodyEnd > 0 ? code[bodyEnd - 1] : '';
-        if (ch == "'" && prev != r'\' && !inDouble && !inTick) {
-          inSingle = !inSingle;
-        } else if (ch == '"' && prev != r'\' && !inSingle && !inTick) {
-          inDouble = !inDouble;
-        } else if (ch == '`' && prev != r'\' && !inSingle && !inDouble) {
-          inTick = !inTick;
-        } else if (!inSingle && !inDouble && !inTick) {
-          if (ch == '{') {
-            depth++;
-          } else if (ch == '}') {
-            depth--;
-            if (depth == 0) break;
-          }
-        }
-        bodyEnd++;
-      }
-
-      String funcBody = code.substring(lastIndex, bodyEnd);
-      for (final param in params) {
-        final declRegex = RegExp('\\b(?:let|const)\\s+$param\\s*=');
-        funcBody = funcBody.replaceAllMapped(declRegex, (_) => '$param =');
-      }
-      sb.write(funcBody);
-      lastIndex = bodyEnd;
-    }
-
-    if (lastIndex < code.length) {
-      sb.write(code.substring(lastIndex));
-    }
-    return sb.toString();
-  }
+  /// 自动修复函数形参被 `let` / `const` 重复定义的语法错误（线性 O(N) 跳过字面量）
+  static String healParameterRedefinitions(String code) =>
+      JsCodeLexicalScanner.healParameterRedefinitions(code);
 
   /// 自动修复与防御 QuickJS 语法解析陷阱
   /// 1. 自动将顶层匿名函数声明转换为自执行闭包，防止 QuickJS 报 function name expected
@@ -360,10 +229,15 @@ class JsCodeSanitizer {
   /// 否则 QuickJS 会将其误判为数组/对象字面量，遇到紧接着的 `=>` 抛出 `SyntaxError: expecting ','`。
   static String healDestructuringArrowFunctions(String source) {
     if (!source.contains('=>')) return source;
-    return source.replaceAllMapped(
-      RegExp(r'(\[[a-zA-Z0-9_$,\s]+\]|\{[a-zA-Z0-9_$,:\s]+\})\s*=>'),
-      (m) => '(${m.group(1)}) =>',
-    );
+    final destructuringArrowPattern =
+        RegExp(r'(\[[A-Za-z0-9_$,\s]{1,160}\]|\{[A-Za-z0-9_$,:\s]{1,160}\})\s*=>');
+    return JsCodeLexicalScanner.mapCodeOutsideLiterals(source, (segment) {
+      if (!segment.contains('=>')) return segment;
+      return segment.replaceAllMapped(
+        destructuringArrowPattern,
+        (m) => '(${m.group(1)}) =>',
+      );
+    });
   }
 
   /// 针对海阔视界特异性二级微页面规则做 AST 语法兼容修复
@@ -420,135 +294,68 @@ class JsCodeSanitizer {
   }
 
   /// 安全将顶层/外部作用域的 let 和 const 规范化为 var，对齐 Rhino 全局提升与跨文件作用域可见性
-  /// 同时精确跳过字符串字面量、注释和正则表达式，避免误伤
+  /// 同时精确跳过字符串字面量、注释和正则表达式，避免误伤与 O(N^2) 缓冲区拷贝
   static String safeNormalizeDeclarations(String source) {
     if (!source.contains('const') && !source.contains('let')) {
       return source;
     }
     final len = source.length;
     final sb = StringBuffer();
-    bool inSingle = false;
-    bool inDouble = false;
-    bool inTemplate = false;
-    bool inLineComment = false;
-    bool inBlockComment = false;
-    bool inRegex = false;
-    bool escape = false;
+    var prevToken = '';
+    var i = 0;
 
-    for (int i = 0; i < len; i++) {
-      final ch = source[i];
-      final next = (i + 1 < len) ? source[i + 1] : '';
-
-      if (escape) {
-        escape = false;
-        sb.write(ch);
+    while (i < len) {
+      final skipped = JsCodeLexicalScanner.skipLiteralOrComment(source, i, prevToken);
+      if (skipped > i) {
+        final lit = source.substring(i, skipped);
+        sb.write(lit);
+        prevToken = lit.startsWith('/') ? 'regex' : 'str';
+        i = skipped;
         continue;
       }
-
-      if (ch == '\\' && (inSingle || inDouble || inTemplate || inRegex)) {
-        escape = true;
-        sb.write(ch);
+      final ch = source.codeUnitAt(i);
+      if (JsCodeLexicalScanner.isWhitespace(ch)) {
+        sb.writeCharCode(ch);
+        i++;
         continue;
       }
-
-      if (inLineComment) {
-        if (ch == '\n') inLineComment = false;
-        sb.write(ch);
-        continue;
-      }
-
-      if (inBlockComment) {
-        if (ch == '*' && next == '/') {
-          inBlockComment = false;
-          sb.write('*/');
+      if (JsCodeLexicalScanner.isIdentStart(ch)) {
+        final start = i;
+        i++;
+        while (i < len && JsCodeLexicalScanner.isIdentPart(source.codeUnitAt(i))) {
           i++;
-          continue;
         }
-        sb.write(ch);
-        continue;
-      }
-
-      if (inSingle) {
-        if (ch == "'") inSingle = false;
-        sb.write(ch);
-        continue;
-      }
-
-      if (inDouble) {
-        if (ch == '"') inDouble = false;
-        sb.write(ch);
-        continue;
-      }
-
-      if (inTemplate) {
-        if (ch == '`') inTemplate = false;
-        sb.write(ch);
-        continue;
-      }
-
-      if (inRegex) {
-        if (ch == '/') inRegex = false;
-        sb.write(ch);
-        continue;
-      }
-
-      if (ch == '/' && next == '/') {
-        inLineComment = true;
-        sb.write('//');
-        i++;
-        continue;
-      }
-
-      if (ch == '/' && next == '*') {
-        inBlockComment = true;
-        sb.write('/*');
-        i++;
-        continue;
-      }
-
-      if (ch == "'") { inSingle = true; sb.write(ch); continue; }
-      if (ch == '"') { inDouble = true; sb.write(ch); continue; }
-      if (ch == '`') { inTemplate = true; sb.write(ch); continue; }
-
-      if (ch == '/') {
-        final currentStr = sb.toString();
-        int prevIdx = currentStr.length - 1;
-        while (prevIdx >= 0 && RegExp(r'\s').hasMatch(currentStr[prevIdx])) {
-          prevIdx--;
-        }
-        final prevCh = prevIdx >= 0 ? currentStr[prevIdx] : '';
-        if (prevIdx < 0 || RegExp(r'[=(:,;&|!?+*%\-~^]').hasMatch(prevCh) || (prevIdx >= 5 && currentStr.substring(0, prevIdx + 1).trimRight().endsWith('return'))) {
-          inRegex = true;
-          sb.write(ch);
-          continue;
-        }
-      }
-
-      final prevChar = (i > 0) ? source[i - 1] : ' ';
-      final isBoundaryBefore = !RegExp(r'[a-zA-Z0-9_$.]').hasMatch(prevChar);
-      if (isBoundaryBefore) {
-        if (source.startsWith('const', i)) {
-          final afterConst = source.substring(i + 5);
-          final match = RegExp(r'^(\s+)([$_a-zA-Z{\[])').firstMatch(afterConst);
-          if (match != null) {
-            sb.write('var${match.group(1)}');
-            i += 5 + (match.group(1)?.length ?? 0) - 1;
-            continue;
+        final word = source.substring(start, i);
+        if (prevToken != '.' && (word == 'const' || word == 'let')) {
+          var k = i;
+          while (k < len && JsCodeLexicalScanner.isWhitespace(source.codeUnitAt(k))) {
+            k++;
           }
-        } else if (source.startsWith('let', i)) {
-          final afterLet = source.substring(i + 3);
-          final match = RegExp(r'^(\s+)([$_a-zA-Z{\[])').firstMatch(afterLet);
-          if (match != null) {
-            sb.write('var${match.group(1)}');
-            i += 3 + (match.group(1)?.length ?? 0) - 1;
-            continue;
+          if (k > i && k < len) {
+            final nextCh = source.codeUnitAt(k);
+            if (JsCodeLexicalScanner.isIdentStart(nextCh) || nextCh == 123 || nextCh == 91) {
+              sb.write('var');
+              sb.write(source.substring(i, k));
+              i = k;
+              prevToken = 'var';
+              continue;
+            }
           }
         }
+        sb.write(word);
+        prevToken = word;
+        continue;
       }
-
-      sb.write(ch);
+      if (ch == 61 && i + 1 < len && source.codeUnitAt(i + 1) == 62) {
+        sb.write('=>');
+        prevToken = '=>';
+        i += 2;
+        continue;
+      }
+      sb.writeCharCode(ch);
+      prevToken = source[i];
+      i++;
     }
-
     return sb.toString();
   }
 }

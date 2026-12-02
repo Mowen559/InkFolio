@@ -4,6 +4,7 @@ import '../dsl/dsl_expression_and_extractors.dart';
 import '../engine/python/hiker_python_runner.dart';
 import '../engine/python/tvbox_spider_adapter.dart';
 import 'dsl_extended_toolkit_router.dart';
+import 'dsl_hiker_catalog_normalizer.dart';
 import 'dsl_resource_source_store.dart';
 import 'dsl_widget_tmdb_router.dart';
 import 'emby_jellyfin_client.dart';
@@ -292,7 +293,7 @@ class DslToolkitCatalogRouter {
           'args': [category, '$page', false, {}],
           'extend': effectiveExt,
         });
-        return _normalizeVodRecords(TvBoxSpiderAdapter.normalizeCategoryContent(raw)['list'] as List, entry.id, entry.kind);
+        return _normalizeVodRecords(TvBoxSpiderAdapter.normalizeCategoryContent(raw)['list'] as List, entry.id, entry.kind, sourceUrl: entry.baseUrl);
       }
       final raw = await HikerPythonRunner.dispatch({
         'action': 'invoke',
@@ -337,11 +338,11 @@ class DslToolkitCatalogRouter {
           }
         }
       }
-      return _normalizeVodRecords(list, entry.id, entry.kind);
+      return _normalizeVodRecords(list, entry.id, entry.kind, sourceUrl: entry.baseUrl);
     }
     if (stage == 'search') {
       final raw = await HikerPythonRunner.dispatch({'action': 'invoke', 'pyPath': entry.baseUrl, 'method': 'searchContent', 'args': [keyword, false, '$page'], 'extend': effectiveExt});
-      return _normalizeVodRecords(TvBoxSpiderAdapter.normalizeSearchContent(raw)['list'] as List, entry.id, entry.kind);
+      return _normalizeVodRecords(TvBoxSpiderAdapter.normalizeSearchContent(raw)['list'] as List, entry.id, entry.kind, sourceUrl: entry.baseUrl);
     }
     if (stage == 'detail') {
       final raw = await HikerPythonRunner.dispatch({'action': 'invoke', 'pyPath': entry.baseUrl, 'method': 'detailContent', 'args': [[itemId]], 'extend': effectiveExt});
@@ -352,10 +353,12 @@ class DslToolkitCatalogRouter {
         {'playFrom': vod['vod_play_from'] ?? '', 'playUrl': vod['vod_play_url'] ?? ''},
         const {'fromField': 'playFrom', 'urlField': 'playUrl', 'groupDelimiter': r'$$$', 'episodeDelimiter': '#', 'kvDelimiter': r'$'},
       );
+      final ref = DslHikerCatalogNormalizer.deriveSourceReferer(entry.baseUrl);
       return {
         'id': '${vod['vod_id'] ?? itemId}',
         'title': '${vod['vod_name'] ?? title}',
-        'cover': '${vod['vod_pic'] ?? cover}',
+        'cover': DslHikerCatalogNormalizer.cleanCoverUrl('${vod['vod_pic'] ?? cover}', baseUrl: entry.baseUrl),
+        if (ref.isNotEmpty) 'referer': ref,
         'description': '${vod['vod_content'] ?? ''}',
         'playlists': parsed['playlists'] ?? const [],
       };
@@ -425,7 +428,7 @@ class DslToolkitCatalogRouter {
       final resp = await dio.get<dynamic>(base, queryParameters: q, cancelToken: cancelToken, options: Options(validateStatus: (_) => true));
       final map = resp.data is String ? jsonDecode(resp.data as String) : resp.data;
       final list = (map is Map && map['list'] is List) ? map['list'] as List : const [];
-      return _normalizeVodRecords(list, entry.id, entry.kind);
+      return _normalizeVodRecords(list, entry.id, entry.kind, sourceUrl: base);
     }
     if (stage == 'detail') {
       final resp = await dio.get<dynamic>(base, queryParameters: {'ac': 'detail', 'ids': itemId}, cancelToken: cancelToken, options: Options(validateStatus: (_) => true));
@@ -437,7 +440,15 @@ class DslToolkitCatalogRouter {
         {'playFrom': vod['vod_play_from'] ?? '', 'playUrl': vod['vod_play_url'] ?? ''},
         const {'fromField': 'playFrom', 'urlField': 'playUrl', 'groupDelimiter': r'$$$', 'episodeDelimiter': '#', 'kvDelimiter': r'$'},
       );
-      return {'id': itemId, 'title': '${vod['vod_name'] ?? title}', 'cover': '${vod['vod_pic'] ?? cover}', 'description': '${vod['vod_content'] ?? ''}', 'playlists': parsed['playlists'] ?? const []};
+      final ref = DslHikerCatalogNormalizer.deriveSourceReferer(base);
+      return {
+        'id': itemId,
+        'title': '${vod['vod_name'] ?? title}',
+        'cover': DslHikerCatalogNormalizer.cleanCoverUrl('${vod['vod_pic'] ?? cover}', baseUrl: base),
+        if (ref.isNotEmpty) 'referer': ref,
+        'description': '${vod['vod_content'] ?? ''}',
+        'playlists': parsed['playlists'] ?? const [],
+      };
     }
     return const [];
   }
@@ -445,20 +456,32 @@ class DslToolkitCatalogRouter {
   static List<Map<String, dynamic>> normalizeVodRecords(
     List list,
     String sourceId,
-    String sourceType,
-  ) =>
-      _normalizeVodRecords(list, sourceId, sourceType);
+    String sourceType, {
+    String? sourceUrl,
+  }) =>
+      _normalizeVodRecords(list, sourceId, sourceType, sourceUrl: sourceUrl);
 
-  static List<Map<String, dynamic>> _normalizeVodRecords(List list, String sourceId, String sourceType) {
+  static List<Map<String, dynamic>> _normalizeVodRecords(
+    List list,
+    String sourceId,
+    String sourceType, {
+    String? sourceUrl,
+  }) {
+    final fallbackReferer = DslHikerCatalogNormalizer.deriveSourceReferer(sourceUrl);
     return list.whereType<Map>().map((it) {
       final actor = '${it['vod_actor'] ?? ''}'.trim();
       final remarks = '${it['vod_remarks'] ?? it['badge'] ?? ''}'.trim();
       final sub = actor.isNotEmpty ? actor : (it['vod_id'] == 'err_notice' ? remarks : '');
+      final rawPic = '${it['vod_pic'] ?? it['cover'] ?? ''}'.trim();
+      final cleanPic = DslHikerCatalogNormalizer.cleanCoverUrl(rawPic, baseUrl: sourceUrl);
+      final itemRef = '${it['referer'] ?? ''}'.trim();
+      final effectiveRef = itemRef.isNotEmpty ? itemRef : fallbackReferer;
       return {
         'id': '${it['vod_id'] ?? it['id'] ?? ''}',
         'title': '${it['vod_name'] ?? it['title'] ?? ''}'.trim(),
-        'cover': '${it['vod_pic'] ?? it['cover'] ?? ''}',
-        'banner': '${it['vod_pic'] ?? it['cover'] ?? ''}',
+        'cover': cleanPic,
+        'banner': cleanPic,
+        if (effectiveRef.isNotEmpty) 'referer': effectiveRef,
         'badge': remarks,
         'subtitle': sub,
         'url': '${it['vod_id'] ?? it['id'] ?? ''}',

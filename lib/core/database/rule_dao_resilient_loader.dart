@@ -124,12 +124,14 @@ class RuleDaoResilientLoader {
       return rows.map(HikerRule.fromMap).where((r) => r.title.trim().isNotEmpty || r.id.trim().isNotEmpty).toList();
     } catch (e) {
       if (!isCursorWindowOrTooBigError(e)) rethrow;
-      final minimalCols = selectLight.where((c) => c != 'icon' && c != 'url').toList();
-      final rows = await db.query(
-        'hk_rules',
-        columns: minimalCols.isNotEmpty ? minimalCols : ['id', 'title'],
-        orderBy: availableCols.contains('create_time') ? 'create_time DESC' : null,
-      );
+      // 保留正常长度的 icon/url，仅跳过导致单行 CursorWindow 溢出的超长内联 Base64 字段
+      final safeSelect = selectLight.map((c) {
+        if (c == 'icon') return "CASE WHEN length(\"icon\") <= 16384 THEN \"icon\" ELSE '' END AS icon";
+        if (c == 'url') return "CASE WHEN length(\"url\") <= 16384 THEN \"url\" ELSE '' END AS url";
+        return '"$c"';
+      }).join(', ');
+      final orderClause = availableCols.contains('create_time') ? ' ORDER BY create_time DESC' : '';
+      final rows = await db.rawQuery('SELECT $safeSelect FROM hk_rules$orderClause');
       return rows.map(HikerRule.fromMap).where((r) => r.title.trim().isNotEmpty || r.id.trim().isNotEmpty).toList();
     }
   }

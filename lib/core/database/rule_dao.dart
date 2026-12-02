@@ -50,6 +50,9 @@ class RuleDao {
   static Set<String>? get loadedRuleTitlesSnapshot =>
       _allRulesLoaded ? Set<String>.unmodifiable(_titleRuleCache.keys) : null;
 
+  static List<HikerRule>? get loadedRulesSnapshot =>
+      _allRulesLoaded ? List<HikerRule>.unmodifiable(_titleRuleCache.values) : null;
+
   /// 清空规则实体内存缓存
   static void clearMemoryRuleCache() {
     _allRulesLoaded = false;

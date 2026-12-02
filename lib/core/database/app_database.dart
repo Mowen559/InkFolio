@@ -345,6 +345,8 @@ class AppDatabase {
       runWithDb((_) => _favoriteHistoryDao.getHistoryList(limit: limit));
   Future<void> clearAllHistory() => runWithDb((_) => _favoriteHistoryDao.clearAllHistory());
   Future<void> deleteHistoryByRule(String ruleTitle) => runWithDb((_) => _favoriteHistoryDao.deleteHistoryByRule(ruleTitle));
+  Future<void> removeHistoryEntry({int? rowId, String? detailUrl, String? title}) =>
+      runWithDb((_) => _favoriteHistoryDao.removeHistoryEntry(rowId: rowId, detailUrl: detailUrl, title: title));
   Future<int> clearZeroProgressHistory() => runWithDb((_) => _favoriteHistoryDao.clearZeroProgressHistory());
 
   Future<void> addFavorite({
@@ -366,6 +368,7 @@ class AppDatabase {
 
   Future<bool> isFavorite(String id) => runWithDb((_) => _favoriteHistoryDao.isFavorite(id));
   Future<void> removeFavorite(String id) => runWithDb((_) => _favoriteHistoryDao.removeFavorite(id));
+  Future<void> clearAllFavorites() => runWithDb((_) => _favoriteHistoryDao.clearAllFavorites());
   Future<List<Map<String, dynamic>>> getAllFavorites() => runWithDb((_) => _favoriteHistoryDao.getAllFavorites());
   Future<int?> getPlaybackProgress(String videoUrl, {String? detailUrl, String? episodeTitle}) =>
       runWithDb((_) => _favoriteHistoryDao.getPlaybackProgress(videoUrl, detailUrl: detailUrl, episodeTitle: episodeTitle));
