@@ -176,6 +176,8 @@ class CloudSharePullResult {
   final String contentFormat;
   final String? contentText;
   final String? contentBase64;
+  final int rawSizeBytes;
+  final int billedSizeBytes;
 
   const CloudSharePullResult({
     required this.fileId,
@@ -188,6 +190,8 @@ class CloudSharePullResult {
     required this.contentFormat,
     this.contentText,
     this.contentBase64,
+    this.rawSizeBytes = 0,
+    this.billedSizeBytes = 0,
   });
 
   factory CloudSharePullResult.fromJson(Map<String, dynamic> j) => CloudSharePullResult(
@@ -201,5 +205,7 @@ class CloudSharePullResult {
         contentFormat: j['contentFormat']?.toString() ?? 'DEEPAPP_JSON',
         contentText: j['contentText']?.toString(),
         contentBase64: j['contentBase64']?.toString(),
+        rawSizeBytes: _asInt(j['rawSizeBytes']),
+        billedSizeBytes: _asInt(j['billedSizeBytes']),
       );
 }

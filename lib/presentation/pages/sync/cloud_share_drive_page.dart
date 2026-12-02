@@ -2,9 +2,8 @@ import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../../core/market/cloud_share_drive_service.dart';
+import '../../../core/market/cloud_share_import_coordinator.dart';
 import '../../../core/market/rule_clipboard_detector.dart';
-import '../../components/tv_focusable_card.dart';
-import 'cloud_invite_redeem_card.dart';
 import 'cloud_share_drive_dialogs.dart';
 import 'cloud_share_file_card.dart';
 import 'cloud_share_upload_progress_card.dart';
@@ -22,6 +21,8 @@ class _CloudShareDrivePageState extends State<CloudShareDrivePage> {
   bool _loading = true;
   bool _busy = false;
   String? _error;
+  String? _pullingTitle;
+  CloudDriveFileFilter _filter = CloudDriveFileFilter.all;
   CloudUploadProgress? _uploadProgress;
   CancelToken? _uploadCancelToken;
 
@@ -208,11 +209,21 @@ class _CloudShareDrivePageState extends State<CloudShareDrivePage> {
     }
   }
 
+  Future<void> _runBusyTask(Future<void> Function() task) async {
+    setState(() => _busy = true);
+    try {
+      await task();
+    } catch (e) {
+      _tip(e.toString().replaceFirst('Exception: ', ''), isError: true);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
   Future<void> _handleSettings(CloudShareFileEntry item) async {
     final res = await CloudShareDriveDialogs.promptFileSettings(context, item);
     if (res == null || !mounted) return;
-    setState(() => _busy = true);
-    try {
+    await _runBusyTask(() async {
       await CloudShareDriveService.instance.updateSettings(
         item.id,
         expireDays: res.expireDays,
@@ -222,11 +233,7 @@ class _CloudShareDrivePageState extends State<CloudShareDrivePage> {
       );
       _tip('分享安全设置已更新');
       await _reload();
-    } catch (e) {
-      _tip(e.toString().replaceFirst('Exception: ', ''), isError: true);
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
+    });
   }
 
   Future<void> _handleResetCode(CloudShareFileEntry item) async {
@@ -242,16 +249,11 @@ class _CloudShareDrivePageState extends State<CloudShareDrivePage> {
       ),
     );
     if (confirm != true || !mounted) return;
-    setState(() => _busy = true);
-    try {
+    await _runBusyTask(() async {
       final updated = await CloudShareDriveService.instance.resetShareCode(item.id);
       await _copyUri(updated.shareUri);
       await _reload();
-    } catch (e) {
-      _tip(e.toString().replaceFirst('Exception: ', ''), isError: true);
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
+    });
   }
 
   Future<void> _handleDelete(CloudShareFileEntry item) async {
@@ -273,15 +275,35 @@ class _CloudShareDrivePageState extends State<CloudShareDrivePage> {
       ),
     );
     if (confirm != true || !mounted) return;
-    setState(() => _busy = true);
-    try {
+    await _runBusyTask(() async {
       await CloudShareDriveService.instance.deleteFile(item.id);
       _tip('文件已删除，分享码 ${item.activeShareCode} 已失效');
       await _reload();
+    });
+  }
+
+  Future<void> _handleRestoreFile(CloudShareFileEntry item) async {
+    setState(() {
+      _busy = true;
+      _pullingTitle = item.title;
+    });
+    try {
+      await CloudShareImportCoordinator.pullAndPromptRestore(
+        context,
+        item,
+        onPullFinished: () {
+          if (mounted) setState(() => _pullingTitle = null);
+        },
+      );
     } catch (e) {
       _tip(e.toString().replaceFirst('Exception: ', ''), isError: true);
     } finally {
-      if (mounted) setState(() => _busy = false);
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _pullingTitle = null;
+        });
+      }
     }
   }
 
@@ -289,10 +311,6 @@ class _CloudShareDrivePageState extends State<CloudShareDrivePage> {
   Widget build(BuildContext context) {
     final drive = _drive;
     final theme = Theme.of(context);
-    final pct = (drive != null && drive.quotaBytes > 0)
-        ? (drive.usedBytes / drive.quotaBytes).clamp(0.0, 1.0)
-        : 0.0;
-    final expireHint = formatQuotaExpireText(drive?.quotaExpireAt);
 
     return Scaffold(
       appBar: AppBar(
@@ -304,108 +322,22 @@ class _CloudShareDrivePageState extends State<CloudShareDrivePage> {
       body: RefreshIndicator(
         onRefresh: _reload,
         child: ListView(
-          padding: const EdgeInsets.all(16),
+          padding: const EdgeInsets.all(12),
           children: [
-            Card(
-              child: Padding(
-                padding: const EdgeInsets.all(16),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        Icon(Icons.cloud_done_outlined, color: theme.colorScheme.primary),
-                        const SizedBox(width: 8),
-                        const Expanded(child: Text('云空间配额（高压缩去重计费）', style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold))),
-                        if (drive != null)
-                          Text('${_fmtBytes(drive.usedBytes)} / ${_fmtBytes(drive.quotaBytes)}',
-                              style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: theme.colorScheme.primary)),
-                      ],
-                    ),
-                    const SizedBox(height: 10),
-                    LinearProgressIndicator(value: pct, minHeight: 7, borderRadius: BorderRadius.circular(4)),
-                    if (expireHint.isNotEmpty) ...[
-                      const SizedBox(height: 6),
-                      Text('当前含限时云空间权益，最近到期时间：$expireHint',
-                          style: TextStyle(fontSize: 12, color: theme.colorScheme.primary)),
-                    ],
-                    if (drive != null && drive.overQuota) ...[
-                      const SizedBox(height: 10),
-                      Container(
-                        padding: const EdgeInsets.all(10),
-                        decoration: BoxDecoration(
-                          color: theme.colorScheme.errorContainer.withOpacity(0.55),
-                          borderRadius: BorderRadius.circular(8),
-                        ),
-                        child: Text(
-                          '当前云空间已超限只读保护中（部分额度可能已过期）：已上传文件与分享口令安全保留，请兑换扩容或清理旧文件释放空间。',
-                          style: TextStyle(fontSize: 12, color: theme.colorScheme.onErrorContainer),
-                        ),
-                      ),
-                    ] else if (drive != null && !drive.quotaEnabled) ...[
-                      const SizedBox(height: 10),
-                      Container(
-                        padding: const EdgeInsets.all(10),
-                        decoration: BoxDecoration(
-                          color: theme.colorScheme.errorContainer.withOpacity(0.5),
-                          borderRadius: BorderRadius.circular(8),
-                        ),
-                        child: Text(
-                          '当前账号规则云空间额度为 0 B（管理员未开启默认额度，且未通过含额度的邀请码获赠或手动开通）。',
-                          style: TextStyle(fontSize: 12, color: theme.colorScheme.onErrorContainer),
-                        ),
-                      ),
-                    ],
-                    if (drive != null && !drive.inviteRedeemed) ...[
-                      const SizedBox(height: 10),
-                      CloudInviteRedeemCard(onRedeemed: _reload, compact: true),
-                    ],
-                    if (_error != null) ...[
-                      const SizedBox(height: 10),
-                      Text(_error!, style: TextStyle(fontSize: 12.5, color: theme.colorScheme.error)),
-                    ],
-                    const SizedBox(height: 14),
-                    Wrap(
-                      spacing: 10,
-                      runSpacing: 8,
-                      children: [
-                        TvFocusable(
-                          onTap: (_busy || !(drive?.quotaEnabled ?? false)) ? null : _handleUploadNativeRule,
-                          borderRadius: BorderRadius.circular(10),
-                          child: FilledButton.icon(
-                            icon: const Icon(Icons.upload_file_rounded, size: 18),
-                            label: const Text('上传规则'),
-                            onPressed: (_busy || !(drive?.quotaEnabled ?? false)) ? null : _handleUploadNativeRule,
-                          ),
-                        ),
-                        TvFocusable(
-                          onTap: (_busy || !(drive?.quotaEnabled ?? false)) ? null : _handleUploadCompactBackup,
-                          borderRadius: BorderRadius.circular(10),
-                          child: FilledButton.tonalIcon(
-                            icon: const Icon(Icons.compress_rounded, size: 18),
-                            label: const Text('一键压缩上传全量备份'),
-                            onPressed: (_busy || !(drive?.quotaEnabled ?? false)) ? null : _handleUploadCompactBackup,
-                          ),
-                        ),
-                      ],
-                    ),
-                    if (_uploadProgress != null)
-                      CloudShareUploadProgressCard(
-                        progress: _uploadProgress!,
-                        onCancel: _uploadCancelToken == null || (_uploadCancelToken?.isCancelled ?? false)
-                            ? null
-                            : () => _uploadCancelToken?.cancel('用户主动取消上传'),
-                      ),
-                    const SizedBox(height: 10),
-                    Text(
-                      '提示：分享口令默认永久有效；若在此删除文件、重置分享码或达到过期时间，原分享口令将立即失效。',
-                      style: TextStyle(fontSize: 12, color: theme.hintColor),
-                    ),
-                  ],
-                ),
-              ),
+            CloudShareDriveQuotaCard(
+              drive: drive,
+              busy: _busy,
+              error: _error,
+              pullingTitle: _pullingTitle,
+              uploadProgress: _uploadProgress,
+              onReload: _reload,
+              onUploadRule: _handleUploadNativeRule,
+              onUploadBackup: _handleUploadCompactBackup,
+              onCancelUpload: _uploadCancelToken == null || (_uploadCancelToken?.isCancelled ?? false)
+                  ? null
+                  : () => _uploadCancelToken?.cancel('用户主动取消上传'),
             ),
-            const SizedBox(height: 12),
+            const SizedBox(height: 10),
             if (_loading)
               const Padding(padding: EdgeInsets.all(32), child: Center(child: CircularProgressIndicator()))
             else if (drive == null || drive.files.isEmpty)
@@ -423,15 +355,18 @@ class _CloudShareDrivePageState extends State<CloudShareDrivePage> {
                 ),
               )
             else
-              ...drive.files.map((item) => CloudShareFileCard(
-                    item: item,
-                    busy: _busy,
-                    onCopy: () => _copyUri(item.shareUri),
-                    onReplace: () => _handleReplaceFile(item),
-                    onSettings: () => _handleSettings(item),
-                    onResetCode: () => _handleResetCode(item),
-                    onDelete: () => _handleDelete(item),
-                  )),
+              CloudShareDriveFileList(
+                allFiles: drive.files,
+                filter: _filter,
+                onFilterChanged: (f) => setState(() => _filter = f),
+                busy: _busy,
+                onRestore: _handleRestoreFile,
+                onCopy: (item) => _copyUri(item.shareUri),
+                onReplace: _handleReplaceFile,
+                onSettings: _handleSettings,
+                onResetCode: _handleResetCode,
+                onDelete: _handleDelete,
+              ),
           ],
         ),
       ),
