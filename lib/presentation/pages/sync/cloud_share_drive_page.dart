@@ -146,7 +146,7 @@ class _CloudShareDrivePageState extends State<CloudShareDrivePage> {
   }
 
   Future<void> _handleUploadCompactBackup() async {
-    final opts = await CloudShareDriveDialogs.promptUploadOptions(context, title: '全量紧凑规则备份');
+    final opts = await CloudShareDriveDialogs.promptUploadOptions(context, title: '规则数据备份');
     if (opts == null || !mounted) return;
     await _runManagedBackupUpload((cancelToken, onProgress) async {
       final entry = await CloudShareDriveService.instance.uploadCompactFullBackup(

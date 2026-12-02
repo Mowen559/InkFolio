@@ -125,7 +125,7 @@ class CloudShareDriveService {
     final encoded = await DeepCloudCompactBackupCodec.encodeCurrentDatabaseGzip();
     final effectiveTitle = (title != null && title.trim().isNotEmpty)
         ? title.trim()
-        : '全量紧凑备份 ${DateTime.now().toString().substring(0, 16)}';
+        : '备份 ${DateTime.now().toString().substring(0, 16)}';
     final summary =
         '规则 ${encoded.ruleCount} · 源 ${encoded.ruleSourceCount} · 足迹 ${encoded.historyCount} · 收藏 ${encoded.favoriteCount}';
     return _sendStreamingMultipart(

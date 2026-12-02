@@ -77,7 +77,7 @@ void main() {
             {
               'id': 11,
               'fileType': 'FULL_BACKUP',
-              'title': '全量紧凑备份 2026-12-03',
+              'title': '备份 2026-12-03',
               'summary': '规则 1 · 源 0',
               'initialShareCode': 'BKUP0001',
               'activeShareCode': 'BKUP0001',
@@ -109,7 +109,7 @@ void main() {
       if (path.endsWith('/api/v1/market/cloud-shares/public/BKUP0001/meta')) {
         return _okJson({
           'fileType': 'FULL_BACKUP',
-          'title': '全量紧凑备份 2026-12-03',
+          'title': '备份 2026-12-03',
           'summary': '规则 1 · 源 0',
           'ownerUsername': 'alice',
           'shareCode': 'BKUP0001',
@@ -124,7 +124,7 @@ void main() {
         return _okJson({
           'fileId': 11,
           'fileType': 'FULL_BACKUP',
-          'title': '全量紧凑备份 2026-12-03',
+          'title': '备份 2026-12-03',
           'summary': '规则 1 · 源 0',
           'ownerUsername': 'alice',
           'shareCode': 'BKUP0001',
