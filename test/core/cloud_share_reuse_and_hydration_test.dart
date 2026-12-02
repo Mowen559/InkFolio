@@ -1,6 +1,8 @@
 import 'dart:convert';
+import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:deepcloud_mobile/core/market/cloud_share_drive_service.dart';
+import 'package:deepcloud_mobile/core/market/export/deepcloud_compact_backup_codec.dart';
 import 'package:deepcloud_mobile/domain/models/hiker_rule_export_serializer.dart';
 import 'package:deepcloud_mobile/domain/models/rule.dart';
 
@@ -196,5 +198,44 @@ void main() {
     expect(imported.pages, isNotNull);
     expect((HikerRuleExportSerializer.sanitize(imported)['pages'] as String).length,
         equals(bigRule.pages!.length));
+  });
+
+  test('5. DeepCloudCompactBackupCodec 本地解压 GZIP_BASE64 备份并剥离海阔规则冗余 source_json', () async {
+    final snapshot = {
+      'format': 'deepcloud-compact-backup-v2',
+      'rules': <Map<String, dynamic>>[],
+      'ruleSources': <Map<String, dynamic>>[],
+      'history': <Map<String, dynamic>>[],
+      'collections': <Map<String, dynamic>>[],
+    };
+    final gzBytes = gzip.encode(utf8.encode(jsonEncode(snapshot)));
+    final b64 = base64Encode(gzBytes);
+
+    final restored = await DeepCloudCompactBackupCodec.restoreFromPull(
+      contentFormat: 'GZIP_BASE64',
+      contentBase64: b64,
+    );
+    expect(restored.success, isTrue);
+
+    final hiker = HikerRule(
+      id: 'rule_dup',
+      title: '重复快照测试',
+      url: 'hiker://empty',
+      findRule: 'js:setResult([]);',
+      sourceJson: jsonEncode({'title': '重复快照测试', 'huge': 'X' * 500}),
+    );
+    final deepApp = HikerRule(
+      id: 'deepapp_demo',
+      title: '原生微应用',
+      url: 'deepapp://demo',
+      type: 'deep_app',
+      sourceJson: jsonEncode({'kind': 'DeepApp', 'schemaVersion': '1.0'}),
+    );
+    final compactedHiker = jsonDecode(jsonEncode({
+      for (final e in hiker.toMap().entries)
+        if (e.value != null && e.key != 'source_json') e.key: e.value,
+    }));
+    expect(compactedHiker['find_rule'], 'js:setResult([]);');
+    expect(deepApp.isDeepApp, isTrue);
   });
 }

@@ -158,6 +158,7 @@ class DeepCloudCompactBackupCodec {
     full.forEach((key, value) {
       if (value == null) return;
       if (value is String && value.isEmpty) return;
+      if (key == 'source_json' && !rule.isDeepApp) return;
       if (key == 'col_type' && value == 'movie_3') return;
       if (key == 'version' && value == '1.0.0') return;
       if (key == 'rule_group' && value == '默认') return;
@@ -189,13 +190,12 @@ class DeepCloudCompactBackupCodec {
     }
 
     Map<dynamic, dynamic> decoded;
-    if (contentFormat == 'DCBKV2_BASE64') {
+    if (contentFormat == 'GZIP_BASE64') {
+      final rawBytes = Uint8List.fromList(gzip.decode(base64Decode(contentBase64 ?? '')));
+      decoded = _decodeRawBackupBytes(rawBytes);
+    } else if (contentFormat == 'DCBKV2_BASE64') {
       final rawBytes = base64Decode(contentBase64 ?? '');
-      const magicLen = 8;
-      if (rawBytes.length <= magicLen) {
-        return const HikerArchiveImportResult(success: false, message: 'DCBKV201 备份数据损坏');
-      }
-      decoded = jsonDecode(utf8.decode(zlib.decode(rawBytes.sublist(magicLen)))) as Map;
+      decoded = _decodeRawBackupBytes(rawBytes);
     } else {
       decoded = jsonDecode(contentText ?? '') as Map;
     }
@@ -212,5 +212,22 @@ class DeepCloudCompactBackupCodec {
       assetFileCount: assets,
       varCount: vars,
     );
+  }
+
+  static Map<dynamic, dynamic> _decodeRawBackupBytes(Uint8List rawBytes) {
+    const magic = <int>[0x44, 0x43, 0x42, 0x4B, 0x56, 0x32, 0x30, 0x31]; // DCBKV201
+    if (rawBytes.length > magic.length) {
+      var hasMagic = true;
+      for (var i = 0; i < magic.length; i++) {
+        if (rawBytes[i] != magic[i]) {
+          hasMagic = false;
+          break;
+        }
+      }
+      if (hasMagic) {
+        return jsonDecode(utf8.decode(zlib.decode(rawBytes.sublist(magic.length)))) as Map;
+      }
+    }
+    return jsonDecode(utf8.decode(rawBytes)) as Map;
   }
 }
