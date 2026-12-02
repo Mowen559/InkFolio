@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 import 'dart:typed_data';
 import 'package:dio/dio.dart';
 
@@ -11,14 +12,16 @@ class CloudUploadProgress {
   final int sentBytes;
   final int totalBytes;
   final double bytesPerSecond;
-  final int rateLimitBytesPerSec;
+  final int minRateBytesPerSec;
+  final int maxRateBytesPerSec;
 
   const CloudUploadProgress({
     required this.stage,
     required this.sentBytes,
     required this.totalBytes,
     required this.bytesPerSecond,
-    required this.rateLimitBytesPerSec,
+    this.minRateBytesPerSec = CloudShareUploadStreamHelper.defaultMinBytesPerSecond,
+    this.maxRateBytesPerSec = CloudShareUploadStreamHelper.defaultMaxBytesPerSecond,
   });
 
   double get fraction {
@@ -35,40 +38,48 @@ class CloudUploadProgress {
   }
 }
 
-/// 分块流式上传限速与速率平滑工具
+/// 分块流式上传限速与速率平滑工具（由云端管理员统一下发，默认 256~512 KB/s 动态波动）
 class CloudShareUploadStreamHelper {
   CloudShareUploadStreamHelper._();
 
-  /// 默认客户端上传速率上限：512 KB/s（避免占满低配云主机带宽）
+  /// 默认客户端上传波动下限：256 KB/s
+  static const int defaultMinBytesPerSecond = 256 * 1024;
+
+  /// 默认客户端上传波动上限：512 KB/s
   static const int defaultMaxBytesPerSecond = 512 * 1024;
+
   static const int defaultChunkSize = 32 * 1024;
 
-  static const List<({int bytesPerSec, String label})> ratePresets = [
-    (bytesPerSec: 256 * 1024, label: '256 KB/s (省带宽)'),
-    (bytesPerSec: 512 * 1024, label: '512 KB/s (推荐)'),
-    (bytesPerSec: 1024 * 1024, label: '1 MB/s (均衡)'),
-    (bytesPerSec: 2 * 1024 * 1024, label: '2 MB/s (高速)'),
-  ];
-
-  /// 将内存字节切片为受速率限制的异步流；maxBytesPerSecond <= 0 表示不限速
+  /// 将内存字节切片为在 [minBytesPerSecond, maxBytesPerSecond] 区间波动节流的异步流
   static Stream<List<int>> paceByteStream(
     Uint8List bytes, {
+    int minBytesPerSecond = defaultMinBytesPerSecond,
     int maxBytesPerSecond = defaultMaxBytesPerSecond,
     int chunkSize = defaultChunkSize,
+    math.Random? random,
   }) async* {
     if (bytes.isEmpty) return;
     final effectiveChunk = chunkSize > 0 ? chunkSize : defaultChunkSize;
+    final rng = random ?? math.Random();
     final stopwatch = Stopwatch()..start();
-    var sent = 0;
+    var cumulativeExpectedMicros = 0.0;
+
+    final effectiveMax = maxBytesPerSecond;
+    final effectiveMin = (minBytesPerSecond > 0 && minBytesPerSecond <= effectiveMax)
+        ? minBytesPerSecond
+        : effectiveMax;
 
     for (var offset = 0; offset < bytes.length; offset += effectiveChunk) {
       final end = (offset + effectiveChunk < bytes.length) ? offset + effectiveChunk : bytes.length;
+      final chunkLen = end - offset;
       yield Uint8List.sublistView(bytes, offset, end);
-      sent += (end - offset);
 
-      if (maxBytesPerSecond > 0) {
-        final expectedMicros = (sent * 1000000) ~/ maxBytesPerSecond;
-        final waitMicros = expectedMicros - stopwatch.elapsedMicroseconds;
+      if (effectiveMax > 0) {
+        final chunkRate = (effectiveMin >= effectiveMax)
+            ? effectiveMax
+            : effectiveMin + rng.nextInt(effectiveMax - effectiveMin + 1);
+        cumulativeExpectedMicros += (chunkLen * 1000000.0) / chunkRate;
+        final waitMicros = cumulativeExpectedMicros.round() - stopwatch.elapsedMicroseconds;
         if (waitMicros >= 1000) {
           await Future<void>.delayed(Duration(microseconds: waitMicros));
         }
@@ -81,6 +92,7 @@ class CloudShareUploadStreamHelper {
     required Uint8List bytes,
     required String filename,
     required String fileType,
+    int minBytesPerSecond = defaultMinBytesPerSecond,
     int maxBytesPerSecond = defaultMaxBytesPerSecond,
     String? title,
     String? summary,
@@ -89,7 +101,11 @@ class CloudShareUploadStreamHelper {
   }) {
     return () => FormData.fromMap({
           'file': MultipartFile.fromStream(
-            () => paceByteStream(bytes, maxBytesPerSecond: maxBytesPerSecond),
+            () => paceByteStream(
+              bytes,
+              minBytesPerSecond: minBytesPerSecond,
+              maxBytesPerSecond: maxBytesPerSecond,
+            ),
             bytes.length,
             filename: filename,
           ),
@@ -105,13 +121,18 @@ class CloudShareUploadStreamHelper {
     required Uint8List bytes,
     required String filename,
     String? fileType,
+    int minBytesPerSecond = defaultMinBytesPerSecond,
     int maxBytesPerSecond = defaultMaxBytesPerSecond,
     String? title,
     String? summary,
   }) {
     return () => FormData.fromMap({
           'file': MultipartFile.fromStream(
-            () => paceByteStream(bytes, maxBytesPerSecond: maxBytesPerSecond),
+            () => paceByteStream(
+              bytes,
+              minBytesPerSecond: minBytesPerSecond,
+              maxBytesPerSecond: maxBytesPerSecond,
+            ),
             bytes.length,
             filename: filename,
           ),

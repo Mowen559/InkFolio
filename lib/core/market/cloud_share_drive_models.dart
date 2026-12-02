@@ -79,6 +79,8 @@ class CloudShareDriveSummary {
   final bool overQuota;
   final bool inviteRedeemed;
   final String? quotaExpireAt;
+  final int uploadMinBytesPerSec;
+  final int uploadMaxBytesPerSec;
   final List<CloudShareFileEntry> files;
 
   const CloudShareDriveSummary({
@@ -89,11 +91,17 @@ class CloudShareDriveSummary {
     this.overQuota = false,
     this.inviteRedeemed = false,
     this.quotaExpireAt,
+    this.uploadMinBytesPerSec = 256 * 1024,
+    this.uploadMaxBytesPerSec = 512 * 1024,
     required this.files,
   });
 
   factory CloudShareDriveSummary.fromJson(Map<String, dynamic> j) {
     final rawFiles = j['files'] is List ? j['files'] as List : const [];
+    final parsedMax = _asInt(j['uploadMaxBytesPerSec'], 512 * 1024);
+    final parsedMin = _asInt(j['uploadMinBytesPerSec'], 256 * 1024);
+    final safeMax = parsedMax > 0 ? parsedMax : 512 * 1024;
+    final safeMin = (parsedMin > 0 && parsedMin <= safeMax) ? parsedMin : safeMax;
     return CloudShareDriveSummary(
       usedBytes: _asInt(j['usedBytes']),
       quotaBytes: _asInt(j['quotaBytes']),
@@ -102,6 +110,8 @@ class CloudShareDriveSummary {
       overQuota: j['overQuota'] == true,
       inviteRedeemed: j['inviteRedeemed'] == true,
       quotaExpireAt: j['quotaExpireAt']?.toString(),
+      uploadMinBytesPerSec: safeMin,
+      uploadMaxBytesPerSec: safeMax,
       files: rawFiles
           .whereType<Map>()
           .map((e) => CloudShareFileEntry.fromJson(Map<String, dynamic>.from(e)))

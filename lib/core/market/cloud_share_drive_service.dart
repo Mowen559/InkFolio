@@ -109,6 +109,7 @@ class CloudShareDriveService {
     String? title,
     String? password,
     int? expireDays,
+    int minBytesPerSecond = CloudShareUploadStreamHelper.defaultMinBytesPerSecond,
     int maxBytesPerSecond = CloudShareUploadStreamHelper.defaultMaxBytesPerSecond,
     void Function(CloudUploadProgress progress)? onProgress,
     CancelToken? cancelToken,
@@ -118,7 +119,8 @@ class CloudShareDriveService {
       sentBytes: 0,
       totalBytes: 0,
       bytesPerSecond: 0,
-      rateLimitBytesPerSec: maxBytesPerSecond,
+      minRateBytesPerSec: minBytesPerSecond,
+      maxRateBytesPerSec: maxBytesPerSecond,
     ));
     final encoded = await DeepCloudCompactBackupCodec.encodeCurrentDatabaseGzip();
     final effectiveTitle = (title != null && title.trim().isNotEmpty)
@@ -130,6 +132,7 @@ class CloudShareDriveService {
       method: 'POST',
       path: '$_base/upload',
       bytes: encoded.gzipBytes,
+      minBytesPerSecond: minBytesPerSecond,
       maxBytesPerSecond: maxBytesPerSecond,
       onProgress: onProgress,
       cancelToken: cancelToken,
@@ -137,6 +140,7 @@ class CloudShareDriveService {
         bytes: encoded.gzipBytes,
         filename: 'deepcloud-backup.dcbkv2.gz',
         fileType: 'FULL_BACKUP',
+        minBytesPerSecond: minBytesPerSecond,
         maxBytesPerSecond: maxBytesPerSecond,
         title: effectiveTitle,
         summary: summary,
@@ -162,6 +166,7 @@ class CloudShareDriveService {
   Future<CloudShareFileEntry> replaceWithCompactBackup(
     int id, {
     String? title,
+    int minBytesPerSecond = CloudShareUploadStreamHelper.defaultMinBytesPerSecond,
     int maxBytesPerSecond = CloudShareUploadStreamHelper.defaultMaxBytesPerSecond,
     void Function(CloudUploadProgress progress)? onProgress,
     CancelToken? cancelToken,
@@ -171,7 +176,8 @@ class CloudShareDriveService {
       sentBytes: 0,
       totalBytes: 0,
       bytesPerSecond: 0,
-      rateLimitBytesPerSec: maxBytesPerSecond,
+      minRateBytesPerSec: minBytesPerSecond,
+      maxRateBytesPerSec: maxBytesPerSecond,
     ));
     final encoded = await DeepCloudCompactBackupCodec.encodeCurrentDatabaseGzip();
     final summary = '规则 ${encoded.ruleCount} · 源 ${encoded.ruleSourceCount} · 足迹 ${encoded.historyCount}';
@@ -179,6 +185,7 @@ class CloudShareDriveService {
       method: 'PUT',
       path: '$_base/$id/file/upload',
       bytes: encoded.gzipBytes,
+      minBytesPerSecond: minBytesPerSecond,
       maxBytesPerSecond: maxBytesPerSecond,
       onProgress: onProgress,
       cancelToken: cancelToken,
@@ -186,6 +193,7 @@ class CloudShareDriveService {
         bytes: encoded.gzipBytes,
         filename: 'deepcloud-backup.dcbkv2.gz',
         fileType: 'FULL_BACKUP',
+        minBytesPerSecond: minBytesPerSecond,
         maxBytesPerSecond: maxBytesPerSecond,
         title: title,
         summary: summary,
@@ -197,6 +205,7 @@ class CloudShareDriveService {
     required String method,
     required String path,
     required Uint8List bytes,
+    required int minBytesPerSecond,
     required int maxBytesPerSecond,
     required FormData Function() dataBuilder,
     void Function(CloudUploadProgress progress)? onProgress,
@@ -208,7 +217,8 @@ class CloudShareDriveService {
       sentBytes: 0,
       totalBytes: totalPayload,
       bytesPerSecond: 0,
-      rateLimitBytesPerSec: maxBytesPerSecond,
+      minRateBytesPerSec: minBytesPerSecond,
+      maxRateBytesPerSec: maxBytesPerSecond,
     ));
     final tracker = CloudUploadSpeedTracker();
     final resp = await _requireAuth(
@@ -224,7 +234,8 @@ class CloudShareDriveService {
           sentBytes: clampedSent,
           totalBytes: effectiveTotal,
           bytesPerSecond: tracker.sample(clampedSent),
-          rateLimitBytesPerSec: maxBytesPerSecond,
+          minRateBytesPerSec: minBytesPerSecond,
+          maxRateBytesPerSec: maxBytesPerSecond,
         ));
       },
     );

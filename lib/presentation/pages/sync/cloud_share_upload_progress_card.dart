@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import '../../../core/market/cloud_share_upload_stream_helper.dart';
 
-/// 云空间限速流式上传进度卡片（展示百分比、已传/总大小、实时速率、限速档位与取消操作）
+/// 云空间流式上传进度卡片（只读展示管理员下发的带宽波动范围、进度、速率与取消操作，用户无权改限速）
 class CloudShareUploadProgressCard extends StatelessWidget {
   final CloudUploadProgress progress;
   final VoidCallback? onCancel;
@@ -18,7 +18,11 @@ class CloudShareUploadProgressCard extends StatelessWidget {
     final isCompressing = progress.stage == CloudUploadStage.compressing;
     final pct = (progress.fraction * 100).clamp(0.0, 100.0);
     final etaSec = progress.estimatedRemainingSeconds;
-    final limitLabel = CloudShareUploadStreamHelper.formatSpeed(progress.rateLimitBytesPerSec.toDouble());
+    final minLabel = CloudShareUploadStreamHelper.formatSpeed(progress.minRateBytesPerSec.toDouble());
+    final maxLabel = CloudShareUploadStreamHelper.formatSpeed(progress.maxRateBytesPerSec.toDouble());
+    final rateRangeText = progress.minRateBytesPerSec == progress.maxRateBytesPerSec
+        ? maxLabel
+        : '$minLabel ~ $maxLabel';
 
     return Container(
       margin: const EdgeInsets.only(top: 12),
@@ -44,7 +48,7 @@ class CloudShareUploadProgressCard extends StatelessWidget {
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
-                  isCompressing ? '正在高压缩打包本地数据库与规则...' : '正在限速流式上传至云空间',
+                  isCompressing ? '正在高压缩打包本地数据库与规则...' : '正在流式上传至云空间',
                   style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
                 ),
               ),
@@ -89,7 +93,7 @@ class CloudShareUploadProgressCard extends StatelessWidget {
                   style: TextStyle(fontSize: 11.5, color: theme.colorScheme.primary, fontWeight: FontWeight.w500),
                 ),
               Text(
-                '限速上限 ${progress.rateLimitBytesPerSec > 0 ? limitLabel : "不限速"}',
+                '云端限速 $rateRangeText',
                 style: TextStyle(fontSize: 11.5, color: theme.hintColor),
               ),
               if (etaSec != null && etaSec > 0)
@@ -101,42 +105,6 @@ class CloudShareUploadProgressCard extends StatelessWidget {
           ),
         ],
       ),
-    );
-  }
-}
-
-/// 备份上传限速档位选择器（避免占满云端服务器带宽）
-class CloudShareRateLimitSelector extends StatelessWidget {
-  final int selectedBytesPerSec;
-  final bool enabled;
-  final ValueChanged<int> onChanged;
-
-  const CloudShareRateLimitSelector({
-    super.key,
-    required this.selectedBytesPerSec,
-    required this.enabled,
-    required this.onChanged,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return Wrap(
-      spacing: 6,
-      runSpacing: 6,
-      crossAxisAlignment: WrapCrossAlignment.center,
-      children: [
-        Icon(Icons.speed_rounded, size: 15, color: theme.hintColor),
-        Text('上传限速', style: TextStyle(fontSize: 12, color: theme.hintColor)),
-        for (final preset in CloudShareUploadStreamHelper.ratePresets)
-          ChoiceChip(
-            visualDensity: VisualDensity.compact,
-            materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-            label: Text(preset.label, style: const TextStyle(fontSize: 11.5)),
-            selected: selectedBytesPerSec == preset.bytesPerSec,
-            onSelected: enabled ? (_) => onChanged(preset.bytesPerSec) : null,
-          ),
-      ],
     );
   }
 }

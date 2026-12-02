@@ -22,9 +22,13 @@ class _CloudShareDrivePageState extends State<CloudShareDrivePage> {
   bool _loading = true;
   bool _busy = false;
   String? _error;
-  int _uploadRateBytesPerSec = CloudShareUploadStreamHelper.defaultMaxBytesPerSecond;
   CloudUploadProgress? _uploadProgress;
   CancelToken? _uploadCancelToken;
+
+  int get _effectiveMinRate =>
+      _drive?.uploadMinBytesPerSec ?? CloudShareUploadStreamHelper.defaultMinBytesPerSecond;
+  int get _effectiveMaxRate =>
+      _drive?.uploadMaxBytesPerSec ?? CloudShareUploadStreamHelper.defaultMaxBytesPerSecond;
 
   @override
   void initState() {
@@ -119,7 +123,8 @@ class _CloudShareDrivePageState extends State<CloudShareDrivePage> {
         sentBytes: 0,
         totalBytes: 0,
         bytesPerSecond: 0,
-        rateLimitBytesPerSec: _uploadRateBytesPerSec,
+        minRateBytesPerSec: _effectiveMinRate,
+        maxRateBytesPerSec: _effectiveMaxRate,
       );
     });
     try {
@@ -146,7 +151,8 @@ class _CloudShareDrivePageState extends State<CloudShareDrivePage> {
       final entry = await CloudShareDriveService.instance.uploadCompactFullBackup(
         password: opts.password,
         expireDays: opts.expireDays,
-        maxBytesPerSecond: _uploadRateBytesPerSec,
+        minBytesPerSecond: _effectiveMinRate,
+        maxBytesPerSecond: _effectiveMaxRate,
         cancelToken: cancelToken,
         onProgress: onProgress,
       );
@@ -174,7 +180,8 @@ class _CloudShareDrivePageState extends State<CloudShareDrivePage> {
         await CloudShareDriveService.instance.replaceWithCompactBackup(
           item.id,
           title: item.title,
-          maxBytesPerSecond: _uploadRateBytesPerSec,
+          minBytesPerSecond: _effectiveMinRate,
+          maxBytesPerSecond: _effectiveMaxRate,
           cancelToken: cancelToken,
           onProgress: onProgress,
         );
@@ -381,12 +388,6 @@ class _CloudShareDrivePageState extends State<CloudShareDrivePage> {
                           ),
                         ),
                       ],
-                    ),
-                    const SizedBox(height: 10),
-                    CloudShareRateLimitSelector(
-                      selectedBytesPerSec: _uploadRateBytesPerSec,
-                      enabled: !_busy,
-                      onChanged: (v) => setState(() => _uploadRateBytesPerSec = v),
                     ),
                     if (_uploadProgress != null)
                       CloudShareUploadProgressCard(
