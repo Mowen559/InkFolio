@@ -57,23 +57,40 @@ class _CloudShareDrivePageState extends State<CloudShareDrivePage> {
   Future<void> _handleUploadNativeRule() async {
     final picked = await CloudShareDriveDialogs.pickNativeRuleSource(context);
     if (picked == null || !mounted) return;
-    final opts = await CloudShareDriveDialogs.promptUploadOptions(context, title: picked.title ?? '原生规则');
-    if (opts == null || !mounted) return;
 
     setState(() => _busy = true);
     try {
-      final entry = picked.rule != null
-          ? await CloudShareDriveService.instance.uploadNativeRule(
-              picked.rule!,
-              password: opts.password,
-              expireDays: opts.expireDays,
-            )
-          : await CloudShareDriveService.instance.uploadNativeJsonText(
-              picked.rawJson!,
-              title: picked.title,
-              password: opts.password,
-              expireDays: opts.expireDays,
-            );
+      if (picked.rule != null) {
+        final res = await CloudShareDriveService.instance.shareOrReuseNativeRule(
+          picked.rule!,
+          cachedDrive: _drive,
+          promptUploadOptions: (ruleTitle) async {
+            if (!mounted) return null;
+            return CloudShareDriveDialogs.promptUploadOptions(context, title: ruleTitle);
+          },
+        );
+        if (res == null || !mounted) return;
+        await _copyUri(res.entry.shareUri);
+        final msg = switch (res.status) {
+          CloudShareReuseStatus.reusedExisting => '云空间已存在该规则，已直接获取口令 ${res.entry.shareUri}',
+          CloudShareReuseStatus.refreshedExpired => '原分享已过期，已自动刷新口令为 ${res.entry.shareUri}',
+          CloudShareReuseStatus.repairedAndReused => '已自动补全云端规则内容，口令 ${res.entry.shareUri}',
+          CloudShareReuseStatus.uploadedNew =>
+            '上传成功，首次分享码 ${res.entry.initialShareCode}（计费 ${_fmtBytes(res.entry.billedSizeBytes)}）',
+        };
+        _tip(msg);
+        await _reload();
+        return;
+      }
+
+      final opts = await CloudShareDriveDialogs.promptUploadOptions(context, title: picked.title ?? '原生规则');
+      if (opts == null || !mounted) return;
+      final entry = await CloudShareDriveService.instance.uploadNativeJsonText(
+        picked.rawJson!,
+        title: picked.title,
+        password: opts.password,
+        expireDays: opts.expireDays,
+      );
       await _copyUri(entry.shareUri);
       _tip('上传成功，首次分享码 ${entry.initialShareCode}（计费 ${_fmtBytes(entry.billedSizeBytes)}）');
       await _reload();

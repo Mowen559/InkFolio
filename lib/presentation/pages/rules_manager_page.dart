@@ -329,11 +329,15 @@ class _RulesManagerPageState extends State<RulesManagerPage> {
           if (mounted) setState(() => _selectedGroup = g);
         },
       ),
-      onCopyShortCommand: () => RuleSingleShareSheet.show(
-        context: context,
-        rule: rule,
-        onCopyCloudShortCommand: () => _copyRuleShortCommand(rule),
-      ),
+      onCopyShortCommand: () async {
+        final full = await _hydrateFullRule(rule);
+        if (!mounted) return;
+        await RuleSingleShareSheet.show(
+          context: context,
+          rule: full,
+          onCopyCloudShortCommand: () => _copyRuleShortCommand(full),
+        );
+      },
       onEdit: () => _openRuleEditor(rule),
       onDelete: () => RuleImportDialog.confirmAndDeleteRule(
         context: context,

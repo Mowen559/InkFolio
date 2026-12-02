@@ -90,12 +90,13 @@ class RuleSingleShareSheet {
                   subtitle: const Text('Base64 完整口令，离线永久有效'),
                   onTap: () async {
                     Navigator.of(ctx).pop();
-                    final cmd = RuleShareService.instance.buildStandardRuleCommand(rule);
+                    final full = await CloudShareRuleReuseHelper.hydrateRuleIfNeeded(rule);
+                    final cmd = RuleShareService.instance.buildStandardRuleCommand(full);
                     RuleClipboardDetector.instance.markAsExported(cmd);
                     await Clipboard.setData(ClipboardData(text: cmd));
                     if (context.mounted) {
                       ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(content: Text('已复制离线完整口令: ${rule.title}')),
+                        SnackBar(content: Text('已复制离线完整口令: ${full.title}')),
                       );
                     }
                   },
@@ -104,18 +105,20 @@ class RuleSingleShareSheet {
                   leading: const Icon(Icons.folder_zip_rounded, color: Colors.teal),
                   title: const Text('导出 .hkzip 压缩包'),
                   subtitle: const Text('打包规则与本地 rules/data/libs 依赖'),
-                  onTap: () {
+                  onTap: () async {
                     Navigator.of(ctx).pop();
-                    _exportSingleHkZip(context, rule);
+                    final full = await CloudShareRuleReuseHelper.hydrateRuleIfNeeded(rule);
+                    if (context.mounted) await _exportSingleHkZip(context, full);
                   },
                 ),
                 ListTile(
                   leading: const Icon(Icons.publish_rounded, color: Colors.orange),
                   title: const Text('提交到规则仓库'),
                   subtitle: const Text('发布到社区仓库供订阅使用'),
-                  onTap: () {
+                  onTap: () async {
                     Navigator.of(ctx).pop();
-                    RuleRepoShareDialog.show(context, rule);
+                    final full = await CloudShareRuleReuseHelper.hydrateRuleIfNeeded(rule);
+                    if (context.mounted) RuleRepoShareDialog.show(context, full);
                   },
                 ),
               ],
@@ -260,21 +263,27 @@ class RuleSingleShareSheet {
       return;
     }
 
-    final opts = await CloudShareDriveDialogs.promptUploadOptions(context, title: rule.title);
-    if (opts == null || !context.mounted) return;
     final messenger = ScaffoldMessenger.of(context);
     try {
-      final uploaded = await CloudShareDriveService.instance.uploadNativeRule(
+      final res = await CloudShareDriveService.instance.shareOrReuseNativeRule(
         rule,
-        password: opts.password,
-        expireDays: opts.expireDays,
+        promptUploadOptions: (ruleTitle) async {
+          if (!context.mounted) return null;
+          return CloudShareDriveDialogs.promptUploadOptions(context, title: ruleTitle);
+        },
       );
-      RuleClipboardDetector.instance.markAsExported(uploaded.shareUri);
-      await Clipboard.setData(ClipboardData(text: uploaded.shareUri));
+      if (res == null || !context.mounted) return;
+      final uri = res.entry.shareUri;
+      RuleClipboardDetector.instance.markAsExported(uri);
+      await Clipboard.setData(ClipboardData(text: uri));
       if (!context.mounted) return;
-      messenger.showSnackBar(
-        SnackBar(content: Text('已上传规则云空间并复制口令：${uploaded.shareUri}')),
-      );
+      final tip = switch (res.status) {
+        CloudShareReuseStatus.reusedExisting => '云空间已存在该规则，已直接获取并复制口令：$uri',
+        CloudShareReuseStatus.refreshedExpired => '原云分享口令已过期，已自动刷新并复制新口令：$uri',
+        CloudShareReuseStatus.repairedAndReused => '已自动补全云端规则内容并复制口令：$uri',
+        CloudShareReuseStatus.uploadedNew => '已上传规则云空间并复制口令：$uri',
+      };
+      messenger.showSnackBar(SnackBar(content: Text(tip)));
     } catch (e) {
       if (!context.mounted) return;
       messenger.showSnackBar(

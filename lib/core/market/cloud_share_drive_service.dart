@@ -3,7 +3,11 @@ import 'package:dio/dio.dart';
 import '../../domain/models/hiker_rule_export_serializer.dart';
 import '../../domain/models/rule.dart';
 import '../auth/cloud_auth_service.dart';
+import 'cloud_share_rule_reuse_helper.dart';
 import 'export/deepcloud_compact_backup_codec.dart';
+
+export 'cloud_share_rule_reuse_helper.dart'
+    show CloudShareResolutionResult, CloudShareReuseStatus, CloudShareRuleReuseHelper;
 
 int _asInt(dynamic v, [int fallback = 0]) {
   if (v == null) return fallback;
@@ -244,12 +248,33 @@ class CloudShareDriveService {
     String? password,
     int? expireDays,
   }) async {
-    final contentText = extractRulePayloadJson(rule);
+    final fullRule = await CloudShareRuleReuseHelper.hydrateRuleIfNeeded(rule);
+    if (!CloudShareRuleReuseHelper.hasExecutablePayload(fullRule)) {
+      throw Exception('规则「${fullRule.title}」缺少可执行脚本或子页面内容，已阻止空壳上传');
+    }
+    final contentText = extractRulePayloadJson(fullRule);
     return uploadNativeJsonText(
       contentText,
-      title: rule.title,
+      title: fullRule.title,
       password: password,
       expireDays: expireDays,
+    );
+  }
+
+  /// 分享单条规则时优先复用已有云空间口令（过期自动刷新，残缺旧壳自动补全，仅首次触发上传）
+  Future<CloudShareResolutionResult?> shareOrReuseNativeRule(
+    HikerRule rule, {
+    CloudShareDriveSummary? cachedDrive,
+    required Future<({String? password, int? expireDays})?> Function(String title) promptUploadOptions,
+  }) {
+    return CloudShareRuleReuseHelper.shareOrReuseRule(
+      rule,
+      cachedDrive: cachedDrive,
+      loadDrive: fetchMyDrive,
+      promptUploadOptions: promptUploadOptions,
+      uploadRule: uploadNativeRule,
+      replaceRule: replaceWithRule,
+      resetCode: resetShareCode,
     );
   }
 
@@ -294,10 +319,14 @@ class CloudShareDriveService {
   }
 
   Future<CloudShareFileEntry> replaceWithRule(int id, HikerRule rule) async {
-    final contentText = extractRulePayloadJson(rule);
+    final fullRule = await CloudShareRuleReuseHelper.hydrateRuleIfNeeded(rule);
+    if (!CloudShareRuleReuseHelper.hasExecutablePayload(fullRule)) {
+      throw Exception('规则「${fullRule.title}」缺少可执行脚本或子页面内容，已阻止空壳替换');
+    }
+    final contentText = extractRulePayloadJson(fullRule);
     final resp = await _requireAuth('PUT', '$_base/$id/file', data: {
       'contentText': contentText,
-      'title': rule.title,
+      'title': fullRule.title,
     });
     return CloudShareFileEntry.fromJson(Map<String, dynamic>.from(_unwrapSuccess(resp) as Map));
   }
