@@ -113,6 +113,58 @@ class WebDavRemoteProbeHelper {
         message: '检测到云端 WebDAV 目录【$targetDir】中的备份文件已被删除，本地数据已安全保留。请选择「重新上传本地快照」或「重置同步记录」。',
       );
 
+  /// 按设备 ID、已应用集合与压缩边界筛选待合并增量（避免跨设备时钟偏差超过 5 分钟导致漏同步）
+  static List<({String fileName, int timestamp, String deviceId})> selectPendingDeltaEntries({
+    required List<({String fileName, int timestamp, String deviceId})> entries,
+    required String myDeviceId,
+    required Set<String> appliedDeltaIds,
+    required int compactedUntilTs,
+    int? sinceTimestamp,
+  }) {
+    return entries.where((e) {
+      if (e.deviceId == myDeviceId) return false;
+      if (sinceTimestamp != null) return e.timestamp > sinceTimestamp;
+      if (appliedDeltaIds.contains(e.fileName)) return false;
+      if (compactedUntilTs > 0 && e.timestamp < (compactedUntilTs - 60000)) {
+        return false;
+      }
+      return true;
+    }).toList();
+  }
+
+  /// 全量压缩后清理已合流的过期 delta 文件与超限历史备份（best-effort，不阻塞主同步）
+  static Future<void> pruneSupersededArtifacts(
+    Dio dio,
+    WebDavConfig config,
+    int compactedUntilTs,
+    String Function(String baseUrl, String remoteDir, [String? file]) resolveUrl, {
+    int keepHistoryBackups = 5,
+  }) async {
+    try {
+      final presence = await inspectDirectory(dio, config, config.remoteDir, resolveUrl);
+      final cutoff = compactedUntilTs - 60000;
+      for (final d in presence.deltaEntries) {
+        if (cutoff > 0 && d.timestamp < cutoff) {
+          final url = resolveUrl(config.url, '${config.remoteDir}/deltas', d.fileName);
+          try {
+            await dio.delete(url);
+          } catch (_) {}
+        }
+      }
+      final historyBackups = presence.backupFiles
+          .where((f) => f.fileName.startsWith('deepcloud_backup_'))
+          .toList()
+        ..sort((a, b) => b.lastModified.millisecondsSinceEpoch
+            .compareTo(a.lastModified.millisecondsSinceEpoch));
+      for (final stale in historyBackups.skip(keepHistoryBackups)) {
+        final url = resolveUrl(config.url, config.remoteDir, stale.fileName);
+        try {
+          await dio.delete(url);
+        } catch (_) {}
+      }
+    } catch (_) {}
+  }
+
   /// 递归探测并确保远端目录存在 (先 PROPFIND 探测，不存在时才执行 MKCOL)
   static Future<void> ensureRemoteDir(
     Dio dio,

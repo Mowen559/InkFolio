@@ -7,7 +7,7 @@ class WebDavSyncState {
   static const String pushCursorKey = 'sys_last_push_timestamp';
   static const String pullCursorKey = 'sys_last_pull_timestamp';
   static const String legacyCursorKey = 'sys_last_sync_timestamp';
-  static const int maxAppliedDeltaHistory = 300;
+  static const int maxAppliedDeltaHistory = 600;
 
   final bool hasSyncedBefore;
   final String remoteDir;
@@ -18,6 +18,8 @@ class WebDavSyncState {
   final int lastAutoPushAt;
   final int lastAutoPullAt;
   final int cloudDeletedDetectedAt;
+  final int compactedUntilTs;
+  final String lastSnapshotEtag;
   final List<String> appliedDeltaIds;
 
   const WebDavSyncState({
@@ -30,6 +32,8 @@ class WebDavSyncState {
     this.lastAutoPushAt = 0,
     this.lastAutoPullAt = 0,
     this.cloudDeletedDetectedAt = 0,
+    this.compactedUntilTs = 0,
+    this.lastSnapshotEtag = '',
     this.appliedDeltaIds = const [],
   });
 
@@ -55,6 +59,8 @@ class WebDavSyncState {
         'lastAutoPushAt': lastAutoPushAt,
         'lastAutoPullAt': lastAutoPullAt,
         'cloudDeletedDetectedAt': cloudDeletedDetectedAt,
+        'compactedUntilTs': compactedUntilTs,
+        'lastSnapshotEtag': lastSnapshotEtag,
         'appliedDeltaIds': appliedDeltaIds,
       };
 
@@ -73,6 +79,8 @@ class WebDavSyncState {
       lastAutoPushAt: (map['lastAutoPushAt'] as num?)?.toInt() ?? 0,
       lastAutoPullAt: (map['lastAutoPullAt'] as num?)?.toInt() ?? 0,
       cloudDeletedDetectedAt: (map['cloudDeletedDetectedAt'] as num?)?.toInt() ?? 0,
+      compactedUntilTs: (map['compactedUntilTs'] as num?)?.toInt() ?? 0,
+      lastSnapshotEtag: map['lastSnapshotEtag']?.toString() ?? '',
       appliedDeltaIds: ids,
     );
   }
@@ -87,6 +95,8 @@ class WebDavSyncState {
     int? lastAutoPushAt,
     int? lastAutoPullAt,
     int? cloudDeletedDetectedAt,
+    int? compactedUntilTs,
+    String? lastSnapshotEtag,
     List<String>? appliedDeltaIds,
   }) =>
       WebDavSyncState(
@@ -99,6 +109,8 @@ class WebDavSyncState {
         lastAutoPushAt: lastAutoPushAt ?? this.lastAutoPushAt,
         lastAutoPullAt: lastAutoPullAt ?? this.lastAutoPullAt,
         cloudDeletedDetectedAt: cloudDeletedDetectedAt ?? this.cloudDeletedDetectedAt,
+        compactedUntilTs: compactedUntilTs ?? this.compactedUntilTs,
+        lastSnapshotEtag: lastSnapshotEtag ?? this.lastSnapshotEtag,
         appliedDeltaIds: appliedDeltaIds ?? this.appliedDeltaIds,
       );
 

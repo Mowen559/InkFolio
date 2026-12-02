@@ -25,6 +25,7 @@ class SyncManager extends ChangeNotifier {
   bool _isSyncing = false;
   Timer? _pushDebounceTimer;
   bool _pendingUrgentPush = false;
+  bool _pendingPushAfterSync = false;
   @visibleForTesting
   Duration asyncPushDebounce = const Duration(seconds: 3);
 
@@ -104,6 +105,7 @@ class SyncManager extends ChangeNotifier {
     _pushDebounceTimer?.cancel();
     _pushDebounceTimer = null;
     _pendingUrgentPush = false;
+    _pendingPushAfterSync = false;
     _isSyncing = false;
     _webDavConfig = const WebDavConfig();
     _lastSyncResult = null;
@@ -138,14 +140,25 @@ class SyncManager extends ChangeNotifier {
 
   /// 数据变动后异步防抖增量推送（受 autoPushEnabled、wifiOnly、syncIntervalMinutes 严格守护）
   void scheduleAsyncWebDavPush({bool urgent = false}) {
-    if (_isSyncing || !_webDavConfig.autoPushEnabled || _webDavConfig.url.trim().isEmpty) {
+    if (!_webDavConfig.autoPushEnabled || _webDavConfig.url.trim().isEmpty) {
       return;
     }
     if (urgent) _pendingUrgentPush = true;
+    if (_isSyncing) {
+      _pendingPushAfterSync = true;
+      return;
+    }
     _pushDebounceTimer?.cancel();
     _pushDebounceTimer = Timer(asyncPushDebounce, () {
       unawaited(_executeScheduledPush());
     });
+  }
+
+  void _flushPendingPushAfterSync() {
+    if (!_pendingPushAfterSync) return;
+    final urgent = _pendingUrgentPush;
+    _pendingPushAfterSync = false;
+    scheduleAsyncWebDavPush(urgent: urgent);
   }
 
   Future<void> _executeScheduledPush() async {
@@ -178,17 +191,21 @@ class SyncManager extends ChangeNotifier {
     _isSyncing = true;
     notifyListeners();
 
-    final result = forceFull
-        ? await WebDavSyncService.instance.pushBackup(_webDavConfig)
-        : await WebDavSyncService.instance.pushDelta(_webDavConfig, compactSnapshot: compactSnapshot);
-    _syncState = await WebDavSyncState.load();
-    _lastSyncResult = result;
-    _isSyncing = false;
-    notifyListeners();
-    if (result.success && !result.cloudDeleted && !result.skipped && result.ruleCount > 0) {
-      RuleImportService.changeNotifier.notifyRuleChanged();
+    try {
+      final result = forceFull
+          ? await WebDavSyncService.instance.pushBackup(_webDavConfig)
+          : await WebDavSyncService.instance.pushDelta(_webDavConfig, compactSnapshot: compactSnapshot);
+      _syncState = await WebDavSyncState.load();
+      _lastSyncResult = result;
+      if (result.success && !result.cloudDeleted && !result.skipped && result.ruleCount > 0) {
+        RuleImportService.changeNotifier.notifyRuleChanged();
+      }
+      return result;
+    } finally {
+      _isSyncing = false;
+      notifyListeners();
+      _flushPendingPushAfterSync();
     }
-    return result;
   }
 
   /// 从 WebDAV 拉取 (默认增量合流优先，forceFull=true 执行全量快照+增量重放)
@@ -196,30 +213,34 @@ class SyncManager extends ChangeNotifier {
     _isSyncing = true;
     notifyListeners();
 
-    var result = forceFull
-        ? await WebDavSyncService.instance.pullBackup(_webDavConfig)
-        : await WebDavSyncService.instance.pullDelta(_webDavConfig);
-    final shouldIngestHiker = (includeHikerIngest ?? forceFull) && result.success && !result.cloudDeleted;
-    if (shouldIngestHiker) {
-      final hikerIngest = await WebDavSyncService.instance.ingestOriginalHikerFromWebDav(_webDavConfig);
-      if (hikerIngest != null && hikerIngest.success) {
-        result = SyncResult(
-          success: true,
-          message: '${result.message}；同时单向迁入原海阔备份 (${hikerIngest.ruleCount} 条规则)',
-          ruleCount: result.ruleCount + hikerIngest.ruleCount,
-          historyCount: result.historyCount + hikerIngest.historyCount,
-          favoriteCount: result.favoriteCount + hikerIngest.favoriteCount,
-        );
+    try {
+      var result = forceFull
+          ? await WebDavSyncService.instance.pullBackup(_webDavConfig)
+          : await WebDavSyncService.instance.pullDelta(_webDavConfig);
+      final shouldIngestHiker = (includeHikerIngest ?? forceFull) && result.success && !result.cloudDeleted;
+      if (shouldIngestHiker) {
+        final hikerIngest = await WebDavSyncService.instance.ingestOriginalHikerFromWebDav(_webDavConfig);
+        if (hikerIngest != null && hikerIngest.success) {
+          result = SyncResult(
+            success: true,
+            message: '${result.message}；同时单向迁入原海阔备份 (${hikerIngest.ruleCount} 条规则)',
+            ruleCount: result.ruleCount + hikerIngest.ruleCount,
+            historyCount: result.historyCount + hikerIngest.historyCount,
+            favoriteCount: result.favoriteCount + hikerIngest.favoriteCount,
+          );
+        }
       }
+      _syncState = await WebDavSyncState.load();
+      _lastSyncResult = result;
+      if (result.success && !result.cloudDeleted && !result.skipped && result.ruleCount > 0) {
+        RuleImportService.changeNotifier.notifyRuleChanged();
+      }
+      return result;
+    } finally {
+      _isSyncing = false;
+      notifyListeners();
+      _flushPendingPushAfterSync();
     }
-    _syncState = await WebDavSyncState.load();
-    _lastSyncResult = result;
-    _isSyncing = false;
-    notifyListeners();
-    if (result.success && !result.cloudDeleted && !result.skipped && result.ruleCount > 0) {
-      RuleImportService.changeNotifier.notifyRuleChanged();
-    }
-    return result;
   }
 
   /// 启动局域网接收服务 (专为 TV 或接收端准备)
@@ -244,10 +265,13 @@ class SyncManager extends ChangeNotifier {
     _isSyncing = true;
     notifyListeners();
 
-    final result = await LanSyncService.instance.sendToTarget(targetIpWithPort);
-    _lastSyncResult = result;
-    _isSyncing = false;
-    notifyListeners();
-    return result;
+    try {
+      final result = await LanSyncService.instance.sendToTarget(targetIpWithPort);
+      _lastSyncResult = result;
+      return result;
+    } finally {
+      _isSyncing = false;
+      notifyListeners();
+    }
   }
 }
