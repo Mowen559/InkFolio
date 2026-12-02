@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'package:dio/dio.dart';
+import '../../domain/models/hiker_rule_export_serializer.dart';
 import '../../domain/models/rule.dart';
 import '../auth/cloud_auth_service.dart';
 import 'export/deepcloud_compact_backup_codec.dart';
@@ -216,20 +217,21 @@ class CloudShareDriveService {
     return (code: code, password: (pwd != null && pwd.isNotEmpty) ? pwd : null);
   }
 
-  /// 提取 DeepApp 规则合法 JSON 原文
-  static String extractDeepAppJson(HikerRule rule) {
-    if (!rule.isDeepApp) {
-      throw Exception('仅墨海原生 DeepApp 规则支持使用规则云空间分享');
-    }
-    final raw = (rule.sourceJson ?? '').trim();
-    if (raw.isNotEmpty) {
-      final decoded = jsonDecode(raw);
-      if (decoded is Map) {
-        return jsonEncode(decoded);
+  /// 提取规则合法 JSON 原文（同时支持墨海原生 DeepApp 与标准海阔规则）
+  static String extractRulePayloadJson(HikerRule rule) {
+    if (rule.isDeepApp) {
+      final raw = (rule.sourceJson ?? '').trim();
+      if (raw.isNotEmpty) {
+        final decoded = jsonDecode(raw);
+        if (decoded is Map) return jsonEncode(decoded);
       }
+      throw Exception('该原生规则缺少完整 DeepApp JSON 载荷');
     }
-    throw Exception('该原生规则缺少完整 DeepApp JSON 载荷');
+    return jsonEncode(HikerRuleExportSerializer.sanitize(rule));
   }
+
+  /// 兼容旧名：现同步放开标准海阔规则提取
+  static String extractDeepAppJson(HikerRule rule) => extractRulePayloadJson(rule);
 
   Future<CloudShareDriveSummary> fetchMyDrive() async {
     final resp = await _requireAuth('GET', '$_base/me');
@@ -242,7 +244,7 @@ class CloudShareDriveService {
     String? password,
     int? expireDays,
   }) async {
-    final contentText = extractDeepAppJson(rule);
+    final contentText = extractRulePayloadJson(rule);
     return uploadNativeJsonText(
       contentText,
       title: rule.title,
@@ -292,7 +294,7 @@ class CloudShareDriveService {
   }
 
   Future<CloudShareFileEntry> replaceWithRule(int id, HikerRule rule) async {
-    final contentText = extractDeepAppJson(rule);
+    final contentText = extractRulePayloadJson(rule);
     final resp = await _requireAuth('PUT', '$_base/$id/file', data: {
       'contentText': contentText,
       'title': rule.title,

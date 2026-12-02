@@ -4,6 +4,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import '../../../core/database/app_database.dart';
 import '../../../core/market/cloud_share_drive_service.dart';
+import '../../../domain/models/hiker_rule_export_serializer.dart';
 import '../../../domain/models/rule.dart';
 
 /// 云空间上传/替换/安全设置/密码提取弹窗集合
@@ -218,13 +219,12 @@ class CloudShareDriveDialogs {
     );
   }
 
-  /// 选择本地墨海原生 DeepApp 规则或外部 .json/.dcapp 文件
+  /// 选择本地规则（支持海阔规则与墨海原生 DeepApp）或外部 .json/.dcapp 文件
   static Future<({HikerRule? rule, String? rawJson, String? title})?> pickNativeRuleSource(
     BuildContext context, {
-    String dialogTitle = '选择墨海原生规则（DeepApp）',
+    String dialogTitle = '选择要上传的规则',
   }) async {
-    final all = await AppDatabase.instance.getAllRules();
-    final deepApps = all.where((r) => r.isDeepApp).toList();
+    final rules = await AppDatabase.instance.getAllRules();
     if (!context.mounted) return null;
 
     return showDialog<({HikerRule? rule, String? rawJson, String? title})>(
@@ -254,24 +254,27 @@ class CloudShareDriveDialogs {
               ),
               const SizedBox(height: 12),
               Text(
-                deepApps.isEmpty ? '本地规则库暂未安装墨海原生 DeepApp 规则，可从上方选择本地文件上传。' : '从已安装的墨海原生规则中选择：',
+                rules.isEmpty ? '本地暂未安装规则，可从上方选择本地文件上传。' : '从已安装规则中选择（海阔规则 / 墨海原生）：',
                 style: TextStyle(fontSize: 12.5, color: Theme.of(ctx).hintColor),
               ),
-              if (deepApps.isNotEmpty) ...[
+              if (rules.isNotEmpty) ...[
                 const SizedBox(height: 8),
                 ConstrainedBox(
                   constraints: const BoxConstraints(maxHeight: 240),
                   child: ListView.builder(
                     shrinkWrap: true,
-                    itemCount: deepApps.length,
+                    itemCount: rules.length,
                     itemBuilder: (_, idx) {
-                      final r = deepApps[idx];
+                      final r = rules[idx];
+                      final payload = r.isDeepApp
+                          ? (jsonDecode(r.sourceJson ?? '{}') is Map ? r.sourceJson : null)
+                          : jsonEncode(HikerRuleExportSerializer.sanitize(r));
                       return ListTile(
                         dense: true,
-                        leading: const Icon(Icons.extension_rounded, size: 18),
+                        leading: Icon(r.isDeepApp ? Icons.extension_rounded : Icons.code_rounded, size: 18),
                         title: Text(r.title, maxLines: 1, overflow: TextOverflow.ellipsis),
-                        subtitle: Text('版本 ${r.version} · ${r.id}', maxLines: 1, overflow: TextOverflow.ellipsis),
-                        onTap: () => Navigator.of(ctx).pop((rule: r, rawJson: jsonDecode(r.sourceJson ?? '{}') is Map ? r.sourceJson : null, title: r.title)),
+                        subtitle: Text('${r.isDeepApp ? "墨海原生" : "海阔规则"} · v${r.version}', maxLines: 1, overflow: TextOverflow.ellipsis),
+                        onTap: () => Navigator.of(ctx).pop((rule: r, rawJson: payload, title: r.title)),
                       );
                     },
                   ),

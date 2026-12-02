@@ -271,7 +271,7 @@ class _HikerEmbeddedWebviewState extends State<HikerEmbeddedWebview> {
 
     try {
       final isCard = EmbeddedWebviewScrollSupport.isCompactCardHeight(_dynamicHeight ?? widget.height);
-      await controller.evaluateJavascript(source: HikerX5BridgeScript.cleanScrollbarOnStopScript(isCard));
+      await controller.evaluateJavascript(source: HikerX5BridgeScript.onLoadStopSetupScript(isCard));
       final hasExplicitFixedHeight = widget.height != null && widget.height! > 0;
       if (isCard && !hasExplicitFixedHeight) {
         final dynamic actualHeight = await controller.evaluateJavascript(

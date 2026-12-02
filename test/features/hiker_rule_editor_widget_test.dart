@@ -8,11 +8,15 @@ import 'package:deepcloud_mobile/core/agent/agent_query_handlers.dart';
 import 'package:deepcloud_mobile/core/agent/app_command_bus.dart';
 import 'package:deepcloud_mobile/core/agent/pending_action_queue.dart';
 import 'package:deepcloud_mobile/core/dsl/dsl_lan_preview_handler.dart';
+import 'package:deepcloud_mobile/core/engine/hiker_debug_console.dart';
 import 'package:deepcloud_mobile/core/rules/hiker_rule_draft_runner.dart';
+import 'package:deepcloud_mobile/domain/models/col_type.dart';
 import 'package:deepcloud_mobile/domain/models/rule.dart';
 import 'package:deepcloud_mobile/domain/models/rule_item.dart';
 import 'package:deepcloud_mobile/presentation/pages/rules/editor/deep_app_studio_guide_dialog.dart';
 import 'package:deepcloud_mobile/presentation/pages/rules/editor/rule_code_fullscreen_editor.dart';
+import 'package:deepcloud_mobile/presentation/pages/rules/editor/rule_editor_live_adjust_pane.dart';
+import 'package:deepcloud_mobile/presentation/pages/rules/editor/rule_editor_live_preview_pane.dart';
 import 'package:deepcloud_mobile/presentation/pages/rules/hiker_rule_editor_page.dart';
 import 'package:deepcloud_mobile/presentation/pages/rules_manager_page.dart';
 
@@ -277,6 +281,195 @@ void main() {
       expect(previewRes.data['previewing'], isTrue);
       expect(DslLanPreviewHandler.latestSession.value?.package.id, 'ui.deep.app');
       expect(pushedRoute, '/dsl_preview');
+    });
+
+    testWidgets('renders interactive rule preview, dispatches actions, streams logs, and drills into detail',
+        (tester) async {
+      final seedRule = HikerRule(
+        id: 'live_preview_1',
+        title: '交互试跑规则',
+        author: 'dev',
+        version: '1',
+        url: 'https://example.invalid',
+        colType: 'movie_3',
+        findRule: 'js:\nsetResult([]);',
+      );
+      var saveCalled = false;
+
+      await tester.pumpWidget(MaterialApp(
+        home: HikerRuleEditorPage(
+          initialRule: seedRule,
+          availableGroups: const ['默认'],
+          onSaveRule: (r) async {
+            saveCalled = true;
+            return r;
+          },
+          draftRunner: ({
+            required rule,
+            required entry,
+            targetUrl,
+            keyword = '',
+            pagePath,
+            page = 1,
+          }) async {
+            if (entry == HikerDraftEntry.detail) {
+              return HikerRuleDraftRunResult(
+                success: true,
+                entry: entry,
+                resolvedUrl: targetUrl ?? '',
+                durationMs: 4,
+                items: [
+                  RuleItem(
+                    title: '详情正文: ${targetUrl ?? ''}',
+                    colType: ArticleColType.text1,
+                  ),
+                ],
+              );
+            }
+            return HikerRuleDraftRunResult(
+              success: true,
+              entry: entry,
+              resolvedUrl: rule.url,
+              durationMs: 6,
+              items: [
+                RuleItem(
+                  title: '动作按钮',
+                  colType: ArticleColType.flexButton,
+                  url: 'toast://互动触发成功',
+                ),
+                RuleItem(
+                  title: '剧集卡片',
+                  colType: ArticleColType.movie3,
+                  url: 'https://example.invalid/vod/42',
+                ),
+              ],
+            );
+          },
+        ),
+      ));
+
+      await tester.tap(find.text('试跑与日志'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('rule_debug_run_btn')));
+      await tester.pumpAndSettle();
+
+      // 默认进入真实交互预览而非纯文本卡片
+      expect(find.byType(RuleEditorLivePreviewPane), findsOneWidget);
+      expect(find.text('动作按钮'), findsOneWidget);
+
+      // 在预览中真实点击按钮并验证交互派发
+      await tester.tap(find.text('动作按钮'));
+      await tester.pumpAndSettle();
+      expect(find.text('互动触发成功'), findsOneWidget);
+
+      // 控制台实时追加日志可在「日志」标签查看
+      HikerDebugConsole.instance.record(
+        ruleTitle: '交互试跑规则',
+        message: '实时交互日志A',
+      );
+      await tester.pump();
+      await tester.tap(find.text('日志'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('实时交互日志A'), findsOneWidget);
+
+      // 在「条目」列表点击「以此链接试跑」直接带入详情入口并立即试跑
+      await tester.tap(find.text('条目'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('以此链接试跑').last);
+      await tester.pumpAndSettle();
+      expect(find.text('详情正文: https://example.invalid/vod/42'), findsOneWidget);
+      expect(saveCalled, isFalse);
+    });
+
+    testWidgets('supports wide split live-adjust editing script and JSON with apply-and-rerun without saving DB',
+        (tester) async {
+      tester.view.physicalSize = const Size(1280, 800);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      final seedRule = HikerRule(
+        id: 'live_edit_1',
+        title: '边跑边调规则',
+        author: 'dev',
+        version: '2',
+        url: 'https://example.invalid',
+        colType: 'movie_3',
+        findRule: 'js:\nsetResult([{title: "初始条目"}]);',
+      );
+      var saveCalled = false;
+      final seenFindRules = <String>[];
+      final seenColTypes = <String>[];
+
+      await tester.pumpWidget(MaterialApp(
+        home: HikerRuleEditorPage(
+          initialRule: seedRule,
+          availableGroups: const ['默认'],
+          onSaveRule: (r) async {
+            saveCalled = true;
+            return r;
+          },
+          draftRunner: ({
+            required rule,
+            required entry,
+            targetUrl,
+            keyword = '',
+            pagePath,
+            page = 1,
+          }) async {
+            seenFindRules.add(rule.findRule ?? '');
+            seenColTypes.add(rule.colType);
+            final label = (rule.findRule ?? '').contains('热改结果')
+                ? '热改后条目-${rule.colType}'
+                : '初始条目-${rule.colType}';
+            return HikerRuleDraftRunResult(
+              success: true,
+              entry: entry,
+              resolvedUrl: rule.url,
+              durationMs: 5,
+              items: [RuleItem(title: label)],
+            );
+          },
+        ),
+      ));
+
+      await tester.tap(find.text('试跑与日志'));
+      await tester.pumpAndSettle();
+
+      // 宽屏下自动呈现左右分栏「边跑边调」工作区
+      expect(find.byType(RuleEditorLiveAdjustPane), findsOneWidget);
+      await tester.enterText(
+        find.byKey(const ValueKey('rule_live_adjust_textfield')),
+        'js:\nsetResult([{title: "热改结果"}]);',
+      );
+      await tester.pump();
+      await tester.tap(find.byKey(const ValueKey('rule_live_apply_rerun_btn')));
+      await tester.pumpAndSettle();
+
+      expect(seenFindRules.last, contains('热改结果'));
+      expect(find.text('热改后条目-movie_3'), findsOneWidget);
+      expect(find.text('保存*'), findsOneWidget);
+      expect(saveCalled, isFalse);
+
+      // 切到「规则 JSON」槽位修改 col_type 并立即重跑
+      await tester.tap(find.byKey(const ValueKey('rule_live_slot_dropdown')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('规则 JSON').last);
+      await tester.pumpAndSettle();
+      final liveCtrl = tester
+          .widget<TextField>(find.byKey(const ValueKey('rule_live_adjust_textfield')))
+          .controller!;
+      await tester.enterText(
+        find.byKey(const ValueKey('rule_live_adjust_textfield')),
+        liveCtrl.text.replaceFirst('"movie_3"', '"movie_2"'),
+      );
+      await tester.pump();
+      await tester.tap(find.byKey(const ValueKey('rule_live_apply_rerun_btn')));
+      await tester.pumpAndSettle();
+
+      expect(seenColTypes.last, 'movie_2');
+      expect(find.text('热改后条目-movie_2'), findsOneWidget);
+      expect(saveCalled, isFalse);
     });
   });
 }

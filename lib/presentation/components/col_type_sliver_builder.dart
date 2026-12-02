@@ -5,6 +5,7 @@ import '../../domain/models/col_type.dart';
 import '../../domain/models/rule_item.dart';
 import 'col_type_resolver.dart';
 import 'col_types/action_button_group.dart';
+import 'col_types/media_webview_tile.dart';
 import 'hiker_banner_carousel.dart';
 
 sealed class _FlowRowEntry {
@@ -26,7 +27,8 @@ final class _GridCell {
 final class _GridCellsRow extends _FlowRowEntry {
   final List<_GridCell> cells;
   final int usedSpan;
-  const _GridCellsRow(this.cells, this.usedSpan);
+  final bool isFullBleed;
+  const _GridCellsRow(this.cells, this.usedSpan, {this.isFullBleed = false});
 }
 
 /// 大列表（如 250+ 集选集流）按 60 栅格打包行并将可见行懒构建为 SliverList 的虚拟化构建器
@@ -59,6 +61,7 @@ class ColTypeSliverBuilder {
     Function(String streamUrl)? onPlayMedia,
     void Function(RuleItem item)? onLongPress,
     String? activePlaybackUrl,
+    double rowHorizontalPadding = 0.0,
   }) {
     final rows = _packRows(
       items: items,
@@ -85,14 +88,17 @@ class ColTypeSliverBuilder {
                 activePlaybackUrl: activePlaybackUrl,
               ),
           };
-          return Center(
-            child: SizedBox(
-              width: availableWidth,
-              child: Padding(
-                padding: EdgeInsets.only(bottom: mainAxisSpacing),
-                child: child,
-              ),
-            ),
+          final isFullBleed = row is _GridCellsRow && row.isFullBleed;
+          final rowBody = Padding(
+            padding: EdgeInsets.only(bottom: mainAxisSpacing),
+            child: child,
+          );
+          if (isFullBleed) {
+            return SizedBox(width: double.infinity, child: rowBody);
+          }
+          return Padding(
+            padding: EdgeInsets.symmetric(horizontal: rowHorizontalPadding),
+            child: Center(child: SizedBox(width: availableWidth, child: rowBody)),
           );
         },
         childCount: rows.length,
@@ -183,7 +189,9 @@ class ColTypeSliverBuilder {
 
     void flushGridRow() {
       if (pendingCells.isEmpty) return;
-      rows.add(_GridCellsRow(pendingCells, pendingSpan));
+      final isFullBleed =
+          pendingCells.length == 1 && MediaWebviewTile.isFullBleedWebviewItem(pendingCells.first.item);
+      rows.add(_GridCellsRow(pendingCells, pendingSpan, isFullBleed: isFullBleed));
       pendingCells = <_GridCell>[];
       pendingSpan = 0;
     }
@@ -316,87 +324,165 @@ class ColTypeSliverBuilder {
     Widget? footer,
     Widget? immersiveHero,
   }) {
-    if (immersiveHero == null && items.length > virtualizeThreshold) {
-      return LayoutBuilder(
-        builder: (ctx, constraints) {
-          final contentWidth = math.max(0.0, math.min(constraints.maxWidth - horizontalPadding * 2, maxWidth));
-          return CustomScrollView(
-            key: scrollKey,
-            controller: controller,
-            physics: const AlwaysScrollableScrollPhysics(),
-            slivers: [
+    return Builder(
+      builder: (ctx) {
+        final bottomPadding = verticalPadding + MediaQuery.paddingOf(ctx).bottom + 24.0;
+        final hasFullBleedWebview = items.any(MediaWebviewTile.isFullBleedWebviewItem);
+        if (immersiveHero == null && items.length > virtualizeThreshold) {
+          return LayoutBuilder(
+            builder: (innerCtx, constraints) {
+              final contentWidth = math.max(0.0, math.min(constraints.maxWidth - horizontalPadding * 2, maxWidth));
+              return CustomScrollView(
+                key: scrollKey,
+                controller: controller,
+                physics: const AlwaysScrollableScrollPhysics(),
+                slivers: [
+                  if (header != null)
+                    SliverPadding(
+                      padding: EdgeInsets.fromLTRB(horizontalPadding, verticalPadding, horizontalPadding, 0),
+                      sliver: SliverToBoxAdapter(child: Center(child: SizedBox(width: contentWidth, child: header))),
+                    ),
+                  SliverPadding(
+                    padding: EdgeInsets.fromLTRB(
+                      hasFullBleedWebview ? 0.0 : horizontalPadding,
+                      header == null ? verticalPadding : 0.0,
+                      hasFullBleedWebview ? 0.0 : horizontalPadding,
+                      bottomPadding,
+                    ),
+                    sliver: buildSliverList(
+                      context: innerCtx,
+                      items: items,
+                      availableWidth: contentWidth,
+                      mainAxisSpacing: mainAxisSpacing,
+                      crossAxisSpacing: crossAxisSpacing,
+                      onItemTap: onItemTap,
+                      onPlayMedia: onPlayMedia,
+                      onLongPress: onLongPress,
+                      activePlaybackUrl: activePlaybackUrl,
+                      rowHorizontalPadding: hasFullBleedWebview ? horizontalPadding : 0.0,
+                    ),
+                  ),
+                  if (footer != null) SliverToBoxAdapter(child: footer),
+                ],
+              );
+            },
+          );
+        }
+        return SingleChildScrollView(
+          key: scrollKey,
+          controller: controller,
+          physics: const AlwaysScrollableScrollPhysics(),
+          padding: EdgeInsets.only(top: immersiveHero != null ? 0.0 : verticalPadding, bottom: bottomPadding),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (immersiveHero != null) immersiveHero,
               if (header != null)
-                SliverPadding(
-                  padding: EdgeInsets.fromLTRB(horizontalPadding, verticalPadding, horizontalPadding, 0),
-                  sliver: SliverToBoxAdapter(child: Center(child: SizedBox(width: contentWidth, child: header))),
+                Padding(
+                  padding: EdgeInsets.fromLTRB(horizontalPadding, immersiveHero != null ? 8.0 : 0.0, horizontalPadding, mainAxisSpacing),
+                  child: Center(child: ConstrainedBox(constraints: BoxConstraints(maxWidth: maxWidth), child: header)),
                 ),
-              SliverPadding(
-                padding: EdgeInsets.fromLTRB(
-                  horizontalPadding,
-                  header == null ? verticalPadding : 0,
-                  horizontalPadding,
-                  verticalPadding,
+              ..._buildFlowSegments(
+                context: ctx,
+                items: items,
+                horizontalPadding: horizontalPadding,
+                topGapAfterHero: immersiveHero != null && header == null ? 8.0 : 0.0,
+                maxWidth: maxWidth,
+                mainAxisSpacing: mainAxisSpacing,
+                crossAxisSpacing: crossAxisSpacing,
+                onItemTap: onItemTap,
+                onPlayMedia: onPlayMedia,
+                onLongPress: onLongPress,
+                activePlaybackUrl: activePlaybackUrl,
+              ),
+              if (footer != null)
+                Padding(
+                  padding: EdgeInsets.symmetric(horizontal: horizontalPadding),
+                  child: Center(child: ConstrainedBox(constraints: BoxConstraints(maxWidth: maxWidth), child: footer)),
                 ),
-                sliver: buildSliverList(
-                  context: ctx,
-                  items: items,
-                  availableWidth: contentWidth,
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  static List<Widget> _buildFlowSegments({
+    required BuildContext context,
+    required List<RuleItem> items,
+    required double horizontalPadding,
+    required double topGapAfterHero,
+    required double maxWidth,
+    required double mainAxisSpacing,
+    required double crossAxisSpacing,
+    required void Function(RuleItem item) onItemTap,
+    Function(String streamUrl)? onPlayMedia,
+    void Function(RuleItem item)? onLongPress,
+    String? activePlaybackUrl,
+  }) {
+    final widgets = <Widget>[];
+    final buffer = <RuleItem>[];
+    bool isFirstSegment = true;
+
+    void flushGrid() {
+      if (buffer.isEmpty) return;
+      final segment = List<RuleItem>.from(buffer);
+      buffer.clear();
+      if (!isFirstSegment) widgets.add(SizedBox(height: mainAxisSpacing));
+      widgets.add(
+        Padding(
+          padding: EdgeInsets.only(
+            left: horizontalPadding,
+            right: horizontalPadding,
+            top: isFirstSegment ? topGapAfterHero : 0.0,
+          ),
+          child: Center(
+            child: ConstrainedBox(
+              constraints: BoxConstraints(maxWidth: maxWidth),
+              child: LayoutBuilder(
+                builder: (ctx, c) => StaggeredGrid.count(
+                  crossAxisCount: ColTypeResolver.gridCrossAxisCount,
                   mainAxisSpacing: mainAxisSpacing,
                   crossAxisSpacing: crossAxisSpacing,
-                  onItemTap: onItemTap,
-                  onPlayMedia: onPlayMedia,
-                  onLongPress: onLongPress,
-                  activePlaybackUrl: activePlaybackUrl,
-                ),
-              ),
-              if (footer != null) SliverToBoxAdapter(child: footer),
-            ],
-          );
-        },
-      );
-    }
-    return SingleChildScrollView(
-      key: scrollKey,
-      controller: controller,
-      physics: const AlwaysScrollableScrollPhysics(),
-      padding: immersiveHero != null ? EdgeInsets.zero : EdgeInsets.symmetric(horizontal: horizontalPadding, vertical: verticalPadding),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          if (immersiveHero != null) immersiveHero,
-          Padding(
-            padding: immersiveHero != null ? EdgeInsets.symmetric(horizontal: horizontalPadding, vertical: 8) : EdgeInsets.zero,
-            child: Center(
-              child: ConstrainedBox(
-                constraints: BoxConstraints(maxWidth: maxWidth),
-                child: LayoutBuilder(
-                  builder: (ctx, constraints) => Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      if (header != null) header,
-                      StaggeredGrid.count(
-                        crossAxisCount: ColTypeResolver.gridCrossAxisCount,
-                        mainAxisSpacing: mainAxisSpacing,
-                        crossAxisSpacing: crossAxisSpacing,
-                        children: ColTypeResolver.buildFlowTiles(
-                          context: ctx,
-                          items: items,
-                          availableWidth: constraints.maxWidth,
-                          activePlaybackUrl: activePlaybackUrl,
-                          onItemTap: onItemTap,
-                          onPlayMedia: onPlayMedia,
-                          onLongPress: onLongPress,
-                        ),
-                      ),
-                      if (footer != null) footer,
-                    ],
+                  children: ColTypeResolver.buildFlowTiles(
+                    context: ctx,
+                    items: segment,
+                    availableWidth: c.maxWidth,
+                    activePlaybackUrl: activePlaybackUrl,
+                    onItemTap: onItemTap,
+                    onPlayMedia: onPlayMedia,
+                    onLongPress: onLongPress,
                   ),
                 ),
               ),
             ),
           ),
-        ],
-      ),
-    );
+        ),
+      );
+      isFirstSegment = false;
+    }
+
+    for (final item in items) {
+      if (MediaWebviewTile.isFullBleedWebviewItem(item)) {
+        flushGrid();
+        if (!isFirstSegment) widgets.add(SizedBox(height: mainAxisSpacing));
+        widgets.add(
+          SizedBox(
+            width: double.infinity,
+            child: MediaWebviewTile.buildEmbeddedWebviewItem(
+              context,
+              item,
+              onPlayMedia,
+              onItemTap: onItemTap,
+            ),
+          ),
+        );
+        isFirstSegment = false;
+      } else {
+        buffer.add(item);
+      }
+    }
+    flushGrid();
+    return widgets;
   }
 }

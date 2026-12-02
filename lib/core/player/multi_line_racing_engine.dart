@@ -3,6 +3,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 import '../../domain/models/rule.dart';
 import '../database/app_database.dart';
+import '../dsl/dsl_episode_play_resolver.dart';
 import '../network/http_client.dart';
 import '../router/hiker_action_parser.dart';
 import 'hiker_media_action.dart';
@@ -144,7 +145,7 @@ class MultiLineRacingEngine {
       });
     final racingTargets = scoredIndices.take(maxConcurrentLines).map((i) => entries[i]).toList();
     final hasSeparateAudio = racingTargets.any((e) => e.audioUrl != null && e.audioUrl!.isNotEmpty);
-    if (entries.every((e) => !needsHikerVideoResolution(e.url)) &&
+    if (entries.every((e) => !needsHikerVideoResolution(e.url, pageParams: pageParams)) &&
         (hasSeparateAudio || racingTargets.any((e) => hasSensitiveAuthToken(e.url)))) {
       final winner = racingTargets.first;
       final clean = HikerActionParser.extractUrlAndHeaders(winner.url, initialHeaders: winner.headers);
@@ -283,7 +284,7 @@ class MultiLineRacingEngine {
       candidateIndices.add(arbiter.addCandidate(
         (index: i, entry: entry, url: entry.url.trim(), headers: Map<String, String>.from(entry.headers)),
         score,
-        unresolved: needsHikerVideoResolution(entry.url) || maybeMasterM3u8,
+        unresolved: needsHikerVideoResolution(entry.url, pageParams: pageParams) || maybeMasterM3u8,
       ));
     }
     arbiter.sealCandidates();
@@ -317,6 +318,20 @@ class MultiLineRacingEngine {
           Map<String, String> candidateHeaders = Map<String, String>.from(entry.headers);
 
           for (int depth = 0; depth < 2; depth++) {
+            if (debugResolveOverride == null &&
+                DslEpisodePlayResolver.needsDslResolution(candidateUrl, pageParams: pageParams)) {
+              final dslResolved = await DslEpisodePlayResolver.resolveSingleUrl(
+                candidateUrl, pageParams: pageParams, initialHeaders: candidateHeaders, cancelled: raceCancelled.future,
+              );
+              if (dslResolved == null || completer.isCompleted || cancelToken.isCancelled || raceCancelled.isCompleted) {
+                if (!cancelToken.isCancelled && !raceCancelled.isCompleted) markLineFailed();
+                return;
+              }
+              candidateUrl = dslResolved.url;
+              candidateHeaders.addAll(dslResolved.headers);
+              if (!needsHikerVideoResolution(candidateUrl, pageParams: pageParams)) break;
+              continue;
+            }
             final resolved = debugResolveOverride != null
                 ? await debugResolveOverride!(candidateUrl)
                 : await resolveHikerMediaAction(

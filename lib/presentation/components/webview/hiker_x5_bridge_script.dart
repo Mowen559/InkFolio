@@ -44,6 +44,39 @@ class HikerX5BridgeScript {
     ''';
   }
 
+  /// 页面加载完成后执行：隐藏滚动条并轻唤醒首屏可视区（1.6x 视口内）的 data-original / data-src 懒加载海报
+  static String onLoadStopSetupScript(bool isCard) {
+    return '''
+      ${cleanScrollbarOnStopScript(isCard)}
+      (function() {
+        try {
+          var attrs = ['data-original', 'data-src', 'data-lazy-src', 'data-echo', 'data-url'];
+          var imgs = document.querySelectorAll('img');
+          var vh = (window.innerHeight || 800) * 1.6;
+          var placeholderReg = /(?:blank|loading|lazy|grey|gray|default|placeholder|spacer)\\.(?:gif|png|jpe?g|webp|svg)/i;
+          for (var i = 0; i < imgs.length; i++) {
+            var img = imgs[i];
+            var cur = (img.getAttribute('src') || '').trim();
+            var isPlaceholder = !cur || cur.indexOf('data:image/') === 0 || placeholderReg.test(cur);
+            if (!isPlaceholder) continue;
+            var rect = img.getBoundingClientRect ? img.getBoundingClientRect() : null;
+            if (rect && rect.top > vh) continue;
+            for (var a = 0; a < attrs.length; a++) {
+              var realUrl = (img.getAttribute(attrs[a]) || '').trim();
+              if (realUrl && realUrl.indexOf('data:image/') !== 0) {
+                if (realUrl.indexOf('//') === 0) realUrl = location.protocol + realUrl;
+                img.setAttribute('src', realUrl);
+                break;
+              }
+            }
+          }
+          window.dispatchEvent(new Event('scroll'));
+          window.dispatchEvent(new Event('resize'));
+        } catch(_) {}
+      })();
+    ''';
+  }
+
   static const String scrollHeightProbeScript = '''
     (function() {
       try {

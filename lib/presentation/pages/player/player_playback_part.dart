@@ -276,7 +276,7 @@ extension _PlayerPlaybackPart on _PlayerPageState {
     _mutateState(() {
       _currentEpIndex = index;
       _videoUrlOverride = newUrl;
-      _sourceUrlOverride = newUrl;
+      if (_effectiveSourceUrl == null || !_effectiveSourceUrl!.trimLeft().startsWith('{') || !_effectiveSourceUrl!.contains('deep-dsl-v1')) _sourceUrlOverride = newUrl;
       _showEpisodeDrawer = false;
       _dismissAutoNext = false;
       _playbackError = null;

@@ -285,6 +285,12 @@ extension _PlayerStagePart on _PlayerPageState {
       },
       tryFailoverToBackup: _tryFailoverToBackup,
       trySelfHealLazy: _trySelfHealWithFreshLazyUrl,
+      trySniffAndReopen: (url, headers) async {
+        _currentHeaders = headers;
+        _currentTrack = M3u8Track(label: _currentTrack?.label ?? '嗅探直链', url: url, bandwidth: 0, isDefault: true, headers: headers);
+        _m3u8Tracks = [_currentTrack!];
+        return _configureAndOpenMedia(url, headers, resumePos, request);
+      },
     );
     if (!recovered && _isCurrentEpisode(request)) {
       if (PlayerRecoveryCoordinator.shouldSuppressErrorForActivePlayback(

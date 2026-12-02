@@ -1,10 +1,15 @@
-import 'dart:convert';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
+import '../../../../core/engine/hiker_debug_console.dart';
+import '../../../../core/engine/hiker_isolate_runner.dart';
 import '../../../../core/rules/hiker_rule_draft_runner.dart';
 import '../../../../domain/models/rule.dart';
+import '../../../../domain/models/rule_item.dart';
+import 'rule_editor_debug_result_views.dart';
+import 'rule_editor_draft_state.dart';
+import 'rule_editor_live_adjust_pane.dart';
+import 'rule_editor_live_preview_pane.dart';
 
-/// 无状态规则草稿试跑与控制台实时日志面板
+/// 无状态规则草稿真实交互试跑、边跑边调与实时日志面板
 class RuleEditorDebugTab extends StatefulWidget {
   final HikerRule Function() buildCurrentDraft;
   final Future<HikerRuleDraftRunResult> Function({
@@ -15,11 +20,15 @@ class RuleEditorDebugTab extends StatefulWidget {
     String? pagePath,
     int page,
   }) draftRunner;
+  final RuleEditorDraftState? draftState;
+  final VoidCallback? onDraftMutated;
 
   const RuleEditorDebugTab({
     super.key,
     required this.buildCurrentDraft,
     required this.draftRunner,
+    this.draftState,
+    this.onDraftMutated,
   });
 
   @override
@@ -34,11 +43,24 @@ class _RuleEditorDebugTabState extends State<RuleEditorDebugTab> {
   final TextEditingController _pageCtrl = TextEditingController(text: '1');
 
   bool _running = false;
+  bool _phoneViewport = false;
+  bool? _liveEditOverride;
+  int _resultSubTab = 0; // 0: 交互预览, 1: 条目, 2: JSON, 3: 实时日志
   HikerRuleDraftRunResult? _lastResult;
-  int _resultSubTab = 0; // 0: 条目, 1: JSON, 2: 日志
+  HikerRule? _activeDraftSnapshot;
+  List<RuleItem> _liveItems = const [];
+  final List<String> _liveLogs = [];
+  HikerDebugLogEntry? _lastObservedConsoleEntry;
+
+  @override
+  void initState() {
+    super.initState();
+    HikerDebugConsole.instance.addListener(_onDebugConsoleChanged);
+  }
 
   @override
   void dispose() {
+    HikerDebugConsole.instance.removeListener(_onDebugConsoleChanged);
     _targetUrlCtrl.dispose();
     _keywordCtrl.dispose();
     _pagePathCtrl.dispose();
@@ -46,28 +68,73 @@ class _RuleEditorDebugTabState extends State<RuleEditorDebugTab> {
     super.dispose();
   }
 
+  void _onDebugConsoleChanged() {
+    final res = _lastResult;
+    if (res == null || !mounted) return;
+    final entries = HikerDebugConsole.instance.entries;
+    if (entries.isEmpty) return;
+
+    int startIdx = 0;
+    if (_lastObservedConsoleEntry != null) {
+      final idx = entries.lastIndexWhere(
+        (e) => identical(e, _lastObservedConsoleEntry),
+      );
+      if (idx >= 0) startIdx = idx + 1;
+    }
+    if (startIdx >= entries.length) return;
+
+    final draftTitle = (_activeDraftSnapshot?.title ?? '').trim();
+    final appended = <String>[];
+    for (var i = startIdx; i < entries.length; i++) {
+      final e = entries[i];
+      final matchTitle = draftTitle.isEmpty ||
+          e.ruleTitle == draftTitle ||
+          e.ruleTitle == '草稿试跑' ||
+          e.ruleTitle.isEmpty;
+      if (matchTitle) appended.add(e.formatLine());
+    }
+    _lastObservedConsoleEntry = entries.last;
+    if (appended.isNotEmpty) {
+      setState(() => _liveLogs.addAll(appended));
+    }
+  }
+
   Future<void> _executeRun() async {
     if (_running) return;
+    final draft = widget.buildCurrentDraft();
+    HikerIsolateRunner.invalidateRulePool(draft.title);
     setState(() => _running = true);
+
     try {
-      final draft = widget.buildCurrentDraft();
       final pageNum = int.tryParse(_pageCtrl.text.trim()) ?? 1;
       final res = await widget.draftRunner(
         rule: draft,
         entry: _entry,
-        targetUrl: _targetUrlCtrl.text.trim().isEmpty ? null : _targetUrlCtrl.text.trim(),
+        targetUrl:
+            _targetUrlCtrl.text.trim().isEmpty ? null : _targetUrlCtrl.text.trim(),
         keyword: _keywordCtrl.text,
-        pagePath: _pagePathCtrl.text.trim().isEmpty ? null : _pagePathCtrl.text.trim(),
+        pagePath:
+            _pagePathCtrl.text.trim().isEmpty ? null : _pagePathCtrl.text.trim(),
         page: pageNum > 0 ? pageNum : 1,
       );
       if (!mounted) return;
+      final entries = HikerDebugConsole.instance.entries;
+      _lastObservedConsoleEntry = entries.isNotEmpty ? entries.last : null;
       setState(() {
+        _activeDraftSnapshot = draft;
         _lastResult = res;
+        _liveItems = List<RuleItem>.from(res.items);
+        _liveLogs
+          ..clear()
+          ..addAll(res.logs);
         _running = false;
       });
     } catch (e) {
       if (!mounted) return;
+      final entries = HikerDebugConsole.instance.entries;
+      _lastObservedConsoleEntry = entries.isNotEmpty ? entries.last : null;
       setState(() {
+        _activeDraftSnapshot = draft;
         _lastResult = HikerRuleDraftRunResult(
           success: false,
           entry: _entry,
@@ -75,151 +142,138 @@ class _RuleEditorDebugTabState extends State<RuleEditorDebugTab> {
           durationMs: 0,
           errorMessage: e.toString(),
         );
+        _liveItems = const [];
+        _liveLogs.clear();
         _running = false;
       });
     }
   }
 
+  void _stepPage(int delta) {
+    final current = int.tryParse(_pageCtrl.text.trim()) ?? 1;
+    final next = (current + delta).clamp(1, 9999);
+    if (next == current) return;
+    setState(() => _pageCtrl.text = next.toString());
+    if (_lastResult != null && !_running) {
+      _executeRun();
+    }
+  }
+
+  void _testItemTarget(RuleItem item) {
+    final raw = (item.url ?? '').trim();
+    if (raw.isEmpty || raw == 'hiker://empty') return;
+    setState(() {
+      if (raw.startsWith('hiker://page/')) {
+        _entry = HikerDraftEntry.page;
+        _pagePathCtrl.text = raw
+            .replaceFirst(RegExp(r'^hiker:\/\/page\/'), '')
+            .split('?')
+            .first
+            .split('#')
+            .first
+            .trim();
+        _targetUrlCtrl.text = raw;
+      } else {
+        _entry = HikerDraftEntry.detail;
+        _targetUrlCtrl.text = raw;
+      }
+      _pageCtrl.text = '1';
+      _resultSubTab = 0;
+    });
+    _executeRun();
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final canEditLive = widget.draftState != null;
+        final isWide = constraints.maxWidth >= 880;
+        final liveEditOpen =
+            canEditLive && (_liveEditOverride ?? isWide);
+
+        return Column(
+          children: [
+            RuleEditorDebugResultViews.buildControlHeader(
+              entry: _entry,
+              running: _running,
+              canEditLive: canEditLive,
+              liveEditOpen: liveEditOpen,
+              showViewportToggle: _lastResult != null && _resultSubTab == 0,
+              phoneViewport: _phoneViewport,
+              pages: widget.draftState?.pages ?? const [],
+              keywordCtrl: _keywordCtrl,
+              pagePathCtrl: _pagePathCtrl,
+              targetUrlCtrl: _targetUrlCtrl,
+              pageCtrl: _pageCtrl,
+              onSelectEntry: (e) => setState(() => _entry = e),
+              onRun: _executeRun,
+              onToggleLiveEdit: (v) => setState(() => _liveEditOverride = v),
+              onTogglePhoneViewport: (v) => setState(() => _phoneViewport = v),
+              onSelectPagePath: (p) => setState(() => _pagePathCtrl.text = p),
+              onStepPage: _stepPage,
+            ),
+            if (_lastResult != null)
+              RuleEditorDebugResultViews.buildStatusBar(
+                theme,
+                result: _lastResult!,
+                itemCount: _liveItems.length,
+                logCount: _liveLogs.length,
+                selectedTab: _resultSubTab,
+                onTabChanged: (t) => setState(() => _resultSubTab = t),
+              ),
+            if (_lastResult?.errorMessage != null)
+              RuleEditorDebugResultViews.buildErrorBanner(_lastResult!.errorMessage!),
+            const SizedBox(height: 4),
+            Expanded(
+              child: _buildWorkspaceBody(
+                theme,
+                isWide: isWide,
+                liveEditOpen: liveEditOpen,
+              ),
+            ),
+          ],
+        );
+      },
+    );
+  }
+
+  Widget _buildWorkspaceBody(
+    ThemeData theme, {
+    required bool isWide,
+    required bool liveEditOpen,
+  }) {
+    final resultView = _buildResultBody(theme);
+    if (!liveEditOpen || widget.draftState == null) {
+      return resultView;
+    }
+
+    final adjustPane = RuleEditorLiveAdjustPane(
+      draftState: widget.draftState!,
+      currentEntry: _entry,
+      activePagePath: _pagePathCtrl.text.trim(),
+      running: _running,
+      onDraftMutated: widget.onDraftMutated ?? () {},
+      onApplyAndRerun: _executeRun,
+    );
+
+    if (isWide) {
+      return Row(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Expanded(flex: 44, child: adjustPane),
+          const VerticalDivider(width: 1),
+          Expanded(flex: 56, child: resultView),
+        ],
+      );
+    }
+
     return Column(
       children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(12, 10, 12, 6),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Wrap(
-                spacing: 8,
-                runSpacing: 6,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                children: [
-                  for (final e in HikerDraftEntry.values)
-                    ChoiceChip(
-                      label: Text(_entryLabel(e)),
-                      selected: _entry == e,
-                      onSelected: (_) => setState(() => _entry = e),
-                    ),
-                  const SizedBox(width: 4),
-                  FilledButton.icon(
-                    key: const ValueKey('rule_debug_run_btn'),
-                    onPressed: _running ? null : _executeRun,
-                    icon: _running
-                        ? const SizedBox(
-                            width: 14,
-                            height: 14,
-                            child: CircularProgressIndicator(strokeWidth: 2),
-                          )
-                        : const Icon(Icons.play_arrow_rounded, size: 18),
-                    label: Text(_running ? '试跑中...' : '试跑预览'),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 8),
-              Row(
-                children: [
-                  if (_entry == HikerDraftEntry.search)
-                    Expanded(
-                      flex: 2,
-                      child: TextField(
-                        controller: _keywordCtrl,
-                        decoration: InputDecoration(
-                          labelText: '搜索词 (keyword)',
-                          isDense: true,
-                          border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
-                        ),
-                      ),
-                    )
-                  else if (_entry == HikerDraftEntry.page)
-                    Expanded(
-                      flex: 2,
-                      child: TextField(
-                        controller: _pagePathCtrl,
-                        decoration: InputDecoration(
-                          labelText: '子页面标识 (pagePath)',
-                          isDense: true,
-                          border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
-                        ),
-                      ),
-                    )
-                  else
-                    Expanded(
-                      flex: 3,
-                      child: TextField(
-                        controller: _targetUrlCtrl,
-                        decoration: InputDecoration(
-                          labelText: '覆盖测试链接 (可选 MY_URL)',
-                          isDense: true,
-                          border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
-                        ),
-                      ),
-                    ),
-                  const SizedBox(width: 8),
-                  SizedBox(
-                    width: 84,
-                    child: TextField(
-                      controller: _pageCtrl,
-                      keyboardType: TextInputType.number,
-                      decoration: InputDecoration(
-                        labelText: '页码',
-                        isDense: true,
-                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ],
-          ),
-        ),
-        if (_lastResult != null) ...[
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 12),
-            child: Row(
-              children: [
-                Icon(
-                  _lastResult!.success ? Icons.check_circle_outline : Icons.error_outline,
-                  size: 16,
-                  color: _lastResult!.success ? Colors.green : Colors.redAccent,
-                ),
-                const SizedBox(width: 6),
-                Expanded(
-                  child: Text(
-                    '耗时 ${_lastResult!.durationMs}ms · 共 ${_lastResult!.items.length} 项 · ${_lastResult!.logs.length} 条日志',
-                    style: const TextStyle(fontSize: 12),
-                  ),
-                ),
-                SegmentedButton<int>(
-                  showSelectedIcon: false,
-                  segments: const [
-                    ButtonSegment(value: 0, label: Text('条目')),
-                    ButtonSegment(value: 1, label: Text('JSON')),
-                    ButtonSegment(value: 2, label: Text('日志')),
-                  ],
-                  selected: {_resultSubTab},
-                  onSelectionChanged: (s) => setState(() => _resultSubTab = s.first),
-                ),
-              ],
-            ),
-          ),
-          if (_lastResult!.errorMessage != null)
-            Container(
-              width: double.infinity,
-              margin: const EdgeInsets.fromLTRB(12, 6, 12, 0),
-              padding: const EdgeInsets.all(10),
-              decoration: BoxDecoration(
-                color: Colors.red.withAlpha(24),
-                borderRadius: BorderRadius.circular(10),
-              ),
-              child: SelectableText(
-                _lastResult!.errorMessage!,
-                style: const TextStyle(color: Colors.redAccent, fontSize: 12, fontFamily: 'monospace'),
-              ),
-            ),
-        ],
-        const SizedBox(height: 6),
-        Expanded(child: _buildResultBody(theme)),
+        Expanded(flex: 42, child: adjustPane),
+        const Divider(height: 1),
+        Expanded(flex: 58, child: resultView),
       ],
     );
   }
@@ -228,96 +282,48 @@ class _RuleEditorDebugTabState extends State<RuleEditorDebugTab> {
     final res = _lastResult;
     if (res == null) {
       return Center(
-        child: Text(
-          '点击「试跑预览」直接在隔离沙箱中测试当前未保存草稿\n不会覆盖本地规则库中的已有规则',
-          textAlign: TextAlign.center,
-          style: TextStyle(fontSize: 13, color: theme.hintColor),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 24),
+          child: Text(
+            '点击「试跑预览」直接在隔离沙箱中按真实规则渲染并交互试跑当前草稿\n支持边跑边改、实时重跑，绝不覆盖本地规则库',
+            textAlign: TextAlign.center,
+            style: TextStyle(fontSize: 13, color: theme.hintColor),
+          ),
         ),
       );
     }
 
-    if (_resultSubTab == 1) {
-      final rawJson = const JsonEncoder.withIndent('  ')
-          .convert(res.items.map((e) => e.toJson()).toList());
-      return Stack(
-        children: [
-          SingleChildScrollView(
-            padding: const EdgeInsets.all(12),
-            child: SelectableText(
-              rawJson,
-              style: const TextStyle(fontFamily: 'monospace', fontSize: 12),
-            ),
-          ),
-          Positioned(
-            right: 12,
-            top: 8,
-            child: IconButton.filledTonal(
-              icon: const Icon(Icons.copy, size: 16),
-              onPressed: () {
-                Clipboard.setData(ClipboardData(text: rawJson));
-                ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(content: Text('已复制试跑输出 JSON')),
-                );
-              },
-            ),
-          ),
-        ],
+    if (_resultSubTab == 0) {
+      final activeDraft = _activeDraftSnapshot ?? widget.buildCurrentDraft();
+      return RuleEditorLivePreviewPane(
+        draftRule: activeDraft,
+        result: res,
+        items: _liveItems,
+        entry: _entry,
+        pagePath: _pagePathCtrl.text.trim(),
+        phoneViewport: _phoneViewport,
+        onRefresh: _executeRun,
+        onItemsChanged: (next) => setState(() => _liveItems = next),
+        onTestItemTarget: _testItemTarget,
       );
     }
 
     if (_resultSubTab == 2) {
-      if (res.logs.isEmpty) {
-        return Center(child: Text('本轮试跑暂无控制台日志输出', style: TextStyle(color: theme.hintColor)));
-      }
-      return ListView.builder(
-        padding: const EdgeInsets.all(12),
-        itemCount: res.logs.length,
-        itemBuilder: (_, idx) => Padding(
-          padding: const EdgeInsets.symmetric(vertical: 2),
-          child: SelectableText(
-            res.logs[idx],
-            style: const TextStyle(fontFamily: 'monospace', fontSize: 12),
-          ),
-        ),
+      return RuleEditorDebugResultViews.buildJsonView(context, _liveItems);
+    }
+
+    if (_resultSubTab == 3) {
+      return RuleEditorDebugResultViews.buildLogsView(
+        theme,
+        logs: _liveLogs,
+        onClearLogs: () => setState(() => _liveLogs.clear()),
       );
     }
 
-    if (res.items.isEmpty) {
-      return Center(child: Text('返回条目为空 ([])', style: TextStyle(color: theme.hintColor)));
-    }
-    return ListView.separated(
-      padding: const EdgeInsets.all(12),
-      itemCount: res.items.length,
-      separatorBuilder: (_, __) => const SizedBox(height: 6),
-      itemBuilder: (_, idx) {
-        final it = res.items[idx];
-        return Card(
-          margin: EdgeInsets.zero,
-          child: ListTile(
-            dense: true,
-            title: Text(it.title.isEmpty ? '(无标题)' : it.title),
-            subtitle: Text(
-              'col_type=${it.colType.code}${it.url != null ? '  ·  ${it.url}' : ''}',
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-              style: const TextStyle(fontSize: 11.5),
-            ),
-          ),
-        );
-      },
+    return RuleEditorDebugResultViews.buildRawItemsView(
+      theme,
+      items: _liveItems,
+      onTestItemTarget: _testItemTarget,
     );
-  }
-
-  static String _entryLabel(HikerDraftEntry e) {
-    switch (e) {
-      case HikerDraftEntry.home:
-        return '首页 home';
-      case HikerDraftEntry.search:
-        return '搜索 search';
-      case HikerDraftEntry.detail:
-        return '详情 detail';
-      case HikerDraftEntry.page:
-        return '子页 page';
-    }
   }
 }

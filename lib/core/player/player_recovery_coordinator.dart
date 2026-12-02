@@ -1,3 +1,4 @@
+import '../browser/hiker_browser_service.dart';
 import '../network/http_client.dart';
 import '../network/hybrid_cookie_bridge.dart';
 import '../router/hiker_action_parser.dart';
@@ -8,6 +9,7 @@ import 'm3u8_quality_service.dart';
 enum RecoveryStep {
   ignore,
   softwareDecodeFallback,
+  headlessSniffFallback,
   localProxyFallback,
   failoverTrackOrBackup,
   refreshLazyUrl,
@@ -20,6 +22,7 @@ class EpisodeRecoveryTracker {
   static const Duration lazyRefreshCooldown = Duration(seconds: 5);
 
   bool hasTriedSwDecode = false;
+  bool hasTriedSniffFallback = false;
   bool hasTriedProxyFallback = false;
   int lazyRefreshAttempts = 0;
   DateTime? _lastLazyRefreshAt;
@@ -38,6 +41,7 @@ class EpisodeRecoveryTracker {
 
   void reset() {
     hasTriedSwDecode = false;
+    hasTriedSniffFallback = false;
     hasTriedProxyFallback = false;
     lazyRefreshAttempts = 0;
     _lastLazyRefreshAt = null;
@@ -135,6 +139,17 @@ class PlayerRecoveryCoordinator {
     return clean.startsWith('http://') || clean.startsWith('https://');
   }
 
+  static final RegExp _formatErrorReg = RegExp(
+    r'(?:failed to recognize file format|invalid data found)',
+    caseSensitive: false,
+  );
+
+  static bool isSniffableFormatError(String errorText, String? upstreamUrl) {
+    if (upstreamUrl == null || !_formatErrorReg.hasMatch(errorText)) return false;
+    final clean = HikerActionParser.extractUrlAndHeaders(upstreamUrl).url.trim();
+    return HikerBrowserService.needsHeadlessSniffing(clean);
+  }
+
   /// 按优先级裁定当前报错应当进入哪一级自愈阶梯
   static RecoveryStep decideRecoveryStep({
     required String errorText,
@@ -142,6 +157,7 @@ class PlayerRecoveryCoordinator {
     required EpisodeRecoveryTracker tracker,
     required bool hasRemainingTracksOrBackups,
     required bool hasLazyAction,
+    String? upstreamUrl,
     DateTime? now,
   }) {
     if (isIgnorableStreamError(errorText)) {
@@ -149,6 +165,9 @@ class PlayerRecoveryCoordinator {
     }
     if (!tracker.hasTriedSwDecode && isHardwareDecodeError(errorText)) {
       return RecoveryStep.softwareDecodeFallback;
+    }
+    if (!tracker.hasTriedSniffFallback && isSniffableFormatError(errorText, upstreamUrl ?? activeUrl)) {
+      return RecoveryStep.headlessSniffFallback;
     }
     final canProxy = !tracker.hasTriedProxyFallback &&
         isHttpUrl(activeUrl) &&

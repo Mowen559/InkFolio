@@ -27,6 +27,28 @@ class HikerRichText extends StatelessWidget {
     this.onLinkTap,
   });
 
+  static const List<String> cjkSymbolFontFallback = [
+    'Microsoft YaHei',
+    'PingFang SC',
+    'Segoe UI Symbol',
+    'Segoe UI Emoji',
+    'Noto Sans CJK SC',
+  ];
+
+  static TextStyle withSymbolFallback(TextStyle base) {
+    final existing = base.fontFamilyFallback;
+    if (existing == null || existing.isEmpty) {
+      return base.copyWith(fontFamilyFallback: cjkSymbolFontFallback);
+    }
+    return base.copyWith(
+      fontFamilyFallback: [
+        ...existing,
+        for (final f in cjkSymbolFontFallback)
+          if (!existing.contains(f)) f,
+      ],
+    );
+  }
+
   static final RegExp _emptyQuotesReg = RegExp(r'''(?:[\u2018\u2019'`][\s\u00A0\u3000]*[\u2018\u2019'`]|[\u201C\u201D"][\s\u00A0\u3000]*[\u201C\u201D"]|[“”‘’"']{2,})''');
   static final RegExp _leadingEdgeQuotesReg = RegExp(r'''^[“”‘’"'\s\u3000\uFEFF\u200B\\]+''');
   static final RegExp _trailingEdgeQuotesReg = RegExp(r'''[“”‘’"'\s\u3000\uFEFF\u200B\\]+$''');
@@ -204,11 +226,13 @@ class HikerRichText extends StatelessWidget {
           ),
           child: Text(
             textSeg,
-            style: TextStyle(
-              color: activeColor ?? Colors.white,
-              fontSize: (s.fontSize ?? 14) * 0.82,
-              fontWeight: FontWeight.w600,
-              height: 1.15,
+            style: withSymbolFallback(
+              TextStyle(
+                color: activeColor ?? Colors.white,
+                fontSize: (s.fontSize ?? 14) * 0.82,
+                fontWeight: FontWeight.w600,
+                height: 1.15,
+              ),
             ),
           ),
         );
@@ -405,7 +429,7 @@ class HikerRichText extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final defaultStyle = DefaultTextStyle.of(context).style;
-    final effectiveStyle = style != null ? defaultStyle.merge(style) : defaultStyle;
+    final effectiveStyle = withSymbolFallback(style != null ? defaultStyle.merge(style) : defaultStyle);
 
     final clean = stripQuotes(text);
     if (!clean.contains('<') || !clean.contains('>')) {

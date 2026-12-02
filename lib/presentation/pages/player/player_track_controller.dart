@@ -1,7 +1,9 @@
 import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/material.dart';
+import '../../../core/browser/hiker_browser_service.dart';
 import '../../../core/database/app_database.dart';
+import '../../../core/dsl/dsl_episode_play_resolver.dart';
 import '../../../core/engine/isolate/isolate_assets_and_storage.dart';
 import '../../../core/engine/isolate/isolate_warm_pool.dart';
 import '../../../core/network/http_client.dart';
@@ -45,45 +47,25 @@ class PlayerTrackController {
   }) async {
     if (hasRetriedLazyResolve || ruleTitle == null) return false;
 
-    String? originalTarget;
-    if (episodes != null && currentEpIndex >= 0 && currentEpIndex < episodes.length) {
-      originalTarget = episodes[currentEpIndex]['url'];
-    } else {
-      originalTarget = defaultVideoUrl;
-    }
-
+    final originalTarget = (episodes != null && currentEpIndex >= 0 && currentEpIndex < episodes.length) ? episodes[currentEpIndex]['url'] : defaultVideoUrl;
     final evalTarget = resolveEpisodeRawActionTarget(
-      episodes: episodes,
-      currentEpIndex: currentEpIndex,
-      defaultVideoUrl: originalTarget ?? defaultVideoUrl,
-      currentTrack: currentTrack,
+      episodes: episodes, currentEpIndex: currentEpIndex, defaultVideoUrl: originalTarget ?? defaultVideoUrl, currentTrack: currentTrack,
     );
     if (evalTarget == null) return false;
-
-    final scriptAction = HikerActionParser.parseScriptAction(evalTarget);
-    if (scriptAction == null) return false;
-
+    final effParams = DslEpisodePlayResolver.withEpisodeParams(pageParams, episodes, currentEpIndex);
+    final isDsl = HikerActionParser.parseScriptAction(evalTarget) == null && DslEpisodePlayResolver.needsDslResolution(evalTarget, pageParams: effParams);
+    if (HikerActionParser.parseScriptAction(evalTarget) == null && !isDsl) return false;
     debugPrint('[PlayerTrackController] 触发短效凭据自动自愈刷新: $ruleTitle');
-
     try {
       final request = episodeRequest;
       if (request == null) return false;
       clearHikerMediaActionCache();
       await IsolateAssetsAndStorage.waitForPendingWrites(timeout: const Duration(milliseconds: 400));
-      await AppDatabase.instance.clearRulePlayCachesForUrl(
-        ruleTitle,
-        [if (failedPlayUrl != null) failedPlayUrl, if (currentTrack != null) currentTrack.url],
-      );
+      await AppDatabase.instance.clearRulePlayCachesForUrl(ruleTitle, [if (failedPlayUrl != null) failedPlayUrl, if (currentTrack != null) currentTrack.url]);
       HikerIsolateWarmPool.instance.invalidateRule(ruleTitle);
-      final resolved = await resolveHikerMediaAction(
-        evalTarget,
-        ruleTitle: ruleTitle,
-        detailUrl: detailUrl,
-        position: currentEpIndex,
-        pageParams: pageParams,
-        cancelled: request.future,
-        bypassCache: true,
-      );
+      final resolved = isDsl
+          ? (await DslEpisodePlayResolver.resolveSingleUrl(evalTarget, pageParams: effParams, cancelled: request.future, bypassCache: true))?.url
+          : await resolveHikerMediaAction(evalTarget, ruleTitle: ruleTitle, detailUrl: detailUrl, position: currentEpIndex, pageParams: pageParams, cancelled: request.future, bypassCache: true);
       if (resolved != null && isCurrentEpisode(request)) {
         final currentPos = position > Duration.zero ? position : pendingResumePosition;
         await initPlayer(resolved, inheritPosition: currentPos);
@@ -162,9 +144,10 @@ class PlayerTrackController {
     required Set<String> failedTrackUrls,
     Duration overallTimeout = const Duration(seconds: 12),
     Future<List<M3u8Track>> Function(M3u8Track track, Completer<void> request, Future<void> cancelled)? resolveTrackWithCancel,
+    Map<String, dynamic>? pageParams,
   }) async {
     if (initialTracks.isEmpty || request.isCompleted) return null;
-    if (initialTracks.length > 1 && initialTracks.every((t) => !needsHikerVideoResolution(t.url))) {
+    if (initialTracks.length > 1 && initialTracks.every((t) => !needsHikerVideoResolution(t.url, pageParams: pageParams))) {
       final first = await VideoFastLoaderService.instance.raceFastestTrack(initialTracks);
       if (!isCurrentEpisode(request)) return null;
       final ordered = [first, ...initialTracks.where((t) => !identical(t, first))];
@@ -447,6 +430,7 @@ class PlayerTrackController {
     required void Function(M3u8Track failed) markTrackFailed,
     required Future<bool> Function() tryFailoverToBackup,
     required Future<bool> Function() trySelfHealLazy,
+    Future<bool> Function(String mediaUrl, Map<String, String> headers)? trySniffAndReopen,
   }) async {
     await Future.delayed(const Duration(milliseconds: 220));
     if (!isCurrentEpisode(request)) return true;
@@ -456,8 +440,12 @@ class PlayerTrackController {
     );
     final hasLazyAction = rawTarget != null && HikerActionParser.parseScriptAction(rawTarget) != null;
     final activeUrl = resolvedPlayUrl ?? currentTrack?.url;
+    final upstreamUrl = currentTrack?.url ??
+        (PlayerRecoveryCoordinator.isLoopbackProxyUrl(activeUrl)
+            ? Uri.tryParse(activeUrl ?? '')?.queryParameters['url']
+            : activeUrl);
     final step = PlayerRecoveryCoordinator.decideRecoveryStep(
-      errorText: errorText, activeUrl: activeUrl, tracker: tracker,
+      errorText: errorText, activeUrl: activeUrl, upstreamUrl: upstreamUrl, tracker: tracker,
       hasRemainingTracksOrBackups: hasRemainingBackupOptions(
         currentTrack: currentTrack, m3u8Tracks: m3u8Tracks, failedTrackUrls: failedTrackUrls,
         episodes: episodes, currentEpIndex: currentEpIndex, currentBackupIndex: currentBackupIndex, resolvedPlayUrl: resolvedPlayUrl,
@@ -471,6 +459,14 @@ class PlayerTrackController {
       await disableHwDecode();
       if (!isCurrentEpisode(request)) return true;
       if (await reopenMedia(activeUrl, forceProxy: false)) return true;
+    } else if (step == RecoveryStep.headlessSniffFallback && upstreamUrl != null && trySniffAndReopen != null) {
+      tracker.hasTriedSniffFallback = true;
+      final parsed = HikerActionParser.extractUrlAndHeaders(upstreamUrl, initialHeaders: currentTrack?.headers ?? const {});
+      final sniffed = await HikerBrowserService.instance.sniffMediaUrl(
+        targetUrl: parsed.url, headers: parsed.headers, cancelled: request.future,
+      );
+      if (!isCurrentEpisode(request)) return true;
+      if (sniffed != null && await trySniffAndReopen(sniffed.url, sniffed.headers)) return true;
     } else if (step == RecoveryStep.localProxyFallback) {
       final upstream = currentTrack?.url ?? activeUrl;
       if (upstream != null) {

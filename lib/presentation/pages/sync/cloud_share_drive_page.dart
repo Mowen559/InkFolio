@@ -314,7 +314,7 @@ class _CloudShareDrivePageState extends State<CloudShareDrivePage> {
                           borderRadius: BorderRadius.circular(10),
                           child: FilledButton.icon(
                             icon: const Icon(Icons.upload_file_rounded, size: 18),
-                            label: const Text('上传墨海原生规则'),
+                            label: const Text('上传规则'),
                             onPressed: (_busy || !(drive?.quotaEnabled ?? false)) ? null : _handleUploadNativeRule,
                           ),
                         ),
@@ -349,7 +349,7 @@ class _CloudShareDrivePageState extends State<CloudShareDrivePage> {
                     children: [
                       Icon(Icons.folder_open_rounded, size: 40, color: theme.hintColor),
                       const SizedBox(height: 8),
-                      Text('云空间暂无文件，上传墨海原生规则或紧凑备份后将自动生成 dccloud:// 分享口令',
+                      Text('云空间暂无文件，上传规则或备份后将自动生成 dccloud:// 分享口令',
                           textAlign: TextAlign.center, style: TextStyle(fontSize: 13, color: theme.hintColor)),
                     ],
                   ),
@@ -377,7 +377,7 @@ class _CloudShareDrivePageState extends State<CloudShareDrivePage> {
               children: [
                 Chip(
                   visualDensity: VisualDensity.compact,
-                  label: Text(isBackup ? '全量备份' : '原生规则', style: const TextStyle(fontSize: 11)),
+                  label: Text(isBackup ? '全量备份' : '单条规则', style: const TextStyle(fontSize: 11)),
                 ),
                 const SizedBox(width: 8),
                 Expanded(

@@ -37,18 +37,33 @@ class ScrollButtonBar extends StatefulWidget {
 
   const ScrollButtonBar({super.key, required this.group, required this.onItemTap});
 
+  @visibleForTesting
+  static void clearExpandedMemoryForTest() => _ScrollButtonBarState._expandedMemory.clear();
+
   @override
   State<ScrollButtonBar> createState() => _ScrollButtonBarState();
 }
 
 class _ScrollButtonBarState extends State<ScrollButtonBar> {
+  static final Map<String, bool> _expandedMemory = {};
   late final ScrollController _controller;
-  bool _expanded = false;
+  late bool _expanded;
+
+  String get _groupKey =>
+      widget.group.take(6).map((e) => HikerRichText.getPlainText(e.title).trim()).join('|');
 
   @override
   void initState() {
     super.initState();
     _controller = ScrollController();
+    _expanded = _expandedMemory[_groupKey] ?? false;
+  }
+
+  @override
+  void didUpdateWidget(covariant ScrollButtonBar oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final nextExpanded = _expandedMemory[_groupKey] ?? false;
+    if (nextExpanded != _expanded) _expanded = nextExpanded;
   }
 
   @override
@@ -91,8 +106,8 @@ class _ScrollButtonBarState extends State<ScrollButtonBar> {
       borderRadius: BorderRadius.circular(20),
       scaleMultiplier: s.isTagOnly ? 1.0 : 1.04,
       child: Container(
-        constraints: BoxConstraints(minHeight: 36, maxWidth: maxWidth),
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+        constraints: BoxConstraints(minHeight: 34, maxWidth: maxWidth),
+        padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 6),
         decoration: BoxDecoration(
           color: s.bgColor,
           borderRadius: BorderRadius.circular(20),
@@ -118,13 +133,7 @@ class _ScrollButtonBarState extends State<ScrollButtonBar> {
                   fontSize: 12.5,
                   fontWeight: (s.isSelected || s.isTagOnly) ? FontWeight.bold : FontWeight.w500,
                   color: s.textColor,
-                  fontFamilyFallback: const [
-                    'Microsoft YaHei',
-                    'PingFang SC',
-                    'Segoe UI Symbol',
-                    'Segoe UI Emoji',
-                    'Noto Sans CJK SC',
-                  ],
+                  fontFamilyFallback: HikerRichText.cjkSymbolFontFallback,
                 ),
               ),
             ),
@@ -141,11 +150,14 @@ class _ScrollButtonBarState extends State<ScrollButtonBar> {
       color: Colors.transparent,
       child: InkWell(
         key: const ValueKey('scroll-button-expand-toggle'),
-        onTap: () => setState(() => _expanded = !_expanded),
+        onTap: () => setState(() {
+          _expanded = !_expanded;
+          _expandedMemory[_groupKey] = _expanded;
+        }),
         borderRadius: BorderRadius.circular(18),
         child: Container(
-          constraints: const BoxConstraints(minHeight: 36),
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+          constraints: const BoxConstraints(minHeight: 34),
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
           decoration: BoxDecoration(
             color: theme.colorScheme.primary.withOpacity(isDark ? 0.18 : 0.10),
             borderRadius: BorderRadius.circular(18),
@@ -210,48 +222,65 @@ class _ScrollButtonBarState extends State<ScrollButtonBar> {
 
         return Container(
           width: double.infinity,
-          margin: const EdgeInsets.symmetric(vertical: 4),
-          height: 44,
+          margin: const EdgeInsets.symmetric(vertical: 2),
+          height: 40,
           child: Row(
             children: [
               Expanded(
-                child: Listener(
-                  onPointerSignal: (pointerSignal) {
-                    if (pointerSignal is PointerScrollEvent && pointerSignal.scrollDelta.dy != 0 && _controller.hasClients) {
-                      final target = (_controller.offset + pointerSignal.scrollDelta.dy)
-                          .clamp(0.0, _controller.position.maxScrollExtent);
-                      _controller.jumpTo(target);
-                    }
-                  },
-                  child: ScrollConfiguration(
-                    behavior: ScrollConfiguration.of(context).copyWith(
-                      dragDevices: {
-                        ui.PointerDeviceKind.touch,
-                        ui.PointerDeviceKind.mouse,
-                        ui.PointerDeviceKind.trackpad,
-                        ui.PointerDeviceKind.stylus,
-                      },
-                    ),
-                    child: ListView.separated(
-                      controller: _controller,
-                      scrollDirection: Axis.horizontal,
-                      physics: const BouncingScrollPhysics(),
-                      padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 3),
-                      itemCount: widget.group.length,
-                      separatorBuilder: (_, __) => const SizedBox(width: 8),
-                      itemBuilder: (_, idx) => _buildPillItem(theme, widget.group[idx], maxWidth: pillMaxW),
+                child: _wrapRightFade(
+                  enabled: canExpandOnMobile,
+                  child: Listener(
+                    onPointerSignal: (pointerSignal) {
+                      if (pointerSignal is PointerScrollEvent && pointerSignal.scrollDelta.dy != 0 && _controller.hasClients) {
+                        final target = (_controller.offset + pointerSignal.scrollDelta.dy)
+                            .clamp(0.0, _controller.position.maxScrollExtent);
+                        _controller.jumpTo(target);
+                      }
+                    },
+                    child: ScrollConfiguration(
+                      behavior: ScrollConfiguration.of(context).copyWith(
+                        dragDevices: {
+                          ui.PointerDeviceKind.touch,
+                          ui.PointerDeviceKind.mouse,
+                          ui.PointerDeviceKind.trackpad,
+                          ui.PointerDeviceKind.stylus,
+                        },
+                      ),
+                      child: ListView.separated(
+                        controller: _controller,
+                        scrollDirection: Axis.horizontal,
+                        physics: const BouncingScrollPhysics(),
+                        padding: EdgeInsets.fromLTRB(4, 2, canExpandOnMobile ? 20 : 4, 2),
+                        itemCount: widget.group.length,
+                        separatorBuilder: (_, __) => const SizedBox(width: 8),
+                        itemBuilder: (_, idx) => _buildPillItem(theme, widget.group[idx], maxWidth: pillMaxW),
+                      ),
                     ),
                   ),
                 ),
               ),
               if (canExpandOnMobile) ...[
-                const SizedBox(width: 6),
+                const SizedBox(width: 4),
                 _buildExpandToggle(theme),
               ],
             ],
           ),
         );
       },
+    );
+  }
+
+  Widget _wrapRightFade({required bool enabled, required Widget child}) {
+    if (!enabled) return child;
+    return ShaderMask(
+      blendMode: BlendMode.dstIn,
+      shaderCallback: (bounds) => const LinearGradient(
+        begin: Alignment.centerLeft,
+        end: Alignment.centerRight,
+        colors: [Colors.white, Colors.white, Colors.transparent],
+        stops: [0.0, 0.90, 1.0],
+      ).createShader(bounds),
+      child: child,
     );
   }
 }

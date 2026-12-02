@@ -5,7 +5,7 @@ extension _PlayerSourceHealPart on _PlayerPageState {
   Future<List<M3u8Track>> _resolveTrack(M3u8Track track, Completer<void> request, [Future<void>? cancelled]) =>
       PlayerTrackController.resolveSingleTrack(
         track: track, request: request, ruleTitle: widget.ruleTitle, detailUrl: widget.detailUrl,
-        pageParams: widget.detailExtra, currentEpIndex: _currentEpIndex, isCurrentEpisode: _isCurrentEpisode,
+        pageParams: DslEpisodePlayResolver.withEpisodeParams(widget.detailExtra, _episodes, _currentEpIndex), currentEpIndex: _currentEpIndex, isCurrentEpisode: _isCurrentEpisode,
         onSubtitlesFound: (subs) => _pendingRuleSubtitles = [..._pendingRuleSubtitles, ...subs],
         cancelled: cancelled,
       );
@@ -211,7 +211,7 @@ extension _PlayerSourceHealPart on _PlayerPageState {
     if (entries.length > 1) {
       final winner = await MultiLineRacingEngine.instance.raceMultiLinePlayback(
         rawPlayUrl: trimmedTarget, ruleTitle: widget.ruleTitle, detailUrl: widget.detailUrl,
-        position: _currentEpIndex, pageParams: widget.detailExtra, preferredQuality: prefQ,
+        position: _currentEpIndex, pageParams: DslEpisodePlayResolver.withEpisodeParams(widget.detailExtra, _episodes, _currentEpIndex), preferredQuality: prefQ,
         cancelled: request.future,
       );
       if (!_isCurrentEpisode(request)) return null;
@@ -238,7 +238,7 @@ extension _PlayerSourceHealPart on _PlayerPageState {
 
     final resolvedResult = await PlayerTrackController.resolveFallbackTracksFastFirst(
       initialTracks: tracks, request: request, isCurrentEpisode: _isCurrentEpisode,
-      resolveTrack: _resolveTrack, resolveTrackWithCancel: _resolveTrack, failedTrackUrls: _failedTrackUrls,
+      resolveTrack: _resolveTrack, resolveTrackWithCancel: _resolveTrack, failedTrackUrls: _failedTrackUrls, pageParams: DslEpisodePlayResolver.withEpisodeParams(widget.detailExtra, _episodes, _currentEpIndex),
     );
     if (!_isCurrentEpisode(request) || resolvedResult == null) return null;
     _m3u8Tracks = resolvedResult.tracks;

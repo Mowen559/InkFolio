@@ -273,7 +273,9 @@ class TextLayoutTile {
                 Text(
                   descText,
                   softWrap: true,
-                  style: TextStyle(fontSize: hasTitle ? 12.0 : 13.0, color: hasTitle ? theme.hintColor : theme.textTheme.bodyMedium?.color?.withOpacity(0.85), height: 1.35),
+                  style: HikerRichText.withSymbolFallback(
+                    TextStyle(fontSize: hasTitle ? 12.0 : 13.0, color: hasTitle ? theme.hintColor : theme.textTheme.bodyMedium?.color?.withOpacity(0.85), height: 1.35),
+                  ),
                 ),
             ],
           );
@@ -285,7 +287,7 @@ class TextLayoutTile {
       scaleMultiplier: 1.01,
       child: Container(
         width: double.infinity,
-        padding: EdgeInsets.symmetric(horizontal: isSectionHeader ? 4 : 10, vertical: isSectionHeader ? 8 : 10),
+        padding: EdgeInsets.symmetric(horizontal: isSectionHeader ? 4 : 10, vertical: isSectionHeader ? 6 : 8),
         decoration: (!isSectionHeader && (isActionable || hasDesc))
             ? BoxDecoration(
                 color: theme.cardColor.withOpacity(isDark ? 0.7 : 0.9),

@@ -5,6 +5,7 @@ import '../../../domain/models/rule.dart';
 import '../../../domain/models/rule_item.dart';
 import '../../../presentation/pages/detail_page.dart';
 import '../../../presentation/pages/subpage_page.dart';
+import '../../browser/hiker_browser_service.dart';
 import '../../engine/hiker_ui_actions.dart';
 import '../hiker_action_parser.dart';
 
@@ -12,32 +13,7 @@ import '../hiker_action_parser.dart';
 class ActionRuleNavHelper {
   ActionRuleNavHelper._();
 
-  static bool needsHeadlessSniffing(String url) {
-    final clean = url.split(';').first.split('#').first.trim().toLowerCase();
-    if (!clean.startsWith('http://') && !clean.startsWith('https://')) {
-      return false;
-    }
-    if (clean.contains('127.0.0.1') || clean.contains('localhost')) {
-      return false;
-    }
-    if (RegExp(
-          r'(?:\.|\/|=)(?:m3u8|mp4|flv|mkv|webm|mov|ts|mp3|aac|flac|m4a)(?:[?#&";%@]|$)',
-        ).hasMatch(clean) ||
-        clean.contains('.m3u8') ||
-        clean.contains('.mp4') ||
-        clean.contains('.flv') ||
-        clean.contains('.mkv') ||
-        clean.contains('.webm') ||
-        clean.contains('.ts') ||
-        clean.contains('.mov') ||
-        clean.contains('/hls/') ||
-        clean.contains('/video/tos/') ||
-        clean.contains('mime_type=video') ||
-        RegExp(r'^https?:\/\/[^\/]*(?:douyinvod|bytevod|bilivideo|upos-)[^\/]*\/').hasMatch(clean)) {
-      return false;
-    }
-    return true;
-  }
+  static bool needsHeadlessSniffing(String url) => HikerBrowserService.needsHeadlessSniffing(url);
 
   /// 处理二级页面内联规则动作 (@rule=)
   static Future<void> handleRuleNavAction({

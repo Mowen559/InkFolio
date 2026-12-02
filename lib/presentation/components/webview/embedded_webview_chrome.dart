@@ -406,25 +406,37 @@ class EmbeddedWebviewCardFrame extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
+    final isWideScreen = MediaQuery.of(context).size.width >= 600;
+    final radius = isWideScreen ? BorderRadius.circular(16) : BorderRadius.zero;
     return Container(
+      width: double.infinity,
       height: height,
-      margin: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
+      margin: const EdgeInsets.symmetric(vertical: 4),
       decoration: BoxDecoration(
         color: isDark ? const Color(0xFF141416) : theme.cardColor,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(
-          color: isDark ? Colors.white.withOpacity(0.08) : Colors.black.withOpacity(0.06),
-          width: 0.8,
-        ),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withOpacity(isDark ? 0.32 : 0.08),
-            blurRadius: 14,
-            offset: const Offset(0, 4),
-          ),
-        ],
+        borderRadius: radius,
+        border: isWideScreen
+            ? Border.all(
+                color: isDark ? Colors.white.withOpacity(0.08) : Colors.black.withOpacity(0.06),
+                width: 0.8,
+              )
+            : Border.symmetric(
+                horizontal: BorderSide(
+                  color: isDark ? Colors.white.withOpacity(0.08) : Colors.black.withOpacity(0.06),
+                  width: 0.8,
+                ),
+              ),
+        boxShadow: isWideScreen
+            ? [
+                BoxShadow(
+                  color: Colors.black.withOpacity(isDark ? 0.32 : 0.08),
+                  blurRadius: 14,
+                  offset: const Offset(0, 4),
+                ),
+              ]
+            : null,
       ),
-      child: ClipRRect(borderRadius: BorderRadius.circular(16), child: child),
+      child: ClipRRect(borderRadius: radius, child: child),
     );
   }
 }

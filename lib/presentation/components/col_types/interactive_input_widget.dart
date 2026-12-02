@@ -179,14 +179,14 @@ class _InteractiveInputWidgetState extends State<InteractiveInputWidget> {
     final isFocused = _focusNode.hasFocus;
 
     return Container(
-      margin: const EdgeInsets.symmetric(vertical: 6, horizontal: 2),
+      margin: const EdgeInsets.symmetric(vertical: 3, horizontal: 2),
       decoration: BoxDecoration(
         color: isDark
             ? theme.colorScheme.surfaceContainerHighest.withOpacity(0.35)
             : (isCaptcha
                 ? theme.colorScheme.primaryContainer.withOpacity(0.18)
                 : theme.colorScheme.surfaceContainerHighest.withOpacity(0.4)),
-        borderRadius: BorderRadius.circular(16),
+        borderRadius: BorderRadius.circular(14),
         border: Border.all(
           color: isFocused ? theme.colorScheme.primary : theme.colorScheme.primary.withOpacity(isCaptcha ? 0.45 : 0.25),
           width: isFocused ? 2.0 : 1.2,
@@ -202,24 +202,24 @@ class _InteractiveInputWidgetState extends State<InteractiveInputWidget> {
       ),
       child: Row(
         children: [
-          const SizedBox(width: 14),
-          Icon(inputIcon, size: 22, color: theme.colorScheme.primary),
-          const SizedBox(width: 10),
+          const SizedBox(width: 12),
+          Icon(inputIcon, size: 20, color: theme.colorScheme.primary),
+          const SizedBox(width: 8),
           Expanded(
             child: TextField(
               controller: _controller,
               focusNode: _focusNode,
               textInputAction: TextInputAction.done,
-              style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w500),
+              style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w500),
               decoration: InputDecoration(
                 hintText: hintText,
-                hintStyle: TextStyle(color: theme.hintColor.withOpacity(0.6), fontSize: 13.5),
+                hintStyle: TextStyle(color: theme.hintColor.withOpacity(0.6), fontSize: 13),
                 filled: false,
                 border: InputBorder.none,
                 enabledBorder: InputBorder.none,
                 focusedBorder: InputBorder.none,
                 isDense: true,
-                contentPadding: const EdgeInsets.symmetric(vertical: 12),
+                contentPadding: const EdgeInsets.symmetric(vertical: 9),
               ),
               onChanged: (val) {
                 _handleOnChange(val);
@@ -230,27 +230,29 @@ class _InteractiveInputWidgetState extends State<InteractiveInputWidget> {
           ),
           if (_controller.text.isNotEmpty)
             IconButton(
-              icon: const Icon(Icons.clear_rounded, size: 18),
+              icon: const Icon(Icons.clear_rounded, size: 17),
               onPressed: () {
                 _onChangeDebounce?.cancel();
                 setState(() => _controller.clear());
                 _handleOnChange('', immediate: true);
               },
               tooltip: '清空',
-              splashRadius: 18,
+              constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+              padding: EdgeInsets.zero,
+              splashRadius: 16,
             ),
           if (widget.item.extra['titleVisible'] != false && widget.item.extra['title_visible'] != false)
             Padding(
-              padding: const EdgeInsets.only(right: 6),
+              padding: const EdgeInsets.only(right: 5),
               child: TvFocusable(
                 focusNode: _submitFocusNode,
                 onTap: _triggerSubmit,
-                borderRadius: BorderRadius.circular(12),
+                borderRadius: BorderRadius.circular(10),
                 scaleMultiplier: isTv ? 1.08 : 1.02,
                 showFocusBorder: isTv,
                 child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-                  decoration: BoxDecoration(color: theme.colorScheme.primary, borderRadius: BorderRadius.circular(12)),
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7.5),
+                  decoration: BoxDecoration(color: theme.colorScheme.primary, borderRadius: BorderRadius.circular(10)),
                   child: Text(
                     actionText,
                     style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: theme.colorScheme.onPrimary),

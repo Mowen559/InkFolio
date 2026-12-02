@@ -326,6 +326,8 @@ class _HikerRuleEditorPageState extends State<HikerRuleEditorPage>
             ),
             RuleEditorDebugTab(
               buildCurrentDraft: () => _draft.buildDraftRule(),
+              draftState: _draft,
+              onDraftMutated: _markDirty,
               draftRunner: ({
                 required HikerRule rule,
                 required HikerDraftEntry entry,

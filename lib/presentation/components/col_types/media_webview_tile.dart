@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
+import '../../../domain/models/col_type.dart';
 import '../../../domain/models/rule_item.dart';
 import '../hiker_rich_text.dart';
 import '../hiker_embedded_webview.dart';
@@ -13,6 +14,9 @@ import 'hero_poster_banner_tile.dart';
 /// 1. `video` 流媒体占位播放卡片；
 /// 2. `x5_webview_single` 内嵌网页（支持 screen-150 / 100% / float 高度自适应、SlideX 轮播与海报拦截）。
 class MediaWebviewTile {
+  @visibleForTesting
+  static Widget Function(BuildContext context, RuleItem item, double height)? debugWebviewBuilderOverride;
+
   /// 构建流媒体播放占位横幅 (video)
   static Widget buildMediaBannerPlaceholder(BuildContext context, RuleItem item, VoidCallback onTap) {
     final theme = Theme.of(context);
@@ -191,6 +195,35 @@ class MediaWebviewTile {
         : math.min(480.0, screenHeight - 40.0);
   }
 
+  static bool _isPosterBanner(RuleItem item, String rawUrl) {
+    final decodedUrl = HeroPosterBannerTile.safeDecodePercent(rawUrl);
+    return decodedUrl.contains('二级X5样式') ||
+        rawUrl.contains('%E4%BA%8C%E7%BA%A7X5%E6%A0%B7%E5%BC%8F') ||
+        decodedUrl.contains('haibao') ||
+        decodedUrl.contains('header.html') ||
+        decodedUrl.contains('dzHouse') ||
+        decodedUrl.contains('weisyr') ||
+        item.extra['id'] == 'detailid' ||
+        item.extra['id'] == 'x5新样式' ||
+        item.extra['isPosterBanner'] == true ||
+        (item.desc != null && item.desc!.contains('list&&'));
+  }
+
+  /// 判定条目是否应以跨容器全宽贴边形式渲染真实内嵌 WebView（排除 SlideX 轮播、海报拦截与 0 高度占位）
+  static bool isFullBleedWebviewItem(RuleItem item) {
+    if (item.colType != ArticleColType.x5WebviewSingle) return false;
+    final rawDesc = (item.desc ?? '').trim();
+    if (rawDesc == '0' || item.extra['height'] == '0' || item.extra['height'] == 0) return false;
+    final rawUrl = (item.url ?? '').trim();
+    if (rawUrl.contains('SlideX.html') || item.extra['slides'] is List) return false;
+    if (_isPosterBanner(item, rawUrl) && HeroPosterBannerTile.extractPosterItemFromWebUrl(item, rawUrl) != null) {
+      return false;
+    }
+    final hasHtmlOrJs = (item.extra['html'] != null && item.extra['html'].toString().isNotEmpty) ||
+        (item.extra['js'] != null && item.extra['js'].toString().isNotEmpty);
+    return rawUrl.isNotEmpty || hasHtmlOrJs;
+  }
+
   /// 构建内嵌 X5 WebView 容器
   static Widget buildEmbeddedWebviewItem(
     BuildContext context,
@@ -217,19 +250,7 @@ class MediaWebviewTile {
       return const SizedBox.shrink();
     }
 
-    final decodedUrl = HeroPosterBannerTile.safeDecodePercent(rawUrl);
-    final isPosterBanner = decodedUrl.contains('二级X5样式') ||
-        rawUrl.contains('%E4%BA%8C%E7%BA%A7X5%E6%A0%B7%E5%BC%8F') ||
-        decodedUrl.contains('haibao') ||
-        decodedUrl.contains('header.html') ||
-        decodedUrl.contains('dzHouse') ||
-        decodedUrl.contains('weisyr') ||
-        item.extra['id'] == 'detailid' ||
-        item.extra['id'] == 'x5新样式' ||
-        item.extra['isPosterBanner'] == true ||
-        (item.desc != null && item.desc!.contains('list&&'));
-
-    if (isPosterBanner) {
+    if (_isPosterBanner(item, rawUrl)) {
       final posterItem = HeroPosterBannerTile.extractPosterItemFromWebUrl(item, rawUrl);
       if (posterItem != null) {
         return HeroPosterBannerTile.buildLargeHeroPosterBanner(context, posterItem, () {});
@@ -243,26 +264,28 @@ class MediaWebviewTile {
     }
 
     final isWideScreen = MediaQuery.of(context).size.width >= 600;
-    Widget webviewWidget = HikerEmbeddedWebview(
-      url: rawUrl,
-      height: itemHeight,
-      ruleTitle: item.title,
-      extra: item.extra,
-      onMediaDetected: onPlayMedia,
-      showToolbar: false,
-    );
+    Widget webviewWidget = debugWebviewBuilderOverride != null
+        ? EmbeddedWebviewCardFrame(height: itemHeight, child: debugWebviewBuilderOverride!(context, item, itemHeight))
+        : HikerEmbeddedWebview(
+            url: rawUrl,
+            height: itemHeight,
+            ruleTitle: item.title,
+            extra: item.extra,
+            onMediaDetected: onPlayMedia,
+            showToolbar: false,
+          );
 
     if (isWideScreen) {
       webviewWidget = Center(
         child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 980),
+          constraints: const BoxConstraints(maxWidth: 1200),
           child: webviewWidget,
         ),
       );
     }
 
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 8),
+      padding: const EdgeInsets.symmetric(vertical: 6),
       child: webviewWidget,
     );
   }

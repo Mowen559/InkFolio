@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:collection';
+import '../dsl/dsl_episode_play_resolver.dart';
 import '../network/http_client.dart';
 import '../router/parser/hiker_action_models.dart';
 import 'hiker_media_action.dart';
@@ -183,13 +184,14 @@ class EpisodePreloaderService {
       return;
     }
 
+    final effectiveParams = DslEpisodePlayResolver.withEpisodeParams(pageParams, episodes, episodeIndex);
     unawaited(_runPreload(
       key: key,
       rawUrl: rawUrl,
       episodeIndex: episodeIndex,
       ruleTitle: ruleTitle,
       detailUrl: detailUrl,
-      pageParams: pageParams,
+      pageParams: effectiveParams,
     ));
   }
 

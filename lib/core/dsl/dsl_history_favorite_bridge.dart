@@ -289,6 +289,8 @@ class DslHistoryFavoriteBridge {
       '__dslPage': 'detail',
       '__dslRoute': cleanRoute,
       if (resolvePipe.isNotEmpty) '__dslResolvePlayPipeline': resolvePipe,
+      if (act['params'] is Map && (act['params'] as Map).isNotEmpty)
+        '__dslResolvePlayParams': Map<String, dynamic>.from(act['params'] as Map),
     };
     final sourceRef = jsonEncode({
       'engine': 'deep-dsl-v1',

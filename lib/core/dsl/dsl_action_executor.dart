@@ -299,22 +299,66 @@ class DslActionExecutor {
     });
   }
 
-  static List<Map<String, String>>? _extractDrawerEpisodes(Map<String, dynamic> scope) {
-    dynamic rawPlaylists = DslExpressionAndExtractors.readPath(scope, 'state.detail.playlists') ??
+  static Map? _pickActivePlaylist(List rawPlaylists, Map<String, dynamic> scope) {
+    final clicked = scope['item'] is Map ? scope['item'] as Map : null;
+    final itemId = '${clicked?['id'] ?? ''}'.trim();
+    final itemUrl = '${clicked?['url'] ?? ''}'.trim();
+    final itemFlag = '${clicked?['flag'] ?? ''}'.trim();
+    final itemName = '${clicked?['name'] ?? ''}'.trim();
+    Map? fallback;
+    for (final pl in rawPlaylists) {
+      if (pl is! Map || pl['episodes'] is! List || (pl['episodes'] as List).isEmpty) continue;
+      fallback ??= pl;
+      if (clicked == null) break;
+      final plName = '${pl['sourceName'] ?? ''}'.trim();
+      for (final ep in (pl['episodes'] as List).whereType<Map>()) {
+        if (itemId.isNotEmpty && '${ep['id'] ?? ''}'.trim() == itemId) return pl;
+        if (itemUrl.isNotEmpty && '${ep['url'] ?? ''}'.trim() == itemUrl) return pl;
+        if (itemFlag.isNotEmpty &&
+            ('${ep['flag'] ?? plName}'.trim() == itemFlag) &&
+            itemName.isNotEmpty &&
+            '${ep['name'] ?? ''}'.trim() == itemName) {
+          return pl;
+        }
+      }
+    }
+    return fallback;
+  }
+
+  @visibleForTesting
+  static List<Map<String, String>>? extractDrawerEpisodes(Map<String, dynamic> scope) {
+    final rawPlaylists = DslExpressionAndExtractors.readPath(scope, 'state.detail.playlists') ??
         DslExpressionAndExtractors.readPath(scope, 'route.playlists') ??
         DslExpressionAndExtractors.readPath(scope, 'item.playlists');
-    if (rawPlaylists is! List || rawPlaylists.isEmpty || rawPlaylists.first is! Map) return null;
-    final eps = (rawPlaylists.first as Map)['episodes'];
+    if (rawPlaylists is! List || rawPlaylists.isEmpty) return null;
+    final activePl = _pickActivePlaylist(rawPlaylists, scope);
+    final eps = activePl?['episodes'];
     if (eps is! List || eps.isEmpty) return null;
+    final plFlag = '${activePl?['sourceName'] ?? ''}'.trim();
     final out = <Map<String, String>>[];
     for (var i = 0; i < eps.length; i++) {
       final ep = eps[i];
       if (ep is! Map) continue;
-      final payload = encodeMultiSourcePayload(ep['urls'], '${ep['url'] ?? ''}');
+      final rawUrl = '${ep['url'] ?? ''}'.trim();
+      final payload = encodeMultiSourcePayload(ep['urls'], rawUrl);
       if (payload.isEmpty) continue;
+      final epFlag = '${ep['flag'] ?? plFlag}'.trim();
+      final urlFlags = <String, String>{};
+      if (ep['urlFlags'] is Map) {
+        (ep['urlFlags'] as Map).forEach((k, v) {
+          final key = '$k'.trim();
+          final val = '$v'.trim();
+          if (key.isNotEmpty && val.isNotEmpty) urlFlags[key] = val;
+        });
+      }
+      if (rawUrl.isNotEmpty && epFlag.isNotEmpty && !urlFlags.containsKey(rawUrl)) {
+        urlFlags[rawUrl] = epFlag;
+      }
       out.add({
         'title': '${ep['name'] ?? "第 ${i + 1} 集"}',
         'url': payload,
+        if (epFlag.isNotEmpty) 'flag': epFlag,
+        if (urlFlags.isNotEmpty) 'dslUrlFlags': jsonEncode(urlFlags),
       });
     }
     return out.isNotEmpty ? out : null;
@@ -366,7 +410,7 @@ class DslActionExecutor {
           act: act,
           scope: scope,
         );
-        final drawerEpisodes = _extractDrawerEpisodes(scope);
+        final drawerEpisodes = extractDrawerEpisodes(scope);
         var epIndex = scope['index'] is int ? scope['index'] as int : 0;
         if (drawerEpisodes != null && epTitle.isNotEmpty) {
           final hitIdx = drawerEpisodes.indexWhere((e) => e['title'] == epTitle);

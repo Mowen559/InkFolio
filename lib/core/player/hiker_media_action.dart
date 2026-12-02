@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 import '../../domain/models/rule.dart';
 import '../browser/hiker_browser_service.dart';
 import '../database/app_database.dart';
+import '../dsl/dsl_episode_play_resolver.dart';
 import '../engine/hiker_isolate_runner.dart';
 import '../engine/isolate/isolate_warm_pool.dart';
 import '../router/hiker_action_parser.dart';
@@ -250,22 +251,14 @@ List<HikerPlaybackEntry> hikerVideoChoices(String raw) {
   return [HikerPlaybackEntry(label: '默认线路', url: raw)];
 }
 
-bool needsHikerVideoResolution(String url) {
+bool needsHikerVideoResolution(String url, {Map<String, dynamic>? pageParams}) {
   return HikerActionParser.parseScriptAction(url) != null ||
       HikerActionParser.parseNavigation(url).kind == HikerNavKind.browser ||
-      _isVideoPage(url);
+      _isVideoPage(url) ||
+      DslEpisodePlayResolver.needsDslResolution(url, pageParams: pageParams);
 }
 
-bool _isVideoPage(String raw) {
-  final url = _unwrapVideo(raw);
-  final path = Uri.tryParse(HikerActionParser.extractUrlAndHeaders(url).url)
-          ?.path
-          .toLowerCase() ??
-      '';
-  return path.endsWith('.html') ||
-      path.endsWith('.htm') ||
-      path.contains('/qkwplay/');
-}
+bool _isVideoPage(String raw) => HikerBrowserService.isWebVideoPage(raw);
 
 String _unwrapVideo(String url) {
   if (url.startsWith('video://')) return url.substring('video://'.length);
@@ -294,6 +287,23 @@ Future<List<HikerPlaybackEntry>> resolveHikerVideoSource(
       HikerPlaybackEntry entry, int remaining) async {
     if (remaining == 0) return const [];
     final raw = entry.rawUrl ?? entry.url;
+    if (DslEpisodePlayResolver.needsDslResolution(raw, pageParams: pageParams)) {
+      final dslEntries = await DslEpisodePlayResolver.resolveEntries(
+        entry,
+        pageParams: pageParams,
+        cancelled: cancelled,
+      );
+      if (dslEntries.isEmpty) return const [];
+      final expanded = <HikerPlaybackEntry>[];
+      for (final item in dslEntries) {
+        if (needsHikerVideoResolution(item.url, pageParams: pageParams)) {
+          expanded.addAll(await resolve(item, remaining - 1));
+        } else {
+          expanded.add(item);
+        }
+      }
+      return expanded;
+    }
     final action = HikerActionParser.parseScriptAction(raw);
     if (action != null) {
       var result = await resolveHikerMediaAction(raw,

@@ -205,29 +205,35 @@ class DslExpressionAndExtractors {
     final epOrder = <String>[];
 
     for (final pl in ordered) {
+      final plFlag = pl['sourceName']?.toString().trim() ?? '';
       final eps = (pl['episodes'] as List).whereType<Map>().toList();
       for (var i = 0; i < eps.length; i++) {
         final ep = eps[i];
         final url = ep['url']?.toString().trim() ?? '';
         if (url.isEmpty) continue;
+        final epFlag = ep['flag']?.toString().trim() ?? plFlag;
         final epName = ep['name']?.toString().trim() ?? '第 ${i + 1} 集';
         final key = _normalizeEpisodeKey(epName, i, eps.length);
         final extraUrls = (ep['urls'] is List)
             ? (ep['urls'] as List).map((e) => e.toString().trim()).where((s) => s.isNotEmpty).toList()
             : const <String>[];
-
-        if (!epMap.containsKey(key)) {
-          final urls = <String>[url];
-          for (final u in extraUrls) {
-            if (!urls.contains(u)) urls.add(u);
-          }
-          epMap[key] = {'id': 'u_${epOrder.length}', 'name': epName, 'url': url, 'urls': urls};
-          epOrder.add(key);
-        } else {
-          final urls = epMap[key]!['urls'] as List<String>;
-          if (!urls.contains(url)) urls.add(url);
-          for (final u in extraUrls) {
-            if (!urls.contains(u)) urls.add(u);
+        final existing = epMap[key];
+        final target = existing ??
+            (epMap[key] = {
+              'id': 'u_${epOrder.length}',
+              'name': epName,
+              'url': url,
+              'urls': <String>[],
+              'urlFlags': <String, String>{},
+              if (epFlag.isNotEmpty) 'flag': epFlag,
+            });
+        if (existing == null) epOrder.add(key);
+        final urls = target['urls'] as List<String>;
+        final urlFlags = target['urlFlags'] as Map<String, String>;
+        for (final candidate in [url, ...extraUrls]) {
+          if (!urls.contains(candidate)) urls.add(candidate);
+          if (epFlag.isNotEmpty && !urlFlags.containsKey(candidate)) {
+            urlFlags[candidate] = epFlag;
           }
         }
       }

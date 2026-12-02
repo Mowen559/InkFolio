@@ -15,6 +15,7 @@ import '../../core/database/app_database.dart';
 import '../../core/device/device_profile.dart';
 import '../../core/device/tv_remote_key_mapper.dart';
 import '../../core/download/download_service.dart';
+import '../../core/dsl/dsl_episode_play_resolver.dart';
 import '../../core/history/history_display_formatter.dart';
 import '../../core/history/history_episode_snapshot.dart';
 import '../../core/player/danmaku/danmaku_session_coordinator.dart';

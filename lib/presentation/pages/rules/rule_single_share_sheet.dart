@@ -49,47 +49,45 @@ class RuleSingleShareSheet {
                 Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 8),
                   child: Text(
-                    '兼容原版海阔视界 Android、DeepCloud 桌面端与移动端互导',
+                    '支持海阔视界与 DeepCloud 跨端互导',
                     style: TextStyle(fontSize: 12, color: theme.hintColor),
                   ),
                 ),
                 const SizedBox(height: 10),
-                if (rule.isDeepApp) ...[
+                ListTile(
+                  leading: const Icon(Icons.cloud_done_outlined, color: Colors.blue),
+                  title: const Text('上传至规则云空间 (dccloud://)'),
+                  subtitle: const Text('生成云端短码，支持密码、有效期与覆盖更新'),
+                  onTap: () {
+                    Navigator.of(ctx).pop();
+                    _shareRuleToCloudDrive(context, rule);
+                  },
+                ),
+                ListTile(
+                  leading: const Icon(Icons.folder_shared_outlined, color: Colors.indigo),
+                  title: const Text('管理我的规则云空间'),
+                  subtitle: const Text('查看分享码、改密码或替换/删除规则'),
+                  onTap: () {
+                    Navigator.of(ctx).pop();
+                    Navigator.of(context).push(
+                      MaterialPageRoute(builder: (_) => const CloudShareDrivePage()),
+                    );
+                  },
+                ),
+                if (!rule.isDeepApp)
                   ListTile(
-                    leading: const Icon(Icons.cloud_done_outlined, color: Colors.blue),
-                    title: const Text('分享到墨海规则云空间 (dccloud://)'),
-                    subtitle: const Text('墨海原生规则专用通道，支持设置密码、有效期与后续覆盖更新'),
-                    onTap: () {
-                      Navigator.of(ctx).pop();
-                      _shareDeepAppToCloudDrive(context, rule);
-                    },
-                  ),
-                  ListTile(
-                    leading: const Icon(Icons.folder_shared_outlined, color: Colors.indigo),
-                    title: const Text('打开我的规则云空间管理'),
-                    subtitle: const Text('查看首次分享码、重置口令、更新替换或删除已有文件'),
-                    onTap: () {
-                      Navigator.of(ctx).pop();
-                      Navigator.of(context).push(
-                        MaterialPageRoute(builder: (_) => const CloudShareDrivePage()),
-                      );
-                    },
-                  ),
-                ] else ...[
-                  ListTile(
-                    leading: const Icon(Icons.cloud_upload_outlined, color: Colors.blue),
-                    title: const Text('复制云剪贴板短口令（推荐）'),
-                    subtitle: const Text('原版海阔规则走云剪切 5/6 两行精简口令，离线时自动回退'),
+                    leading: const Icon(Icons.cloud_upload_outlined, color: Colors.lightBlue),
+                    title: const Text('复制云剪贴板短口令'),
+                    subtitle: const Text('两行云剪切短码，离线自动回退'),
                     onTap: () {
                       Navigator.of(ctx).pop();
                       onCopyCloudShortCommand();
                     },
                   ),
-                ],
                 ListTile(
                   leading: const Icon(Icons.code_rounded, color: Colors.deepPurple),
-                  title: const Text('复制离线完整口令 (￥home_rule_v2￥)'),
-                  subtitle: const Text('纯本地 Base64 编码，无需联网永久有效'),
+                  title: const Text('复制离线完整口令'),
+                  subtitle: const Text('Base64 完整口令，离线永久有效'),
                   onTap: () async {
                     Navigator.of(ctx).pop();
                     final cmd = RuleShareService.instance.buildStandardRuleCommand(rule);
@@ -97,15 +95,15 @@ class RuleSingleShareSheet {
                     await Clipboard.setData(ClipboardData(text: cmd));
                     if (context.mounted) {
                       ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(content: Text('已复制离线标准海阔口令: ${rule.title}')),
+                        SnackBar(content: Text('已复制离线完整口令: ${rule.title}')),
                       );
                     }
                   },
                 ),
                 ListTile(
                   leading: const Icon(Icons.folder_zip_rounded, color: Colors.teal),
-                  title: const Text('导出 .hkzip 小程序压缩包'),
-                  subtitle: const Text('自动打包规则及本地 rules/、data/、libs/ 沙箱依赖文件'),
+                  title: const Text('导出 .hkzip 压缩包'),
+                  subtitle: const Text('打包规则与本地 rules/data/libs 依赖'),
                   onTap: () {
                     Navigator.of(ctx).pop();
                     _exportSingleHkZip(context, rule);
@@ -113,8 +111,8 @@ class RuleSingleShareSheet {
                 ),
                 ListTile(
                   leading: const Icon(Icons.publish_rounded, color: Colors.orange),
-                  title: const Text('分享到规则仓库'),
-                  subtitle: const Text('提交至社区规则仓库，自动填充登录用户名并附带简短说明'),
+                  title: const Text('提交到规则仓库'),
+                  subtitle: const Text('发布到社区仓库供订阅使用'),
                   onTap: () {
                     Navigator.of(ctx).pop();
                     RuleRepoShareDialog.show(context, rule);
@@ -243,13 +241,13 @@ class RuleSingleShareSheet {
     );
   }
 
-  static Future<void> _shareDeepAppToCloudDrive(BuildContext context, HikerRule rule) async {
+  static Future<void> _shareRuleToCloudDrive(BuildContext context, HikerRule rule) async {
     if (!CloudAuthService.instance.isLoggedIn) {
       final goLogin = await showDialog<bool>(
         context: context,
         builder: (ctx) => AlertDialog(
-          title: const Text('需要登录云端通行证'),
-          content: const Text('墨海原生规则通过专属规则云空间进行分享。请先登录账号并确认已获取可用空间额度。'),
+          title: const Text('需要登录云端账号'),
+          content: const Text('请先登录后再上传规则至规则云空间。'),
           actions: [
             TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: const Text('取消')),
             FilledButton(onPressed: () => Navigator.of(ctx).pop(true), child: const Text('前往登录')),
