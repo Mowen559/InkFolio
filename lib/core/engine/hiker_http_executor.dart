@@ -99,7 +99,7 @@ class HikerHttpExecutor {
         ? 'HEAD'
         : cleaned.method;
     final candidates = HikerGithubMirrorRouter.buildCandidateUrls(cleanUrl);
-    final baseTimeoutMs = (timeoutMs ?? 12000).clamp(1500, 35000);
+    final baseTimeoutMs = (timeoutMs ?? 9000).clamp(1500, 35000);
     final perAttemptTimeout = candidates.length > 1
         ? Duration(milliseconds: baseTimeoutMs.clamp(1500, 4000))
         : Duration(milliseconds: baseTimeoutMs);
@@ -389,7 +389,7 @@ class HikerHttpExecutor {
       }
       return bodyOut;
       } on TimeoutException {
-        if (attempt == 0) continue;
+        // 请求已完整耗尽单次超时窗口，直接记入熔断计数并快速返回，避免超时翻倍阻塞（12s -> 24s）
         _recordFailureAndShouldTrip(host, isGithub: isGithub);
         return null;
       } on Object catch (e) {

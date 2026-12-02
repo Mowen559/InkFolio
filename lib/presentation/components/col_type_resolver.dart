@@ -102,6 +102,32 @@ class ColTypeResolver {
       t == ArticleColType.cardPic1 ||
       t == ArticleColType.bannerCarousel;
 
+  static bool isPosterGridType(ArticleColType t) =>
+      t == ArticleColType.movie3 ||
+      t == ArticleColType.movie2 ||
+      t == ArticleColType.movie3Marquee ||
+      t == ArticleColType.pic3 ||
+      t == ArticleColType.pic2 ||
+      t == ArticleColType.pic3Square;
+
+  /// 为连续同区间的海报网格条目分配共享组键，确保同组卡片使用统一的多数派宽高比
+  static List<String?> resolveCoverGroupKeys(List<RuleItem> items) {
+    final keys = List<String?>.filled(items.length, null);
+    String? currentGroupKey;
+
+    for (int i = 0; i < items.length; i++) {
+      final item = items[i];
+      if (isPosterGridType(item.colType)) {
+        currentGroupKey ??=
+            '${item.colType.name}|${item.title}|${item.img ?? ''}|$i';
+        keys[i] = currentGroupKey;
+      } else if (!_isBlankType(item.colType)) {
+        currentGroupKey = null;
+      }
+    }
+    return keys;
+  }
+
   /// 将扁平 RuleItem 列表智能转换为流体聚类排版的 StaggeredGridTile 集合
   static List<Widget> buildFlowTiles({
     required BuildContext context,
@@ -115,6 +141,7 @@ class ColTypeResolver {
     final tiles = <Widget>[];
     final scrollButtonBuffer = <RuleItem>[];
     final flexButtonBuffer = <RuleItem>[];
+    final coverGroupKeys = resolveCoverGroupKeys(items);
 
     void flushBuffer(
       List<RuleItem> buffer,
@@ -208,6 +235,7 @@ class ColTypeResolver {
               onItemTapWithParam: onItemTap,
               onLongPress: onLongPress,
               activePlaybackUrl: activePlaybackUrl,
+              coverGroupKey: coverGroupKeys[i],
             ),
           ),
         ),
@@ -240,6 +268,7 @@ class ColTypeResolver {
     void Function(RuleItem item)? onItemTapWithParam,
     void Function(RuleItem item)? onLongPress,
     String? activePlaybackUrl,
+    String? coverGroupKey,
   }) {
     switch (item.colType) {
       case ArticleColType.movie3:
@@ -248,7 +277,13 @@ class ColTypeResolver {
       case ArticleColType.pic3:
       case ArticleColType.pic2:
       case ArticleColType.pic3Square:
-        return MovieCardTile.buildMovieCard(context, item, onTap, onLongPress);
+        return MovieCardTile.buildMovieCard(
+          context,
+          item,
+          onTap,
+          onLongPress,
+          coverGroupKey,
+        );
       case ArticleColType.bannerCarousel:
         return HikerBannerCarousel(
           item: item,

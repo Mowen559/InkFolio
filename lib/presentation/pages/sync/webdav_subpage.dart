@@ -22,6 +22,7 @@ class _WebDavSubpageState extends State<WebDavSubpage> {
   bool _autoSync = false;
   bool _autoPush = true;
   bool _wifiOnly = true;
+  bool _allowSelfSignedCert = false;
   int _syncIntervalMinutes = 15;
   int _snapshotIntervalHours = 24;
   bool _obscurePassword = true;
@@ -49,7 +50,7 @@ class _WebDavSubpageState extends State<WebDavSubpage> {
   }
 
   String _signatureOf(WebDavConfig cfg) =>
-      '${cfg.url}|${cfg.username}|${cfg.password}|${cfg.remoteDir}|${cfg.autoSyncOnStartup}|${cfg.autoPushEnabled}|${cfg.wifiOnly}|${cfg.syncIntervalMinutes}|${cfg.snapshotIntervalHours}';
+      '${cfg.url}|${cfg.username}|${cfg.password}|${cfg.remoteDir}|${cfg.autoSyncOnStartup}|${cfg.autoPushEnabled}|${cfg.wifiOnly}|${cfg.allowSelfSignedCert}|${cfg.syncIntervalMinutes}|${cfg.snapshotIntervalHours}';
 
   void _applyConfigToFields(WebDavConfig cfg) {
     _lastSyncedSignature = _signatureOf(cfg);
@@ -61,6 +62,7 @@ class _WebDavSubpageState extends State<WebDavSubpage> {
     _autoSync = cfg.autoSyncOnStartup;
     _autoPush = cfg.autoPushEnabled;
     _wifiOnly = cfg.wifiOnly;
+    _allowSelfSignedCert = cfg.allowSelfSignedCert;
     _syncIntervalMinutes = cfg.syncIntervalMinutes;
     _snapshotIntervalHours = cfg.snapshotIntervalHours;
   }
@@ -87,6 +89,7 @@ class _WebDavSubpageState extends State<WebDavSubpage> {
       autoSyncOnStartup: _autoSync,
       autoPushEnabled: _autoPush,
       wifiOnly: _wifiOnly,
+      allowSelfSignedCert: _allowSelfSignedCert,
       syncIntervalMinutes: _syncIntervalMinutes,
       snapshotIntervalHours: _snapshotIntervalHours,
     );
@@ -365,6 +368,7 @@ class _WebDavSubpageState extends State<WebDavSubpage> {
                       autoSyncOnStartup: _autoSync,
                       autoPushEnabled: _autoPush,
                       wifiOnly: _wifiOnly,
+                      allowSelfSignedCert: _allowSelfSignedCert,
                       syncIntervalMinutes: _syncIntervalMinutes,
                       snapshotIntervalHours: _snapshotIntervalHours,
                       showCloudDeletedBanner: SyncManager.instance.syncState.isCloudDeleted ||
@@ -379,6 +383,10 @@ class _WebDavSubpageState extends State<WebDavSubpage> {
                       },
                       onWifiOnlyChanged: (val) {
                         setState(() => _wifiOnly = val);
+                        _persistConfig();
+                      },
+                      onAllowSelfSignedCertChanged: (val) {
+                        setState(() => _allowSelfSignedCert = val);
                         _persistConfig();
                       },
                       onSyncIntervalChanged: (val) {

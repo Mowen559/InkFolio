@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import '../hiker_image.dart';
+import 'cover_group_aspect_coordinator.dart';
 
 /// 自适应封面宽高比容器 (AdaptiveHikerCover)
 ///
@@ -13,6 +14,7 @@ class AdaptiveHikerCover extends StatefulWidget {
   final String? fallbackReferer;
   final bool isListLeftMode;
   final double defaultAspectRatio;
+  final String? groupKey;
   final BorderRadius borderRadius;
   final Widget? overlay;
 
@@ -22,6 +24,7 @@ class AdaptiveHikerCover extends StatefulWidget {
     this.fallbackReferer,
     this.isListLeftMode = false,
     this.defaultAspectRatio = 0.72,
+    this.groupKey,
     this.borderRadius = const BorderRadius.all(Radius.circular(8)),
     this.overlay,
   });
@@ -71,7 +74,8 @@ class _AdaptiveHikerCoverState extends State<AdaptiveHikerCover> {
   @override
   void didUpdateWidget(covariant AdaptiveHikerCover oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.imageUrl != widget.imageUrl) {
+    if (oldWidget.imageUrl != widget.imageUrl ||
+        oldWidget.groupKey != widget.groupKey) {
       _detachListener();
       _probeImageDimensions();
     }
@@ -91,6 +95,15 @@ class _AdaptiveHikerCoverState extends State<AdaptiveHikerCover> {
     _listener = null;
   }
 
+  void _reportGroupRatio(String url, double ratio) {
+    final gKey = widget.groupKey;
+    if (gKey == null || widget.isListLeftMode) return;
+    CoverGroupAspectRegistry.obtain(
+      gKey,
+      defaultAspectRatio: widget.defaultAspectRatio,
+    ).reportRatio(url, ratio);
+  }
+
   void _probeImageDimensions() {
     final parsed = HikerImageUrl.parse(widget.imageUrl);
     final url = parsed.url;
@@ -102,6 +115,7 @@ class _AdaptiveHikerCoverState extends State<AdaptiveHikerCover> {
     final cached = AdaptiveHikerCover._ratioCache[url];
     if (cached != null) {
       _resolvedRatio = cached;
+      _reportGroupRatio(url, cached);
       return;
     }
 
@@ -124,6 +138,7 @@ class _AdaptiveHikerCoverState extends State<AdaptiveHikerCover> {
                 .remove(AdaptiveHikerCover._ratioCache.keys.first);
           }
           AdaptiveHikerCover._ratioCache[url] = ratio;
+          _reportGroupRatio(url, ratio);
           if (mounted && _resolvedRatio != ratio) {
             scheduleMicrotask(() {
               if (mounted) setState(() => _resolvedRatio = ratio);
@@ -165,6 +180,27 @@ class _AdaptiveHikerCoverState extends State<AdaptiveHikerCover> {
           width: w,
           height: h,
           child: img,
+        ),
+      );
+    }
+
+    final gKey = widget.groupKey;
+    if (gKey != null) {
+      final controller = CoverGroupAspectRegistry.obtain(
+        gKey,
+        defaultAspectRatio: widget.defaultAspectRatio,
+      );
+      return ValueListenableBuilder<double>(
+        valueListenable: controller,
+        builder: (_, groupAspect, __) => AspectRatio(
+          aspectRatio: groupAspect,
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              img,
+              if (widget.overlay != null) widget.overlay!,
+            ],
+          ),
         ),
       );
     }

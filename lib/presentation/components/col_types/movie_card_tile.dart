@@ -15,6 +15,7 @@ class MovieCardTile {
     RuleItem item,
     VoidCallback onTap, [
     void Function(RuleItem)? onLongPress,
+    String? coverGroupKey,
   ]) {
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
@@ -50,7 +51,7 @@ class MovieCardTile {
           crossAxisAlignment: CrossAxisAlignment.center,
           mainAxisSize: MainAxisSize.min,
           children: [
-            _buildPosterFrame(item, hasStatus ? cleanStatus : null),
+            _buildPosterFrame(item, hasStatus ? cleanStatus : null, coverGroupKey),
             Container(
               constraints: const BoxConstraints(minHeight: 46),
               padding: const EdgeInsets.fromLTRB(6, 6, 6, 6),
@@ -90,7 +91,11 @@ class MovieCardTile {
     );
   }
 
-  static Widget _buildPosterFrame(RuleItem item, String? statusBadge) {
+  static Widget _buildPosterFrame(
+    RuleItem item,
+    String? statusBadge, [
+    String? coverGroupKey,
+  ]) {
     final promotedImg = HikerImageUrl.promoteToUltraHd(item.img ?? '');
     final overlay = statusBadge != null
         ? Positioned(
@@ -129,6 +134,7 @@ class MovieCardTile {
     return AdaptiveHikerCover(
       imageUrl: promotedImg,
       defaultAspectRatio: 0.72,
+      groupKey: coverGroupKey,
       overlay: overlay,
     );
   }

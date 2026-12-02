@@ -9,6 +9,7 @@ class WebDavConfig {
   final bool wifiOnly;
   final int syncIntervalMinutes;
   final int snapshotIntervalHours;
+  final bool allowSelfSignedCert;
 
   const WebDavConfig({
     this.url = '',
@@ -20,6 +21,7 @@ class WebDavConfig {
     this.wifiOnly = true,
     this.syncIntervalMinutes = 15,
     this.snapshotIntervalHours = 24,
+    this.allowSelfSignedCert = false,
   });
 
   Map<String, dynamic> toMap() => {
@@ -32,6 +34,7 @@ class WebDavConfig {
         'wifiOnly': wifiOnly,
         'syncIntervalMinutes': syncIntervalMinutes,
         'snapshotIntervalHours': snapshotIntervalHours,
+        'allowSelfSignedCert': allowSelfSignedCert,
       };
 
   factory WebDavConfig.fromMap(Map<String, dynamic> map) {
@@ -55,6 +58,7 @@ class WebDavConfig {
       wifiOnly: map['wifiOnly'] is bool ? map['wifiOnly'] as bool : true,
       syncIntervalMinutes: syncMin,
       snapshotIntervalHours: snapHours,
+      allowSelfSignedCert: map['allowSelfSignedCert'] == true,
     );
   }
 
@@ -68,6 +72,7 @@ class WebDavConfig {
     bool? wifiOnly,
     int? syncIntervalMinutes,
     int? snapshotIntervalHours,
+    bool? allowSelfSignedCert,
   }) =>
       WebDavConfig(
         url: url ?? this.url,
@@ -79,6 +84,7 @@ class WebDavConfig {
         wifiOnly: wifiOnly ?? this.wifiOnly,
         syncIntervalMinutes: syncIntervalMinutes ?? this.syncIntervalMinutes,
         snapshotIntervalHours: snapshotIntervalHours ?? this.snapshotIntervalHours,
+        allowSelfSignedCert: allowSelfSignedCert ?? this.allowSelfSignedCert,
       );
 }
 

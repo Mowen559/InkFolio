@@ -6,12 +6,14 @@ class WebDavSyncPolicySection extends StatelessWidget {
   final bool autoSyncOnStartup;
   final bool autoPushEnabled;
   final bool wifiOnly;
+  final bool allowSelfSignedCert;
   final int syncIntervalMinutes;
   final int snapshotIntervalHours;
   final bool showCloudDeletedBanner;
   final ValueChanged<bool> onAutoSyncChanged;
   final ValueChanged<bool> onAutoPushChanged;
   final ValueChanged<bool> onWifiOnlyChanged;
+  final ValueChanged<bool>? onAllowSelfSignedCertChanged;
   final ValueChanged<int> onSyncIntervalChanged;
   final ValueChanged<int> onSnapshotIntervalChanged;
   final VoidCallback onReuploadSnapshot;
@@ -23,12 +25,14 @@ class WebDavSyncPolicySection extends StatelessWidget {
     required this.autoSyncOnStartup,
     required this.autoPushEnabled,
     required this.wifiOnly,
+    this.allowSelfSignedCert = false,
     required this.syncIntervalMinutes,
     required this.snapshotIntervalHours,
     required this.showCloudDeletedBanner,
     required this.onAutoSyncChanged,
     required this.onAutoPushChanged,
     required this.onWifiOnlyChanged,
+    this.onAllowSelfSignedCertChanged,
     required this.onSyncIntervalChanged,
     required this.onSnapshotIntervalChanged,
     required this.onReuploadSnapshot,
@@ -135,6 +139,13 @@ class WebDavSyncPolicySection extends StatelessWidget {
           subtitle: const Text('移动蜂窝网络下暂停自动上传与拉取，防止消耗手机流量', style: TextStyle(fontSize: 12)),
           value: wifiOnly,
           onChanged: busy ? null : onWifiOnlyChanged,
+        ),
+        SwitchListTile(
+          contentPadding: EdgeInsets.zero,
+          title: const Text('允许自签名 TLS 证书', style: TextStyle(fontSize: 14)),
+          subtitle: const Text('内网 IP 自动放行；若通过公网 DDNS 域名访问自建 NAS 请开启', style: TextStyle(fontSize: 12)),
+          value: allowSelfSignedCert,
+          onChanged: busy ? null : onAllowSelfSignedCertChanged,
         ),
         SwitchListTile(
           contentPadding: EdgeInsets.zero,

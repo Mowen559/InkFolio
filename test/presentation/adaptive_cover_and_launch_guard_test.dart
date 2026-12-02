@@ -3,8 +3,13 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:deepcloud_mobile/core/engine/js_engine/js_engine_code_executor.dart';
 import 'package:deepcloud_mobile/core/engine/sandbox/sandbox_ui_actions_script.dart';
 import 'package:deepcloud_mobile/core/engine/shims/dom_and_media_shim.dart';
+import 'package:deepcloud_mobile/core/engine/shims/java_chaquopy_shim.dart';
 import 'package:deepcloud_mobile/core/player/player_launch_guard.dart';
+import 'package:deepcloud_mobile/domain/models/col_type.dart';
+import 'package:deepcloud_mobile/domain/models/rule_item.dart';
+import 'package:deepcloud_mobile/presentation/components/col_type_resolver.dart';
 import 'package:deepcloud_mobile/presentation/components/image/adaptive_hiker_cover.dart';
+import 'package:deepcloud_mobile/presentation/components/image/cover_group_aspect_coordinator.dart';
 
 void main() {
   test('AdaptiveHikerCover adapts list and grid dimensions for 16:9 landscape covers without cropping portraits', () {
@@ -17,6 +22,67 @@ void main() {
     expect(AdaptiveHikerCover.resolveListWidth(0.68, preferPortrait: true), 95);
     expect(AdaptiveHikerCover.resolveListHeight(0.68, preferPortrait: true), 130);
     expect(AdaptiveHikerCover.resolveGridAspectRatio(0.68, 0.72), 0.72);
+  });
+
+  test('CoverGroupAspectController enforces uniform group ratio by majority consensus', () async {
+    CoverGroupAspectRegistry.clear();
+    // 1) 单张横图先到达时不闪跳，维持 0.72
+    expect(CoverGroupAspectController.computeConsensusRatio([16 / 9], 0.72), 0.72);
+    // 2) 横竖混排（竖图占多数或 1:1）维持 0.72，整组不参差
+    expect(CoverGroupAspectController.computeConsensusRatio([16 / 9, 0.70, 0.68], 0.72), 0.72);
+    expect(CoverGroupAspectController.computeConsensusRatio([16 / 9, 0.72], 0.72), 0.72);
+    // 3) 多数横图时整组统一切换到横版中位数
+    expect(
+      CoverGroupAspectController.computeConsensusRatio([16 / 9, 1.6, 0.72], 0.72),
+      closeTo((16 / 9 + 1.6) / 2, 0.01),
+    );
+    // 4) 多数方图时整组统一切换到 1.0
+    expect(
+      CoverGroupAspectController.computeConsensusRatio([1.0, 1.02, 0.72], 0.72),
+      closeTo(1.01, 0.01),
+    );
+
+    // 5) 控制器异步微任务同步通知
+    final ctrl = CoverGroupAspectRegistry.obtain('test-group', defaultAspectRatio: 0.72);
+    ctrl.reportRatio('https://a.test/1.jpg', 16 / 9);
+    await Future<void>.delayed(Duration.zero);
+    expect(ctrl.value, 0.72);
+    ctrl.reportRatio('https://a.test/2.jpg', 16 / 9);
+    await Future<void>.delayed(Duration.zero);
+    expect(ctrl.value, closeTo(1.777, 0.01));
+  });
+
+  test('ColTypeResolver.resolveCoverGroupKeys groups contiguous poster grids across blank spacers', () {
+    final items = [
+      RuleItem(title: '热门剧集', url: 'hiker://empty', colType: ArticleColType.header),
+      RuleItem(title: '剧1', url: '1', img: 'https://a/1.jpg', colType: ArticleColType.movie3),
+      RuleItem(title: '', url: '', colType: ArticleColType.blankBlock),
+      RuleItem(title: '剧2', url: '2', img: 'https://a/2.jpg', colType: ArticleColType.movie3),
+      RuleItem(title: '最新电影', url: 'hiker://empty', colType: ArticleColType.text1),
+      RuleItem(title: '影1', url: '3', img: 'https://a/3.jpg', colType: ArticleColType.movie3),
+    ];
+
+    final keys = ColTypeResolver.resolveCoverGroupKeys(items);
+    expect(keys[0], isNull);
+    expect(keys[1], isNotNull);
+    expect(keys[2], isNull);
+    expect(keys[3], keys[1]);
+    expect(keys[4], isNull);
+    expect(keys[5], isNotNull);
+    expect(keys[5], isNot(keys[1]));
+  });
+
+  test('HikerJavaChaquopyShim injects Android Hiker javaContext and method_* reflection stubs', () {
+    final shim = HikerJavaChaquopyShim.build();
+    expect(shim, contains('global.javaContext'));
+    expect(shim, contains('global.CALLBACK_KEY'));
+    expect(shim, contains('global.method_setLastChapterRule'));
+    expect(shim, contains('global.method_setResult'));
+    expect(shim, contains('global.method_addItemBefore'));
+    expect(shim, contains('global.method_addItemAfter'));
+    expect(shim, contains('global.method_request'));
+    expect(shim, contains('global.method_require'));
+    expect(shim, contains('global.method_requireCache'));
   });
 
   test('PlayerLaunchGuard isolates dedupeKey locks so different items never swallow each other clicks', () async {

@@ -28,6 +28,8 @@ class SyncManager extends ChangeNotifier {
   bool _pendingPushAfterSync = false;
   @visibleForTesting
   Duration asyncPushDebounce = const Duration(seconds: 3);
+  @visibleForTesting
+  Duration nonUrgentPushDebounce = const Duration(seconds: 30);
 
   SyncManager._init();
 
@@ -148,8 +150,9 @@ class SyncManager extends ChangeNotifier {
       _pendingPushAfterSync = true;
       return;
     }
+    final delay = _pendingUrgentPush ? asyncPushDebounce : nonUrgentPushDebounce;
     _pushDebounceTimer?.cancel();
-    _pushDebounceTimer = Timer(asyncPushDebounce, () {
+    _pushDebounceTimer = Timer(delay, () {
       unawaited(_executeScheduledPush());
     });
   }

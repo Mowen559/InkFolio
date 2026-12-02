@@ -19,7 +19,8 @@ final class _FullGroupRow extends _FlowRowEntry {
 final class _GridCell {
   final RuleItem item;
   final int span;
-  const _GridCell(this.item, this.span);
+  final String? coverGroupKey;
+  const _GridCell(this.item, this.span, [this.coverGroupKey]);
 }
 
 final class _GridCellsRow extends _FlowRowEntry {
@@ -112,16 +113,17 @@ class ColTypeSliverBuilder {
   }) {
     const totalGrid = ColTypeResolver.gridCrossAxisCount;
     if (cells.length == 1 && cells.first.span >= totalGrid) {
-      final item = cells.first.item;
+      final cell = cells.first;
       return RepaintBoundary(
         child: ColTypeResolver.buildItemWidget(
           context: context,
-          item: item,
-          onTap: () => onItemTap(item),
+          item: cell.item,
+          onTap: () => onItemTap(cell.item),
           onPlayMedia: onPlayMedia,
           onItemTapWithParam: onItemTap,
           onLongPress: onLongPress,
           activePlaybackUrl: activePlaybackUrl,
+          coverGroupKey: cell.coverGroupKey,
         ),
       );
     }
@@ -142,6 +144,7 @@ class ColTypeSliverBuilder {
               onItemTapWithParam: onItemTap,
               onLongPress: onLongPress,
               activePlaybackUrl: activePlaybackUrl,
+              coverGroupKey: cell.coverGroupKey,
             ),
           ),
         ),
@@ -173,6 +176,7 @@ class ColTypeSliverBuilder {
   }) {
     final rows = <_FlowRowEntry>[];
     final scrollBuffer = <RuleItem>[];
+    final coverGroupKeys = ColTypeResolver.resolveCoverGroupKeys(items);
     final flexBuffer = <RuleItem>[];
     var pendingCells = <_GridCell>[];
     var pendingSpan = 0;
@@ -280,7 +284,7 @@ class ColTypeSliverBuilder {
           pendingSpan + span > ColTypeResolver.gridCrossAxisCount) {
         flushGridRow();
       }
-      pendingCells.add(_GridCell(item, span));
+      pendingCells.add(_GridCell(item, span, coverGroupKeys[i]));
       pendingSpan += span;
       if (pendingSpan >= ColTypeResolver.gridCrossAxisCount) {
         flushGridRow();

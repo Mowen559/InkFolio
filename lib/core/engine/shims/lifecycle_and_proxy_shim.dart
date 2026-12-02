@@ -152,27 +152,44 @@ class HikerLifecycleAndProxyShim {
       function fetchCache(url, hours, options) {
         var u = String(url || '');
         if (!u) return '';
-        var ttlMs = (Number(hours) > 0 ? Number(hours) : 24) * 3600000;
+        var hNum = (hours === undefined || hours === null || hours === '') ? 24 : Number(hours);
         var hashStr = (typeof global.md5 === 'function') ? global.md5(u) : encodeURIComponent(u);
         var cacheKey = '__fetchCache_' + hashStr;
+        var staleData = '';
         try {
           var rawCached = (typeof global.getMyVar === 'function') ? global.getMyVar(cacheKey, '') : '';
           if (rawCached) {
             var parsed = JSON.parse(rawCached);
-            if (parsed && parsed.t && (Date.now() - parsed.t) < ttlMs && typeof parsed.d === 'string') {
-              return parsed.d;
+            if (parsed && typeof parsed.d === 'string' && parsed.d.length > 0) {
+              staleData = parsed.d;
+              if (hNum < 0) return staleData;
+              if (hNum > 0 && parsed.t && (Date.now() - parsed.t) < hNum * 3600000) {
+                return staleData;
+              }
             }
           }
         } catch (_) {}
         var body = (typeof global.fetch === 'function') ? global.fetch(u, options || {}) : '';
-        if (body && body.length > 0 && body.length < 200000) {
+        var trimmed = String(body || '').trim();
+        var isInvalid = trimmed.length === 0 ||
+            trimmed.indexOf('<!DOCTYPE') === 0 ||
+            trimmed.indexOf('<html') === 0 ||
+            (trimmed.length < 2000 && (
+              trimmed.indexOf('404: Not Found') !== -1 ||
+              trimmed.indexOf('403 Forbidden') !== -1 ||
+              trimmed.indexOf('502 Bad Gateway') !== -1
+            ));
+        if (isInvalid && staleData) {
+          return staleData;
+        }
+        if (!isInvalid && body && body.length < 200000) {
           try {
             if (typeof global.putMyVar === 'function') {
               global.putMyVar(cacheKey, JSON.stringify({ t: Date.now(), d: body }));
             }
           } catch (_) {}
         }
-        return body;
+        return body || '';
       }
       global.fetchCache = fetchCache;
       global.fc = fetchCache;

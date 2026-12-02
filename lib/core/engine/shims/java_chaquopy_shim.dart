@@ -362,6 +362,71 @@ class HikerJavaChaquopyShim {
       window.addListener = global.addListener;
       window._listeners = global._listeners;
       window.yiji = global.yiji;
+
+      // 原生海阔 Java 反射调用桩（青木生态 hijackEnv 会重写 setLastChapterRule/request/require 并调用 method_*）
+      var _createJavaMethodStub = function(fn) {
+        return {
+          invoke: function(_ctx) {
+            if (typeof fn !== 'function') return undefined;
+            var args = [];
+            for (var i = 1; i < arguments.length; i++) args.push(arguments[i]);
+            return fn.apply(global, args);
+          }
+        };
+      };
+      if (typeof global.javaContext === 'undefined') global.javaContext = {};
+      if (typeof global.CALLBACK_KEY === 'undefined') global.CALLBACK_KEY = '';
+      if (typeof global.MY_TYPE === 'undefined') global.MY_TYPE = '';
+      if (typeof global.MY_PARAMS === 'undefined') global.MY_PARAMS = {};
+      if (typeof global.method_setResult === 'undefined') {
+        global.method_setResult = _createJavaMethodStub(function(res) {
+          if (typeof global.setResult === 'function') return global.setResult(res);
+        });
+      }
+      if (typeof global.method_addItemAfter === 'undefined') {
+        global.method_addItemAfter = _createJavaMethodStub(function(id, item) {
+          if (typeof global.addItemAfter === 'function') return global.addItemAfter(id, item);
+        });
+      }
+      if (typeof global.method_addItemBefore === 'undefined') {
+        global.method_addItemBefore = _createJavaMethodStub(function(id, item) {
+          if (typeof global.addItemBefore === 'function') return global.addItemBefore(id, item);
+        });
+      }
+      if (typeof global.method_setLastChapterRule === 'undefined') {
+        global.method_setLastChapterRule = _createJavaMethodStub(function(ruleStr) {
+          try { sendMessage('__native_setLastChapterRule', String(ruleStr || '')); } catch (_) {}
+        });
+      }
+      if (typeof global.method_request === 'undefined') {
+        global.method_request = _createJavaMethodStub(function(url, opt) {
+          if (typeof global.request0 === 'function') return global.request0(url, opt);
+          if (typeof global.request === 'function') return global.request(url, opt);
+          return '';
+        });
+      }
+      if (typeof global.method_require === 'undefined') {
+        global.method_require = _createJavaMethodStub(function(url, opt) {
+          if (typeof global.require === 'function') return global.require(url, opt);
+        });
+      }
+      if (typeof global.method_requireCache === 'undefined') {
+        global.method_requireCache = _createJavaMethodStub(function(url, opt) {
+          if (typeof global.requireCache === 'function') return global.requireCache(url, opt);
+          if (typeof global.require === 'function') return global.require(url, opt);
+        });
+      }
+      window.javaContext = global.javaContext;
+      window.CALLBACK_KEY = global.CALLBACK_KEY;
+      window.MY_TYPE = global.MY_TYPE;
+      window.MY_PARAMS = global.MY_PARAMS;
+      window.method_setResult = global.method_setResult;
+      window.method_addItemAfter = global.method_addItemAfter;
+      window.method_addItemBefore = global.method_addItemBefore;
+      window.method_setLastChapterRule = global.method_setLastChapterRule;
+      window.method_request = global.method_request;
+      window.method_require = global.method_require;
+      window.method_requireCache = global.method_requireCache;
     ''';
   }
 }

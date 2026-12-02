@@ -67,6 +67,19 @@ class WebDavSyncService {
   static const Duration defaultConnectTimeout = Duration(seconds: 20);
   static const Duration defaultTransferTimeout = Duration(seconds: 120);
 
+  static bool shouldAllowBadCertificate(String host, {bool allowSelfSigned = false}) {
+    if (allowSelfSigned) return true;
+    final h = host.trim().toLowerCase();
+    if (h == 'localhost' || h == '127.0.0.1' || h == '::1' || h.endsWith('.local')) return true;
+    if (h.startsWith('10.') || h.startsWith('192.168.')) return true;
+    final m172 = RegExp(r'^172\.(\d+)\.').firstMatch(h);
+    if (m172 != null) {
+      final second = int.tryParse(m172.group(1) ?? '') ?? -1;
+      if (second >= 16 && second <= 31) return true;
+    }
+    return false;
+  }
+
   /// 构造独立专用的 WebDAV Dio 客户端（连接超时与大文件收发超时解耦，适配坚果云限速通道）
   Dio _createDio(
     WebDavConfig config, {
@@ -91,7 +104,8 @@ class WebDavSyncService {
     if (dio.httpClientAdapter is IOHttpClientAdapter) {
       (dio.httpClientAdapter as IOHttpClientAdapter).createHttpClient = () {
         final client = HttpClient();
-        client.badCertificateCallback = (cert, host, port) => true;
+        client.badCertificateCallback = (cert, host, port) =>
+            shouldAllowBadCertificate(host, allowSelfSigned: config.allowSelfSignedCert);
         return client;
       };
     }
@@ -234,11 +248,12 @@ class WebDavSyncService {
     }
   }
 
-  /// 上传全量快照至 WebDAV
+  /// 上传全量快照至 WebDAV（遇 HTTP 412 乐观锁冲突时自动拉取合并并重试一次）
   Future<SyncResult> pushBackup(
     WebDavConfig config, {
     bool createHistoryCopy = true,
     bool includeCompanionZip = true,
+    bool retryOnConflict = true,
   }) async {
     if (config.url.trim().isEmpty) {
       return SyncResult(success: false, message: '未配置 WebDAV 服务器地址');
@@ -263,6 +278,17 @@ class WebDavSyncService {
       final targetUrl = resolveUrl(config.url, config.remoteDir, 'deepcloud_sync_latest.json');
       final response = await _putJsonBytes(dio, targetUrl, bytes, ifMatchEtag: prevState.lastSnapshotEtag);
       if (response.statusCode == 412) {
+        if (retryOnConflict) {
+          final merged = await pullBackup(config, replayDeltas: true);
+          if (merged.success) {
+            return await pushBackup(
+              config,
+              createHistoryCopy: createHistoryCopy,
+              includeCompanionZip: includeCompanionZip,
+              retryOnConflict: false,
+            );
+          }
+        }
         return SyncResult(success: false, message: '远端快照已被其他设备更新 (HTTP 412)，请先拉取合并后再上传');
       }
       final success = response.statusCode == 200 || response.statusCode == 201 || response.statusCode == 204;
