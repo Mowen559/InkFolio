@@ -4,10 +4,13 @@ import 'package:flutter/material.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 import '../../../core/auth/cloud_auth_qr_helper.dart';
 import '../../../core/auth/cloud_auth_service.dart';
+import 'cloud_qr_grant_panel.dart';
 
-/// 移动端扫一扫 & 6 位配对码授权登录页面
+/// 跨端扫码授权页：无摄像头桌面端直接出示反向授权二维码（回调确认免填配对码），移动端支持扫一扫与出示双模式
 class CloudQrScannerPage extends StatefulWidget {
-  const CloudQrScannerPage({super.key});
+  final Widget? grantPanelOverride;
+
+  const CloudQrScannerPage({super.key, this.grantPanelOverride});
 
   @override
   State<CloudQrScannerPage> createState() => _CloudQrScannerPageState();
@@ -16,6 +19,7 @@ class CloudQrScannerPage extends StatefulWidget {
 class _CloudQrScannerPageState extends State<CloudQrScannerPage> {
   final _pairCodeCtrl = TextEditingController();
   bool _processing = false;
+  bool _showGrantQrOnMobile = false;
 
   bool get _supportsCamera => !kIsWeb && (Platform.isAndroid || Platform.isIOS);
 
@@ -110,70 +114,79 @@ class _CloudQrScannerPageState extends State<CloudQrScannerPage> {
 
   @override
   Widget build(BuildContext context) {
+    final grantPanel = widget.grantPanelOverride ?? const CloudQrGrantPanel();
     return Scaffold(
       appBar: AppBar(title: const Text('扫码授权登录')),
       body: Column(
         children: [
-          if (_supportsCamera)
-            Expanded(
-              child: Stack(
-                alignment: Alignment.center,
-                children: [
-                  MobileScanner(
-                    onDetect: (capture) {
-                      final code = capture.barcodes.firstOrNull?.rawValue;
-                      if (code != null && code.isNotEmpty) {
-                        _handleInput(code);
-                      }
-                    },
-                  ),
-                  Container(
-                    width: 220,
-                    height: 220,
-                    decoration: BoxDecoration(
-                      border: Border.all(color: Theme.of(context).colorScheme.primary, width: 2.5),
-                      borderRadius: BorderRadius.circular(16),
+          if (_supportsCamera) ...[
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 10, 16, 4),
+              child: SegmentedButton<bool>(
+                segments: const [
+                  ButtonSegment(value: false, label: Text('扫一扫授权'), icon: Icon(Icons.qr_code_scanner_rounded, size: 16)),
+                  ButtonSegment(value: true, label: Text('出示授权码'), icon: Icon(Icons.qr_code_2_rounded, size: 16)),
+                ],
+                selected: {_showGrantQrOnMobile},
+                onSelectionChanged: (v) => setState(() => _showGrantQrOnMobile = v.first),
+              ),
+            ),
+            if (_showGrantQrOnMobile)
+              Expanded(child: grantPanel)
+            else
+              Expanded(
+                child: Stack(
+                  alignment: Alignment.center,
+                  children: [
+                    MobileScanner(
+                      onDetect: (capture) {
+                        final code = capture.barcodes.firstOrNull?.rawValue;
+                        if (code != null && code.isNotEmpty) {
+                          _handleInput(code);
+                        }
+                      },
                     ),
+                    Container(
+                      width: 220,
+                      height: 220,
+                      decoration: BoxDecoration(
+                        border: Border.all(color: Theme.of(context).colorScheme.primary, width: 2.5),
+                        borderRadius: BorderRadius.circular(16),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+          ] else
+            Expanded(child: grantPanel),
+          if (!_supportsCamera || !_showGrantQrOnMobile)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: TextField(
+                      controller: _pairCodeCtrl,
+                      maxLength: 6,
+                      keyboardType: TextInputType.number,
+                      decoration: const InputDecoration(
+                        labelText: '电视等无摄像头端兜底：输入 6 位配对码',
+                        counterText: '',
+                        border: OutlineInputBorder(),
+                        isDense: true,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  FilledButton(
+                    onPressed: _processing ? null : () => _handleInput(_pairCodeCtrl.text),
+                    child: _processing
+                        ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
+                        : const Text('配对授权'),
                   ),
                 ],
               ),
-            )
-          else
-            const Expanded(
-              child: Center(
-                child: Padding(
-                  padding: EdgeInsets.all(24),
-                  child: Text('当前桌面环境请直接输入目标端显示的 6 位数字配对码完成授权'),
-                ),
-              ),
             ),
-          Padding(
-            padding: const EdgeInsets.all(16),
-            child: Row(
-              children: [
-                Expanded(
-                  child: TextField(
-                    controller: _pairCodeCtrl,
-                    maxLength: 6,
-                    keyboardType: TextInputType.number,
-                    decoration: const InputDecoration(
-                      labelText: '输入 6 位配对码',
-                      counterText: '',
-                      border: OutlineInputBorder(),
-                      isDense: true,
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 10),
-                FilledButton(
-                  onPressed: _processing ? null : () => _handleInput(_pairCodeCtrl.text),
-                  child: _processing
-                      ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
-                      : const Text('授权登录'),
-                ),
-              ],
-            ),
-          ),
         ],
       ),
     );

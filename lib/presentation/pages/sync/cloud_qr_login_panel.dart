@@ -1,8 +1,11 @@
 import 'dart:async';
+import 'dart:io';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 import '../../../core/auth/cloud_auth_qr_helper.dart';
 import '../../../core/auth/cloud_auth_service.dart';
+import 'cloud_qr_claim_scanner_page.dart';
 
 /// 跨端扫码登录被扫端面板（适配 Flutter PC 与 TV 大屏遥控器焦点）
 class CloudQrLoginPanel extends StatefulWidget {
@@ -219,11 +222,31 @@ class _CloudQrLoginPanelState extends State<CloudQrLoginPanel> {
           style: TextStyle(fontSize: widget.isTv ? 14 : 12, color: theme.colorScheme.onSurfaceVariant),
         ),
         const SizedBox(height: 12),
-        FilledButton.tonalIcon(
-          autofocus: widget.isTv,
-          onPressed: _initSession,
-          icon: const Icon(Icons.refresh, size: 18),
-          label: const Text('刷新二维码'),
+        Wrap(
+          alignment: WrapAlignment.center,
+          spacing: 10,
+          runSpacing: 8,
+          children: [
+            FilledButton.tonalIcon(
+              autofocus: widget.isTv,
+              onPressed: _initSession,
+              icon: const Icon(Icons.refresh, size: 18),
+              label: const Text('刷新二维码'),
+            ),
+            if (!widget.isTv && !kIsWeb && (Platform.isAndroid || Platform.isIOS))
+              OutlinedButton.icon(
+                onPressed: () async {
+                  final loggedIn = await Navigator.of(context).push<bool>(
+                    MaterialPageRoute(builder: (_) => const CloudQrClaimScannerPage()),
+                  );
+                  if (loggedIn == true && mounted) {
+                    widget.onSuccess();
+                  }
+                },
+                icon: const Icon(Icons.qr_code_scanner_rounded, size: 18),
+                label: const Text('扫已登录端二维码登录'),
+              ),
+          ],
         ),
       ],
     );

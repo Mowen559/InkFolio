@@ -189,6 +189,13 @@ class CloudAuthQrHelper {
     if (resp == null) return;
   }
 
+  static Map<String, dynamic> unwrapData(
+    dynamic raw, {
+    required String fallback,
+    bool allowEmptyData = false,
+  }) =>
+      _unwrapData(raw, fallback: fallback, allowEmptyData: allowEmptyData);
+
   static Map<String, dynamic> _unwrapData(
     dynamic raw, {
     required String fallback,
