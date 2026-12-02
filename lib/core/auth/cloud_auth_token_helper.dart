@@ -172,13 +172,16 @@ class CloudAuthTokenHelper {
     return (accessToken: '', refreshToken: '', authRejected: false, errorMessage: errMsg);
   }
 
-  /// 统一带 401 刷新重放的授权请求执行器
+  /// 统一带 401 刷新重放的授权请求执行器（支持 dataBuilder 每次重试重建流与上传进度回调）
   static Future<Response<dynamic>?> executeAuthorizedRequest({
     required Dio dio,
     required String serverBaseUrl,
     required String method,
     required String path,
     dynamic data,
+    dynamic Function()? dataBuilder,
+    ProgressCallback? onSendProgress,
+    CancelToken? cancelToken,
     required bool Function() hasToken,
     required Future<Map<String, String>> Function(String method, String path) buildHeaders,
     required Future<bool> Function() refreshAccessToken,
@@ -189,7 +192,9 @@ class CloudAuthTokenHelper {
 
     var response = await dio.request(
       '$serverBaseUrl$path',
-      data: data,
+      data: dataBuilder != null ? dataBuilder() : data,
+      cancelToken: cancelToken,
+      onSendProgress: onSendProgress,
       options: Options(
         method: method,
         headers: headers,
@@ -201,7 +206,9 @@ class CloudAuthTokenHelper {
       if (headers.isEmpty) return response;
       response = await dio.request(
         '$serverBaseUrl$path',
-        data: data,
+        data: dataBuilder != null ? dataBuilder() : data,
+        cancelToken: cancelToken,
+        onSendProgress: onSendProgress,
         options: Options(
           method: method,
           headers: headers,

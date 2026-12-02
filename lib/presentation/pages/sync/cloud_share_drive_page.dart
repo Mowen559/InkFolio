@@ -1,3 +1,4 @@
+import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../../core/market/cloud_share_drive_service.dart';
@@ -5,6 +6,8 @@ import '../../../core/market/rule_clipboard_detector.dart';
 import '../../components/tv_focusable_card.dart';
 import 'cloud_invite_redeem_card.dart';
 import 'cloud_share_drive_dialogs.dart';
+import 'cloud_share_file_card.dart';
+import 'cloud_share_upload_progress_card.dart';
 
 /// 墨海用户侧规则云空间网盘页面（原生规则 & 紧凑全量备份）
 class CloudShareDrivePage extends StatefulWidget {
@@ -19,6 +22,9 @@ class _CloudShareDrivePageState extends State<CloudShareDrivePage> {
   bool _loading = true;
   bool _busy = false;
   String? _error;
+  int _uploadRateBytesPerSec = CloudShareUploadStreamHelper.defaultMaxBytesPerSecond;
+  CloudUploadProgress? _uploadProgress;
+  CancelToken? _uploadCancelToken;
 
   @override
   void initState() {
@@ -101,24 +107,53 @@ class _CloudShareDrivePageState extends State<CloudShareDrivePage> {
     }
   }
 
-  Future<void> _handleUploadCompactBackup() async {
-    final opts = await CloudShareDriveDialogs.promptUploadOptions(context, title: '全量紧凑规则备份');
-    if (opts == null || !mounted) return;
-
-    setState(() => _busy = true);
-    try {
-      final entry = await CloudShareDriveService.instance.uploadCompactFullBackup(
-        password: opts.password,
-        expireDays: opts.expireDays,
+  Future<void> _runManagedBackupUpload(
+    Future<void> Function(CancelToken cancelToken, void Function(CloudUploadProgress) onProgress) runner,
+  ) async {
+    final cancelToken = CancelToken();
+    setState(() {
+      _busy = true;
+      _uploadCancelToken = cancelToken;
+      _uploadProgress = CloudUploadProgress(
+        stage: CloudUploadStage.compressing,
+        sentBytes: 0,
+        totalBytes: 0,
+        bytesPerSecond: 0,
+        rateLimitBytesPerSec: _uploadRateBytesPerSec,
       );
-      await _copyUri(entry.shareUri);
-      _tip('备份压缩上传成功！原 JSON ${_fmtBytes(entry.rawSizeBytes)} → 云端计费 ${_fmtBytes(entry.billedSizeBytes)}');
-      await _reload();
+    });
+    try {
+      await runner(cancelToken, (p) {
+        if (mounted) setState(() => _uploadProgress = p);
+      });
     } catch (e) {
       _tip(e.toString().replaceFirst('Exception: ', ''), isError: true);
     } finally {
-      if (mounted) setState(() => _busy = false);
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _uploadCancelToken = null;
+          _uploadProgress = null;
+        });
+      }
     }
+  }
+
+  Future<void> _handleUploadCompactBackup() async {
+    final opts = await CloudShareDriveDialogs.promptUploadOptions(context, title: '全量紧凑规则备份');
+    if (opts == null || !mounted) return;
+    await _runManagedBackupUpload((cancelToken, onProgress) async {
+      final entry = await CloudShareDriveService.instance.uploadCompactFullBackup(
+        password: opts.password,
+        expireDays: opts.expireDays,
+        maxBytesPerSecond: _uploadRateBytesPerSec,
+        cancelToken: cancelToken,
+        onProgress: onProgress,
+      );
+      await _copyUri(entry.shareUri);
+      _tip('备份流式上传成功！原 JSON ${_fmtBytes(entry.rawSizeBytes)} → 云端计费 ${_fmtBytes(entry.billedSizeBytes)}');
+      await _reload();
+    });
   }
 
   Future<void> _handleReplaceFile(CloudShareFileEntry item) async {
@@ -127,7 +162,7 @@ class _CloudShareDrivePageState extends State<CloudShareDrivePage> {
         context: context,
         builder: (ctx) => AlertDialog(
           title: Text('更新备份「${item.title}」?'),
-          content: const Text('将用当前最新全部规则/源/足迹生成高压缩快照替换旧文件，旧文件将被删除并释放空间，当前分享码继续有效。'),
+          content: const Text('将用当前最新全部规则/源/足迹生成高压缩快照流式覆盖旧文件，旧文件将被删除并释放空间，当前分享码继续有效。'),
           actions: [
             TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: const Text('取消')),
             FilledButton(onPressed: () => Navigator.of(ctx).pop(true), child: const Text('确认更新')),
@@ -135,16 +170,17 @@ class _CloudShareDrivePageState extends State<CloudShareDrivePage> {
         ),
       );
       if (confirm != true || !mounted) return;
-      setState(() => _busy = true);
-      try {
-        await CloudShareDriveService.instance.replaceWithCompactBackup(item.id, title: item.title);
-        _tip('云备份已覆盖更新，旧文件已删除');
+      await _runManagedBackupUpload((cancelToken, onProgress) async {
+        await CloudShareDriveService.instance.replaceWithCompactBackup(
+          item.id,
+          title: item.title,
+          maxBytesPerSecond: _uploadRateBytesPerSec,
+          cancelToken: cancelToken,
+          onProgress: onProgress,
+        );
+        _tip('云备份已流式覆盖更新，旧文件已删除');
         await _reload();
-      } catch (e) {
-        _tip(e.toString().replaceFirst('Exception: ', ''), isError: true);
-      } finally {
-        if (mounted) setState(() => _busy = false);
-      }
+      });
       return;
     }
 
@@ -347,6 +383,19 @@ class _CloudShareDrivePageState extends State<CloudShareDrivePage> {
                       ],
                     ),
                     const SizedBox(height: 10),
+                    CloudShareRateLimitSelector(
+                      selectedBytesPerSec: _uploadRateBytesPerSec,
+                      enabled: !_busy,
+                      onChanged: (v) => setState(() => _uploadRateBytesPerSec = v),
+                    ),
+                    if (_uploadProgress != null)
+                      CloudShareUploadProgressCard(
+                        progress: _uploadProgress!,
+                        onCancel: _uploadCancelToken == null || (_uploadCancelToken?.isCancelled ?? false)
+                            ? null
+                            : () => _uploadCancelToken?.cancel('用户主动取消上传'),
+                      ),
+                    const SizedBox(height: 10),
                     Text(
                       '提示：分享口令默认永久有效；若在此删除文件、重置分享码或达到过期时间，原分享口令将立即失效。',
                       style: TextStyle(fontSize: 12, color: theme.hintColor),
@@ -373,94 +422,20 @@ class _CloudShareDrivePageState extends State<CloudShareDrivePage> {
                 ),
               )
             else
-              ...drive.files.map((item) => _buildFileCard(context, item)),
+              ...drive.files.map((item) => CloudShareFileCard(
+                    item: item,
+                    busy: _busy,
+                    onCopy: () => _copyUri(item.shareUri),
+                    onReplace: () => _handleReplaceFile(item),
+                    onSettings: () => _handleSettings(item),
+                    onResetCode: () => _handleResetCode(item),
+                    onDelete: () => _handleDelete(item),
+                  )),
           ],
         ),
       ),
     );
   }
 
-  Widget _buildFileCard(BuildContext context, CloudShareFileEntry item) {
-    final theme = Theme.of(context);
-    final isBackup = item.fileType == 'FULL_BACKUP';
-    return Card(
-      margin: const EdgeInsets.only(bottom: 10),
-      child: Padding(
-        padding: const EdgeInsets.all(14),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Chip(
-                  visualDensity: VisualDensity.compact,
-                  label: Text(isBackup ? '全量备份' : '单条规则', style: const TextStyle(fontSize: 11)),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(item.title, maxLines: 1, overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
-                ),
-                if (item.passwordProtected) const Icon(Icons.lock_rounded, size: 16),
-                if (item.expired)
-                  Padding(
-                    padding: const EdgeInsets.only(left: 6),
-                    child: Text('已过期', style: TextStyle(fontSize: 11, color: theme.colorScheme.error)),
-                  ),
-              ],
-            ),
-            const SizedBox(height: 6),
-            Text(
-              '首次分配码：${item.initialShareCode}   ·   当前口令：${item.shareUri}',
-              style: TextStyle(fontSize: 12.5, fontFamily: 'monospace', color: theme.colorScheme.primary),
-            ),
-            const SizedBox(height: 4),
-            Text(
-              '计费 ${_fmtBytes(item.billedSizeBytes)}（原始 ${_fmtBytes(item.rawSizeBytes)}） · 提取 ${item.downloadCount} 次'
-              '${item.expireAt != null ? " · 过期 ${item.expireAt}" : " · 永久有效"}',
-              style: TextStyle(fontSize: 11.5, color: theme.hintColor),
-            ),
-            const SizedBox(height: 10),
-            Wrap(
-              spacing: 8,
-              runSpacing: 6,
-              children: [
-                OutlinedButton.icon(
-                  icon: const Icon(Icons.copy_rounded, size: 15),
-                  label: const Text('复制口令'),
-                  onPressed: () => _copyUri(item.shareUri),
-                ),
-                OutlinedButton.icon(
-                  icon: const Icon(Icons.system_update_alt_rounded, size: 15),
-                  label: const Text('更新文件'),
-                  onPressed: _busy ? null : () => _handleReplaceFile(item),
-                ),
-                OutlinedButton.icon(
-                  icon: const Icon(Icons.shield_outlined, size: 15),
-                  label: const Text('密码/有效期'),
-                  onPressed: _busy ? null : () => _handleSettings(item),
-                ),
-                OutlinedButton.icon(
-                  icon: const Icon(Icons.refresh_rounded, size: 15),
-                  label: const Text('重置分享码'),
-                  onPressed: _busy ? null : () => _handleResetCode(item),
-                ),
-                TextButton.icon(
-                  icon: Icon(Icons.delete_outline_rounded, size: 16, color: theme.colorScheme.error),
-                  label: Text('删除', style: TextStyle(color: theme.colorScheme.error)),
-                  onPressed: _busy ? null : () => _handleDelete(item),
-                ),
-              ],
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  static String _fmtBytes(int bytes) {
-    if (bytes < 1024) return '$bytes B';
-    if (bytes < 1024 * 1024) return '${(bytes / 1024).toStringAsFixed(1)} KB';
-    return '${(bytes / (1024 * 1024)).toStringAsFixed(2)} MB';
-  }
+  static String _fmtBytes(int bytes) => CloudShareUploadStreamHelper.formatBytes(bytes);
 }

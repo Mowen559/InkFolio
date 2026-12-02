@@ -1,209 +1,19 @@
 import 'dart:convert';
+import 'dart:typed_data';
 import 'package:dio/dio.dart';
 import '../../domain/models/hiker_rule_export_serializer.dart';
 import '../../domain/models/rule.dart';
 import '../auth/cloud_auth_service.dart';
+import 'cloud_share_drive_models.dart';
 import 'cloud_share_rule_reuse_helper.dart';
+import 'cloud_share_upload_stream_helper.dart';
 import 'export/deepcloud_compact_backup_codec.dart';
 
+export 'cloud_share_drive_models.dart';
 export 'cloud_share_rule_reuse_helper.dart'
     show CloudShareResolutionResult, CloudShareReuseStatus, CloudShareRuleReuseHelper;
-
-int _asInt(dynamic v, [int fallback = 0]) {
-  if (v == null) return fallback;
-  if (v is num) return v.toInt();
-  return int.tryParse(v.toString().trim()) ?? fallback;
-}
-
-class CloudSharePasswordRequiredException implements Exception {
-  final String shareCode;
-  final CloudSharePublicMeta? meta;
-
-  CloudSharePasswordRequiredException(this.shareCode, {this.meta});
-
-  @override
-  String toString() => '该分享文件受密码保护，请输入提取密码';
-}
-
-class CloudShareFileEntry {
-  final int id;
-  final String fileType;
-  final String? appId;
-  final String title;
-  final String? summary;
-  final String initialShareCode;
-  final String activeShareCode;
-  final String shareUri;
-  final bool passwordProtected;
-  final String? expireAt;
-  final bool expired;
-  final int rawSizeBytes;
-  final int billedSizeBytes;
-  final int downloadCount;
-  final int resetCount;
-  final String? updatedAt;
-
-  const CloudShareFileEntry({
-    required this.id,
-    required this.fileType,
-    this.appId,
-    required this.title,
-    this.summary,
-    required this.initialShareCode,
-    required this.activeShareCode,
-    required this.shareUri,
-    required this.passwordProtected,
-    this.expireAt,
-    required this.expired,
-    required this.rawSizeBytes,
-    required this.billedSizeBytes,
-    required this.downloadCount,
-    required this.resetCount,
-    this.updatedAt,
-  });
-
-  factory CloudShareFileEntry.fromJson(Map<String, dynamic> j) => CloudShareFileEntry(
-        id: _asInt(j['id']),
-        fileType: j['fileType']?.toString() ?? 'NATIVE_RULE',
-        appId: j['appId']?.toString(),
-        title: j['title']?.toString() ?? '未命名文件',
-        summary: j['summary']?.toString(),
-        initialShareCode: j['initialShareCode']?.toString() ?? '',
-        activeShareCode: j['activeShareCode']?.toString() ?? '',
-        shareUri: j['shareUri']?.toString() ?? 'dccloud://${j['activeShareCode'] ?? ''}',
-        passwordProtected: j['passwordProtected'] == true,
-        expireAt: j['expireAt']?.toString(),
-        expired: j['expired'] == true,
-        rawSizeBytes: _asInt(j['rawSizeBytes']),
-        billedSizeBytes: _asInt(j['billedSizeBytes']),
-        downloadCount: _asInt(j['downloadCount']),
-        resetCount: _asInt(j['resetCount']),
-        updatedAt: j['updatedAt']?.toString(),
-      );
-}
-
-class CloudShareDriveSummary {
-  final int usedBytes;
-  final int quotaBytes;
-  final int remainingBytes;
-  final bool quotaEnabled;
-  final bool overQuota;
-  final bool inviteRedeemed;
-  final String? quotaExpireAt;
-  final List<CloudShareFileEntry> files;
-
-  const CloudShareDriveSummary({
-    required this.usedBytes,
-    required this.quotaBytes,
-    required this.remainingBytes,
-    required this.quotaEnabled,
-    this.overQuota = false,
-    this.inviteRedeemed = false,
-    this.quotaExpireAt,
-    required this.files,
-  });
-
-  factory CloudShareDriveSummary.fromJson(Map<String, dynamic> j) {
-    final rawFiles = j['files'] is List ? j['files'] as List : const [];
-    return CloudShareDriveSummary(
-      usedBytes: _asInt(j['usedBytes']),
-      quotaBytes: _asInt(j['quotaBytes']),
-      remainingBytes: _asInt(j['remainingBytes']),
-      quotaEnabled: j['quotaEnabled'] == true,
-      overQuota: j['overQuota'] == true,
-      inviteRedeemed: j['inviteRedeemed'] == true,
-      quotaExpireAt: j['quotaExpireAt']?.toString(),
-      files: rawFiles
-          .whereType<Map>()
-          .map((e) => CloudShareFileEntry.fromJson(Map<String, dynamic>.from(e)))
-          .toList(),
-    );
-  }
-}
-
-class CloudSharePublicMeta {
-  final String fileType;
-  final String? appId;
-  final String title;
-  final String? summary;
-  final String? ownerUsername;
-  final String shareCode;
-  final bool passwordProtected;
-  final String? expireAt;
-  final bool expired;
-  final int rawSizeBytes;
-  final int billedSizeBytes;
-  final int downloadCount;
-
-  const CloudSharePublicMeta({
-    required this.fileType,
-    this.appId,
-    required this.title,
-    this.summary,
-    this.ownerUsername,
-    required this.shareCode,
-    required this.passwordProtected,
-    this.expireAt,
-    required this.expired,
-    required this.rawSizeBytes,
-    required this.billedSizeBytes,
-    required this.downloadCount,
-  });
-
-  factory CloudSharePublicMeta.fromJson(Map<String, dynamic> j) => CloudSharePublicMeta(
-        fileType: j['fileType']?.toString() ?? 'NATIVE_RULE',
-        appId: j['appId']?.toString(),
-        title: j['title']?.toString() ?? '云空间分享文件',
-        summary: j['summary']?.toString(),
-        ownerUsername: j['ownerUsername']?.toString(),
-        shareCode: j['shareCode']?.toString() ?? '',
-        passwordProtected: j['passwordProtected'] == true,
-        expireAt: j['expireAt']?.toString(),
-        expired: j['expired'] == true,
-        rawSizeBytes: _asInt(j['rawSizeBytes']),
-        billedSizeBytes: _asInt(j['billedSizeBytes']),
-        downloadCount: _asInt(j['downloadCount']),
-      );
-}
-
-class CloudSharePullResult {
-  final int fileId;
-  final String fileType;
-  final String? appId;
-  final String title;
-  final String? summary;
-  final String? ownerUsername;
-  final String shareCode;
-  final String contentFormat;
-  final String? contentText;
-  final String? contentBase64;
-
-  const CloudSharePullResult({
-    required this.fileId,
-    required this.fileType,
-    this.appId,
-    required this.title,
-    this.summary,
-    this.ownerUsername,
-    required this.shareCode,
-    required this.contentFormat,
-    this.contentText,
-    this.contentBase64,
-  });
-
-  factory CloudSharePullResult.fromJson(Map<String, dynamic> j) => CloudSharePullResult(
-        fileId: _asInt(j['fileId']),
-        fileType: j['fileType']?.toString() ?? 'NATIVE_RULE',
-        appId: j['appId']?.toString(),
-        title: j['title']?.toString() ?? '云空间规则',
-        summary: j['summary']?.toString(),
-        ownerUsername: j['ownerUsername']?.toString(),
-        shareCode: j['shareCode']?.toString() ?? '',
-        contentFormat: j['contentFormat']?.toString() ?? 'DEEPAPP_JSON',
-        contentText: j['contentText']?.toString(),
-        contentBase64: j['contentBase64']?.toString(),
-      );
-}
+export 'cloud_share_upload_stream_helper.dart'
+    show CloudUploadProgress, CloudUploadStage, CloudShareUploadStreamHelper;
 
 /// 墨海原生规则与紧凑全量备份云分享网盘客户端服务
 class CloudShareDriveService {
@@ -299,23 +109,41 @@ class CloudShareDriveService {
     String? title,
     String? password,
     int? expireDays,
+    int maxBytesPerSecond = CloudShareUploadStreamHelper.defaultMaxBytesPerSecond,
+    void Function(CloudUploadProgress progress)? onProgress,
+    CancelToken? cancelToken,
   }) async {
+    onProgress?.call(CloudUploadProgress(
+      stage: CloudUploadStage.compressing,
+      sentBytes: 0,
+      totalBytes: 0,
+      bytesPerSecond: 0,
+      rateLimitBytesPerSec: maxBytesPerSecond,
+    ));
     final encoded = await DeepCloudCompactBackupCodec.encodeCurrentDatabaseGzip();
+    final effectiveTitle = (title != null && title.trim().isNotEmpty)
+        ? title.trim()
+        : '全量紧凑备份 ${DateTime.now().toString().substring(0, 16)}';
     final summary =
         '规则 ${encoded.ruleCount} · 源 ${encoded.ruleSourceCount} · 足迹 ${encoded.historyCount} · 收藏 ${encoded.favoriteCount}';
-    final resp = await _requireAuth('POST', _base, data: {
-      'fileType': 'FULL_BACKUP',
-      'payloadBase64': base64Encode(encoded.gzipBytes),
-      'payloadEncoding': 'GZIP_BASE64',
-      'title': (title != null && title.trim().isNotEmpty)
-          ? title.trim()
-          : '全量紧凑备份 ${DateTime.now().toString().substring(0, 16)}',
-      'summary': summary,
-      if (password != null && password.trim().isNotEmpty) 'password': password.trim(),
-      if (expireDays != null && expireDays > 0)
-        'expireAt': DateTime.now().add(Duration(days: expireDays)).toIso8601String().substring(0, 19),
-    });
-    return CloudShareFileEntry.fromJson(Map<String, dynamic>.from(_unwrapSuccess(resp) as Map));
+    return _sendStreamingMultipart(
+      method: 'POST',
+      path: '$_base/upload',
+      bytes: encoded.gzipBytes,
+      maxBytesPerSecond: maxBytesPerSecond,
+      onProgress: onProgress,
+      cancelToken: cancelToken,
+      dataBuilder: CloudShareUploadStreamHelper.buildMultipartDataBuilder(
+        bytes: encoded.gzipBytes,
+        filename: 'deepcloud-backup.dcbkv2.gz',
+        fileType: 'FULL_BACKUP',
+        maxBytesPerSecond: maxBytesPerSecond,
+        title: effectiveTitle,
+        summary: summary,
+        password: password,
+        expireDays: expireDays,
+      ),
+    );
   }
 
   Future<CloudShareFileEntry> replaceWithRule(int id, HikerRule rule) async {
@@ -331,14 +159,75 @@ class CloudShareDriveService {
     return CloudShareFileEntry.fromJson(Map<String, dynamic>.from(_unwrapSuccess(resp) as Map));
   }
 
-  Future<CloudShareFileEntry> replaceWithCompactBackup(int id, {String? title}) async {
+  Future<CloudShareFileEntry> replaceWithCompactBackup(
+    int id, {
+    String? title,
+    int maxBytesPerSecond = CloudShareUploadStreamHelper.defaultMaxBytesPerSecond,
+    void Function(CloudUploadProgress progress)? onProgress,
+    CancelToken? cancelToken,
+  }) async {
+    onProgress?.call(CloudUploadProgress(
+      stage: CloudUploadStage.compressing,
+      sentBytes: 0,
+      totalBytes: 0,
+      bytesPerSecond: 0,
+      rateLimitBytesPerSec: maxBytesPerSecond,
+    ));
     final encoded = await DeepCloudCompactBackupCodec.encodeCurrentDatabaseGzip();
-    final resp = await _requireAuth('PUT', '$_base/$id/file', data: {
-      'payloadBase64': base64Encode(encoded.gzipBytes),
-      'payloadEncoding': 'GZIP_BASE64',
-      if (title != null && title.trim().isNotEmpty) 'title': title.trim(),
-      'summary': '规则 ${encoded.ruleCount} · 源 ${encoded.ruleSourceCount} · 足迹 ${encoded.historyCount}',
-    });
+    final summary = '规则 ${encoded.ruleCount} · 源 ${encoded.ruleSourceCount} · 足迹 ${encoded.historyCount}';
+    return _sendStreamingMultipart(
+      method: 'PUT',
+      path: '$_base/$id/file/upload',
+      bytes: encoded.gzipBytes,
+      maxBytesPerSecond: maxBytesPerSecond,
+      onProgress: onProgress,
+      cancelToken: cancelToken,
+      dataBuilder: CloudShareUploadStreamHelper.buildReplaceMultipartDataBuilder(
+        bytes: encoded.gzipBytes,
+        filename: 'deepcloud-backup.dcbkv2.gz',
+        fileType: 'FULL_BACKUP',
+        maxBytesPerSecond: maxBytesPerSecond,
+        title: title,
+        summary: summary,
+      ),
+    );
+  }
+
+  Future<CloudShareFileEntry> _sendStreamingMultipart({
+    required String method,
+    required String path,
+    required Uint8List bytes,
+    required int maxBytesPerSecond,
+    required FormData Function() dataBuilder,
+    void Function(CloudUploadProgress progress)? onProgress,
+    CancelToken? cancelToken,
+  }) async {
+    final totalPayload = bytes.length;
+    onProgress?.call(CloudUploadProgress(
+      stage: CloudUploadStage.uploading,
+      sentBytes: 0,
+      totalBytes: totalPayload,
+      bytesPerSecond: 0,
+      rateLimitBytesPerSec: maxBytesPerSecond,
+    ));
+    final tracker = CloudUploadSpeedTracker();
+    final resp = await _requireAuth(
+      method,
+      path,
+      dataBuilder: dataBuilder,
+      cancelToken: cancelToken,
+      onSendProgress: (sent, total) {
+        final effectiveTotal = total > 0 ? total : totalPayload;
+        final clampedSent = sent.clamp(0, effectiveTotal);
+        onProgress?.call(CloudUploadProgress(
+          stage: CloudUploadStage.uploading,
+          sentBytes: clampedSent,
+          totalBytes: effectiveTotal,
+          bytesPerSecond: tracker.sample(clampedSent),
+          rateLimitBytesPerSec: maxBytesPerSecond,
+        ));
+      },
+    );
     return CloudShareFileEntry.fromJson(Map<String, dynamic>.from(_unwrapSuccess(resp) as Map));
   }
 
@@ -414,18 +303,35 @@ class CloudShareDriveService {
     }
   }
 
-  Future<Response<dynamic>> _requireAuth(String method, String path, {dynamic data}) async {
+  Future<Response<dynamic>> _requireAuth(
+    String method,
+    String path, {
+    dynamic data,
+    dynamic Function()? dataBuilder,
+    ProgressCallback? onSendProgress,
+    CancelToken? cancelToken,
+  }) async {
     final auth = CloudAuthService.instance;
     if (!auth.isLoggedIn) {
       throw Exception('请先登录云端通行证后再使用规则云空间');
     }
     try {
-      final resp = await auth.executeAuthorizedRequest(method, path, data: data);
+      final resp = await auth.executeAuthorizedRequest(
+        method,
+        path,
+        data: data,
+        dataBuilder: dataBuilder,
+        onSendProgress: onSendProgress,
+        cancelToken: cancelToken,
+      );
       if (resp == null) {
         throw Exception('登录态已过期，请重新登录云端通行证');
       }
       return resp;
     } on DioException catch (e) {
+      if (e.type == DioExceptionType.cancel) {
+        throw Exception('已取消上传');
+      }
       throw Exception(_extractDioMsg(e));
     }
   }

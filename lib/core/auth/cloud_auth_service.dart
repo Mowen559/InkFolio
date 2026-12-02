@@ -440,19 +440,13 @@ class CloudAuthService extends ChangeNotifier {
 
   /// 统一带 401 自动刷新重试的授权请求入口
   Future<Response<dynamic>?> executeAuthorizedRequest(
-    String method,
-    String path, {
-    dynamic data,
-    Dio? client,
+    String method, String path, {
+    dynamic data, dynamic Function()? dataBuilder, ProgressCallback? onSendProgress, CancelToken? cancelToken, Dio? client,
   }) => CloudAuthTokenHelper.executeAuthorizedRequest(
-        dio: client ?? _dio,
-        serverBaseUrl: _serverBaseUrl,
-        method: method,
-        path: path,
-        data: data,
+        dio: client ?? _dio, serverBaseUrl: _serverBaseUrl, method: method, path: path,
+        data: data, dataBuilder: dataBuilder, onSendProgress: onSendProgress, cancelToken: cancelToken,
         hasToken: () => _isLoggedIn && _token != null && _token!.isNotEmpty,
-        buildHeaders: buildAuthorizedHeaders,
-        refreshAccessToken: refreshAccessToken,
+        buildHeaders: buildAuthorizedHeaders, refreshAccessToken: refreshAccessToken,
       );
 
   /// 从云端拉取当前用户已绑定的 WebDAV 凭据 (默认不强制全量拉取数据，按用户自同步策略决定)
