@@ -7,11 +7,11 @@ on:
   workflow_dispatch:
     inputs:
       tag_name:
-        description: '发布标签名（留空则自动生成 dev-日期-短SHA）'
+        description: '发布标签名（留空默认 v<pubspec_ver>+<YYYYMMDD>；填同一标签即可追加/更新该 Tag 下的安装包）'
         required: false
         default: ''
       publish_release:
-        description: '是否发布到 Mowen559/seacloud Releases（直接上传裸 APK，不打包成 zip）'
+        description: '是否发布/追加到 Mowen559/seacloud Releases（保留已有其他平台包，同名覆盖更新）'
         type: boolean
         default: true
       build_android:
@@ -557,15 +557,25 @@ jobs:
 
           cat release-body.md
 
-      - name: Create Release in seacloud (Direct Raw APKs)
-        uses: softprops/action-gh-release@v2
-        with:
-          repository: Mowen559/seacloud
-          token: ${{ secrets.SEACLOUD_RELEASE_TOKEN }}
-          tag_name: ${{ needs.prepare.outputs.tag }}
-          name: "墨海云笈 ${{ needs.prepare.outputs.tag }}"
-          body_path: release-body.md
-          prerelease: ${{ needs.prepare.outputs.prerelease == 'true' }}
-          fail_on_unmatched_files: true
-          files: |
-            release-assets/*
+      - name: Publish or Append Assets to seacloud Release
+        env:
+          GH_TOKEN: ${{ secrets.SEACLOUD_RELEASE_TOKEN }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          IS_PRE: ${{ needs.prepare.outputs.prerelease }}
+        shell: bash
+        run: |
+          if gh release view "${TAG}" --repo Mowen559/seacloud >/dev/null 2>&1; then
+            echo "Release ${TAG} 已存在，追加/同名覆盖本次产物..."
+            gh release upload "${TAG}" release-assets/* --repo Mowen559/seacloud --clobber
+          else
+            echo "创建新 Release ${TAG}..."
+            PRE_FLAG=""
+            if [ "${IS_PRE}" = "true" ]; then
+              PRE_FLAG="--prerelease"
+            fi
+            gh release create "${TAG}" release-assets/* \
+              --repo Mowen559/seacloud \
+              --title "墨海云笈 ${TAG}" \
+              --notes-file release-body.md \
+              ${PRE_FLAG}
+          fi

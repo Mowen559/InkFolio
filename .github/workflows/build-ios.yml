@@ -83,13 +83,24 @@ jobs:
 
       - name: Append IPA to seacloud Release Tag
         if: ${{ github.event.inputs.publish_release != 'false' && secrets.SEACLOUD_RELEASE_TOKEN != '' }}
-        uses: softprops/action-gh-release@v2
-        with:
-          repository: Mowen559/seacloud
-          token: ${{ secrets.SEACLOUD_RELEASE_TOKEN }}
-          tag_name: ${{ steps.meta.outputs.tag }}
-          name: "墨海云笈 ${{ steps.meta.outputs.tag }}"
-          prerelease: ${{ steps.meta.outputs.prerelease == 'true' }}
-          fail_on_unmatched_files: true
-          files: |
-            dist-ios/*.ipa
+        env:
+          GH_TOKEN: ${{ secrets.SEACLOUD_RELEASE_TOKEN }}
+          TAG: ${{ steps.meta.outputs.tag }}
+          IS_PRE: ${{ steps.meta.outputs.prerelease }}
+        shell: bash
+        run: |
+          if gh release view "${TAG}" --repo Mowen559/seacloud >/dev/null 2>&1; then
+            echo "Release ${TAG} 已存在，追加/覆盖 iOS IPA..."
+            gh release upload "${TAG}" dist-ios/*.ipa --repo Mowen559/seacloud --clobber
+          else
+            echo "创建新 Release ${TAG}..."
+            PRE_FLAG=""
+            if [ "${IS_PRE}" = "true" ]; then
+              PRE_FLAG="--prerelease"
+            fi
+            gh release create "${TAG}" dist-ios/*.ipa \
+              --repo Mowen559/seacloud \
+              --title "墨海云笈 ${TAG}" \
+              --notes "墨海云笈（InkFolio）${TAG} iOS IPA" \
+              ${PRE_FLAG}
+          fi
