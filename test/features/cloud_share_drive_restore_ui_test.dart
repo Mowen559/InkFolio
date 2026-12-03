@@ -9,6 +9,7 @@ import 'package:deepcloud_mobile/core/auth/cloud_auth_service.dart';
 import 'package:deepcloud_mobile/core/database/app_database.dart';
 import 'package:deepcloud_mobile/core/database/database_schema_migrator.dart';
 import 'package:deepcloud_mobile/core/market/cloud_share_drive_service.dart';
+import 'package:deepcloud_mobile/core/market/export/deepcloud_compact_backup_codec.dart';
 import 'package:deepcloud_mobile/domain/models/rule.dart';
 import 'package:deepcloud_mobile/presentation/pages/sync/cloud_share_drive_page.dart';
 import 'package:deepcloud_mobile/presentation/pages/sync/cloud_share_file_card.dart';
@@ -265,5 +266,37 @@ void main() {
     expect(narrow1.bottom, lessThan(narrow2.top));
 
     await tester.binding.setSurfaceSize(null);
+  });
+
+  test('hydrateDirectDownloadIfNeeded 自动拉取 DIRECT_URL 并防御空内容与异常前缀截断', () async {
+    expect(
+      CloudShareDriveService.formatError(const FormatException('Unexpected end of input')),
+      'Unexpected end of input',
+    );
+    final emptyRestore = await DeepCloudCompactBackupCodec.restoreFromPull(
+      contentFormat: 'BACKUP_JSON',
+      contentText: '',
+    );
+    expect(emptyRestore.success, isFalse);
+    expect(emptyRestore.message, contains('为空'));
+
+    final rawPayload = utf8.encode(jsonEncode({'rules': [], 'histories': []}));
+    final gzBytes = Uint8List.fromList(gzip.encode(rawPayload));
+    final pulled = CloudSharePullResult.fromJson({
+      'fileId': 10,
+      'fileType': 'FULL_BACKUP',
+      'title': '直链备份',
+      'shareCode': '4L4J33VZ',
+      'contentFormat': 'GZIP_BASE64',
+      'deliveryMode': 'DIRECT_URL',
+      'downloadUrl': 'https://example.invalid/presigned.gz',
+      'compression': 'GZIP',
+    });
+    final hydrated = await CloudShareDriveService.hydrateDirectDownloadIfNeeded(
+      pulled,
+      downloader: (_) async => gzBytes,
+    );
+    expect(hydrated.contentFormat, 'GZIP_BASE64');
+    expect(hydrated.contentBase64, base64Encode(gzBytes));
   });
 }

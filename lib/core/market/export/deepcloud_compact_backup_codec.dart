@@ -191,13 +191,29 @@ class DeepCloudCompactBackupCodec {
 
     Map<dynamic, dynamic> decoded;
     if (contentFormat == 'GZIP_BASE64') {
-      final rawBytes = Uint8List.fromList(gzip.decode(base64Decode(contentBase64 ?? '')));
+      final b64 = (contentBase64 ?? '').trim();
+      if (b64.isEmpty) {
+        return const HikerArchiveImportResult(success: false, message: '云端备份压缩数据为空，请稍后重试');
+      }
+      final rawBytes = Uint8List.fromList(gzip.decode(base64Decode(b64)));
       decoded = _decodeRawBackupBytes(rawBytes);
     } else if (contentFormat == 'DCBKV2_BASE64') {
-      final rawBytes = base64Decode(contentBase64 ?? '');
+      final b64 = (contentBase64 ?? '').trim();
+      if (b64.isEmpty) {
+        return const HikerArchiveImportResult(success: false, message: '云端紧凑备份数据为空，请稍后重试');
+      }
+      final rawBytes = base64Decode(b64);
       decoded = _decodeRawBackupBytes(rawBytes);
     } else {
-      decoded = jsonDecode(contentText ?? '') as Map;
+      final rawText = (contentText ?? '').trim();
+      if (rawText.isEmpty) {
+        return const HikerArchiveImportResult(success: false, message: '云端备份正文为空或直链拉取未完成，请稍后重试');
+      }
+      final parsed = jsonDecode(rawText);
+      if (parsed is! Map) {
+        return const HikerArchiveImportResult(success: false, message: '云端备份格式异常：根节点不是有效对象');
+      }
+      decoded = parsed;
     }
 
     final (rules, histCount, favCount, assets, vars) =

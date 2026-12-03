@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 import 'dart:typed_data';
 import 'package:dio/dio.dart';
 import '../../domain/models/hiker_rule_export_serializer.dart';
@@ -304,7 +305,8 @@ class CloudShareDriveService {
       if (body is Map && body['code']?.toString() == '403') {
         throw CloudSharePasswordRequiredException(code, meta: meta);
       }
-      return CloudSharePullResult.fromJson(Map<String, dynamic>.from(_unwrapSuccess(resp) as Map));
+      final pulled = CloudSharePullResult.fromJson(Map<String, dynamic>.from(_unwrapSuccess(resp) as Map));
+      return await hydrateDirectDownloadIfNeeded(pulled);
     } on DioException catch (e) {
       if (e.response?.statusCode == 403 ||
           (e.response?.data is Map && e.response?.data['code']?.toString() == '403')) {
@@ -357,6 +359,85 @@ class CloudShareDriveService {
       if (body.containsKey('data')) return body['data'];
     }
     return body;
+  }
+
+  /// 格式化云空间异常提示，避免出现 FormatUnexpected 等前缀截断
+  static String formatError(Object error) {
+    final msg = error.toString().trim();
+    for (final prefix in const ['Exception: ', 'FormatException: ', 'StateError: ']) {
+      if (msg.startsWith(prefix)) {
+        return msg.substring(prefix.length).trim();
+      }
+    }
+    return msg;
+  }
+
+  /// 当服务端采用 DIRECT_URL 预签名直链下发时，自动下载并还原为标准 CloudSharePullResult
+  static Future<CloudSharePullResult> hydrateDirectDownloadIfNeeded(
+    CloudSharePullResult pulled, {
+    Future<Uint8List> Function(String url)? downloader,
+  }) async {
+    final hasInline = (pulled.contentText?.isNotEmpty ?? false) || (pulled.contentBase64?.isNotEmpty ?? false);
+    final url = pulled.downloadUrl?.trim() ?? '';
+    if (hasInline || url.isEmpty) return pulled;
+
+    final bytes = downloader != null
+        ? await downloader(url)
+        : await _downloadDirectBytes(url);
+    if (bytes.isEmpty) {
+      throw Exception('云端直链返回空文件，请稍后重试');
+    }
+
+    final comp = (pulled.compression ?? '').toUpperCase();
+    final fmt = pulled.contentFormat.toUpperCase();
+    String nextFormat = pulled.contentFormat;
+    String? nextText;
+    String? nextBase64;
+
+    if (comp == 'ZIP' || fmt == 'ZIP_BASE64') {
+      nextFormat = 'ZIP_BASE64';
+      nextBase64 = base64Encode(bytes);
+    } else if (pulled.fileType.toUpperCase() != 'NATIVE_RULE' && (comp == 'GZIP' || fmt == 'GZIP_BASE64')) {
+      nextFormat = 'GZIP_BASE64';
+      nextBase64 = base64Encode(bytes);
+    } else {
+      final isGzip = comp == 'GZIP' || (bytes.length >= 2 && bytes[0] == 0x1f && bytes[1] == 0x8b);
+      final raw = isGzip ? gzip.decode(bytes) : bytes;
+      final isDcbkv2 = raw.length >= 6 && utf8.decode(raw.sublist(0, 6), allowMalformed: true) == 'DCBKV2';
+      if (pulled.fileType.toUpperCase() != 'NATIVE_RULE' && isDcbkv2) {
+        nextFormat = 'DCBKV2_BASE64';
+        nextBase64 = base64Encode(raw);
+      } else {
+        nextText = utf8.decode(raw);
+      }
+    }
+
+    return CloudSharePullResult(
+      fileId: pulled.fileId,
+      fileType: pulled.fileType,
+      appId: pulled.appId,
+      title: pulled.title,
+      summary: pulled.summary,
+      ownerUsername: pulled.ownerUsername,
+      shareCode: pulled.shareCode,
+      contentFormat: nextFormat,
+      contentText: nextText,
+      contentBase64: nextBase64,
+      rawSizeBytes: pulled.rawSizeBytes,
+      billedSizeBytes: pulled.billedSizeBytes,
+      deliveryMode: pulled.deliveryMode,
+      downloadUrl: pulled.downloadUrl,
+      compression: pulled.compression,
+    );
+  }
+
+  static Future<Uint8List> _downloadDirectBytes(String url) async {
+    final dio = Dio(BaseOptions(
+      connectTimeout: const Duration(seconds: 20),
+      receiveTimeout: const Duration(minutes: 3),
+    ));
+    final resp = await dio.get<List<int>>(url, options: Options(responseType: ResponseType.bytes));
+    return Uint8List.fromList(resp.data ?? const []);
   }
 
   static String _extractDioMsg(DioException e) {

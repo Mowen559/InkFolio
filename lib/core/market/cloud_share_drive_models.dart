@@ -178,6 +178,9 @@ class CloudSharePullResult {
   final String? contentBase64;
   final int rawSizeBytes;
   final int billedSizeBytes;
+  final String? deliveryMode;
+  final String? downloadUrl;
+  final String? compression;
 
   const CloudSharePullResult({
     required this.fileId,
@@ -192,6 +195,9 @@ class CloudSharePullResult {
     this.contentBase64,
     this.rawSizeBytes = 0,
     this.billedSizeBytes = 0,
+    this.deliveryMode,
+    this.downloadUrl,
+    this.compression,
   });
 
   factory CloudSharePullResult.fromJson(Map<String, dynamic> j) => CloudSharePullResult(
@@ -207,5 +213,8 @@ class CloudSharePullResult {
         contentBase64: j['contentBase64']?.toString(),
         rawSizeBytes: _asInt(j['rawSizeBytes']),
         billedSizeBytes: _asInt(j['billedSizeBytes']),
+        deliveryMode: j['deliveryMode']?.toString(),
+        downloadUrl: j['downloadUrl']?.toString(),
+        compression: j['compression']?.toString(),
       );
 }

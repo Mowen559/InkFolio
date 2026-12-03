@@ -46,7 +46,7 @@ class _CloudShareDrivePageState extends State<CloudShareDrivePage> {
       final data = await CloudShareDriveService.instance.fetchMyDrive();
       if (mounted) setState(() => _drive = data);
     } catch (e) {
-      if (mounted) setState(() => _error = e.toString().replaceFirst('Exception: ', ''));
+      if (mounted) setState(() => _error = CloudShareDriveService.formatError(e));
     } finally {
       if (mounted) setState(() => _loading = false);
     }
@@ -106,7 +106,7 @@ class _CloudShareDrivePageState extends State<CloudShareDrivePage> {
       _tip('上传成功，首次分享码 ${entry.initialShareCode}（计费 ${_fmtBytes(entry.billedSizeBytes)}）');
       await _reload();
     } catch (e) {
-      _tip(e.toString().replaceFirst('Exception: ', ''), isError: true);
+      _tip(CloudShareDriveService.formatError(e), isError: true);
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -133,7 +133,7 @@ class _CloudShareDrivePageState extends State<CloudShareDrivePage> {
         if (mounted) setState(() => _uploadProgress = p);
       });
     } catch (e) {
-      _tip(e.toString().replaceFirst('Exception: ', ''), isError: true);
+      _tip(CloudShareDriveService.formatError(e), isError: true);
     } finally {
       if (mounted) {
         setState(() {
@@ -203,7 +203,7 @@ class _CloudShareDrivePageState extends State<CloudShareDrivePage> {
       _tip('规则文件已覆盖更新，旧文件已删除，分享码 ${item.activeShareCode} 继续有效');
       await _reload();
     } catch (e) {
-      _tip(e.toString().replaceFirst('Exception: ', ''), isError: true);
+      _tip(CloudShareDriveService.formatError(e), isError: true);
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -214,7 +214,7 @@ class _CloudShareDrivePageState extends State<CloudShareDrivePage> {
     try {
       await task();
     } catch (e) {
-      _tip(e.toString().replaceFirst('Exception: ', ''), isError: true);
+      _tip(CloudShareDriveService.formatError(e), isError: true);
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -296,7 +296,7 @@ class _CloudShareDrivePageState extends State<CloudShareDrivePage> {
         },
       );
     } catch (e) {
-      _tip(e.toString().replaceFirst('Exception: ', ''), isError: true);
+      _tip(CloudShareDriveService.formatError(e), isError: true);
     } finally {
       if (mounted) {
         setState(() {
