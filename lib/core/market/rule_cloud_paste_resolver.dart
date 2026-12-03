@@ -7,24 +7,24 @@ class RuleCloudPasteResolver {
   RuleCloudPasteResolver._();
 
   static final RegExp pasteMeReg = RegExp(
-    r'(?:https?:\/\/pasteme(?:\.tyrantg\.com|\.cn|\.net)?\/|云6[o0]+le\/)([a-zA-Z0-9_\-\/@]+)',
+    r'(?:https?:\/\/pasteme(?:\.tyrantg\.com|\.cn|\.net)?\/|云6[o0]+le\/)([a-zA-Z0-9_\-\/@]{1,128})',
     caseSensitive: false,
   );
 
   static final RegExp cmdImReg = RegExp(
-    r'(?:https?:\/\/(?:www\.)?cmd\.im\/|云5[o0]+le\/)([a-zA-Z0-9_\-\/]+)',
+    r'(?:https?:\/\/(?:www\.)?cmd\.im\/|云5[o0]+le\/)([a-zA-Z0-9_\-\/]{1,128})',
     caseSensitive: false,
   );
 
   static final RegExp netCutReg = RegExp(
-    r'(?:https?:\/\/(?:www\.)?(?:netcut\.cn|textdb\.online)\/|(?:https?:\/\/)?云2[o0]+le\/(?:apidb\/)?|apidb\/)([a-zA-Z0-9_\-]+)',
+    r'(?:https?:\/\/(?:www\.)?(?:netcut\.cn|textdb\.online)\/|(?:https?:\/\/)?云2[o0]+le\/(?:apidb\/)?|apidb\/)([a-zA-Z0-9_\-]{1,128})',
     caseSensitive: false,
   );
 
   static final RegExp anyCloudShortReg = RegExp(
-    r'(?:https?:\/\/pasteme(?:\.tyrantg\.com|\.cn|\.net)?\/|云6[o0]+le\/)[a-zA-Z0-9_\-\/@]{2,}'
-    r'|(?:https?:\/\/(?:www\.)?cmd\.im\/|云5[o0]+le\/)[a-zA-Z0-9_\-\/]{2,}'
-    r'|(?:https?:\/\/(?:www\.)?(?:netcut\.cn|textdb\.online)\/|(?:https?:\/\/)?云2[o0]+le\/(?:apidb\/)?|(?:^|(?<=[\s\$]))apidb\/)[a-zA-Z0-9_\-]{2,}',
+    r'(?:https?:\/\/pasteme(?:\.tyrantg\.com|\.cn|\.net)?\/|云6[o0]+le\/)[a-zA-Z0-9_\-\/@]{2,128}'
+    r'|(?:https?:\/\/(?:www\.)?cmd\.im\/|云5[o0]+le\/)[a-zA-Z0-9_\-\/]{2,128}'
+    r'|(?:https?:\/\/(?:www\.)?(?:netcut\.cn|textdb\.online)\/|(?:https?:\/\/)?云2[o0]+le\/(?:apidb\/)?|(?:^|(?<=[\s\$]))apidb\/)[a-zA-Z0-9_\-]{2,128}',
     caseSensitive: false,
   );
 
@@ -60,7 +60,7 @@ class RuleCloudPasteResolver {
             'Accept': 'application/json, text/plain, */*',
             'Referer': 'https://pasteme.tyrantg.com/',
           },
-          timeoutMs: 15000,
+          timeoutMs: 20000,
         );
         if (res.body.isNotEmpty) {
           try {
@@ -69,11 +69,17 @@ class RuleCloudPasteResolver {
               return decodeHtmlEntities(json['data'].toString().trim());
             }
             if (json is Map && json['message'] != null) {
-              lastErr = json['message'].toString();
+              lastErr ??= json['message'].toString();
             }
-          } catch (_) {}
+          } catch (_) {
+            lastErr ??= 'HTTP ${res.statusCode ?? '?'} 非JSON响应';
+          }
         }
         lastErr ??= res.error ?? (res.statusCode != null ? 'HTTP ${res.statusCode}' : null);
+        debugPrint(
+          '[RuleCloudPasteResolver] PasteMe 请求未命中 ($apiUrl): '
+          'status=${res.statusCode}, err=${res.error}, bodyLen=${res.body.length}',
+        );
       }
       final suffix = (lastErr != null && lastErr.isNotEmpty) ? '（$lastErr）' : '';
       throw Exception('无法从 PasteMe 云剪贴板获取有效规则内容$suffix');

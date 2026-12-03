@@ -4,9 +4,11 @@ import '../../../domain/dsl/deep_page_models.dart';
 import '../../../domain/models/rule.dart';
 import '../../network/http_client.dart';
 import '../cloud_share_drive_service.dart';
+import '../rule_cloud_paste_resolver.dart';
 import '../rule_command_splitter.dart';
 import 'rule_command_classifier.dart';
 import 'rule_large_json_isolate_helper.dart';
+import 'rule_token_scanner.dart';
 
 /// 规则口令递归解包器（云剪贴板 / ￥home_rule￥ / Base64 / HTTP / JSON，支持多口令批量拆包）
 class RuleTextResolver {
@@ -91,7 +93,8 @@ class RuleTextResolver {
     try {
       final rules = await _resolveSingleUnit(current, depth: depth);
       return (rules: rules, errors: const <String>[]);
-    } catch (e) {
+    } catch (e, st) {
+      debugPrint('[RuleTextResolver] 解析异常 (depth=$depth, len=${current.length}): $e\n$st');
       return (rules: const <HikerRule>[], errors: <String>[_cleanErrorMessage(e)]);
     }
   }
@@ -173,117 +176,41 @@ class RuleTextResolver {
       if (collected.isNotEmpty) return collected;
     }
 
-    final pasteMeMatch = RegExp(
-      r'(?:https?:\/\/pasteme(?:\.tyrantg\.com|\.cn|\.net)?\/|云6[o0]+le\/)([a-zA-Z0-9_\-\/@]+)',
-      caseSensitive: false,
-    ).firstMatch(current);
-    if (pasteMeMatch != null) {
-      final pathPart = pasteMeMatch.group(1)!;
-      final segments = pathPart.split('/').where((s) => s.isNotEmpty).toList();
-      final codeParamWithAt = segments.isNotEmpty ? segments.last : pathPart;
-      final codeId = codeParamWithAt.split('@').first;
-      String codeParam = codeParamWithAt;
-      if (!codeParamWithAt.contains('@') && segments.length >= 2) {
-        final pwd = segments[segments.length - 2];
-        if (pwd != 'xxxxxx' && pwd != 'pasteme.tyrantg.com') {
-          codeParam = '$codeId@$pwd';
-        }
-      }
-      final apiUrl = 'https://pasteme.tyrantg.com/api/getContent/$codeParam';
-      debugPrint('[RuleImportService] 请求 PasteMe 云剪贴板: $apiUrl');
-      final resp =
-          await AppHttpClient.instance.fetchText(apiUrl, timeoutMs: 12000);
-      if (resp.isNotEmpty) {
-        try {
-          final json = jsonDecode(resp);
-          if (json is Map && json['data'] != null) {
-            return await resolveRulesFromText(
-              json['data'].toString(),
-              depth: depth + 1,
-            );
-          }
-        } catch (_) {}
-      }
-      throw Exception('无法从 PasteMe 云剪贴板获取有效规则内容');
-    }
-
-    final cmdImMatch = RegExp(
-      r'(?:https?:\/\/(?:www\.)?cmd\.im\/|云5[o0]+le\/)([a-zA-Z0-9_\-\/]+)',
-      caseSensitive: false,
-    ).firstMatch(current);
-    if (cmdImMatch != null) {
-      final pathPart = cmdImMatch.group(1)!;
-      final segments = pathPart.split('/').where((s) => s.isNotEmpty).toList();
-      final codeId = segments.isNotEmpty ? segments.last : pathPart;
-      final apiUrl = 'https://cmd.im/$codeId';
-      debugPrint('[RuleImportService] 请求 cmd.im 云剪贴板: $apiUrl');
-      final resp =
-          await AppHttpClient.instance.fetchText(apiUrl, timeoutMs: 12000);
-      if (resp.isNotEmpty) {
-        final boxMatch = RegExp(
-              r'<(?:div|pre)[^>]*class=["\x27]test_box["\x27][^>]*>([\s\S]*?)<\/(?:div|pre)>',
-              caseSensitive: false,
-            ).firstMatch(resp) ??
-            RegExp(r'<pre[^>]*>([\s\S]*?)<\/pre>', caseSensitive: false)
-                .firstMatch(resp);
-        final rawContent = boxMatch != null ? boxMatch.group(1)! : resp;
-        return await resolveRulesFromText(
-          rawContent.trim(),
-          depth: depth + 1,
-        );
-      }
-      throw Exception('无法从 cmd.im 获取有效规则内容');
-    }
-
-    final netCutMatch = RegExp(
-      r'(?:https?:\/\/(?:www\.)?(?:netcut\.cn|textdb\.online)\/|(?:https?:\/\/)?云2[o0]+le\/(?:apidb\/)?|apidb\/)([a-zA-Z0-9_\-]+)',
-      caseSensitive: false,
-    ).firstMatch(current);
-    if (netCutMatch != null) {
-      final codeId = netCutMatch.group(1)!;
-      final apiUrl = 'https://netcut.cn/api/note/data/?note_id=$codeId';
-      debugPrint('[RuleImportService] 请求 NetCut 云剪贴板: $apiUrl');
-      final resp =
-          await AppHttpClient.instance.fetchText(apiUrl, timeoutMs: 12000);
-      if (resp.isNotEmpty) {
-        try {
-          final json = jsonDecode(resp);
-          if (json is Map &&
-              json['data'] != null &&
-              json['data']['note_content'] != null) {
-            return await resolveRulesFromText(
-              json['data']['note_content'].toString(),
-              depth: depth + 1,
-            );
-          }
-        } catch (_) {}
-      }
-      throw Exception('无法从 NetCut 云剪贴板获取有效规则内容');
+    final cloudContent =
+        await RuleCloudPasteResolver.fetchCloudPasteContent(current);
+    if (cloudContent != null && cloudContent.isNotEmpty) {
+      return await resolveRulesFromText(
+        cloudContent,
+        depth: depth + 1,
+      );
     }
 
     final hikerTokenMatch =
-        RegExp(r'[￥¥]\s*([a-zA-Z0-9_]+)\s*[￥¥]\s*([\s\S]+)').firstMatch(current);
+        RegExp(r'[￥¥]\s*([a-zA-Z0-9_]+)\s*[￥¥]').firstMatch(current);
     if (hikerTokenMatch != null) {
       final tag = hikerTokenMatch.group(1)!.trim();
-      final payload = hikerTokenMatch.group(2)!.trim();
-      if (tag == 'home_rule_url') {
-        final targetUrl = _extractFirstHttpUrl(payload) ?? payload;
-        debugPrint('[RuleImportService] 提取到 home_rule_url: $targetUrl');
-        return await _resolveRemoteRuleUrl(targetUrl, depth: depth);
+      final payload = current.substring(hikerTokenMatch.end).trim();
+      if (payload.isNotEmpty) {
+        if (tag == 'home_rule_url') {
+          final targetUrl = _extractFirstHttpUrl(payload) ?? payload;
+          debugPrint('[RuleImportService] 提取到 home_rule_url: $targetUrl');
+          return await _resolveRemoteRuleUrl(targetUrl, depth: depth);
+        }
+        return await resolveRulesFromText(payload, depth: depth + 1);
       }
-      return await resolveRulesFromText(payload, depth: depth + 1);
     }
 
-    final b64Match = RegExp(
-      r'(?:base64:\/\/|rule:\/\/)(?:@[^@]+@)?([a-zA-Z0-9+/=_\-\r\n\s]+)',
+    final b64PrefixMatch = RegExp(
+      r'(?:base64:\/\/|rule:\/\/)(?:@[^@\r\n]{1,128}@)?',
       caseSensitive: false,
     ).firstMatch(current);
-    if (b64Match != null) {
-      final rawB64 = b64Match.group(1)!.replaceAll(RegExp(r'\s+'), '');
-      final b64Clean = rawB64.replaceAll(RegExp(r'[^a-zA-Z0-9+/=_\-]'), '');
-      final decodedText = safeDecodeBase64(b64Clean);
-      if (decodedText != null && decodedText.isNotEmpty) {
-        return await resolveRulesFromText(decodedText, depth: depth + 1);
+    if (b64PrefixMatch != null) {
+      final b64Clean = RuleTokenScanner.extractBase64Body(current, b64PrefixMatch.end);
+      if (b64Clean.isNotEmpty) {
+        final decodedText = safeDecodeBase64(b64Clean);
+        if (decodedText != null && decodedText.isNotEmpty) {
+          return await resolveRulesFromText(decodedText, depth: depth + 1);
+        }
       }
     }
 
@@ -302,19 +229,20 @@ class RuleTextResolver {
       }
     }
 
-    final jsonSubMatch = RegExp(r'(\{|\[)[\s\S]*(\}|\])').firstMatch(current);
-    if (jsonSubMatch != null) {
-      final rules = tryParseJsonToRules(jsonSubMatch.group(0)!);
+    final jsonSlice = RuleTokenScanner.extractOuterJsonSlice(current);
+    if (jsonSlice != null) {
+      final rules = tryParseJsonToRules(jsonSlice);
       if (rules != null && rules.isNotEmpty) return rules;
     }
 
-    if (current.length > 30 &&
-        RegExp(r'^[a-zA-Z0-9+/=_\-\r\n\s]+$').hasMatch(current)) {
-      final b64Clean = current.replaceAll(RegExp(r'\s+'), '');
-      final decoded = safeDecodeBase64(b64Clean);
-      if (decoded != null && decoded.isNotEmpty) {
-        final rules = tryParseJsonToRules(decoded);
-        if (rules != null && rules.isNotEmpty) return rules;
+    if (current.length > 30) {
+      final wholeB64 = RuleTokenScanner.extractBase64IfWhole(current);
+      if (wholeB64 != null) {
+        final decoded = safeDecodeBase64(wholeB64);
+        if (decoded != null && decoded.isNotEmpty) {
+          final rules = tryParseJsonToRules(decoded);
+          if (rules != null && rules.isNotEmpty) return rules;
+        }
       }
     }
 
@@ -322,75 +250,8 @@ class RuleTextResolver {
   }
 
   /// 提取云剪贴板原始 Base64 文本 (不预先解包)
-  static Future<String> fetchCloudPasteRaw(String input) async {
-    final text = input.trim();
-    final m5 = RegExp(
-      r'(?:https?:\/\/(?:www\.)?cmd\.im\/|云5[o0]+le\/)([a-zA-Z0-9_\-\/]+)',
-      caseSensitive: false,
-    ).firstMatch(text);
-    if (m5 != null) {
-      final codeId = m5.group(1)!.split('/').where((s) => s.isNotEmpty).last;
-      final html = await AppHttpClient.instance
-          .fetchText('https://cmd.im/$codeId', timeoutMs: 12000);
-      if (html.isNotEmpty) {
-        final boxMatch = RegExp(
-              r'<(?:div|pre)[^>]*class=["\x27]test_box["\x27][^>]*>([\s\S]*?)<\/(?:div|pre)>',
-              caseSensitive: false,
-            ).firstMatch(html) ??
-            RegExp(r'<pre[^>]*>([\s\S]*?)<\/pre>', caseSensitive: false)
-                .firstMatch(html);
-        return (boxMatch != null ? boxMatch.group(1)! : html).trim();
-      }
-    }
-
-    final m6 = RegExp(
-      r'(?:https?:\/\/pasteme(?:\.tyrantg\.com|\.cn|\.net)?\/|云6[o0]+le\/)([a-zA-Z0-9_\-\/@]+)',
-      caseSensitive: false,
-    ).firstMatch(text);
-    if (m6 != null) {
-      final codeParam =
-          m6.group(1)!.split('/').where((s) => s.isNotEmpty).last;
-      final resp = await AppHttpClient.instance.fetchText(
-        'https://pasteme.tyrantg.com/api/getContent/$codeParam',
-        timeoutMs: 12000,
-      );
-      if (resp.isNotEmpty) {
-        try {
-          final j = jsonDecode(resp);
-          if (j is Map && j['data'] != null) {
-            return j['data'].toString().trim();
-          }
-        } catch (_) {}
-      }
-    }
-
-    final m2 = RegExp(
-      r'(?:https?:\/\/(?:www\.)?(?:netcut\.cn|textdb\.online)\/|(?:https?:\/\/)?云2[o0]+le\/(?:apidb\/)?|apidb\/)([a-zA-Z0-9_\-]+)',
-      caseSensitive: false,
-    ).firstMatch(text);
-    if (m2 != null) {
-      final codeId = m2.group(1)!;
-      final tdb = await AppHttpClient.instance
-          .fetchText('https://textdb.online/$codeId', timeoutMs: 12000);
-      if (tdb.length > 5) return tdb.trim();
-      final netcut = await AppHttpClient.instance.fetchText(
-        'https://netcut.cn/api/note/data/?note_id=$codeId',
-        timeoutMs: 12000,
-      );
-      if (netcut.isNotEmpty) {
-        try {
-          final j = jsonDecode(netcut);
-          if (j is Map &&
-              j['data'] != null &&
-              j['data']['note_content'] != null) {
-            return j['data']['note_content'].toString().trim();
-          }
-        } catch (_) {}
-      }
-    }
-
-    return text;
-  }
+  static Future<String> fetchCloudPasteRaw(String input) =>
+      RuleCloudPasteResolver.fetchCloudPasteRaw(input);
 
   static List<HikerRule>? tryParseJsonToRules(String jsonStr) {
     try {

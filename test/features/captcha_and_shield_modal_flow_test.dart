@@ -7,6 +7,7 @@ import 'package:deepcloud_mobile/core/network/http_client.dart';
 import 'package:deepcloud_mobile/domain/models/rule.dart';
 import 'package:deepcloud_mobile/domain/models/rule_item.dart';
 import 'package:deepcloud_mobile/domain/models/col_type.dart';
+import 'package:deepcloud_mobile/presentation/pages/home/home_shield_banner.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -113,6 +114,53 @@ void main() {
       expect(desktopUa.contains('Windows NT 10.0') || desktopUa.contains('Macintosh'), true);
       expect(desktopUa.contains('Mobile'), false, reason: '桌面端 UA 严禁含有 Mobile 标识');
       expect(mobileUa.contains('Mobile') || mobileUa.contains('Android') || mobileUa.contains('iPhone'), true);
+    });
+
+    test('6. 回归测试：富文本长文说明与占位 example.com 不得误触发过盾横幅与空白人机验证弹窗', () {
+      final docItem = RuleItem(
+        title:
+            "“””” <small><font color='#888888'>① 生成出来的小程序和体检用的是同一份引擎；⑧ 遇到 Cloudflare 等人机验证会提示，并可一键复制诊断信息。",
+        url: 'hiker://empty',
+        colType: ArticleColType.richText,
+      );
+      final inputItem = RuleItem(
+        title: '站点网址',
+        desc: '例：https://www.example.com/',
+        url: 'hiker://empty',
+        colType: ArticleColType.input,
+      );
+      final toolRule = HikerRule(
+        id: 'rule_gen_pro',
+        title: '规则生成器Pro',
+        author: 'Tester',
+        version: '66',
+        url: 'hiker://empty##fypage',
+        colType: 'text_1',
+        type: 'other',
+        sourceJson: '{"desc":"例：https://www.example.com/"}',
+      );
+
+      expect(HomeShieldBanner.isShieldItem(docItem), isFalse);
+      expect(HomeShieldBanner.isShieldItem(docItem, strictAutoPrompt: true), isFalse);
+      expect(HomeShieldBanner.isShieldItem(inputItem), isFalse);
+      expect(HomeShieldBanner.shouldShow([docItem, inputItem], currentRule: toolRule), isFalse);
+      expect(
+        HomeShieldBanner.resolveCaptchaTargetUrl(
+          shieldItem: docItem,
+          rule: toolRule,
+          detectedCaptchaUrl: null,
+        ),
+        isEmpty,
+      );
+
+      final realShield = RuleItem(
+        title: '⚠️ 触发安全验证，请点击过盾',
+        url: 'https://security.demo.invalid/challenge',
+        colType: ArticleColType.text1,
+      );
+      expect(HomeShieldBanner.isShieldItem(realShield), isTrue);
+      expect(HomeShieldBanner.isShieldItem(realShield, strictAutoPrompt: true), isTrue);
+      expect(HomeShieldBanner.shouldShow([realShield], currentRule: toolRule), isTrue);
     });
   });
 }

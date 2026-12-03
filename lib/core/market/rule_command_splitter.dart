@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import '../../domain/models/rule.dart';
+import 'import/rule_token_scanner.dart';
 import 'rule_cloud_paste_resolver.dart';
 
 /// JSON 拆包结果（区分主程序规则、独立子页面对象与嵌套字符串口令）
@@ -26,7 +27,6 @@ class ParsedJsonBatch {
 class RuleCommandSplitter {
   RuleCommandSplitter._();
 
-  static final RegExp _tokenTagReg = RegExp(r'[￥¥][ \t]*([a-zA-Z0-9_+/=]+)[ \t]*[￥¥]');
   static final RegExp _knownHikerTagReg = RegExp(
     r'^(?:home_rule(?:_v2|_url)?|my_home(?:_theme|_element)?|sharepaste|rule(?:_v2)?)$',
     caseSensitive: false,
@@ -36,12 +36,16 @@ class RuleCommandSplitter {
     caseSensitive: false,
   );
   static final RegExp _base64TokenReg = RegExp(
-    r'(?:base64:\/\/|rule:\/\/)(?:@[^@\r\n]+@)?[a-zA-Z0-9+/=_\-]{6,}',
+    r'(?:base64:\/\/|rule:\/\/)(?:@[^@\r\n]{1,128}@)?[a-zA-Z0-9+/=_\-]{6}',
     caseSensitive: false,
   );
 
   /// 校验文本中是否包含真实的 Hiker `@import=` 子接口指令（排除代码字符串或注释）
   static bool hasImportCommandPattern(String text) {
+    if (!text.contains('@import=') && !text.contains('@IMPORT=')) {
+      final lowerIdx = text.toLowerCase().indexOf('@import=');
+      if (lowerIdx == -1) return false;
+    }
     final m = _importCmdReg.firstMatch(text);
     if (m == null) return false;
     final prefix = text.substring(0, m.start);
@@ -66,12 +70,14 @@ class RuleCommandSplitter {
 
   /// 校验文本中是否包含合法的海阔 `￥tag￥` 分享口令标记（排除货币金额与跨行误匹配）
   static bool hasValidTokenTag(String text) {
-    for (final m in _tokenTagReg.allMatches(text)) {
-      final tag = m.group(1)!.trim();
-      if (RegExp(r'^\d+$').hasMatch(tag)) continue;
-      final after = text.substring(m.end).trim();
-      if (_knownHikerTagReg.hasMatch(tag)) {
-        if (after.length >= 3 ||
+    final tagMatches = RuleTokenScanner.findTagMatches(text);
+    if (tagMatches.isEmpty) return false;
+    final hasAlphaReg = RegExp(r'[a-zA-Z]');
+    for (final m in tagMatches) {
+      if (_knownHikerTagReg.hasMatch(m.tag)) {
+        final tailEnd = (m.end + 32 < text.length) ? m.end + 32 : text.length;
+        final afterSnippet = text.substring(m.end, tailEnd).trim();
+        if (afterSnippet.length >= 3 ||
             text.contains('海阔视界') ||
             text.contains('小程序') ||
             text.contains('base64://')) {
@@ -84,11 +90,23 @@ class RuleCommandSplitter {
           text.contains('小程序') ||
           text.contains('云剪贴板') ||
           hasImportCommandPattern(text);
-      if (hasHikerContext && tag.length >= 12 && RegExp(r'[a-zA-Z]').hasMatch(tag)) {
+      if (hasHikerContext && m.tag.length >= 12 && hasAlphaReg.hasMatch(m.tag)) {
         return true;
       }
     }
     return false;
+  }
+
+  static bool _mightContainCloudShort(String text) {
+    if (text.length <= 4096) return true;
+    return text.contains('云6') ||
+        text.contains('云5') ||
+        text.contains('云2') ||
+        text.contains('pasteme') ||
+        text.contains('cmd.im') ||
+        text.contains('netcut') ||
+        text.contains('textdb') ||
+        text.contains('apidb/');
   }
 
   /// 将一段可能包含多条规则/子口令的混合文本，精准切分为独立口令单元
@@ -117,10 +135,7 @@ class RuleCommandSplitter {
 
     // 4. 若同一段落中含多个 ￥tag￥ 口令（无换行或紧凑拼接）
     if (hasValidTokenTag(text)) {
-      final tagMatches = _tokenTagReg.allMatches(text).where((m) {
-        final tag = m.group(1)!.trim();
-        return !RegExp(r'^\d+$').hasMatch(tag);
-      }).toList();
+      final tagMatches = RuleTokenScanner.findTagMatches(text);
       if (tagMatches.length > 1) {
         return _sliceByMatchStarts(text, tagMatches.map((m) => m.start).toList());
       }
@@ -128,13 +143,15 @@ class RuleCommandSplitter {
 
     // 5. 若非 @import= 钩子且包含多个云剪贴板短链（例如一口气粘贴 5 个 云6oooole/...）
     if (!hasImportCommandPattern(text)) {
-      final cloudMatches = RuleCloudPasteResolver.anyCloudShortReg.allMatches(text).toList();
-      if (cloudMatches.length > 1) {
-        return cloudMatches.map((m) => m.group(0)!.trim()).toSet().toList();
+      if (_mightContainCloudShort(text)) {
+        final cloudMatches = RuleCloudPasteResolver.anyCloudShortReg.allMatches(text).toList();
+        if (cloudMatches.length > 1) {
+          return cloudMatches.map((m) => m.group(0)!.trim()).toSet().toList();
+        }
       }
-      final b64Matches = _base64TokenReg.allMatches(text).toList();
-      if (b64Matches.length > 1) {
-        return b64Matches.map((m) => m.group(0)!.trim()).toSet().toList();
+      final b64Tokens = RuleTokenScanner.extractAllBase64Tokens(text);
+      if (b64Tokens.length > 1) {
+        return b64Tokens.toSet().toList();
       }
     }
 

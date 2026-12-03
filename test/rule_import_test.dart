@@ -1,5 +1,7 @@
+import 'dart:convert';
 import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:deepcloud_mobile/core/market/rule_command_splitter.dart';
 import 'package:deepcloud_mobile/core/market/rule_import_service.dart';
 import 'package:deepcloud_mobile/core/market/rule_share_service.dart';
 import 'package:deepcloud_mobile/core/database/app_database.dart';
@@ -90,5 +92,32 @@ void main() {
     expect(query != null, true);
     expect(query?.title, '鸡语2_测试入库');
     expect(query?.type, 'tool');
+  });
+
+  test('回归测试：700KB+ 超大单条 ￥home_rule_v2￥ 口令与多 Base64 拆分零栈溢出', () async {
+    final hugeScript = List.filled(500000, 'a').join();
+    final jsonPayload = jsonEncode({
+      'title': '超大规则生成器回归',
+      'author': 'Tester',
+      'url': 'hiker://empty##test',
+      'version': 66,
+      'col_type': 'text_1',
+      'find_rule': 'js:// $hugeScript',
+    });
+    final token =
+        '海阔视界规则分享，当前分享的是：小程序￥home_rule_v2￥base64://@超大规则生成器回归@${base64Encode(utf8.encode(jsonPayload))}';
+    expect(token.length, greaterThan(650000));
+
+    final units = RuleCommandSplitter.splitCommandUnits(token);
+    expect(units.length, 1);
+
+    final rules = await RuleImportService.instance.resolveRulesFromText(token);
+    expect(rules.length, 1);
+    expect(rules.first.title, '超大规则生成器回归');
+
+    final b1 = base64Encode(utf8.encode('{"title":"R1","url":"hiker://1"}'));
+    final b2 = base64Encode(utf8.encode('{"title":"R2","url":"hiker://2"}'));
+    final multiUnits = RuleCommandSplitter.splitCommandUnits('BASE64://@R1@$b1 Rule://@R2@$b2');
+    expect(multiUnits.length, 2);
   });
 }

@@ -26,11 +26,7 @@ class HomeCaptchaHandler {
     if (_isCaptchaPrompting || !isMounted) return;
 
     final shieldItem = items.firstWhere(
-      (it) =>
-          it.extra['isCaptchaShield'] == true ||
-          it.extra['captchaUrl'] != null ||
-          RegExp(r'(?:点击过盾|人机验证|触发安全验证|5秒盾|过盾自愈)', caseSensitive: false)
-              .hasMatch(it.title),
+      (it) => HomeShieldBanner.isShieldItem(it, strictAutoPrompt: true),
       orElse: () => RuleItem.empty(),
     );
     final hasShieldItem = shieldItem.title.isNotEmpty;

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../../../core/browser/hiker_browser_service.dart';
+import '../../../domain/models/col_type.dart';
 import '../../../domain/models/rule.dart';
 import '../../../domain/models/rule_item.dart';
 
@@ -23,18 +24,56 @@ class HomeShieldBanner extends StatelessWidget {
     caseSensitive: false,
   );
 
-  static bool _isShieldTitle(RuleItem it) {
+  static final RegExp _autoPromptShieldRegex = RegExp(
+    r'(?:点击过盾|人机验证|触发安全验证|5秒盾|过盾自愈)',
+    caseSensitive: false,
+  );
+
+  /// 判断条目是否为真实的交互式过盾/验证提示（排除富文本长文说明与占位输入控件）
+  static bool isShieldItem(
+    RuleItem it, {
+    bool strictAutoPrompt = false,
+  }) {
+    if (it.extra['isCaptchaShield'] == true || it.extra['captchaUrl'] != null) {
+      return true;
+    }
+    final rawUrl = (it.url ?? '').trim();
+    final lowerUrl = rawUrl.toLowerCase();
+    if (lowerUrl.startsWith('captcha://')) return true;
+
+    if (it.colType == ArticleColType.input || it.colType == ArticleColType.longText) {
+      return false;
+    }
     if (it.title.contains('已开启') || it.title.contains('已关闭') || it.title.contains('开关')) {
       return false;
     }
-    return _shieldRegex.hasMatch(it.title);
+
+    final plainTitle = it.title
+        .replaceAll(RegExp(r'<[^>]*>'), '')
+        .replaceAll('“”””', '')
+        .trim();
+    // 过盾提示均为短标题指令，过滤超过 50 字的说明/教程富文本（如规则生成器使用说明）
+    if (plainTitle.isEmpty || plainTitle.length > 50) {
+      return false;
+    }
+    if (lowerUrl.isEmpty || lowerUrl == 'hiker://empty' || lowerUrl.startsWith('hiker://empty#')) {
+      return false;
+    }
+    final pattern = strictAutoPrompt ? _autoPromptShieldRegex : _shieldRegex;
+    return pattern.hasMatch(plainTitle);
   }
 
   static final RegExp _httpUrlRegex = RegExp(r'''https?://[^\s"'`<>()\\,;]+''');
 
-  static bool _isDependencyOrScriptUrl(String url) {
+  static bool _isNonSiteUrl(String url) {
     final lower = url.toLowerCase();
-    return lower.endsWith('.js') ||
+    final host = Uri.tryParse(url)?.host.toLowerCase() ?? '';
+    return host == 'example.com' ||
+        host.endsWith('.example.com') ||
+        host == 'example.org' ||
+        host == 'example.net' ||
+        host.endsWith('.invalid') ||
+        lower.endsWith('.js') ||
         lower.contains('.js?') ||
         lower.contains('gitcode.com') ||
         lower.contains('github.com') ||
@@ -50,10 +89,13 @@ class HomeShieldBanner extends StatelessWidget {
     for (final m in matches) {
       final candidate = m.group(0)?.trim() ?? '';
       if (candidate.isEmpty) continue;
-      fallback ??= candidate;
-      if (!skipDependencies || !_isDependencyOrScriptUrl(candidate)) {
-        return candidate;
+      if (_isNonSiteUrl(candidate)) {
+        if (!skipDependencies && !candidate.toLowerCase().contains('example.')) {
+          fallback ??= candidate;
+        }
+        continue;
       }
+      return candidate;
     }
     return skipDependencies ? null : fallback;
   }
@@ -70,7 +112,10 @@ class HomeShieldBanner extends StatelessWidget {
     final detected = detectedCaptchaUrl?.trim() ?? '';
     if (detected.startsWith('http')) return detected;
 
-    final itemUrl = shieldItem?.url?.trim() ?? '';
+    var itemUrl = shieldItem?.url?.trim() ?? '';
+    if (itemUrl.toLowerCase().startsWith('web://')) {
+      itemUrl = itemUrl.substring(6).trim();
+    }
     if (itemUrl.startsWith('http')) return itemUrl;
 
     final embeddedInItem = _extractFirstHttpUrl(itemUrl);
@@ -78,11 +123,11 @@ class HomeShieldBanner extends StatelessWidget {
 
     if (rule != null) {
       if (rule.url.trim().startsWith('http')) return rule.url.trim();
-      for (final field in [rule.classUrl, rule.findRule, rule.sourceJson]) {
+      for (final field in [rule.classUrl, rule.findRule]) {
         final candidate = _extractFirstHttpUrl(field);
         if (candidate != null) return candidate;
       }
-      for (final field in [rule.classUrl, rule.findRule, rule.sourceJson]) {
+      for (final field in [rule.classUrl, rule.findRule]) {
         final fallback = _extractFirstHttpUrl(field, skipDependencies: false);
         if (fallback != null) return fallback;
       }
@@ -112,14 +157,14 @@ class HomeShieldBanner extends StatelessWidget {
         it.colType.name.startsWith('pic'));
     if (hasMediaCards) return false;
 
-    return items.any(_isShieldTitle);
+    return items.any(isShieldItem);
   }
 
   @override
   Widget build(BuildContext context) {
     if (!shouldShow(items, currentRule: currentRule)) return const SizedBox.shrink();
 
-    final matchIdx = items.indexWhere(_isShieldTitle);
+    final matchIdx = items.indexWhere(isShieldItem);
     if (matchIdx < 0) return const SizedBox.shrink();
     final shieldItem = items[matchIdx];
 

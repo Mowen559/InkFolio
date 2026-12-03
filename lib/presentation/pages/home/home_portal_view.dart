@@ -148,7 +148,7 @@ class HomePortalView extends StatelessWidget {
             onPop: onPopFrame,
             onResetToHome: onResetToHome,
           ),
-        if (HomeShieldBanner.shouldShow(displayItems))
+        if (HomeShieldBanner.shouldShow(displayItems, currentRule: currentRule))
           HomeShieldBanner(
             items: displayItems,
             currentRule: currentRule,
