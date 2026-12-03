@@ -305,7 +305,7 @@ jobs:
       - name: Build macOS Application (Release)
         run: flutter build macos --release
 
-      - name: Package macOS App Archive
+      - name: Package macOS App Archive & DMG
         run: |
           TAG="${{ needs.prepare.outputs.tag }}"
           mkdir -p dist-macos
@@ -315,13 +315,19 @@ jobs:
             exit 1
           fi
           ditto -c -k --sequesterRsrc --keepParent "$APP_PATH" "dist-macos/MoHaiYunJi-macOS-${TAG}.zip"
+          DMG_STAGE="dist-macos-dmg-stage"
+          rm -rf "$DMG_STAGE" && mkdir -p "$DMG_STAGE"
+          cp -R "$APP_PATH" "$DMG_STAGE/"
+          ln -s /Applications "$DMG_STAGE/Applications"
+          hdiutil create -volname "MoHaiYunJi ${TAG}" -srcfolder "$DMG_STAGE" -ov -format UDZO "dist-macos/MoHaiYunJi-macOS-${TAG}.dmg"
+          rm -rf "$DMG_STAGE"
           ls -lh dist-macos
 
       - name: Upload macOS Artifacts
         uses: actions/upload-artifact@v4
         with:
           name: MoHaiYunJi-macOS
-          path: dist-macos/*.zip
+          path: dist-macos/*
           if-no-files-found: error
 
   # =========================================================================
@@ -357,18 +363,41 @@ jobs:
       - name: Build Windows Application (Release)
         run: flutter build windows --release
 
-      - name: Compress Release Archive
+      - name: Build Windows Installer (EXE) & Portable Archive (ZIP)
         shell: pwsh
         run: |
           $tag = "${{ needs.prepare.outputs.tag }}"
-          New-Item -ItemType Directory -Force -Path dist-windows | Out-Null
-          Compress-Archive -Path "build\windows\x64\runner\Release\*" -DestinationPath "dist-windows\MoHaiYunJi-Windows-x64-$tag.zip" -Force
+          $cleanVer = ($tag -replace '^v', '' -split '-')[0]
+          if ($cleanVer -notmatch '^\d+\.\d+\.\d+') { $cleanVer = "1.0.0" }
+          $outDir = Join-Path "${{ github.workspace }}" "dist-windows"
+          New-Item -ItemType Directory -Force -Path $outDir | Out-Null
+
+          Compress-Archive -Path "build\windows\x64\runner\Release\*" -DestinationPath "$outDir\MoHaiYunJi-Windows-x64-$tag.zip" -Force
+
+          $isccCandidates = @(
+            "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe",
+            "$env:ProgramFiles\Inno Setup 6\ISCC.exe",
+            "${env:ProgramFiles(x86)}\Inno Setup 7\ISCC.exe",
+            "$env:ProgramFiles\Inno Setup 7\ISCC.exe"
+          )
+          $iscc = $isccCandidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (-not $iscc) {
+            choco install innosetup -y --no-progress
+            $iscc = $isccCandidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+          }
+          if (-not $iscc) {
+            Write-Error "未找到 Inno Setup 编译器 (ISCC.exe)"
+            exit 1
+          }
+          & $iscc "/DMyAppVersion=$cleanVer" "/O$outDir" "/FMoHaiYunJi-Windows-Setup-$tag" "windows\installer.iss"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Get-ChildItem $outDir
 
       - name: Upload Windows Artifacts
         uses: actions/upload-artifact@v4
         with:
           name: MoHaiYunJi-Windows
-          path: dist-windows/*.zip
+          path: dist-windows/*
           if-no-files-found: error
 
   # =========================================================================
@@ -491,6 +520,10 @@ jobs:
             echo "- **现代主流手机（推荐）**：\`MoHaiYunJi-Android-arm64-v8a-${TAG}.apk\`"
             echo "- **老旧 32 位手机 / 机顶盒**：\`MoHaiYunJi-Android-armeabi-v7a-${TAG}.apk\`"
             echo "- **不确定架构通用包**：\`MoHaiYunJi-Android-universal-${TAG}.apk\`"
+            echo ""
+            echo "### 💻 桌面端选包说明"
+            echo "- **Windows 安装程序（推荐）**：\`MoHaiYunJi-Windows-Setup-${TAG}.exe\`（或绿色免安装版 \`MoHaiYunJi-Windows-x64-${TAG}.zip\`）"
+            echo "- **macOS 安装镜像（推荐）**：\`MoHaiYunJi-macOS-${TAG}.dmg\`（或压缩包 \`MoHaiYunJi-macOS-${TAG}.zip\`）"
             echo ""
 
             if [ -n "$TAG_NOTES" ]; then

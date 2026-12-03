@@ -1,6 +1,8 @@
 ; Inno Setup 7 构建脚本 - DeepCloud Windows 标准安装程序
 #define MyAppName "DeepCloud"
-#define MyAppVersion "1.0.6"
+#ifndef MyAppVersion
+  #define MyAppVersion "1.0.6"
+#endif
 #define MyAppPublisher "DeepCloud Team"
 #define MyAppExeName "deepcloud_mobile.exe"
 #define MyAppSourcePath "..\build\windows\x64\runner\Release"
