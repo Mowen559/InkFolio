@@ -332,12 +332,26 @@ class ActionScriptHandler {
     bool didTriggerRefresh = false;
     bool didTriggerBack = false;
     HikerUiAction? pendingSelectAction;
+    bool qrDialogOpen = false;
     engine.onRefresh = () => didTriggerRefresh = true;
     engine.onVarChanged = onVarChanged;
     engine.onUiAction = (action) {
       if (action.action == 'showSelectOptions') {
         pendingSelectAction = action;
         loading.close();
+        return;
+      }
+      if (action.action == 'showQRCode') {
+        loading.close();
+        final qrText = action.payload is Map ? (action.payload['text']?.toString() ?? '') : '';
+        if (qrText.isNotEmpty && context.mounted && !qrDialogOpen) {
+          qrDialogOpen = true;
+          unawaited(ActionDialogHelper.showQrCodeDialog(
+            context,
+            text: qrText,
+            onClosed: () => qrDialogOpen = false,
+          ));
+        }
         return;
       }
       onUiAction?.call(action);
@@ -391,6 +405,10 @@ class ActionScriptHandler {
       );
 
       jsResult = await engine.executeCode('js:$code', fromAction: true);
+      if (qrDialogOpen && context.mounted) {
+        qrDialogOpen = false;
+        Navigator.of(context, rootNavigator: true).maybePop();
+      }
       jsResult = await ActionLoadingOverlay.refreshIfExpiredSingleMedia(
         jsResult: jsResult, rule: rule, code: code, currentUrl: currentUrl,
         inputVal: inputVal, myIndex: myIndex, currentHtml: currentHtml,

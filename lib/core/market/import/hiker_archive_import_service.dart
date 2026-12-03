@@ -9,6 +9,7 @@ import 'hiker_archive_bundle_helpers.dart';
 import 'hiker_archive_extract_utils.dart';
 import 'hiker_archive_models.dart';
 import 'hiker_sqlite_backup_reader.dart';
+import 'pre_import_snapshot_helper.dart';
 
 /// 海阔视界小程序包与完整备份压缩包全能导入服务
 class HikerArchiveImportService {
@@ -22,6 +23,7 @@ class HikerArchiveImportService {
     bool useAutoGroupRecommendation = false,
     bool activateImported = false,
     bool respectTombstones = false,
+    bool autoSnapshot = true,
   }) async {
     final file = File(filePath);
     if (!await file.exists()) {
@@ -31,8 +33,13 @@ class HikerArchiveImportService {
     try {
       final signature = await HikerArchiveExtractUtils.detectFileSignature(filePath);
       final lowerName = p.basename(filePath).toLowerCase();
+      final isSqlite = signature == HikerFileSignature.sqlite || (lowerName.endsWith('.db') && signature != HikerFileSignature.zip);
+      final isZip = signature == HikerFileSignature.zip || lowerName.endsWith('.zip') || lowerName.endsWith('.dcbackup') || lowerName.endsWith('.hkzip') || lowerName.endsWith('.hkpkg');
+      if (isSqlite || isZip) {
+        await PreImportSnapshotHelper.captureIfNeeded(autoSnapshot: autoSnapshot, sandboxRootOverride: sandboxRootOverride);
+      }
 
-      if (signature == HikerFileSignature.sqlite || (lowerName.endsWith('.db') && signature != HikerFileSignature.zip)) {
+      if (isSqlite) {
         final summary = await HikerSqliteBackupReader.importFromSqliteFile(filePath, respectTombstones: respectTombstones);
         await _finalizeImport(summary.importedRules, activateFirst: activateImported);
         return HikerArchiveImportResult(
@@ -43,11 +50,7 @@ class HikerArchiveImportService {
         );
       }
 
-      if (signature == HikerFileSignature.zip ||
-          lowerName.endsWith('.zip') ||
-          lowerName.endsWith('.dcbackup') ||
-          lowerName.endsWith('.hkzip') ||
-          lowerName.endsWith('.hkpkg')) {
+      if (isZip) {
         return await _importZipArchive(
           filePath,
           sandboxRootOverride: sandboxRootOverride,

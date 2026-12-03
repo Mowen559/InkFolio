@@ -5,7 +5,9 @@ import 'package:flutter/foundation.dart';
 import '../network/hybrid_cookie_bridge.dart';
 import '../router/parser/hiker_action_models.dart';
 import '../toolkits/netdisk_account_store.dart';
+import 'hiker_cenc_proxy_handler.dart';
 import 'hiker_web_proxy_service.dart';
+import 'hls_remux_helper.dart';
 import 'local_download_live_handler.dart';
 import 'local_ephemeral_html_handler.dart';
 import 'local_media_proxy_router.dart';
@@ -243,6 +245,16 @@ class LocalMediaProxyService {
         return;
       }
 
+      if (request.uri.queryParameters.containsKey('dm')) {
+        await HikerCencProxyHandler.handleDanmaku(request);
+        return;
+      }
+      if (request.uri.queryParameters.containsKey('rg') &&
+          request.uri.queryParameters.containsKey('k')) {
+        await HikerCencProxyHandler.handleCencVideo(request, _getUpstreamClient(direct: true));
+        return;
+      }
+
       final targetUrl = request.uri.queryParameters['url'];
       if (targetUrl == null || targetUrl.isEmpty) {
         request.response.statusCode = HttpStatus.badRequest;
@@ -300,11 +312,15 @@ class LocalMediaProxyService {
         return remoteReq.close();
       }
 
-      final outcome = await LocalMediaProxyRouter.instance.openAdaptive<HttpClientResponse>(
-        uri: targetUri,
-        open: openUpstream,
-        statusCodeOf: (r) => r.statusCode,
-        discardResponse: (r) => unawaited(r.drain<void>().catchError((_) {})),
+      final outcome = await HlsRemuxHelper.openWithTransientRetry(
+        open: () => LocalMediaProxyRouter.instance.openAdaptive<HttpClientResponse>(
+          uri: targetUri,
+          open: openUpstream,
+          statusCodeOf: (r) => r.statusCode,
+          discardResponse: (r) => unawaited(r.drain<void>().catchError((_) {})),
+        ),
+        statusCodeOf: (o) => o.response.statusCode,
+        discard: (o) => unawaited(o.response.drain<void>().catchError((_) {})),
       );
       final remoteRes = outcome.response;
       final effectiveBaseUrl = resolveEffectiveBaseUrl(targetUrl, remoteRes.redirects);
@@ -326,8 +342,11 @@ class LocalMediaProxyService {
           contentType.contains('mpegurl') ||
           contentType.contains('application/x-mpegurl');
 
-      final needPng2Ts = (matchedProxyRule?.png2Ts == true) ||
-          request.uri.queryParameters['png2ts'] == '1';
+      final needPng2Ts = HlsRemuxHelper.shouldAutoStripFakeImage(
+        explicitPng2Ts: (matchedProxyRule?.png2Ts == true) || request.uri.queryParameters['png2ts'] == '1',
+        targetUrl: targetUrl,
+        contentType: contentType,
+      );
       if (needPng2Ts && !isM3u8 && remoteRes.statusCode == HttpStatus.ok) {
         final rawChunks = <int>[];
         await for (final chunk in remoteRes) {

@@ -118,7 +118,14 @@ class ActionPageNavExecutor {
             builder: (_) => SubpagePage(
               rule: rule,
               subpagePath: path,
-              initialTitle: HikerActionDispatcher.resolvePageTitle(item, path),
+              initialTitle: HikerActionDispatcher.resolvePageTitle(
+                item,
+                path,
+                targetUrl: nav.url,
+                rule: rule,
+                subpagePath: path,
+                defaultLabel: '子页面',
+              ),
               targetUrl: nav.url,
               parentItem: item,
               parentHtml: currentHtml,

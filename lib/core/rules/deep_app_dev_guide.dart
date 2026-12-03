@@ -1,3 +1,5 @@
+import 'deep_app_dev_examples.dart';
+
 /// 墨海原生 DeepPage DSL v1 开发速查指南数据（100% 中立结构规范，零第三方业务脚本）
 class DeepAppDevGuide {
   DeepAppDevGuide._();
@@ -147,6 +149,7 @@ class DeepAppDevGuide {
       'expressionRoots': expressionRoots.toList(),
       'styleRecipes': styleRecipes.toList(),
       'dataConnectorTemplates': dataConnectorTemplates.toList(),
+      'examples': DeepAppDevExamples.toExamplesMap(),
     };
   }
 }

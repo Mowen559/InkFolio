@@ -314,12 +314,13 @@ class _AgentBridgeSubpageState extends State<AgentBridgeSubpage> {
                   icon: const Icon(Icons.language_rounded, size: 16),
                   label: const Text('复制 Web IDE'),
                 ),
-                if (allowLan && hasLanIp)
-                  OutlinedButton.icon(
-                    onPressed: () => _copyMcpJsonConfig(endpoint, token),
-                    icon: const Icon(Icons.code_rounded, size: 16),
-                    label: const Text('复制 MCP 配置'),
-                  ),
+                OutlinedButton.icon(
+                  onPressed: (allowLan && !hasLanIp)
+                      ? null
+                      : () => _copyMcpJsonConfig(endpoint, allowLan ? token : ''),
+                  icon: const Icon(Icons.code_rounded, size: 16),
+                  label: const Text('复制 MCP 配置'),
+                ),
                 FilledButton.tonalIcon(
                   onPressed: (allowLan && !hasLanIp)
                       ? null

@@ -349,17 +349,19 @@ class FavoriteHistoryDao {
     }
 
     if (videoUrl.isNotEmpty) {
+      final hasEp = episodeTitle != null && episodeTitle.isNotEmpty;
       final res = await db.query(
         'hk_history',
         columns: ['progress', 'duration'],
-        where: 'video_url = ?',
-        whereArgs: [videoUrl],
+        where: hasEp ? 'video_url = ? AND episode_title = ?' : 'video_url = ?',
+        whereArgs: hasEp ? [videoUrl, episodeTitle] : [videoUrl],
         orderBy: 'update_time DESC',
         limit: 1,
       );
       if (res.isNotEmpty) {
         final p = res.first['progress'] as int?;
-        if (p != null && p > 3) return p;
+        final d = res.first['duration'] as int? ?? 0;
+        if (p != null && p > 3 && (d <= 0 || p < d - 5)) return p;
       }
     }
 

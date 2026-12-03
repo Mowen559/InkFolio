@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import '../network/hiker_virtual_protocol_resolver.dart';
+import '../network/http_body_coercer.dart';
 import '../network/http_client.dart';
 import '../network/http_redirect_executor.dart';
 import '../network/hybrid_cookie_bridge.dart';
@@ -252,7 +253,6 @@ class HikerHttpExecutor {
       final reqHeaders = <String, String>{};
       bool hasUa = false;
       bool hasCookie = false;
-      String? explicitCookie;
       String contentType = '';
       headers.forEach((k, v) {
         final lower = k.toLowerCase();
@@ -261,10 +261,7 @@ class HikerHttpExecutor {
           reqHeaders[k] = AppHttpClient.resolveUserAgent(v.toString());
           return;
         }
-        if (lower == 'cookie') {
-          hasCookie = true;
-          explicitCookie = v.toString();
-        }
+        if (lower == 'cookie' && v.toString().trim().isNotEmpty) hasCookie = true;
         if (lower == 'content-type') contentType = v.toString().toLowerCase();
         reqHeaders[k] = v.toString();
       });
@@ -279,28 +276,27 @@ class HikerHttpExecutor {
                 ? AppHttpClient.resolveUserAgent(fallbackUa.trim())
                 : AppHttpClient.platformDefaultUa);
       }
-      final String activeDomainCookie = uri.host.isNotEmpty
-          ? HybridCookieBridge.instance.getMergedCookieForHost(
-              uri.host.toLowerCase(), ruleTitle: ruleTitle, preloadedCookie: preloadedCookie,
-            )
-          : (preloadedCookie ?? '');
-
-      final expCookie = explicitCookie;
-      if (hasCookie && expCookie != null && expCookie.isNotEmpty) {
+      if (!hasCookie) {
+        final String activeDomainCookie = uri.host.isNotEmpty
+            ? HybridCookieBridge.instance.getMergedCookieForHost(
+                uri.host.toLowerCase(), ruleTitle: ruleTitle, preloadedCookie: preloadedCookie,
+              )
+            : (preloadedCookie ?? '');
         if (activeDomainCookie.isNotEmpty) {
-          reqHeaders.removeWhere((k, _) => k.toLowerCase() == 'cookie');
-          reqHeaders[HttpHeaders.cookieHeader] = HybridCookieBridge.mergeCookies(activeDomainCookie, expCookie);
+          reqHeaders[HttpHeaders.cookieHeader] = activeDomainCookie;
         }
-      } else if (activeDomainCookie.isNotEmpty) {
-        reqHeaders[HttpHeaders.cookieHeader] = activeDomainCookie;
       }
 
       List<int>? bodyBytes;
       if (body != null && method != 'GET' && method != 'HEAD') {
-        final encodedBody = _encodeBody(body, contentType);
-        if (contentType.isEmpty && body is Map) {
-          reqHeaders[HttpHeaders.contentTypeHeader] = 'application/x-www-form-urlencoded; charset=utf-8';
+        if (contentType.isEmpty) {
+          final autoCt = _inferContentType(body, host);
+          if (autoCt != null) {
+            contentType = autoCt;
+            reqHeaders[HttpHeaders.contentTypeHeader] = autoCt;
+          }
         }
+        final encodedBody = _encodeBody(body, contentType);
         bodyBytes = encodedBody is List<int> ? encodedBody : utf8.encode(encodedBody.toString());
       }
 
@@ -328,6 +324,9 @@ class HikerHttpExecutor {
       }
 
       final finalUrl = sendResult.finalUri.toString();
+      if (resp.statusCode >= 400) {
+        stderr.writeln('[HikerHttpExecutor] HTTP ${resp.statusCode}: $method $finalUrl');
+      }
 
       if (onlyHeaders) {
         if (host.isNotEmpty) {
@@ -469,15 +468,27 @@ class HikerHttpExecutor {
     }
   }
 
-  dynamic _encodeBody(dynamic body, String contentType) {
-    if (body is List<int>) return body;
-    if (body is String) return body;
-    if (body is Map) {
-      if (contentType.contains('application/json')) return jsonEncode(body);
-      return body.entries.map((e) => '${Uri.encodeQueryComponent(e.key.toString())}=${Uri.encodeQueryComponent(e.value?.toString() ?? '')}').join('&');
+  static String? _inferContentType(dynamic body, String host) {
+    if (body is String) {
+      final t = body.trimLeft();
+      return (t.startsWith('{') || t.startsWith('[')) ? 'application/json; charset=utf-8' : null;
     }
-    return body.toString();
+    if (body is Map) {
+      final isJsonHost = host.contains('quark.cn') || host.contains('uc.cn') || host.contains('aliyundrive.com') || host.contains('alipan.com');
+      return isJsonHost ? 'application/json; charset=utf-8' : 'application/x-www-form-urlencoded; charset=utf-8';
+    }
+    return null;
   }
+
+  dynamic _encodeBody(dynamic body, String contentType) =>
+      HttpBodyCoercer.coerce(body) ??
+      (body is String
+          ? body
+          : body is Map
+              ? (contentType.contains('application/json')
+                  ? jsonEncode(body)
+                  : body.entries.map((e) => '${Uri.encodeQueryComponent(e.key.toString())}=${Uri.encodeQueryComponent(e.value?.toString() ?? '')}').join('&'))
+              : body.toString());
 
   String _bytesToHex(List<int> bytes) =>
       bytes.map((b) => b.toRadixString(16).padLeft(2, '0')).join();

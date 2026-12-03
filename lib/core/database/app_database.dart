@@ -21,6 +21,7 @@ class AppDatabase {
   static final AppDatabase instance = AppDatabase._init();
   static Database? _database;
   static bool _ffiInitialized = false;
+  static String? lastInitError;
 
   /// 数据库实例是否已完成打开（避免无状态单测误触发 SQLite 初始化）
   static bool get isInitialized => _database != null;
@@ -205,14 +206,22 @@ class AppDatabase {
 
     try {
       _database = await _initDB('deepcloud_mobile.db');
+      lastInitError = null;
       completer.complete(_database!);
       return _database!;
     } catch (e, st) {
+      lastInitError = e.toString();
       completer.completeError(e, st);
       rethrow;
     } finally {
       _openCompleter = null;
     }
+  }
+
+  /// 主动将 WAL 日志合并回主库（未初始化时不触发建库）
+  Future<void> checkpointWal({bool truncate = true}) async {
+    if (!isInitialized) return;
+    await runWithDb((db) => DatabaseSchemaMigrator.checkpointWal(db, truncate: truncate));
   }
 
   Future<Database> _initDB(String filePath) async {
@@ -240,7 +249,11 @@ class AppDatabase {
   Future<HikerRule?> getRuleByTitle(String title) => runWithDb((_) => _ruleDao.getRuleByTitle(title));
   Future<HikerRule?> getRuleById(String id) => runWithDb((_) => _ruleDao.getRuleById(id));
   Future<int> insertOrUpdateRule(HikerRule rule) => runWithDb((_) => _ruleDao.insertOrUpdateRule(rule));
-  Future<int> insertOrUpdateRulesBatch(List<HikerRule> rules) => runWithDb((_) => _ruleDao.insertOrUpdateRulesBatch(rules));
+  Future<int> insertOrUpdateRulesBatch(List<HikerRule> rules) => runWithDb((db) async {
+        final count = await _ruleDao.insertOrUpdateRulesBatch(rules);
+        if (count > 0) await DatabaseSchemaMigrator.checkpointWal(db, truncate: false);
+        return count;
+      });
   Future<int> deleteRule(String id) => runWithDb((_) => _ruleDao.deleteRule(id));
   Future<int> deleteRules(Iterable<String> ids) => runWithDb((_) => _ruleDao.deleteRules(ids));
   Future<void> setActiveRuleId(String ruleId) => _ruleDao.setActiveRuleId(ruleId);
@@ -377,24 +390,15 @@ class AppDatabase {
   Future<Map<String, dynamic>> exportSnapshot() => runWithDb((_) => _deltaSyncDao.exportSnapshot());
   Future<void> importSnapshot(Map<String, dynamic> snapshot, {bool respectTombstones = true}) =>
       runWithoutChangeNotification(() async {
-        await runWithDb((_) => _deltaSyncDao.importSnapshot(snapshot, respectTombstones: respectTombstones));
+        await runWithDb((db) async {
+          await _deltaSyncDao.importSnapshot(snapshot, respectTombstones: respectTombstones);
+          await DatabaseSchemaMigrator.checkpointWal(db, truncate: false);
+        });
         RuleDao.clearMemoryRuleCache();
       });
   Future<String> getDeviceId() => _deltaSyncDao.getDeviceId();
-  Future<void> recordTombstone(
-    String tableName,
-    String entityId, {
-    String entityTitle = '',
-    DatabaseExecutor? executor,
-    String? deviceId,
-  }) =>
-      _deltaSyncDao.recordTombstone(
-        tableName,
-        entityId,
-        entityTitle: entityTitle,
-        executor: executor,
-        deviceId: deviceId,
-      );
+  Future<void> recordTombstone(String tableName, String entityId, {String entityTitle = '', DatabaseExecutor? executor, String? deviceId}) =>
+      _deltaSyncDao.recordTombstone(tableName, entityId, entityTitle: entityTitle, executor: executor, deviceId: deviceId);
   Future<DeltaChangeSet> exportDelta({required int sinceTimestamp}) =>
       runWithDb((_) => _deltaSyncDao.exportDelta(sinceTimestamp: sinceTimestamp));
   Future<List<Map<String, dynamic>>> exportAllTombstones() =>
@@ -407,49 +411,23 @@ class AppDatabase {
           }));
   Future<int> applyDelta(DeltaChangeSet delta) =>
       runWithoutChangeNotification(() async {
-        final count = await runWithDb((_) => _deltaSyncDao.applyDelta(delta));
+        final count = await runWithDb((db) async {
+          final n = await _deltaSyncDao.applyDelta(delta);
+          if (n > 0) await DatabaseSchemaMigrator.checkpointWal(db, truncate: false);
+          return n;
+        });
         if (count > 0) RuleDao.clearMemoryRuleCache();
         return count;
       });
 
   // --- 5. 离线下载与搜索历史 (委托 DownloadAndSearchDao) ---
   Future<void> insertDownload(Map<String, dynamic> download) => runWithDb((_) => _downloadAndSearchDao.insertDownload(download));
-  Future<void> updateDownloadProgress(
-    String id,
-    double progress,
-    String status, {
-    String? localPath,
-    int? totalBytes,
-    String? errorMessage,
-  }) =>
-      runWithDb((_) => _downloadAndSearchDao.updateDownloadProgress(
-            id,
-            progress,
-            status,
-            localPath: localPath,
-            totalBytes: totalBytes,
-            errorMessage: errorMessage,
-          ));
+  Future<void> updateDownloadProgress(String id, double progress, String status, {String? localPath, int? totalBytes, String? errorMessage}) =>
+      runWithDb((_) => _downloadAndSearchDao.updateDownloadProgress(id, progress, status, localPath: localPath, totalBytes: totalBytes, errorMessage: errorMessage));
   Future<void> updateDownloadStatus(String id, String status, {String? errorMessage}) =>
       runWithDb((_) => _downloadAndSearchDao.updateDownloadStatus(id, status, errorMessage: errorMessage));
-  Future<void> updateDownloadMetadata(
-    String id, {
-    String? mediaType,
-    int? totalBytes,
-    String? headersJson,
-    String? metaJson,
-    String? errorMessage,
-    String? videoUrl,
-  }) =>
-      runWithDb((_) => _downloadAndSearchDao.updateDownloadMetadata(
-            id,
-            mediaType: mediaType,
-            totalBytes: totalBytes,
-            headersJson: headersJson,
-            metaJson: metaJson,
-            errorMessage: errorMessage,
-            videoUrl: videoUrl,
-          ));
+  Future<void> updateDownloadMetadata(String id, {String? mediaType, int? totalBytes, String? headersJson, String? metaJson, String? errorMessage, String? videoUrl}) =>
+      runWithDb((_) => _downloadAndSearchDao.updateDownloadMetadata(id, mediaType: mediaType, totalBytes: totalBytes, headersJson: headersJson, metaJson: metaJson, errorMessage: errorMessage, videoUrl: videoUrl));
   Future<List<Map<String, dynamic>>> getAllDownloads() => runWithDb((_) => _downloadAndSearchDao.getAllDownloads());
   Future<Map<String, dynamic>?> getDownloadById(String id) => runWithDb((_) => _downloadAndSearchDao.getDownloadById(id));
   Future<List<Map<String, dynamic>>> getDownloadsBySeries(String ruleTitle, String seriesTitle) =>

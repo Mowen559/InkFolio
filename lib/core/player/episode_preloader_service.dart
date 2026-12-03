@@ -3,6 +3,7 @@ import 'dart:collection';
 import '../dsl/dsl_episode_play_resolver.dart';
 import '../network/http_client.dart';
 import '../router/parser/hiker_action_models.dart';
+import 'hiker_cenc_proxy_handler.dart';
 import 'hiker_media_action.dart';
 import 'm3u8_quality_service.dart';
 import 'video_fast_loader_service.dart';
@@ -39,6 +40,7 @@ class EpisodePreloaderService {
 
   final LinkedHashMap<String, PreloadedEpisodeEntry> _cache = LinkedHashMap();
   final Map<String, Completer<void>> _inFlight = {};
+  final Map<String, Future<PreloadedEpisodeEntry?>> _inFlightFutures = {};
 
   static String buildCacheKey({
     required String? ruleTitle,
@@ -58,13 +60,47 @@ class EpisodePreloaderService {
     int? rememberedOutroSeconds,
   }) {
     if (currentEpIndex < 0 || currentEpIndex + 1 >= totalEpisodes) return false;
-    if (duration.inSeconds < 30 || position <= Duration.zero) return false;
+    if (duration.inSeconds < 10 || position <= Duration.zero) return false;
     final remaining = (duration - position).inSeconds;
     if (remaining <= 1) return false;
+    // 短剧（<= 180s）在起播 1 秒后即可提前预加载下一集，实现无缝秒切
+    if (duration.inSeconds <= 180) {
+      return position.inSeconds >= 1;
+    }
     final triggerWindow = (rememberedOutroSeconds != null && rememberedOutroSeconds > 0)
         ? (rememberedOutroSeconds + 35).clamp(defaultPreloadLeadSeconds, 240)
         : defaultPreloadLeadSeconds;
     return remaining <= triggerWindow;
+  }
+
+  /// 读取未过期的预解析缓存；若同一集正在后台预加载中则短时等待并复用结果，避免重复解析
+  Future<PreloadedEpisodeEntry?> waitOrPeekFresh({
+    required String? ruleTitle,
+    required String? detailUrl,
+    required int episodeIndex,
+    required String rawUrl,
+    Duration maxWait = const Duration(seconds: 4),
+  }) async {
+    final cached = peekFresh(
+      ruleTitle: ruleTitle,
+      detailUrl: detailUrl,
+      episodeIndex: episodeIndex,
+      rawUrl: rawUrl,
+    );
+    if (cached != null) return cached;
+    final key = buildCacheKey(
+      ruleTitle: ruleTitle,
+      detailUrl: detailUrl,
+      episodeIndex: episodeIndex,
+      rawUrl: rawUrl,
+    );
+    final inflight = _inFlightFutures[key];
+    if (inflight == null) return null;
+    try {
+      return await inflight.timeout(maxWait, onTimeout: () => null);
+    } catch (_) {
+      return null;
+    }
   }
 
   /// 读取未过期的预解析缓存（切集命中即用）
@@ -185,14 +221,18 @@ class EpisodePreloaderService {
     }
 
     final effectiveParams = DslEpisodePlayResolver.withEpisodeParams(pageParams, episodes, episodeIndex);
-    unawaited(_runPreload(
+    final job = _runPreload(
       key: key,
       rawUrl: rawUrl,
       episodeIndex: episodeIndex,
       ruleTitle: ruleTitle,
       detailUrl: detailUrl,
       pageParams: effectiveParams,
-    ));
+    );
+    _inFlightFutures[key] = job;
+    unawaited(job.whenComplete(() {
+      if (identical(_inFlightFutures[key], job)) _inFlightFutures.remove(key);
+    }));
   }
 
   Future<PreloadedEpisodeEntry?> _runPreload({
@@ -268,13 +308,17 @@ class EpisodePreloaderService {
         activeTrack: primary,
       );
 
-      // 若是 HLS 流且不含一次性高敏 Token，顺带预热前几片 TS 分片
+      // 若是 HLS 流且不含一次性高敏 Token，顺带预热前几片 TS 分片；若是 CENC 加密短剧流则提前预拉取并解密
       if (!VideoFastLoaderService.hasSensitiveAuthToken(primary.url) &&
           (primary.url.contains('.m3u8') || primary.url.contains('/hls/'))) {
         unawaited(VideoFastLoaderService.instance.prewarmM3u8Segments(
           primary.url,
           headers: primary.headers.isNotEmpty ? primary.headers : null,
         ));
+      } else if (primary.url.contains('/proxy?') &&
+          primary.url.contains('rg=') &&
+          primary.url.contains('k=')) {
+        unawaited(HikerCencProxyHandler.prefetchProxyUrl(primary.url));
       }
 
       final entry = PreloadedEpisodeEntry(

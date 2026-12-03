@@ -52,6 +52,18 @@ class PlayerEofAndProgressGuard {
     return null;
   }
 
+  /// 判断当前 completed 是否过早触发（起播不足 3 秒或远未到结尾时禁止直接自动切集）
+  static bool isTooEarlyToAutoNext({
+    required Duration position,
+    required Duration duration,
+  }) {
+    if (position.inSeconds < 3) return true;
+    if (duration.inSeconds > 10 && position.inSeconds < duration.inSeconds - 8) {
+      return true;
+    }
+    return false;
+  }
+
   /// 判断当前 completed 是否为流媒体中插广告或切片断层引发的早产 EOF
   static bool shouldInterceptPrematureEof({
     required bool isStream,

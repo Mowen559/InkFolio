@@ -9,6 +9,8 @@ import 'import/rule_interface_importer.dart';
 import 'import/rule_media_externalizer.dart';
 import 'import/rule_text_resolver.dart';
 import 'rule_command_splitter.dart';
+import 'hiker_adblock_token_parser.dart';
+import '../browser/hiker_ad_blocker.dart';
 import 'rule_merge_strategy.dart';
 import 'rule_repo_auto_registrar.dart';
 
@@ -47,6 +49,18 @@ class RuleImportService {
     final text = rawInput.trim();
     if (text.isEmpty) {
       return RuleImportResult(success: false, message: '输入内容为空');
+    }
+
+    final adblock = HikerAdblockTokenParser.parse(text);
+    if (adblock != null) {
+      for (final ruleLine in adblock.rules) {
+        await HikerAdBlocker.instance.addRule(ruleLine);
+      }
+      return RuleImportResult(
+        success: true,
+        rules: const [],
+        message: '已识别并导入${adblock.label}（共 ${adblock.rules.length} 条）',
+      );
     }
 
     final units = RuleCommandSplitter.splitCommandUnits(text);

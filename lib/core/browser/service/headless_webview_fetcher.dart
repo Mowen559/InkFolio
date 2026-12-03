@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:collection';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:ui';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import '../../engine/hiker_network_bridge.dart';
@@ -259,6 +260,7 @@ class HeadlessWebViewFetcher {
     }
     final effectiveLoadUrl = ephemeralHtmlUrl ?? target.url;
     final view = HeadlessInAppWebView(
+      initialSize: const Size(1280, 720),
       initialData: inlineDataHtml != null && ephemeralHtmlUrl == null
           ? InAppWebViewInitialData(
               data: inlineDataHtml,
@@ -282,7 +284,7 @@ class HeadlessWebViewFetcher {
         mixedContentMode: MixedContentMode.MIXED_CONTENT_ALWAYS_ALLOW,
         useOnLoadResource: checkJs.isNotEmpty,
         useShouldInterceptRequest: !Platform.isWindows && observeMedia,
-        mediaPlaybackRequiresUserGesture: options['allowMediaAutoplay'] != true,
+        mediaPlaybackRequiresUserGesture: options['allowMediaAutoplay'] == false,
         allowsInlineMediaPlayback: true,
         contentBlockers: blockers,
       ),

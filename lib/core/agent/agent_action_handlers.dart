@@ -6,10 +6,13 @@ import '../../domain/models/rule.dart';
 import '../../domain/models/rule_item.dart';
 import '../database/app_database.dart';
 import '../dsl/dsl_lan_preview_handler.dart';
+import '../browser/hiker_browser_service.dart';
+import '../rules/hiker_draft_hot_reload_bus.dart';
 import 'agent_context_registry.dart';
 import '../history/history_replay_service.dart';
 import 'agent_fuzzy_matcher.dart';
 import 'agent_models.dart';
+import 'agent_rule_preview_handlers.dart';
 import 'app_command_bus.dart';
 
 /// 注册客户端 UI 导航与交互动作处理器到统一动作总线
@@ -21,6 +24,17 @@ void registerDefaultAgentActions({
     bus: bus,
     navigatorKey: navigatorKey,
   );
+  bus.manualVerificationHandler = (url, reason) async {
+    final ctx = navigatorKey.currentContext;
+    if (ctx == null || !ctx.mounted) return;
+    unawaited(
+      HikerBrowserService.instance.openCaptchaModal(
+        ctx,
+        url: url,
+        title: '人工验证 / 登录授权',
+      ),
+    );
+  };
   bus.registerActionHandlers({
     'open_search': handlers.handleOpenSearch,
     'switch_rule': handlers.handleSwitchRule,
@@ -31,6 +45,7 @@ void registerDefaultAgentActions({
     'resume_history': handlers.handleResumeHistory,
     'open_rule_editor': handlers.handleOpenRuleEditor,
     'preview_deep_app': handlers.handlePreviewDeepApp,
+    'preview_rule_draft': handlers.handlePreviewRuleDraft,
   });
 }
 
@@ -350,5 +365,16 @@ class _AgentUiActionHandlers {
       'pipelines': pkg.pipelines.keys.toList(),
       'pageKeys': pkg.pages.keys.toList(),
     });
+  }
+
+  Future<AgentResult> handlePreviewRuleDraft(AgentInvocation inv) async {
+    final result = await AgentRulePreviewHandlers(
+      dataSource: bus.dataSource,
+    ).previewRuleDraft(inv.args);
+
+    if (result.status == AgentResultStatus.ok && !HikerDraftHotReloadBus.instance.isPreviewPageActive) {
+      _nav?.pushNamed('/hiker_draft_preview');
+    }
+    return result;
   }
 }

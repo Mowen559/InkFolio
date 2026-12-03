@@ -265,7 +265,7 @@ extension _HomeNavigationPart on _HomePageState {
     final subpageFrame = PageFrame(
       sessionId: 'subpage_${DateTime.now().millisecondsSinceEpoch}',
       rule: _currentRule!, entry: 'subpage', targetUrl: effectiveUrl, inlineRule: effectiveInline,
-      pageTitle: HikerActionDispatcher.resolvePageTitle(item, path), subpagePath: path,
+      pageTitle: HikerActionDispatcher.resolvePageTitle(item, path, targetUrl: effectiveUrl, rule: _currentRule, subpagePath: path, defaultLabel: '子页面'), subpagePath: path,
       parentItem: item, pageParams: pageParams, items: const [], isLoading: true,
     );
 
@@ -291,7 +291,7 @@ extension _HomeNavigationPart on _HomePageState {
     final detailFrame = PageFrame(
       sessionId: 'detail_${DateTime.now().millisecondsSinceEpoch}',
       rule: _currentRule!, entry: 'detail', targetUrl: effectiveUrl, inlineRule: effectiveInline,
-      pageTitle: HikerActionDispatcher.resolvePageTitle(item, effectiveUrl),
+      pageTitle: HikerActionDispatcher.resolvePageTitle(item, effectiveUrl, targetUrl: effectiveUrl, rule: _currentRule, defaultLabel: '详情页'),
       parentItem: item, pageParams: pageParams, items: const [], isLoading: true,
     );
 

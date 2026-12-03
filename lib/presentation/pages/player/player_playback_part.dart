@@ -63,8 +63,8 @@ extension _PlayerPlaybackPart on _PlayerPageState {
 
     _subscriptions.add(
       _player.stream.position.listen((pos) {
-        if (!mounted || _handedOffToPip) return;
-        if ((_recoveringPlayback || _resolvingSource) &&
+        if (!mounted || _handedOffToPip || _resolvingSource) return;
+        if (_recoveringPlayback &&
             pos <= const Duration(seconds: 1) &&
             _progressGuard.lastValidPosition > const Duration(seconds: 3)) {
           return;
@@ -134,7 +134,7 @@ extension _PlayerPlaybackPart on _PlayerPageState {
         );
         _checkAndApplyResumeIfReady(pos);
         _evaluateSkipIntroOutro(pos);
-        if (!_preloadedNextForCurrent && _hasRenderedFirstFrame && !_isBuffering && pos.inSeconds >= 10 && _duration.inSeconds > 20 && _episodes != null && _currentEpIndex + 1 < _episodes!.length) {
+        if (!_preloadedNextForCurrent && _hasRenderedFirstFrame && !_isBuffering && pos.inSeconds >= 1 && _duration.inSeconds > 6 && _episodes != null && _currentEpIndex + 1 < _episodes!.length) {
           _preloadedNextForCurrent = true;
           EpisodePreloaderService.instance.preloadEpisodeAt(episodes: _episodes, episodeIndex: _currentEpIndex + 1, ruleTitle: widget.ruleTitle, detailUrl: widget.detailUrl, pageParams: widget.detailExtra);
         }
@@ -153,7 +153,7 @@ extension _PlayerPlaybackPart on _PlayerPageState {
 
     _subscriptions.add(
       _player.stream.duration.listen((dur) {
-        if (!mounted || _handedOffToPip) return;
+        if (!mounted || _handedOffToPip || _resolvingSource) return;
         final hadDuration = _duration > Duration.zero;
         _duration = dur;
         _clock.updateDuration(dur);
@@ -209,55 +209,52 @@ extension _PlayerPlaybackPart on _PlayerPageState {
         }
         return;
       }
+      if (PlayerEofAndProgressGuard.isTooEarlyToAutoNext(position: _position, duration: _duration)) {
+        debugPrint('[PlayerPage] 拦截过早自动切集 (${_position.inSeconds}s/${_duration.inSeconds}s)');
+        return;
+      }
       _pipRestoreGuard.disarm();
       _handleAutoPlayNext();
     }));
 
-    _subscriptions.add(
-      _player.stream.error.listen((err) {
-        final request = _episodeRequest;
-        final errText = err.toString();
-        if (_handedOffToPip || _resolvingSource || _recoveringPlayback || request == null) return;
-        if (PlayerRecoveryCoordinator.shouldSuppressErrorForActivePlayback(
-          errorText: errText, hasRenderedFirstFrame: _hasRenderedFirstFrame, isPlaying: _isPlaying,
-          isBuffering: _isBuffering, duration: _duration, lastPositionAdvanceAt: _lastPositionAdvanceAt,
-        )) return;
-        if (_isPlaying && _duration > Duration.zero && _position.inSeconds > 0 &&
-            !PlayerRecoveryCoordinator.shouldBypassMidPlaySwallow(errText)) return;
-        _recoveringPlayback = true;
-        debugPrint('[PlayerPage] 播放器错误: $errText | track=${_currentTrack?.label} | url=$_resolvedPlayUrl');
-        unawaited(_runStreamErrorRecovery(errText, request).whenComplete(() {
-          if (_isCurrentEpisode(request)) _recoveringPlayback = false;
-        }));
-      }),
-    );
+    _subscriptions.add(_player.stream.error.listen((err) {
+      final request = _episodeRequest;
+      final errText = err.toString();
+      if (_handedOffToPip || _resolvingSource || _recoveringPlayback || request == null) return;
+      if (PlayerRecoveryCoordinator.shouldSuppressErrorForActivePlayback(
+        errorText: errText, hasRenderedFirstFrame: _hasRenderedFirstFrame, isPlaying: _isPlaying,
+        isBuffering: _isBuffering, duration: _duration, lastPositionAdvanceAt: _lastPositionAdvanceAt,
+      )) return;
+      if (_isPlaying && _duration > Duration.zero && _position.inSeconds > 0 &&
+          !PlayerRecoveryCoordinator.shouldBypassMidPlaySwallow(errText)) return;
+      _recoveringPlayback = true;
+      debugPrint('[PlayerPage] 播放器错误: $errText | track=${_currentTrack?.label} | url=$_resolvedPlayUrl');
+      unawaited(_runStreamErrorRecovery(errText, request).whenComplete(() {
+        if (_isCurrentEpisode(request)) _recoveringPlayback = false;
+      }));
+    }));
 
-    _subscriptions.add(
-      _player.stream.playing.listen((playing) {
-        if (!mounted || _handedOffToPip) return;
-        _mutateState(() {
-          _isPlaying = playing;
-          if (playing) _playbackError = null;
-        });
-        NativeAgentBridge.instance.updateMediaSession(
-          title: _displayFullTitle, subtitle: widget.ruleTitle ?? '',
-          isPlaying: playing, positionMs: _position.inMilliseconds, durationMs: _duration.inMilliseconds,
-        );
-        _checkFirstFrameRendered();
-        _syncAutoPipPolicy();
-        if (!playing) {
-          _hideControlsTimer?.cancel();
-        } else if (_showControls) {
-          _startHideTimer();
-        }
-      }),
-    );
+    _subscriptions.add(_player.stream.playing.listen((playing) {
+      if (!mounted || _handedOffToPip) return;
+      _mutateState(() {
+        _isPlaying = playing;
+        if (playing) _playbackError = null;
+      });
+      NativeAgentBridge.instance.updateMediaSession(
+        title: _displayFullTitle, subtitle: widget.ruleTitle ?? '',
+        isPlaying: playing, positionMs: _position.inMilliseconds, durationMs: _duration.inMilliseconds,
+      );
+      _checkFirstFrameRendered();
+      _syncAutoPipPolicy();
+      if (!playing) { _hideControlsTimer?.cancel(); } else if (_showControls) { _startHideTimer(); }
+    }));
   }
 
   bool _isCurrentEpisode(Completer<void> request) =>
       mounted && !_handedOffToPip && identical(_episodeRequest, request) && !request.isCompleted;
 
   void _switchEpisode(int index, {Duration? initialPosition}) {
+    unawaited(_player.pause().catchError((_) {}));
     _pipRestoreGuard.disarm();
     _progressGuard.resetForNewEpisode();
     _currentBackupIndex = 0;

@@ -82,4 +82,58 @@ class WindowService {
       return false;
     }
   }
+
+  /// 设置窗口置顶状态（仅桌面端生效，移动端安全降级返回 false）
+  static Future<bool> setAlwaysOnTop(bool alwaysOnTop) async {
+    if (!isDesktop) return false;
+    try {
+      final res = await _channel.invokeMethod<bool>(
+        'setAlwaysOnTop',
+        {'alwaysOnTop': alwaysOnTop},
+      );
+      return res ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// 读取当前窗口坐标与尺寸（仅桌面端生效）
+  static Future<Map<String, int>?> getWindowBounds() async {
+    if (!isDesktop) return null;
+    try {
+      final res = await _channel.invokeMapMethod<String, dynamic>('getWindowBounds');
+      if (res == null) return null;
+      return {
+        'x': (res['x'] as num?)?.toInt() ?? 0,
+        'y': (res['y'] as num?)?.toInt() ?? 0,
+        'width': (res['width'] as num?)?.toInt() ?? 0,
+        'height': (res['height'] as num?)?.toInt() ?? 0,
+      };
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// 调整窗口尺寸与位置（仅桌面端生效）
+  static Future<bool> setWindowBounds({
+    required int width,
+    required int height,
+    int? x,
+    int? y,
+    bool isLogical = false,
+  }) async {
+    if (!isDesktop) return false;
+    try {
+      final res = await _channel.invokeMethod<bool>('setWindowBounds', {
+        'width': width,
+        'height': height,
+        if (x != null) 'x': x,
+        if (y != null) 'y': y,
+        'isLogical': isLogical,
+      });
+      return res ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
 }

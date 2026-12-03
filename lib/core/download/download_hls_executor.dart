@@ -5,7 +5,10 @@ import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 import '../player/hiker_web_proxy_service.dart';
+import '../player/m3u8_cleaner_service.dart';
 import '../player/m3u8_quality_service.dart';
+import 'download_curl_fallback.dart';
+import 'download_hls_merger.dart';
 import 'download_live_stream_state.dart';
 
 /// HLS (M3U8) 并发与边下边播高优分片下载执行器
@@ -33,24 +36,26 @@ class DownloadHlsExecutor {
         if (qualities.isNotEmpty) effectiveUrl = qualities.first.url;
       } catch (_) {}
 
-      final res = await dio.get<String>(
+      m3u8Content = await DownloadCurlFallback.fetchText(
+        dio,
         effectiveUrl,
+        headers: headers,
         cancelToken: cancelToken,
-        options: Options(headers: headers, responseType: ResponseType.plain),
       );
-      m3u8Content = res.data ?? '';
     }
 
     if (!m3u8Content.contains('#EXTINF')) {
       throw Exception('未解析到有效的 M3U8 分片列表');
     }
 
+    final cleanedM3u8 = M3u8CleanerService.instance.fixM3u8(effectiveUrl, m3u8Content);
     final uriBase = Uri.parse(effectiveUrl);
-    final lines = const LineSplitter().convert(m3u8Content);
+    final lines = const LineSplitter().convert(cleanedM3u8);
     final List<String> segmentUrls = [];
     final List<String> rewrittenLocalLines = [];
     final List<String> proxyTemplateLines = [];
     String? encKeyPath;
+    Uint8List? keyIv;
     String? initMapPath;
     int segmentIndex = 0;
 
@@ -65,14 +70,22 @@ class DownloadHlsExecutor {
           final resolvedKey = uriBase.resolve(rawKeyUri).toString();
           final localKeyFile = File(p.join(taskDir.path, 'enc.key'));
           if (!await localKeyFile.exists()) {
-            await dio.download(
+            final keyBytes = await DownloadCurlFallback.fetchBytes(
+              dio,
               resolvedKey,
-              localKeyFile.path,
+              headers: headers,
               cancelToken: cancelToken,
-              options: Options(headers: headers),
             );
+            if (keyBytes != null) await localKeyFile.writeAsBytes(keyBytes, flush: true);
           }
           encKeyPath = localKeyFile.path;
+          final ivMatch = RegExp(r'IV=0x([0-9a-fA-F]{32})').firstMatch(trimmed);
+          if (ivMatch != null) {
+            final hex = ivMatch.group(1)!;
+            keyIv = Uint8List.fromList([
+              for (int i = 0; i < 32; i += 2) int.parse(hex.substring(i, i + 2), radix: 16),
+            ]);
+          }
           rewrittenLocalLines.add(trimmed.replaceFirst(rawKeyUri, 'enc.key'));
           proxyTemplateLines.add('__ENC_KEY_LINE__:$trimmed');
           continue;
@@ -86,12 +99,13 @@ class DownloadHlsExecutor {
           final resolvedMap = uriBase.resolve(rawMapUri).toString();
           final localMapFile = File(p.join(taskDir.path, 'init.mp4'));
           if (!await localMapFile.exists()) {
-            await dio.download(
+            final mapBytes = await DownloadCurlFallback.fetchBytes(
+              dio,
               resolvedMap,
-              localMapFile.path,
+              headers: headers,
               cancelToken: cancelToken,
-              options: Options(headers: headers),
             );
+            if (mapBytes != null) await localMapFile.writeAsBytes(mapBytes, flush: true);
           }
           initMapPath = localMapFile.path;
           rewrittenLocalLines.add(trimmed.replaceFirst(rawMapUri, 'init.mp4'));
@@ -195,6 +209,22 @@ class DownloadHlsExecutor {
     final localM3u8File = File(p.join(taskDir.path, 'index.m3u8'));
     await localM3u8File.writeAsString(rewrittenLocalLines.join('\n'), flush: true);
     session.isCompleted = true;
+
+    if (await DownloadHlsMerger.isMergeEnabled()) {
+      final segFiles = List<File>.generate(segmentUrls.length, (i) => session.segmentFile(i));
+      final merged = await DownloadHlsMerger.mergeToSingleVideo(
+        taskDir: taskDir,
+        segmentFiles: segFiles,
+        localM3u8Path: localM3u8File.path,
+        encKeyPath: encKeyPath,
+        keyIv: keyIv,
+        initMapPath: initMapPath,
+      );
+      if (merged != null) {
+        return (localM3u8Path: merged.path, totalBytes: merged.bytes);
+      }
+    }
+
     return (localM3u8Path: localM3u8File.path, totalBytes: accumulatedBytes);
   }
 
@@ -210,17 +240,12 @@ class DownloadHlsExecutor {
     for (int attempt = 0; attempt < 2; attempt++) {
       if (cancelToken.isCancelled) return null;
       try {
-        final resp = await dio.get<List<int>>(
+        final raw = await DownloadCurlFallback.fetchBytes(
+          dio,
           url,
+          headers: headers,
           cancelToken: cancelToken,
-          options: Options(
-            headers: headers,
-            responseType: ResponseType.bytes,
-            sendTimeout: const Duration(seconds: 15),
-            receiveTimeout: const Duration(seconds: 30),
-          ),
         );
-        final raw = resp.data;
         if (raw == null || raw.isEmpty) continue;
         final uint8 = Uint8List.fromList(raw);
         final finalBytes = (stripPng || _looksLikePngHeader(uint8))

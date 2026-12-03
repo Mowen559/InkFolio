@@ -321,53 +321,73 @@ class _CloudShareDrivePageState extends State<CloudShareDrivePage> {
       ),
       body: RefreshIndicator(
         onRefresh: _reload,
-        child: ListView(
-          padding: const EdgeInsets.all(12),
-          children: [
-            CloudShareDriveQuotaCard(
-              drive: drive,
-              busy: _busy,
-              error: _error,
-              pullingTitle: _pullingTitle,
-              uploadProgress: _uploadProgress,
-              onReload: _reload,
-              onUploadRule: _handleUploadNativeRule,
-              onUploadBackup: _handleUploadCompactBackup,
-              onCancelUpload: _uploadCancelToken == null || (_uploadCancelToken?.isCancelled ?? false)
-                  ? null
-                  : () => _uploadCancelToken?.cancel('用户主动取消上传'),
-            ),
-            const SizedBox(height: 10),
-            if (_loading)
-              const Padding(padding: EdgeInsets.all(32), child: Center(child: CircularProgressIndicator()))
-            else if (drive == null || drive.files.isEmpty)
-              Card(
-                child: Padding(
-                  padding: const EdgeInsets.all(28),
-                  child: Column(
-                    children: [
-                      Icon(Icons.folder_open_rounded, size: 40, color: theme.hintColor),
-                      const SizedBox(height: 8),
-                      Text('云空间暂无文件，上传规则或备份后将自动生成 dccloud:// 分享口令',
-                          textAlign: TextAlign.center, style: TextStyle(fontSize: 13, color: theme.hintColor)),
-                    ],
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            final isWide = constraints.maxWidth >= 720;
+            return ListView(
+              padding: EdgeInsets.symmetric(
+                horizontal: isWide ? 20 : 12,
+                vertical: isWide ? 14 : 10,
+              ),
+              children: [
+                Center(
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 960),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        CloudShareDriveQuotaCard(
+                          drive: drive,
+                          busy: _busy,
+                          error: _error,
+                          pullingTitle: _pullingTitle,
+                          uploadProgress: _uploadProgress,
+                          onReload: _reload,
+                          onUploadRule: _handleUploadNativeRule,
+                          onUploadBackup: _handleUploadCompactBackup,
+                          onCancelUpload: _uploadCancelToken == null || (_uploadCancelToken?.isCancelled ?? false)
+                              ? null
+                              : () => _uploadCancelToken?.cancel('用户主动取消上传'),
+                        ),
+                        const SizedBox(height: 10),
+                        if (_loading)
+                          const Padding(padding: EdgeInsets.all(32), child: Center(child: CircularProgressIndicator()))
+                        else if (drive == null || drive.files.isEmpty)
+                          Card(
+                            margin: EdgeInsets.zero,
+                            child: Padding(
+                              padding: const EdgeInsets.all(28),
+                              child: Column(
+                                children: [
+                                  Icon(Icons.folder_open_rounded, size: 40, color: theme.hintColor),
+                                  const SizedBox(height: 8),
+                                  Text('云空间暂无文件，上传规则或备份后将自动生成 dccloud:// 分享口令',
+                                      textAlign: TextAlign.center,
+                                      style: TextStyle(fontSize: 13, color: theme.hintColor)),
+                                ],
+                              ),
+                            ),
+                          )
+                        else
+                          CloudShareDriveFileList(
+                            allFiles: drive.files,
+                            filter: _filter,
+                            onFilterChanged: (f) => setState(() => _filter = f),
+                            busy: _busy,
+                            onRestore: _handleRestoreFile,
+                            onCopy: (item) => _copyUri(item.shareUri),
+                            onReplace: _handleReplaceFile,
+                            onSettings: _handleSettings,
+                            onResetCode: _handleResetCode,
+                            onDelete: _handleDelete,
+                          ),
+                      ],
+                    ),
                   ),
                 ),
-              )
-            else
-              CloudShareDriveFileList(
-                allFiles: drive.files,
-                filter: _filter,
-                onFilterChanged: (f) => setState(() => _filter = f),
-                busy: _busy,
-                onRestore: _handleRestoreFile,
-                onCopy: (item) => _copyUri(item.shareUri),
-                onReplace: _handleReplaceFile,
-                onSettings: _handleSettings,
-                onResetCode: _handleResetCode,
-                onDelete: _handleDelete,
-              ),
-          ],
+              ],
+            );
+          },
         ),
       ),
     );

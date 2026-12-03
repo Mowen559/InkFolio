@@ -326,7 +326,7 @@ class AppSettings extends ChangeNotifier {
     _autoPlayOnDetailEnter = enabled;
     notifyListeners();
     try {
-      await AppDatabase.instance.putVar(keyAutoPlayOnDetailEnter, enabled ? '1' : '0');
+      await _writeVar(keyAutoPlayOnDetailEnter, enabled ? '1' : '0');
     } catch (_) {}
   }
 

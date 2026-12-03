@@ -13,6 +13,7 @@ import '../../core/agent/native_agent_bridge.dart';
 import '../../core/config/app_settings.dart';
 import '../../core/database/app_database.dart';
 import '../../core/device/device_profile.dart';
+import '../components/desktop_window_controls.dart';
 import '../../core/device/tv_remote_key_mapper.dart';
 import '../../core/download/download_service.dart';
 import '../../core/dsl/dsl_episode_play_resolver.dart';

@@ -61,11 +61,10 @@ extension _PlayerSourceHealPart on _PlayerPageState {
     _resetStreamLoadState();
     _clock.updateBuffer(Duration.zero, controlsVisible: _showControls, force: true);
     _attachPlayerListeners();
-    final stopFuture = _player.state.playlist.medias.isNotEmpty ? _player.stop() : Future<void>.value();
 
     final trimmedTarget = targetUrl.trim();
     if (MagnetStreamingManager.isMagnetOrThunder(trimmedTarget)) {
-      await stopFuture;
+      if (_player.state.playlist.medias.isNotEmpty) await _player.stop().catchError((_) {});
       if (_isCurrentEpisode(request)) _handleMagnetTarget(trimmedTarget, request, inheritPosition);
       return;
     }
@@ -74,7 +73,7 @@ extension _PlayerSourceHealPart on _PlayerPageState {
     final cleanUrl = await _resolveInitialTrackUrl(trimmedTarget, request);
     if (!_isCurrentEpisode(request)) return;
     if (cleanUrl == null) {
-      await stopFuture;
+      if (_player.state.playlist.medias.isNotEmpty) await _player.stop().catchError((_) {});
       if (_isCurrentEpisode(request)) {
         _resolvingSource = false;
         _mutateState(() { _isBuffering = false; _isInitialized = true; _playbackError = '未能解析出有效播放地址'; }); _syncAutoPipPolicy();
@@ -103,7 +102,6 @@ extension _PlayerSourceHealPart on _PlayerPageState {
     if ((savedProgress == null || savedProgress <= 3) && openTarget != trimmedTarget) {
       savedProgress = await _lookupSavedResumeSeconds(trimmedTarget, openTarget, inheritPosition);
     }
-    await stopFuture;
     if (!_isCurrentEpisode(request)) return;
 
     _setupResumeGuard(savedProgress);
@@ -165,7 +163,7 @@ extension _PlayerSourceHealPart on _PlayerPageState {
   }
 
   Future<String?> _resolveInitialTrackUrl(String trimmedTarget, Completer<void> request) async {
-    final preloaded = EpisodePreloaderService.instance.peekFresh(
+    final preloaded = await EpisodePreloaderService.instance.waitOrPeekFresh(
       ruleTitle: widget.ruleTitle, detailUrl: widget.detailUrl,
       episodeIndex: _currentEpIndex, rawUrl: trimmedTarget,
     );

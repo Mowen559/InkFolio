@@ -46,47 +46,69 @@ class CloudShareDriveFileList extends StatelessWidget {
           onDelete: () => onDelete(item),
         );
 
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Padding(
-          padding: const EdgeInsets.only(bottom: 10),
-          child: Wrap(
-            spacing: 8,
-            runSpacing: 6,
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final twoColumns = constraints.maxWidth >= 700;
+        const gap = 10.0;
+        final cardWidth = twoColumns ? (constraints.maxWidth - gap) / 2 : constraints.maxWidth;
+
+        Widget buildSection(String title, List<CloudShareFileEntry> items) {
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              for (final tab in [
-                (CloudDriveFileFilter.all, '全部 (${allFiles.length})'),
-                (CloudDriveFileFilter.fullBackup, '全量备份 (${backups.length})'),
-                (CloudDriveFileFilter.nativeRule, '单条规则 (${rules.length})'),
-              ])
-                ChoiceChip(
-                  visualDensity: VisualDensity.compact,
-                  materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                  label: Text(tab.$2, style: const TextStyle(fontSize: 12)),
-                  selected: filter == tab.$1,
-                  onSelected: (_) => onFilterChanged(tab.$1),
-                ),
+              Padding(
+                padding: const EdgeInsets.only(bottom: 6, left: 2),
+                child: Text(title,
+                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: theme.hintColor)),
+              ),
+              Wrap(
+                spacing: gap,
+                runSpacing: gap,
+                children: [
+                  for (final item in items)
+                    SizedBox(
+                      width: cardWidth,
+                      child: cardFor(item),
+                    ),
+                ],
+              ),
             ],
-          ),
-        ),
-        if (filter != CloudDriveFileFilter.nativeRule && backups.isNotEmpty) ...[
-          Padding(
-            padding: const EdgeInsets.only(bottom: 6, left: 2),
-            child: Text('全量备份快照 (${backups.length})',
-                style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: theme.hintColor)),
-          ),
-          ...backups.map(cardFor),
-        ],
-        if (filter != CloudDriveFileFilter.fullBackup && rules.isNotEmpty) ...[
-          Padding(
-            padding: const EdgeInsets.only(bottom: 6, left: 2),
-            child: Text('单条分享规则 (${rules.length})',
-                style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: theme.hintColor)),
-          ),
-          ...rules.map(cardFor),
-        ],
-      ],
+          );
+        }
+
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Padding(
+              padding: const EdgeInsets.only(bottom: 10),
+              child: Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                children: [
+                  for (final tab in [
+                    (CloudDriveFileFilter.all, '全部 (${allFiles.length})'),
+                    (CloudDriveFileFilter.fullBackup, '全量备份 (${backups.length})'),
+                    (CloudDriveFileFilter.nativeRule, '单条规则 (${rules.length})'),
+                  ])
+                    ChoiceChip(
+                      visualDensity: VisualDensity.compact,
+                      materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      label: Text(tab.$2, style: const TextStyle(fontSize: 12)),
+                      selected: filter == tab.$1,
+                      onSelected: (_) => onFilterChanged(tab.$1),
+                    ),
+                ],
+              ),
+            ),
+            if (filter != CloudDriveFileFilter.nativeRule && backups.isNotEmpty) ...[
+              buildSection('全量备份快照 (${backups.length})', backups),
+              if (filter != CloudDriveFileFilter.fullBackup && rules.isNotEmpty) const SizedBox(height: 12),
+            ],
+            if (filter != CloudDriveFileFilter.fullBackup && rules.isNotEmpty)
+              buildSection('单条分享规则 (${rules.length})', rules),
+          ],
+        );
+      },
     );
   }
 }
@@ -134,7 +156,7 @@ class CloudShareFileCard extends StatelessWidget {
     );
 
     return Card(
-      margin: const EdgeInsets.only(bottom: 12),
+      margin: EdgeInsets.zero,
       elevation: 0,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(14),
@@ -233,20 +255,20 @@ class CloudShareFileCard extends StatelessWidget {
               ),
             ],
             const SizedBox(height: 8),
-            Row(
+            Wrap(
+              spacing: 8,
+              runSpacing: 6,
+              crossAxisAlignment: WrapCrossAlignment.center,
               children: [
-                Expanded(
-                  child: FilledButton.tonalIcon(
-                    style: FilledButton.styleFrom(
-                      visualDensity: VisualDensity.compact,
-                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                    ),
-                    icon: Icon(isBackup ? Icons.restore_rounded : Icons.download_rounded, size: 16),
-                    label: Text(isBackup ? '恢复本地' : '导入本地', style: const TextStyle(fontSize: 12.5)),
-                    onPressed: busy ? null : onRestore,
+                FilledButton.tonalIcon(
+                  style: FilledButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
                   ),
+                  icon: Icon(isBackup ? Icons.restore_rounded : Icons.download_rounded, size: 16),
+                  label: Text(isBackup ? '恢复本地' : '导入本地', style: const TextStyle(fontSize: 12.5)),
+                  onPressed: busy ? null : onRestore,
                 ),
-                const SizedBox(width: 8),
                 OutlinedButton.icon(
                   style: OutlinedButton.styleFrom(
                     visualDensity: VisualDensity.compact,
@@ -256,7 +278,6 @@ class CloudShareFileCard extends StatelessWidget {
                   label: const Text('复制口令', style: TextStyle(fontSize: 12.5)),
                   onPressed: onCopy,
                 ),
-                const SizedBox(width: 8),
                 OutlinedButton.icon(
                   style: OutlinedButton.styleFrom(
                     visualDensity: VisualDensity.compact,

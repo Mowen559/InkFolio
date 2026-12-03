@@ -8,6 +8,7 @@ import '../../../presentation/pages/subpage_page.dart';
 import '../../browser/hiker_browser_service.dart';
 import '../../engine/hiker_ui_actions.dart';
 import '../hiker_action_parser.dart';
+import 'page_title_resolver.dart';
 
 /// 二级页面内联规则 (@rule=) 转发与嗅探判定辅助器
 class ActionRuleNavHelper {
@@ -82,7 +83,15 @@ class ActionRuleNavHelper {
       return;
     }
 
-    final subpagePath = item.title.isNotEmpty ? item.title : cleanTargetUrl;
+    final subpagePath = PageTitleResolver.sanitize(item.title) ?? '子页面';
+    final resolvedTitle = PageTitleResolver.resolve(
+      item: item,
+      targetUrl: cleanTargetUrl,
+      rule: rule,
+      subpagePath: subpagePath,
+      fallback: subpagePath,
+      defaultLabel: '子页面',
+    );
     if (onForwardSubpage != null) {
       await onForwardSubpage(item, subpagePath, cleanTargetUrl,
           inlineRule: inlineRule);
@@ -94,7 +103,7 @@ class ActionRuleNavHelper {
           builder: (_) => SubpagePage(
             rule: rule,
             subpagePath: subpagePath,
-            initialTitle: item.title.isNotEmpty ? item.title : null,
+            initialTitle: resolvedTitle,
             targetUrl: cleanTargetUrl,
             inlineRule: inlineRule,
             parentItem: item,

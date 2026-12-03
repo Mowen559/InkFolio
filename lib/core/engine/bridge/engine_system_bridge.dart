@@ -6,6 +6,7 @@ import '../../../domain/models/col_type.dart';
 import '../../../domain/models/rule.dart';
 import '../../market/rule_key_vault_service.dart';
 import '../../player/hiker_web_proxy_service.dart';
+import '../../player/local_media_proxy_service.dart';
 import '../../player/m3u8_cleaner_service.dart';
 import '../hiker_debug_console.dart';
 import '../hiker_ui_actions.dart';
@@ -51,6 +52,13 @@ class EngineSystemBridge {
     String Function()? clipboardGetHandler,
     void Function(String text)? clipboardSetHandler,
   }) {
+    jsRuntime.onMessage('__native_startProxyServer', (dynamic args) {
+      final p = LocalMediaProxyService.instance.port;
+      if (p > 0) return 'http://127.0.0.1:$p/proxy';
+      LocalMediaProxyService.instance.start();
+      return 'http://127.0.0.1:19896/proxy';
+    });
+
     jsRuntime.onMessage('__native_log', (dynamic args) {
       final msg = args?.toString() ?? '';
       debugPrint('[EngineSystemBridge][${currentRule.title}] LOG: $msg');

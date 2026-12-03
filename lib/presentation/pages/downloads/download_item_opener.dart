@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:path/path.dart' as p;
 import '../../../core/audio/audio_service.dart';
 import '../../../core/download/download_service.dart';
+import '../../../core/player/local_media_proxy_service.dart';
 import '../../../core/player/player_launch_guard.dart';
 import '../../../core/router/hiker_media_router.dart';
 import '../comic_reader_page.dart';
@@ -172,11 +173,20 @@ class DownloadItemOpener {
         final safeIdx = (seriesEpisodes != null && seriesEpisodes.isNotEmpty)
             ? initialEpisodeIndex.clamp(0, seriesEpisodes.length - 1)
             : 0;
+        String playTarget = 'file://$localPath';
+        if (localPath.toLowerCase().endsWith('.m3u8')) {
+          final port = await LocalMediaProxyService.instance.start();
+          final taskId = task['id']?.toString() ?? '';
+          if (taskId.isNotEmpty) {
+            playTarget = 'http://127.0.0.1:$port/download-live/${Uri.encodeComponent(taskId)}/offline/index.m3u8';
+          }
+        }
+        if (!context.mounted) return;
         PlayerLaunchGuard.pushVideoPlayerRoute(
           context,
           MaterialPageRoute(
             builder: (_) => PlayerPage(
-              videoUrl: 'file://$localPath',
+              videoUrl: playTarget,
               title: fullTitle,
               seriesTitle: seriesTitle,
               ruleTitle: ruleTitle,

@@ -32,7 +32,9 @@ class RuleMergeStrategy {
         !WebDavRestoreHelper.isValidDeepAppSourceJson(incoming.sourceJson);
     final effectiveSourceJson = preserveExistingDeepApp
         ? existing.sourceJson
-        : (incoming.sourceJson ?? existing.sourceJson);
+        : (incoming.isDeepApp || existing.isDeepApp
+            ? (incoming.sourceJson ?? existing.sourceJson)
+            : incoming.sourceJson);
     final effectivePages = preserveExistingDeepApp ? existing.pages : incoming.pages;
 
     // 仅更新代码与发布元数据，继承现有 ID 与本地偏好

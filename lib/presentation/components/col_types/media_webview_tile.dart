@@ -6,6 +6,7 @@ import '../hiker_rich_text.dart';
 import '../hiker_embedded_webview.dart';
 import '../hiker_banner_carousel.dart';
 import '../tv_focusable_card.dart';
+import '../webview/embedded_webview_content_resolver.dart';
 import 'hero_poster_banner_tile.dart';
 
 /// 媒体与内嵌 Web 容器组件构建器 (MediaWebviewTile)
@@ -16,6 +17,26 @@ import 'hero_poster_banner_tile.dart';
 class MediaWebviewTile {
   @visibleForTesting
   static Widget Function(BuildContext context, RuleItem item, double height)? debugWebviewBuilderOverride;
+
+  @visibleForTesting
+  static bool Function(String url)? debugLocalHtmlExistsOverride;
+
+  /// 判定 `x5_webview_single` 是否指向缺失的本地 `hiker://files/*.html` 挂件
+  static bool isMissingLocalHtmlWidget(RuleItem item) {
+    final rawUrl = (item.url ?? '').trim();
+    if (rawUrl.isEmpty) return false;
+    final cleanUrl = rawUrl.split('?').first.split('#').first.toLowerCase();
+    final isLocalHtml = (rawUrl.startsWith('hiker://files/') || rawUrl.startsWith('file://')) &&
+        (cleanUrl.endsWith('.html') || cleanUrl.endsWith('.htm'));
+    if (!isLocalHtml) return false;
+    final hasInline = (item.extra['html'] != null && item.extra['html'].toString().isNotEmpty) ||
+        (item.extra['js'] != null && item.extra['js'].toString().isNotEmpty);
+    if (hasInline) return false;
+    final exists = debugLocalHtmlExistsOverride != null
+        ? debugLocalHtmlExistsOverride!(rawUrl)
+        : EmbeddedWebviewContentResolver.resolveLocalFileContent(rawUrl) != null;
+    return !exists;
+  }
 
   /// 构建流媒体播放占位横幅 (video)
   static Widget buildMediaBannerPlaceholder(BuildContext context, RuleItem item, VoidCallback onTap) {
@@ -221,6 +242,7 @@ class MediaWebviewTile {
     }
     final hasHtmlOrJs = (item.extra['html'] != null && item.extra['html'].toString().isNotEmpty) ||
         (item.extra['js'] != null && item.extra['js'].toString().isNotEmpty);
+    if (isMissingLocalHtmlWidget(item)) return false;
     return rawUrl.isNotEmpty || hasHtmlOrJs;
   }
 
@@ -259,6 +281,12 @@ class MediaWebviewTile {
 
     final hasHtmlOrJs = (item.extra['html'] != null && item.extra['html'].toString().isNotEmpty) ||
         (item.extra['js'] != null && item.extra['js'].toString().isNotEmpty);
+    if (isMissingLocalHtmlWidget(item)) {
+      if (item.title.trim().isNotEmpty || (item.picUrl ?? '').trim().isNotEmpty) {
+        return buildMediaBannerPlaceholder(context, item, () => onItemTap?.call(item));
+      }
+      return const SizedBox.shrink();
+    }
     if (rawUrl.isEmpty && !hasHtmlOrJs) {
       return buildMediaBannerPlaceholder(context, item, () {});
     }

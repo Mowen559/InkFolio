@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+import 'col_type_smoke_preview_sheet.dart';
+import 'secret_space_dialog.dart';
 
 /// 管理页「更多工具与管理」自适应抽屉菜单
 ///
@@ -187,6 +189,20 @@ class RuleManagerMoreSheet {
                   subtitle: '在浏览器中局域网可视化调试规则',
                   accent: cs.secondary,
                   onTap: onOpenWebIde,
+                ),
+                buildTile(
+                  icon: Icons.shield_outlined,
+                  title: '沙箱离线自检 (56 种组件)',
+                  subtitle: '零外网验证组件渲染与秘密空间状态',
+                  accent: cs.secondary,
+                  onTap: () => ColTypeSmokePreviewSheet.show(context),
+                ),
+                buildTile(
+                  icon: Icons.lock_outline_rounded,
+                  title: '秘密空间管理',
+                  subtitle: '设置访问密码、解锁或隐藏私密规则',
+                  accent: cs.secondary,
+                  onTap: () => SecretSpaceDialog.show(context),
                 ),
               ],
             ),

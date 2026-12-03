@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../domain/models/rule.dart';
 import '../../domain/models/rule_item.dart';
 import '../../core/database/app_database.dart';
+import '../../core/rules/secret_space_service.dart';
 import '../../core/device/device_profile.dart';
 import 'search/search_app_bar.dart';
 import 'search/search_discovery_loader.dart';
@@ -56,6 +57,7 @@ class _SearchPageState extends State<SearchPage> {
 
   List<String> _historyKeywords = [];
   SearchDiscoveryBundle _discoveryBundle = SearchDiscoveryBundle.empty;
+  bool _isLoadingDiscovery = false;
   List<String> _suggestions = [];
   bool _showSuggestions = false;
   Timer? _suggestionDebounce;
@@ -133,7 +135,8 @@ class _SearchPageState extends State<SearchPage> {
   Future<void> _loadHistoryAndRules() async {
     if (!widget.enableDatabase) return;
     final history = await AppDatabase.instance.getSearchHistory();
-    final rules = await AppDatabase.instance.getAllRules();
+    final allRules = await AppDatabase.instance.getAllRules();
+    final rules = SecretSpaceService.instance.filterVisibleRules(allRules);
     final groups = await AppDatabase.instance.getAllRuleGroups();
     if (!mounted) return;
     setState(() {
@@ -153,6 +156,7 @@ class _SearchPageState extends State<SearchPage> {
   }
 
   Future<void> _loadPluginDiscovery() async {
+    if (mounted && !_isLoadingDiscovery) setState(() => _isLoadingDiscovery = true);
     try {
       final bundle = widget.discoveryLoader != null
           ? await widget.discoveryLoader!()
@@ -160,7 +164,10 @@ class _SearchPageState extends State<SearchPage> {
       if (mounted && !bundle.isEmpty) {
         setState(() => _discoveryBundle = bundle);
       }
-    } catch (_) {}
+    } catch (_) {
+    } finally {
+      if (mounted && _isLoadingDiscovery) setState(() => _isLoadingDiscovery = false);
+    }
   }
 
   void _onSearchControllerChanged() {
@@ -451,6 +458,7 @@ class _SearchPageState extends State<SearchPage> {
                               : SearchHistoryView(
                                   historyKeywords: _historyKeywords,
                                   discovery: _discoveryBundle,
+                                  isLoadingDiscovery: _isLoadingDiscovery,
                                   onSelectKeyword: (kw) {
                                     _searchController.text = kw;
                                     _performSearch(kw);

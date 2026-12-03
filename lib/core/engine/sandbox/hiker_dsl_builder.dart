@@ -146,6 +146,7 @@ class HikerDslBuilder {
           columns: columns,
           defaultIndex: defaultIndex,
           actions: [],
+          imageUrl: '',
           lazyRule: function(rule) {
             var a = Array.prototype.slice.call(arguments, 1);
             this.actions.push(['lazyRule', _serializeRule(rule, a)]);
@@ -181,8 +182,32 @@ class HikerDslBuilder {
             this.actions.push(['webLazy', _serializeRule(rule, a)]);
             return this;
           },
+          x5Rule: function(rule) {
+            var a = Array.prototype.slice.call(arguments, 1);
+            this.actions.push(['x5Lazy', _serializeRule(rule, a)]);
+            return this;
+          },
+          webRule: function(rule) {
+            var a = Array.prototype.slice.call(arguments, 1);
+            this.actions.push(['webLazy', _serializeRule(rule, a)]);
+            return this;
+          },
+          image: function(ruleOrUrl) {
+            var a = Array.prototype.slice.call(arguments, 1);
+            if (typeof ruleOrUrl === 'function') {
+              var candidate = a.length ? a[a.length - 1] : '';
+              if (candidate !== null && candidate !== undefined && String(candidate).trim()) {
+                this.imageUrl = String(candidate);
+              }
+              this.actions.push(['image', _serializeRule(ruleOrUrl, a)]);
+            } else if (ruleOrUrl !== null && ruleOrUrl !== undefined) {
+              this.imageUrl = String(ruleOrUrl);
+            }
+            return this;
+          },
           b64: function() { return this; },
           toString: function() {
+            if (this.imageUrl) return this.imageUrl;
             if (this.actions.some(function(it) { return it[0] === 'select'; }) && (isEmptyArray || !String(this.url || '').trim())) {
               return 'toast://未获取到可用资源链接，请稍后重试或切换其他来源';
             }
@@ -193,6 +218,7 @@ class HikerDslBuilder {
               var code = act[1];
               if (type === 'rule') finalUrl += '@rule=' + code;
               else if (type === 'lazyRule') finalUrl += '@lazyRule=' + code;
+              else if (type === 'image') finalUrl += '@image=' + code;
               else if (type === 'x5Lazy') finalUrl = 'x5Rule://' + finalUrl + '@' + code;
               else if (type === 'webLazy') finalUrl = 'webRule://' + finalUrl + '@' + code;
               else if (type === 'input') {

@@ -82,6 +82,91 @@ bool FlutterWindow::OnCreate() {
             SendMessage(hwnd, WM_NCLBUTTONDOWN, HTCAPTION, 0);
           }
           result->Success(flutter::EncodableValue(true));
+        } else if (call.method_name() == "setAlwaysOnTop") {
+          bool always_on_top = false;
+          const auto* args = std::get_if<flutter::EncodableMap>(call.arguments());
+          if (args) {
+            auto it = args->find(flutter::EncodableValue("alwaysOnTop"));
+            if (it != args->end()) {
+              if (const auto* val = std::get_if<bool>(&it->second)) {
+                always_on_top = *val;
+              }
+            }
+          }
+          HWND hwnd = GetHandle();
+          if (hwnd) {
+            SetWindowPos(hwnd, always_on_top ? HWND_TOPMOST : HWND_NOTOPMOST,
+                         0, 0, 0, 0,
+                         SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+          }
+          result->Success(flutter::EncodableValue(hwnd != nullptr && always_on_top));
+        } else if (call.method_name() == "getWindowBounds") {
+          HWND hwnd = GetHandle();
+          RECT rect = {0, 0, 0, 0};
+          if (hwnd && GetWindowRect(hwnd, &rect)) {
+            flutter::EncodableMap bounds;
+            bounds[flutter::EncodableValue("x")] = flutter::EncodableValue(static_cast<int>(rect.left));
+            bounds[flutter::EncodableValue("y")] = flutter::EncodableValue(static_cast<int>(rect.top));
+            bounds[flutter::EncodableValue("width")] = flutter::EncodableValue(static_cast<int>(rect.right - rect.left));
+            bounds[flutter::EncodableValue("height")] = flutter::EncodableValue(static_cast<int>(rect.bottom - rect.top));
+            result->Success(flutter::EncodableValue(bounds));
+          } else {
+            result->Success(flutter::EncodableValue());
+          }
+        } else if (call.method_name() == "setWindowBounds") {
+          HWND hwnd = GetHandle();
+          const auto* args = std::get_if<flutter::EncodableMap>(call.arguments());
+          if (!hwnd || !args) {
+            result->Success(flutter::EncodableValue(false));
+            return;
+          }
+          auto read_int = [&](const char* key, int fallback) -> int {
+            auto it = args->find(flutter::EncodableValue(key));
+            if (it == args->end()) return fallback;
+            if (const auto* v = std::get_if<int>(&it->second)) return *v;
+            if (const auto* v = std::get_if<int64_t>(&it->second)) return static_cast<int>(*v);
+            if (const auto* v = std::get_if<double>(&it->second)) return static_cast<int>(*v);
+            return fallback;
+          };
+          auto read_bool = [&](const char* key, bool fallback) -> bool {
+            auto it = args->find(flutter::EncodableValue(key));
+            if (it == args->end()) return fallback;
+            if (const auto* v = std::get_if<bool>(&it->second)) return *v;
+            return fallback;
+          };
+          if (IsZoomed(hwnd)) {
+            ShowWindow(hwnd, SW_RESTORE);
+          }
+          RECT cur = {0, 0, 0, 0};
+          GetWindowRect(hwnd, &cur);
+          int w = read_int("width", cur.right - cur.left);
+          int h = read_int("height", cur.bottom - cur.top);
+          int x = read_int("x", cur.left);
+          int y = read_int("y", cur.top);
+          const bool is_logical = read_bool("isLogical", false);
+          UINT dpi = GetDpiForWindow(hwnd);
+          double scale = (is_logical && dpi > 0) ? (static_cast<double>(dpi) / 96.0) : 1.0;
+          if (is_logical) {
+            w = static_cast<int>(w * scale);
+            h = static_cast<int>(h * scale);
+          }
+          const int min_w = static_cast<int>(320 * (dpi > 0 ? static_cast<double>(dpi) / 96.0 : 1.0));
+          const int min_h = static_cast<int>(420 * (dpi > 0 ? static_cast<double>(dpi) / 96.0 : 1.0));
+          MONITORINFO mi = {sizeof(mi)};
+          if (GetMonitorInfo(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &mi)) {
+            int max_w = mi.rcWork.right - mi.rcWork.left;
+            int max_h = mi.rcWork.bottom - mi.rcWork.top;
+            if (w > max_w) w = max_w;
+            if (h > max_h) h = max_h;
+            if (w < min_w) w = min_w;
+            if (h < min_h) h = min_h;
+            if (x < mi.rcWork.left) x = mi.rcWork.left;
+            if (y < mi.rcWork.top) y = mi.rcWork.top;
+            if (x + w > mi.rcWork.right) x = mi.rcWork.right - w;
+            if (y + h > mi.rcWork.bottom) y = mi.rcWork.bottom - h;
+          }
+          BOOL ok = SetWindowPos(hwnd, nullptr, x, y, w, h, SWP_NOZORDER | SWP_NOACTIVATE);
+          result->Success(flutter::EncodableValue(ok != 0));
         } else {
           result->NotImplemented();
         }

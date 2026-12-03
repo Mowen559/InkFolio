@@ -1,0 +1,132 @@
+import 'dart:convert';
+import '../rules/deep_app_dev_examples.dart';
+import '../rules/deep_app_dev_guide.dart';
+import '../rules/hiker_rule_dev_examples.dart';
+
+/// 端侧 MCP 规则开发文档资源目录（严格中立，复用唯一事实源示例）
+class McpRuleDevResources {
+  McpRuleDevResources._();
+
+  static const String workflowUri = 'deepcloud://docs/rule-dev-workflow';
+  static const String hikerQuickstartUri = 'deepcloud://docs/hiker-rule-quickstart';
+  static const String deepAppQuickstartUri = 'deepcloud://docs/deep-app-dsl-quickstart';
+
+  static const List<Map<String, dynamic>> descriptors = [
+    {
+      'uri': workflowUri,
+      'name': 'MCP 规则开发与调试闭环指南',
+      'description': '端侧 MCP 工具链标准开发流程：抓页面 DOM -> 静态校验 -> 沙箱试跑 -> 热预览 -> 入库',
+      'mimeType': 'text/markdown',
+    },
+    {
+      'uri': hikerQuickstartUri,
+      'name': '海阔兼容规则快速上手与中立示例',
+      'description': '包含完整 HTML/JSON 规则示例、pdfa/pdfh/pd 选择器语法与 @lazyRule 写法',
+      'mimeType': 'text/markdown',
+    },
+    {
+      'uri': deepAppQuickstartUri,
+      'name': '墨海原生 DeepPage DSL v1 快速上手与示例',
+      'description': '包含 kind="DeepApp" 完整示例、pipelines 算子、组件绑定与动作触发说明',
+      'mimeType': 'text/markdown',
+    },
+  ];
+
+  static String? readMarkdown(String uri) {
+    switch (uri.trim()) {
+      case workflowUri:
+        return _buildWorkflowMarkdown();
+      case hikerQuickstartUri:
+        return _buildHikerMarkdown();
+      case deepAppQuickstartUri:
+        return _buildDeepAppMarkdown();
+      default:
+        return null;
+    }
+  }
+
+  static String _prettyJson(Object data) => const JsonEncoder.withIndent('  ').convert(data);
+
+  static String _buildWorkflowMarkdown() {
+    final buf = StringBuffer()
+      ..writeln('# 墨海端侧 MCP 规则开发与调试闭环指南')
+      ..writeln()
+      ..writeln('> 本手册严格中立，所有示例仅使用 `https://example.invalid` 占位域名。')
+      ..writeln()
+      ..writeln('## 标准 5 步开发闭环')
+      ..writeln();
+    for (final step in HikerRuleDevExamples.mcpWorkflow) {
+      buf.writeln('- **${step['step']}** (`${step['tool']}`): ${step['desc']}');
+    }
+    buf
+      ..writeln()
+      ..writeln('## 常用辅助工具')
+      ..writeln('- `get_rule_dev_guide(topic="examples")`: 一次性获取双引擎完整示例与字段速查')
+      ..writeln('- `get_rule_debug_logs(ruleTitle=...)`: 查看沙箱 `log(...)` 与异常堆栈')
+      ..writeln('- `preview_deep_app` / `preview_rule_draft`: 零写库推送至客户端真机预览');
+    return buf.toString();
+  }
+
+  static String _buildHikerMarkdown() {
+    final buf = StringBuffer()
+      ..writeln('# 海阔兼容规则快速上手与中立示例')
+      ..writeln()
+      ..writeln('## 1. 完整 HTML 站点最小规则（首页 + 分类 + 搜索 + 二级选集 + lazyRule）')
+      ..writeln('```json')
+      ..writeln(_prettyJson(HikerRuleDevExamples.minimalHtmlRule))
+      ..writeln('```')
+      ..writeln()
+      ..writeln('## 2. 完整 JSON 接口最小规则')
+      ..writeln('```json')
+      ..writeln(_prettyJson(HikerRuleDevExamples.minimalJsonApiRule))
+      ..writeln('```')
+      ..writeln()
+      ..writeln('## 3. 选择器语法速查')
+      ..writeln();
+    HikerRuleDevExamples.selectorSyntax.forEach((k, v) {
+      buf.writeln('- `$k`: $v');
+    });
+    buf
+      ..writeln()
+      ..writeln('## 4. 常见避坑清单')
+      ..writeln();
+    for (final tip in HikerRuleDevExamples.commonPitfalls) {
+      buf.writeln('- $tip');
+    }
+    return buf.toString();
+  }
+
+  static String _buildDeepAppMarkdown() {
+    final buf = StringBuffer()
+      ..writeln('# 墨海原生 DeepPage DSL v1 快速上手与示例')
+      ..writeln()
+      ..writeln('## 1. 完整 HTML 门户应用示例（pages + pipelines + Grid/MediaCard/EpisodeMatrix）')
+      ..writeln('```json')
+      ..writeln(_prettyJson(DeepAppDevExamples.minimalHtmlPortalApp))
+      ..writeln('```')
+      ..writeln()
+      ..writeln('## 2. 内置数据连接器模板极简示例')
+      ..writeln('```json')
+      ..writeln(_prettyJson(DeepAppDevExamples.minimalTemplateApp))
+      ..writeln('```')
+      ..writeln()
+      ..writeln('## 3. 常用管道算子参数格式')
+      ..writeln();
+    DeepAppDevExamples.pipelineOperatorGuide.forEach((k, v) {
+      buf.writeln('- **$k**: `$v`');
+    });
+    buf
+      ..writeln()
+      ..writeln('## 4. 可用组件与动作速查')
+      ..writeln('- 原子组件: ${DeepAppDevGuide.atomicComponents.join(", ")}')
+      ..writeln('- 核心组件: ${DeepAppDevGuide.coreComponents.join(", ")}')
+      ..writeln('- 动作类型: ${DeepAppDevGuide.actionTypes.join(", ")}')
+      ..writeln()
+      ..writeln('## 5. 常见校验错误排查')
+      ..writeln();
+    for (final tip in DeepAppDevExamples.commonPitfalls) {
+      buf.writeln('- $tip');
+    }
+    return buf.toString();
+  }
+}

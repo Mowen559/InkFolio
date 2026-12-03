@@ -4,6 +4,25 @@ class ModuleEvalGuardScript {
 
   static String build() {
     return '''
+      function _tryLoadLkgFallback(cleanPath) {
+        try {
+          if (typeof global.readFile !== 'function' || typeof global.fileExist !== 'function' || typeof global.md5 !== 'function') return '';
+          var m = global.md5(cleanPath);
+          var p = m ? ('hiker://files/libs_lkg/' + m + '.js') : '';
+          if (p && global.fileExist(p)) {
+            var c = String(global.readFile(p) || '');
+            if (c.trim().length > 0 && c.indexOf('<!DOCTYPE') !== 0 && c.indexOf('<html') !== 0) return c;
+          }
+        } catch (_) {}
+        return '';
+      }
+      function _saveLkgCopy(cleanPath, code) {
+        try {
+          if (typeof global.writeFile !== 'function' || typeof global.md5 !== 'function') return;
+          var m = global.md5(cleanPath);
+          if (m) global.writeFile('hiker://files/libs_lkg/' + m + '.js', code);
+        } catch (_) {}
+      }
       function _evalModuleSource(rawCode, cacheKey, modOptions, label, isInlineRequire, isPreSanitized) {
         if (typeof cacheKey === 'string') {
           cacheKey = cacheKey.replace(/^[^/]+@(?=https?:\\/\\/|hiker:\\/\\/|file:\\/\\/)/, '');
@@ -83,7 +102,37 @@ class ModuleEvalGuardScript {
         var isEcosystemLib = (typeof cacheKey === 'string' && (cacheKey.indexOf('SrcJu') !== -1 || cacheKey.indexOf('hikerPop') !== -1));
         var codeNoComments = code.replace(/\\/\\*[\\s\\S]*?\\*\\/|([^\\\\:]|^)\\/\\/.*\$/gm, '\$1');
         var hasModuleKeyword = !isEcosystemLib && (/[\\\$]\\s*\\.\\s*exports\\b|module\\s*\\.\\s*exports\\b/.test(codeNoComments));
-        var wrapScript = "(function(module, exports, \$, require, setResult, setPreResult){\\n" + code + "\\n}).call(global, global.module, global.module.exports, global.\$, global.require, (typeof global.setResult === 'function' ? global.setResult : function(d){ global.d = d; }), (typeof global.setPreResult === 'function' ? global.setPreResult : function(d){ global.d_ = d; }));";
+        var _extractTopLexicals = function(src) {
+          var names = [];
+          var depth = 0, pDepth = 0;
+          var cleaned = String(src || '').replace(/\\/\\*[\\s\\S]*?\\*\\/|\\/\\/[^\\n]*|(['"])(?:\\\\.|(?!\\1).)*\\1/g, ' ');
+          var re = /([{}()])|\\b(let|const|class)\\s+([A-Za-z_\\x24][A-Za-z0-9_\\x24]*)/g;
+          var m;
+          while ((m = re.exec(cleaned)) !== null) {
+            if (m[1]) {
+              if (m[1] === '{') depth++;
+              else if (m[1] === '}') depth = Math.max(0, depth - 1);
+              else if (m[1] === '(') pDepth++;
+              else if (m[1] === ')') pDepth = Math.max(0, pDepth - 1);
+            } else if (depth === 0 && pDepth === 0 && m[3]) {
+              if (names.indexOf(m[3]) === -1 && m[3] !== '__proto__' && m[3] !== 'constructor' && m[3] !== 'prototype') {
+                names.push(m[3]);
+              }
+            }
+          }
+          return names;
+        };
+        var _topLexicals = _extractTopLexicals(code);
+        var _lexicalExposeSuffix = '';
+        if (_topLexicals.length > 0 && code.indexOf('__hkExposeLexicals') === -1) {
+          var _entries = [];
+          for (var _li = 0; _li < _topLexicals.length; _li++) {
+            var _ln = _topLexicals[_li];
+            _entries.push('[' + JSON.stringify(_ln) + ',function(){return ' + _ln + ';},function(v){try{' + _ln + '=v;}catch(_){}}]');
+          }
+          _lexicalExposeSuffix = '\\n;(function(e){var __hkExposeLexicals=1;for(var i=0;i<e.length;i++){var n=e[i][0];if(!(n in global)){try{Object.defineProperty(global,n,{get:e[i][1],set:e[i][2],configurable:true});}catch(_){}}}})(' + '[' + _entries.join(',') + ']);';
+        }
+        var wrapScript = "(function(module, exports, \$, require, setResult, setPreResult){\\n" + code + _lexicalExposeSuffix + "\\n}).call(global, global.module, global.module.exports, global.\$, global.require, (typeof global.setResult === 'function' ? global.setResult : function(d){ global.d = d; }), (typeof global.setPreResult === 'function' ? global.setPreResult : function(d){ global.d_ = d; }));";
         var evaluatedRes;
         var evalSucceeded = false;
         var evalErrorMsg = '';

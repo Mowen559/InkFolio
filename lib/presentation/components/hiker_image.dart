@@ -3,6 +3,8 @@ import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import '../../core/engine/bridge/filesystem_path_resolver.dart';
+import '../../core/player/image_enhancement_service.dart';
+import 'image/enhanced_image_wrapper.dart';
 import 'image/image_fallback_fetcher.dart';
 import 'image/image_url_resolver.dart';
 import 'image/hiker_builtin_icons.dart';
@@ -93,8 +95,14 @@ class HikerImage extends StatelessWidget {
     final initialHeaders = parsed.headers;
     final cacheKey = buildImageCacheKey(parsed.url, initialHeaders);
     final cachedBytes = HikerImageFallbackFetcher.instance.getCached(parsed.url, initialHeaders);
-    final int cacheW = width != null ? (width! * 1.5).toInt().clamp(120, 600) : 500;
-    final int? cacheH = height != null ? (height! * 1.5).toInt().clamp(160, 900) : null;
+    final enhanceCfg = ImageEnhancementService.notifier.value;
+    final filterQ = (enhanceCfg.enabled && enhanceCfg.highQualityScaling)
+        ? FilterQuality.high
+        : FilterQuality.low;
+    final double scaleMul = enhanceCfg.enabled ? 2.0 : 1.5;
+    final int maxW = enhanceCfg.enabled ? 720 : 600;
+    final int cacheW = width != null ? (width! * scaleMul).toInt().clamp(120, maxW) : (enhanceCfg.enabled ? 720 : 500);
+    final int? cacheH = height != null ? (height! * scaleMul).toInt().clamp(160, 1080) : null;
 
     if (cachedBytes != null) {
       Widget memImg = Image.memory(
@@ -104,12 +112,13 @@ class HikerImage extends StatelessWidget {
         height: height,
         cacheWidth: cacheW,
         cacheHeight: cacheH,
+        filterQuality: filterQ,
         errorBuilder: (ctx, err, stack) => errorWidget ?? _buildFallback(context),
       );
       if (borderRadius != null) {
         memImg = ClipRRect(borderRadius: borderRadius!, child: memImg);
       }
-      return memImg;
+      return EnhancedImageWrapper(child: memImg);
     }
 
     Widget imageWidget = CachedNetworkImage(
@@ -122,6 +131,7 @@ class HikerImage extends StatelessWidget {
       height: height,
       memCacheWidth: cacheW,
       memCacheHeight: cacheH,
+      filterQuality: filterQ,
       fadeInDuration: const Duration(milliseconds: 260),
       fadeInCurve: Curves.easeOut,
       placeholder: (ctx, url) =>
@@ -151,7 +161,7 @@ class HikerImage extends StatelessWidget {
       );
     }
 
-    return imageWidget;
+    return EnhancedImageWrapper(child: imageWidget);
   }
 
   Widget _buildFallback(BuildContext context) {

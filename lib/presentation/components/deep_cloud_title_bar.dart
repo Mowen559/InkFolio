@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import '../../core/device/device_profile.dart';
 import '../../core/window/window_service.dart';
+import 'desktop_window_controls.dart';
 import 'title_bar_media_actions.dart';
 import 'tv_focusable_card.dart';
 
@@ -81,21 +82,6 @@ class DeepCloudTitleBar extends StatefulWidget implements PreferredSizeWidget {
 }
 
 class _DeepCloudTitleBarState extends State<DeepCloudTitleBar> {
-  bool _isMaximized = false;
-
-  @override
-  void initState() {
-    super.initState();
-    _checkMaximizedState();
-  }
-
-  void _checkMaximizedState() async {
-    if (WindowService.isWindows) {
-      final maximized = await WindowService.isMaximized();
-      if (mounted) setState(() => _isMaximized = maximized);
-    }
-  }
-
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -142,10 +128,7 @@ class _DeepCloudTitleBarState extends State<DeepCloudTitleBar> {
               child: GestureDetector(
                 behavior: HitTestBehavior.opaque,
                 onPanStart: (_) => WindowService.startDragging(),
-                onDoubleTap: () async {
-                  final max = await WindowService.maximize();
-                  if (mounted) setState(() => _isMaximized = max);
-                },
+                onDoubleTap: () => WindowService.maximize(),
               ),
             ),
           LayoutBuilder(
@@ -606,121 +589,11 @@ class _DeepCloudTitleBarState extends State<DeepCloudTitleBar> {
     );
   }
 
-  /// 构建 Windows 专属无边框窗口控制按钮组 (最小化、最大化/还原、关闭)
+  /// 构建 Windows 专属无边框窗口控制按钮组 (置顶小窗、最小化、最大化/还原、关闭)
   Widget _buildWindowsControlButtons(BuildContext context, bool isCompact, [bool onHero = false]) {
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        // 最小化按钮
-        _WindowsCaptionButton(
-          icon: Icons.remove_rounded,
-          tooltip: '最小化',
-          isCompact: isCompact,
-          onHero: onHero,
-          onTap: WindowService.minimize,
-        ),
-
-        // 最大化 / 还原按钮
-        _WindowsCaptionButton(
-          icon: _isMaximized ? Icons.filter_none_rounded : Icons.crop_square_rounded,
-          iconSize: _isMaximized ? 12 : 14,
-          tooltip: _isMaximized ? '还原' : '最大化',
-          isCompact: isCompact,
-          onHero: onHero,
-          onTap: () async {
-            final max = await WindowService.maximize();
-            if (mounted) setState(() => _isMaximized = max);
-          },
-        ),
-
-        // 关闭按钮 (悬停变红)
-        _WindowsCaptionButton(
-          icon: Icons.close_rounded,
-          tooltip: '关闭',
-          isClose: true,
-          isCompact: isCompact,
-          onHero: onHero,
-          onTap: WindowService.close,
-        ),
-      ],
-    );
-  }
-}
-
-/// Windows 专属无边框顶栏按钮 (带精准 hover 反馈与关闭变红)
-class _WindowsCaptionButton extends StatefulWidget {
-  final IconData icon;
-  final String tooltip;
-  final VoidCallback onTap;
-  final bool isClose;
-  final double iconSize;
-  final bool isCompact;
-  final bool onHero;
-
-  const _WindowsCaptionButton({
-    required this.icon,
-    required this.tooltip,
-    required this.onTap,
-    this.isClose = false,
-    this.iconSize = 14,
-    this.isCompact = false,
-    this.onHero = false,
-  });
-
-  @override
-  State<_WindowsCaptionButton> createState() => _WindowsCaptionButtonState();
-}
-
-class _WindowsCaptionButtonState extends State<_WindowsCaptionButton> {
-  bool _isHovered = false;
-
-  @override
-  Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    Color bgColor = Colors.transparent;
-    Color iconColor = widget.onHero
-        ? Colors.white.withOpacity(0.95)
-        : (isDark
-            ? Colors.white.withOpacity(0.80)
-            : const Color(0xFF334155));
-
-    if (_isHovered) {
-      if (widget.isClose) {
-        bgColor = const Color(0xFFE81123); // Windows 现代标准关闭红色
-        iconColor = Colors.white;
-      } else {
-        bgColor = widget.onHero
-            ? Colors.white.withOpacity(0.20)
-            : (isDark
-                ? Colors.white.withOpacity(0.12)
-                : Colors.black.withOpacity(0.06));
-        iconColor = (widget.onHero || isDark) ? Colors.white : const Color(0xFF0F172A);
-      }
-    }
-
-    final btnWidth = widget.isCompact ? 36.0 : 44.0;
-
-    return MouseRegion(
-      onEnter: (_) => setState(() => _isHovered = true),
-      onExit: (_) => setState(() => _isHovered = false),
-      child: Tooltip(
-        message: widget.tooltip,
-        child: GestureDetector(
-          onTap: widget.onTap,
-          behavior: HitTestBehavior.opaque,
-          child: Container(
-            width: btnWidth,
-            height: 42,
-            color: bgColor,
-            alignment: Alignment.center,
-            child: Icon(
-              widget.icon,
-              size: widget.iconSize,
-              color: iconColor,
-            ),
-          ),
-        ),
-      ),
+    return DesktopWindowControls(
+      lightForeground: onHero,
+      compact: isCompact,
     );
   }
 }

@@ -416,4 +416,14 @@ class DatabaseSchemaMigrator {
       await ensureTableColumns(db);
     }
   }
+
+  /// 主动将 SQLite WAL 日志合并回主库并按需截断 -wal，降低强杀/断电丢数风险
+  static Future<void> checkpointWal(Database db, {bool truncate = true}) async {
+    final mode = truncate ? 'TRUNCATE' : 'PASSIVE';
+    try {
+      await db.rawQuery('PRAGMA wal_checkpoint($mode)');
+    } catch (e) {
+      debugPrint('[AppDatabase] WAL checkpoint($mode) 忽略: $e');
+    }
+  }
 }

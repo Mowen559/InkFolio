@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../../core/database/app_database.dart';
+import '../../core/download/download_hls_merger.dart';
 import '../../core/download/download_media_classifier.dart';
 import '../../core/download/download_service.dart';
 import '../../core/util/cache_manager_service.dart';
@@ -23,6 +24,7 @@ class _DownloadsPageState extends State<DownloadsPage> with SingleTickerProvider
   bool _isLoading = true;
   bool _groupBySeries = true;
   bool _sortAscending = true;
+  bool _mergeHlsToVideo = true;
   final Set<String> _collapsedSeriesKeys = <String>{};
 
   @override
@@ -30,7 +32,23 @@ class _DownloadsPageState extends State<DownloadsPage> with SingleTickerProvider
     super.initState();
     _tabController = TabController(length: 3, vsync: this);
     DownloadService.instance.addListener(_onDownloadServiceUpdate);
+    _loadMergePref();
     _loadTasks();
+  }
+
+  Future<void> _loadMergePref() async {
+    final enabled = await DownloadHlsMerger.isMergeEnabled();
+    if (mounted) setState(() => _mergeHlsToVideo = enabled);
+  }
+
+  Future<void> _toggleMergePref() async {
+    final next = !_mergeHlsToVideo;
+    await DownloadHlsMerger.setMergeEnabled(next);
+    if (!mounted) return;
+    setState(() => _mergeHlsToVideo = next);
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(next ? '已切换：下载完成后合并为原视频文件' : '已切换：保留 M3U8 索引与本地切片')));
   }
 
   @override
@@ -106,6 +124,11 @@ class _DownloadsPageState extends State<DownloadsPage> with SingleTickerProvider
           ],
         ),
         actions: [
+          IconButton(
+            icon: Icon(_mergeHlsToVideo ? Icons.movie_creation_outlined : Icons.playlist_play_rounded, size: 19),
+            tooltip: _mergeHlsToVideo ? '当前：M3U8 合并为原视频（点击切为保留 M3U8）' : '当前：保留 M3U8 切片（点击切为合并原视频）',
+            onPressed: _toggleMergePref,
+          ),
           if (_filteredAll.isNotEmpty) ...[
             IconButton(
               icon: Icon(_sortAscending ? Icons.arrow_upward_rounded : Icons.arrow_downward_rounded, size: 19),

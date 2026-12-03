@@ -59,7 +59,9 @@ class HikerMicroKernelScript {
         global.__hkNativeJSONParse = nativeParse;
         if (global.JSON.parse && global.JSON.parse.__hkGuarded) return;
         var safeParse = function(text, reviver) {
-          if (text === null || text === undefined) return {};
+          if (text === null || text === undefined) {
+            throw new SyntaxError('Unexpected end of JSON input');
+          }
           if (typeof text === 'object') return text;
           if (typeof text === 'string') {
             var cleaned = text.replace(/^[\\uFEFF\\u200B-\\u200D]+/, '').trim();
@@ -148,7 +150,7 @@ class HikerMicroKernelScript {
 
               var name = s.substring(0, openParenIdx).trim();
 
-              if (name && !name.startsWith('function') && !name.startsWith('async') && name.indexOf(' ') === -1) {
+              if (name && name !== 'function' && name !== 'async' && name !== 'class' && name.indexOf('=>') === -1 && /^[A-Za-z_\$][\\w\$]*\$/.test(name)) {
 
                 s = 'function ' + s;
 

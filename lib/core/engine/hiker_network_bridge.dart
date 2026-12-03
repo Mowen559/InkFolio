@@ -4,6 +4,7 @@ import 'package:path/path.dart' as p;
 import 'bridge/engine_filesystem_bridge.dart';
 import 'hiker_github_mirror_router.dart';
 import '../util/hiker_url_resolver.dart';
+import '../network/http_body_coercer.dart';
 import '../network/http_client.dart';
 import '../network/hybrid_cookie_bridge.dart';
 
@@ -312,11 +313,14 @@ class HikerNetworkBridge {
       bool hasUa = false;
       bool hasCookie = false;
       String? explicitCookie;
+      String contentType = '';
 
       reqHeaders.forEach((k, v) {
-        final isUa = k.toLowerCase() == 'user-agent';
+        final lower = k.toLowerCase();
+        final isUa = lower == 'user-agent';
         if (isUa) hasUa = true;
-        if (k.toLowerCase() == 'cookie') {
+        if (lower == 'content-type') contentType = v?.toString().toLowerCase() ?? '';
+        if (lower == 'cookie') {
           hasCookie = true;
           explicitCookie = v?.toString();
           return;
@@ -339,28 +343,14 @@ class HikerNetworkBridge {
         }
       }
 
-      // 核心会话保持：自动按 Host 注入全局双向穿透 Cookie 共享池（支持与规则显式 Cookie 增量补齐合并）
-      final String activeCookie = host.isNotEmpty
-          ? HybridCookieBridge.instance.getMergedCookieForHost(
-              host,
-              ruleTitle: ruleTitle,
-              preloadedCookie: preloadedCookie,
-            )
-          : (preloadedCookie ?? '');
-
       final expCk = explicitCookie;
-      if (hasCookie && expCk != null && expCk.isNotEmpty) {
-        if (activeCookie.isNotEmpty) {
-          final augmentedCookie = HybridCookieBridge.mergeCookies(
-            activeCookie,
-            expCk,
-          );
-          baseCurlArgs.addAll(['-H', 'Cookie: $augmentedCookie']);
-        } else {
-          baseCurlArgs.addAll(['-H', 'Cookie: $expCk']);
-        }
-      } else if (activeCookie.isNotEmpty) {
-        baseCurlArgs.addAll(['-H', 'Cookie: $activeCookie']);
+      if (hasCookie && expCk != null && expCk.trim().isNotEmpty) {
+        baseCurlArgs.addAll(['-H', 'Cookie: $expCk']);
+      } else {
+        final String activeCookie = host.isNotEmpty
+            ? HybridCookieBridge.instance.getMergedCookieForHost(host, ruleTitle: ruleTitle, preloadedCookie: preloadedCookie)
+            : (preloadedCookie ?? '');
+        if (activeCookie.isNotEmpty) baseCurlArgs.addAll(['-H', 'Cookie: $activeCookie']);
       }
 
       if (!reqHeaders.containsKey('Accept') && !reqHeaders.containsKey('accept')) {
@@ -376,23 +366,28 @@ class HikerNetworkBridge {
       File? tempBodyFile;
       if (reqMethod != 'GET' && reqMethod != 'HEAD') {
         baseCurlArgs.addAll(['-X', reqMethod]);
-        if (body is List<int>) {
-          tempBodyFile = File(p.join(Directory.systemTemp.path, 'dc_curl_${DateTime.now().microsecondsSinceEpoch}.bin'))..writeAsBytesSync(body);
+        final rawBodyBytes = HttpBodyCoercer.coerce(body);
+        if (rawBodyBytes != null) {
+          tempBodyFile = File(p.join(Directory.systemTemp.path, 'dc_curl_${DateTime.now().microsecondsSinceEpoch}.bin'))..writeAsBytesSync(rawBodyBytes);
           baseCurlArgs.addAll(['--data-binary', '@${tempBodyFile.path}']);
         } else if (body != null) {
+          final isJsonHost = host.contains('quark.cn') || host.contains('uc.cn') ||
+              host.contains('aliyundrive.com') || host.contains('alipan.com');
+          final isJsonStr = body is String && (body.trimLeft().startsWith('{') || body.trimLeft().startsWith('['));
+          final useJson = contentType.contains('application/json') || (contentType.isEmpty && (isJsonStr || (body is Map && isJsonHost)));
+          if (contentType.isEmpty && useJson) {
+            baseCurlArgs.addAll(['-H', 'Content-Type: application/json; charset=utf-8']);
+          }
           final encoded = body is Map
-              ? body.entries.map((e) => '${Uri.encodeQueryComponent(e.key.toString())}=${Uri.encodeQueryComponent(e.value?.toString() ?? '')}').join('&')
+              ? (useJson ? jsonEncode(body) : body.entries.map((e) => '${Uri.encodeQueryComponent(e.key.toString())}=${Uri.encodeQueryComponent(e.value?.toString() ?? '')}').join('&'))
               : body.toString();
           baseCurlArgs.addAll(['--data-raw', encoded]);
         }
       }
 
-      String executable = 'curl';
-      if (Platform.isWindows) {
-        executable = 'curl.exe';
-      } else if (Platform.isAndroid) {
-        executable = File('/system/bin/curl').existsSync() ? '/system/bin/curl' : 'curl';
-      }
+      String executable = Platform.isWindows
+          ? 'curl.exe'
+          : (Platform.isAndroid && File('/system/bin/curl').existsSync() ? '/system/bin/curl' : 'curl');
 
       final List<String> candidateUrls = isGithub
           ? HikerGithubMirrorRouter.buildCandidateUrls(cleanUrl)

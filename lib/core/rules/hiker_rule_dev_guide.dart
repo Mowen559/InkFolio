@@ -1,4 +1,5 @@
 import '../../domain/models/col_type.dart';
+import 'hiker_rule_dev_examples.dart';
 
 /// 快捷代码片段条目（供全屏高亮编辑器底部快捷栏与弹窗使用）
 class HikerCodeSnippet {
@@ -139,7 +140,9 @@ class HikerRuleDevGuide {
     final t = topic.trim().toLowerCase();
     final includeAll = t.isEmpty || t == 'all';
     return {
-      'neutralityNotice': '仅提供通用沙箱字段契约与 API 签名，不包含任何第三方业务站点代码',
+      'neutralityNotice': '仅提供通用沙箱字段契约、API 签名与中立示例，不包含任何第三方业务站点代码',
+      if (includeAll || t == 'examples')
+        'mcpWorkflow': HikerRuleDevExamples.mcpWorkflow,
       if (includeAll || t == 'fields')
         'ruleFields': {
           'required': ['title', 'url'],
@@ -210,6 +213,8 @@ class HikerRuleDevGuide {
             'log(msg)',
           ],
         },
+      if (includeAll || t == 'examples')
+        'hikerExamples': HikerRuleDevExamples.toExamplesMap(),
     };
   }
 

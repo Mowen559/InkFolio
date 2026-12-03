@@ -1,9 +1,12 @@
 import 'package:flutter/material.dart';
 import '../../../core/config/app_settings.dart';
 import '../../../core/database/app_database.dart';
+import '../../../core/device/device_profile.dart';
 import '../../../domain/models/rule.dart';
+import '../../components/tv_focusable_card.dart';
+import 'aggregation_global_policy_card.dart';
 
-/// 按已安装小程序独立管理多线路聚合模式页面（对齐桌面端设置体验）
+/// 多线路聚合与自动播放统一管理页（全局策略 + 按小程序独立开关）
 class RuleAggregationManagerPage extends StatefulWidget {
   final List<HikerRule>? initialRules;
 
@@ -78,16 +81,97 @@ class _RuleAggregationManagerPageState extends State<RuleAggregationManagerPage>
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final isTv = DeviceProfile.isTv(context);
     final q = _query.trim().toLowerCase();
     final filtered = _rules.where((r) {
       if (q.isEmpty) return true;
       return r.title.toLowerCase().contains(q) || (r.group ?? '').toLowerCase().contains(q);
     }).toList();
     final enabledCount = _rules.where((r) => AppSettings.instance.isAggregationEnabledForRule(r.title)).length;
+    final hasAnyActive = AppSettings.instance.enableMultiLineAggregation ||
+        enabledCount > 0 ||
+        AppSettings.instance.ruleAggregationOverrides.values.any((v) => v);
+
+    final pageBody = Center(
+      child: ConstrainedBox(
+        constraints: BoxConstraints(maxWidth: isTv ? 1080 : 960),
+        child: CustomScrollView(
+          slivers: [
+            SliverPadding(
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+              sliver: SliverList(
+                delegate: SliverChildListDelegate([
+                  AggregationGlobalPolicyCard(hasActiveAggregation: hasAnyActive),
+                  const SizedBox(height: 16),
+                  Padding(
+                    padding: const EdgeInsets.only(left: 4, bottom: 8),
+                    child: Text(
+                      '按小程序单独配置',
+                      style: TextStyle(
+                        fontSize: isTv ? 15 : 13,
+                        fontWeight: FontWeight.bold,
+                        color: theme.colorScheme.primary,
+                      ),
+                    ),
+                  ),
+                  TextField(
+                    controller: _searchController,
+                    onChanged: (v) => setState(() => _query = v),
+                    decoration: InputDecoration(
+                      hintText: '搜索小程序名称或分组...',
+                      prefixIcon: const Icon(Icons.search_rounded, size: 20),
+                      suffixIcon: _query.isNotEmpty
+                          ? IconButton(
+                              icon: const Icon(Icons.clear_rounded, size: 18),
+                              onPressed: () {
+                                _searchController.clear();
+                                setState(() => _query = '');
+                              },
+                            )
+                          : null,
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  _buildBatchActionBar(theme),
+                  const Divider(height: 1),
+                ]),
+              ),
+            ),
+            if (_isLoading)
+              const SliverFillRemaining(
+                hasScrollBody: false,
+                child: Center(child: CircularProgressIndicator()),
+              )
+            else if (filtered.isEmpty)
+              SliverFillRemaining(
+                hasScrollBody: false,
+                child: Center(
+                  child: Padding(
+                    padding: const EdgeInsets.all(24),
+                    child: Text(
+                      _rules.isEmpty ? '暂无已安装小程序规则' : '未找到匹配 "$_query" 的小程序',
+                      style: TextStyle(color: theme.hintColor),
+                    ),
+                  ),
+                ),
+              )
+            else
+              SliverPadding(
+                padding: const EdgeInsets.fromLTRB(16, 6, 16, 24),
+                sliver: SliverList.separated(
+                  itemCount: filtered.length,
+                  separatorBuilder: (_, __) => const SizedBox(height: 8),
+                  itemBuilder: (ctx, i) => _buildRuleTile(theme, filtered[i], isTv),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('按小程序管理聚合模式'),
+        title: const Text('多线路聚合与自动播放'),
         bottom: PreferredSize(
           preferredSize: const Size.fromHeight(24),
           child: Padding(
@@ -95,76 +179,79 @@ class _RuleAggregationManagerPageState extends State<RuleAggregationManagerPage>
             child: Align(
               alignment: Alignment.centerLeft,
               child: Text(
-                '共 ${_rules.length} 个小程序，当前已开启 $enabledCount 个（仅开启项生效并直达播放）',
+                '共 ${_rules.length} 个小程序，当前已开启 $enabledCount 个',
                 style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
               ),
             ),
           ),
         ),
       ),
-      body: Column(
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
-            child: TextField(
-              controller: _searchController,
-              onChanged: (v) => setState(() => _query = v),
-              decoration: InputDecoration(
-                hintText: '搜索小程序名称或分组...',
-                prefixIcon: const Icon(Icons.search_rounded, size: 20),
-                suffixIcon: _query.isNotEmpty
-                    ? IconButton(
-                        icon: const Icon(Icons.clear_rounded, size: 18),
-                        onPressed: () {
-                          _searchController.clear();
-                          setState(() => _query = '');
-                        },
-                      )
-                    : null,
+      body: pageBody,
+    );
+  }
+
+  Widget _buildRuleTile(ThemeData theme, HikerRule r, bool isTv) {
+    final enabled = AppSettings.instance.isAggregationEnabledForRule(r.title);
+    final overrideVal = AppSettings.instance.getRuleAggregationOverride(r.title);
+    final groupText = (r.group ?? '').trim().isNotEmpty ? r.group!.trim() : '默认';
+    final modeNote = overrideVal == null ? '跟随全局' : (overrideVal ? '已单独开启' : '已单独关闭');
+
+    return TvFocusable(
+      borderRadius: BorderRadius.circular(12),
+      scaleMultiplier: isTv ? 1.015 : 1.0,
+      showFocusShadow: false,
+      onTap: () => AppSettings.instance.setRuleAggregationOverride(r.title, !enabled),
+      child: Card(
+        elevation: 0,
+        margin: EdgeInsets.zero,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(12),
+          side: BorderSide(color: theme.dividerColor.withAlpha(55)),
+        ),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+          child: Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      r.title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.titleMedium?.copyWith(fontSize: 15),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      '$groupText · $modeNote',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.bodySmall,
+                    ),
+                  ],
+                ),
               ),
-            ),
+              if (overrideVal != null) ...[
+                const SizedBox(width: 6),
+                TextButton(
+                  style: TextButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                    minimumSize: const Size(0, 28),
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  ),
+                  onPressed: () => AppSettings.instance.setRuleAggregationOverride(r.title, null),
+                  child: const Text('跟随全局', style: TextStyle(fontSize: 12)),
+                ),
+              ],
+              const SizedBox(width: 4),
+              Switch(
+                value: enabled,
+                onChanged: (v) => AppSettings.instance.setRuleAggregationOverride(r.title, v),
+              ),
+            ],
           ),
-          _buildBatchActionBar(theme),
-          const Divider(height: 1),
-          Expanded(
-            child: _isLoading
-                ? const Center(child: CircularProgressIndicator())
-                : filtered.isEmpty
-                    ? Center(
-                        child: Text(
-                          _rules.isEmpty ? '暂无已安装小程序规则' : '未找到匹配 "$_query" 的小程序',
-                          style: TextStyle(color: theme.hintColor),
-                        ),
-                      )
-                    : ListView.separated(
-                        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-                        itemCount: filtered.length,
-                        separatorBuilder: (_, __) => const SizedBox(height: 8),
-                        itemBuilder: (ctx, i) {
-                          final r = filtered[i];
-                          final enabled = AppSettings.instance.isAggregationEnabledForRule(r.title);
-                          final overrideVal = AppSettings.instance.getRuleAggregationOverride(r.title);
-                          final groupText = (r.group ?? '').trim().isNotEmpty ? r.group!.trim() : '默认';
-                          final modeNote = overrideVal == null ? '跟随全局' : (overrideVal ? '已单独开启' : '已单独关闭');
-                          return Card(
-                            elevation: 0,
-                            margin: EdgeInsets.zero,
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(12),
-                              side: BorderSide(color: theme.dividerColor.withAlpha(55)),
-                            ),
-                            child: SwitchListTile(
-                              contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 2),
-                              title: Text(r.title, maxLines: 1, overflow: TextOverflow.ellipsis),
-                              subtitle: Text('$groupText · $modeNote', style: theme.textTheme.bodySmall),
-                              value: enabled,
-                              onChanged: (v) => AppSettings.instance.setRuleAggregationOverride(r.title, v),
-                            ),
-                          );
-                        },
-                      ),
-          ),
-        ],
+        ),
       ),
     );
   }
@@ -172,7 +259,7 @@ class _RuleAggregationManagerPageState extends State<RuleAggregationManagerPage>
   Widget _buildBatchActionBar(ThemeData theme) {
     final disabled = _rules.isEmpty;
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 2, 16, 10),
+      padding: const EdgeInsets.only(bottom: 10),
       child: Row(
         children: [
           Expanded(

@@ -146,10 +146,9 @@ class RuleDao {
   Future<HikerRule?> getRuleByTitle(String title) async {
     final db = await _getDb();
     try {
-      final maps = await db.query('hk_rules', where: 'title = ?', whereArgs: [title]);
-      if (maps.isNotEmpty) {
-        return _normalizeAndCacheRule(db, HikerRule.fromMap(maps.first));
-      }
+      var maps = await db.query('hk_rules', where: 'title = ? AND (is_deleted IS NULL OR is_deleted = 0)', whereArgs: [title], orderBy: 'updated_at DESC');
+      if (maps.isEmpty) maps = await db.query('hk_rules', where: 'title = ?', whereArgs: [title], orderBy: 'updated_at DESC');
+      if (maps.isNotEmpty) return _normalizeAndCacheRule(db, HikerRule.fromMap(maps.first));
       _titleRuleCache.remove(title);
       return null;
     } catch (e) {
@@ -202,6 +201,7 @@ class RuleDao {
 
     try {
       final res = await db.insert('hk_rules', cleanMap, conflictAlgorithm: ConflictAlgorithm.replace);
+      if (rule.title.trim().isNotEmpty) await db.delete('hk_rules', where: 'title = ? AND id != ?', whereArgs: [rule.title, rule.id]);
       await SyncTombstoneHelper.clearTombstonesForRule(db, rule.id, rule.title);
       _onUserDataChanged?.call();
       return res;
@@ -234,6 +234,7 @@ class RuleDao {
       ensureTableColumns: _ensureTableColumns,
     );
     for (final rule in rules) {
+      if (rule.title.trim().isNotEmpty) await db.delete('hk_rules', where: 'title = ? AND id != ?', whereArgs: [rule.title, rule.id]);
       _titleRuleCache[rule.title] = rule;
       if (_shouldRegisterMetaTemplate(rule)) {
         BuiltinMetaTemplateRegistry.instance.registerTemplate(rule);

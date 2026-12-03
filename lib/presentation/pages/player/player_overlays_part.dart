@@ -122,41 +122,54 @@ extension _PlayerOverlaysPart on _PlayerPageState {
             child: SafeArea(
               top: !widget.embeddedMode,
               bottom: false,
-              child: Row(
-                children: [
-                  if (!widget.embeddedMode || widget.showEmbeddedBack || _isFullscreen) ...[
-                    ImmersiveBackButton(
-                      overMedia: true,
-                      focusNode: _topBackFocusNode,
-                      onCustomKeyEvent: _handleTopBarKeyEvent,
-                      onTap: _handleTopBackAction,
-                    ),
-                    const SizedBox(width: 6),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Text(
-                            _displaySeriesTitle,
-                            style: TextStyle(color: Colors.white, fontSize: compact ? 13.5 : (isSmallScreen ? 15 : 16), fontWeight: FontWeight.bold),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                          if (!compact && _displayEpisodeSubtitle.isNotEmpty)
+              child: LayoutBuilder(
+                builder: (_, topBarBox) => Row(
+                  children: [
+                    if (!widget.embeddedMode || widget.showEmbeddedBack || _isFullscreen) ...[
+                      ImmersiveBackButton(
+                        overMedia: true,
+                        focusNode: _topBackFocusNode,
+                        onCustomKeyEvent: _handleTopBarKeyEvent,
+                        onTap: _handleTopBackAction,
+                      ),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
                             Text(
-                              _displayEpisodeSubtitle,
-                              style: TextStyle(color: Colors.white70, fontSize: isSmallScreen ? 10.5 : 11),
+                              _displaySeriesTitle,
+                              style: TextStyle(color: Colors.white, fontSize: compact ? 13.5 : (isSmallScreen ? 15 : 16), fontWeight: FontWeight.bold),
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                             ),
-                        ],
+                            if (!compact && _displayEpisodeSubtitle.isNotEmpty)
+                              Text(
+                                _displayEpisodeSubtitle,
+                                style: TextStyle(color: Colors.white70, fontSize: isSmallScreen ? 10.5 : 11),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                          ],
+                        ),
                       ),
-                    ),
-                  ] else
-                    const Spacer(),
-                  _buildTopBarActions(isSmallScreen, screenWidth),
-                ],
+                    ] else
+                      const Spacer(),
+                    if (topBarBox.maxWidth >= 220)
+                      Flexible(
+                        child: SingleChildScrollView(
+                          scrollDirection: Axis.horizontal,
+                          reverse: true,
+                          child: _buildTopBarActions(isSmallScreen, screenWidth),
+                        ),
+                      ),
+                    if (!widget.embeddedMode && topBarBox.maxWidth >= 220) ...[
+                      const SizedBox(width: 8),
+                      const DesktopWindowControls(lightForeground: true, compact: true),
+                    ],
+                  ],
+                ),
               ),
             ),
           ),

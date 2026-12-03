@@ -1,6 +1,7 @@
 import 'agent_context_registry.dart';
 import 'agent_models.dart';
 import 'agent_query_handlers.dart';
+import 'agent_rule_preview_handlers.dart';
 import 'agent_rule_query_handlers.dart';
 import 'pending_action_queue.dart';
 
@@ -25,7 +26,17 @@ class AppCommandBus {
   late final AgentRuleQueryHandlers _ruleQueryHandlers = AgentRuleQueryHandlers(
     dataSource: dataSource,
   );
+  late final AgentRulePreviewHandlers _rulePreviewHandlers = AgentRulePreviewHandlers(
+    dataSource: dataSource,
+    onManualVerificationFallback: (url, reason) async {
+      final handler = manualVerificationHandler;
+      if (handler != null) {
+        await handler(url, reason);
+      }
+    },
+  );
 
+  Future<void> Function(String url, String reason)? manualVerificationHandler;
   final Map<String, AgentActionExecutor> _actionHandlers = {};
 
   AppCommandBus({
@@ -120,6 +131,8 @@ class AppCommandBus {
         return _ruleQueryHandlers.getRuleDevGuide(invocation.args);
       case 'save_rule':
         return _ruleQueryHandlers.saveRule(invocation.args);
+      case 'inspect_target_page':
+        return _rulePreviewHandlers.inspectTargetPage(invocation.args);
       default:
         return AgentResult.error(
           AgentErrorCode.unknownTool,

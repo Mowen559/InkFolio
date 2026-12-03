@@ -186,6 +186,11 @@ void main() {
       ));
       expect(guideRes.data['protocol'], contains('DeepPage DSL v1'));
       expect(guideRes.data['pipelineOperators'], contains('federate'));
+      final examples = guideRes.data['examples'] as Map<String, dynamic>;
+      final portalExample = Map<String, dynamic>.from(examples['minimalHtmlPortalApp'] as Map);
+      final tplExample = Map<String, dynamic>.from(examples['minimalTemplateApp'] as Map);
+      expect(DeepAppRuleValidator.validatePackageMap(portalExample).valid, isTrue);
+      expect(DeepAppRuleValidator.validatePackageMap(tplExample).valid, isTrue);
 
       final newDeepApp = {
         ...buildValidDeepApp(),

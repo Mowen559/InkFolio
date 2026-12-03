@@ -221,8 +221,8 @@ class SandboxUiActionsScript {
 
         _beDepth++;
         var startTime = Date.now();
-        // 嵌套批处理（如多域名探活 getUrl 内的 be）赋予 3500ms 强制时间墙，防拖死外层多源聚合
-        var maxBudgetMs = _beDepth > 1 ? 3500 : 25000;
+        // 嵌套批处理（如多域名探活 getUrl 内的 be）赋予 3500ms 短墙；外层批量提取放宽至 120000ms
+        var maxBudgetMs = _beDepth > 1 ? 3500 : 120000;
 
         try {
           for (var i = 0; i < queue.length && !stop; i++) {
@@ -301,7 +301,7 @@ class SandboxUiActionsScript {
             var openParenIdx = s.indexOf('(');
             if (openParenIdx > 0) {
               var name = s.substring(0, openParenIdx).trim();
-              if (name && !name.startsWith('function') && !name.startsWith('async') && name.indexOf(' ') === -1) {
+              if (name && name !== 'function' && name !== 'async' && name !== 'class' && name.indexOf('=>') === -1 && /^[A-Za-z_\$][\\w\$]*\$/.test(name)) {
                 s = 'function ' + s;
               }
             }
@@ -313,7 +313,13 @@ class SandboxUiActionsScript {
         };
       })();
 
-      global.startProxyServer = function(proxyRule) { return "http://127.0.0.1:18000/proxy"; };
+      global.startProxyServer = function(proxyRule) {
+        try {
+          var res = sendMessage('__native_startProxyServer', String(proxyRule || ''));
+          if (typeof res === 'string' && res.indexOf('http') === 0) return res;
+        } catch (_) {}
+        return "http://127.0.0.1:19896/proxy";
+      };
       if (typeof global.downloadFile !== 'function') {
         global.downloadFile = function(url, path, headers) { return ''; };
       }

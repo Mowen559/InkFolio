@@ -125,8 +125,98 @@ class HikerJavaIoFileShimScript {
             throw new Error('java.nio.file.Files.copy failed: ' + s + ' -> ' + d);
           }
           return true;
+        },
+        readAllBytes: function(p) {
+          var target = (typeof p === 'object' && p !== null && p.path) ? p.path : String(p || '');
+          if (typeof global.sendMessage !== 'function') return [];
+          var b64 = global.sendMessage('__native_readFileBytes', target);
+          if (!b64 || typeof b64 !== 'string') return [];
+          try {
+            var bin = (typeof atob === 'function') ? atob(b64) : '';
+            var out = new Uint8Array(bin.length);
+            for (var i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+            return out;
+          } catch (_) { return []; }
         }
       };
+
+      global.java.io.FileReader = function(fileOrPath) {
+        var p = (fileOrPath && typeof fileOrPath.getAbsolutePath === 'function') ? fileOrPath.getAbsolutePath() : String(fileOrPath || '');
+        this._content = (typeof global.sendMessage === 'function') ? String(global.sendMessage('__native_readFile', p) || '') : '';
+        this._pos = 0;
+      };
+      global.java.io.FileReader.prototype.read = function() {
+        return this._pos >= this._content.length ? -1 : this._content.charCodeAt(this._pos++);
+      };
+      global.java.io.FileReader.prototype.close = function() {};
+
+      global.java.io.InputStreamReader = function(inStream) {
+        this._content = (inStream && typeof inStream._content === 'string') ? inStream._content : '';
+        this._pos = 0;
+      };
+      global.java.io.InputStreamReader.prototype.read = global.java.io.FileReader.prototype.read;
+      global.java.io.InputStreamReader.prototype.close = function() {};
+
+      global.java.io.BufferedReader = function(reader) {
+        var raw = (reader && typeof reader._content === 'string') ? reader._content : '';
+        this._lines = raw.length === 0 ? [] : raw.replace(/\r\n/g, '\n').replace(/\r/g, '\n').split('\n');
+        if (this._lines.length > 0 && raw.endsWith('\n')) this._lines.pop();
+        this._idx = 0;
+      };
+      global.java.io.BufferedReader.prototype.readLine = function() {
+        return this._idx >= this._lines.length ? null : this._lines[this._idx++];
+      };
+      global.java.io.BufferedReader.prototype.close = function() {};
+
+      global.java.io.FileWriter = function(fileOrPath, append) {
+        this._path = (fileOrPath && typeof fileOrPath.getAbsolutePath === 'function') ? fileOrPath.getAbsolutePath() : String(fileOrPath || '');
+        this._append = Boolean(append);
+        if (!this._append && this._path && typeof global.sendMessage === 'function') {
+          global.sendMessage('__native_writeFile', JSON.stringify({ path: this._path, content: '', append: false }));
+        }
+      };
+      global.java.io.FileWriter.prototype.write = function(str) {
+        if (!this._path || str === null || str === undefined || typeof global.sendMessage !== 'function') return;
+        global.sendMessage('__native_writeFile', JSON.stringify({ path: this._path, content: String(str), append: true }));
+      };
+      global.java.io.FileWriter.prototype.append = function(str) { this.write(str); return this; };
+      global.java.io.FileWriter.prototype.flush = function() {};
+      global.java.io.FileWriter.prototype.close = function() {};
+
+      global.java.io.BufferedWriter = function(writer) { this._writer = writer; };
+      global.java.io.BufferedWriter.prototype.write = function(s) { if (this._writer) this._writer.write(s); };
+      global.java.io.BufferedWriter.prototype.newLine = function() { this.write('\n'); };
+      global.java.io.BufferedWriter.prototype.flush = function() {};
+      global.java.io.BufferedWriter.prototype.close = function() {};
+
+      global.java.util = global.java.util || {};
+      global.java.util.zip = global.java.util.zip || {};
+      global.java.util.zip.ZipFile = function(fileOrPath) {
+        this._path = (fileOrPath && typeof fileOrPath.getAbsolutePath === 'function') ? fileOrPath.getAbsolutePath() : String(fileOrPath || '');
+        var raw = (typeof global.sendMessage === 'function') ? global.sendMessage('__native_zipList', this._path) : '[]';
+        try { this._entries = typeof raw === 'string' ? JSON.parse(raw) : (raw || []); } catch (_) { this._entries = []; }
+      };
+      global.java.util.zip.ZipFile.prototype.getEntry = function(name) {
+        var found = null;
+        for (var i = 0; i < this._entries.length; i++) {
+          if (this._entries[i].name === String(name || '')) { found = this._entries[i]; break; }
+        }
+        return found ? { getName: function() { return found.name; }, getSize: function() { return found.size || 0; }, isDirectory: function() { return Boolean(found.isDir); } } : null;
+      };
+      global.java.util.zip.ZipFile.prototype.getInputStream = function(entry) {
+        var name = entry && typeof entry.getName === 'function' ? entry.getName() : String(entry || '');
+        var b64 = (typeof global.sendMessage === 'function') ? global.sendMessage('__native_zipReadEntry', JSON.stringify({ path: this._path, entry: name })) : '';
+        var text = '';
+        try { text = (b64 && typeof atob === 'function') ? decodeURIComponent(escape(atob(b64))) : ''; } catch (_) { try { text = atob(b64 || ''); } catch (__) {} }
+        return { _content: text, read: function() { return -1; }, close: function() {} };
+      };
+      global.java.util.zip.ZipFile.prototype.entries = function() {
+        var list = this._entries.map(function(e) { return { getName: function() { return e.name; }, getSize: function() { return e.size || 0; }, isDirectory: function() { return Boolean(e.isDir); } }; });
+        var idx = 0;
+        return { hasMoreElements: function() { return idx < list.length; }, nextElement: function() { return list[idx++]; } };
+      };
+      global.java.util.zip.ZipFile.prototype.size = function() { return this._entries.length; };
+      global.java.util.zip.ZipFile.prototype.close = function() {};
 
       if (typeof global.readDir !== 'function') {
         global.readDir = function(dirPath) {

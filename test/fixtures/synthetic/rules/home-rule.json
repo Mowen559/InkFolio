@@ -1,0 +1,12 @@
+[
+  {
+    "title": "__synthetic_smoke_rule__",
+    "author": "DeepCloud CI",
+    "url": "https://example.org/smoke/catalog",
+    "version": 1,
+    "col_type": "text_1",
+    "find_rule": "js:var rows=pdfa(getResCode(),\"body&&li\");setResult(rows.map(function(r){return{title:pdfh(r,\"a&&Text\"),url:pd(r,\"a&&href\")};}));",
+    "search_url": "https://example.org/search?wd=**&page=fypage",
+    "searchFind": "body&&li;a&&Text;*;span&&Text;a&&href"
+  }
+]

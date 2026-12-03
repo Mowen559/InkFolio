@@ -31,6 +31,12 @@ class AgentDataSource {
   })? executeDraftRun;
   final DeepAppPipelineSandboxExecutor? executeDeepAppPipeline;
   final List<HikerDebugLogEntry> Function({String? ruleTitle, int limit})? loadDebugLogs;
+  final Future<({int statusCode, String finalUrl, String html})> Function({
+    required String url,
+    required String mode,
+    Map<String, String> headers,
+  })? inspectTargetPage;
+  final Future<void> Function(String url, String reason)? onManualVerificationNeeded;
 
   const AgentDataSource({
     required this.loadRules,
@@ -41,6 +47,8 @@ class AgentDataSource {
     this.executeDraftRun,
     this.executeDeepAppPipeline,
     this.loadDebugLogs,
+    this.inspectTargetPage,
+    this.onManualVerificationNeeded,
   });
 
   List<HikerDebugLogEntry> fetchDebugLogs({String? ruleTitle, int limit = 50}) {

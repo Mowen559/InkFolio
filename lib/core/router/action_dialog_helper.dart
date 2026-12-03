@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'package:flutter/material.dart';
+import 'package:qr_flutter/qr_flutter.dart';
 import '../../presentation/components/hiker_image.dart';
 import '../../presentation/components/hiker_select_dialog.dart';
 import 'action/action_params_and_prompt.dart';
@@ -107,6 +108,48 @@ class ActionDialogHelper {
         );
       },
     );
+  }
+
+  /// 弹出扫码二维码弹窗（对齐海阔 createQRCode）
+  static Future<void> showQrCodeDialog(
+    BuildContext context, {
+    required String text,
+    VoidCallback? onClosed,
+  }) async {
+    await showDialog<void>(
+      context: context,
+      barrierDismissible: true,
+      builder: (ctx) => AlertDialog(
+        title: const Text('扫码登录'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: QrImageView(
+                data: text,
+                version: QrVersions.auto,
+                size: 210,
+                backgroundColor: Colors.white,
+              ),
+            ),
+            const SizedBox(height: 12),
+            const Text('请使用对应 App 扫描二维码确认', style: TextStyle(fontSize: 12.5)),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Text('关闭'),
+          ),
+        ],
+      ),
+    );
+    onClosed?.call();
   }
 
   /// 弹出统一底部选项表

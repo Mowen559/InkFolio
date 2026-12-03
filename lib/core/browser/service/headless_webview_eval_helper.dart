@@ -24,6 +24,23 @@ class HeadlessWebViewEvalHelper {
     return '''
       (() => {
         ${domGuard}window._capturedUrls = ${jsonEncode(resources.toList())};
+        if (typeof performance !== 'undefined' && typeof performance.getEntriesByType === 'function' && !performance.__dcPatched) {
+          const origGetEntries = performance.getEntriesByType.bind(performance);
+          performance.getEntriesByType = function(type) {
+            const list = origGetEntries(type) || [];
+            if (type !== 'resource' || !Array.isArray(window._capturedUrls) || window._capturedUrls.length === 0) return list;
+            const seen = new Set(list.map((e) => e && e.name));
+            const merged = list.slice();
+            for (const u of window._capturedUrls) {
+              if (u && !seen.has(u)) {
+                seen.add(u);
+                merged.push({ name: u, entryType: 'resource', initiatorType: 'xmlhttprequest' });
+              }
+            }
+            return merged;
+          };
+          performance.__dcPatched = true;
+        }
         const source = ${jsonEncode(checkJs)};
         const hadDefine = Object.prototype.hasOwnProperty.call(window, 'define');
         const prevDefine = window.define;

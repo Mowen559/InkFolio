@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
+import '../../../core/player/image_enhancement_service.dart';
 import '../../../core/player/player_picture_config_service.dart';
+import 'player_enhancement_section.dart';
 
 /// 播放器画面均衡调节面板（亮度 / 对比度 / 饱和度 / 色调 / 伽马）
 class PlayerPictureSheet extends StatefulWidget {
@@ -32,6 +34,7 @@ class PlayerPictureSheet extends StatefulWidget {
 
 class _PlayerPictureSheetState extends State<PlayerPictureSheet> {
   PictureEqConfig _config = const PictureEqConfig();
+  ImageEnhancementConfig _imageConfig = ImageEnhancementService.notifier.value;
   bool _loading = true;
 
   @override
@@ -41,10 +44,14 @@ class _PlayerPictureSheetState extends State<PlayerPictureSheet> {
   }
 
   Future<void> _load() async {
-    final cfg = await PlayerPictureConfigService.loadConfig();
+    final results = await Future.wait([
+      PlayerPictureConfigService.loadConfig(),
+      ImageEnhancementService.loadConfig(),
+    ]);
     if (!mounted) return;
     setState(() {
-      _config = cfg;
+      _config = results[0] as PictureEqConfig;
+      _imageConfig = results[1] as ImageEnhancementConfig;
       _loading = false;
     });
   }
@@ -57,12 +64,21 @@ class _PlayerPictureSheetState extends State<PlayerPictureSheet> {
     }
   }
 
+  void _updateImageConfig(ImageEnhancementConfig next) {
+    setState(() => _imageConfig = next);
+    unawaited(ImageEnhancementService.saveConfig(next));
+  }
+
   Future<void> _reset() async {
     final def = await PlayerPictureConfigService.resetConfig();
+    final imgDef = await ImageEnhancementService.resetConfig();
     unawaited(PlayerPictureConfigService.applyToPlayer(widget.player, def));
     if (mounted) {
-      setState(() => _config = def);
-      widget.onStatusToast?.call('已恢复默认画面均衡参数');
+      setState(() {
+        _config = def;
+        _imageConfig = imgDef;
+      });
+      widget.onStatusToast?.call('已恢复默认画面均衡与画质增强参数');
     }
   }
 
@@ -170,6 +186,13 @@ class _PlayerPictureSheetState extends State<PlayerPictureSheet> {
                   value: _config.gamma,
                   onChanged: (v) => _updateConfig(_config.copyWith(gamma: v)),
                   onChangeEnd: (v) => _updateConfig(_config.copyWith(gamma: v), persist: true),
+                ),
+                PlayerEnhancementSection(
+                  config: _config,
+                  imageConfig: _imageConfig,
+                  onChangedImmediate: (next) => _updateConfig(next),
+                  onChangedPersisted: (next) => _updateConfig(next, persist: true),
+                  onImageConfigChanged: _updateImageConfig,
                 ),
               ],
             ],

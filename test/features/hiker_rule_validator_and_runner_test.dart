@@ -88,6 +88,29 @@ log(tpl);
         isTrue,
       );
     });
+
+    test('handles JS regex literals containing quotes, brackets and escaped slashes without false positives', () {
+      final result = HikerRuleValidator.validateMap({
+        'title': '正则字面量测试',
+        'url': 'hiker://empty',
+        'find_rule': r'''js:
+var s = "a'b\"c";
+s = s.replace(/'/g, "&#39;").replace(/"/g, '&quot;');
+s = s.replace(/[\\/:*?"<>|]/g, '');
+if (/^hiker:\/\/|^\/storage\//.test(s) && !/^\s*[\[{]/.test(s)) {
+  var m = s.match(/\[([^\]]+)\]/);
+  var k = s.match(/frodotk(?:_db)?="([^"]*?)"/);
+  var ratio = (100 / 2) / 5;
+  setResult([{ title: String(ratio + (m ? m[1] : '') + (k ? k[1] : '')) }]);
+} else {
+  setResult([]);
+}
+''',
+      });
+
+      expect(result.valid, isTrue);
+      expect(result.errors, isEmpty);
+    });
   });
 
   group('HikerRuleDraftRunner', () {

@@ -1,6 +1,7 @@
 import 'dart:convert';
 import '../sandbox/hiker_dsl_builder.dart';
 import 'js_code_lexical_scanner.dart';
+import 'js_legacy_syntax_repairer.dart';
 
 /// JavaScript 代码清洗与预处理工具集
 ///
@@ -135,10 +136,8 @@ class JsCodeSanitizer {
       break;
     }
 
-    // 3. 自动将移动端 Rhino 特有的 eval("let x = ...") / eval('const x = ...') 转换为兼容外层作用域注入的 var 声明
-    trimmed = trimmed
-        .replaceAll(RegExp(r'eval\(([\x27\x22])let\s+'), r'eval($1var ')
-        .replaceAll(RegExp(r'eval\(([\x27\x22])const\s+'), r'eval($1var ');
+    // 3. 自动将移动端 Rhino 特有的 eval("let x = ...") / eval('const x = ...')、if/else let 单语句及同块重复词法声明修复为标准 JS
+    trimmed = JsLegacySyntaxRepairer.repairBeforeEval(trimmed);
 
     // 4. 自动修复未加外层圆括号的非标解构箭头函数：[a, b] => -> ([a, b]) =>
     if (trimmed.contains('=>')) {

@@ -111,32 +111,49 @@ class CloudShareDriveQuotaCard extends StatelessWidget {
               Text(error!, style: TextStyle(fontSize: 12.5, color: theme.colorScheme.error)),
             ],
             const SizedBox(height: 10),
-            Row(
-              children: [
-                Expanded(
-                  child: TvFocusable(
-                    onTap: (busy || !(d?.quotaEnabled ?? false)) ? null : onUploadRule,
-                    borderRadius: BorderRadius.circular(10),
-                    child: FilledButton.icon(
-                      icon: const Icon(Icons.upload_file_rounded, size: 17),
-                      label: const Text('上传规则'),
-                      onPressed: (busy || !(d?.quotaEnabled ?? false)) ? null : onUploadRule,
+            LayoutBuilder(
+              builder: (context, constraints) {
+                final uploadRuleBtn = TvFocusable(
+                  onTap: (busy || !(d?.quotaEnabled ?? false)) ? null : onUploadRule,
+                  borderRadius: BorderRadius.circular(10),
+                  child: FilledButton.icon(
+                    style: FilledButton.styleFrom(
+                      visualDensity: VisualDensity.compact,
+                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
                     ),
+                    icon: const Icon(Icons.upload_file_rounded, size: 17),
+                    label: const Text('上传规则'),
+                    onPressed: (busy || !(d?.quotaEnabled ?? false)) ? null : onUploadRule,
                   ),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: TvFocusable(
-                    onTap: (busy || !(d?.quotaEnabled ?? false)) ? null : onUploadBackup,
-                    borderRadius: BorderRadius.circular(10),
-                    child: FilledButton.tonalIcon(
-                      icon: const Icon(Icons.compress_rounded, size: 17),
-                      label: const Text('上传全量备份'),
-                      onPressed: (busy || !(d?.quotaEnabled ?? false)) ? null : onUploadBackup,
+                );
+                final uploadBackupBtn = TvFocusable(
+                  onTap: (busy || !(d?.quotaEnabled ?? false)) ? null : onUploadBackup,
+                  borderRadius: BorderRadius.circular(10),
+                  child: FilledButton.tonalIcon(
+                    style: FilledButton.styleFrom(
+                      visualDensity: VisualDensity.compact,
+                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
                     ),
+                    icon: const Icon(Icons.compress_rounded, size: 17),
+                    label: const Text('上传全量备份'),
+                    onPressed: (busy || !(d?.quotaEnabled ?? false)) ? null : onUploadBackup,
                   ),
-                ),
-              ],
+                );
+                if (constraints.maxWidth < 520) {
+                  return Row(
+                    children: [
+                      Expanded(child: uploadRuleBtn),
+                      const SizedBox(width: 10),
+                      Expanded(child: uploadBackupBtn),
+                    ],
+                  );
+                }
+                return Wrap(
+                  spacing: 10,
+                  runSpacing: 8,
+                  children: [uploadRuleBtn, uploadBackupBtn],
+                );
+              },
             ),
             if (pullingTitle != null) ...[
               const SizedBox(height: 10),

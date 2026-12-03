@@ -174,13 +174,13 @@ class NavigationActionParser {
         url.startsWith('hiker://history')) {
       return HikerNavigation(kind: HikerNavKind.collection, url: url);
     }
-    if (url.startsWith('hiker://explore')) {
+    if (url.startsWith('hiker://explore') || url.startsWith('hiker://homeSettings')) {
       return HikerNavigation(kind: HikerNavKind.explore, url: url);
     }
     if (url.startsWith('hiker://localMedia')) {
       return HikerNavigation(kind: HikerNavKind.localMedia, url: url);
     }
-    if (url.startsWith('hiker://js')) {
+    if (url.startsWith('hiker://js') || url.startsWith('hiker://tools')) {
       return HikerNavigation(kind: HikerNavKind.jsPlugin, url: url);
     }
     if (url.startsWith('hiker://filter?')) {

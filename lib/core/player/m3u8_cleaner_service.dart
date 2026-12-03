@@ -25,6 +25,7 @@ class _PlaylistBlock {
   int segmentCount = 0;
   double totalDuration = 0;
   final Set<String> encMethods = {};
+  final Set<String> keyDomains = {};
   final Set<String> rootDomains = {};
   _PlaylistBlock({required this.discBefore});
 }
@@ -175,6 +176,11 @@ class M3u8CleanerService {
         final abs = _absolutizeTagUri(line, baseUri);
         final m = RegExp(r'METHOD=([A-Z0-9-]+)', caseSensitive: false).firstMatch(abs);
         if (m != null) blk.encMethods.add(m.group(1)!.toUpperCase());
+        final uriMatch = RegExp(r'URI="([^"]+)"', caseSensitive: false).firstMatch(abs);
+        if (uriMatch != null) {
+          final krd = _rootDomain(Uri.tryParse(uriMatch.group(1)!)?.host.toLowerCase() ?? '');
+          if (krd.isNotEmpty) blk.keyDomains.add(krd);
+        }
         blk.lines.add(abs);
       } else if (line.startsWith('#EXTINF:')) {
         pendingDur = double.tryParse(line.substring(8).split(',').first.trim()) ?? 0;
@@ -194,13 +200,14 @@ class M3u8CleanerService {
     return (headers: headers, blocks: blocks, hasEndlist: hasEndlist);
   }
 
-  ({double maxDur, String mainDomain, bool mainEncrypted, bool hasLongMain, bool highDiscDensity}) _analyzeMainContext(
+  ({double maxDur, String mainDomain, String mainKeyDomain, bool mainEncrypted, bool hasLongMain, bool highDiscDensity}) _analyzeMainContext(
     List<_PlaylistBlock> blocks,
   ) {
     double maxDur = 0;
     var mainEncrypted = false;
     var shortDiscBlocks = 0;
     final domainDur = <String, double>{};
+    final keyDomainDur = <String, double>{};
     for (final b in blocks) {
       if (b.totalDuration > maxDur) maxDur = b.totalDuration;
       if (b.encMethods.contains('AES-128') || b.encMethods.contains('SAMPLE-AES')) mainEncrypted = true;
@@ -208,11 +215,19 @@ class M3u8CleanerService {
       for (final rd in b.rootDomains) {
         domainDur[rd] = (domainDur[rd] ?? 0) + b.totalDuration;
       }
+      for (final krd in b.keyDomains) {
+        keyDomainDur[krd] = (keyDomainDur[krd] ?? 0) + b.totalDuration;
+      }
     }
     var mainDomain = '';
     double best = 0;
     domainDur.forEach((rd, dur) {
       if (dur > best) { best = dur; mainDomain = rd; }
+    });
+    var mainKeyDomain = '';
+    double bestKey = 0;
+    keyDomainDur.forEach((krd, dur) {
+      if (dur > bestKey) { bestKey = dur; mainKeyDomain = krd; }
     });
     final hasLongMain = blocks.any((b) => b.segmentCount >= 8 || b.totalDuration >= 45);
     final highDiscDensity = blocks.length >= 10 &&
@@ -220,6 +235,7 @@ class M3u8CleanerService {
     return (
       maxDur: maxDur,
       mainDomain: mainDomain,
+      mainKeyDomain: mainKeyDomain,
       mainEncrypted: mainEncrypted,
       hasLongMain: hasLongMain,
       highDiscDensity: highDiscDensity,
@@ -228,7 +244,7 @@ class M3u8CleanerService {
 
   bool _isAdBlock(
     _PlaylistBlock blk,
-    ({double maxDur, String mainDomain, bool mainEncrypted, bool hasLongMain, bool highDiscDensity}) ctx,
+    ({double maxDur, String mainDomain, String mainKeyDomain, bool mainEncrypted, bool hasLongMain, bool highDiscDensity}) ctx,
     List<String> durationPrefixes,
   ) {
     if (blk.segmentCount == 0) return false;
@@ -238,6 +254,10 @@ class M3u8CleanerService {
     }
     if (!ctx.hasLongMain || blk.totalDuration >= ctx.maxDur * 0.6 || blk.segmentCount >= 12) return false;
     if (ctx.mainEncrypted && blk.encMethods.contains('NONE') && blk.segmentCount <= 20) return true;
+    final isForeignKey = ctx.mainKeyDomain.isNotEmpty &&
+        blk.keyDomains.isNotEmpty &&
+        !blk.keyDomains.contains(ctx.mainKeyDomain);
+    if (isForeignKey && blk.totalDuration <= 60) return true;
     final isForeign = ctx.mainDomain.isNotEmpty &&
         blk.rootDomains.isNotEmpty &&
         !blk.rootDomains.contains(ctx.mainDomain);

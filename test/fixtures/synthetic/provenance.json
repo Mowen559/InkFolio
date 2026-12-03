@@ -1,0 +1,9 @@
+{
+  "kind": "synthetic offline examples for automated smoke verification; zero bundled third-party provider rules",
+  "network": "All links use example.org or local fixture files only.",
+  "domains": [
+    "rules",
+    "media",
+    "reader"
+  ]
+}

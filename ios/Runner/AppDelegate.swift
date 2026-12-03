@@ -1,5 +1,8 @@
 import Flutter
 import UIKit
+#if canImport(WidgetKit)
+import WidgetKit
+#endif
 
 @main
 @objc class AppDelegate: FlutterAppDelegate {
@@ -11,6 +14,7 @@ import UIKit
     if let controller = window?.rootViewController as? FlutterViewController {
       AgentMethodChannelBridge.shared.register(with: controller.binaryMessenger)
       registerIosPythonEnvChannel(with: controller)
+      registerWidgetSnapshotChannel(with: controller)
     }
     if let launchUrl = launchOptions?[.url] as? URL {
       _ = AgentMethodChannelBridge.shared.handleIncomingUrl(launchUrl)
@@ -66,6 +70,30 @@ import UIKit
       setenv("PYTHONHOME", bundlePath, 1)
       setenv("PYTHONPATH", pathEntries.joined(separator: ":"), 1)
       result(bundlePath)
+    }
+  }
+
+  private func registerWidgetSnapshotChannel(with controller: FlutterViewController) {
+    let channel = FlutterMethodChannel(
+      name: "com.deepcloud.mobile/widget_snapshot",
+      binaryMessenger: controller.binaryMessenger
+    )
+    channel.setMethodCallHandler { call, result in
+      guard call.method == "syncSnapshot",
+            let args = call.arguments as? [String: Any],
+            let payload = args["payload"] as? String else {
+        result(FlutterMethodNotImplemented)
+        return
+      }
+      if let defaults = UserDefaults(suiteName: "group.com.deepcloud.mobile") {
+        defaults.set(payload, forKey: "deepcloud_widget_snapshot_v1")
+      }
+      #if canImport(WidgetKit)
+      if #available(iOS 14.0, *) {
+        WidgetCenter.shared.reloadAllTimelines()
+      }
+      #endif
+      result(true)
     }
   }
 

@@ -7,6 +7,7 @@ import 'search_discovery_loader.dart';
 class SearchHistoryView extends StatefulWidget {
   final List<String> historyKeywords;
   final SearchDiscoveryBundle discovery;
+  final bool isLoadingDiscovery;
   final ValueChanged<String> onSelectKeyword;
   final VoidCallback onClearHistory;
   final ValueChanged<String> onDeleteHistoryKeyword;
@@ -15,6 +16,7 @@ class SearchHistoryView extends StatefulWidget {
     super.key,
     required this.historyKeywords,
     this.discovery = SearchDiscoveryBundle.empty,
+    this.isLoadingDiscovery = false,
     required this.onSelectKeyword,
     required this.onClearHistory,
     required this.onDeleteHistoryKeyword,
@@ -76,6 +78,8 @@ class _SearchHistoryViewState extends State<SearchHistoryView> {
               ],
               if (currentCat != null)
                 _buildPluginRankSection(theme, isDark, isTv, cats, currentCat)
+              else if (widget.isLoadingDiscovery)
+                _buildDiscoveryLoadingState(theme, isDark)
               else
                 _buildNeutralDiscoveryGuide(theme, isDark),
               const SizedBox(height: 24),
@@ -414,6 +418,30 @@ class _SearchHistoryViewState extends State<SearchHistoryView> {
             ],
           ],
         ),
+      ),
+    );
+  }
+
+  Widget _buildDiscoveryLoadingState(ThemeData theme, bool isDark) {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
+      decoration: BoxDecoration(
+        color: isDark ? theme.colorScheme.surfaceContainerHighest.withOpacity(0.22) : theme.cardColor,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: isDark ? Colors.white.withOpacity(0.08) : Colors.black.withOpacity(0.06)),
+      ),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          SizedBox(
+            width: 18,
+            height: 18,
+            child: CircularProgressIndicator(strokeWidth: 2.2, color: theme.colorScheme.primary),
+          ),
+          const SizedBox(width: 12),
+          Text('正在加载发现榜单与热词...', style: TextStyle(fontSize: 13, color: theme.hintColor)),
+        ],
       ),
     );
   }

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../../../core/device/device_profile.dart';
 import '../../../domain/models/rule.dart';
+import '../../../core/rules/secret_space_service.dart';
 import '../../components/hiker_rule_avatar.dart';
 import '../../components/tv_focusable_card.dart';
 export 'rule_batch_views.dart' show RuleEmptyStateView, RuleGroupFilterBar;
@@ -106,6 +107,16 @@ class RuleManagerCard extends StatelessWidget {
                 onTap: () {
                   Navigator.of(ctx).pop();
                   onChangeGroup();
+                },
+              ),
+              ListTile(
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                leading: const Icon(Icons.lock_outline_rounded, size: 20),
+                title: Text(SecretSpaceService.instance.isRuleSecret(rule) ? '移出秘密空间' : '移入秘密空间'),
+                onTap: () async {
+                  Navigator.of(ctx).pop();
+                  final next = !SecretSpaceService.instance.isRuleSecret(rule);
+                  await SecretSpaceService.instance.markRuleSecret(rule.title, next);
                 },
               ),
               ListTile(

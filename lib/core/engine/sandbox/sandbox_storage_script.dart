@@ -15,21 +15,47 @@ class SandboxStorageScript {
       global.log = log;
       global.__nativeLog = log;
 
+      function _toStorageJsonStr(obj) {
+        if (obj === null || obj === undefined) return '';
+        if (typeof obj === 'string') return obj;
+        try { return JSON.stringify(obj); } catch (_) { return String(obj); }
+      }
+
       function normalizeStorage0Value(value, fallback) {
         if (value === null || value === undefined) return fallback;
-        if (typeof value === 'object') return value;
-        if (typeof value !== 'string') return value;
-        var trimmed = value.trim();
-        if ((trimmed.startsWith('[') && trimmed.endsWith(']')) ||
-            (trimmed.startsWith('{') && trimmed.endsWith('}'))) {
-          try {
-            var parsed = JSON.parse(value);
-            return (parsed && typeof parsed === 'object') ? parsed : value;
-          } catch (_) {
-            return value;
+        if (typeof value === 'string') return value;
+        try { return JSON.stringify(value); } catch (_) { return String(value); }
+      }
+
+      function _parseStorage0Json(raw, fallback, found) {
+        if (!found) {
+          if (fallback === undefined) return '';
+          if (typeof fallback === 'string') {
+            var ft = fallback.trim();
+            if ((ft.charAt(0) === '{' && ft.charAt(ft.length - 1) === '}') ||
+                (ft.charAt(0) === '[' && ft.charAt(ft.length - 1) === ']')) {
+              try { return JSON.parse(ft); } catch (_) {}
+            }
+            return fallback;
           }
+          if (fallback !== null && typeof fallback === 'object') {
+            try { return JSON.parse(JSON.stringify(fallback)); } catch (_) { return fallback; }
+          }
+          return fallback;
         }
-        return value;
+        if (raw === null || raw === undefined) {
+          return fallback !== undefined ? _parseStorage0Json(null, fallback, false) : '';
+        }
+        if (typeof raw !== 'string') return raw;
+        var s = raw.trim();
+        if (s === '[object Object]') {
+          return fallback !== undefined ? _parseStorage0Json(null, fallback, false) : '';
+        }
+        if ((s.charAt(0) === '{' && s.charAt(s.length - 1) === '}') ||
+            (s.charAt(0) === '[' && s.charAt(s.length - 1) === ']')) {
+          try { return JSON.parse(s); } catch (_) {}
+        }
+        return raw;
       }
 
       function _scopedVarKey(key) {
@@ -39,30 +65,27 @@ class SandboxStorageScript {
         return prefix + k;
       }
 
-      function getMyVar(key, defaultVal) {
+      function _readVarRecord(key, altKeys) {
         var fullKey = _scopedVarKey(key);
-        var rawVal;
-        var found = false;
         if (global.__varCache) {
           if (global.__varCache.hasOwnProperty(fullKey)) {
-            rawVal = global.__varCache[fullKey];
-            found = true;
-          } else if (global.__varCache.hasOwnProperty(key)) {
-            rawVal = global.__varCache[key];
-            found = true;
+            return { found: true, value: global.__varCache[fullKey] };
+          }
+          if (global.__varCache.hasOwnProperty(key)) {
+            return { found: true, value: global.__varCache[key] };
           }
         }
-        if (!found && typeof key === 'string' &&
+        if (typeof key === 'string' &&
             (key.indexOf('hiker://files/') === 0 || key.indexOf('file://') === 0) &&
             typeof global.readFile === 'function') {
           try {
             var diskContent = sendMessage('__native_readFile', key.trim());
             if (typeof diskContent === 'string' && diskContent.length > 0 && diskContent.trim() !== '[object Object]') {
-              return normalizeStorage0Value(diskContent, defaultVal);
+              return { found: true, value: diskContent };
             }
           } catch (_) {}
         }
-        if (!found && fullKey) {
+        if (fullKey) {
           try {
             var nativeRaw = sendMessage('__native_getMyVar', JSON.stringify({ key: fullKey, rawKey: String(key || '') }));
             if (typeof nativeRaw === 'string' && nativeRaw.length > 0) {
@@ -70,20 +93,47 @@ class SandboxStorageScript {
               if (nativeParsed && nativeParsed.found) {
                 global.__varCache = global.__varCache || {};
                 global.__varCache[fullKey] = nativeParsed.value;
-                return normalizeStorage0Value(nativeParsed.value, defaultVal);
+                return { found: true, value: nativeParsed.value };
               }
             }
           } catch (_) {}
         }
-        return normalizeStorage0Value(found ? rawVal : (defaultVal !== undefined ? defaultVal : ''), defaultVal);
+        if (altKeys && altKeys.length) {
+          for (var i = 0; i < altKeys.length; i++) {
+            var ak = altKeys[i];
+            if (!ak) continue;
+            if (global.__varCache && global.__varCache.hasOwnProperty(ak)) {
+              return { found: true, value: global.__varCache[ak] };
+            }
+            try {
+              var altRaw = sendMessage('__native_getMyVar', JSON.stringify({ key: ak, rawKey: ak }));
+              if (typeof altRaw === 'string' && altRaw.length > 0) {
+                var altParsed = JSON.parse(altRaw);
+                if (altParsed && altParsed.found) {
+                  global.__varCache = global.__varCache || {};
+                  global.__varCache[ak] = altParsed.value;
+                  return { found: true, value: altParsed.value };
+                }
+              }
+            } catch (_) {}
+          }
+        }
+        return { found: false, value: undefined };
+      }
+
+      function getMyVar(key, defaultVal) {
+        var rec = _readVarRecord(key);
+        if (rec.found) {
+          return normalizeStorage0Value(rec.value, defaultVal);
+        }
+        return normalizeStorage0Value(defaultVal !== undefined ? defaultVal : '', defaultVal);
       }
 
       function putMyVar(key, val) {
         var fullKey = _scopedVarKey(key);
-        var valToStore = (val !== undefined && val !== null) ? val : '';
-        var valStr = (typeof valToStore === 'object') ? JSON.stringify(valToStore) : String(valToStore);
+        var valStr = _toStorageJsonStr(val);
         global.__varCache = global.__varCache || {};
-        global.__varCache[fullKey] = valToStore;
+        global.__varCache[fullKey] = valStr;
 
         if (valStr.length <= 16384) {
           sendMessage('__native_putMyVar', JSON.stringify({ key: fullKey, value: valStr }));
@@ -118,18 +168,50 @@ class SandboxStorageScript {
         if (!global.__varCache) return false;
         return global.__varCache.hasOwnProperty(fullKey) || global.__varCache.hasOwnProperty(key);
       }
+      function _ruleTitlePrefix() {
+        return (typeof MY_RULE === 'object' && MY_RULE && MY_RULE.title) ? String(MY_RULE.title) : '';
+      }
+      function _readStorage0Value(scope, key, def) {
+        var k = String(key || '');
+        var title = _ruleTitlePrefix();
+        var altKeys = [];
+        if (scope === 'my' && title) altKeys.push('storage0:my:' + title + ':' + k);
+        if (scope === 'item') altKeys.push('storage0:item:' + k);
+        var rec = _readVarRecord(key, altKeys);
+        if (key === '选择主页源插件') {
+          var rawStr = rec.found ? normalizeStorage0Value(rec.value, '') : '';
+          if (rawStr && String(rawStr).trim().length > 0) return rawStr;
+          return (def !== undefined && def !== '') ? def : '原生组件';
+        }
+        return _parseStorage0Json(rec.value, def, rec.found);
+      }
 
       var storage0 = {
-        getMyVar: function(key, def) { return getMyVar(key, def); },
-        putMyVar: function(key, val) { return putMyVar(key, val); },
+        getMyVar: function(key, def) { return _readStorage0Value('my', key, def); },
+        putMyVar: function(key, val) { return putMyVar(key, _toStorageJsonStr(val)); },
         clearMyVar: function(key) { return clearMyVar(key); },
-        getItem: function(key, def) { return getItem(key, def); },
-        setItem: function(key, val) { return setItem(key, val); },
+        getItem: function(key, def) { return _readStorage0Value('item', key, def); },
+        setItem: function(key, val) { return setItem(key, _toStorageJsonStr(val)); },
+        putItem: function(key, val) { return setItem(key, _toStorageJsonStr(val)); },
         clearItem: function(key) { return clearItem(key); },
         deleteItem: function(key) { return clearItem(key); },
         hasItem: function(key) { return _hasStorageItem(key); },
-        get: function(key, def) { return getItem(key, def); },
-        put: function(key, val) { return setItem(key, val); }
+        getPublicItem: function(key, def) {
+          var defStr = def !== undefined ? _toStorageJsonStr(def) : '';
+          var raw = (typeof global.getPublicItem === 'function') ? global.getPublicItem(key, defStr) : defStr;
+          return _parseStorage0Json(raw, def, true);
+        },
+        setPublicItem: function(key, val) {
+          if (typeof global.setPublicItem === 'function') global.setPublicItem(key, _toStorageJsonStr(val));
+        },
+        getVar: function(key, def) { return _readStorage0Value('var', key, def); },
+        putVar: function(key, val) { return putMyVar(key, _toStorageJsonStr(val)); },
+        clearVar: function(key) { return clearMyVar(key); },
+        getVar2: function(key, def) { return _readStorage0Value('var2', key, def); },
+        putVar2: function(key, val) { return putMyVar(key, _toStorageJsonStr(val)); },
+        clearVar2: function(key) { return clearMyVar(key); },
+        get: function(key, def) { return _readStorage0Value('item', key, def); },
+        put: function(key, val) { return setItem(key, _toStorageJsonStr(val)); }
       };
 
       global.getMyVar = getMyVar;

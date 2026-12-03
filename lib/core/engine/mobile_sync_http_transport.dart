@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import '../network/domain_mirror_registry.dart';
 import '../network/hiker_virtual_protocol_resolver.dart';
+import '../network/http_body_coercer.dart';
 import '../network/http_client.dart';
 import '../network/hybrid_cookie_bridge.dart';
 import '../network/resilient_dns_resolver.dart';
@@ -233,7 +234,8 @@ class MobileSyncHttpTransport {
             .firstOrNull ??
         '';
 
-    if (body is List<int>) return body;
+    final coerced = HttpBodyCoercer.coerce(body);
+    if (coerced != null) return coerced;
     if (body is Map) {
       if (ctVal.contains('application/json')) return utf8.encode(jsonEncode(body));
       if (!hasCt) headers['Content-Type'] = 'application/x-www-form-urlencoded; charset=utf-8';

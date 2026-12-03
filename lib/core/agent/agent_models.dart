@@ -347,15 +347,15 @@ class AgentToolCatalog {
     ),
     AgentToolDescriptor(
       name: 'get_rule_dev_guide',
-      description: '查询客户端支持的 col_type、Hiker API 与墨海原生 DeepPage DSL v1 组件/算子中立开发手册',
+      description: '查询客户端支持的 col_type、Hiker API、DeepPage DSL v1 组件/算子及完整可运行中立示例手册',
       category: AgentToolCategory.query,
       inputSchema: {
         'type': 'object',
         'properties': {
           'topic': {
             'type': 'string',
-            'enum': ['all', 'fields', 'col_type', 'api', 'deep_app'],
-            'description': '开发指南主题过滤，默认 all',
+            'enum': ['all', 'fields', 'col_type', 'api', 'deep_app', 'examples'],
+            'description': '开发指南主题过滤，默认 all；传 examples 可快速获取双引擎完整示例与调试工作流',
           },
         },
       },
@@ -397,6 +397,48 @@ class AgentToolCatalog {
           'rule': {'type': 'object', 'description': '待预览的 DeepPage DSL v1 JSON（可选，缺省按 title/id 加载）'},
           'title': {'type': 'string', 'description': '可选：已安装的 DeepApp 标题'},
           'id': {'type': 'string', 'description': '可选：已安装的 DeepApp ID'},
+        },
+      },
+    ),
+    AgentToolDescriptor(
+      name: 'inspect_target_page',
+      description: '抓取目标 URL 网页并返回清洗后的精简 DOM 结构、列表候选与人机验证介入提示（零内置站点）',
+      category: AgentToolCategory.query,
+      inputSchema: {
+        'type': 'object',
+        'required': ['url'],
+        'properties': {
+          'url': {'type': 'string', 'description': '目标 http 或 https 页面地址'},
+          'mode': {
+            'type': 'string',
+            'enum': ['http', 'webview'],
+            'description': '抓取模式，默认 http；动态页或过盾页可传 webview',
+          },
+          'selector': {'type': 'string', 'description': '可选：CSS 选择器，优先提取局部子树'},
+          'headers': {'type': 'object', 'description': '可选：附加 HTTP 请求头'},
+          'maxLength': {'type': 'integer', 'description': '可选：返回 DOM 文本最大字符数，默认 12000'},
+        },
+      },
+    ),
+    AgentToolDescriptor(
+      name: 'preview_rule_draft',
+      description: '校验海阔规则草稿并推送至客户端内存预览总线，触发小窗原地热更新（不写库）',
+      category: AgentToolCategory.action,
+      inputSchema: {
+        'type': 'object',
+        'properties': {
+          'rule': {'type': 'object', 'description': '待预览的海阔规则 JSON 草稿'},
+          'title': {'type': 'string', 'description': '未传 rule 时按规则标题加载'},
+          'id': {'type': 'string', 'description': '未传 rule 时按规则 ID 加载'},
+          'entry': {
+            'type': 'string',
+            'enum': ['home', 'search', 'detail', 'page'],
+            'description': '预览入口类型，默认 home',
+          },
+          'pagePath': {'type': 'string', 'description': 'entry=page 时的子页面 path'},
+          'targetUrl': {'type': 'string', 'description': '可选：覆盖测试 URL'},
+          'keyword': {'type': 'string', 'description': 'entry=search 时的测试关键词'},
+          'page': {'type': 'integer', 'description': '分页页码，默认 1'},
         },
       },
     ),

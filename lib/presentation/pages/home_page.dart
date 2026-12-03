@@ -21,6 +21,7 @@ import '../../core/market/rule_clipboard_detector.dart';
 import '../../core/market/rule_import_service.dart';
 import '../../core/player/multi_line_tab_extractor.dart';
 import '../../core/player/player_launch_guard.dart';
+import '../../core/router/action/page_title_resolver.dart';
 import '../../core/router/hiker_action.dart';
 import '../../core/router/hiker_media_router.dart';
 import '../../core/sync/cloud_handoff_service.dart';
@@ -367,10 +368,9 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
     };
 
     final String? currentTitle = switch (_currentNavIndex) {
-      0 when canPopStack && _pageStack.isNotEmpty =>
-          _pageStack.last.pageTitle.isNotEmpty
-              ? _pageStack.last.pageTitle
-              : (_pageStack.last.parentItem?.title ?? _currentRule?.title),
+      0 when canPopStack && _pageStack.isNotEmpty => PageTitleResolver.formatDesktopBreadcrumb(
+          pageTitle: _pageStack.last.pageTitle.isNotEmpty ? _pageStack.last.pageTitle : _pageStack.last.parentItem?.title,
+          ruleTitle: _currentRule?.title, defaultLabel: '子页面'),
       1 => '全网搜索',
       2 => '最近与收藏',
       3 => '多端协同与设置',

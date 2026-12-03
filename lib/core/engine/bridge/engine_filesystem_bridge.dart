@@ -1,4 +1,6 @@
+import 'dart:convert';
 import 'dart:io';
+import 'package:archive/archive_io.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_js/flutter_js.dart';
 import '../../player/hiker_web_proxy_service.dart';
@@ -125,7 +127,11 @@ class EngineFileSystemBridge {
         final target = resolveHikerFile(raw, ruleFilesDirectory: ruleFilesDirectory);
         if (target == null) return false;
         target.parent.createSync(recursive: true);
-        target.writeAsStringSync(map['content']?.toString() ?? '');
+        final append = map['append'] == true || map['append'] == 'true';
+        target.writeAsStringSync(
+          map['content']?.toString() ?? '',
+          mode: append ? FileMode.append : FileMode.write,
+        );
         invalidateDirCache(target.parent.path, ruleFilesDirectory);
         return true;
       } catch (_) {
@@ -139,6 +145,46 @@ class EngineFileSystemBridge {
       if (target == null) return '';
       try {
         return _readTextCached(target);
+      } catch (_) {
+        return '';
+      }
+    });
+
+    jsRuntime.onMessage('__native_readFileBytes', (dynamic args) {
+      if (isDisposed()) return '';
+      final target = resolveReadableHikerFile(args?.toString() ?? '', ruleFilesDirectory: ruleFilesDirectory);
+      if (target == null) return '';
+      try {
+        return base64Encode(target.readAsBytesSync());
+      } catch (_) {
+        return '';
+      }
+    });
+
+    jsRuntime.onMessage('__native_zipList', (dynamic args) {
+      if (isDisposed()) return '[]';
+      final target = resolveReadableHikerFile(args?.toString() ?? '', ruleFilesDirectory: ruleFilesDirectory);
+      if (target == null) return '[]';
+      try {
+        final archive = ZipDecoder().decodeBytes(target.readAsBytesSync());
+        return jsonEncode(archive.files.map((f) => {'name': f.name, 'size': f.size, 'isDir': !f.isFile}).toList());
+      } catch (_) {
+        return '[]';
+      }
+    });
+
+    jsRuntime.onMessage('__native_zipReadEntry', (dynamic args) {
+      if (isDisposed()) return '';
+      try {
+        final map = JsCodeSanitizer.safeMap(args);
+        if (map == null) return '';
+        final target = resolveReadableHikerFile(map['path']?.toString() ?? '', ruleFilesDirectory: ruleFilesDirectory);
+        final entryName = map['entry']?.toString() ?? '';
+        if (target == null || entryName.isEmpty) return '';
+        final archive = ZipDecoder().decodeBytes(target.readAsBytesSync());
+        final file = archive.findFile(entryName);
+        if (file == null) return '';
+        return base64Encode(file.content as List<int>);
       } catch (_) {
         return '';
       }
@@ -206,6 +252,34 @@ class EngineFileSystemBridge {
         target.parent.createSync(recursive: true);
         target.writeAsBytesSync(bytes);
         invalidateDirCache(target.parent.path, ruleFilesDirectory);
+        return true;
+      } catch (_) {
+        return false;
+      }
+    });
+
+    jsRuntime.onMessage('__native_unzip', (dynamic args) {
+      if (isDisposed()) return false;
+      try {
+        final map = JsCodeSanitizer.safeMap(args);
+        final zipFile = resolveHikerFile(map?['zipPath']?.toString() ?? '', ruleFilesDirectory: ruleFilesDirectory);
+        final targetDir = resolveHikerFile(map?['targetDir']?.toString() ?? '', ruleFilesDirectory: ruleFilesDirectory);
+        if (zipFile == null || targetDir == null || !zipFile.existsSync()) return false;
+        final archive = ZipDecoder().decodeBytes(zipFile.readAsBytesSync());
+        final basePath = targetDir.absolute.path;
+        for (final entry in archive) {
+          final cleanName = entry.name.replaceAll('\\', '/');
+          if (cleanName.contains('..') || cleanName.startsWith('/')) continue;
+          final outPath = '$basePath${Platform.pathSeparator}${cleanName.replaceAll('/', Platform.pathSeparator)}';
+          if (entry.isFile) {
+            final outFile = File(outPath);
+            outFile.parent.createSync(recursive: true);
+            outFile.writeAsBytesSync(entry.content as List<int>);
+          } else {
+            Directory(outPath).createSync(recursive: true);
+          }
+        }
+        invalidateDirCache(targetDir.path, ruleFilesDirectory);
         return true;
       } catch (_) {
         return false;

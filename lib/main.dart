@@ -27,7 +27,9 @@ import 'core/engine/python/python_runtime_loader.dart';
 import 'core/player/audio_service.dart';
 import 'core/player/dlna_dmr_service.dart';
 import 'core/player/floating_overlay_focus_bridge.dart';
+import 'core/player/image_enhancement_service.dart';
 import 'core/player/local_media_proxy_router.dart';
+import 'core/player/local_media_proxy_service.dart';
 import 'core/player/video_pip_manager.dart';
 import 'presentation/theme/app_theme.dart';
 import 'presentation/theme/system_ui_style_helper.dart';
@@ -37,6 +39,7 @@ import 'presentation/pages/player_page.dart';
 import 'presentation/pages/search_page.dart';
 import 'presentation/dsl/dsl_preview_page.dart';
 import 'presentation/pages/rules/editor/deep_app_studio_guide_dialog.dart';
+import 'presentation/pages/rules/hiker_draft_preview_page.dart';
 import 'presentation/pages/rules/hiker_rule_editor_page.dart';
 import 'presentation/pages/rules_manager_page.dart';
 import 'presentation/pages/sync_page.dart';
@@ -114,6 +117,8 @@ void main() async {
   try {
     await AppDatabase.instance.database;
     await AppSettings.instance.init();
+    await ImageEnhancementService.loadConfig();
+    LocalMediaProxyService.instance.start();
     await CloudAuthService.instance.hydrateLocalSession();
     await RulePageCacheLifecycle.purgeOnAppStart();
   } catch (e) {
@@ -131,6 +136,14 @@ void main() async {
   AudioService.instance.addListener(AgentMediaBridge.syncAudioNowPlaying);
   AgentContextRegistry.instance.isMediaPlayingProvider = () => AudioService.instance.isPlaying;
   runApp(const DeepCloudMobileApp());
+  if (AppDatabase.lastInitError != null) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final ctx = rootNavigatorKey.currentContext;
+      if (ctx != null && ctx.mounted) {
+        ScaffoldMessenger.maybeOf(ctx)?.showSnackBar(SnackBar(content: Text('本地数据库初始化异常，请尝试重启应用: ${AppDatabase.lastInitError}'), duration: const Duration(seconds: 6)));
+      }
+    });
+  }
 
   // 后台并发预热核心服务，绝不阻塞 UI 渲染视窗
   _initServicesAsync();
@@ -383,6 +396,10 @@ class DeepCloudMobileApp extends StatelessWidget {
 
         if (settings.name == '/dsl_preview') {
           return MaterialPageRoute(builder: (_) => const DslSandboxPreviewPage());
+        }
+
+        if (settings.name == '/hiker_draft_preview') {
+          return MaterialPageRoute(builder: (_) => const HikerDraftPreviewPage());
         }
 
         if (settings.name == '/sync') {

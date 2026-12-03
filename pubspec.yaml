@@ -83,7 +83,11 @@ flutter:
   assets:
     - assets/images/
     - assets/shims/
+    - assets/shims/skulpt/
     - assets/python/
+    - assets/shaders/
+  shaders:
+    - assets/shaders/image_cas.frag
 
 msix_config:
   display_name: DeepCloud

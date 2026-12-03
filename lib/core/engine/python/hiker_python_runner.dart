@@ -8,6 +8,7 @@ import 'mobile_persistent_python.dart';
 import 'python_daemon_client.dart';
 import 'python_executable_resolver.dart';
 import 'python_runtime_loader.dart';
+import 'skulpt_python_fallback_runner.dart';
 import 'tvbox_spider_adapter.dart';
 
 /// 跨平台 Python 爬虫调度器与执行引擎
@@ -293,19 +294,15 @@ class HikerPythonRunner {
     Map<String, dynamic> payload, {
     String? ruleFilesDirectory,
   }) async {
-    final runtimePath = await PythonRuntimeLoader.getRuntimePath();
-    final entryPy = File(p.join(runtimePath, 'pyspider_entry.py'));
-    if (!await entryPy.exists()) {
-      return TvBoxSpiderAdapter.createErrorFallback(
-        method: payload['method']?.toString() ?? '',
-        errorMessage: 'Python 运行时环境未就绪',
-      );
-    }
-
     final runPayload = _preparePayload(
       payload,
       ruleFilesDirectory: ruleFilesDirectory,
     );
+    final runtimePath = await PythonRuntimeLoader.getRuntimePath();
+    final entryPy = File(p.join(runtimePath, 'pyspider_entry.py'));
+    if (!await entryPy.exists()) {
+      return await SkulptPythonFallbackRunner.invoke(runPayload);
+    }
     final jsonArg = jsonEncode(runPayload);
     final action = runPayload['action']?.toString() ?? 'invoke';
     final method = runPayload['method']?.toString() ?? 'homeContent';
@@ -328,8 +325,16 @@ class HikerPythonRunner {
       );
     }
 
-    // 移动端 (Android/iOS) 走嵌入式 SeriousPython 运行时
-    return await _runViaSeriousPython(entryPy.path, jsonArg, runtimePath, action: action, method: method);
+    // 移动端 (Android/iOS) 走嵌入式 SeriousPython 运行时；iOS 受限环境失败时自动降级 Skulpt
+    try {
+      return await _runViaSeriousPython(entryPy.path, jsonArg, runtimePath, action: action, method: method);
+    } catch (e) {
+      if (Platform.isIOS) {
+        debugPrint('[HikerPythonRunner] iOS 原生 Python 受阻，降级至 Skulpt: $e');
+        return await SkulptPythonFallbackRunner.invoke(runPayload);
+      }
+      rethrow;
+    }
   }
 
   /// 桌面端子进程安全执行 (彻底实现进程级内存隔离与 Visual C++ 断言崩溃屏障)

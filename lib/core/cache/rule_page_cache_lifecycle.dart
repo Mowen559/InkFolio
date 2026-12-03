@@ -102,16 +102,26 @@ class RulePageCacheLifecycle {
         timeout: const Duration(milliseconds: 1200),
       );
 
-  /// 挂载全局应用生命周期监听：正常关闭窗口（桌面端）或进程分离（移动端/桌面端）时自动清空页面缓存
+  /// 挂载全局应用生命周期监听：切后台/隐藏/退出时主动合并 WAL，关闭或分离时清空页面缓存
   static void attachExitCleanup() {
     if (_listener != null) return;
     _listener = AppLifecycleListener(
+      onPause: () {
+        unawaited(AppDatabase.instance.checkpointWal(truncate: true));
+      },
+      onHide: () {
+        unawaited(AppDatabase.instance.checkpointWal(truncate: true));
+      },
       onExitRequested: () async {
-        await purgeRulePageCaches();
+        await Future.wait([
+          purgeRulePageCaches(),
+          AppDatabase.instance.checkpointWal(truncate: true),
+        ]);
         return AppExitResponse.exit;
       },
       onDetach: () {
         unawaited(purgeRulePageCaches());
+        unawaited(AppDatabase.instance.checkpointWal(truncate: true));
       },
     );
   }

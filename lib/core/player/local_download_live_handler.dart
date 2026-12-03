@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
+import '../database/app_database.dart';
 import '../download/download_live_stream_state.dart';
 import '../download/download_service.dart';
 
@@ -38,6 +39,11 @@ class LocalDownloadLiveHandler {
     final direct = DownloadService.instance.getLiveDirectSession(taskId);
     if (direct != null && action == 'media') {
       await _handleDirectLive(request, direct);
+      return true;
+    }
+
+    if (action == 'offline' && segments.length >= 4) {
+      await _handleOfflineHlsFile(request, taskId, segments[3]);
       return true;
     }
 
@@ -278,5 +284,33 @@ class LocalDownloadLiveHandler {
     } finally {
       client.close(force: true);
     }
+  }
+
+  static Future<void> _handleOfflineHlsFile(HttpRequest request, String taskId, String fileName) async {
+    if (fileName.isEmpty || fileName.contains('..') || fileName.contains('/') || fileName.contains('\\')) {
+      request.response.statusCode = HttpStatus.badRequest;
+      await request.response.close();
+      return;
+    }
+    final task = await AppDatabase.instance.getDownloadById(taskId);
+    final localPath = task?['local_path']?.toString() ?? '';
+    if (localPath.isEmpty) {
+      request.response.statusCode = HttpStatus.notFound;
+      await request.response.close();
+      return;
+    }
+    final taskDir = File(localPath).parent;
+    final targetFile = File('${taskDir.path}${Platform.pathSeparator}$fileName');
+    if (!await targetFile.exists()) {
+      request.response.statusCode = HttpStatus.notFound;
+      await request.response.close();
+      return;
+    }
+    request.response.headers.set('Access-Control-Allow-Origin', '*');
+    final lower = fileName.toLowerCase();
+    final mime = lower.endsWith('.m3u8')
+        ? 'application/vnd.apple.mpegurl; charset=utf-8'
+        : (lower.endsWith('.mp4') ? 'video/mp4' : (lower.endsWith('.key') ? 'application/octet-stream' : 'video/mp2t'));
+    await _sendFileBytes(request, targetFile, mime, isHead: request.method == 'HEAD');
   }
 }

@@ -220,6 +220,8 @@ class AgentRuleQueryHandlers {
     final payload = HikerRuleDevGuide.toGuidePayload(topic: topic);
     if (topic.isEmpty || topic == 'all') {
       payload['deepApp'] = DeepAppDevGuide.toGuideMap();
+    } else if (topic == 'examples') {
+      payload['deepAppExamples'] = DeepAppDevGuide.toGuideMap()['examples'];
     }
     return AgentResult.ok(data: payload);
   }

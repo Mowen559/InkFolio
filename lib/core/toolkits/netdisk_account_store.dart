@@ -114,6 +114,49 @@ class NetdiskAccountStore {
   };
 
   static final Map<String, NetdiskAccountRecord> _memoryCache = {};
+  static bool _isSyncingBridge = false;
+
+  static const Map<String, List<String>> _hikerVarKeys = {
+    'quark': ['quark_cookie', 'quarkCookie'],
+    'uc': ['uc_cookie', 'ucCookie'],
+    'baidu': ['baidu_cookie', 'baiduCookie'],
+    'alipan': ['ali_token', 'alipan_token'],
+  };
+
+  static String? matchProviderByHost(String host) {
+    final h = host.trim().toLowerCase();
+    if (h.isEmpty) return null;
+    if (h == 'quark.cn' || h.endsWith('.quark.cn')) return 'quark';
+    if (h == 'uc.cn' || h.endsWith('.uc.cn')) return 'uc';
+    if (h == 'baidu.com' || h.endsWith('.baidu.com') || h.endsWith('.baidupcs.com')) return 'baidu';
+    return null;
+  }
+
+  static bool hasValidAuthCookie(String provider, String rawCookie) {
+    final clean = rawCookie.trim();
+    if (clean.isEmpty) return false;
+    final key = normalizeProvider(provider);
+    if (key == 'alipan') return true;
+    final authKeys = metaOf(key).authCookieKeys.map((e) => e.toLowerCase()).toSet();
+    for (final part in clean.split(';')) {
+      final idx = part.indexOf('=');
+      if (idx <= 0) continue;
+      final name = part.substring(0, idx).trim().toLowerCase();
+      final val = part.substring(idx + 1).trim();
+      if (val.isNotEmpty && authKeys.contains(name)) return true;
+    }
+    return false;
+  }
+
+  static Future<void> _syncHikerVars(String key, String val) async {
+    final varKeys = _hikerVarKeys[key];
+    if (varKeys == null) return;
+    for (final vk in varKeys) {
+      try {
+        await AppDatabase.instance.putVar(vk, val);
+      } catch (_) {}
+    }
+  }
 
   static String normalizeProvider(String raw) {
     final p = raw.trim().toLowerCase();
@@ -178,8 +221,14 @@ class NetdiskAccountStore {
       updatedAtMs: DateTime.now().millisecondsSinceEpoch,
     );
     await _persistAll(all);
-    for (final domain in metaOf(key).cookieDomains) {
-      HybridCookieBridge.instance.saveCookie(domain, cleanCookie);
+    await _syncHikerVars(key, cleanCookie);
+    _isSyncingBridge = true;
+    try {
+      for (final domain in metaOf(key).cookieDomains) {
+        HybridCookieBridge.instance.saveCookie(domain, cleanCookie, skipNetdiskSync: true);
+      }
+    } finally {
+      _isSyncingBridge = false;
     }
     return getStatusesMap();
   }
@@ -189,12 +238,52 @@ class NetdiskAccountStore {
     final all = await loadAll();
     all[key] = NetdiskAccountRecord(provider: key);
     await _persistAll(all);
+    await _syncHikerVars(key, '');
     for (final domain in metaOf(key).cookieDomains) {
+      HybridCookieBridge.instance.removeDomainCookie(domain);
       try {
         await AppDatabase.instance.putVar('$domain@cookie', '');
       } catch (_) {}
     }
     return getStatusesMap();
+  }
+
+  /// 由 HybridCookieBridge 反向同步网盘登录态至本机仓库（仅命中核心鉴权字段时触发）
+  static Future<void> syncFromBridgeCookie(String host, String cookie) async {
+    if (_isSyncingBridge) return;
+    final provider = matchProviderByHost(host);
+    if (provider == null || !hasValidAuthCookie(provider, cookie)) return;
+    final cleanCookie = cookie.trim();
+    final current = await getAccount(provider);
+    if (current.cookie.trim() == cleanCookie) return;
+    final all = await loadAll();
+    all[provider] = NetdiskAccountRecord(
+      provider: provider,
+      cookie: cleanCookie,
+      accountName: current.accountName.isNotEmpty ? current.accountName : '海阔同步',
+      updatedAtMs: DateTime.now().millisecondsSinceEpoch,
+    );
+    await _persistAll(all);
+    await _syncHikerVars(provider, cleanCookie);
+  }
+
+  /// 由海阔规则 setItem 通用网盘键反向同步至本机仓库
+  static Future<void> syncFromHikerVar(String varKey, String value) async {
+    String? provider;
+    for (final entry in _hikerVarKeys.entries) {
+      if (entry.value.contains(varKey)) {
+        provider = entry.key;
+        break;
+      }
+    }
+    if (provider == null || !hasValidAuthCookie(provider, value)) return;
+    final current = await getAccount(provider);
+    if (current.cookie.trim() == value.trim()) return;
+    await saveAccount(
+      provider,
+      value,
+      accountName: current.accountName.isNotEmpty ? current.accountName : '海阔同步',
+    );
   }
 
   static Future<void> _persistAll(Map<String, NetdiskAccountRecord> all) async {

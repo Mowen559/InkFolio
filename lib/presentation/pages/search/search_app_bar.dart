@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../../core/device/device_profile.dart';
+import '../../components/desktop_window_controls.dart';
 import '../../../domain/models/rule_item.dart';
 import '../../components/col_type_sliver_builder.dart';
 import '../../components/tv_focusable_card.dart';
@@ -282,6 +283,8 @@ class SearchTopAppBar extends StatelessWidget implements PreferredSizeWidget {
             ),
           ),
         ),
+        const DesktopWindowControls(),
+        const SizedBox(width: 6),
       ],
     );
   }

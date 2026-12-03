@@ -243,8 +243,24 @@ class PlayerRecoveryCoordinator {
       extracted.headers,
       ruleTitle: ruleTitle,
     );
-    if (!isHttpUrl(cleanUrl) || isLoopbackProxyUrl(cleanUrl)) {
-      return (url: cleanUrl, headers: enrichedHeaders, proxied: isLoopbackProxyUrl(cleanUrl));
+    if (isLoopbackProxyUrl(cleanUrl)) {
+      var targetUrl = cleanUrl;
+      final parsed = Uri.tryParse(cleanUrl);
+      if (parsed != null && parsed.path == '/proxy') {
+        var activePort = LocalMediaProxyService.instance.port;
+        if (activePort <= 0) {
+          try {
+            activePort = await LocalMediaProxyService.instance.start();
+          } catch (_) {}
+        }
+        if (activePort > 0 && parsed.port != activePort) {
+          targetUrl = parsed.replace(port: activePort).toString();
+        }
+      }
+      return (url: targetUrl, headers: enrichedHeaders, proxied: true);
+    }
+    if (!isHttpUrl(cleanUrl)) {
+      return (url: cleanUrl, headers: enrichedHeaders, proxied: false);
     }
 
     final matchedRule = HikerWebProxyService.instance.matchUrl(cleanUrl);

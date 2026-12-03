@@ -3,6 +3,7 @@ import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import '../database/app_database.dart';
+import '../toolkits/netdisk_account_store.dart';
 import 'http_client.dart';
 
 /// 全局原生与网络双向穿透 Cookie 共享池 (HybridCookieBridge)
@@ -138,8 +139,26 @@ class HybridCookieBridge {
     return getMergedCookieForHost(host, ruleTitle: ruleTitle);
   }
 
+  /// 移除指定域名的内存 Cookie 缓存与主机 CookieJar 文件
+  void removeDomainCookie(String host) {
+    final h = host.toLowerCase().trim();
+    if (h.isEmpty) return;
+    _domainCookies.remove(h);
+    try {
+      final tempDir = persistentCookieDirectory ?? Directory.systemTemp.path;
+      final safeHost = h.replaceAll(RegExp(r'[\\/:*?"<>|]'), '_');
+      final hostFile = File(p.join(tempDir, 'deepcloud_cookie_h_$safeHost.txt'));
+      if (hostFile.existsSync()) hostFile.deleteSync();
+    } catch (_) {}
+  }
+
   /// 将新捕获的 Cookie 存储并全量分发到内存、文件与 SQLite
-  void saveCookie(String hostOrUrl, String newCookie, {String? ruleTitle}) {
+  void saveCookie(
+    String hostOrUrl,
+    String newCookie, {
+    String? ruleTitle,
+    bool skipNetdiskSync = false,
+  }) {
     if (hostOrUrl.isEmpty || newCookie.trim().isEmpty) return;
     String host = hostOrUrl.trim();
     if (host.startsWith('http://') || host.startsWith('https://')) {
@@ -189,6 +208,11 @@ class HybridCookieBridge {
     _syncToPlatformCookieManager(h, combined);
     if (explicitDomain != null) {
       _syncToPlatformCookieManager(explicitDomain, _domainCookies[explicitDomain]!);
+    }
+
+    // 反向同步至 DSL 网盘账号仓库（仅当命中核心鉴权字段时落盘）
+    if (!skipNetdiskSync) {
+      NetdiskAccountStore.syncFromBridgeCookie(h, combined).catchError((_) {});
     }
   }
 

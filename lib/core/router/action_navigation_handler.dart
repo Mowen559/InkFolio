@@ -13,6 +13,7 @@ import '../../presentation/pages/novel_reader_page.dart';
 import '../../presentation/pages/search_page.dart';
 import '../../presentation/pages/subpage_page.dart';
 import '../../presentation/pages/txt_reader_page.dart';
+import 'action/page_title_resolver.dart';
 import 'hiker_action_parser.dart';
 import 'hiker_media_router.dart';
 
@@ -224,7 +225,14 @@ class ActionNavigationHandler {
             builder: (_) => SubpagePage(
               rule: rule,
               subpagePath: path,
-              initialTitle: item.title.isNotEmpty ? item.title : null,
+              initialTitle: PageTitleResolver.resolve(
+                item: item,
+                targetUrl: nav.url,
+                rule: rule,
+                subpagePath: path,
+                fallback: path,
+                defaultLabel: '子页面',
+              ),
               targetUrl: nav.url,
               parentItem: item,
               parentHtml: currentHtml,

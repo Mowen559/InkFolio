@@ -41,9 +41,12 @@ class HikerNetworkHelpersShim {
           }
         }
 
+        var _encodeBuildUrlVal = function(v) {
+          return encodeURIComponent(String(v)).replace(/%25([0-9a-f]{2})/gi, '%$1');
+        };
         var pairs = [];
         for (var pKey in params) {
-          pairs.push(encodeURIComponent(pKey) + '=' + encodeURIComponent(params[pKey]));
+          pairs.push(_encodeBuildUrlVal(pKey) + '=' + _encodeBuildUrlVal(params[pKey]));
         }
 
         var newQs = pairs.join('&');

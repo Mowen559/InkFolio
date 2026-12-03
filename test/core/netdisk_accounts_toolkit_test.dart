@@ -214,5 +214,30 @@ void main() {
         findsOneWidget,
       );
     });
+
+    test('HybridCookieBridge 与海阔变量可双向同步网盘凭据并过滤访客 Cookie', () async {
+      // 1. 普通访客 Cookie 不应误触发登录态
+      HybridCookieBridge.instance.saveCookie('pan.quark.cn', 'anon=1; cna=xyz');
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect((await NetdiskAccountStore.getAccount('quark')).isLoggedIn, isFalse);
+
+      // 2. 命中 __puus 鉴权字段后自动反向同步至 NetdiskAccountStore 与海阔变量
+      HybridCookieBridge.instance.saveCookie('pan.quark.cn', '__puus=hiker_puus_888; cna=xyz');
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+      final quark = await NetdiskAccountStore.getAccount('quark');
+      expect(quark.isLoggedIn, isTrue);
+      expect(quark.cookie, contains('__puus=hiker_puus_888'));
+      expect(await AppDatabase.instance.getVar('quark_cookie'), contains('__puus=hiker_puus_888'));
+
+      // 3. 海阔阿里令牌变量反向同步至阿里云盘账号
+      await NetdiskAccountStore.syncFromHikerVar('ali_token', 'rt_from_hiker_999');
+      expect(await NetdiskAccountStore.getCredential('alipan'), 'rt_from_hiker_999');
+
+      // 4. 退出登录同步清理双侧存储
+      await NetdiskAccountStore.clearAccount('quark');
+      expect((await NetdiskAccountStore.getAccount('quark')).isLoggedIn, isFalse);
+      expect(await AppDatabase.instance.getVar('quark_cookie'), '');
+      expect(HybridCookieBridge.instance.getCookie('pan.quark.cn'), '');
+    });
   });
 }

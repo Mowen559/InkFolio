@@ -492,10 +492,7 @@ class SandboxContextScript {
       global.__preloadedUrl = $preloadedUrlJson;
 
       function getCurrentActivity() {
-        return {
-          getSystemService: function() { return null; },
-          getApplicationContext: function() { return this; }
-        };
+        return { getSystemService: function() { return null; }, getApplicationContext: function() { return this; }, isFinishing: function() { return false; }, isDestroyed: function() { return false; }, runOnUiThread: function(r) { if (typeof r === 'function') r(); else if (r && typeof r.run === 'function') r.run(); } };
       }
 
       var _listeners = {};

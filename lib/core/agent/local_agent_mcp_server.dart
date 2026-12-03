@@ -6,6 +6,7 @@ import '../kernel/mcp_contribution_bridge.dart';
 import 'agent_hiker_http_bridge.dart';
 import 'agent_models.dart';
 import 'app_command_bus.dart';
+import 'mcp_rule_dev_resources.dart';
 
 /// 端侧轻量 MCP / HTTP RPC 网关 (LocalAgentMcpServer)
 ///
@@ -318,9 +319,29 @@ class LocalAgentMcpServer extends ChangeNotifier {
       case 'initialize':
         _writeJson(req, HttpStatus.ok, _rpcResult(id, {
           'protocolVersion': '2024-11-05',
-          'capabilities': {'tools': {}},
+          'capabilities': {'tools': {}, 'resources': {}},
           'serverInfo': {'name': 'deepcloud-mobile-agent', 'version': '1.0.0'},
         }));
+      case 'resources/list':
+        _writeJson(req, HttpStatus.ok, _rpcResult(id, {
+          'resources': McpRuleDevResources.descriptors,
+        }));
+      case 'resources/read':
+        final uri = params['uri']?.toString().trim() ?? '';
+        final markdown = McpRuleDevResources.readMarkdown(uri);
+        if (markdown == null) {
+          _writeJson(req, HttpStatus.ok, _rpcError(id, -32602, 'Unknown resource uri: $uri'));
+        } else {
+          _writeJson(req, HttpStatus.ok, _rpcResult(id, {
+            'contents': [
+              {
+                'uri': uri,
+                'mimeType': 'text/markdown',
+                'text': markdown,
+              },
+            ],
+          }));
+        }
       case 'tools/list':
         _writeJson(req, HttpStatus.ok, _rpcResult(id, {
           'tools': _listAllToolsJson(),

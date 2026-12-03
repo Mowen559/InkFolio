@@ -6,6 +6,7 @@ import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 import 'package:deepcloud_mobile/core/config/app_settings.dart';
 import 'package:deepcloud_mobile/core/database/app_database.dart';
+import 'package:deepcloud_mobile/core/device/device_profile.dart';
 import 'package:deepcloud_mobile/core/engine/episode_cluster.dart';
 import 'package:deepcloud_mobile/core/player/multi_line_aggregator.dart';
 import 'package:deepcloud_mobile/core/player/multi_line_tab_extractor.dart';
@@ -154,11 +155,82 @@ void main() {
       expect(videoOnlyRect.right, lessThan(disableAllRect.left));
     });
 
-    testWidgets('AggregationSettingsSection exposes per-app management tile', (tester) async {
+    testWidgets('AggregationSettingsSection renders single unified entry and consistent badge', (tester) async {
+      AppSettings.debugVarWriterOverride = (_, __) async {};
+      await AppSettings.instance.setRuleAggregationOverride('极速影院', true);
+
       await tester.pumpWidget(
-        const MaterialApp(home: Scaffold(body: AggregationSettingsSection(isDark: false))),
+        MaterialApp(
+          home: Scaffold(
+            body: AggregationSettingsSection(
+              isDark: false,
+              initialRules: sampleRules,
+            ),
+          ),
+        ),
       );
-      expect(find.text('按小程序独立管理聚合模式'), findsOneWidget);
+      await tester.pumpAndSettle();
+
+      expect(find.text('多线路聚合与自动播放'), findsOneWidget);
+      expect(find.text('已开启 1 个'), findsOneWidget);
+      expect(find.text('多线路自动聚合模式'), findsNothing);
+      expect(find.text('聚合模式进入详情直接播放'), findsNothing);
+
+      await tester.tap(find.text('多线路聚合与自动播放'));
+      await tester.pumpAndSettle();
+      expect(find.text('默认开启多线路聚合'), findsOneWidget);
+      expect(find.text('进入详情自动起播'), findsOneWidget);
+    });
+
+    testWidgets('RuleAggregationManagerPage toggles global switches and resets per-app override', (tester) async {
+      AppSettings.debugVarWriterOverride = (_, __) async {};
+      await AppSettings.instance.setEnableMultiLineAggregation(false);
+      await AppSettings.instance.setAutoPlayOnDetailEnter(true);
+      await AppSettings.instance.setRuleAggregationOverride('极速影院', true);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: RuleAggregationManagerPage(initialRules: sampleRules),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('跟随全局'), findsOneWidget);
+
+      await tester.tap(find.text('默认开启多线路聚合'));
+      await tester.pump();
+      expect(AppSettings.instance.enableMultiLineAggregation, isTrue);
+
+      await tester.tap(find.text('进入详情自动起播'));
+      await tester.pump();
+      expect(AppSettings.instance.autoPlayOnDetailEnter, isFalse);
+
+      await tester.tap(find.text('跟随全局'));
+      await tester.pump();
+      expect(AppSettings.instance.getRuleAggregationOverride('极速影院'), isNull);
+      expect(find.text('跟随全局'), findsNothing);
+
+      await AppSettings.instance.setAutoPlayOnDetailEnter(true);
+    });
+
+    testWidgets('RuleAggregationManagerPage renders cleanly at 1920x1080 TV viewport', (tester) async {
+      tester.view.physicalSize = const Size(1920, 1080);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      DeviceProfile.overrideMode = FormFactorOverride.tv;
+      addTearDown(() => DeviceProfile.overrideMode = FormFactorOverride.auto);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: RuleAggregationManagerPage(initialRules: sampleRules),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(tester.takeException(), isNull);
+      expect(find.text('默认开启多线路聚合'), findsOneWidget);
+      expect(find.text('按小程序单独配置'), findsOneWidget);
     });
   });
 

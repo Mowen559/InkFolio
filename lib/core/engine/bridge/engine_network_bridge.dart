@@ -154,6 +154,7 @@ class EngineNetworkBridge {
             'method': map['method']?.toString(),
             'headers': reqHeaders,
             'body': reqBody,
+            if (rawBodyB64.isNotEmpty) 'bodyBase64': rawBodyB64,
             'timeout': timeoutMs,
             'timeoutMs': timeoutMs,
             'withHeaders': withHeaders,

@@ -1,3 +1,5 @@
+import 'gm_userscript_shim.dart';
+
 /// 海阔视界 JS 垫片：Hex/QR 编解码、UI Action、WebProxy、DOM/XPath 与条目检索
 class HikerDomAndMediaShim {
   HikerDomAndMediaShim._();
@@ -13,15 +15,21 @@ class HikerDomAndMediaShim {
           for (var i = 0; i + 1 < clean.length; i += 2) out.push(parseInt(clean.substr(i, 2), 16));
           return out;
         };
-        global.createQRCode = function(text) {
-          var raw = String(text || '');
-          if (!raw) return '';
-          var escaped = raw.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-          return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="240" height="240"><rect width="100%" height="100%" fill="#fff"/><text x="12" y="120" font-size="12" fill="#111">' + escaped.slice(0, 64) + '</text></svg>');
-        };
         window.hexToBytes = global.hexToBytes;
-        window.createQRCode = global.createQRCode;
       }
+      global.createQRCode = function(text, autoClose) {
+        var raw = String(text || '').trim();
+        if (!raw) return '';
+        try {
+          sendMessage('__native_uiAction', JSON.stringify({
+            action: 'showQRCode',
+            payload: { text: raw, autoClose: autoClose !== false }
+          }));
+        } catch (_) {}
+        var escaped = raw.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+        return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="240" height="240"><rect width="100%" height="100%" fill="#fff"/><text x="12" y="120" font-size="12" fill="#111">' + escaped.slice(0, 64) + '</text></svg>');
+      };
+      window.createQRCode = global.createQRCode;
       global.hexToBase64 = function(hex) {
         try {
           var res = sendMessage('__native_codec', JSON.stringify({ op: 'hexToBase64', value: String(hex || '') }));
@@ -51,6 +59,28 @@ class HikerDomAndMediaShim {
       window.hexToBase64 = global.hexToBase64;
       window.writeHexFile = global.writeHexFile;
       window.saveImage = global.saveImage;
+      global.unzip = function(zipPath, targetDir) {
+        try {
+          var res = sendMessage('__native_unzip', JSON.stringify({
+            zipPath: String(zipPath || ''),
+            targetDir: String(targetDir || '')
+          }));
+          return res === 'true' || res === true;
+        } catch (_) { return false; }
+      };
+      global.shareText = function(text) {
+        var content = String(text == null ? '' : text);
+        try {
+          if (typeof global.copy === 'function') global.copy(content);
+          sendMessage('__native_uiAction', JSON.stringify({
+            action: 'shareText',
+            payload: { text: content }
+          }));
+        } catch (_) {}
+        return true;
+      };
+      window.unzip = global.unzip;
+      window.shareText = global.shareText;
 
       global.showSelectOptions = function(titleOrOpts, options, callback) {
         var payload = (titleOrOpts && typeof titleOrOpts === 'object')
@@ -89,6 +119,10 @@ class HikerDomAndMediaShim {
           return typeof res === 'string' ? res : '';
         } catch (_) { return ''; }
       };
+      global.isImagePath = function(p) {
+        return /\.(?:png|jpe?g|gif|webp|bmp|svg|ico|avif|tiff?|heic)(?:[?#]|$)/i.test(String(p || '').trim());
+      };
+      window.isImagePath = global.isImagePath;
       global.addWebProxyRule = function(ruleId, config) {
         try {
           return sendMessage('__native_webProxy', JSON.stringify({ op: 'add', id: String(ruleId || ''), config: config })) || '';
@@ -223,6 +257,6 @@ class HikerDomAndMediaShim {
       window.xpath = global.xpath;
       window.xpathArray = global.xpathArray;
       window.xpa = global.xpa;
-    ''';
+    ''' + GmUserscriptShim.build();
   }
 }

@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:typed_data';
 import 'package:dio/dio.dart';
 import 'package:path/path.dart' as p;
+import 'download_curl_fallback.dart';
 import 'download_live_stream_state.dart';
 import 'download_media_classifier.dart';
 
@@ -69,18 +70,23 @@ class DownloadContentExecutor {
         );
       }
 
-      if (res.statusCode < 200 || res.statusCode >= 400) {
+      final useCurlFallback = (res.statusCode == 403 ||
+              res.statusCode == 406 ||
+              res.statusCode == 418 ||
+              res.statusCode == 503) &&
+          (Platform.isWindows || Platform.isMacOS || Platform.isLinux);
+      if (!useCurlFallback && (res.statusCode < 200 || res.statusCode >= 400)) {
         throw HttpException('HTTP ${res.statusCode}', uri: uri);
       }
 
-      final contentType = res.headers.contentType?.toString() ?? '';
-      final isPartial = res.statusCode == HttpStatus.partialContent;
+      final contentType = useCurlFallback ? '' : (res.headers.contentType?.toString() ?? '');
+      final isPartial = !useCurlFallback && res.statusCode == HttpStatus.partialContent;
       if (!isPartial && existingBytes > 0) {
         existingBytes = 0;
         if (await partFile.exists()) await partFile.delete();
       }
 
-      final contentLen = res.contentLength > 0 ? res.contentLength : 0;
+      final contentLen = (!useCurlFallback && res.contentLength > 0) ? res.contentLength : 0;
       final totalExpected = contentLen > 0 ? existingBytes + contentLen : 0;
       final ext = DownloadMediaClassifier.pickExtension(
         url: url,
@@ -107,8 +113,11 @@ class DownloadContentExecutor {
       bool checkedMagic = isPartial;
       final activeSink = partFile.openWrite(mode: isPartial ? FileMode.append : FileMode.write);
       sink = activeSink;
+      final Stream<List<int>> chunkStream = useCurlFallback
+          ? await DownloadCurlFallback.openCurlStream(url, headers: headers, cancelToken: cancelToken)
+          : res;
 
-      await for (final chunk in res) {
+      await for (final chunk in chunkStream) {
         if (cancelToken.isCancelled) break;
         if (!checkedMagic && headBuffer.length < 512) {
           headBuffer.addAll(chunk);
@@ -121,7 +130,7 @@ class DownloadContentExecutor {
               session.isStopped = true;
               if (await partFile.exists()) await partFile.delete();
               final fullM3u8 = StringBuffer(probe);
-              await for (final rest in res) {
+              await for (final rest in chunkStream) {
                 fullM3u8.write(utf8.decode(rest, allowMalformed: true));
               }
               return (

@@ -9,6 +9,7 @@ import '../../browser/hiker_browser_service.dart';
 import '../../database/app_database.dart';
 import '../../database/rule_dao.dart';
 import '../../market/rule_share_service.dart';
+import '../../network/http_body_coercer.dart';
 import '../../network/hybrid_cookie_bridge.dart';
 import '../../player/hiker_web_proxy_service.dart';
 import '../../player/local_media_proxy_service.dart';
@@ -224,7 +225,7 @@ class IsolateHostRpcHandler {
           headers: spec['headers'] is Map
               ? Map<String, dynamic>.from(spec['headers'] as Map)
               : null,
-          body: spec['body'],
+          body: HttpBodyCoercer.coerce(spec['body'], bodyBase64: spec['bodyBase64']?.toString()) ?? spec['body'],
           timeoutMs: spec['timeout'] is num
               ? (spec['timeout'] as num).toInt()
               : (spec['timeoutMs'] is num

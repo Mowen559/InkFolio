@@ -4,6 +4,7 @@ import '../../presentation/toolkits/widget_repo_hub_page.dart';
 import '../../core/database/app_database.dart';
 import '../../core/market/rule_clipboard_detector.dart';
 import '../../core/market/rule_import_service.dart';
+import '../../core/rules/secret_space_service.dart';
 import '../../core/market/rule_share_service.dart';
 import '../../domain/models/rule.dart';
 import 'market_page.dart';
@@ -47,11 +48,13 @@ class _RulesManagerPageState extends State<RulesManagerPage> {
     super.initState();
     _loadRules();
     RuleImportService.changeNotifier.addListener(_onRulesChanged);
+    SecretSpaceService.instance.addListener(_onRulesChanged);
   }
 
   @override
   void dispose() {
     RuleImportService.changeNotifier.removeListener(_onRulesChanged);
+    SecretSpaceService.instance.removeListener(_onRulesChanged);
     _searchController.dispose();
     super.dispose();
   }
@@ -62,18 +65,10 @@ class _RulesManagerPageState extends State<RulesManagerPage> {
 
   Future<void> _loadRules({bool silent = false}) async {
     if (widget.initialRules != null) {
-      final mainRules = widget.initialRules!.where((r) => r.type != 'rule_interface' && r.type != 'sub_rule').toList();
-      final groups = mainRules
-          .map((r) => (r.group ?? '').trim().isEmpty ? '默认' : r.group!.trim())
-          .toSet()
-          .toList();
+      final mainRules = SecretSpaceService.instance.filterVisibleRules(widget.initialRules!.where((r) => r.type != 'rule_interface' && r.type != 'sub_rule').toList());
+      final groups = mainRules.map((r) => (r.group ?? '').trim().isEmpty ? '默认' : r.group!.trim()).toSet().toList();
       if (!mounted) return;
-      setState(() {
-        _rules = mainRules;
-        _activeRuleId = mainRules.isNotEmpty ? mainRules.first.id : null;
-        _availableGroups = groups;
-        _isLoading = false;
-      });
+      setState(() { _rules = mainRules; _activeRuleId = mainRules.isNotEmpty ? mainRules.first.id : null; _availableGroups = groups; _isLoading = false; });
       return;
     }
     if (mounted && !silent && _rules.isEmpty) {
@@ -82,7 +77,9 @@ class _RulesManagerPageState extends State<RulesManagerPage> {
     try {
       final rules = await AppDatabase.instance.getAllRuleMetadata();
       final loadWarn = AppDatabase.lastRuleLoadWarning;
-      final mainRules = rules.where((r) => r.type != 'rule_interface' && r.type != 'sub_rule').toList();
+      final mainRules = SecretSpaceService.instance.filterVisibleRules(
+        rules.where((r) => r.type != 'rule_interface' && r.type != 'sub_rule').toList(),
+      );
       final activeId = await AppDatabase.instance.getActiveRuleId();
       final groups = await AppDatabase.instance.getAllRuleGroups();
       if (!mounted) return;

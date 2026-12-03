@@ -311,21 +311,18 @@ class ModuleResolverApiScript {
               var netRaw = global.fetch(cleanPath);
               var netCode = (netRaw !== null && netRaw !== undefined) ? String(netRaw) : '';
               var trimmedNet = netCode.trim();
-              var isBadResponse = trimmedNet.length === 0 ||
-                                  trimmedNet.indexOf('<!DOCTYPE') === 0 ||
-                                  trimmedNet.indexOf('<html') === 0 ||
-                                  (trimmedNet.length < 2000 && (
-                                    trimmedNet.indexOf('<!DOCTYPE') !== -1 ||
-                                    trimmedNet.indexOf('<html') !== -1 ||
-                                    trimmedNet.indexOf('404: Not Found') !== -1 ||
-                                    trimmedNet.indexOf('403 Forbidden') !== -1 ||
-                                    trimmedNet.indexOf('Invalid input.') !== -1
-                                  )) ||
-                                  (trimmedNet.length < 50 && !/[;{}=]/.test(trimmedNet) && trimmedNet.indexOf('function') === -1 && trimmedNet.indexOf('var') === -1 && trimmedNet.indexOf('let') === -1 && trimmedNet.indexOf('const') === -1);
+              var isBadResponse = !_isOfflineJsValid(netCode) ||
+                                  (trimmedNet.length < 2000 && trimmedNet.indexOf('Invalid input.') !== -1) ||
+                                  (trimmedNet.length < 50 && !/[;{}=]/.test(trimmedNet) && !/\\b(function|var|let|const)\\b/.test(trimmedNet));
               if (isBadResponse) {
                 log('require network response invalid or error text [' + cleanPath + ']: ' + trimmedNet.substring(0, 80));
                 if (hasValidOffline) {
                   return _evalModuleSource(offlineCode, cacheKey, mergedOptions, 'localLibStale', isInlineRequire);
+                }
+                var lkgCode = typeof _tryLoadLkgFallback === 'function' ? _tryLoadLkgFallback(cleanPath) : '';
+                if (lkgCode) {
+                  log('[LKG fallback] ' + cleanPath);
+                  return _evalModuleSource(lkgCode, cacheKey, mergedOptions, 'lkgFallback', isInlineRequire);
                 }
                 return _createDummyModule();
               }
@@ -335,6 +332,7 @@ class ModuleResolverApiScript {
                   if (cacheMd5) {
                     global.writeFile('hiker://files/libs/' + cacheMd5 + '.js', netCode);
                     global.writeFile('hiker://files/libs/' + cacheMd5 + '.json', JSON.stringify({ url: cleanPath, version: 1, fetchedAt: Date.now() }));
+                    if (typeof _saveLkgCopy === 'function') _saveLkgCopy(cleanPath, netCode);
                   }
                 } catch (_) {}
               }
