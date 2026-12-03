@@ -11,7 +11,7 @@ void main() {
     test('服务节点锁定守卫：禁止自定义云端节点篡改，强制锁定官方统一控制面', () async {
       final auth = CloudAuthService.instance;
       expect(auth.serverBaseUrl, CloudAuthService.defaultCloudServerUrl);
-      expect(auth.serverBaseUrl, 'http://192.144.145.23:8080');
+      expect(auth.serverBaseUrl, 'http://127.0.0.1:8080');
 
       // 尝试调用 setServerBaseUrl 传入任意自定义第三方节点
       await auth.setServerBaseUrl('http://malicious-node.xyz:9999');

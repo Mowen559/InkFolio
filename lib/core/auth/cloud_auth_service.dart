@@ -40,7 +40,10 @@ class CloudAuthService extends ChangeNotifier {
     _token = token; _refreshToken = refreshToken; _userId = userId; _username = username; _isLoggedIn = loggedIn; _lastError = null;
   }
 
-  static const String defaultCloudServerUrl = 'http://192.144.145.23:8080';
+  static const String defaultCloudServerUrl = String.fromEnvironment(
+    'DEEPCLOUD_SERVER_URL',
+    defaultValue: 'http://127.0.0.1:8080',
+  );
   String _serverBaseUrl = defaultCloudServerUrl;
   String? _token, _refreshToken, _userId, _username, _lastError, _lastWebDavSyncStatus;
   bool _isLoggedIn = false;

@@ -168,10 +168,10 @@ jobs:
           echo "✅ 已加载正式 Release 签名密钥，已开启 REQUIRE_RELEASE_SIGNING=true 强校验"
 
       - name: Build Split ABI APKs (Release)
-        run: flutter build apk --split-per-abi --target-platform android-arm,android-arm64 --release
+        run: flutter build apk --split-per-abi --target-platform android-arm,android-arm64 --release --dart-define=DEEPCLOUD_SERVER_URL=${{ vars.DEEPCLOUD_SERVER_URL || 'http://127.0.0.1:8080' }}
 
       - name: Build Universal APK (Release)
-        run: flutter build apk --release
+        run: flutter build apk --release --dart-define=DEEPCLOUD_SERVER_URL=${{ vars.DEEPCLOUD_SERVER_URL || 'http://127.0.0.1:8080' }}
 
       - name: Verify APK Signature & Rename Direct APKs
         shell: bash
@@ -305,7 +305,7 @@ jobs:
         run: for i in 1 2 3; do flutter pub get && break; sleep 5; done
 
       - name: Build macOS Application (Release)
-        run: flutter build macos --release
+        run: flutter build macos --release --dart-define=DEEPCLOUD_SERVER_URL=${{ vars.DEEPCLOUD_SERVER_URL || 'http://127.0.0.1:8080' }}
 
       - name: Package macOS App Archive & DMG
         run: |
@@ -363,7 +363,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Build Windows Application (Release)
-        run: flutter build windows --release
+        run: flutter build windows --release --dart-define=DEEPCLOUD_SERVER_URL=${{ vars.DEEPCLOUD_SERVER_URL || 'http://127.0.0.1:8080' }}
 
       - name: Build Windows Installer (EXE) & Portable Archive (ZIP)
         shell: pwsh
