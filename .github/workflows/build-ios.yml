@@ -42,13 +42,13 @@ jobs:
           cd build/ios/iphoneos
           mkdir -p Payload
           cp -r Runner.app Payload/
-          zip -r -9 MoHaiYunJi-iOS-unsigned.ipa Payload
+          zip -r -9 MoHai-iOS-unsigned.ipa Payload
           cd ../../..
 
       - name: Upload iOS IPA Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: MoHaiYunJi-iOS-unsigned-ipa
-          path: build/ios/iphoneos/MoHaiYunJi-iOS-unsigned.ipa
+          name: MoHai-iOS-unsigned-ipa
+          path: build/ios/iphoneos/MoHai-iOS-unsigned.ipa
           retention-days: 14
           if-no-files-found: error

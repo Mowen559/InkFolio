@@ -178,15 +178,15 @@ jobs:
         run: |
           TAG="${{ needs.prepare.outputs.tag }}"
           mkdir -p dist-android-arm64 dist-android-armv7 dist-android-universal dist-android-meta
-          cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk "dist-android-arm64/MoHaiYunJi-Android-arm64-v8a-${TAG}.apk"
-          cp build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk "dist-android-armv7/MoHaiYunJi-Android-armeabi-v7a-${TAG}.apk"
-          cp build/app/outputs/flutter-apk/app-release.apk "dist-android-universal/MoHaiYunJi-Android-universal-${TAG}.apk"
+          cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk "dist-android-arm64/MoHai-arm64-v8a-${TAG}.apk"
+          cp build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk "dist-android-armv7/MoHai-armeabi-v7a-${TAG}.apk"
+          cp build/app/outputs/flutter-apk/app-release.apk "dist-android-universal/MoHai-universal-${TAG}.apk"
 
           APKSIGNER=$(find "${ANDROID_HOME:-/usr/local/lib/android/sdk}/build-tools" -name "apksigner" 2>/dev/null | sort -V | tail -n 1)
           if [ -n "$APKSIGNER" ]; then
-            "$APKSIGNER" verify --print-certs "dist-android-arm64/MoHaiYunJi-Android-arm64-v8a-${TAG}.apk" | tee dist-android-meta/android-signing-info.txt
-            "$APKSIGNER" verify "dist-android-armv7/MoHaiYunJi-Android-armeabi-v7a-${TAG}.apk"
-            "$APKSIGNER" verify "dist-android-universal/MoHaiYunJi-Android-universal-${TAG}.apk"
+            "$APKSIGNER" verify --print-certs "dist-android-arm64/MoHai-arm64-v8a-${TAG}.apk" | tee dist-android-meta/android-signing-info.txt
+            "$APKSIGNER" verify "dist-android-armv7/MoHai-armeabi-v7a-${TAG}.apk"
+            "$APKSIGNER" verify "dist-android-universal/MoHai-universal-${TAG}.apk"
             SHA256_CERT=$(grep -i "certificate SHA-256 digest" dist-android-meta/android-signing-info.txt | head -n 1 | awk -F': ' '{print $2}')
             echo "${SHA256_CERT}" > dist-android-meta/android-signing-sha256.txt
             echo "✅ 签名校验通过，证书 SHA-256: ${SHA256_CERT}"
@@ -271,7 +271,7 @@ jobs:
           TAG="${{ needs.prepare.outputs.tag }}"
           mkdir -p build/ios/iphoneos/Payload dist-ios
           cp -r build/ios_derived/Build/Products/Release-iphoneos/Runner.app build/ios/iphoneos/Payload/
-          (cd build/ios/iphoneos && zip -r -9 "${GITHUB_WORKSPACE}/dist-ios/MoHaiYunJi-iOS-unsigned-${TAG}.ipa" Payload)
+          (cd build/ios/iphoneos && zip -r -9 "${GITHUB_WORKSPACE}/dist-ios/MoHai-iOS-${TAG}.ipa" Payload)
           ls -lh dist-ios
 
       - name: Upload iOS Artifacts
@@ -316,12 +316,12 @@ jobs:
             echo "::error::未找到编译生成的 .app 产物"
             exit 1
           fi
-          ditto -c -k --sequesterRsrc --keepParent "$APP_PATH" "dist-macos/MoHaiYunJi-macOS-${TAG}.zip"
+          ditto -c -k --sequesterRsrc --keepParent "$APP_PATH" "dist-macos/MoHai-macOS-${TAG}.zip"
           DMG_STAGE="dist-macos-dmg-stage"
           rm -rf "$DMG_STAGE" && mkdir -p "$DMG_STAGE"
           cp -R "$APP_PATH" "$DMG_STAGE/"
           ln -s /Applications "$DMG_STAGE/Applications"
-          hdiutil create -volname "MoHaiYunJi ${TAG}" -srcfolder "$DMG_STAGE" -ov -format UDZO "dist-macos/MoHaiYunJi-macOS-${TAG}.dmg"
+          hdiutil create -volname "MoHai ${TAG}" -srcfolder "$DMG_STAGE" -ov -format UDZO "dist-macos/MoHai-macOS-${TAG}.dmg"
           rm -rf "$DMG_STAGE"
           ls -lh dist-macos
 
@@ -374,7 +374,7 @@ jobs:
           $outDir = Join-Path "${{ github.workspace }}" "dist-windows"
           New-Item -ItemType Directory -Force -Path $outDir | Out-Null
 
-          Compress-Archive -Path "build\windows\x64\runner\Release\*" -DestinationPath "$outDir\MoHaiYunJi-Windows-x64-$tag.zip" -Force
+          Compress-Archive -Path "build\windows\x64\runner\Release\*" -DestinationPath "$outDir\MoHai-x64-$tag.zip" -Force
 
           $isccCandidates = @(
             "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe",
@@ -391,7 +391,7 @@ jobs:
             Write-Error "未找到 Inno Setup 编译器 (ISCC.exe)"
             exit 1
           }
-          & $iscc "/DMyAppVersion=$cleanVer" "/O$outDir" "/FMoHaiYunJi-Windows-Setup-$tag" "windows\installer.iss"
+          & $iscc "/DMyAppVersion=$cleanVer" "/O$outDir" "/FMoHai-x64-$tag" "windows\installer.iss"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Get-ChildItem $outDir
 
@@ -435,11 +435,11 @@ jobs:
           mkdir -p dist-ohos
           HAP_FILE=$(find ohos -type f -name "*.hap" | head -n 1)
           if [ -n "$HAP_FILE" ]; then
-            cp "$HAP_FILE" "dist-ohos/MoHaiYunJi-OHOS-${TAG}.hap"
+            cp "$HAP_FILE" "dist-ohos/MoHai-OHOS-${TAG}.hap"
           fi
           APP_FILE=$(find ohos -type f -name "*.app" | head -n 1)
           if [ -n "$APP_FILE" ]; then
-            cp "$APP_FILE" "dist-ohos/MoHaiYunJi-OHOS-${TAG}.app"
+            cp "$APP_FILE" "dist-ohos/MoHai-OHOS-${TAG}.app"
           fi
           ls -lh dist-ohos
 
@@ -519,13 +519,13 @@ jobs:
             echo ""
 
             echo "### 📱 Android 选包说明（直接下载独立 APK，无需解压）"
-            echo "- **现代主流手机（推荐）**：\`MoHaiYunJi-Android-arm64-v8a-${TAG}.apk\`"
-            echo "- **老旧 32 位手机 / 机顶盒**：\`MoHaiYunJi-Android-armeabi-v7a-${TAG}.apk\`"
-            echo "- **不确定架构通用包**：\`MoHaiYunJi-Android-universal-${TAG}.apk\`"
+            echo "- **现代主流手机（推荐）**：\`MoHai-arm64-v8a-${TAG}.apk\`"
+            echo "- **老旧 32 位手机 / 机顶盒**：\`MoHai-armeabi-v7a-${TAG}.apk\`"
+            echo "- **不确定架构通用包**：\`MoHai-universal-${TAG}.apk\`"
             echo ""
             echo "### 💻 桌面端选包说明"
-            echo "- **Windows 安装程序（推荐）**：\`MoHaiYunJi-Windows-Setup-${TAG}.exe\`（或绿色免安装版 \`MoHaiYunJi-Windows-x64-${TAG}.zip\`）"
-            echo "- **macOS 安装镜像（推荐）**：\`MoHaiYunJi-macOS-${TAG}.dmg\`（或压缩包 \`MoHaiYunJi-macOS-${TAG}.zip\`）"
+            echo "- **Windows 安装程序（推荐）**：\`MoHai-x64-${TAG}.exe\`（或绿色免安装版 \`MoHai-x64-${TAG}.zip\`）"
+            echo "- **macOS 安装镜像（推荐）**：\`MoHai-macOS-${TAG}.dmg\`（或压缩包 \`MoHai-macOS-${TAG}.zip\`）"
             echo ""
 
             if [ -n "$TAG_NOTES" ]; then

@@ -22,7 +22,8 @@
 
 | Platform | Form Factor | Installation |
 | :--- | :--- | :--- |
-| **Android** | Phone / Tablet / Android TV (D-Pad ready) | Install the `.apk` for your ABI (`arm64-v8a` recommended) |
+| **Android** | Phone / Tablet | Install the `.apk` for your ABI (`arm64-v8a` recommended) |
+| **Android TV** | Smart TV / TV Box (Leanback & D-Pad) | Use `arm64-v8a` for modern TVs, or `armeabi-v7a` for legacy 32-bit boxes |
 | **iOS** | iPhone / iPad | Sideload the `.ipa` package |
 | **Windows** | x64 Desktop | Run the `.exe` installer or extract the portable `.zip` |
 | **macOS** | Apple Silicon / Intel | Open the `.dmg` image and drag to Applications |
@@ -32,7 +33,7 @@
 ## Key Capabilities
 
 - **Low-Code Rule Sandbox**: Supports both classic Hiker-compatible scripts and declarative DeepPage DSL v1, with draft testing, console logs, and live preview.
-- **Unified Multi-Device Experience**: Run the same rules across touchscreens, tablets, TVs, and desktops.
+- **Unified Multi-Device Experience**: Run the same rules across touchscreens, tablets, Android TV (with Leanback launcher support, D-Pad focus navigation, and remote-friendly playback), and desktops.
 - **Cross-Device Sync**: Keep rules, favorites, and playback history in sync via WebDAV or local LAN transfer.
 - **MCP Integration**: Built-in local MCP server enables AI assistants to validate, test, and preview rules directly.
 
