@@ -80,7 +80,7 @@ class _SearchHistoryViewState extends State<SearchHistoryView> {
                 _buildPluginRankSection(theme, isDark, isTv, cats, currentCat)
               else if (widget.isLoadingDiscovery)
                 _buildDiscoveryLoadingState(theme, isDark)
-              else
+              else if (widget.discovery.hotTags.isEmpty)
                 _buildNeutralDiscoveryGuide(theme, isDark),
               const SizedBox(height: 24),
             ],

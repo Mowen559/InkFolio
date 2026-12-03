@@ -84,6 +84,8 @@ class _SearchPageState extends State<SearchPage> {
       _searchController.text = widget.initialKeyword!;
       _lastInputText = widget.initialKeyword!;
     }
+    _isLoadingDiscovery =
+        widget.initialDiscovery == null && (widget.enableDatabase || widget.discoveryLoader != null);
     _loadHistoryAndRules();
     if (widget.discoveryLoader != null && widget.initialDiscovery == null) {
       unawaited(_loadPluginDiscovery());
@@ -145,13 +147,13 @@ class _SearchPageState extends State<SearchPage> {
       _availableGroups = groups;
       if (_currentScope.type == SearchScopeType.single && _currentScope.rule != null) {
         final matches = rules.where((r) => r.id == _currentScope.rule!.id);
-        if (matches.isNotEmpty) {
-          _currentScope = SearchScope.single(matches.first);
-        }
+        if (matches.isNotEmpty) _currentScope = SearchScope.single(matches.first);
       }
     });
     if (widget.initialDiscovery == null && (_discoveryBundle.isEmpty || widget.discoveryLoader != null)) {
       unawaited(_loadPluginDiscovery());
+    } else if (mounted && _isLoadingDiscovery) {
+      setState(() => _isLoadingDiscovery = false);
     }
   }
 
