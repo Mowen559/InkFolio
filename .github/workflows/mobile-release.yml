@@ -79,7 +79,7 @@ jobs:
             B_AND="true"
             B_WIN="true"
             B_MAC="true"
-            B_IOS="true"
+            B_IOS="false"
           fi
           IS_PRE="false"
           if [[ "$TAG" == *-* ]]; then

@@ -3,6 +3,14 @@ name: Build 墨海云笈 iOS IPA (Manual)
 on:
   workflow_dispatch:
     inputs:
+      tag_name:
+        description: '发布标签名（留空则自动生成 v<pubspec_ver>+<YYYYMMDD>，可填已有标签实现追加挂载）'
+        required: false
+        default: ''
+      publish_release:
+        description: '是否上传到 Mowen559/seacloud 对应 Tag Release（不覆盖已有文件）'
+        type: boolean
+        default: true
       flutter_version:
         description: 'Flutter SDK Version'
         required: false
@@ -16,6 +24,26 @@ jobs:
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v4
+
+      - name: Resolve Release Tag
+        id: meta
+        shell: bash
+        run: |
+          RAW_TAG="${{ github.event.inputs.tag_name }}"
+          if [ -n "$RAW_TAG" ]; then
+            TAG="$RAW_TAG"
+          else
+            BASE_VER=$(grep -E '^version:' pubspec.yaml | head -n 1 | sed -E 's/^version:[[:space:]]*([^+[:space:]]+).*/\1/' || true)
+            BASE_VER="${BASE_VER:-1.0.6}"
+            TAG="v${BASE_VER}+$(date -u '+%Y%m%d')"
+          fi
+          IS_PRE="false"
+          if [[ "$TAG" == *-* ]]; then
+            IS_PRE="true"
+          fi
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "prerelease=${IS_PRE}" >> "$GITHUB_OUTPUT"
+          echo "Resolved Tag=${TAG}"
 
       - name: Setup Flutter SDK
         uses: subosito/flutter-action@v2
@@ -31,24 +59,37 @@ jobs:
           for i in 1 2 3; do flutter pub get && break; sleep 5; done
           dart run tool/prepare_mobile_python_site_packages.dart --platform iOS --output "${SERIOUS_PYTHON_SITE_PACKAGES}"
           echo "SERIOUS_PYTHON_SITE_PACKAGES=${SERIOUS_PYTHON_SITE_PACKAGES}" >> "$GITHUB_ENV"
-          flutter build ios --config-only --no-codesign
+          flutter build ios --config-only --no-codesign --dart-define=DEEPCLOUD_SERVER_URL=${{ vars.DEEPCLOUD_SERVER_URL || 'http://127.0.0.1:8080' }}
           cd ios && pod install && cd ..
 
       - name: Build iOS App (Release, No Codesign)
-        run: flutter build ios --release --no-codesign
+        run: flutter build ios --release --no-codesign --dart-define=DEEPCLOUD_SERVER_URL=${{ vars.DEEPCLOUD_SERVER_URL || 'http://127.0.0.1:8080' }}
 
       - name: Package Payload into IPA
         run: |
-          cd build/ios/iphoneos
-          mkdir -p Payload
-          cp -r Runner.app Payload/
-          zip -r -9 MoHai-iOS-unsigned.ipa Payload
-          cd ../../..
+          TAG="${{ steps.meta.outputs.tag }}"
+          mkdir -p build/ios/iphoneos/Payload dist-ios
+          cp -r build/ios/iphoneos/Runner.app build/ios/iphoneos/Payload/
+          (cd build/ios/iphoneos && zip -r -9 "${GITHUB_WORKSPACE}/dist-ios/MoHai-iOS-${TAG}.ipa" Payload)
+          ls -lh dist-ios
 
       - name: Upload iOS IPA Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: MoHai-iOS-unsigned-ipa
-          path: build/ios/iphoneos/MoHai-iOS-unsigned.ipa
+          name: MoHai-iOS
+          path: dist-ios/*.ipa
           retention-days: 14
           if-no-files-found: error
+
+      - name: Append IPA to seacloud Release Tag
+        if: ${{ github.event.inputs.publish_release != 'false' && secrets.SEACLOUD_RELEASE_TOKEN != '' }}
+        uses: softprops/action-gh-release@v2
+        with:
+          repository: Mowen559/seacloud
+          token: ${{ secrets.SEACLOUD_RELEASE_TOKEN }}
+          tag_name: ${{ steps.meta.outputs.tag }}
+          name: "墨海云笈 ${{ steps.meta.outputs.tag }}"
+          prerelease: ${{ steps.meta.outputs.prerelease == 'true' }}
+          fail_on_unmatched_files: true
+          files: |
+            dist-ios/*.ipa
