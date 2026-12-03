@@ -16,54 +16,119 @@ class RuleEmptyStateView extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    final primary = theme.colorScheme.primary;
+
     return Center(
-      child: Padding(
-        padding: const EdgeInsets.all(32),
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Container(
-              width: 80,
-              height: 80,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                color: theme.colorScheme.primary.withOpacity(0.1),
-              ),
-              child: Icon(Icons.layers_clear_outlined, size: 40, color: theme.colorScheme.primary),
-            ),
-            const SizedBox(height: 16),
-            const Text('暂无小程序规则', style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold)),
-            const SizedBox(height: 8),
-            Text(
-              '您可以从规则仓库一键导入，或粘贴海阔规则口令',
-              textAlign: TextAlign.center,
-              style: TextStyle(fontSize: 13, color: theme.hintColor),
-            ),
-            const SizedBox(height: 20),
-            Wrap(
-              spacing: 12,
-              runSpacing: 8,
-              alignment: WrapAlignment.center,
-              children: [
-                FilledButton.icon(
-                  onPressed: onOpenRuleRepo,
-                  icon: const Icon(Icons.cloud_download_outlined, size: 18),
-                  label: const Text('规则仓库一键导入'),
-                ),
-                OutlinedButton.icon(
-                  onPressed: onShowImportDialog,
-                  icon: const Icon(Icons.add_rounded, size: 18),
-                  label: const Text('导入口令'),
-                ),
-                if (onCreateRule != null)
-                  OutlinedButton.icon(
-                    onPressed: onCreateRule,
-                    icon: const Icon(Icons.edit_note_rounded, size: 18),
-                    label: const Text('新建规则'),
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 32),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 400),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                width: 76,
+                height: 76,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  gradient: LinearGradient(
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                    colors: [
+                      primary.withOpacity(0.16),
+                      primary.withOpacity(0.06),
+                    ],
                   ),
-              ],
-            ),
-          ],
+                  border: Border.all(color: primary.withOpacity(0.18)),
+                ),
+                child: Icon(Icons.extension_outlined, size: 36, color: primary),
+              ),
+              const SizedBox(height: 18),
+              const Text(
+                '暂无小程序规则',
+                style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700, letterSpacing: -0.2),
+              ),
+              const SizedBox(height: 8),
+              Text(
+                '您可以从规则仓库一键导入，或粘贴规则口令快速开始',
+                textAlign: TextAlign.center,
+                style: TextStyle(fontSize: 13.5, height: 1.5, color: theme.hintColor),
+              ),
+              const SizedBox(height: 24),
+              SizedBox(
+                width: double.infinity,
+                height: 46,
+                child: FilledButton.icon(
+                  onPressed: onOpenRuleRepo,
+                  style: FilledButton.styleFrom(
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                  ),
+                  icon: const Icon(Icons.cloud_download_outlined, size: 19),
+                  label: const Text('规则仓库一键导入', style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w600)),
+                ),
+              ),
+              const SizedBox(height: 10),
+              Row(
+                children: [
+                  Expanded(
+                    child: SizedBox(
+                      height: 44,
+                      child: OutlinedButton.icon(
+                        onPressed: onShowImportDialog,
+                        style: OutlinedButton.styleFrom(
+                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                          side: BorderSide(color: theme.dividerColor.withOpacity(0.35)),
+                        ),
+                        icon: const Icon(Icons.add_rounded, size: 18),
+                        label: const Text('导入口令', style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w500)),
+                      ),
+                    ),
+                  ),
+                  if (onCreateRule != null) ...[
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: SizedBox(
+                        height: 44,
+                        child: OutlinedButton.icon(
+                          onPressed: onCreateRule,
+                          style: OutlinedButton.styleFrom(
+                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                            side: BorderSide(color: theme.dividerColor.withOpacity(0.35)),
+                          ),
+                          icon: const Icon(Icons.edit_note_rounded, size: 18),
+                          label: const Text('新建规则', style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w500)),
+                        ),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+              const SizedBox(height: 20),
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+                decoration: BoxDecoration(
+                  color: isDark
+                      ? theme.colorScheme.surfaceContainerHighest.withOpacity(0.24)
+                      : theme.colorScheme.surfaceContainerHighest.withOpacity(0.45),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Row(
+                  children: [
+                    Icon(Icons.info_outline_rounded, size: 16, color: theme.hintColor),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        '支持海阔视界口令、云剪贴板、DeepPage DSL 及本地规则包导入',
+                        style: TextStyle(fontSize: 11.5, height: 1.4, color: theme.hintColor),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );
