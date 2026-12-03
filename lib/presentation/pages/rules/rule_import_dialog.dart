@@ -197,6 +197,7 @@ class _ManualRuleImportDialog extends StatefulWidget {
 
 class _ManualRuleImportDialogState extends State<_ManualRuleImportDialog> {
   final TextEditingController _controller = TextEditingController();
+  final FocusNode _inputFocusNode = FocusNode();
   List<String> _availableGroups = RuleGroupRecommender.buildOrderedGroups(const []);
   List<HikerRule> _existingRules = const [];
   RuleGroupRecommendation? _recommendation;
@@ -214,6 +215,7 @@ class _ManualRuleImportDialogState extends State<_ManualRuleImportDialog> {
   void dispose() {
     _controller.removeListener(_onTextChanged);
     _controller.dispose();
+    _inputFocusNode.dispose();
     super.dispose();
   }
 
@@ -239,10 +241,11 @@ class _ManualRuleImportDialogState extends State<_ManualRuleImportDialog> {
       });
       return;
     }
-    final title = RuleImportService.instance.extractRuleTitlePreview(raw);
+    final previewSlice = raw.length > 2500 ? raw.substring(0, 2500) : raw;
+    final title = RuleImportService.instance.extractRuleTitlePreview(previewSlice);
     final rec = RuleGroupRecommender.recommendFromPreview(
       title: title,
-      rawText: raw,
+      rawText: previewSlice,
       availableGroups: _availableGroups,
       existingRules: _existingRules,
     );
@@ -285,7 +288,13 @@ class _ManualRuleImportDialogState extends State<_ManualRuleImportDialog> {
             children: [
               TextField(
                 controller: _controller,
+                focusNode: _inputFocusNode,
+                autofocus: true,
+                enableInteractiveSelection: true,
+                keyboardType: TextInputType.multiline,
                 maxLines: 4,
+                contextMenuBuilder: (ctx, editableTextState) =>
+                    AdaptiveTextSelectionToolbar.editableText(editableTextState: editableTextState),
                 decoration: const InputDecoration(
                   hintText: '支持一次粘贴多条短口令（云6oooole... + 小程序：名称）、￥口令、base64:// 或 JSON 规则...',
                 ),
@@ -322,9 +331,22 @@ class _ManualRuleImportDialogState extends State<_ManualRuleImportDialog> {
                   ),
                   TextButton.icon(
                     onPressed: () async {
-                      final data = await Clipboard.getData(Clipboard.kTextPlain);
-                      if (data?.text != null && data!.text!.isNotEmpty) {
-                        _controller.text = data.text!;
+                      try {
+                        final data = await Clipboard.getData(Clipboard.kTextPlain);
+                        final text = data?.text ?? '';
+                        if (text.trim().isNotEmpty) {
+                          _controller.value = TextEditingValue(
+                            text: text,
+                            selection: TextSelection.collapsed(offset: text.length),
+                          );
+                          _inputFocusNode.requestFocus();
+                          return;
+                        }
+                      } catch (_) {}
+                      if (context.mounted) {
+                        ScaffoldMessenger.of(widget.hostContext).showSnackBar(
+                          const SnackBar(content: Text('未读取到剪贴板文本，请点击输入框后长按选择「粘贴」')),
+                        );
                       }
                     },
                     icon: const Icon(Icons.content_paste_rounded, size: 16),

@@ -20,8 +20,31 @@ class HikerAdblockTokenParser {
       RegExp(r'^(?:海阔视界[￥¥]ad_block[￥¥]|adBlockRule://)(.+)$', caseSensitive: false, dotAll: true);
   static final RegExp _adUrlHeader =
       RegExp(r'^(?:海阔视界[￥¥]ad_url[￥¥]|adUrlRule://)(.+)$', caseSensitive: false, dotAll: true);
-  static final RegExp _elementRuleLine = RegExp(r'^[^#]+##.+');
-  static final RegExp _urlFilterLine = RegExp(r'^\|\|[^\s^]+\^?');
+  static final RegExp _elementRuleLine = RegExp(r'^([a-zA-Z0-9*._-]+\.[a-zA-Z]{2,}|\*)##[^\s].*');
+  static final RegExp _urlFilterLine = RegExp(r'^\|\|[a-zA-Z0-9._-]+\.[a-zA-Z]{2,}\^?$');
+
+  static bool _looksLikeHikerOrJsonRule(String text) {
+    if (text.startsWith('{') || text.startsWith('[')) return true;
+    const markers = [
+      'home_rule',
+      'base64://',
+      'find_rule',
+      'search_url',
+      'detail_find_rule',
+      'col_type',
+      'js:',
+      'http://',
+      'https://',
+      '云6',
+      '云5',
+      '云2',
+    ];
+    final lower = text.toLowerCase();
+    for (final m in markers) {
+      if (lower.contains(m)) return true;
+    }
+    return false;
+  }
 
   static HikerAdblockToken? parse(String rawText) {
     final text = rawText.trim();
@@ -38,6 +61,8 @@ class HikerAdblockTokenParser {
       final rules = urlMatch.group(1)!.split(RegExp(r'\r?\n')).map((e) => e.trim()).where((e) => e.isNotEmpty).toList();
       return HikerAdblockToken(kind: HikerAdblockKind.adUrl, label: '广告网址过滤规则', rules: rules);
     }
+
+    if (_looksLikeHikerOrJsonRule(text)) return null;
 
     final lines = text.split(RegExp(r'\r?\n')).map((e) => e.trim()).where((e) => e.isNotEmpty).toList();
     if (lines.isNotEmpty && lines.every((l) => _elementRuleLine.hasMatch(l))) {
