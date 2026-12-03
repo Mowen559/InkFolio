@@ -47,18 +47,36 @@ class RuleCloudPasteResolver {
         }
       }
 
-      final apiUrl = 'https://pasteme.tyrantg.com/api/getContent/$codeParam';
-      debugPrint('[RuleCloudPasteResolver] 请求 PasteMe 云剪贴板: $apiUrl');
-      final resp = await AppHttpClient.instance.fetchText(apiUrl, timeoutMs: 12000);
-      if (resp.isNotEmpty) {
-        try {
-          final json = jsonDecode(resp);
-          if (json is Map && json['data'] != null) {
-            return decodeHtmlEntities(json['data'].toString().trim());
-          }
-        } catch (_) {}
+      final candidates = [
+        'https://pasteme.tyrantg.com/api/getContent/$codeParam',
+        'https://pasteme.cn/api/getContent/$codeParam',
+      ];
+      String? lastErr;
+      for (final apiUrl in candidates) {
+        debugPrint('[RuleCloudPasteResolver] 请求 PasteMe 云剪贴板: $apiUrl');
+        final res = await AppHttpClient.instance.fetchTextDetailed(
+          apiUrl,
+          headers: const {
+            'Accept': 'application/json, text/plain, */*',
+            'Referer': 'https://pasteme.tyrantg.com/',
+          },
+          timeoutMs: 15000,
+        );
+        if (res.body.isNotEmpty) {
+          try {
+            final json = jsonDecode(res.body);
+            if (json is Map && json['data'] != null) {
+              return decodeHtmlEntities(json['data'].toString().trim());
+            }
+            if (json is Map && json['message'] != null) {
+              lastErr = json['message'].toString();
+            }
+          } catch (_) {}
+        }
+        lastErr ??= res.error ?? (res.statusCode != null ? 'HTTP ${res.statusCode}' : null);
       }
-      throw Exception('无法从 PasteMe 云剪贴板获取有效规则内容');
+      final suffix = (lastErr != null && lastErr.isNotEmpty) ? '（$lastErr）' : '';
+      throw Exception('无法从 PasteMe 云剪贴板获取有效规则内容$suffix');
     }
 
     // 2. cmd.im (云5oooole)
