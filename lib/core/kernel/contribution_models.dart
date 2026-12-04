@@ -206,6 +206,8 @@ class ContributionBundle {
 
   static const Map<String, List<String>> _roleDefaultPipelines = {
     'searchable-source': ['search'],
+    'pan-search-source': ['search', 'extractLinks'],
+    'netdisk-provider': ['listShareDir', 'flattenEpisodes', 'resolveSharePlay', 'resolveFilePlay'],
     'stream-resolver': ['resolveSharePlay', 'resolveShare', 'resolvePlay', 'resolveUrl'],
     'danmaku-provider': ['fetchDanmaku', 'searchDanmaku'],
     'lyrics-provider': ['fetchLyrics', 'searchLyrics'],

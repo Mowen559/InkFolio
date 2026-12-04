@@ -444,6 +444,7 @@ class JsEngineSandboxInitializer {
         g.MY_INDEX = ${myIndex ?? 'null'};
         g.MY_TYPE = $typeJson;
         g.input = $inputJson;
+        g.MY_KEYWORD = $kwJson; g.KEYWORD = g.MY_KEYWORD;
         g.KEY = (g.MY_TYPE === 'search') ? $kwJson : g.input;
         g.MY_PARAMS = $paramsJson;
         g.html = $htmlJson;
@@ -461,6 +462,7 @@ class JsEngineSandboxInitializer {
         MY_INDEX = g.MY_INDEX;
         MY_TYPE = g.MY_TYPE;
         input = g.input;
+        MY_KEYWORD = g.MY_KEYWORD; KEYWORD = g.KEYWORD;
         KEY = g.KEY;
         MY_PARAMS = g.MY_PARAMS;
         html = g.html;

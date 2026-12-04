@@ -322,9 +322,15 @@ class _DslEmbeddedPortalViewState extends State<DslEmbeddedPortalView> {
     }
   }
 
-  Future<void> _openExternalApp(String appId, String targetPage, Map<String, dynamic> params) async {
+  Future<bool> _openExternalApp(String appId, String targetPage, Map<String, dynamic> params) async {
     final targetPkg = await DslAppRepository.resolveAppById(appId);
-    if (targetPkg == null || !mounted) return;
+    if (!mounted) return false;
+    if (targetPkg == null) {
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+        SnackBar(content: Text('未找到目标小程序「$appId」，请先安装或启用对应规则')),
+      );
+      return false;
+    }
     await Navigator.of(context).push(
       MaterialPageRoute(
         builder: (_) => DeepAppHostPage(
@@ -349,6 +355,7 @@ class _DslEmbeddedPortalViewState extends State<DslEmbeddedPortalView> {
         }
       } catch (_) {}
     }
+    return true;
   }
 
   @override

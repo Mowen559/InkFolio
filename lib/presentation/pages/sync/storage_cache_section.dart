@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../../../core/device/device_profile.dart';
+import '../../../core/logging/error_log_service.dart';
 import '../../../core/util/cache_manager_service.dart';
 import '../../components/tv_focusable_card.dart';
 
@@ -110,15 +111,15 @@ class StorageCacheSection extends StatelessWidget {
         children: [
           for (int i = 0; i < items.length; i++) ...[
             _StorageActionRow(spec: items[i], isTv: isTv, isDark: isDark),
-            if (i < items.length - 1)
-              Divider(
-                height: 1,
-                thickness: 0.6,
-                indent: isTv ? 72 : 64,
-                endIndent: 16,
-                color: cs.outlineVariant.withOpacity(isDark ? 0.22 : 0.35),
-              ),
+            Divider(
+              height: 1,
+              thickness: 0.6,
+              indent: isTv ? 72 : 64,
+              endIndent: 16,
+              color: cs.outlineVariant.withOpacity(isDark ? 0.22 : 0.35),
+            ),
           ],
+          _ErrorLogStorageRow(isTv: isTv, isDark: isDark),
         ],
       ),
     );
@@ -254,6 +255,81 @@ class _StorageActionRow extends StatelessWidget {
           ),
         );
       },
+    );
+  }
+}
+
+class _ErrorLogStorageRow extends StatefulWidget {
+  final bool isTv;
+  final bool isDark;
+  const _ErrorLogStorageRow({required this.isTv, required this.isDark});
+
+  @override
+  State<_ErrorLogStorageRow> createState() => _ErrorLogStorageRowState();
+}
+
+class _ErrorLogStorageRowState extends State<_ErrorLogStorageRow> {
+  ErrorLogStats _stats = const ErrorLogStats(logDir: '', fileCount: 0, totalBytes: 0);
+  bool _clearing = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    final s = await ErrorLogService.instance.getStats();
+    if (mounted) setState(() => _stats = s);
+  }
+
+  Future<void> _confirmClear() async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('清理错误日志？'),
+        content: Text(
+          _stats.logDir.isEmpty
+              ? '确定清理全部本地错误日志文件吗？'
+              : '日志目录：${_stats.logDir}\n当前共 ${_stats.fileCount} 个文件（${_stats.formattedSize}），是否全部清理？',
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: const Text('取消')),
+          FilledButton(onPressed: () => Navigator.of(ctx).pop(true), child: const Text('立即清理')),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    setState(() => _clearing = true);
+    try {
+      final res = await ErrorLogService.instance.clearLogs();
+      await _load();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('已清理 ${res.count} 个错误日志文件')),
+      );
+    } finally {
+      if (mounted) setState(() => _clearing = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final sub = _stats.logDir.isEmpty
+        ? '按天独立记录错误日志（保留 7 天）'
+        : '按天记录错误（保留 7 天）：${_stats.fileCount} 个文件 · ${_stats.logDir}';
+    return _StorageActionRow(
+      spec: _StorageRowSpec(
+        icon: Icons.bug_report_outlined,
+        tint: Colors.red.shade600,
+        title: '错误日志存储与清理',
+        subtitle: sub,
+        trailingText: _clearing ? '清理中' : _stats.formattedSize,
+        emphasizeTrailing: _stats.fileCount > 0,
+        onTap: _clearing ? null : _confirmClear,
+      ),
+      isTv: widget.isTv,
+      isDark: widget.isDark,
     );
   }
 }

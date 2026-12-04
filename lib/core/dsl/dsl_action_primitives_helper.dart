@@ -242,4 +242,23 @@ class DslActionPrimitivesHelper {
     }
     return (state: nextState, changed: changed);
   }
+
+  static ({String pipeline, String assignTo})? inferFeedFromActions(
+    List<Map<String, dynamic>> actions, {
+    Map<String, dynamic>? state,
+  }) {
+    ({String pipeline, String assignTo})? first;
+    ({String pipeline, String assignTo})? listFeed;
+    for (final act in actions) {
+      if (act['type'] == 'fetchPipeline' && act['pipeline'] != null && act['assignTo'] != null) {
+        final candidate = (pipeline: act['pipeline'].toString(), assignTo: act['assignTo'].toString());
+        first ??= candidate;
+        if (state != null) {
+          final cleanKey = candidate.assignTo.replaceFirst(RegExp(r'^state\.'), '');
+          if (state[cleanKey] is List) listFeed = candidate;
+        }
+      }
+    }
+    return listFeed ?? first;
+  }
 }

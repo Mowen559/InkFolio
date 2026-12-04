@@ -17,6 +17,7 @@ import 'core/dsl/dsl_isolate_executor.dart';
 import 'core/config/app_settings.dart';
 import 'core/config/appearance_config_service.dart';
 import 'core/engine/bridge/engine_filesystem_bridge.dart';
+import 'core/logging/error_log_service.dart';
 import 'core/network/http_client.dart';
 import 'core/network/hybrid_cookie_bridge.dart';
 import 'core/sync/lan_sync_service.dart';
@@ -78,6 +79,7 @@ void main() async {
         details.library == 'image resource service') {
       return; // 优雅静默网络图片防盗链或失效异常，由图片组件的 fallback/errorWidget 自动兜底渲染占位图
     }
+    ErrorLogService.instance.logError('[FlutterError] $expStr', details.exception, details.stack);
     FlutterError.presentError(details);
   };
   WidgetsBinding.instance.platformDispatcher.onError = (error, stack) {
@@ -86,6 +88,7 @@ void main() async {
         errStr.contains('HttpException: Invalid response: status=403')) {
       return true; // 拦截并吞没已释放 JS 上下文的跨线程微任务回调或图片 403 异常，杜绝 Unhandled Exception
     }
+    ErrorLogService.instance.logError('[UnhandledError]', error, stack);
     return false;
   };
 
@@ -102,6 +105,8 @@ void main() async {
     EngineFileSystemBridge.setPersistentRootDirectory(filesDir.path);
     HybridCookieBridge.persistentCookieDirectory = cookieDir.path;
     CloudAuthVaultStore.instance.setPersistentDirectory(supportDir.path);
+    await ErrorLogService.instance.init(baseDirOverride: supportDir);
+    ErrorLogService.instance.installDebugPrintHook();
     PythonRuntimeLoader.ensureChaquopyVirtualStubs(baseFilesDir: filesDir.path);
   } catch (e) {
     debugPrint('Persistent sandbox directory init failed: $e');

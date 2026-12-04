@@ -7,6 +7,8 @@ import '../player/player_picture_config_service.dart';
 import 'dsl_resource_source_store.dart';
 import 'dsl_toolkit_catalog_router.dart';
 import 'netdisk_account_store.dart';
+import 'netdisk_qr_login_service.dart';
+import 'netdisk_share_browser_helper.dart';
 import 'netdisk_share_resolver.dart';
 import 'neutral_worker_runtime_bridge.dart';
 import 'runtime_env_detector_service.dart';
@@ -72,6 +74,72 @@ class DslExtendedToolkitRouter {
           passcode: '${step['passcode'] ?? ''}',
           cancelToken: cancelToken,
         );
+      case 'listShareDir':
+        return NetdiskShareBrowserHelper.listShareDir(
+          '${step['url'] ?? ''}',
+          dio,
+          passcode: '${step['passcode'] ?? step['pwd'] ?? ''}',
+          folderId: '${step['folderId'] ?? '0'}',
+          stoken: '${step['stoken'] ?? ''}',
+          sort: '${step['sort'] ?? 'file_type:asc,file_name:asc'}',
+          cancelToken: cancelToken,
+        );
+      case 'flattenEpisodes':
+        return NetdiskShareBrowserHelper.flattenEpisodes(
+          '${step['url'] ?? ''}',
+          dio,
+          passcode: '${step['passcode'] ?? step['pwd'] ?? ''}',
+          title: '${step['title'] ?? ''}',
+          cancelToken: cancelToken,
+        );
+      case 'resolveFilePlay':
+        return NetdiskShareBrowserHelper.resolveFilePlay(
+          '${step['url'] ?? ''}',
+          dio,
+          fid: '${step['fid'] ?? ''}',
+          shareFidToken: '${step['shareFidToken'] ?? ''}',
+          stoken: '${step['stoken'] ?? ''}',
+          passcode: '${step['passcode'] ?? step['pwd'] ?? ''}',
+          cancelToken: cancelToken,
+        );
+      case 'qrStart':
+        final session = await NetdiskQrLoginService.createSession(
+          NetdiskAccountStore.normalizeProvider(provider),
+          dio: dio,
+          cancelToken: cancelToken,
+        );
+        return {
+          'provider': session.provider,
+          'token': session.token,
+          'qrText': session.qrText.isNotEmpty ? session.qrText : session.qrImageUrl,
+          'qrImageUrl': session.qrImageUrl,
+          'reqId': session.reqId,
+          'extra': session.extra,
+        };
+      case 'qrPoll':
+        final sessMap = step['session'] is Map ? Map<String, dynamic>.from(step['session'] as Map) : step;
+        final pollSess = NetdiskQrSession(
+          provider: NetdiskAccountStore.normalizeProvider('${sessMap['provider'] ?? provider}'),
+          token: '${sessMap['token'] ?? ''}',
+          qrText: '${sessMap['qrText'] ?? ''}',
+          qrImageUrl: '${sessMap['qrImageUrl'] ?? ''}',
+          reqId: '${sessMap['reqId'] ?? ''}',
+          extra: sessMap['extra'] is Map ? Map<String, dynamic>.from(sessMap['extra'] as Map) : const {},
+        );
+        final res = await NetdiskQrLoginService.pollSession(pollSess, dio: dio, cancelToken: cancelToken);
+        if (res.state == NetdiskQrState.confirmed && res.credential.isNotEmpty) {
+          await NetdiskAccountStore.saveAccount(
+            pollSess.provider,
+            res.credential,
+            accountName: res.accountName,
+          );
+        }
+        return {
+          'state': res.state.name,
+          'message': res.message,
+          'credential': res.credential,
+          'accountName': res.accountName,
+        };
       case 'statuses':
       default:
         return NetdiskAccountStore.getStatusesMap();

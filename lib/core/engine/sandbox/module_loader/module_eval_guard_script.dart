@@ -239,7 +239,8 @@ class ModuleEvalGuardScript {
         var hasExplicitActiveExports = typeof explicitActiveExports === 'function' ||
             (explicitActiveExports && typeof explicitActiveExports === 'object' && Object.keys(explicitActiveExports).length > 0);
         var modOnlyFromChild = module.__propagatedExports !== undefined && module.exports === module.__propagatedExports;
-        if (modOnlyFromChild && hasExplicitActiveExports) {
+        var modNotReassigned = module.exports === initialExports;
+        if ((modOnlyFromChild || modNotReassigned) && hasExplicitActiveExports) {
           res = explicitActiveExports;
         } else if (typeof module.exports === 'function') {
           res = module.exports;

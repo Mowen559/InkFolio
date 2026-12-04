@@ -96,7 +96,7 @@ class TmdbToolkitService {
     caseSensitive: false,
   );
   static final RegExp _episodeRe = RegExp(r'S(\d{1,2})E(\d{1,3})', caseSensitive: false);
-  static final RegExp _movieYearRe = RegExp(r'^(.+?)[.(\s]+((?:19|20)\d{2})');
+  static final RegExp _movieYearRe = RegExp(r'^(.+?)[.(（【\[\s]+((?:19|20)\d{2})');
 
   static void clearCacheForTest() => _memoryCache.clear();
 
@@ -136,16 +136,27 @@ class TmdbToolkitService {
   }
 
   static String _cleanTitle(String raw) {
-    return raw
+    final trimmed = raw.trim();
+    if (RegExp(r'^[0-9a-f]{24,}$', caseSensitive: false).hasMatch(trimmed) ||
+        RegExp(r'^https?://', caseSensitive: false).hasMatch(trimmed)) {
+      return '';
+    }
+    return trimmed
+        .replaceFirst(RegExp(r'^[A-Za-z0-9]{1,3}\^'), '')
+        .replaceAll(RegExp(r'[\(\（\[【][^)\）\]】]*(?:国漫|日漫|美剧|韩剧|全集|4K|1080P|HDR|夸克|阿里|UC|完结|更新|\d{4})[^)\）\]】]*[\)\）\]】]', caseSensitive: false), ' ')
+        .replaceAll(RegExp(r'(?<=[\u4e00-\u9fa5])[._]+(?=[\u4e00-\u9fa5])'), '')
         .replaceAll(RegExp(r'[._]+'), ' ')
         .replaceAll(_noiseRe, '')
-        .replaceAll(RegExp(r'[\s\-(\[]+$'), '')
+        .replaceAll(RegExp(r'[\s\-(\[（【]+$'), '')
         .trim();
   }
 
-  /// 文件名 -> 结构化剧集 / 电影元数据（对齐并增强 DeepCloud scraper.ts 算法）
+  /// 文件名/片名一站式刮削（离线解析 + TMDB 候选匹配）
   static ParsedMediaFilename parseMediaFilename(String basename) {
-    final stem = basename.replaceAll(RegExp(r'\.[^./\\]+$'), '').replaceAll(RegExp(r'^.*[/\\]'), '');
+    final stem = basename
+        .replaceAll(RegExp(r'\.[A-Za-z0-9]{2,5}$'), '')
+        .replaceAll(RegExp(r'^.*[/\\]'), '')
+        .replaceFirst(RegExp(r'^[A-Za-z0-9]{1,3}\^'), '');
     final ep = _episodeRe.firstMatch(stem);
     if (ep != null) {
       final series = _cleanTitle(stem.substring(0, ep.start));
@@ -395,13 +406,16 @@ class TmdbToolkitService {
     if (!cfg.isConfigured) {
       return {'parsed': parsed.toMap(), 'matched': null, 'candidates': const [], 'configured': false};
     }
-    final hits = await search(
+    var hits = await search(
       dio,
       queryTitle,
       mediaType: queryType,
       year: overrideYear ?? parsed.year,
       cancelToken: cancelToken,
     );
+    if (hits.isEmpty && (overrideYear ?? parsed.year) != null) {
+      hits = await search(dio, queryTitle, mediaType: queryType, cancelToken: cancelToken);
+    }
     return {
       'parsed': parsed.toMap(),
       'matched': hits.isNotEmpty ? hits.first : null,

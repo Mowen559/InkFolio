@@ -2,12 +2,10 @@ import 'dart:io';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import '../../core/network/http_client.dart';
-import '../../core/toolkits/tmdb_toolkit_service.dart';
 import '../../core/toolkits/widget_models.dart';
 import '../../core/toolkits/widget_repository_store.dart';
 import '../../core/toolkits/widget_sandbox_runner.dart';
 import 'custom_page_editor_page.dart';
-import 'tmdb_match_and_settings_sheet.dart';
 
 /// 组件仓库与自定义页面管理工作台（全平台支持 QuickJS 运行 Forward / CapyPlayer 组件）
 class WidgetRepoHubPage extends StatefulWidget {
@@ -20,7 +18,6 @@ class WidgetRepoHubPage extends StatefulWidget {
 class _WidgetRepoHubPageState extends State<WidgetRepoHubPage> {
   List<ForwardWidgetEntry> _widgets = const [];
   List<CustomPageDef> _pages = const [];
-  TmdbConfig _tmdbConfig = const TmdbConfig();
   bool _busy = false;
 
   @override
@@ -32,12 +29,10 @@ class _WidgetRepoHubPageState extends State<WidgetRepoHubPage> {
   Future<void> _reload() async {
     final w = await WidgetRepositoryStore.loadWidgets();
     final p = await WidgetRepositoryStore.loadCustomPages();
-    final t = await TmdbToolkitService.loadConfig();
     if (mounted) {
       setState(() {
         _widgets = w;
         _pages = p;
-        _tmdbConfig = t;
       });
     }
   }
@@ -314,35 +309,6 @@ class _WidgetRepoHubPageState extends State<WidgetRepoHubPage> {
                 child: Text(
                   '页面由一个个组件区域组成（轮播图、横滑海报、横屏卡片、网格），可在首页右上角/换源弹窗的“自定义组件”分组里一键切换。',
                   style: TextStyle(fontSize: 12, color: theme.hintColor),
-                ),
-              ),
-              Padding(
-                padding: const EdgeInsets.only(left: 6, bottom: 8),
-                child: Text('TMDB 刮削工具包能力', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: theme.hintColor)),
-              ),
-              Card(
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
-                child: Column(
-                  children: [
-                    ListTile(
-                      leading: _roundBadge(const Color(0xFF6366F1), Icons.movie_filter_rounded),
-                      title: const Text('TMDB 刮削凭据与代理设置', style: TextStyle(fontWeight: FontWeight.w600)),
-                      subtitle: Text(_tmdbConfig.isConfigured ? '已配置 API Key (${_tmdbConfig.language})，组件 Widget.tmdb 与工具包共享可用' : '未配置 API Key（点击填入您自己的 v3/v4 Key）', style: const TextStyle(fontSize: 12)),
-                      trailing: const Icon(Icons.chevron_right_rounded),
-                      onTap: () async {
-                        await TmdbMatchAndSettingsSheet.showSettingsDialog(context);
-                        await _reload();
-                      },
-                    ),
-                    const Divider(height: 1),
-                    ListTile(
-                      leading: _roundBadge(const Color(0xFF8B5CF6), Icons.manage_search_rounded),
-                      title: const Text('手动文件名刮削与 TMDB 匹配测试', style: TextStyle(fontWeight: FontWeight.w600)),
-                      subtitle: const Text('支持 SxxExx 剧集号与编码噪声词自动剥离清洗，并返回 TMDB 候选列表', style: TextStyle(fontSize: 12)),
-                      trailing: const Icon(Icons.chevron_right_rounded),
-                      onTap: () => TmdbMatchAndSettingsSheet.showManualMatchDialog(context),
-                    ),
-                  ],
                 ),
               ),
             ],

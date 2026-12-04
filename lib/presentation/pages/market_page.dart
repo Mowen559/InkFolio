@@ -99,7 +99,8 @@ class _MarketPageState extends State<MarketPage> {
       );
 
   bool _isItemInstalled(MarketRuleItem item) =>
-      _installedMap.containsKey(item.title) || _installedInterfaces.containsKey(item.id);
+      MarketService.findInstalledRule(item, _installedMap) != null ||
+      _installedInterfaces.containsKey(item.id);
 
   List<MarketRuleItem> get _updatableRules =>
       _allMarketRules.where(_hasItemUpdate).toList();

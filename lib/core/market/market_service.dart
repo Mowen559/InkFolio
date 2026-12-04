@@ -305,6 +305,18 @@ class MarketService {
 
   Future<Map<String, String>> getInstalledHashes() => MarketIndexCache.getInstalledHashes();
 
+  /// 优先按稳定 ruleId（完整 ID 或 slug）匹配本地已安装规则，再回退 title
+  static HikerRule? findInstalledRule(MarketRuleItem item, Map<String, HikerRule> installedMap) {
+    final rawId = item.id.trim();
+    if (rawId.isNotEmpty) {
+      final slug = rawId.contains(':') ? rawId.split(':').last.trim() : rawId;
+      for (final r in installedMap.values) {
+        if (r.id == rawId || (slug.isNotEmpty && r.id == slug)) return r;
+      }
+    }
+    return installedMap[item.title];
+  }
+
   /// 判断远端规则是否有可用更新（版本号递增 或 同版本内容指纹变更）
   static bool isRuleUpdateAvailable(
     MarketRuleItem item, {
@@ -312,7 +324,7 @@ class MarketService {
     required Map<String, String> installedInterfaces,
     Map<String, String> installedHashes = const {},
   }) {
-    final installedRule = installedMap[item.title];
+    final installedRule = findInstalledRule(item, installedMap);
     final installedInterfaceVer = installedInterfaces[item.id];
     if (installedRule == null && installedInterfaceVer == null) return false;
     final localVer = installedRule?.version ?? installedInterfaceVer ?? '';
@@ -355,9 +367,9 @@ class MarketService {
     String? targetGroup,
     bool useAutoGroupRecommendation = false,
   }) async {
-    // 查找本地同名规则，避免重复插入产生多条记录
+    // 查找本地已安装规则（优先按稳定 ruleId/slug 匹配，再回退同名规则）
     final installedMap = await getInstalledRuleMap();
-    final existing = installedMap[item.title];
+    final existing = findInstalledRule(item, installedMap);
 
     HikerRule finalRule;
 

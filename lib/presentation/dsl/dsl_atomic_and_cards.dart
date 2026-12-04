@@ -396,7 +396,9 @@ class DslAtomicAndCards {
             ),
             alignment: Alignment.center,
             child: qrData.isNotEmpty
-                ? QrImageView(data: qrData, size: qrSize, backgroundColor: Colors.white)
+                ? (qrData.contains('passport.baidu.com/v2/api/qrcode')
+                    ? Image.network(qrData, width: qrSize, height: qrSize, fit: BoxFit.contain)
+                    : QrImageView(data: qrData, size: qrSize, backgroundColor: Colors.white))
                 : const Icon(Icons.qr_code_2_rounded, size: 56, color: Colors.black38),
           ),
         );

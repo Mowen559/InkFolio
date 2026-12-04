@@ -12,6 +12,7 @@ import 'package:deepcloud_mobile/core/agent/mcp_rule_dev_resources.dart';
 import 'package:deepcloud_mobile/core/agent/pending_action_queue.dart';
 import 'package:deepcloud_mobile/core/database/app_database.dart';
 import 'package:deepcloud_mobile/core/database/database_schema_migrator.dart';
+import 'package:deepcloud_mobile/core/dsl/dsl_block_ref_resolver.dart';
 import 'package:deepcloud_mobile/core/dsl/dsl_isolate_executor.dart';
 import 'package:deepcloud_mobile/core/kernel/contribution_registry.dart';
 import 'package:deepcloud_mobile/core/kernel/mcp_contribution_bridge.dart';
@@ -82,7 +83,39 @@ void main() {
 
       final exec = DslIsolateExecutor(appResolver: DslAppRepository.resolveAppById);
       final listRes = await exec.execute(pkg, 'listBlocks', const {});
-      expect((listRes.data as List).length, 5);
+      expect((listRes.data as List).length, 9);
+
+      final staggeredRef = resolveDslBlockRefNode(
+        DeepNodeDefinition.fromJson({
+          'id': 'my_staggered',
+          'type': 'BlockRef',
+          'props': {'block': 'staggered-grid', 'title': '开源瀑布流'},
+        }),
+      );
+      expect(staggeredRef, isNotNull);
+      expect(staggeredRef!.children.first.variant, 'staggered');
+
+      final refNode = DeepNodeDefinition.fromJson({
+        'id': 'my_grid',
+        'type': 'BlockRef',
+        'props': {
+          'block': 'poster-grid',
+          'title': '精选电影',
+          'columns': {'desktop': 6, 'mobile': 3},
+          'navigatePage': 'vodDetail',
+        },
+        'bind': '\${state.vods}',
+      });
+      final expanded = resolveDslBlockRefNode(refNode);
+      expect(expanded, isNotNull);
+      expect(expanded!.type, 'Section');
+      expect(expanded.id, 'my_grid__blk_poster_sec');
+      expect(expanded.props['title'], '精选电影');
+      final grid = expanded.children.first;
+      expect(grid.type, 'Grid');
+      expect(grid.bind, '\${state.vods}');
+      expect((grid.props['columns'] as Map)['desktop'], 6);
+      expect(grid.itemTemplate!.onClick.first['page'], 'vodDetail');
     });
 
     test('McpRuleDevResources 与 list_host_capabilities 完整暴露能力字典与已装服务', () async {
@@ -104,7 +137,7 @@ void main() {
       final resAll = await bus.dispatch(const AgentInvocation(tool: 'list_host_capabilities', args: {'category': 'all'}));
       expect(resAll.isOk, isTrue);
       final data = resAll.data as Map<String, dynamic>;
-      expect((data['uiBlocks'] as List).length, 5);
+      expect((data['uiBlocks'] as List).length, 9);
       expect((data['hikerHostApis'] as List), isNotEmpty);
       expect((data['dslPrimitives'] as List), isNotEmpty);
       expect(

@@ -1,5 +1,8 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_staggered_grid_view/flutter_staggered_grid_view.dart';
 import '../../core/device/device_profile.dart';
+import '../../core/dsl/dsl_action_condition_helper.dart';
+import '../../core/dsl/dsl_block_ref_resolver.dart';
 import '../../core/dsl/dsl_expression_and_extractors.dart';
 import '../../domain/dsl/deep_page_models.dart';
 import '../components/tv_focusable_card.dart';
@@ -87,6 +90,7 @@ class _DeepPageRendererState extends State<DeepPageRenderer> {
   Map<String, dynamic> _scope({Map<String, dynamic>? item, int? index}) => {
         'state': widget.state,
         'route': widget.route,
+        'params': widget.route,
         'form': widget.form,
         if (item != null) 'item': item,
         if (index != null) 'index': index,
@@ -102,7 +106,11 @@ class _DeepPageRendererState extends State<DeepPageRenderer> {
     if (raw == null || raw.isEmpty) return null;
     final scope = _scope(item: item, index: index);
     if (!raw.contains(r'${') &&
-        (raw.startsWith('state.') || raw.startsWith('route.') || raw.startsWith('item.') || raw.startsWith('form.'))) {
+        (raw.startsWith('state.') ||
+            raw.startsWith('route.') ||
+            raw.startsWith('params.') ||
+            raw.startsWith('item.') ||
+            raw.startsWith('form.'))) {
       return DslExpressionAndExtractors.readPath(scope, raw);
     }
     return DslExpressionAndExtractors.evaluate(raw, scope);
@@ -189,6 +197,15 @@ class _DeepPageRendererState extends State<DeepPageRenderer> {
     int? index,
   }) {
     if (widget.autoInfiniteScroll && node.type == 'Pagination') return const SizedBox.shrink();
+    if (node.visibleWhen != null && !DslActionConditionHelper.matches(node.visibleWhen, _scope(item: item, index: index))) {
+      return const SizedBox.shrink();
+    }
+    if (node.type == 'BlockRef') {
+      final expanded = resolveDslBlockRefNode(node);
+      if (expanded != null) {
+        return _buildBoxWidget(context, expanded, fullBleedHero: fullBleedHero, stageFocusNode: stageFocusNode, onJumpLeftSidebar: onJumpLeftSidebar, onQuickPlayFirst: onQuickPlayFirst, item: item, index: index);
+      }
+    }
     final theme = Theme.of(context);
     final props = _resolveProps(node, item: item, index: index);
     final bound = _resolveBind(node, item: item, index: index);
@@ -212,50 +229,7 @@ class _DeepPageRendererState extends State<DeepPageRenderer> {
         );
 
       case 'DataList':
-        final rows = bound is List ? bound.whereType<Map>().toList() : const <Map>[];
-        if (rows.isEmpty) {
-          final emptyText = '${props['emptyText'] ?? '暂无条目'}';
-          return Container(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 18),
-            decoration: BoxDecoration(
-              color: theme.cardColor,
-              borderRadius: BorderRadius.circular(16),
-              border: Border.all(color: theme.dividerColor, width: 0.8),
-            ),
-            child: Text(emptyText, style: TextStyle(fontSize: 12.5, color: theme.hintColor)),
-          );
-        }
-        return Container(
-          decoration: BoxDecoration(
-            color: theme.cardColor,
-            borderRadius: BorderRadius.circular(16),
-            border: Border.all(color: theme.dividerColor, width: 0.8),
-          ),
-          child: Column(
-            children: [
-              for (var i = 0; i < rows.length; i++)
-                TvFocusable(
-                  scaleMultiplier: 1.01,
-                  borderRadius: BorderRadius.circular(12),
-                  onTap: node.onClick.isNotEmpty
-                      ? () => widget.onTriggerActions(node.onClick, item: Map<String, dynamic>.from(rows[i]), index: i)
-                      : null,
-                  child: ListTile(
-                    dense: variant == 'compact',
-                    leading: CircleAvatar(
-                      radius: 12,
-                      backgroundColor: theme.colorScheme.primary.withOpacity(0.16),
-                      child: Text('${i + 1}', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: theme.colorScheme.primary)),
-                    ),
-                    title: Text((rows[i]['title'] ?? rows[i]['name'] ?? '').toString(), maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600)),
-                    subtitle: rows[i]['badge'] != null
-                        ? Text('${rows[i]['badge']}', maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 11.5, color: theme.hintColor))
-                        : null,
-                  ),
-                ),
-            ],
-          ),
-        );
+        return _buildDataListWidget(context, node, props, bound, variant);
 
       case 'Section':
       case 'Page':

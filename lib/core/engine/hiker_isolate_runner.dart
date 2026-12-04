@@ -463,10 +463,13 @@ class HikerIsolateRunner {
     String codeToExecute = '',
     String myType = 'home',
     void Function(HikerUiAction)? onUiAction,
+    void Function(List<RuleItem>)? onPartialItems,
     void Function(Map<String, dynamic>)? onPageParamsUpdated,
     Duration timeout = const Duration(seconds: 60),
   }) async {
-    final engine = HikerIsolateRunner.acquire(rule: rule, timeout: timeout)..onUiAction = onUiAction;
+    final engine = HikerIsolateRunner.acquire(rule: rule, timeout: timeout)
+      ..onUiAction = onUiAction
+      ..onInitialResult = onPartialItems;
     try {
       await engine.initSandbox(
         currentUrl: currentUrl, page: page, keyword: keyword, input: input,

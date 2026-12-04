@@ -19,7 +19,12 @@ class SandboxRuntimeShims {
       global.java.lang.Integer = global.java.lang.Integer || Number;
       global.java.lang.Long = global.java.lang.Long || global.java.lang.Integer;
       global.java.lang.Boolean = global.java.lang.Boolean || Boolean;
-      global.java.lang.Thread.sleep = function(ms) { return; };
+      global.java.lang.Thread.sleep = function(ms) {
+        var n = Math.max(0, Math.min(5000, parseInt(ms, 10) || 0));
+        if (n > 0 && typeof sendMessage === 'function') {
+          sendMessage('__native_sleep', JSON.stringify({ ms: n }));
+        }
+      };
       global.java.lang.Thread.currentThread = function() {
         return {
           getName: function() { return 'main'; },

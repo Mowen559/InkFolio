@@ -13,7 +13,9 @@ extension _DslSliverBuilderPart on _DeepPageRendererState {
     final isWide = stageWidth >= 660;
     final sidePad = ((stageWidth - 1520) / 2).clamp(26.0, 2000.0);
 
-    final rawNodes = mobileTree.type == 'Page' ? mobileTree.children : [mobileTree];
+    final rawNodes = (mobileTree.type == 'Page' ? mobileTree.children : [mobileTree])
+        .where((n) => n.visibleWhen == null || DslActionConditionHelper.matches(n.visibleWhen, _scope()))
+        .toList();
     final heroNodes = rawNodes.where((n) => n.type == 'HeroBanner').toList();
     final heroBind = heroNodes.isNotEmpty ? heroNodes.first.bind : null;
     final quickPlayFirst = _resolveQuickPlayFirst(mobileTree);
@@ -203,7 +205,10 @@ extension _DslSliverBuilderPart on _DeepPageRendererState {
     }
 
     if (widget.autoInfiniteScroll) {
-      final loadedCount = widget.state['items'] is List ? (widget.state['items'] as List).length : 0;
+      final listData = widget.state['items'] is List
+          ? (widget.state['items'] as List)
+          : (widget.state['results'] is List ? (widget.state['results'] as List) : const []);
+      final loadedCount = listData.length;
       final curPage = int.tryParse('${widget.state['page'] ?? 1}') ?? 1;
       slivers.add(
         SliverToBoxAdapter(

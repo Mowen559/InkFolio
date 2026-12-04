@@ -9,6 +9,8 @@ import '../kernel/contribution_registry.dart';
 import '../network/http_client.dart';
 import 'dsl_expression_and_extractors.dart';
 import 'dsl_federation_engine.dart';
+import 'dsl_function_runner.dart';
+import 'dsl_hiker_interop_helper.dart';
 import 'dsl_host_bridge.dart';
 import 'dsl_http_failover.dart';
 import 'dsl_role_dispatcher.dart';
@@ -59,15 +61,18 @@ class DslCacheEntry {
 class DslIsolateExecutor {
   static final Map<String, DslCacheEntry> _sharedCache = {};
   final Dio _dio;
+  Dio get dio => _dio;
   final Future<DeepAppPackage?> Function(String appId)? appResolver;
   final Future<List<DeepAppPackage>> Function(String role, String mode)? roleResolver;
   final Future<dynamic> Function(Map<String, dynamic> req)? legacyHikerBridge;
+  final DslCustomFunctionRunner? customFunctionRunner;
 
   DslIsolateExecutor({
     Dio? dio,
     this.appResolver,
     this.roleResolver,
     this.legacyHikerBridge,
+    this.customFunctionRunner,
   }) : _dio = dio ?? AppHttpClient.instance.directDio;
 
   static void evictAllForTest() {
@@ -316,6 +321,24 @@ class DslIsolateExecutor {
             currentData = sub.data;
           }
         }
+      } else if (op == 'callFunction') {
+        await flushComputeBatch();
+        currentData = await DslFunctionRunner.execute(
+          pkg: pkg,
+          step: step,
+          stepCtx: stepCtx,
+          inputData: currentData,
+          customRunner: customFunctionRunner,
+        );
+      } else if (op == 'callHikerRule') {
+        await flushComputeBatch();
+        currentData = await DslHikerInteropHelper.executeCallHikerRule(
+          step: step,
+          executor: this,
+          inputData: currentData,
+          hostPkg: pkg,
+          onPartialData: onPartialData,
+        );
       } else if (op == 'callRole') {
         await flushComputeBatch();
         currentData = await DslRoleDispatcher.executeCallRole(

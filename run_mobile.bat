@@ -76,11 +76,13 @@ if "%FLUTTER_STORAGE_BASE_URL%"=="" set "FLUTTER_STORAGE_BASE_URL=https://storag
 
 REM 4. Enter directory and run
 cd /d "%TARGET_DIR%"
+if "%DEEPCLOUD_SERVER_URL%"=="" set "DEEPCLOUD_SERVER_URL=http://192.144.145.23:8080"
 cls
 echo ============================================================
 echo   DeepCloud Mobile (Debug Mode - Hot Reload Enabled)
 echo ============================================================
 echo   Project: %TARGET_DIR%
+echo   Server : %DEEPCLOUD_SERVER_URL%
 echo.
 echo   Hot Reload Controls:
 echo     [r]  : Hot Reload (instant UI and logic reload)
@@ -91,7 +93,7 @@ echo ============================================================
 echo Launching Flutter Windows application, please wait...
 echo.
 
-flutter run -d windows
+flutter run -d windows --dart-define=DEEPCLOUD_SERVER_URL=%DEEPCLOUD_SERVER_URL%
 
 if %ERRORLEVEL% neq 0 (
     echo.

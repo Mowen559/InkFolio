@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io' show sleep;
 import 'package:flutter/foundation.dart';
 import 'package:flutter_js/flutter_js.dart';
 import '../../../domain/models/col_type.dart';
@@ -178,6 +179,15 @@ class JsEngineChannelRegistrar {
         debugPrint('[HikerJsEngine] __native_py_rpc error: $e');
         return null;
       }
+    });
+
+    jsRuntime.onMessage('__native_sleep', (dynamic args) {
+      if (isDisposed()) return '';
+      final map = JsCodeSanitizer.safeMap(args);
+      final rawMs = int.tryParse('${map?['ms'] ?? args ?? 0}') ?? 0;
+      final clampedMs = rawMs.clamp(0, 5000);
+      if (clampedMs > 0) sleep(Duration(milliseconds: clampedMs));
+      return '';
     });
 
     jsRuntime.onMessage('__postResult', (dynamic args) {

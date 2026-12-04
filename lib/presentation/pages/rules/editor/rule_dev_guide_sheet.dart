@@ -230,10 +230,50 @@ class _CapabilityKitTabState extends State<_CapabilityKitTab> {
             'mode': 'first-success',
           }),
         },
+      if (_category == 'guide') ...[
+        {
+          'tag': '能力注入',
+          'title': '声明 contributes.providers + exports',
+          'summary': '在工具包或规则顶层声明 roles、contributes.providers 与 exports.pipelines，供其他规则按角色调度。',
+          'snippet': const JsonEncoder.withIndent('  ').convert({
+            'roles': ['stream-resolver'],
+            'contributes': {
+              'providers': [
+                {'id': 'my-resolver', 'role': 'stream-resolver', 'pipeline': 'resolveSharePlay', 'priority': 90}
+              ],
+            },
+            'exports': {'pipelines': {'resolveSharePlay': {'description': '解析可播放直链'}}},
+          }),
+        },
+        {
+          'tag': '能力引用',
+          'title': '管道中使用 callRole / callProvider',
+          'summary': 'callRole 按角色自动匹配已安装服务；callProvider 按固定 ID 调用。',
+          'snippet': const JsonEncoder.withIndent('  ').convert({
+            'op': 'callRole',
+            'role': 'stream-resolver',
+            'pipeline': 'resolveSharePlay',
+            'params': {'url': '\${item.url}'},
+            'fallback': '\${item.url}',
+          }),
+        },
+        {
+          'tag': '组件引用',
+          'title': '页面中使用 BlockRef 引用通用组件库',
+          'summary': '在 pages.*.root 直接引用 poster-grid 等标准积木并覆盖标题/列数/数据绑定。',
+          'snippet': const JsonEncoder.withIndent('  ').convert({
+            'id': 'home_posters',
+            'type': 'BlockRef',
+            'props': {'block': 'poster-grid', 'title': '最新热门', 'columns': {'desktop': 6, 'mobile': 3}},
+            'bind': '\${state.items}',
+          }),
+        },
+      ],
     ];
 
     const tabs = [
       ('ui', '通用组件积木'),
+      ('guide', '注入与引用'),
       ('hiker_api', '海阔宿主函数'),
       ('dsl_primitive', 'DSL 原语'),
       ('role_provider', '已装服务'),

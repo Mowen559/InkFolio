@@ -192,7 +192,7 @@ class DslHostBridge {
     final fields = act['fields'] is List ? (act['fields'] as List).whereType<Map>().toList() : const <Map>[];
     final controllers = <String, TextEditingController>{};
     for (final f in fields) {
-      final k = '${f['field'] ?? ''}';
+      final k = '${f['field'] ?? f['key'] ?? ''}';
       if (k.isNotEmpty) controllers[k] = TextEditingController(text: '${f['defaultValue'] ?? ''}');
     }
 
@@ -217,9 +217,9 @@ class DslHostBridge {
                       child: TextField(
                         autofocus: i == 0,
                         textInputAction: i + 1 < fields.length ? TextInputAction.next : TextInputAction.done,
-                        controller: controllers['${fields[i]['field'] ?? ''}'],
+                        controller: controllers['${fields[i]['field'] ?? fields[i]['key'] ?? ''}'],
                         decoration: InputDecoration(
-                          labelText: '${fields[i]['label'] ?? fields[i]['field'] ?? ''}',
+                          labelText: '${fields[i]['label'] ?? fields[i]['field'] ?? fields[i]['key'] ?? ''}',
                           hintText: '${fields[i]['placeholder'] ?? ''}',
                           border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
                           isDense: true,
@@ -247,9 +247,11 @@ class DslHostBridge {
         ),
       ),
     );
-    for (final c in controllers.values) {
-      c.dispose();
-    }
+    Future<void>.delayed(const Duration(milliseconds: 350), () {
+      for (final c in controllers.values) {
+        c.dispose();
+      }
+    });
     return result;
   }
 

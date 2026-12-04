@@ -6,11 +6,16 @@ import '../../domain/dsl/deep_page_models.dart';
 import '../player/player_launch_guard.dart';
 import '../router/hiker_action_parser.dart';
 import '../router/hiker_media_router.dart';
+import 'dsl_action_condition_helper.dart';
 import 'dsl_action_primitives_helper.dart';
 import 'dsl_expression_and_extractors.dart';
+import 'dsl_function_runner.dart';
+import 'dsl_hiker_interop_helper.dart';
 import 'dsl_history_favorite_bridge.dart';
 import 'dsl_host_bridge.dart';
 import 'dsl_isolate_executor.dart';
+import 'dsl_modal_dialog_helper.dart';
+import 'dsl_protocol_router_helper.dart';
 import 'dsl_role_dispatcher.dart';
 
 class DslActionExecutor {
@@ -37,14 +42,11 @@ class DslActionExecutor {
     return base;
   }
 
-  static ({String pipeline, String assignTo})? inferFeedFromActions(List<Map<String, dynamic>> actions) {
-    for (final act in actions) {
-      if (act['type'] == 'fetchPipeline' && act['pipeline'] != null && act['assignTo'] != null) {
-        return (pipeline: act['pipeline'].toString(), assignTo: act['assignTo'].toString());
-      }
-    }
-    return null;
-  }
+  static ({String pipeline, String assignTo})? inferFeedFromActions(
+    List<Map<String, dynamic>> actions, {
+    Map<String, dynamic>? state,
+  }) =>
+      DslActionPrimitivesHelper.inferFeedFromActions(actions, state: state);
 
   static Map<String, dynamic> writeStatePath(
     Map<String, dynamic> prev,
@@ -77,7 +79,7 @@ class DslActionExecutor {
     CancelToken? cancelToken,
     required void Function(Map<String, dynamic> nextState) onStateUpdated,
     required void Function(String pageKey, Map<String, dynamic> params) onNavigate,
-    void Function(String appId, String pageKey, Map<String, dynamic> params)? onNavigateApp,
+    FutureOr<bool> Function(String appId, String pageKey, Map<String, dynamic> params)? onNavigateApp,
     Future<bool> Function(String url, String ua)? onAuthChallenge,
     VoidCallback? onOpenRuleDrawer,
     VoidCallback? onSourcesChanged,
@@ -85,17 +87,50 @@ class DslActionExecutor {
   }) async {
     var workingState = Map<String, dynamic>.from(state);
     var bypassNextFetchCache = false;
+    Future<Map<String, dynamic>> runSub(
+      List<Map<String, dynamic>> subActs, {
+      Map<String, dynamic>? baseState,
+      Map<String, dynamic>? extraForm,
+      Map<String, dynamic>? extraEvent,
+    }) async {
+      var nestedState = baseState ?? workingState;
+      await executeActions(
+        actions: subActs,
+        pkg: pkg,
+        state: nestedState,
+        route: route,
+        form: extraForm != null ? {...form, ...extraForm} : form,
+        item: item,
+        index: index,
+        event: extraEvent ?? event,
+        cancelToken: cancelToken,
+        onStateUpdated: (s) {
+          nestedState = s;
+          workingState = s;
+          onStateUpdated(s);
+        },
+        onNavigate: onNavigate,
+        onNavigateApp: onNavigateApp,
+        onAuthChallenge: onAuthChallenge,
+        onOpenRuleDrawer: onOpenRuleDrawer,
+        onSourcesChanged: onSourcesChanged,
+        uiContext: uiContext,
+      );
+      return nestedState;
+    }
 
     for (final rawAct in actions) {
       if (cancelToken?.isCancelled == true) return;
       final scope = {
         'state': workingState,
         'route': route,
+        'params': route,
         'form': form,
         if (item != null) 'item': item,
         if (index != null) 'index': index,
         if (event != null) 'event': event,
       };
+      if (!DslActionConditionHelper.matches(rawAct['when'], scope)) continue;
       final act = Map<String, dynamic>.from(DslExpressionAndExtractors.evaluate(rawAct, scope) as Map);
       final type = act['type']?.toString() ?? '';
 
@@ -134,30 +169,13 @@ class DslActionExecutor {
         };
         onStateUpdated(workingState);
       } else if (type == 'openModal' && uiContext != null && uiContext.mounted) {
-        final modalForm = await DslHostBridge.showDslModal(uiContext, act);
-        if (modalForm != null && rawAct['onSubmit'] is List && uiContext.mounted) {
-          final submitActs = (rawAct['onSubmit'] as List).whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList();
-          await executeActions(
-            actions: submitActs,
-            pkg: pkg,
-            state: workingState,
-            route: route,
-            form: {...form, ...modalForm},
-            item: item,
-            index: index,
-            event: event,
-            cancelToken: cancelToken,
-            onStateUpdated: (next) {
-              workingState = next;
-              onStateUpdated(next);
-            },
-            onNavigate: onNavigate,
-            onNavigateApp: onNavigateApp,
-            onAuthChallenge: onAuthChallenge,
-            onOpenRuleDrawer: onOpenRuleDrawer,
-            uiContext: uiContext,
-          );
-        }
+        await DslModalDialogHelper.handleOpenModal(
+          uiContext: uiContext,
+          rawAct: rawAct,
+          evaluatedAct: act,
+          runNested: (nestedActs, {extraForm, extraEvent}) =>
+              runSub(nestedActs, extraForm: extraForm, extraEvent: extraEvent),
+        );
       } else if (type == 'openHost' && uiContext != null && uiContext.mounted) {
         final openRes = await DslActionPrimitivesHelper.executeOpenHost(
           uiContext: uiContext,
@@ -234,14 +252,15 @@ class DslActionExecutor {
           }
         }
       } else if (type == 'navigate') {
-        final targetApp = act['app']?.toString().trim() ?? '';
-        final nextPage = act['page']?.toString() ?? pkg.entryPage;
-        final params = act['params'] is Map ? Map<String, dynamic>.from(act['params']) : <String, dynamic>{};
-        if (targetApp.isNotEmpty && targetApp != pkg.id && onNavigateApp != null) {
-          onNavigateApp(targetApp, nextPage, params);
-        } else {
-          onNavigate(nextPage, params);
-        }
+        await DslProtocolRouterHelper.handleNavigate(
+          rawAct: rawAct,
+          act: act,
+          pkg: pkg,
+          pipelineExecutor: pipelineExecutor,
+          onNavigate: onNavigate,
+          onNavigateApp: onNavigateApp == null ? null : (a, p, m) async => await onNavigateApp(a, p, m),
+          runFallback: (fb) => runSub(fb),
+        );
       } else if (type == 'openSearch' && uiContext != null && uiContext.mounted) {
         final kw = '${act['keyword'] ?? ''}'.trim();
         if (kw.isNotEmpty) {
@@ -262,32 +281,22 @@ class DslActionExecutor {
           onStateUpdated: onStateUpdated,
           cancelToken: cancelToken,
           uiContext: uiContext,
-          runNestedActions: (acts, nextSt, {extraEvent}) async {
-            var nestedState = nextSt;
-            await executeActions(
-              actions: acts,
-              pkg: pkg,
-              state: nextSt,
-              route: route,
-              form: form,
-              item: item,
-              index: index,
-              event: extraEvent ?? event,
-              cancelToken: cancelToken,
-              onStateUpdated: (s) {
-                nestedState = s;
-                workingState = s;
-                onStateUpdated(s);
-              },
-              onNavigate: onNavigate,
-              onNavigateApp: onNavigateApp,
-              onAuthChallenge: onAuthChallenge,
-              onOpenRuleDrawer: onOpenRuleDrawer,
-              onSourcesChanged: onSourcesChanged,
-              uiContext: uiContext,
-            );
-            return nestedState;
-          },
+          runNestedActions: (acts, nextSt, {extraEvent}) =>
+              runSub(acts, baseState: nextSt, extraEvent: extraEvent),
+        );
+      } else if (type == 'runFunction') {
+        final out = await DslFunctionRunner.execute(
+          pkg: pkg, step: act, stepCtx: scope, inputData: workingState,
+          customRunner: pipelineExecutor.customFunctionRunner,
+        );
+        final assignTo = act['assignTo']?.toString() ?? '';
+        if (assignTo.isNotEmpty) {
+          workingState = writeStatePath(workingState, assignTo, out);
+          onStateUpdated(workingState);
+        }
+      } else if (type == 'openHikerPage') {
+        await DslHikerInteropHelper.handleOpenHikerPage(
+          uiContext: uiContext, rawAct: rawAct, evaluatedAct: act, runFallback: runSub,
         );
       } else if (type == 'toast' && uiContext != null && uiContext.mounted) {
         final msg = act['message']?.toString() ?? '';
@@ -298,24 +307,8 @@ class DslActionExecutor {
     }
   }
 
-  static String encodeMultiSourcePayload(dynamic rawUrls, String fallbackUrl) {
-    final urls = <String>[];
-    if (rawUrls is List) {
-      for (final entry in rawUrls) {
-        final u = entry is Map ? '${entry['url'] ?? ''}'.trim() : '$entry'.trim();
-        if (u.isNotEmpty && !urls.contains(u)) urls.add(u);
-      }
-    }
-    if (urls.isEmpty && fallbackUrl.trim().isNotEmpty) {
-      urls.add(fallbackUrl.trim());
-    }
-    if (urls.isEmpty) return '';
-    if (urls.length == 1) return urls.first;
-    return jsonEncode({
-      'names': List<String>.generate(urls.length, (i) => '优选源 ${i + 1}'),
-      'urls': urls,
-    });
-  }
+  static String encodeMultiSourcePayload(dynamic rawUrls, String fallbackUrl) =>
+      DslHikerInteropHelper.encodeMultiSourcePayload(rawUrls, fallbackUrl);
 
   static Map? _pickActivePlaylist(List rawPlaylists, Map<String, dynamic> scope) {
     final clicked = scope['item'] is Map ? scope['item'] as Map : null;

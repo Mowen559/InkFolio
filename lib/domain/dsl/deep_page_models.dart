@@ -59,6 +59,7 @@ class DeepNodeDefinition {
   final String? variant;
   final Map<String, dynamic> props;
   final String? bind;
+  final dynamic visibleWhen;
   final DeepNodeDefinition? itemTemplate;
   final DeepNodeDefinition? mobileFallback;
   final List<Map<String, dynamic>> onClick;
@@ -73,6 +74,7 @@ class DeepNodeDefinition {
     this.variant,
     this.props = const {},
     this.bind,
+    this.visibleWhen,
     this.itemTemplate,
     this.mobileFallback,
     this.onClick = const [],
@@ -94,6 +96,7 @@ class DeepNodeDefinition {
       variant: json['variant']?.toString(),
       props: json['props'] is Map ? Map<String, dynamic>.from(json['props']) : const {},
       bind: json['bind']?.toString(),
+      visibleWhen: json['visibleWhen'],
       itemTemplate: json['itemTemplate'] is Map
           ? DeepNodeDefinition.fromJson(Map<String, dynamic>.from(json['itemTemplate']))
           : null,
@@ -119,6 +122,7 @@ class DeepNodeDefinition {
         if (variant != null) 'variant': variant,
         if (props.isNotEmpty) 'props': props,
         if (bind != null) 'bind': bind,
+        if (visibleWhen != null) 'visibleWhen': visibleWhen,
         if (itemTemplate != null) 'itemTemplate': itemTemplate!.toJson(),
         if (mobileFallback != null) 'mobileFallback': mobileFallback!.toJson(),
         if (onClick.isNotEmpty) 'onClick': onClick,
@@ -218,9 +222,11 @@ class DeepAppPackage {
   final String entryPage;
   final DeepStyleRecipe styleRecipe;
   final List<String> roles;
+  final List<String> protocols;
   final Map<String, dynamic> exports;
   final Map<String, dynamic> contributes;
   final Map<String, CompositeComponentDef> components;
+  final Map<String, Map<String, dynamic>> functions;
   final Map<String, List<Map<String, dynamic>>> pipelines;
   final Map<String, DeepPageDefinition> pages;
 
@@ -231,9 +237,11 @@ class DeepAppPackage {
     required this.entryPage,
     this.styleRecipe = const DeepStyleRecipe(),
     this.roles = const [],
+    this.protocols = const [],
     this.exports = const {},
     this.contributes = const {},
     this.components = const {},
+    this.functions = const {},
     this.pipelines = const {},
     required this.pages,
   });
@@ -268,9 +276,11 @@ class DeepAppPackage {
       entryPage: app['entryPage']?.toString() ?? (pages.keys.isNotEmpty ? pages.keys.first : 'home'),
       styleRecipe: DeepStyleRecipe.fromJson(styleMap.isNotEmpty ? styleMap : null),
       roles: (json['roles'] is List) ? (json['roles'] as List).map((e) => e.toString()).toList() : const [],
+      protocols: (json['protocols'] is List) ? (json['protocols'] as List).map((e) => e.toString()).toList() : const [],
       exports: _coerceJsonMap(json['exports']),
       contributes: _coerceJsonMap(json['contributes']),
       components: comps,
+      functions: _coerceJsonMap(json['functions']).map((k, v) => MapEntry(k, _coerceJsonMap(v))),
       pipelines: rawPipelines.map((k, v) {
         dynamic stepsRaw = _coerceJsonMap(v)['steps'];
         if (stepsRaw == null && v is String && v.trim().startsWith('[')) {
@@ -324,6 +334,7 @@ class DeepAppPackage {
       variant: cur.variant,
       props: cur.props,
       bind: cur.bind,
+      visibleWhen: cur.visibleWhen,
       itemTemplate: cur.itemTemplate != null ? resolveMobileNode(cur.itemTemplate!, depth + 1) : null,
       onClick: cur.onClick,
       onChange: cur.onChange,

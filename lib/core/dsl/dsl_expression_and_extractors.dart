@@ -32,6 +32,24 @@ class DslExpressionAndExtractors {
     return cur;
   }
 
+  static dynamic _evalExpr(String rawExpr, Map<String, dynamic> context) {
+    if (!rawExpr.contains('|')) return readPath(context, rawExpr);
+    final (candidates, pipes) = parseFallbackAndPipes(rawExpr);
+    dynamic val;
+    for (final c in candidates) {
+      final v = readPath(context, c);
+      if (v != null && '$v'.isNotEmpty) {
+        val = v;
+        break;
+      }
+      val ??= v;
+    }
+    for (final p in pipes) {
+      val = applyPipe(val, p);
+    }
+    return val;
+  }
+
   static dynamic evaluate(dynamic template, Map<String, dynamic> context) {
     if (template is List) {
       return template.map((e) => evaluate(e, context)).toList();
@@ -43,10 +61,10 @@ class DslExpressionAndExtractors {
 
     final exact = _exactExpr.firstMatch(template);
     if (exact != null) {
-      return readPath(context, exact.group(1)!);
+      return _evalExpr(exact.group(1)!, context);
     }
     return template.replaceAllMapped(_inlineExpr, (m) {
-      final val = readPath(context, m.group(1)!);
+      final val = _evalExpr(m.group(1)!, context);
       return val == null ? '' : val.toString();
     });
   }
@@ -74,7 +92,7 @@ class DslExpressionAndExtractors {
     final p = pipeExpr.trim();
     if (p == 'trim') return value?.toString().trim() ?? '';
     if (p == 'toNumber') return double.tryParse(value?.toString() ?? '') ?? 0;
-    if (p == 'urlEncode') return Uri.encodeComponent(value?.toString() ?? '');
+    if (p == 'urlEncode' || p == 'urlencode') return Uri.encodeComponent(value?.toString() ?? '');
     if (p == 'resolveUrl') return HikerHtmlParser.resolveUrl(value?.toString() ?? '', baseUrl);
     final regMatch = RegExp(r'''^regex\(\s*['"](.+?)['"](?:\s*,\s*(\d+))?\s*\)$''').firstMatch(p);
     if (regMatch != null) {

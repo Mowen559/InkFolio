@@ -43,6 +43,8 @@ class DslRoleDispatcher {
   static String roleDisplayName(String role) {
     const names = {
       'stream-resolver': '网盘与直链解析服务',
+      'pan-search-source': '网盘资源检索源',
+      'netdisk-provider': '网盘浏览与剧集解析服务',
       'tracker-provider': '剧集追更服务',
       'metadata-provider': '影视元数据刮削',
       'widget-provider': '通用组件与扩展服务',
@@ -95,6 +97,7 @@ class DslRoleDispatcher {
   }) async {
     final role = '${step['role'] ?? ''}'.trim();
     final targetPipe = '${step['pipeline'] ?? ''}'.trim();
+    final protocol = '${step['protocol'] ?? ''}'.trim().toLowerCase();
     final mode = '${step['mode'] ?? 'first-success'}'.trim();
     final params = step['params'] is Map ? Map<String, dynamic>.from(step['params'] as Map) : const <String, dynamic>{};
     final hasFallback = step.containsKey('fallback');
@@ -102,6 +105,7 @@ class DslRoleDispatcher {
     final candidates = await _resolveCandidates(
       role: role,
       targetPipe: targetPipe,
+      protocol: protocol,
       mode: mode,
       appResolver: appResolver,
       roleResolver: roleResolver,
@@ -110,11 +114,21 @@ class DslRoleDispatcher {
     if (candidates.isEmpty) {
       _lastMissingRole = role;
       if (hasFallback) return step['fallback'];
-      throw StateError('CALL_ROLE_NOT_FOUND: 未找到为角色 "$role" 导出 "$targetPipe" 的已启用工具包');
+      throw StateError('CALL_ROLE_NOT_FOUND: 未找到为角色 "$role"${protocol.isNotEmpty ? ' (protocol=$protocol)' : ''} 导出 "$targetPipe" 的已启用工具包');
     }
 
     final aggregateResults = <dynamic>[];
     Object? lastError;
+
+    dynamic stampProvenance(dynamic item, DeepAppPackage? providerPkg) {
+      if (providerPkg != null && item is Map) {
+        final copy = Map<String, dynamic>.from(item);
+        copy.putIfAbsent('_providerAppId', () => providerPkg.id);
+        copy.putIfAbsent('_providerName', () => providerPkg.name);
+        return copy;
+      }
+      return item;
+    }
 
     for (final cand in candidates) {
       try {
@@ -123,7 +137,7 @@ class DslRoleDispatcher {
             : (await executor.execute(
                 cand.pkg!,
                 targetPipe,
-                {'params': params, 'state': const {}, 'route': const {}},
+                {'params': params, 'state': const {}, 'route': params},
                 cancelToken: cancelToken,
                 bypassCache: bypassCache,
                 callDepth: callDepth + 1,
@@ -133,9 +147,9 @@ class DslRoleDispatcher {
 
         if (mode == 'aggregate') {
           if (data is List) {
-            aggregateResults.addAll(data);
+            aggregateResults.addAll(data.map((it) => stampProvenance(it, cand.pkg)));
           } else if (data != null) {
-            aggregateResults.add(data);
+            aggregateResults.add(stampProvenance(data, cand.pkg));
           }
           continue;
         }
@@ -156,9 +170,28 @@ class DslRoleDispatcher {
     return null;
   }
 
+  static bool matchesProtocol(DeepAppPackage pkg, String protocol) {
+    final target = protocol.trim().toLowerCase();
+    if (target.isEmpty) return true;
+    final declared = <String>{
+      ...pkg.protocols.map((p) => p.trim().toLowerCase()),
+    };
+    final contribProviders = pkg.contributes['providers'];
+    if (contribProviders is List) {
+      for (final p in contribProviders.whereType<Map>()) {
+        final list = p['protocols'];
+        if (list is List) {
+          declared.addAll(list.map((e) => e.toString().trim().toLowerCase()));
+        }
+      }
+    }
+    return declared.contains(target);
+  }
+
   static Future<List<_RoleCandidate>> _resolveCandidates({
     required String role,
     required String targetPipe,
+    String protocol = '',
     required String mode,
     Future<DeepAppPackage?> Function(String appId)? appResolver,
     Future<List<DeepAppPackage>> Function(String role, String mode)? roleResolver,
@@ -167,7 +200,7 @@ class DslRoleDispatcher {
     if (roleResolver != null) {
       final list = await roleResolver(role, mode);
       for (final pkg in list) {
-        if (_exportsPipeline(pkg, targetPipe)) {
+        if (_exportsPipeline(pkg, targetPipe) && matchesProtocol(pkg, protocol)) {
           out.add(_RoleCandidate(pkg: pkg));
         }
       }
@@ -178,7 +211,7 @@ class DslRoleDispatcher {
     final seenProviders = <String>{};
     final resolver = appResolver ?? DslAppRepository.resolveAppById;
     for (final desc in descriptors) {
-      if (desc.customInvoker != null && (targetPipe.isEmpty || desc.pipeline == targetPipe)) {
+      if (protocol.isEmpty && desc.customInvoker != null && (targetPipe.isEmpty || desc.pipeline == targetPipe)) {
         if (seenProviders.add('${desc.providerId}::custom::${desc.pipeline}')) {
           out.add(_RoleCandidate(customInvoker: desc.customInvoker));
         }
@@ -186,7 +219,7 @@ class DslRoleDispatcher {
       }
       if (!seenProviders.add(desc.providerId)) continue;
       final pkg = await resolver(desc.providerId);
-      if (pkg != null && _exportsPipeline(pkg, targetPipe)) {
+      if (pkg != null && _exportsPipeline(pkg, targetPipe) && matchesProtocol(pkg, protocol)) {
         out.add(_RoleCandidate(pkg: pkg));
       }
     }

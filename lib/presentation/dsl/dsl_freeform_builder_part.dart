@@ -111,6 +111,19 @@ extension _DslFreeformBuilderPart on _DeepPageRendererState {
             child: Text('暂无数据 · 可在右上角切换或添加数据源', style: TextStyle(fontSize: 13, color: theme.hintColor)),
           );
         }
+        if (node.variant == 'staggered') {
+          return MasonryGridView.count(
+            shrinkWrap: true,
+            physics: const NeverScrollableScrollPhysics(),
+            crossAxisCount: cols,
+            mainAxisSpacing: gap,
+            crossAxisSpacing: gap,
+            itemCount: recs.length,
+            itemBuilder: (ctx, idx) => node.itemTemplate != null
+                ? _buildBoxWidget(ctx, node.itemTemplate!, item: Map<String, dynamic>.from(recs[idx]), index: idx)
+                : const SizedBox.shrink(),
+          );
+        }
         return GridView.builder(
           shrinkWrap: true,
           physics: const NeverScrollableScrollPhysics(),
@@ -284,5 +297,95 @@ extension _DslFreeformBuilderPart on _DeepPageRendererState {
       default:
         return null;
     }
+  }
+
+  Widget _buildDataListWidget(
+    BuildContext context,
+    DeepNodeDefinition node,
+    Map<String, dynamic> props,
+    dynamic bound,
+    String variant,
+  ) {
+    final theme = Theme.of(context);
+    final rows = bound is List ? bound.whereType<Map>().toList() : const <Map>[];
+    if (rows.isEmpty) {
+      final emptyText = '${props['emptyText'] ?? '暂无条目'}';
+      return Container(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 18),
+        decoration: BoxDecoration(
+          color: theme.cardColor,
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(color: theme.dividerColor, width: 0.8),
+        ),
+        child: Text(emptyText, style: TextStyle(fontSize: 12.5, color: theme.hintColor)),
+      );
+    }
+    return Container(
+      decoration: BoxDecoration(
+        color: theme.cardColor,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: theme.dividerColor, width: 0.8),
+      ),
+      child: Column(
+        children: [
+          for (var i = 0; i < rows.length; i++)
+            TvFocusable(
+              scaleMultiplier: 1.01,
+              borderRadius: BorderRadius.circular(12),
+              onTap: node.onClick.isNotEmpty
+                  ? () => widget.onTriggerActions(node.onClick, item: Map<String, dynamic>.from(rows[i]), index: i)
+                  : null,
+              child: Builder(
+                builder: (_) {
+                  final row = rows[i];
+                  final coverUrl = '${row['cover'] ?? row['picUrl'] ?? row['pic_url'] ?? ''}'.trim();
+                  final subText = '${row['subtitle'] ?? row['desc'] ?? ''}'.trim();
+                  final badgeText = '${row['badge'] ?? ''}'.trim();
+                  final numAvatar = CircleAvatar(
+                    radius: 12,
+                    backgroundColor: theme.colorScheme.primary.withOpacity(0.16),
+                    child: Text('${i + 1}', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: theme.colorScheme.primary)),
+                  );
+                  final leadingWidget = coverUrl.startsWith('http')
+                      ? ClipRRect(
+                          borderRadius: BorderRadius.circular(8),
+                          child: Image.network(
+                            coverUrl,
+                            width: 42,
+                            height: 54,
+                            fit: BoxFit.cover,
+                            errorBuilder: (_, __, ___) => numAvatar,
+                          ),
+                        )
+                      : numAvatar;
+                  return ListTile(
+                    dense: variant == 'compact' && !coverUrl.startsWith('http'),
+                    leading: leadingWidget,
+                    title: Text(
+                      (row['title'] ?? row['name'] ?? '').toString(),
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600),
+                    ),
+                    subtitle: subText.isNotEmpty
+                        ? Text(subText, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 11.5, color: theme.hintColor))
+                        : null,
+                    trailing: badgeText.isNotEmpty
+                        ? Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                            decoration: BoxDecoration(
+                              color: theme.colorScheme.primary.withOpacity(0.1),
+                              borderRadius: BorderRadius.circular(999),
+                            ),
+                            child: Text(badgeText, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: theme.colorScheme.primary)),
+                          )
+                        : null,
+                  );
+                },
+              ),
+            ),
+        ],
+      ),
+    );
   }
 }

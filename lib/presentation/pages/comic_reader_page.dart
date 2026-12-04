@@ -7,6 +7,7 @@ import '../../core/router/hiker_action_parser.dart';
 import '../../domain/models/rule.dart';
 import '../theme/system_ui_style_helper.dart';
 import 'reader/comic_episodes_sheet.dart';
+import 'reader/comic_scroll_page_tracker.dart';
 import 'reader/reader_offline_actions.dart';
 import 'reader/reader_tv_helper.dart';
 
@@ -60,6 +61,7 @@ class _ComicReaderPageState extends State<ComicReaderPage> {
   bool _showControls = false;
 
   final ScrollController _scrollController = ScrollController();
+  final ComicScrollPageTracker _scrollPageTracker = ComicScrollPageTracker();
   late PageController _pageController;
   final _chapterLoader = HikerReaderChapterLoader();
   int _episodeRequest = 0;
@@ -118,6 +120,7 @@ class _ComicReaderPageState extends State<ComicReaderPage> {
     final title = episode['title']?.toString() ?? '第${index + 1}话';
     final url = (episode['primaryUrl'] ?? episode['url'])?.toString() ?? '';
     _chapterLoader.dispose();
+    _scrollPageTracker.clear();
     setState(() {
       _currentIndex = index;
       _currentEpisodeTitle = title;
@@ -277,24 +280,41 @@ class _ComicReaderPageState extends State<ComicReaderPage> {
                             child: Text('未解析到漫画图片，请检查图集源站', style: TextStyle(color: Colors.white60)),
                           )
                         : _mode == ComicReadingMode.scroll
-                            ? _buildScrollMode()
-                            : _buildFlipMode(),
+                            ? ComicScrollViewport(
+                                tracker: _scrollPageTracker,
+                                controller: _scrollController,
+                                itemCount: _currentImages.length,
+                                currentPageIndex: _currentPageIndex,
+                                onPageChanged: (idx) {
+                                  if (mounted) setState(() => _currentPageIndex = idx);
+                                },
+                                itemBuilder: (ctx, idx) => ReaderOfflineActions.buildComicImage(
+                                  _currentImages[idx],
+                                  fit: BoxFit.fitWidth,
+                                  rule: widget.rule,
+                                  fallbackReferer: widget.detailUrl,
+                                ),
+                              )
+                            : ComicFlipViewport(
+                                controller: _pageController,
+                                itemCount: _currentImages.length,
+                                onPageChanged: (idx) => setState(() => _currentPageIndex = idx),
+                                itemBuilder: (ctx, idx) => ReaderOfflineActions.buildComicImage(
+                                  _currentImages[idx],
+                                  fit: BoxFit.contain,
+                                  rule: widget.rule,
+                                  fallbackReferer: widget.detailUrl,
+                                ),
+                              ),
               ),
             ),
             if (!_showControls && _currentImages.isNotEmpty)
               Positioned(
                 bottom: 16,
                 right: 16,
-                child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                  decoration: BoxDecoration(
-                    color: Colors.black.withOpacity(0.65),
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  child: Text(
-                    '${_currentPageIndex + 1} / ${_currentImages.length}',
-                    style: const TextStyle(fontSize: 11, color: Colors.white70),
-                  ),
+                child: ComicPageIndicatorPill(
+                  currentPageIndex: _currentPageIndex,
+                  totalCount: _currentImages.length,
                 ),
               ),
             if (_showControls)
@@ -362,11 +382,19 @@ class _ComicReaderPageState extends State<ComicReaderPage> {
                             : Icons.auto_stories_outlined,
                         color: Colors.white,
                         tooltip: _mode == ComicReadingMode.scroll ? '切换为横向翻页' : '切换为长卷轴',
-                        onTap: () => setState(() {
-                          _mode = _mode == ComicReadingMode.scroll
+                        onTap: () {
+                          final nextMode = _mode == ComicReadingMode.scroll
                               ? ComicReadingMode.flip
                               : ComicReadingMode.scroll;
-                        }),
+                          setState(() => _mode = nextMode);
+                          if (nextMode == ComicReadingMode.flip) {
+                            WidgetsBinding.instance.addPostFrameCallback((_) {
+                              if (mounted && _pageController.hasClients) {
+                                _pageController.jumpToPage(_currentPageIndex);
+                              }
+                            });
+                          }
+                        },
                       ),
                       if (_currentImages.isNotEmpty)
                         ReaderTvIconButton(
@@ -461,33 +489,4 @@ class _ComicReaderPageState extends State<ComicReaderPage> {
     );
   }
 
-  Widget _buildScrollMode() {
-    return ListView.builder(
-      controller: _scrollController,
-      padding: EdgeInsets.zero,
-      itemCount: _currentImages.length,
-      itemBuilder: (ctx, idx) => ReaderOfflineActions.buildComicImage(
-        _currentImages[idx],
-        fit: BoxFit.fitWidth,
-        rule: widget.rule,
-        fallbackReferer: widget.detailUrl,
-      ),
-    );
-  }
-
-  Widget _buildFlipMode() {
-    return PageView.builder(
-      controller: _pageController,
-      itemCount: _currentImages.length,
-      onPageChanged: (idx) => setState(() => _currentPageIndex = idx),
-      itemBuilder: (ctx, idx) => Center(
-        child: ReaderOfflineActions.buildComicImage(
-          _currentImages[idx],
-          fit: BoxFit.contain,
-          rule: widget.rule,
-          fallbackReferer: widget.detailUrl,
-        ),
-      ),
-    );
-  }
 }

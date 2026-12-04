@@ -2,6 +2,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../core/dsl/dsl_action_executor.dart';
+import '../../core/dsl/dsl_expression_and_extractors.dart';
 import '../../core/dsl/dsl_history_favorite_bridge.dart';
 import '../../core/dsl/dsl_host_bridge.dart';
 import '../../core/dsl/dsl_isolate_executor.dart';
@@ -36,7 +37,10 @@ class _DeepAppHostPageState extends State<DeepAppHostPage> {
   Map<String, dynamic> _state = {};
   Map<String, dynamic> _form = {};
   bool _loading = false;
+  bool _loadingMore = false;
+  bool _hasMore = true;
   bool _isFavorited = false;
+  ({String pipeline, String assignTo})? _activeFeed;
   CancelToken? _cancelToken;
   int _executionEpoch = 0;
 
@@ -52,9 +56,15 @@ class _DeepAppHostPageState extends State<DeepAppHostPage> {
     _bootPage();
   }
 
-  Future<void> _navigateApp(String appId, String targetPage, Map<String, dynamic> params) async {
+  Future<bool> _navigateApp(String appId, String targetPage, Map<String, dynamic> params) async {
     final targetPkg = await DslAppRepository.resolveAppById(appId);
-    if (targetPkg == null || !mounted) return;
+    if (!mounted) return false;
+    if (targetPkg == null) {
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+        SnackBar(content: Text('未找到目标小程序「$appId」，请先安装或启用对应规则')),
+      );
+      return false;
+    }
     await Navigator.of(context).push(
       MaterialPageRoute(
         builder: (_) => DeepAppHostPage(
@@ -64,6 +74,7 @@ class _DeepAppHostPageState extends State<DeepAppHostPage> {
         ),
       ),
     );
+    return true;
   }
 
   void _bootPage() {
@@ -74,6 +85,9 @@ class _DeepAppHostPageState extends State<DeepAppHostPage> {
     if (pageDef == null) return;
     _state = Map<String, dynamic>.from(pageDef.state);
     _form = {};
+    _loadingMore = false;
+    _hasMore = true;
+    _activeFeed = DslActionExecutor.inferFeedFromActions(pageDef.onLoad, state: _state);
     if (pageDef.root.children.any((n) => n.type == 'DetailHeader')) {
       _syncNativeFavoriteState();
     }
@@ -115,8 +129,70 @@ class _DeepAppHostPageState extends State<DeepAppHostPage> {
           onNavigateApp: _navigateApp,
         );
       }).catchError((_) {}).whenComplete(() {
-        if (mounted && epoch == _executionEpoch) setState(() => _loading = false);
+      if (mounted && epoch == _executionEpoch) setState(() => _loading = false);
       });
+    }
+  }
+
+  Future<void> _handlePullToRefresh() async {
+    final pageDef = widget.pkg.mobilePages[_pageKey];
+    if (pageDef == null || _activeFeed == null) return;
+    _pipelineExecutor.evictPipelineCache(widget.pkg.id, _activeFeed!.pipeline);
+    final resetState = {..._state, if (_state.containsKey('page')) 'page': 1};
+    final epoch = ++_executionEpoch;
+    setState(() {
+      _state = resetState;
+      _hasMore = true;
+      _loadingMore = false;
+    });
+    try {
+      final out = await _pipelineExecutor.execute(
+        widget.pkg,
+        _activeFeed!.pipeline,
+        {'state': resetState, 'route': widget.routeParams, 'form': _form},
+        bypassCache: true,
+        cancelToken: _cancelToken,
+      );
+      if (!mounted || epoch != _executionEpoch) return;
+      setState(() {
+        _state = DslActionExecutor.writeStatePath(resetState, _activeFeed!.assignTo, out.data);
+      });
+    } catch (_) {}
+  }
+
+  Future<void> _handleLoadMore() async {
+    if (_loading || _loadingMore || !_hasMore || _activeFeed == null || !_state.containsKey('page')) return;
+    final curPage = int.tryParse('${_state['page'] ?? 1}') ?? 1;
+    final nextPage = curPage + 1;
+    final cleanKey = _activeFeed!.assignTo.replaceFirst(RegExp(r'^state\.'), '');
+    final epoch = _executionEpoch;
+
+    setState(() => _loadingMore = true);
+    try {
+      final nextState = {..._state, 'page': nextPage};
+      final out = await _pipelineExecutor.execute(
+        widget.pkg,
+        _activeFeed!.pipeline,
+        {'state': nextState, 'route': widget.routeParams, 'form': _form},
+        bypassCache: true,
+        cancelToken: _cancelToken,
+      );
+      if (!mounted || epoch != _executionEpoch) return;
+      final incoming = out.data is List ? (out.data as List) : const [];
+      if (incoming.isEmpty) {
+        setState(() => _hasMore = false);
+        return;
+      }
+      final prevList = _state[cleanKey] is List ? (_state[cleanKey] as List) : const [];
+      final merged = DslActionExecutor.mergeUniqueRecords(prevList, incoming);
+      setState(() {
+        _state = {..._state, 'page': nextPage, cleanKey: merged};
+        if (merged.length == prevList.length) _hasMore = false;
+      });
+    } catch (_) {
+      // 单次网络抖动静默容错，下次触底可继续重试
+    } finally {
+      if (mounted && epoch == _executionEpoch) setState(() => _loadingMore = false);
     }
   }
 
@@ -210,6 +286,7 @@ class _DeepAppHostPageState extends State<DeepAppHostPage> {
       return const Scaffold(body: Center(child: Text('当前应用无可用页面')));
     }
     final hasDetailHeader = pageDef.root.children.any((n) => n.type == 'DetailHeader');
+    final canAutoInfinite = _activeFeed != null && _state.containsKey('page');
 
     return CallbackShortcuts(
       bindings: {
@@ -223,7 +300,14 @@ class _DeepAppHostPageState extends State<DeepAppHostPage> {
                 elevation: 0,
                 scrolledUnderElevation: 0,
                 title: Text(
-                  pageDef.title.isNotEmpty ? pageDef.title : widget.pkg.name,
+                  pageDef.title.isNotEmpty
+                      ? '${DslExpressionAndExtractors.evaluate(pageDef.title, {
+                            'state': _state,
+                            'route': widget.routeParams,
+                            'params': widget.routeParams,
+                            'form': _form,
+                          })}'
+                      : widget.pkg.name,
                   style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
                 ),
               ),
@@ -239,11 +323,24 @@ class _DeepAppHostPageState extends State<DeepAppHostPage> {
               route: widget.routeParams,
               form: _form,
               loading: _loading,
+              loadingMore: _loadingMore,
+              hasMore: _hasMore,
+              autoInfiniteScroll: canAutoInfinite,
               immersiveTopBleed: hasDetailHeader,
+              onRefresh: canAutoInfinite ? _handlePullToRefresh : null,
+              onReachBottom: canAutoInfinite ? _handleLoadMore : null,
               onFormChanged: (f, v) => setState(() => _form = {..._form, f: v}),
               onTriggerActions: (acts, {item, index, event}) {
+                final inferred = DslActionExecutor.inferFeedFromActions(acts, state: _state);
+                if (inferred != null) {
+                  _activeFeed = inferred;
+                  _hasMore = true;
+                }
                 final epoch = _executionEpoch;
-                setState(() => _loading = true);
+                setState(() {
+                  _loading = true;
+                  _loadingMore = false;
+                });
                 _actionExecutor
                     .executeActions(
                       actions: acts,
