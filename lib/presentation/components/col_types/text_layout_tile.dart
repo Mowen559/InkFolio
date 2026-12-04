@@ -27,19 +27,36 @@ class TextLayoutTile {
     final lineVisible = item.extra['lineVisible'] != false;
 
     if (!isActionable) {
+      final desc = (item.desc ?? '').trim();
       return Container(
         width: double.infinity,
         padding: EdgeInsets.symmetric(vertical: lineVisible ? 12 : 8, horizontal: 16),
         alignment: Alignment.center,
-        child: HikerRichText(
-          text: item.title,
-          textAlign: TextAlign.center,
-          style: TextStyle(
-            fontSize: 17.5,
-            fontWeight: FontWeight.bold,
-            letterSpacing: 0.4,
-            color: isHighlighted ? theme.colorScheme.primary : theme.textTheme.titleMedium?.color?.withAlpha(235),
-          ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            HikerRichText(
+              text: item.title,
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                fontSize: 17.5,
+                fontWeight: FontWeight.bold,
+                letterSpacing: 0.4,
+                color: isHighlighted ? theme.colorScheme.primary : theme.textTheme.titleMedium?.color?.withAlpha(235),
+              ),
+            ),
+            if (desc.isNotEmpty) ...[
+              const SizedBox(height: 6),
+              HikerRichText(
+                text: desc,
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontSize: 12.5,
+                  color: theme.textTheme.bodySmall?.color?.withAlpha(180),
+                ),
+              ),
+            ],
+          ],
         ),
       );
     }

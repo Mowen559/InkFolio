@@ -70,7 +70,7 @@ class _ComicReaderPageState extends State<ComicReaderPage> {
     _pageController = PageController();
 
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
-    if (widget.episodes.isEmpty) {
+    if (widget.episodes.isEmpty || widget.images.isNotEmpty) {
       _recordHistory();
     } else {
       _loadEpisode(_currentIndex);
@@ -388,8 +388,12 @@ class _ComicReaderPageState extends State<ComicReaderPage> {
       controller: _scrollController,
       padding: EdgeInsets.zero,
       itemCount: _currentImages.length,
-      itemBuilder: (ctx, idx) =>
-          ReaderOfflineActions.buildComicImage(_currentImages[idx], fit: BoxFit.fitWidth),
+      itemBuilder: (ctx, idx) => ReaderOfflineActions.buildComicImage(
+        _currentImages[idx],
+        fit: BoxFit.fitWidth,
+        rule: widget.rule,
+        fallbackReferer: widget.detailUrl,
+      ),
     );
   }
 
@@ -399,7 +403,12 @@ class _ComicReaderPageState extends State<ComicReaderPage> {
       itemCount: _currentImages.length,
       onPageChanged: (idx) => setState(() => _currentPageIndex = idx),
       itemBuilder: (ctx, idx) => Center(
-        child: ReaderOfflineActions.buildComicImage(_currentImages[idx], fit: BoxFit.contain),
+        child: ReaderOfflineActions.buildComicImage(
+          _currentImages[idx],
+          fit: BoxFit.contain,
+          rule: widget.rule,
+          fallbackReferer: widget.detailUrl,
+        ),
       ),
     );
   }

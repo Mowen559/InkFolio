@@ -9,6 +9,7 @@ class HikerSelectDialog extends StatefulWidget {
   final List<String> options;
   final bool isBottomSheet;
   final int? initialSelectedIndex;
+  final String? extraButtonTitle;
 
   const HikerSelectDialog({
     super.key,
@@ -16,6 +17,7 @@ class HikerSelectDialog extends StatefulWidget {
     required this.options,
     this.isBottomSheet = false,
     this.initialSelectedIndex,
+    this.extraButtonTitle,
   });
 
   /// 根据设备形态自适应弹出居中对话框或悬浮底部卡片
@@ -24,6 +26,7 @@ class HikerSelectDialog extends StatefulWidget {
     required String title,
     required List<String> options,
     int? initialSelectedIndex,
+    String? extraButtonTitle,
   }) async {
     final isCompact = DeviceProfile.isCompact(context);
     if (isCompact) {
@@ -45,6 +48,7 @@ class HikerSelectDialog extends StatefulWidget {
               options: options,
               isBottomSheet: true,
               initialSelectedIndex: initialSelectedIndex,
+              extraButtonTitle: extraButtonTitle,
             ),
           ),
         ),
@@ -64,6 +68,7 @@ class HikerSelectDialog extends StatefulWidget {
             options: options,
             isBottomSheet: false,
             initialSelectedIndex: initialSelectedIndex,
+            extraButtonTitle: extraButtonTitle,
           ),
         ),
       ),
@@ -210,6 +215,31 @@ class _HikerSelectDialogState extends State<HikerSelectDialog> {
                     ],
                   ),
                 ),
+                if (widget.extraButtonTitle != null &&
+                    widget.extraButtonTitle!.trim().isNotEmpty) ...[
+                  Padding(
+                    padding: const EdgeInsets.only(right: 8),
+                    child: FilledButton.tonalIcon(
+                      onPressed: () => Navigator.of(context).pop(
+                        HikerSelectResult(
+                          value: '',
+                          index: -2,
+                          title: widget.extraButtonTitle!.trim(),
+                        ),
+                      ),
+                      style: FilledButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 10, vertical: 6),
+                        minimumSize: const Size(0, 34),
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        textStyle: const TextStyle(
+                            fontSize: 12.5, fontWeight: FontWeight.w600),
+                      ),
+                      icon: const Icon(Icons.swap_horiz_rounded, size: 16),
+                      label: Text(widget.extraButtonTitle!.trim()),
+                    ),
+                  ),
+                ],
                 IconButton(
                   onPressed: () => Navigator.of(context).pop(null),
                   tooltip: '关闭',

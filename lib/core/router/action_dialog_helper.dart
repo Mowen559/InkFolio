@@ -158,12 +158,14 @@ class ActionDialogHelper {
     required String title,
     required List<String> options,
     int? initialSelectedIndex,
+    String? extraButtonTitle,
   }) async {
     return HikerSelectDialog.show(
       context,
       title: title,
       options: options,
       initialSelectedIndex: initialSelectedIndex,
+      extraButtonTitle: extraButtonTitle,
     );
   }
 

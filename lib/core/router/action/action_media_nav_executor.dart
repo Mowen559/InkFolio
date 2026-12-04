@@ -61,14 +61,33 @@ class ActionMediaNavExecutor {
                 .split('&&')
                 .where((s) => s.trim().isNotEmpty)
                 .toList();
+        final rawChapters = item.extra['__comicChapters'];
+        final comicChapters = rawChapters is List
+            ? rawChapters
+                .whereType<Map>()
+                .map((e) => Map<String, dynamic>.from(e))
+                .toList()
+            : const <Map<String, dynamic>>[];
+        final comicSeriesTitle = item.extra['__comicSeriesTitle']?.toString();
+        final comicEpisodeTitle = item.extra['__comicEpisodeTitle']?.toString();
+        final comicEpisodeIdx = item.extra['__comicEpisodeIndex'] is num
+            ? (item.extra['__comicEpisodeIndex'] as num).toInt()
+            : 0;
+        final comicDetailUrl = item.extra['__comicDetailUrl']?.toString();
         Navigator.of(context).push(
           MaterialPageRoute(
             builder: (_) => ComicReaderPage(
-              comicTitle: item.title.isNotEmpty ? item.title : '图集阅览',
-              episodeTitle: '多图浏览',
+              comicTitle: (comicSeriesTitle != null && comicSeriesTitle.isNotEmpty)
+                  ? comicSeriesTitle
+                  : (item.title.isNotEmpty ? item.title : '图集阅览'),
+              episodeTitle: (comicEpisodeTitle != null && comicEpisodeTitle.isNotEmpty)
+                  ? comicEpisodeTitle
+                  : '多图浏览',
               images: picList,
+              episodes: comicChapters,
+              initialEpisodeIndex: comicEpisodeIdx,
               rule: rule,
-              detailUrl: nav.url,
+              detailUrl: comicDetailUrl ?? currentUrl ?? nav.url,
             ),
           ),
         );

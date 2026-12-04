@@ -381,9 +381,20 @@ class DetailPlaybackRouter {
 
   void _dispatchProtocolAction(String url, String title, int index) {
     var routedToPlayer = false;
+    final resolvedIndex = _resolveEpisodeIndex(url, title, index);
+    final isEpisode = _episodes.any((ep) => ep['url'] == url || ep['primaryUrl'] == url);
+    final extraContext = <String, dynamic>{
+      if (isEpisode && _episodes.isNotEmpty) ...{
+        '__comicChapters': _readerChapters(url, title, true),
+        '__comicSeriesTitle': rootItem.title,
+        '__comicEpisodeTitle': resolvedIndex < _episodes.length ? (_episodes[resolvedIndex]['title'] ?? title) : title,
+        '__comicEpisodeIndex': resolvedIndex,
+        '__comicDetailUrl': cleanTargetUrl,
+      },
+    };
     HikerActionDispatcher.dispatchClick(
       context: context,
-      item: RuleItem(title: title, url: url),
+      item: RuleItem(title: title, url: url, extra: extraContext),
       rule: rule,
       onVarChanged: (k, v) => AppDatabase.instance.putVar(k, v),
       onRefresh: onRefreshDetail,

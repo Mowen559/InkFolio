@@ -1,10 +1,9 @@
-import 'dart:io';
-import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import '../../../core/audio/audio_service.dart';
 import '../../../core/download/download_service.dart';
 import '../../../domain/models/rule.dart';
 import '../downloads_page.dart';
+import 'comic_image_view.dart';
 
 /// 音频、小说与漫画/图集页面的统一离线缓存触发器与本地图像兼容渲染辅助
 class ReaderOfflineActions {
@@ -139,48 +138,17 @@ class ReaderOfflineActions {
     }
   }
 
-  /// 兼容本地已下载文件与远端 URL 的漫画/图集渲染器
-  static Widget buildComicImage(String imgUrl, {required BoxFit fit}) {
-    final trimmed = imgUrl.trim();
-    if (trimmed.startsWith('file://') ||
-        trimmed.startsWith('/') ||
-        RegExp(r'^[a-zA-Z]:[/\\]').hasMatch(trimmed)) {
-      var localPath = trimmed;
-      if (localPath.startsWith('file://')) {
-        try {
-          localPath = Uri.parse(localPath).toFilePath(windows: Platform.isWindows);
-        } catch (_) {
-          localPath = localPath.replaceFirst(RegExp(r'^file://+'), '');
-        }
-      }
-      return Image.file(
-        File(localPath),
+  /// 兼容本地已下载文件、防盗链 Header 与 @js= 解密的漫画/图集渲染器
+  static Widget buildComicImage(
+    String imgUrl, {
+    required BoxFit fit,
+    HikerRule? rule,
+    String? fallbackReferer,
+  }) =>
+      ComicImageView(
+        imageUrl: imgUrl,
         fit: fit,
-        errorBuilder: (_, __, ___) => _errorBox(fit),
-      );
-    }
-    return CachedNetworkImage(
-      imageUrl: trimmed,
-      fit: fit,
-      placeholder: (_, __) => Container(
-        height: fit == BoxFit.fitWidth ? 300 : null,
-        color: fit == BoxFit.fitWidth ? Colors.grey.shade900 : null,
-        child: const Center(
-          child: SizedBox(
-            width: 24,
-            height: 24,
-            child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white24),
-          ),
-        ),
-      ),
-      errorWidget: (_, __, ___) => _errorBox(fit),
-    );
-  }
-
-  static Widget _errorBox(BoxFit fit) => Container(
-        height: fit == BoxFit.fitWidth ? 200 : null,
-        color: fit == BoxFit.fitWidth ? Colors.grey.shade900 : null,
-        alignment: Alignment.center,
-        child: const Text('图片加载失败', style: TextStyle(color: Colors.white38)),
+        rule: rule,
+        fallbackReferer: fallbackReferer,
       );
 }

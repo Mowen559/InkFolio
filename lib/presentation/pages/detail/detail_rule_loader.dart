@@ -10,6 +10,7 @@ import '../../../core/player/episode_preloader_service.dart';
 import '../../../core/player/multi_line_tab_extractor.dart';
 import '../../../core/router/hiker_action.dart';
 import '../../../core/router/hiker_media_router.dart';
+import '../../../core/rules/comic_media_detector.dart';
 import '../../../domain/models/col_type.dart';
 import '../../../domain/models/rule.dart';
 import '../../../domain/models/rule_item.dart';
@@ -73,11 +74,14 @@ class DetailRuleLoader {
     jsEngine?.dispose();
   }
 
-  bool get isComic {
-    final col = rule.colType.toLowerCase();
-    final title = (rule.title + rootItem.title).toLowerCase();
-    return col.contains('comic') || title.contains('漫画') || title.contains('comic');
-  }
+  bool get isComic => ComicMediaDetector.isComicDetail(
+        rule: rule,
+        rootItem: rootItem,
+        cleanTargetUrl: cleanTargetUrl,
+        detailItems: detailItems,
+        episodes: episodes,
+        pageParams: _lastPageParams ?? const {},
+      );
 
   bool get isNovel {
     final col = rule.colType.toLowerCase();

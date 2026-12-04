@@ -124,9 +124,21 @@ class ActionScriptResultDispatcher {
         // 规则结果和原始点击使用相同的导航分流（保持加载遮罩贯穿嗅探与起播切换，无缝衔接到播放器）
         if (targetUrl.isNotEmpty && targetUrl != 'hiker://empty') {
           final media = ActionMediaParser.parseMediaNavigation(targetUrl);
-          final srcExtra = (item.url != null && item.url!.isNotEmpty)
-              ? {...firstItem.extra, '__sourceActionUrl': item.url}
-              : firstItem.extra;
+          final srcExtra = {
+            if (item.extra['__comicChapters'] != null)
+              '__comicChapters': item.extra['__comicChapters'],
+            if (item.extra['__comicSeriesTitle'] != null)
+              '__comicSeriesTitle': item.extra['__comicSeriesTitle'],
+            if (item.extra['__comicEpisodeTitle'] != null)
+              '__comicEpisodeTitle': item.extra['__comicEpisodeTitle'],
+            if (item.extra['__comicEpisodeIndex'] != null)
+              '__comicEpisodeIndex': item.extra['__comicEpisodeIndex'],
+            if (item.extra['__comicDetailUrl'] != null)
+              '__comicDetailUrl': item.extra['__comicDetailUrl'],
+            ...firstItem.extra,
+            if (item.url != null && item.url!.isNotEmpty)
+              '__sourceActionUrl': item.url,
+          };
           final resultItem = media != null &&
                   (targetTitle.isEmpty ||
                       targetTitle == targetUrl ||

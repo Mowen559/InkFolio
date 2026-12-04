@@ -427,9 +427,14 @@ class ActionScriptHandler {
           final selectTitle = payload['title']?.toString() ?? '请选择';
           final optionLabels = ActionDialogHelper.extractOptionLabels(payload['options']);
           final selectedIdx = payload['selectedIndex'] is num ? (payload['selectedIndex'] as num).toInt() : null;
-          if (optionLabels.isEmpty) break;
+          final extraButtonTitle = payload['extraButtonTitle']?.toString();
+          if (optionLabels.isEmpty && (extraButtonTitle == null || extraButtonTitle.trim().isEmpty)) break;
           final selected = await ActionDialogHelper.showSelectBottomSheet(
-            context, title: selectTitle, options: optionLabels, initialSelectedIndex: selectedIdx,
+            context,
+            title: selectTitle,
+            options: optionLabels,
+            initialSelectedIndex: selectedIdx,
+            extraButtonTitle: extraButtonTitle,
           );
           if (selected == null || !context.mounted) return;
           usedSelectDialog = true;
