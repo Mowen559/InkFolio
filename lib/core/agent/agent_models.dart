@@ -354,9 +354,25 @@ class AgentToolCatalog {
         'properties': {
           'topic': {
             'type': 'string',
-            'enum': ['all', 'fields', 'col_type', 'api', 'deep_app', 'examples'],
-            'description': '开发指南主题过滤，默认 all；传 examples 可快速获取双引擎完整示例与调试工作流',
+            'enum': ['all', 'fields', 'col_type', 'api', 'deep_app', 'examples', 'host_capabilities', 'ui_kit'],
+            'description': '开发指南主题过滤，默认 all；传 examples / host_capabilities / ui_kit 获取完整示例与能力字典',
           },
+        },
+      },
+    ),
+    AgentToolDescriptor(
+      name: 'list_host_capabilities',
+      description: '查询墨海通用组件积木（海报/列表/详情/分类/表单）、宿主基本能力函数（海阔 JS API 与 DeepPage 原语）及本机已安装的生态角色服务提供方',
+      category: AgentToolCategory.query,
+      inputSchema: {
+        'type': 'object',
+        'properties': {
+          'category': {
+            'type': 'string',
+            'enum': ['all', 'ui', 'hiker_api', 'dsl_primitive', 'role_provider'],
+            'description': '按能力类别过滤，默认 all',
+          },
+          'query': {'type': 'string', 'description': '可选关键词过滤'},
         },
       },
     ),

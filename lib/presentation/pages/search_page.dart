@@ -27,6 +27,8 @@ class SearchPage extends StatefulWidget {
   final Future<SearchDiscoveryBundle> Function()? discoveryLoader;
   final SearchDiscoveryBundle? initialDiscovery;
   final bool enableDatabase;
+  final List<HikerRule>? customRules;
+  final String? customScopeLabel;
 
   const SearchPage({
     super.key,
@@ -36,6 +38,8 @@ class SearchPage extends StatefulWidget {
     this.discoveryLoader,
     this.initialDiscovery,
     this.enableDatabase = true,
+    this.customRules,
+    this.customScopeLabel,
   });
 
   @override
@@ -78,8 +82,11 @@ class _SearchPageState extends State<SearchPage> {
   void initState() {
     super.initState();
     _discoveryBundle = widget.initialDiscovery ?? SearchDiscoveryBundle.empty;
-    _currentScope = widget.rule != null ? SearchScope.single(widget.rule!) : SearchScope.all();
-    _activeViewingRule = widget.rule;
+    final hasCustom = widget.customRules != null && widget.customRules!.isNotEmpty;
+    _currentScope = hasCustom
+        ? SearchScope.custom(widget.customScopeLabel ?? '聚合搜索', widget.customRules!)
+        : (widget.rule != null ? SearchScope.single(widget.rule!) : SearchScope.all());
+    _activeViewingRule = hasCustom ? null : widget.rule;
     if (widget.initialKeyword != null && widget.initialKeyword!.isNotEmpty) {
       _searchController.text = widget.initialKeyword!;
       _lastInputText = widget.initialKeyword!;
@@ -413,14 +420,8 @@ class _SearchPageState extends State<SearchPage> {
                     scopeRules: _engineController.getScopeRules(_currentScope, _availableRules),
                     activeViewingRule: _activeViewingRule,
                     ruleResultsMap: _ruleResultsMap,
-                    onSelectAll: () => setState(() {
-                      _activeViewingRule = null;
-                      _ensureTopHitHydration(_currentDisplayItems());
-                    }),
-                    onSelectRule: (r) => setState(() {
-                      _activeViewingRule = r;
-                      _ensureTopHitHydration(_currentDisplayItems());
-                    }),
+                    onSelectAll: () => setState(() { _activeViewingRule = null; _ensureTopHitHydration(_currentDisplayItems()); }),
+                    onSelectRule: (r) => setState(() { _activeViewingRule = r; _ensureTopHitHydration(_currentDisplayItems()); }),
                     onLongPressRule: (r) => _switchScope(SearchScope.single(r)),
                   ),
                 Expanded(

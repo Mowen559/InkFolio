@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:deepcloud_mobile/core/router/action_dialog_helper.dart';
 import 'package:deepcloud_mobile/core/router/action_models.dart';
@@ -10,6 +11,7 @@ import 'package:deepcloud_mobile/domain/models/rule_item.dart';
 import 'package:deepcloud_mobile/presentation/components/col_types/text_layout_tile.dart';
 import 'package:deepcloud_mobile/presentation/components/hiker_image.dart';
 import 'package:deepcloud_mobile/presentation/components/hiker_select_dialog.dart';
+import 'package:deepcloud_mobile/presentation/pages/comic_reader_page.dart';
 import 'package:deepcloud_mobile/presentation/pages/reader/comic_image_view.dart';
 import 'package:deepcloud_mobile/presentation/pages/reader/reader_offline_actions.dart';
 import 'package:deepcloud_mobile/presentation/theme/app_theme.dart';
@@ -153,5 +155,99 @@ void main() {
       hikerImg.imageUrl,
       'https://img.example.com/p1.jpg@Referer=https://comic.example.com/',
     );
+  });
+
+  testWidgets('ComicReaderPage supports D-pad navigation between top bar, bottom episode pills, and episodes sheet', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(540, 960));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    final episodes = [
+      {'title': '第01话', 'url': 'pics://https://img.example.com/1.jpg'},
+      {'title': '第02话', 'url': 'pics://https://img.example.com/2.jpg'},
+      {'title': '第03话', 'url': 'pics://https://img.example.com/3.jpg'},
+    ];
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.lightTheme,
+        home: ComicReaderPage(
+          comicTitle: '末世凡人',
+          episodeTitle: '第02话',
+          images: const ['https://img.example.com/2.jpg'],
+          episodes: episodes,
+          initialEpisodeIndex: 1,
+        ),
+      ),
+    );
+    await tester.pump();
+
+    // 初始控件隐藏，遥控 OK 键呼出控制栏并聚焦顶部栏按钮
+    expect(find.text('下一话'), findsNothing);
+    await tester.sendKeyEvent(LogicalKeyboardKey.select);
+    await tester.pump(const Duration(milliseconds: 250));
+    expect(find.text('下一话'), findsOneWidget);
+    expect(find.text('上一话'), findsOneWidget);
+
+    // 顶部栏右移到模式/下载/目录按钮，再按向下键跨屏直达底部栏，再按向上键回到顶部栏
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+    await tester.pump();
+    expect(FocusManager.instance.primaryFocus?.debugLabel, 'comic_next_ep');
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+    await tester.pump();
+    expect(FocusManager.instance.primaryFocus?.debugLabel, 'comic_prev_ep');
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+    await tester.pump();
+    expect(FocusManager.instance.primaryFocus?.debugLabel, 'comic_top_back');
+
+    // 从目录按钮进入选集弹窗并按当前话数自动获焦
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    await tester.pump();
+    expect(FocusManager.instance.primaryFocus?.debugLabel, 'comic_top_menu');
+    await tester.sendKeyEvent(LogicalKeyboardKey.select);
+    await tester.pump(const Duration(milliseconds: 350));
+    expect(find.text('选集 (共 3 话)'), findsOneWidget);
+  });
+
+  testWidgets('HikerSelectDialog supports D-pad Enter selection for >30 options', (tester) async {
+    HikerSelectResult? result;
+    final options = List.generate(35, (i) => '源站-${i + 1}');
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.lightTheme,
+        home: Scaffold(
+          body: Builder(
+            builder: (context) => ElevatedButton(
+              onPressed: () async {
+                result = await HikerSelectDialog.show(
+                  context,
+                  title: '切换数据源',
+                  options: options,
+                  initialSelectedIndex: 2,
+                  extraButtonTitle: '动漫',
+                );
+              },
+              child: const Text('open'),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+
+    // 即使超过 30 项，initialSelectedIndex (2 -> 源站-3) 也自动获得焦点并可遥控回车选中
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    expect(result?.index, 2);
+    expect(result?.value, '源站-3');
   });
 }

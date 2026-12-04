@@ -10,6 +10,7 @@ import 'package:path_provider_platform_interface/path_provider_platform_interfac
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:deepcloud_mobile/core/database/app_database.dart';
 import 'package:deepcloud_mobile/core/database/database_schema_migrator.dart';
+import 'package:deepcloud_mobile/core/device/device_profile.dart';
 import 'package:deepcloud_mobile/core/dsl/dsl_expression_and_extractors.dart';
 import 'package:deepcloud_mobile/core/dsl/dsl_host_bridge.dart';
 import 'package:deepcloud_mobile/core/engine/python/pyspider_embedded_script.dart';
@@ -116,8 +117,13 @@ void main() {
     });
 
     testWidgets('SidebarShell ⇄ FloatingBar ⇄ SourceCard 全链路 TV 遥控器 D-Pad 双向可达', (tester) async {
+      final prevTv = DeviceProfile.forceTvMode;
+      DeviceProfile.forceTvMode = true;
       await tester.binding.setSurfaceSize(const Size(1200, 760));
-      addTearDown(() => tester.binding.setSurfaceSize(null));
+      addTearDown(() {
+        DeviceProfile.forceTvMode = prevTv;
+        tester.binding.setSurfaceSize(null);
+      });
 
       final clickedActions = <String>[];
       final pkg = DeepAppPackage.fromJson({

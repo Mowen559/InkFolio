@@ -1,7 +1,6 @@
 import 'dart:io';
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
-import 'package:flutter/services.dart';
 import '../dsl/dsl_expression_and_extractors.dart';
 import '../engine/catvod/catvod_node_host_client.dart';
 import '../player/player_picture_config_service.dart';
@@ -9,6 +8,7 @@ import 'dsl_resource_source_store.dart';
 import 'dsl_toolkit_catalog_router.dart';
 import 'netdisk_account_store.dart';
 import 'netdisk_share_resolver.dart';
+import 'neutral_worker_runtime_bridge.dart';
 import 'runtime_env_detector_service.dart';
 import 'series_tracker_service.dart';
 import 'toolkit_models.dart';
@@ -16,8 +16,6 @@ import 'toolkit_models.dart';
 /// 扩展能力工具包路由器（CatVod 猫源 / 追更服务 / 画面均衡 / 运行环境探测）
 class DslExtendedToolkitRouter {
   DslExtendedToolkitRouter._();
-
-  static const MethodChannel _jarChannel = MethodChannel('deepcloud/tvbox_jar');
 
   static Future<dynamic> queryExtendedToolkit(
     String toolkit,
@@ -263,17 +261,7 @@ class DslExtendedToolkitRouter {
   }
 
   static Future<Map<String, dynamic>> checkJarRuntimeSupport() async {
-    if (!kIsWeb && Platform.isAndroid) {
-      try {
-        final res = await _jarChannel.invokeMapMethod<String, dynamic>('checkSupport');
-        if (res != null) return res;
-      } catch (_) {}
-      return const {'supported': true, 'platform': 'android'};
-    }
-    return {
-      'supported': false,
-      'platform': kIsWeb ? 'web' : Platform.operatingSystem,
-      'reason': '桌面端不直接运行 Android .jar 插件，请优先使用 CMS / Python / CatVod 源。',
-    };
+    final res = await NeutralWorkerRuntimeBridge.executeAndroidJarBridge(const {'action': 'checkSupport'});
+    return res is Map ? Map<String, dynamic>.from(res) : {'supported': false, 'platform': kIsWeb ? 'web' : Platform.operatingSystem};
   }
 }

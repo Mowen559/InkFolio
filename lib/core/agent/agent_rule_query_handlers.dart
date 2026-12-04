@@ -13,6 +13,7 @@ import '../rules/hiker_rule_validator.dart';
 import 'agent_fuzzy_matcher.dart';
 import 'agent_models.dart';
 import 'agent_query_handlers.dart';
+import 'host_capability_catalog.dart';
 
 /// 面向规则作者与 AI Agent 的双轨规则（Hiker / DeepApp）读写、校验、试跑与日志处理器
 class AgentRuleQueryHandlers {
@@ -217,13 +218,26 @@ class AgentRuleQueryHandlers {
     if (topic == 'deep_app' || topic == 'deepapp' || topic == 'deep_dsl') {
       return AgentResult.ok(data: DeepAppDevGuide.toGuideMap());
     }
+    if (topic == 'host_capabilities') {
+      return AgentResult.ok(data: HostCapabilityCatalog.query());
+    }
+    if (topic == 'ui_kit') {
+      return AgentResult.ok(data: HostCapabilityCatalog.query(category: 'ui'));
+    }
     final payload = HikerRuleDevGuide.toGuidePayload(topic: topic);
     if (topic.isEmpty || topic == 'all') {
       payload['deepApp'] = DeepAppDevGuide.toGuideMap();
+      payload['hostCapabilities'] = HostCapabilityCatalog.query();
     } else if (topic == 'examples') {
       payload['deepAppExamples'] = DeepAppDevGuide.toGuideMap()['examples'];
     }
     return AgentResult.ok(data: payload);
+  }
+
+  Future<AgentResult> listHostCapabilities(Map<String, dynamic> args) async {
+    final category = args['category']?.toString() ?? 'all';
+    final query = args['query']?.toString() ?? '';
+    return AgentResult.ok(data: HostCapabilityCatalog.query(category: category, query: query));
   }
 
   Future<AgentResult> saveRule(Map<String, dynamic> args) async {

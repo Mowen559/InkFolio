@@ -13,6 +13,21 @@ class DslFederationEngine {
   static List<String> collectCandidateUrls(Map<String, dynamic> step) =>
       DslHttpFailover.collectCandidateUrls(step);
 
+  static Future<DslDetailedHttpResult> executeHttpDetailed({
+    required Dio dio,
+    required Map<String, dynamic> step,
+    required String appId,
+    CancelToken? cancelToken,
+    Future<({int status, String body, String finalUrl})> Function(Map<String, dynamic> req)? customHttpAdapter,
+  }) =>
+      DslHttpFailover.executeDetailed(
+        dio: dio,
+        step: step,
+        appId: appId,
+        cancelToken: cancelToken,
+        customHttpAdapter: customHttpAdapter,
+      );
+
   static Future<({int status, String body, String finalUrl})> executeHttpWithFailover({
     required Dio dio,
     required Map<String, dynamic> step,

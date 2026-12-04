@@ -250,13 +250,14 @@ class JsEngineCodeExecutor {
           global.MY_RULE = g.MY_RULE;
 
           if (!g.MY_TYPE) g.MY_TYPE = 'home';
-          var MY_TYPE = g.MY_TYPE;
-          var KEY = (typeof g.KEY !== 'undefined') ? g.KEY : (typeof g.input !== 'undefined' ? g.input : '');
-          var MY_URL = (typeof g.MY_URL !== 'undefined') ? g.MY_URL : '';
-          var MY_PAGE = (typeof g.MY_PAGE !== 'undefined') ? g.MY_PAGE : 1;
-          var MY_HOME = (typeof g.MY_HOME !== 'undefined') ? g.MY_HOME : '';
-          var input = (typeof g.input !== 'undefined') ? g.input : '';
-          var params = (typeof g.MY_PARAMS !== 'undefined') ? g.MY_PARAMS : {};
+          if (typeof g.KEY === 'undefined') {
+            g.KEY = (typeof g.input !== 'undefined') ? g.input : '';
+          }
+          if (typeof g.MY_URL === 'undefined') g.MY_URL = '';
+          if (typeof g.MY_PAGE === 'undefined') g.MY_PAGE = 1;
+          if (typeof g.MY_HOME === 'undefined') g.MY_HOME = '';
+          if (typeof g.input === 'undefined') g.input = '';
+          g.params = (typeof g.MY_PARAMS !== 'undefined') ? g.MY_PARAMS : {};
 
           global.__hasSetResult = false;
           global.__hasPreResult = false;

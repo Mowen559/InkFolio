@@ -134,9 +134,101 @@ class HikerCookieFetchShim {
         return global.getCookie(url);
       };
 
+      function _cleanRuleHttpOrigin(raw) {
+        if (!raw) return '';
+        var s = String(raw).trim().replace(/^hiker:\/\/empty##/i, '').split(';')[0].split('#')[0].trim();
+        var m = s.match(/^(https?:\/\/[^\/?#]+)/i);
+        return m ? m[1] : '';
+      }
+
+      function _expandHttpFypage(rawUrl, pageNum) {
+        var u = String(rawUrl || '');
+        if (!/^https?:\/\//i.test(u) || (u.indexOf('fypage') === -1 && u.indexOf('[firstPage=') === -1)) return u;
+        var p = parseInt(pageNum, 10);
+        if (isNaN(p) || p < 1) p = 1;
+        var fp = /\[firstPage=([\s\S]*?)\]/.exec(u);
+        if (fp) {
+          u = (p === 1) ? fp[1] : u.replace(fp[0], '');
+        }
+        return u.replace(/fypage(?:@(-?\d+)@)?(?:\*(\d+)@)?/g, function(_, offset, step) {
+          var off = parseInt(offset || '0', 10);
+          var st = parseInt(step || '1', 10);
+          return String((p + off) * st);
+        });
+      }
+
+      function _resolveRuleRelativeUrl(rawUrl) {
+        var u = String(rawUrl || '').trim();
+        if (!u) return u;
+        var isRootRelative = u.charAt(0) === '/' && u.charAt(1) !== '/' &&
+          u.indexOf('/storage/') !== 0 && u.indexOf('/data/') !== 0;
+        if (isRootRelative) {
+          var origin = _cleanRuleHttpOrigin(global.MY_RULE && global.MY_RULE.url) ||
+            _cleanRuleHttpOrigin(global.MY_HOME) ||
+            _cleanRuleHttpOrigin(global.__lastFetchedHttpUrl) ||
+            _cleanRuleHttpOrigin(global.MY_URL);
+          if (origin) u = origin + u;
+        }
+        return _expandHttpFypage(u, global.MY_PAGE || 1);
+      }
+
+      function _syncRuleDynamicBindings(ruleObj) {
+        if (!ruleObj || typeof ruleObj !== 'object' || ruleObj.__hkDynamicHooked) return;
+        try {
+          var _rawPages = ruleObj.pages !== undefined ? ruleObj.pages : (ruleObj.pageList || []);
+          var _parsePages = function(val) {
+            if (Array.isArray(val)) return val;
+            if (typeof val === 'string' && val.trim()) {
+              try {
+                var parsed = JSON.parse(val);
+                return Array.isArray(parsed) ? parsed : [];
+              } catch (_) {}
+            }
+            return [];
+          };
+          var _rawUrl = ruleObj.url;
+          Object.defineProperty(ruleObj, 'pages', {
+            configurable: true,
+            enumerable: true,
+            get: function() { return _rawPages; },
+            set: function(v) {
+              _rawPages = v;
+              ruleObj.pageList = _parsePages(v);
+            }
+          });
+          Object.defineProperty(ruleObj, 'url', {
+            configurable: true,
+            enumerable: true,
+            get: function() { return _rawUrl; },
+            set: function(v) {
+              _rawUrl = v;
+              var orig = _cleanRuleHttpOrigin(v);
+              if (orig) {
+                global.MY_HOME = orig;
+                window.MY_HOME = orig;
+              }
+            }
+          });
+          ruleObj.__hkDynamicHooked = true;
+        } catch (_) {}
+      }
+
+      if (global.MY_RULE && typeof global.MY_RULE === 'object') {
+        _syncRuleDynamicBindings(global.MY_RULE);
+        var _initHome = _cleanRuleHttpOrigin(global.MY_HOME) || _cleanRuleHttpOrigin(global.MY_RULE.url);
+        if (_initHome) {
+          global.MY_HOME = _initHome;
+          window.MY_HOME = _initHome;
+        }
+      }
+
       // 2. 增强型 fetch / request 核心拦截器 (完美支持 withHeaders: true 信封协议与自动 Session 会话保持)
       global.fetch = function(url, options) {
-        url = String(url || '');
+        url = _resolveRuleRelativeUrl(String(url || ''));
+        var cleanHttpTrack = url.trim().replace(/^hiker:\/\/empty##/i, '').split(';')[0].split('#')[0].trim();
+        if (/^https?:\/\/[^\/?#]+/i.test(cleanHttpTrack)) {
+          global.__lastFetchedHttpUrl = cleanHttpTrack;
+        }
 
         // 核心同步拦截 1: hiker://page/xxx 返回该子页面的原始完整对象 (包含 rule, path, name，支持动态 MY_RULE.pages 与跨规则)
         if (url.indexOf('hiker://page/') === 0) {
@@ -357,6 +449,34 @@ class HikerCookieFetchShim {
       window.request = global.fetch;
       var request = global.fetch;
       var fetch = global.fetch;
+
+      global.__syncRuleDynamicBindings = _syncRuleDynamicBindings;
+
+      // 增强 getResCode/getCode：若规则从 hiker://empty 起始或动态切换了 MY_URL，按新 MY_URL 自动懒拉取页面
+      global.getResCode = function() {
+        var curRaw = (typeof global.MY_URL === 'string') ? global.MY_URL.trim().replace(/^hiker:\/\/empty##/i, '').trim() : '';
+        var resolved = _resolveRuleRelativeUrl(curRaw);
+        var isHttpTarget = /^https?:\/\/[^\/?#]+/i.test(resolved.split(';')[0].split('#')[0].trim());
+        var preUrl = (typeof global.__preloadedUrl === 'string') ? global.__preloadedUrl.trim().replace(/^hiker:\/\/empty##/i, '').trim() : '';
+        if (global.html && String(global.html).length > 0 && (!isHttpTarget || !preUrl || resolved === preUrl)) {
+          return global.html;
+        }
+        if (isHttpTarget && typeof global.request === 'function') {
+          global.__lazyResCache = global.__lazyResCache || {};
+          if (global.__lazyResCache.hasOwnProperty(resolved)) {
+            return global.__lazyResCache[resolved];
+          }
+          try {
+            var fetched = global.request(resolved) || '';
+            global.__lazyResCache[resolved] = fetched;
+            return fetched;
+          } catch (_) {}
+        }
+        return global.html || '';
+      };
+      global.getCode = global.getResCode;
+      window.getResCode = global.getResCode;
+      window.getCode = global.getResCode;
 
       global.fetchWithHeaders = function(url, options) {
         var opt = (options && typeof options === 'object') ? Object.assign({}, options) : {};

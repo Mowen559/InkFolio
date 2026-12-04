@@ -1,0 +1,226 @@
+// GENERATED CODE - DO NOT MODIFY BY HAND.
+// Source of truth: packages/deep-page-dsl/src/ui-kit-blocks.js & schema.js
+// Run `npm run sync:dsl-catalog` after modifying DSL blocks or ecosystem roles.
+
+const List<String> kGeneratedEcosystemRoles = [
+  'searchable-source',
+  'stream-resolver',
+  'danmaku-provider',
+  'lyrics-provider',
+  'subtitle-provider',
+  'metadata-provider',
+  'tracker-provider',
+  'widget-provider',
+  'system-utility',
+];
+
+const List<Map<String, String>> kGeneratedUiKitBlocks = [
+  {
+    'id': 'poster-grid',
+    'title': '海报网格',
+    'category': 'ui',
+    'summary': '分栏标题 + 多列自适应海报卡片，绑定列表数组并跳转详情页。',
+    'snippet': r'''{
+  "id": "blk_poster_sec",
+  "type": "Section",
+  "props": {
+    "title": "推荐片单"
+  },
+  "children": [
+    {
+      "id": "blk_poster_grid",
+      "type": "Grid",
+      "props": {
+        "columns": {
+          "desktop": 5,
+          "tablet": 4,
+          "mobile": 3
+        },
+        "gap": 14
+      },
+      "bind": "${state.items}",
+      "itemTemplate": {
+        "id": "blk_poster_card",
+        "type": "MediaCard",
+        "variant": "poster",
+        "props": {
+          "title": "${item.title}",
+          "cover": "${item.cover}",
+          "badge": "${item.badge}",
+          "subtitle": "${item.subtitle}"
+        },
+        "onClick": [
+          {
+            "type": "navigate",
+            "page": "detail",
+            "params": {
+              "id": "${item.id}",
+              "title": "${item.title}",
+              "cover": "${item.cover}"
+            }
+          }
+        ]
+      }
+    }
+  ]
+}''',
+  },
+  {
+    'id': 'category-filter',
+    'title': '分类筛选栏',
+    'category': 'ui',
+    'summary': '横向胶囊分类切换条，选中后更新 category 状态并刷新列表管道。',
+    'snippet': r'''{
+  "id": "blk_filter_bar",
+  "type": "FilterBar",
+  "variant": "pill",
+  "props": {
+    "options": "${state.categories}",
+    "value": "${state.category}"
+  },
+  "onChange": [
+    {
+      "type": "setState",
+      "patch": {
+        "category": "${event.value}",
+        "page": 1
+      }
+    },
+    {
+      "type": "fetchPipeline",
+      "pipeline": "fetchHome",
+      "assignTo": "state.items"
+    }
+  ]
+}''',
+  },
+  {
+    'id': 'data-list',
+    'title': '渲染列表',
+    'category': 'ui',
+    'summary': '设置类或文本榜单类动态列表，通过 ListGroup(bind + itemTemplate) 驱动。',
+    'snippet': r'''{
+  "id": "blk_dynamic_list",
+  "type": "ListGroup",
+  "bind": "${state.rows}",
+  "itemTemplate": {
+    "id": "blk_dynamic_row",
+    "type": "ListRow",
+    "props": {
+      "icon": "layers",
+      "iconColor": "blue",
+      "title": "${item.title}",
+      "subtitle": "${item.subtitle}",
+      "trailing": "${item.badge}"
+    },
+    "onClick": [
+      {
+        "type": "toast",
+        "message": "选中: ${item.title}"
+      }
+    ]
+  }
+}''',
+  },
+  {
+    'id': 'detail-episodes',
+    'title': '详情页与选集',
+    'category': 'ui',
+    'summary': '影视简介头部 + 多线路分集矩阵，点击选集直接触发播放器起播。',
+    'snippet': r'''{
+  "id": "blk_detail_page",
+  "type": "Page",
+  "children": [
+    {
+      "id": "blk_detail_header",
+      "type": "DetailHeader",
+      "props": {
+        "title": "${state.detail.title}",
+        "cover": "${state.detail.cover}",
+        "description": "${state.detail.description}",
+        "year": "${state.detail.year}",
+        "rating": "${state.detail.rating}"
+      }
+    },
+    {
+      "id": "blk_detail_matrix",
+      "type": "EpisodeMatrix",
+      "variant": "pill",
+      "bind": "${state.detail.playlists}",
+      "onClick": [
+        {
+          "type": "playMedia",
+          "mediaType": "video",
+          "url": "${item.url}",
+          "urls": "${item.urls}",
+          "title": "${state.detail.title}",
+          "episodeTitle": "${item.name}"
+        }
+      ]
+    }
+  ]
+}''',
+  },
+  {
+    'id': 'submit-form',
+    'title': '提交表单',
+    'category': 'ui',
+    'summary': '声明式配置/搜索/认证提交表单，结合 Input、Select、Switch 与 submitForm 动作。',
+    'snippet': r'''{
+  "id": "blk_submit_form",
+  "type": "Form",
+  "props": {
+    "title": "参数提交表单",
+    "submitLabel": "提交保存"
+  },
+  "onSubmit": [
+    {
+      "type": "submitForm",
+      "pipeline": "saveConfig",
+      "assignTo": "state.submitResult"
+    },
+    {
+      "type": "toast",
+      "message": "已提交配置"
+    }
+  ],
+  "children": [
+    {
+      "id": "blk_form_endpoint",
+      "type": "Input",
+      "props": {
+        "field": "endpoint",
+        "label": "接口地址",
+        "placeholder": "https://api.example"
+      }
+    },
+    {
+      "id": "blk_form_mode",
+      "type": "Select",
+      "props": {
+        "field": "mode",
+        "label": "解析模式",
+        "options": [
+          {
+            "label": "JSON 接口",
+            "value": "json"
+          },
+          {
+            "label": "HTML 选择器",
+            "value": "html"
+          }
+        ]
+      }
+    },
+    {
+      "id": "blk_form_cache",
+      "type": "Switch",
+      "props": {
+        "field": "enableCache",
+        "label": "启用本地缓存"
+      }
+    }
+  ]
+}''',
+  },
+];

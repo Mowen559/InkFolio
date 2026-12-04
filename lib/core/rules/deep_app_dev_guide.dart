@@ -1,3 +1,4 @@
+import '../agent/generated_ui_kit_blocks.g.dart';
 import 'deep_app_dev_examples.dart';
 
 /// 墨海原生 DeepPage DSL v1 开发速查指南数据（100% 中立结构规范，零第三方业务脚本）
@@ -10,6 +11,7 @@ class DeepAppDevGuide {
     'Column',
     'Stack',
     'Image',
+    'QrCode',
     'Text',
     'Badge',
     'IconButton',
@@ -74,16 +76,19 @@ class DeepAppDevGuide {
     'base64',
     'mediaTransform',
     'callProvider',
+    'callRole',
     'optionalScript',
   };
 
   static const Set<String> actionTypes = {
     'navigate',
     'fetchPipeline',
+    'pollPipeline',
     'setState',
     'setPref',
     'submitForm',
     'authChallenge',
+    'captureWebCredential',
     'playMedia',
     'openReader',
     'openSearch',
@@ -107,7 +112,29 @@ class DeepAppDevGuide {
     'response',
     'params',
     'source',
+    'context',
+    'viewer',
   };
+
+  static const List<String> ecosystemRoles = kGeneratedEcosystemRoles;
+
+  static const List<String> hostQueryTargets = [
+    'mediaCatalog',
+    'localVault',
+    'listProviders',
+    'nodeWorker',
+    'pythonSpider',
+    'androidJarBridge',
+    'favorites',
+    'history',
+    'tracking',
+    'installedRules',
+    'appPrefs',
+    'toolkit',
+    'hostCapabilities',
+    'static',
+    'probeUrl',
+  ];
 
   static const Set<String> styleRecipes = {
     'cinema',
@@ -135,7 +162,8 @@ class DeepAppDevGuide {
         'app { id, name, version (int), entryPage, description?, author? }',
         'styleRecipe { preset, chrome?, surfaceMode?, ... }',
         'extendsData? { template, params }',
-        'roles? (searchable-source | stream-resolver | danmaku-provider | lyrics-provider | subtitle-provider)',
+        'roles? (${ecosystemRoles.join(' | ')})',
+        'contributes? { providers?, mcpTools?, slots?, viewers?, themes? }',
         'exports? { pipelines: { ... } }',
         'components? { <customName>: { defaultProps?, root } }',
         'pipelines { <name>: { steps: [ ... ] } }',
@@ -147,6 +175,8 @@ class DeepAppDevGuide {
       'pipelineOperators': pipelineOperators.toList(),
       'actionTypes': actionTypes.toList(),
       'expressionRoots': expressionRoots.toList(),
+      'ecosystemRoles': ecosystemRoles,
+      'hostQueryTargets': hostQueryTargets,
       'styleRecipes': styleRecipes.toList(),
       'dataConnectorTemplates': dataConnectorTemplates.toList(),
       'examples': DeepAppDevExamples.toExamplesMap(),

@@ -122,10 +122,17 @@ extension _DslFreeformBuilderPart on _DeepPageRendererState {
         );
 
       case 'ListGroup':
+        if (node.itemTemplate != null && bound is List) {
+          final rows = bound.whereType<Map>().toList();
+          return DslListGroup(children: [
+            for (var i = 0; i < rows.length; i++)
+              _buildBoxWidget(context, node.itemTemplate!, item: Map<String, dynamic>.from(rows[i]), index: i),
+          ]);
+        }
         return DslListGroup(children: [for (final c in node.children) _buildBoxWidget(context, c, item: item, index: index)]);
 
       case 'ListRow':
-        return DslListRow(node: node, props: props, onTrigger: widget.onTriggerActions);
+        return DslListRow(node: node, props: props, item: item, index: index, onTrigger: widget.onTriggerActions);
 
       case 'SourceCard':
         return DslSourceCard(node: node, props: props, record: item ?? const <String, dynamic>{}, index: index ?? 0, onTrigger: widget.onTriggerActions);

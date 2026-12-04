@@ -54,6 +54,8 @@ class SearchEngineController {
         }).toList();
       case SearchScopeType.all:
         return availableRules;
+      case SearchScopeType.custom:
+        return scope.customRules ?? const [];
     }
   }
 
@@ -77,6 +79,9 @@ class SearchEngineController {
         return '在「${scope.groupName}」分组中搜索 ($count 个小程序)...';
       case SearchScopeType.all:
         return '全网多源聚合深度检索 (电影/剧集/小说/漫画)...';
+      case SearchScopeType.custom:
+        final count = scope.customRules?.length ?? 0;
+        return '在「${scope.label}」中聚合搜索 ($count 个接口)...';
     }
   }
 
@@ -138,11 +143,43 @@ class SearchEngineController {
       searchUrl = searchUrl.replaceAll('%%', effectiveKeyword);
     }
 
-    if (searchUrl.contains('fypage')) {
-      searchUrl = searchUrl.replaceAll('fypage', page.toString());
+    final firstPageMatch = RegExp(r'\[firstPage=([\s\S]*?)\]').firstMatch(searchUrl);
+    if (firstPageMatch != null) {
+      searchUrl = page == 1
+          ? firstPageMatch.group(1)!
+          : searchUrl.replaceFirst(firstPageMatch.group(0)!, '');
+    }
+
+    searchUrl = searchUrl.replaceAllMapped(
+      RegExp(r'fypage(?:@(-?\d+)@)?(?:\*(\d+)@)?'),
+      (m) {
+        final offset = int.tryParse(m.group(1) ?? '') ?? 0;
+        final step = int.tryParse(m.group(2) ?? '') ?? 1;
+        return '${(page + offset) * step}';
+      },
+    );
+
+    final origin = _extractHttpOrigin(fallbackUrl);
+    if (origin.isNotEmpty) {
+      if (searchUrl.startsWith('/') && !searchUrl.startsWith('//')) {
+        searchUrl = '$origin$searchUrl';
+      } else if (searchUrl.startsWith('hiker://empty##/')) {
+        searchUrl = 'hiker://empty##$origin${searchUrl.substring('hiker://empty##'.length)}';
+      }
     }
 
     return searchUrl;
+  }
+
+  static String _extractHttpOrigin(String rawUrl) {
+    final clean = rawUrl
+        .trim()
+        .replaceFirst(RegExp(r'^hiker://empty##', caseSensitive: false), '')
+        .split(';')[0]
+        .split('#')[0]
+        .trim();
+    final match = RegExp(r'^(https?://[^/?#]+)', caseSensitive: false).firstMatch(clean);
+    return match?.group(1) ?? '';
   }
 
   Future<void> _searchSingleRule({
@@ -194,7 +231,7 @@ class SearchEngineController {
 
     final engine = HikerIsolateRunner.acquire(
       rule: rule,
-      timeout: const Duration(seconds: 10),
+      timeout: const Duration(seconds: 20),
       poolScope: 'search',
     );
     _activeSearches.add(engine);

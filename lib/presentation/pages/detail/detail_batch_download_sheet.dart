@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../../../core/download/download_service.dart';
 import '../../components/hiker_rich_text.dart';
+import '../../components/tv_focusable_card.dart';
 import '../downloads_page.dart';
 
 /// 详情页批量离线缓存底部抽屉组件 (DetailBatchDownloadSheet)
@@ -102,8 +103,9 @@ class DetailBatchDownloadSheet {
                           final ep = episodes[idx];
                           final isSelected = selectedIndices.contains(idx);
 
-                          return InkWell(
+                          return TvFocusable(
                             borderRadius: BorderRadius.circular(10),
+                            scaleMultiplier: 1.04,
                             onTap: () {
                               setModalState(() {
                                 if (isSelected) {

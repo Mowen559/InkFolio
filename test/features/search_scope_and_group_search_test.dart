@@ -80,6 +80,8 @@ void main() {
           case SearchScopeType.single:
             if (scope.rule == null) return [];
             return [scope.rule!];
+          case SearchScopeType.custom:
+            return scope.customRules ?? [];
         }
       }
 
@@ -133,6 +135,8 @@ void main() {
           case SearchScopeType.single:
             final name = scope.rule?.title ?? '当前小程序';
             return '在「$name」中搜索...';
+          case SearchScopeType.custom:
+            return '在「${scope.label}」中搜索...';
         }
       }
 
@@ -194,6 +198,8 @@ void main() {
             return '${scope.groupName}组聚合 ($aggregateCount)';
           case SearchScopeType.single:
             return '';
+          case SearchScopeType.custom:
+            return '${scope.label} ($aggregateCount)';
         }
       }
 

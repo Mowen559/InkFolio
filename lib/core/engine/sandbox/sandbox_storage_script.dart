@@ -204,9 +204,13 @@ class SandboxStorageScript {
         setPublicItem: function(key, val) {
           if (typeof global.setPublicItem === 'function') global.setPublicItem(key, _toStorageJsonStr(val));
         },
-        getVar: function(key, def) { return _readStorage0Value('var', key, def); },
-        putVar: function(key, val) { return putMyVar(key, _toStorageJsonStr(val)); },
-        clearVar: function(key) { return clearMyVar(key); },
+        getVar: function(key, def) {
+          var raw = global.getVar(key, '__HIKER_UNSET__');
+          if (raw !== '__HIKER_UNSET__') return _parseStorage0Json(raw, def, true);
+          return _parseStorage0Json(null, def, false);
+        },
+        putVar: function(key, val) { return global.putVar(key, _toStorageJsonStr(val)); },
+        clearVar: function(key) { return global.clearVar(key); },
         getVar2: function(key, def) { return _readStorage0Value('var2', key, def); },
         putVar2: function(key, val) { return putMyVar(key, _toStorageJsonStr(val)); },
         clearVar2: function(key) { return clearMyVar(key); },
@@ -222,10 +226,43 @@ class SandboxStorageScript {
       global.clearItem = clearItem;
       global.storage0 = storage0;
       global.storage = storage0;
-      global.getVar = function(key, defaultVal) { return getMyVar(key, defaultVal); };
-      global.putVar = function(key, val) { putMyVar(key, val); };
-      global.setVar = function(key, val) { putMyVar(key, val); };
-      global.clearVar = function(key) { clearMyVar(key); };
+      global.getVar = function(key, defaultVal) {
+        var k = String(key || '');
+        if (k) {
+          if (global.__globalVarCache && global.__globalVarCache.hasOwnProperty(k)) {
+            return normalizeStorage0Value(global.__globalVarCache[k], defaultVal);
+          }
+          try {
+            var pubRaw = sendMessage('__native_publicItem', JSON.stringify({ op: 'get', key: 'var:' + k }));
+            if (typeof pubRaw === 'string' && pubRaw.length > 0) {
+              global.__globalVarCache = global.__globalVarCache || {};
+              global.__globalVarCache[k] = pubRaw;
+              return normalizeStorage0Value(pubRaw, defaultVal);
+            }
+          } catch (_) {}
+        }
+        return getMyVar(key, defaultVal);
+      };
+      global.putVar = function(key, val) {
+        var k = String(key || '');
+        if (!k) return;
+        var valStr = _toStorageJsonStr(val);
+        global.__globalVarCache = global.__globalVarCache || {};
+        global.__globalVarCache[k] = valStr;
+        try {
+          sendMessage('__native_publicItem', JSON.stringify({ op: 'set', key: 'var:' + k, value: valStr }));
+        } catch (_) {}
+      };
+      global.setVar = global.putVar;
+      global.clearVar = function(key) {
+        var k = String(key || '');
+        if (!k) return;
+        if (global.__globalVarCache) delete global.__globalVarCache[k];
+        try {
+          sendMessage('__native_publicItem', JSON.stringify({ op: 'clear', key: 'var:' + k }));
+        } catch (_) {}
+        clearMyVar(key);
+      };
 
       // 沙箱文件读写：磁盘优先（确保子口令/外部写入立即可见），兼容相对路径与内存缓存兜底
       global.readFile = function(filename) {

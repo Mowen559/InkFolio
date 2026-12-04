@@ -94,6 +94,13 @@ class DslExpressionAndExtractors {
       } catch (_) {
         return const [];
       }
+    } else if (payload is Map && payload.containsKey('cookies') && payload['data'] is String) {
+      final rawInner = (payload['data'] as String).trim();
+      if (rawInner.startsWith('{') || rawInner.startsWith('[')) {
+        try {
+          payload = Map<String, dynamic>.from(payload)..['data'] = jsonDecode(rawInner);
+        } catch (_) {}
+      }
     }
     final rootExpr = (step['root']?.toString() ?? r'$').replaceFirst(RegExp(r'^\$\.?'), '').replaceFirst(RegExp(r'\[\*\]$'), '');
     final selected = rootExpr.isEmpty ? payload : readPath(payload, rootExpr);

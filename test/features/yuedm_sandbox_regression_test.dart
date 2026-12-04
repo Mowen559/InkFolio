@@ -1,9 +1,11 @@
 import 'dart:convert';
 import 'package:deepcloud_mobile/core/engine/js_engine.dart';
 import 'package:deepcloud_mobile/core/engine/sandbox/hiker_storage_bridge.dart';
+import 'package:deepcloud_mobile/core/router/action/action_search_rules_resolver.dart';
 import 'package:deepcloud_mobile/core/router/action_dialog_helper.dart';
 import 'package:deepcloud_mobile/core/router/action_models.dart';
 import 'package:deepcloud_mobile/domain/models/rule.dart';
+import 'package:deepcloud_mobile/domain/models/rule_item.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
@@ -239,5 +241,210 @@ void main() {
     expect(persisted.containsKey('HijackedSubSite@curSite'), isFalse);
 
     await engine.close();
+  });
+
+  test('\$.require preserves constructor invocation (new mod.Ctor) for ResExtraInputBox mode switch', () async {
+    const libSource = r'''
+      const LinearLayout = android.widget.LinearLayout;
+      const LayoutInflater = android.view.LayoutInflater;
+      const TextView = android.widget.TextView;
+      const View = android.view.View;
+      const R = com.example.hikerview.R;
+      const CustomBottom = com.example.hikerview.ui.view.CustomBottomRecyclerViewPopup;
+      const XPopup = com.lxj.xpopup.XPopup;
+
+      function ExtraBox(opts) {
+        this.create = function(parentView) {
+          const item = LayoutInflater.from(null).inflate(R.layout.item_input, parentView, false);
+          const btn = item.findViewById(R.id.search);
+          btn.setText(opts.title || '');
+          btn.setVisibility(0);
+          btn.setOnClickListener(new View.OnClickListener({
+            onClick() { opts.click && opts.click(); }
+          }));
+          return item;
+        };
+      }
+
+      function showWithExtra(cfg) {
+        const extra = new ExtraBox({ title: cfg.extraTitle, click: cfg.extraClick });
+        const listener = new CustomBottom.ClickListener({
+          click(val, idx) { cfg.click && cfg.click(val, idx); },
+          onLongClick() {}
+        });
+        const custom = new CustomBottom(null)
+          .withTitle(cfg.title)
+          .with(cfg.options, 3, listener)
+          .withOnCreateCallback(function(base) {
+            if (!cfg.extraTitle) return;
+            const rv = base.findViewById(R.id.recyclerView);
+            const linear = rv.getParent();
+            const inputItem = extra.create(linear);
+            linear.addView(inputItem, 1);
+          });
+        new XPopup.Builder(null).asCustom(custom).show();
+      }
+
+      $.exports = { ExtraBox: ExtraBox, showWithExtra: showWithExtra };
+    ''';
+
+    final rule = HikerRule(
+      id: 'ctor_export_test',
+      title: 'ModeCtorTest',
+      url: 'hiker://empty',
+      colType: 'text_1',
+      pages: jsonEncode([
+        {'path': 'popLib.js', 'name': 'popLib.js', 'rule': libSource},
+      ]),
+    );
+    final engine = HikerJsEngine(rule: rule);
+    await engine.initSandbox(currentUrl: rule.url, page: 1);
+
+    await engine.executeCode('''js:
+      const popLib = \$.require('hiker://page/popLib.js?rule=ModeCtorTest');
+      const boxCheck = new popLib.ExtraBox({ title: 'probe' });
+      if (typeof boxCheck.create !== 'function') {
+        throw new Error('constructor this lost: create=' + typeof boxCheck.create);
+      }
+      globalThis.__switchedMode = '';
+      popLib.showWithExtra({
+        title: '当前：站点A',
+        options: ['站点A', '站点B'],
+        extraTitle: '动漫',
+        extraClick: function() {
+          popLib.showWithExtra({
+            title: '切换分组 · 动漫',
+            options: ['动漫', '⇄ 切漫画'],
+            extraTitle: '',
+            click: function(v) {
+              if (v === '⇄ 切漫画') {
+                globalThis.__switchedMode = '漫画';
+                globalThis.__modeSwitchReturn = 'hiker://empty';
+                return 'hiker://empty';
+              }
+            }
+          });
+        }
+      });
+    ''', fromAction: true);
+
+    expect(engine.collectedUiActions, hasLength(1));
+    final firstAction = engine.collectedUiActions.first;
+    expect(firstAction.action, 'showSelectOptions');
+    expect(firstAction.payload['extraButtonTitle'], '动漫');
+
+    final step1Js = ActionDialogHelper.buildSelectCallbackScript(
+      firstAction.payload['js'] as String,
+      const HikerSelectResult(value: '', index: -2),
+    );
+    await engine.executeCode('js:$step1Js', fromAction: true);
+
+    expect(engine.collectedUiActions, hasLength(1));
+    final secondAction = engine.collectedUiActions.first;
+    expect(secondAction.payload['title'], '切换分组 · 动漫');
+
+    final step2Js = ActionDialogHelper.buildSelectCallbackScript(
+      secondAction.payload['js'] as String,
+      const HikerSelectResult(value: '⇄ 切漫画', index: 1),
+    );
+    await engine.executeCode('js:$step2Js', fromAction: true);
+    expect(await engine.evaluateRaw('globalThis.__switchedMode'), '漫画');
+    expect(await engine.evaluateRaw('globalThis.__modeSwitchReturn'), 'hiker://empty');
+
+    await engine.close();
+  });
+
+  test('MY_URL assignment is not shadowed and pd resolves relative hrefs via MY_URL or last fetched HTTP url', () async {
+    final ruleA = HikerRule(
+      id: 'rel_url_myurl',
+      title: 'RelUrlMyUrl',
+      url: 'hiker://empty##https://dm84.tv/show-1------1.html',
+      colType: 'text_1',
+    );
+    final engineA = HikerJsEngine(rule: ruleA);
+    await engineA.initSandbox(currentUrl: ruleA.url, page: 1);
+    final itemsA = await engineA.executeCode('''js:
+      MY_URL = MY_URL.replace('hiker://empty##', '');
+      var resolved = pd('<div class="item"><a href="/v/5502.html">EP</a></div>', 'a&&href');
+      setResult([{ title: MY_URL, url: resolved + '#immersiveTheme#' }]);
+    ''');
+    expect(itemsA, hasLength(1));
+    expect(itemsA.first.title, 'https://dm84.tv/show-1------1.html');
+    expect(itemsA.first.url, 'https://dm84.tv/v/5502.html#immersiveTheme#');
+    await engineA.close();
+
+    final ruleB = HikerRule(
+      id: 'rel_url_agg',
+      title: 'RelUrlAgg',
+      url: 'hiker://empty',
+      colType: 'text_1',
+    );
+    final engineB = HikerJsEngine(rule: ruleB);
+    await engineB.initSandbox(currentUrl: ruleB.url, page: 1);
+    final itemsB = await engineB.executeCode('''js:
+      globalThis.__preloadedUrl = 'https://dm84.tv/show-1------1.html';
+      globalThis.html = '<a href="/v/5502.html">EP</a>';
+      var body = request('https://dm84.tv/show-1------1.html');
+      setResult([{ title: 'item', url: pd(body, 'a&&href') }]);
+    ''');
+    expect(itemsB, hasLength(1));
+    expect(itemsB.first.url, 'https://dm84.tv/v/5502.html');
+    await engineB.close();
+  });
+
+  test('getResCode, MY_RULE.pages->pageList sync, cross-rule putVar/getVar, and hiker://search extra.rules work in QuickJS', () async {
+    final outerRule = HikerRule(
+      id: 'search_agg_test',
+      title: 'AggHost',
+      url: 'hiker://empty##fypage',
+      searchUrl: 'hiker://empty?keyword=**',
+      colType: 'text_1',
+      pages: jsonEncode([
+        {'path': 'subList', 'name': 'subList', 'rule': 'js:return JSON.stringify([{title:"SubA", url:"hiker://empty##https://dm84.tv/show-1------fypage.html", search_url:"/s-**---------fypage.html", searchFind:"js:var h=getResCode();setResult([{title:h,url:MY_HOME}]);", pages:JSON.stringify([{path:"erji",name:"erji",rule:"js:setResult([])"}])}]);'}
+      ]),
+    );
+
+    final engine = HikerJsEngine(rule: outerRule);
+    await engine.initSandbox(currentUrl: 'hiker://empty?keyword=斗罗', page: 1, keyword: '斗罗', myType: 'search');
+    final items = await engine.executeCode('''js:
+      var requestedUrls = [];
+      var _origFetch = fetch;
+      globalThis.request = globalThis.fetch = function(u, opt) {
+        if (String(u).indexOf('https://') === 0) {
+          requestedUrls.push(u);
+          return 'HTML:' + u;
+        }
+        return _origFetch(u, opt);
+      };
+      MY_RULE.title = 'SubA';
+      MY_RULE.url = 'hiker://empty##https://dm84.tv/show-1------fypage.html';
+      MY_RULE.pages = JSON.stringify([{ path: 'erji', name: 'erji', rule: 'js:1' }]);
+      MY_URL = '/s-' + getParam('keyword') + '---------fypage.html';
+      var body = getResCode();
+      var erjiMatch = (MY_RULE.pageList || []).find(function(v) { return v.path === 'erji'; });
+      putVar('sharedGate_1', 'ready');
+      MY_RULE.title = 'SubB';
+      var gateSeen = getVar('sharedGate_1', '');
+      setResult([{ title: body + '|' + MY_HOME + '|' + (erjiMatch ? erjiMatch.path : 'none') + '|' + gateSeen, url: requestedUrls[0] || '' }]);
+    ''');
+    expect(items, hasLength(1));
+    expect(items.first.title, 'HTML:https://dm84.tv/s-斗罗---------1.html|https://dm84.tv|erji|ready');
+    await engine.close();
+
+    final resolved = await ActionSearchRulesResolver.resolve(
+      nav: HikerNavigation(kind: HikerNavKind.search, url: 'hiker://search?s=斗罗', keyword: '斗罗'),
+      item: RuleItem(
+        title: '点我开始聚合搜索',
+        url: 'hiker://search?s=斗罗',
+        extra: {
+          'rules': r'() => JSON.stringify([{ title: "动漫巴士", url: "https://dm84.tv", search_url: "/s-**---------fypage.html", searchFind: "js:setResult([])" }])',
+        },
+      ),
+      currentRule: outerRule,
+    );
+    expect(resolved.customRules, isNotNull);
+    expect(resolved.customRules, hasLength(1));
+    expect(resolved.customRules!.first.title, '动漫巴士');
+    expect(resolved.customRules!.first.searchUrl, '/s-**---------fypage.html');
   });
 }

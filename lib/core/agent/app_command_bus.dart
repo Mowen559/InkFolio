@@ -129,6 +129,8 @@ class AppCommandBus {
         return _ruleQueryHandlers.getRuleDebugLogs(invocation.args);
       case 'get_rule_dev_guide':
         return _ruleQueryHandlers.getRuleDevGuide(invocation.args);
+      case 'list_host_capabilities':
+        return _ruleQueryHandlers.listHostCapabilities(invocation.args);
       case 'save_rule':
         return _ruleQueryHandlers.saveRule(invocation.args);
       case 'inspect_target_page':

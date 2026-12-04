@@ -210,7 +210,10 @@ class ContributionBundle {
     'danmaku-provider': ['fetchDanmaku', 'searchDanmaku'],
     'lyrics-provider': ['fetchLyrics', 'searchLyrics'],
     'subtitle-provider': ['fetchSubtitle', 'searchSubtitle'],
-    'metadata-provider': ['searchMetadata', 'scrapeMetadata'],
+    'metadata-provider': ['enrichDetail', 'searchMetadata', 'scrapeMetadata'],
+    'tracker-provider': ['loadTracking', 'isTracked', 'toggleTrack'],
+    'widget-provider': ['listWidgets', 'runWidget'],
+    'system-utility': ['probeAll', 'getConfig'],
   };
 
   static ViewerKind parseViewerKind(String? raw) {

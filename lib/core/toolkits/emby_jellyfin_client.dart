@@ -1,5 +1,7 @@
 import 'dart:convert';
 import 'package:dio/dio.dart';
+import 'dsl_resource_source_store.dart';
+import 'local_credential_vault_service.dart';
 import 'toolkit_models.dart';
 
 /// Emby / Jellyfin / 飞牛影视 (fnOS 兼容协议) 纯白盒 REST 客户端适配器
@@ -259,6 +261,28 @@ class EmbyJellyfinClient {
         'sourceType': entry.kind,
       };
     }).where((m) => (m['id'] as String).isNotEmpty && (m['title'] as String).isNotEmpty).toList();
+  }
+
+  static Future<List<Map<String, dynamic>>> upsertFromToolkitStep(Map<String, dynamic> step) async {
+    final baseUrl = '${step['baseUrl'] ?? ''}'.trim();
+    if (baseUrl.isNotEmpty) {
+      final id = '${step['id'] ?? 'ms_${baseUrl.hashCode.abs()}'}'.trim();
+      final kind = '${step['kind'] ?? 'emby'}'.trim().toLowerCase();
+      final title = '${step['title'] ?? '媒体服务器'}'.trim();
+      final secret = '${step['secret'] ?? step['token'] ?? ''}'.trim();
+      await DslResourceSourceStore.upsert(ToolkitResourceEntry(
+        id: id,
+        kind: const {'emby', 'jellyfin', 'fnos'}.contains(kind) ? kind : 'emby',
+        title: title.isEmpty ? '媒体服务器' : title,
+        baseUrl: baseUrl,
+        secret: secret,
+      ));
+      if (secret.isNotEmpty) {
+        await LocalCredentialVaultService.saveSecret('media_server', id, secret, accountName: title);
+      }
+    }
+    final updated = await DslResourceSourceStore.loadAll(kindFilter: 'emby,jellyfin,fnos');
+    return updated.map((e) => e.toSourceCardMap()).toList();
   }
 
   static void resetSessionCacheForTest() => _sessionCache.clear();

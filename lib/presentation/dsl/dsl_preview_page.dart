@@ -5,6 +5,7 @@ import '../../core/dsl/dsl_action_executor.dart';
 import '../../core/dsl/dsl_host_bridge.dart';
 import '../../core/dsl/dsl_isolate_executor.dart';
 import '../../core/dsl/dsl_lan_preview_handler.dart';
+import '../../core/toolkits/builtin_toolkit_registry.dart';
 import '../../domain/dsl/deep_page_models.dart';
 import '../toolkits/dsl_source_card_actions.dart';
 import 'deep_page_renderer.dart';
@@ -106,7 +107,9 @@ class _DslEmbeddedPortalViewState extends State<DslEmbeddedPortalView> {
       dynamic decoded = jsonDecode(widget.sourceJson);
       if (decoded is String) decoded = jsonDecode(decoded);
       if (decoded is! Map) throw const FormatException('DSL 包根节点不是对象');
-      _pkg = DeepAppPackage.fromJson(Map<String, dynamic>.from(decoded));
+      _pkg = BuiltinToolkitRegistry.preferNewerBuiltinIfOutdated(
+        DeepAppPackage.fromJson(Map<String, dynamic>.from(decoded)),
+      );
       final pages = _pkg.mobilePages;
       _pageKey = pages.isEmpty ? '' : (pages.containsKey(_pkg.entryPage) ? _pkg.entryPage : pages.keys.first);
     } catch (e) {

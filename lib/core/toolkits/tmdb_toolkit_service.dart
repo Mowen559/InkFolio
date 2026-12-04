@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'package:dio/dio.dart';
 import '../database/app_database.dart';
+import 'local_credential_vault_service.dart';
 
 /// TMDB 用户配置（严禁内置个人 Key，仅存本地 SQLite）
 class TmdbConfig {
@@ -106,13 +107,32 @@ class TmdbToolkitService {
         final decoded = jsonDecode(raw);
         if (decoded is Map) return TmdbConfig.fromMap(Map<String, dynamic>.from(decoded));
       }
+      final vaultRec = (await LocalCredentialVaultService.loadNamespace('tmdb'))['config'];
+      if (vaultRec != null && vaultRec.secret.trim().startsWith('{')) {
+        final decoded = jsonDecode(vaultRec.secret);
+        if (decoded is Map) return TmdbConfig.fromMap(Map<String, dynamic>.from(decoded));
+      }
     } catch (_) {}
     return const TmdbConfig();
   }
 
   static Future<void> saveConfig(TmdbConfig config) async {
     _memoryCache.clear();
-    await AppDatabase.instance.putVar(_configStorageKey, jsonEncode(config.toMap()));
+    final encoded = jsonEncode(config.toMap());
+    await AppDatabase.instance.putVar(_configStorageKey, encoded);
+    try {
+      if (config.isConfigured || config.apiProxy.trim().isNotEmpty || config.imageProxy.trim().isNotEmpty) {
+        await LocalCredentialVaultService.saveSecret(
+          'tmdb',
+          'config',
+          encoded,
+          accountName: 'TMDB',
+          ruleMap: const {'title': 'TMDB 配置', 'tokenOnly': true},
+        );
+      } else {
+        await LocalCredentialVaultService.clearSecret('tmdb', 'config');
+      }
+    } catch (_) {}
   }
 
   static String _cleanTitle(String raw) {

@@ -86,6 +86,9 @@ class IsolateAssetsAndStorage {
     });
   }
 
+  static final Set<String> _checkedPublicDbKeys = {};
+  static final Map<String, int> _lastMissingPollMs = {};
+
   static Future<String> handlePublicItem({
     required String op,
     required String key,
@@ -97,6 +100,8 @@ class IsolateAssetsAndStorage {
       variableWriteRevision++;
       final val = value ?? '';
       publicItemMemory[storageKey] = val;
+      _checkedPublicDbKeys.add(storageKey);
+      _lastMissingPollMs.remove(storageKey);
       final write = _trackStorageWrite(() => AppDatabase.instance.putVar(storageKey, val));
       trackWrite(write);
       return 'ok';
@@ -104,16 +109,30 @@ class IsolateAssetsAndStorage {
     if (op == 'clear') {
       variableWriteRevision++;
       publicItemMemory.remove(storageKey);
+      _checkedPublicDbKeys.remove(storageKey);
+      _lastMissingPollMs.remove(storageKey);
       final write = _trackStorageWrite(() => AppDatabase.instance.clearVar(storageKey));
       trackWrite(write);
       return 'ok';
     }
     String? found = publicItemMemory[storageKey];
     if (found == null) {
-      try {
-        found = await AppDatabase.instance.getVar(storageKey);
-        if (found != null) publicItemMemory[storageKey] = found;
-      } catch (_) {}
+      if (!_checkedPublicDbKeys.contains(storageKey)) {
+        _checkedPublicDbKeys.add(storageKey);
+        try {
+          found = await AppDatabase.instance.getVar(storageKey);
+          if (found != null) publicItemMemory[storageKey] = found;
+        } catch (_) {}
+      }
+      if (found == null) {
+        final now = DateTime.now().millisecondsSinceEpoch;
+        final lastPoll = _lastMissingPollMs[storageKey];
+        _lastMissingPollMs[storageKey] = now;
+        // 避免跨 Isolate getVar 自旋轮询（如 while(!getVar(gateKey,''))）打满 CPU 与 FFI 通道
+        if (lastPoll != null && now - lastPoll < 250) {
+          await Future.delayed(const Duration(milliseconds: 12));
+        }
+      }
     }
     return found ?? '';
   }

@@ -1,27 +1,10 @@
 import 'dart:convert';
 import '../database/app_database.dart';
 import '../network/hybrid_cookie_bridge.dart';
+import 'local_credential_vault_service.dart';
+import 'netdisk_provider_catalog.dart';
 
-/// 网盘账号提供方元信息（仅含官方登录页与域名映射，零预置凭据）
-class NetdiskProviderMeta {
-  final String provider;
-  final String title;
-  final String loginUrl;
-  final String referer;
-  final String iconColor;
-  final List<String> cookieDomains;
-  final List<String> authCookieKeys;
-
-  const NetdiskProviderMeta({
-    required this.provider,
-    required this.title,
-    required this.loginUrl,
-    required this.referer,
-    required this.iconColor,
-    required this.cookieDomains,
-    required this.authCookieKeys,
-  });
-}
+export 'netdisk_provider_catalog.dart' show NetdiskProviderMeta, kNetdiskProviderCatalog;
 
 /// 单条网盘账号本机持久化记录（绝不参与云端同步）
 class NetdiskAccountRecord {
@@ -68,76 +51,34 @@ class NetdiskAccountRecord {
       };
 }
 
-/// 夸克 / UC / 百度 / 阿里云盘本机账号凭据仓库（仅保存于本地 SQLite KV 与 HybridCookieBridge）
+/// 八大主流网盘（夸克 / UC / 百度 / 阿里 / 迅雷 / 115 / 天翼 / 123）本机账号凭据仓库（仅保存于本地 SQLite KV 与 HybridCookieBridge）
 class NetdiskAccountStore {
   NetdiskAccountStore._();
 
   static const String storageKey = 'dsl_netdisk_accounts_v1';
 
-  static const Map<String, NetdiskProviderMeta> providers = {
-    'quark': NetdiskProviderMeta(
-      provider: 'quark',
-      title: '夸克网盘',
-      loginUrl: 'https://pan.quark.cn/',
-      referer: 'https://pan.quark.cn/',
-      iconColor: 'blue',
-      cookieDomains: ['pan.quark.cn', 'drive.quark.cn', 'drive-pc.quark.cn', 'quark.cn'],
-      authCookieKeys: ['__puus', 'Video-Auth'],
-    ),
-    'uc': NetdiskProviderMeta(
-      provider: 'uc',
-      title: 'UC 网盘',
-      loginUrl: 'https://drive.uc.cn/',
-      referer: 'https://drive.uc.cn/',
-      iconColor: 'amber',
-      cookieDomains: ['drive.uc.cn', 'uc.cn', 'www.uc.cn'],
-      authCookieKeys: ['__puus', 'Video-Auth'],
-    ),
-    'baidu': NetdiskProviderMeta(
-      provider: 'baidu',
-      title: '百度网盘',
-      loginUrl: 'https://pan.baidu.com/',
-      referer: 'https://pan.baidu.com/',
-      iconColor: 'purple',
-      cookieDomains: ['pan.baidu.com', 'yun.baidu.com', 'baidu.com'],
-      authCookieKeys: ['BDUSS', 'STOKEN'],
-    ),
-    'alipan': NetdiskProviderMeta(
-      provider: 'alipan',
-      title: '阿里云盘',
-      loginUrl: 'https://www.aliyundrive.com/',
-      referer: 'https://www.aliyundrive.com/',
-      iconColor: 'indigo',
-      cookieDomains: ['aliyundrive.com', 'alipan.com'],
-      authCookieKeys: ['refresh_token', 'token'],
-    ),
-  };
+  static const Map<String, NetdiskProviderMeta> providers = kNetdiskProviderCatalog;
 
   static final Map<String, NetdiskAccountRecord> _memoryCache = {};
   static bool _isSyncingBridge = false;
 
-  static const Map<String, List<String>> _hikerVarKeys = {
-    'quark': ['quark_cookie', 'quarkCookie'],
-    'uc': ['uc_cookie', 'ucCookie'],
-    'baidu': ['baidu_cookie', 'baiduCookie'],
-    'alipan': ['ali_token', 'alipan_token'],
-  };
-
-  static String? matchProviderByHost(String host) {
-    final h = host.trim().toLowerCase();
-    if (h.isEmpty) return null;
-    if (h == 'quark.cn' || h.endsWith('.quark.cn')) return 'quark';
-    if (h == 'uc.cn' || h.endsWith('.uc.cn')) return 'uc';
-    if (h == 'baidu.com' || h.endsWith('.baidu.com') || h.endsWith('.baidupcs.com')) return 'baidu';
+  static String? matchProviderByHost(String host, {bool includeStreamDomains = false}) {
+    for (final meta in kNetdiskProviderCatalog.values) {
+      if (meta.matchesHost(host, includeStreamDomains: includeStreamDomains)) {
+        return meta.provider;
+      }
+    }
     return null;
   }
 
   static bool hasValidAuthCookie(String provider, String rawCookie) {
     final clean = rawCookie.trim();
     if (clean.isEmpty) return false;
-    final key = normalizeProvider(provider);
-    if (key == 'alipan') return true;
-    final authKeys = metaOf(key).authCookieKeys.map((e) => e.toLowerCase()).toSet();
+    final meta = metaOf(provider);
+    if (meta.allowRawToken && !clean.contains('=')) {
+      return clean.length >= 6;
+    }
+    final authKeys = meta.authCookieKeys.map((e) => e.toLowerCase()).toSet();
     for (final part in clean.split(';')) {
       final idx = part.indexOf('=');
       if (idx <= 0) continue;
@@ -149,9 +90,7 @@ class NetdiskAccountStore {
   }
 
   static Future<void> _syncHikerVars(String key, String val) async {
-    final varKeys = _hikerVarKeys[key];
-    if (varKeys == null) return;
-    for (final vk in varKeys) {
+    for (final vk in metaOf(key).hikerVarKeys) {
       try {
         await AppDatabase.instance.putVar(vk, val);
       } catch (_) {}
@@ -160,10 +99,14 @@ class NetdiskAccountStore {
 
   static String normalizeProvider(String raw) {
     final p = raw.trim().toLowerCase();
-    if (p == 'quark' || p == 'uc' || p == 'baidu' || p == 'alipan') return p;
-    if (p == 'aliyun' || p == 'aliyundrive' || p.contains('阿里')) return 'alipan';
-    if (p.contains('百度')) return 'baidu';
-    if (p == 'uc网盘' || p == 'uc 云盘') return 'uc';
+    if (kNetdiskProviderCatalog.containsKey(p)) return p;
+    for (final meta in kNetdiskProviderCatalog.values) {
+      if (meta.aliases.contains(p)) return meta.provider;
+    }
+    for (final meta in kNetdiskProviderCatalog.values) {
+      final longAlias = meta.aliases.where((a) => !RegExp(r'^[\da-z]{1,4}$').hasMatch(a));
+      if (longAlias.any(p.contains)) return meta.provider;
+    }
     return 'quark';
   }
 
@@ -175,7 +118,12 @@ class NetdiskAccountStore {
       for (final p in providers.keys) p: NetdiskAccountRecord(provider: p),
     };
     try {
-      final raw = await AppDatabase.instance.getVar(storageKey);
+      final fetched = await Future.wait<dynamic>([
+        AppDatabase.instance.getVar(storageKey),
+        LocalCredentialVaultService.loadNamespace('netdisk'),
+      ]);
+      final raw = fetched[0] as String?;
+      final vaultMap = fetched[1] as Map<String, LocalVaultRecord>;
       if (raw != null && raw.trim().isNotEmpty) {
         final decoded = jsonDecode(raw);
         if (decoded is Map) {
@@ -185,6 +133,17 @@ class NetdiskAccountStore {
               result[p] = NetdiskAccountRecord.fromJson(p, Map<String, dynamic>.from(item));
             }
           }
+        }
+      }
+      for (final p in providers.keys) {
+        final vr = vaultMap[p];
+        if (vr != null && vr.isLoggedIn && (!result[p]!.isLoggedIn || vr.updatedAtMs >= result[p]!.updatedAtMs)) {
+          result[p] = NetdiskAccountRecord(
+            provider: p,
+            cookie: vr.secret,
+            accountName: vr.accountName,
+            updatedAtMs: vr.updatedAtMs,
+          );
         }
       }
     } catch (_) {}
@@ -222,9 +181,29 @@ class NetdiskAccountStore {
     );
     await _persistAll(all);
     await _syncHikerVars(key, cleanCookie);
+    final meta = metaOf(key);
+    try {
+      await LocalCredentialVaultService.saveSecret(
+        'netdisk',
+        key,
+        cleanCookie,
+        accountName: accountName.trim(),
+        ruleMap: {
+          'title': meta.title,
+          'iconColor': meta.iconColor,
+          'referer': meta.referer,
+          'tokenOnly': meta.tokenOnly,
+          'bearerTokenHeader': meta.bearerTokenHeader,
+          'cookieDomains': meta.cookieDomains,
+          'streamDomains': meta.streamDomains,
+          'extendKeys': meta.tvboxExtendKeys,
+          'hikerVarKeys': meta.hikerVarKeys,
+        },
+      );
+    } catch (_) {}
     _isSyncingBridge = true;
     try {
-      for (final domain in metaOf(key).cookieDomains) {
+      for (final domain in meta.cookieDomains) {
         HybridCookieBridge.instance.saveCookie(domain, cleanCookie, skipNetdiskSync: true);
       }
     } finally {
@@ -239,6 +218,9 @@ class NetdiskAccountStore {
     all[key] = NetdiskAccountRecord(provider: key);
     await _persistAll(all);
     await _syncHikerVars(key, '');
+    try {
+      await LocalCredentialVaultService.clearSecret('netdisk', key);
+    } catch (_) {}
     for (final domain in metaOf(key).cookieDomains) {
       HybridCookieBridge.instance.removeDomainCookie(domain);
       try {
@@ -270,9 +252,9 @@ class NetdiskAccountStore {
   /// 由海阔规则 setItem 通用网盘键反向同步至本机仓库
   static Future<void> syncFromHikerVar(String varKey, String value) async {
     String? provider;
-    for (final entry in _hikerVarKeys.entries) {
-      if (entry.value.contains(varKey)) {
-        provider = entry.key;
+    for (final meta in kNetdiskProviderCatalog.values) {
+      if (meta.hikerVarKeys.contains(varKey)) {
+        provider = meta.provider;
         break;
       }
     }
@@ -330,30 +312,16 @@ class NetdiskAccountStore {
     }).toList();
   }
 
-  /// 将本机已登录网盘 Cookie 非覆盖式合并到 TVBox Spider extend 配置中
+  /// 将本机已登录网盘 Cookie / Token 非覆盖式合并到 TVBox Spider extend 配置中
   static Future<String> buildTvboxExtend(String rawExt) async {
     final all = await loadAll();
     final cookies = <String, String>{};
-    final q = all['quark']?.cookie.trim() ?? '';
-    final u = all['uc']?.cookie.trim() ?? '';
-    final b = all['baidu']?.cookie.trim() ?? '';
-    if (q.isNotEmpty) {
-      cookies['quark_cookie'] = q;
-      cookies['quarkCookie'] = q;
-    }
-    if (u.isNotEmpty) {
-      cookies['uc_cookie'] = u;
-      cookies['ucCookie'] = u;
-    }
-    if (b.isNotEmpty) {
-      cookies['baidu_cookie'] = b;
-      cookies['baiduCookie'] = b;
-    }
-    final ali = all['alipan']?.cookie.trim() ?? '';
-    if (ali.isNotEmpty) {
-      cookies['ali_token'] = ali;
-      cookies['alipan_token'] = ali;
-      cookies['token'] = ali;
+    for (final meta in kNetdiskProviderCatalog.values) {
+      final cred = all[meta.provider]?.cookie.trim() ?? '';
+      if (cred.isEmpty) continue;
+      for (final extKey in meta.tvboxExtendKeys) {
+        cookies[extKey] = cred;
+      }
     }
     if (cookies.isEmpty) return rawExt;
 
@@ -374,31 +342,18 @@ class NetdiskAccountStore {
 
   /// 同步查询内存缓存中的网盘请求头，供 LocalMediaProxyService 补齐防盗链头
   static Map<String, String> matchCloudStreamHeadersSync(String streamUrl) {
-    final uri = Uri.tryParse(streamUrl);
-    final host = (uri?.host ?? '').toLowerCase();
-    if (host.isEmpty) return const {};
-
-    String? provider;
-    if (host == 'quark.cn' || host.endsWith('.quark.cn')) {
-      provider = 'quark';
-    } else if (host == 'uc.cn' || host.endsWith('.uc.cn')) {
-      provider = 'uc';
-    } else if (host == 'baidu.com' ||
-        host.endsWith('.baidu.com') ||
-        host.endsWith('.baidupcs.com')) {
-      provider = 'baidu';
-    } else if (host == 'aliyundrive.com' ||
-        host.endsWith('.aliyundrive.com') ||
-        host == 'alipan.com' ||
-        host.endsWith('.alipan.com')) {
-      provider = 'alipan';
-    }
+    final host = (Uri.tryParse(streamUrl)?.host ?? '').toLowerCase();
+    final provider = matchProviderByHost(host, includeStreamDomains: true);
     if (provider == null) return const {};
     final meta = metaOf(provider);
-    final cookie = _memoryCache[provider]?.cookie.trim() ?? '';
+    final cred = _memoryCache[provider]?.cookie.trim() ?? '';
     return {
       'Referer': meta.referer,
-      if (provider != 'alipan' && cookie.isNotEmpty) 'Cookie': cookie,
+      if (!meta.tokenOnly && cred.isNotEmpty)
+        if (meta.bearerTokenHeader && !cred.contains('='))
+          'Authorization': 'Bearer $cred'
+        else
+          'Cookie': cred,
     };
   }
 }

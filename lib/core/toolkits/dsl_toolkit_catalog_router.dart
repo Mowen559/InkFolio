@@ -11,6 +11,7 @@ import 'emby_jellyfin_client.dart';
 import 'netdisk_account_store.dart';
 import 'netdisk_catalog_helper.dart';
 import 'netdisk_share_resolver.dart';
+import 'neutral_worker_runtime_bridge.dart';
 import 'toolkit_models.dart';
 import 'tvbox_live_parser.dart';
 
@@ -31,7 +32,13 @@ class DslToolkitCatalogRouter {
     final sourceId = '${step['sourceId'] ?? ''}'.trim();
 
     if (toolkit == 'pythonSpider') {
-      return _execPythonToolkit(action, step);
+      return NeutralWorkerRuntimeBridge.executePythonSpider(step);
+    }
+    if (toolkit == 'nodeWorker') {
+      return NeutralWorkerRuntimeBridge.executeNodeWorker(step, dio, cancelToken: cancelToken);
+    }
+    if (toolkit == 'androidJarBridge') {
+      return NeutralWorkerRuntimeBridge.executeAndroidJarBridge(step);
     }
     if (toolkit == 'widget') {
       return DslWidgetTmdbRouter.queryWidgetToolkit(action, step, dio, cancelToken: cancelToken);
@@ -74,6 +81,9 @@ class DslToolkitCatalogRouter {
     final kindFilter = toolkit == 'mediaServer'
         ? 'emby,jellyfin,fnos'
         : (toolkit == 'netdisk' ? 'webdav,alist,alipan,quark' : null);
+    if (toolkit == 'mediaServer' && action == 'upsertServer') {
+      return EmbyJellyfinClient.upsertFromToolkitStep(step);
+    }
     final entries = await DslResourceSourceStore.loadAll(kindFilter: kindFilter);
     final effectiveEntries = toolkit == 'netdisk'
         ? await NetdiskCatalogHelper.withVirtualLoggedEntries(entries)
@@ -91,20 +101,6 @@ class DslToolkitCatalogRouter {
       dio: dio,
       cancelToken: cancelToken,
     );
-  }
-
-  static Future<dynamic> _execPythonToolkit(String action, Map<String, dynamic> step) async {
-    final pyPath = '${step['pyPath'] ?? step['path'] ?? ''}'.trim();
-    final method = '${step['method'] ?? 'homeContent'}'.trim();
-    final rawArgs = step['args'];
-    final args = rawArgs is List ? rawArgs : const [];
-    return HikerPythonRunner.dispatch({
-      'action': action == 'probe' ? 'probe' : (action == 'inspect' ? 'inspect' : 'invoke'),
-      if (pyPath.isNotEmpty) 'pyPath': pyPath,
-      'method': method,
-      'args': args,
-      'extend': '${step['ext'] ?? step['extend'] ?? ''}',
-    });
   }
 
   static Future<dynamic> handleCatalogStage(

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:qr_flutter/qr_flutter.dart';
 import '../../domain/dsl/deep_page_models.dart';
 import '../components/hiker_image.dart';
 import '../components/tv_focusable_card.dart';
@@ -377,6 +378,26 @@ class DslAtomicAndCards {
           child: AspectRatio(
             aspectRatio: parseAspectRatio(props['ratio']?.toString()),
             child: buildNetworkOrPlaceholderImage(props['src']?.toString() ?? ''),
+          ),
+        );
+
+      case 'QrCode':
+        final qrData = '${props['data'] ?? props['text'] ?? boundData ?? ''}'.trim();
+        final qrSize = (double.tryParse('${props['size'] ?? 184}') ?? 184).clamp(72.0, 360.0);
+        return Center(
+          child: Container(
+            width: qrSize + 20,
+            height: qrSize + 20,
+            padding: const EdgeInsets.all(10),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: theme.dividerColor.withOpacity(0.45)),
+            ),
+            alignment: Alignment.center,
+            child: qrData.isNotEmpty
+                ? QrImageView(data: qrData, size: qrSize, backgroundColor: Colors.white)
+                : const Icon(Icons.qr_code_2_rounded, size: 56, color: Colors.black38),
           ),
         );
 

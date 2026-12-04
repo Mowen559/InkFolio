@@ -11,13 +11,9 @@ class NetdiskShareResolver {
 
   static String? detectProvider(String rawUrl) {
     final lower = rawUrl.trim().toLowerCase();
-    if (lower.contains('pan.quark.cn/s/')) return 'quark';
-    if (lower.contains('drive.uc.cn/s/')) return 'uc';
-    if (lower.contains('pan.baidu.com/s/') || lower.contains('yun.baidu.com/s/')) {
-      return 'baidu';
-    }
-    if (lower.contains('aliyundrive.com/s/') || lower.contains('alipan.com/s/')) {
-      return 'alipan';
+    if (lower.isEmpty) return null;
+    for (final meta in kNetdiskProviderCatalog.values) {
+      if (meta.matchesShareUrl(lower)) return meta.provider;
     }
     return null;
   }
@@ -26,7 +22,7 @@ class NetdiskShareResolver {
     final uri = Uri.tryParse(rawUrl.trim());
     final pwdFromQuery = uri?.queryParameters['pwd'] ?? uri?.queryParameters['passcode'] ?? '';
     final effectivePwd = passcode.trim().isNotEmpty ? passcode.trim() : pwdFromQuery.trim();
-    final match = RegExp(r'/s/([A-Za-z0-9_-]+)').firstMatch(rawUrl);
+    final match = RegExp(r'/(?:s|t)/([A-Za-z0-9_-]+)').firstMatch(rawUrl);
     return (shareId: match?.group(1) ?? '', passcode: effectivePwd);
   }
 
@@ -72,7 +68,7 @@ class NetdiskShareResolver {
         cancelToken: cancelToken,
       );
     }
-    return _resolveBaiduShare(rawUrl: rawUrl, cookie: cookie, meta: meta);
+    return _resolveCredentialAttachedShare(rawUrl: rawUrl, credential: cookie, meta: meta);
   }
 
   static Future<Map<String, dynamic>> _resolveQuarkLikeShare({
@@ -254,16 +250,24 @@ class NetdiskShareResolver {
     }
   }
 
-  static Map<String, dynamic> _resolveBaiduShare({
+  static Map<String, dynamic> _resolveCredentialAttachedShare({
     required String rawUrl,
-    required String cookie,
+    required String credential,
     required NetdiskProviderMeta meta,
   }) {
     final clean = rawUrl.trim();
+    final cred = credential.trim();
+    if (meta.bearerTokenHeader && !cred.contains('=')) {
+      return {
+        'url': '$clean@Authorization=Bearer $cred@Referer=${meta.referer}',
+        'provider': meta.provider,
+        'headers': {'Authorization': 'Bearer $cred', 'Referer': meta.referer},
+      };
+    }
     return {
-      'url': '$clean@Cookie=$cookie@Referer=${meta.referer}',
-      'provider': 'baidu',
-      'headers': {'Cookie': cookie, 'Referer': meta.referer},
+      'url': '$clean@Cookie=$cred@Referer=${meta.referer}',
+      'provider': meta.provider,
+      'headers': {'Cookie': cred, 'Referer': meta.referer},
     };
   }
 

@@ -350,8 +350,71 @@ async function previewCurrentDeepApp() {
 
 async function openGuideModal() {
   document.getElementById('guideModal').showModal();
-  const res = await invokeTool('get_rule_dev_guide', { topic: 'all' });
-  document.getElementById('guideContent').textContent = JSON.stringify(res.data || {}, null, 2);
+  const res = await invokeTool('list_host_capabilities', { category: 'all' });
+  S.guideCatalog = res.data || {};
+  S.guideCategory = S.guideCategory || 'all';
+  renderGuideCards();
+}
+
+function setGuideCategory(cat, btn) {
+  S.guideCategory = cat;
+  document.querySelectorAll('[data-gcat]').forEach(b => b.classList.toggle('active', b === btn));
+  renderGuideCards();
+}
+
+function renderGuideCards() {
+  const root = document.getElementById('guideCards');
+  const data = S.guideCatalog || {};
+  const cat = S.guideCategory || 'all';
+  const q = (document.getElementById('guideFilterInput')?.value || '').trim().toLowerCase();
+  const entries = [];
+  if (cat === 'all' || cat === 'ui') (data.uiBlocks || []).forEach(x => entries.push({ badge: 'UI积木', ...x }));
+  if (cat === 'all' || cat === 'hiker_api') (data.hikerHostApis || []).forEach(x => entries.push({ badge: '海阔API', ...x }));
+  if (cat === 'all' || cat === 'dsl_primitive') (data.dslPrimitives || []).forEach(x => entries.push({ badge: 'DSL原语', ...x }));
+  if (cat === 'all' || cat === 'role_provider') {
+    (data.installedRoleProviders || []).forEach(x => entries.push({
+      badge: x.role || '服务',
+      title: `${x.providerId}.${x.pipeline}`,
+      summary: x.description || '',
+      snippet: JSON.stringify({ op: 'callRole', role: x.role, pipeline: x.pipeline, mode: 'first-success' }, null, 2),
+    }));
+  }
+  const filtered = entries.filter(e => !q || `${e.title || ''} ${e.summary || ''} ${e.badge || ''}`.toLowerCase().includes(q));
+  if (!filtered.length) { root.innerHTML = '<div class="muted pad">暂无匹配的能力或组件条目</div>'; return; }
+  S.guideSnippets = filtered.map(e => e.snippet || '');
+  root.innerHTML = filtered.map((e, i) => `
+    <div class="guide-card">
+      <div class="guide-card-head">
+        <div><strong>${esc(e.title)}</strong> <span class="tag">${esc(e.badge)}</span></div>
+        <div class="inline-row">
+          <button class="btn small primary" onclick="insertGuideSnippet(${i})">插入代码</button>
+          <button class="btn small ghost" onclick="copyGuideSnippet(${i})">复制</button>
+        </div>
+      </div>
+      <div class="muted">${esc(e.summary)}</div>
+      <pre>${esc(e.snippet)}</pre>
+    </div>`).join('');
+}
+
+function insertGuideSnippet(idx) {
+  const snip = (S.guideSnippets || [])[idx] || '';
+  if (!snip) return;
+  const activeTab = document.querySelector('.tab.active')?.dataset?.tab || 'script';
+  const targetId = activeTab === 'json' ? 'jsonArea' : (activeTab === 'js' ? 'jsCodeEditor' : 'codeEditor');
+  const el = document.getElementById(targetId);
+  if (!el) return;
+  const start = el.selectionStart || 0;
+  el.value = el.value.slice(0, start) + snip + el.value.slice(el.selectionEnd || start);
+  if (targetId === 'codeEditor') onCodeEdited();
+  document.getElementById('guideModal').close();
+  toast('已插入选中片段到当前编辑器');
+}
+
+function copyGuideSnippet(idx) {
+  const snip = (S.guideSnippets || [])[idx] || '';
+  if (!snip) return;
+  navigator.clipboard?.writeText(snip);
+  toast('已复制到剪贴板');
 }
 
 async function refreshClientRules() {

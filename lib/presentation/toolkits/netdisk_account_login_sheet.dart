@@ -1,11 +1,12 @@
 import 'dart:async';
+import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import '../../core/network/http_client.dart';
 import '../../core/toolkits/netdisk_account_store.dart';
 import 'netdisk_qr_login_panel.dart';
 
-/// 夸克 / UC / 百度 / 阿里云盘本机扫码登录与凭据托管弹窗
+/// 网盘账号本机登录与凭据托管弹窗（支持扫码、官网 WebView 登录与手动粘贴）
 class NetdiskAccountLoginSheet {
   NetdiskAccountLoginSheet._();
 
@@ -56,17 +57,26 @@ class NetdiskAccountLoginSheet {
             ),
           TextButton(
             onPressed: () => Navigator.of(ctx).pop('paste'),
-            child: Text(meta.provider == 'alipan' ? '手动粘贴 Token' : '手动粘贴 Cookie'),
+            child: Text('手动粘贴 ${meta.credentialLabel}'),
           ),
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop('webview'),
-            child: const Text('网页登录'),
-          ),
-          FilledButton.icon(
-            onPressed: () => Navigator.of(ctx).pop('qr'),
-            icon: const Icon(Icons.qr_code_scanner_rounded, size: 17),
-            label: Text(current.isLoggedIn ? '重新扫码登录' : '扫码登录'),
-          ),
+          if (meta.supportsQrLogin) ...[
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop('webview'),
+              child: const Text('网页登录'),
+            ),
+            FilledButton.icon(
+              autofocus: true,
+              onPressed: () => Navigator.of(ctx).pop('qr'),
+              icon: const Icon(Icons.qr_code_scanner_rounded, size: 17),
+              label: Text(current.isLoggedIn ? '重新扫码登录' : '扫码登录'),
+            ),
+          ] else
+            FilledButton.icon(
+              autofocus: true,
+              onPressed: () => Navigator.of(ctx).pop('webview'),
+              icon: const Icon(Icons.language_rounded, size: 17),
+              label: Text(current.isLoggedIn ? '重新网页登录' : '网页登录（官网扫码）'),
+            ),
         ],
       ),
     );
@@ -104,7 +114,7 @@ class NetdiskAccountLoginSheet {
       context: context,
       builder: (ctx) => AlertDialog(
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-        title: Text('配置 ${meta.title} Cookie'),
+        title: Text('配置 ${meta.title} ${meta.credentialLabel}'),
         content: SizedBox(
           width: 440,
           child: Column(
@@ -125,8 +135,10 @@ class NetdiskAccountLoginSheet {
                 maxLines: 4,
                 autofocus: true,
                 decoration: InputDecoration(
-                  labelText: '${meta.title} Cookie',
-                  hintText: '粘贴完整 Cookie 字符串（如 ${meta.authCookieKeys.join('=...; ')}=...）',
+                  labelText: '${meta.title} ${meta.credentialLabel}',
+                  hintText: meta.allowRawToken
+                      ? '粘贴完整 ${meta.credentialLabel}（支持 ${meta.authCookieKeys.join(' / ')}）'
+                      : '粘贴完整 Cookie 字符串（如 ${meta.authCookieKeys.join('=...; ')}=...）',
                   border: const OutlineInputBorder(),
                 ),
               ),
@@ -161,6 +173,54 @@ class NetdiskAccountLoginSheet {
     return saved == true;
   }
 
+  static Future<({String credential, String accountName})?> _extractWebStorageToken(
+    InAppWebViewController? controller,
+    NetdiskProviderMeta meta,
+  ) async {
+    if (controller == null || !meta.allowRawToken) return null;
+    try {
+      final raw = await controller.evaluateJavascript(source: '''
+        (function() {
+          try {
+            if ('${meta.provider}' === 'alipan') {
+              var t = localStorage.getItem('token') || '';
+              if (t) {
+                var o = JSON.parse(t);
+                if (o && o.refresh_token) {
+                  return JSON.stringify({ credential: o.refresh_token, accountName: o.nick_name || o.user_name || '' });
+                }
+              }
+            } else if ('${meta.provider}' === 'pan123') {
+              var p = localStorage.getItem('authorToken') || localStorage.getItem('token') || '';
+              if (p.length >= 2 && p[0] === '"' && p[p.length - 1] === '"') p = p.slice(1, -1);
+              if (p) return JSON.stringify({ credential: p, accountName: '' });
+            } else if ('${meta.provider}' === 'thunder') {
+              for (var i = 0; i < localStorage.length; i++) {
+                var k = localStorage.key(i) || '';
+                if (k.indexOf('credentials_') === 0 || k === 'xpan_token') {
+                  var v = localStorage.getItem(k) || '';
+                  if (v && (v.indexOf('refresh_token') >= 0 || v.indexOf('access_token') >= 0)) {
+                    return JSON.stringify({ credential: v, accountName: '' });
+                  }
+                }
+              }
+            }
+          } catch (_) {}
+          return '';
+        })();
+      ''');
+      final text = raw?.toString().trim() ?? '';
+      if (text.isEmpty) return null;
+      final decoded = jsonDecode(text);
+      if (decoded is Map) {
+        final cred = '${decoded['credential'] ?? ''}'.trim();
+        final name = '${decoded['accountName'] ?? ''}'.trim();
+        if (cred.isNotEmpty) return (credential: cred, accountName: name);
+      }
+    } catch (_) {}
+    return null;
+  }
+
   static Future<bool> _showWebLoginModal(
     BuildContext context,
     NetdiskProviderMeta meta,
@@ -173,16 +233,32 @@ class NetdiskAccountLoginSheet {
       if (done) return;
       try {
         final cm = CookieManager.instance();
-        final cookies = await cm.getCookies(url: WebUri(meta.loginUrl));
-        final cookieStr = cookies
-            .where((c) => c.name.isNotEmpty)
-            .map((c) => '${c.name}=${c.value}')
-            .join('; ');
-        final hasAuth = meta.authCookieKeys.any((k) => cookieStr.contains('$k='));
-        if (hasAuth || (!silentIfMissing && cookieStr.isNotEmpty)) {
+        final activeUrl = await controller?.getUrl();
+        final cookieMap = <String, String>{};
+        for (final targetUrl in [WebUri(meta.loginUrl), if (activeUrl != null) activeUrl]) {
+          final cookies = await cm.getCookies(url: targetUrl);
+          for (final c in cookies) {
+            if (c.name.isNotEmpty) cookieMap[c.name] = c.value;
+          }
+        }
+        final cookieStr = cookieMap.entries.map((e) => '${e.key}=${e.value}').join('; ');
+        var credential = cookieStr;
+        var accountName = '';
+        var hasAuth = NetdiskAccountStore.hasValidAuthCookie(meta.provider, cookieStr);
+
+        if (!hasAuth || meta.tokenOnly) {
+          final extracted = await _extractWebStorageToken(controller, meta);
+          if (extracted != null && extracted.credential.isNotEmpty) {
+            credential = extracted.credential;
+            accountName = extracted.accountName;
+            hasAuth = true;
+          }
+        }
+
+        if (hasAuth || (!silentIfMissing && credential.isNotEmpty)) {
           done = true;
           pollTimer?.cancel();
-          await NetdiskAccountStore.saveAccount(meta.provider, cookieStr);
+          await NetdiskAccountStore.saveAccount(meta.provider, credential, accountName: accountName);
           if (modalCtx.mounted && Navigator.of(modalCtx).canPop()) {
             Navigator.of(modalCtx).pop(true);
           }
@@ -190,13 +266,13 @@ class NetdiskAccountLoginSheet {
         }
         if (!silentIfMissing && modalCtx.mounted) {
           ScaffoldMessenger.of(modalCtx).showSnackBar(
-            const SnackBar(content: Text('暂未检测到完整登录 Cookie，请先完成登录后再试')),
+            SnackBar(content: Text('暂未检测到完整 ${meta.credentialLabel}，请先完成登录后再试')),
           );
         }
       } catch (e) {
         if (!silentIfMissing && modalCtx.mounted) {
           ScaffoldMessenger.of(modalCtx).showSnackBar(
-            SnackBar(content: Text('提取 Cookie 失败，可切换手动粘贴：$e')),
+            SnackBar(content: Text('提取凭据失败，可切换手动粘贴：$e')),
           );
         }
       }

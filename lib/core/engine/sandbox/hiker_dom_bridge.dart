@@ -52,21 +52,22 @@ class HikerDomBridge {
   static String getJsDomShim() {
     return r'''
       (function(global) {
+        function _cleanHttpBase(raw) {
+          if (typeof raw !== 'string' || raw.trim().length === 0) return '';
+          var s = raw.trim().replace(/^hiker:\/\/empty##/i, '').split(';')[0].split('#')[0].trim();
+          return /^https?:\/\/[^\/?#]+/i.test(s) ? s : '';
+        }
+
         function _resolveDefaultBaseUrl(baseUrl) {
           if (typeof baseUrl === 'string' && baseUrl.trim().length > 0) {
             return baseUrl.trim();
           }
-          var candidate = '';
-          if (typeof global.MY_URL === 'string' && global.MY_URL.trim().length > 0) {
-            candidate = global.MY_URL.trim().replace(/^hiker:\/\/empty##/i, '').split(';')[0].split('#')[0].trim();
-          }
-          if (/^https?:\/\/[^\/?#]+/i.test(candidate)) {
-            return candidate;
-          }
-          if (typeof global.MY_HOME === 'string' && /^https?:\/\/[^\/?#]+/i.test(global.MY_HOME.trim())) {
-            return global.MY_HOME.trim();
-          }
-          return '';
+          return (
+            _cleanHttpBase(global.MY_URL) ||
+            _cleanHttpBase(global.MY_HOME) ||
+            _cleanHttpBase(global.__lastFetchedHttpUrl) ||
+            ''
+          );
         }
 
         function _wrapDomMethod(originalFn, array, resolveUrl) {

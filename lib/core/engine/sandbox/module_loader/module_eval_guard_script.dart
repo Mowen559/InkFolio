@@ -289,7 +289,10 @@ class ModuleEvalGuardScript {
               get: function(target, prop) {
                 var original = target[prop];
                 if (typeof original === 'function') {
-                  return function() {
+                  var wrappedFn = function() {
+                    if (typeof new.target !== 'undefined') {
+                      return Reflect.construct(original, arguments);
+                    }
                     if (prop !== 'host_url' && prop !== 'post' && !target.__isAutoHealing && !target.__autoHealed && typeof target.host_url === 'function' && !global.getItem('host', '')) {
                       try {
                         target.__isAutoHealing = true;
@@ -322,6 +325,10 @@ class ModuleEvalGuardScript {
                       return fallbackItems;
                     }
                   };
+                  try {
+                    if (original.prototype) wrappedFn.prototype = original.prototype;
+                  } catch (_) {}
+                  return wrappedFn;
                 }
                 if (prop in target) return original;
                 if (typeof global[prop] !== 'undefined') return global[prop];
@@ -336,6 +343,9 @@ class ModuleEvalGuardScript {
                 if (typeof target === 'function') return Reflect.apply(target, thisArg, argArray);
                 if (target && typeof target.home === 'function') return target.home.apply(target, argArray);
                 return [];
+              };
+              proxyHandler.construct = function(target, argArray) {
+                return Reflect.construct(target, argArray);
               };
             }
             res = new Proxy(targetObj, proxyHandler);

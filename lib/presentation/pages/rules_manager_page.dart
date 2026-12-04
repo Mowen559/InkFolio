@@ -182,7 +182,8 @@ class _RulesManagerPageState extends State<RulesManagerPage> {
   }
 
   Future<HikerRule> _hydrateFullRule(HikerRule meta) async {
-    return (await AppDatabase.instance.getRuleById(meta.id)) ?? meta;
+    if (widget.initialRules != null || (meta.sourceJson?.trim().isNotEmpty == true)) return meta;
+    try { return (await AppDatabase.instance.getRuleById(meta.id)) ?? meta; } catch (_) { return meta; }
   }
 
   Future<void> _openRuleEditor([HikerRule? rule]) async {

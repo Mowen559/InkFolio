@@ -158,6 +158,35 @@ class CatVodNodeHostClient {
     }
   }
 
+  /// 中立透明 HTTP/JSON RPC 调用，直接向已加载的 Worker 环回端口转发路径与载荷
+  Future<dynamic> callRpc(
+    String sourceId,
+    String dirPath, {
+    required String path,
+    String method = 'POST',
+    dynamic body,
+    required Dio dio,
+    CancelToken? cancelToken,
+  }) async {
+    final loaded = await loadSource(sourceId, dirPath, dio);
+    if (loaded.port == null) {
+      return {'__err': loaded.error ?? 'Node Worker 加载失败'};
+    }
+    final cleanPath = path.startsWith('/') ? path : '/$path';
+    final url = 'http://127.0.0.1:${loaded.port}$cleanPath';
+    final resp = await dio.request<dynamic>(
+      url,
+      data: body,
+      cancelToken: cancelToken,
+      options: Options(
+        method: method.toUpperCase(),
+        validateStatus: (_) => true,
+        receiveTimeout: const Duration(seconds: 12),
+      ),
+    );
+    return resp.data is String ? jsonDecode(resp.data as String) : resp.data;
+  }
+
   /// 调用 CatVod HTTP Worker 标准路由（兼容 OpenVod / CatVod HTTP POST/GET 契约）
   Future<dynamic> callStage(
     String sourceId,

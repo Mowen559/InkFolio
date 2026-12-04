@@ -60,7 +60,7 @@ class DeepAppStudioGuideDialog extends StatelessWidget {
                 borderRadius: BorderRadius.circular(10),
               ),
               child: const Text(
-                'AI 协作提示：端侧 MCP 已全面开放 DeepApp 能力（get_rule / validate_rule / test_rule_draft / get_rule_dev_guide(topic="deep_app") / save_rule / preview_deep_app），外部 AI 助手可直接辅助编写、验证与热预览。',
+                'AI 与 MCP 能力提示：端侧 MCP 已开放全量规则与能力字典工具（list_host_capabilities / get_rule_dev_guide(topic="host_capabilities"|"ui_kit") / get_rule / validate_rule / test_rule_draft / save_rule / preview_deep_app）及文档资源 deepcloud://docs/ui-components-kit、deepcloud://docs/host-capabilities，可直接辅助生成与热预览。',
                 style: TextStyle(fontSize: 12, height: 1.4),
               ),
             ),

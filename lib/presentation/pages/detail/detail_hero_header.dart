@@ -159,7 +159,9 @@ class DetailHeroHeader extends StatelessWidget {
                     }
                     return TvFocusable(
                       onTap: isOpeningMedia ? null : onPlayFirstEpisode,
-                      child: FilledButton.icon(
+                      canRequestFocus: !isOpeningMedia,
+                      child: ExcludeFocus(
+                        child: FilledButton.icon(
                         style: FilledButton.styleFrom(
                           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
                         ),
@@ -188,6 +190,7 @@ class DetailHeroHeader extends StatelessWidget {
                           softWrap: false,
                         ),
                         onPressed: isOpeningMedia ? null : onPlayFirstEpisode,
+                        ),
                       ),
                     );
                   },
@@ -196,7 +199,8 @@ class DetailHeroHeader extends StatelessWidget {
               const SizedBox(width: 12),
               TvFocusable(
                 onTap: onToggleFavorite,
-                child: OutlinedButton.icon(
+                child: ExcludeFocus(
+                  child: OutlinedButton.icon(
                   style: OutlinedButton.styleFrom(
                     padding: const EdgeInsets.symmetric(
                         vertical: 12, horizontal: 16),
@@ -207,6 +211,7 @@ class DetailHeroHeader extends StatelessWidget {
                   ),
                   label: Text(isFavorite ? '已收藏' : '收藏'),
                   onPressed: onToggleFavorite,
+                  ),
                 ),
               ),
             ],
@@ -241,8 +246,9 @@ class DetailHeroHeader extends StatelessWidget {
                   ),
                 ),
                 if (hasDesc)
-                  InkWell(
+                  TvFocusable(
                     borderRadius: BorderRadius.circular(8),
+                    scaleMultiplier: 1.04,
                     onTap: () => setLocalState(() => showDesc = !showDesc),
                     child: Padding(
                       padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
@@ -282,35 +288,59 @@ class DetailHeroHeader extends StatelessWidget {
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       if (onOpenDownloads != null)
-                        IconButton(
-                          icon: const Icon(Icons.download_for_offline_outlined, size: 20),
-                          tooltip: '离线管理',
-                          visualDensity: VisualDensity.compact,
-                          onPressed: onOpenDownloads,
+                        TvFocusable(
+                          borderRadius: BorderRadius.circular(18),
+                          onTap: onOpenDownloads,
+                          child: ExcludeFocus(
+                            child: IconButton(
+                              icon: const Icon(Icons.download_for_offline_outlined, size: 20),
+                              tooltip: '离线管理',
+                              visualDensity: VisualDensity.compact,
+                              onPressed: onOpenDownloads,
+                            ),
+                          ),
                         ),
                       if (onOpenCaptcha != null)
-                        IconButton(
-                          icon: const Icon(Icons.security_outlined, size: 20),
-                          tooltip: '网页过盾验证',
-                          visualDensity: VisualDensity.compact,
-                          onPressed: onOpenCaptcha,
+                        TvFocusable(
+                          borderRadius: BorderRadius.circular(18),
+                          onTap: onOpenCaptcha,
+                          child: ExcludeFocus(
+                            child: IconButton(
+                              icon: const Icon(Icons.security_outlined, size: 20),
+                              tooltip: '网页过盾验证',
+                              visualDensity: VisualDensity.compact,
+                              onPressed: onOpenCaptcha,
+                            ),
+                          ),
                         ),
                       if (onRefresh != null)
-                        IconButton(
-                          icon: const Icon(Icons.refresh_rounded, size: 20),
-                          tooltip: '刷新',
-                          visualDensity: VisualDensity.compact,
-                          onPressed: onRefresh,
+                        TvFocusable(
+                          borderRadius: BorderRadius.circular(18),
+                          onTap: onRefresh,
+                          child: ExcludeFocus(
+                            child: IconButton(
+                              icon: const Icon(Icons.refresh_rounded, size: 20),
+                              tooltip: '刷新',
+                              visualDensity: VisualDensity.compact,
+                              onPressed: onRefresh,
+                            ),
+                          ),
                         ),
                       const SizedBox(width: 4),
-                      FilledButton.tonalIcon(
-                        style: FilledButton.styleFrom(
-                          visualDensity: VisualDensity.compact,
-                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                      TvFocusable(
+                        borderRadius: BorderRadius.circular(18),
+                        onTap: onToggleFavorite,
+                        child: ExcludeFocus(
+                          child: FilledButton.tonalIcon(
+                            style: FilledButton.styleFrom(
+                              visualDensity: VisualDensity.compact,
+                              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                            ),
+                            icon: Icon(isFavorite ? Icons.favorite : Icons.favorite_border, size: 17, color: isFavorite ? Colors.red : null),
+                            label: Text(isFavorite ? '已收藏' : '收藏', style: const TextStyle(fontSize: 12.5)),
+                            onPressed: onToggleFavorite,
+                          ),
                         ),
-                        icon: Icon(isFavorite ? Icons.favorite : Icons.favorite_border, size: 17, color: isFavorite ? Colors.red : null),
-                        label: Text(isFavorite ? '已收藏' : '收藏', style: const TextStyle(fontSize: 12.5)),
-                        onPressed: onToggleFavorite,
                       ),
                     ],
                   ),

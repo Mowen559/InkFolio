@@ -38,9 +38,18 @@ class DslListGroup extends StatelessWidget {
 class DslListRow extends StatelessWidget {
   final DeepNodeDefinition node;
   final Map<String, dynamic> props;
+  final Map<String, dynamic>? item;
+  final int? index;
   final DslActionCallback onTrigger;
 
-  const DslListRow({super.key, required this.node, required this.props, required this.onTrigger});
+  const DslListRow({
+    super.key,
+    required this.node,
+    required this.props,
+    this.item,
+    this.index,
+    required this.onTrigger,
+  });
 
   static Color _badgeColor(String? name) {
     switch (name) {
@@ -54,6 +63,10 @@ class DslListRow extends StatelessWidget {
         return const Color(0xFFF43F5E);
       case 'purple':
         return const Color(0xFFA855F7);
+      case 'cyan':
+        return const Color(0xFF06B6D4);
+      case 'teal':
+        return const Color(0xFF14B8A6);
       default:
         return const Color(0xFF6366F1);
     }
@@ -112,7 +125,7 @@ class DslListRow extends StatelessWidget {
       borderRadius: BorderRadius.circular(10),
       showFocusBorder: true,
       focusBorderColor: theme.colorScheme.primary,
-      onTap: node.onClick.isEmpty ? null : () => onTrigger(node.onClick),
+      onTap: node.onClick.isEmpty ? null : () => onTrigger(node.onClick, item: item, index: index),
       builder: (_, focused) => Container(
         color: focused ? theme.dividerColor.withOpacity(0.45) : Colors.transparent,
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 13),

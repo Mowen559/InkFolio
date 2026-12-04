@@ -24,6 +24,7 @@ import '../hiker_action_parser.dart';
 import '../hiker_media_router.dart';
 import 'action_media_nav_executor.dart';
 import 'action_params_and_prompt.dart';
+import 'action_search_rules_resolver.dart';
 
 /// 页面路由、系统功能与未知详情兜底分发执行器
 class ActionPageNavExecutor {
@@ -147,9 +148,25 @@ class ActionPageNavExecutor {
         break;
 
       case HikerNavKind.search:
+        final resolvedSearch = await ActionSearchRulesResolver.resolve(
+          nav: nav,
+          item: item,
+          currentRule: rule,
+        );
+        if (!context.mounted) break;
+        final customRules = resolvedSearch.customRules;
+        final labelBase = rule.title.trim();
         Navigator.of(context).push(
           MaterialPageRoute(
-            builder: (_) => SearchPage(initialKeyword: nav.keyword),
+            builder: (_) => SearchPage(
+              rule: resolvedSearch.singleRule ??
+                  (customRules != null && customRules.isNotEmpty ? rule : null),
+              initialKeyword: nav.keyword,
+              customRules: customRules,
+              customScopeLabel: customRules != null && customRules.isNotEmpty
+                  ? '${labelBase.isNotEmpty ? '$labelBase·' : ''}聚合搜索'
+                  : null,
+            ),
           ),
         );
         break;

@@ -20,6 +20,7 @@ class TvFocusable extends StatefulWidget {
   final Color? focusBorderColor;
   final bool showFocusBorder;
   final bool showFocusShadow;
+  final bool canRequestFocus;
   final KeyEventResult Function(FocusNode node, KeyEvent event)? onCustomKeyEvent;
 
   const TvFocusable({
@@ -35,6 +36,7 @@ class TvFocusable extends StatefulWidget {
     this.focusBorderColor,
     this.showFocusBorder = true,
     this.showFocusShadow = true,
+    this.canRequestFocus = true,
     this.onCustomKeyEvent,
   }) : assert(child != null || builder != null, 'Either child or builder must be provided');
 
@@ -195,7 +197,9 @@ class _TvFocusableState extends State<TvFocusable> with SingleTickerProviderStat
 
     return Focus(
       focusNode: _effectiveFocusNode,
-      autofocus: widget.autoFocus,
+      autofocus: widget.autoFocus && widget.canRequestFocus,
+      canRequestFocus: widget.canRequestFocus,
+      skipTraversal: !widget.canRequestFocus,
       onKeyEvent: _handleKeyEvent,
       child: AnimatedBuilder(
         animation: _scaleAnimation,

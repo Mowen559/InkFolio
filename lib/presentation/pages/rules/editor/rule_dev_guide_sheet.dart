@@ -1,8 +1,10 @@
+import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import '../../../../core/agent/host_capability_catalog.dart';
 import '../../../../core/rules/hiker_rule_dev_guide.dart';
 
-/// 中立内置海阔规则开发速查手册弹窗（支持一键复制/插入片段，零内置站点脚本）
+/// 中立内置墨海能力字典与规则开发速查手册弹窗（支持一键复制/插入片段，零内置站点脚本）
 class RuleDevGuideSheet extends StatelessWidget {
   final ValueChanged<String>? onInsertSnippet;
 
@@ -36,7 +38,7 @@ class RuleDevGuideSheet extends StatelessWidget {
       minChildSize: 0.45,
       expand: false,
       builder: (ctx, scrollCtrl) => DefaultTabController(
-        length: 3,
+        length: 4,
         child: Column(
           children: [
             Padding(
@@ -45,7 +47,7 @@ class RuleDevGuideSheet extends StatelessWidget {
                 children: [
                   const Icon(Icons.menu_book_outlined, size: 20),
                   const SizedBox(width: 8),
-                  const Text('海阔规则开发速查手册', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+                  const Text('墨海能力字典与开发手册', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
                   const Spacer(),
                   IconButton(
                     icon: const Icon(Icons.close),
@@ -55,7 +57,9 @@ class RuleDevGuideSheet extends StatelessWidget {
               ),
             ),
             const TabBar(
+              isScrollable: true,
               tabs: [
+                Tab(text: '能力与组件库'),
                 Tab(text: '全局变量与 API'),
                 Tab(text: '常用片段'),
                 Tab(text: '字段与占位符'),
@@ -64,6 +68,7 @@ class RuleDevGuideSheet extends StatelessWidget {
             Expanded(
               child: TabBarView(
                 children: [
+                  _CapabilityKitTab(onInsertSnippet: onInsertSnippet),
                   ListView(
                     controller: scrollCtrl,
                     padding: const EdgeInsets.all(14),
@@ -188,6 +193,104 @@ class _CopyRow extends StatelessWidget {
             TextButton(onPressed: onInsert, child: const Text('插入', style: TextStyle(fontSize: 12))),
         ],
       ),
+    );
+  }
+}
+
+class _CapabilityKitTab extends StatefulWidget {
+  final ValueChanged<String>? onInsertSnippet;
+  const _CapabilityKitTab({this.onInsertSnippet});
+
+  @override
+  State<_CapabilityKitTab> createState() => _CapabilityKitTabState();
+}
+
+class _CapabilityKitTabState extends State<_CapabilityKitTab> {
+  String _category = 'ui';
+
+  @override
+  Widget build(BuildContext context) {
+    final catalog = HostCapabilityCatalog.query(category: _category);
+    final entries = <Map<String, String>>[
+      for (final x in (catalog['uiBlocks'] as List).whereType<Map>())
+        {'tag': 'UI积木', 'title': '${x['title']}', 'summary': '${x['summary']}', 'snippet': '${x['snippet']}'},
+      for (final x in (catalog['hikerHostApis'] as List).whereType<Map>())
+        {'tag': '海阔API', 'title': '${x['title']}', 'summary': '${x['summary']}', 'snippet': '${x['snippet']}'},
+      for (final x in (catalog['dslPrimitives'] as List).whereType<Map>())
+        {'tag': 'DSL原语', 'title': '${x['title']}', 'summary': '${x['summary']}', 'snippet': '${x['snippet']}'},
+      for (final x in (catalog['installedRoleProviders'] as List).whereType<Map>())
+        {
+          'tag': '${x['role']}',
+          'title': '${x['providerId']}.${x['pipeline']}',
+          'summary': '${x['description']}',
+          'snippet': const JsonEncoder.withIndent('  ').convert({
+            'op': 'callRole',
+            'role': x['role'],
+            'pipeline': x['pipeline'],
+            'mode': 'first-success',
+          }),
+        },
+    ];
+
+    const tabs = [
+      ('ui', '通用组件积木'),
+      ('hiker_api', '海阔宿主函数'),
+      ('dsl_primitive', 'DSL 原语'),
+      ('role_provider', '已装服务'),
+    ];
+
+    return Column(
+      children: [
+        SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          padding: const EdgeInsets.fromLTRB(14, 10, 14, 4),
+          child: Row(
+            children: [
+              for (final t in tabs)
+                Padding(
+                  padding: const EdgeInsets.only(right: 8),
+                  child: ChoiceChip(
+                    label: Text(t.$2, style: const TextStyle(fontSize: 12)),
+                    selected: _category == t.$1,
+                    onSelected: (_) => setState(() => _category = t.$1),
+                  ),
+                ),
+            ],
+          ),
+        ),
+        Expanded(
+          child: entries.isEmpty
+              ? const Center(child: Text('当前分类暂无条目（可先安装对应工具包小程序）', style: TextStyle(fontSize: 12.5)))
+              : ListView.separated(
+                  padding: const EdgeInsets.all(14),
+                  itemCount: entries.length,
+                  separatorBuilder: (_, __) => const SizedBox(height: 8),
+                  itemBuilder: (ctx, idx) {
+                    final item = entries[idx];
+                    final snip = item['snippet'] ?? '';
+                    return Card(
+                      margin: EdgeInsets.zero,
+                      child: ListTile(
+                        title: Text('${item['title']} [${item['tag']}]', style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.bold)),
+                        subtitle: Text('${item['summary']}\n$snip', maxLines: 4, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 11.5)),
+                        trailing: TextButton(
+                          onPressed: () {
+                            if (widget.onInsertSnippet != null) {
+                              widget.onInsertSnippet!(snip);
+                              Navigator.of(ctx).pop();
+                            } else {
+                              Clipboard.setData(ClipboardData(text: snip));
+                              ScaffoldMessenger.of(ctx).showSnackBar(SnackBar(content: Text('已复制 ${item['title']}')));
+                            }
+                          },
+                          child: Text(widget.onInsertSnippet != null ? '插入' : '复制'),
+                        ),
+                      ),
+                    );
+                  },
+                ),
+        ),
+      ],
     );
   }
 }

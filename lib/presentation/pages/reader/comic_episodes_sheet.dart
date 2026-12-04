@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import '../../../core/device/device_profile.dart';
 import '../../components/tv_focusable_card.dart';
 import 'reader_tv_helper.dart';
 
@@ -14,7 +13,7 @@ class ComicEpisodesSheet {
     required int currentIndex,
     required ValueChanged<int> onSelectEpisode,
   }) {
-    final isTv = DeviceProfile.isTv(context);
+    bool didInitialScroll = false;
     return showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
@@ -24,6 +23,8 @@ class ComicEpisodesSheet {
       ),
       builder: (ctx) {
         return Focus(
+          canRequestFocus: false,
+          skipTraversal: true,
           onKeyEvent: (_, event) {
             if (event is KeyDownEvent &&
                 (event.logicalKey == LogicalKeyboardKey.escape ||
@@ -39,6 +40,16 @@ class ComicEpisodesSheet {
             minChildSize: 0.35,
             expand: false,
             builder: (_, sheetScrollController) {
+              if (!didInitialScroll && currentIndex >= 6) {
+                didInitialScroll = true;
+                WidgetsBinding.instance.addPostFrameCallback((_) {
+                  if (sheetScrollController.hasClients) {
+                    final target = ((currentIndex ~/ 3) * 56.0 - 84.0)
+                        .clamp(0.0, sheetScrollController.position.maxScrollExtent);
+                    sheetScrollController.jumpTo(target);
+                  }
+                });
+              }
               return Column(
                 children: [
                   Padding(
@@ -77,7 +88,8 @@ class ComicEpisodesSheet {
                         final epTitle = ep['title']?.toString() ?? '${idx + 1}';
 
                         return TvFocusable(
-                          autoFocus: isTv && isCurrent,
+                          autoFocus: isCurrent || (currentIndex < 0 && idx == 0),
+                          focusBorderColor: Colors.amberAccent,
                           borderRadius: BorderRadius.circular(8),
                           scaleMultiplier: 1.05,
                           onTap: () {

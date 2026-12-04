@@ -63,5 +63,38 @@ void main() {
 
       expect(resolved, equals('hiker://empty##凡人修仙传##3'));
     });
+
+    test('6. 支持 fypage@-1@*24@ 偏移步长、[firstPage=...] 与相对路径补全域名', () {
+      expect(
+        SearchEngineController.resolveSearchUrl(
+          rawSearchUrl: 'hiker://empty##https://api.copy4000.com/search?q=**&offset=fypage@-1@*24@',
+          fallbackUrl: 'hiker://empty',
+          keyword: '一人之下',
+          hasSearchFind: true,
+          page: 1,
+        ),
+        equals('hiker://empty##https://api.copy4000.com/search?q=一人之下&offset=0'),
+      );
+      expect(
+        SearchEngineController.resolveSearchUrl(
+          rawSearchUrl: 'https://www.dongman.la/manhua/so/**/fypage.html[firstPage=https://www.dongman.la/manhua/so/**]',
+          fallbackUrl: 'https://www.dongman.la',
+          keyword: '斗罗',
+          hasSearchFind: true,
+          page: 1,
+        ),
+        equals('https://www.dongman.la/manhua/so/斗罗'),
+      );
+      expect(
+        SearchEngineController.resolveSearchUrl(
+          rawSearchUrl: '/s-**---------fypage.html',
+          fallbackUrl: 'hiker://empty##https://dm84.tv/show-1------fypage.html',
+          keyword: '斗罗',
+          hasSearchFind: true,
+          page: 1,
+        ),
+        equals('https://dm84.tv/s-斗罗---------1.html'),
+      );
+    });
   });
 }

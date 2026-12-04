@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import '../network/hybrid_cookie_bridge.dart';
 import '../router/parser/hiker_action_models.dart';
+import '../toolkits/local_credential_vault_service.dart';
 import '../toolkits/netdisk_account_store.dart';
 import 'hiker_cenc_proxy_handler.dart';
 import 'hiker_web_proxy_service.dart';
@@ -263,11 +264,15 @@ class LocalMediaProxyService {
         return;
       }
 
-      // 提取待注入的自定义请求头，并叠加本机网盘账号及已注册的 WebProxyRule 请求头
+      // 提取待注入的自定义请求头，并叠加本机凭据池动态规则、网盘账号及已注册的 WebProxyRule 请求头
       final Map<String, String> requestHeaders = {};
+      final vaultHeaders = LocalCredentialVaultService.matchStreamHeadersSync(targetUrl);
+      if (vaultHeaders.isNotEmpty) {
+        requestHeaders.addAll(vaultHeaders);
+      }
       final cloudHeaders = NetdiskAccountStore.matchCloudStreamHeadersSync(targetUrl);
       if (cloudHeaders.isNotEmpty) {
-        requestHeaders.addAll(cloudHeaders);
+        cloudHeaders.forEach((k, v) => requestHeaders.putIfAbsent(k, () => v));
       }
       final matchedProxyRule = HikerWebProxyService.instance.matchUrl(targetUrl);
       if (matchedProxyRule != null && matchedProxyRule.headers.isNotEmpty) {

@@ -1,0 +1,201 @@
+import 'package:dio/dio.dart';
+import 'package:flutter/material.dart';
+import '../../domain/dsl/deep_page_models.dart';
+import '../kernel/contribution_registry.dart';
+import 'dsl_isolate_executor.dart';
+
+/// 基于微内核 ProviderRegistry 的跨应用角色分发与提供方查询桥接
+class DslRoleDispatcher {
+  DslRoleDispatcher._();
+
+  static String? _lastMissingRole;
+  static final Set<String> _promptedMissingRoles = <String>{};
+
+  static void resetMissingRolePromptsForTest() {
+    _lastMissingRole = null;
+    _promptedMissingRoles.clear();
+  }
+
+  static String? consumeMissingRole() {
+    final r = _lastMissingRole;
+    _lastMissingRole = null;
+    return r;
+  }
+
+  static bool markRolePrompted(String role) => _promptedMissingRoles.add(role);
+
+  static void maybeNotifyMissingRole(
+    BuildContext? context,
+    String pipelineName, {
+    required VoidCallback onOpenMarket,
+  }) {
+    final missingRole = consumeMissingRole();
+    if (missingRole == null || pipelineName.startsWith('load') || context == null || !context.mounted) return;
+    if (!markRolePrompted(missingRole)) return;
+    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+      SnackBar(
+        content: Text('尚未安装「${roleDisplayName(missingRole)}」，部分功能已降级'),
+        action: SnackBarAction(label: '前往市场安装', onPressed: onOpenMarket),
+      ),
+    );
+  }
+
+  static String roleDisplayName(String role) {
+    const names = {
+      'stream-resolver': '网盘与直链解析服务',
+      'tracker-provider': '剧集追更服务',
+      'metadata-provider': '影视元数据刮削',
+      'widget-provider': '通用组件与扩展服务',
+      'searchable-source': '影视资源检索源',
+      'danmaku-provider': '弹幕服务',
+      'lyrics-provider': '歌词服务',
+      'subtitle-provider': '字幕服务',
+      'system-utility': '系统环境与画面工具',
+    };
+    return names[role] ?? role;
+  }
+
+  static bool _exportsPipeline(DeepAppPackage pkg, String targetPipe) {
+    if (targetPipe.isEmpty || !pkg.pipelines.containsKey(targetPipe)) return false;
+    final exported = pkg.exports['pipelines'];
+    return exported is Map && exported.containsKey(targetPipe);
+  }
+
+  static List<Map<String, dynamic>> listProvidersForHost(Map<String, dynamic> step) {
+    final role = '${step['role'] ?? ''}'.trim();
+    final onlyEnabled = step['onlyEnabled'] != false;
+    final reg = ContributionRegistry.instance.providers;
+    final descriptors = role.isNotEmpty
+        ? reg.listByRole(role, onlyEnabled: onlyEnabled)
+        : reg.listAll().where((p) => !onlyEnabled || reg.isEnabled(p.uniqueKey)).toList();
+    return descriptors
+        .map((p) => {
+              'id': p.id,
+              'uniqueKey': p.uniqueKey,
+              'providerId': p.providerId,
+              'appId': p.providerId,
+              'role': p.role,
+              'pipeline': p.pipeline,
+              'description': p.description,
+              'priority': p.priority,
+              'enabled': reg.isEnabled(p.uniqueKey),
+            })
+        .toList();
+  }
+
+  static Future<dynamic> executeCallRole(
+    Map<String, dynamic> step,
+    DslIsolateExecutor executor, {
+    Future<DeepAppPackage?> Function(String appId)? appResolver,
+    Future<List<DeepAppPackage>> Function(String role, String mode)? roleResolver,
+    CancelToken? cancelToken,
+    bool bypassCache = false,
+    int callDepth = 0,
+    Future<({int status, String body, String finalUrl})> Function(Map<String, dynamic> req)? customHttpAdapter,
+  }) async {
+    final role = '${step['role'] ?? ''}'.trim();
+    final targetPipe = '${step['pipeline'] ?? ''}'.trim();
+    final mode = '${step['mode'] ?? 'first-success'}'.trim();
+    final params = step['params'] is Map ? Map<String, dynamic>.from(step['params'] as Map) : const <String, dynamic>{};
+    final hasFallback = step.containsKey('fallback');
+
+    final candidates = await _resolveCandidates(
+      role: role,
+      targetPipe: targetPipe,
+      mode: mode,
+      appResolver: appResolver,
+      roleResolver: roleResolver,
+    );
+
+    if (candidates.isEmpty) {
+      _lastMissingRole = role;
+      if (hasFallback) return step['fallback'];
+      throw StateError('CALL_ROLE_NOT_FOUND: 未找到为角色 "$role" 导出 "$targetPipe" 的已启用工具包');
+    }
+
+    final aggregateResults = <dynamic>[];
+    Object? lastError;
+
+    for (final cand in candidates) {
+      try {
+        final data = cand.customInvoker != null
+            ? await cand.customInvoker!(params)
+            : (await executor.execute(
+                cand.pkg!,
+                targetPipe,
+                {'params': params, 'state': const {}, 'route': const {}},
+                cancelToken: cancelToken,
+                bypassCache: bypassCache,
+                callDepth: callDepth + 1,
+                customHttpAdapter: customHttpAdapter,
+              ))
+                .data;
+
+        if (mode == 'aggregate') {
+          if (data is List) {
+            aggregateResults.addAll(data);
+          } else if (data != null) {
+            aggregateResults.add(data);
+          }
+          continue;
+        }
+
+        final isEmptyObj = data is Map && data.isEmpty;
+        if (mode == 'primary' || (data != null && data != '' && !isEmptyObj)) {
+          return data;
+        }
+      } catch (err) {
+        lastError = err;
+        if (mode == 'primary') break;
+      }
+    }
+
+    if (mode == 'aggregate') return aggregateResults;
+    if (hasFallback) return step['fallback'];
+    if (lastError != null) throw lastError;
+    return null;
+  }
+
+  static Future<List<_RoleCandidate>> _resolveCandidates({
+    required String role,
+    required String targetPipe,
+    required String mode,
+    Future<DeepAppPackage?> Function(String appId)? appResolver,
+    Future<List<DeepAppPackage>> Function(String role, String mode)? roleResolver,
+  }) async {
+    final out = <_RoleCandidate>[];
+    if (roleResolver != null) {
+      final list = await roleResolver(role, mode);
+      for (final pkg in list) {
+        if (_exportsPipeline(pkg, targetPipe)) {
+          out.add(_RoleCandidate(pkg: pkg));
+        }
+      }
+      return out;
+    }
+
+    final descriptors = ContributionRegistry.instance.providers.listByRole(role, onlyEnabled: true);
+    final seenProviders = <String>{};
+    final resolver = appResolver ?? DslAppRepository.resolveAppById;
+    for (final desc in descriptors) {
+      if (desc.customInvoker != null && (targetPipe.isEmpty || desc.pipeline == targetPipe)) {
+        if (seenProviders.add('${desc.providerId}::custom::${desc.pipeline}')) {
+          out.add(_RoleCandidate(customInvoker: desc.customInvoker));
+        }
+        continue;
+      }
+      if (!seenProviders.add(desc.providerId)) continue;
+      final pkg = await resolver(desc.providerId);
+      if (pkg != null && _exportsPipeline(pkg, targetPipe)) {
+        out.add(_RoleCandidate(pkg: pkg));
+      }
+    }
+    return out;
+  }
+}
+
+class _RoleCandidate {
+  final DeepAppPackage? pkg;
+  final Future<dynamic> Function(Map<String, dynamic> params)? customInvoker;
+  const _RoleCandidate({this.pkg, this.customInvoker});
+}

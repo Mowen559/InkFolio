@@ -20,6 +20,7 @@ class ReaderTvHelper {
     VoidCallback? onPreviousPage,
     VoidCallback? onNextPage,
     VoidCallback? onOpenDrawer,
+    bool Function()? onEnsureControlsFocus,
     VoidCallback? onExit,
   }) {
     final isRepeat = event is KeyRepeatEvent;
@@ -35,6 +36,18 @@ class ReaderTvHelper {
       }
       if (!isRepeat && key == LogicalKeyboardKey.contextMenu && onOpenDrawer != null) {
         onOpenDrawer();
+        return KeyEventResult.handled;
+      }
+      if (!isRepeat &&
+          onEnsureControlsFocus != null &&
+          (key == LogicalKeyboardKey.arrowUp ||
+              key == LogicalKeyboardKey.arrowDown ||
+              key == LogicalKeyboardKey.arrowLeft ||
+              key == LogicalKeyboardKey.arrowRight ||
+              key == LogicalKeyboardKey.select ||
+              key == LogicalKeyboardKey.enter ||
+              key == LogicalKeyboardKey.numpadEnter) &&
+          onEnsureControlsFocus()) {
         return KeyEventResult.handled;
       }
       return KeyEventResult.ignored;
@@ -144,14 +157,15 @@ class ReaderTvIconButton extends StatelessWidget {
     final button = TvFocusable(
       focusNode: focusNode,
       autoFocus: autoFocus,
+      canRequestFocus: enabled,
       borderRadius: BorderRadius.circular(14),
       scaleMultiplier: 1.1,
-      focusBorderColor: color,
+      focusBorderColor: Colors.amberAccent,
       onTap: onTap,
       builder: (_, isFocused) => Container(
         padding: const EdgeInsets.all(8),
         decoration: BoxDecoration(
-          color: isFocused ? color.withAlpha(32) : Colors.transparent,
+          color: isFocused ? color.withAlpha(64) : Colors.transparent,
           borderRadius: BorderRadius.circular(14),
         ),
         child: Icon(icon, size: size, color: enabled ? color : color.withAlpha(80)),
@@ -193,14 +207,16 @@ class ReaderTvPillButton extends StatelessWidget {
     return TvFocusable(
       focusNode: focusNode,
       autoFocus: autoFocus,
+      canRequestFocus: enabled,
       borderRadius: BorderRadius.circular(18),
       scaleMultiplier: 1.05,
+      focusBorderColor: Colors.amberAccent,
       onTap: onTap,
       builder: (ctx, isFocused) => Container(
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
         decoration: BoxDecoration(
           color: isFocused
-              ? (backgroundColor ?? Theme.of(ctx).colorScheme.primary.withAlpha(38))
+              ? (backgroundColor ?? Theme.of(ctx).colorScheme.primary.withAlpha(80))
               : backgroundColor,
           borderRadius: BorderRadius.circular(18),
           border: borderSide != null ? Border.fromBorderSide(borderSide!) : null,

@@ -404,6 +404,7 @@ class JsEngineSandboxInitializer {
         try { g.MY_RULE.pageList = JSON.parse($pageListJson); } catch (_) { g.MY_RULE.pageList = []; }
         g.MY_RULE.pages = g.MY_RULE.pageList;
         MY_RULE = g.MY_RULE;
+        if (typeof g.__syncRuleDynamicBindings === 'function') g.__syncRuleDynamicBindings(g.MY_RULE);
         if (g.__baseCoreBindings && typeof g.__baseCoreBindings === 'object') {
           for (var bk in g.__baseCoreBindings) {
             if (Object.prototype.hasOwnProperty.call(g.__baseCoreBindings, bk) &&
@@ -447,8 +448,8 @@ class JsEngineSandboxInitializer {
         g.MY_PARAMS = $paramsJson;
         g.html = $htmlJson;
         g.__preloadedUrl = $preUrlJson;
-        g.d = [];
-        g.d_ = [];
+        g.d = []; g.d_ = [];
+        g.__lazyResCache = {};
         g.__hasSetResult = false;
         g.__hasPreResult = false;
         g.__uiActions = [];

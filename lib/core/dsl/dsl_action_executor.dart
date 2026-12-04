@@ -6,12 +6,12 @@ import '../../domain/dsl/deep_page_models.dart';
 import '../player/player_launch_guard.dart';
 import '../router/hiker_action_parser.dart';
 import '../router/hiker_media_router.dart';
-import '../toolkits/dsl_detail_enrichment_service.dart';
-import '../toolkits/dsl_toolkit_host_actions.dart';
+import 'dsl_action_primitives_helper.dart';
 import 'dsl_expression_and_extractors.dart';
 import 'dsl_history_favorite_bridge.dart';
 import 'dsl_host_bridge.dart';
 import 'dsl_isolate_executor.dart';
+import 'dsl_role_dispatcher.dart';
 
 class DslActionExecutor {
   final DslIsolateExecutor pipelineExecutor;
@@ -102,25 +102,23 @@ class DslActionExecutor {
       if (type == 'setState' && act['patch'] is Map) {
         final patch = Map<String, dynamic>.from(act['patch']);
         workingState = {...workingState, ...patch};
-        final prefPatch = <String, dynamic>{};
-        if (patch.containsKey('activeSourceId')) {
-          final sid = '${patch['activeSourceId'] ?? ''}'.trim();
-          if (sid.isNotEmpty && sid != 'whitebox-empty') {
-            prefPatch['activeSourceId'] = sid;
-            if (!patch.containsKey('category') && !patch.containsKey('activeCategory')) {
-              prefPatch['category'] = '';
-              prefPatch['activeCategory'] = '';
-            }
-          }
-        }
-        if (patch.containsKey('category') || patch.containsKey('activeCategory')) {
-          final cat = '${patch['category'] ?? patch['activeCategory'] ?? ''}'.trim();
-          prefPatch['category'] = cat;
-          prefPatch['activeCategory'] = cat;
-        }
+        final prefPatch = <String, dynamic>{
+          if (patch.containsKey('activeSourceId') &&
+              '${patch['activeSourceId'] ?? ''}'.trim().isNotEmpty &&
+              '${patch['activeSourceId'] ?? ''}'.trim() != 'whitebox-empty') ...{
+            'activeSourceId': '${patch['activeSourceId']}'.trim(),
+            if (!patch.containsKey('category') && !patch.containsKey('activeCategory')) ...{
+              'category': '',
+              'activeCategory': '',
+            },
+          },
+          if (patch.containsKey('category') || patch.containsKey('activeCategory')) ...{
+            'category': '${patch['category'] ?? patch['activeCategory'] ?? ''}'.trim(),
+            'activeCategory': '${patch['category'] ?? patch['activeCategory'] ?? ''}'.trim(),
+          },
+        };
         if (prefPatch.isNotEmpty) {
-          final nextPrefs = await DslHostBridge.saveAppPrefs(pkg.id, prefPatch);
-          workingState = {...workingState, 'prefs': nextPrefs};
+          workingState = {...workingState, 'prefs': await DslHostBridge.saveAppPrefs(pkg.id, prefPatch)};
         }
         onStateUpdated(workingState);
       } else if (type == 'setPref') {
@@ -137,8 +135,8 @@ class DslActionExecutor {
         onStateUpdated(workingState);
       } else if (type == 'openModal' && uiContext != null && uiContext.mounted) {
         final modalForm = await DslHostBridge.showDslModal(uiContext, act);
-        if (modalForm != null && act['onSubmit'] is List && uiContext.mounted) {
-          final submitActs = (act['onSubmit'] as List).whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList();
+        if (modalForm != null && rawAct['onSubmit'] is List && uiContext.mounted) {
+          final submitActs = (rawAct['onSubmit'] as List).whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList();
           await executeActions(
             actions: submitActs,
             pkg: pkg,
@@ -161,51 +159,20 @@ class DslActionExecutor {
           );
         }
       } else if (type == 'openHost' && uiContext != null && uiContext.mounted) {
-        final target = '${act['target'] ?? ''}'.trim();
-        var changed = false;
-        if (target == 'toolkitTmdbMatch') {
-          final detailMap = workingState['detail'] is Map ? Map<String, dynamic>.from(workingState['detail'] as Map) : <String, dynamic>{};
-          final matched = await DslToolkitHostActions.pickAndBindTmdbMatch(uiContext, {
-            ...route,
-            ...detailMap,
-            ...act,
-            'appId': act['appId'] ?? pkg.id,
-          });
-          if (matched != null) {
-            final baseDetail = detailMap.isNotEmpty
-                ? detailMap
-                : <String, dynamic>{
-                    'id': route['id'] ?? '',
-                    'title': route['title'] ?? '',
-                    'cover': route['cover'] ?? '',
-                    'detailUrl': route['detailUrl'] ?? '',
-                    'sourceId': route['sourceId'] ?? '',
-                  };
-            final merged = DslDetailEnrichmentService.mergeTmdbIntoDetail(baseDetail, matched, preferTmdbCover: true);
-            final assignTo = '${act['assignTo'] ?? 'state.detail'}';
-            workingState = writeStatePath(workingState, assignTo, merged);
-            onStateUpdated(workingState);
-            changed = true;
-          }
-        } else {
-          final detailMap = workingState['detail'] is Map ? workingState['detail'] as Map : const {};
-          changed = await DslHostBridge.handleOpenHost(
-            uiContext,
-            target,
-            params: {
-              ...act,
-              'appId': act['appId'] ?? pkg.id,
-              if (target == 'batchDownload') ...{
-                'playlists': act['playlists'] ?? detailMap['playlists'] ?? detailMap['rawPlaylists'] ?? const [],
-                'title': act['title'] ?? detailMap['title'] ?? route['title'] ?? pkg.name,
-                'ruleTitle': act['ruleTitle'] ?? pkg.name,
-              },
-            },
-            onOpenRuleDrawer: onOpenRuleDrawer,
-          );
+        final openRes = await DslActionPrimitivesHelper.executeOpenHost(
+          uiContext: uiContext,
+          act: act,
+          pkg: pkg,
+          workingState: workingState,
+          route: route,
+          onOpenRuleDrawer: onOpenRuleDrawer,
+        );
+        if (!identical(openRes.state, workingState)) {
+          workingState = openRes.state;
+          onStateUpdated(workingState);
         }
         bypassNextFetchCache = true;
-        if (changed) {
+        if (openRes.changed) {
           pipelineExecutor.evictPipelineCache(pkg.id);
           onSourcesChanged?.call();
         }
@@ -245,6 +212,17 @@ class DslActionExecutor {
           workingState = writeStatePath(workingState, assignTo, nextVal);
           onStateUpdated(workingState);
         }
+        if (uiContext != null && uiContext.mounted) {
+          DslRoleDispatcher.maybeNotifyMissingRole(
+            uiContext,
+            pipeName,
+            onOpenMarket: () {
+              if (uiContext.mounted) {
+                DslHostBridge.handleOpenHost(uiContext, 'market', params: const {'category': 'tool'});
+              }
+            },
+          );
+        }
       } else if (type == 'submitForm') {
         final pipeName = act['pipeline']?.toString();
         if (pipeName != null && pipeName.isNotEmpty) {
@@ -271,6 +249,46 @@ class DslActionExecutor {
         }
       } else if (type == 'playMedia' && uiContext != null && uiContext.mounted) {
         await _handlePlayMedia(uiContext, act, pkg, scope, cancelToken);
+      } else if (DslActionPrimitivesHelper.supports(type)) {
+        workingState = await DslActionPrimitivesHelper.dispatchAction(
+          actionType: type,
+          rawAct: rawAct,
+          evaluatedAct: act,
+          pkg: pkg,
+          workingState: workingState,
+          route: route,
+          form: form,
+          pipelineExecutor: pipelineExecutor,
+          onStateUpdated: onStateUpdated,
+          cancelToken: cancelToken,
+          uiContext: uiContext,
+          runNestedActions: (acts, nextSt, {extraEvent}) async {
+            var nestedState = nextSt;
+            await executeActions(
+              actions: acts,
+              pkg: pkg,
+              state: nextSt,
+              route: route,
+              form: form,
+              item: item,
+              index: index,
+              event: extraEvent ?? event,
+              cancelToken: cancelToken,
+              onStateUpdated: (s) {
+                nestedState = s;
+                workingState = s;
+                onStateUpdated(s);
+              },
+              onNavigate: onNavigate,
+              onNavigateApp: onNavigateApp,
+              onAuthChallenge: onAuthChallenge,
+              onOpenRuleDrawer: onOpenRuleDrawer,
+              onSourcesChanged: onSourcesChanged,
+              uiContext: uiContext,
+            );
+            return nestedState;
+          },
+        );
       } else if (type == 'toast' && uiContext != null && uiContext.mounted) {
         final msg = act['message']?.toString() ?? '';
         if (msg.isNotEmpty) {

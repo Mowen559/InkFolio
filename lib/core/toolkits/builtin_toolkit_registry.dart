@@ -1,181 +1,158 @@
 import '../../domain/dsl/deep_page_models.dart';
+import 'netdisk_provider_catalog.dart';
 
-/// 内置纯白盒小程序工具包注册表（零商业站点/零预置凭据）
-///
-/// 当宿主壳（如「影客」）通过 `callProvider` 或跨应用 `navigate` 引入标准能力小程序时，
-/// 若用户尚未单独导入对应规则包，由此中立白盒兜底解析器提供标准协议包定义。
+/// 存量用户快照兼容升级辅助（客户端严禁硬编码或预置任何内置工具包/业务规则）
 class BuiltinToolkitRegistry {
   BuiltinToolkitRegistry._();
 
-  static DeepAppPackage? findById(String appId) {
-    if (appId == 'toolkit-netdisk-accounts') {
-      return _buildNetdiskAccountsPackage();
+  static DeepAppPackage? findById(String appId) => null;
+
+  /// 若本地持久化快照版本号低于客户端内置工具包版本号，自动升级至内置最新版；
+  /// 对于已导入的《影客》/《网盘解析工具包》等壳模板，同步将其设置页网盘分组扩展至全部八大网盘。
+  static DeepAppPackage preferNewerBuiltinIfOutdated(DeepAppPackage candidate) {
+    final builtin = findById(candidate.id);
+    if (builtin != null && builtin.version > candidate.version) {
+      return builtin;
     }
-    return null;
+    return _syncEmbeddedNetdiskAccountNodes(candidate);
   }
 
-  static DeepAppPackage _buildNetdiskAccountsPackage() {
-    Map<String, dynamic> row(String provider, String title, String iconColor) => {
-          'id': 'na_row_$provider',
-          'type': 'ListRow',
-          'props': {
-            'icon': 'cloud',
-            'iconColor': iconColor,
-            'title': title,
-            'trailing': '\${state.statuses.$provider.statusText}',
-          },
-          'onClick': [
-            {'type': 'openHost', 'target': 'toolkitNetdiskAccount', 'provider': provider},
-            {'type': 'fetchPipeline', 'pipeline': 'getAccountStatuses', 'assignTo': 'state.statuses'},
-          ],
-        };
-
-    return DeepAppPackage.fromJson({
-      'kind': 'DeepApp',
-      'schemaVersion': '1.0',
-      'engine': 'deep-dsl-v1',
-      'app': {
-        'id': 'toolkit-netdisk-accounts',
-        'name': '网盘账号',
-        'version': 1,
-        'entryPage': 'home',
-        'description': '纯白盒 TVBox 网盘账号本机凭据管理小程序（支持夸克、UC、百度网盘）。',
-      },
-      'styleRecipe': {'preset': 'editorial', 'chrome': 'app-shell', 'surfaceMode': 'auto'},
-      'roles': ['stream-resolver'],
-      'exports': {
-        'pipelines': {
-          'getAccountStatuses': {'description': '读取网盘账号本机登录状态'},
-          'listAccounts': {'description': '列举网盘账号条目'},
-          'getProviderCredential': {'description': '读取指定网盘本机 Cookie'},
-          'saveAccountCredential': {'description': '保存指定网盘本机 Cookie'},
-          'logoutProvider': {'description': '清除指定网盘本机凭据'},
-          'resolveSharePlay': {'description': '解析网盘分享播放地址'},
-        },
-      },
-      'pipelines': {
-        'getAccountStatuses': {
-          'steps': [
-            {'op': 'hostQuery', 'target': 'toolkit', 'toolkit': 'netdiskAccounts', 'action': 'statuses'}
-          ],
-        },
-        'listAccounts': {
-          'steps': [
-            {'op': 'hostQuery', 'target': 'toolkit', 'toolkit': 'netdiskAccounts', 'action': 'list'}
-          ],
-        },
-        'getProviderCredential': {
-          'steps': [
-            {'op': 'hostQuery', 'target': 'toolkit', 'toolkit': 'netdiskAccounts', 'action': 'getCredential', 'provider': '\${params.provider}'}
-          ],
-        },
-        'saveAccountCredential': {
-          'steps': [
-            {
-              'op': 'hostQuery',
-              'target': 'toolkit',
-              'toolkit': 'netdiskAccounts',
-              'action': 'save',
-              'provider': '\${params.provider}',
-              'cookie': '\${params.cookie}',
-              'accountName': '\${params.accountName}',
+  static DeepAppPackage _syncEmbeddedNetdiskAccountNodes(DeepAppPackage pkg) {
+    var changed = false;
+    final nextPages = <String, DeepPageDefinition>{};
+    pkg.pages.forEach((pageKey, pageDef) {
+      var pageChanged = false;
+      final nextRoot = _rewriteNetdiskUiNode(pageDef.root, () {
+        changed = true;
+        pageChanged = true;
+      });
+      if (!pageChanged) {
+        nextPages[pageKey] = pageDef;
+      } else {
+        final nextState = Map<String, dynamic>.from(pageDef.state);
+        for (final stateKey in ['netdiskAccounts', 'statuses']) {
+          if (nextState[stateKey] is Map) {
+            final stMap = Map<String, dynamic>.from(nextState[stateKey] as Map);
+            for (final meta in kNetdiskProviderCatalog.values) {
+              stMap.putIfAbsent(meta.provider, () => const {'loggedIn': false, 'statusText': '未登录'});
             }
-          ],
-        },
-        'logoutProvider': {
-          'steps': [
-            {'op': 'hostQuery', 'target': 'toolkit', 'toolkit': 'netdiskAccounts', 'action': 'logout', 'provider': '\${params.provider}'}
-          ],
-        },
-        'resolveSharePlay': {
-          'steps': [
-            {
-              'op': 'hostQuery',
-              'target': 'toolkit',
-              'toolkit': 'netdiskAccounts',
-              'action': 'resolveShare',
-              'url': '\${params.url}',
-              'passcode': '\${params.passcode}',
-            }
-          ],
-        },
-      },
-      'pages': {
-        'home': {
-          'title': '网盘账号',
-          'targets': ['desktop', 'mobile'],
-          'state': {
-            'activeView': 'home',
-            'statuses': {
-              'quark': {'loggedIn': false, 'statusText': '未登录'},
-              'uc': {'loggedIn': false, 'statusText': '未登录'},
-              'baidu': {'loggedIn': false, 'statusText': '未登录'},
-              'alipan': {'loggedIn': false, 'statusText': '未登录'},
-              'summaryText': '未登录',
-            },
-          },
-          'onLoad': [
-            {'type': 'fetchPipeline', 'pipeline': 'getAccountStatuses', 'assignTo': 'state.statuses'},
-          ],
-          'root': {
-            'id': 'na_shell',
-            'type': 'SidebarShell',
-            'props': {
-              'brandTitle': '网盘账号',
-              'activeValue': '\${state.activeView}',
-              'sections': [
-                {
-                  'items': [
-                    {'label': '网盘账号', 'value': 'home', 'icon': 'cloud'}
-                  ],
-                }
-              ],
-              'footerItems': const [],
-            },
-            'children': [
-              {
-                'id': 'na_views',
-                'type': 'ViewSwitch',
-                'bind': '\${state.activeView}',
-                'children': [
-                  {
-                    'id': 'na_view_home',
-                    'type': 'Column',
-                    'props': {'viewKey': 'home', 'centered': true, 'maxWidth': 680, 'gap': 14},
-                    'children': [
-                      {
-                        'id': 'na_lbl_title',
-                        'type': 'Text',
-                        'props': {'text': '网盘账号', 'size': 'xs', 'tone': 'muted', 'weight': 'semibold'},
-                      },
-                      {
-                        'id': 'na_group_accounts',
-                        'type': 'ListGroup',
-                        'children': [
-                          row('quark', '夸克网盘', 'blue'),
-                          row('uc', 'UC 网盘', 'amber'),
-                          row('baidu', '百度网盘', 'purple'),
-                          row('alipan', '阿里云盘', 'indigo'),
-                        ],
-                      },
-                      {
-                        'id': 'na_lbl_footer',
-                        'type': 'Text',
-                        'props': {
-                          'text': '支持夸克、UC、百度、阿里云盘扫码或 Cookie 登录，凭据仅保存在本机。',
-                          'size': 'xs',
-                          'tone': 'muted',
-                          'maxLines': 3,
-                        },
-                      },
-                    ],
-                  },
-                ],
-              },
-            ],
-          },
-        },
-      },
+            nextState[stateKey] = stMap;
+          }
+        }
+        nextPages[pageKey] = DeepPageDefinition(
+          title: pageDef.title,
+          targets: pageDef.targets,
+          state: nextState,
+          onLoad: pageDef.onLoad,
+          onReachBottom: pageDef.onReachBottom,
+          root: nextRoot,
+        );
+      }
     });
+    if (!changed) return pkg;
+    return DeepAppPackage(
+      id: pkg.id,
+      name: pkg.name,
+      version: pkg.version,
+      entryPage: pkg.entryPage,
+      styleRecipe: pkg.styleRecipe,
+      roles: pkg.roles,
+      exports: pkg.exports,
+      contributes: pkg.contributes,
+      components: pkg.components,
+      pipelines: pkg.pipelines,
+      pages: nextPages,
+    );
   }
+
+  static DeepNodeDefinition _rewriteNetdiskUiNode(
+    DeepNodeDefinition node,
+    void Function() markChanged,
+  ) {
+    var nextProps = node.props;
+    var nextChildren = node.children;
+    final catalogKeys = kNetdiskProviderCatalog.keys.toList();
+
+    if (node.id == 'settings_group_netdisk' || node.id == 'nd_grp_accounts') {
+      final isShell = node.id == 'settings_group_netdisk';
+      final existingProviders = node.children
+          .map((c) => c.onClick.isNotEmpty ? '${c.onClick.first['provider'] ?? ''}'.trim() : '')
+          .where((p) => p.isNotEmpty)
+          .toList();
+      if (existingProviders.length != catalogKeys.length ||
+          catalogKeys.any((k) => !existingProviders.contains(k))) {
+        nextChildren = [
+          for (final meta in kNetdiskProviderCatalog.values)
+            DeepNodeDefinition.fromJson(_buildNetdiskRowJson(
+              meta,
+              idPrefix: isShell ? 'set_row_netdisk' : 'nd_acc',
+              statusExpr: isShell ? 'state.netdiskAccounts' : 'state.statuses',
+              reloadPipeline: isShell ? 'loadNetdiskAccounts' : 'getAccountStatuses',
+              assignTo: isShell ? 'state.netdiskAccounts' : 'state.statuses',
+            )),
+        ];
+        markChanged();
+      }
+    } else if (node.id == 'set_row_netdisk_app') {
+      const targetSub = '打开独立「网盘账号」小程序管理夸克 / UC / 百度 / 阿里 / 迅雷 / 115 / 天翼 / 123 云盘';
+      if (node.props['subtitle'] != targetSub) {
+        nextProps = {...node.props, 'subtitle': targetSub};
+        markChanged();
+      }
+    } else if (node.id == 'settings_lbl_netdisk_note') {
+      const targetNote = '支持夸克、UC、百度、阿里云盘、迅雷、115、天翼、123 云盘登录；部分 TVBox 分享线路依赖本机登录凭据，绝不上云。';
+      if (node.props['text'] != targetNote) {
+        nextProps = {...node.props, 'text': targetNote};
+        markChanged();
+      }
+    } else if (node.id == 'nd_lbl_footer') {
+      const targetFooter = '支持夸克、UC、百度、阿里云盘、迅雷、115、天翼、123 云盘直链解析及 WebDAV / AList 挂载，登录凭据只保存在本机。';
+      if (node.props['text'] != targetFooter) {
+        nextProps = {...node.props, 'text': targetFooter};
+        markChanged();
+      }
+    }
+
+    if (identical(nextChildren, node.children) && node.children.isNotEmpty) {
+      final rewritten = [for (final c in node.children) _rewriteNetdiskUiNode(c, markChanged)];
+      nextChildren = rewritten;
+    }
+
+    return DeepNodeDefinition(
+      id: node.id,
+      type: node.type,
+      variant: node.variant,
+      props: nextProps,
+      bind: node.bind,
+      itemTemplate: node.itemTemplate,
+      mobileFallback: node.mobileFallback,
+      onClick: node.onClick,
+      onRemove: node.onRemove,
+      onChange: node.onChange,
+      onSubmit: node.onSubmit,
+      children: nextChildren,
+    );
+  }
+
+  static Map<String, dynamic> _buildNetdiskRowJson(
+    NetdiskProviderMeta meta, {
+    required String idPrefix,
+    required String statusExpr,
+    required String reloadPipeline,
+    required String assignTo,
+  }) =>
+      {
+        'id': '${idPrefix}_${meta.provider}',
+        'type': 'ListRow',
+        'props': {
+          'icon': 'cloud',
+          'iconColor': meta.iconColor,
+          'title': meta.title,
+          'trailing': '\${$statusExpr.${meta.provider}.statusText}',
+        },
+        'onClick': [
+          {'type': 'openHost', 'target': 'toolkitNetdiskAccount', 'provider': meta.provider},
+          {'type': 'fetchPipeline', 'pipeline': reloadPipeline, 'assignTo': assignTo},
+        ],
+      };
 }

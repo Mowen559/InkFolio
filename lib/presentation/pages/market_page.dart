@@ -9,7 +9,9 @@ import 'sync/rule_sources_subpage.dart';
 
 /// 规则仓库与生态市场中心 (MarketPage)
 class MarketPage extends StatefulWidget {
-  const MarketPage({super.key});
+  final String? initialCategory;
+
+  const MarketPage({super.key, this.initialCategory});
 
   @override
   State<MarketPage> createState() => _MarketPageState();
@@ -41,10 +43,20 @@ class _MarketPageState extends State<MarketPage> {
     return set.toList();
   }
 
+  bool _appliedInitialCategory = false;
+
   @override
   void initState() {
     super.initState();
     _loadMarketData();
+  }
+
+  static String _resolveCategory(List<String> cats, String? preferred) {
+    final p = preferred?.trim() ?? '';
+    if (p.isEmpty) return '全部';
+    if (cats.contains(p)) return p;
+    if (p == 'tool' && cats.contains('工具')) return '工具';
+    return (p == '工具' && cats.contains('tool')) ? 'tool' : '全部';
   }
 
   Future<void> _loadMarketData({bool forceRefresh = false}) async {
@@ -69,7 +81,10 @@ class _MarketPageState extends State<MarketPage> {
         _installedInterfaces = installedInterfaces;
         _installedHashes = installedHashes;
         _isLoading = false;
-        if (!_categories.contains(_selectedCategory)) {
+        if (!_appliedInitialCategory && widget.initialCategory != null) {
+          _selectedCategory = _resolveCategory(_categories, widget.initialCategory);
+          _appliedInitialCategory = true;
+        } else if (!_categories.contains(_selectedCategory)) {
           _selectedCategory = '全部';
         }
       });
@@ -367,15 +382,7 @@ class _MarketPageState extends State<MarketPage> {
             const SizedBox(height: 10),
             Text(
               item.description,
-              style: TextStyle(
-                fontSize: 13,
-                color: Theme.of(context)
-                    .textTheme
-                    .bodyMedium
-                    ?.color
-                    ?.withOpacity(0.85),
-                height: 1.35,
-              ),
+              style: TextStyle(fontSize: 13, color: Theme.of(context).textTheme.bodyMedium?.color?.withOpacity(0.85), height: 1.35),
               maxLines: 2,
               overflow: TextOverflow.ellipsis,
             ),
@@ -385,28 +392,13 @@ class _MarketPageState extends State<MarketPage> {
     );
   }
 
-  Widget _buildActionButton({
-    required MarketRuleItem item,
-    required bool isInstalled,
-    required bool hasUpdate,
-  }) {
-    final isOperating = _installingId == item.id;
-    if (isOperating) {
-      return const SizedBox(
-        width: 84,
-        height: 34,
-        child: Center(
-          child: SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)),
-        ),
-      );
+  Widget _buildActionButton({required MarketRuleItem item, required bool isInstalled, required bool hasUpdate}) {
+    if (_installingId == item.id) {
+      return const SizedBox(width: 84, height: 34, child: Center(child: SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))));
     }
-
     if (hasUpdate) {
       return FilledButton.tonalIcon(
-        style: FilledButton.styleFrom(
-          visualDensity: VisualDensity.compact,
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-        ),
+        style: FilledButton.styleFrom(visualDensity: VisualDensity.compact, padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8)),
         icon: const Icon(Icons.system_update_alt_rounded, size: 16),
         onPressed: _installingId != null ? null : () => _handleInstall(item),
         label: const Text('更新'),

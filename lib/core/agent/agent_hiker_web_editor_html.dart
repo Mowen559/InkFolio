@@ -184,10 +184,18 @@ ${_css()}
 
 <dialog id="guideModal" class="guide-dialog">
   <div class="guide-head">
-    <strong>中立海阔规则开发速查手册</strong>
+    <strong>墨海能力字典与通用组件积木（MCP 同源）</strong>
     <button class="btn small ghost" onclick="document.getElementById('guideModal').close()">关闭</button>
   </div>
-  <pre id="guideContent" class="out-pre modal-pre">加载中...</pre>
+  <div class="debug-controls" style="margin-bottom:8px">
+    <button class="chip active" data-gcat="all" onclick="setGuideCategory('all',this)">全部</button>
+    <button class="chip" data-gcat="ui" onclick="setGuideCategory('ui',this)">通用组件积木</button>
+    <button class="chip" data-gcat="hiker_api" onclick="setGuideCategory('hiker_api',this)">海阔宿主函数</button>
+    <button class="chip" data-gcat="dsl_primitive" onclick="setGuideCategory('dsl_primitive',this)">DeepPage 原语</button>
+    <button class="chip" data-gcat="role_provider" onclick="setGuideCategory('role_provider',this)">已装服务</button>
+    <input id="guideFilterInput" placeholder="搜索组件或函数..." oninput="renderGuideCards()" style="flex:1;min-width:150px" />
+  </div>
+  <div id="guideCards" class="guide-cards"><div class="muted pad">正在加载能力字典...</div></div>
 </dialog>
 
 <div id="toast" class="toast hidden"></div>
@@ -256,8 +264,12 @@ body{margin:0;background:#181a1f;color:#d4d7de;font:13px/1.5 -apple-system,Blink
 .pad{padding:10px}.pad-bottom{padding-bottom:8px}
 .toast{position:fixed;right:18px;bottom:18px;background:#238636;color:#fff;padding:8px 14px;border-radius:8px;font-size:12.5px;z-index:99}
 .toast.err{background:#da3633}
-.guide-dialog{width:min(760px,92vw);max-height:80vh;background:#1e222a;color:#e6e8ed;border:1px solid #384050;border-radius:10px;padding:12px}
+.guide-dialog{width:min(820px,94vw);max-height:84vh;background:#1e222a;color:#e6e8ed;border:1px solid #384050;border-radius:10px;padding:12px}
 .guide-head{display:flex;justify-content:space-between;align-items:center;margin-bottom:8px}
+.guide-cards{max-height:66vh;overflow:auto;display:flex;flex-direction:column;gap:8px}
+.guide-card{border:1px solid #303440;background:#14171c;border-radius:8px;padding:9px 10px}
+.guide-card-head{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:4px}
+.guide-card pre{margin:6px 0 0;padding:6px 8px;background:#0e1014;border-radius:6px;font:11.5px/1.4 Consolas,monospace;white-space:pre-wrap;word-break:break-all}
 .modal-pre{max-height:65vh;background:#121418;border-radius:8px}
 @media(max-width:860px){.workspace{flex-direction:column}.sidebar{width:100%;max-height:190px}.grid2,.debug-split{grid-template-columns:1fr}.span2{grid-column:span 1}.page-row{grid-template-columns:1fr 1fr}}
 ''';

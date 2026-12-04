@@ -236,7 +236,10 @@ void main() {
       // 验证 Web IDE 地址弹窗可通过「更多管理与工具」菜单弹出
       await tester.tap(find.byTooltip('更多管理与工具'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('网页规则编辑器 (Web IDE)'));
+      final webIdeFinder = find.text('网页规则编辑器 (Web IDE)');
+      await tester.ensureVisible(webIdeFinder);
+      await tester.pumpAndSettle();
+      await tester.tap(webIdeFinder);
       await tester.pumpAndSettle();
       expect(find.text('海阔网页版规则编辑器 (Web IDE)'), findsOneWidget);
       await tester.tap(find.text('关闭'));

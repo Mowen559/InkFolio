@@ -44,6 +44,11 @@ class ComicReaderPage extends StatefulWidget {
 class _ComicReaderPageState extends State<ComicReaderPage> {
   final FocusNode _readerFocusNode = FocusNode(debugLabel: 'comic_reader_surface');
   final FocusNode _topBackFocusNode = FocusNode(debugLabel: 'comic_top_back');
+  final FocusNode _topModeFocusNode = FocusNode(debugLabel: 'comic_top_mode');
+  final FocusNode _topDownloadFocusNode = FocusNode(debugLabel: 'comic_top_download');
+  final FocusNode _topMenuFocusNode = FocusNode(debugLabel: 'comic_top_menu');
+  final FocusNode _prevEpFocusNode = FocusNode(debugLabel: 'comic_prev_ep');
+  final FocusNode _nextEpFocusNode = FocusNode(debugLabel: 'comic_next_ep');
 
   late int _currentIndex;
   late String _currentEpisodeTitle;
@@ -82,6 +87,11 @@ class _ComicReaderPageState extends State<ComicReaderPage> {
     SystemUiStyleHelper.restoreFromPlatformBrightness();
     _readerFocusNode.dispose();
     _topBackFocusNode.dispose();
+    _topModeFocusNode.dispose();
+    _topDownloadFocusNode.dispose();
+    _topMenuFocusNode.dispose();
+    _prevEpFocusNode.dispose();
+    _nextEpFocusNode.dispose();
     _scrollController.dispose();
     _pageController.dispose();
     _chapterLoader.dispose();
@@ -142,6 +152,16 @@ class _ComicReaderPageState extends State<ComicReaderPage> {
     if (_scrollController.hasClients) _scrollController.jumpTo(0);
     if (_pageController.hasClients) _pageController.jumpToPage(0);
     _recordHistory();
+    if (_showControls) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        if (_prevEpFocusNode.hasPrimaryFocus && !_prevEpFocusNode.canRequestFocus && _nextEpFocusNode.canRequestFocus) {
+          _nextEpFocusNode.requestFocus();
+        } else if (_nextEpFocusNode.hasPrimaryFocus && !_nextEpFocusNode.canRequestFocus && _prevEpFocusNode.canRequestFocus) {
+          _prevEpFocusNode.requestFocus();
+        }
+      });
+    }
   }
 
   List<String> _chapterImages(String? url, String? image) {
@@ -155,6 +175,14 @@ class _ComicReaderPageState extends State<ComicReaderPage> {
       }
     }
     return image != null && image.startsWith('http') ? [image] : const [];
+  }
+
+  void _focusPrimaryControl() {
+    if (_nextEpFocusNode.canRequestFocus) {
+      _nextEpFocusNode.requestFocus();
+    } else if (_topBackFocusNode.canRequestFocus) {
+      _topBackFocusNode.requestFocus();
+    }
   }
 
   void _toggleControls() {
@@ -208,6 +236,7 @@ class _ComicReaderPageState extends State<ComicReaderPage> {
     return Focus(
       focusNode: _readerFocusNode,
       autofocus: true,
+      skipTraversal: _showControls,
       onKeyEvent: (_, event) => ReaderTvHelper.handleKeyEvent(
         event: event,
         showControls: _showControls,
@@ -223,6 +252,13 @@ class _ComicReaderPageState extends State<ComicReaderPage> {
         onPreviousPage: _mode == ComicReadingMode.flip ? () => _turnFlipPage(-1) : null,
         onNextPage: _mode == ComicReadingMode.flip ? () => _turnFlipPage(1) : null,
         onOpenDrawer: widget.episodes.isNotEmpty ? _showEpisodesDrawer : null,
+        onEnsureControlsFocus: () {
+          if (_readerFocusNode.hasPrimaryFocus) {
+            _focusPrimaryControl();
+            return true;
+          }
+          return false;
+        },
         onExit: () => Navigator.of(context).maybePop(),
       ),
       child: Scaffold(
@@ -266,7 +302,25 @@ class _ComicReaderPageState extends State<ComicReaderPage> {
                 top: 0,
                 left: 0,
                 right: 0,
-                child: Container(
+                child: FocusTraversalGroup(
+                  policy: OrderedTraversalPolicy(),
+                  child: Focus(
+                    canRequestFocus: false,
+                    skipTraversal: true,
+                    onKeyEvent: (_, event) {
+                      if (event is KeyDownEvent && event.logicalKey == LogicalKeyboardKey.arrowDown) {
+                        final preferPrev = _topBackFocusNode.hasPrimaryFocus && _prevEpFocusNode.canRequestFocus;
+                        final target = preferPrev
+                            ? _prevEpFocusNode
+                            : (_nextEpFocusNode.canRequestFocus ? _nextEpFocusNode : (_prevEpFocusNode.canRequestFocus ? _prevEpFocusNode : null));
+                        if (target != null) {
+                          target.requestFocus();
+                          return KeyEventResult.handled;
+                        }
+                      }
+                      return KeyEventResult.ignored;
+                    },
+                    child: Container(
                   color: Colors.black.withOpacity(0.85),
                   padding: EdgeInsets.only(
                     top: MediaQuery.of(context).padding.top + 4,
@@ -302,6 +356,7 @@ class _ComicReaderPageState extends State<ComicReaderPage> {
                         ),
                       ),
                       ReaderTvIconButton(
+                        focusNode: _topModeFocusNode,
                         icon: _mode == ComicReadingMode.scroll
                             ? Icons.view_day_outlined
                             : Icons.auto_stories_outlined,
@@ -315,6 +370,7 @@ class _ComicReaderPageState extends State<ComicReaderPage> {
                       ),
                       if (_currentImages.isNotEmpty)
                         ReaderTvIconButton(
+                          focusNode: _topDownloadFocusNode,
                           icon: Icons.download_for_offline_outlined,
                           color: Colors.white,
                           tooltip: '缓存本话图片',
@@ -327,6 +383,7 @@ class _ComicReaderPageState extends State<ComicReaderPage> {
                           ),
                         ),
                       ReaderTvIconButton(
+                        focusNode: _topMenuFocusNode,
                         icon: Icons.menu,
                         color: Colors.white,
                         tooltip: '话数目录',
@@ -335,13 +392,30 @@ class _ComicReaderPageState extends State<ComicReaderPage> {
                     ],
                   ),
                 ),
+                  ),
+                ),
               ),
             if (_showControls)
               Positioned(
                 bottom: 0,
                 left: 0,
                 right: 0,
-                child: Container(
+                child: FocusTraversalGroup(
+                  policy: OrderedTraversalPolicy(),
+                  child: Focus(
+                    canRequestFocus: false,
+                    skipTraversal: true,
+                    onKeyEvent: (_, event) {
+                      if (event is KeyDownEvent && event.logicalKey == LogicalKeyboardKey.arrowUp) {
+                        final target = _prevEpFocusNode.hasPrimaryFocus ? _topBackFocusNode : _topMenuFocusNode;
+                        if (target.canRequestFocus) {
+                          target.requestFocus();
+                          return KeyEventResult.handled;
+                        }
+                      }
+                      return KeyEventResult.ignored;
+                    },
+                    child: Container(
                   color: Colors.black.withOpacity(0.85),
                   padding: EdgeInsets.only(
                     top: 12,
@@ -353,6 +427,7 @@ class _ComicReaderPageState extends State<ComicReaderPage> {
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
                       ReaderTvPillButton(
+                        focusNode: _prevEpFocusNode,
                         label: '上一话',
                         icon: Icons.arrow_back_ios,
                         foregroundColor: Colors.white,
@@ -364,6 +439,7 @@ class _ComicReaderPageState extends State<ComicReaderPage> {
                         style: const TextStyle(fontSize: 13, color: Colors.white70),
                       ),
                       ReaderTvPillButton(
+                        focusNode: _nextEpFocusNode,
                         label: '下一话',
                         icon: Icons.arrow_forward_ios,
                         iconTrailing: true,
@@ -374,6 +450,8 @@ class _ComicReaderPageState extends State<ComicReaderPage> {
                             : null,
                       ),
                     ],
+                  ),
+                ),
                   ),
                 ),
               ),

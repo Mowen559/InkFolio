@@ -1,20 +1,23 @@
 import 'dart:convert';
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
-import '../engine/catvod/catvod_node_host_client.dart';
-import '../engine/python/hiker_python_runner.dart';
+import '../agent/host_capability_catalog.dart';
 import '../toolkits/dsl_detail_enrichment_service.dart';
 import '../toolkits/dsl_source_projection_service.dart';
 import '../toolkits/dsl_toolkit_catalog_router.dart';
 import '../toolkits/dsl_toolkit_host_actions.dart';
+import '../toolkits/local_credential_vault_service.dart';
+import '../toolkits/neutral_worker_runtime_bridge.dart';
 import '../toolkits/series_tracker_service.dart';
 import '../../domain/models/rule_item.dart';
 import '../../presentation/pages/detail_page.dart';
+import '../../presentation/pages/market_page.dart';
 import '../../presentation/pages/rules/rule_import_dialog.dart';
 import '../../presentation/pages/sync/appearance_settings_sheet.dart';
 import '../database/app_database.dart';
 import 'dsl_history_favorite_bridge.dart';
 import 'dsl_media_catalog_bridge.dart';
+import 'dsl_role_dispatcher.dart';
 
 /// DeepPage DSL 宿主只读数据查询、应用级隔离偏好、内嵌模态表单与受控宿主导航桥接
 class DslHostBridge {
@@ -81,6 +84,28 @@ class DslHostBridge {
         return catalogRes;
       case 'toolkit':
         return DslToolkitCatalogRouter.queryToolkit(step, dio, cancelToken: cancelToken);
+      case 'localVault':
+        return LocalCredentialVaultService.handleHostQuery(step);
+      case 'nodeWorker':
+        return NeutralWorkerRuntimeBridge.executeNodeWorker(step, dio, cancelToken: cancelToken);
+      case 'pythonSpider':
+        return NeutralWorkerRuntimeBridge.executePythonSpider(step);
+      case 'androidJarBridge':
+        return NeutralWorkerRuntimeBridge.executeAndroidJarBridge(step);
+      case 'listProviders':
+        return DslRoleDispatcher.listProvidersForHost(step);
+      case 'hostCapabilities':
+        return HostCapabilityCatalog.query(
+          category: '${step['category'] ?? 'all'}',
+          query: '${step['query'] ?? ''}',
+        );
+      case 'static':
+        final raw = step['value'] ?? step['fallback'] ?? const [];
+        final key = '${step['keyParam'] ?? ''}'.trim();
+        if (key.isNotEmpty && raw is Map) {
+          return raw[key] ?? step['fallback'];
+        }
+        return raw;
       case 'probeUrl':
         return _probeSources(step['urls'], dio, cancelToken: cancelToken);
       default:
@@ -111,15 +136,19 @@ class DslHostBridge {
         return {...src, 'statusText': '仅 Android 支持 Jar'};
       }
       if (kind == 'tvbox_cat') {
-        final probed = await CatVodNodeHostClient.instance.probeSource('${src['id'] ?? 'cat'}', url, dio);
-        final ok = probed['ok'] == true;
-        final note = '${probed['note'] ?? (ok ? '可用' : '加载失败')}';
+        final probed = await NeutralWorkerRuntimeBridge.executeNodeWorker(
+          {'action': 'probe', 'sourceId': '${src['id'] ?? 'cat'}', 'dirPath': url},
+          dio,
+          cancelToken: cancelToken,
+        );
+        final ok = probed is Map && probed['ok'] == true;
+        final note = '${probed is Map ? (probed['note'] ?? (ok ? '可用' : '加载失败')) : '加载失败'}';
         return {...src, 'statusText': ok ? '${probed['ms']}ms · $note' : note};
       }
       if (kind == 'tvbox_py' || url.toLowerCase().endsWith('.py')) {
         final sw = Stopwatch()..start();
         try {
-          final probed = await HikerPythonRunner.dispatch({
+          final probed = await NeutralWorkerRuntimeBridge.executePythonSpider({
             'action': 'probe',
             'pyPath': url,
             'extend': '${src['ext'] ?? ''}',
@@ -262,6 +291,12 @@ class DslHostBridge {
         return true;
       case 'ruleManager':
         await Navigator.of(context).pushNamed('/rules_manager');
+        return true;
+      case 'market':
+        final cat = '${params?['category'] ?? ''}'.trim();
+        await Navigator.of(context).push(
+          MaterialPageRoute(builder: (_) => MarketPage(initialCategory: cat.isEmpty ? null : cat)),
+        );
         return true;
       case 'search':
         await Navigator.of(context).pushNamed('/search');

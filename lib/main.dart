@@ -13,6 +13,7 @@ import 'core/agent/app_command_bus.dart';
 import 'core/agent/native_agent_bridge.dart';
 import 'core/cache/rule_page_cache_lifecycle.dart';
 import 'core/database/app_database.dart';
+import 'core/dsl/dsl_isolate_executor.dart';
 import 'core/config/app_settings.dart';
 import 'core/config/appearance_config_service.dart';
 import 'core/engine/bridge/engine_filesystem_bridge.dart';
@@ -158,6 +159,11 @@ void _initServicesAsync() async {
     AppearanceConfigService.instance.addListener(SystemUiStyleHelper.restoreFromPlatformBrightness);
   } catch (e, stack) {
     debugPrint('AppDatabase.init failed: $e\n$stack');
+  }
+  try {
+    await DslAppRepository.syncContributions();
+  } catch (e) {
+    debugPrint('DslAppRepository.syncContributions ignored: $e');
   }
   try {
     await AgentServerLifecycle.instance.attach(

@@ -146,16 +146,15 @@ class _ScrollButtonBarState extends State<ScrollButtonBar> {
 
   Widget _buildExpandToggle(ThemeData theme) {
     final isDark = theme.brightness == Brightness.dark;
-    return Material(
-      color: Colors.transparent,
-      child: InkWell(
-        key: const ValueKey('scroll-button-expand-toggle'),
-        onTap: () => setState(() {
-          _expanded = !_expanded;
-          _expandedMemory[_groupKey] = _expanded;
-        }),
-        borderRadius: BorderRadius.circular(18),
-        child: Container(
+    return TvFocusable(
+      key: const ValueKey('scroll-button-expand-toggle'),
+      borderRadius: BorderRadius.circular(18),
+      scaleMultiplier: 1.04,
+      onTap: () => setState(() {
+        _expanded = !_expanded;
+        _expandedMemory[_groupKey] = _expanded;
+      }),
+      child: Container(
           constraints: const BoxConstraints(minHeight: 34),
           padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
           decoration: BoxDecoration(
@@ -183,7 +182,6 @@ class _ScrollButtonBarState extends State<ScrollButtonBar> {
             ],
           ),
         ),
-      ),
     );
   }
 

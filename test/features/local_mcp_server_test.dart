@@ -72,7 +72,7 @@ void main() {
       expect(listResp.statusCode, 200);
       final listBody = jsonDecode(listResp.body) as Map<String, dynamic>;
       final tools = listBody['result']['tools'] as List;
-      expect(tools.length, 22);
+      expect(tools.length, 23);
       final toolNames = tools.map((e) => (e as Map)['name']).toList();
       expect(
         toolNames,
@@ -82,6 +82,7 @@ void main() {
           'test_rule_draft',
           'get_rule_debug_logs',
           'get_rule_dev_guide',
+          'list_host_capabilities',
           'save_rule',
           'inspect_target_page',
           'preview_rule_draft',

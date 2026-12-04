@@ -2,6 +2,7 @@ import 'dart:convert';
 import '../rules/deep_app_dev_examples.dart';
 import '../rules/deep_app_dev_guide.dart';
 import '../rules/hiker_rule_dev_examples.dart';
+import 'host_capability_catalog.dart';
 
 /// 端侧 MCP 规则开发文档资源目录（严格中立，复用唯一事实源示例）
 class McpRuleDevResources {
@@ -10,6 +11,8 @@ class McpRuleDevResources {
   static const String workflowUri = 'deepcloud://docs/rule-dev-workflow';
   static const String hikerQuickstartUri = 'deepcloud://docs/hiker-rule-quickstart';
   static const String deepAppQuickstartUri = 'deepcloud://docs/deep-app-dsl-quickstart';
+  static const String uiComponentsKitUri = 'deepcloud://docs/ui-components-kit';
+  static const String hostCapabilitiesUri = 'deepcloud://docs/host-capabilities';
 
   static const List<Map<String, dynamic>> descriptors = [
     {
@@ -30,6 +33,18 @@ class McpRuleDevResources {
       'description': '包含 kind="DeepApp" 完整示例、pipelines 算子、组件绑定与动作触发说明',
       'mimeType': 'text/markdown',
     },
+    {
+      'uri': uiComponentsKitUri,
+      'name': '墨海通用组件库与场景积木手册',
+      'description': '海报网格、分类筛选栏、渲染列表、详情页与提交表单标准组件 JSON 积木模板',
+      'mimeType': 'text/markdown',
+    },
+    {
+      'uri': hostCapabilitiesUri,
+      'name': '墨海宿主基本能力函数与生态角色字典',
+      'description': '汇总海阔宿主 JS API、DeepPage DSL 新原语（localVault/callRole/QrCode 等）及本机已装生态服务',
+      'mimeType': 'text/markdown',
+    },
   ];
 
   static String? readMarkdown(String uri) {
@@ -40,6 +55,10 @@ class McpRuleDevResources {
         return _buildHikerMarkdown();
       case deepAppQuickstartUri:
         return _buildDeepAppMarkdown();
+      case uiComponentsKitUri:
+        return HostCapabilityCatalog.buildMarkdownForUiKit();
+      case hostCapabilitiesUri:
+        return HostCapabilityCatalog.buildMarkdownForHostCapabilities();
       default:
         return null;
     }

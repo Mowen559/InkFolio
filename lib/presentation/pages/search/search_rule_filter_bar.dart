@@ -51,6 +51,9 @@ class SearchRuleFilterBar extends StatelessWidget {
       case SearchScopeType.single:
         aggregateLabel = '';
         break;
+      case SearchScopeType.custom:
+        aggregateLabel = '${currentScope.label} ($aggregateCount)';
+        break;
     }
 
     return Container(

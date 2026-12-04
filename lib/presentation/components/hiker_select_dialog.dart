@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import '../../core/device/device_profile.dart';
 import '../../core/router/action_models.dart';
 import 'hiker_rich_text.dart';
+import 'tv_focusable_card.dart';
 
 /// 海阔规则通用选择弹窗 (支持手机悬浮底栏与平板/桌面/TV 居中弹窗自适应)
 class HikerSelectDialog extends StatefulWidget {
@@ -219,38 +220,58 @@ class _HikerSelectDialogState extends State<HikerSelectDialog> {
                     widget.extraButtonTitle!.trim().isNotEmpty) ...[
                   Padding(
                     padding: const EdgeInsets.only(right: 8),
-                    child: FilledButton.tonalIcon(
-                      onPressed: () => Navigator.of(context).pop(
+                    child: TvFocusable(
+                      borderRadius: BorderRadius.circular(20),
+                      scaleMultiplier: 1.05,
+                      onTap: () => Navigator.of(context).pop(
                         HikerSelectResult(
                           value: '',
                           index: -2,
                           title: widget.extraButtonTitle!.trim(),
                         ),
                       ),
-                      style: FilledButton.styleFrom(
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 10, vertical: 6),
-                        minimumSize: const Size(0, 34),
-                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                        textStyle: const TextStyle(
-                            fontSize: 12.5, fontWeight: FontWeight.w600),
+                      child: ExcludeFocus(
+                        child: FilledButton.tonalIcon(
+                          onPressed: () => Navigator.of(context).pop(
+                            HikerSelectResult(
+                              value: '',
+                              index: -2,
+                              title: widget.extraButtonTitle!.trim(),
+                            ),
+                          ),
+                          style: FilledButton.styleFrom(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 10, vertical: 6),
+                            minimumSize: const Size(0, 34),
+                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                            textStyle: const TextStyle(
+                                fontSize: 12.5, fontWeight: FontWeight.w600),
+                          ),
+                          icon: const Icon(Icons.swap_horiz_rounded, size: 16),
+                          label: Text(widget.extraButtonTitle!.trim()),
+                        ),
                       ),
-                      icon: const Icon(Icons.swap_horiz_rounded, size: 16),
-                      label: Text(widget.extraButtonTitle!.trim()),
                     ),
                   ),
                 ],
-                IconButton(
-                  onPressed: () => Navigator.of(context).pop(null),
-                  tooltip: '关闭',
-                  style: IconButton.styleFrom(
-                    backgroundColor:
-                        colorScheme.surfaceContainerHighest.withOpacity(0.55),
-                    foregroundColor: colorScheme.onSurfaceVariant,
-                    minimumSize: const Size(34, 34),
-                    padding: EdgeInsets.zero,
+                TvFocusable(
+                  borderRadius: BorderRadius.circular(18),
+                  scaleMultiplier: 1.08,
+                  onTap: () => Navigator.of(context).pop(null),
+                  child: ExcludeFocus(
+                    child: IconButton(
+                      onPressed: () => Navigator.of(context).pop(null),
+                      tooltip: '关闭',
+                      style: IconButton.styleFrom(
+                        backgroundColor:
+                            colorScheme.surfaceContainerHighest.withOpacity(0.55),
+                        foregroundColor: colorScheme.onSurfaceVariant,
+                        minimumSize: const Size(34, 34),
+                        padding: EdgeInsets.zero,
+                      ),
+                      icon: const Icon(Icons.close_rounded, size: 18),
+                    ),
                   ),
-                  icon: const Icon(Icons.close_rounded, size: 18),
                 ),
               ],
             ),
@@ -342,30 +363,36 @@ class _HikerSelectDialogState extends State<HikerSelectDialog> {
                           (widget.initialSelectedIndex != null &&
                               item.originalIndex == widget.initialSelectedIndex) ||
                           HikerRichText.isHighlighted(item.raw);
+                      final selectedIdx = filtered.indexWhere((opt) =>
+                          (widget.initialSelectedIndex != null &&
+                              opt.originalIndex == widget.initialSelectedIndex) ||
+                          HikerRichText.isHighlighted(opt.raw));
+                      final focusTargetIdx = selectedIdx >= 0 ? selectedIdx : 0;
 
-                      return Material(
-                        color: isSelected
-                            ? colorScheme.primary.withOpacity(0.10)
-                            : colorScheme.surfaceContainerHighest
-                                .withOpacity(0.32),
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(14),
-                          side: BorderSide(
-                            color: isSelected
-                                ? colorScheme.primary.withOpacity(0.42)
-                                : colorScheme.outlineVariant.withOpacity(0.22),
-                            width: 1,
+                      return TvFocusable(
+                        autoFocus: idx == focusTargetIdx,
+                        borderRadius: BorderRadius.circular(14),
+                        scaleMultiplier: 1.02,
+                        onTap: () => Navigator.of(context).pop(
+                          HikerSelectResult(
+                            value: item.raw,
+                            index: item.originalIndex,
                           ),
                         ),
-                        clipBehavior: Clip.antiAlias,
-                        child: InkWell(
-                          autofocus: idx == 0 && filtered.length < 30,
-                          hoverColor: colorScheme.primary.withOpacity(0.06),
-                          focusColor: colorScheme.primary.withOpacity(0.12),
-                          onTap: () => Navigator.of(context).pop(
-                            HikerSelectResult(
-                              value: item.raw,
-                              index: item.originalIndex,
+                        builder: (_, isFocused) => Container(
+                          decoration: BoxDecoration(
+                            color: isFocused
+                                ? colorScheme.primary.withOpacity(0.14)
+                                : (isSelected
+                                    ? colorScheme.primary.withOpacity(0.10)
+                                    : colorScheme.surfaceContainerHighest
+                                        .withOpacity(0.32)),
+                            borderRadius: BorderRadius.circular(14),
+                            border: Border.all(
+                              color: isSelected
+                                  ? colorScheme.primary.withOpacity(0.42)
+                                  : colorScheme.outlineVariant.withOpacity(0.22),
+                              width: 1,
                             ),
                           ),
                           child: Padding(

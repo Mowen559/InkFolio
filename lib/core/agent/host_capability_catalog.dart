@@ -1,0 +1,136 @@
+import '../kernel/contribution_models.dart';
+import '../kernel/contribution_registry.dart';
+import '../rules/deep_app_dev_guide.dart';
+import 'generated_ui_kit_blocks.g.dart';
+
+/// 墨海统一能力字典与场景 UI 积木源（单一事实源，供 MCP / Web IDE / 客户端编辑器共用）
+class HostCapabilityCatalog {
+  HostCapabilityCatalog._();
+
+  static List<Map<String, String>> get uiBlocks => kGeneratedUiKitBlocks;
+
+  static const List<Map<String, String>> hikerHostApis = [
+    {'id': 'hiker_fetch', 'title': 'fetch(url, options)', 'category': 'hiker_api', 'summary': '同步 HTTP GET/POST 请求，支持自定义请求头', 'snippet': "var html = fetch(MY_URL, { headers: { 'User-Agent': MOBILE_UA } });"},
+    {'id': 'hiker_request', 'title': 'request(url, options)', 'category': 'hiker_api', 'summary': '支持完整 method/body/cookie 返回的同步请求', 'snippet': "var res = request(MY_URL, { method: 'POST', body: 'a=1' });"},
+    {'id': 'hiker_pdfa', 'title': 'pdfa(html, selector)', 'category': 'hiker_api', 'summary': '按海阔选择器提取 HTML 节点数组', 'snippet': "var list = pdfa(html, '.list&&li');"},
+    {'id': 'hiker_pdfh', 'title': 'pdfh(html, selector)', 'category': 'hiker_api', 'summary': '提取单个节点文本或属性值', 'snippet': "var title = pdfh(it, 'a&&title||Text');"},
+    {'id': 'hiker_pd', 'title': 'pd(html, selector, baseUrl)', 'category': 'hiker_api', 'summary': '提取相对 URL 并自动补全为绝对链接', 'snippet': "var href = pd(it, 'a&&href');"},
+    {'id': 'hiker_var', 'title': 'putVar / getVar / clearVar', 'category': 'hiker_api', 'summary': '持久化变量读写与清除（支持跨规则共享状态）', 'snippet': "putVar('token_key', 'val'); var v = getVar('token_key', '');"},
+    {'id': 'hiker_result', 'title': 'setResult(d)', 'category': 'hiker_api', 'summary': '向客户端提交渲染结果数组 d', 'snippet': "d.push({ title: title, pic_url: pic, desc: desc, url: href, col_type: 'movie_3' });\nsetResult(d);"},
+    {'id': 'hiker_ui', 'title': 'toast / confirm / log', 'category': 'hiker_api', 'summary': '轻提示、确认弹窗与调试台输出', 'snippet': "toast('操作成功'); log({ count: d.length });"},
+  ];
+
+  static const List<Map<String, String>> dslPrimitives = [
+    {'id': 'prim_call_role', 'title': 'callRole 按生态角色调度服务', 'category': 'dsl_primitive', 'summary': '按 stream-resolver / metadata-provider / tracker-provider / widget-provider 跨小程序调用并安全降级', 'snippet': '{"op":"callRole","role":"stream-resolver","pipeline":"resolveSharePlay","params":{"url":"\${item.url}"},"fallback":"\${item.url}"}'},
+    {'id': 'prim_local_vault', 'title': 'localVault 本机凭据隔离库', 'category': 'dsl_primitive', 'summary': '按 namespace 动态读写本机账号凭据并自动注册媒体防盗链请求头', 'snippet': '{"op":"hostQuery","target":"localVault","action":"get","namespace":"netdisk","key":"quark"}'},
+    {'id': 'prim_list_providers', 'title': 'listProviders 列举已装能力提供方', 'category': 'dsl_primitive', 'summary': '查询本机已安装的生态角色服务提供方与管道清单', 'snippet': '{"op":"hostQuery","target":"listProviders"}'},
+    {'id': 'prim_poll_pipeline', 'title': 'pollPipeline 条件轮询动作', 'category': 'dsl_primitive', 'summary': '配合 QrCode 扫码周期轮询状态管道直至匹配结束条件', 'snippet': '{"type":"pollPipeline","pipeline":"qrPoll","intervalMs":1800,"maxAttempts":30,"until":"\${response.data.state}","untilEquals":"confirmed"}'},
+    {'id': 'prim_capture_web', 'title': 'captureWebCredential 网页凭据拾取', 'category': 'dsl_primitive', 'summary': '打开隔离 WebView 自动拾取登录域名 Cookie / localStorage Token', 'snippet': '{"type":"captureWebCredential","url":"https://example.invalid/login","cookieDomains":["example.invalid"],"matchCookieKeys":["token"]}'},
+    {'id': 'prim_node_worker', 'title': 'nodeWorker 中立 Node 沙箱透传', 'category': 'dsl_primitive', 'summary': '将路径与请求参数透传至独立的猫源/脚本 Node Worker 运行时', 'snippet': '{"op":"hostQuery","target":"nodeWorker","action":"call","sourceId":"\${state.activeSourceId}","path":"/home","method":"POST"}'},
+    {'id': 'prim_python_spider', 'title': 'pythonSpider 中立 Python 爬虫调用', 'category': 'dsl_primitive', 'summary': '调用端侧 Python Spider 并自动注入 localVault 凭据到 extend', 'snippet': '{"op":"hostQuery","target":"pythonSpider","action":"invoke","pyPath":"\${params.pyPath}","method":"homeContent","vaultNamespace":"netdisk"}'},
+    {'id': 'prim_jar_bridge', 'title': 'androidJarBridge Android Jar 能力探针', 'category': 'dsl_primitive', 'summary': '查询平台是否支持 Android Dalvik .jar 爬虫并安全降级提示', 'snippet': '{"op":"hostQuery","target":"androidJarBridge","action":"checkSupport"}'},
+  ];
+
+  static List<Map<String, dynamic>> listInstalledProviders({ContributionRegistry? registry}) {
+    final reg = registry ?? ContributionRegistry.instance;
+    final out = <Map<String, dynamic>>[];
+    for (final role in DeepAppDevGuide.ecosystemRoles) {
+      for (final ContributedProviderDescriptor p in reg.providers.listByRole(role, onlyEnabled: true)) {
+        out.add({
+          'providerId': p.providerId,
+          'contributionId': p.id,
+          'role': p.role,
+          'pipeline': p.pipeline,
+          'description': p.description,
+          'priority': p.priority,
+        });
+      }
+    }
+    return out;
+  }
+
+  static Map<String, dynamic> query({
+    String category = 'all',
+    String query = '',
+    ContributionRegistry? registry,
+  }) {
+    final cat = category.trim().toLowerCase();
+    final q = query.trim().toLowerCase();
+    bool match(Map<String, dynamic> m) {
+      if (q.isEmpty) return true;
+      return '${m['id'] ?? ''} ${m['title'] ?? ''} ${m['summary'] ?? ''} ${m['description'] ?? ''} ${m['role'] ?? ''}'
+          .toLowerCase()
+          .contains(q);
+    }
+
+    final includeAll = cat.isEmpty || cat == 'all';
+    final blocks = (includeAll || cat == 'ui') ? uiBlocks.where(match).toList() : const [];
+    final hiker = (includeAll || cat == 'hiker_api') ? hikerHostApis.where(match).toList() : const [];
+    final dsl = (includeAll || cat == 'dsl_primitive') ? dslPrimitives.where(match).toList() : const [];
+    final providers = (includeAll || cat == 'role_provider')
+        ? listInstalledProviders(registry: registry).where(match).toList()
+        : const [];
+
+    return {
+      'category': cat.isEmpty ? 'all' : cat,
+      'ecosystemRoles': DeepAppDevGuide.ecosystemRoles,
+      'uiBlocks': blocks,
+      'hikerHostApis': hiker,
+      'dslPrimitives': dsl,
+      'installedRoleProviders': providers,
+    };
+  }
+
+  static String buildMarkdownForUiKit() {
+    final buf = StringBuffer()
+      ..writeln('# 墨海通用组件库与场景积木 (`toolkit-ui-kit`)')
+      ..writeln()
+      ..writeln('> 本积木库由官方「通用组件库」小程序提供，覆盖海报、分类栏、列表、详情页与提交表单五类标准场景。')
+      ..writeln();
+    for (final b in uiBlocks) {
+      buf
+        ..writeln('## ${b['title']} (`${b['id']}`)')
+        ..writeln('- 说明: ${b['summary']}')
+        ..writeln('```json')
+        ..writeln(b['snippet'])
+        ..writeln('```')
+        ..writeln();
+    }
+    return buf.toString();
+  }
+
+  static String buildMarkdownForHostCapabilities({ContributionRegistry? registry}) {
+    final providers = listInstalledProviders(registry: registry);
+    final buf = StringBuffer()
+      ..writeln('# 墨海宿主基本能力函数与生态角色字典')
+      ..writeln()
+      ..writeln('## 1. 海阔兼容沙箱基本函数 (`Hiker JS`)')
+      ..writeln();
+    for (final fn in hikerHostApis) {
+      buf
+        ..writeln('- **${fn['title']}**: ${fn['summary']}')
+        ..writeln('  ```js')
+        ..writeln('  ${fn['snippet']}')
+        ..writeln('  ```');
+    }
+    buf
+      ..writeln()
+      ..writeln('## 2. DeepPage DSL v1 原语与动作')
+      ..writeln();
+    for (final p in dslPrimitives) {
+      buf
+        ..writeln('- **${p['title']}**: ${p['summary']}')
+        ..writeln('  ```json')
+        ..writeln('  ${p['snippet']}')
+        ..writeln('  ```');
+    }
+    buf
+      ..writeln()
+      ..writeln('## 3. 标准生态角色与当前客户端已装载服务提供方 (${providers.length})')
+      ..writeln('- 支持角色: `${DeepAppDevGuide.ecosystemRoles.join('`, `')}`');
+    for (final item in providers) {
+      buf.writeln('- `${item['role']}` -> **${item['providerId']}**.`${item['pipeline']}`: ${item['description']}');
+    }
+    return buf.toString();
+  }
+}
