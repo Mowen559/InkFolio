@@ -30,7 +30,12 @@ class DslRoleDispatcher {
     required VoidCallback onOpenMarket,
   }) {
     final missingRole = consumeMissingRole();
-    if (missingRole == null || pipelineName.startsWith('load') || context == null || !context.mounted) return;
+    // netdisk-provider 当前允许静默降级至原版 Quark.简/内置网盘解析，暂不弹缺失提示
+    if (missingRole == null ||
+        missingRole == 'netdisk-provider' ||
+        pipelineName.startsWith('load') ||
+        context == null ||
+        !context.mounted) return;
     if (!markRolePrompted(missingRole)) return;
     ScaffoldMessenger.maybeOf(context)?.showSnackBar(
       SnackBar(
