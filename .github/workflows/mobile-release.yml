@@ -173,25 +173,35 @@ jobs:
       - name: Build Universal APK (Release)
         run: flutter build apk --release --dart-define=DEEPCLOUD_SERVER_URL=${{ vars.DEEPCLOUD_SERVER_URL || 'http://127.0.0.1:8080' }}
 
+      - name: Preserve Mobile Universal APK before TV Build
+        shell: bash
+        run: |
+          mkdir -p dist-android-universal
+          cp build/app/outputs/flutter-apk/app-release.apk "dist-android-universal/MoHai-universal-${{ needs.prepare.outputs.tag }}.apk"
+
+      - name: Build Android TV Universal APK (Release)
+        run: flutter build apk --release --dart-define=DEEPCLOUD_SERVER_URL=${{ vars.DEEPCLOUD_SERVER_URL || 'http://127.0.0.1:8080' }} --android-project-arg tv=true
+
       - name: Verify APK Signature & Rename Direct APKs
         shell: bash
         run: |
           TAG="${{ needs.prepare.outputs.tag }}"
-          mkdir -p dist-android-arm64 dist-android-armv7 dist-android-universal dist-android-meta
+          mkdir -p dist-android-arm64 dist-android-armv7 dist-android-tv dist-android-meta
           cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk "dist-android-arm64/MoHai-arm64-v8a-${TAG}.apk"
           cp build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk "dist-android-armv7/MoHai-armeabi-v7a-${TAG}.apk"
-          cp build/app/outputs/flutter-apk/app-release.apk "dist-android-universal/MoHai-universal-${TAG}.apk"
+          cp build/app/outputs/flutter-apk/app-release.apk "dist-android-tv/MoHai-TV-universal-${TAG}.apk"
 
           APKSIGNER=$(find "${ANDROID_HOME:-/usr/local/lib/android/sdk}/build-tools" -name "apksigner" 2>/dev/null | sort -V | tail -n 1)
           if [ -n "$APKSIGNER" ]; then
             "$APKSIGNER" verify --print-certs "dist-android-arm64/MoHai-arm64-v8a-${TAG}.apk" | tee dist-android-meta/android-signing-info.txt
             "$APKSIGNER" verify "dist-android-armv7/MoHai-armeabi-v7a-${TAG}.apk"
             "$APKSIGNER" verify "dist-android-universal/MoHai-universal-${TAG}.apk"
+            "$APKSIGNER" verify "dist-android-tv/MoHai-TV-universal-${TAG}.apk"
             SHA256_CERT=$(grep -i "certificate SHA-256 digest" dist-android-meta/android-signing-info.txt | head -n 1 | awk -F': ' '{print $2}')
             echo "${SHA256_CERT}" > dist-android-meta/android-signing-sha256.txt
             echo "✅ 签名校验通过，证书 SHA-256: ${SHA256_CERT}"
           fi
-          ls -lh dist-android-arm64 dist-android-armv7 dist-android-universal
+          ls -lh dist-android-arm64 dist-android-armv7 dist-android-universal dist-android-tv
 
       - name: Upload Android arm64-v8a APK Artifact
         uses: actions/upload-artifact@v4
@@ -214,6 +224,14 @@ jobs:
         with:
           name: MoHaiYunJi-Android-universal
           path: dist-android-universal/*.apk
+          compression-level: 0
+          if-no-files-found: error
+
+      - name: Upload Android TV Universal APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: MoHaiYunJi-Android-tv
+          path: dist-android-tv/*.apk
           compression-level: 0
           if-no-files-found: error
 
@@ -522,6 +540,7 @@ jobs:
             echo "- **现代主流手机（推荐）**：\`MoHai-arm64-v8a-${TAG}.apk\`"
             echo "- **老旧 32 位手机 / 机顶盒**：\`MoHai-armeabi-v7a-${TAG}.apk\`"
             echo "- **不确定架构通用包**：\`MoHai-universal-${TAG}.apk\`"
+            echo "- **智能电视 / 电视盒子专用（当贝/Android TV 兼容版）**：\`MoHai-TV-universal-${TAG}.apk\`"
             echo ""
             echo "### 💻 桌面端选包说明"
             echo "- **Windows 安装程序（推荐）**：\`MoHai-x64-${TAG}.exe\`（或绿色免安装版 \`MoHai-x64-${TAG}.zip\`）"

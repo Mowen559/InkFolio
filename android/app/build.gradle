@@ -135,6 +135,15 @@ android {
             useLegacyPackaging = true
         }
     }
+
+    def isTvBuild = 'true'.equalsIgnoreCase(project.findProperty('tv')?.toString() ?: '')
+    if (isTvBuild) {
+        sourceSets {
+            release.manifest.srcFile 'src/tv/AndroidManifest.xml'
+            debug.manifest.srcFile 'src/tv/AndroidManifest.xml'
+            profile.manifest.srcFile 'src/tv/AndroidManifest.xml'
+        }
+    }
 }
 
 flutter {

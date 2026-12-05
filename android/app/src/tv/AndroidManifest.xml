@@ -1,0 +1,14 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <!-- TV 专用构建：移除易被国产电视/盒子系统拦截的应用内安装权限与 Android 16 专属服务 -->
+    <uses-permission
+        android:name="android.permission.REQUEST_INSTALL_PACKAGES"
+        tools:node="remove" />
+
+    <application>
+        <service
+            android:name=".agent.DeepCloudAppFunctionService"
+            tools:node="remove" />
+    </application>
+</manifest>
