@@ -8,7 +8,7 @@ class HikerHtmlParser {
   static dynamic xpathQuery(String html, String expression, {bool array = false}) {
     if (html.isEmpty || expression.trim().isEmpty) return array ? <String>[] : '';
     try {
-      final xpathTree = HtmlXPath.html(html);
+      final xpathTree = HtmlXPath.html(normalizeXmlCdata(html));
       final result = xpathTree.query(expression);
       if (result.nodes.isEmpty) return array ? <String>[] : '';
       final items = result.nodes
@@ -151,9 +151,25 @@ class HikerHtmlParser {
     return root;
   }
 
+  static final _cdataPattern = RegExp(r'<!\[CDATA\[([\s\S]*?)\]\]>');
+
+  /// 解包 XML/RSS 中的 `<![CDATA[...]]>` 文本块，防止 HTML5 解析器将其视作注释节点而丢失文本内容。
+  static String normalizeXmlCdata(String source) {
+    if (!source.contains('<![CDATA[')) return source;
+    return source.replaceAllMapped(_cdataPattern, (match) {
+      final inner = match.group(1) ?? '';
+      return inner
+          .replaceAll('&', '&amp;')
+          .replaceAll('<', '&lt;')
+          .replaceAll('>', '&gt;');
+    });
+  }
+
   static dom.Element? _root(dynamic source) {
     if (source is dom.Element) return source;
-    return source is String ? html_parser.parse(source).documentElement : null;
+    return source is String
+        ? html_parser.parse(normalizeXmlCdata(source)).documentElement
+        : null;
   }
 
   static List<String> _parts(String selector) =>

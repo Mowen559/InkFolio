@@ -42,6 +42,7 @@ class ActionNavigationHandler {
     void Function(String ruleTitle, String? category)? onSwitchRule,
     String? currentUrl,
     String? currentHtml,
+    List<RuleItem>? currentItems,
   }) async {
     switch (nav.kind) {
       case HikerNavKind.toast:
@@ -105,6 +106,8 @@ class ActionNavigationHandler {
           rule: rule,
           detailUrl: currentUrl,
           sourceUrl: item.url,
+          items: currentItems,
+          anchorItem: item,
           onVideo: (url, title) => onPlayVideo(url, title),
         );
         break;
@@ -176,6 +179,8 @@ class ActionNavigationHandler {
             title: item.title,
             rule: rule,
             detailUrl: nav.url,
+            items: currentItems,
+            anchorItem: item,
             onVideo: (url, title) => onPlayVideo(url, title),
           ),
         );
@@ -342,6 +347,8 @@ class ActionNavigationHandler {
               title: item.title,
               rule: rule,
               detailUrl: nav.url,
+              items: currentItems,
+              anchorItem: item,
               onVideo: (url, title) => onPlayVideo(url, title),
             ),
           );
@@ -393,6 +400,7 @@ class ActionNavigationHandler {
         onForwardDetail,
     String? currentUrl,
     String? currentHtml,
+    List<RuleItem>? currentItems,
   }) async {
     final cleanTargetUrl = action.targetUrl;
     final inlineRule = action.inlineRule;

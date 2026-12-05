@@ -14,6 +14,7 @@ import 'models/lrc_parser.dart';
 import 'models/audio_metadata_cleaner.dart';
 import 'lyric_plugin_provider.dart';
 import 'lyrics/lyric_match_engine.dart';
+import 'audio_error_breaker.dart';
 import 'sleep_timer_service.dart';
 
 export 'models/music_track.dart';
@@ -47,6 +48,7 @@ class AudioService extends ChangeNotifier {
   Duration _duration = Duration.zero;
   AudioLoopMode _loopMode = AudioLoopMode.sequence;
   double _playbackRate = 1.0;
+  final AudioErrorBreaker _errorBreaker = AudioErrorBreaker();
 
   // 歌词流状态
   List<LyricLine> _parsedLyrics = [];
@@ -101,18 +103,12 @@ class AudioService extends ChangeNotifier {
         ),
       );
 
-      _subscriptions.add(_player!.stream.playing.listen((playing) {
-        _isPlaying = playing;
-        notifyListeners();
-      }));
-
-      _subscriptions.add(_player!.stream.buffering.listen((buffering) {
-        _isBuffering = buffering;
-        notifyListeners();
-      }));
+      _subscriptions.add(_player!.stream.playing.listen((v) { _isPlaying = v; notifyListeners(); }));
+      _subscriptions.add(_player!.stream.buffering.listen((v) { _isBuffering = v; notifyListeners(); }));
 
       _subscriptions.add(_player!.stream.position.listen((pos) {
         _position = pos;
+        _errorBreaker.resetIfProgressed(pos);
         _updateCurrentLyric();
         _debounceSaveBreakpoint();
         notifyListeners();
@@ -123,9 +119,8 @@ class AudioService extends ChangeNotifier {
         notifyListeners();
       }));
 
-      _subscriptions.add(_player!.stream.completed.listen((completed) {
-        if (completed) _handleTrackCompleted();
-      }));
+      _subscriptions.add(_player!.stream.completed.listen((c) { if (c) _handleTrackCompleted(); }));
+      _subscriptions.add(_player!.stream.error.listen((err) => _handlePlaybackError(err)));
 
       final sleep = SleepTimerService.instance;
       sleep.registerAudioPauseHandler(() => unawaited(pause()));
@@ -140,18 +135,11 @@ class AudioService extends ChangeNotifier {
   }
 
   /// 播放指定曲目 (支持单曲与批量替换列表)
-  Future<void> playTrack(AudioTrack track, {List<AudioTrack>? playlist, Duration? initialPosition}) async {
+  Future<void> playTrack(AudioTrack track, {List<AudioTrack>? playlist, Duration? initialPosition, bool resetErrorBreaker = true}) async {
     init();
-
-    // 智能深度清洗曲目名称与歌手，剔除海阔原始 HTML 标签、多重引号与引导语
-    final cleanTitle = AudioMetadataCleaner.cleanTitle(
-      track.title,
-      fallbackTitle: track.artist != '未知歌手' ? track.artist : track.ruleTitle,
-    );
-    final cleanArtist = AudioMetadataCleaner.cleanArtist(
-      track.artist,
-      fallbackArtist: track.ruleTitle ?? '未知歌手',
-    );
+    if (resetErrorBreaker) _errorBreaker.reset();
+    final cleanTitle = AudioMetadataCleaner.cleanTitle(track.title, fallbackTitle: track.artist != '未知歌手' ? track.artist : track.ruleTitle);
+    final cleanArtist = AudioMetadataCleaner.cleanArtist(track.artist, fallbackArtist: track.ruleTitle ?? '未知歌手');
     final cleanTrack = track.copyWith(title: cleanTitle, artist: cleanArtist);
 
     if (playlist != null && playlist.isNotEmpty) {
@@ -380,7 +368,7 @@ class AudioService extends ChangeNotifier {
   }
 
   /// 手动切换下一首
-  Future<void> next() async {
+  Future<void> next({bool resetErrorBreaker = true}) async {
     if (_playlist.isEmpty) return;
     if (_playlist.length == 1) {
       await seek(Duration.zero);
@@ -394,7 +382,7 @@ class AudioService extends ChangeNotifier {
     } else {
       nextIdx = (_currentIndex + 1) % _playlist.length;
     }
-    await playTrack(_playlist[nextIdx]);
+    await playTrack(_playlist[nextIdx], resetErrorBreaker: resetErrorBreaker);
   }
 
   /// 手动切换上一首
@@ -514,6 +502,16 @@ class AudioService extends ChangeNotifier {
     next();
   }
 
+  void _handlePlaybackError(String err) {
+    if (_currentTrack == null || _openedRequest != _playRequest) return;
+    debugPrint('[AudioService] 播放异常: $err');
+    if (_playlist.length > 1 && _errorBreaker.recordFailureAndShouldAutoAdvance()) {
+      unawaited(next(resetErrorBreaker: false));
+    } else {
+      unawaited(pause());
+    }
+  }
+
   void _updateLyrics(String? lrc) {
     _parsedLyrics = LrcParser.parse(lrc);
     _currentLyricIndex = -1;
@@ -597,9 +595,7 @@ class AudioService extends ChangeNotifier {
     }
     _breakpointDebounceTimer?.cancel();
     isStageOpenNotifier.dispose();
-    for (final s in _subscriptions) {
-      s.cancel();
-    }
+    for (final s in _subscriptions) { s.cancel(); }
     _player?.dispose();
     super.dispose();
   }

@@ -445,6 +445,7 @@ class _SubpagePageState extends State<SubpagePage> {
       onPlayVideo: (videoUrl, title) {
         final safeVideoUrl = videoUrl.trim();
         final safeTitle = title.trim().isNotEmpty ? title.trim() : item.title;
+        if (HikerMediaRouter.tryDispatchAudio(context, url: safeVideoUrl, title: safeTitle, rule: activeRule, detailUrl: _activeUrl, items: _items, anchorItem: item)) return;
         final fusedUrl = EpisodeCluster.resolveFusedVideoUrl(
           _items,
           item,

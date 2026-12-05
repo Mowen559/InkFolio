@@ -55,6 +55,7 @@ class ActionScriptResultDispatcher {
     Function(HikerUiAction action)? onUiAction,
     Future<void> Function(RuleItem item, String path, String targetUrl, {String? inlineRule})? onForwardSubpage,
     Future<void> Function(RuleItem item, String targetUrl, {String? inlineRule})? onForwardDetail,
+    List<RuleItem>? currentItems,
   }) async {
     if (jsResult.isNotEmpty) {
       if (jsResult.length == 1) {
@@ -90,6 +91,7 @@ class ActionScriptResultDispatcher {
               onForwardDetail: onForwardDetail,
               currentUrl: currentUrl,
               currentHtml: currentHtml,
+              currentItems: currentItems,
             );
           }
           if (context.mounted) {
@@ -178,6 +180,7 @@ class ActionScriptResultDispatcher {
                     },
               currentUrl: currentUrl,
               currentHtml: currentHtml,
+              currentItems: currentItems,
             );
           }
           return;

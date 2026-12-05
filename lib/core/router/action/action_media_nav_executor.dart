@@ -23,6 +23,7 @@ class ActionMediaNavExecutor {
     required HikerRule rule,
     required Function(String videoUrl, String title) onPlayVideo,
     String? currentUrl,
+    List<RuleItem>? currentItems,
   }) async {
     switch (nav.kind) {
       case HikerNavKind.toast:
@@ -126,6 +127,8 @@ class ActionMediaNavExecutor {
           rule: rule,
           detailUrl: currentUrl,
           sourceUrl: item.extra['__sourceActionUrl']?.toString() ?? item.url,
+          items: currentItems,
+          anchorItem: item,
           onVideo: (url, title) => onPlayVideo(url, title),
         );
         return true;

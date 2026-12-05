@@ -5,6 +5,7 @@ import 'package:flutter_js/flutter_js.dart';
 import '../../domain/models/rule.dart';
 import '../../domain/models/rule_item.dart';
 import 'bridge/js_code_sanitizer.dart';
+import 'bridge/shield_webview_fallback.dart';
 import 'hiker_ui_actions.dart';
 import 'js_engine/js_engine_channel_registrar.dart';
 import 'js_engine/js_engine_code_executor.dart';
@@ -169,6 +170,12 @@ class HikerJsEngine {
       isWarmReuse: useWarmFastPath,
       removedVarKeys: removedVarKeys,
       prefetchUrl: prefetchUrl,
+      webViewFallback: webViewFetch != null
+          ? (url, options) async => webViewFetch!(url, options)
+          : ShieldWebViewFallback.defaultAsyncFallback(
+              isCancelled: isCancelled,
+              fallbackUa: rule.ua,
+            ),
       registerChannels: (vars) {
         _preloadedVars
           ..clear()

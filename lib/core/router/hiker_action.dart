@@ -270,6 +270,7 @@ class HikerActionDispatcher {
       onBack: onBack,
       currentUrl: currentUrl,
       currentHtml: currentHtml,
+      currentItems: currentItems,
     );
   }
 

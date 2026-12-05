@@ -7,6 +7,7 @@ import '../../network/http_client.dart';
 import '../hiker_network_bridge.dart';
 import 'engine_rule_lookup_bridge.dart';
 import 'js_code_sanitizer.dart';
+import 'shield_webview_fallback.dart';
 
 /// 沙箱网络通信与代理通道桥接器
 ///
@@ -207,6 +208,21 @@ class EngineNetworkBridge {
             isCancelled: isCancelled,
           );
         }
+
+        // 若直连命中伪装 404 / Cloudflare 盾拦截，静默切入无头 WebView 自动兜底取回真实源码
+        resp = ShieldWebViewFallback.tryResolveSync(
+          url: rawUrl,
+          method: map['method']?.toString(),
+          requestHeaders: reqHeaders,
+          rawResponse: resp,
+          onlyHeaders: onlyHeaders,
+          toHex: toHex,
+          withHeaders: withHeaders,
+          withStatusCode: withStatusCode,
+          fallbackUa: fallbackUa,
+          isCancelled: isCancelled,
+          webViewFetch: webViewFetch,
+        );
 
         if (isCaptchaOrWafResponse(resp)) {
           final uri = Uri.tryParse(rawUrl);

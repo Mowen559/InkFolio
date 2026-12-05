@@ -51,6 +51,7 @@ class ActionPageNavExecutor {
     void Function(String ruleTitle, String? category)? onSwitchRule,
     String? currentUrl,
     String? currentHtml,
+    List<RuleItem>? currentItems,
   }) async {
     final handled = await ActionMediaNavExecutor.tryExecute(
       context: context,
@@ -59,6 +60,7 @@ class ActionPageNavExecutor {
       rule: rule,
       onPlayVideo: onPlayVideo,
       currentUrl: currentUrl,
+      currentItems: currentItems,
     );
     if (handled || !context.mounted) return;
 
@@ -70,12 +72,8 @@ class ActionPageNavExecutor {
           url: nav.url,
           title: item.title.isNotEmpty ? item.title : '网页浏览',
           onMediaDetected: (stream) => HikerMediaRouter.openDetected(
-            context,
-            stream,
-            title: item.title,
-            rule: rule,
-            detailUrl: nav.url,
-            onVideo: (url, title) => onPlayVideo(url, title),
+            context, stream, title: item.title, rule: rule, detailUrl: nav.url,
+            items: currentItems, anchorItem: item, onVideo: (url, title) => onPlayVideo(url, title),
           ),
         );
         break;
@@ -308,6 +306,7 @@ class ActionPageNavExecutor {
           rule: rule,
           onPlayVideo: onPlayVideo,
           onForwardDetail: onForwardDetail,
+          currentItems: currentItems,
         );
         break;
     }
@@ -409,6 +408,7 @@ class ActionPageNavExecutor {
     Future<void> Function(RuleItem item, String targetUrl,
             {String? inlineRule})?
         onForwardDetail,
+    List<RuleItem>? currentItems,
   }) async {
     if (item.colType == ArticleColType.input ||
         item.colType == ArticleColType.blankBlock ||
@@ -446,12 +446,8 @@ class ActionPageNavExecutor {
         url: nav.url,
         title: item.title.isNotEmpty ? item.title : '网页应用',
         onMediaDetected: (stream) => HikerMediaRouter.openDetected(
-          context,
-          stream,
-          title: item.title,
-          rule: rule,
-          detailUrl: nav.url,
-          onVideo: (url, title) => onPlayVideo(url, title),
+          context, stream, title: item.title, rule: rule, detailUrl: nav.url,
+          items: currentItems, anchorItem: item, onVideo: (url, title) => onPlayVideo(url, title),
         ),
       );
       return;

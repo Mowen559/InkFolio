@@ -457,6 +457,7 @@ class ActionScriptHandler {
             onPlayVideo: onPlayVideo, onBack: onBack, onUpdateItems: onUpdateItems,
             onReplaceSingleItem: onReplaceSingleItem, onUiAction: onUiAction,
             onForwardSubpage: onForwardSubpage, onForwardDetail: onForwardDetail,
+            currentItems: currentItems,
           );
           return;
         }
@@ -473,6 +474,7 @@ class ActionScriptHandler {
         onPlayVideo: onPlayVideo, onBack: onBack, onUpdateItems: onUpdateItems,
         onReplaceSingleItem: onReplaceSingleItem, onUiAction: onUiAction,
         onForwardSubpage: onForwardSubpage, onForwardDetail: onForwardDetail,
+        currentItems: currentItems,
       );
     } catch (e, st) {
       loading.close();

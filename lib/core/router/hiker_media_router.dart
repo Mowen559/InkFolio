@@ -3,12 +3,13 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../../domain/models/rule.dart';
+import '../../domain/models/rule_item.dart';
 import '../../presentation/pages/audio_stage_page.dart';
+import '../engine/audio_queue_cluster.dart';
 import '../kernel/contribution_models.dart';
 import '../kernel/contribution_registry.dart';
 import '../kernel/hiker_adapter.dart';
 import '../player/audio_service.dart';
-import '../player/models/audio_metadata_cleaner.dart';
 import '../player/player_launch_guard.dart';
 import 'hiker_action_parser.dart';
 
@@ -32,6 +33,8 @@ class HikerMediaRouter {
     String? detailUrl,
     String? sourceUrl,
     Map<String, dynamic>? pageParams,
+    List<RuleItem>? items,
+    RuleItem? anchorItem,
     void Function(String url, String title)? onVideo,
   }) {
     if (!context.mounted) return;
@@ -67,21 +70,33 @@ class HikerMediaRouter {
     }
 
     if (isAudioPref) {
-      openAudio(
-        context,
-        AudioTrack(
-          id: (sourceUrl != null && sourceUrl.trim().isNotEmpty) ? sourceUrl : media.url,
-          title: AudioMetadataCleaner.cleanTitle(title, fallbackTitle: effectiveRuleTitle),
-          artist: AudioMetadataCleaner.cleanArtist(effectiveRuleTitle, fallbackArtist: '音频'),
-          url: media.url,
-          coverUrl: coverUrl,
-          ruleTitle: effectiveRuleTitle,
-          detailUrl: detailUrl,
-          sourceUrl: sourceUrl,
-          rule: rule,
-          pageParams: pageParams,
-        ),
+      final cleaned = AudioQueueCluster.splitTitleAndArtist(
+        title,
+        desc: anchorItem?.desc,
+        fallbackRuleTitle: effectiveRuleTitle,
       );
+      final baseTrack = AudioTrack(
+        id: (sourceUrl != null && sourceUrl.trim().isNotEmpty) ? sourceUrl : media.url,
+        title: cleaned.title,
+        artist: cleaned.artist,
+        url: media.url,
+        coverUrl: coverUrl ?? anchorItem?.img,
+        lyric: anchorItem?.extra['lyric']?.toString() ?? anchorItem?.extra['lrc']?.toString(),
+        ruleTitle: effectiveRuleTitle,
+        detailUrl: detailUrl,
+        sourceUrl: sourceUrl ?? anchorItem?.url,
+        rule: rule,
+        pageParams: pageParams,
+      );
+      final built = AudioQueueCluster.buildPlaylist(
+        frameItems: items,
+        anchorItem: anchorItem,
+        activeTrack: baseTrack,
+        rule: rule,
+        detailUrl: detailUrl,
+        pageParams: pageParams,
+      );
+      openAudio(context, built.current, playlist: built.playlist);
     } else if (onVideo != null) {
       onVideo(media.url, title);
     } else {
@@ -98,19 +113,44 @@ class HikerMediaRouter {
     }
   }
 
+  /// 若播放目标或所属规则偏向音频，直接切入带同页队列的音乐舞台并返回 true
+  static bool tryDispatchAudio(
+    BuildContext context, {
+    required String url,
+    required String title,
+    required HikerRule rule,
+    required String detailUrl,
+    List<RuleItem>? items,
+    RuleItem? anchorItem,
+  }) {
+    final clean = url.trim();
+    if (clean.toLowerCase().contains('#isvideo=true#')) return false;
+    final detected = classifyDetected(clean, rule: rule);
+    if (detected.kind != HikerNavKind.audio && !prefersAudio(rule)) return false;
+    openDetected(context, clean, title: title, rule: rule, detailUrl: detailUrl, items: items, anchorItem: anchorItem);
+    return true;
+  }
+
   static void openDetected(
     BuildContext context,
     String url, {
     required String title,
     HikerRule? rule,
     String? detailUrl,
+    List<RuleItem>? items,
+    RuleItem? anchorItem,
     void Function(String url, String title)? onVideo,
   }) {
     final media = classifyDetected(url, rule: rule);
     open(context, media,
         title: title,
+        coverUrl: anchorItem?.img,
         ruleTitle: rule?.title,
+        rule: rule,
         detailUrl: detailUrl,
+        sourceUrl: anchorItem?.url,
+        items: items,
+        anchorItem: anchorItem,
         onVideo: onVideo);
   }
 

@@ -57,13 +57,15 @@ class HomeMediaHandler {
   }
 
   /// 直播流与多媒体直接嗅探播放
-  void handlePlayMedia(String streamUrl, String title) {
+  void handlePlayMedia(String streamUrl, String title, {RuleItem? anchorItem}) {
     HikerMediaRouter.openDetected(
       context,
       streamUrl,
       title: title,
       rule: currentRule,
       detailUrl: pageStack.lastOrNull?.targetUrl,
+      items: pageStack.lastOrNull?.items,
+      anchorItem: anchorItem,
     );
   }
 
@@ -196,8 +198,15 @@ class HomeMediaHandler {
   }
 
   void _navigateToPlayer(RuleItem item, String url, String title, HikerRule rule) {
-    if (HikerMediaRouter.prefersAudio(rule)) {
-      handlePlayMedia(url, title);
+    if (HikerMediaRouter.tryDispatchAudio(
+      context,
+      url: url,
+      title: title,
+      rule: rule,
+      detailUrl: pageStack.lastOrNull?.targetUrl ?? '',
+      items: pageStack.lastOrNull?.items,
+      anchorItem: item,
+    )) {
       return;
     }
 

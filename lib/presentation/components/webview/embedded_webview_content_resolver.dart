@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
+import '../../../core/engine/audio_queue_cluster.dart';
 import '../../../core/engine/bridge/engine_filesystem_bridge.dart';
 import '../../../core/engine/hiker_debug_console.dart';
 import '../../../core/engine/hiker_isolate_runner.dart';
@@ -224,16 +225,29 @@ class EmbeddedWebviewContentResolver {
         final List<AudioTrack> playlist = [];
         for (final item in decoded) {
           if (item is Map) {
-            final title = item['title']?.toString() ?? '未知音频';
-            final url = item['url']?.toString() ?? '';
+            final rawTitle = item['title']?.toString() ?? '未知音频';
+            final rawUrl = item['url']?.toString() ?? '';
+            final cleanUrl = HikerActionParser.extractUrlAndHeaders(rawUrl).url.trim();
             final isUse = item['use'] == true;
-            if (url.isNotEmpty) {
+            if (cleanUrl.isNotEmpty) {
+              final rawArtist = item['artist']?.toString() ?? item['author']?.toString();
+              final splitMeta = AudioQueueCluster.splitTitleAndArtist(
+                rawTitle,
+                desc: rawArtist,
+                fallbackRuleTitle: ruleTitle,
+                defaultArtist: AudioMetadataCleaner.cleanArtist(ruleTitle, fallbackArtist: '音频'),
+              );
+              final cover = (item['pic'] ?? item['pic_url'] ?? item['img'] ?? item['cover'])?.toString();
+              final lyric = (item['lyric'] ?? item['lrc'])?.toString();
               final track = AudioTrack(
-                id: url,
-                title: AudioMetadataCleaner.cleanTitle(title, fallbackTitle: ruleTitle),
-                artist: AudioMetadataCleaner.cleanArtist(ruleTitle, fallbackArtist: '心理FM'),
-                url: url,
+                id: rawUrl,
+                title: splitMeta.title,
+                artist: splitMeta.artist,
+                url: rawUrl,
+                coverUrl: (cover != null && cover.trim().isNotEmpty) ? cover.trim() : null,
+                lyric: (lyric != null && lyric.trim().isNotEmpty) ? lyric : null,
                 ruleTitle: ruleTitle,
+                sourceUrl: rawUrl,
               );
               playlist.add(track);
               if (isUse) currentTrack = track;
