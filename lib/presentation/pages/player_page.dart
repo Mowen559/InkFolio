@@ -19,6 +19,7 @@ import '../../core/download/download_service.dart';
 import '../../core/dsl/dsl_episode_play_resolver.dart';
 import '../../core/history/history_display_formatter.dart';
 import '../../core/history/history_episode_snapshot.dart';
+import '../../core/player/active_media_coordinator.dart';
 import '../../core/player/danmaku/danmaku_session_coordinator.dart';
 import '../../core/player/danmaku_plugin_provider.dart';
 import '../../core/player/danmaku_service.dart';
@@ -261,6 +262,7 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
   bool _wasBackgroundedBeforeFirstFrame = false, _desiredPlayingBeforeBackground = false, _retriedAfterBackgroundStall = false;
   bool _lastMobileLandscapeImmersive = false;
   bool _isPhoneOnExit = true;
+  int? _mediaSlotToken;
   List<Map<String, String>>? _episodesOverride;
   String? _titleOverride, _sourceUrlOverride, _videoUrlOverride;
 
@@ -337,9 +339,7 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
         if (mounted) setState(() => _systemPipSupported = supported);
       });
       if (!kIsWeb && Platform.isAndroid) {
-        _windowChannel.invokeMethod<double>('getBrightness').then((val) {
-          if (val != null && val >= 0.01 && mounted) setState(() => _brightness = val.clamp(0.01, 1.0));
-        }).catchError((_) {});
+        _windowChannel.invokeMethod<double>('getBrightness').then((val) { if (val != null && val >= 0.01 && mounted) setState(() => _brightness = val.clamp(0.01, 1.0)); }).catchError((_) {});
       }
     }
 
@@ -367,14 +367,15 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
       _avTrackController.attach(_player, () => _mutateState(() {}));
       _initPlayer(_effectiveVideoUrl);
     }
+    _mediaSlotToken = ActiveMediaCoordinator.instance.claimVideoSlot(
+      onPause: () async { if (mounted && _isPlaying) await _player.pause(); }, isHandoff: restored != null,
+    );
     _attachInlineBridge();
     _registerPlayerAgentHandle();
     SleepTimerService.instance.registerVideoPauseHandler(_handleSleepTimerExpired);
     unawaited(_loadSeriesSkipRule());
     if (widget.initialFullscreen && !widget.embeddedMode) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) unawaited(_setFullscreen(true, showOsd: false));
-      });
+      WidgetsBinding.instance.addPostFrameCallback((_) { if (mounted) unawaited(_setFullscreen(true, showOsd: false)); });
     }
   }
 
@@ -435,7 +436,11 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
         ),
       );
     }
-    if (!_handedOffToPip) { _player.dispose(); MagnetStreamingManager.instance.stopTask(); }
+    if (!_handedOffToPip) {
+      ActiveMediaCoordinator.instance.releaseVideoSlot(_mediaSlotToken);
+      _player.dispose();
+      MagnetStreamingManager.instance.stopTask();
+    }
     super.dispose();
   }
 
@@ -467,14 +472,10 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
     }
 
     final canDirectExit = SystemPipReadiness.shouldAllowDirectExit(
-      hasRenderedFirstFrame: _hasRenderedFirstFrame,
-      hasPlaybackError: _playbackError != null,
-      showEpisodeDrawer: _showEpisodeDrawer,
+      hasRenderedFirstFrame: _hasRenderedFirstFrame, hasPlaybackError: _playbackError != null, showEpisodeDrawer: _showEpisodeDrawer,
     );
     return PopScope(
-      canPop: !widget.returnSessionOnPop &&
-          !_showEpisodeDrawer &&
-          (canDirectExit || (!_showControls && !_isFullscreen)),
+      canPop: !widget.returnSessionOnPop && !_showEpisodeDrawer && (canDirectExit || (!_showControls && !_isFullscreen)),
       onPopInvokedWithResult: (didPop, result) {
         if (didPop) return;
         if (widget.returnSessionOnPop) {
@@ -488,10 +489,7 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
         if (_handleBackAction() && mounted) Navigator.maybePop(context);
       },
       child: Scaffold(
-        backgroundColor: Colors.black,
-        extendBody: true,
-        extendBodyBehindAppBar: true,
-        resizeToAvoidBottomInset: false,
+        backgroundColor: Colors.black, extendBody: true, extendBodyBehindAppBar: true, resizeToAvoidBottomInset: false,
         body: _buildVideoStage(screenWidth, screenHeight, isSmallScreen, isTv),
       ),
     );

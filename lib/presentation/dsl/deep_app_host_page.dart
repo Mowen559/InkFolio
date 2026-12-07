@@ -4,8 +4,9 @@ import 'package:flutter/services.dart';
 import '../../core/dsl/dsl_action_executor.dart';
 import '../../core/dsl/dsl_expression_and_extractors.dart';
 import '../../core/dsl/dsl_history_favorite_bridge.dart';
-import '../../core/dsl/dsl_host_bridge.dart';
 import '../../core/dsl/dsl_isolate_executor.dart';
+import '../../core/dsl/dsl_page_lifecycle_helper.dart';
+import '../../core/dsl/dsl_v2_action_helper.dart';
 import '../../domain/dsl/deep_page_models.dart';
 import '../components/tv_focusable_card.dart';
 import '../toolkits/dsl_source_card_actions.dart';
@@ -17,6 +18,7 @@ class DeepAppHostPage extends StatefulWidget {
   final String? initialPage;
   final Map<String, dynamic> routeParams;
   final DslIsolateExecutor? customExecutor;
+  final ValueNotifier<Map<String, dynamic>>? sharedAppState;
 
   const DeepAppHostPage({
     super.key,
@@ -24,6 +26,7 @@ class DeepAppHostPage extends StatefulWidget {
     this.initialPage,
     this.routeParams = const {},
     this.customExecutor,
+    this.sharedAppState,
   });
 
   @override
@@ -33,6 +36,8 @@ class DeepAppHostPage extends StatefulWidget {
 class _DeepAppHostPageState extends State<DeepAppHostPage> {
   late final DslIsolateExecutor _pipelineExecutor;
   late final DslActionExecutor _actionExecutor;
+  late final ValueNotifier<Map<String, dynamic>> _appStateNotifier;
+  late final bool _ownsAppState;
   late String _pageKey;
   Map<String, dynamic> _state = {};
   Map<String, dynamic> _form = {};
@@ -40,7 +45,8 @@ class _DeepAppHostPageState extends State<DeepAppHostPage> {
   bool _loadingMore = false;
   bool _hasMore = true;
   bool _isFavorited = false;
-  ({String pipeline, String assignTo})? _activeFeed;
+  String? _loadError;
+  DslPaginationSpec? _activeFeed;
   CancelToken? _cancelToken;
   int _executionEpoch = 0;
 
@@ -49,11 +55,18 @@ class _DeepAppHostPageState extends State<DeepAppHostPage> {
     super.initState();
     _pipelineExecutor = widget.customExecutor ?? DslIsolateExecutor(appResolver: DslAppRepository.resolveAppById);
     _actionExecutor = DslActionExecutor(pipelineExecutor: _pipelineExecutor);
+    _ownsAppState = widget.sharedAppState == null;
+    _appStateNotifier = widget.sharedAppState ?? ValueNotifier<Map<String, dynamic>>(Map<String, dynamic>.from(widget.pkg.appState));
+    _appStateNotifier.addListener(_onAppStateChanged);
     final pages = widget.pkg.mobilePages;
     _pageKey = (widget.initialPage != null && pages.containsKey(widget.initialPage))
         ? widget.initialPage!
         : (pages.containsKey(widget.pkg.entryPage) ? widget.pkg.entryPage : pages.keys.first);
     _bootPage();
+  }
+
+  void _onAppStateChanged() {
+    if (mounted) setState(() {});
   }
 
   Future<bool> _navigateApp(String appId, String targetPage, Map<String, dynamic> params) async {
@@ -87,149 +100,163 @@ class _DeepAppHostPageState extends State<DeepAppHostPage> {
     _form = {};
     _loadingMore = false;
     _hasMore = true;
-    _activeFeed = DslActionExecutor.inferFeedFromActions(pageDef.onLoad, state: _state);
+    _loadError = null;
+    _activeFeed = DslV2ActionHelper.resolvePagePagination(widget.pkg, pageDef, _state);
     if (pageDef.root.children.any((n) => n.type == 'DetailHeader')) {
       _syncNativeFavoriteState();
     }
 
     if (pageDef.onLoad.isNotEmpty) {
       _loading = true;
-      DslHostBridge.loadAppPrefs(widget.pkg.id).then((prefs) async {
+      DslPageLifecycleHelper.seedInitialStateWithPrefs(widget.pkg, _state).then((seeded) async {
         if (!mounted || epoch != _executionEpoch) return;
-        final savedUrl = '${prefs['custom_vod_url'] ?? ''}'.trim();
-        final savedSourceId = '${prefs['activeSourceId'] ?? ''}'.trim();
-        final savedCat = '${prefs['category'] ?? prefs['activeCategory'] ?? ''}'.trim();
-        final curSourceId = '${_state['activeSourceId'] ?? ''}'.trim();
-        final curCat = '${_state['category'] ?? ''}'.trim();
-        _state = {
-          ..._state,
-          'prefs': prefs,
-          if (savedUrl.isNotEmpty && '${_state['apiBaseUrl'] ?? ''}'.isEmpty) 'apiBaseUrl': savedUrl,
-          if (savedSourceId.isNotEmpty && (curSourceId.isEmpty || curSourceId == 'auto')) 'activeSourceId': savedSourceId,
-          if (savedCat.isNotEmpty && curCat.isEmpty) 'category': savedCat,
-        };
-        await _actionExecutor.executeActions(
-          actions: pageDef.onLoad,
-          pkg: widget.pkg,
-          state: _state,
-          route: widget.routeParams,
-          form: _form,
-          cancelToken: _cancelToken,
-          onSourcesChanged: _bootPage,
-          onStateUpdated: (next) {
-            if (mounted && epoch == _executionEpoch) {
-              setState(() {
-                _state = next;
-                final fs = next['favoriteState'];
-                if (fs is Map && fs['favorited'] is bool) _isFavorited = fs['favorited'] == true;
-              });
-            }
-          },
-          onNavigate: _navigate,
-          onNavigateApp: _navigateApp,
-        );
-      }).catchError((_) {}).whenComplete(() {
-      if (mounted && epoch == _executionEpoch) setState(() => _loading = false);
+        _state = seeded;
+        await _runActions(pageDef.onLoad, epoch: epoch);
+      }).catchError((e) {
+        if (mounted && epoch == _executionEpoch) setState(() => _loadError = '$e');
+      }).whenComplete(() {
+        if (mounted && epoch == _executionEpoch) setState(() => _loading = false);
       });
     }
   }
 
+  Future<void> _runActions(
+    List<Map<String, dynamic>> acts, {
+    int? epoch,
+    Map<String, dynamic>? item,
+    int? index,
+    Map<String, dynamic>? event,
+  }) =>
+      _actionExecutor.executeActions(
+        actions: acts,
+        pkg: widget.pkg,
+        state: _state,
+        appState: _appStateNotifier.value,
+        route: widget.routeParams,
+        form: _form,
+        item: item,
+        index: index,
+        event: event,
+        cancelToken: _cancelToken,
+        onSourcesChanged: _bootPage,
+        uiContext: context,
+        onStateUpdated: (next) {
+          if (mounted && (epoch == null || epoch == _executionEpoch)) {
+            setState(() {
+              _state = next;
+              final fs = next['favoriteState'];
+              if (fs is Map && fs['favorited'] is bool) _isFavorited = fs['favorited'] == true;
+            });
+          }
+        },
+        onAppStateUpdated: (nextApp) => _appStateNotifier.value = nextApp,
+        onNavigate: (p, m) => _navigateEx(p, m, 'push', null),
+        onNavigateEx: _navigateEx,
+        onNavigateBack: _handleNavigateBack,
+        onNavigateApp: _navigateApp,
+      );
+
   Future<void> _handlePullToRefresh() async {
-    final pageDef = widget.pkg.mobilePages[_pageKey];
-    if (pageDef == null || _activeFeed == null) return;
-    _pipelineExecutor.evictPipelineCache(widget.pkg.id, _activeFeed!.pipeline);
-    final resetState = {..._state, if (_state.containsKey('page')) 'page': 1};
+    if (_activeFeed == null) return;
     final epoch = ++_executionEpoch;
     setState(() {
-      _state = resetState;
       _hasMore = true;
       _loadingMore = false;
+      _loadError = null;
     });
     try {
-      final out = await _pipelineExecutor.execute(
-        widget.pkg,
-        _activeFeed!.pipeline,
-        {'state': resetState, 'route': widget.routeParams, 'form': _form},
-        bypassCache: true,
+      final nextState = await DslPageLifecycleHelper.runPullToRefresh(
+        pkg: widget.pkg,
+        spec: _activeFeed!,
+        executor: _pipelineExecutor,
+        state: _state,
+        appState: _appStateNotifier.value,
+        route: widget.routeParams,
+        form: _form,
         cancelToken: _cancelToken,
       );
-      if (!mounted || epoch != _executionEpoch) return;
-      setState(() {
-        _state = DslActionExecutor.writeStatePath(resetState, _activeFeed!.assignTo, out.data);
-      });
-    } catch (_) {}
+      if (mounted && epoch == _executionEpoch && nextState != null) setState(() => _state = nextState);
+    } catch (e) {
+      if (mounted && epoch == _executionEpoch) setState(() => _loadError = '$e');
+    }
   }
 
   Future<void> _handleLoadMore() async {
-    if (_loading || _loadingMore || !_hasMore || _activeFeed == null || !_state.containsKey('page')) return;
-    final curPage = int.tryParse('${_state['page'] ?? 1}') ?? 1;
-    final nextPage = curPage + 1;
-    final cleanKey = _activeFeed!.assignTo.replaceFirst(RegExp(r'^state\.'), '');
+    if (_loading || _loadingMore || !_hasMore || _activeFeed == null) return;
+    if (_activeFeed!.mode == 'page' && !_state.containsKey(_activeFeed!.paramKey)) return;
     final epoch = _executionEpoch;
-
     setState(() => _loadingMore = true);
     try {
-      final nextState = {..._state, 'page': nextPage};
-      final out = await _pipelineExecutor.execute(
-        widget.pkg,
-        _activeFeed!.pipeline,
-        {'state': nextState, 'route': widget.routeParams, 'form': _form},
-        bypassCache: true,
+      final out = await DslPageLifecycleHelper.runLoadMore(
+        pkg: widget.pkg,
+        spec: _activeFeed!,
+        executor: _pipelineExecutor,
+        state: _state,
+        appState: _appStateNotifier.value,
+        route: widget.routeParams,
+        form: _form,
         cancelToken: _cancelToken,
       );
-      if (!mounted || epoch != _executionEpoch) return;
-      final incoming = out.data is List ? (out.data as List) : const [];
-      if (incoming.isEmpty) {
-        setState(() => _hasMore = false);
-        return;
+      if (mounted && epoch == _executionEpoch) {
+        setState(() {
+          _state = out.nextState;
+          _hasMore = out.hasMore;
+        });
       }
-      final prevList = _state[cleanKey] is List ? (_state[cleanKey] as List) : const [];
-      final merged = DslActionExecutor.mergeUniqueRecords(prevList, incoming);
-      setState(() {
-        _state = {..._state, 'page': nextPage, cleanKey: merged};
-        if (merged.length == prevList.length) _hasMore = false;
-      });
     } catch (_) {
-      // 单次网络抖动静默容错，下次触底可继续重试
     } finally {
       if (mounted && epoch == _executionEpoch) setState(() => _loadingMore = false);
     }
   }
 
-  void _navigate(String targetPage, Map<String, dynamic> params) {
+  void _handleNavigateBack(int delta, Map<String, dynamic>? result) {
+    if (!mounted) return;
+    final nav = Navigator.of(context);
+    for (var i = 0; i < delta && nav.canPop(); i++) {
+      nav.pop(i == 0 ? result : null);
+    }
+  }
+
+  Future<void> _navigateEx(
+    String targetPage,
+    Map<String, dynamic> params,
+    String mode,
+    List<Map<String, dynamic>>? onReturn,
+  ) async {
     if (!widget.pkg.mobilePages.containsKey(targetPage) || !mounted) return;
-    if (targetPage == widget.pkg.entryPage && Navigator.of(context).canPop()) {
+    if (!widget.pkg.isV2Contract && mode == 'push' && onReturn == null && params.isEmpty && targetPage == widget.pkg.entryPage && Navigator.of(context).canPop()) {
       Navigator.of(context).pop();
       return;
     }
-    Navigator.of(context)
-        .push(
-      MaterialPageRoute(
-        builder: (_) => DeepAppHostPage(
-          pkg: widget.pkg,
-          initialPage: targetPage,
-          routeParams: params,
-          customExecutor: _pipelineExecutor,
-        ),
+    final nav = Navigator.of(context);
+    final routeBuilder = MaterialPageRoute<dynamic>(
+      builder: (_) => DeepAppHostPage(
+        pkg: widget.pkg,
+        initialPage: targetPage,
+        routeParams: params,
+        customExecutor: _pipelineExecutor,
+        sharedAppState: _appStateNotifier,
       ),
-    )
-        .then((_) async {
-      if (!mounted) return;
-      final patch = <String, dynamic>{};
-      for (final e in const {'loadFavorites': 'favorites', 'loadHistory': 'history', 'loadTracking': 'tracking'}.entries) {
-        if (!_state.containsKey(e.value) || !widget.pkg.pipelines.containsKey(e.key)) continue;
-        try {
-          final out = await _pipelineExecutor.execute(
-            widget.pkg,
-            e.key,
-            {'state': _state, 'route': widget.routeParams, 'form': _form},
-            bypassCache: true,
-          );
-          patch[e.value] = out.data;
-        } catch (_) {}
-      }
-      if (mounted && patch.isNotEmpty) setState(() => _state = {..._state, ...patch});
-    });
+    );
+    final res = mode == 'replace' ? await nav.pushReplacement(routeBuilder) : await nav.push(routeBuilder);
+    if (!mounted) return;
+    final eventPayload = {'result': res is Map ? Map<String, dynamic>.from(res) : res};
+    if (onReturn != null && onReturn.isNotEmpty) await _runActions(onReturn, event: eventPayload);
+    final pageDef = widget.pkg.mobilePages[_pageKey];
+    if (pageDef != null && pageDef.onResume.isNotEmpty) {
+      await _runActions(pageDef.onResume, event: eventPayload);
+      return;
+    }
+    if (widget.pkg.isV2Contract || (onReturn != null && onReturn.isNotEmpty)) return;
+    final patch = <String, dynamic>{};
+    for (final e in const {'loadFavorites': 'favorites', 'loadHistory': 'history', 'loadTracking': 'tracking'}.entries) {
+      if (!_state.containsKey(e.value) || !widget.pkg.pipelines.containsKey(e.key)) continue;
+      try {
+        final out = await _pipelineExecutor.execute(widget.pkg, e.key, {'state': _state, 'appState': _appStateNotifier.value, 'route': widget.routeParams, 'form': _form}, bypassCache: true);
+        patch[e.value] = out.data;
+      } catch (_) {}
+    }
+    if (mounted && patch.isNotEmpty) setState(() => _state = {..._state, ...patch});
   }
 
   Future<void> _syncNativeFavoriteState() async {
@@ -276,6 +303,8 @@ class _DeepAppHostPageState extends State<DeepAppHostPage> {
   @override
   void dispose() {
     _cancelToken?.cancel();
+    _appStateNotifier.removeListener(_onAppStateChanged);
+    if (_ownsAppState) _appStateNotifier.dispose();
     super.dispose();
   }
 
@@ -286,7 +315,7 @@ class _DeepAppHostPageState extends State<DeepAppHostPage> {
       return const Scaffold(body: Center(child: Text('当前应用无可用页面')));
     }
     final hasDetailHeader = pageDef.root.children.any((n) => n.type == 'DetailHeader');
-    final canAutoInfinite = _activeFeed != null && _state.containsKey('page');
+    final canAutoInfinite = _activeFeed != null && (_activeFeed!.mode == 'cursor' || _state.containsKey(_activeFeed!.paramKey));
 
     return CallbackShortcuts(
       bindings: {
@@ -320,6 +349,7 @@ class _DeepAppHostPageState extends State<DeepAppHostPage> {
               pkg: widget.pkg,
               root: pageDef.root,
               state: _state,
+              appState: _appStateNotifier.value,
               route: widget.routeParams,
               form: _form,
               loading: _loading,
@@ -330,8 +360,27 @@ class _DeepAppHostPageState extends State<DeepAppHostPage> {
               onRefresh: canAutoInfinite ? _handlePullToRefresh : null,
               onReachBottom: canAutoInfinite ? _handleLoadMore : null,
               onFormChanged: (f, v) => setState(() => _form = {..._form, f: v}),
+              onQueryPipeline: (pipeline, {extraState}) async {
+                final out = await _pipelineExecutor.execute(
+                  widget.pkg,
+                  pipeline,
+                  {
+                    'state': {..._state, ...?extraState},
+                    'appState': _appStateNotifier.value,
+                    'route': widget.routeParams,
+                    'params': widget.routeParams,
+                    'form': _form,
+                  },
+                  cancelToken: _cancelToken,
+                );
+                return out.data;
+              },
               onTriggerActions: (acts, {item, index, event}) {
-                final inferred = DslActionExecutor.inferFeedFromActions(acts, state: _state);
+                final explicit = DslV2ActionHelper.resolvePagePagination(widget.pkg, pageDef, _state);
+                final inferred = explicit ?? (!widget.pkg.isV2Contract ? () {
+                  final f = DslActionExecutor.inferFeedFromActions(acts, state: _state);
+                  return f == null ? null : DslPaginationSpec(pipeline: f.pipeline, assignTo: f.assignTo);
+                }() : null);
                 if (inferred != null) {
                   _activeFeed = inferred;
                   _hasMore = true;
@@ -340,38 +389,38 @@ class _DeepAppHostPageState extends State<DeepAppHostPage> {
                 setState(() {
                   _loading = true;
                   _loadingMore = false;
+                  _loadError = null;
                 });
-                _actionExecutor
-                    .executeActions(
-                      actions: acts,
-                      pkg: widget.pkg,
-                      state: _state,
-                      route: widget.routeParams,
-                      form: _form,
-                      item: item,
-                      index: index,
-                      event: event,
-                      cancelToken: _cancelToken,
-                      onSourcesChanged: _bootPage,
-                      uiContext: context,
-                      onStateUpdated: (next) {
-                        if (mounted && epoch == _executionEpoch) {
-                          setState(() {
-                            _state = next;
-                            final fs = next['favoriteState'];
-                            if (fs is Map && fs['favorited'] is bool) _isFavorited = fs['favorited'] == true;
-                          });
-                        }
-                      },
-                      onNavigate: _navigate,
-                      onNavigateApp: _navigateApp,
-                    )
-                    .catchError((_) {})
+                _runActions(acts, epoch: epoch, item: item, index: index, event: event)
+                    .catchError((e) {
+                      if (mounted && epoch == _executionEpoch) setState(() => _loadError = '$e');
+                    })
                     .whenComplete(() {
                       if (mounted && epoch == _executionEpoch) setState(() => _loading = false);
                     });
               },
             ),
+            if (_loadError != null && !widget.pkg.isV2Contract)
+              Positioned(
+                right: 18,
+                bottom: 24,
+                child: Material(
+                  color: Theme.of(context).cardColor.withOpacity(0.95),
+                  borderRadius: BorderRadius.circular(12),
+                  elevation: 3,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text('加载异常', style: TextStyle(fontSize: 12, color: Theme.of(context).colorScheme.error)),
+                        const SizedBox(width: 8),
+                        TextButton(onPressed: _bootPage, child: const Text('重试')),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
             if (hasDetailHeader)
               Positioned(
                 top: MediaQuery.of(context).viewPadding.top + 14,

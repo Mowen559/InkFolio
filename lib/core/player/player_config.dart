@@ -7,6 +7,7 @@ import 'package:media_kit/media_kit.dart';
 import '../network/http_client.dart';
 import 'local_media_proxy_router.dart';
 import 'player_picture_config_service.dart';
+import 'player_tv_sync_helper.dart';
 
 // FFI bindings for Windows Environment Variables
 typedef _SetEnvNative = Int32 Function(Pointer<Utf16> lpName, Pointer<Utf16> lpValue);
@@ -90,20 +91,20 @@ void applyNativeDirectConnectionEnvironment() {
 Future<void> configurePlayerAvSync(
   Player player, {
   double rate = 1.0,
+  bool? isTv,
+  double? audioDelaySeconds,
 }) async {
-  final safeRate = (rate.isFinite && rate > 0) ? rate : 1.0;
-  final framedropMode = safeRate > 1.05 ? 'decoder+vo' : 'vo';
+  final tv = isTv ?? PlayerTvSyncHelper.isCurrentDeviceTv();
+  final props = PlayerTvSyncHelper.buildAvSyncProperties(
+    isTv: tv,
+    rate: rate,
+    audioDelaySeconds: audioDelaySeconds,
+  );
   try {
     final platform = player.platform as dynamic;
-    await Future.wait([
-      platform.setProperty('video-sync', 'audio'),
-      platform.setProperty('autosync', '30'),
-      platform.setProperty('framedrop', framedropMode),
-      platform.setProperty('hr-seek', 'yes'),
-      platform.setProperty('hr-seek-framedrop', 'yes'),
-      platform.setProperty('audio-pitch-correction', 'yes'),
-      platform.setProperty('mc', '0.2'),
-    ].cast<Future<dynamic>>());
+    await Future.wait(
+      props.entries.map((e) => platform.setProperty(e.key, e.value)).cast<Future<dynamic>>(),
+    );
   } catch (e) {
     debugPrint('[PlayerConfig] 设置 mpv 音画同步属性失败: $e');
   }
@@ -130,22 +131,21 @@ Future<void> applyPlaybackRateWithAvSync(
 /// 构建面向秒播起播、抗弱网断流与大预读蓄水池的 libmpv 流媒体调优参数表
 Map<String, String> buildDeepCloudStreamingProperties({
   required bool isMobile,
+  bool? isTv,
+  String? tvHwdecMode,
 }) {
   // 严禁设置 reconnect_at_eof=1：FFmpeg 读完 M3U8 正常 EOF 会被误判为断流，触发无限重连循环永不解码出帧
   const lavfReconnectOpts =
       'http_persistent=1,multiple_requests=1,reconnect=1,reconnect_streamed=1,reconnect_on_network_error=1,reconnect_delay_max=2';
+  final tv = isTv ?? PlayerTvSyncHelper.isCurrentDeviceTv();
+  final tvOverrides = PlayerTvSyncHelper.buildStreamingSyncOverrides(isTv: tv, tvHwdecMode: tvHwdecMode);
   return <String, String>{
-    'hwdec': 'auto-safe',
     'cache': 'yes',
     'cache-secs': isMobile ? '60' : '120',
     'demuxer-readahead-secs': isMobile ? '45' : '90',
     'demuxer-max-bytes': isMobile ? '64MiB' : '160MiB',
     'demuxer-max-back-bytes': isMobile ? '16MiB' : '48MiB',
     'cache-pause': 'yes',
-    'cache-pause-initial': 'no',
-    'cache-pause-wait': '2.5',
-    'demuxer-lavf-probesize': '262144',
-    'demuxer-lavf-analyzeduration': '0.4',
     'hls-bitrate': 'max',
     'vd-lavc-fast': 'yes',
     'vd-lavc-threads': '0',
@@ -156,6 +156,7 @@ Map<String, String> buildDeepCloudStreamingProperties({
     'video-align-x': '0',
     'video-align-y': '0',
     'keepaspect': 'yes',
+    ...tvOverrides,
   };
 }
 
@@ -240,16 +241,43 @@ Future<void> configurePlayerDirectAndUa(
   }
 }
 
-/// 硬解异常时自动切换至软解兜底 (`hwdec=no`)，新剧集切换时可恢复 `auto-safe`
+/// 运行时实时应用音频延迟偏移与解码模式
+Future<void> applyAudioDelayAndHwdec(
+  Player player, {
+  double? audioDelaySeconds,
+  String? hwdecMode,
+  bool? isTv,
+}) async {
+  try {
+    final platform = player.platform as dynamic;
+    if (audioDelaySeconds != null) {
+      await platform.setProperty('audio-delay', audioDelaySeconds.clamp(-2.0, 2.0).toStringAsFixed(2));
+    }
+    if (hwdecMode != null) {
+      final resolved = PlayerTvSyncHelper.resolveEffectiveHwdec(
+        isTv: isTv ?? PlayerTvSyncHelper.isCurrentDeviceTv(),
+        preferredMode: hwdecMode,
+      );
+      await platform.setProperty('hwdec', resolved);
+    }
+  } catch (e) {
+    debugPrint('[PlayerConfig] 实时应用音画同步参数失败: $e');
+  }
+}
+
+/// 硬解异常时自动切换至软解兜底 (`hwdec=no`)，新剧集切换时可恢复默认稳态硬解
 Future<void> setPlayerHardwareDecodeEnabled(
   Player player, {
   required bool enabled,
 }) async {
   try {
     final platform = player.platform as dynamic;
-    await platform.setProperty('hwdec', enabled ? 'auto-safe' : 'no');
+    final targetHwdec = enabled
+        ? PlayerTvSyncHelper.resolveEffectiveHwdec(isTv: PlayerTvSyncHelper.isCurrentDeviceTv())
+        : 'no';
+    await platform.setProperty('hwdec', targetHwdec);
   } catch (e) {
-    debugPrint('[PlayerConfig] 切换 hwdec=${enabled ? "auto-safe" : "no"} 失败: $e');
+    debugPrint('[PlayerConfig] 切换 hwdec 失败: $e');
   }
 }
 

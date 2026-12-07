@@ -289,7 +289,12 @@ class _DslHeroShowcaseState extends State<DslHeroShowcase> {
                           scaleMultiplier: 1.05,
                           borderRadius: BorderRadius.circular(10),
                           showFocusBorder: false,
-                          onTap: () => widget.onTrigger(widget.node.onClick, item: current, index: safeIdx),
+                          onTap: () => widget.onTrigger(
+                            widget.node.onClick,
+                            item: current,
+                            index: safeIdx,
+                            event: {'__siblingItems': items},
+                          ),
                           onCustomKeyEvent: (node, event) {
                             if (event is! KeyDownEvent || !node.hasPrimaryFocus) return KeyEventResult.ignored;
                             if (event.logicalKey == LogicalKeyboardKey.arrowRight && items.length > 1) {
@@ -361,7 +366,12 @@ class _DslHeroShowcaseState extends State<DslHeroShowcase> {
                       onSelectIndex: (idx) {
                         if (mounted && _activeIdx != idx) setState(() => _activeIdx = idx);
                       },
-                      onTapItem: (it, idx) => widget.onTrigger(widget.node.onClick, item: it, index: idx),
+                      onTapItem: (it, idx) => widget.onTrigger(
+                        widget.node.onClick,
+                        item: it,
+                        index: idx,
+                        event: {'__siblingItems': items},
+                      ),
                     ),
                   ],
                 ],

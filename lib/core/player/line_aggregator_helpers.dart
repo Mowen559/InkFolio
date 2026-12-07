@@ -1,3 +1,4 @@
+import '../../domain/models/col_type.dart';
 import '../../domain/models/rule_item.dart';
 import 'multi_line_tab_extractor.dart';
 
@@ -9,6 +10,18 @@ class LineAggregatorHelpers {
     r'^(?:第)?\s*\d+\s*[-~～至]\s*\d+\s*(?:集|话|期|页|章)?$',
     caseSensitive: false,
   );
+
+  /// 判定在多线扫描或头部前向探查中是否属于可容忍的分隔/排序/翻页占位项（避免中断聚合）
+  static bool isToleratedSectionGap(RuleItem item, RegExp controlRegex, RegExp nonLineRegex) {
+    final col = item.colType;
+    final raw = item.title.trim();
+    final clean = stripDecorations(raw);
+    if (col == ArticleColType.blankBlock || col == ArticleColType.line || col == ArticleColType.lineBlank) {
+      return clean.isEmpty || !nonLineRegex.hasMatch(clean);
+    }
+    if (clean.isEmpty) return true;
+    return isOrderOrPageControlTitle(raw, controlRegex) || isRefreshUiLazyUrl(item.url ?? '');
+  }
 
   static final RegExp _compositeOrderBarRegex = RegExp(
     r'(?:共\s*\d+\s*[集话期章节篇].*(?:正序|倒序|升序|降序|点击切换|切换|排序|⇅|↑|↓)|^(?:播放线路|切换线路|线路选择|选集排序|选集正序|选集倒序|线路正序|线路倒序|点击切换|正序|倒序|升序|降序|逆序|反序)$)',
@@ -208,7 +221,7 @@ class LineAggregatorHelpers {
       }
       if (isPlayableEpisode(it)) {
         if (curHeader != null) curHasEp = true;
-      } else {
+      } else if (curHeader == null || !isToleratedSectionGap(it, RegExp(r'(?:排序|正序|倒序|升序|降序|上一页|下一页)'), RegExp(r'(?:简介|推荐|猜你喜欢|评论)'))) {
         if (curHeader != null && curHasEp) sectionCount++;
         curHeader = null;
         curHasEp = false;

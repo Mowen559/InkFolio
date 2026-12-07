@@ -220,6 +220,11 @@ class HeadlessWebViewFetcher {
     }
 
     final scriptsList = <UserScript>[
+      if (observeMedia || earlyMediaSniff)
+        UserScript(
+          source: HeadlessMediaUrlSniffer.headlessAudioMuteJs,
+          injectionTime: UserScriptInjectionTime.AT_DOCUMENT_START,
+        ),
       if (isDesktopMobileEmulation)
         UserScript(
           source: HeadlessMediaUrlSniffer.mobileEnvironmentPatchJs,

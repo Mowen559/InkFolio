@@ -75,7 +75,7 @@ extension _HomePortalPart on _HomePageState {
     final currentItems = currentFrame?.items ?? const [];
     final canPopStack = _pageStack.length > 1;
     final isRootHome = !canPopStack && (currentFrame == null || currentFrame.entry == 'home');
-    final hideRuleSearch = AppSettings.instance.hideRuleSearchInput;
+    final hideRuleSearch = AppSettings.instance.isHideRuleSearchInputForRule(_currentRule?.title);
 
     final isImmersiveSubpage = HomeInlinePlayerHost.isImmersiveFrame(currentFrame, canPopStack: canPopStack);
     final isFullscreenWebview = HomeInlinePlayerHost.isFullscreenWebviewFrame(currentFrame, currentItems);

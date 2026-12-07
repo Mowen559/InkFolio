@@ -3,6 +3,7 @@ import '../../../domain/models/rule_item.dart';
 import '../../../domain/models/col_type.dart';
 import '../hiker_rich_text.dart';
 import '../tv_focusable_card.dart';
+import 'native_workshop_tile.dart';
 
 /// 文本条目、分栏与分割线布局构建器 (TextLayoutTile)
 ///
@@ -17,6 +18,9 @@ class TextLayoutTile {
 
   /// 构建居中文本 / 操作按钮 (text_center_1)
   static Widget buildTextCenter(BuildContext context, RuleItem item, VoidCallback onTap) {
+    final nativeWidget = NativeWorkshopTile.buildIfSupported(context, item.extra);
+    if (nativeWidget != null) return nativeWidget;
+
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
     final cleanUrl = (item.url ?? '').trim();

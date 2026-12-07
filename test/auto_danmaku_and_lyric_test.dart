@@ -240,5 +240,106 @@ void main() {
       await tester.pump();
       expect(opened, isTrue);
     });
+
+    test('selectBestOutcome uses top non-empty candidate even below score 60 and skips empty/credit shells', () {
+      const realLrc = '[00:10.00]故事的小黄花\n[00:15.00]从出生那年就飘着\n[00:20.00]童年的荡秋千\n[00:25.00]随记忆一直晃到现在';
+      const creditOnly = '[00:01.00]作词：周杰伦\n[00:02.00]作曲：周杰伦\n[00:03.00]编曲：周杰伦';
+
+      final outcome = LyricMatchEngine.selectBestOutcome(const [
+        LyricCandidate(
+          id: 'empty',
+          title: '倒放的一生',
+          artist: '陈嘉桦',
+          source: 'qq',
+          sourceLabel: 'QQ音乐',
+          lyric: '',
+          isSynced: true,
+          score: 55,
+        ),
+        LyricCandidate(
+          id: 'shell',
+          title: '倒放的一生',
+          artist: '陈嘉桦',
+          source: 'kuwo',
+          sourceLabel: '酷我高精源',
+          lyric: creditOnly,
+          isSynced: true,
+          score: 48,
+        ),
+        LyricCandidate(
+          id: 'low-real',
+          title: '倒放的一生',
+          artist: 'Ella陈嘉桦',
+          source: 'netease',
+          sourceLabel: '网易云音乐',
+          lyric: realLrc,
+          isSynced: true,
+          score: 32,
+        ),
+      ]);
+
+      expect(outcome.matched, isTrue);
+      expect(outcome.source, 'netease');
+      expect(outcome.score, 32);
+      expect(outcome.lyric, contains('故事的小黄花'));
+
+      final emptyOutcome = LyricMatchEngine.selectBestOutcome(const [
+        LyricCandidate(
+          id: 'only-ad',
+          title: '测试',
+          artist: '歌手',
+          source: 'lrclib',
+          sourceLabel: 'LRCLIB',
+          lyric: '[00:01.00]关注微信公众号获取更多歌词',
+          isSynced: true,
+          score: 10,
+        ),
+      ]);
+      expect(emptyOutcome.matched, isFalse);
+      expect(emptyOutcome.lyric, isEmpty);
+    });
+
+    test('autoMatch applies first matched candidate when score < 60', () async {
+      const realLrc = '[00:10.00]沉睡在无尽夜空\n[00:15.00]追寻着逆流的风\n[00:20.00]看时间倒放一生\n[00:25.00]仍记得那束光亮';
+      const fakeProvider = _FakeLyricProvider([
+        LyricCandidate(
+          id: 'cand-1',
+          title: '倒放的一生',
+          artist: '陈嘉桦',
+          durationSec: 215, // +27s 触发时长阻尼 (<60分)，仍应默认采用第一条
+          source: 'kuwo',
+          sourceLabel: '酷我高精源',
+          lyric: realLrc,
+          isSynced: true,
+        ),
+      ]);
+
+      final outcome = await LyricMatchEngine.instance.autoMatch(
+        title: '倒放的一生-《灵笼》第二季插曲',
+        artist: 'Ella陈嘉桦&吴垚滔',
+        durationSec: 188,
+        bypassCache: true,
+        providersOverride: [fakeProvider],
+      );
+
+      expect(outcome.matched, isTrue);
+      expect(outcome.score, lessThan(60));
+      expect(outcome.source, 'kuwo');
+      expect(outcome.lyric, contains('沉睡在无尽夜空'));
+    });
   });
+}
+
+class _FakeLyricProvider implements OnlineLyricProvider {
+  final List<LyricCandidate> _items;
+  const _FakeLyricProvider(this._items);
+
+  @override
+  String get name => 'fake';
+
+  @override
+  String get label => '模拟源';
+
+  @override
+  Future<List<LyricCandidate>> search(CleanedTrackMeta meta, {int? durationSec, String? album}) async => _items;
 }

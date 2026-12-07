@@ -19,7 +19,16 @@ class DslDetailUriCodec {
   DslDetailUriCodec._();
 
   static const String scheme = 'deepapp';
-  static const List<String> canonicalQueryKeys = ['sourceId', 'id', 'sourceType', 'apiBase', 'detailUrl'];
+  static const List<String> canonicalQueryKeys = [
+    'sourceId',
+    'id',
+    'sourceType',
+    'apiBase',
+    'detailUrl',
+    'mediaType',
+    'kwRid',
+    'artist',
+  ];
 
   static String str(dynamic value) => value == null ? '' : value.toString().trim();
 

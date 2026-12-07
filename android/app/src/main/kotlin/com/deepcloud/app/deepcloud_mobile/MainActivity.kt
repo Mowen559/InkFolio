@@ -18,6 +18,7 @@ import android.view.WindowManager
 import androidx.core.view.WindowCompat
 import com.deepcloud.app.deepcloud_mobile.agent.AgentBridge
 import com.deepcloud.app.deepcloud_mobile.thunder.ThunderBridge
+import com.deepcloud.app.deepcloud_mobile.tvbox.NativeBytecodeBridge
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
@@ -208,19 +209,7 @@ class MainActivity : FlutterActivity() {
             }
         }
 
-        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "deepcloud/tvbox_jar")
-            .setMethodCallHandler { call, result ->
-                when (call.method) {
-                    "checkSupport" -> result.success(
-                        mapOf(
-                            "supported" to true,
-                            "platform" to "android",
-                            "sdkInt" to Build.VERSION.SDK_INT
-                        )
-                    )
-                    else -> result.notImplemented()
-                }
-            }
+        NativeBytecodeBridge.registerWith(flutterEngine.dartExecutor.binaryMessenger, this)
 
         ThunderBridge.registerWith(flutterEngine.dartExecutor.binaryMessenger, this)
         AgentBridge.registerWith(flutterEngine.dartExecutor.binaryMessenger, this)
@@ -228,6 +217,7 @@ class MainActivity : FlutterActivity() {
         AndroidTtsBridge.registerWith(flutterEngine.dartExecutor.binaryMessenger, this)
         AndroidStoragePermissionBridge.registerWith(flutterEngine.dartExecutor.binaryMessenger, this)
         AndroidApkInstaller.registerWith(flutterEngine.dartExecutor.binaryMessenger, this)
+        AndroidJavaBridge.registerWith(flutterEngine.dartExecutor.binaryMessenger, this)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -314,6 +304,7 @@ class MainActivity : FlutterActivity() {
             activeInstance = null
         }
         AndroidStoragePermissionBridge.release()
+        AndroidJavaBridge.release()
         AndroidTtsBridge.release()
         AndroidMediaStoreBridge.release()
         AgentBridge.release()

@@ -1,6 +1,6 @@
 ﻿<#
 .SYNOPSIS
-    DeepCloud 移动端多模式 APK 打包脚本
+    墨海云笈 移动端多模式 APK 打包脚本
 
 .DESCRIPTION
     支持以下几种构建模式：
@@ -72,7 +72,7 @@ function Configure-GradleProxyFromEnv {
 Set-Location $ClientDir
 Configure-GradleProxyFromEnv
 Write-Host "==========================================" -ForegroundColor Cyan
-Write-Host " [DeepCloud] 开始 Android APK 打包: 模式 [$Mode]" -ForegroundColor Cyan
+Write-Host " [墨海云笈] 开始 Android APK 打包: 模式 [$Mode]" -ForegroundColor Cyan
 Write-Host "==========================================" -ForegroundColor Cyan
 
 $global:LASTEXITCODE = 0
@@ -100,5 +100,21 @@ if ($LASTEXITCODE -ne 0) {
     exit $LASTEXITCODE
 }
 
+$PubspecPath = Join-Path $ClientDir "pubspec.yaml"
+$AppVersion = "1.0.0"
+if (Test-Path $PubspecPath) {
+    $verMatch = Select-String -Path $PubspecPath -Pattern '^version:\s*([0-9]+\.[0-9]+\.[0-9]+)' | Select-Object -First 1
+    if ($verMatch) { $AppVersion = $verMatch.Matches[0].Groups[1].Value }
+}
+$DistDir = Join-Path $ClientDir "dist"
+if (-not (Test-Path $DistDir)) { New-Item -ItemType Directory -Path $DistDir -Force | Out-Null }
+
+$BuiltApks = Get-ChildItem -Path "build\app\outputs\flutter-apk\*.apk"
+foreach ($apk in $BuiltApks) {
+    $suffix = if ($apk.Name -match 'app-(.+)-release\.apk') { "_$($Matches[1])" } else { "" }
+    $destPath = Join-Path $DistDir "墨海云笈_v${AppVersion}${suffix}.apk"
+    Copy-Item -Path $apk.FullName -Destination $destPath -Force
+}
+
 Write-Host "`n✅ 打包完成！输出文件如下：" -ForegroundColor Green
-Get-ChildItem -Path "build\app\outputs\flutter-apk\*.apk" | Select-Object Name, @{Name="Size (MB)"; Expression={[math]::Round($_.Length / 1MB, 2)}}, LastWriteTime | Format-Table -AutoSize
+Get-ChildItem -Path $DistDir -Filter "墨海云笈_v*.apk" | Select-Object Name, @{Name="Size (MB)"; Expression={[math]::Round($_.Length / 1MB, 2)}}, LastWriteTime | Format-Table -AutoSize

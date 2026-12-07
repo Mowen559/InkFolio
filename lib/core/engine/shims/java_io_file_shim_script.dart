@@ -230,6 +230,48 @@ class HikerJavaIoFileShimScript {
           return list.map(function(item) { return item.name; });
         };
       }
+
+      if (!global.java.nio) global.java.nio = {};
+      if (!global.java.nio.file) global.java.nio.file = {};
+      if (!global.java.nio.file.Paths) {
+        var _normPath = function(raw) {
+          var s = String(raw || '').replace(/\\/g, '/');
+          var prefix = '';
+          var m = /^([a-zA-Z]+:\/\/|\/)/.exec(s);
+          if (m) { prefix = m[1]; s = s.slice(prefix.length); }
+          var parts = s.split('/');
+          var out = [];
+          for (var i = 0; i < parts.length; i++) {
+            var seg = parts[i];
+            if (!seg || seg === '.') continue;
+            if (seg === '..') {
+              if (out.length > 0 && out[out.length - 1] !== '..') out.pop();
+              else if (!prefix) out.push('..');
+            } else {
+              out.push(seg);
+            }
+          }
+          return prefix + out.join('/');
+        };
+        var _makePath = function(str) {
+          return {
+            _p: String(str || ''),
+            normalize: function() { return _makePath(_normPath(this._p)); },
+            toString: function() { return this._p; },
+            getFileName: function() {
+              var idx = this._p.lastIndexOf('/');
+              return _makePath(idx >= 0 ? this._p.slice(idx + 1) : this._p);
+            }
+          };
+        };
+        global.java.nio.file.Paths = {
+          get: function() {
+            var args = Array.prototype.slice.call(arguments);
+            var joined = args.filter(function(a) { return a !== null && a !== undefined && String(a) !== ''; }).map(String).join('/');
+            return _makePath(joined);
+          }
+        };
+      }
     ''';
   }
 }

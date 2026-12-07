@@ -236,6 +236,7 @@ extension _PlayerPlaybackPart on _PlayerPageState {
 
     _subscriptions.add(_player.stream.playing.listen((playing) {
       if (!mounted || _handedOffToPip) return;
+      if (playing) ActiveMediaCoordinator.instance.notifyVideoResumed(_mediaSlotToken);
       _mutateState(() {
         _isPlaying = playing;
         if (playing) _playbackError = null;

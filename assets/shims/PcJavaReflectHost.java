@@ -1,0 +1,354 @@
+import java.io.*;
+import java.lang.reflect.*;
+import java.net.*;
+import java.nio.charset.StandardCharsets;
+import java.util.*;
+import java.util.concurrent.*;
+import java.util.concurrent.atomic.AtomicInteger;
+
+/**
+ * Lightweight local JVM reflection host for PC (Electron & Flutter Desktop).
+ * Mirrors Android JavaReflectionSession protocol over 127.0.0.1 JSON-lines TCP.
+ */
+public final class PcJavaReflectHost {
+    private static final Map<String, Session> SESSIONS = new ConcurrentHashMap<>();
+    private static final ExecutorService POOL = Executors.newCachedThreadPool();
+
+    private static final class Session {
+        final Map<Integer, Object> objects = new ConcurrentHashMap<>();
+        final AtomicInteger nextId = new AtomicInteger();
+        ClassLoader loader = ClassLoader.getSystemClassLoader();
+        volatile boolean closed = false;
+
+        synchronized Object execute(Map<String, Object> req) throws Exception {
+            if (closed) throw new IllegalStateException("Java session is closed");
+            String op = String.valueOf(req.get("op"));
+            if ("capabilities".equals(op)) {
+                Map<String, Object> caps = new LinkedHashMap<>();
+                caps.put("nativeJvm", true);
+                caps.put("nativeClassBridge", true);
+                caps.put("dexExecution", false);
+                return caps;
+            }
+            String name = String.valueOf(req.get("name"));
+            if ("probe".equals(op)) {
+                try {
+                    Class.forName(name, false, loader);
+                    return true;
+                } catch (ClassNotFoundException | LinkageError ignored) {
+                    return false;
+                }
+            }
+            if ("load".equals(op)) {
+                String path = req.get("path") == null ? "" : String.valueOf(req.get("path"));
+                if (!path.isEmpty() && !"null".equals(path) && path.toLowerCase().endsWith(".jar")) {
+                    File jar = new File(path);
+                    if (jar.isFile()) {
+                        loader = new URLClassLoader(new URL[]{jar.toURI().toURL()}, loader);
+                    }
+                }
+                return encode(Class.forName(name, true, loader), 0);
+            }
+            Number handleNum = (Number) req.get("handle");
+            Object obj = handleNum == null ? null : objects.get(handleNum.intValue());
+            if (obj == null) throw new IllegalStateException("Unknown or released Java reference");
+            Class<?> type = obj instanceof Class<?> ? (Class<?>) obj : obj.getClass();
+            Object receiver = obj instanceof Class<?> ? null : obj;
+            if ("member".equals(op)) return handleMember(type, receiver, name);
+            if ("set".equals(op)) {
+                Field f = type.getField(name);
+                f.set(receiver, convert(req.get("value"), f.getType(), 0));
+                return true;
+            }
+            List<?> args = req.get("args") instanceof List<?> ? (List<?>) req.get("args") : Collections.emptyList();
+            if (args.size() > 32) throw new IllegalArgumentException("Java argument limit");
+            return invokeMethodOrCtor(op, name, obj, type, receiver, args);
+        }
+
+        private Object handleMember(Class<?> type, Object receiver, String name) throws Exception {
+            if ("class".equals(name)) return mapOf("kind", "field", "value", encode(type, 0));
+            try {
+                Field f = type.getField(name);
+                if (receiver == null && !Modifier.isStatic(f.getModifiers())) throw new NoSuchFieldException(name);
+                return mapOf("kind", "field", "value", encode(f.get(receiver), 0));
+            } catch (NoSuchFieldException ignored) {
+                for (Method m : type.getMethods()) {
+                    if (m.getName().equals(name) && (receiver != null || Modifier.isStatic(m.getModifiers()))) {
+                        return mapOf("kind", "method");
+                    }
+                }
+                throw new NoSuchFieldException(name);
+            }
+        }
+
+        private Object invokeMethodOrCtor(String op, String name, Object obj, Class<?> type, Object receiver, List<?> args) throws Exception {
+            List<Executable> cands = new ArrayList<>();
+            if ("construct".equals(op) && obj instanceof Class<?>) {
+                cands.addAll(Arrays.asList(type.getConstructors()));
+            } else if ("call".equals(op)) {
+                for (Method m : type.getMethods()) {
+                    if (m.getName().equals(name) && (receiver != null || Modifier.isStatic(m.getModifiers()))) cands.add(m);
+                }
+            } else {
+                throw new IllegalArgumentException("Unsupported Java operation: " + op);
+            }
+            cands.sort(Comparator.comparing(Object::toString));
+            Executable selected = null;
+            Object[] converted = null;
+            int best = Integer.MAX_VALUE;
+            for (Executable cand : cands) {
+                if (cand.isVarArgs() || cand.getParameterCount() != args.size()) continue;
+                Class<?>[] params = cand.getParameterTypes();
+                try {
+                    Object[] vals = new Object[args.size()];
+                    int score = 0;
+                    for (int i = 0; i < vals.length; i++) {
+                        vals[i] = convert(args.get(i), params[i], 0);
+                        score += conversionScore(args.get(i), params[i]);
+                    }
+                    if (score < best) { best = score; selected = cand; converted = vals; }
+                } catch (IllegalArgumentException ignored) {}
+            }
+            if (selected == null) throw new NoSuchMethodException(type.getName() + "." + name);
+            Object res = selected instanceof Constructor<?>
+                ? ((Constructor<?>) selected).newInstance(converted)
+                : ((Method) selected).invoke(receiver, converted);
+            return encode(res, 0);
+        }
+
+        private Object encode(Object v, int depth) {
+            if (depth > 8 || v == null || v instanceof String || v instanceof Boolean || v instanceof Number) return v;
+            if (v instanceof Character) return String.valueOf(v);
+            if (v.getClass().isArray()) {
+                int len = Math.min(Array.getLength(v), 65536);
+                List<Object> list = new ArrayList<>(len);
+                for (int i = 0; i < len; i++) list.add(encode(Array.get(v, i), depth + 1));
+                return list;
+            }
+            if (objects.size() >= 1024) throw new IllegalStateException("Java object limit exceeded");
+            int id = nextId.incrementAndGet();
+            objects.put(id, v);
+            Map<String, Object> ref = new LinkedHashMap<>();
+            ref.put("__javaRef", id);
+            ref.put("kind", v instanceof Class<?> ? "class" : "object");
+            ref.put("name", v instanceof Class<?> ? ((Class<?>) v).getName() : v.getClass().getName());
+            return ref;
+        }
+
+        private Object convert(Object v, Class<?> target, int depth) {
+            if (depth > 8) throw new IllegalArgumentException("Nesting limit");
+            if (v instanceof Map<?, ?> && ((Map<?, ?>) v).get("__javaRef") instanceof Number) {
+                Object ref = objects.get(((Number) ((Map<?, ?>) v).get("__javaRef")).intValue());
+                if (ref == null || !target.isInstance(ref)) throw new IllegalArgumentException("Ref mismatch");
+                return ref;
+            }
+            if (v == null) {
+                if (target.isPrimitive()) throw new IllegalArgumentException("Null primitive");
+                return null;
+            }
+            if (target == Object.class || target.isInstance(v)) return v;
+            if (target == String.class) return String.valueOf(v);
+            if (target == char.class || target == Character.class) {
+                if (v instanceof String && ((String) v).length() == 1) return ((String) v).charAt(0);
+                if (v instanceof Number) return (char) ((Number) v).intValue();
+                throw new IllegalArgumentException("Not a char");
+            }
+            if (target == boolean.class || target == Boolean.class) {
+                if (v instanceof Boolean) return v;
+                throw new IllegalArgumentException("Not a boolean");
+            }
+            if (v instanceof Number) {
+                Number n = (Number) v;
+                if (target == int.class || target == Integer.class) return n.intValue();
+                if (target == long.class || target == Long.class) return n.longValue();
+                if (target == double.class || target == Double.class) return n.doubleValue();
+                if (target == float.class || target == Float.class) return n.floatValue();
+                if (target == short.class || target == Short.class) return n.shortValue();
+                if (target == byte.class || target == Byte.class) return n.byteValue();
+            }
+            if (target.isArray() && v instanceof List<?>) {
+                List<?> src = (List<?>) v;
+                Class<?> comp = target.getComponentType();
+                Object arr = Array.newInstance(comp, src.size());
+                for (int i = 0; i < src.size(); i++) Array.set(arr, i, convert(src.get(i), comp, depth + 1));
+                return arr;
+            }
+            throw new IllegalArgumentException("Cannot convert to " + target.getName());
+        }
+
+        private static int conversionScore(Object v, Class<?> t) {
+            if (v == null) return 1;
+            if (t.isInstance(v)) return 0;
+            if (v instanceof Number && (t == int.class || t == Integer.class || t == long.class || t == double.class)) return 1;
+            if (t == Object.class) return 3;
+            return 2;
+        }
+    }
+
+    private static Map<String, Object> mapOf(Object... kv) {
+        Map<String, Object> m = new LinkedHashMap<>();
+        for (int i = 0; i + 1 < kv.length; i += 2) m.put(String.valueOf(kv[i]), kv[i + 1]);
+        return m;
+    }
+
+    public static void main(String[] args) throws Exception {
+        ServerSocket server = new ServerSocket(0, 50, InetAddress.getByName("127.0.0.1"));
+        if (args != null && args.length > 0 && args[0] != null && !args[0].isEmpty()) {
+            File portFile = new File(args[0]);
+            if (portFile.getParentFile() != null) portFile.getParentFile().mkdirs();
+            File tmp = new File(args[0] + ".tmp");
+            try (FileOutputStream fos = new FileOutputStream(tmp)) {
+                fos.write(String.valueOf(server.getLocalPort()).getBytes(StandardCharsets.UTF_8));
+            }
+            if (!tmp.renameTo(portFile)) {
+                try (FileOutputStream fos = new FileOutputStream(portFile)) {
+                    fos.write(String.valueOf(server.getLocalPort()).getBytes(StandardCharsets.UTF_8));
+                }
+            }
+        }
+        System.out.println("READY " + server.getLocalPort());
+        System.out.flush();
+        while (true) {
+            Socket sock = server.accept();
+            POOL.execute(() -> handleClient(sock));
+        }
+    }
+
+    private static void handleClient(Socket sock) {
+        try (BufferedReader br = new BufferedReader(new InputStreamReader(sock.getInputStream(), StandardCharsets.UTF_8));
+             BufferedWriter bw = new BufferedWriter(new OutputStreamWriter(sock.getOutputStream(), StandardCharsets.UTF_8))) {
+            String line;
+            while ((line = br.readLine()) != null) {
+                if (line.trim().isEmpty()) continue;
+                String resp = processLine(line);
+                bw.write(resp);
+                bw.newLine();
+                bw.flush();
+            }
+        } catch (IOException ignored) {
+        } finally {
+            try { sock.close(); } catch (IOException ignored) {}
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    private static String processLine(String line) {
+        try {
+            Map<String, Object> msg = (Map<String, Object>) JsonCodec.parse(line);
+            String method = String.valueOf(msg.get("method"));
+            String sid = String.valueOf(msg.get("session"));
+            if ("close".equals(method)) {
+                Session s = SESSIONS.remove(sid);
+                if (s != null) { s.closed = true; s.objects.clear(); }
+                return JsonCodec.stringify(mapOf("ok", true, "value", null));
+            }
+            Map<String, Object> req = (Map<String, Object>) msg.get("request");
+            Session s = SESSIONS.computeIfAbsent(sid, k -> new Session());
+            Object val = s.execute(req);
+            return JsonCodec.stringify(mapOf("ok", true, "value", val));
+        } catch (Throwable t) {
+            Throwable c = t.getCause() != null ? t.getCause() : t;
+            return JsonCodec.stringify(mapOf("ok", false, "error", c.getMessage() != null ? c.getMessage() : c.getClass().getName()));
+        }
+    }
+
+    private static final class JsonCodec {
+        private final String s;
+        private int p = 0;
+        private JsonCodec(String s) { this.s = s; }
+        static Object parse(String s) { return new JsonCodec(s).readVal(); }
+        private void skipWs() { while (p < s.length() && Character.isWhitespace(s.charAt(p))) p++; }
+        private Object readVal() {
+            skipWs();
+            if (p >= s.length()) throw new IllegalArgumentException("EOF");
+            char c = s.charAt(p);
+            if (c == '{') return readObj();
+            if (c == '[') return readArr();
+            if (c == '"') return readStr();
+            if (c == 't') { p += 4; return Boolean.TRUE; }
+            if (c == 'f') { p += 5; return Boolean.FALSE; }
+            if (c == 'n') { p += 4; return null; }
+            int start = p;
+            while (p < s.length() && "0123456789.-+eE".indexOf(s.charAt(p)) >= 0) p++;
+            String num = s.substring(start, p);
+            return (num.indexOf('.') >= 0 || num.indexOf('e') >= 0 || num.indexOf('E') >= 0) ? Double.parseDouble(num) : Long.parseLong(num);
+        }
+        private Map<String, Object> readObj() {
+            Map<String, Object> m = new LinkedHashMap<>();
+            p++; skipWs();
+            if (s.charAt(p) == '}') { p++; return m; }
+            while (true) {
+                skipWs(); String k = readStr(); skipWs(); p++;
+                m.put(k, readVal()); skipWs();
+                if (s.charAt(p) == '}') { p++; return m; }
+                p++;
+            }
+        }
+        private List<Object> readArr() {
+            List<Object> l = new ArrayList<>();
+            p++; skipWs();
+            if (s.charAt(p) == ']') { p++; return l; }
+            while (true) {
+                l.add(readVal()); skipWs();
+                if (s.charAt(p) == ']') { p++; return l; }
+                p++;
+            }
+        }
+        private String readStr() {
+            p++; StringBuilder sb = new StringBuilder();
+            while (p < s.length()) {
+                char c = s.charAt(p++);
+                if (c == '"') return sb.toString();
+                if (c == '\\') {
+                    char e = s.charAt(p++);
+                    if (e == '"' || e == '\\' || e == '/') sb.append(e);
+                    else if (e == 'b') sb.append('\b');
+                    else if (e == 'f') sb.append('\f');
+                    else if (e == 'n') sb.append('\n');
+                    else if (e == 'r') sb.append('\r');
+                    else if (e == 't') sb.append('\t');
+                    else if (e == 'u') { sb.append((char) Integer.parseInt(s.substring(p, p + 4), 16)); p += 4; }
+                } else sb.append(c);
+            }
+            throw new IllegalArgumentException("Unterminated string");
+        }
+        static String stringify(Object v) {
+            if (v == null) return "null";
+            if (v instanceof Boolean || v instanceof Number) return String.valueOf(v);
+            if (v instanceof Map<?, ?>) {
+                StringBuilder sb = new StringBuilder("{");
+                boolean first = true;
+                for (Map.Entry<?, ?> e : ((Map<?, ?>) v).entrySet()) {
+                    if (!first) sb.append(',');
+                    first = false;
+                    sb.append(quote(String.valueOf(e.getKey()))).append(':').append(stringify(e.getValue()));
+                }
+                return sb.append('}').toString();
+            }
+            if (v instanceof Collection<?>) {
+                StringBuilder sb = new StringBuilder("[");
+                boolean first = true;
+                for (Object item : (Collection<?>) v) {
+                    if (!first) sb.append(',');
+                    first = false;
+                    sb.append(stringify(item));
+                }
+                return sb.append(']').toString();
+            }
+            return quote(String.valueOf(v));
+        }
+        private static String quote(String str) {
+            StringBuilder sb = new StringBuilder("\"");
+            for (int i = 0; i < str.length(); i++) {
+                char c = str.charAt(i);
+                if (c == '"' || c == '\\') sb.append('\\').append(c);
+                else if (c == '\n') sb.append("\\n");
+                else if (c == '\r') sb.append("\\r");
+                else if (c == '\t') sb.append("\\t");
+                else if (c < 0x20) sb.append(String.format("\\u%04x", (int) c));
+                else sb.append(c);
+            }
+            return sb.append('"').toString();
+        }
+    }
+}

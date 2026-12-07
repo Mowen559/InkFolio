@@ -9,6 +9,7 @@ import 'package:deepcloud_mobile/domain/models/col_type.dart';
 import 'package:deepcloud_mobile/domain/models/rule.dart';
 import 'package:deepcloud_mobile/domain/models/rule_item.dart';
 import 'package:deepcloud_mobile/presentation/components/col_type_resolver.dart';
+import 'package:deepcloud_mobile/presentation/components/tv_focusable_card.dart';
 
 void main() {
   setUpAll(() {
@@ -93,7 +94,7 @@ void main() {
     await tester.pump();
 
     await tester.runAsync(() async {
-      await tester.tap(find.widgetWithText(FilledButton, '确认'));
+      await tester.tap(find.widgetWithText(TvFocusable, '确认'));
       await dispatchFuture;
     });
     await tester.pump();

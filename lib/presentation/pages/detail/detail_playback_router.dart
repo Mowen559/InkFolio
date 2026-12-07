@@ -99,34 +99,45 @@ class DetailPlaybackRouter {
     );
   }
 
+  int _lockGeneration = 0;
+
   void dispatchItemClick(RuleItem item) {
     if (isOpeningMedia) return;
     isOpeningMedia = true;
+    final gen = ++_lockGeneration;
     if (isMounted()) setState(() {});
-    _scheduleLockTimeout();
+    _scheduleLockTimeout(gen);
 
     var routedToPlayer = false;
-    HikerActionDispatcher.dispatchClick(
-      context: context,
-      item: item,
-      rule: rule,
-      onVarChanged: (k, v) => AppDatabase.instance.putVar(k, v),
-      onRefresh: onRefreshDetail,
-      onUpdateItems: onUpdateDetailItems,
-      onUiAction: (action) {
-        if (onUiActions != null) {
-          onUiActions!([action]);
-        } else {
-          onUpdateDetailItems(HikerUiActions.applyActions(_detailItems, [action]));
-        }
+    final dedupeKey = 'detail:${item.title}:${item.url ?? ''}';
+    PlayerLaunchGuard.runGuardedAction(
+      () async {
+        final tapGen = PlayerLaunchGuard.currentGeneration;
+        await HikerActionDispatcher.dispatchClick(
+          context: context,
+          item: item,
+          rule: rule,
+          onVarChanged: (k, v) => AppDatabase.instance.putVar(k, v),
+          onRefresh: onRefreshDetail,
+          onUpdateItems: onUpdateDetailItems,
+          onUiAction: (action) {
+            if (onUiActions != null) {
+              onUiActions!([action]);
+            } else {
+              onUpdateDetailItems(HikerUiActions.applyActions(_detailItems, [action]));
+            }
+          },
+          onPlayVideo: (url, title) {
+            if (!PlayerLaunchGuard.isCurrentGeneration(tapGen) || gen != _lockGeneration) return;
+            routedToPlayer = true;
+            navigateToMedia(url: url, title: title, resolvedVideo: true);
+          },
+          currentUrl: cleanTargetUrl,
+        );
       },
-      onPlayVideo: (url, title) {
-        routedToPlayer = true;
-        navigateToMedia(url: url, title: title, resolvedVideo: true);
-      },
-      currentUrl: cleanTargetUrl,
+      dedupeKey: dedupeKey,
     ).whenComplete(() {
-      if (!routedToPlayer && PlayerLaunchGuard.activeVideoRouteCount == 0 && isOpeningMedia) {
+      if (!routedToPlayer && PlayerLaunchGuard.activeVideoRouteCount == 0 && isOpeningMedia && gen == _lockGeneration) {
         _unlock();
       }
     });
@@ -141,12 +152,13 @@ class DetailPlaybackRouter {
   }) {
     if (isOpeningMedia && !resolvedVideo) return;
     isOpeningMedia = true;
+    final gen = resolvedVideo ? _lockGeneration : ++_lockGeneration;
 
     final resolvedIndex = _resolveEpisodeIndex(url, title, index);
     openingEpisodeIndex = resolvedIndex;
     if (isMounted()) setState(() {});
 
-    _scheduleLockTimeout();
+    _scheduleLockTimeout(gen);
 
     final isAudio = isAudioProvider();
     final isNovel = isNovelProvider();
@@ -302,7 +314,6 @@ class DetailPlaybackRouter {
         onInlinePlayVideo != null &&
         !DeviceProfile.isTv(context);
     if (allowInline) {
-      _unlock();
       onInlinePlayVideo!(
         InlinePlaybackRequest(
           sessionKey: resolvedDetailUrl.isNotEmpty ? resolvedDetailUrl : cleanTargetUrl,
@@ -322,6 +333,9 @@ class DetailPlaybackRouter {
           restoredSession: pipSessionToRestore,
         ),
       );
+      Future<void>.delayed(const Duration(milliseconds: 220), () {
+        if (gen == _lockGeneration && isOpeningMedia) _unlock();
+      });
       return;
     }
 
@@ -362,9 +376,9 @@ class DetailPlaybackRouter {
     return defaultIndex;
   }
 
-  void _scheduleLockTimeout() {
-    Future.delayed(const Duration(seconds: 4), () {
-      if (isMounted() && isOpeningMedia) {
+  void _scheduleLockTimeout([int? gen]) {
+    Future.delayed(const Duration(seconds: 12), () {
+      if (isMounted() && isOpeningMedia && (gen == null || gen == _lockGeneration)) {
         _unlock();
       }
     });

@@ -100,7 +100,8 @@ class DetailRuleLoader {
   }
 
   bool get isSeriesDetailMode {
-    if (detailItems.any((it) => it.colType == ArticleColType.input)) return false;
+    final hasMultiOrEpisodes = maxLineCount >= 2 || (multiLineData?.isValid ?? false) || episodes.length >= 2;
+    if (detailItems.any((it) => it.colType == ArticleColType.input) && !hasMultiOrEpisodes) return false;
     final rawTitle = HikerRichText.getPlainText(pageTitle ?? rootItem.title).trim();
     if (rawTitle == '搜索' || rawTitle.contains('设置') || rawTitle.contains('管理') || rawTitle == '我的') {
       return false;
@@ -116,7 +117,7 @@ class DetailRuleLoader {
           !rootItem.img!.startsWith('hiker://');
       final fromHistoryOrSnapshot = (fallbackEpisodes != null && fallbackEpisodes!.isNotEmpty) ||
           (autoPlayEpisodeTitle != null && autoPlayEpisodeTitle!.trim().isNotEmpty);
-      return hasCover || fromHistoryOrSnapshot;
+      return hasCover || fromHistoryOrSnapshot || maxLineCount >= 2 || (multiLineData?.isValid ?? false);
     }
     return true;
   }
@@ -247,10 +248,14 @@ class DetailRuleLoader {
 
       if (!isMounted() || jsEngine != engine) return;
 
+      final effectiveItems = (hasReceivedUiAction && detailItems.isNotEmpty)
+          ? List<RuleItem>.from(detailItems)
+          : (items.isNotEmpty ? items : List<RuleItem>.from(detailItems));
+
       multiLineData = await MultiLineTabExtractor.extractIfNeeded(
         rule: rule,
         targetUrl: cleanTargetUrl,
-        items: items,
+        items: effectiveItems,
         detailCode: code,
         pageParams: pageParams,
         preloadedHtml: engine.preloadedHtml,
@@ -259,7 +264,7 @@ class DetailRuleLoader {
 
       if (!isMounted() || jsEngine != engine) return;
 
-      final (clustered, liveEps, maxLines) = _buildClusteredEpisodes(items);
+      final (clustered, liveEps, maxLines) = _buildClusteredEpisodes(effectiveItems);
       _isExecutingLoad = false;
       final eps = liveEps.isNotEmpty
           ? liveEps
@@ -274,7 +279,7 @@ class DetailRuleLoader {
           pageTitle = dynamicTitle;
         }
         if (!hasReceivedUiAction || detailItems.isEmpty) {
-          detailItems = items.isNotEmpty ? items : [rootItem];
+          detailItems = effectiveItems.isNotEmpty ? effectiveItems : [rootItem];
         }
         clusteredEpisodes = clustered;
         maxLineCount = maxLines;

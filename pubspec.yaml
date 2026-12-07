@@ -1,7 +1,7 @@
 name: deepcloud_mobile
 description: "A universal cross-platform mobile client for DeepCloud HikerView ecosystem powered by Flutter."
 publish_to: "none"
-version: 1.0.6+2021
+version: 1.0.7+2022
 
 environment:
   sdk: ">=3.0.0 <4.0.0"
@@ -68,6 +68,7 @@ dependencies:
   file_picker: ^11.0.3
   archive: ^3.6.1
   serious_python: ^0.9.4
+  native_dio_adapter: ^1.7.0
 
 dev_dependencies:
   flutter_test:
@@ -90,14 +91,14 @@ flutter:
     - assets/shaders/image_cas.frag
 
 msix_config:
-  display_name: DeepCloud
+  display_name: 墨海云笈
   publisher_display_name: DeepCloud Team
   identity_name: com.deepcloud.mobile
-  msix_version: 1.0.6.0
+  msix_version: 1.0.7.0
   logo_path: assets/images/brand_icon.png
   capabilities: internetClient, privateNetworkClientServer
   install_certificate: false
   languages: zh-CN, en-US
   output_path: dist
-  output_name: DeepCloud_Windows_v1.0.6
+  output_name: 墨海云笈_Windows_v1.0.7
 

@@ -30,7 +30,7 @@ class _AudioStagePageState extends State<AudioStagePage> {
   final FocusNode _queueFocusNode = FocusNode(debugLabel: 'audio_queue');
   final FocusNode _sliderFocusNode = FocusNode(debugLabel: 'audio_slider');
   final List<FocusNode> _transportNodes = List.generate(
-    6,
+    7,
     (idx) => FocusNode(debugLabel: 'audio_transport_$idx'),
   );
   final FocusScopeNode _lyricScopeNode = FocusScopeNode(debugLabel: 'audio_lyric_scope');
@@ -86,7 +86,7 @@ class _AudioStagePageState extends State<AudioStagePage> {
       if (_sliderFocusNode.canRequestFocus) {
         _sliderFocusNode.requestFocus();
       } else {
-        _transportNodes[2].requestFocus();
+        _transportNodes[3].requestFocus();
       }
       return KeyEventResult.handled;
     }
@@ -278,7 +278,7 @@ class _AudioStagePageState extends State<AudioStagePage> {
           audio: audio,
           focusNode: _sliderFocusNode,
           onMoveUp: _focusTopBarStart,
-          onMoveDown: () => _transportNodes[2].requestFocus(),
+          onMoveDown: () => _transportNodes[3].requestFocus(),
         ),
         const SizedBox(height: 4),
         AudioStageTransportBar(
@@ -328,7 +328,7 @@ class _AudioStagePageState extends State<AudioStagePage> {
               node: _lyricScopeNode,
               onKeyEvent: (_, event) {
                 if (event is KeyDownEvent && event.logicalKey == LogicalKeyboardKey.arrowLeft) {
-                  _transportNodes[5].requestFocus();
+                  _transportNodes[6].requestFocus();
                   return KeyEventResult.handled;
                 }
                 return KeyEventResult.ignored;

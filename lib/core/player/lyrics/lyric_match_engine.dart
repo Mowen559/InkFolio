@@ -41,6 +41,7 @@ class LyricMatchEngine {
     String? mediaUrl,
     bool isAudiobook = false,
     bool bypassCache = false,
+    List<OnlineLyricProvider>? providersOverride,
   }) async {
     // Stage 1: 本地音频同目录同名 `.lrc` 伴生歌词（对有声书文稿 LRC 也生效）
     if (mediaUrl != null && mediaUrl.isNotEmpty) {
@@ -111,13 +112,23 @@ class LyricMatchEngine {
       }
     } catch (_) {}
 
-    // Stage 4: 多源并行检索 + 时长门控加权打分 + 双轮纯歌名回退
+    // Stage 4: 多源并行检索 + 时长门控加权打分 + 双轮纯歌名回退（有有效歌词则默认选用排名第一条）
     final scored = await searchCandidates(
       title: title,
       artist: artist,
       album: album,
       durationSec: durationSec,
+      providersOverride: providersOverride,
     );
+    final outcome = selectBestOutcome(scored);
+    if (outcome.matched && outcome.score >= 60) {
+      await _writeCache(cleanMeta.cleanTitle, cleanMeta.cleanArtist, durationSec, outcome);
+    }
+    return outcome;
+  }
+
+  /// 从已按得分降序排列的候选中选出第一条可用歌词（优先真实唱词，不因低分整批丢弃）
+  static LyricMatchOutcome selectBestOutcome(List<LyricCandidate> scored) {
     if (scored.isEmpty) {
       return const LyricMatchOutcome(
         matched: false,
@@ -128,32 +139,37 @@ class LyricMatchEngine {
       );
     }
 
-    final validPool = scored.where((c) => c.lyric.trim().isNotEmpty && c.score >= 40).toList();
-    final best = validPool.firstWhere(
-      (c) => LyricMatcherScorer.hasActualLyricContent(c.lyric),
-      orElse: () => validPool.isNotEmpty ? validPool.first : scored.first,
-    );
-
-    if (best.score >= 60 && best.lyric.trim().isNotEmpty) {
-      final sanitized = LyricTextSanitizer.sanitizeLrcText(best.lyric);
-      final outcome = LyricMatchOutcome(
-        matched: true,
-        lyric: sanitized,
-        source: best.source,
-        sourceLabel: best.sourceLabel,
-        score: best.score,
-        candidates: scored,
-      );
-      await _writeCache(cleanMeta.cleanTitle, cleanMeta.cleanArtist, durationSec, outcome);
-      return outcome;
+    final usable = <({LyricCandidate candidate, String sanitized})>[];
+    for (final c in scored) {
+      if (c.lyric.trim().isEmpty) continue;
+      final sanitized = LyricTextSanitizer.sanitizeLrcText(c.lyric).trim();
+      if (sanitized.isNotEmpty) {
+        usable.add((candidate: c, sanitized: sanitized));
+      }
     }
 
+    if (usable.isEmpty) {
+      return LyricMatchOutcome(
+        matched: false,
+        lyric: '',
+        source: scored.first.source,
+        sourceLabel: '未匹配到歌词',
+        score: scored.first.score,
+        candidates: scored,
+      );
+    }
+
+    final chosen = usable.firstWhere(
+      (entry) => LyricMatcherScorer.hasActualLyricContent(entry.sanitized),
+      orElse: () => usable.first,
+    );
+
     return LyricMatchOutcome(
-      matched: false,
-      lyric: '',
-      source: best.source,
-      sourceLabel: '置信度偏低',
-      score: best.score,
+      matched: true,
+      lyric: chosen.sanitized,
+      source: chosen.candidate.source,
+      sourceLabel: chosen.candidate.sourceLabel,
+      score: chosen.candidate.score,
       candidates: scored,
     );
   }
@@ -164,13 +180,15 @@ class LyricMatchEngine {
     String artist = '',
     String? album,
     int? durationSec,
+    List<OnlineLyricProvider>? providersOverride,
   }) async {
     final cleanedMeta = LyricMatcherScorer.cleanTrackMetadata(title, artist);
     if (cleanedMeta.cleanTitle.isEmpty) return const [];
 
+    final activeProviders = providersOverride ?? _providers;
     final pool = <LyricCandidate>[];
     final round1 = await Future.wait(
-      _providers.map((p) => p.search(cleanedMeta, durationSec: durationSec, album: album).catchError((_) => <LyricCandidate>[])),
+      activeProviders.map((p) => p.search(cleanedMeta, durationSec: durationSec, album: album).catchError((_) => <LyricCandidate>[])),
     );
     for (final batch in round1) {
       pool.addAll(batch);
@@ -188,7 +206,7 @@ class LyricMatchEngine {
         isLive: cleanedMeta.isLive,
       );
       final round2 = await Future.wait(
-        _providers.map((p) => p.search(titleOnlyMeta, durationSec: durationSec).catchError((_) => <LyricCandidate>[])),
+        activeProviders.map((p) => p.search(titleOnlyMeta, durationSec: durationSec).catchError((_) => <LyricCandidate>[])),
       );
       for (final batch in round2) {
         pool.addAll(batch);

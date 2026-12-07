@@ -5,6 +5,7 @@ import '../../components/desktop_window_controls.dart';
 import '../../../domain/models/rule_item.dart';
 import '../../components/col_type_sliver_builder.dart';
 import '../../components/tv_focusable_card.dart';
+import '../../components/tv_remote_input_host.dart';
 import 'search_scope.dart';
 
 /// 搜索页顶栏（圆角输入框 + 整合式「搜索 | 范围切换」双段胶囊）
@@ -59,6 +60,9 @@ class SearchTopAppBar extends StatelessWidget implements PreferredSizeWidget {
     required FocusNode actionFocusNode,
   }) {
     if (event is! KeyDownEvent) return KeyEventResult.ignored;
+    if (DeviceProfile.isTv(context) && TvRemoteInputHost.hasActiveIme(context, controller)) {
+      return KeyEventResult.ignored;
+    }
     final key = event.logicalKey;
     if (key == LogicalKeyboardKey.arrowDown || key == LogicalKeyboardKey.arrowUp) {
       return _moveFocusVertically(context, node, key);
@@ -66,12 +70,12 @@ class SearchTopAppBar extends StatelessWidget implements PreferredSizeWidget {
     if (key == LogicalKeyboardKey.arrowRight) {
       final textLen = controller.text.length;
       final sel = controller.selection;
-      if (textLen == 0 || (sel.isValid && sel.baseOffset >= textLen)) {
+      if (textLen == 0 || (sel.isValid && sel.isCollapsed && sel.extentOffset >= textLen)) {
         actionFocusNode.requestFocus();
         return KeyEventResult.handled;
       }
     }
-    if (key == LogicalKeyboardKey.escape) {
+    if (key == LogicalKeyboardKey.escape && !DeviceProfile.isTv(context)) {
       node.unfocus();
       return KeyEventResult.handled;
     }
@@ -196,90 +200,98 @@ class SearchTopAppBar extends StatelessWidget implements PreferredSizeWidget {
       actions: [
         Padding(
           padding: const EdgeInsets.only(right: 12),
-          child: TvFocusable(
-            focusNode: actionFocusNode,
-            onTap: onSearchPressed,
-            borderRadius: BorderRadius.circular(18),
-            scaleMultiplier: 1.06,
-            showFocusBorder: isTv,
-            child: Container(
-              height: 36,
-              decoration: BoxDecoration(
-                color: theme.colorScheme.primary,
-                borderRadius: BorderRadius.circular(18),
-                boxShadow: [
-                  BoxShadow(
-                    color: theme.colorScheme.primary.withOpacity(0.22),
-                    blurRadius: 5,
-                    offset: const Offset(0, 1.5),
+          child: Container(
+            height: 36,
+            decoration: BoxDecoration(
+              color: theme.colorScheme.primary,
+              borderRadius: BorderRadius.circular(18),
+              boxShadow: [
+                BoxShadow(
+                  color: theme.colorScheme.primary.withOpacity(0.22),
+                  blurRadius: 5,
+                  offset: const Offset(0, 1.5),
+                ),
+              ],
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TvFocusable(
+                  focusNode: actionFocusNode,
+                  onTap: onSearchPressed,
+                  onCustomKeyEvent: (node, event) => handleActionKeyEvent(
+                    context: context,
+                    node: node,
+                    event: event,
+                    searchFocusNode: focusNode,
+                    onSubmit: onSearchPressed,
                   ),
-                ],
-              ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Semantics(
-                    label: '执行搜索',
-                    button: true,
-                    child: FilledButton(
-                      style: FilledButton.styleFrom(
-                        padding: const EdgeInsets.symmetric(horizontal: 11),
-                        shape: const RoundedRectangleBorder(
-                          borderRadius: BorderRadius.horizontal(left: Radius.circular(18)),
-                        ),
-                        minimumSize: const Size(0, 36),
-                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                      ),
-                      onPressed: onSearchPressed,
-                      child: Text(
-                        '搜索',
-                        style: TextStyle(
-                          fontSize: 13,
-                          fontWeight: FontWeight.bold,
-                          color: theme.colorScheme.onPrimary,
-                        ),
-                      ),
-                    ),
-                  ),
-                  Container(
-                    width: 1,
-                    height: 16,
-                    color: theme.colorScheme.onPrimary.withOpacity(0.28),
-                  ),
-                  InkWell(
-                    onTap: onScopeTap,
-                    borderRadius: const BorderRadius.horizontal(right: Radius.circular(18)),
-                    child: Padding(
-                      padding: const EdgeInsets.fromLTRB(7, 0, 8, 0),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(
-                            currentScope.icon,
-                            size: 13,
-                            color: theme.colorScheme.onPrimary.withOpacity(0.9),
+                  borderRadius: const BorderRadius.horizontal(left: Radius.circular(18)),
+                  showFocusBorder: isTv,
+                  child: ExcludeFocus(
+                    child: Semantics(
+                      label: '执行搜索',
+                      button: true,
+                      child: FilledButton(
+                        style: FilledButton.styleFrom(
+                          padding: const EdgeInsets.symmetric(horizontal: 11),
+                          shape: const RoundedRectangleBorder(
+                            borderRadius: BorderRadius.horizontal(left: Radius.circular(18)),
                           ),
-                          const SizedBox(width: 3),
-                          Text(
-                            currentScope.shortLabel,
-                            style: TextStyle(
-                              fontSize: 11.5,
-                              fontWeight: FontWeight.w600,
-                              color: theme.colorScheme.onPrimary,
-                            ),
-                          ),
-                          const SizedBox(width: 1),
-                          Icon(
-                            Icons.arrow_drop_down_rounded,
-                            size: 18,
+                          minimumSize: const Size(0, 36),
+                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        ),
+                        onPressed: onSearchPressed,
+                        child: Text(
+                          '搜索',
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.bold,
                             color: theme.colorScheme.onPrimary,
                           ),
-                        ],
+                        ),
                       ),
                     ),
                   ),
-                ],
-              ),
+                ),
+                Container(
+                  width: 1,
+                  height: 16,
+                  color: theme.colorScheme.onPrimary.withOpacity(0.28),
+                ),
+                TvFocusable(
+                  onTap: onScopeTap,
+                  borderRadius: const BorderRadius.horizontal(right: Radius.circular(18)),
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(7, 0, 8, 0),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          currentScope.icon,
+                          size: 13,
+                          color: theme.colorScheme.onPrimary.withOpacity(0.9),
+                        ),
+                        const SizedBox(width: 3),
+                        Text(
+                          currentScope.shortLabel,
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w600,
+                            color: theme.colorScheme.onPrimary,
+                          ),
+                        ),
+                        const SizedBox(width: 1),
+                        Icon(
+                          Icons.arrow_drop_down_rounded,
+                          size: 18,
+                          color: theme.colorScheme.onPrimary,
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
             ),
           ),
         ),

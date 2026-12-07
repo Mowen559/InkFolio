@@ -208,6 +208,23 @@ Future<HikerUrlWithHeaders?> resolveHikerAudioSource(
     }
     if (entries.isNotEmpty) return null;
 
+    if (DslEpisodePlayResolver.needsDslResolution(raw, pageParams: pageParams)) {
+      final dslEntry = await DslEpisodePlayResolver.resolveSingleUrl(
+        raw,
+        pageParams: pageParams,
+        initialHeaders: headers,
+        cancelled: cancelled,
+      );
+      if (dslEntry != null) {
+        return HikerUrlWithHeaders(
+          url: dslEntry.url,
+          headers: dslEntry.headers,
+          lyric: dslEntry.lyric,
+        );
+      }
+      return null;
+    }
+
     final result = await resolveHikerMediaAction(
       raw,
       ruleTitle: ruleTitle,

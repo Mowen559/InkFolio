@@ -101,6 +101,10 @@ class DslExpressionAndExtractors {
       if (m == null) return '';
       return grp <= m.groupCount ? (m.group(grp) ?? '') : (m.group(0) ?? '');
     }
+    final defMatch = RegExp(r'''^default\(\s*['"](.*?)['"]\s*\)$''').firstMatch(p);
+    if (defMatch != null) {
+      return (value == null || value.toString().isEmpty) ? defMatch.group(1) : value;
+    }
     return value;
   }
 
@@ -336,7 +340,9 @@ class DslExpressionAndExtractors {
 
   static dynamic runCryptoStep(dynamic inputData, Map<String, dynamic> step) {
     final op = step['op']?.toString() ?? '';
-    final raw = inputData is String ? inputData : jsonEncode(inputData ?? '');
+    final field = step['inputField']?.toString().trim() ?? '';
+    final effective = (field.isNotEmpty && inputData is Map) ? inputData[field] : inputData;
+    final raw = effective is String ? effective : jsonEncode(effective ?? '');
     if (op == 'md5') return md5.convert(utf8.encode(raw)).toString();
     if (op == 'sha256') return sha256.convert(utf8.encode(raw)).toString();
     if (op == 'hmac') {
@@ -358,6 +364,15 @@ class DslExpressionAndExtractors {
         return out;
       }
 
+      Uint8List decodeHex(String hex) {
+        final clean = hex.replaceAll(RegExp(r'\s+'), '');
+        final out = Uint8List(clean.length ~/ 2);
+        for (var i = 0; i < out.length; i++) {
+          out[i] = int.parse(clean.substring(i * 2, i * 2 + 2), radix: 16);
+        }
+        return out;
+      }
+
       final keyLen = (int.tryParse(step['keyBits']?.toString() ?? '128') ?? 128) == 256 ? 32 : 16;
       final key = enc.Key(padKey(step['key']?.toString() ?? '', keyLen));
       final iv = enc.IV(padKey(step['iv']?.toString() ?? '', 16));
@@ -366,6 +381,10 @@ class DslExpressionAndExtractors {
       if (op == 'aesEncrypt') {
         return aes.encrypt(raw, iv: iv).base64;
       } else {
+        final inEnc = '${step['inputEncoding'] ?? 'base64'}'.trim().toLowerCase();
+        if (inEnc == 'hex') {
+          return aes.decrypt(enc.Encrypted(decodeHex(raw.trim())), iv: iv);
+        }
         return aes.decrypt64(raw.trim(), iv: iv);
       }
     }

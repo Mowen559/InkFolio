@@ -21,7 +21,10 @@ class HikerShimBridge {
     ({String crypto, String shims, String template})? assets,
   }) async {
     // 0. QuickJS 引擎原生 BigInt 垫片守卫与全域 global 规范化
+    final runtimePlatform = Platform.operatingSystem;
+    final runtimeEngine = (Platform.isIOS || Platform.isMacOS) ? 'javascriptcore' : 'quickjs';
     jsRuntime.evaluate('''
+      globalThis.__hikerRuntimeInfo = { platform: '$runtimePlatform', engine: '$runtimeEngine' };
       var _g = (typeof globalThis !== 'undefined') ? globalThis : this;
       _g.global = _g;
       _g.window = _g;

@@ -23,6 +23,11 @@ class DslDetailedHttpResult {
 
 /// 原生多域名并发对冲（Hedged Race）+ 5 分钟死源熔断记忆执行器
 class DslHttpFailover {
+  static int resolveTimeoutMs(Map<String, dynamic> step, int candidateCount) {
+    final parsed = int.tryParse('${step['timeoutMs'] ?? ''}');
+    if (parsed != null && parsed > 0) return parsed;
+    return candidateCount > 1 ? 2800 : 8000;
+  }
   static final Map<String, String> _healthyOriginMemory = {};
   static final Map<String, int> _deadOriginUntilMs = {};
   static const int _deadCooldownMs = 5 * 60 * 1000;
@@ -159,7 +164,7 @@ class DslHttpFailover {
     final poolKey = '$appId::${step['poolKey'] ?? rawCandidates.map(extractOrigin).join('|')}';
     final candidates = _prioritizeHealthyOrigin(poolKey, rawCandidates);
     final expectJson = step['expectJson'] == true;
-    final timeoutMs = int.tryParse('${step['timeoutMs'] ?? 0}') ?? (candidates.length > 1 ? 2800 : 8000);
+    final timeoutMs = resolveTimeoutMs(step, candidates.length);
     DslDetailedHttpResult? lastRes;
     Object? lastErr;
     for (final targetUrl in candidates) {
@@ -235,7 +240,7 @@ class DslHttpFailover {
     final poolKey = '$appId::${step['poolKey'] ?? rawCandidates.map(extractOrigin).join('|')}';
     final candidates = _prioritizeHealthyOrigin(poolKey, rawCandidates);
     final expectJson = step['expectJson'] == true;
-    final timeoutMs = int.tryParse('${step['timeoutMs'] ?? 0}') ?? (candidates.length > 1 ? 2800 : 8000);
+    final timeoutMs = resolveTimeoutMs(step, candidates.length);
     final now = DateTime.now().millisecondsSinceEpoch;
 
     bool isValidResponse(({int status, String body, String finalUrl}) r) =>

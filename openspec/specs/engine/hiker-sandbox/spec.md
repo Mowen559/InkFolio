@@ -5,6 +5,24 @@ This capability defines the client-side JavaScript execution environment, QuickJ
 
 ## Requirements
 
+### Requirement: Platform-Truthful Java and Android Host Bridge
+The runtime SHALL share Java capability resolution with Electron and report native Java/DEX readiness only after a connected host handshake. Android Workers SHALL access bounded public reflection and app-private, read-only DEX loading through root-isolate RPC. Native references MUST be released on Worker termination and recycling; Apple/PC and direct engines without a handler MUST report the native capability unavailable.
+
+#### Scenario: Unknown Android class on a platform without the host
+- **WHEN** a rule requests an unmapped class without a working native Java handler
+- **THEN** the runtime rejects with HIKER_CAPABILITY_UNAVAILABLE and keeps supported portable Java mappings operational
+
+#### Scenario: Apple engine coverage is distinguished from Android
+- **WHEN** Java compatibility tests execute on macOS or iOS
+- **THEN** runtime metadata identifies JavaScriptCore and platform capabilities do not assert a JVM, ART or DEX backend
+
+### Requirement: Verified Shared Java I/O Assets
+The client SHALL consume the verified shared shim bundle and manifest. Real QuickJS tests MUST validate IntBuffer, SequenceInputStream, binary random files and overlapping Cipher output using the same behavior fixture as Electron. Random files SHALL be sandbox-confined, limited to 32 handles per engine and 64 MiB per file with 64 KiB transfers, and closed on engine disposal.
+
+#### Scenario: Shared Java file operations execute through the native host
+- **WHEN** a rule opens a sandbox RandomAccessFile and performs offset writes, reads and truncation
+- **THEN** exact binary bytes and Java cursor/EOF semantics are preserved, invalid paths and bounds fail explicitly, and engine closure releases all file handles
+
 ### Requirement: Android Native Network Bridge
 The rule sandbox MUST support synchronous `fetch()` and `request()` operations on Android devices by bridging execution through `/system/bin/curl`.
 

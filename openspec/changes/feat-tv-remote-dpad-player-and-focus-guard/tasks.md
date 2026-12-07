@@ -35,3 +35,10 @@
 - [x] 6.1 在 Flutter `deepcloud-client/lib/presentation/pages/player_page.dart` 中建立首帧与断点续播加载守卫状态（`_hasRenderedFirstFrame`）：始终挂载底层 `Video` 视口，在上层浮层覆盖 `_buildLoadingStage()` 并接入平滑淡出动画（280ms），仅在首帧实际解码渲染（`width > 0 && position > 0`）且断点 Seek 完成后淡出，消除起播黑屏。
 - [x] 6.2 在 Electron `deepcloud-ui/src/components/video/hooks/player-engine/player-event-dispatcher.ts` 及 `video-player.tsx` 中完善起播等待状态守卫：在 `first-frame-rendered` 事件到达且 `tryAlignResume` 断点对齐完成前，维持 `isLoading`，杜绝加载动画过早消失。
 - [x] 6.3 运行 Flutter 单元测试及 OpenSpec 校验，确保两端加载过渡平滑且规范 100% 通过。
+
+## 7. 2026-12-06 TV 输入与遥控生命周期回归修复
+
+- [x] 7.1 先复现 OK 无法重开键盘、返回焦点丢失、隐藏提交节点、搜索左键无效与手柄 A 确认失效五类失败。
+- [x] 7.2 接入全局 TV 输入宿主，覆盖系统键盘重开、连接关闭后的原路由/原 FocusScope 安全恢复、输入编辑与空间寻焦分流、返回状态与监听器释放。
+- [x] 7.3 修复输入提交按钮回调覆盖及隐藏节点，拆开搜索/范围按钮焦点，统一卡片键码与重复确认守卫。
+- [x] 7.4 输入生命周期（18 项新增）与关联回归 14 套共 72/72 通过，8 文件 analyze 0 问题、OpenSpec 6/6 与变更严格校验、文件行数门禁通过，主仓双向台账 #651 已更新；无 ADB 设备，电视系统 IME 留待真机验收。

@@ -53,6 +53,7 @@ class DslRoleDispatcher {
       'tracker-provider': '剧集追更服务',
       'metadata-provider': '影视元数据刮削',
       'widget-provider': '通用组件与扩展服务',
+      'catalog-provider': '媒体目录与源解析服务',
       'searchable-source': '影视资源检索源',
       'danmaku-provider': '弹幕服务',
       'lyrics-provider': '歌词服务',

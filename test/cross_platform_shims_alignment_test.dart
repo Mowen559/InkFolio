@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:deepcloud_mobile/core/engine/js_engine.dart';
@@ -50,7 +51,7 @@ void main() {
       ''');
 
       if (ret.isError) {
-        print('TEST 1 ERROR: ${ret.stringResult}');
+        debugPrint('TEST 1 ERROR: ${ret.stringResult}');
       }
       expect(ret.isError, isFalse);
       expect(ret.stringResult, contains('hasCryptoUtil":true'));
@@ -98,10 +99,11 @@ void main() {
       ''');
 
       if (ret.isError) {
-        print('TEST 1 ERROR: ${ret.stringResult}');
+        debugPrint('TEST 1 ERROR: ${ret.stringResult}');
       }
       expect(ret.isError, isFalse);
-      expect(ret.stringResult, contains('title":"简介： 精彩视界内容"'));
+      // Jsoup Element.text preserves inline adjacency; <b> does not introduce a space.
+      expect(ret.stringResult, contains('title":"简介：精彩视界内容"'));
       expect(ret.stringResult, contains('firstHref":"https://example.com/path/1"'));
       expect(ret.stringResult, contains('listCount":3'));
       expect(ret.stringResult, contains('secondId":"2"'));
@@ -141,7 +143,7 @@ void main() {
       ''');
 
       if (ret.isError) {
-        print('TEST 1 ERROR: ${ret.stringResult}');
+        debugPrint('TEST 1 ERROR: ${ret.stringResult}');
       }
       expect(ret.isError, isFalse);
       expect(ret.stringResult, contains('mapVal1":"val1"'));
@@ -181,7 +183,7 @@ void main() {
       ''');
 
       if (ret.isError) {
-        print('TEST 1 ERROR: ${ret.stringResult}');
+        debugPrint('TEST 1 ERROR: ${ret.stringResult}');
       }
       expect(ret.isError, isFalse);
       expect(ret.stringResult, contains('hasLazyRule":true'));

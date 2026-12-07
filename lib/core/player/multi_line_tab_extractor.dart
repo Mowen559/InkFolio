@@ -48,13 +48,17 @@ class MultiLineTabExtractor {
     caseSensitive: false,
   );
   static final RegExp _tabActionUrlRegex = RegExp(
-    r'(?:@lazyRule=|lazyRule=|putVar|putMyVar|setItem|refreshPage)',
+    r'(?:@lazyRule=|lazyRule=|putVar|putMyVar|setItem|refreshPage|updateItemUi|js:|^\.js:)',
     caseSensitive: false,
   );
+  static const Set<ArticleColType> _tabColSet = {
+    ArticleColType.scrollButton, ArticleColType.flexButton,
+    ArticleColType.text2, ArticleColType.text3, ArticleColType.text4, ArticleColType.text5,
+  };
   static final RegExp _tabLeadingMarkRegex = RegExp(r'^[•·●◆▶▸✓✔★☆\s]+');
   static final RegExp _activeTabHintRegex = RegExp(r'^[•·●◆▶▸✓✔]|#[0-9a-fA-F]{6}|“”|<font', caseSensitive: false);
 
-  /// 探测详情页中的 Tab 动态换线区（优先命中 `▸ 播放线路` 标题直属区，避免被页面顶部普通分类 `scroll_button` 截胡）
+  /// 探测详情页中的 Tab 动态换线区（支持异构按钮混排与最多 32 条线路，优先命中 `▸ 播放线路` 标题直属区）
   static ({bool hasTabLines, List<RuleItem> tabButtons, int headerIndex}) detectTabLineControls(
     List<RuleItem> items,
   ) {
@@ -63,26 +67,22 @@ class MultiLineTabExtractor {
     ({bool hasTabLines, List<RuleItem> tabButtons, int headerIndex})? fallbackMatch;
     for (int i = 0; i < items.length; i++) {
       final col = items[i].colType;
-      final isTabCol = col == ArticleColType.scrollButton ||
-          col == ArticleColType.flexButton ||
-          col == ArticleColType.text2 ||
-          col == ArticleColType.text3 ||
-          col == ArticleColType.text4 ||
-          col == ArticleColType.text5;
-      if (!isTabCol) continue;
+      if (!_tabColSet.contains(col)) continue;
       if (LineAggregatorHelpers.isCompositeControlBar(items[i].title)) continue;
-      final isTextCol = col != ArticleColType.scrollButton && col != ArticleColType.flexButton;
-      if (isTextCol && LineAggregatorHelpers.isExplicitEpisodeTitle(items[i].title)) continue;
+      final isFirstTextCol = col != ArticleColType.scrollButton && col != ArticleColType.flexButton;
+      if (isFirstTextCol && LineAggregatorHelpers.isExplicitEpisodeTitle(items[i].title)) continue;
 
       int end = i;
-      while (end < items.length &&
-          items[end].colType == col &&
-          !LineAggregatorHelpers.isCompositeControlBar(items[end].title) &&
-          !(isTextCol && LineAggregatorHelpers.isExplicitEpisodeTitle(items[end].title))) {
+      while (end < items.length) {
+        final c = items[end].colType;
+        if (!_tabColSet.contains(c)) break;
+        if (LineAggregatorHelpers.isCompositeControlBar(items[end].title)) break;
+        final cIsText = c != ArticleColType.scrollButton && c != ArticleColType.flexButton;
+        if (cIsText && LineAggregatorHelpers.isExplicitEpisodeTitle(items[end].title)) break;
         end++;
       }
       final run = items.sublist(i, end);
-      if (run.length >= 2 && run.length <= 16) {
+      if (run.length >= 2 && run.length <= 32) {
         final hasHeaderAbove = i > 0 && isTabLineSectionHeader(items[i - 1], i - 1, items);
         final scriptCount = run.where((b) => _tabActionUrlRegex.hasMatch(b.url ?? '')).length;
         final hasActiveEmptyOrMarked = run.any(
@@ -90,7 +90,8 @@ class MultiLineTabExtractor {
         );
         final qualityOrLabelCount = run.where((b) => LineAggregatorHelpers.isQualityOrSourceLabel(b.title)).length;
         final hasEpisodesAfter = items.skip(end).any((it) => MultiLineAggregator.isPlayableEpisode(it));
-        if (hasHeaderAbove && (!isTextCol || scriptCount >= 1 || qualityOrLabelCount >= 1)) {
+        final allTextCols = run.every((b) => b.colType != ArticleColType.scrollButton && b.colType != ArticleColType.flexButton);
+        if (hasHeaderAbove && (!allTextCols || scriptCount >= 1 || qualityOrLabelCount >= 1)) {
           return (
             hasTabLines: true,
             tabButtons: List<RuleItem>.unmodifiable(run),
@@ -98,7 +99,7 @@ class MultiLineTabExtractor {
           );
         }
         final hasEnoughTabScripts = scriptCount >= 2 || (run.length == 2 && scriptCount == 1 && hasActiveEmptyOrMarked);
-        final looksLikeTextTabBar = isTextCol
+        final looksLikeTextTabBar = allTextCols
             ? (hasEpisodesAfter && (hasEnoughTabScripts || (qualityOrLabelCount >= 2 && items.skip(end).any((it) => LineAggregatorHelpers.isExplicitEpisodeTitle(it.title)))))
             : (hasEnoughTabScripts && hasEpisodesAfter);
         if (fallbackMatch == null && looksLikeTextTabBar) {

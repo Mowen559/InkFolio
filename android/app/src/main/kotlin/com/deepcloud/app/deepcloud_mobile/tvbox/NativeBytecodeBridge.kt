@@ -1,0 +1,344 @@
+package com.deepcloud.app.deepcloud_mobile.tvbox
+
+import android.content.Context
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.util.Log
+import dalvik.system.DexClassLoader
+import io.flutter.plugin.common.BinaryMessenger
+import io.flutter.plugin.common.MethodChannel
+import java.io.File
+import java.io.FileOutputStream
+import java.lang.reflect.Method
+import java.net.HttpURLConnection
+import java.net.URL
+import java.security.MessageDigest
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
+import java.util.zip.ZipFile
+
+/**
+ * 纯中立 Android 字节码/DEX 反射沙箱通道（零内置任何业务包名、类名或规则）。
+ * 所有目标类名候选（classCandidates）与方法名均由外部 DSL 工具包显式传入。
+ */
+object NativeBytecodeBridge {
+    private val executor = Executors.newCachedThreadPool()
+    private val main = Handler(Looper.getMainLooper())
+    private val classLoaders = ConcurrentHashMap<String, DexClassLoader>()
+    private val bootstrappedLoaders = ConcurrentHashMap<String, Boolean>()
+    private val instances = ConcurrentHashMap<String, Any>()
+
+    fun registerWith(messenger: BinaryMessenger, context: Context) {
+        val handler = MethodChannel.MethodCallHandler { call, result ->
+            when (call.method) {
+                "checkSupport" -> result.success(
+                    mapOf(
+                        "supported" to true,
+                        "platform" to "android",
+                        "sdkInt" to Build.VERSION.SDK_INT,
+                    )
+                )
+                "probeDeps" -> {
+                    val depJars = call.argument<List<String>>("depJars")
+                        ?.map { it.trim() }
+                        ?.filter { it.isNotEmpty() }
+                        ?: emptyList()
+                    val download = call.argument<Boolean>("download") ?: false
+                    executor.execute {
+                        val items = depJars.map { dep ->
+                            try {
+                                val cached = findCachedArtifact(context.applicationContext, dep)
+                                val file = if (cached != null) cached else if (download) ensureArtifactFile(context.applicationContext, dep) else null
+                                mapOf(
+                                    "url" to dep,
+                                    "ready" to (file != null && file.isFile && file.length() > 0L),
+                                    "size" to (file?.length() ?: 0L),
+                                    "path" to (file?.absolutePath ?: ""),
+                                )
+                            } catch (t: Throwable) {
+                                mapOf("url" to dep, "ready" to false, "error" to formatError(t))
+                            }
+                        }
+                        main.post { result.success(mapOf("ok" to true, "items" to items)) }
+                    }
+                }
+                "invoke" -> {
+                    val jarPath = call.argument<String>("jarPath")?.trim().orEmpty()
+                    val depJars = call.argument<List<String>>("depJars")
+                        ?.map { it.trim() }
+                        ?.filter { it.isNotEmpty() }
+                        ?: emptyList()
+                    val className = call.argument<String>("className")?.trim().orEmpty()
+                    val classCandidates = call.argument<List<String>>("classCandidates")
+                        ?.map { it.trim() }
+                        ?.filter { it.isNotEmpty() }
+                        ?: emptyList()
+                    val method = call.argument<String>("method")?.trim().orEmpty()
+                    val ext = call.argument<String>("ext").orEmpty()
+                    val args = call.argument<List<Any?>>("args") ?: emptyList()
+                    val bootstrapClasses = call.argument<List<String>>("bootstrapClasses")
+                        ?.map { it.trim() }
+                        ?.filter { it.isNotEmpty() }
+                        ?: emptyList()
+                    val bootstrapMethod = call.argument<String>("bootstrapMethod")?.trim().orEmpty().ifEmpty { "init" }
+                    val candidates = (classCandidates + listOf(className)).filter { it.isNotEmpty() }.distinct()
+                    executor.execute {
+                        val response = try {
+                            val out = invokeArtifact(
+                                context.applicationContext,
+                                jarPath,
+                                depJars,
+                                candidates,
+                                method,
+                                ext,
+                                args,
+                                bootstrapClasses,
+                                bootstrapMethod,
+                            )
+                            mapOf("ok" to true, "data" to out)
+                        } catch (t: Throwable) {
+                            Log.e("NativeBytecodeBridge", "invoke failed: $method (${candidates.firstOrNull()})", t)
+                            mapOf("ok" to false, "error" to formatError(t))
+                        }
+                        main.post { result.success(response) }
+                    }
+                }
+                else -> result.notImplemented()
+            }
+        }
+        MethodChannel(messenger, "deepcloud/bytecode_reflect").setMethodCallHandler(handler)
+        MethodChannel(messenger, "deepcloud/tvbox_jar").setMethodCallHandler(handler)
+    }
+
+    private fun invokeArtifact(
+        context: Context,
+        rawArtifact: String,
+        depJars: List<String>,
+        classCandidates: List<String>,
+        methodName: String,
+        ext: String,
+        args: List<Any?>,
+        bootstrapClasses: List<String> = emptyList(),
+        bootstrapMethod: String = "init",
+    ): Any? {
+        require(rawArtifact.isNotEmpty() && classCandidates.isNotEmpty() && methodName.isNotEmpty()) {
+            "jarPath, classCandidates/className, method are required"
+        }
+        val depFiles = depJars.distinct().map { ensureArtifactFile(context, it) }
+        val file = ensureArtifactFile(context, rawArtifact)
+        val dexPaths = (depFiles + file).joinToString(File.pathSeparator) { it.absolutePath }
+        val loader = classLoaders.getOrPut(dexPaths) {
+            val optDir = File(context.codeCacheDir, "dc_dex_opt").apply { mkdirs() }
+            val libDir = extractNativeLibs(context, depFiles + file, sha256(dexPaths))
+            DexClassLoader(dexPaths, optDir.absolutePath, libDir?.absolutePath, context.classLoader)
+        }
+        runBootstrapIfNeeded(loader, dexPaths, context, bootstrapClasses, bootstrapMethod)
+
+        val instanceKey = "$dexPaths|${classCandidates.joinToString(",")}|$ext"
+        val instance = instances.getOrPut(instanceKey) {
+            val cls = resolveTargetClass(loader, classCandidates)
+            val obj = cls.getDeclaredConstructor().newInstance()
+            tryInitInstance(cls, obj, context, ext)
+            obj
+        }
+        if (methodName == "init") return true
+
+        val cls = instance.javaClass
+        val targetMethod = findMatchingMethod(cls, methodName, args.size)
+            ?: throw NoSuchMethodException("${cls.name}.$methodName(${args.size} args)")
+        val converted = convertArgs(targetMethod.parameterTypes, args)
+        return targetMethod.invoke(instance, *converted)
+    }
+
+    private fun findCachedArtifact(context: Context, rawArtifact: String): File? {
+        val parts = rawArtifact.split(";md5;", ignoreCase = true)
+        val location = parts[0].trim()
+        val expectedMd5 = if (parts.size > 1) parts[1].trim().lowercase() else ""
+        if (!location.startsWith("http://") && !location.startsWith("https://")) {
+            val local = File(location)
+            return if (local.isFile && local.length() > 0L) local else null
+        }
+        val cacheDir = File(context.codeCacheDir, "dc_dex_jars").apply { mkdirs() }
+        val target = File(cacheDir, "${sha256(location)}.jar")
+        if (target.isFile && target.length() > 0L) {
+            if (expectedMd5.isEmpty() || md5File(target) == expectedMd5) return target
+        }
+        return null
+    }
+
+    private fun formatError(t: Throwable): String {
+        val cause = t.cause ?: t
+        return "${cause.javaClass.simpleName}: ${cause.message ?: t.message ?: "unknown"}"
+    }
+
+    private fun ensureArtifactFile(context: Context, rawArtifact: String): File {
+        val parts = rawArtifact.split(";md5;", ignoreCase = true)
+        val location = parts[0].trim()
+        val expectedMd5 = if (parts.size > 1) parts[1].trim().lowercase() else ""
+
+        val cacheDir = File(context.codeCacheDir, "dc_dex_jars").apply { mkdirs() }
+        val key = sha256(location)
+        val target = File(cacheDir, "$key.jar")
+        if (!location.startsWith("http://") && !location.startsWith("https://")) {
+            val local = File(location)
+            require(local.isFile) { "Local artifact not found: $location" }
+            if (target.isFile && target.length() == local.length() && target.lastModified() >= local.lastModified()) {
+                return target
+            }
+            if (target.exists()) target.setWritable(true)
+            local.inputStream().use { input -> FileOutputStream(target).use { output -> input.copyTo(output) } }
+            target.setReadOnly()
+            return target
+        }
+        if (target.isFile && target.length() > 0L) {
+            if (expectedMd5.isEmpty() || md5File(target) == expectedMd5) return target
+        }
+
+        val conn = (URL(location).openConnection() as HttpURLConnection).apply {
+            connectTimeout = 12000
+            readTimeout = 20000
+            setRequestProperty("User-Agent", "okhttp/4.12.0")
+        }
+        val bytes = conn.inputStream.use { it.readBytes() }
+        require(bytes.isNotEmpty() && bytes.size <= 32 * 1024 * 1024) { "Invalid artifact size" }
+        if (expectedMd5.isNotEmpty()) {
+            val actual = md5Bytes(bytes)
+            require(actual == expectedMd5) { "Artifact MD5 mismatch: $actual != $expectedMd5" }
+        }
+        FileOutputStream(target).use { it.write(bytes) }
+        target.setReadOnly()
+        return target
+    }
+
+    private fun extractNativeLibs(context: Context, archives: List<File>, key: String): File? {
+        val libRoot = File(context.codeCacheDir, "dc_dex_libs/$key")
+        if (libRoot.isDirectory && (libRoot.listFiles()?.isNotEmpty() == true)) return libRoot
+        var extracted = false
+        for (abi in Build.SUPPORTED_ABIS) {
+            val prefix = "lib/$abi/"
+            for (jar in archives) {
+                runCatching {
+                    ZipFile(jar).use { zip ->
+                        val entries = zip.entries()
+                        while (entries.hasMoreElements()) {
+                            val entry = entries.nextElement()
+                            if (!entry.isDirectory && entry.name.startsWith(prefix) && entry.name.endsWith(".so")) {
+                                val outName = entry.name.substringAfterLast('/')
+                                if (outName.isEmpty()) continue
+                                libRoot.mkdirs()
+                                val outFile = File(libRoot, outName)
+                                if (outFile.exists()) outFile.setWritable(true)
+                                zip.getInputStream(entry).use { inp ->
+                                    FileOutputStream(outFile).use { out -> inp.copyTo(out) }
+                                }
+                                outFile.setReadOnly()
+                                extracted = true
+                            }
+                        }
+                    }
+                }
+            }
+            if (extracted) break
+        }
+        return if (extracted) libRoot else null
+    }
+
+    private fun runBootstrapIfNeeded(
+        loader: ClassLoader,
+        artifactPath: String,
+        context: Context,
+        bootstrapClasses: List<String>,
+        bootstrapMethod: String,
+    ) {
+        if (bootstrapClasses.isEmpty()) return
+        val key = "$artifactPath|${bootstrapClasses.joinToString(",")}|$bootstrapMethod"
+        if (bootstrappedLoaders.putIfAbsent(key, true) != null) return
+        val appCtx = context.applicationContext ?: context
+        for (clsName in bootstrapClasses) {
+            val cls = try {
+                loader.loadClass(clsName)
+            } catch (_: ClassNotFoundException) {
+                continue
+            }
+            val mCtx = cls.methods.firstOrNull {
+                it.name == bootstrapMethod &&
+                    it.parameterTypes.size == 1 &&
+                    it.parameterTypes[0].isAssignableFrom(appCtx.javaClass)
+            } ?: cls.methods.firstOrNull {
+                it.name == bootstrapMethod &&
+                    it.parameterTypes.size == 1 &&
+                    Context::class.java.isAssignableFrom(it.parameterTypes[0])
+            }
+            if (mCtx != null) {
+                mCtx.invoke(null, appCtx)
+                return
+            }
+            val mEmpty = cls.methods.firstOrNull { it.name == bootstrapMethod && it.parameterTypes.isEmpty() }
+            if (mEmpty != null) {
+                mEmpty.invoke(null)
+                return
+            }
+        }
+    }
+
+    private fun resolveTargetClass(loader: ClassLoader, candidates: List<String>): Class<*> {
+        for (name in candidates) {
+            try {
+                return loader.loadClass(name)
+            } catch (_: ClassNotFoundException) {
+            }
+        }
+        throw ClassNotFoundException("Target class not found in: ${candidates.joinToString()}")
+    }
+
+    private fun tryInitInstance(cls: Class<*>, obj: Any, context: Context, ext: String) {
+        val mCtxExt = findMatchingMethod(cls, "init", 2)
+        if (mCtxExt != null && Context::class.java.isAssignableFrom(mCtxExt.parameterTypes[0])) {
+            mCtxExt.invoke(obj, context, ext)
+            return
+        }
+        val mExt = cls.methods.firstOrNull { it.name == "init" && it.parameterTypes.size == 1 && it.parameterTypes[0] == String::class.java }
+        if (mExt != null) {
+            mExt.invoke(obj, ext)
+            return
+        }
+        val mCtx = cls.methods.firstOrNull { it.name == "init" && it.parameterTypes.size == 1 && Context::class.java.isAssignableFrom(it.parameterTypes[0]) }
+        if (mCtx != null) {
+            mCtx.invoke(obj, context)
+            return
+        }
+        cls.methods.firstOrNull { it.name == "init" && it.parameterTypes.isEmpty() }?.invoke(obj)
+    }
+
+    private fun findMatchingMethod(cls: Class<*>, name: String, argCount: Int): Method? =
+        cls.methods.firstOrNull { it.name == name && it.parameterTypes.size == argCount }
+            ?: cls.methods.firstOrNull { it.name == name }
+
+    private fun convertArgs(paramTypes: Array<Class<*>>, args: List<Any?>): Array<Any?> {
+        return Array(paramTypes.size) { idx ->
+            val raw = if (idx < args.size) args[idx] else null
+            val pt = paramTypes[idx]
+            when {
+                pt == String::class.java -> raw?.toString() ?: ""
+                pt == Boolean::class.javaPrimitiveType || pt == Boolean::class.java ->
+                    raw as? Boolean ?: (raw?.toString()?.lowercase() == "true")
+                pt == Int::class.javaPrimitiveType || pt == Int::class.java ->
+                    (raw as? Number)?.toInt() ?: raw?.toString()?.toIntOrNull() ?: 0
+                pt == java.util.HashMap::class.java || pt == Map::class.java ->
+                    if (raw is Map<*, *>) HashMap<Any?, Any?>(raw) else HashMap<Any?, Any?>()
+                pt == List::class.java || pt == java.util.ArrayList::class.java ->
+                    if (raw is List<*>) ArrayList<Any?>(raw) else ArrayList<Any?>()
+                else -> raw
+            }
+        }
+    }
+
+    private fun sha256(s: String): String =
+        MessageDigest.getInstance("SHA-256").digest(s.toByteArray()).joinToString("") { "%02x".format(it) }
+
+    private fun md5Bytes(bytes: ByteArray): String =
+        MessageDigest.getInstance("MD5").digest(bytes).joinToString("") { "%02x".format(it) }
+
+    private fun md5File(file: File): String = md5Bytes(file.readBytes())
+}

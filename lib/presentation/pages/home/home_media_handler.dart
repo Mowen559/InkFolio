@@ -97,71 +97,50 @@ class HomeMediaHandler {
       }
     }
 
-    // 3. 正常点击分发
+    // 3. 正常点击分发（单飞门禁 + 代次防穿透）
     final currentTargetUrl = pageStack.isNotEmpty ? pageStack.last.targetUrl : rule.url;
-    HikerActionDispatcher.dispatchClick(
-      context: context,
-      item: item,
-      rule: rule,
-      onVarChanged: (k, v) => HikerIsolateRunner.enqueueVarWrite(k, v, rule.title),
-      onRefresh: onRefreshCurrentFrame,
-      onBack: (refresh) {
-        if (pageStack.length > 1) {
-          if (onPopFrame != null) {
-            onPopFrame!();
-          } else {
-            setState(() => pageStack.removeLast());
-          }
-          if (refresh) onRefreshCurrentFrame();
-        } else if (refresh) {
-          onRefreshCurrentFrame();
-        }
+    PlayerLaunchGuard.runGuardedAction(
+      () async {
+        final tapGen = PlayerLaunchGuard.currentGeneration;
+        await HikerActionDispatcher.dispatchClick(
+          context: context, item: item, rule: rule,
+          onVarChanged: (k, v) => HikerIsolateRunner.enqueueVarWrite(k, v, rule.title),
+          onRefresh: onRefreshCurrentFrame,
+          onBack: (refresh) {
+            if (pageStack.length > 1) {
+              if (onPopFrame != null) { onPopFrame!(); } else { setState(() => pageStack.removeLast()); }
+              if (refresh) onRefreshCurrentFrame();
+            } else if (refresh) {
+              onRefreshCurrentFrame();
+            }
+          },
+          onUpdateItems: (items) {
+            if (pageStack.isNotEmpty) setState(() => pageStack[pageStack.length - 1] = pageStack.last.copyWith(items: items));
+          },
+          onReplaceSingleItem: (oldItem, newItem) {
+            if (pageStack.isNotEmpty) {
+              final currentItems = List<RuleItem>.from(pageStack.last.items);
+              final idx = currentItems.indexWhere((it) => identical(it, oldItem) || (it.title == oldItem.title && it.url == oldItem.url));
+              if (idx != -1) { currentItems[idx] = newItem; setState(() => pageStack[pageStack.length - 1] = pageStack.last.copyWith(items: currentItems)); }
+            }
+          },
+          onUiAction: (action) {
+            if (pageStack.isNotEmpty) setState(() => pageStack[pageStack.length - 1] = pageStack.last.copyWith(items: HikerUiActions.applyActions(pageStack.last.items, [action])));
+          },
+          onForwardSubpage: (it, path, targetUrl, {inlineRule}) => onForwardSubpage(it, path, targetUrl, inlineRule: inlineRule),
+          onForwardDetail: (it, targetUrl, {inlineRule}) => onForwardDetail(it, targetUrl, inlineRule: inlineRule),
+          onSwitchRule: (ruleTitle, category) async {
+            final target = await AppDatabase.instance.getRuleByTitle(ruleTitle);
+            if (target != null) {
+              onSwitchRule(target);
+              if (category != null && category.isNotEmpty) onExecuteCurrentRule(category);
+            }
+          },
+          onPlayVideo: (url, title) { if (PlayerLaunchGuard.isCurrentGeneration(tapGen)) _navigateToPlayer(item, url, title, rule); },
+          currentUrl: currentTargetUrl, currentHtml: preloadedHtmlProvider(),
+        );
       },
-      onUpdateItems: (items) {
-        if (pageStack.isNotEmpty) {
-          setState(() {
-            pageStack[pageStack.length - 1] = pageStack.last.copyWith(items: items);
-          });
-        }
-      },
-      onReplaceSingleItem: (oldItem, newItem) {
-        if (pageStack.isNotEmpty) {
-          final currentItems = List<RuleItem>.from(pageStack.last.items);
-          final idx = currentItems.indexWhere(
-            (it) => identical(it, oldItem) || (it.title == oldItem.title && it.url == oldItem.url),
-          );
-          if (idx != -1) {
-            currentItems[idx] = newItem;
-            setState(() {
-              pageStack[pageStack.length - 1] = pageStack.last.copyWith(items: currentItems);
-            });
-          }
-        }
-      },
-      onUiAction: (action) {
-        if (pageStack.isNotEmpty) {
-          final updated = HikerUiActions.applyActions(pageStack.last.items, [action]);
-          setState(() {
-            pageStack[pageStack.length - 1] = pageStack.last.copyWith(items: updated);
-          });
-        }
-      },
-      onForwardSubpage: (it, path, targetUrl, {inlineRule}) =>
-          onForwardSubpage(it, path, targetUrl, inlineRule: inlineRule),
-      onForwardDetail: (it, targetUrl, {inlineRule}) =>
-          onForwardDetail(it, targetUrl, inlineRule: inlineRule),
-      onSwitchRule: (ruleTitle, category) async {
-        final target = await AppDatabase.instance.getRuleByTitle(ruleTitle);
-        if (target != null) {
-          onSwitchRule(target);
-          if (category != null && category.isNotEmpty) {
-            onExecuteCurrentRule(category);
-          }
-        }
-      },
-      onPlayVideo: (url, title) => _navigateToPlayer(item, url, title, rule),
-      currentUrl: currentTargetUrl,
-      currentHtml: preloadedHtmlProvider(),
+      dedupeKey: 'media:${item.title}:$rawUrl',
     );
   }
 

@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
@@ -266,6 +267,79 @@ void main() {
     expect(items[0].title, equals('night.mp3:4096000'));
     expect(items[0].url, equals('file:///storage/emulated/0/Music/night.mp3'));
     expect(items[1].title, equals('lossless.flac:28311552'));
+    engine.dispose();
+  });
+
+  test('5. ByteBuffer + ByteArrayOutputStream + java.lang.String + java.net.URL 二进制 POST', () async {
+    final rule = HikerRule(
+      id: 'test_java_net_nio_5',
+      title: 'JavaNetNioTest',
+      url: 'hiker://empty',
+      findRule: 'js:setResult([]);',
+    );
+    Map<String, dynamic>? capturedReq;
+    final engine = HikerJsEngine(
+      rule: rule,
+      httpFetchSync: (req) {
+        capturedReq = req;
+        // 返回含非UTF-8字节的二进制响应 (0x08, 0x96, 0x01) + UTF-8 'OK' (0x4f, 0x4b)
+        return jsonEncode({
+          'statusCode': 200,
+          'code': 200,
+          'headers': {'date': 'Mon, 07 Dec 2026 08:00:00 GMT'},
+          'body': '0896014f4b',
+          'url': req['url'],
+        });
+      },
+    );
+    await engine.initSandbox(currentUrl: 'hiker://empty', page: 1);
+
+    final items = await engine.executeCode('''
+      js:
+      var buf = java.nio.ByteBuffer.allocate(4).array();
+      buf[0] = 1; buf[1] = -1; buf[2] = 0x41; buf[3] = 0x42;
+      var bos = new java.io.ByteArrayOutputStream();
+      bos.write(buf, 0, buf.length);
+      var utf8Bytes = new java.lang.String('河豚').getBytes('UTF-8');
+      bos.write(utf8Bytes, 0, utf8Bytes.length);
+      var decoded = '' + new java.lang.String(utf8Bytes, 'UTF-8');
+      var body = bos.toByteArray();
+
+      var conn = new java.net.URL('https://example.com/api/proto').openConnection();
+      conn.setRequestMethod('POST');
+      conn.setUseCaches(false);
+      conn.setDoOutput(true);
+      conn.setRequestProperty('Content-Type', 'application/x-protobuf');
+      var os = conn.getOutputStream();
+      os.write(body, 0, body.length);
+      os.flush();
+      os.close();
+
+      var code = conn.getResponseCode();
+      var dt = conn.getDate();
+      var is = conn.getInputStream();
+      var out = new java.io.ByteArrayOutputStream();
+      var rbuf = java.nio.ByteBuffer.allocate(8).array();
+      while (true) {
+        var n = is.read(rbuf);
+        if (n <= 0) break;
+        out.write(rbuf, 0, n);
+      }
+      is.close();
+      var respBytes = out.toByteArray();
+      setResult([{
+        title: decoded + '|' + code + '|' + (dt > 0 ? 'DATE_OK' : 'NO_DATE') + '|' + respBytes.length + '|' + (respBytes[1] & 0xff),
+        url: 'hiker://empty',
+        col_type: 'text_1'
+      }]);
+    ''');
+
+    expect(capturedReq, isNotNull);
+    expect(capturedReq!['method'], equals('POST'));
+    expect(capturedReq!['toHex'], isTrue);
+    expect(capturedReq!['bodyBase64'], isNotEmpty);
+    expect(items.length, equals(1));
+    expect(items[0].title, equals('河豚|200|DATE_OK|5|150'));
     engine.dispose();
   });
 }

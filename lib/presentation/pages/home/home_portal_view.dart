@@ -100,7 +100,7 @@ class HomePortalView extends StatelessWidget {
     final currentItems = currentFrame?.items ?? const [];
     final canPopStack = pageStack.length > 1;
     final isRootHome = !canPopStack && (currentFrame == null || currentFrame.entry == 'home');
-    final hideRuleSearch = AppSettings.instance.hideRuleSearchInput;
+    final hideRuleSearch = AppSettings.instance.isHideRuleSearchInputForRule(currentRule?.title);
 
     final displayItems = RuleItemFilter.filterDisplayItems(
       items: currentItems,

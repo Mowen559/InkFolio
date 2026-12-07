@@ -139,10 +139,10 @@ class IsolateAssetsAndStorage {
 
   static String? _resolveScopedKey(String key, String? ruleTitle) {
     if (ruleTitle == null || ruleTitle.isEmpty) return null;
-    if (!key.contains('@')) return '$ruleTitle@$key';
-    if (key.startsWith('$ruleTitle@')) {
-      return key.substring('$ruleTitle@'.length);
+    if (key.startsWith('__') || key.startsWith('hiker://') || key.startsWith('file://')) {
+      return null;
     }
+    if (!key.contains('@')) return '$ruleTitle@$key';
     return null;
   }
 

@@ -50,6 +50,7 @@ class DslProtocolRouterHelper {
     required DeepAppPackage pkg,
     required DslIsolateExecutor pipelineExecutor,
     required void Function(String pageKey, Map<String, dynamic> params) onNavigate,
+    void Function(String pageKey, Map<String, dynamic> params, String mode, List<Map<String, dynamic>>? onReturn)? onNavigateEx,
     required Future<bool> Function(String appId, String pageKey, Map<String, dynamic> params)? onNavigateApp,
     required Future<void> Function(List<Map<String, dynamic>> acts) runFallback,
   }) async {
@@ -59,6 +60,10 @@ class DslProtocolRouterHelper {
         : '';
     final nextPage = act['page']?.toString() ?? pkg.entryPage;
     final params = act['params'] is Map ? Map<String, dynamic>.from(act['params']) : <String, dynamic>{};
+    final mode = '${act['mode'] ?? 'push'}'.trim() == 'replace' ? 'replace' : 'push';
+    final onReturn = rawAct['onReturn'] is List
+        ? (rawAct['onReturn'] as List).whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList()
+        : null;
     if (hasExternal && targetApp != pkg.id) {
       final opened = (targetApp.isNotEmpty && onNavigateApp != null)
           ? await onNavigateApp(targetApp, nextPage, params)
@@ -69,6 +74,10 @@ class DslProtocolRouterHelper {
       }
       return;
     }
-    onNavigate(nextPage, params);
+    if (onNavigateEx != null) {
+      onNavigateEx(nextPage, params, mode, onReturn);
+    } else {
+      onNavigate(nextPage, params);
+    }
   }
 }

@@ -78,7 +78,7 @@ extension _HomeNavigationPart on _HomePageState {
       );
       final displayable = RuleItemFilter.filterDisplayItems(
         items: initialItems, isRootHome: false,
-        hideRuleSearch: AppSettings.instance.hideRuleSearchInput, entry: entry, path: path,
+        hideRuleSearch: AppSettings.instance.isHideRuleSearchInputForRule(top.rule.title), entry: entry, path: path,
       );
       final clearLoading = !holdAgg && displayable.isNotEmpty;
       _mutateState(() {
@@ -271,8 +271,9 @@ extension _HomeNavigationPart on _HomePageState {
 
     _mutateState(() { _pageStack.add(subpageFrame); _isLoading = true; _errorMessage = null; });
 
+    final sandboxUrl = HikerActionDispatcher.resolveSubpageExecutionUrl(effectiveUrl, item);
     await _executeFrameSandbox(
-      targetFrame: subpageFrame, targetUrl: effectiveUrl, pageParams: pageParams, entry: 'subpage', path: path,
+      targetFrame: subpageFrame, targetUrl: sandboxUrl, pageParams: pageParams, entry: 'subpage', path: path,
       onRefreshFrame: () => _refreshSubpageFrame(_pageStack.last),
       resolveCode: (engine) => _resolveSubpageCode(engine, subpageFrame.rule, path, effectiveInline),
       onEmptyCode: () => throw Exception('子页面 [$path] 未配置执行脚本'),
@@ -317,9 +318,10 @@ extension _HomeNavigationPart on _HomePageState {
     });
 
     final pageParams = frame.pageParams ?? HikerActionDispatcher.extractPageParams(frame.parentItem, frame.targetUrl);
+    final sandboxUrl = HikerActionDispatcher.resolveSubpageExecutionUrl(frame.targetUrl, frame.parentItem);
     await _executeFrameSandbox(
       targetFrame: frame,
-      targetUrl: frame.targetUrl,
+      targetUrl: sandboxUrl,
       pageParams: pageParams,
       entry: 'subpage',
       path: path,
@@ -338,9 +340,10 @@ extension _HomeNavigationPart on _HomePageState {
     });
 
     final pageParams = frame.pageParams ?? HikerActionDispatcher.extractPageParams(frame.parentItem, frame.targetUrl);
+    final sandboxUrl = HikerActionDispatcher.resolveSubpageExecutionUrl(frame.targetUrl, frame.parentItem);
     await _executeFrameSandbox(
       targetFrame: frame,
-      targetUrl: frame.targetUrl,
+      targetUrl: sandboxUrl,
       pageParams: pageParams,
       entry: 'detail',
       onRefreshFrame: () => _refreshDetailFrame(_pageStack.last),

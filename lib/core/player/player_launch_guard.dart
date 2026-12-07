@@ -17,6 +17,7 @@ class PlayerLaunchGuard {
   static final Object _actionZoneKey = Object();
 
   static int _activeActionCount = 0;
+  static int _actionGeneration = 0;
   static DateTime? _activeActionStartedAt;
   static final Map<String, DateTime> _inFlightKeys = {};
   static String? _lastCompletedActionKey;
@@ -31,7 +32,7 @@ class PlayerLaunchGuard {
   static DateTime? _lastAudioTrackAt;
 
   static const Duration _actionLeaseTimeout = Duration(seconds: 6);
-  static const Duration _actionCooldown = Duration(milliseconds: 350);
+  static const Duration _actionCooldown = Duration(milliseconds: 450);
   static const Duration _routeDebounce = Duration(milliseconds: 500);
   static const Duration _sameAudioWindow = Duration(milliseconds: 1200);
 
@@ -39,12 +40,18 @@ class PlayerLaunchGuard {
 
   static int get activeAudioStageCount => _activeAudioStageRoutes;
 
-  @visibleForTesting
   static int get activeActionCount => _activeActionCount;
+
+  static int get currentGeneration => _actionGeneration;
+
+  static int bumpGeneration() => ++_actionGeneration;
+
+  static bool isCurrentGeneration(int token) => token == _actionGeneration;
 
   @visibleForTesting
   static void resetForTest() {
     _activeActionCount = 0;
+    _actionGeneration = 0;
     _activeActionStartedAt = null;
     _inFlightKeys.clear();
     _lastCompletedActionKey = null;
@@ -77,6 +84,10 @@ class PlayerLaunchGuard {
     if (Zone.current[_actionZoneKey] == true) {
       return await action();
     }
+    if (isActionBusy) {
+      debugPrint('[PlayerLaunchGuard] 拦截并发重复点击 (busy)');
+      return null;
+    }
     final now = DateTime.now();
     _inFlightKeys.removeWhere((_, startedAt) => now.difference(startedAt) > _actionLeaseTimeout);
     final effectiveKey = (dedupeKey != null && dedupeKey.isNotEmpty) ? dedupeKey : null;
@@ -93,6 +104,7 @@ class PlayerLaunchGuard {
     }
 
     _activeActionCount++;
+    _actionGeneration++;
     _activeActionStartedAt = now;
     if (effectiveKey != null) _inFlightKeys[effectiveKey] = now;
     try {

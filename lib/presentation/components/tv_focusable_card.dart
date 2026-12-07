@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../core/device/device_profile.dart';
+import '../../core/device/tv_remote_key_mapper.dart';
 
 /// TV 端遥控器空间寻焦与卡片交互包装器 (TvFocusable)
 ///
@@ -127,13 +128,15 @@ class _TvFocusableState extends State<TvFocusable> with SingleTickerProviderStat
           (isTvDevice && FocusManager.instance.highlightMode == FocusHighlightMode.traditional) || isRecentKeyNav;
       if (shouldEnsureVisible) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (mounted && context.mounted && _effectiveFocusNode.hasPrimaryFocus && Scrollable.maybeOf(context) != null) {
+          if (mounted &&
+              context.mounted &&
+              _effectiveFocusNode.hasPrimaryFocus &&
+              Scrollable.maybeOf(context) != null) {
             Scrollable.ensureVisible(
               context,
               alignment: isTvDevice ? 0.5 : 0.35,
-              alignmentPolicy: isTvDevice
-                  ? ScrollPositionAlignmentPolicy.explicit
-                  : ScrollPositionAlignmentPolicy.keepVisibleAtEnd,
+              alignmentPolicy:
+                  isTvDevice ? ScrollPositionAlignmentPolicy.explicit : ScrollPositionAlignmentPolicy.keepVisibleAtEnd,
               duration: const Duration(milliseconds: 220),
               curve: Curves.easeOutCubic,
             );
@@ -156,6 +159,7 @@ class _TvFocusableState extends State<TvFocusable> with SingleTickerProviderStat
   }
 
   KeyEventResult _handleKeyEvent(FocusNode node, KeyEvent event) {
+    if (!node.hasPrimaryFocus) return KeyEventResult.ignored;
     // 0. 优先允许外部拦截器处理特定键盘事件 (例如多维分级菜单的上下行跳转联动)
     if (widget.onCustomKeyEvent != null) {
       final customResult = widget.onCustomKeyEvent!(node, event);
@@ -164,13 +168,15 @@ class _TvFocusableState extends State<TvFocusable> with SingleTickerProviderStat
       }
     }
 
-    if (event is! KeyDownEvent || !node.hasPrimaryFocus) return KeyEventResult.ignored;
+    if (event is KeyRepeatEvent &&
+        ((TvRemoteKeyMapper.isSelectKey(event.logicalKey) && widget.onTap != null) ||
+            (TvRemoteKeyMapper.isMenuKey(event.logicalKey) && widget.onLongPress != null))) {
+      return KeyEventResult.handled;
+    }
+    if (event is! KeyDownEvent) return KeyEventResult.ignored;
 
     // 1. 遥控器确定键 (Center / Select / Enter / Space)
-    if (event.logicalKey == LogicalKeyboardKey.select ||
-        event.logicalKey == LogicalKeyboardKey.enter ||
-        event.logicalKey == LogicalKeyboardKey.space ||
-        event.logicalKey == LogicalKeyboardKey.numpadEnter) {
+    if (TvRemoteKeyMapper.isSelectKey(event.logicalKey)) {
       if (widget.onTap != null) {
         widget.onTap!();
         return KeyEventResult.handled;
@@ -178,7 +184,7 @@ class _TvFocusableState extends State<TvFocusable> with SingleTickerProviderStat
     }
 
     // 2. 遥控器菜单键 (Menu / ContextMenu)
-    if (event.logicalKey == LogicalKeyboardKey.contextMenu) {
+    if (TvRemoteKeyMapper.isMenuKey(event.logicalKey)) {
       if (widget.onLongPress != null) {
         widget.onLongPress!();
         return KeyEventResult.handled;
@@ -234,9 +240,7 @@ class _TvFocusableState extends State<TvFocusable> with SingleTickerProviderStat
             child: Stack(
               clipBehavior: Clip.none,
               children: [
-                widget.builder != null
-                    ? widget.builder!(context, _isFocused)
-                    : widget.child!,
+                widget.builder != null ? widget.builder!(context, _isFocused) : widget.child!,
                 // 聚焦时的高亮呼吸边框轮廓 (仅当启用聚焦边框时展示)
                 if (_isFocused && widget.showFocusBorder)
                   Positioned.fill(

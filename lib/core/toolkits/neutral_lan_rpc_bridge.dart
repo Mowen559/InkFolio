@@ -1,0 +1,162 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart';
+import '../database/app_database.dart';
+import '../dsl/dsl_isolate_executor.dart';
+import '../dsl/dsl_role_dispatcher.dart';
+
+/// 纯中立跨设备局域网 RPC 协同原语（`target: "lanRpc"`）
+/// 仅负责按 Token 鉴权透传/执行已安装的 DSL 管线或沙箱调用，零内置业务协议。
+class NeutralLanRpcBridge {
+  NeutralLanRpcBridge._();
+
+  static const String _prefEndpointKey = 'sys_lan_rpc_endpoint';
+  static const String _prefTokenKey = 'sys_lan_rpc_token';
+  static HttpServer? _server;
+  static String _serverToken = '';
+
+  static Future<({String endpoint, String token})> loadConfig() async {
+    final ep = (await AppDatabase.instance.getVar(_prefEndpointKey)) ?? '';
+    final tk = (await AppDatabase.instance.getVar(_prefTokenKey)) ?? '';
+    return (endpoint: ep.trim(), token: tk.trim());
+  }
+
+  static Future<void> saveConfig({required String endpoint, String token = ''}) async {
+    await AppDatabase.instance.putVar(_prefEndpointKey, endpoint.trim());
+    await AppDatabase.instance.putVar(_prefTokenKey, token.trim());
+  }
+
+  static bool get isServerRunning => _server != null;
+  static int get serverPort => _server?.port ?? 0;
+
+  static Future<dynamic> execute(Map<String, dynamic> step, Dio dio, {CancelToken? cancelToken}) async {
+    final action = '${step['action'] ?? 'invoke'}'.trim();
+    if (action == 'status') {
+      final cfg = await loadConfig();
+      return {
+        'running': isServerRunning,
+        'port': serverPort,
+        'endpoint': cfg.endpoint,
+        'hasToken': cfg.token.isNotEmpty,
+      };
+    }
+    if (action == 'startServer') {
+      final port = int.tryParse('${step['port'] ?? 19896}') ?? 19896;
+      final token = '${step['token'] ?? ''}'.trim();
+      final actualPort = await startServer(port: port, token: token);
+      return {'running': actualPort > 0, 'port': actualPort};
+    }
+    if (action == 'stopServer') {
+      await stopServer();
+      return const {'running': false, 'port': 0};
+    }
+    if (action == 'saveConfig') {
+      await saveConfig(endpoint: '${step['endpoint'] ?? ''}', token: '${step['token'] ?? ''}');
+      return const {'saved': true};
+    }
+    final res = await invokePeer(
+      dio,
+      payload: step['payload'] is Map ? Map<String, dynamic>.from(step['payload'] as Map) : step,
+      endpointOverride: '${step['endpoint'] ?? ''}'.trim(),
+      tokenOverride: '${step['token'] ?? ''}'.trim(),
+      cancelToken: cancelToken,
+    );
+    return res ?? step['fallback'];
+  }
+
+  static Future<dynamic> invokePeer(
+    Dio dio, {
+    required Map<String, dynamic> payload,
+    String endpointOverride = '',
+    String tokenOverride = '',
+    CancelToken? cancelToken,
+  }) async {
+    if (Zone.current[#dcLanRpcHop] == true) return null;
+    final cfg = await loadConfig();
+    final endpoint = endpointOverride.isNotEmpty ? endpointOverride : cfg.endpoint;
+    final token = tokenOverride.isNotEmpty ? tokenOverride : cfg.token;
+    if (endpoint.isEmpty) return null;
+
+    final uri = Uri.parse(endpoint.endsWith('/') ? '${endpoint}dsl/invoke' : '$endpoint/dsl/invoke');
+    final resp = await dio.post<dynamic>(
+      uri.toString(),
+      data: payload,
+      options: Options(
+        headers: {if (token.isNotEmpty) 'x-lan-token': token},
+        sendTimeout: const Duration(seconds: 8),
+        receiveTimeout: const Duration(seconds: 20),
+        validateStatus: (_) => true,
+      ),
+      cancelToken: cancelToken,
+    );
+    if ((resp.statusCode ?? 0) >= 400) return null;
+    final data = resp.data is String ? jsonDecode(resp.data as String) : resp.data;
+    if (data is Map && data['ok'] == true) return data['data'];
+    return null;
+  }
+
+  static Future<int> startServer({int port = 19896, String token = ''}) async {
+    if (kIsWeb) return 0;
+    await stopServer();
+    _serverToken = token.trim();
+    final srv = await HttpServer.bind(InternetAddress.anyIPv4, port);
+    _server = srv;
+    srv.listen((HttpRequest req) async {
+      try {
+        if (_serverToken.isNotEmpty && req.headers.value('x-lan-token') != _serverToken) {
+          req.response.statusCode = HttpStatus.forbidden;
+          await req.response.close();
+          return;
+        }
+        if (req.uri.path == '/ping') {
+          req.response.headers.contentType = ContentType.json;
+          req.response.write(jsonEncode({'ok': true, 'platform': Platform.operatingSystem}));
+          await req.response.close();
+          return;
+        }
+        if (req.uri.path == '/dsl/invoke' && req.method == 'POST') {
+          final body = await utf8.decoder.bind(req).join();
+          final payload = jsonDecode(body) as Map<String, dynamic>;
+          final appId = '${payload['appId'] ?? ''}'.trim();
+          final role = '${payload['role'] ?? 'catalog-provider'}'.trim();
+          final pipeline = '${payload['pipeline'] ?? 'resolveCatalogStage'}'.trim();
+          final params = Map<String, dynamic>.from(payload['params'] as Map? ?? payload);
+          final exec = DslIsolateExecutor(appResolver: DslAppRepository.resolveAppById);
+
+          final out = await runZoned(() async {
+            if (appId.isNotEmpty) {
+              final pkg = await DslAppRepository.resolveAppById(appId);
+              if (pkg == null) throw StateError('未安装目标 DSL 工具包: $appId');
+              return (await exec.execute(pkg, pipeline, {'params': params, 'state': const {}, 'route': const {}}, bypassCache: true)).data;
+            }
+            return DslRoleDispatcher.executeCallRole(
+              {'op': 'callRole', 'role': role, 'pipeline': pipeline, 'params': params, 'mode': 'first-success'},
+              exec,
+              appResolver: DslAppRepository.resolveAppById,
+              bypassCache: true,
+            );
+          }, zoneValues: const {#dcLanRpcHop: true});
+          req.response.headers.contentType = ContentType.json;
+          req.response.write(jsonEncode({'ok': true, 'data': out}));
+          await req.response.close();
+          return;
+        }
+        req.response.statusCode = HttpStatus.notFound;
+        await req.response.close();
+      } catch (e) {
+        req.response.statusCode = HttpStatus.internalServerError;
+        req.response.write(jsonEncode({'ok': false, 'error': '$e'}));
+        await req.response.close();
+      }
+    });
+    return srv.port;
+  }
+
+  static Future<void> stopServer() async {
+    final s = _server;
+    _server = null;
+    if (s != null) await s.close(force: true);
+  }
+}

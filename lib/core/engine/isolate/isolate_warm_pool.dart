@@ -36,13 +36,13 @@ class WarmWorkerSlot {
   /// 记录 Worker 执行期间自身写入/删除的变量，防止下次温热复用差量同步时漏删或漏覆写
   void recordWorkerVariableMutation(String key, String? value) {
     final cleanTitle = ruleTitle.trim();
-    final String? mirrorKey = cleanTitle.isEmpty
+    final String? mirrorKey = (cleanTitle.isEmpty ||
+            key.contains('@') ||
+            key.startsWith('__') ||
+            key.startsWith('hiker://') ||
+            key.startsWith('file://'))
         ? null
-        : (!key.contains('@')
-            ? '$cleanTitle@$key'
-            : (key.startsWith('$cleanTitle@')
-                ? key.substring('$cleanTitle@'.length)
-                : null));
+        : '$cleanTitle@$key';
     if (value == null) {
       lastPushedVars.remove(key);
       if (mirrorKey != null) lastPushedVars.remove(mirrorKey);

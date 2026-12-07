@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import '../../domain/models/rule.dart';
 import '../database/app_database.dart';
 import '../updater/release_mirror.dart';
+import 'rule_override_helpers.dart';
 import 'user_agreement_content.dart';
 
 /// 全局客户端运行偏好设置 (AppSettings)
@@ -14,6 +15,7 @@ class AppSettings extends ChangeNotifier {
   AppSettings._internal();
 
   static const String keyHideRuleSearchInput = '__setting_hide_rule_search_input__';
+  static const String keyRuleHideSearchOverrides = '__setting_rule_hide_search_overrides__';
   static const String keyAutoDetectClipboard = '__setting_auto_detect_clipboard__';
   static const String keyEnableMultiLineAggregation = '__setting_enable_multiline_aggregation__';
   static const String keyRuleAggregationOverrides = '__setting_rule_aggregation_overrides__';
@@ -24,12 +26,15 @@ class AppSettings extends ChangeNotifier {
   static const String keyEnableHiker52020Server = '__setting_enable_hiker_52020_server__';
   static const String keyCenterPlayerBottomControls = '__setting_center_player_bottom_controls__';
   static const String keyDanmakuEnabled = '__setting_danmaku_enabled__';
+  static const String keyPlayerAudioDelayMs = '__setting_player_audio_delay_ms__';
+  static const String keyTvHwdecMode = '__setting_tv_hwdec_mode__';
   static const String keyUserAgreementAcceptedVersion = '__setting_user_agreement_accepted_version__';
   static const String keyUserAgreementAcceptedAt = '__setting_user_agreement_accepted_at__';
   static const String keyUpdateMirrorPrefix = '__setting_update_mirror_prefix__';
   static const String currentUserAgreementVersion = UserAgreementContent.version;
 
   bool _hideRuleSearchInput = true; // 默认开启隐藏小程序自带搜索框
+  Map<String, bool> _ruleHideSearchOverrides = <String, bool>{};
   bool _autoDetectClipboard = true; // 默认开启剪切板口令检测
   bool _enableMultiLineAggregation = false; // 遵照用户意向，多线路聚合默认关闭，可在设置或详情按需开启
   Map<String, bool> _ruleAggregationOverrides = <String, bool>{};
@@ -40,6 +45,8 @@ class AppSettings extends ChangeNotifier {
   bool _enableHiker52020Server = false; // 默认关闭 52020 传统兼容端口，需显式开启
   bool _centerPlayerBottomControls = false;
   bool _danmakuEnabled = true;
+  int _playerAudioDelayMs = 0;
+  String _tvHwdecMode = 'auto';
   String _acceptedUserAgreementVersion = '';
   String _acceptedUserAgreementAt = '';
   String _updateMirrorPrefix = ReleaseMirror.defaultMirrorPrefix;
@@ -58,6 +65,7 @@ class AppSettings extends ChangeNotifier {
   }
 
   bool get hideRuleSearchInput => _hideRuleSearchInput;
+  Map<String, bool> get ruleHideSearchOverrides => Map.unmodifiable(_ruleHideSearchOverrides);
   bool get autoDetectClipboard => _autoDetectClipboard;
   bool get enableMultiLineAggregation => _enableMultiLineAggregation;
   set enableMultiLineAggregation(bool val) => setEnableMultiLineAggregation(val);
@@ -69,6 +77,9 @@ class AppSettings extends ChangeNotifier {
   bool get enableHiker52020Server => _enableHiker52020Server;
   bool get centerPlayerBottomControls => _centerPlayerBottomControls;
   bool get danmakuEnabled => _danmakuEnabled;
+  int get playerAudioDelayMs => _playerAudioDelayMs;
+  double get playerAudioDelaySeconds => _playerAudioDelayMs / 1000.0;
+  String get tvHwdecMode => _tvHwdecMode;
   bool get hasAcceptedUserAgreement => _acceptedUserAgreementVersion == currentUserAgreementVersion;
   String get acceptedUserAgreementVersion => _acceptedUserAgreementVersion;
   String get acceptedUserAgreementAt => _acceptedUserAgreementAt;
@@ -87,6 +98,9 @@ class AppSettings extends ChangeNotifier {
     try {
       final valSearch = await AppDatabase.instance.getVar(keyHideRuleSearchInput);
       _hideRuleSearchInput = valSearch == null ? true : (valSearch == '1' || valSearch == 'true');
+      _ruleHideSearchOverrides = RuleOverrideHelpers.decode(
+        await AppDatabase.instance.getVar(keyRuleHideSearchOverrides),
+      );
 
       final valClip = await AppDatabase.instance.getVar(keyAutoDetectClipboard);
       _autoDetectClipboard = valClip == null ? true : (valClip == '1' || valClip == 'true');
@@ -115,6 +129,11 @@ class AppSettings extends ChangeNotifier {
       final valDanmaku = await AppDatabase.instance.getVar(keyDanmakuEnabled);
       _danmakuEnabled = valDanmaku == null ? true : (valDanmaku == '1' || valDanmaku == 'true');
 
+      final rawDelay = int.tryParse((await AppDatabase.instance.getVar(keyPlayerAudioDelayMs)) ?? '');
+      _playerAudioDelayMs = (rawDelay ?? 0).clamp(-2000, 2000);
+      final rawHwdec = (await AppDatabase.instance.getVar(keyTvHwdecMode))?.trim();
+      _tvHwdecMode = (rawHwdec != null && rawHwdec.isNotEmpty) ? rawHwdec : 'auto';
+
       _acceptedUserAgreementVersion = (await AppDatabase.instance.getVar(keyUserAgreementAcceptedVersion))?.trim() ?? '';
       _acceptedUserAgreementAt = (await AppDatabase.instance.getVar(keyUserAgreementAcceptedAt))?.trim() ?? '';
       final valMirror = await AppDatabase.instance.getVar(keyUpdateMirrorPrefix);
@@ -129,6 +148,7 @@ class AppSettings extends ChangeNotifier {
       }
     } catch (_) {
       _hideRuleSearchInput = true;
+      _ruleHideSearchOverrides = <String, bool>{};
       _autoDetectClipboard = true;
       _enableMultiLineAggregation = false;
       _ruleAggregationOverrides = <String, bool>{};
@@ -138,6 +158,8 @@ class AppSettings extends ChangeNotifier {
       _enableHiker52020Server = false;
       _centerPlayerBottomControls = false;
       _danmakuEnabled = true;
+      _playerAudioDelayMs = 0;
+      _tvHwdecMode = 'auto';
       _acceptedUserAgreementVersion = '';
       _acceptedUserAgreementAt = '';
       _updateMirrorPrefix = ReleaseMirror.defaultMirrorPrefix;
@@ -340,6 +362,33 @@ class AppSettings extends ChangeNotifier {
     } catch (_) {}
   }
 
+  /// 查询指定规则/小程序是否隐藏自带搜索框（单规则覆盖优先，否则跟随全局）
+  bool isHideRuleSearchInputForRule(String? ruleTitleOrId) =>
+      RuleOverrideHelpers.resolve(_ruleHideSearchOverrides, _hideRuleSearchInput, ruleTitleOrId);
+
+  bool? getRuleHideSearchOverride(String? ruleTitleOrId) =>
+      RuleOverrideHelpers.getOverride(_ruleHideSearchOverrides, ruleTitleOrId);
+
+  Future<void> setRuleHideSearchOverride(String ruleTitleOrId, bool? hide) async {
+    final next = RuleOverrideHelpers.applySingle(_ruleHideSearchOverrides, ruleTitleOrId, hide);
+    if (next == null) return;
+    _ruleHideSearchOverrides = next;
+    notifyListeners();
+    try {
+      await _writeVar(keyRuleHideSearchOverrides, jsonEncode(next));
+    } catch (_) {}
+  }
+
+  Future<void> setRuleHideSearchOverridesBatch(Map<String, bool?> updates) async {
+    final next = RuleOverrideHelpers.applyBatch(_ruleHideSearchOverrides, updates);
+    if (next == null) return;
+    _ruleHideSearchOverrides = next;
+    notifyListeners();
+    try {
+      await _writeVar(keyRuleHideSearchOverrides, jsonEncode(next));
+    } catch (_) {}
+  }
+
   /// 设置是否隐藏小程序自带搜索框
   Future<void> setHideRuleSearchInput(bool hide) async {
     if (_hideRuleSearchInput == hide) return;
@@ -367,6 +416,28 @@ class AppSettings extends ChangeNotifier {
     notifyListeners();
     try {
       await _writeVar(keyDanmakuEnabled, enabled ? '1' : '0');
+    } catch (_) {}
+  }
+
+  /// 持久化播放器音画延迟微调（毫秒，范围 -2000ms ~ +2000ms）
+  Future<void> setPlayerAudioDelayMs(int delayMs) async {
+    final clamped = delayMs.clamp(-2000, 2000);
+    if (_playerAudioDelayMs == clamped) return;
+    _playerAudioDelayMs = clamped;
+    notifyListeners();
+    try {
+      await _writeVar(keyPlayerAudioDelayMs, clamped.toString());
+    } catch (_) {}
+  }
+
+  /// 持久化 TV 端 / 移动端的解码模式覆盖（auto / mediacodec-copy / mediacodec / no）
+  Future<void> setTvHwdecMode(String mode) async {
+    final normalized = mode.trim().isEmpty ? 'auto' : mode.trim();
+    if (_tvHwdecMode == normalized) return;
+    _tvHwdecMode = normalized;
+    notifyListeners();
+    try {
+      await _writeVar(keyTvHwdecMode, normalized);
     } catch (_) {}
   }
 

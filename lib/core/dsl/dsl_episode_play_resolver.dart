@@ -148,8 +148,12 @@ class DslEpisodePlayResolver {
         ? Map<String, dynamic>.from(pageParams['__dslResolvePlayParams'] as Map)
         : <String, dynamic>{};
     final flag = resolveFlagForUrl(rawUrl, pageParams);
+    final trackItem = pageParams['__dslTrackItem'] is Map
+        ? Map<String, dynamic>.from(pageParams['__dslTrackItem'] as Map)
+        : <String, dynamic>{'url': rawUrl, if (flag.isNotEmpty) 'flag': flag};
     final scope = <String, dynamic>{
-      'item': {'url': rawUrl, if (flag.isNotEmpty) 'flag': flag},
+      'item': trackItem,
+      if (pageParams['__dslState'] is Map) 'state': Map<String, dynamic>.from(pageParams['__dslState'] as Map),
       'route': route,
       'url': rawUrl,
       if (flag.isNotEmpty) 'flag': flag,

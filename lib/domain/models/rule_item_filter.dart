@@ -145,8 +145,9 @@ class RuleItemFilter {
           it.colType == ArticleColType.blankBlock;
       final isInput = it.colType == ArticleColType.input;
       final isWebview = it.colType == ArticleColType.x5WebviewSingle;
+      final hasNativeView = it.extra['nativeView'] is Map;
 
-      if (isLayout || isInput || isWebview) return true;
+      if (isLayout || isInput || isWebview || hasNativeView) return true;
       return hasTitle || hasDesc || hasImg;
     }).toList();
   }

@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'package:flutter/foundation.dart';
 import '../network/hiker_virtual_protocol_resolver.dart';
 import '../network/http_body_coercer.dart';
 import '../network/http_client.dart';
@@ -325,7 +326,7 @@ class HikerHttpExecutor {
 
       final finalUrl = sendResult.finalUri.toString();
       if (resp.statusCode >= 400) {
-        stderr.writeln('[HikerHttpExecutor] HTTP ${resp.statusCode}: $method $finalUrl');
+        debugPrint('[HikerHttpExecutor] HTTP ${resp.statusCode}: $method $finalUrl');
       }
 
       if (onlyHeaders) {
@@ -490,10 +491,7 @@ class HikerHttpExecutor {
                   : body.entries.map((e) => '${Uri.encodeQueryComponent(e.key.toString())}=${Uri.encodeQueryComponent(e.value?.toString() ?? '')}').join('&'))
               : body.toString());
 
-  String _bytesToHex(List<int> bytes) =>
-      bytes.map((b) => b.toRadixString(16).padLeft(2, '0')).join();
+  String _bytesToHex(List<int> bytes) => bytes.map((b) => b.toRadixString(16).padLeft(2, '0')).join();
 
-  String _errorMeta(String url) => jsonEncode({
-        'statusCode': 500, 'code': 500, 'headers': <String, String>{}, 'body': '', 'url': url,
-      });
+  String _errorMeta(String url) => jsonEncode({'statusCode': 500, 'code': 500, 'headers': <String, String>{}, 'body': '', 'url': url});
 }

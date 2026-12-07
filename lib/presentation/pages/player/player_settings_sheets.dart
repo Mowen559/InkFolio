@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
+import 'package:media_kit/media_kit.dart';
 import '../../../core/player/m3u8_quality_service.dart';
 import '../../../core/player/player_skip_intro_outro.dart';
 import 'player_bottom_controls_layout.dart';
 import 'player_skip_settings_section.dart';
+import 'player_tv_sync_section.dart';
 
 /// 播放器设置抽屉与高级浮层组件 (PlayerSettingsSheets)
 ///
@@ -176,6 +178,8 @@ class PlayerSettingsSheets {
     Duration currentPosition = Duration.zero,
     Duration totalDuration = Duration.zero,
     ValueChanged<SeriesSkipRule?>? onSkipRuleChanged,
+    Player? player,
+    ValueChanged<String>? onSyncHint,
   }) {
     showModalBottomSheet(
       context: context,
@@ -380,46 +384,18 @@ class PlayerSettingsSheets {
                       const SizedBox(height: 8),
                       Row(
                         children: [
-                          Expanded(
-                            child: ChoiceChip(
-                              label: const Center(child: Text('默认比例', style: TextStyle(fontSize: 12))),
-                              selected: curFit == BoxFit.contain,
-                              onSelected: (_) {
-                                curFit = BoxFit.contain;
-                                onSelectFitMode(BoxFit.contain);
-                                setSheetState(() {});
-                              },
-                            ),
-                          ),
+                          Expanded(child: ChoiceChip(label: const Center(child: Text('默认比例', style: TextStyle(fontSize: 12))), selected: curFit == BoxFit.contain, onSelected: (_) { curFit = BoxFit.contain; onSelectFitMode(BoxFit.contain); setSheetState(() {}); })),
                           const SizedBox(width: 8),
-                          Expanded(
-                            child: ChoiceChip(
-                              label: const Center(child: Text('铺满裁剪', style: TextStyle(fontSize: 12))),
-                              selected: curFit == BoxFit.cover,
-                              onSelected: (_) {
-                                curFit = BoxFit.cover;
-                                onSelectFitMode(BoxFit.cover);
-                                setSheetState(() {});
-                              },
-                            ),
-                          ),
+                          Expanded(child: ChoiceChip(label: const Center(child: Text('铺满裁剪', style: TextStyle(fontSize: 12))), selected: curFit == BoxFit.cover, onSelected: (_) { curFit = BoxFit.cover; onSelectFitMode(BoxFit.cover); setSheetState(() {}); })),
                           const SizedBox(width: 8),
-                          Expanded(
-                            child: ChoiceChip(
-                              label: const Center(child: Text('强制拉伸', style: TextStyle(fontSize: 12))),
-                              selected: curFit == BoxFit.fill,
-                              onSelected: (_) {
-                                curFit = BoxFit.fill;
-                                onSelectFitMode(BoxFit.fill);
-                                setSheetState(() {});
-                              },
-                            ),
-                          ),
+                          Expanded(child: ChoiceChip(label: const Center(child: Text('强制拉伸', style: TextStyle(fontSize: 12))), selected: curFit == BoxFit.fill, onSelected: (_) { curFit = BoxFit.fill; onSelectFitMode(BoxFit.fill); setSheetState(() {}); })),
                         ],
                       ),
-                      const SizedBox(height: 14),
-                      const Divider(height: 1),
-                      const SizedBox(height: 14),
+                      const SizedBox(height: 14), const Divider(height: 1), const SizedBox(height: 14),
+                      if (player != null) ...[
+                        PlayerTvSyncSection(player: player, onAppliedHint: onSyncHint),
+                        const SizedBox(height: 14), const Divider(height: 1), const SizedBox(height: 14),
+                      ],
 
                       // 4. 片头片尾记忆调节
                       if (onSkipRuleChanged != null) ...[

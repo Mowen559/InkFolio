@@ -1,10 +1,10 @@
 ﻿<#
 .SYNOPSIS
-    DeepCloud Flutter Windows EXE 标准安装包一键构建脚本
+    墨海云笈 Flutter Windows EXE 标准安装包一键构建脚本
 
 .DESCRIPTION
     1. 编译 Flutter Windows Release 生产二进制
-    2. 使用 Inno Setup 编译器将应用与依赖打包为 DeepCloud_Windows_Setup_v1.0.6.exe
+    2. 使用 Inno Setup 编译器将应用与依赖打包为 墨海云笈_Windows_Setup_v<version>.exe
     3. 输出产物至 deepcloud-client/dist/ 目录
 
 .EXAMPLE
@@ -25,7 +25,7 @@ $RootDir = Split-Path -Parent $ClientDir
 Set-Location -Path $ClientDir
 
 Write-Host "========================================" -ForegroundColor Cyan
-Write-Host " DeepCloud Windows EXE 安装包构建流程 " -ForegroundColor Cyan
+Write-Host " 墨海云笈 Windows EXE 安装包构建流程 " -ForegroundColor Cyan
 Write-Host "========================================" -ForegroundColor Cyan
 
 # 1. 查找 ISCC 编译器路径

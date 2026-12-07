@@ -7,6 +7,7 @@ import '../dsl/dsl_episode_play_resolver.dart';
 import '../network/http_client.dart';
 import '../router/hiker_action_parser.dart';
 import 'hiker_media_action.dart';
+import 'line_health_memory.dart';
 import 'm3u8_quality_service.dart';
 import 'racing_quality_policy.dart';
 
@@ -90,14 +91,17 @@ class MultiLineRacingEngine {
     int? position,
     Map<String, dynamic>? pageParams,
     String? preferredQuality,
-    int maxConcurrentLines = 8,
-    int staggerIntervalMs = 0,
-    int overallTimeoutMs = 3600,
-    int qualityGraceWindowMs = 200,
+    int maxConcurrentLines = 3,
+    int staggerIntervalMs = 250,
+    int hedgedDelayMs = 1200,
+    int overallTimeoutMs = 2800,
+    int qualityGraceWindowMs = 60,
     Future<void>? cancelled,
   }) async {
+    final raceStopwatch = Stopwatch()..start();
     int scoreWithPref(String label, String url, int idx) {
-      var score = RacingQualityPolicy.scoreCandidateQuality(label: label, url: url, rankIndex: idx);
+      var score = RacingQualityPolicy.scoreCandidateQuality(label: label, url: url, rankIndex: idx) +
+          LineHealthMemory.instance.scoreBonus(ruleTitle: ruleTitle, lineLabel: label, url: url);
       if (preferredQuality != null && preferredQuality.isNotEmpty) {
         final q = M3u8QualityService.inferQualityFromHint(label: label, url: url);
         if (q != null && q.toUpperCase() == preferredQuality.toUpperCase()) {
@@ -232,6 +236,7 @@ class MultiLineRacingEngine {
       graceWindowMs: qualityGraceWindowMs,
       onWinner: (picked) {
         if (completer.isCompleted) return;
+        LineHealthMemory.instance.recordSuccess(ruleTitle: ruleTitle, lineLabel: picked.entry.label, url: picked.url, latencyMs: raceStopwatch.elapsedMilliseconds);
         final tracks = <M3u8Track>[];
         for (final entry in allTracks.asMap().entries) {
           final t = entry.value;
@@ -279,12 +284,10 @@ class MultiLineRacingEngine {
     for (int i = 0; i < racingTargets.length; i++) {
       final entry = racingTargets[i];
       final score = scoreWithPref(entry.label, entry.url, i);
-      final maybeMasterM3u8 = entry.url.toLowerCase().contains('.m3u8') &&
-          M3u8QualityService.inferQualityFromHint(label: entry.label, url: entry.url) == null;
       candidateIndices.add(arbiter.addCandidate(
         (index: i, entry: entry, url: entry.url.trim(), headers: Map<String, String>.from(entry.headers)),
         score,
-        unresolved: needsHikerVideoResolution(entry.url, pageParams: pageParams) || maybeMasterM3u8,
+        unresolved: needsHikerVideoResolution(entry.url, pageParams: pageParams),
       ));
     }
     arbiter.sealCandidates();
@@ -299,18 +302,32 @@ class MultiLineRacingEngine {
       }
     }
 
+    var backupsTriggered = false;
+    final backupStarters = <void Function()>[];
+    void triggerHedgedBackupsNow() {
+      if (backupsTriggered || completer.isCompleted || raceCancelled.isCompleted) return;
+      backupsTriggered = true;
+      for (final t in staggerTimers) { t.cancel(); }
+      staggerTimers.clear();
+      for (final start in backupStarters) { start(); }
+    }
+
     for (int i = 0; i < racingTargets.length; i++) {
       final entry = racingTargets[i];
       final slotIdx = candidateIndices[i];
       final cancelToken = CancelToken();
       cancelTokens.add(cancelToken);
+      var started = false;
 
       Future<void> runLineProbe() async {
-        if (completer.isCompleted || cancelToken.isCancelled || raceCancelled.isCompleted) return;
+        if (started || completer.isCompleted || cancelToken.isCancelled || raceCancelled.isCompleted) return;
+        started = true;
         void markLineFailed() {
           failedEntryIndices.add(i);
           failedRawUrls.add(entry.rawUrl ?? entry.url);
+          LineHealthMemory.instance.recordFailure(ruleTitle: ruleTitle, lineLabel: entry.label, url: entry.url);
           arbiter.markFailed(slotIdx);
+          if (i == 0) triggerHedgedBackupsNow();
         }
 
         try {
@@ -374,13 +391,11 @@ class MultiLineRacingEngine {
 
           final resolvedScore = scoreWithPref(entry.label, finalUrl, i);
           resolvedSnapshots[i] = (label: entry.label, url: finalUrl, headers: extracted.headers);
-          final maybeMasterM3u8 = finalUrl.toLowerCase().contains('.m3u8') &&
-              M3u8QualityService.inferQualityFromHint(label: entry.label, url: finalUrl) == null;
           arbiter.updateCandidate(
             slotIdx,
             (index: i, entry: entry, url: finalUrl, headers: extracted.headers),
             resolvedScore,
-            unresolved: maybeMasterM3u8,
+            unresolved: false,
           );
 
           if (isDirectNonHttpStreamScheme(finalUrl) || hasSensitiveAuthToken(finalUrl)) {
@@ -425,27 +440,18 @@ class MultiLineRacingEngine {
         }
       }
 
-      if (staggerIntervalMs <= 0) {
+      if (i == 0 || (staggerIntervalMs <= 0 && hedgedDelayMs <= 0)) {
         unawaited(runLineProbe());
       } else {
-        staggerTimers.add(Timer(Duration(milliseconds: i * staggerIntervalMs), runLineProbe));
+        backupStarters.add(() => unawaited(runLineProbe()));
+        final delayMs = (hedgedDelayMs > 0 ? hedgedDelayMs : 0) + (i - 1) * (staggerIntervalMs > 0 ? staggerIntervalMs : 0);
+        staggerTimers.add(Timer(Duration(milliseconds: delayMs), () { backupsTriggered = true; unawaited(runLineProbe()); }));
       }
     }
 
-    if (cancelled != null) {
-      unawaited(cancelled.whenComplete(() {
-        cleanupPending();
-        if (!completer.isCompleted) completer.complete(buildFallbackFromSnapshots());
-      }));
-    }
+    if (cancelled != null) unawaited(cancelled.whenComplete(() { cleanupPending(); if (!completer.isCompleted) completer.complete(buildFallbackFromSnapshots()); }));
 
-    return completer.future.timeout(
-      Duration(milliseconds: overallTimeoutMs),
-      onTimeout: () {
-        cleanupPending();
-        return buildFallbackFromSnapshots();
-      },
-    );
+    return completer.future.timeout(Duration(milliseconds: overallTimeoutMs), onTimeout: () { cleanupPending(); return buildFallbackFromSnapshots(); });
   }
 
   /// 轻量探测单条候选流是否真实可达且非伪 200 HTML 错误页

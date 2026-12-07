@@ -219,5 +219,19 @@ void main() {
 
       engine.dispose();
     }, timeout: const Timeout(Duration(seconds: 30)));
+
+    test('5. query 参数后缀 .m3u8 且带 /m3u8/ 路径与内联请求头的播放链接识别为 video', () {
+      const mediaUrl =
+          'https://110.42.52.12/doapi/m3u8/U0NEMuLlKq-test?auth_key=1792733408151693775.m3u8;{Referer@https://110.42.52.12//&&Origin@https://110.42.52.12/}';
+      final nav = HikerActionParser.parseNavigation(mediaUrl);
+      expect(nav.kind, equals(HikerNavKind.video));
+      expect(HikerActionDispatcher.isMediaUrl(mediaUrl), isTrue);
+      final extracted = HikerActionParser.extractUrlAndHeaders(mediaUrl);
+      expect(extracted.headers['Referer'], equals('https://110.42.52.12//'));
+      expect(extracted.headers['Origin'], equals('https://110.42.52.12/'));
+      expect(HikerActionDispatcher.isMediaUrl('https://cdn.invalid/play?file=v.m3u8&t=1'), isTrue);
+      expect(HikerActionDispatcher.isMediaUrl('https://cdn.invalid/detail.html?next=v.m3u8'), isFalse);
+      expect(HikerActionDispatcher.isMediaUrl('https://cdn.invalid/v.mp4#ignoreVideo=true#'), isFalse);
+    });
   });
 }

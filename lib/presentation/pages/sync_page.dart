@@ -12,6 +12,7 @@ import 'sync/rule_sources_subpage.dart';
 import 'sync/webdav_subpage.dart';
 import 'sync/agent_bridge_subpage.dart';
 import 'sync/aggregation_settings_section.dart';
+import 'sync/rule_search_input_settings_section.dart';
 import 'sync/appearance_settings_sheet.dart';
 import 'sync/app_info_dialog.dart';
 import 'sync/app_update_tile.dart';
@@ -160,7 +161,7 @@ class _SyncPageState extends State<SyncPage> {
         SizedBox(height: isTv ? 24 : 20),
         _buildSectionHeader(theme, '界面与浏览偏好', isTv: isTv),
         SizedBox(height: isTv ? 12 : 10),
-        _buildHideSearchInputTile(theme, isDark),
+        RuleSearchInputSettingsSection(isDark: isDark),
         SizedBox(height: isTv ? 14 : 12),
         AggregationSettingsSection(isDark: isDark),
         SizedBox(height: isTv ? 14 : 12),
@@ -218,101 +219,6 @@ class _SyncPageState extends State<SyncPage> {
           color: theme.colorScheme.primary,
         ),
       ),
-    );
-  }
-
-  Widget _buildHideSearchInputTile(ThemeData theme, bool isDark) {
-    final hide = AppSettings.instance.hideRuleSearchInput;
-    final isTv = DeviceProfile.isTv(context);
-
-    Future<void> toggle() async {
-      await AppSettings.instance.setHideRuleSearchInput(!hide);
-      if (mounted) setState(() {});
-    }
-
-    return TvFocusable(
-      borderRadius: BorderRadius.circular(14),
-      scaleMultiplier: isTv ? 1.03 : 1.01,
-      onTap: toggle,
-      builder: (context, isFocused) {
-        final cardBg = isFocused
-            ? (isDark
-                ? theme.colorScheme.primary.withAlpha(55)
-                : theme.colorScheme.primaryContainer.withAlpha(160))
-            : (isDark ? theme.colorScheme.surface : Colors.white);
-
-        final cardBorder = isFocused
-            ? Border.all(
-                color: theme.colorScheme.primary,
-                width: isTv ? 2.5 : 2.0,
-              )
-            : Border.all(
-                color: isDark ? Colors.white12 : Colors.grey.withAlpha(50),
-                width: 1.0,
-              );
-
-        final titleColor = isFocused
-            ? (isDark ? Colors.white : theme.colorScheme.primary)
-            : theme.colorScheme.onSurface;
-
-        return Container(
-          padding: EdgeInsets.symmetric(
-            horizontal: isTv ? 20 : 16,
-            vertical: isTv ? 14 : 12,
-          ),
-          decoration: BoxDecoration(
-            color: cardBg,
-            borderRadius: BorderRadius.circular(14),
-            border: cardBorder,
-          ),
-          child: Row(
-            children: [
-              Container(
-                padding: EdgeInsets.all(isTv ? 12 : 10),
-                decoration: BoxDecoration(
-                  color: Colors.purple.withAlpha(isFocused ? 50 : 25),
-                  borderRadius: BorderRadius.circular(isTv ? 12 : 10),
-                ),
-                child: Icon(Icons.search_off_rounded, color: Colors.purple, size: isTv ? 28 : 24),
-              ),
-              SizedBox(width: isTv ? 16 : 14),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      '隐藏小程序自带搜索框',
-                      style: TextStyle(
-                        fontSize: isTv ? 17 : 15,
-                        fontWeight: isFocused ? FontWeight.bold : FontWeight.w600,
-                        color: titleColor,
-                      ),
-                    ),
-                    SizedBox(height: isTv ? 6 : 4),
-                    Text(
-                      '开启后自动隐藏规则页面自身声明的输入框/搜索组件，全端统一使用顶部常驻搜索栏',
-                      style: TextStyle(
-                        fontSize: isTv ? 13 : 12,
-                        color: isFocused
-                            ? theme.colorScheme.onSurface.withAlpha(190)
-                            : theme.colorScheme.onSurface.withAlpha(140),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(width: 8),
-              Switch(
-                value: hide,
-                onChanged: (val) async {
-                  await AppSettings.instance.setHideRuleSearchInput(val);
-                  if (mounted) setState(() {});
-                },
-              ),
-            ],
-          ),
-        );
-      },
     );
   }
 

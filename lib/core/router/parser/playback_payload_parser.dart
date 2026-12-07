@@ -68,22 +68,21 @@ class PlaybackPayloadParser {
       return HikerNavigation(kind: HikerNavKind.audio, url: url);
     }
 
-    final path =
-        extractUrlAndHeaders(url).url.split(RegExp(r'[?#]')).first.toLowerCase();
-    if (RegExp(r'\.(?:mp3|m4a|m4b|flac|aac|wav|ogg|oga|opus|wma|ape|amr)$')
-        .hasMatch(path)) {
+    final lowerRaw = url.toLowerCase();
+    final lowerClean = extractUrlAndHeaders(url).url.toLowerCase();
+    final path = lowerClean.split(RegExp(r'[?#]')).first;
+    if (RegExp(r'\.(?:html?|jsx?|css|apk|exe|zip|png|jpe?g|gif|webp|svg|avif)$').hasMatch(path) ||
+        lowerClean.contains('.mp4.jp') || lowerClean.contains('.mp4.png')) return null;
+    final audioRe = RegExp(r'\.(?:mp3|m4a|m4b|flac|aac|wav|ogg|oga|opus|wma|ape|amr)(?:$|[?#&])');
+    final videoRe = RegExp(r'(?:\.(?:m3u8|mp4|flv|mkv|webm|ts|mov|avi|wmv|rmvb|mpd|3gp)(?:$|[?#&])|qqbfdownload|mime=video%2f|=video_mp4)');
+    if (!lowerRaw.contains('#ignoremusic=true#') && (audioRe.hasMatch(path) || audioRe.hasMatch(lowerClean))) {
       return HikerNavigation(kind: HikerNavKind.audio, url: url);
     }
-    if (path.endsWith('.m3u8') || path.contains('/hls/')) {
-      return HikerNavigation(
-        kind: preferAudio ? HikerNavKind.audio : HikerNavKind.video,
-        url: url,
-      );
-    }
-    if (RegExp(r'\.(?:mp4|flv|mkv|webm|ts|mov|avi|wmv|rmvb|mpd)$')
-            .hasMatch(path) ||
-        RegExp(r'^(?:rtmp|rtsp|edl)://', caseSensitive: false).hasMatch(url)) {
-      return HikerNavigation(kind: HikerNavKind.video, url: url);
+    if (!lowerRaw.contains('#ignorevideo=true#') &&
+        (path.contains('/hls/') || path.contains('/m3u8/') || videoRe.hasMatch(path) || videoRe.hasMatch(lowerClean) ||
+            RegExp(r'^(?:rtmp|rtsp|edl)://', caseSensitive: false).hasMatch(url))) {
+      final isHls = path.contains('/hls/') || path.contains('/m3u8/') || lowerClean.contains('.m3u8');
+      return HikerNavigation(kind: (preferAudio && !isHls) ? HikerNavKind.audio : HikerNavKind.video, url: url);
     }
     return null;
   }

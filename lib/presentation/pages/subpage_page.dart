@@ -159,11 +159,15 @@ class _SubpagePageState extends State<SubpagePage> {
         currentUrl,
         savedParams,
       );
+      final sandboxUrl = HikerActionDispatcher.resolveSubpageExecutionUrl(
+        currentUrl,
+        widget.parentItem,
+      );
 
       await engine.initSandbox(
-        currentUrl: currentUrl,
+        currentUrl: sandboxUrl,
         page: 1,
-        input: currentUrl,
+        input: sandboxUrl,
         initialHtml: widget.parentHtml,
         initialPageParams: pageParams,
       );
@@ -351,7 +355,7 @@ class _SubpagePageState extends State<SubpagePage> {
 
     final isExpanded = DeviceProfile.isExpanded(context);
     final isTv = DeviceProfile.isTv(context);
-    final hideRuleSearch = AppSettings.instance.hideRuleSearchInput;
+    final hideRuleSearch = AppSettings.instance.isHideRuleSearchInputForRule(_effectiveRule?.title ?? widget.rule.title);
     final displayItems = RuleItemFilter.filterDisplayItems(
       items: _items,
       isRootHome: false,

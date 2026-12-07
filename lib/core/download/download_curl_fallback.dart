@@ -15,17 +15,25 @@ class DownloadCurlFallback {
         code == 406 ||
         code == 418 ||
         code == 503 ||
-        e.type == DioExceptionType.connectionError;
+        e.type == DioExceptionType.connectionError ||
+        e.error is HandshakeException ||
+        '${e.error}'.contains('HandshakeException');
   }
 
   static String get _executable => Platform.isWindows ? 'curl.exe' : 'curl';
 
-  static List<String> _buildArgs(String url, Map<String, String> headers, {int maxTimeSec = 25}) {
+  static List<String> _buildArgs(
+    String url,
+    Map<String, String> headers, {
+    int maxTimeSec = 25,
+    bool noProxy = false,
+  }) {
     final args = <String>[
       '-sS',
       '-L',
       '-k',
       '--http1.1',
+      if (noProxy) ...['--noproxy', '*'],
       if (Platform.isWindows) '--ssl-no-revoke',
       '--fail',
       '--max-time',
@@ -38,6 +46,27 @@ class DownloadCurlFallback {
     });
     args.add(url);
     return args;
+  }
+
+  /// 桌面端直连 `curl` 文本抓取（用于绕过 BoringSSL TLS 握手/IP-SNI 拦截）
+  static Future<String?> runCurlText(
+    String url, {
+    Map<String, String> headers = const {},
+    int maxTimeSec = 10,
+    bool noProxy = false,
+  }) async {
+    if (!_isDesktop) return null;
+    try {
+      final proc = await Process.run(
+        _executable,
+        _buildArgs(url, headers, maxTimeSec: maxTimeSec, noProxy: noProxy),
+        stdoutEncoding: utf8,
+      );
+      if (proc.exitCode == 0 && proc.stdout is String && (proc.stdout as String).isNotEmpty) {
+        return proc.stdout as String;
+      }
+    } catch (_) {}
+    return null;
   }
 
   /// 拉取文本资源（如 `.m3u8` 索引），在 `Dio` 遭遇 403 时自动回退 `curl`

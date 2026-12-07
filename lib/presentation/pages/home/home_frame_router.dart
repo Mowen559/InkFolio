@@ -87,9 +87,10 @@ class HomeFrameRouter {
       pageStack.add(subpageFrame);
     });
 
+    final sandboxUrl = HikerActionDispatcher.resolveSubpageExecutionUrl(effectiveUrl, item);
     await _runFrameEngine(
       targetFrame: subpageFrame,
-      targetUrl: effectiveUrl,
+      targetUrl: sandboxUrl,
       pageParams: pageParams,
       codeResolver: (engine) => _resolveSubpageCode(engine, rule, path, effectiveInline),
       onEmptyCodeFallback: () => throw Exception('子页面 [$path] 未配置执行脚本'),
@@ -152,10 +153,12 @@ class HomeFrameRouter {
 
     final pageParams = frame.pageParams ??
         HikerActionDispatcher.extractPageParams(frame.parentItem, frame.targetUrl);
+    final sandboxUrl =
+        HikerActionDispatcher.resolveSubpageExecutionUrl(frame.targetUrl, frame.parentItem);
 
     await _runFrameEngine(
       targetFrame: frame,
-      targetUrl: frame.targetUrl,
+      targetUrl: sandboxUrl,
       pageParams: pageParams,
       codeResolver: (engine) => _resolveSubpageCode(engine, rule, frame.subpagePath!, frame.inlineRule),
       onEmptyCodeFallback: () => throw Exception('子页面 [${frame.subpagePath}] 未配置执行脚本'),
@@ -169,10 +172,12 @@ class HomeFrameRouter {
 
     final pageParams = frame.pageParams ??
         HikerActionDispatcher.extractPageParams(frame.parentItem, frame.targetUrl);
+    final sandboxUrl =
+        HikerActionDispatcher.resolveSubpageExecutionUrl(frame.targetUrl, frame.parentItem);
 
     await _runFrameEngine(
       targetFrame: frame,
-      targetUrl: frame.targetUrl,
+      targetUrl: sandboxUrl,
       pageParams: pageParams,
       codeResolver: (engine) => _resolveDetailCode(engine, rule, frame.targetUrl, frame.inlineRule),
       onEmptyCodeFallback: () {

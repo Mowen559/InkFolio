@@ -22,6 +22,7 @@ class DeepPageRenderer extends StatefulWidget {
   final DeepAppPackage pkg;
   final DeepNodeDefinition root;
   final Map<String, dynamic> state;
+  final Map<String, dynamic> appState;
   final Map<String, dynamic> route;
   final Map<String, dynamic> form;
   final bool loading;
@@ -33,6 +34,7 @@ class DeepPageRenderer extends StatefulWidget {
   final Future<void> Function()? onRefresh;
   final VoidCallback? onReachBottom;
   final void Function(String field, dynamic value)? onFormChanged;
+  final DslPipelineQueryCallback? onQueryPipeline;
   final DslActionCallback onTriggerActions;
 
   const DeepPageRenderer({
@@ -40,6 +42,7 @@ class DeepPageRenderer extends StatefulWidget {
     required this.pkg,
     required this.root,
     required this.state,
+    this.appState = const {},
     this.route = const {},
     this.form = const {},
     this.loading = false,
@@ -51,6 +54,7 @@ class DeepPageRenderer extends StatefulWidget {
     this.onRefresh,
     this.onReachBottom,
     this.onFormChanged,
+    this.onQueryPipeline,
     required this.onTriggerActions,
   });
 
@@ -89,8 +93,9 @@ class _DeepPageRendererState extends State<DeepPageRenderer> {
 
   Map<String, dynamic> _scope({Map<String, dynamic>? item, int? index}) => {
         'state': widget.state,
+        'appState': widget.appState,
         'route': widget.route,
-        'params': widget.route,
+        if (!widget.pkg.isV2Contract) 'params': widget.route,
         'form': widget.form,
         if (item != null) 'item': item,
         if (index != null) 'index': index,
@@ -107,8 +112,9 @@ class _DeepPageRendererState extends State<DeepPageRenderer> {
     final scope = _scope(item: item, index: index);
     if (!raw.contains(r'${') &&
         (raw.startsWith('state.') ||
+            raw.startsWith('appState.') ||
             raw.startsWith('route.') ||
-            raw.startsWith('params.') ||
+            (!widget.pkg.isV2Contract && raw.startsWith('params.')) ||
             raw.startsWith('item.') ||
             raw.startsWith('form.'))) {
       return DslExpressionAndExtractors.readPath(scope, raw);
@@ -195,6 +201,7 @@ class _DeepPageRendererState extends State<DeepPageRenderer> {
     VoidCallback? onQuickPlayFirst,
     Map<String, dynamic>? item,
     int? index,
+    List<Map<String, dynamic>>? siblingItems,
   }) {
     if (widget.autoInfiniteScroll && node.type == 'Pagination') return const SizedBox.shrink();
     if (node.visibleWhen != null && !DslActionConditionHelper.matches(node.visibleWhen, _scope(item: item, index: index))) {
@@ -206,7 +213,6 @@ class _DeepPageRendererState extends State<DeepPageRenderer> {
         return _buildBoxWidget(context, expanded, fullBleedHero: fullBleedHero, stageFocusNode: stageFocusNode, onJumpLeftSidebar: onJumpLeftSidebar, onQuickPlayFirst: onQuickPlayFirst, item: item, index: index);
       }
     }
-    final theme = Theme.of(context);
     final props = _resolveProps(node, item: item, index: index);
     final bound = _resolveBind(node, item: item, index: index);
     final variant = node.variant ?? 'default';
@@ -225,6 +231,11 @@ class _DeepPageRendererState extends State<DeepPageRenderer> {
         return DslModernSearchBox(
           initialText: props['defaultValue']?.toString() ?? '',
           placeholder: props['placeholder']?.toString() ?? '聚合搜索剧名、电影、演员...',
+          appId: widget.pkg.id,
+          showHistory: props['showHistory'] != false,
+          suggestPipeline: props['suggestPipeline']?.toString() ?? '',
+          hotSearchPipeline: props['hotSearchPipeline']?.toString() ?? '',
+          onQueryPipeline: widget.onQueryPipeline,
           onSubmit: (kw) => widget.onTriggerActions(node.onSubmit, event: {'keyword': kw}),
         );
 
@@ -255,6 +266,18 @@ class _DeepPageRendererState extends State<DeepPageRenderer> {
         );
 
       default:
+        final effectiveTrigger = siblingItems != null
+            ? (List<Map<String, dynamic>> acts,
+                    {Map<String, dynamic>? item,
+                    int? index,
+                    Map<String, dynamic>? event}) =>
+                widget.onTriggerActions(
+                  acts,
+                  item: item,
+                  index: index,
+                  event: {...?event, if (event?['__siblingItems'] == null) '__siblingItems': siblingItems},
+                )
+            : widget.onTriggerActions;
         final freeform = _buildFreeformNodeIfMatched(
           context,
           node,
@@ -263,6 +286,7 @@ class _DeepPageRendererState extends State<DeepPageRenderer> {
           stageFocusNode: stageFocusNode,
           item: item,
           index: index,
+          siblingItems: siblingItems,
         );
         if (freeform != null) return freeform;
         return DslAtomicAndCards.buildAtomicOrCard(
@@ -278,8 +302,9 @@ class _DeepPageRendererState extends State<DeepPageRenderer> {
           onQuickPlayFirst: onQuickPlayFirst,
           item: item,
           index: index,
-          onTrigger: widget.onTriggerActions,
-          buildChild: (c, {item, index}) => _buildBoxWidget(context, c, item: item, index: index),
+          onTrigger: effectiveTrigger,
+          buildChild: (c, {item, index, siblingItems}) =>
+              _buildBoxWidget(context, c, item: item, index: index, siblingItems: siblingItems),
         );
     }
   }

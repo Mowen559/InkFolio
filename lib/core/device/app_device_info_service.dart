@@ -2,6 +2,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:device_info_plus/device_info_plus.dart';
+import '../network/http_client.dart';
 
 /// 跨平台应用与硬件设备指纹模型
 class AppDeviceInfo {
@@ -109,6 +110,7 @@ class AppDeviceInfoService {
       final plugin = DeviceInfoPlugin();
       if (Platform.isAndroid) {
         final info = await plugin.androidInfo;
+        AppHttpClient.configureAndroidSdk(info.version.sdkInt);
         final brand = _formatBrand(info.brand.isNotEmpty ? info.brand : info.manufacturer);
         return _HardwareBundle(
           osName: 'Android',

@@ -7,6 +7,7 @@ import '../../presentation/dsl/deep_app_host_page.dart';
 import '../database/app_database.dart';
 import '../history/history_episode_snapshot.dart';
 import '../history/history_replay_service.dart';
+import 'dsl_app_scope_filter.dart';
 import 'dsl_detail_uri_codec.dart';
 import 'dsl_isolate_executor.dart';
 
@@ -51,7 +52,10 @@ class DslHistoryFavoriteBridge {
     String? appName,
   }) async {
     final action = _str(step['action']).toLowerCase();
-    if (action.isEmpty || action == 'list') return loadFavoritesForDsl(appId);
+    final currentAppOnly = DslAppScopeFilter.isCurrentAppOnly(step, hostAppId: appId);
+    if (action.isEmpty || action == 'list') {
+      return loadFavoritesForDsl(appId, appName: appName, currentAppOnly: currentAppOnly);
+    }
 
     final favId = _resolveFavoriteId(appId, step);
     final fallbackIds = _candidateFavoriteIds(favId, step);
@@ -61,14 +65,20 @@ class DslHistoryFavoriteBridge {
       return {'favorited': fav, 'label': fav ? '已收藏 · 点击取消' : '加入收藏', 'favoriteId': matched ?? favId};
     }
     if (action == 'clear') {
-      await AppDatabase.instance.clearAllFavorites();
+      if (currentAppOnly) {
+        await DslAppScopeFilter.clearScopedFavorites(appId, appName: appName);
+      } else {
+        await AppDatabase.instance.clearAllFavorites();
+      }
       return const <Map<String, dynamic>>[];
     }
     if (action == 'remove') {
       for (final id in fallbackIds) {
         await AppDatabase.instance.removeFavorite(id);
       }
-      if (step['returnList'] == true) return loadFavoritesForDsl(appId);
+      if (step['returnList'] == true) {
+        return loadFavoritesForDsl(appId, appName: appName, currentAppOnly: currentAppOnly);
+      }
       return {'favorited': false, 'label': '加入收藏', 'favoriteId': favId};
     }
 
@@ -94,7 +104,7 @@ class DslHistoryFavoriteBridge {
       await AppDatabase.instance.addFavorite(id: favId, ruleTitle: ruleTitle, title: title, detailUrl: favId, picUrl: cover);
       return {'favorited': true, 'label': '已收藏 · 点击取消', 'favoriteId': favId};
     }
-    return loadFavoritesForDsl(appId);
+    return loadFavoritesForDsl(appId, appName: appName, currentAppOnly: currentAppOnly);
   }
 
   /// 处理 DSL `hostQuery(target: "history")` 的查询、单条删除与全部清空（直连墨海 `hk_history`）
@@ -104,13 +114,18 @@ class DslHistoryFavoriteBridge {
     String? appName,
   }) async {
     final action = _str(step['action']).toLowerCase();
+    final currentAppOnly = DslAppScopeFilter.isCurrentAppOnly(step, hostAppId: appId);
     if (action == 'clear') {
-      await AppDatabase.instance.clearAllHistory();
+      if (currentAppOnly) {
+        await DslAppScopeFilter.clearScopedHistory(appId, appName: appName);
+      } else {
+        await AppDatabase.instance.clearAllHistory();
+      }
       return const <Map<String, dynamic>>[];
     }
     if (action == 'clearzero') {
       await AppDatabase.instance.clearZeroProgressHistory();
-      return loadHistoryForDsl(appId);
+      return loadHistoryForDsl(appId, appName: appName, currentAppOnly: currentAppOnly);
     }
     if (action == 'remove') {
       final rowId = int.tryParse(_str(step['historyId'] ?? step['id']));
@@ -120,15 +135,22 @@ class DslHistoryFavoriteBridge {
         detailUrl: detailUrl,
         title: _str(step['title']),
       );
-      return loadHistoryForDsl(appId);
+      return loadHistoryForDsl(appId, appName: appName, currentAppOnly: currentAppOnly);
     }
-    return loadHistoryForDsl(appId);
+    return loadHistoryForDsl(appId, appName: appName, currentAppOnly: currentAppOnly);
   }
 
   /// 读取墨海统一收藏列表并投影为 DSL 完整可打开卡片
-  static Future<List<Map<String, dynamic>>> loadFavoritesForDsl(String hostAppId) async {
+  static Future<List<Map<String, dynamic>>> loadFavoritesForDsl(
+    String hostAppId, {
+    String? appName,
+    bool currentAppOnly = false,
+  }) async {
     try {
-      final rows = await AppDatabase.instance.getAllFavorites();
+      final rawRows = await AppDatabase.instance.getAllFavorites();
+      final rows = currentAppOnly
+          ? rawRows.where((r) => DslAppScopeFilter.isFavoriteOwnedByApp(r, hostAppId: hostAppId, appName: appName)).toList()
+          : rawRows;
       final ruleLookup = await _loadRuleLookup();
       final out = <Map<String, dynamic>>[];
       for (final r in rows) {
@@ -149,7 +171,10 @@ class DslHistoryFavoriteBridge {
               'title': title,
               'cover': cover,
               'badge': ruleTitle.isNotEmpty ? ruleTitle : '收藏',
-              'subtitle': ruleTitle,
+              'subtitle': _str(rp['artist']).isNotEmpty ? _str(rp['artist']) : ruleTitle,
+              if (_str(rp['artist']).isNotEmpty) 'artist': _str(rp['artist']),
+              if (_str(rp['kwRid']).isNotEmpty) 'kwRid': _str(rp['kwRid']),
+              if (_str(rp['mediaType']).isNotEmpty) 'mediaType': _str(rp['mediaType']),
               'url': originUrl,
               'detailUrl': originUrl,
               'sourceId': _str(rp['sourceId']),
@@ -181,24 +206,23 @@ class DslHistoryFavoriteBridge {
   }
 
   /// 读取墨海统一观看历史并投影为 DSL 完整可打开卡片（不拿过期 video_url 冒充 detailUrl）
-  static Future<List<Map<String, dynamic>>> loadHistoryForDsl(String hostAppId) async {
+  static Future<List<Map<String, dynamic>>> loadHistoryForDsl(
+    String hostAppId, {
+    String? appName,
+    bool currentAppOnly = false,
+  }) async {
     try {
       final rows = await AppDatabase.instance.getHistoryList(limit: 200);
-      final cleanAppId = hostAppId.trim();
       final matchedHost = <Map<String, dynamic>>[];
       final others = <Map<String, dynamic>>[];
       for (final r in rows) {
-        final rawDetail = _str(r['detail_url']);
-        final extraStr = _str(r['extra_json']);
-        final isOwn = cleanAppId.isNotEmpty &&
-            (rawDetail.startsWith('$scheme://$cleanAppId/') || extraStr.contains(cleanAppId));
-        if (isOwn) {
+        if (DslAppScopeFilter.isHistoryOwnedByApp(r, hostAppId: hostAppId, appName: appName)) {
           matchedHost.add(r);
         } else {
           others.add(r);
         }
       }
-      final combined = <Map<String, dynamic>>[...matchedHost, ...others];
+      final combined = currentAppOnly ? matchedHost : <Map<String, dynamic>>[...matchedHost, ...others];
       final scopedRows = combined.length > 50 ? combined.take(50).toList() : combined;
       final ruleLookup = await _loadRuleLookup();
       final out = <Map<String, dynamic>>[];
@@ -276,6 +300,10 @@ class DslHistoryFavoriteBridge {
       ...rawRoute,
       if (_str(rawRoute['title']).isEmpty && _str(act['title']).isNotEmpty) 'title': _str(act['title']),
       if (_str(rawRoute['cover']).isEmpty && _str(detail['cover']).isNotEmpty) 'cover': _str(detail['cover']),
+      if (_str(act['mediaType']).isNotEmpty) 'mediaType': _str(act['mediaType']),
+      if (_str(item['kwRid']).isNotEmpty) 'kwRid': _str(item['kwRid']),
+      if (_str(item['artist']).isNotEmpty || _str(act['episodeTitle']).isNotEmpty)
+        'artist': _str(item['artist']).isNotEmpty ? _str(item['artist']) : _str(act['episodeTitle']),
     });
     final detailUri = buildDetailUri(pkg.id, cleanRoute);
     final coverUrl = _str(cleanRoute['cover']).isNotEmpty ? _str(cleanRoute['cover']) : _str(detail['cover']);

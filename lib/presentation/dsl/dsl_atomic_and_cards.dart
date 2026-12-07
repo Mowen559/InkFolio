@@ -20,6 +20,7 @@ typedef DslNodeBuilder = Widget Function(
   DeepNodeDefinition node, {
   Map<String, dynamic>? item,
   int? index,
+  List<Map<String, dynamic>>? siblingItems,
 });
 
 /// 旗舰高定海报卡（对齐 MovieCardTile 细腻 0.8px 描边 + HikerImage 超清直连防裂图 + 悬停/TV寻焦微动效）

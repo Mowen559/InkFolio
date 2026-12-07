@@ -24,6 +24,33 @@ class ActionParamsAndPrompt {
     return false;
   }
 
+  /// 解析子页面 (`hiker://page/{path}`) 沙箱执行时的实际 MY_URL：
+  /// 优先级：URL 查询参数 `?realurl=` / `?url=` > 当前条目 `item.extra['url']` > 原 `targetUrl`
+  static String resolveSubpageExecutionUrl(String targetUrl, RuleItem? item) {
+    if (!targetUrl.startsWith('hiker://page/')) return targetUrl;
+    try {
+      final clean = targetUrl.replaceAll(RegExp(r'#[^&#]*#?'), '');
+      final qIdx = clean.indexOf('?');
+      if (qIdx != -1) {
+        final uri = Uri.tryParse('http://dummy?${clean.substring(qIdx + 1)}');
+        final queryReal =
+            (uri?.queryParameters['realurl'] ?? uri?.queryParameters['url'] ?? '').trim();
+        if (queryReal.isNotEmpty &&
+            queryReal != 'hiker://empty' &&
+            !queryReal.startsWith('hiker://page/')) {
+          return queryReal;
+        }
+      }
+    } catch (_) {}
+    final extraUrl = item?.extra['url']?.toString().trim() ?? '';
+    if (extraUrl.isNotEmpty &&
+        extraUrl != 'hiker://empty' &&
+        !extraUrl.startsWith('hiker://page/')) {
+      return extraUrl;
+    }
+    return targetUrl;
+  }
+
   /// 提取并深度聚合页面级参数 (PageParams / MY_PARAMS)
   static Map<String, dynamic> extractPageParams(
     RuleItem? item,

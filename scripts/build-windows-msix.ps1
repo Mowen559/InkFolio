@@ -1,6 +1,6 @@
 ﻿<#
 .SYNOPSIS
-    DeepCloud Flutter Windows MSIX 现代安装包一键构建脚本
+    墨海云笈 Flutter Windows MSIX 现代安装包一键构建脚本
 
 .DESCRIPTION
     1. 执行 Flutter Windows Release 生产构建
@@ -24,7 +24,7 @@ $ClientDir = Split-Path -Parent $ScriptDir
 Set-Location -Path $ClientDir
 
 Write-Host "========================================" -ForegroundColor Cyan
-Write-Host " DeepCloud Windows MSIX 安装包构建流程 " -ForegroundColor Cyan
+Write-Host " 墨海云笈 Windows MSIX 安装包构建流程 " -ForegroundColor Cyan
 Write-Host "========================================" -ForegroundColor Cyan
 
 # 1. 确保 dist 输出目录存在
@@ -61,7 +61,7 @@ if ($MsixFiles.Count -gt 0) {
     $Latest = $MsixFiles[0]
     $SizeMB = [math]::Round($Latest.Length / 1MB, 2)
     # 4. 导出配套公钥证书与一键安装脚本
-$CertFile = Join-Path $DistDir "DeepCloud_Certificate.cer"
+$CertFile = Join-Path $DistDir "墨海云笈_Certificate.cer"
 try {
     $sig = Get-AuthenticodeSignature $Latest.FullName
     if ($sig.SignerCertificate) {
@@ -75,10 +75,10 @@ Write-Host "`n========================================" -ForegroundColor Green
 Write-Host " [成功] MSIX 安装包与一键安装套件已生成！" -ForegroundColor Green
 Write-Host " 安装包路径: $($Latest.FullName)" -ForegroundColor White
 Write-Host " 文件大小:   $SizeMB MB" -ForegroundColor White
-Write-Host " 一键助手:   $DistDir\【一键安装DeepCloud】.bat" -ForegroundColor White
+Write-Host " 一键助手:   $DistDir\【一键安装墨海云笈】.bat" -ForegroundColor White
 Write-Host "========================================" -ForegroundColor Green
 Write-Host "`n【安装方式】" -ForegroundColor Cyan
-Write-Host "1. [一步到位] 双击运行 dist 目录下的 '【一键安装DeepCloud】.bat'，自动信任证书并完成安装！"
+Write-Host "1. [一步到位] 双击运行 dist 目录下的 '【一键安装墨海云笈】.bat'，自动信任证书并完成安装！"
 Write-Host "2. [直接双击] 运行过一次上述脚本后，后续直接双击 .msix 均可正常点击安装。"
 } else {
     Write-Warning "未在 $DistDir 找到生成的 .msix 安装包。"

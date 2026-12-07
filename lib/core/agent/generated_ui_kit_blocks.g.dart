@@ -13,6 +13,9 @@ const List<String> kGeneratedEcosystemRoles = [
   'metadata-provider',
   'tracker-provider',
   'widget-provider',
+  'catalog-provider',
+  'search-discovery',
+  'trending-provider',
   'system-utility',
 ];
 

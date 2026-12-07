@@ -48,7 +48,12 @@ class HomeDetailAggregationHelper {
     if (AppSettings.isExplicitNonVideoRule(frame.rule)) return false;
     final flags = HikerPageFlags.parse(frame.targetUrl);
     if (flags.readTheme || flags.gameTheme) return false;
-    if (items.any((it) => it.colType == ArticleColType.input)) return false;
+    if (items.any((it) => it.colType == ArticleColType.input)) {
+      final hasEpisodes = (frame.multiLineData?.isValid ?? false) ||
+          MultiLineAggregator.countPotentialLines(items, multiLineData: frame.multiLineData) >= 2 ||
+          items.where(MultiLineAggregator.isPlayableEpisode).length >= 2;
+      if (!hasEpisodes) return false;
+    }
     return frame.entry == 'detail' || frame.entry == 'sdetail' || frame.entry == 'subpage';
   }
 
@@ -116,7 +121,7 @@ class HomeDetailAggregationHelper {
     final displayItems = RuleItemFilter.filterDisplayItems(
       items: frame.items,
       isRootHome: false,
-      hideRuleSearch: AppSettings.instance.hideRuleSearchInput,
+      hideRuleSearch: AppSettings.instance.isHideRuleSearchInputForRule(rule?.title),
       entry: frame.entry,
       path: frame.subpagePath,
     );

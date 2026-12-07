@@ -381,8 +381,10 @@ class SandboxStorageScript {
               path: dst,
               headers: (headers && typeof headers === 'object') ? headers : {}
             }));
-            if (typeof nativeDst === 'string' && nativeDst.length > 0) return nativeDst;
-          } catch (_) {}
+            return (typeof nativeDst === 'string' && nativeDst.length > 0) ? nativeDst : '';
+          } catch (_) {
+            return '';
+          }
         }
         var content = (typeof global.fetch === 'function') ? global.fetch(u, headers ? { headers: headers } : {}) : '';
         if (content) {

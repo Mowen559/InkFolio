@@ -340,6 +340,7 @@ class DownloadService extends ChangeNotifier {
     String? episodeTitle,
     String? url,
   }) async {
+    if (!AppDatabase.isInitialized) return null;
     final all = await AppDatabase.instance.getAllDownloads();
     for (final row in all) {
       final sameSeries = seriesTitle != null &&

@@ -187,6 +187,11 @@ class VariableDao {
             AND storage_key NOT LIKE '__rule_config__:%'
             AND storage_key NOT LIKE '__subrules__:%'
             AND LENGTH(storage_value) <= ?
+            AND NOT EXISTS (
+              SELECT 1 FROM hk_storage s2
+              WHERE instr(s2.storage_key, '@') > 0
+                AND substr(s2.storage_key, instr(s2.storage_key, '@') + 1) = hk_storage.storage_key
+            )
           )$subSql
         )
       ''',

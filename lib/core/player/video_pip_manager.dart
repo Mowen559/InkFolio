@@ -8,6 +8,7 @@ import 'package:media_kit_video/media_kit_video.dart';
 import '../database/app_database.dart';
 import '../history/history_display_formatter.dart';
 import '../history/history_episode_snapshot.dart';
+import 'active_media_coordinator.dart';
 import 'danmaku_service.dart';
 import 'm3u8_quality_service.dart';
 
@@ -174,6 +175,7 @@ class VideoPipManager extends ChangeNotifier {
   void ensureChannelInitialized() {
     if (_channelInitialized) return;
     _channelInitialized = true;
+    ActiveMediaCoordinator.instance.registerPipCloseHandler(() => unawaited(closePip()));
     _pipChannel.setMethodCallHandler((call) async {
       if (call.method == 'onSystemPipChanged') {
         final active = call.arguments == true;
@@ -197,6 +199,10 @@ class VideoPipManager extends ChangeNotifier {
       previous.player.dispose();
     }
     _session = session;
+    ActiveMediaCoordinator.instance.claimVideoSlot(
+      onPause: () => closePip(),
+      isHandoff: true,
+    );
     notifyListeners();
   }
 

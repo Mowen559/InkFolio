@@ -200,9 +200,16 @@ extension _HomeActionsPart on _HomePageState {
 
   void _handleItemTap(RuleItem item) {
     final rawUrl = (item.url ?? '').trim();
-    if (rawUrl == 'toast://请认真阅读以上内容' || item.title.contains('秒后继续') || item.title.contains('我同意以上要求')) {
+    final hasExecutableScript = rawUrl.contains('@lazyRule=') ||
+        rawUrl.contains('lazyRule=') ||
+        rawUrl.contains('@rule=');
+    if (!hasExecutableScript &&
+        (rawUrl == 'toast://请认真阅读以上内容' ||
+            item.title.contains('秒后继续') ||
+            item.title.contains('我同意以上要求'))) {
       final ruleVersion = _currentRule!.version;
       AppDatabase.instance.putVar('${_currentRule!.title}@first', ruleVersion);
+      AppDatabase.instance.putVar('${_currentRule!.title}@firstopen', ruleVersion);
       AppDatabase.instance.clearRuleCache('${_currentRule!.id}_$_selectedFilterValue');
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('已确认使用条款，正在进入主页...'), duration: Duration(seconds: 1)),
@@ -236,65 +243,37 @@ extension _HomeActionsPart on _HomePageState {
     }
 
     final currentTargetUrl = _pageStack.isNotEmpty ? _pageStack.last.targetUrl : _currentRule?.url;
-    HikerActionDispatcher.dispatchClick(
-      context: context,
-      item: item,
-      rule: _pageStack.isNotEmpty ? _pageStack.last.rule : _currentRule!,
-      onVarChanged: (k, v) => AppDatabase.instance.putVar(k, v),
-      onRefresh: _refreshCurrentFrame,
-      onBack: (refresh) {
-        if (!mounted) return;
-        if (_pageStack.length > 1) {
-          _popFrame();
-          if (refresh) _refreshCurrentFrame();
-        } else if (refresh) {
-          _refreshCurrentFrame();
-        }
+    unawaited(PlayerLaunchGuard.runGuardedAction(
+      () async {
+        final tapGen = PlayerLaunchGuard.currentGeneration;
+        await HikerActionDispatcher.dispatchClick(
+          context: context, item: item, rule: _pageStack.isNotEmpty ? _pageStack.last.rule : _currentRule!,
+          onVarChanged: (k, v) => AppDatabase.instance.putVar(k, v), onRefresh: _refreshCurrentFrame,
+          onBack: (refresh) {
+            if (!mounted) return;
+            if (_pageStack.length > 1) { _popFrame(); if (refresh) _refreshCurrentFrame(); } else if (refresh) { _refreshCurrentFrame(); }
+          },
+          onUpdateItems: (items) { if (mounted && _pageStack.isNotEmpty) _mutateState(() => _pageStack[_pageStack.length - 1] = _pageStack.last.copyWith(items: items)); },
+          onReplaceSingleItem: (oldItem, newItem) {
+            if (mounted && _pageStack.isNotEmpty) {
+              final currentItems = List<RuleItem>.from(_pageStack.last.items);
+              final idx = currentItems.indexWhere((it) => identical(it, oldItem) || (it.title == oldItem.title && it.url == oldItem.url));
+              if (idx != -1) { currentItems[idx] = newItem; _mutateState(() => _pageStack[_pageStack.length - 1] = _pageStack.last.copyWith(items: currentItems)); }
+            }
+          },
+          onUiAction: (action) { if (mounted && _pageStack.isNotEmpty) _enqueueHomeUiAction(action); },
+          onForwardSubpage: (it, path, targetUrl, {inlineRule}) => _forwardToSubpage(it, path, targetUrl, inlineRule: inlineRule),
+          onForwardDetail: (it, targetUrl, {inlineRule}) => _forwardToDetail(it, targetUrl, inlineRule: inlineRule),
+          onSwitchRule: (ruleTitle, category) async {
+            final target = await AppDatabase.instance.getRuleByTitle(ruleTitle);
+            if (target != null && mounted) { _switchRule(target); if (category != null && category.isNotEmpty) _executeCurrentRule(filter: category); }
+          },
+          onPlayVideo: (url, title) { if (PlayerLaunchGuard.isCurrentGeneration(tapGen)) _dispatchPlayVideoForItem(item, url, title); },
+          currentUrl: currentTargetUrl, currentHtml: _jsEngine?.preloadedHtml, currentItems: _pageStack.isNotEmpty ? _pageStack.last.items : null,
+        );
       },
-      onUpdateItems: (items) {
-        if (mounted && _pageStack.isNotEmpty) {
-          _mutateState(() {
-            _pageStack[_pageStack.length - 1] = _pageStack.last.copyWith(items: items);
-          });
-        }
-      },
-      onReplaceSingleItem: (oldItem, newItem) {
-        if (mounted && _pageStack.isNotEmpty) {
-          final currentItems = List<RuleItem>.from(_pageStack.last.items);
-          final idx = currentItems.indexWhere(
-            (it) => identical(it, oldItem) || (it.title == oldItem.title && it.url == oldItem.url),
-          );
-          if (idx != -1) {
-            currentItems[idx] = newItem;
-            _mutateState(() {
-              _pageStack[_pageStack.length - 1] = _pageStack.last.copyWith(items: currentItems);
-            });
-          }
-        }
-      },
-      onUiAction: (action) {
-        if (mounted && _pageStack.isNotEmpty) {
-          _enqueueHomeUiAction(action);
-        }
-      },
-      onForwardSubpage: (it, path, targetUrl, {inlineRule}) =>
-          _forwardToSubpage(it, path, targetUrl, inlineRule: inlineRule),
-      onForwardDetail: (it, targetUrl, {inlineRule}) =>
-          _forwardToDetail(it, targetUrl, inlineRule: inlineRule),
-      onSwitchRule: (ruleTitle, category) async {
-        final target = await AppDatabase.instance.getRuleByTitle(ruleTitle);
-        if (target != null && mounted) {
-          _switchRule(target);
-          if (category != null && category.isNotEmpty) {
-            _executeCurrentRule(filter: category);
-          }
-        }
-      },
-      onPlayVideo: (url, title) => _dispatchPlayVideoForItem(item, url, title),
-      currentUrl: currentTargetUrl,
-      currentHtml: _jsEngine?.preloadedHtml,
-      currentItems: _pageStack.isNotEmpty ? _pageStack.last.items : null,
-    );
+      dedupeKey: 'home:${item.title}:$rawUrl',
+    ));
   }
 
   void _dispatchPlayVideoForItem(RuleItem item, String url, String title) {
@@ -347,8 +326,8 @@ extension _HomeActionsPart on _HomePageState {
     final isDetailFrame = topFrame?.entry == 'detail' || topFrame?.entry == 'sdetail' || _pageStack.length > 1;
     final seriesTitle = HomeInlinePlayerHost.resolveSeriesTitle(topFrame);
     final inlineRule = (isDetailFrame && (topFrame!.inlineRule ?? '').trim().isNotEmpty) ? topFrame.inlineRule : null;
-    Navigator.of(context).pushNamed(
-      '/player',
+    PlayerLaunchGuard.pushNamedVideoPlayer(
+      context,
       arguments: {
         'videoUrl': resolved.effectiveUrl,
         if ((item.url ?? '').trim().isNotEmpty) 'sourceUrl': item.url,

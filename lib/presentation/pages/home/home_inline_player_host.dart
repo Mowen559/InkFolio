@@ -155,7 +155,12 @@ class HomeInlinePlayerHost extends StatelessWidget {
     final aggEnabled = aggregationEnabledOverride ??
         AppSettings.instance.isAggregationEnabledForRule(frame.rule.title);
     if (!aggEnabled || AppSettings.isExplicitNonVideoRule(frame.rule)) return false;
-    if (items.any((it) => it.colType == ArticleColType.input)) return false;
+    if (items.any((it) => it.colType == ArticleColType.input)) {
+      final hasEpisodes = (frame.multiLineData?.isValid ?? false) ||
+          MultiLineAggregator.countPotentialLines(items, multiLineData: frame.multiLineData) >= 2 ||
+          items.where(MultiLineAggregator.isPlayableEpisode).length >= 2;
+      if (!hasEpisodes) return false;
+    }
     final flags = HikerPageFlags.parse(frame.targetUrl);
     if (flags.readTheme || flags.gameTheme) return false;
     final hasPlayable = (frame.multiLineData?.isValid ?? false) ||

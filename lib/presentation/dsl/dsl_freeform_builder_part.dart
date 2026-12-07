@@ -9,6 +9,7 @@ extension _DslFreeformBuilderPart on _DeepPageRendererState {
     FocusNode? stageFocusNode,
     Map<String, dynamic>? item,
     int? index,
+    List<Map<String, dynamic>>? siblingItems,
   }) {
     final theme = Theme.of(context);
     switch (node.type) {
@@ -86,7 +87,8 @@ extension _DslFreeformBuilderPart on _DeepPageRendererState {
           node: node,
           props: props,
           records: recs,
-          buildChild: (c, {item, index}) => _buildBoxWidget(context, c, item: item, index: index),
+          buildChild: (c, {item, index, siblingItems}) =>
+              _buildBoxWidget(context, c, item: item, index: index, siblingItems: siblingItems),
         );
 
       case 'Grid':
@@ -95,6 +97,7 @@ extension _DslFreeformBuilderPart on _DeepPageRendererState {
         final afterOffset = offset > 0 ? fullRecs.skip(offset).toList() : fullRecs;
         final maxItems = int.tryParse('${props['maxItems'] ?? 0}') ?? 0;
         final recs = maxItems > 0 && afterOffset.length > maxItems ? afterOffset.take(maxItems).toList() : afterOffset;
+        final typedRecs = recs.map((e) => Map<String, dynamic>.from(e)).toList();
         final colsMap = props['columns'] is Map ? props['columns'] as Map : const {};
         final cols = DeviceProfile.resolveGridColumns(
           context,
@@ -118,9 +121,9 @@ extension _DslFreeformBuilderPart on _DeepPageRendererState {
             crossAxisCount: cols,
             mainAxisSpacing: gap,
             crossAxisSpacing: gap,
-            itemCount: recs.length,
+            itemCount: typedRecs.length,
             itemBuilder: (ctx, idx) => node.itemTemplate != null
-                ? _buildBoxWidget(ctx, node.itemTemplate!, item: Map<String, dynamic>.from(recs[idx]), index: idx)
+                ? _buildBoxWidget(ctx, node.itemTemplate!, item: typedRecs[idx], index: idx, siblingItems: typedRecs)
                 : const SizedBox.shrink(),
           );
         }
@@ -128,18 +131,18 @@ extension _DslFreeformBuilderPart on _DeepPageRendererState {
           shrinkWrap: true,
           physics: const NeverScrollableScrollPhysics(),
           gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(crossAxisCount: cols, mainAxisSpacing: gap, crossAxisSpacing: gap, childAspectRatio: aspect),
-          itemCount: recs.length,
+          itemCount: typedRecs.length,
           itemBuilder: (ctx, idx) => node.itemTemplate != null
-              ? _buildBoxWidget(ctx, node.itemTemplate!, item: Map<String, dynamic>.from(recs[idx]), index: idx)
+              ? _buildBoxWidget(ctx, node.itemTemplate!, item: typedRecs[idx], index: idx, siblingItems: typedRecs)
               : const SizedBox.shrink(),
         );
 
       case 'ListGroup':
         if (node.itemTemplate != null && bound is List) {
-          final rows = bound.whereType<Map>().toList();
+          final rows = bound.whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList();
           return DslListGroup(children: [
             for (var i = 0; i < rows.length; i++)
-              _buildBoxWidget(context, node.itemTemplate!, item: Map<String, dynamic>.from(rows[i]), index: i),
+              _buildBoxWidget(context, node.itemTemplate!, item: rows[i], index: i, siblingItems: rows),
           ]);
         }
         return DslListGroup(children: [for (final c in node.children) _buildBoxWidget(context, c, item: item, index: index)]);
@@ -307,7 +310,7 @@ extension _DslFreeformBuilderPart on _DeepPageRendererState {
     String variant,
   ) {
     final theme = Theme.of(context);
-    final rows = bound is List ? bound.whereType<Map>().toList() : const <Map>[];
+    final rows = bound is List ? bound.whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList() : const <Map<String, dynamic>>[];
     if (rows.isEmpty) {
       final emptyText = '${props['emptyText'] ?? '暂无条目'}';
       return Container(
@@ -333,14 +336,35 @@ extension _DslFreeformBuilderPart on _DeepPageRendererState {
               scaleMultiplier: 1.01,
               borderRadius: BorderRadius.circular(12),
               onTap: node.onClick.isNotEmpty
-                  ? () => widget.onTriggerActions(node.onClick, item: Map<String, dynamic>.from(rows[i]), index: i)
+                  ? () => widget.onTriggerActions(
+                        node.onClick,
+                        item: rows[i],
+                        index: i,
+                        event: {'__siblingItems': rows},
+                      )
                   : null,
               child: Builder(
                 builder: (_) {
                   final row = rows[i];
-                  final coverUrl = '${row['cover'] ?? row['picUrl'] ?? row['pic_url'] ?? ''}'.trim();
-                  final subText = '${row['subtitle'] ?? row['desc'] ?? ''}'.trim();
-                  final badgeText = '${row['badge'] ?? ''}'.trim();
+                  final rowMap = Map<String, dynamic>.from(row);
+                  final rowProps = node.props.isNotEmpty ? _resolveProps(node, item: rowMap, index: i) : const <String, dynamic>{};
+                  String pickText(String propKey, List<String> fallbackKeys) {
+                    if (node.props.containsKey(propKey)) {
+                      final resolved = '${rowProps[propKey] ?? ''}'.trim();
+                      if (resolved.isNotEmpty) return resolved;
+                    }
+                    for (final k in fallbackKeys) {
+                      final v = '${row[k] ?? ''}'.trim();
+                      if (v.isNotEmpty) return v;
+                    }
+                    return '';
+                  }
+
+                  final coverUrl = pickText('cover', ['cover', 'picUrl', 'pic_url']);
+                  final titleText = pickText('title', ['title', 'name']);
+                  final subText = pickText('subtitle', ['subtitle', 'desc']);
+                  final badgeText = pickText('badge', ['badge']);
+                  final trailingText = pickText('trailing', ['trailing']);
                   final numAvatar = CircleAvatar(
                     radius: 12,
                     backgroundColor: theme.colorScheme.primary.withOpacity(0.16),
@@ -362,7 +386,7 @@ extension _DslFreeformBuilderPart on _DeepPageRendererState {
                     dense: variant == 'compact' && !coverUrl.startsWith('http'),
                     leading: leadingWidget,
                     title: Text(
-                      (row['title'] ?? row['name'] ?? '').toString(),
+                      titleText,
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                       style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600),
@@ -370,14 +394,23 @@ extension _DslFreeformBuilderPart on _DeepPageRendererState {
                     subtitle: subText.isNotEmpty
                         ? Text(subText, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 11.5, color: theme.hintColor))
                         : null,
-                    trailing: badgeText.isNotEmpty
-                        ? Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                            decoration: BoxDecoration(
-                              color: theme.colorScheme.primary.withOpacity(0.1),
-                              borderRadius: BorderRadius.circular(999),
-                            ),
-                            child: Text(badgeText, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: theme.colorScheme.primary)),
+                    trailing: (trailingText.isNotEmpty || badgeText.isNotEmpty)
+                        ? Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              if (trailingText.isNotEmpty)
+                                Text(trailingText, style: TextStyle(fontSize: 11.5, color: theme.hintColor)),
+                              if (trailingText.isNotEmpty && badgeText.isNotEmpty) const SizedBox(width: 8),
+                              if (badgeText.isNotEmpty)
+                                Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                                  decoration: BoxDecoration(
+                                    color: theme.colorScheme.primary.withOpacity(0.1),
+                                    borderRadius: BorderRadius.circular(999),
+                                  ),
+                                  child: Text(badgeText, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: theme.colorScheme.primary)),
+                                ),
+                            ],
                           )
                         : null,
                   );

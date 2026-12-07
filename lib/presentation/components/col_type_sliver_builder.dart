@@ -307,6 +307,13 @@ class ColTypeSliverBuilder {
   }
 
   /// 构建首页门户滚动视图（超阈值且无沉浸横幅时自动走 Sliver 懒加载，否则复用 StaggeredGrid）
+  static Key? _scopedScrollKey(Key? scrollKey, String suffix) {
+    if (scrollKey is PageStorageKey) {
+      return ValueKey<String>('${scrollKey.value}__$suffix');
+    }
+    return scrollKey;
+  }
+
   static Widget buildPortalScrollView({
     Key? scrollKey,
     ScrollController? controller,
@@ -333,7 +340,7 @@ class ColTypeSliverBuilder {
             builder: (innerCtx, constraints) {
               final contentWidth = math.max(0.0, math.min(constraints.maxWidth - horizontalPadding * 2, maxWidth));
               return CustomScrollView(
-                key: scrollKey,
+                key: _scopedScrollKey(scrollKey, 'sliver'),
                 controller: controller,
                 physics: const AlwaysScrollableScrollPhysics(),
                 slivers: [
@@ -369,7 +376,7 @@ class ColTypeSliverBuilder {
           );
         }
         return SingleChildScrollView(
-          key: scrollKey,
+          key: _scopedScrollKey(scrollKey, 'single'),
           controller: controller,
           physics: const AlwaysScrollableScrollPhysics(),
           padding: EdgeInsets.only(top: immersiveHero != null ? 0.0 : verticalPadding, bottom: bottomPadding),

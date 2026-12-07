@@ -330,13 +330,39 @@ class HikerDslBuilder {
       hikerDollar.itype = hikerDollar.type;
 
       hikerDollar.extend = function() {
+        var options, name, src, copy, copyIsArray, clone;
         var target = arguments[0] || {};
-        for (var i = 1; i < arguments.length; i++) {
-          var src = arguments[i];
-          if (src && typeof src === 'object') {
-            for (var key in src) {
-              if (Object.prototype.hasOwnProperty.call(src, key)) {
-                target[key] = src[key];
+        var i = 1;
+        var length = arguments.length;
+        var deep = false;
+        if (typeof target === 'boolean') {
+          deep = target;
+          target = arguments[i] || {};
+          i++;
+        }
+        if (typeof target !== 'object' && typeof target !== 'function') {
+          target = {};
+        }
+        if (i === length) {
+          target = hikerDollar;
+          i--;
+        }
+        for (; i < length; i++) {
+          if ((options = arguments[i]) != null) {
+            for (name in options) {
+              if (!Object.prototype.hasOwnProperty.call(options, name)) continue;
+              src = target[name];
+              copy = options[name];
+              if (target === copy) continue;
+              if (deep && copy && (typeof copy === 'object') && (Array.isArray(copy) || Object.prototype.toString.call(copy) === '[object Object]')) {
+                if (Array.isArray(copy)) {
+                  clone = src && Array.isArray(src) ? src : [];
+                } else {
+                  clone = src && typeof src === 'object' && !Array.isArray(src) ? src : {};
+                }
+                target[name] = hikerDollar.extend(deep, clone, copy);
+              } else if (copy !== undefined) {
+                target[name] = copy;
               }
             }
           }

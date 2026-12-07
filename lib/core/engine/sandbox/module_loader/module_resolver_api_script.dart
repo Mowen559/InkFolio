@@ -251,8 +251,8 @@ class ModuleResolverApiScript {
             } catch (crossErr) {
               log('跨规则/内置元模板加载异常 [' + (targetRuleTitle || 'default') + '@' + cleanPath + ']: ' + crossErr);
             }
+            if (pathStr.indexOf('hiker://page/') === 0) throw new Error('Subpage not found: ' + pathStr);
           }
-
           if (pathStr.indexOf('hiker://files/') === 0 || pathStr.indexOf('file://') === 0) {
             try {
               var localRaw = typeof global.readFile === 'function' ? global.readFile(pathStr) : '';

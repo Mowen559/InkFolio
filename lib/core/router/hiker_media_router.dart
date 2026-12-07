@@ -35,6 +35,8 @@ class HikerMediaRouter {
     Map<String, dynamic>? pageParams,
     List<RuleItem>? items,
     RuleItem? anchorItem,
+    List<AudioTrack>? explicitPlaylist,
+    AudioTrack? explicitTrack,
     void Function(String url, String title)? onVideo,
   }) {
     if (!context.mounted) return;
@@ -70,6 +72,11 @@ class HikerMediaRouter {
     }
 
     if (isAudioPref) {
+      if (explicitTrack != null || (explicitPlaylist != null && explicitPlaylist.isNotEmpty)) {
+        final target = explicitTrack ?? explicitPlaylist!.first;
+        openAudio(context, target, playlist: explicitPlaylist);
+        return;
+      }
       final cleaned = AudioQueueCluster.splitTitleAndArtist(
         title,
         desc: anchorItem?.desc,
@@ -139,6 +146,8 @@ class HikerMediaRouter {
     String? detailUrl,
     List<RuleItem>? items,
     RuleItem? anchorItem,
+    List<AudioTrack>? explicitPlaylist,
+    AudioTrack? explicitTrack,
     void Function(String url, String title)? onVideo,
   }) {
     final media = classifyDetected(url, rule: rule);

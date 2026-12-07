@@ -35,6 +35,10 @@ class HikerHostBridgeShim {
         }
 
         global.__hostBridge = {
+          runtime: global.__hikerRuntimeInfo || {},
+          java: { invoke: function(payload) {
+            return sendMessage('__native_java', JSON.stringify(payload));
+          } },
           crypto: {
             rsaEncrypt: function(data, key, options) {
               return String(sendMessage('__native_rsaEncrypt', JSON.stringify({ data: String(data ?? ''), key: String(key ?? ''), options: options })) || '');
@@ -56,6 +60,12 @@ class HikerHostBridgeShim {
             }
           },
           fs: {
+            randomAccessFile: function(op, args) {
+              var raw = sendMessage('__native_randomAccessFile', JSON.stringify(Object.assign({}, args, { op: op })));
+              var response = typeof raw === 'string' ? JSON.parse(raw) : raw;
+              if (!response || response.ok !== true) throw new Error(response && response.error || 'RandomAccessFile host unavailable');
+              return response.value;
+            },
             fileExist: function(p) {
               if (typeof global.fileExist === 'function') return Boolean(global.fileExist(p));
               try { return Boolean(sendMessage('__native_fileExist', String(p || ''))); } catch (_) { return false; }

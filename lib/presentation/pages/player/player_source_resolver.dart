@@ -166,10 +166,7 @@ class PlayerSourceResolver {
         return;
       }
 
-      final cleanUrl = await _analyzeM3u8MasterIfApplicable(current.url, request);
-      if (!isCurrentEpisode(request)) return;
-
-      openTarget = _normalizeLocalFilePath(cleanUrl);
+      openTarget = _normalizeLocalFilePath(current.url);
     }
     setResolvedPlayUrl(openTarget);
     _prewarmM3u8IfNeeded(openTarget, currentHeadersProvider());
@@ -220,6 +217,7 @@ class PlayerSourceResolver {
       updatePlayerUiState(isBuffering: true, isInitialized: true);
       onStartHideTimer();
     }
+    unawaited(_analyzeM3u8MasterIfApplicable(openTarget, request));
   }
 
   /// 切换清晰度或备用线路并继承当前播放进度
@@ -248,6 +246,10 @@ class PlayerSourceResolver {
         updateResumeState(curPos, true, false, false);
       }
     });
+
+    await player.stop().catchError((_) {});
+    await configurePlayerExternalAudio(player, audioUrl: null);
+    if (!isCurrentEpisode(request)) return false;
 
     final preparedAudio = await PlayerRecoveryCoordinator.prepareExternalAudioTarget(
       resolved.audioUrl,
@@ -324,11 +326,6 @@ class PlayerSourceResolver {
       final batches = await Future.wait(tracks.map((t) => resolveTrack(t, request)));
       if (!isCurrentEpisode(request)) return null;
       tracks = [for (final batch in batches) ...batch];
-      if (tracks.length > 1) {
-        final first = await VideoFastLoaderService.instance.raceFastestTrack(tracks);
-        if (!isCurrentEpisode(request)) return null;
-        tracks = [first, ...tracks.where((t) => !identical(t, first))];
-      }
     }
 
     final mutableTracks = List<M3u8Track>.of(tracks);

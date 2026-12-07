@@ -1,3 +1,5 @@
+import '../shims/java_net_nio_shim_script.dart';
+
 /// JS 沙箱跨平台 Java/Android 垫片、编解码、URL 构造与云剪贴板解析脚本生成器
 ///
 /// 专职负责 java/android 兼容层（含 URLEncoder/URLDecoder/UUID）、URL-Safe Base64 & atob/btoa、
@@ -313,6 +315,7 @@ class SandboxRuntimeShims {
         } catch (e) {}
         return String(url || '');
       };
+      ${JavaNetNioShimScript.build()}
     ''';
   }
 }

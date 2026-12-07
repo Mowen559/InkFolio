@@ -112,6 +112,9 @@ class AppDatabase {
 
   AppDatabase._init();
 
+  /// 当前 SQLite 句柄是否已就绪（供组件安全跳过测试态空库查询）
+  bool get isDatabaseOpen => _database != null;
+
   /// 供单元测试注入隔离的内存数据库或 Mock
   void setDatabaseForTesting(Database? db) {
     _database = db;

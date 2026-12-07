@@ -51,6 +51,10 @@ class HikerActionDispatcher {
   ]) =>
       ActionParamsAndPrompt.extractPageParams(item, targetUrl, inheritedParams);
 
+  /// 解析子页面沙箱实际 MY_URL（支持 extra.url 兜底注入）
+  static String resolveSubpageExecutionUrl(String targetUrl, RuleItem? item) =>
+      ActionParamsAndPrompt.resolveSubpageExecutionUrl(targetUrl, item);
+
   /// 条目点击总入口
   static Future<void> dispatchClick({
     required BuildContext context,

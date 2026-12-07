@@ -203,7 +203,15 @@ class ActionScriptResultDispatcher {
         }
       }
 
-      // 场景 2：返回了多项数据或普通条目列表
+      // 场景 2：返回了多项数据或普通条目列表（若已通过 uiActions 原地局部更新，绝不覆盖整页或误推新 SubpagePage）
+      if (hasUiActions) {
+        loading.close();
+        if (context.mounted) {
+          await flushPendingRefresh(context, rule, didTriggerRefresh, onRefresh,
+              invalidatePool: invalidatePoolOnRefresh);
+        }
+        return;
+      }
       if (onUpdateItems != null) {
         onUpdateItems(jsResult);
         return;

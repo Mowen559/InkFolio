@@ -45,7 +45,9 @@ class JsEngineChannelRegistrar {
     required String Function(String op, String key, String? value)? publicItemHandler,
     required String Function(String op, String id, dynamic config)? webProxyHandler,
     required dynamic Function(Map<String, dynamic> payload)? pythonRpcHandler,
+    required Object? Function(Map<String, dynamic> payload)? javaRpcHandler,
     required List<Map<String, dynamic>> Function(String uri)? mediaStoreAudioHandler,
+    bool Function(String url, String targetPath, Map<String, String> headers)? downloadFileHandler,
     required void Function(Map<String, dynamic> config)? onRuleConfigUpdated,
     required List<HikerUiAction> collectedUiActions,
     required void Function(HikerUiAction)? onUiAction,
@@ -62,6 +64,15 @@ class JsEngineChannelRegistrar {
     String Function()? clipboardGetHandler,
     void Function(String text)? clipboardSetHandler,
   }) {
+    jsRuntime.onMessage('__native_java', (dynamic args) {
+      if (isDisposed()) return jsonEncode({'ok': false, 'error': 'Rule engine disposed'});
+      final payload = JsCodeSanitizer.safeMap(args);
+      if (payload == null || javaRpcHandler == null) {
+        return jsonEncode({'ok': false, 'error': 'Native Java host is unavailable'});
+      }
+      try { return jsonEncode(javaRpcHandler(payload)); }
+      catch (error) { return jsonEncode({'ok': false, 'error': error.toString()}); }
+    });
     domBridge.registerChannels(jsRuntime);
     HikerCryptoBridge.registerChannels(jsRuntime);
     HikerStorageBridge.registerChannels(
@@ -77,6 +88,7 @@ class JsEngineChannelRegistrar {
       ruleFilesDirectory: ruleFilesDirectory,
       isDisposed: isDisposed,
       mediaStoreAudioHandler: mediaStoreAudioHandler,
+      downloadFileHandler: downloadFileHandler,
     );
 
     EngineRuleLookupBridge.registerChannels(

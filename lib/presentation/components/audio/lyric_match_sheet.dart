@@ -109,7 +109,7 @@ class _LyricMatchSheetBodyState extends State<_LyricMatchSheetBody> {
       widget.audio.setLyric(outcome.lyric, sourceLabel: outcome.sourceLabel);
       Navigator.pop(context);
     } else {
-      setState(() => _statusText = '自动匹配置信度不足，可在下方候选中手动选择');
+      setState(() => _statusText = '五源暂未检索到可用歌词，可调整歌名或导入本地 LRC');
     }
   }
 

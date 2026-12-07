@@ -67,7 +67,12 @@ class _DslSplitHeroBannerState extends State<DslSplitHeroBanner> {
       child: TvFocusable(
         scaleMultiplier: 1.01,
         borderRadius: BorderRadius.circular(18),
-        onTap: () => widget.onTrigger(widget.node.onClick, item: cur, index: safeIdx),
+        onTap: () => widget.onTrigger(
+          widget.node.onClick,
+          item: cur,
+          index: safeIdx,
+          event: {'__siblingItems': items},
+        ),
         builder: (_, focused) => ClipRRect(
           borderRadius: BorderRadius.circular(18),
           child: Container(
@@ -275,7 +280,8 @@ class DslHorizontalRail extends StatelessWidget {
       );
     }
 
-    final count = node.itemTemplate != null ? sliced.length : node.children.length;
+    final typedSliced = sliced.map((e) => Map<String, dynamic>.from(e)).toList();
+    final count = node.itemTemplate != null ? typedSliced.length : node.children.length;
     return SizedBox(
       height: cardH,
       child: ListView.separated(
@@ -287,7 +293,7 @@ class DslHorizontalRail extends StatelessWidget {
           width: cardW,
           height: cardH,
           child: node.itemTemplate != null
-              ? buildChild(node.itemTemplate!, item: Map<String, dynamic>.from(sliced[idx]), index: idx)
+              ? buildChild(node.itemTemplate!, item: typedSliced[idx], index: idx, siblingItems: typedSliced)
               : buildChild(node.children[idx]),
         ),
       ),

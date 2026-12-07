@@ -57,6 +57,16 @@
   - 在 `GlobalAudioService` 内部，将 `init()` 改为幂等内部守护方法 `_ensureInitialized()`，并在所有公共播放调用（如 `play()`、`loadTrack()`）入口自动先验与按需初始化。
 - **决策依据**：彻底杜绝非音频使用场景下的后台资源与原生句柄占用，提升启动速度与干净度。
 
+## 2026-12-06 既有 TV 输入契约缺陷修复
+
+- `main.dart` 的 Navigator 外层挂载单一 `TvRemoteInputHost`，覆盖规则输入、搜索、登录/设置表单及弹窗内的 `TextField` / `TextFormField`，不新增空白焦点停靠节点。全局监听器随宿主销毁注销，并按所属宿主与 TV 设备形态过滤。
+- OK 唤键盘使用 [EditableTextState.requestKeyboard](https://api.flutter.dev/flutter/widgets/EditableTextState/requestKeyboard.html)，确保已经聚焦但键盘隐藏时仍能重新打开连接；仅在键盘隐藏且没有组词时接管确认键。IME 的 done/search 动作仍按字段原回调提交。
+- 输入连接关闭后仅在原路由、原 FocusScope 缺少有效叶子焦点时恢复输入焦点，调用 `consumeKeyboardToken()` 防止焦点恢复再次拉起 IME。有效控件已经接管焦点、弹窗/路由切换、原控件销毁或禁用时不恢复。IME 可见高度变化记录关闭状态，允许下一次返回直接传播。
+- 方向键导航与软键盘编辑分流：保留可见 IME/中文组词、文本内光标移动与非折叠选区；键盘隐藏时使用空间寻焦，并在无方向目标时保留有效的前后遍历兜底。
+- `TvFocusable` 的 `Focus` 会设置节点回调，因此搜索与规则输入提交按钮显式通过 `onCustomKeyEvent` 接入左右导航；搜索与范围按钮改为平级焦点，内部 `FilledButton` 保留触控但排除重复聚焦。
+- `TvFocusable` 复用 `TvRemoteKeyMapper`，补齐手柄 A / info 等品牌键码，并在自定义拦截前验证主焦点、消费重复确认事件。隐藏提交按钮不再请求其脱离焦点树的节点。
+- 永久回归资产：`test/features/tv_input_remote_lifecycle_test.dart`；本机无 ADB 设备，框架测试不替代电视系统 IME 的真机验收。
+
 ## Risks / Trade-offs
 
 - **[Risk] 控制栏聚焦超时冲突**：控制栏处于聚焦编辑状态时若计时器触发隐藏，可能导致焦点强行跳出。

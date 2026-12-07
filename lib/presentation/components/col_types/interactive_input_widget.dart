@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import '../../../core/device/device_profile.dart';
 import '../../../domain/models/rule_item.dart';
 import '../tv_focusable_card.dart';
+import '../tv_remote_input_host.dart';
 import 'interactive_input_tile.dart';
 
 /// 交互式输入框与 TV 遥控器焦距导航组件 (InteractiveInputWidget)
@@ -28,6 +29,7 @@ class _InteractiveInputWidgetState extends State<InteractiveInputWidget> {
   late final FocusNode _focusNode;
   late final FocusNode _submitFocusNode;
   Timer? _onChangeDebounce;
+  bool get _hasSubmit => widget.item.extra['titleVisible'] != false && widget.item.extra['title_visible'] != false;
 
   @override
   void initState() {
@@ -35,7 +37,7 @@ class _InteractiveInputWidgetState extends State<InteractiveInputWidget> {
     final defaultVal = widget.item.extra['defaultValue']?.toString() ?? widget.item.input ?? '';
     _controller = TextEditingController(text: defaultVal);
     _focusNode = FocusNode(onKeyEvent: _handleInputKeyEvent)..addListener(_onFocusChange);
-    _submitFocusNode = FocusNode(onKeyEvent: _handleSubmitKeyEvent)..addListener(_onFocusChange);
+    _submitFocusNode = FocusNode()..addListener(_onFocusChange);
   }
 
   void _onFocusChange() {
@@ -56,6 +58,9 @@ class _InteractiveInputWidgetState extends State<InteractiveInputWidget> {
 
   KeyEventResult _handleInputKeyEvent(FocusNode node, KeyEvent event) {
     if (event is! KeyDownEvent) return KeyEventResult.ignored;
+    if (DeviceProfile.isTv(context) && TvRemoteInputHost.hasActiveIme(context, _controller)) {
+      return KeyEventResult.ignored;
+    }
     final key = event.logicalKey;
     final vertical = _handleVerticalNav(node, key);
     if (vertical != null) return vertical;
@@ -63,12 +68,12 @@ class _InteractiveInputWidgetState extends State<InteractiveInputWidget> {
     if (key == LogicalKeyboardKey.arrowRight) {
       final textLen = _controller.text.length;
       final sel = _controller.selection;
-      if (textLen == 0 || (sel.isValid && sel.baseOffset >= textLen)) {
+      if (_hasSubmit && (textLen == 0 || (sel.isValid && sel.isCollapsed && sel.extentOffset >= textLen))) {
         _submitFocusNode.requestFocus();
         return KeyEventResult.handled;
       }
     }
-    if (key == LogicalKeyboardKey.escape) {
+    if (key == LogicalKeyboardKey.escape && !DeviceProfile.isTv(context)) {
       _focusNode.unfocus();
       return KeyEventResult.handled;
     }
@@ -173,9 +178,8 @@ class _InteractiveInputWidgetState extends State<InteractiveInputWidget> {
     final actionText = widget.item.title.isNotEmpty && widget.item.title != '搜索'
         ? widget.item.title
         : (isCaptcha ? '提交' : (isExplicitSearch ? '搜索' : '确认'));
-    final inputIcon = isCaptcha
-        ? Icons.verified_user_rounded
-        : (isExplicitSearch ? Icons.search_rounded : Icons.edit_note_rounded);
+    final inputIcon =
+        isCaptcha ? Icons.verified_user_rounded : (isExplicitSearch ? Icons.search_rounded : Icons.edit_note_rounded);
     final isFocused = _focusNode.hasFocus;
 
     return Container(
@@ -193,7 +197,8 @@ class _InteractiveInputWidgetState extends State<InteractiveInputWidget> {
         ),
         boxShadow: [
           BoxShadow(
-            color: isFocused ? theme.colorScheme.primary.withOpacity(0.35) : theme.colorScheme.primary.withOpacity(0.06),
+            color:
+                isFocused ? theme.colorScheme.primary.withOpacity(0.35) : theme.colorScheme.primary.withOpacity(0.06),
             blurRadius: isFocused ? 12 : 10,
             spreadRadius: isFocused ? 1.0 : 0.0,
             offset: const Offset(0, 3),
@@ -241,11 +246,12 @@ class _InteractiveInputWidgetState extends State<InteractiveInputWidget> {
               padding: EdgeInsets.zero,
               splashRadius: 16,
             ),
-          if (widget.item.extra['titleVisible'] != false && widget.item.extra['title_visible'] != false)
+          if (_hasSubmit)
             Padding(
               padding: const EdgeInsets.only(right: 5),
               child: TvFocusable(
                 focusNode: _submitFocusNode,
+                onCustomKeyEvent: _handleSubmitKeyEvent,
                 onTap: _triggerSubmit,
                 borderRadius: BorderRadius.circular(10),
                 scaleMultiplier: isTv ? 1.08 : 1.02,

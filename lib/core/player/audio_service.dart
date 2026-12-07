@@ -14,7 +14,8 @@ import 'models/lrc_parser.dart';
 import 'models/audio_metadata_cleaner.dart';
 import 'lyric_plugin_provider.dart';
 import 'lyrics/lyric_match_engine.dart';
-import 'audio_error_breaker.dart';
+import 'active_media_coordinator.dart';
+import 'audio_error_breaker.dart'; import 'audio_sound_effect_service.dart';
 import 'sleep_timer_service.dart';
 
 export 'models/music_track.dart';
@@ -96,12 +97,8 @@ class AudioService extends ChangeNotifier {
   void init() {
     if (_isInitialized) return;
     try {
-      _player ??= Player(
-        configuration: buildDeepCloudPlayerConfiguration(
-          title: 'DeepCloud Audio Engine',
-          bufferSize: 32 * 1024 * 1024,
-        ),
-      );
+    _player ??= Player(configuration: buildDeepCloudPlayerConfiguration(title: 'DeepCloud Audio Engine', bufferSize: 32 * 1024 * 1024));
+    ActiveMediaCoordinator.instance.registerAudioPauseHandler(() => pause());
 
       _subscriptions.add(_player!.stream.playing.listen((v) { _isPlaying = v; notifyListeners(); }));
       _subscriptions.add(_player!.stream.buffering.listen((v) { _isBuffering = v; notifyListeners(); }));
@@ -128,7 +125,7 @@ class AudioService extends ChangeNotifier {
       sleep.removeListener(_sleepSyncListener!);
       sleep.addListener(_sleepSyncListener!);
 
-      _isInitialized = true;
+      _isInitialized = true; AudioSoundEffectService.instance.bindPlayer(_player);
     } catch (e) {
       debugPrint('[AudioService] 初始化底层播放引擎异常: $e');
     }
@@ -137,6 +134,7 @@ class AudioService extends ChangeNotifier {
   /// 播放指定曲目 (支持单曲与批量替换列表)
   Future<void> playTrack(AudioTrack track, {List<AudioTrack>? playlist, Duration? initialPosition, bool resetErrorBreaker = true}) async {
     init();
+    ActiveMediaCoordinator.instance.claimAudioSlot();
     if (resetErrorBreaker) _errorBreaker.reset();
     final cleanTitle = AudioMetadataCleaner.cleanTitle(track.title, fallbackTitle: track.artist != '未知歌手' ? track.artist : track.ruleTitle);
     final cleanArtist = AudioMetadataCleaner.cleanArtist(track.artist, fallbackArtist: track.ruleTitle ?? '未知歌手');
@@ -184,9 +182,14 @@ class AudioService extends ChangeNotifier {
         cancelled: cancellation.future,
       );
       if (request != _playRequest || resolved == null || resolved.url.isEmpty) return;
+      _currentTrack = cleanTrack.copyWith(url: resolved.url);
+      if (_currentIndex >= 0 && _currentIndex < _playlist.length) {
+        _playlist[_currentIndex] = _currentTrack!;
+      }
+      notifyListeners();
       await _player!.open(Media(resolved.url, httpHeaders: resolved.headers.isNotEmpty ? resolved.headers : null));
       if (request != _playRequest) return;
-      _openedRequest = request;
+      _openedRequest = request; if (AudioSoundEffectService.instance.config.hasAnyActive) unawaited(AudioSoundEffectService.instance.applyToPlayer(_player, force: true));
 
       if (resolved.lyric != null && resolved.lyric!.trim().isNotEmpty) {
         unawaited(_loadLyricSource(resolved.lyric!, resolved.headers, request: request, trackId: cleanTrack.id));
@@ -337,7 +340,7 @@ class AudioService extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> resume() async => await _player?.play();
+  Future<void> resume() async { ActiveMediaCoordinator.instance.claimAudioSlot(); await _player?.play(); }
   Future<void> pause() async => await _player?.pause();
 
   Future<void> stop() async {
@@ -408,20 +411,12 @@ class AudioService extends ChangeNotifier {
 
   /// 循环切换模式: sequence -> listLoop -> singleLoop -> shuffle
   void cycleLoopMode() {
-    switch (_loopMode) {
-      case AudioLoopMode.sequence:
-        _loopMode = AudioLoopMode.listLoop;
-        break;
-      case AudioLoopMode.listLoop:
-        _loopMode = AudioLoopMode.singleLoop;
-        break;
-      case AudioLoopMode.singleLoop:
-        _loopMode = AudioLoopMode.shuffle;
-        break;
-      case AudioLoopMode.shuffle:
-        _loopMode = AudioLoopMode.sequence;
-        break;
-    }
+    _loopMode = switch (_loopMode) {
+      AudioLoopMode.sequence => AudioLoopMode.listLoop,
+      AudioLoopMode.listLoop => AudioLoopMode.singleLoop,
+      AudioLoopMode.singleLoop => AudioLoopMode.shuffle,
+      AudioLoopMode.shuffle => AudioLoopMode.sequence,
+    };
     notifyListeners();
   }
 
@@ -503,7 +498,7 @@ class AudioService extends ChangeNotifier {
   }
 
   void _handlePlaybackError(String err) {
-    if (_currentTrack == null || _openedRequest != _playRequest) return;
+    if (_currentTrack == null || _openedRequest != _playRequest || AudioSoundEffectService.instance.shouldIgnorePlaybackError(err)) return;
     debugPrint('[AudioService] 播放异常: $err');
     if (_playlist.length > 1 && _errorBreaker.recordFailureAndShouldAutoAdvance()) {
       unawaited(next(resetErrorBreaker: false));

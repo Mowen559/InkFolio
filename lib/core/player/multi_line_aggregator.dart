@@ -138,11 +138,9 @@ class MultiLineAggregator {
     // 2. 网格与按钮形态
     final isEpisodeCol = _episodeColTypes.contains(col);
 
-    if (isEpisodeCol) {
-      if (_epColTitleRegex.hasMatch(title) || _playUrlPatternRegex.hasMatch(url)) return true;
-      if (title.length <= 6 && (col == ArticleColType.text3 || col == ArticleColType.text4 || col == ArticleColType.flexButton)) {
-        return true;
-      }
+    if (isEpisodeCol && (_epColTitleRegex.hasMatch(title) || _playUrlPatternRegex.hasMatch(url) ||
+        (title.length <= 18 && !_lineSemanticRegex.hasMatch(stripped) && !_nonLineSectionRegex.hasMatch(stripped) && col != ArticleColType.textCenter1))) {
+      return true;
     }
 
     return false;
@@ -167,14 +165,15 @@ class MultiLineAggregator {
       return false;
     }
 
-    // 前向探查后随剧集数量 (1~5个)
-    int followingCount = 0;
-    for (int probe = index + 1; probe < index + 6 && probe < allItems.length; probe++) {
-      if (isPlayableEpisode(allItems[probe])) {
-        followingCount++;
-      } else {
-        break;
-      }
+    // 前向探查后随剧集数量（容忍最多 2 个分隔/排序/分页控件）
+    int followingCount = 0, skippedGaps = 0;
+    for (int probe = index + 1; probe < index + 9 && probe < allItems.length; probe++) {
+      final candidate = allItems[probe];
+      if (isPlayableEpisode(candidate)) {
+        if (++followingCount >= 5) break;
+      } else if (skippedGaps < 2 && LineAggregatorHelpers.isToleratedSectionGap(candidate, _controlButtonRegex, _nonLineSectionRegex)) {
+        skippedGaps++;
+      } else { break; }
     }
     if (followingCount == 0) return false;
 
@@ -341,6 +340,7 @@ class MultiLineAggregator {
       }
     }
 
+    int gapRun = 0;
     for (int i = 0; i < items.length; i++) {
       final it = items[i];
       if (isUniversalLineHeader(it, i, items)) {
@@ -349,14 +349,16 @@ class MultiLineAggregator {
         currentScore = calculateLineScore(currentTitle, sections.length);
         currentHeaderIdx = i;
         currentEpisodes = [];
+        gapRun = 0;
         continue;
       }
       if (cleanPlayableSet.contains(it)) {
+        gapRun = 0;
         currentEpisodes.add(it);
+      } else if (currentTitle != null && gapRun < 2 && LineAggregatorHelpers.isToleratedSectionGap(it, _controlButtonRegex, _nonLineSectionRegex)) {
+        gapRun++;
       } else {
-        flush();
-        currentTitle = null;
-        currentEpisodes = [];
+        flush(); currentTitle = null; currentEpisodes = []; gapRun = 0;
       }
     }
     flush();

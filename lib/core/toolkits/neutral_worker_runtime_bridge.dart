@@ -7,6 +7,7 @@ import '../engine/python/hiker_python_runner.dart';
 import 'dsl_resource_source_store.dart';
 import 'local_credential_vault_service.dart';
 import 'netdisk_account_store.dart';
+import 'pc_jar_runtime_bridge.dart';
 
 /// 中立沙箱语言运行时原语（nodeWorker / pythonSpider / androidJarBridge）
 /// 仅负责按路径加载与透明执行，不硬编码具体商业媒体业务解析。
@@ -108,15 +109,39 @@ class NeutralWorkerRuntimeBridge {
     return HikerPythonRunner.dispatch(payload);
   }
 
-  static Future<dynamic> executeAndroidJarBridge(Map<String, dynamic> step) async {
+  static Future<dynamic> executeAndroidJarBridge(
+    Map<String, dynamic> step, {
+    Dio? dio,
+  }) async {
     final action = '${step['action'] ?? 'checkSupport'}'.trim();
+    final rawCandidates = step['classCandidates'] is List
+        ? (step['classCandidates'] as List).map((e) => '$e'.trim()).where((s) => s.isNotEmpty).toList()
+        : const <String>[];
+    final rawDepJars = step['depJars'] is List
+        ? (step['depJars'] as List).map((e) => '$e'.trim()).where((s) => s.isNotEmpty).toList()
+        : const <String>[];
+    final rawBootstrap = step['bootstrapClasses'] is List
+        ? (step['bootstrapClasses'] as List).map((e) => '$e'.trim()).where((s) => s.isNotEmpty).toList()
+        : const <String>[];
+    final bootstrapMethod = '${step['bootstrapMethod'] ?? ''}'.trim();
     if (!kIsWeb && Platform.isAndroid) {
       try {
+        if (action == 'probeDeps') {
+          return await _jarChannel.invokeMethod<dynamic>('probeDeps', {
+            'depJars': rawDepJars,
+            'download': step['download'] == true || '${step['download']}' == 'true',
+          });
+        }
         if (action == 'invoke') {
           return await _jarChannel.invokeMethod<dynamic>('invoke', {
             'jarPath': '${step['jarPath'] ?? step['path'] ?? ''}',
+            'depJars': rawDepJars,
             'className': '${step['className'] ?? ''}',
+            'classCandidates': rawCandidates,
+            'bootstrapClasses': rawBootstrap,
+            if (bootstrapMethod.isNotEmpty) 'bootstrapMethod': bootstrapMethod,
             'method': '${step['method'] ?? ''}',
+            'ext': '${step['ext'] ?? ''}',
             'args': step['args'] is List ? step['args'] : const [],
           });
         }
@@ -127,10 +152,32 @@ class NeutralWorkerRuntimeBridge {
       }
       return const {'supported': true, 'platform': 'android'};
     }
+    if (PcJarRuntimeBridge.isDesktopSupported) {
+      if (action == 'probeDeps') {
+        return PcJarRuntimeBridge.probeDeps(
+          dio ?? Dio(),
+          depJars: rawDepJars,
+          download: step['download'] == true || '${step['download']}' == 'true',
+        );
+      }
+      if (action == 'invoke') {
+        return PcJarRuntimeBridge.invoke(
+          dio ?? Dio(),
+          jarPathOrUrl: '${step['jarPath'] ?? step['path'] ?? ''}',
+          depJars: rawDepJars,
+          className: '${step['className'] ?? ''}',
+          classCandidates: rawCandidates,
+          method: '${step['method'] ?? ''}',
+          ext: '${step['ext'] ?? ''}',
+          args: step['args'] is List ? step['args'] as List : const [],
+        );
+      }
+      return PcJarRuntimeBridge.checkSupport();
+    }
     return {
       'supported': false,
       'platform': kIsWeb ? 'web' : Platform.operatingSystem,
-      'reason': '当前平台不支持直接运行 Android Dalvik .jar 扩展，请改用 CMS、Python 或 Node Worker 源。',
+      'reason': '当前平台不支持本机运行 .jar，请配置局域网 RemoteSpider 或改用 CMS/JS 源。',
     };
   }
 }

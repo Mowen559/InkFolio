@@ -9,6 +9,7 @@ class ToolkitResourceEntry {
   final String remoteUserId;
   final String ext;
   final String group;
+  final String spiderUrl;
   final int updatedAtMs;
   final List<Map<String, dynamic>> cachedChannels;
 
@@ -22,11 +23,13 @@ class ToolkitResourceEntry {
     this.remoteUserId = '',
     this.ext = '',
     this.group = '',
+    this.spiderUrl = '',
     this.updatedAtMs = 0,
     this.cachedChannels = const [],
   });
 
   bool get isDesktopUnsupportedJar => kind == 'tvbox_jar';
+  bool get isJarSpider => kind == 'tvbox_jar';
   bool get isMediaServer => kind == 'emby' || kind == 'jellyfin' || kind == 'fnos';
   bool get isNetdisk => kind == 'webdav' || kind == 'alist' || kind == 'alipan' || kind == 'quark';
 
@@ -52,8 +55,10 @@ class ToolkitResourceEntry {
         return 'TVBox/Py';
       case 'tvbox_cat':
         return 'CatVod/JS';
+      case 'tvbox_js':
+        return 'TVBox/JS';
       case 'tvbox_jar':
-        return 'Jar(仅手机)';
+        return 'TVBox/Jar';
       case 'live_playlist':
         return '直播';
       case 'webdav':
@@ -77,6 +82,7 @@ class ToolkitResourceEntry {
     String? remoteUserId,
     String? ext,
     String? group,
+    String? spiderUrl,
     int? updatedAtMs,
     List<Map<String, dynamic>>? cachedChannels,
   }) =>
@@ -90,6 +96,7 @@ class ToolkitResourceEntry {
         remoteUserId: remoteUserId ?? this.remoteUserId,
         ext: ext ?? this.ext,
         group: group ?? this.group,
+        spiderUrl: spiderUrl ?? this.spiderUrl,
         updatedAtMs: updatedAtMs ?? this.updatedAtMs,
         cachedChannels: cachedChannels ?? this.cachedChannels,
       );
@@ -104,6 +111,7 @@ class ToolkitResourceEntry {
         remoteUserId: j['remoteUserId']?.toString() ?? '',
         ext: j['ext']?.toString() ?? '',
         group: j['group']?.toString() ?? '',
+        spiderUrl: j['spiderUrl']?.toString() ?? '',
         updatedAtMs: int.tryParse('${j['updatedAtMs'] ?? 0}') ?? 0,
         cachedChannels: j['cachedChannels'] is List
             ? (j['cachedChannels'] as List)
@@ -123,6 +131,7 @@ class ToolkitResourceEntry {
         'remoteUserId': remoteUserId,
         'ext': ext,
         'group': group,
+        if (spiderUrl.isNotEmpty) 'spiderUrl': spiderUrl,
         'updatedAtMs': updatedAtMs,
         if (cachedChannels.isNotEmpty) 'cachedChannels': cachedChannels,
       };
@@ -135,9 +144,7 @@ class ToolkitResourceEntry {
         'title': title,
         'group': canonicalGroup,
         'badge': badgeLabel,
-        'statusText': isDesktopUnsupportedJar
-            ? 'jar 站点仅手机可运行'
-            : (isActive ? '当前使用' : '已接入'),
+        'statusText': isActive ? '当前使用' : (isJarSpider ? 'Spider/Jar' : '已接入'),
         'active': isActive,
         'url': baseUrl,
         'metricLeft': badgeLabel,

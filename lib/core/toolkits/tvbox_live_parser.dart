@@ -73,9 +73,29 @@ class TvBoxLiveParser {
   }
 
   static bool looksLikeTvBoxConfig(dynamic decoded) =>
-      decoded is Map && (decoded['sites'] is List || decoded['lives'] is List);
+      decoded is Map &&
+      (decoded['sites'] is List ||
+          decoded['lives'] is List ||
+          decoded['urls'] is List);
 
-  /// 解析 TVBox JSON 配置（支持相对路径 `./xxx.py` 绑定本地解包脚本）
+  /// 解析 TVBox 多仓订阅列表 (`urls: [{name, url}]`)
+  static List<Map<String, String>> parseMultiRepoEntries(String rawText) {
+    final cleaned = stripJsonComments(rawText.replaceFirst('\uFEFF', '').trim());
+    final decoded = jsonDecode(cleaned);
+    if (decoded is! Map || decoded['urls'] is! List) return const [];
+    final out = <Map<String, String>>[];
+    for (final item in decoded['urls'] as List) {
+      if (item is! Map) continue;
+      final url = '${item['url'] ?? ''}'.trim();
+      final name = '${item['name'] ?? url}'.trim();
+      if (url.isNotEmpty) {
+        out.add({'name': name, 'url': url});
+      }
+    }
+    return out;
+  }
+
+  /// 解析 TVBox JSON 配置（支持相对路径 `./xxx.py` 绑定本地解包脚本与 `spider` 字段提取）
   static List<ToolkitResourceEntry> parseTvBoxConfigText(
     String rawText, {
     String sourceLabel = 'TVBox配置',
@@ -86,6 +106,7 @@ class TvBoxLiveParser {
     final decoded = jsonDecode(cleaned);
     if (decoded is! Map) return const [];
     final out = <ToolkitResourceEntry>[];
+    final globalSpider = '${decoded['spider'] ?? ''}'.trim();
 
     final sites = decoded['sites'];
     if (sites is List) {
@@ -99,6 +120,7 @@ class TvBoxLiveParser {
 
         final extRaw = rawSite['ext'];
         final extStr = extRaw is String ? extRaw : (extRaw != null ? jsonEncode(extRaw) : '');
+        final siteJar = '${rawSite['jar'] ?? globalSpider}'.trim();
 
         if (api.toLowerCase().endsWith('.py') ||
             api.toLowerCase().contains('.py?') ||
@@ -113,6 +135,19 @@ class TvBoxLiveParser {
             kind: 'tvbox_py',
             title: name,
             baseUrl: resolvedPath,
+            ext: extStr,
+            group: sourceLabel,
+          ));
+        } else if (api.toLowerCase().contains('.js') &&
+            (typeInt == 3 || api.startsWith('http://') || api.startsWith('https://') || api.startsWith('.'))) {
+          final resolvedJs = baseDir != null && !api.startsWith('http')
+              ? p.normalize(p.join(baseDir, api.replaceFirst(RegExp(r'^\.?[\\/]+'), '')))
+              : api;
+          out.add(ToolkitResourceEntry(
+            id: stableId('tvbox_js', '$sourceLabel|$key|$name|$resolvedJs'),
+            kind: 'tvbox_js',
+            title: name,
+            baseUrl: resolvedJs,
             ext: extStr,
             group: sourceLabel,
           ));
@@ -134,6 +169,7 @@ class TvBoxLiveParser {
             baseUrl: api,
             ext: extStr,
             group: sourceLabel,
+            spiderUrl: siteJar,
           ));
         }
       }

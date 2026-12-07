@@ -23,11 +23,10 @@ extension _PlayerSourceHealPart on _PlayerPageState {
     if (!_isCurrentEpisode(request)) return false;
     _resolvedPlayUrl = prepared.url;
     if (!prepared.proxied) _currentHeaders = prepared.headers;
-    await configurePlayerDirectAndUa(
-      _player,
-      userAgent: headers['User-Agent'] ?? headers['user-agent'] ?? prepared.headers['User-Agent'],
-      playbackRate: _playbackRate,
-    );
+    await _player.stop().catchError((_) {});
+    await configurePlayerExternalAudio(_player, audioUrl: null);
+    if (!_isCurrentEpisode(request)) return false;
+    await configurePlayerDirectAndUa(_player, userAgent: headers['User-Agent'] ?? headers['user-agent'] ?? prepared.headers['User-Agent'], playbackRate: _playbackRate);
     await configurePlayerExternalAudio(_player, audioUrl: preparedAudio);
     if (!_isCurrentEpisode(request)) return false;
     try {
@@ -308,7 +307,7 @@ extension _PlayerSourceHealPart on _PlayerPageState {
     _mutateState(() => _m3u8Tracks = outcome.tracks);
     _rememberCurrentEpisodeTracks();
     final target = outcome.upgradeTarget;
-    final canInterruptForUpgrade = !_hasRenderedFirstFrame || _isBuffering || (prefQ != null && prefQ.isNotEmpty);
+    final canInterruptForUpgrade = !_hasRenderedFirstFrame || _isBuffering;
     if (target != null && canInterruptForUpgrade && await _openAlternateTrack(target, request) && _isCurrentEpisode(request)) {
       final badge = M3u8QualityService.resolveDisplayBadgeLabel(
         trackLabel: target.label, trackUrl: target.url, trackResolution: target.resolution, trackBandwidth: target.bandwidth,
@@ -401,18 +400,17 @@ extension _PlayerSourceHealPart on _PlayerPageState {
   }
 
   void _switchTrack(M3u8Track track) async {
-    final request = _episodeRequest;
-    if (request == null || PlayerTrackQualityEnricher.isSameTrackUrl(track, _currentTrack)) return;
+    final prevRequest = _episodeRequest;
+    if (prevRequest == null || PlayerTrackQualityEnricher.isSameTrackUrl(track, _currentTrack)) return;
+    if (!prevRequest.isCompleted) prevRequest.complete();
+    final nextRequest = _episodeRequest = Completer<void>();
+    await _player.pause().catchError((_) {});
     _manualQualityLocked = true;
     unawaited(PlayerQualityMemory.instance.rememberUserSelectedQuality(track, ruleTitle: widget.ruleTitle, detailUrl: widget.detailUrl));
-    final badge = M3u8QualityService.isGenericRouteLabel(track.label)
-        ? M3u8QualityService.resolveDisplayBadgeLabel(trackLabel: track.label, trackUrl: track.url)
-        : M3u8QualityService.sanitizeRouteLabel(track.label);
+    final badge = M3u8QualityService.isGenericRouteLabel(track.label) ? M3u8QualityService.resolveDisplayBadgeLabel(trackLabel: track.label, trackUrl: track.url) : M3u8QualityService.sanitizeRouteLabel(track.label);
     _showOsd(text: '正在切换至: $badge...', icon: Icons.high_quality);
-    final ok = await _openAlternateTrack(track, request);
-    if (_isCurrentEpisode(request)) {
-      _showOsd(text: ok ? '已切换至: $badge' : '该线路已失效，已保留原线路', icon: ok ? Icons.high_quality : Icons.warning_amber);
-    }
+    final ok = await _openAlternateTrack(track, nextRequest);
+    if (_isCurrentEpisode(nextRequest)) _showOsd(text: ok ? '已切换至: $badge' : '该线路已失效，已保留原线路', icon: ok ? Icons.high_quality : Icons.warning_amber);
   }
 
   Future<bool> _openAlternateTrack(M3u8Track track, Completer<void> request, {bool skipProbe = false}) async {

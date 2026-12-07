@@ -96,15 +96,18 @@ class DslFederationEngine {
     required String keyword,
     required List<Map<String, dynamic>> seedPlaylists,
     Map<String, Map<String, String>> sourceMeta = const {},
+    Map<String, Map<String, dynamic>> sourceExtracts = const {},
   }) {
     return Isolate.run(() {
       if (mode == 'discovery') {
         final bySource = <String, List<Map<String, dynamic>>>{};
         final safeFilter = rawStep['safeFilter'] != false;
         for (final p in payloads) {
-          final extracted = isHtml
-              ? DslExpressionAndExtractors.runHtmlExtract(p.body, extractCfg, baseUrl: p.usedUrl)
-              : DslExpressionAndExtractors.runJsonExtract(p.body, extractCfg, baseUrl: p.usedUrl);
+          final effExtract = sourceExtracts[p.sourceId] ?? extractCfg;
+          final effIsHtml = (effExtract['type']?.toString() ?? (isHtml ? 'html' : 'json')) == 'html';
+          final extracted = effIsHtml
+              ? DslExpressionAndExtractors.runHtmlExtract(p.body, effExtract, baseUrl: p.usedUrl)
+              : DslExpressionAndExtractors.runJsonExtract(p.body, effExtract, baseUrl: p.usedUrl);
           final list = extracted is List ? extracted : (extracted is Map ? [extracted] : const []);
           final bucket = bySource.putIfAbsent(p.sourceId, () => <Map<String, dynamic>>[]);
           for (final raw in list) {
@@ -150,9 +153,11 @@ class DslFederationEngine {
       final safeFilter = rawStep['safeFilter'] != false;
 
       for (final p in payloads) {
-        final extracted = isHtml
-            ? DslExpressionAndExtractors.runHtmlExtract(p.body, extractCfg, baseUrl: p.usedUrl)
-            : DslExpressionAndExtractors.runJsonExtract(p.body, extractCfg, baseUrl: p.usedUrl);
+        final effExtract = sourceExtracts[p.sourceId] ?? extractCfg;
+        final effIsHtml = (effExtract['type']?.toString() ?? (isHtml ? 'html' : 'json')) == 'html';
+        final extracted = effIsHtml
+            ? DslExpressionAndExtractors.runHtmlExtract(p.body, effExtract, baseUrl: p.usedUrl)
+            : DslExpressionAndExtractors.runJsonExtract(p.body, effExtract, baseUrl: p.usedUrl);
         final list = extracted is List ? extracted : (extracted is Map ? [extracted] : const []);
 
         for (final raw in list) {
@@ -286,6 +291,7 @@ class DslFederationEngine {
 
     final tasks = <({String id, Map<String, dynamic> evalSrc})>[];
     final sourceMeta = <String, Map<String, String>>{};
+    final sourceExtracts = <String, Map<String, dynamic>>{};
     for (var i = 0; i < rawSources.length; i++) {
       final rawSrc = Map<String, dynamic>.from(rawSources[i]);
       var mappedCat = category;
@@ -305,6 +311,9 @@ class DslFederationEngine {
         'source': {'id': srcId, 'category': mappedCat, 'keyword': queryKeyword},
       };
       final evalSrc = Map<String, dynamic>.from(DslExpressionAndExtractors.evaluate(rawSrc, srcCtx) as Map);
+      if (evalSrc['extract'] is Map) {
+        sourceExtracts[srcId] = Map<String, dynamic>.from(evalSrc['extract'] as Map);
+      }
       tasks.add((id: srcId, evalSrc: evalSrc));
     }
 
@@ -337,6 +346,7 @@ class DslFederationEngine {
           keyword: keyword,
           seedPlaylists: seedPlaylists,
           sourceMeta: sourceMeta,
+          sourceExtracts: sourceExtracts,
         );
         if (!finishedAll && cancelToken?.isCancelled != true) {
           final hasContent = (partial is List && partial.isNotEmpty) || (partial is Map && partial.isNotEmpty);
@@ -356,13 +366,15 @@ class DslFederationEngine {
             final srcHeaders = current.evalSrc['headers'] is Map
                 ? Map<String, dynamic>.from(current.evalSrc['headers'])
                 : const <String, dynamic>{};
+            final srcExtract = sourceExtracts[current.id] ?? extractCfg;
+            final srcIsHtml = (srcExtract['type']?.toString() ?? (isHtml ? 'html' : 'json')) == 'html';
             final res = await executeHttpWithFailover(
               dio: dio,
               step: {
                 ...current.evalSrc,
                 'headers': {...defaultHeaders, ...srcHeaders},
                 'timeoutMs': current.evalSrc['timeoutMs'] ?? timeoutMs,
-                'expectJson': !isHtml,
+                'expectJson': !srcIsHtml,
                 'poolKey': current.id,
               },
               appId: appId,
@@ -399,6 +411,7 @@ class DslFederationEngine {
       keyword: keyword,
       seedPlaylists: seedPlaylists,
       sourceMeta: sourceMeta,
+      sourceExtracts: sourceExtracts,
     );
   }
 }

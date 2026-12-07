@@ -7,6 +7,7 @@ import '../../domain/dsl/deep_page_models.dart';
 import '../database/app_database.dart';
 import '../kernel/contribution_registry.dart';
 import '../network/http_client.dart';
+import 'dsl_action_condition_helper.dart';
 import 'dsl_expression_and_extractors.dart';
 import 'dsl_federation_engine.dart';
 import 'dsl_function_runner.dart';
@@ -135,9 +136,12 @@ class DslIsolateExecutor {
         .map((s) => Map<String, dynamic>.from(DslExpressionAndExtractors.evaluate(s, context) as Map))
         .toList();
     final cacheKey = '${pkg.id}::$pipelineName::${jsonEncode(evaluatedSteps)}';
+    final cachePolicy = pkg.pipelineCachePolicy(pipelineName);
+    final configuredTtl = pkg.pipelineCacheTtlMs(pipelineName);
     final nowMs = DateTime.now().millisecondsSinceEpoch;
     final skipLocalStateCache = bypassCache ||
-        customHttpAdapter != null ||
+        cachePolicy == 'network-only' ||
+        (customHttpAdapter != null && cachePolicy == null) ||
         steps.any((s) {
           final target = s['target']?.toString() ?? '';
           final toolkit = s['toolkit']?.toString() ?? '';
@@ -152,6 +156,10 @@ class DslIsolateExecutor {
               target == 'nodeWorker' ||
               target == 'pythonSpider' ||
               target == 'androidJarBridge' ||
+              target == 'bytecodeReflect' ||
+              target == 'jsEval' ||
+              target == 'lanRpc' ||
+              target == 'resourceStore' ||
               toolkit == 'tracker' ||
               toolkit == 'netdiskAccounts' ||
               toolkit == 'tmdb' ||
@@ -165,12 +173,14 @@ class DslIsolateExecutor {
 
     if (!skipLocalStateCache) {
       final hit = _sharedCache[cacheKey];
-      if (hit != null) {
-        if (nowMs - hit.timestampMs < 90000) {
+      final effectiveTtlMs = configuredTtl ?? (pkg.isV2Contract && cachePolicy == null ? 0 : 90000);
+      final allowSwr = cachePolicy == 'swr-disk' || (!pkg.isV2Contract && cachePolicy == null);
+      if (hit != null && effectiveTtlMs > 0) {
+        if (nowMs - hit.timestampMs < effectiveTtlMs) {
           return DslPipelineOutcome(data: hit.data, fromCache: true);
         }
-        if (onPartialData != null) onPartialData(hit.data);
-      } else if (onPartialData != null && customHttpAdapter == null) {
+        if (allowSwr && onPartialData != null) onPartialData(hit.data);
+      } else if (allowSwr && onPartialData != null && customHttpAdapter == null) {
         unawaited(_readSwrDiskSnapshot(cacheKey).then((snap) {
           if (snap != null && cancelToken?.isCancelled != true && !_sharedCache.containsKey(cacheKey)) {
             onPartialData(snap);
@@ -200,6 +210,9 @@ class DslIsolateExecutor {
         throw DioException.requestCancelled(requestOptions: RequestOptions(), reason: 'cancelled');
       }
       final stepCtx = {...context, 'response': {'data': currentData, 'url': lastBaseUrl}};
+      if (rawStep['when'] != null && !DslActionConditionHelper.matches(rawStep['when'], stepCtx)) {
+        continue;
+      }
       final step = Map<String, dynamic>.from(DslExpressionAndExtractors.evaluate(rawStep, stepCtx) as Map);
       final op = step['op']?.toString() ?? '';
 
@@ -361,7 +374,8 @@ class DslIsolateExecutor {
         (currentData is List && currentData.isNotEmpty) || (currentData is Map && currentData.isNotEmpty) || (currentData is String && currentData.isNotEmpty);
     if (hasNonEmptyResult && !skipLocalStateCache) {
       _sharedCache[cacheKey] = DslCacheEntry(currentData, DateTime.now().millisecondsSinceEpoch);
-      if (customHttpAdapter == null && pipelineName == 'fetchHome') {
+      final persistSwr = cachePolicy == 'swr-disk' || (!pkg.isV2Contract && cachePolicy == null && pipelineName == 'fetchHome');
+      if (customHttpAdapter == null && persistSwr) {
         unawaited(_writeSwrDiskSnapshot(cacheKey, currentData));
       }
     }

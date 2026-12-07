@@ -1,6 +1,8 @@
 import 'dart:convert';
 import 'package:dio/dio.dart';
 import '../dsl/dsl_expression_and_extractors.dart';
+import '../dsl/dsl_isolate_executor.dart';
+import '../dsl/dsl_role_dispatcher.dart';
 import '../engine/python/hiker_python_runner.dart';
 import '../engine/python/tvbox_spider_adapter.dart';
 import 'dsl_extended_toolkit_router.dart';
@@ -8,12 +10,13 @@ import 'dsl_hiker_catalog_normalizer.dart';
 import 'dsl_resource_source_store.dart';
 import 'dsl_widget_tmdb_router.dart';
 import 'emby_jellyfin_client.dart';
+import 'live_playlist_catalog_helper.dart';
 import 'netdisk_account_store.dart';
 import 'netdisk_catalog_helper.dart';
 import 'netdisk_share_resolver.dart';
+import 'neutral_lan_rpc_bridge.dart';
 import 'neutral_worker_runtime_bridge.dart';
 import 'toolkit_models.dart';
-import 'tvbox_live_parser.dart';
 
 /// 能力工具包与四段式媒体目录路由器
 ///
@@ -117,10 +120,16 @@ class DslToolkitCatalogRouter {
     final title = '${step['title'] ?? ''}'.trim();
     final cover = '${step['cover'] ?? ''}'.trim();
 
-    if (entry.isDesktopUnsupportedJar) {
-      if (stage == 'categories') return const [{'label': '仅移动端支持 Jar 站点', 'value': ''}];
-      if (stage == 'detail') return {'id': itemId, 'title': title, 'description': '该 TVBox 站点依赖 Android Jar 插件，请使用 CMS 或 Python 站点。', 'playlists': const []};
-      return const <Map<String, dynamic>>[];
+    if (entry.kind == 'tvbox_jar' || entry.kind == 'tvbox_js') {
+      return _delegateToDslCatalogProvider(
+        entry,
+        stage: stage,
+        step: step,
+        itemId: itemId,
+        title: title,
+        dio: dio,
+        cancelToken: cancelToken,
+      );
     }
     if (entry.kind == 'tvbox_cat') {
       final catRes = await DslExtendedToolkitRouter.handleCatVodStage(
@@ -167,11 +176,20 @@ class DslToolkitCatalogRouter {
 
     if (entry.kind == 'live_playlist') {
       if (stage == 'play') return {'url': '${step['url'] ?? itemId}'};
-      return _handleLivePlaylistStage(entry, stage: stage, category: category, keyword: keyword, itemId: itemId, title: title, dio: dio, cancelToken: cancelToken);
+      return LivePlaylistCatalogHelper.handleStage(
+        entry,
+        stage: stage,
+        category: category,
+        keyword: keyword,
+        itemId: itemId,
+        title: title,
+        dio: dio,
+        cancelToken: cancelToken,
+      );
     }
 
     if (entry.kind == 'tvbox_py') {
-      return _handleTvBoxPyStage(
+      final pyOut = await _handleTvBoxPyStage(
         entry,
         stage: stage,
         category: category,
@@ -184,6 +202,15 @@ class DslToolkitCatalogRouter {
         dio: dio,
         cancelToken: cancelToken,
       );
+      if ((pyOut is List && pyOut.isNotEmpty) || (pyOut is Map && pyOut.isNotEmpty)) {
+        return pyOut;
+      }
+      final remoteOut = await NeutralLanRpcBridge.invokePeer(
+        dio,
+        payload: {'pipeline': 'resolveCatalogStage', 'params': {'entry': entry.toJson(), 'stage': stage, 'step': step}},
+        cancelToken: cancelToken,
+      );
+      return remoteOut ?? pyOut;
     }
 
     if (entry.kind == 'tvbox_cms') {
@@ -199,62 +226,50 @@ class DslToolkitCatalogRouter {
     return const [];
   }
 
-  static Future<dynamic> _handleLivePlaylistStage(
+  static Future<dynamic> _delegateToDslCatalogProvider(
     ToolkitResourceEntry entry, {
     required String stage,
-    required String category,
-    required String keyword,
+    required Map<String, dynamic> step,
     required String itemId,
     required String title,
     required Dio dio,
     CancelToken? cancelToken,
   }) async {
-    var channels = entry.cachedChannels;
-    if (channels.isEmpty && (entry.baseUrl.startsWith('http://') || entry.baseUrl.startsWith('https://'))) {
-      final resp = await dio.get<String>(entry.baseUrl, cancelToken: cancelToken, options: Options(validateStatus: (_) => true));
-      if ((resp.statusCode ?? 0) >= 200 && (resp.statusCode ?? 0) < 300 && resp.data != null) {
-        channels = TvBoxLiveParser.parseLivePlaylistText(resp.data!);
-      }
+    final exec = DslIsolateExecutor(dio: dio, appResolver: DslAppRepository.resolveAppById);
+    final params = {'entry': entry.toJson(), 'stage': stage, 'step': step};
+    dynamic roleOut;
+    try {
+      roleOut = await DslRoleDispatcher.executeCallRole(
+        {
+          'op': 'callRole',
+          'role': 'catalog-provider',
+          'pipeline': 'resolveCatalogStage',
+          'params': params,
+          'mode': 'first-success',
+        },
+        exec,
+        appResolver: DslAppRepository.resolveAppById,
+        cancelToken: cancelToken,
+        bypassCache: true,
+      );
+    } catch (_) {
+      roleOut = null;
     }
-    if (stage == 'categories') {
-      final groups = <String>{for (final ch in channels) '${ch['group'] ?? '全部频道'}'};
-      return [
-        const {'label': '全部频道', 'value': ''},
-        for (final g in groups) {'label': g, 'value': g},
-      ];
+    if (roleOut != null) return roleOut;
+    final pkg = await DslAppRepository.resolveAppById('toolkit-tvbox-live-hub');
+    if (pkg != null && pkg.pipelines.containsKey('resolveCatalogStage')) {
+      final out = await exec.execute(
+        pkg,
+        'resolveCatalogStage',
+        {'params': params, 'state': const {}, 'route': const {}},
+        cancelToken: cancelToken,
+        bypassCache: true,
+      );
+      return out.data;
     }
-    if (stage == 'detail') {
-      return {
-        'id': itemId,
-        'title': title,
-        'playlists': [
-          {
-            'name': '直播线路',
-            'episodes': [
-              {'name': '立即播放', 'url': itemId}
-            ],
-          }
-        ],
-      };
-    }
-    final filtered = channels.where((ch) {
-      if (stage == 'search' && keyword.isNotEmpty) {
-        return '${ch['title'] ?? ''}'.toLowerCase().contains(keyword.toLowerCase());
-      }
-      if (category.isNotEmpty) return '${ch['group'] ?? ''}' == category;
-      return true;
-    });
-    return filtered.map((ch) => {
-      'id': '${ch['url'] ?? ''}',
-      'title': '${ch['title'] ?? ''}',
-      'cover': '${ch['cover'] ?? ''}',
-      'banner': '${ch['cover'] ?? ''}',
-      'badge': '${ch['group'] ?? '直播'}',
-      'subtitle': '${ch['url'] ?? ''}',
-      'url': '${ch['url'] ?? ''}',
-      'sourceId': entry.id,
-      'sourceType': entry.kind,
-    }).toList();
+    if (stage == 'categories') return const [{'label': '请先安装目录解析 DSL 工具包', 'value': ''}];
+    if (stage == 'detail') return {'id': itemId, 'title': title, 'description': '未安装目录解析 DSL 工具包（如 toolkit-tvbox-live-hub），请先从市场安装。', 'playlists': const []};
+    return const <Map<String, dynamic>>[];
   }
 
   static Future<dynamic> _handleTvBoxPyStage(
@@ -289,7 +304,7 @@ class DslToolkitCatalogRouter {
           'args': [category, '$page', false, {}],
           'extend': effectiveExt,
         });
-        return _normalizeVodRecords(TvBoxSpiderAdapter.normalizeCategoryContent(raw)['list'] as List, entry.id, entry.kind, sourceUrl: entry.baseUrl);
+        return normalizeVodRecords(TvBoxSpiderAdapter.normalizeCategoryContent(raw)['list'] as List, entry.id, entry.kind, sourceUrl: entry.baseUrl);
       }
       final raw = await HikerPythonRunner.dispatch({
         'action': 'invoke',
@@ -334,11 +349,11 @@ class DslToolkitCatalogRouter {
           }
         }
       }
-      return _normalizeVodRecords(list, entry.id, entry.kind, sourceUrl: entry.baseUrl);
+      return normalizeVodRecords(list, entry.id, entry.kind, sourceUrl: entry.baseUrl);
     }
     if (stage == 'search') {
       final raw = await HikerPythonRunner.dispatch({'action': 'invoke', 'pyPath': entry.baseUrl, 'method': 'searchContent', 'args': [keyword, false, '$page'], 'extend': effectiveExt});
-      return _normalizeVodRecords(TvBoxSpiderAdapter.normalizeSearchContent(raw)['list'] as List, entry.id, entry.kind, sourceUrl: entry.baseUrl);
+      return normalizeVodRecords(TvBoxSpiderAdapter.normalizeSearchContent(raw)['list'] as List, entry.id, entry.kind, sourceUrl: entry.baseUrl);
     }
     if (stage == 'detail') {
       final raw = await HikerPythonRunner.dispatch({'action': 'invoke', 'pyPath': entry.baseUrl, 'method': 'detailContent', 'args': [[itemId]], 'extend': effectiveExt});
@@ -424,7 +439,7 @@ class DslToolkitCatalogRouter {
       final resp = await dio.get<dynamic>(base, queryParameters: q, cancelToken: cancelToken, options: Options(validateStatus: (_) => true));
       final map = resp.data is String ? jsonDecode(resp.data as String) : resp.data;
       final list = (map is Map && map['list'] is List) ? map['list'] as List : const [];
-      return _normalizeVodRecords(list, entry.id, entry.kind, sourceUrl: base);
+      return normalizeVodRecords(list, entry.id, entry.kind, sourceUrl: base);
     }
     if (stage == 'detail') {
       final resp = await dio.get<dynamic>(base, queryParameters: {'ac': 'detail', 'ids': itemId}, cancelToken: cancelToken, options: Options(validateStatus: (_) => true));
@@ -450,14 +465,6 @@ class DslToolkitCatalogRouter {
   }
 
   static List<Map<String, dynamic>> normalizeVodRecords(
-    List list,
-    String sourceId,
-    String sourceType, {
-    String? sourceUrl,
-  }) =>
-      _normalizeVodRecords(list, sourceId, sourceType, sourceUrl: sourceUrl);
-
-  static List<Map<String, dynamic>> _normalizeVodRecords(
     List list,
     String sourceId,
     String sourceType, {

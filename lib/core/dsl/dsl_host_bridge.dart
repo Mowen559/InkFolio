@@ -3,12 +3,16 @@ import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import '../agent/host_capability_catalog.dart';
 import '../toolkits/dsl_detail_enrichment_service.dart';
+import '../toolkits/dsl_resource_source_store.dart';
 import '../toolkits/dsl_source_projection_service.dart';
 import '../toolkits/dsl_toolkit_catalog_router.dart';
 import '../toolkits/dsl_toolkit_host_actions.dart';
 import '../toolkits/local_credential_vault_service.dart';
+import '../toolkits/neutral_js_eval_bridge.dart';
+import '../toolkits/neutral_lan_rpc_bridge.dart';
 import '../toolkits/neutral_worker_runtime_bridge.dart';
 import '../toolkits/series_tracker_service.dart';
+import '../toolkits/toolkit_models.dart';
 import '../../domain/models/rule_item.dart';
 import '../../presentation/pages/detail_page.dart';
 import '../../presentation/pages/market_page.dart';
@@ -91,7 +95,14 @@ class DslHostBridge {
       case 'pythonSpider':
         return NeutralWorkerRuntimeBridge.executePythonSpider(step);
       case 'androidJarBridge':
-        return NeutralWorkerRuntimeBridge.executeAndroidJarBridge(step);
+      case 'bytecodeReflect':
+        return NeutralWorkerRuntimeBridge.executeAndroidJarBridge(step, dio: dio);
+      case 'jsEval':
+        return NeutralJsEvalBridge.execute(step, dio);
+      case 'lanRpc':
+        return NeutralLanRpcBridge.execute(step, dio, cancelToken: cancelToken);
+      case 'resourceStore':
+        return _executeResourceStoreQuery(step);
       case 'listProviders':
         return DslRoleDispatcher.listProvidersForHost(step);
       case 'hostCapabilities':
@@ -111,6 +122,29 @@ class DslHostBridge {
       default:
         return step['fallback'] ?? const [];
     }
+  }
+
+  static Future<dynamic> _executeResourceStoreQuery(Map<String, dynamic> step) async {
+    final action = '${step['action'] ?? 'list'}'.trim();
+    if (action == 'upsertBatch') {
+      final rawItems = step['items'] is List ? step['items'] as List : const [];
+      final saved = <Map<String, dynamic>>[];
+      for (final raw in rawItems) {
+        if (raw is! Map) continue;
+        final entry = ToolkitResourceEntry.fromJson(Map<String, dynamic>.from(raw));
+        if (entry.id.isNotEmpty && entry.title.isNotEmpty) {
+          await DslResourceSourceStore.upsert(entry);
+          saved.add(entry.toJson());
+        }
+      }
+      return {'imported': saved.length, 'items': saved, 'mode': 'single_repo'};
+    }
+    if (action == 'find') {
+      final entry = await DslResourceSourceStore.findById('${step['id'] ?? ''}'.trim());
+      return entry?.toJson();
+    }
+    final all = await DslResourceSourceStore.loadAll();
+    return all.map((e) => e.toJson()).toList();
   }
 
   static Future<List<Map<String, dynamic>>> _loadInstalledSources(

@@ -10,11 +10,13 @@ import '../../database/app_database.dart';
 import '../../database/rule_dao.dart';
 import '../../market/rule_share_service.dart';
 import '../../network/http_body_coercer.dart';
+import '../../network/http_file_downloader.dart';
 import '../../network/hybrid_cookie_bridge.dart';
 import '../../player/hiker_web_proxy_service.dart';
 import '../../player/local_media_proxy_service.dart';
 import '../../player/m3u8_cleaner_service.dart';
 import '../bridge/engine_system_bridge.dart';
+import '../bridge/native_java_host.dart';
 import '../hiker_http_executor.dart';
 import '../python/hiker_python_runner.dart';
 import 'isolate_assets_and_storage.dart';
@@ -99,6 +101,7 @@ class IsolateHostRpcHandler {
             onWebViewFailure: onWebViewFailure,
             trackWrite: trackWrite,
             filesDirectory: filesDirectory,
+            javaSession: token,
           );
         } catch (error) {
           if (op == 'webview') onWebViewFailure();
@@ -107,8 +110,10 @@ class IsolateHostRpcHandler {
         }
       });
 
-  static void unregisterSyncSession(String? token) =>
-      IsolateSyncRpcBridge.unregisterSession(token);
+  static void unregisterSyncSession(String? token) {
+    unawaited(NativeJavaHost.close(token));
+    IsolateSyncRpcBridge.unregisterSession(token);
+  }
 
   static Future<void> handle({
     required (int, String, Object) request,
@@ -135,6 +140,7 @@ class IsolateHostRpcHandler {
         onWebViewFailure: onWebViewFailure,
         trackWrite: trackWrite,
         filesDirectory: filesDirectory,
+        javaSession: getRepliesDir()?.path,
       );
     } catch (error) {
       if (kind == 'webview') onWebViewFailure();
@@ -147,6 +153,7 @@ class IsolateHostRpcHandler {
   }
 
   static Future<Object?> _dispatchOperation({
+    String? javaSession,
     required String kind,
     required Object payload,
     required HikerRule rule,
@@ -158,6 +165,9 @@ class IsolateHostRpcHandler {
     String? filesDirectory,
   }) async {
     switch (kind) {
+      case 'native_java':
+        return NativeJavaHost.invoke(Map<String, dynamic>.from(payload as Map),
+            session: javaSession ?? '', filesDirectory: filesDirectory);
       case 'rule':
         return _lookupRuleMap(payload as String);
 
@@ -240,6 +250,20 @@ class IsolateHostRpcHandler {
           fallbackUa: spec['fallbackUa']?.toString(),
           ruleTitle: spec['ruleTitle']?.toString(),
           preloadedCookie: spec['preloadedCookie']?.toString(),
+        );
+
+      case 'http_download_file':
+        final spec = Map<String, dynamic>.from(payload as Map);
+        final headers = <String, String>{};
+        if (spec['headers'] is Map) {
+          (spec['headers'] as Map).forEach((k, v) {
+            if (k != null && v != null) headers[k.toString()] = v.toString();
+          });
+        }
+        return HttpFileDownloader.downloadToFile(
+          url: spec['url']?.toString() ?? '',
+          targetPath: spec['targetPath']?.toString() ?? '',
+          headers: headers,
         );
 
       case 'batch_fetch':

@@ -3,16 +3,24 @@ import 'dart:io';
 import 'package:archive/archive_io.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_js/flutter_js.dart';
+import '../../network/http_file_downloader.dart';
 import '../../player/hiker_web_proxy_service.dart';
 import 'filesystem_dir_scanner.dart';
 import 'filesystem_path_resolver.dart';
 import 'js_code_sanitizer.dart';
+import 'random_access_file_bridge.dart';
 
 /// 沙箱本地文件系统桥接门面 (Facade)
 ///
 /// 职责已拆解至 `FilesystemPathResolver` 与 `FilesystemDirScanner`，本类维持既有静态 API 与 Native 通道注册契约。
 class EngineFileSystemBridge {
   EngineFileSystemBridge._();
+  static final _randomFiles = Expando<RandomAccessFileBridge>();
+
+  static void closeRandomFiles(JavascriptRuntime runtime) {
+    _randomFiles[runtime]?.close();
+    _randomFiles[runtime] = null;
+  }
 
   /// 仅供单元测试覆盖桌面端用户主目录路径
   @visibleForTesting
@@ -111,7 +119,13 @@ class EngineFileSystemBridge {
     required String? ruleFilesDirectory,
     required bool Function() isDisposed,
     List<Map<String, dynamic>> Function(String uri)? mediaStoreAudioHandler,
+    bool Function(String url, String targetPath, Map<String, String> headers)? downloadFileHandler,
   }) {
+    final randomFiles = _randomFiles[jsRuntime] ??= RandomAccessFileBridge(ruleFilesDirectory);
+    jsRuntime.onMessage('__native_randomAccessFile', (dynamic args) {
+      if (isDisposed()) return jsonEncode({'ok': false, 'error': 'Rule engine disposed'});
+      return randomFiles.invoke(args);
+    });
     jsRuntime.onMessage('__native_getPath', (dynamic args) {
       if (isDisposed()) return '';
       final target = resolveHikerFile(args?.toString() ?? '', ruleFilesDirectory: ruleFilesDirectory);
@@ -360,34 +374,17 @@ class EngineFileSystemBridge {
               if (k != null && v != null) headers[k.toString()] = v.toString();
             });
           }
-          _downloadHttpToFile(url, target, headers);
-          return rawPath;
+          final ok = downloadFileHandler != null
+              ? downloadFileHandler(url, target.path, headers)
+              : HttpFileDownloader.downloadSyncViaCurl(url: url, target: target, headers: headers);
+          if (ok && target.existsSync()) {
+            invalidateDirCache(target.parent.path, ruleFilesDirectory);
+            return rawPath;
+          }
+          return '';
         }
       } catch (_) {}
       return '';
     });
-  }
-
-  static void _downloadHttpToFile(String url, File target, Map<String, String> headers) {
-    final client = HttpClient()
-      ..connectionTimeout = const Duration(seconds: 15)
-      ..badCertificateCallback = (_, __, ___) => true;
-    client.getUrl(Uri.parse(url)).then((req) {
-      headers.forEach((k, v) => req.headers.set(k, v));
-      if (!headers.keys.any((k) => k.toLowerCase() == 'user-agent')) {
-        req.headers.set(
-          HttpHeaders.userAgentHeader,
-          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
-        );
-      }
-      return req.close();
-    }).then((res) async {
-      if (res.statusCode >= 200 && res.statusCode < 400) {
-        await target.parent.create(recursive: true);
-        final sink = target.openWrite();
-        await res.pipe(sink);
-        invalidateDirCache(target.parent.path);
-      }
-    }).catchError((_) {}).whenComplete(() => client.close());
   }
 }

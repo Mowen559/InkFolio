@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 import 'bridge/engine_filesystem_bridge.dart';
 import 'hiker_github_mirror_router.dart';
@@ -366,22 +367,19 @@ class HikerNetworkBridge {
       File? tempBodyFile;
       if (reqMethod != 'GET' && reqMethod != 'HEAD') {
         baseCurlArgs.addAll(['-X', reqMethod]);
-        final rawBodyBytes = HttpBodyCoercer.coerce(body);
-        if (rawBodyBytes != null) {
-          tempBodyFile = File(p.join(Directory.systemTemp.path, 'dc_curl_${DateTime.now().microsecondsSinceEpoch}.bin'))..writeAsBytesSync(rawBodyBytes);
+        List<int>? fileBytes = HttpBodyCoercer.coerce(body);
+        if (fileBytes == null && body != null) {
+          final isJsonHost = host.contains('quark.cn') || host.contains('uc.cn') || host.contains('aliyundrive.com') || host.contains('alipan.com');
+          final useJson = contentType.contains('application/json') || (contentType.isEmpty && ((body is String && (body.trimLeft().startsWith('{') || body.trimLeft().startsWith('['))) || (body is Map && isJsonHost)));
+          if (contentType.isEmpty && useJson) baseCurlArgs.addAll(['-H', 'Content-Type: application/json; charset=utf-8']);
+          final encoded = body is Map ? (useJson ? jsonEncode(body) : body.entries.map((e) => '${Uri.encodeQueryComponent(e.key.toString())}=${Uri.encodeQueryComponent(e.value?.toString() ?? '')}').join('&')) : body.toString();
+          if (encoded.contains('\u0000') || encoded.contains('\r') || encoded.contains('\n') || encoded.startsWith('@')) {
+            fileBytes = utf8.encode(encoded);
+          } else { baseCurlArgs.addAll(['--data-raw', encoded]); }
+        }
+        if (fileBytes != null) {
+          tempBodyFile = File(p.join(Directory.systemTemp.path, 'dc_curl_${DateTime.now().microsecondsSinceEpoch}.bin'))..writeAsBytesSync(fileBytes);
           baseCurlArgs.addAll(['--data-binary', '@${tempBodyFile.path}']);
-        } else if (body != null) {
-          final isJsonHost = host.contains('quark.cn') || host.contains('uc.cn') ||
-              host.contains('aliyundrive.com') || host.contains('alipan.com');
-          final isJsonStr = body is String && (body.trimLeft().startsWith('{') || body.trimLeft().startsWith('['));
-          final useJson = contentType.contains('application/json') || (contentType.isEmpty && (isJsonStr || (body is Map && isJsonHost)));
-          if (contentType.isEmpty && useJson) {
-            baseCurlArgs.addAll(['-H', 'Content-Type: application/json; charset=utf-8']);
-          }
-          final encoded = body is Map
-              ? (useJson ? jsonEncode(body) : body.entries.map((e) => '${Uri.encodeQueryComponent(e.key.toString())}=${Uri.encodeQueryComponent(e.value?.toString() ?? '')}').join('&'))
-              : body.toString();
-          baseCurlArgs.addAll(['--data-raw', encoded]);
         }
       }
 
@@ -409,7 +407,7 @@ class HikerNetworkBridge {
             stdoutEncoding: const Utf8Codec(allowMalformed: true),
           );
         } catch (procErr, procStack) {
-          stderr.writeln('[HikerNetworkBridge] Process.runSync 崩溃: $procErr\n$procStack');
+          debugPrint('[HikerNetworkBridge] Process.runSync 崩溃: $procErr\n$procStack');
         }
 
         final stdoutStr = res?.stdout?.toString() ?? '';
@@ -422,7 +420,7 @@ class HikerNetworkBridge {
 
         if (!isExitOk || stdoutStr.trim().isEmpty) {
           if (res != null) {
-            stderr.writeln('[HikerNetworkBridge] curl 失败 exitCode: ${res.exitCode}, candidate: $candidate, stderr: ${res.stderr}');
+            debugPrint('[HikerNetworkBridge] curl 失败 exitCode: ${res.exitCode}, candidate: $candidate, stderr: ${res.stderr}');
           }
           ProcessResult? fallbackRes;
           if (!(isCancelled?.call() ?? false)) {

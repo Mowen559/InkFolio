@@ -1,10 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_staggered_grid_view/flutter_staggered_grid_view.dart';
+import '../../../core/config/app_settings.dart';
 import '../../../core/device/device_profile.dart';
 import '../../../core/engine/episode_cluster.dart';
 import '../../../domain/models/col_type.dart';
 import '../../../domain/models/rule.dart';
 import '../../../domain/models/rule_item.dart';
+import '../../../domain/models/rule_item_filter.dart';
 import '../../components/col_type_resolver.dart';
 import '../../components/hiker_embedded_webview.dart';
 import '../../components/hiker_rich_text.dart';
@@ -108,8 +110,9 @@ class DetailBodyView extends StatelessWidget {
     final isExpanded = DeviceProfile.isExpanded(context);
     final isTv = DeviceProfile.isTv(context);
     final bottomInset = MediaQuery.paddingOf(context).bottom;
+    final aggEnabled = AppSettings.instance.isAggregationEnabledForRule(rule.title);
 
-    if (isSeriesDetailMode) {
+    if (isSeriesDetailMode && aggEnabled) {
       return Center(
         child: ConstrainedBox(
           constraints: BoxConstraints(
@@ -181,6 +184,15 @@ class DetailBodyView extends StatelessWidget {
       );
     }
 
+    final displayItems = RuleItemFilter.filterDisplayItems(
+      items: detailItems,
+      isRootHome: false,
+      hideRuleSearch: AppSettings.instance.isHideRuleSearchInputForRule(rule.title),
+      entry: 'detail',
+    );
+    final showAggRestorePill = isSeriesDetailMode && !aggEnabled && maxLineCount >= 2;
+    final theme = Theme.of(context);
+
     return RefreshIndicator(
       onRefresh: onRefresh,
       child: SingleChildScrollView(
@@ -194,23 +206,39 @@ class DetailBodyView extends StatelessWidget {
         child: Center(
           child: ConstrainedBox(
             constraints: BoxConstraints(maxWidth: isTv ? 1680 : double.infinity),
-            child: LayoutBuilder(
-              builder: (lbCtx, constraints) {
-                return StaggeredGrid.count(
-                  crossAxisCount: ColTypeResolver.gridCrossAxisCount,
-                  mainAxisSpacing: 8,
-                  crossAxisSpacing: 8,
-                  children: ColTypeResolver.buildFlowTiles(
-                    context: context,
-                    items: detailItems,
-                    availableWidth: constraints.maxWidth,
-                    activePlaybackUrl: activePlaybackUrl,
-                    onItemTap: onItemTap,
-                    onPlayMedia: (streamUrl) => onPlayDetectedMedia(streamUrl, rootItem.title),
-                    onLongPress: onItemLongPress,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (showAggRestorePill) ...[
+                  Align(
+                    alignment: Alignment.centerRight,
+                    child: ActionChip(
+                      avatar: Icon(Icons.layers_outlined, size: 15, color: theme.colorScheme.primary),
+                      label: Text('单线原始 · 切回聚合 ($maxLineCount线)', style: const TextStyle(fontSize: 12)),
+                      onPressed: onToggleMultiLineAggregation,
+                    ),
                   ),
-                );
-              },
+                  const SizedBox(height: 8),
+                ],
+                LayoutBuilder(
+                  builder: (lbCtx, constraints) {
+                    return StaggeredGrid.count(
+                      crossAxisCount: ColTypeResolver.gridCrossAxisCount,
+                      mainAxisSpacing: 8,
+                      crossAxisSpacing: 8,
+                      children: ColTypeResolver.buildFlowTiles(
+                        context: context,
+                        items: displayItems,
+                        availableWidth: constraints.maxWidth,
+                        activePlaybackUrl: activePlaybackUrl,
+                        onItemTap: onItemTap,
+                        onPlayMedia: (streamUrl) => onPlayDetectedMedia(streamUrl, rootItem.title),
+                        onLongPress: onItemLongPress,
+                      ),
+                    );
+                  },
+                ),
+              ],
             ),
           ),
         ),

@@ -1,0 +1,3 @@
+# Generated shared shim bytes must survive checkout without hash drift.
+assets/shims/hiker-core-shim.bundle.js text eol=lf
+assets/shims/hiker-core-shim.manifest.json text eol=lf

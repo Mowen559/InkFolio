@@ -168,4 +168,20 @@ class HeadlessMediaUrlSniffer {
   static bool isMediaStream(String url) =>
       !HeadlessMediaSniffer.isProbeOrAdUrl(url) &&
       HikerActionParser.parseMediaNavigation(url) != null;
+
+  static const String headlessAudioMuteJs = r'''
+    (() => {
+      try {
+        const muteMedia = (el) => { try { el.muted = true; el.volume = 0; } catch (_) {} };
+        const proto = typeof HTMLMediaElement !== 'undefined' ? HTMLMediaElement.prototype : null;
+        if (proto && typeof proto.play === 'function') {
+          const origPlay = proto.play;
+          proto.play = function(...args) { muteMedia(this); return origPlay.apply(this, args); };
+        }
+        if (typeof document !== 'undefined') {
+          document.addEventListener('play', (e) => muteMedia(e.target), true);
+        }
+      } catch (_) {}
+    })();
+  ''';
 }

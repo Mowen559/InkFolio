@@ -25,6 +25,7 @@ class HikerJsShims {
       ..writeln(HikerPythonHikerShim.build())
       ..writeln(HikerHostBridgeShim.build())
       ..writeln(HikerJavaChaquopyShim.build())
+      ..writeln('if (typeof HikerCoreShim !== "undefined") HikerCoreShim.attachJavaCapabilityBridge(global);')
       ..writeln(
         "})(typeof globalThis !== 'undefined' ? globalThis : (typeof window !== 'undefined' ? window : this));",
       );

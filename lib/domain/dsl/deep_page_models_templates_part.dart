@@ -1,0 +1,143 @@
+part of 'deep_page_models.dart';
+
+Map<String, dynamic> _expandDataTemplates(Map<String, dynamic> raw) {
+  final extendsData = raw['extendsData'];
+  if (extendsData is! Map) return raw;
+  final tpl = '${extendsData['template'] ?? ''}';
+  final params = extendsData['params'] is Map ? Map<String, dynamic>.from(extendsData['params']) : const <String, dynamic>{};
+  final base = (params['baseUrl']?.toString() ?? r'${env.baseUrl}').replaceAll(RegExp(r'/+$'), '');
+
+  Map<String, dynamic>? inherited;
+  if (tpl == 'maccms-json-v10') {
+    inherited = {
+      'fetchHome': {
+        'steps': [
+          {'op': 'http', 'method': 'GET', 'url': '$base?ac=detail&pg=\${state.page}&t=\${state.category}'},
+          {
+            'op': 'jsonExtract',
+            'root': r'$.list[*]',
+            'fields': {'id': 'vod_id', 'title': 'vod_name | trim', 'cover': 'vod_pic | resolveUrl', 'badge': 'vod_remarks'},
+          },
+        ],
+      },
+      'fetchDetail': {
+        'steps': [
+          {'op': 'http', 'method': 'GET', 'url': '$base?ac=detail&ids=\${route.id}'},
+          {
+            'op': 'jsonExtract',
+            'single': true,
+            'root': r'$.list[0]',
+            'fields': {'id': 'vod_id', 'title': 'vod_name | trim', 'playFrom': 'vod_play_from', 'playUrl': 'vod_play_url'},
+          },
+          {'op': 'parsePlaylists'},
+        ],
+      },
+    };
+  } else if (tpl == 'host-media-catalog') {
+    inherited = {
+      'fetchCategories': {
+        'steps': [
+          {'op': 'hostQuery', 'target': 'mediaCatalog', 'stage': 'categories', 'sourceId': r'${state.activeSourceId}', 'apiBaseUrl': r'${state.apiBaseUrl}'},
+        ],
+      },
+      'fetchHome': {
+        'steps': [
+          {'op': 'hostQuery', 'target': 'mediaCatalog', 'stage': 'list', 'sourceId': r'${state.activeSourceId}', 'apiBaseUrl': r'${state.apiBaseUrl}', 'category': r'${state.category}', 'page': r'${state.page}'},
+        ],
+      },
+      'searchMedia': {
+        'steps': [
+          {'op': 'hostQuery', 'target': 'mediaCatalog', 'stage': 'search', 'sourceId': r'${state.activeSourceId}', 'apiBaseUrl': r'${state.apiBaseUrl}', 'keyword': r'${state.keyword}', 'page': 1},
+        ],
+      },
+      'search': {
+        'steps': [
+          {'op': 'hostQuery', 'target': 'mediaCatalog', 'stage': 'search', 'sourceId': r'${state.activeSourceId}', 'apiBaseUrl': r'${state.apiBaseUrl}', 'keyword': r'${params.keyword}', 'page': r'${params.page}'},
+        ],
+      },
+      'fetchDetail': {
+        'steps': [
+          {'op': 'hostQuery', 'target': 'mediaCatalog', 'stage': 'detail', 'sourceId': r'${route.sourceId}', 'sourceType': r'${route.sourceType}', 'apiBaseUrl': r'${route.apiBase}', 'id': r'${route.id}', 'title': r'${route.title}', 'cover': r'${route.cover}', 'detailUrl': r'${route.detailUrl}'},
+        ],
+      },
+    };
+  } else if (tpl == 'federated-vod-matrix') {
+    final sources = params['sources'] is List && (params['sources'] as List).isNotEmpty
+        ? params['sources']
+        : [
+            {'id': 'primary', 'categoryMap': {'': ''}, 'urls': ['$base?ac=videolist&pg=\${state.page}&t=\${source.category}']}
+          ];
+    const extract = {
+      'root': r'$.list[*]',
+      'fields': {
+        'id': 'vod_id || id',
+        'title': 'vod_name || title | trim',
+        'cover': 'vod_pic || cover | resolveUrl',
+        'banner': 'vod_pic_slide || vod_pic || cover | resolveUrl',
+        'badge': 'vod_remarks || badge | trim',
+        'playFrom': 'vod_play_from',
+        'playUrl': 'vod_play_url',
+      },
+    };
+    inherited = {
+      'fetchHome': {
+        'steps': [
+          {'op': 'federate', 'mode': 'list', 'category': r'${state.category}', 'sources': sources, 'extract': extract},
+        ],
+      },
+      'search': {
+        'steps': [
+          {'op': 'federate', 'mode': 'search', 'keyword': r'${params.keyword}', 'sources': sources, 'extract': extract},
+        ],
+      },
+      'fetchDetail': {
+        'steps': [
+          {'op': 'federate', 'mode': 'detail', 'single': true, 'keyword': r'${route.title}', 'sources': sources, 'extract': extract},
+        ],
+      },
+    };
+  }
+
+  if (inherited == null) return raw;
+  return {
+    ...raw,
+    'pipelines': {...inherited, ...(raw['pipelines'] is Map ? Map<String, dynamic>.from(raw['pipelines']) : {})},
+  };
+}
+
+DeepNodeDefinition _interpolateCustomProps(
+  DeepNodeDefinition node,
+  Map<String, dynamic> propsMap,
+  String nextId,
+  List<Map<String, dynamic>> outerClick,
+) {
+  dynamic replaceVal(dynamic v) {
+    if (v is String) {
+      return v.replaceAllMapped(RegExp(r'\$\{props\.([a-zA-Z0-9_]+)\}'), (m) => '${propsMap[m.group(1)] ?? ''}');
+    }
+    if (v is List) return v.map(replaceVal).toList();
+    if (v is Map) return v.map((k, val) => MapEntry(k.toString(), replaceVal(val)));
+    return v;
+  }
+
+  return DeepNodeDefinition(
+    id: nextId,
+    type: node.type,
+    variant: replaceVal(node.variant) as String?,
+    props: Map<String, dynamic>.from(replaceVal(node.props) as Map),
+    bind: node.bind,
+    pagination: node.pagination,
+    visibleWhen: node.visibleWhen,
+    itemTemplate: node.itemTemplate,
+    mobileFallback: node.mobileFallback,
+    onClick: node.onClick.isNotEmpty ? node.onClick : outerClick,
+    onRemove: node.onRemove,
+    onChange: node.onChange,
+    onSubmit: node.onSubmit,
+    onRefresh: node.onRefresh,
+    onLoadMore: node.onLoadMore,
+    children: node.children
+        .map((c) => _interpolateCustomProps(c, propsMap, '${nextId}__${c.id}', const []))
+        .toList(),
+  );
+}

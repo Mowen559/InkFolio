@@ -9,10 +9,12 @@ import '../../presentation/toolkits/netdisk_account_login_sheet.dart';
 import '../../presentation/toolkits/tmdb_match_and_settings_sheet.dart';
 import '../../presentation/toolkits/widget_repo_hub_page.dart';
 import '../dsl/dsl_host_bridge.dart';
+import '../dsl/dsl_isolate_executor.dart';
 import '../network/http_client.dart';
 import 'dsl_detail_enrichment_service.dart';
 import 'dsl_resource_source_store.dart';
 import 'local_resource_import_service.dart';
+import 'neutral_lan_rpc_bridge.dart';
 import 'tmdb_toolkit_service.dart';
 import 'toolkit_models.dart';
 import 'tvbox_live_parser.dart';
@@ -45,6 +47,9 @@ class DslToolkitHostActions {
         return _promptTvBoxOrLiveUrl(context, isLive: false);
       case 'toolkitConfigLive':
         return _promptTvBoxOrLiveUrl(context, isLive: true);
+      case 'toolkitConfigRemoteSpider':
+      case 'toolkitConfigLanRpc':
+        return _promptLanRpcConfig(context);
       case 'toolkitConfigNetdisk':
         return _promptNetdiskConfig(context);
       case 'toolkitNetdiskAccount':
@@ -181,28 +186,76 @@ class DslToolkitHostActions {
 
   static Future<bool> _promptTvBoxOrLiveUrl(BuildContext context, {required bool isLive}) async {
     final form = await DslHostBridge.showDslModal(context, {
-      'title': isLive ? '添加 M3U / TXT 直播频道地址' : '添加 TVBox 影视源 / CMS 接口',
-      'submitLabel': '保存并解析',
+      'title': isLive ? '添加 M3U / TXT 直播频道地址' : '添加 TVBox 订阅 / CMS 接口',
+      'submitLabel': '拉取并解析',
       'fields': [
         {'field': 'name', 'label': '源名称（可选）', 'placeholder': isLive ? '例如：高清直播列表' : '例如：自建 TVBox 源'},
-        {'field': 'url', 'label': isLive ? '直播列表地址' : 'TVBox 配置 JSON 或 CMS 地址', 'placeholder': 'https://...'},
+        {'field': 'url', 'label': isLive ? '直播列表地址' : 'TVBox 单仓/多仓 JSON 或 CMS 地址', 'placeholder': 'https://...'},
       ],
     });
     if (form == null) return false;
     final url = '${form['url'] ?? ''}'.trim();
     if (url.isEmpty) return false;
     final name = '${form['name'] ?? ''}'.trim();
-    final kind = isLive ? 'live_playlist' : 'tvbox_cms';
-    final entry = ToolkitResourceEntry(
-      id: TvBoxLiveParser.stableId(kind, url),
-      kind: kind,
-      title: name.isNotEmpty ? name : (Uri.tryParse(url)?.host ?? '自定义源'),
-      baseUrl: url,
-      group: isLive ? '直播频道' : 'TVBox 影视源',
-    );
-    await DslResourceSourceStore.upsert(entry);
-    if (context.mounted) _snack(context, '已保存「${entry.title}」');
-    return true;
+
+    try {
+      final pkg = await DslAppRepository.resolveAppById('toolkit-tvbox-live-hub');
+      if (pkg != null && pkg.pipelines.containsKey('importSubscription')) {
+        final exec = DslIsolateExecutor(dio: AppHttpClient.instance.directDio, appResolver: DslAppRepository.resolveAppById);
+        final out = (await exec.execute(
+          pkg,
+          'importSubscription',
+          {'params': {'url': url, 'customName': name, 'isLiveOnly': isLive}, 'state': const {}, 'route': const {}},
+          bypassCache: true,
+        )).data;
+        if (out is Map && out['mode'] == 'multi_repo' && out['multiRepos'] is List && (out['multiRepos'] as List).isNotEmpty && context.mounted) {
+          final repos = (out['multiRepos'] as List).whereType<Map>().toList();
+          final pick = await DslHostBridge.showDslModal(context, {
+            'title': '检测到多仓订阅，请选择线路',
+            'submitLabel': '导入所选单仓',
+            'fields': [
+              {
+                'field': 'repoUrl',
+                'label': '仓库线路',
+                'type': 'select',
+                'defaultValue': repos.first['url'],
+                'options': repos.map((r) => {'label': '${r['name']}', 'value': '${r['url']}'}).toList(),
+              },
+            ],
+          });
+          final pickedUrl = '${pick?['repoUrl'] ?? ''}'.trim();
+          if (pickedUrl.isEmpty) return false;
+          final sub = (await exec.execute(
+            pkg,
+            'importSubscription',
+            {'params': {'url': pickedUrl, 'customName': name, 'isLiveOnly': false}, 'state': const {}, 'route': const {}},
+            bypassCache: true,
+          )).data;
+          final count = sub is Map && sub['items'] is List ? (sub['items'] as List).length : 0;
+          if (context.mounted) _snack(context, '已通过 DSL 工具包拆解导入 $count 个站点/直播');
+          return count > 0;
+        }
+        final count = out is Map && out['items'] is List ? (out['items'] as List).length : 0;
+        if (context.mounted) _snack(context, count > 1 ? '已通过 DSL 工具包拆解导入 $count 个站点/直播' : '已接入「${name.isNotEmpty ? name : url}」');
+        return count > 0;
+      }
+
+      // 纯白盒回落：未安装订阅拆解 DSL 工具包时，仅保存直连地址
+      final kind = isLive ? 'live_playlist' : 'tvbox_cms';
+      final entry = ToolkitResourceEntry(
+        id: TvBoxLiveParser.stableId(kind, url),
+        kind: kind,
+        title: name.isNotEmpty ? name : (Uri.tryParse(url)?.host ?? '自定义源'),
+        baseUrl: url,
+        group: isLive ? '直播频道' : 'TVBox 影视源',
+      );
+      await DslResourceSourceStore.upsert(entry);
+      if (context.mounted) _snack(context, '未安装订阅解析 DSL 包，已按直连地址保存「${entry.title}」');
+      return true;
+    } catch (e) {
+      if (context.mounted) _snack(context, '导入失败: $e', isError: true);
+      return false;
+    }
   }
 
   static Future<bool> _promptNetdiskConfig(BuildContext context) async {
@@ -236,6 +289,36 @@ class DslToolkitHostActions {
     );
     await DslResourceSourceStore.upsert(entry);
     if (context.mounted) _snack(context, '已挂载 ${entry.badgeLabel}「${entry.title}」');
+    return true;
+  }
+
+  static Future<bool> _promptLanRpcConfig(BuildContext context) async {
+    final current = await NeutralLanRpcBridge.loadConfig();
+    if (!context.mounted) return false;
+    final form = await DslHostBridge.showDslModal(context, {
+      'title': '局域网协同节点（供跨端 DSL 转发执行）',
+      'message': NeutralLanRpcBridge.isServerRunning
+          ? '本机协同节点已开启（端口 ${NeutralLanRpcBridge.serverPort}）。'
+          : '可填写局域网对端节点地址，或在本机开启协同服务（enableServer=true）。',
+      'submitLabel': '保存设置',
+      'fields': [
+        {'field': 'endpoint', 'label': '远端节点地址（如 http://192.168.1.10:19896）', 'defaultValue': current.endpoint, 'placeholder': 'http://192.168.1.10:19896'},
+        {'field': 'token', 'label': '配对口令（可选）', 'defaultValue': current.token, 'placeholder': 'token'},
+        {'field': 'enableServer', 'label': '本机开启局域网节点服务 (true / false)', 'defaultValue': NeutralLanRpcBridge.isServerRunning ? 'true' : 'false', 'placeholder': 'false'},
+      ],
+    });
+    if (form == null) return false;
+    final endpoint = '${form['endpoint'] ?? ''}'.trim();
+    final token = '${form['token'] ?? ''}'.trim();
+    final enableServer = '${form['enableServer'] ?? ''}'.trim().toLowerCase() == 'true';
+    await NeutralLanRpcBridge.saveConfig(endpoint: endpoint, token: token);
+    if (enableServer) {
+      final port = await NeutralLanRpcBridge.startServer(token: token);
+      if (context.mounted) _snack(context, '局域网协同节点已启动（端口 $port）');
+    } else {
+      await NeutralLanRpcBridge.stopServer();
+      if (context.mounted) _snack(context, '已保存局域网协同配置');
+    }
     return true;
   }
 

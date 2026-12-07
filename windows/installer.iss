@@ -1,7 +1,7 @@
-; Inno Setup 7 构建脚本 - DeepCloud Windows 标准安装程序
-#define MyAppName "DeepCloud"
+; Inno Setup 7 构建脚本 - 墨海云笈 Windows 标准安装程序
+#define MyAppName "墨海云笈"
 #ifndef MyAppVersion
-  #define MyAppVersion "1.0.6"
+  #define MyAppVersion "1.0.7"
 #endif
 #define MyAppPublisher "DeepCloud Team"
 #define MyAppExeName "deepcloud_mobile.exe"
@@ -15,7 +15,7 @@ AppPublisher={#MyAppPublisher}
 DefaultDirName={autopf}\{#MyAppName}
 DisableProgramGroupPage=yes
 OutputDir=..\dist
-OutputBaseFilename=DeepCloud_Windows_Setup_v{#MyAppVersion}
+OutputBaseFilename=墨海云笈_Windows_Setup_v{#MyAppVersion}
 SetupIconFile=runner\resources\app_icon.ico
 Compression=lzma2/ultra64
 SolidCompression=yes

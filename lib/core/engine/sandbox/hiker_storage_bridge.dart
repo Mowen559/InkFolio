@@ -48,26 +48,39 @@ class HikerStorageBridge {
 
   /// 实时更新常驻内存变量缓存 (用于 UI 输入框、WebView 回传等即时同步，消除写库延迟)
   static void updateVarMemoryCache(String key, String value, [String? ruleTitle]) {
-    _globalVarCache[key] = value;
     _recordSubRulePrefix(key, ruleTitle);
-    if (ruleTitle != null && ruleTitle.isNotEmpty) {
-      final prefix = '$ruleTitle@';
-      if (!key.contains('@')) {
-        _globalVarCache['$prefix$key'] = value;
-      }
+    if (ruleTitle != null &&
+        ruleTitle.isNotEmpty &&
+        !key.contains('@') &&
+        !key.startsWith('__') &&
+        !key.startsWith('hiker://') &&
+        !key.startsWith('file://')) {
+      _globalVarCache['$ruleTitle@$key'] = value;
+      return;
     }
+    _globalVarCache[key] = value;
+  }
+
+  static bool _hasScopedOwner(String bareKey) {
+    final suffix = '@$bareKey';
+    return _globalVarCache.keys.any(
+      (k) => k.endsWith(suffix) && !k.startsWith('__public__@') && !k.startsWith('hiker://') && !k.startsWith('file://'),
+    );
   }
 
   /// 获取指定键的变量值
   static String getMyVar(String key, [String defaultVal = '', String? ruleTitle]) {
-    if (_globalVarCache.containsKey(key)) {
-      return _globalVarCache[key]!;
-    }
-    if (ruleTitle != null && ruleTitle.isNotEmpty) {
+    if (ruleTitle != null && ruleTitle.isNotEmpty && !key.contains('@') && !key.startsWith('__')) {
       final prefixed = '$ruleTitle@$key';
       if (_globalVarCache.containsKey(prefixed)) {
         return _globalVarCache[prefixed]!;
       }
+      if (_hasScopedOwner(key)) {
+        return defaultVal;
+      }
+    }
+    if (_globalVarCache.containsKey(key)) {
+      return _globalVarCache[key]!;
     }
     return defaultVal;
   }
@@ -80,13 +93,7 @@ class HikerStorageBridge {
     Future<void> Function(String, String?)? persistVariable,
     void Function(String, String)? onVarChanged,
   }) {
-    _globalVarCache[key] = value;
-    if (ruleTitle != null && ruleTitle.isNotEmpty) {
-      final prefix = '$ruleTitle@';
-      if (!key.contains('@')) {
-        _globalVarCache['$prefix$key'] = value;
-      }
-    }
+    updateVarMemoryCache(key, value, ruleTitle);
     onVarChanged?.call(key, value);
     final addedSub = _recordSubRulePrefix(key, ruleTitle);
     if (persistVariable != null) {
@@ -152,6 +159,13 @@ class HikerStorageBridge {
     final cfgKey = cleanTitle.isNotEmpty ? '__rule_config__:$cleanTitle' : '';
     final subKey = cleanTitle.isNotEmpty ? '__subrules__:$cleanTitle' : '';
     final subRules = cleanTitle.isNotEmpty ? (_collectionSubRules[cleanTitle] ?? const <String>{}) : const <String>{};
+    final scopedOwnedBareKeys = <String>{};
+    for (final k in _globalVarCache.keys) {
+      final atIdx = k.indexOf('@');
+      if (atIdx > 0 && !k.startsWith('__public__@') && !k.startsWith('hiker://') && !k.startsWith('file://')) {
+        scopedOwnedBareKeys.add(k.substring(atIdx + 1));
+      }
+    }
     final filtered = <String, String>{};
     for (final e in _globalVarCache.entries) {
       final k = e.key;
@@ -167,6 +181,7 @@ class HikerStorageBridge {
       } else if (!k.contains('@') &&
           !k.startsWith('__rule_config__:') &&
           !k.startsWith('__subrules__:') &&
+          !scopedOwnedBareKeys.contains(k) &&
           e.value.length <= maxUnscopedBytes) {
         filtered[k] = e.value;
       }

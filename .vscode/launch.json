@@ -1,0 +1,21 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "DeepCloud Client (云端服务)",
+      "request": "launch",
+      "type": "dart",
+      "args": [
+        "--dart-define=DEEPCLOUD_SERVER_URL=http://192.144.145.23:8080"
+      ]
+    },
+    {
+      "name": "DeepCloud Client (本机 127.0.0.1:8080)",
+      "request": "launch",
+      "type": "dart",
+      "args": [
+        "--dart-define=DEEPCLOUD_SERVER_URL=http://127.0.0.1:8080"
+      ]
+    }
+  ]
+}

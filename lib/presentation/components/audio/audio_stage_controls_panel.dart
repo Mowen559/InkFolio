@@ -1,9 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../../core/audio/audio_service.dart';
-import '../../../core/device/device_profile.dart';
 import '../../../core/player/models/audio_metadata_cleaner.dart';
 import '../tv_focusable_card.dart';
+import 'audio_stage_track_actions.dart';
 
 /// 音频大舞台歌曲标题、歌手与实时歌词胶囊头部 (AudioStageTrackHeader)
 class AudioStageTrackHeader extends StatelessWidget {
@@ -29,46 +29,67 @@ class AudioStageTrackHeader extends StatelessWidget {
     );
 
     return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 16),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Text(
-            cleanTitle,
-            style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
-            textAlign: TextAlign.center,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-          ),
-          const SizedBox(height: 3),
-          Text(
-            cleanArtist,
-            style: TextStyle(fontSize: 13, color: theme.hintColor),
-            textAlign: TextAlign.center,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-          ),
-          if (audio.currentLyricLine.isNotEmpty) ...[
-            const SizedBox(height: 6),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-              decoration: BoxDecoration(
-                color: theme.colorScheme.primary.withOpacity(0.08),
-                borderRadius: BorderRadius.circular(12),
-              ),
-              child: Text(
-                AudioMetadataCleaner.cleanTitle(audio.currentLyricLine),
-                style: TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w600,
-                  color: theme.colorScheme.primary,
-                ),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
+      padding: const EdgeInsets.symmetric(horizontal: 14),
+      child: SizedBox(
+        width: double.infinity,
+        child: Stack(
+          alignment: Alignment.bottomCenter,
+          children: [
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 78),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    cleanTitle,
+                    style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+                    textAlign: TextAlign.center,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  const SizedBox(height: 3),
+                  Text(
+                    cleanArtist,
+                    style: TextStyle(fontSize: 13, color: theme.hintColor),
+                    textAlign: TextAlign.center,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  const SizedBox(height: 6),
+                  SizedBox(
+                    height: 26,
+                    child: audio.currentLyricLine.isNotEmpty
+                        ? Center(
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 3),
+                              decoration: BoxDecoration(
+                                color: theme.colorScheme.primary.withOpacity(0.08),
+                                borderRadius: BorderRadius.circular(12),
+                              ),
+                              child: Text(
+                                AudioMetadataCleaner.cleanTitle(audio.currentLyricLine),
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w600,
+                                  color: theme.colorScheme.primary,
+                                ),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                          )
+                        : const SizedBox.shrink(),
+                  ),
+                ],
               ),
             ),
+            Positioned(
+              right: 0,
+              bottom: 0,
+              child: AudioStageTrackActions(track: track),
+            ),
           ],
-        ],
+        ),
       ),
     );
   }
@@ -195,7 +216,7 @@ class _AudioStageSeekBarState extends State<AudioStageSeekBar> {
   }
 }
 
-/// 音频大舞台底部主控传输栏 (包含对称平衡、中心播放大圆钮与右下角竖向三点更多按钮)
+/// 音频大舞台底部主控传输栏 (播放模式、快退、切歌、中心播放大圆钮与更多按钮)
 class AudioStageTransportBar extends StatelessWidget {
   final AudioService audio;
   final bool isTv;
@@ -212,7 +233,33 @@ class AudioStageTransportBar extends StatelessWidget {
     required this.onOpenMore,
     this.onMoveUp,
     this.onMoveRightToLyrics,
-  }) : assert(focusNodes.length == 6);
+  }) : assert(focusNodes.length == 7);
+
+  static String loopModeLabel(AudioLoopMode mode) {
+    switch (mode) {
+      case AudioLoopMode.sequence:
+        return '顺序播放';
+      case AudioLoopMode.listLoop:
+        return '列表循环';
+      case AudioLoopMode.singleLoop:
+        return '单曲循环';
+      case AudioLoopMode.shuffle:
+        return '随机播放';
+    }
+  }
+
+  static IconData loopModeIcon(AudioLoopMode mode) {
+    switch (mode) {
+      case AudioLoopMode.sequence:
+        return Icons.playlist_play_rounded;
+      case AudioLoopMode.listLoop:
+        return Icons.repeat_rounded;
+      case AudioLoopMode.singleLoop:
+        return Icons.repeat_one_rounded;
+      case AudioLoopMode.shuffle:
+        return Icons.shuffle_rounded;
+    }
+  }
 
   KeyEventResult _handleButtonKey(int index, KeyEvent event) {
     if (event is! KeyDownEvent) return KeyEventResult.ignored;
@@ -244,7 +291,9 @@ class AudioStageTransportBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final isCompact = DeviceProfile.isCompact(context);
+    final loopLabel = loopModeLabel(audio.loopMode);
+    final loopIcon = loopModeIcon(audio.loopMode);
+    final loopActive = audio.loopMode != AudioLoopMode.sequence;
 
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
@@ -254,10 +303,26 @@ class AudioStageTransportBar extends StatelessWidget {
           mainAxisAlignment: MainAxisAlignment.center,
           mainAxisSize: MainAxisSize.min,
           children: [
-            // 左侧对称留白，保障中央播放大圆钮居中同时让“⋮”稳居最右侧红框位
-            SizedBox(width: isCompact ? 34 : 40),
             _iconControl(
+              widgetKey: const Key('audio_stage_loop_mode_button'),
               index: 0,
+              tooltip: '播放模式: $loopLabel (点击切换)',
+              icon: loopIcon,
+              iconSize: 22,
+              iconColor: loopActive ? theme.colorScheme.primary : null,
+              onTap: () {
+                audio.cycleLoopMode();
+                final nextLabel = loopModeLabel(audio.loopMode);
+                ScaffoldMessenger.maybeOf(context)
+                  ?..hideCurrentSnackBar()
+                  ..showSnackBar(
+                    SnackBar(content: Text('已切换为：$nextLabel'), duration: const Duration(milliseconds: 1100)),
+                  );
+              },
+            ),
+            const SizedBox(width: 4),
+            _iconControl(
+              index: 1,
               tooltip: '快退 10 秒',
               icon: Icons.replay_10_rounded,
               iconSize: 24,
@@ -265,7 +330,7 @@ class AudioStageTransportBar extends StatelessWidget {
             ),
             const SizedBox(width: 6),
             _iconControl(
-              index: 1,
+              index: 2,
               tooltip: '上一曲',
               icon: Icons.skip_previous_rounded,
               iconSize: 30,
@@ -274,11 +339,11 @@ class AudioStageTransportBar extends StatelessWidget {
             const SizedBox(width: 10),
             TvFocusable(
               key: const Key('audio_stage_play_pause_button'),
-              focusNode: focusNodes[2],
+              focusNode: focusNodes[3],
               autoFocus: isTv,
               borderRadius: BorderRadius.circular(30),
               scaleMultiplier: 1.10,
-              onCustomKeyEvent: (_, e) => _handleButtonKey(2, e),
+              onCustomKeyEvent: (_, e) => _handleButtonKey(3, e),
               onTap: () => audio.togglePlay(),
               child: Container(
                 width: 58,
@@ -305,7 +370,7 @@ class AudioStageTransportBar extends StatelessWidget {
             ),
             const SizedBox(width: 10),
             _iconControl(
-              index: 3,
+              index: 4,
               tooltip: '下一曲',
               icon: Icons.skip_next_rounded,
               iconSize: 30,
@@ -313,7 +378,7 @@ class AudioStageTransportBar extends StatelessWidget {
             ),
             const SizedBox(width: 6),
             _iconControl(
-              index: 4,
+              index: 5,
               tooltip: '快进 10 秒',
               icon: Icons.forward_10_rounded,
               iconSize: 24,
@@ -322,7 +387,7 @@ class AudioStageTransportBar extends StatelessWidget {
             const SizedBox(width: 4),
             _iconControl(
               widgetKey: const Key('audio_stage_more_button'),
-              index: 5,
+              index: 6,
               tooltip: '更多功能',
               icon: Icons.more_vert_rounded,
               iconSize: 23,
@@ -340,6 +405,7 @@ class AudioStageTransportBar extends StatelessWidget {
     required String tooltip,
     required IconData icon,
     required double iconSize,
+    Color? iconColor,
     required VoidCallback onTap,
   }) {
     return Tooltip(
@@ -353,7 +419,7 @@ class AudioStageTransportBar extends StatelessWidget {
         onTap: onTap,
         child: Padding(
           padding: const EdgeInsets.all(8),
-          child: Icon(icon, size: iconSize),
+          child: Icon(icon, size: iconSize, color: iconColor),
         ),
       ),
     );

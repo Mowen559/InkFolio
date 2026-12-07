@@ -2,9 +2,11 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../../core/audio/audio_service.dart';
 import '../../../core/device/device_profile.dart';
+import '../../../core/player/audio_sound_effect_service.dart';
 import '../../../core/player/sleep_timer_service.dart';
 import '../../pages/reader/reader_offline_actions.dart';
 import '../tv_focusable_card.dart';
+import 'audio_sound_effect_sheet.dart';
 import 'lyric_match_sheet.dart';
 import 'sleep_timer_dialog.dart';
 
@@ -161,6 +163,24 @@ class AudioStageMoreSheet extends StatelessWidget {
                         Navigator.of(context).pop();
                         if (hostContext.mounted) {
                           SleepTimerDialog.show(hostContext, audio);
+                        }
+                      },
+                    ),
+                    const SizedBox(height: 8),
+                    _ActionTile(
+                      key: const Key('audio_more_sound_effect'),
+                      icon: Icons.equalizer_rounded,
+                      iconColor: AudioSoundEffectService.instance.config.hasAnyActive
+                          ? theme.colorScheme.primary
+                          : null,
+                      title: '声音调节器（音效 / 均衡器）',
+                      subtitle: AudioSoundEffectService.instance.config.hasAnyActive
+                          ? '已开启音效调节'
+                          : '10 段均衡器 · 环境混响 · 音调 · 3D 环绕',
+                      onTap: () {
+                        Navigator.of(context).pop();
+                        if (hostContext.mounted) {
+                          AudioSoundEffectSheet.show(hostContext);
                         }
                       },
                     ),

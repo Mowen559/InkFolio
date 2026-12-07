@@ -70,4 +70,38 @@ setResult(d);
     expect(items[2].title, 'v1');
     engine.dispose();
   });
+
+  test(r'缺失 hiker://page/ 子页面时 $.require 应抛错以便规则 try/catch 降级', () async {
+    final testRule = HikerRule(
+      id: 'test_rule_missing_subpage_fallback',
+      title: '测试缺失子页降级',
+      author: 'DeepCloud',
+      version: '1',
+      url: 'hiker://empty##fypage',
+      colType: 'movie_1',
+      findRule: '''js:
+var d = [];
+function cfgNow() {
+  try { return \$.require('hiker://page/nonexistent_lib').libC(); } catch (e) {}
+  return \$.require('hiker://page/cfg');
+}
+var cfg = cfgNow();
+d.push({ title: cfg.host || 'missing', url: 'hiker://empty' });
+setResult(d);
+''',
+      pages: jsonEncode([
+        {
+          'path': 'cfg',
+          'rule': 'js:\$.exports = { host: "https://example.invalid" };',
+        }
+      ]),
+    );
+
+    final engine = HikerJsEngine(rule: testRule);
+    await engine.initSandbox(currentUrl: 'hiker://empty', page: 1);
+    final items = await engine.executeHome();
+    expect(items.length, 1);
+    expect(items.first.title, 'https://example.invalid');
+    engine.dispose();
+  });
 }

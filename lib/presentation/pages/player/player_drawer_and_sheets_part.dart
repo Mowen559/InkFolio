@@ -313,6 +313,8 @@ extension _PlayerDrawerAndSheetsPart on _PlayerPageState {
         if (nextRule?.hasIntro == true) _skipController.markIntroHandledThisEpisode();
         unawaited(_updateSeriesSkipRule(nextRule));
       },
+      player: _player,
+      onSyncHint: (msg) => _showOsd(text: msg, icon: Icons.surround_sound_rounded),
     );
   }
 

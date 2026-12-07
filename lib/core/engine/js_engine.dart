@@ -5,6 +5,7 @@ import 'package:flutter_js/flutter_js.dart';
 import '../../domain/models/rule.dart';
 import '../../domain/models/rule_item.dart';
 import 'bridge/js_code_sanitizer.dart';
+import 'bridge/engine_filesystem_bridge.dart';
 import 'bridge/shield_webview_fallback.dart';
 import 'hiker_ui_actions.dart';
 import 'js_engine/js_engine_channel_registrar.dart';
@@ -63,12 +64,14 @@ class HikerJsEngine {
   final String Function(String content, String? preferred)? sharePasteHandler;
   final Object? Function(String op, int count)? rulesMetaHandler;
   final String Function(Map<String, dynamic> spec)? httpFetchHandler;
+  final bool Function(String url, String targetPath, Map<String, String> headers)? downloadFileHandler;
   final List<String> Function(List<Map<String, dynamic>> tasks)? batchFetchHandler;
   final String Function(String url)? cookieLookupHandler;
   final void Function(String url, String cookie)? cookieSaveHandler;
   final String Function(String op, String key, String? value)? publicItemHandler;
   final String Function(String op, String id, dynamic config)? webProxyHandler;
   final dynamic Function(Map<String, dynamic> payload)? pythonRpcHandler;
+  final Object? Function(Map<String, dynamic> payload)? javaRpcHandler;
   final List<Map<String, dynamic>> Function(String uri)? mediaStoreAudioHandler;
   final String Function()? clipboardGetHandler;
   final void Function(String text)? clipboardSetHandler;
@@ -98,12 +101,14 @@ class HikerJsEngine {
     this.sharePasteHandler,
     this.rulesMetaHandler,
     this.httpFetchHandler,
+    this.downloadFileHandler,
     this.batchFetchHandler,
     this.cookieLookupHandler,
     this.cookieSaveHandler,
     this.publicItemHandler,
     this.webProxyHandler,
     this.pythonRpcHandler,
+    this.javaRpcHandler,
     this.mediaStoreAudioHandler,
     this.clipboardGetHandler,
     this.clipboardSetHandler,
@@ -219,7 +224,9 @@ class HikerJsEngine {
       publicItemHandler: publicItemHandler,
       webProxyHandler: webProxyHandler,
       pythonRpcHandler: pythonRpcHandler,
+      javaRpcHandler: javaRpcHandler,
       mediaStoreAudioHandler: mediaStoreAudioHandler,
+      downloadFileHandler: downloadFileHandler,
       onRuleConfigUpdated: onRuleConfigUpdated,
       collectedUiActions: collectedUiActions,
       onUiAction: onUiAction,
@@ -355,6 +362,7 @@ class HikerJsEngine {
     final existing = _disposal;
     if (existing != null) return existing;
     _isDisposed = true;
+    EngineFileSystemBridge.closeRandomFiles(jsRuntime);
     _domBridge.htmlParser.clear();
     return _disposal =
         Future<void>.delayed(const Duration(milliseconds: 150), () {

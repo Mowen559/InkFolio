@@ -289,6 +289,8 @@ HikerJsEngine _buildWorkerEngine({
       );
       return res?.toString() ?? '';
     },
+    downloadFileHandler: (url, targetPath, headers) =>
+        askHost('http_download_file', {'url': url, 'targetPath': targetPath, 'headers': headers}, const Duration(seconds: 30)) == true,
     batchFetchHandler: (tasks) {
       final res = askHost('batch_fetch', (tasks, rule.ua, rule.title, null), const Duration(seconds: 35));
       if (res is List) return res.map((e) => e?.toString() ?? '').toList();
@@ -332,6 +334,7 @@ HikerJsEngine _buildWorkerEngine({
           ? const Duration(seconds: 25)
           : const Duration(seconds: 12),
     ),
+    javaRpcHandler: (payload) => askHost('native_java', payload, const Duration(seconds: 20)),
     mediaStoreAudioHandler: (uri) {
       final res = askHost('media_store_audio', uri, const Duration(seconds: 45));
       if (res is List) {

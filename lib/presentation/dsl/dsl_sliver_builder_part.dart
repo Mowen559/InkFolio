@@ -105,9 +105,12 @@ extension _DslSliverBuilderPart on _DeepPageRendererState {
                     childCount: widget.loading ? cols * 2 : 0,
                   )
                 : SliverChildBuilderDelegate(
-                    (ctx, idx) => gridNode.itemTemplate != null
-                        ? _buildBoxWidget(ctx, gridNode.itemTemplate!, item: Map<String, dynamic>.from(list[idx]), index: baseOffset + idx)
-                        : const SizedBox.shrink(),
+                    (ctx, idx) {
+                      final typed = list.map((e) => Map<String, dynamic>.from(e)).toList();
+                      return gridNode.itemTemplate != null
+                          ? _buildBoxWidget(ctx, gridNode.itemTemplate!, item: typed[idx], index: baseOffset + idx, siblingItems: typed)
+                          : const SizedBox.shrink();
+                    },
                     childCount: list.length,
                   ),
           ),

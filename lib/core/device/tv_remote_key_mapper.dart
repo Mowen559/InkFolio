@@ -14,20 +14,17 @@ class TvRemoteKeyMapper {
       key == LogicalKeyboardKey.space ||
       key == LogicalKeyboardKey.gameButtonA;
 
+  // Space must remain literal text while editing with a physical keyboard.
+  static bool isInputActivationKey(LogicalKeyboardKey key) => key != LogicalKeyboardKey.space && isSelectKey(key);
+
   static bool isPlayPauseTrigger(LogicalKeyboardKey key) =>
-      isSelectKey(key) ||
-      key == LogicalKeyboardKey.keyK ||
-      key == LogicalKeyboardKey.mediaPlayPause;
+      isSelectKey(key) || key == LogicalKeyboardKey.keyK || key == LogicalKeyboardKey.mediaPlayPause;
 
   static bool isBackKey(LogicalKeyboardKey key) =>
-      key == LogicalKeyboardKey.goBack ||
-      key == LogicalKeyboardKey.escape ||
-      key == LogicalKeyboardKey.browserBack;
+      key == LogicalKeyboardKey.goBack || key == LogicalKeyboardKey.escape || key == LogicalKeyboardKey.browserBack;
 
   static bool isMenuKey(LogicalKeyboardKey key) =>
-      key == LogicalKeyboardKey.contextMenu ||
-      key == LogicalKeyboardKey.info ||
-      key == LogicalKeyboardKey.f1;
+      key == LogicalKeyboardKey.contextMenu || key == LogicalKeyboardKey.info || key == LogicalKeyboardKey.f1;
 
   static bool isPreviousEpisodeKey(LogicalKeyboardKey key) =>
       key == LogicalKeyboardKey.bracketLeft ||

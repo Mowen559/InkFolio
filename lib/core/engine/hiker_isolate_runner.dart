@@ -427,6 +427,7 @@ class HikerIsolateRunner {
       return;
     }
     _recycled = true;
+    IsolateHostRpcHandler.unregisterSyncSession(slot.replies.path);
     _disposed = true;
     onInitialResult = null; onUiAction = null; onRefresh = null; onBack = null;
     onVarChanged = null; onVarRemoved = null;

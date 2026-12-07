@@ -1,9 +1,11 @@
+import 'binary_fetch_body_shim.dart';
+
 /// 海阔视界 JS 垫片：基础原型保护、CookieJar 会话管理与同步信封 fetch 核心拦截器
 class HikerCookieFetchShim {
   HikerCookieFetchShim._();
 
   static String build() {
-    return r'''
+    return BinaryFetchBodyShim.jsHelper + r'''
       var window = (typeof global.window !== 'undefined') ? global.window : (global.window = global);
       // 0. 基础原型链防崩垫片与容错增强
       (function() {
@@ -393,13 +395,15 @@ class HikerCookieFetchShim {
         }
 
         // 跨宿主同步调用
+        var bodyBase64 = (method !== 'GET' && method !== 'HEAD') ? __encodeBinaryBodyBase64IfNeeded(body, headers) : '';
         var syncRet = '';
         try {
           syncRet = sendMessage('__native_fetch_sync', JSON.stringify({
             url: url,
             method: method,
             headers: headers,
-            body: body,
+            body: bodyBase64 ? '' : body,
+            bodyBase64: bodyBase64,
             timeout: timeout,
             withHeaders: withHeaders,
             withStatusCode: withStatusCode,

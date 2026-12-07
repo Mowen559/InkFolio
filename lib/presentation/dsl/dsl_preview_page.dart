@@ -4,57 +4,15 @@ import 'package:flutter/material.dart';
 import '../../core/dsl/dsl_action_executor.dart';
 import '../../core/dsl/dsl_host_bridge.dart';
 import '../../core/dsl/dsl_isolate_executor.dart';
-import '../../core/dsl/dsl_lan_preview_handler.dart';
+import '../../core/dsl/dsl_page_lifecycle_helper.dart';
+import '../../core/dsl/dsl_v2_action_helper.dart';
 import '../../core/toolkits/builtin_toolkit_registry.dart';
 import '../../domain/dsl/deep_page_models.dart';
 import '../toolkits/dsl_source_card_actions.dart';
 import 'deep_page_renderer.dart';
 import 'dsl_shell_widgets.dart';
 
-/// 隔离沙箱热预览页：接收 Electron 工作台热推时原地自动热更新，未点击保存前不污染正式应用库
-class DslSandboxPreviewPage extends StatelessWidget {
-  const DslSandboxPreviewPage({super.key});
-
-  @override
-  Widget build(BuildContext context) {
-    return ValueListenableBuilder<DslLanPreviewSession?>(
-      valueListenable: DslLanPreviewHandler.latestSession,
-      builder: (context, session, _) {
-        if (session == null) {
-          return Scaffold(
-            appBar: AppBar(title: const Text('工作台真机热预览')),
-            body: const Center(child: Text('等待桌面工作台推送预览载荷...')),
-          );
-        }
-
-        return Stack(
-          children: [
-            DeepAppHostPage(
-              key: ValueKey('${session.package.id}_${session.packageHash}_${session.receivedAtMs}'),
-              pkg: session.package,
-            ),
-            Positioned(
-              right: 16,
-              bottom: 20,
-              child: FloatingActionButton.extended(
-                onPressed: () async {
-                  await DslAppRepository.saveRawPackageJson(session.rawPackageJson);
-                  if (context.mounted) {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(content: Text('已保存安装微应用：${session.package.name}')),
-                    );
-                  }
-                },
-                icon: const Icon(Icons.download_done_rounded),
-                label: Text('保存安装 (${session.packageHash.isEmpty ? "预览" : session.packageHash.substring(0, 6)})'),
-              ),
-            ),
-          ],
-        );
-      },
-    );
-  }
-}
+export 'dsl_sandbox_preview_page.dart' show DslSandboxPreviewPage;
 
 /// 首页内嵌原生微应用视口（原生支持全通顶巨幕、TV 遥控器寻焦、下拉刷新与触底自动无限滚动分页）
 class DslEmbeddedPortalView extends StatefulWidget {
@@ -79,13 +37,14 @@ class _DslEmbeddedPortalViewState extends State<DslEmbeddedPortalView> {
   late DeepAppPackage _pkg;
   late final DslIsolateExecutor _pipelineExecutor;
   late final DslActionExecutor _actionExecutor;
+  late final ValueNotifier<Map<String, dynamic>> _appStateNotifier;
   late String _pageKey;
   Map<String, dynamic> _state = {};
   Map<String, dynamic> _form = {};
   bool _loading = false;
   bool _loadingMore = false;
   bool _hasMore = true;
-  ({String pipeline, String assignTo})? _activeFeed;
+  DslPaginationSpec? _activeFeed;
   CancelToken? _cancelToken;
   int _epoch = 0;
 
@@ -97,8 +56,15 @@ class _DslEmbeddedPortalViewState extends State<DslEmbeddedPortalView> {
     super.initState();
     _pipelineExecutor = DslIsolateExecutor(appResolver: DslAppRepository.resolveAppById);
     _actionExecutor = DslActionExecutor(pipelineExecutor: _pipelineExecutor);
+    _appStateNotifier = ValueNotifier<Map<String, dynamic>>({});
+    _appStateNotifier.addListener(_onAppStateChanged);
     _loadPackage();
+    _appStateNotifier.value = Map<String, dynamic>.from(_pkg.appState);
     _bootInitial(fromInitState: true);
+  }
+
+  void _onAppStateChanged() {
+    if (mounted) setState(() {});
   }
 
   void _loadPackage() {
@@ -125,6 +91,7 @@ class _DslEmbeddedPortalViewState extends State<DslEmbeddedPortalView> {
     if (oldWidget.sourceJson != widget.sourceJson) {
       _loadPackage();
       _form = {};
+      _appStateNotifier.value = Map<String, dynamic>.from(_pkg.appState);
       _bootInitial(bypassCache: true);
     }
   }
@@ -141,7 +108,7 @@ class _DslEmbeddedPortalViewState extends State<DslEmbeddedPortalView> {
     _hasMore = true;
     _loadingMore = false;
     _loadError = null;
-    _activeFeed = DslActionExecutor.inferFeedFromActions(pageDef.onLoad);
+    _activeFeed = DslV2ActionHelper.resolvePagePagination(_pkg, pageDef, _state);
 
     if (pageDef.onLoad.isNotEmpty) {
       if (fromInitState) {
@@ -149,24 +116,14 @@ class _DslEmbeddedPortalViewState extends State<DslEmbeddedPortalView> {
       } else {
         setState(() => _loading = true);
       }
-      DslHostBridge.loadAppPrefs(_pkg.id).then((prefs) async {
+      DslPageLifecycleHelper.seedInitialStateWithPrefs(_pkg, _state).then((seeded) async {
         if (!mounted || myEpoch != _epoch) return;
-        final savedUrl = '${prefs['custom_vod_url'] ?? ''}'.trim();
-        final savedSourceId = '${prefs['activeSourceId'] ?? ''}'.trim();
-        final savedCat = '${prefs['category'] ?? prefs['activeCategory'] ?? ''}'.trim();
-        final curSourceId = '${_state['activeSourceId'] ?? ''}'.trim();
-        final curCat = '${_state['category'] ?? ''}'.trim();
-        _state = {
-          ..._state,
-          'prefs': prefs,
-          if (savedUrl.isNotEmpty && '${_state['apiBaseUrl'] ?? ''}'.isEmpty) 'apiBaseUrl': savedUrl,
-          if (savedSourceId.isNotEmpty && (curSourceId.isEmpty || curSourceId == 'auto')) 'activeSourceId': savedSourceId,
-          if (savedCat.isNotEmpty && curCat.isEmpty) 'category': savedCat,
-        };
+        _state = seeded;
         await _actionExecutor.executeActions(
           actions: pageDef.onLoad,
           pkg: _pkg,
           state: _state,
+          appState: _appStateNotifier.value,
           route: const {},
           form: _form,
           cancelToken: _cancelToken,
@@ -175,7 +132,9 @@ class _DslEmbeddedPortalViewState extends State<DslEmbeddedPortalView> {
           onStateUpdated: (next) {
             if (mounted && myEpoch == _epoch) setState(() => _state = next);
           },
-          onNavigate: _openSubPage,
+          onAppStateUpdated: (nextApp) => _appStateNotifier.value = nextApp,
+          onNavigate: (p, m) => _openSubPage(p, m),
+          onNavigateEx: (p, m, _, onRet) => _openSubPage(p, m, onReturn: onRet),
           onNavigateApp: _openExternalApp,
         );
       }).catchError((e, st) {
@@ -188,80 +147,105 @@ class _DslEmbeddedPortalViewState extends State<DslEmbeddedPortalView> {
   }
 
   Future<void> _handlePullToRefresh() async {
-    final pageDef = _pkg.mobilePages[_pageKey];
-    if (pageDef == null || _activeFeed == null) return;
-    _pipelineExecutor.evictPipelineCache(_pkg.id, _activeFeed!.pipeline);
-    final resetState = {..._state, if (_state.containsKey('page')) 'page': 1};
+    if (_activeFeed == null) return;
     final myEpoch = ++_epoch;
     setState(() {
-      _state = resetState;
       _hasMore = true;
       _loadingMore = false;
     });
     try {
-      final out = await _pipelineExecutor.execute(
-        _pkg,
-        _activeFeed!.pipeline,
-        {'state': resetState},
-        bypassCache: true,
+      final nextState = await DslPageLifecycleHelper.runPullToRefresh(
+        pkg: _pkg,
+        spec: _activeFeed!,
+        executor: _pipelineExecutor,
+        state: _state,
+        appState: _appStateNotifier.value,
+        route: const {},
+        form: _form,
         cancelToken: _cancelToken,
       );
-      if (!mounted || myEpoch != _epoch) return;
-      setState(() {
-        _state = DslActionExecutor.writeStatePath(resetState, _activeFeed!.assignTo, out.data);
-      });
+      if (mounted && myEpoch == _epoch && nextState != null) setState(() => _state = nextState);
     } catch (_) {}
   }
 
   Future<void> _handleLoadMore() async {
-    if (_loading || _loadingMore || !_hasMore || _activeFeed == null || !_state.containsKey('page')) return;
-    final curPage = int.tryParse('${_state['page'] ?? 1}') ?? 1;
-    final nextPage = curPage + 1;
-    final cleanKey = _activeFeed!.assignTo.replaceFirst(RegExp(r'^state\.'), '');
+    if (_loading || _loadingMore || !_hasMore || _activeFeed == null) return;
+    if (_activeFeed!.mode == 'page' && !_state.containsKey(_activeFeed!.paramKey)) return;
     final myEpoch = _epoch;
-
     setState(() => _loadingMore = true);
     try {
-      final nextState = {..._state, 'page': nextPage};
-      final out = await _pipelineExecutor.execute(
-        _pkg,
-        _activeFeed!.pipeline,
-        {'state': nextState, 'route': const {}, 'form': _form},
+      final out = await DslPageLifecycleHelper.runLoadMore(
+        pkg: _pkg,
+        spec: _activeFeed!,
+        executor: _pipelineExecutor,
+        state: _state,
+        appState: _appStateNotifier.value,
+        route: const {},
+        form: _form,
         cancelToken: _cancelToken,
       );
-      if (!mounted || myEpoch != _epoch) return;
-      final incoming = out.data is List ? (out.data as List) : const [];
-      if (incoming.isEmpty) {
-        setState(() => _hasMore = false);
-        return;
+      if (mounted && myEpoch == _epoch) {
+        setState(() {
+          _state = out.nextState;
+          _hasMore = out.hasMore;
+        });
       }
-      final prevList = _state[cleanKey] is List ? (_state[cleanKey] as List) : const [];
-      final merged = DslActionExecutor.mergeUniqueRecords(prevList, incoming);
-      setState(() {
-        _state = {..._state, 'page': nextPage, cleanKey: merged};
-        if (merged.length == prevList.length) _hasMore = false;
-      });
     } catch (_) {
-      // 单次网络抖动静默容错，下次触底可继续重试
     } finally {
       if (mounted && myEpoch == _epoch) setState(() => _loadingMore = false);
     }
   }
 
-  Future<void> _openSubPage(String targetPage, Map<String, dynamic> params) async {
+  Future<void> _openSubPage(String targetPage, Map<String, dynamic> params, {List<Map<String, dynamic>>? onReturn}) async {
     if (!_pkg.mobilePages.containsKey(targetPage) || !mounted) return;
-    await Navigator.of(context).push(
+    final res = await Navigator.of(context).push(
       MaterialPageRoute(
         builder: (_) => DeepAppHostPage(
           pkg: _pkg,
           initialPage: targetPage,
           routeParams: params,
           customExecutor: _pipelineExecutor,
+          sharedAppState: _appStateNotifier,
         ),
       ),
     );
     if (!mounted) return;
-    await _refreshLocalCollectionsQuietly();
+    final eventPayload = {'result': res is Map ? Map<String, dynamic>.from(res) : res};
+    if (onReturn != null && onReturn.isNotEmpty) {
+      await _actionExecutor.executeActions(
+        actions: onReturn,
+        pkg: _pkg,
+        state: _state,
+        appState: _appStateNotifier.value,
+        route: const {},
+        form: _form,
+        event: eventPayload,
+        cancelToken: _cancelToken,
+        onStateUpdated: (next) => mounted ? setState(() => _state = next) : null,
+        onAppStateUpdated: (nextApp) => _appStateNotifier.value = nextApp,
+        onNavigate: (p, m) => _openSubPage(p, m),
+      );
+    }
+    final pageDef = _pkg.mobilePages[_pageKey];
+    if (pageDef != null && pageDef.onResume.isNotEmpty) {
+      await _actionExecutor.executeActions(
+        actions: pageDef.onResume,
+        pkg: _pkg,
+        state: _state,
+        appState: _appStateNotifier.value,
+        route: const {},
+        form: _form,
+        event: eventPayload,
+        cancelToken: _cancelToken,
+        onStateUpdated: (next) => mounted ? setState(() => _state = next) : null,
+        onAppStateUpdated: (nextApp) => _appStateNotifier.value = nextApp,
+        onNavigate: (p, m) => _openSubPage(p, m),
+      );
+      return;
+    }
+    if (!_pkg.isV2Contract && (onReturn == null || onReturn.isEmpty)) {
+      await _refreshLocalCollectionsQuietly();
+    }
   }
 
   Future<void> _refreshSourcesAndFeed() async {
@@ -361,6 +345,8 @@ class _DslEmbeddedPortalViewState extends State<DslEmbeddedPortalView> {
   @override
   void dispose() {
     _cancelToken?.cancel();
+    _appStateNotifier.removeListener(_onAppStateChanged);
+    _appStateNotifier.dispose();
     super.dispose();
   }
 
@@ -373,12 +359,13 @@ class _DslEmbeddedPortalViewState extends State<DslEmbeddedPortalView> {
     if (pageDef == null) {
       return const Center(child: Text('当前原生规则无移动端页面'));
     }
-    final canAutoInfinite = _activeFeed != null && _state.containsKey('page');
+    final canAutoInfinite = _activeFeed != null && (_activeFeed!.mode == 'cursor' || _state.containsKey(_activeFeed!.paramKey));
 
     final renderer = DeepPageRenderer(
       pkg: _pkg,
       root: pageDef.root,
       state: _state,
+      appState: _appStateNotifier.value,
       form: _form,
       loading: _loading,
       loadingMore: _loadingMore,
@@ -389,8 +376,18 @@ class _DslEmbeddedPortalViewState extends State<DslEmbeddedPortalView> {
       onRefresh: canAutoInfinite ? _handlePullToRefresh : null,
       onReachBottom: canAutoInfinite ? _handleLoadMore : null,
       onFormChanged: (f, v) => setState(() => _form = {..._form, f: v}),
+      onQueryPipeline: (p, {extraState}) => _pipelineExecutor.execute(
+        _pkg,
+        p,
+        {'state': {..._state, ...?extraState}, 'appState': _appStateNotifier.value, 'route': const {}, 'form': _form},
+        cancelToken: _cancelToken,
+      ).then((o) => o.data),
       onTriggerActions: (acts, {item, index, event}) {
-        final inferred = DslActionExecutor.inferFeedFromActions(acts);
+        final explicit = DslV2ActionHelper.resolvePagePagination(_pkg, pageDef, _state);
+        final inferred = explicit ?? (!_pkg.isV2Contract ? () {
+          final f = DslActionExecutor.inferFeedFromActions(acts);
+          return f == null ? null : DslPaginationSpec(pipeline: f.pipeline, assignTo: f.assignTo);
+        }() : null);
         if (inferred != null) {
           _activeFeed = inferred;
           _hasMore = true;
@@ -406,6 +403,7 @@ class _DslEmbeddedPortalViewState extends State<DslEmbeddedPortalView> {
               actions: acts,
               pkg: _pkg,
               state: _state,
+              appState: _appStateNotifier.value,
               route: const {},
               form: _form,
               item: item,
@@ -418,7 +416,9 @@ class _DslEmbeddedPortalViewState extends State<DslEmbeddedPortalView> {
               onStateUpdated: (next) {
                 if (mounted && myEpoch == _epoch) setState(() => _state = next);
               },
-              onNavigate: _openSubPage,
+              onAppStateUpdated: (nextApp) => _appStateNotifier.value = nextApp,
+              onNavigate: (p, m) => _openSubPage(p, m),
+              onNavigateEx: (p, m, _, onRet) => _openSubPage(p, m, onReturn: onRet),
               onNavigateApp: _openExternalApp,
             )
             .catchError((e, st) {
@@ -431,10 +431,10 @@ class _DslEmbeddedPortalViewState extends State<DslEmbeddedPortalView> {
       },
     );
 
-    final itemsVal = _state['items'];
     final isToolkit = _pkg.id.startsWith('toolkit-');
+    final hasAnyLoadedList = _state.values.any((v) => v is List && v.isNotEmpty);
     final emptyAfterLoad =
-        !isToolkit && !_loading && pageDef.onLoad.isNotEmpty && (itemsVal is! List || itemsVal.isEmpty);
+        !isToolkit && !_loading && pageDef.onLoad.isNotEmpty && !hasAnyLoadedList;
     final showStatusPill = _loadError != null || emptyAfterLoad;
 
     return DslSourceMutationScope(

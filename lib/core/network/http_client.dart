@@ -5,6 +5,8 @@ import 'package:dio/dio.dart';
 import 'package:dio/io.dart';
 import 'package:cookie_jar/cookie_jar.dart';
 import 'package:dio_cookie_manager/dio_cookie_manager.dart';
+import 'package:native_dio_adapter/native_dio_adapter.dart';
+import '../download/download_curl_fallback.dart';
 import '../engine/hiker_github_mirror_router.dart';
 import 'hiker_virtual_protocol_resolver.dart';
 import 'resilient_http_connector.dart';
@@ -17,6 +19,13 @@ class AppHttpClient {
   static final AppHttpClient instance = AppHttpClient._init();
   late final Dio dio;
   late final Dio directDio = _createDirectDio();
+  late final Dio? nativeDio = _createNativeDio();
+  static int? _androidSdkInt;
+
+  /// 记录 Android API 等级，确保低于 API 24（Android 7.0）的设备不触发 Cronet 原生适配器
+  static void configureAndroidSdk(int sdkInt) {
+    _androidSdkInt = sdkInt;
+  }
   final CookieJar cookieJar = CookieJar();
 
   static const String defaultUa =
@@ -98,6 +107,32 @@ class AppHttpClient {
       };
     }
     return direct;
+  }
+
+  Dio? _createNativeDio() {
+    if (kIsWeb || (!Platform.isAndroid && !Platform.isIOS && !Platform.isMacOS)) {
+      return null;
+    }
+    if (Platform.isAndroid && _androidSdkInt != null && _androidSdkInt! < 24) {
+      return null;
+    }
+    try {
+      final client = Dio(
+        BaseOptions(
+          connectTimeout: const Duration(milliseconds: 10000),
+          receiveTimeout: const Duration(milliseconds: 15000),
+          headers: {
+            'User-Agent': platformDefaultUa,
+            'Accept': '*/*',
+          },
+        ),
+      );
+      client.httpClientAdapter = NativeAdapter();
+      client.interceptors.add(CookieManager(cookieJar));
+      return client;
+    } catch (_) {
+      return null;
+    }
   }
 
   /// 解析海阔视界增强 URL: url;method;charset;{Header1@Val1&&Header2@Val2}
@@ -186,10 +221,15 @@ class AppHttpClient {
     final effectiveHeaders = _buildEffectiveHeaders(headers, parsedHiker.headers);
     final isGithub = _isGithubUrl(requestUrl);
     final urlsToTry = _buildCandidateUrls(requestUrl, effectiveMethod, isGithub);
-    final clients = direct ? [directDio] : (isGithub ? [dio, directDio] : [directDio, dio]);
+    final clients = direct
+        ? [directDio, if (nativeDio != null) nativeDio!]
+        : (isGithub
+            ? [dio, directDio, if (nativeDio != null) nativeDio!]
+            : [directDio, dio, if (nativeDio != null) nativeDio!]);
 
     int? lastStatusCode;
     String? lastError;
+    bool sawHandshakeError = false;
 
     for (final targetUrl in urlsToTry) {
       for (int ci = 0; ci < clients.length; ci++) {
@@ -228,12 +268,18 @@ class AppHttpClient {
           }
           lastStatusCode = e.response?.statusCode ?? lastStatusCode;
           lastError = _formatDioError(e);
+          if (e.error is HandshakeException || '$e'.contains('HandshakeException')) {
+            sawHandshakeError = true;
+          }
           if (!silent && ci == clients.length - 1 && targetUrl == urlsToTry.last) {
             debugPrint('[AppHttpClient] fetchText 异常 ($url): $e');
           }
           if (e.response != null) break;
         } catch (e) {
           lastError = e.toString();
+          if (e is HandshakeException || '$e'.contains('HandshakeException')) {
+            sawHandshakeError = true;
+          }
           if (!silent && ci == clients.length - 1 && targetUrl == urlsToTry.last) {
             debugPrint('[AppHttpClient] fetchText 异常 ($url): $e');
           }
@@ -253,6 +299,19 @@ class AppHttpClient {
         }
         lastStatusCode = resilient.statusCode ?? lastStatusCode;
         lastError ??= resilient.error;
+      }
+
+      if (effectiveMethod.toUpperCase() == 'GET' &&
+          (sawHandshakeError || (lastError?.contains('HandshakeException') ?? false))) {
+        final strHeaders = effectiveHeaders.map((k, v) => MapEntry(k, '$v'));
+        final curlBody = await DownloadCurlFallback.runCurlText(
+          targetUrl,
+          headers: strHeaders,
+          noProxy: true,
+        );
+        if (curlBody != null && curlBody.trim().isNotEmpty && !_isHtmlErrorPage(targetUrl, curlBody)) {
+          return (body: curlBody, statusCode: 200, error: null);
+        }
       }
     }
 

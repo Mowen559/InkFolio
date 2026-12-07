@@ -55,6 +55,7 @@ import 'presentation/toolkits/widget_repo_hub_page.dart';
 import 'domain/models/rule.dart';
 import 'domain/models/rule_item.dart';
 import 'presentation/components/device_simulator_wrapper.dart';
+import 'presentation/components/tv_remote_input_host.dart';
 import 'presentation/components/global_video_pip_overlay.dart';
 import 'presentation/components/global_audio_bar.dart';
 import 'presentation/components/user_agreement_gate.dart';
@@ -287,14 +288,16 @@ class DeepCloudMobileApp extends StatelessWidget {
             );
             return AnnotatedRegion<SystemUiOverlayStyle>(
               value: overlay,
-              child: DeviceSimulatorWrapper(
-                child: UserAgreementGate(
-                  child: FloatingOverlayFocusHost(
-                    navigatorChild: child ?? const SizedBox.shrink(),
-                    overlays: [
-                      GlobalVideoPipOverlay(navigatorKey: rootNavigatorKey),
-                      GlobalFloatingAudioOverlay(navigatorKey: rootNavigatorKey),
-                    ],
+              child: TvRemoteInputHost(
+                child: DeviceSimulatorWrapper(
+                  child: UserAgreementGate(
+                    child: FloatingOverlayFocusHost(
+                      navigatorChild: child ?? const SizedBox.shrink(),
+                      overlays: [
+                        GlobalVideoPipOverlay(navigatorKey: rootNavigatorKey),
+                        GlobalFloatingAudioOverlay(navigatorKey: rootNavigatorKey),
+                      ],
+                    ),
                   ),
                 ),
               ),
