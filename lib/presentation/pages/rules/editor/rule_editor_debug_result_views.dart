@@ -14,6 +14,7 @@ class RuleEditorDebugResultViews {
         HikerDraftEntry.search => '搜索 search',
         HikerDraftEntry.detail => '详情 detail',
         HikerDraftEntry.page => '子页 page',
+        HikerDraftEntry.action => '懒解析 action',
       };
 
   static Widget buildControlHeader({
@@ -23,15 +24,20 @@ class RuleEditorDebugResultViews {
     required bool liveEditOpen,
     required bool showViewportToggle,
     required bool phoneViewport,
+    required bool keepSandboxVars,
+    required int sandboxVarCount,
     required List<HikerSubPageDraft> pages,
     required TextEditingController keywordCtrl,
     required TextEditingController pagePathCtrl,
     required TextEditingController targetUrlCtrl,
+    required TextEditingController actionCodeCtrl,
     required TextEditingController pageCtrl,
     required ValueChanged<HikerDraftEntry> onSelectEntry,
     required VoidCallback onRun,
     required ValueChanged<bool> onToggleLiveEdit,
     required ValueChanged<bool> onTogglePhoneViewport,
+    required ValueChanged<bool> onToggleKeepVars,
+    required VoidCallback onClearSandboxVars,
     required ValueChanged<String> onSelectPagePath,
     required ValueChanged<int> onStepPage,
   }) {
@@ -82,6 +88,20 @@ class RuleEditorDebugResultViews {
                   label: Text(phoneViewport ? '手机视口' : '自适应'),
                   selected: phoneViewport,
                   onSelected: onTogglePhoneViewport,
+                ),
+              FilterChip(
+                key: const ValueKey('rule_debug_keep_vars_toggle'),
+                avatar: const Icon(Icons.memory_rounded, size: 16),
+                label: Text('记忆变量 ($sandboxVarCount)'),
+                selected: keepSandboxVars,
+                onSelected: onToggleKeepVars,
+              ),
+              if (sandboxVarCount > 0)
+                TextButton.icon(
+                  key: const ValueKey('rule_debug_clear_vars_btn'),
+                  onPressed: onClearSandboxVars,
+                  icon: const Icon(Icons.layers_clear_outlined, size: 16),
+                  label: const Text('清空变量'),
                 ),
             ],
           ),
@@ -177,6 +197,24 @@ class RuleEditorDebugResultViews {
               ),
             ],
           ),
+          if (entry == HikerDraftEntry.action) ...[
+            const SizedBox(height: 8),
+            TextField(
+              key: const ValueKey('rule_debug_action_code_input'),
+              controller: actionCodeCtrl,
+              maxLines: 3,
+              minLines: 2,
+              style: const TextStyle(fontFamily: 'monospace', fontSize: 12),
+              decoration: InputDecoration(
+                labelText: '懒解析 / 点击动作脚本 (@lazyRule= 或 js:)',
+                hintText: '例如：@lazyRule=.js:return input;',
+                isDense: true,
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(10),
+                ),
+              ),
+            ),
+          ],
         ],
       ),
     );

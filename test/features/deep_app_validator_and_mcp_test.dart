@@ -1,3 +1,4 @@
+import '../support/sql_authoring_repository.dart';
 import 'dart:convert';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:deepcloud_mobile/core/agent/agent_context_registry.dart';
@@ -78,6 +79,7 @@ void main() {
         registry: AgentContextRegistry.forTesting(),
         queue: PendingActionQueue.forTesting(),
         dataSource: AgentDataSource(
+          ruleCommitRepository: TestSqlAuthoringRepository(() => store),
           loadRules: () async => List<HikerRule>.from(store),
           loadHistory: ({int limit = 50}) async => const [],
           loadFavorites: () async => const [],
@@ -145,7 +147,8 @@ void main() {
       );
     });
 
-    test('MCP list_rules, get_rule, validate_rule, test_rule_draft, save_rule and get_rule_dev_guide support DeepApp', () async {
+    test('MCP list_rules, get_rule, validate_rule, test_rule_draft, save_rule and get_rule_dev_guide support DeepApp',
+        () async {
       final listRes = await bus.dispatch(const AgentInvocation(tool: 'list_rules'));
       final rules = listRes.data['rules'] as List;
       expect(rules.firstWhere((e) => e['title'] == '原生测试门户')['kind'], 'deep_app');
@@ -211,6 +214,35 @@ void main() {
       final stored = store.firstWhere((r) => r.title == 'MCP新建原生规则');
       expect(stored.isDeepApp, isTrue);
       expect(stored.url, 'deepapp://mcp.native.new');
+    });
+
+    test('MCP generate_deep_app and versioned get_rule_dev_guide support v1 and v2', () async {
+      final v1Res = await bus.dispatch(const AgentInvocation(
+        tool: 'generate_deep_app',
+        args: {'version': 'v1', 'mode': 'json', 'title': '经典v1源', 'url': 'https://api.example.com/v1'},
+      ));
+      expect(v1Res.status, AgentResultStatus.ok);
+      expect(v1Res.data['dslVersion'], 'v1');
+      expect(v1Res.data['rule']['dslContract'], isNull);
+      expect(v1Res.data['validation']['valid'], isTrue);
+
+      final v2Res = await bus.dispatch(const AgentInvocation(
+        tool: 'generate_deep_app',
+        args: {'version': 'v2', 'mode': 'html', 'title': '强契约v2源', 'url': 'https://portal.example.com/list'},
+      ));
+      expect(v2Res.status, AgentResultStatus.ok);
+      expect(v2Res.data['dslVersion'], 'v2');
+      expect(v2Res.data['rule']['dslContract'], 'v2');
+      expect(v2Res.data['rule']['appState'], isA<Map>());
+      expect(v2Res.data['validation']['valid'], isTrue);
+
+      final v2Guide = await bus.dispatch(const AgentInvocation(
+        tool: 'get_rule_dev_guide',
+        args: {'topic': 'deep_app', 'version': 'v2'},
+      ));
+      expect(v2Guide.status, AgentResultStatus.ok);
+      expect(v2Guide.data['version'], 'v2');
+      expect(v2Guide.data['v2ContractHighlights'], isA<List>());
     });
   });
 }

@@ -22,11 +22,15 @@ class RuleScriptFieldSpec {
 /// 规则脚本编辑卡片标签页（对标海阔视界五大解析规则槽位）
 class RuleEditorScriptsTab extends StatelessWidget {
   final List<RuleScriptFieldSpec> fields;
+  final List<String> availablePagePaths;
+  final ValueChanged<String>? onJumpToPage;
   final VoidCallback onChanged;
 
   const RuleEditorScriptsTab({
     super.key,
     required this.fields,
+    this.availablePagePaths = const [],
+    this.onJumpToPage,
     required this.onChanged,
   });
 
@@ -99,6 +103,8 @@ class RuleEditorScriptsTab extends StatelessWidget {
                           fieldLabel: spec.label,
                           initialCode: spec.controller.text,
                           warnMissingResult: spec.warnMissingResult,
+                          availablePagePaths: availablePagePaths,
+                          onJumpToPage: onJumpToPage,
                         );
                         if (updated != null) {
                           spec.controller.text = updated;

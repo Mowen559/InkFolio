@@ -56,7 +56,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('分享与导出「书签UI」'), findsOneWidget);
-    expect(find.text('支持海阔视界与 DeepCloud 跨端互导'), findsOneWidget);
+    expect(find.text('支持海阔视界与 DeepCloud 跨端互导'), findsNothing);
     expect(find.text('上传至规则云空间 (dccloud://)'), findsOneWidget);
     expect(find.text('生成云端短码，支持密码、有效期与覆盖更新'), findsOneWidget);
     expect(find.text('管理我的规则云空间'), findsOneWidget);

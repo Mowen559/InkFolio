@@ -59,6 +59,7 @@ import 'presentation/components/tv_remote_input_host.dart';
 import 'presentation/components/global_video_pip_overlay.dart';
 import 'presentation/components/global_audio_bar.dart';
 import 'presentation/components/user_agreement_gate.dart';
+import 'presentation/components/post_update_changelog_gate.dart';
 
 final GlobalKey<NavigatorState> rootNavigatorKey = GlobalKey<NavigatorState>();
 
@@ -291,12 +292,12 @@ class DeepCloudMobileApp extends StatelessWidget {
               child: TvRemoteInputHost(
                 child: DeviceSimulatorWrapper(
                   child: UserAgreementGate(
-                    child: FloatingOverlayFocusHost(
-                      navigatorChild: child ?? const SizedBox.shrink(),
-                      overlays: [
-                        GlobalVideoPipOverlay(navigatorKey: rootNavigatorKey),
-                        GlobalFloatingAudioOverlay(navigatorKey: rootNavigatorKey),
-                      ],
+                    child: PostUpdateChangelogGate(
+                      navigatorKey: rootNavigatorKey,
+                      child: FloatingOverlayFocusHost(
+                        navigatorChild: child ?? const SizedBox.shrink(),
+                        overlays: [GlobalVideoPipOverlay(navigatorKey: rootNavigatorKey), GlobalFloatingAudioOverlay(navigatorKey: rootNavigatorKey)],
+                      ),
                     ),
                   ),
                 ),
@@ -304,10 +305,7 @@ class DeepCloudMobileApp extends StatelessWidget {
             );
           },
       onGenerateRoute: (settings) {
-        if (settings.name == '/') {
-          return MaterialPageRoute(builder: (_) => const HomePage());
-        }
-
+        if (settings.name == '/') return MaterialPageRoute(builder: (_) => const HomePage());
         if (settings.name == '/detail') {
           final args = settings.arguments as Map<String, dynamic>;
           final rawProgress = args['initialProgress'];

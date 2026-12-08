@@ -399,7 +399,7 @@ extension _PlayerSourceHealPart on _PlayerPageState {
     } catch (e) { debugPrint('[PlayerPage] 自动匹配弹幕异常: $e'); }
   }
 
-  void _switchTrack(M3u8Track track) async {
+  Future<void> _switchTrack(M3u8Track track) async {
     final prevRequest = _episodeRequest;
     if (prevRequest == null || PlayerTrackQualityEnricher.isSameTrackUrl(track, _currentTrack)) return;
     if (!prevRequest.isCompleted) prevRequest.complete();

@@ -5,6 +5,7 @@ import '../../domain/models/col_type.dart';
 import 'hiker_banner_carousel.dart';
 import 'hiker_hero_banner_card.dart';
 import 'hiker_rich_text.dart';
+import 'tv_focus_memory.dart';
 import 'col_types/action_button_group.dart';
 import 'col_types/hero_poster_banner_tile.dart';
 import 'col_types/icon_card_tile.dart';
@@ -261,6 +262,15 @@ class ColTypeResolver {
 
   /// 单项组件构建入口：委派至对应模块化渲染器
   static Widget buildItemWidget({
+    required BuildContext context, required RuleItem item, required VoidCallback onTap,
+    Function(String streamUrl)? onPlayMedia, void Function(RuleItem item)? onItemTapWithParam,
+    void Function(RuleItem item)? onLongPress, String? activePlaybackUrl, String? coverGroupKey,
+  }) => TvFocusItem(key: ValueKey(TvFocusMemoryScope.itemId(item)), id: TvFocusMemoryScope.itemId(item),
+    child: _buildItemWidget(context: context, item: item, onTap: onTap, onPlayMedia: onPlayMedia,
+      onItemTapWithParam: onItemTapWithParam, onLongPress: onLongPress,
+      activePlaybackUrl: activePlaybackUrl, coverGroupKey: coverGroupKey));
+
+  static Widget _buildItemWidget({
     required BuildContext context,
     required RuleItem item,
     required VoidCallback onTap,

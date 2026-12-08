@@ -9,6 +9,7 @@ import '../rules/hiker_rule_normalizer.dart';
 import 'agent_hiker_web_editor_html.dart';
 import 'agent_js_file_store.dart';
 import 'agent_models.dart';
+import 'agent_rule_query_handlers.dart';
 import 'app_command_bus.dart';
 
 /// 兼容海阔视界局域网开发协议（含 52020 / `.js` 插件 / `/refreshRules`）的 HTTP 路由与网页编辑器桥接器
@@ -55,9 +56,7 @@ class AgentHikerHttpBridge {
     bool allowRootAlias = false,
   }) async {
     final path = req.uri.path;
-    final isEditorRoute = path == '/ruleEdit' ||
-        path == '/rule-editor' ||
-        (allowRootAlias && path == '/');
+    final isEditorRoute = path == '/ruleEdit' || path == '/rule-editor' || (allowRootAlias && path == '/');
     if (req.method == 'GET' && isEditorRoute) {
       req.response.statusCode = HttpStatus.ok;
       req.response.headers.contentType = ContentType('text', 'html', charset: 'utf-8');
@@ -127,13 +126,11 @@ class AgentHikerHttpBridge {
         });
         return true;
       }
-      final res = await bus.dispatch(AgentInvocation(
-        tool: 'save_rule',
-        args: {'rule': body},
-      ));
+      final res = await AgentRuleQueryHandlers(dataSource: bus.dataSource).saveRuleLegacy({'rule': body});
       if (res.status == AgentResultStatus.ok) {
         _writeRawJson(req, HttpStatus.ok, {
           'isSuccess': true,
+          'protection': 'legacy-unprotected',
           'id': res.data['id'],
           'title': res.data['title'],
           'version': res.data['version'] ?? HikerRuleNormalizer.parseIntVersion('${body['version']}'),

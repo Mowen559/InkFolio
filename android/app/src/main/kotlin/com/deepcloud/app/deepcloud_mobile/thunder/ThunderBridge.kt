@@ -18,8 +18,11 @@ import java.util.concurrent.Executors
 class ThunderBridge(private val context: Context) : MethodChannel.MethodCallHandler {
     private val mainHandler = Handler(Looper.getMainLooper())
     private val executor = Executors.newCachedThreadPool()
+    @Volatile
     private var isEngineInitialized = false
+    @Volatile
     private var activeTaskId: Long = -1L
+    private val engineInitLock = Any()
 
     companion object {
         private const val CHANNEL_NAME = "deepcloud/thunder"
@@ -36,12 +39,15 @@ class ThunderBridge(private val context: Context) : MethodChannel.MethodCallHand
     }
 
     private fun ensureEngineInit() {
-        if (!isEngineInitialized) {
-            try {
-                XLTaskHelper.init(context.applicationContext, THUNDER_APP_KEY, THUNDER_APP_VER)
-                isEngineInitialized = true
-            } catch (e: Throwable) {
-                e.printStackTrace()
+        if (isEngineInitialized) return
+        synchronized(engineInitLock) {
+            if (!isEngineInitialized) {
+                try {
+                    XLTaskHelper.init(context.applicationContext, THUNDER_APP_KEY, THUNDER_APP_VER)
+                    isEngineInitialized = true
+                } catch (e: Throwable) {
+                    e.printStackTrace()
+                }
             }
         }
     }
@@ -52,8 +58,10 @@ class ThunderBridge(private val context: Context) : MethodChannel.MethodCallHand
                 result.success(true)
             }
             "initEngine" -> {
-                ensureEngineInit()
-                result.success(isEngineInitialized)
+                executor.execute {
+                    ensureEngineInit()
+                    replySuccess(result, isEngineInitialized)
+                }
             }
             "parseMagnet" -> {
                 val url = call.argument<String>("url")
@@ -61,8 +69,8 @@ class ThunderBridge(private val context: Context) : MethodChannel.MethodCallHand
                     result.error("INVALID_PARAM", "Magnet URL cannot be empty", null)
                     return
                 }
-                ensureEngineInit()
                 executor.execute {
+                    ensureEngineInit()
                     handleParseMagnet(url, result)
                 }
             }
@@ -73,28 +81,35 @@ class ThunderBridge(private val context: Context) : MethodChannel.MethodCallHand
                     result.error("INVALID_PARAM", "Torrent path cannot be empty", null)
                     return
                 }
-                ensureEngineInit()
                 executor.execute {
+                    ensureEngineInit()
                     handleStartStreaming(torrentPath, fileIndex, result)
                 }
             }
             "getTaskInfo" -> {
                 val taskId = (call.argument<Number>("taskId"))?.toLong() ?: activeTaskId
                 val fileIndex = call.argument<Int>("fileIndex")
-                handleGetTaskInfo(taskId, fileIndex, result)
+                executor.execute {
+                    handleGetTaskInfo(taskId, fileIndex, result)
+                }
             }
             "stopTask" -> {
                 val taskId = (call.argument<Number>("taskId"))?.toLong() ?: activeTaskId
-                handleStopTask(taskId, result)
+                executor.execute {
+                    handleStopTask(taskId, result)
+                }
             }
             "release" -> {
-                if (activeTaskId > 0) {
-                    try {
-                        XLTaskHelper.instance().stopTask(activeTaskId)
-                    } catch (_: Throwable) {}
-                    activeTaskId = -1L
+                val taskToStop = activeTaskId
+                activeTaskId = -1L
+                executor.execute {
+                    if (taskToStop > 0) {
+                        try {
+                            XLTaskHelper.instance().stopTask(taskToStop)
+                        } catch (_: Throwable) {}
+                    }
+                    replySuccess(result, true)
                 }
-                result.success(true)
             }
             else -> result.notImplemented()
         }
@@ -238,7 +253,7 @@ class ThunderBridge(private val context: Context) : MethodChannel.MethodCallHand
 
     private fun handleGetTaskInfo(taskId: Long, fileIndex: Int?, result: MethodChannel.Result) {
         if (taskId <= 0) {
-            result.success(mapOf("status" to 0, "downloadSpeed" to 0L, "downloadSize" to 0L, "fileSize" to 0L))
+            replySuccess(result, mapOf("status" to 0, "downloadSpeed" to 0L, "downloadSize" to 0L, "fileSize" to 0L))
             return
         }
         try {
@@ -251,7 +266,8 @@ class ThunderBridge(private val context: Context) : MethodChannel.MethodCallHand
             }
 
             if (info != null) {
-                result.success(
+                replySuccess(
+                    result,
                     mapOf(
                         "status" to info.mTaskStatus,
                         "downloadSpeed" to info.mDownloadSpeed,
@@ -261,10 +277,10 @@ class ThunderBridge(private val context: Context) : MethodChannel.MethodCallHand
                     )
                 )
             } else {
-                result.success(mapOf("status" to 0, "downloadSpeed" to 0L, "downloadSize" to 0L, "fileSize" to 0L))
+                replySuccess(result, mapOf("status" to 0, "downloadSpeed" to 0L, "downloadSize" to 0L, "fileSize" to 0L))
             }
         } catch (e: Throwable) {
-            result.success(mapOf("status" to 0, "downloadSpeed" to 0L, "downloadSize" to 0L, "fileSize" to 0L))
+            replySuccess(result, mapOf("status" to 0, "downloadSpeed" to 0L, "downloadSize" to 0L, "fileSize" to 0L))
         }
     }
 
@@ -273,14 +289,14 @@ class ThunderBridge(private val context: Context) : MethodChannel.MethodCallHand
             try {
                 XLTaskHelper.instance().stopTask(taskId)
                 if (activeTaskId == taskId) activeTaskId = -1L
-                result.success(true)
+                replySuccess(result, true)
                 return
             } catch (e: Throwable) {
-                result.error("STOP_FAILED", e.message, null)
+                replyError(result, "STOP_FAILED", e.message)
                 return
             }
         }
-        result.success(true)
+        replySuccess(result, true)
     }
 
     private fun replySuccess(result: MethodChannel.Result, data: Any?) {

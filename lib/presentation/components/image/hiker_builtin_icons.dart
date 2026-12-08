@@ -1,3 +1,4 @@
+import '../../../core/ui_assets/ui_asset_data.dart';
 import 'package:flutter/material.dart';
 
 /// 海阔视界内置 `hiker://images/*` 图标名到 Flutter Material 矢量图标映射
@@ -26,6 +27,8 @@ class HikerBuiltinIcons {
     'ic_check': (Icons.check_rounded, Color(0xFF10B981)),
   };
 
+  static Set<String> get supportedIds => _iconMap.keys.toSet();
+
   static Widget? tryBuild(
     String rawUrl, {
     double? width,
@@ -36,7 +39,7 @@ class HikerBuiltinIcons {
       return null;
     }
     final name = lower.substring('hiker://images/'.length).split(RegExp(r'[?#]'))[0].replaceAll(RegExp(r'\.(png|jpg|webp|svg)$'), '');
-    final entry = _iconMap[name];
+    final entry = _iconMap[UiAssetData.icon(name)?['id'] ?? name];
     final size = (width != null && width > 0)
         ? width * 0.72
         : (height != null && height > 0)

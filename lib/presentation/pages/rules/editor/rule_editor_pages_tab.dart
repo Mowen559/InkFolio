@@ -4,15 +4,25 @@ import 'rule_code_fullscreen_editor.dart';
 import 'rule_col_type_picker.dart';
 
 /// 子页面 (pages) 增删改与单页脚本编辑标签页
-class RuleEditorPagesTab extends StatelessWidget {
+class RuleEditorPagesTab extends StatefulWidget {
   final List<HikerSubPageDraft> pages;
   final ValueChanged<List<HikerSubPageDraft>> onPagesChanged;
+  final ValueChanged<String>? onJumpToPage;
 
   const RuleEditorPagesTab({
     super.key,
     required this.pages,
     required this.onPagesChanged,
+    this.onJumpToPage,
   });
+
+  @override
+  State<RuleEditorPagesTab> createState() => _RuleEditorPagesTabState();
+}
+
+class _RuleEditorPagesTabState extends State<RuleEditorPagesTab> {
+  final TextEditingController _filterCtrl = TextEditingController();
+  String _query = '';
 
   static const List<({String name, String path})> _quickPageSkeletons = [
     (name: '二级详情', path: 'erji'),
@@ -21,8 +31,24 @@ class RuleEditorPagesTab extends StatelessWidget {
   ];
 
   @override
+  void dispose() {
+    _filterCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final pages = widget.pages;
+    final cleanQ = _query.trim().toLowerCase();
+    final filtered = <({int index, HikerSubPageDraft page})>[
+      for (var i = 0; i < pages.length; i++)
+        if (cleanQ.isEmpty ||
+            pages[i].name.toLowerCase().contains(cleanQ) ||
+            pages[i].path.toLowerCase().contains(cleanQ))
+          (index: i, page: pages[i]),
+    ];
+    final availablePaths = pages.map((p) => p.path.trim()).where((p) => p.isNotEmpty).toList();
     return Column(
       children: [
         Padding(
@@ -60,29 +86,56 @@ class RuleEditorPagesTab extends StatelessWidget {
                           path: preset.path,
                           url: 'hiker://page/${preset.path}',
                         ));
-                      onPagesChanged(next);
+                      widget.onPagesChanged(next);
                     },
                   ),
                 ),
             ],
           ),
         ),
+        if (pages.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(14, 6, 14, 0),
+            child: TextField(
+              key: const ValueKey('rule_pages_filter_input'),
+              controller: _filterCtrl,
+              onChanged: (v) => setState(() => _query = v),
+              decoration: InputDecoration(
+                isDense: true,
+                prefixIcon: const Icon(Icons.search_rounded, size: 18),
+                hintText: '过滤子页面名称或 path...',
+                suffixIcon: _query.isNotEmpty
+                    ? IconButton(
+                        icon: const Icon(Icons.clear, size: 16),
+                        onPressed: () {
+                          _filterCtrl.clear();
+                          setState(() => _query = '');
+                        },
+                      )
+                    : null,
+                border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+              ),
+            ),
+          ),
         const SizedBox(height: 6),
         Expanded(
-          child: pages.isEmpty
+          child: filtered.isEmpty
               ? Center(
                   child: Text(
-                    '暂无子页面\n可使用 \$.require("path") 或 hiker://page/path 调用子页面脚本',
+                    pages.isEmpty
+                        ? '暂无子页面\n可使用 \$.require("path") 或 hiker://page/path 调用子页面脚本'
+                        : '没有匹配「$_query」的子页面',
                     textAlign: TextAlign.center,
                     style: TextStyle(color: theme.hintColor, fontSize: 13),
                   ),
                 )
               : ListView.separated(
                   padding: const EdgeInsets.all(14),
-                  itemCount: pages.length,
+                  itemCount: filtered.length,
                   separatorBuilder: (_, __) => const SizedBox(height: 10),
-                  itemBuilder: (_, idx) {
-                    final page = pages[idx];
+                  itemBuilder: (_, pos) {
+                    final idx = filtered[pos].index;
+                    final page = filtered[pos].page;
                     return Card(
                       margin: EdgeInsets.zero,
                       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
@@ -108,11 +161,13 @@ class RuleEditorPagesTab extends StatelessWidget {
                                       fieldName: 'pages[${page.path}].rule',
                                       fieldLabel: '子页面: ${page.name} (${page.path})',
                                       initialCode: page.rule,
+                                      availablePagePaths: availablePaths,
+                                      onJumpToPage: widget.onJumpToPage,
                                     );
                                     if (updated != null) {
                                       final next = List<HikerSubPageDraft>.from(pages);
                                       next[idx] = page.copyWith(rule: updated);
-                                      onPagesChanged(next);
+                                      widget.onPagesChanged(next);
                                     }
                                   },
                                 ),
@@ -126,7 +181,7 @@ class RuleEditorPagesTab extends StatelessWidget {
                                   icon: const Icon(Icons.delete_outline, size: 19, color: Colors.redAccent),
                                   onPressed: () {
                                     final next = List<HikerSubPageDraft>.from(pages)..removeAt(idx);
-                                    onPagesChanged(next);
+                                    widget.onPagesChanged(next);
                                   },
                                 ),
                               ],
@@ -165,6 +220,7 @@ class RuleEditorPagesTab extends StatelessWidget {
   }
 
   Future<void> _openPageMetaDialog(BuildContext context, {int? editIndex}) async {
+    final pages = widget.pages;
     final origin = editIndex != null ? pages[editIndex] : const HikerSubPageDraft(name: '', path: '');
     final nameCtrl = TextEditingController(text: origin.name);
     final pathCtrl = TextEditingController(text: origin.path);
@@ -243,7 +299,7 @@ class RuleEditorPagesTab extends StatelessWidget {
       } else {
         next[editIndex] = draft;
       }
-      onPagesChanged(next);
+      widget.onPagesChanged(next);
     }
 
     nameCtrl.dispose();

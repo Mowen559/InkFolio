@@ -1,3 +1,5 @@
+import 'agent_authoring_web_editor_script.dart';
+import 'agent_dsl_web_editor_script.dart';
 import 'agent_hiker_web_editor_script.dart';
 
 /// 离线自包含海阔规则网页编辑器 (Web IDE) HTML 壳生成器
@@ -13,7 +15,7 @@ class AgentHikerWebEditorHtml {
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>海阔规则 Web IDE · DeepCloud</title>
+<title>双轨规则 Web IDE (海阔 + DeepPage DSL) · DeepCloud</title>
 <style>
 ${_css()}
 </style>
@@ -23,7 +25,7 @@ ${_css()}
   <header class="topbar">
     <div class="brand">
       <span class="dot"></span>
-      <strong>海阔规则 Web IDE</strong>
+      <strong>双轨规则 Web IDE</strong>
       <span class="badge" id="modeBadge">就绪</span>
     </div>
     <div class="token-box">
@@ -36,6 +38,8 @@ ${_css()}
       <button class="btn" onclick="runValidate()">校验</button>
       <button class="btn accent" onclick="runDraftTest()">试跑预览</button>
       <button class="btn primary" onclick="saveCurrentRule()">保存 (Ctrl+S)</button>
+<button class="btn" onclick="querySaveReceipt()">查询保存回执</button>
+<button class="btn" onclick="openLocalPatch()">局部修订</button>
     </div>
   </header>
 
@@ -43,7 +47,8 @@ ${_css()}
     <aside class="sidebar">
       <div class="sidebar-head">
         <input id="ruleFilter" placeholder="搜索规则标题..." oninput="renderRuleList()" />
-        <button class="btn primary small" onclick="createEmptyHikerRule()">+ 新建海阔</button>
+        <button class="btn small" onclick="createEmptyHikerRule()">+ 海阔</button>
+        <button class="btn primary small" onclick="openDslGenModal()">+ MCP DSL</button>
       </div>
       <div class="rule-list" id="ruleList">
         <div class="muted pad">正在加载规则列表...</div>
@@ -53,10 +58,11 @@ ${_css()}
     <main class="main-pane">
       <div id="deepAppBanner" class="banner hidden">
         <div>
-          <strong>墨海原生规则（DeepPage DSL v1）</strong>
-          <div class="muted">请前往桌面端 <code>DeepCloud /dsl-studio</code> 进行可视化管道与视图编辑，此处提供只读 JSON 查看与客户端真机热预览。</div>
+          <strong>墨海原生规则（DeepPage DSL <span id="dslVerBadge">v1</span>）</strong>
+          <div class="muted">支持直接编辑 JSON、按版本插入 DSL 片段、校验、试跑与推真机热预览；可视化编排可前往 <code>DeepCloud /dsl-studio</code>。</div>
         </div>
         <div class="banner-actions">
+          <button class="btn small" onclick="openDslGenModal()">MCP 重生成</button>
           <button class="btn accent small" onclick="previewCurrentDeepApp()">推到真机热预览</button>
         </div>
       </div>
@@ -129,7 +135,8 @@ ${_css()}
           <button class="btn small primary" onclick="applyJsonToForm()">应用 JSON 到表单</button>
           <button class="btn small ghost" onclick="copyJsonArea()">复制 JSON</button>
         </div>
-        <textarea id="jsonArea" class="code-area tall" spellcheck="false"></textarea>
+        <div class="snippet-bar hidden" id="dslSnippetBar"></div>
+        <textarea id="jsonArea" class="code-area tall" spellcheck="false" oninput="markDirty()"></textarea>
       </section>
 
       <section id="tab-debug" class="tab-panel">
@@ -198,9 +205,51 @@ ${_css()}
   <div id="guideCards" class="guide-cards"><div class="muted pad">正在加载能力字典...</div></div>
 </dialog>
 
+<dialog id="dslGenModal" class="guide-dialog" style="width:min(540px,94vw)">
+  <div class="guide-head">
+    <strong>MCP 版本化生成 DeepPage DSL 规则</strong>
+    <button class="btn small ghost" onclick="document.getElementById('dslGenModal').close()">关闭</button>
+  </div>
+  <div class="grid2" style="margin-bottom:12px">
+    <label>DSL 协议版本
+      <select id="genDslVersion">
+        <option value="v2" selected>v2（强契约多页 / pagination / appState）</option>
+        <option value="v1">v1（经典兼容版）</option>
+      </select>
+    </label>
+    <label>骨架模式
+      <select id="genDslMode">
+        <option value="json" selected>JSON 接口提取</option>
+        <option value="html">HTML 网页提取</option>
+        <option value="bento">Bento 桌面看板</option>
+        <option value="blank">空白白盒骨架</option>
+      </select>
+    </label>
+    <label>应用名称<input id="genDslTitle" value="新采集微应用" /></label>
+    <label>风格配方
+      <select id="genDslRecipe">
+        <option value="editorial" selected>editorial</option>
+        <option value="cinema">cinema</option>
+        <option value="bento">bento</option>
+        <option value="glass-minimal">glass-minimal</option>
+        <option value="compact-geek">compact-geek</option>
+        <option value="gallery">gallery</option>
+      </select>
+    </label>
+    <label class="span2">目标网址 / API<input id="genDslUrl" value="https://example.com/api/list?page=\${state.page}" /></label>
+    <label class="span2">JSON 列表路径<input id="genDslListPath" value="list" /></label>
+  </div>
+  <div class="inline-row" style="justify-content:flex-end">
+    <button class="btn ghost" onclick="document.getElementById('dslGenModal').close()">取消</button>
+    <button class="btn primary" onclick="generateDslViaMcp()">MCP 生成并载入编辑器</button>
+  </div>
+</dialog>
+
 <div id="toast" class="toast hidden"></div>
 <script>
 ${AgentHikerWebEditorScript.jsSource}
+${AgentDslWebEditorScript.jsSource}
+${AgentAuthoringWebEditorScript.jsSource}
 </script>
 </body>
 </html>''';

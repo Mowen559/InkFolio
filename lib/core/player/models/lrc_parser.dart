@@ -14,13 +14,41 @@ class LrcParser {
     r'^\[offset\s*:\s*([+-]?\d+)\s*\]$',
     caseSensitive: false,
   );
+  static final RegExp _wordTokenRegex = RegExp(r'<(\d+),(\d+)>([^<]*)');
+  static final RegExp _wordDetectRegex = RegExp(r'<\d+,\d+>');
 
-  /// 解析 LRC 纯文本为时间升序的 LyricLine 列表
-  static List<LyricLine> parse(String? lrcText, {bool filterMeta = false}) {
+  static ({String plainText, List<LyricWordToken> words}) _parseWordTokens(String raw) {
+    if (!_wordDetectRegex.hasMatch(raw)) {
+      return (plainText: raw.trim(), words: const []);
+    }
+    final words = <LyricWordToken>[];
+    final buf = StringBuffer();
+    for (final m in _wordTokenRegex.allMatches(raw)) {
+      final startMs = int.tryParse(m.group(1) ?? '0') ?? 0;
+      final durationMs = int.tryParse(m.group(2) ?? '0') ?? 0;
+      final token = m.group(3) ?? '';
+      if (token.isNotEmpty) {
+        buf.write(token);
+        words.add(LyricWordToken(startMs: startMs, durationMs: durationMs, text: token));
+      }
+    }
+    final plain = buf.toString().trim();
+    return (
+      plainText: plain.isNotEmpty ? plain : raw.replaceAll(_wordDetectRegex, '').trim(),
+      words: words,
+    );
+  }
+
+  /// 解析 LRC 纯文本为时间升序的 LyricLine 列表（支持逐字时间戳与双语扩展行归并）
+  static List<LyricLine> parse(
+    String? lrcText, {
+    bool filterMeta = false,
+    List<String> extendedLyrics = const [],
+  }) {
     if (lrcText == null || lrcText.trim().isEmpty) return const [];
     final sanitized = LyricTextSanitizer.sanitizeLrcText(lrcText);
     final lines = sanitized.split(RegExp(r'\r?\n'));
-    final List<LyricLine> result = [];
+    final Map<int, LyricLine> byMs = {};
     int globalOffsetMs = 0;
 
     for (final rawLine in lines) {
@@ -36,10 +64,11 @@ class LrcParser {
       final matches = _timeTagRegex.allMatches(line).toList();
       if (matches.isEmpty) continue;
 
-      final rawText = line.replaceAll(_timeTagRegex, '').trim();
-      if (rawText.isEmpty) continue;
+      final rawBody = line.replaceAll(_timeTagRegex, '').trim();
+      if (rawBody.isEmpty) continue;
 
-      final text = AudioMetadataCleaner.cleanTitle(rawText);
+      final parsedWords = _parseWordTokens(rawBody);
+      final text = AudioMetadataCleaner.cleanTitle(parsedWords.plainText);
       if (text.isEmpty || text == '未知音频') continue;
       if (filterMeta && isLyricMetaText(text)) continue;
 
@@ -50,11 +79,43 @@ class LrcParser {
         final msVal = int.tryParse(msStr.padRight(3, '0').substring(0, 3)) ?? 0;
 
         final totalMs = max(0, (minVal * 60 + secVal) * 1000 + msVal + globalOffsetMs);
-        result.add(LyricLine(time: Duration(milliseconds: totalMs), text: text));
+        final existing = byMs[totalMs];
+        if (existing != null) {
+          byMs[totalMs] = existing.copyWith(extendedLyrics: [...existing.extendedLyrics, text]);
+        } else {
+          byMs[totalMs] = LyricLine(
+            time: Duration(milliseconds: totalMs),
+            text: text,
+            words: parsedWords.words,
+          );
+        }
       }
     }
 
-    result.sort((a, b) => a.time.compareTo(b.time));
+    for (final extRaw in extendedLyrics) {
+      if (extRaw.trim().isEmpty) continue;
+      for (final rawLine in extRaw.split(RegExp(r'\r?\n'))) {
+        final line = rawLine.trim();
+        if (line.isEmpty) continue;
+        final matches = _timeTagRegex.allMatches(line).toList();
+        if (matches.isEmpty) continue;
+        final extText = line.replaceAll(_timeTagRegex, '').replaceAll(_wordDetectRegex, '').trim();
+        if (extText.isEmpty || extText == '//') continue;
+        for (final match in matches) {
+          final minVal = int.tryParse(match.group(1) ?? '0') ?? 0;
+          final secVal = int.tryParse(match.group(2) ?? '0') ?? 0;
+          final msStr = match.group(3) ?? '0';
+          final msVal = int.tryParse(msStr.padRight(3, '0').substring(0, 3)) ?? 0;
+          final totalMs = max(0, (minVal * 60 + secVal) * 1000 + msVal + globalOffsetMs);
+          final target = byMs[totalMs];
+          if (target != null) {
+            byMs[totalMs] = target.copyWith(extendedLyrics: [...target.extendedLyrics, extText]);
+          }
+        }
+      }
+    }
+
+    final result = byMs.values.toList()..sort((a, b) => a.time.compareTo(b.time));
     return result;
   }
 

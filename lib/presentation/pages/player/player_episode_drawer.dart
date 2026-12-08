@@ -1,3 +1,5 @@
+import '../../components/tv_focus_navigation.dart';
+import '../../../core/device/tv_remote_key_mapper.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../components/hiker_rich_text.dart';
@@ -112,9 +114,10 @@ class _PlayerEpisodeDrawerState extends State<PlayerEpisodeDrawer> {
   }
 
   KeyEventResult _handleDrawerKey(FocusNode node, KeyEvent event) {
+    if (event is KeyRepeatEvent && TvRemoteKeyMapper.isBackKey(event.logicalKey)) return KeyEventResult.handled;
     if (event is! KeyDownEvent) return KeyEventResult.ignored;
     final k = event.logicalKey;
-    if (k == LogicalKeyboardKey.escape || k == LogicalKeyboardKey.goBack) {
+    if (TvRemoteKeyMapper.isBackKey(k)) {
       widget.onClose();
       return KeyEventResult.handled;
     }
@@ -144,7 +147,7 @@ class _PlayerEpisodeDrawerState extends State<PlayerEpisodeDrawer> {
         autofocus: true,
         onKeyEvent: _handleDrawerKey,
         child: FocusTraversalGroup(
-          policy: ReadingOrderTraversalPolicy(),
+          policy: TvDirectionalTraversalPolicy(),
           child: Row(
             children: [
               Expanded(

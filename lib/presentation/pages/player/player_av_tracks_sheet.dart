@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 import '../../../core/player/player_av_track_controller.dart';
+import '../../../core/device/device_profile.dart';
+import 'player_tv_av_settings.dart';
 
 /// 播放器多音轨切换、内封/外挂字幕选择与字幕字号/时间轴延迟调节底板
 class PlayerAvTracksSheet {
@@ -9,7 +11,9 @@ class PlayerAvTracksSheet {
     required BuildContext context,
     required PlayerAvTrackController controller,
     required void Function(String message, IconData icon) onShowOsd,
+    bool Function()? canApply,
   }) {
+    if (DeviceProfile.isTv(context)) return showTvAvSettings(context, controller, onShowOsd, canApply: canApply);
     return showModalBottomSheet<void>(
       context: context,
       backgroundColor: Colors.transparent,

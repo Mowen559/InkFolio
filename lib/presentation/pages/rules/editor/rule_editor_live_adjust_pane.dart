@@ -134,6 +134,8 @@ class _RuleEditorLiveAdjustPaneState extends State<RuleEditorLiveAdjustPane> {
           return '$_pagePrefix$clean';
         }
         return _slotDetail;
+      case HikerDraftEntry.action:
+        return _slotDetail;
     }
   }
 

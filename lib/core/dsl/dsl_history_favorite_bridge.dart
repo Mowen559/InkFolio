@@ -174,6 +174,7 @@ class DslHistoryFavoriteBridge {
               'subtitle': _str(rp['artist']).isNotEmpty ? _str(rp['artist']) : ruleTitle,
               if (_str(rp['artist']).isNotEmpty) 'artist': _str(rp['artist']),
               if (_str(rp['kwRid']).isNotEmpty) 'kwRid': _str(rp['kwRid']),
+              if (_str(rp['wyId']).isNotEmpty) 'wyId': _str(rp['wyId']),
               if (_str(rp['mediaType']).isNotEmpty) 'mediaType': _str(rp['mediaType']),
               'url': originUrl,
               'detailUrl': originUrl,
@@ -302,6 +303,7 @@ class DslHistoryFavoriteBridge {
       if (_str(rawRoute['cover']).isEmpty && _str(detail['cover']).isNotEmpty) 'cover': _str(detail['cover']),
       if (_str(act['mediaType']).isNotEmpty) 'mediaType': _str(act['mediaType']),
       if (_str(item['kwRid']).isNotEmpty) 'kwRid': _str(item['kwRid']),
+      if (_str(item['wyId']).isNotEmpty) 'wyId': _str(item['wyId']),
       if (_str(item['artist']).isNotEmpty || _str(act['episodeTitle']).isNotEmpty)
         'artist': _str(item['artist']).isNotEmpty ? _str(item['artist']) : _str(act['episodeTitle']),
     });

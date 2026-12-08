@@ -2,6 +2,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../components/hiker_image.dart';
 import '../components/tv_focusable_card.dart';
+import '../components/tv_focus_navigation.dart';
+import '../components/tv_focus_reveal.dart';
+import '../../core/device/device_profile.dart';
 
 /// 优酷旗舰级全宽横跨巨幕底部的交互式焦点海报坞（每张卡片均支持 TV 遥控器获焦联动巨幕背景 + 回车直达）
 class DslHeroShowcaseDock extends StatelessWidget {
@@ -78,12 +81,12 @@ class DslHeroShowcaseDock extends StatelessWidget {
                     scaleMultiplier: 1.05,
                     borderRadius: BorderRadius.circular(10),
                     showFocusBorder: false,
-                    onTap: () => onTapItem(it, idx),
+                    onTap: () { if (DeviceProfile.isTv(context)) { onSelectIndex(idx); } else { onTapItem(it,idx); } },
                     onCustomKeyEvent: (node, event) {
-                      if (event is! KeyDownEvent || !node.hasPrimaryFocus) return KeyEventResult.ignored;
+                      if ((event is! KeyDownEvent && event is! KeyRepeatEvent) || !node.hasPrimaryFocus) return KeyEventResult.ignored;
                       if (event.logicalKey == LogicalKeyboardKey.arrowLeft) {
                         if (idx > 0 && idx - 1 < dockFocusNodes.length) {
-                          dockFocusNodes[idx - 1].requestFocus();
+                          TvFocusReveal.request(dockFocusNodes[idx - 1]);
                           return KeyEventResult.handled;
                         }
                         if (idx == 0 && onJumpLeftSidebar != null) {
@@ -92,22 +95,21 @@ class DslHeroShowcaseDock extends StatelessWidget {
                         }
                       }
                       if (event.logicalKey == LogicalKeyboardKey.arrowRight && idx + 1 < dockFocusNodes.length) {
-                        dockFocusNodes[idx + 1].requestFocus();
+                        TvFocusReveal.request(dockFocusNodes[idx + 1]);
                         return KeyEventResult.handled;
                       }
                       if (event.logicalKey == LogicalKeyboardKey.arrowUp) {
-                        playBtnFocusNode.requestFocus();
+                        TvFocusReveal.request(playBtnFocusNode);
                         return KeyEventResult.handled;
                       }
                       if (event.logicalKey == LogicalKeyboardKey.arrowDown) {
-                        if (node.focusInDirection(TraversalDirection.down)) return KeyEventResult.handled;
+                        return TvDirectionalTraversalPolicy.move(node, event);
                       }
+                      if (event.logicalKey == LogicalKeyboardKey.arrowLeft || event.logicalKey == LogicalKeyboardKey.arrowRight) return KeyEventResult.handled;
                       return KeyEventResult.ignored;
                     },
                     builder: (_, isFocused) {
-                      if (isFocused && !selected) {
-                        WidgetsBinding.instance.addPostFrameCallback((_) => onSelectIndex(idx));
-                      }
+
                       final active = selected || isFocused;
                       return SizedBox(
                         width: cardW,

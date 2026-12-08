@@ -6,6 +6,7 @@ import 'package:deepcloud_mobile/domain/models/rule_item.dart';
 import 'package:deepcloud_mobile/presentation/components/col_types/interactive_input_widget.dart';
 import 'package:deepcloud_mobile/presentation/components/tv_focusable_card.dart';
 import 'package:deepcloud_mobile/presentation/components/tv_remote_input_host.dart';
+import 'package:deepcloud_mobile/presentation/components/tv_focus_navigation.dart';
 import 'package:deepcloud_mobile/presentation/pages/search/search_app_bar.dart';
 import 'package:deepcloud_mobile/presentation/pages/search/search_scope.dart';
 
@@ -15,7 +16,7 @@ void main() {
 
   Widget app(Widget child) => MaterialApp(
         builder: (context, child) => TvRemoteInputHost(child: child!),
-        home: Scaffold(body: child),
+        home: Scaffold(body: TvNavigationScope(child: child)),
       );
 
   testWidgets('OK reopens the dismissed TV keyboard without submitting', (tester) async {

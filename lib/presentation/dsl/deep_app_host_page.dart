@@ -11,10 +11,13 @@ import '../../domain/dsl/deep_page_models.dart';
 import '../components/tv_focusable_card.dart';
 import '../toolkits/dsl_source_card_actions.dart';
 import 'deep_page_renderer.dart';
+part 'deep_app_host_preview_part.dart';
+part 'deep_app_host_navigation_part.dart';
 
 /// 无生硬 AppBar 的全沉浸子页面与详情页承载容器（支持 ESC / 遥控器返回键与静默取消）
 class DeepAppHostPage extends StatefulWidget {
   final DeepAppPackage pkg;
+  final void Function(String phase, String? error)? onPreviewStatus;
   final String? initialPage;
   final Map<String, dynamic> routeParams;
   final DslIsolateExecutor? customExecutor;
@@ -23,6 +26,7 @@ class DeepAppHostPage extends StatefulWidget {
   const DeepAppHostPage({
     super.key,
     required this.pkg,
+    this.onPreviewStatus,
     this.initialPage,
     this.routeParams = const {},
     this.customExecutor,
@@ -49,6 +53,7 @@ class _DeepAppHostPageState extends State<DeepAppHostPage> {
   DslPaginationSpec? _activeFeed;
   CancelToken? _cancelToken;
   int _executionEpoch = 0;
+  int _previewAckedEpoch = -1;
 
   @override
   void initState() {
@@ -56,38 +61,21 @@ class _DeepAppHostPageState extends State<DeepAppHostPage> {
     _pipelineExecutor = widget.customExecutor ?? DslIsolateExecutor(appResolver: DslAppRepository.resolveAppById);
     _actionExecutor = DslActionExecutor(pipelineExecutor: _pipelineExecutor);
     _ownsAppState = widget.sharedAppState == null;
-    _appStateNotifier = widget.sharedAppState ?? ValueNotifier<Map<String, dynamic>>(Map<String, dynamic>.from(widget.pkg.appState));
+    _appStateNotifier =
+        widget.sharedAppState ?? ValueNotifier<Map<String, dynamic>>(Map<String, dynamic>.from(widget.pkg.appState));
     _appStateNotifier.addListener(_onAppStateChanged);
     final pages = widget.pkg.mobilePages;
     _pageKey = (widget.initialPage != null && pages.containsKey(widget.initialPage))
         ? widget.initialPage!
         : (pages.containsKey(widget.pkg.entryPage) ? widget.pkg.entryPage : pages.keys.first);
+    widget.onPreviewStatus?.call('received', null);
     _bootPage();
   }
 
+  void _mutateHost(VoidCallback mutation) => setState(mutation);
+
   void _onAppStateChanged() {
     if (mounted) setState(() {});
-  }
-
-  Future<bool> _navigateApp(String appId, String targetPage, Map<String, dynamic> params) async {
-    final targetPkg = await DslAppRepository.resolveAppById(appId);
-    if (!mounted) return false;
-    if (targetPkg == null) {
-      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-        SnackBar(content: Text('未找到目标小程序「$appId」，请先安装或启用对应规则')),
-      );
-      return false;
-    }
-    await Navigator.of(context).push(
-      MaterialPageRoute(
-        builder: (_) => DeepAppHostPage(
-          pkg: targetPkg,
-          initialPage: targetPage,
-          routeParams: params,
-        ),
-      ),
-    );
-    return true;
   }
 
   void _bootPage() {
@@ -209,56 +197,6 @@ class _DeepAppHostPageState extends State<DeepAppHostPage> {
     }
   }
 
-  void _handleNavigateBack(int delta, Map<String, dynamic>? result) {
-    if (!mounted) return;
-    final nav = Navigator.of(context);
-    for (var i = 0; i < delta && nav.canPop(); i++) {
-      nav.pop(i == 0 ? result : null);
-    }
-  }
-
-  Future<void> _navigateEx(
-    String targetPage,
-    Map<String, dynamic> params,
-    String mode,
-    List<Map<String, dynamic>>? onReturn,
-  ) async {
-    if (!widget.pkg.mobilePages.containsKey(targetPage) || !mounted) return;
-    if (!widget.pkg.isV2Contract && mode == 'push' && onReturn == null && params.isEmpty && targetPage == widget.pkg.entryPage && Navigator.of(context).canPop()) {
-      Navigator.of(context).pop();
-      return;
-    }
-    final nav = Navigator.of(context);
-    final routeBuilder = MaterialPageRoute<dynamic>(
-      builder: (_) => DeepAppHostPage(
-        pkg: widget.pkg,
-        initialPage: targetPage,
-        routeParams: params,
-        customExecutor: _pipelineExecutor,
-        sharedAppState: _appStateNotifier,
-      ),
-    );
-    final res = mode == 'replace' ? await nav.pushReplacement(routeBuilder) : await nav.push(routeBuilder);
-    if (!mounted) return;
-    final eventPayload = {'result': res is Map ? Map<String, dynamic>.from(res) : res};
-    if (onReturn != null && onReturn.isNotEmpty) await _runActions(onReturn, event: eventPayload);
-    final pageDef = widget.pkg.mobilePages[_pageKey];
-    if (pageDef != null && pageDef.onResume.isNotEmpty) {
-      await _runActions(pageDef.onResume, event: eventPayload);
-      return;
-    }
-    if (widget.pkg.isV2Contract || (onReturn != null && onReturn.isNotEmpty)) return;
-    final patch = <String, dynamic>{};
-    for (final e in const {'loadFavorites': 'favorites', 'loadHistory': 'history', 'loadTracking': 'tracking'}.entries) {
-      if (!_state.containsKey(e.value) || !widget.pkg.pipelines.containsKey(e.key)) continue;
-      try {
-        final out = await _pipelineExecutor.execute(widget.pkg, e.key, {'state': _state, 'appState': _appStateNotifier.value, 'route': widget.routeParams, 'form': _form}, bypassCache: true);
-        patch[e.value] = out.data;
-      } catch (_) {}
-    }
-    if (mounted && patch.isNotEmpty) setState(() => _state = {..._state, ...patch});
-  }
-
   Future<void> _syncNativeFavoriteState() async {
     final res = await DslHistoryFavoriteBridge.executeFavoritesQuery(
       widget.pkg.id,
@@ -276,7 +214,8 @@ class _DeepAppHostPageState extends State<DeepAppHostPage> {
   }
 
   Future<void> _toggleNativeFavorite() async {
-    final detail = _state['detail'] is Map ? Map<String, dynamic>.from(_state['detail'] as Map) : const <String, dynamic>{};
+    final detail =
+        _state['detail'] is Map ? Map<String, dynamic>.from(_state['detail'] as Map) : const <String, dynamic>{};
     final res = await DslHistoryFavoriteBridge.executeFavoritesQuery(
       widget.pkg.id,
       {
@@ -310,12 +249,14 @@ class _DeepAppHostPageState extends State<DeepAppHostPage> {
 
   @override
   Widget build(BuildContext context) {
+    _schedulePreviewAck();
     final pageDef = widget.pkg.mobilePages[_pageKey];
     if (pageDef == null) {
       return const Scaffold(body: Center(child: Text('当前应用无可用页面')));
     }
     final hasDetailHeader = pageDef.root.children.any((n) => n.type == 'DetailHeader');
-    final canAutoInfinite = _activeFeed != null && (_activeFeed!.mode == 'cursor' || _state.containsKey(_activeFeed!.paramKey));
+    final canAutoInfinite =
+        _activeFeed != null && (_activeFeed!.mode == 'cursor' || _state.containsKey(_activeFeed!.paramKey));
 
     return CallbackShortcuts(
       bindings: {
@@ -331,11 +272,11 @@ class _DeepAppHostPageState extends State<DeepAppHostPage> {
                 title: Text(
                   pageDef.title.isNotEmpty
                       ? '${DslExpressionAndExtractors.evaluate(pageDef.title, {
-                            'state': _state,
-                            'route': widget.routeParams,
-                            'params': widget.routeParams,
-                            'form': _form,
-                          })}'
+                              'state': _state,
+                              'route': widget.routeParams,
+                              'params': widget.routeParams,
+                              'form': _form,
+                            })}'
                       : widget.pkg.name,
                   style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
                 ),
@@ -346,140 +287,142 @@ class _DeepAppHostPageState extends State<DeepAppHostPage> {
           child: Stack(
             children: [
               DeepPageRenderer(
-              pkg: widget.pkg,
-              root: pageDef.root,
-              state: _state,
-              appState: _appStateNotifier.value,
-              route: widget.routeParams,
-              form: _form,
-              loading: _loading,
-              loadingMore: _loadingMore,
-              hasMore: _hasMore,
-              autoInfiniteScroll: canAutoInfinite,
-              immersiveTopBleed: hasDetailHeader,
-              onRefresh: canAutoInfinite ? _handlePullToRefresh : null,
-              onReachBottom: canAutoInfinite ? _handleLoadMore : null,
-              onFormChanged: (f, v) => setState(() => _form = {..._form, f: v}),
-              onQueryPipeline: (pipeline, {extraState}) async {
-                final out = await _pipelineExecutor.execute(
-                  widget.pkg,
-                  pipeline,
-                  {
-                    'state': {..._state, ...?extraState},
-                    'appState': _appStateNotifier.value,
-                    'route': widget.routeParams,
-                    'params': widget.routeParams,
-                    'form': _form,
-                  },
-                  cancelToken: _cancelToken,
-                );
-                return out.data;
-              },
-              onTriggerActions: (acts, {item, index, event}) {
-                final explicit = DslV2ActionHelper.resolvePagePagination(widget.pkg, pageDef, _state);
-                final inferred = explicit ?? (!widget.pkg.isV2Contract ? () {
-                  final f = DslActionExecutor.inferFeedFromActions(acts, state: _state);
-                  return f == null ? null : DslPaginationSpec(pipeline: f.pipeline, assignTo: f.assignTo);
-                }() : null);
-                if (inferred != null) {
-                  _activeFeed = inferred;
-                  _hasMore = true;
-                }
-                final epoch = _executionEpoch;
-                setState(() {
-                  _loading = true;
-                  _loadingMore = false;
-                  _loadError = null;
-                });
-                _runActions(acts, epoch: epoch, item: item, index: index, event: event)
-                    .catchError((e) {
-                      if (mounted && epoch == _executionEpoch) setState(() => _loadError = '$e');
-                    })
-                    .whenComplete(() {
-                      if (mounted && epoch == _executionEpoch) setState(() => _loading = false);
-                    });
-              },
-            ),
-            if (_loadError != null && !widget.pkg.isV2Contract)
-              Positioned(
-                right: 18,
-                bottom: 24,
-                child: Material(
-                  color: Theme.of(context).cardColor.withOpacity(0.95),
-                  borderRadius: BorderRadius.circular(12),
-                  elevation: 3,
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Text('加载异常', style: TextStyle(fontSize: 12, color: Theme.of(context).colorScheme.error)),
-                        const SizedBox(width: 8),
-                        TextButton(onPressed: _bootPage, child: const Text('重试')),
-                      ],
+                pkg: widget.pkg,
+                root: pageDef.root,
+                state: _state,
+                appState: _appStateNotifier.value,
+                route: widget.routeParams,
+                form: _form,
+                loading: _loading,
+                loadingMore: _loadingMore,
+                hasMore: _hasMore,
+                autoInfiniteScroll: canAutoInfinite,
+                immersiveTopBleed: hasDetailHeader,
+                onRefresh: canAutoInfinite ? _handlePullToRefresh : null,
+                onReachBottom: canAutoInfinite ? _handleLoadMore : null,
+                onFormChanged: (f, v) => setState(() => _form = {..._form, f: v}),
+                onQueryPipeline: (pipeline, {extraState}) async {
+                  final out = await _pipelineExecutor.execute(
+                    widget.pkg,
+                    pipeline,
+                    {
+                      'state': {..._state, ...?extraState},
+                      'appState': _appStateNotifier.value,
+                      'route': widget.routeParams,
+                      'params': widget.routeParams,
+                      'form': _form,
+                    },
+                    cancelToken: _cancelToken,
+                  );
+                  return out.data;
+                },
+                onTriggerActions: (acts, {item, index, event}) {
+                  final explicit = DslV2ActionHelper.resolvePagePagination(widget.pkg, pageDef, _state);
+                  final inferred = explicit ??
+                      (!widget.pkg.isV2Contract
+                          ? () {
+                              final f = DslActionExecutor.inferFeedFromActions(acts, state: _state);
+                              return f == null ? null : DslPaginationSpec(pipeline: f.pipeline, assignTo: f.assignTo);
+                            }()
+                          : null);
+                  if (inferred != null) {
+                    _activeFeed = inferred;
+                    _hasMore = true;
+                  }
+                  final epoch = _executionEpoch;
+                  setState(() {
+                    _loading = true;
+                    _loadingMore = false;
+                    _loadError = null;
+                  });
+                  _runActions(acts, epoch: epoch, item: item, index: index, event: event).catchError((e) {
+                    if (mounted && epoch == _executionEpoch) setState(() => _loadError = '$e');
+                  }).whenComplete(() {
+                    if (mounted && epoch == _executionEpoch) setState(() => _loading = false);
+                  });
+                },
+              ),
+              if (_loadError != null && !widget.pkg.isV2Contract)
+                Positioned(
+                  right: 18,
+                  bottom: 24,
+                  child: Material(
+                    color: Theme.of(context).cardColor.withOpacity(0.95),
+                    borderRadius: BorderRadius.circular(12),
+                    elevation: 3,
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text('加载异常', style: TextStyle(fontSize: 12, color: Theme.of(context).colorScheme.error)),
+                          const SizedBox(width: 8),
+                          TextButton(onPressed: _bootPage, child: const Text('重试')),
+                        ],
+                      ),
                     ),
                   ),
                 ),
-              ),
-            if (hasDetailHeader)
-              Positioned(
-                top: MediaQuery.of(context).viewPadding.top + 14,
-                left: 18,
-                child: TvFocusable(
-                  scaleMultiplier: 1.08,
-                  borderRadius: BorderRadius.circular(999),
-                  onTap: () => Navigator.of(context).maybePop(),
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                    decoration: BoxDecoration(
-                      color: Colors.black.withOpacity(0.45),
-                      borderRadius: BorderRadius.circular(999),
-                      border: Border.all(color: Colors.white.withOpacity(0.24)),
-                    ),
-                    child: const Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(Icons.arrow_back_ios_new_rounded, size: 14, color: Colors.white),
-                        SizedBox(width: 5),
-                        Text('返回片库', style: TextStyle(color: Colors.white, fontSize: 12.5, fontWeight: FontWeight.w600)),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-            if (hasDetailHeader)
-              Positioned(
-                top: MediaQuery.of(context).viewPadding.top + 14,
-                right: 18,
-                child: TvFocusable(
-                  scaleMultiplier: 1.08,
-                  borderRadius: BorderRadius.circular(999),
-                  onTap: _toggleNativeFavorite,
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                    decoration: BoxDecoration(
-                      color: Colors.black.withOpacity(0.45),
-                      borderRadius: BorderRadius.circular(999),
-                      border: Border.all(color: Colors.white.withOpacity(0.24)),
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(
-                          _isFavorited ? Icons.favorite_rounded : Icons.favorite_border_rounded,
-                          size: 15,
-                          color: _isFavorited ? Colors.redAccent : Colors.white,
-                        ),
-                        const SizedBox(width: 5),
-                        Text(
-                          _isFavorited ? '已收藏' : '收藏',
-                          style: const TextStyle(color: Colors.white, fontSize: 12.5, fontWeight: FontWeight.w600),
-                        ),
-                      ],
+              if (hasDetailHeader)
+                Positioned(
+                  top: MediaQuery.of(context).viewPadding.top + 14,
+                  left: 18,
+                  child: TvFocusable(
+                    scaleMultiplier: 1.08,
+                    borderRadius: BorderRadius.circular(999),
+                    onTap: () => Navigator.of(context).maybePop(),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                      decoration: BoxDecoration(
+                        color: Colors.black.withOpacity(0.45),
+                        borderRadius: BorderRadius.circular(999),
+                        border: Border.all(color: Colors.white.withOpacity(0.24)),
+                      ),
+                      child: const Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(Icons.arrow_back_ios_new_rounded, size: 14, color: Colors.white),
+                          SizedBox(width: 5),
+                          Text('返回片库',
+                              style: TextStyle(color: Colors.white, fontSize: 12.5, fontWeight: FontWeight.w600)),
+                        ],
+                      ),
                     ),
                   ),
                 ),
-              ),
+              if (hasDetailHeader)
+                Positioned(
+                  top: MediaQuery.of(context).viewPadding.top + 14,
+                  right: 18,
+                  child: TvFocusable(
+                    scaleMultiplier: 1.08,
+                    borderRadius: BorderRadius.circular(999),
+                    onTap: _toggleNativeFavorite,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                      decoration: BoxDecoration(
+                        color: Colors.black.withOpacity(0.45),
+                        borderRadius: BorderRadius.circular(999),
+                        border: Border.all(color: Colors.white.withOpacity(0.24)),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            _isFavorited ? Icons.favorite_rounded : Icons.favorite_border_rounded,
+                            size: 15,
+                            color: _isFavorited ? Colors.redAccent : Colors.white,
+                          ),
+                          const SizedBox(width: 5),
+                          Text(
+                            _isFavorited ? '已收藏' : '收藏',
+                            style: const TextStyle(color: Colors.white, fontSize: 12.5, fontWeight: FontWeight.w600),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
             ],
           ),
         ),

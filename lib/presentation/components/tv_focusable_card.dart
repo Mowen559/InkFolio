@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../core/device/device_profile.dart';
 import '../../core/device/tv_remote_key_mapper.dart';
+import 'tv_focus_reveal.dart';
 
 /// TV 端遥控器空间寻焦与卡片交互包装器 (TvFocusable)
 ///
@@ -22,7 +23,8 @@ class TvFocusable extends StatefulWidget {
   final bool showFocusBorder;
   final bool showFocusShadow;
   final bool canRequestFocus;
-  final KeyEventResult Function(FocusNode node, KeyEvent event)? onCustomKeyEvent;
+  final KeyEventResult Function(FocusNode node, KeyEvent event)?
+      onCustomKeyEvent;
 
   const TvFocusable({
     super.key,
@@ -39,34 +41,15 @@ class TvFocusable extends StatefulWidget {
     this.showFocusShadow = true,
     this.canRequestFocus = true,
     this.onCustomKeyEvent,
-  }) : assert(child != null || builder != null, 'Either child or builder must be provided');
+  }) : assert(child != null || builder != null,
+            'Either child or builder must be provided');
 
   @override
   State<TvFocusable> createState() => _TvFocusableState();
 }
 
-class _TvFocusableState extends State<TvFocusable> with SingleTickerProviderStateMixin {
-  static int _lastDirectionalKeyMs = 0;
-  static bool _keyMonitorInstalled = false;
-
-  static void _ensureDirectionalKeyMonitor() {
-    if (_keyMonitorInstalled) return;
-    _keyMonitorInstalled = true;
-    HardwareKeyboard.instance.addHandler((event) {
-      if (event is KeyDownEvent || event is KeyRepeatEvent) {
-        final k = event.logicalKey;
-        if (k == LogicalKeyboardKey.arrowUp ||
-            k == LogicalKeyboardKey.arrowDown ||
-            k == LogicalKeyboardKey.arrowLeft ||
-            k == LogicalKeyboardKey.arrowRight ||
-            k == LogicalKeyboardKey.tab) {
-          _lastDirectionalKeyMs = DateTime.now().millisecondsSinceEpoch;
-        }
-      }
-      return false;
-    });
-  }
-
+class _TvFocusableState extends State<TvFocusable>
+    with SingleTickerProviderStateMixin {
   late FocusNode _effectiveFocusNode;
   bool _isFocused = false;
   late AnimationController _animationController;
@@ -75,7 +58,7 @@ class _TvFocusableState extends State<TvFocusable> with SingleTickerProviderStat
   @override
   void initState() {
     super.initState();
-    _ensureDirectionalKeyMonitor();
+    TvFocusReveal.attach();
     _effectiveFocusNode = widget.focusNode ?? FocusNode();
     _effectiveFocusNode.addListener(_handleFocusChange);
 
@@ -121,25 +104,12 @@ class _TvFocusableState extends State<TvFocusable> with SingleTickerProviderStat
 
     if (focused) {
       _animationController.forward();
-      // 仅在 TV 设备或真实方向键/Tab 寻焦触发时平滑跟焦，杜绝鼠标点击/触控/浮层恢复焦点导致页面整体上拉跳动
-      final isTvDevice = DeviceProfile.isTv(context);
-      final isRecentKeyNav = (DateTime.now().millisecondsSinceEpoch - _lastDirectionalKeyMs) <= 380;
-      final shouldEnsureVisible =
-          (isTvDevice && FocusManager.instance.highlightMode == FocusHighlightMode.traditional) || isRecentKeyNav;
-      if (shouldEnsureVisible) {
+      final intent = TvFocusReveal.takeIntent(_effectiveFocusNode);
+      if (intent == TvFocusIntent.directional ||
+          intent == TvFocusIntent.initial) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (mounted &&
-              context.mounted &&
-              _effectiveFocusNode.hasPrimaryFocus &&
-              Scrollable.maybeOf(context) != null) {
-            Scrollable.ensureVisible(
-              context,
-              alignment: isTvDevice ? 0.5 : 0.35,
-              alignmentPolicy:
-                  isTvDevice ? ScrollPositionAlignmentPolicy.explicit : ScrollPositionAlignmentPolicy.keepVisibleAtEnd,
-              duration: const Duration(milliseconds: 220),
-              curve: Curves.easeOutCubic,
-            );
+          if (mounted && _effectiveFocusNode.hasPrimaryFocus) {
+            TvFocusReveal.reveal(context);
           }
         });
       }
@@ -154,12 +124,19 @@ class _TvFocusableState extends State<TvFocusable> with SingleTickerProviderStat
     if (widget.focusNode == null) {
       _effectiveFocusNode.dispose();
     }
+    TvFocusReveal.detach();
     _animationController.dispose();
     super.dispose();
   }
 
   KeyEventResult _handleKeyEvent(FocusNode node, KeyEvent event) {
     if (!node.hasPrimaryFocus) return KeyEventResult.ignored;
+    if ((event is KeyDownEvent || event is KeyRepeatEvent) &&
+        (TvFocusReveal.direction(event.logicalKey) != null ||
+            TvRemoteKeyMapper.isSelectKey(event.logicalKey) ||
+            TvRemoteKeyMapper.isMenuKey(event.logicalKey))) {
+      TvFocusReveal.input = TvFocusIntent.directional;
+    }
     // 0. 优先允许外部拦截器处理特定键盘事件 (例如多维分级菜单的上下行跳转联动)
     if (widget.onCustomKeyEvent != null) {
       final customResult = widget.onCustomKeyEvent!(node, event);
@@ -169,8 +146,10 @@ class _TvFocusableState extends State<TvFocusable> with SingleTickerProviderStat
     }
 
     if (event is KeyRepeatEvent &&
-        ((TvRemoteKeyMapper.isSelectKey(event.logicalKey) && widget.onTap != null) ||
-            (TvRemoteKeyMapper.isMenuKey(event.logicalKey) && widget.onLongPress != null))) {
+        ((TvRemoteKeyMapper.isSelectKey(event.logicalKey) &&
+                widget.onTap != null) ||
+            (TvRemoteKeyMapper.isMenuKey(event.logicalKey) &&
+                widget.onLongPress != null))) {
       return KeyEventResult.handled;
     }
     if (event is! KeyDownEvent) return KeyEventResult.ignored;
@@ -200,12 +179,16 @@ class _TvFocusableState extends State<TvFocusable> with SingleTickerProviderStat
     final isTv = DeviceProfile.isTv(context);
     final radius = widget.borderRadius ?? BorderRadius.circular(12);
     final borderColor = widget.focusBorderColor ?? theme.colorScheme.primary;
+    final canFocus = widget.canRequestFocus &&
+        (widget.onTap != null ||
+            widget.onLongPress != null ||
+            widget.onCustomKeyEvent != null);
 
     return Focus(
       focusNode: _effectiveFocusNode,
-      autofocus: widget.autoFocus && widget.canRequestFocus,
-      canRequestFocus: widget.canRequestFocus,
-      skipTraversal: !widget.canRequestFocus,
+      autofocus: widget.autoFocus && canFocus,
+      canRequestFocus: canFocus,
+      skipTraversal: !canFocus,
       onKeyEvent: _handleKeyEvent,
       child: AnimatedBuilder(
         animation: _scaleAnimation,
@@ -240,7 +223,9 @@ class _TvFocusableState extends State<TvFocusable> with SingleTickerProviderStat
             child: Stack(
               clipBehavior: Clip.none,
               children: [
-                widget.builder != null ? widget.builder!(context, _isFocused) : widget.child!,
+                widget.builder != null
+                    ? widget.builder!(context, _isFocused)
+                    : widget.child!,
                 // 聚焦时的高亮呼吸边框轮廓 (仅当启用聚焦边框时展示)
                 if (_isFocused && widget.showFocusBorder)
                   Positioned.fill(

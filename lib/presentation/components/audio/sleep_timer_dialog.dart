@@ -4,6 +4,7 @@ import '../../../core/device/device_profile.dart';
 import '../../../core/player/audio_service.dart';
 import '../../../core/player/sleep_timer_service.dart';
 import '../tv_focusable_card.dart';
+import 'tv_sleep_settings.dart';
 
 /// 音视频通用睡眠定时器设置弹窗 (支持预设分钟、自定义时长、+10分钟顺延与播完本集停止)
 class SleepTimerDialog extends StatefulWidget {
@@ -28,6 +29,7 @@ class SleepTimerDialog extends StatefulWidget {
     bool isVideo = false,
     ValueChanged<String>? onStatusToast,
   }) {
+    if (DeviceProfile.isTv(context)) return showTvSleepSettings(context, onStatusToast);
     return showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,

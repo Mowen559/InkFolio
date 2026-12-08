@@ -1,15 +1,43 @@
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import '../../../../core/agent/local_agent_mcp_server.dart';
 import '../../../../core/dsl/dsl_lan_preview_handler.dart';
 import '../../../../domain/dsl/deep_page_models.dart';
 import '../../../../domain/models/rule.dart';
 import '../../../dsl/dsl_preview_page.dart';
+import '../../sync/agent_bridge_subpage.dart';
 
-/// 墨海原生规则（DeepPage DSL v1）引导前往桌面端 DeepCloud 工作台提示卡片与弹窗
+class _DeepAppMeta {
+  final String versionLabel;
+  final int pageCount;
+  final int pipelineCount;
+
+  const _DeepAppMeta({
+    required this.versionLabel,
+    required this.pageCount,
+    required this.pipelineCount,
+  });
+
+  factory _DeepAppMeta.parse(String? rawJson) {
+    try {
+      final decoded = jsonDecode(rawJson ?? '');
+      if (decoded is Map) {
+        final rawVer = (decoded['dslVersion'] ?? decoded['version'] ?? '1').toString().trim();
+        final ver = rawVer.toLowerCase().startsWith('v') ? rawVer : 'v$rawVer';
+        final pages = decoded['pages'] is Map ? (decoded['pages'] as Map).length : 0;
+        final pipes = decoded['pipelines'] is Map ? (decoded['pipelines'] as Map).length : 0;
+        return _DeepAppMeta(versionLabel: 'DSL $ver', pageCount: pages, pipelineCount: pipes);
+      }
+    } catch (_) {}
+    return const _DeepAppMeta(versionLabel: 'DeepPage DSL', pageCount: 0, pipelineCount: 0);
+  }
+}
+
+/// 墨海原生规则（DeepPage DSL v1/v2）引导卡片与 MCP 协同弹窗
 ///
-/// 防止将声明式 `DeepApp` 规则误导入旧版海阔 JS 表单造成结构破坏，
-/// 同时保留复制原生 JSON、分享及本地沙箱热预览能力。
+/// 防止将声明式 `DeepApp` 误导入旧版海阔 JS 表单造成结构破坏，
+/// 同时提供规则摘要、MCP 实时状态联动、AI 提示词一键复制及真机沙箱预览。
 class DeepAppStudioGuideDialog extends StatelessWidget {
   final HikerRule rule;
   final VoidCallback? onOpenShareSheet;
@@ -29,94 +57,252 @@ class DeepAppStudioGuideDialog extends StatelessWidget {
   }) {
     return showDialog<void>(
       context: context,
-      builder: (ctx) => DeepAppStudioGuideDialog(
-        rule: rule,
-        onOpenShareSheet: onOpenShareSheet,
-      ),
+      builder: (_) => DeepAppStudioGuideDialog(rule: rule, onOpenShareSheet: onOpenShareSheet),
     );
   }
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    return AlertDialog(
-      icon: Icon(Icons.auto_awesome_mosaic_outlined, color: theme.colorScheme.primary, size: 32),
-      title: Text('墨海原生规则：${rule.title}'),
-      content: SingleChildScrollView(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Text(
-              '该规则基于 DeepPage DSL v1（声明式管道 + 跨端原子/复合组件），请在桌面端 DeepCloud（/dsl-studio 可视化工作台）中编排修改，再通过局域网热推送或 dcapp1: / dccloud:// 导入客户端。',
-              style: TextStyle(fontSize: 13.5, height: 1.45),
+    final scheme = theme.colorScheme;
+    final meta = _DeepAppMeta.parse(rule.sourceJson);
+
+    return Dialog(
+      insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 520),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 18, 20, 16),
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                _buildHeader(theme, scheme, meta),
+                const SizedBox(height: 14),
+                Text(
+                  '墨海原生规则采用声明式组件与数据管道构建，客户端暂未内置可视化画布（避免旧版海阔表单破坏结构）。您可通过桌面端 DeepCloud 工作台（/dsl-studio）或下方端侧 MCP 让 AI 直接修改并热预览：',
+                  style: TextStyle(fontSize: 13, height: 1.5, color: scheme.onSurfaceVariant),
+                ),
+                const SizedBox(height: 12),
+                _buildMcpCard(context, theme, scheme),
+                const SizedBox(height: 16),
+                _buildActions(context, scheme),
+              ],
             ),
-            const SizedBox(height: 12),
-            Container(
-              width: double.infinity,
-              padding: const EdgeInsets.all(10),
-              decoration: BoxDecoration(
-                color: theme.colorScheme.primaryContainer.withAlpha(70),
-                borderRadius: BorderRadius.circular(10),
-              ),
-              child: const Text(
-                'AI 与 MCP 能力提示：端侧 MCP 已开放全量规则与能力字典工具（list_host_capabilities / get_rule_dev_guide(topic="host_capabilities"|"ui_kit") / get_rule / validate_rule / test_rule_draft / save_rule / preview_deep_app）及文档资源 deepcloud://docs/ui-components-kit、deepcloud://docs/host-capabilities，可直接辅助生成与热预览。',
-                style: TextStyle(fontSize: 12, height: 1.4),
-              ),
-            ),
-          ],
+          ),
         ),
       ),
-      actions: [
-        TextButton(
-          onPressed: () {
-            final pretty = _formatSourceJson(rule.sourceJson);
-            Clipboard.setData(ClipboardData(text: pretty));
-            Navigator.of(context).pop();
-            ScaffoldMessenger.of(context).showSnackBar(
-              const SnackBar(content: Text('已复制 DeepApp 完整 JSON')),
-            );
-          },
-          child: const Text('复制 JSON'),
-        ),
-        if (onOpenShareSheet != null)
-          TextButton(
-            onPressed: () {
-              Navigator.of(context).pop();
-              onOpenShareSheet!();
-            },
-            child: const Text('分享 / 导出'),
+    );
+  }
+
+  Widget _buildHeader(ThemeData theme, ColorScheme scheme, _DeepAppMeta meta) {
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Container(
+          width: 42,
+          height: 42,
+          decoration: BoxDecoration(
+            color: scheme.primaryContainer.withAlpha(150),
+            borderRadius: BorderRadius.circular(12),
           ),
-        FilledButton.tonal(
-          onPressed: () {
-            final nav = Navigator.of(context);
-            final messenger = ScaffoldMessenger.maybeOf(context);
-            nav.pop();
-            if (onOpenPreviewPage != null) {
-              onOpenPreviewPage!();
-            } else {
-              _openSandboxPreviewWith(nav, messenger, rule);
-            }
-          },
-          child: const Text('真机预览'),
+          child: Icon(Icons.auto_awesome_mosaic_outlined, color: scheme.primary, size: 22),
         ),
-        FilledButton(
-          onPressed: () => Navigator.of(context).pop(),
-          child: const Text('知道了'),
+        const SizedBox(width: 12),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                '墨海原生规则：${rule.title}',
+                style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700),
+              ),
+              const SizedBox(height: 6),
+              Wrap(
+                spacing: 6,
+                runSpacing: 4,
+                children: [
+                  _MetaChip(label: meta.versionLabel, color: scheme.primary),
+                  if (meta.pageCount > 0) _MetaChip(label: '${meta.pageCount} 个页面', color: scheme.secondary),
+                  if (meta.pipelineCount > 0) _MetaChip(label: '${meta.pipelineCount} 条管道', color: scheme.tertiary),
+                ],
+              ),
+            ],
+          ),
         ),
       ],
     );
+  }
+
+  Widget _buildMcpCard(BuildContext context, ThemeData theme, ColorScheme scheme) {
+    final server = LocalAgentMcpServer.instance;
+    return ListenableBuilder(
+      listenable: server,
+      builder: (context, _) {
+        final running = server.isRunning;
+        final endpoint = server.mcpEndpoint;
+        final statusColor = running ? Colors.green.shade600 : scheme.outline;
+        return Container(
+          width: double.infinity,
+          padding: const EdgeInsets.all(12),
+          decoration: BoxDecoration(
+            color: scheme.surfaceContainerHighest.withAlpha(110),
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: scheme.outlineVariant.withAlpha(110)),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Icon(Icons.circle, size: 9, color: statusColor),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      running ? '端侧 MCP 已就绪 · 支持 AI 直接改稿' : '端侧 MCP 未启动 · 开启后可用 AI 改稿',
+                      style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: scheme.onSurface),
+                    ),
+                  ),
+                  TextButton(
+                    onPressed: () {
+                      final nav = Navigator.of(context);
+                      nav.pop();
+                      nav.push(MaterialPageRoute(builder: (_) => const AgentBridgeSubpage()));
+                    },
+                    style: TextButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                      minimumSize: Size.zero,
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    ),
+                    child: Text(running ? 'MCP 设置' : '去开启', style: const TextStyle(fontSize: 12)),
+                  ),
+                ],
+              ),
+              if (running) ...[
+                const SizedBox(height: 4),
+                Text(
+                  '端点：$endpoint',
+                  style: TextStyle(fontSize: 11.5, fontFamily: 'monospace', color: scheme.onSurfaceVariant),
+                ),
+              ],
+              const SizedBox(height: 8),
+              const Text(
+                '支持工具：get_rule · patch_rule_draft · validate_rule · test_rule_draft · save_rule · preview_deep_app · list_host_capabilities',
+                style: TextStyle(fontSize: 11, height: 1.4),
+              ),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                children: [
+                  OutlinedButton.icon(
+                    onPressed: () => _copyAiPrompt(context, endpoint, running),
+                    icon: const Icon(Icons.auto_fix_high_outlined, size: 15),
+                    label: const Text('复制 AI 修改指令', style: TextStyle(fontSize: 12)),
+                    style: OutlinedButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                      minimumSize: Size.zero,
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    ),
+                  ),
+                  if (running)
+                    OutlinedButton.icon(
+                      onPressed: () => _copyText(context, endpoint, '已复制 MCP 地址'),
+                      icon: const Icon(Icons.link_rounded, size: 15),
+                      label: const Text('复制 MCP 地址', style: TextStyle(fontSize: 12)),
+                      style: OutlinedButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                        minimumSize: Size.zero,
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      ),
+                    ),
+                ],
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _buildActions(BuildContext context, ColorScheme scheme) {
+    return Row(
+      children: [
+        Expanded(
+          child: Wrap(
+            spacing: 4,
+            runSpacing: 4,
+            children: [
+              TextButton(
+                onPressed: () {
+                  final messenger = ScaffoldMessenger.maybeOf(context);
+                  Navigator.of(context).pop();
+                  Clipboard.setData(ClipboardData(text: _formatSourceJson(rule.sourceJson)));
+                  messenger?.showSnackBar(const SnackBar(content: Text('已复制 DeepApp 完整 JSON')));
+                },
+                child: const Text('复制 JSON'),
+              ),
+              if (onOpenShareSheet != null)
+                TextButton(
+                  onPressed: () {
+                    Navigator.of(context).pop();
+                    onOpenShareSheet!();
+                  },
+                  child: const Text('分享 / 导出'),
+                ),
+            ],
+          ),
+        ),
+        const SizedBox(width: 8),
+        Wrap(
+          spacing: 8,
+          children: [
+            FilledButton.tonal(
+              onPressed: () {
+                final nav = Navigator.of(context);
+                final messenger = ScaffoldMessenger.maybeOf(context);
+                nav.pop();
+                if (onOpenPreviewPage != null) {
+                  onOpenPreviewPage!();
+                } else {
+                  _openSandboxPreviewWith(nav, messenger, rule);
+                }
+              },
+              child: const Text('真机预览'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(context).pop(),
+              style: FilledButton.styleFrom(backgroundColor: scheme.primary),
+              child: const Text('知道了'),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  void _copyAiPrompt(BuildContext context, String endpoint, bool running) {
+    final statusNote = running ? '已启动（MCP 端点：$endpoint）' : '请先在客户端开启 18100 端侧 MCP 服务';
+    final prompt = [
+      '请通过 DeepCloud 端侧 MCP 工具修改墨海原生规则「${rule.title}」（id: ${rule.id}）。',
+      '连接状态：$statusNote',
+      '推荐步骤：1) get_rule(id="${rule.id}") 读取当前 JSON；2) patch_rule_draft 原子修订；3) validate_rule + test_rule_draft 校验试跑；4) preview_deep_app 热预览确认后 save_rule 保存。',
+    ].join('\n');
+    _copyText(context, prompt, '已复制 AI 修改指令（含规则 ID 与 MCP 步骤）');
+  }
+
+  static void _copyText(BuildContext context, String text, String toast) {
+    Clipboard.setData(ClipboardData(text: text));
+    ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text(toast)));
   }
 
   static void _openSandboxPreview(BuildContext context, HikerRule rule) {
     _openSandboxPreviewWith(Navigator.of(context), ScaffoldMessenger.maybeOf(context), rule);
   }
 
-  static void _openSandboxPreviewWith(
-    NavigatorState nav,
-    ScaffoldMessengerState? messenger,
-    HikerRule rule,
-  ) {
+  static void _openSandboxPreviewWith(NavigatorState nav, ScaffoldMessengerState? messenger, HikerRule rule) {
     final raw = rule.sourceJson?.trim() ?? '';
     if (raw.isEmpty) return;
     try {
@@ -131,15 +317,11 @@ class DeepAppStudioGuideDialog extends StatelessWidget {
           senderName: '本地沙箱预览',
           receivedAtMs: DateTime.now().millisecondsSinceEpoch,
         );
-        nav.push(
-          MaterialPageRoute(builder: (_) => const DslSandboxPreviewPage()),
-        );
+        nav.push(MaterialPageRoute(builder: (_) => const DslSandboxPreviewPage()));
         return;
       }
     } catch (_) {}
-    messenger?.showSnackBar(
-      const SnackBar(content: Text('未能解析有效的 DeepApp JSON 载荷')),
-    );
+    messenger?.showSnackBar(const SnackBar(content: Text('未能解析有效的 DeepApp JSON 载荷')));
   }
 
   static String _formatSourceJson(String? raw) {
@@ -149,6 +331,25 @@ class DeepAppStudioGuideDialog extends StatelessWidget {
     } catch (_) {
       return raw;
     }
+  }
+}
+
+class _MetaChip extends StatelessWidget {
+  final String label;
+  final Color color;
+
+  const _MetaChip({required this.label, required this.color});
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+      decoration: BoxDecoration(
+        color: color.withAlpha(24),
+        borderRadius: BorderRadius.circular(6),
+      ),
+      child: Text(label, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: color)),
+    );
   }
 }
 
@@ -175,12 +376,12 @@ class DeepAppStudioRedirectPage extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     const Text(
-                      '请在 DeepCloud 桌面端工作台 (/dsl-studio) 编辑墨海原生规则',
+                      '请在 DeepCloud 工作台 (/dsl-studio) 或端侧 MCP 编辑墨海原生规则',
                       style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
                     ),
                     const SizedBox(height: 10),
                     const Text(
-                      '客户端不对 DeepPage DSL v1 结构使用旧版海阔 JS 表单，避免破坏声明式组件与数据管道。外部 AI Agent 可继续通过 MCP 直接校验、试跑和热预览本规则。',
+                      '客户端不对 DeepPage DSL 结构使用旧版海阔 JS 表单，避免破坏声明式组件与数据管道。外部 AI Agent 可通过 MCP 直接改稿、校验与热预览。',
                       style: TextStyle(fontSize: 13.5, height: 1.45),
                     ),
                     const SizedBox(height: 16),
@@ -188,15 +389,18 @@ class DeepAppStudioRedirectPage extends StatelessWidget {
                       spacing: 10,
                       runSpacing: 8,
                       children: [
+                        OutlinedButton(
+                          onPressed: () => Navigator.of(context).push(
+                            MaterialPageRoute(builder: (_) => const AgentBridgeSubpage()),
+                          ),
+                          child: const Text('MCP 与局域网设置'),
+                        ),
                         FilledButton.tonal(
-                          onPressed: () {
-                            Clipboard.setData(
-                              ClipboardData(text: DeepAppStudioGuideDialog._formatSourceJson(rule.sourceJson)),
-                            );
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              const SnackBar(content: Text('已复制 DeepApp JSON')),
-                            );
-                          },
+                          onPressed: () => DeepAppStudioGuideDialog._copyText(
+                            context,
+                            DeepAppStudioGuideDialog._formatSourceJson(rule.sourceJson),
+                            '已复制 DeepApp JSON',
+                          ),
                           child: const Text('复制原生 JSON'),
                         ),
                         FilledButton(

@@ -79,13 +79,14 @@ void main() {
       final (c1, html1, mime1) = await sendReq('GET', '/ruleEdit');
       expect(c1, HttpStatus.ok);
       expect(mime1, 'text/html');
-      expect(html1, contains('海阔规则 Web IDE'));
+      expect(html1, contains('双轨规则 Web IDE'));
+      expect(html1, contains('generate_deep_app'));
       expect(html1, isNot(contains('Web测试规则')));
 
       final (c2, html2, mime2) = await sendReq('GET', '/rule-editor');
       expect(c2, HttpStatus.ok);
       expect(mime2, 'text/html');
-      expect(html2, contains('DeepPage DSL v1'));
+      expect(html2, contains('DeepPage DSL'));
 
       // 局域网模式下所有数据读写与保存接口严格受 Bearer Token 保护
       final unauthTitles = await sendReq('GET', '/getAllRuleTitles');

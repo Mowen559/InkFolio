@@ -51,5 +51,19 @@ void main() {
       // 带 offset 测试: 0.8s + 300ms 偏移 = 1.1s -> 命中第一句
       expect(LrcParser.findIndexAt(list, const Duration(milliseconds: 800), offsetMs: 300), equals(0));
     });
+
+    test('Parse word-by-word tokens, [offset:] and extended translation lines', () {
+      const lrc = '[offset:200]\n[00:01.00]<0,300>你<300,400>好';
+      const tlrc = '[00:01.00]Hello';
+      final list = LrcParser.parse(lrc, extendedLyrics: const [tlrc]);
+
+      expect(list.length, equals(1));
+      expect(list.first.timeMs, equals(1200));
+      expect(list.first.text, equals('你好'));
+      expect(list.first.words.length, equals(2));
+      expect(list.first.words[0].text, equals('你'));
+      expect(list.first.words[1].durationMs, equals(400));
+      expect(list.first.extendedLyrics, equals(['Hello']));
+    });
   });
 }

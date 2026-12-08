@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 import 'package:media_kit/media_kit.dart';
 import '../network/http_client.dart';
 import 'local_media_proxy_router.dart';
+import 'player_lifecycle_guard.dart';
 import 'player_picture_config_service.dart';
 import 'player_tv_sync_helper.dart';
 
@@ -87,13 +88,18 @@ void applyNativeDirectConnectionEnvironment() {
   setEnvVar('HTTPS_PROXY', null);
 }
 
+bool _isAborted(Player player, bool Function()? isCancelled) =>
+    isPlayerDisposed(player) || (isCancelled?.call() ?? false);
+
 /// 针对 [Player] 实例注入倍速音画同步与抗时钟漂移属性 (规范: Variable Playback Speed A/V Sync)
 Future<void> configurePlayerAvSync(
   Player player, {
   double rate = 1.0,
   bool? isTv,
   double? audioDelaySeconds,
+  bool Function()? isCancelled,
 }) async {
+  if (_isAborted(player, isCancelled)) return;
   final tv = isTv ?? PlayerTvSyncHelper.isCurrentDeviceTv();
   final props = PlayerTvSyncHelper.buildAvSyncProperties(
     isTv: tv,
@@ -102,11 +108,14 @@ Future<void> configurePlayerAvSync(
   );
   try {
     final platform = player.platform as dynamic;
-    await Future.wait(
-      props.entries.map((e) => platform.setProperty(e.key, e.value)).cast<Future<dynamic>>(),
-    );
+    for (final e in props.entries) {
+      if (_isAborted(player, isCancelled)) return;
+      await platform.setProperty(e.key, e.value);
+    }
   } catch (e) {
-    debugPrint('[PlayerConfig] 设置 mpv 音画同步属性失败: $e');
+    if (!_isAborted(player, isCancelled)) {
+      debugPrint('[PlayerConfig] 设置 mpv 音画同步属性失败: $e');
+    }
   }
 }
 
@@ -164,15 +173,18 @@ Map<String, String> buildDeepCloudStreamingProperties({
 Future<void> configurePlayerStreamingPerformance(
   Player player, {
   bool? isMobile,
+  bool Function()? isCancelled,
 }) async {
+  if (_isAborted(player, isCancelled)) return;
   final mobile = isMobile ?? (!kIsWeb && (Platform.isAndroid || Platform.isIOS));
   final props = buildDeepCloudStreamingProperties(isMobile: mobile);
   final platform = player.platform as dynamic;
-  await Future.wait(props.entries.map((entry) async {
+  for (final entry in props.entries) {
+    if (_isAborted(player, isCancelled)) return;
     try {
       await platform.setProperty(entry.key, entry.value);
     } catch (_) {}
-  }));
+  }
 }
 
 /// 生成 libmpv 外挂音轨命令序列：先 `clr` 再单条 `append`，避免 Unix `:` / Windows `;` 分隔符切割 URL
@@ -188,18 +200,23 @@ List<List<String>> buildExternalAudioMpvCommands(String? audioUrl) {
 Future<void> configurePlayerExternalAudio(
   Player player, {
   String? audioUrl,
+  bool Function()? isCancelled,
 }) async {
+  if (_isAborted(player, isCancelled)) return;
   try {
     final platform = player.platform as dynamic;
     final cmds = buildExternalAudioMpvCommands(audioUrl);
     for (final cmd in cmds) {
+      if (_isAborted(player, isCancelled)) return;
       await platform.command(cmd);
     }
-    if ((audioUrl?.trim() ?? '').isNotEmpty) {
+    if ((audioUrl?.trim() ?? '').isNotEmpty && !_isAborted(player, isCancelled)) {
       await platform.setProperty('aid', 'auto');
     }
   } catch (e) {
-    debugPrint('[PlayerConfig] 配置 mpv 外挂音轨失败: $e');
+    if (!_isAborted(player, isCancelled)) {
+      debugPrint('[PlayerConfig] 配置 mpv 外挂音轨失败: $e');
+    }
   }
 }
 
@@ -208,7 +225,9 @@ Future<void> configurePlayerDirectAndUa(
   Player player, {
   String? userAgent,
   double playbackRate = 1.0,
+  bool Function()? isCancelled,
 }) async {
+  if (_isAborted(player, isCancelled)) return;
   applyNativeDirectConnectionEnvironment();
 
   final effectiveUa = (userAgent != null && userAgent.isNotEmpty)
@@ -218,24 +237,31 @@ Future<void> configurePlayerDirectAndUa(
   if (_lastAppliedPlayerUa[player] != effectiveUa) {
     try {
       final platform = player.platform as dynamic;
-      await Future.wait([
-        platform.setProperty('user-agent', effectiveUa),
-        if (_configuredStaticPlayers[player] != true)
-          platform.setProperty('http-proxy', ''),
-      ].cast<Future<dynamic>>());
+      if (_isAborted(player, isCancelled)) return;
+      await platform.setProperty('user-agent', effectiveUa);
+      if (_configuredStaticPlayers[player] != true && !_isAborted(player, isCancelled)) {
+        await platform.setProperty('http-proxy', '');
+      }
       _lastAppliedPlayerUa[player] = effectiveUa;
     } catch (e) {
-      debugPrint('[PlayerConfig] 设置 mpv user-agent / http-proxy 失败: $e');
+      if (!_isAborted(player, isCancelled)) {
+        debugPrint('[PlayerConfig] 设置 mpv user-agent / http-proxy 失败: $e');
+      }
     }
   }
 
+  if (_isAborted(player, isCancelled)) return;
   if (_configuredStaticPlayers[player] != true) {
     final inFlight = _configuringStaticPlayers[player] ??= Future.wait([
-      configurePlayerStreamingPerformance(player),
-      configurePlayerAvSync(player, rate: playbackRate),
-      PlayerPictureConfigService.applyStoredToPlayer(player),
+      configurePlayerStreamingPerformance(player, isCancelled: isCancelled),
+      configurePlayerAvSync(player, rate: playbackRate, isCancelled: isCancelled),
+      if (!_isAborted(player, isCancelled))
+        PlayerPictureConfigService.applyStoredToPlayer(player),
     ]).whenComplete(() {
-      _configuredStaticPlayers[player] = true;
+      _configuringStaticPlayers[player] = null;
+      if (!_isAborted(player, isCancelled)) {
+        _configuredStaticPlayers[player] = true;
+      }
     });
     await inFlight;
   }

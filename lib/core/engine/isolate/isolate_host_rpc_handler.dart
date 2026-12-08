@@ -88,6 +88,7 @@ class IsolateHostRpcHandler {
     required void Function() onWebViewFailure,
     required void Function(Future<void> write) trackWrite,
     String? filesDirectory,
+    bool ephemeralStorage = false,
   }) =>
       IsolateSyncRpcBridge.registerSession(token, (op, payload) async {
         try {
@@ -102,6 +103,7 @@ class IsolateHostRpcHandler {
             trackWrite: trackWrite,
             filesDirectory: filesDirectory,
             javaSession: token,
+            ephemeralStorage: ephemeralStorage,
           );
         } catch (error) {
           if (op == 'webview') onWebViewFailure();
@@ -126,6 +128,7 @@ class IsolateHostRpcHandler {
     required void Function() onWebViewFailure,
     required void Function(Future<void> write) trackWrite,
     String? filesDirectory,
+    bool ephemeralStorage = false,
   }) async {
     final (id, kind, payload) = request;
     Object? response;
@@ -141,6 +144,7 @@ class IsolateHostRpcHandler {
         trackWrite: trackWrite,
         filesDirectory: filesDirectory,
         javaSession: getRepliesDir()?.path,
+        ephemeralStorage: ephemeralStorage,
       );
     } catch (error) {
       if (kind == 'webview') onWebViewFailure();
@@ -163,6 +167,7 @@ class IsolateHostRpcHandler {
     required void Function() onWebViewFailure,
     required void Function(Future<void> write) trackWrite,
     String? filesDirectory,
+    bool ephemeralStorage = false,
   }) async {
     switch (kind) {
       case 'native_java':
@@ -247,6 +252,10 @@ class IsolateHostRpcHandler {
           redirect:
               spec['redirect'] != false && spec['followRedirects'] != false,
           toHex: spec['toHex'] == true,
+          http2: spec['http2'] == true,
+          protocols: spec['protocols'] is List
+              ? (spec['protocols'] as List).map((e) => e.toString()).toList()
+              : null,
           fallbackUa: spec['fallbackUa']?.toString(),
           ruleTitle: spec['ruleTitle']?.toString(),
           preloadedCookie: spec['preloadedCookie']?.toString(),
@@ -298,6 +307,7 @@ class IsolateHostRpcHandler {
             : '';
 
       case 'set_cookie':
+        if (ephemeralStorage) return true;
         final (targetUrl, cookie) = _extractCookiePair(payload);
         final host = Uri.tryParse(targetUrl)?.host.toLowerCase() ?? '';
         if (host.isNotEmpty && cookie.isNotEmpty) {
@@ -307,6 +317,7 @@ class IsolateHostRpcHandler {
         return true;
 
       case 'public_item':
+        if (ephemeralStorage) return '';
         final (op, key, value) = _asStringTriple(payload);
         return IsolateAssetsAndStorage.handlePublicItem(
           op: op,

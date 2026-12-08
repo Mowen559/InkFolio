@@ -236,7 +236,12 @@ class HikerJsEngine {
       onPageTitleChanged: onPageTitleChanged,
       onPagePicUrlChanged: onPagePicUrlChanged,
       onVarChanged: onVarChanged,
-      onDiagnosticLog: onDiagnosticLog,
+      onDiagnosticLog: (onDiagnosticLog != null || onLog != null)
+          ? (msg, isError) {
+              onDiagnosticLog?.call(msg, isError);
+              onLog?.call(msg);
+            }
+          : null,
       onX5Action: onX5Action,
       onCaptchaDetected: (host, url) {
         _detectedCaptchaHost = host;

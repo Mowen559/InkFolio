@@ -1,5 +1,4 @@
 part of '../player_page.dart';
-
 /// 播放器加载遮罩、异常卡片与顶部渐变控制栏 UI 视图切片
 extension _PlayerOverlaysPart on _PlayerPageState {
   Widget _buildLoadingStage() {
@@ -59,7 +58,6 @@ extension _PlayerOverlaysPart on _PlayerPageState {
       ],
     );
   }
-
   Widget _buildPlaybackErrorCard(bool compact) {
     return PlayerStateViews.buildPlaybackErrorCard(
       context: context,
@@ -81,7 +79,6 @@ extension _PlayerOverlaysPart on _PlayerPageState {
       compact: compact,
     );
   }
-
   void _handleTopBackAction() {
     if (widget.embeddedMode) {
       widget.onEmbeddedBack?.call();
@@ -93,7 +90,6 @@ extension _PlayerOverlaysPart on _PlayerPageState {
       Navigator.of(context).pop();
     }
   }
-
   Widget _buildTopBar(bool isSmallScreen, double screenWidth, {bool compact = false}) {
     return Positioned(
       top: 0,
@@ -419,6 +415,7 @@ extension _PlayerOverlaysPart on _PlayerPageState {
       _startHideTimer();
       return;
     }
+    if (DeviceProfile.isTv(context)) { _showTvQualityPicker(); return; }
     _hideControlsTimer?.cancel();
     PlayerTrackPickerSheet.showAnchoredMenu(
       context: context,

@@ -8,6 +8,7 @@ import '../../../core/network/http_client.dart';
 import '../../../core/player/hiker_media_action.dart';
 import '../../../core/player/m3u8_quality_service.dart';
 import '../../../core/player/player_config.dart';
+import '../../../core/player/player_lifecycle_guard.dart';
 import '../../../core/player/player_recovery_coordinator.dart';
 import '../../../core/player/video_fast_loader_service.dart';
 import '../../../core/player/multi_line_racing_engine.dart';
@@ -133,8 +134,11 @@ class PlayerSourceResolver {
       bufferPos: Duration.zero,
     );
     onAttachListeners();
-    if (player.state.playlist.medias.isNotEmpty) await player.stop();
-    if (!isCurrentEpisode(request)) return;
+    if (!isCurrentEpisode(request) || isPlayerDisposed(player)) return;
+    if (player.state.playlist.medias.isNotEmpty) {
+      await player.stop().catchError((_) {});
+    }
+    if (!isCurrentEpisode(request) || isPlayerDisposed(player)) return;
 
     String openTarget;
     final offlineMatch = await DownloadService.instance.findMatchingTask(url: targetUrl);
@@ -169,7 +173,7 @@ class PlayerSourceResolver {
       openTarget = _normalizeLocalFilePath(current.url);
     }
     setResolvedPlayUrl(openTarget);
-    _prewarmM3u8IfNeeded(openTarget, currentHeadersProvider());
+    _prewarmM3u8IfNeeded(openTarget, currentHeadersProvider(), request);
 
     final savedProgress = await _querySavedProgress(targetUrl, inheritPosition);
     if (!isCurrentEpisode(request)) return;
@@ -190,12 +194,20 @@ class PlayerSourceResolver {
       headers: headers,
       ruleTitle: ruleTitle,
     );
+    if (!isCurrentEpisode(request) || isPlayerDisposed(player)) return;
+    bool aborted() => !isCurrentEpisode(request) || isPlayerDisposed(player);
     await configurePlayerDirectAndUa(
       player,
       userAgent: headers['User-Agent'] ?? headers['user-agent'],
+      isCancelled: aborted,
     );
-    await configurePlayerExternalAudio(player, audioUrl: preparedAudio);
-    if (!isCurrentEpisode(request)) return;
+    if (aborted()) return;
+    await configurePlayerExternalAudio(
+      player,
+      audioUrl: preparedAudio,
+      isCancelled: aborted,
+    );
+    if (aborted()) return;
     setResolvingSource(false);
 
     await player.open(
@@ -205,9 +217,9 @@ class PlayerSourceResolver {
         start: pendingResume,
       ),
     );
-    if (!isCurrentEpisode(request)) return;
+    if (aborted()) return;
     await player.setRate(playbackRateProvider());
-    if (!isCurrentEpisode(request)) return;
+    if (aborted()) return;
 
     if (durationProvider() > Duration.zero) {
       onCheckAndApplyResume();
@@ -247,21 +259,25 @@ class PlayerSourceResolver {
       }
     });
 
+    bool aborted() => !isCurrentEpisode(request) || isPlayerDisposed(player);
+    if (aborted()) return false;
     await player.stop().catchError((_) {});
-    await configurePlayerExternalAudio(player, audioUrl: null);
-    if (!isCurrentEpisode(request)) return false;
+    await configurePlayerExternalAudio(player, audioUrl: null, isCancelled: aborted);
+    if (aborted()) return false;
 
     final preparedAudio = await PlayerRecoveryCoordinator.prepareExternalAudioTarget(
       resolved.audioUrl,
       headers: resolved.headers,
       ruleTitle: ruleTitle,
     );
+    if (aborted()) return false;
     await configurePlayerDirectAndUa(
       player,
       userAgent: resolved.headers['User-Agent'] ?? resolved.headers['user-agent'],
+      isCancelled: aborted,
     );
-    await configurePlayerExternalAudio(player, audioUrl: preparedAudio);
-    if (!isCurrentEpisode(request)) return false;
+    await configurePlayerExternalAudio(player, audioUrl: preparedAudio, isCancelled: aborted);
+    if (aborted()) return false;
     setResolvingSource(false);
 
     await player.open(
@@ -271,7 +287,7 @@ class PlayerSourceResolver {
         start: curPos > Duration.zero ? curPos : null,
       ),
     );
-    if (!isCurrentEpisode(request)) return false;
+    if (aborted()) return false;
     if (durationProvider() > Duration.zero) onCheckAndApplyResume();
     return true;
   }
@@ -389,12 +405,17 @@ class PlayerSourceResolver {
     return openTarget;
   }
 
-  void _prewarmM3u8IfNeeded(String openTarget, Map<String, String> headers) {
+  void _prewarmM3u8IfNeeded(
+    String openTarget,
+    Map<String, String> headers,
+    Completer<void> request,
+  ) {
     if (openTarget.startsWith('http://') || openTarget.startsWith('https://')) {
       if (openTarget.contains('.m3u8') || openTarget.contains('/hls/')) {
         unawaited(VideoFastLoaderService.instance.prewarmM3u8Segments(
           openTarget,
           headers: headers.isNotEmpty ? headers : null,
+          cancelled: request.future,
         ));
       }
     }

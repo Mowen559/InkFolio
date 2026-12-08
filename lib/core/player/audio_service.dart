@@ -187,7 +187,7 @@ class AudioService extends ChangeNotifier {
         _playlist[_currentIndex] = _currentTrack!;
       }
       notifyListeners();
-      await _player!.open(Media(resolved.url, httpHeaders: resolved.headers.isNotEmpty ? resolved.headers : null));
+      await _player!.open(Media(resolved.url, httpHeaders: resolved.headers.isNotEmpty ? resolved.headers : null)).timeout(const Duration(seconds: 12));
       if (request != _playRequest) return;
       _openedRequest = request; if (AudioSoundEffectService.instance.config.hasAnyActive) unawaited(AudioSoundEffectService.instance.applyToPlayer(_player, force: true));
 
@@ -217,16 +217,17 @@ class AudioService extends ChangeNotifier {
     bool isStillActive() => request == _playRequest && _currentTrack?.id == trackId;
 
     if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
+      HttpClient? client;
       try {
-        final client = HttpClient()..connectionTimeout = const Duration(seconds: 4);
-        final req = await client.getUrl(Uri.parse(trimmed));
+        client = HttpClient()..connectionTimeout = const Duration(seconds: 4);
+        final req = await client.getUrl(Uri.parse(trimmed)).timeout(const Duration(seconds: 4));
         headers?.forEach((k, v) => req.headers.set(k, v));
-        final res = await req.close();
+        final res = await req.close().timeout(const Duration(seconds: 5));
         if (res.statusCode == 200) {
-          final lrcText = await res.transform(utf8.decoder).join();
+          final lrcText = await res.transform(utf8.decoder).join().timeout(const Duration(seconds: 6));
           if (isStillActive()) setLyric(lrcText, sourceLabel: '源站附带歌词');
         }
-      } catch (_) {}
+      } catch (_) {} finally { client?.close(force: true); }
       return;
     }
 
@@ -340,20 +341,15 @@ class AudioService extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> resume() async { ActiveMediaCoordinator.instance.claimAudioSlot(); await _player?.play(); }
-  Future<void> pause() async => await _player?.pause();
+  Future<void> resume() async { ActiveMediaCoordinator.instance.claimAudioSlot(); await _player?.play().timeout(const Duration(seconds: 3), onTimeout: () {}); }
+  Future<void> pause() async => await _player?.pause().timeout(const Duration(seconds: 3), onTimeout: () {});
 
   Future<void> stop() async {
-    ++_playRequest;
-    _cancelResolution?.complete();
-    _cancelResolution = null;
-    _currentTrack = null;
-    _currentIndex = -1;
-    _parsedLyrics = [];
-    _currentLyricLine = '';
-    _nextLyricLine = '';
+    ++_playRequest; _cancelResolution?.complete(); _cancelResolution = null;
+    _currentTrack = null; _currentIndex = -1;
+    _parsedLyrics = []; _currentLyricLine = ''; _nextLyricLine = '';
     notifyListeners();
-    await _player?.stop();
+    await _player?.stop().timeout(const Duration(seconds: 4), onTimeout: () {});
   }
 
   Future<void> togglePlayPause() async {
@@ -366,7 +362,7 @@ class AudioService extends ChangeNotifier {
 
   Future<void> seek(Duration target) async {
     if (_player != null) {
-      await _player!.seek(target);
+      await _player!.seek(target).timeout(const Duration(seconds: 5), onTimeout: () {});
     }
   }
 
@@ -426,8 +422,8 @@ class AudioService extends ChangeNotifier {
   }
 
   Future<void> setPlaybackRate(double rate) async {
-    _playbackRate = rate;
-    await _player?.setRate(rate);
+    _playbackRate = (rate.clamp(0.25, 3.0) * 100).round() / 100;
+    await _player?.setRate(_playbackRate);
     notifyListeners();
   }
 
@@ -469,8 +465,7 @@ class AudioService extends ChangeNotifier {
     final sleep = SleepTimerService.instance;
     sleep.registerAudioPauseHandler(() => unawaited(pause()));
     _sleepSyncListener ??= notifyListeners;
-    sleep.removeListener(_sleepSyncListener!);
-    sleep.addListener(_sleepSyncListener!);
+    sleep..removeListener(_sleepSyncListener!)..addListener(_sleepSyncListener!);
     sleep.startTimer(minutes);
   }
 

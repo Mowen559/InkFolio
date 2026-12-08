@@ -104,6 +104,8 @@ extension _HomeActionsPart on _HomePageState {
   }
 
   void _switchRule(HikerRule rule) {
+    final selectionEpoch = ++_ruleSelectionEpoch;
+    _focusMemory.capture();
     final prevRule = _currentRule;
     final isSameRule = prevRule?.id == rule.id;
     final hasValidContent = _pageStack.isNotEmpty && _pageStack.first.items.isNotEmpty;
@@ -112,7 +114,7 @@ extension _HomeActionsPart on _HomePageState {
     if (isSameRule && _isExecutingRule) return;
     if (rule.findRule == null && rule.pages == null && rule.sourceJson == null) {
       unawaited(_hydrateRuleIfNeeded(rule).then((full) {
-        if (mounted) _switchRule(full);
+        if (mounted && selectionEpoch == _ruleSelectionEpoch) _switchRule(full);
       }));
       return;
     }

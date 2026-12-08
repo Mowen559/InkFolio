@@ -1,4 +1,5 @@
 import 'dart:collection';
+import '../rules/authoring/authoring_run_context.dart';
 import 'package:flutter/foundation.dart';
 
 /// 单条规则调试日志记录
@@ -7,12 +8,16 @@ class HikerDebugLogEntry {
   final String ruleTitle;
   final String level; // 'info' | 'warn' | 'error'
   final String message;
+  final String? runId;
+  final String? caseId;
 
   const HikerDebugLogEntry({
     required this.timestamp,
     required this.ruleTitle,
     required this.level,
     required this.message,
+    this.runId,
+    this.caseId,
   });
 
   String formatLine() {
@@ -38,13 +43,24 @@ class HikerDebugConsole extends ChangeNotifier {
     required String message,
     String level = 'info',
   }) {
+    final context = AuthoringRunContext.current;
+    if (context != null && !context.active) return;
     final trimmed = message.trim();
     if (trimmed.isEmpty) return;
+    context?.onLog({
+      'timestamp': DateTime.now().toIso8601String(),
+      'ruleTitle': ruleTitle,
+      'level': level,
+      'message': trimmed,
+      'caseId': context.caseId,
+    });
     _entries.addLast(HikerDebugLogEntry(
       timestamp: DateTime.now(),
       ruleTitle: ruleTitle,
       level: level,
       message: trimmed,
+      runId: context?.runId,
+      caseId: context?.caseId,
     ));
     while (_entries.length > maxEntries) {
       _entries.removeFirst();
@@ -58,9 +74,7 @@ class HikerDebugConsole extends ChangeNotifier {
   }
 
   String exportText({String? ruleTitle}) {
-    final list = ruleTitle == null
-        ? _entries
-        : _entries.where((e) => e.ruleTitle == ruleTitle);
+    final list = ruleTitle == null ? _entries : _entries.where((e) => e.ruleTitle == ruleTitle);
     return list.map((e) => e.formatLine()).join('\n');
   }
 }

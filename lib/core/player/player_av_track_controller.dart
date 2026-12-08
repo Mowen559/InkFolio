@@ -151,7 +151,7 @@ class PlayerAvTrackController {
     }
   }
 
-  Future<String?> pickAndLoadLocalSubtitle() async {
+  Future<String?> pickAndLoadLocalSubtitle({bool Function()? canApply}) async {
     final player = _player;
     if (player == null) return null;
 
@@ -166,15 +166,17 @@ class PlayerAvTrackController {
 
     final file = File(pickedPath);
     if (!await file.exists()) return null;
+    if (!identical(player, _player) || canApply?.call() == false) return null;
 
     final label = p.basename(pickedPath);
     final uriStr = Uri.file(pickedPath, windows: Platform.isWindows).toString();
     final track = SubtitleTrack.uri(uriStr, title: label);
+    await player.setSubtitleTrack(track);
+    if (!identical(player, _player) || canApply?.call() == false) return null;
     if (_mountedExternalUrls.add(uriStr)) {
       _externalSubtitleTracks.add(track);
     }
     _subtitlesEnabled = true;
-    await player.setSubtitleTrack(track);
     _onChanged?.call();
     return label;
   }
@@ -190,8 +192,8 @@ class PlayerAvTrackController {
   Future<void> selectSubtitleTrack(SubtitleTrack track) async {
     final player = _player;
     if (player == null) return;
-    _subtitlesEnabled = track.id != 'no';
     await player.setSubtitleTrack(track);
+    _subtitlesEnabled = track.id != 'no';
     _activeSubtitleTrack = track;
     _onChanged?.call();
   }

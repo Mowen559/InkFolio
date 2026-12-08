@@ -1,3 +1,4 @@
+import 'package:deepcloud_mobile/core/agent/agent_models.dart';
 import 'dart:convert';
 import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
@@ -72,7 +73,8 @@ void main() {
       expect(listResp.statusCode, 200);
       final listBody = jsonDecode(listResp.body) as Map<String, dynamic>;
       final tools = listBody['result']['tools'] as List;
-      expect(tools.length, 23);
+      expect(tools.length, AgentToolCatalog.tools.length);
+      expect(tools.map((t) => t['name']), contains('patch_rule_draft'));
       final toolNames = tools.map((e) => (e as Map)['name']).toList();
       expect(
         toolNames,
@@ -82,6 +84,7 @@ void main() {
           'test_rule_draft',
           'get_rule_debug_logs',
           'get_rule_dev_guide',
+          'generate_deep_app',
           'list_host_capabilities',
           'save_rule',
           'inspect_target_page',

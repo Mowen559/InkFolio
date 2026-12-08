@@ -38,13 +38,16 @@ class ContributionRegistry extends ChangeNotifier {
       final decoded = jsonDecode(raw);
       if (decoded is! Map) return;
       if (decoded['viewerOverrides'] is Map) {
-        viewers.importOverrides(Map<String, dynamic>.from(decoded['viewerOverrides'] as Map));
+        viewers.importOverrides(
+            Map<String, dynamic>.from(decoded['viewerOverrides'] as Map));
       }
       if (decoded['providerAssembly'] is Map) {
-        providers.importAssembly(Map<String, dynamic>.from(decoded['providerAssembly'] as Map));
+        providers.importAssembly(
+            Map<String, dynamic>.from(decoded['providerAssembly'] as Map));
       }
       if (decoded['extensionAssembly'] is Map) {
-        extensions.importAssembly(Map<String, dynamic>.from(decoded['extensionAssembly'] as Map));
+        extensions.importAssembly(
+            Map<String, dynamic>.from(decoded['extensionAssembly'] as Map));
       }
       if (decoded['disabledPackages'] is List) {
         _disabledPackages
@@ -73,11 +76,25 @@ class ContributionRegistry extends ChangeNotifier {
     notifyListeners();
   }
 
-  void registerDeepApp(DeepAppPackage pkg) => registerBundle(ContributionBundle.fromDeepApp(pkg));
+  List<Map<String, dynamic>> get uiAssetPackages => _bundles.values
+      .where((b) => !_disabledPackages.contains(b.providerId))
+      .map((b) => <String, dynamic>{
+            'app': {'id': b.providerId, 'version': b.packageVersion},
+            'contributes': {'uiAssets': b.uiAssets}
+          })
+      .toList();
+
+  void registerDeepApp(DeepAppPackage pkg) =>
+      registerBundle(ContributionBundle.fromDeepApp(pkg));
 
   void syncDeepApps(List<DeepAppPackage> apps) {
     final incomingIds = apps.map((a) => a.id).toSet();
-    final staleIds = _bundles.keys.where((id) => id != 'builtin' && !id.startsWith('hiker:') && !incomingIds.contains(id)).toList();
+    final staleIds = _bundles.keys
+        .where((id) =>
+            id != 'builtin' &&
+            !id.startsWith('hiker:') &&
+            !incomingIds.contains(id))
+        .toList();
     for (final id in staleIds) {
       unregisterPackage(id);
     }
@@ -109,7 +126,8 @@ class ContributionRegistry extends ChangeNotifier {
     notifyListeners();
   }
 
-  bool isPackageEnabled(String providerId) => !_disabledPackages.contains(providerId);
+  bool isPackageEnabled(String providerId) =>
+      !_disabledPackages.contains(providerId);
 
   List<String> get registeredPackageIds => List.unmodifiable(_bundles.keys);
 

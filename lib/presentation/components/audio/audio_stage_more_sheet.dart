@@ -176,7 +176,7 @@ class AudioStageMoreSheet extends StatelessWidget {
                       title: '声音调节器（音效 / 均衡器）',
                       subtitle: AudioSoundEffectService.instance.config.hasAnyActive
                           ? '已开启音效调节'
-                          : '10 段均衡器 · 环境混响 · 音调 · 3D 环绕',
+                          : '10 段均衡器 · 音调升降',
                       onTap: () {
                         Navigator.of(context).pop();
                         if (hostContext.mounted) {
@@ -205,47 +205,44 @@ class AudioStageMoreSheet extends StatelessWidget {
                         const Text('播放倍速', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
                         const SizedBox(width: 8),
                         Text(
-                          '${audio.playbackRate}x',
+                          '${audio.playbackRate.toStringAsFixed(2)}x',
                           style: TextStyle(
                             fontSize: 13,
                             fontWeight: FontWeight.bold,
                             color: theme.colorScheme.primary,
                           ),
                         ),
+                        const Spacer(),
+                        if ((audio.playbackRate - 1.0).abs() >= 0.01)
+                          TextButton(
+                            onPressed: () => audio.setPlaybackRate(1.0),
+                            style: TextButton.styleFrom(
+                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                              minimumSize: Size.zero,
+                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                            ),
+                            child: const Text('重置 1.0x', style: TextStyle(fontSize: 12)),
+                          ),
                       ],
                     ),
-                    const SizedBox(height: 10),
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 8,
-                      children: AudioService.supportedPlaybackRates.map((rate) {
-                        final isSelected = (audio.playbackRate - rate).abs() < 0.01;
-                        return TvFocusable(
-                          key: Key('audio_speed_$rate'),
-                          borderRadius: BorderRadius.circular(12),
-                          scaleMultiplier: isTv ? 1.08 : 1.04,
-                          onTap: () => audio.setPlaybackRate(rate),
-                          builder: (_, isFocused) => Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
-                            decoration: BoxDecoration(
-                              color: isSelected
-                                  ? theme.colorScheme.primary
-                                  : (isFocused
-                                      ? theme.colorScheme.primary.withAlpha(32)
-                                      : theme.colorScheme.surfaceContainerHighest.withAlpha(130)),
-                              borderRadius: BorderRadius.circular(12),
-                            ),
-                            child: Text(
-                              '${rate}x',
-                              style: TextStyle(
-                                fontSize: 13,
-                                fontWeight: isSelected || isFocused ? FontWeight.bold : FontWeight.w500,
-                                color: isSelected ? theme.colorScheme.onPrimary : theme.colorScheme.onSurface,
-                              ),
-                            ),
-                          ),
-                        );
-                      }).toList(),
+                    Slider(
+                      key: const Key('audio_speed_slider'),
+                      min: 0.5,
+                      max: 3.0,
+                      divisions: 250,
+                      value: audio.playbackRate.clamp(0.5, 3.0),
+                      onChanged: (v) => audio.setPlaybackRate((v * 100).round() / 100),
+                    ),
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 12),
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          Text('0.5x', style: TextStyle(fontSize: 11, color: theme.hintColor)),
+                          Text('1.0x', style: TextStyle(fontSize: 11, color: theme.hintColor)),
+                          Text('3.0x', style: TextStyle(fontSize: 11, color: theme.hintColor)),
+                        ],
+                      ),
                     ),
                   ],
                 ),

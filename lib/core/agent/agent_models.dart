@@ -1,3 +1,5 @@
+part 'agent_rule_tool_catalog.dart';
+
 /// 外部调用通道交互模式
 enum AgentChannelMode {
   /// MCP / Android AppFunctions / iOS App Intents：遇歧义返回 candidates 供 AI 决策
@@ -137,14 +139,14 @@ class AgentResult {
 
 /// 内置标准工具 Schema 目录（5 个无头查询 + 7 个 UI 操控）
 class AgentToolCatalog {
-  static const List<AgentToolDescriptor> tools = [
-    AgentToolDescriptor(
+  static final List<AgentToolDescriptor> tools = [
+    const AgentToolDescriptor(
       name: 'get_app_context',
       description: '读取客户端当前页面路由、活跃小程序、当前剧集与播放状态（只读无头）',
       category: AgentToolCategory.query,
       inputSchema: {'type': 'object', 'properties': {}},
     ),
-    AgentToolDescriptor(
+    const AgentToolDescriptor(
       name: 'list_rules',
       description: '动态查询本地已导入的小程序规则列表（支持关键词与分组过滤）',
       category: AgentToolCategory.query,
@@ -157,7 +159,7 @@ class AgentToolCatalog {
         },
       },
     ),
-    AgentToolDescriptor(
+    const AgentToolDescriptor(
       name: 'search_media',
       description: '在后台无头执行多源聚合搜索并返回结构化结果列表',
       category: AgentToolCategory.query,
@@ -171,7 +173,7 @@ class AgentToolCatalog {
         },
       },
     ),
-    AgentToolDescriptor(
+    const AgentToolDescriptor(
       name: 'list_history',
       description: '查询本地播放足迹历史列表',
       category: AgentToolCategory.query,
@@ -183,7 +185,7 @@ class AgentToolCatalog {
         },
       },
     ),
-    AgentToolDescriptor(
+    const AgentToolDescriptor(
       name: 'list_favorites',
       description: '查询本地收藏夹列表',
       category: AgentToolCategory.query,
@@ -195,7 +197,7 @@ class AgentToolCatalog {
         },
       },
     ),
-    AgentToolDescriptor(
+    const AgentToolDescriptor(
       name: 'open_search',
       description: '打开搜索页并自动发起搜索',
       category: AgentToolCategory.action,
@@ -208,7 +210,7 @@ class AgentToolCatalog {
         },
       },
     ),
-    AgentToolDescriptor(
+    const AgentToolDescriptor(
       name: 'switch_rule',
       description: '切换到指定名称的小程序规则首页',
       category: AgentToolCategory.action,
@@ -220,7 +222,7 @@ class AgentToolCatalog {
         },
       },
     ),
-    AgentToolDescriptor(
+    const AgentToolDescriptor(
       name: 'scroll_view',
       description: '滚动当前活跃页面（上滑、下滑、置顶、置底或翻页）',
       category: AgentToolCategory.action,
@@ -228,12 +230,15 @@ class AgentToolCatalog {
         'type': 'object',
         'required': ['direction'],
         'properties': {
-          'direction': {'type': 'string', 'enum': ['up', 'down', 'top', 'bottom']},
+          'direction': {
+            'type': 'string',
+            'enum': ['up', 'down', 'top', 'bottom']
+          },
           'ratio': {'type': 'number', 'description': '相对视口滚动比例，默认 0.8'},
         },
       },
     ),
-    AgentToolDescriptor(
+    const AgentToolDescriptor(
       name: 'navigate',
       description: '执行页面返回上一级或回到首页',
       category: AgentToolCategory.action,
@@ -241,11 +246,14 @@ class AgentToolCatalog {
         'type': 'object',
         'required': ['action'],
         'properties': {
-          'action': {'type': 'string', 'enum': ['back', 'home']},
+          'action': {
+            'type': 'string',
+            'enum': ['back', 'home']
+          },
         },
       },
     ),
-    AgentToolDescriptor(
+    const AgentToolDescriptor(
       name: 'play_episode',
       description: '播放指定剧集（支持第N集、第五集、next、prev、latest、大结局）',
       category: AgentToolCategory.action,
@@ -259,18 +267,21 @@ class AgentToolCatalog {
         },
       },
     ),
-    AgentToolDescriptor(
+    const AgentToolDescriptor(
       name: 'toggle_favorite',
       description: '收藏或取消收藏当前正在浏览/播放的内容',
       category: AgentToolCategory.action,
       inputSchema: {
         'type': 'object',
         'properties': {
-          'mode': {'type': 'string', 'enum': ['add', 'remove', 'toggle']},
+          'mode': {
+            'type': 'string',
+            'enum': ['add', 'remove', 'toggle']
+          },
         },
       },
     ),
-    AgentToolDescriptor(
+    const AgentToolDescriptor(
       name: 'resume_history',
       description: '从播放足迹中恢复并断点续播最近或指定剧集',
       category: AgentToolCategory.action,
@@ -282,182 +293,7 @@ class AgentToolCatalog {
         },
       },
     ),
-    AgentToolDescriptor(
-      name: 'get_rule',
-      description: '读取指定小程序规则的完整 JSON 定义与 pages 子页面列表',
-      category: AgentToolCategory.query,
-      inputSchema: {
-        'type': 'object',
-        'properties': {
-          'id': {'type': 'string', 'description': '规则 ID（与 title 二选一）'},
-          'title': {'type': 'string', 'description': '规则标题（支持精确与模糊匹配）'},
-        },
-      },
-    ),
-    AgentToolDescriptor(
-      name: 'validate_rule',
-      description: '对规则 JSON 或已安装规则执行静态校验（自动兼容海阔 JS 与墨海原生 DeepPage DSL v1）',
-      category: AgentToolCategory.query,
-      inputSchema: {
-        'type': 'object',
-        'properties': {
-          'rule': {'type': 'object', 'description': '待校验的规则 JSON 对象（海阔或 kind="DeepApp"）'},
-          'title': {'type': 'string', 'description': '未传 rule 时可按标题读取库内规则校验'},
-          'id': {'type': 'string', 'description': '未传 rule 时可按 ID 读取库内规则校验'},
-        },
-      },
-    ),
-    AgentToolDescriptor(
-      name: 'test_rule_draft',
-      description: '在不修改数据库的前提下试跑草稿规则（支持海阔沙箱入口或 DeepApp 指定数据管道）',
-      category: AgentToolCategory.query,
-      inputSchema: {
-        'type': 'object',
-        'properties': {
-          'rule': {'type': 'object', 'description': '待试跑的规则草稿 JSON（可选，缺省时按 title/id 加载）'},
-          'title': {'type': 'string', 'description': '可选：要加载调试的已保存规则标题'},
-          'id': {'type': 'string', 'description': '可选：要加载调试的已保存规则 ID'},
-          'entry': {
-            'type': 'string',
-            'enum': ['home', 'search', 'detail', 'page'],
-            'description': '海阔规则试跑入口类型，默认 home',
-          },
-          'keyword': {'type': 'string', 'description': '海阔 entry=search 时的测试搜索关键词'},
-          'targetUrl': {'type': 'string', 'description': '海阔可选：覆盖默认 URL'},
-          'pagePath': {'type': 'string', 'description': '海阔 entry=page 时的子页面 path'},
-          'page': {'type': 'integer', 'description': '海阔分页页码（fypage），默认 1'},
-          'pipeline': {'type': 'string', 'description': '墨海原生 DeepApp 要试跑的管道名称（如 fetchHome / search）'},
-          'state': {'type': 'object', 'description': 'DeepApp 管道试跑 state 上下文参数'},
-          'env': {'type': 'object', 'description': 'DeepApp 管道试跑 env 环境变量'},
-          'params': {'type': 'object', 'description': 'DeepApp 管道试跑 params 参数'},
-        },
-      },
-    ),
-    AgentToolDescriptor(
-      name: 'get_rule_debug_logs',
-      description: '读取客户端 HikerDebugConsole 规则运行时调试控制台近期日志',
-      category: AgentToolCategory.query,
-      inputSchema: {
-        'type': 'object',
-        'properties': {
-          'ruleTitle': {'type': 'string', 'description': '可选：按规则名过滤日志'},
-          'limit': {'type': 'integer', 'description': '返回条数上限（默认 50，最大 200）'},
-        },
-      },
-    ),
-    AgentToolDescriptor(
-      name: 'get_rule_dev_guide',
-      description: '查询客户端支持的 col_type、Hiker API、DeepPage DSL v1 组件/算子及完整可运行中立示例手册',
-      category: AgentToolCategory.query,
-      inputSchema: {
-        'type': 'object',
-        'properties': {
-          'topic': {
-            'type': 'string',
-            'enum': ['all', 'fields', 'col_type', 'api', 'deep_app', 'examples', 'host_capabilities', 'ui_kit'],
-            'description': '开发指南主题过滤，默认 all；传 examples / host_capabilities / ui_kit 获取完整示例与能力字典',
-          },
-        },
-      },
-    ),
-    AgentToolDescriptor(
-      name: 'list_host_capabilities',
-      description: '查询墨海通用组件积木（海报/列表/详情/分类/表单）、宿主基本能力函数（海阔 JS API 与 DeepPage 原语）及本机已安装的生态角色服务提供方',
-      category: AgentToolCategory.query,
-      inputSchema: {
-        'type': 'object',
-        'properties': {
-          'category': {
-            'type': 'string',
-            'enum': ['all', 'ui', 'hiker_api', 'dsl_primitive', 'role_provider'],
-            'description': '按能力类别过滤，默认 all',
-          },
-          'query': {'type': 'string', 'description': '可选关键词过滤'},
-        },
-      },
-    ),
-    AgentToolDescriptor(
-      name: 'save_rule',
-      description: '校验并规范化海阔或墨海原生 DeepApp 规则后保存入库并通知客户端刷新',
-      category: AgentToolCategory.query,
-      inputSchema: {
-        'type': 'object',
-        'required': ['rule'],
-        'properties': {
-          'rule': {'type': 'object', 'description': '完整海阔规则或 DeepPage DSL v1 (kind="DeepApp") JSON'},
-          'group': {'type': 'string', 'description': '可选：归属规则分组名'},
-          'strictWarnings': {'type': 'boolean', 'description': '是否将软告警视为阻断（默认 false）'},
-        },
-      },
-    ),
-    AgentToolDescriptor(
-      name: 'open_rule_editor',
-      description: '打开客户端规则编辑器（海阔规则直接进入编辑；DeepApp 弹出 DeepCloud 引导面板）',
-      category: AgentToolCategory.action,
-      inputSchema: {
-        'type': 'object',
-        'properties': {
-          'title': {'type': 'string', 'description': '可选：要编辑的规则标题'},
-          'id': {'type': 'string', 'description': '可选：要编辑的规则 ID'},
-          'createNew': {'type': 'boolean', 'description': '是否强制打开空白新建编辑器'},
-        },
-      },
-    ),
-    AgentToolDescriptor(
-      name: 'preview_deep_app',
-      description: '将墨海原生 DeepApp 草稿或已安装规则推送至客户端真机沙箱热预览页（零写库污染）',
-      category: AgentToolCategory.action,
-      inputSchema: {
-        'type': 'object',
-        'properties': {
-          'rule': {'type': 'object', 'description': '待预览的 DeepPage DSL v1 JSON（可选，缺省按 title/id 加载）'},
-          'title': {'type': 'string', 'description': '可选：已安装的 DeepApp 标题'},
-          'id': {'type': 'string', 'description': '可选：已安装的 DeepApp ID'},
-        },
-      },
-    ),
-    AgentToolDescriptor(
-      name: 'inspect_target_page',
-      description: '抓取目标 URL 网页并返回清洗后的精简 DOM 结构、列表候选与人机验证介入提示（零内置站点）',
-      category: AgentToolCategory.query,
-      inputSchema: {
-        'type': 'object',
-        'required': ['url'],
-        'properties': {
-          'url': {'type': 'string', 'description': '目标 http 或 https 页面地址'},
-          'mode': {
-            'type': 'string',
-            'enum': ['http', 'webview'],
-            'description': '抓取模式，默认 http；动态页或过盾页可传 webview',
-          },
-          'selector': {'type': 'string', 'description': '可选：CSS 选择器，优先提取局部子树'},
-          'headers': {'type': 'object', 'description': '可选：附加 HTTP 请求头'},
-          'maxLength': {'type': 'integer', 'description': '可选：返回 DOM 文本最大字符数，默认 12000'},
-        },
-      },
-    ),
-    AgentToolDescriptor(
-      name: 'preview_rule_draft',
-      description: '校验海阔规则草稿并推送至客户端内存预览总线，触发小窗原地热更新（不写库）',
-      category: AgentToolCategory.action,
-      inputSchema: {
-        'type': 'object',
-        'properties': {
-          'rule': {'type': 'object', 'description': '待预览的海阔规则 JSON 草稿'},
-          'title': {'type': 'string', 'description': '未传 rule 时按规则标题加载'},
-          'id': {'type': 'string', 'description': '未传 rule 时按规则 ID 加载'},
-          'entry': {
-            'type': 'string',
-            'enum': ['home', 'search', 'detail', 'page'],
-            'description': '预览入口类型，默认 home',
-          },
-          'pagePath': {'type': 'string', 'description': 'entry=page 时的子页面 path'},
-          'targetUrl': {'type': 'string', 'description': '可选：覆盖测试 URL'},
-          'keyword': {'type': 'string', 'description': 'entry=search 时的测试关键词'},
-          'page': {'type': 'integer', 'description': '分页页码，默认 1'},
-        },
-      },
-    ),
+    ...AgentRuleToolCatalog.tools,
   ];
 
   static AgentToolDescriptor? findByName(String name) {

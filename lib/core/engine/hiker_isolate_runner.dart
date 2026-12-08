@@ -29,6 +29,7 @@ class HikerIsolateRunner {
     this.ruleFilesDirectory,
     this.poolable = false,
     this.poolScope = 'default',
+    this.ephemeralStorage = false,
   });
 
   factory HikerIsolateRunner.acquire({
@@ -55,6 +56,7 @@ class HikerIsolateRunner {
   final String? ruleFilesDirectory;
   final bool poolable;
   final String poolScope;
+  final bool ephemeralStorage;
   final _ready = Completer<SendPort>();
   final _cancelled = Completer<void>();
   WarmWorkerSlot? _slot;
@@ -115,18 +117,21 @@ class HikerIsolateRunner {
     String myType = 'home',
     List<RuleItem>? initialItems,
     bool prefetchUrl = true,
+    Map<String, String>? initialVariablesOverride,
   }) async {
     final startFuture = (_starting ??= _start());
-    if (!_purgedLegacyMirrors) {
+    if (!_purgedLegacyMirrors && !ephemeralStorage) {
       _purgedLegacyMirrors = true;
       AppDatabase.instance.purgeLegacyFileMirrorVars().then((_) {}, onError: (_) {});
     }
-    if (IsolateAssetsAndStorage.hasPendingWrites) {
+    if (!ephemeralStorage && IsolateAssetsAndStorage.hasPendingWrites) {
       await IsolateAssetsAndStorage.waitForPendingWrites(
         timeout: const Duration(milliseconds: 600),
       );
     }
-    final mergedVariables = await IsolateAssetsAndStorage.loadAndPurgeScopedVariables(rule.title);
+    final mergedVariables = ephemeralStorage
+        ? Map<String, String>.from(initialVariablesOverride ?? const {})
+        : await IsolateAssetsAndStorage.loadAndPurgeScopedVariables(rule.title);
     final initialRuleConfig = _decodeRuleConfigSnapshot(rule.title, mergedVariables);
     (IsolateAssetsAndStorage.vaultSync ??= RuleKeyVaultService.instance
             .syncVault()
@@ -163,7 +168,7 @@ class HikerIsolateRunner {
       initialPageParams,
       myType,
       payloadVars,
-      ruleFilesDirectory == null
+      ruleFilesDirectory == null && !ephemeralStorage
           ? HikerNetworkBridge.cookieSnapshot
           : <String, String>{},
       initialItems?.map((e) => e.toJson()).toList(),
@@ -243,6 +248,7 @@ class HikerIsolateRunner {
       cancelled: _cancelled.future, isDisposed: () => _disposed,
       onWebViewRequest: () => webViewRequests++, onWebViewFailure: () => webViewFailures++,
       trackWrite: (write) => _writes = write, filesDirectory: effectiveFilesDir,
+      ephemeralStorage: ephemeralStorage,
     );
     try {
       final isolate = await Isolate.spawn(
@@ -373,24 +379,24 @@ class HikerIsolateRunner {
           message: payload == null ? '' : payload.toString(),
         );
       case 'cookies':
-        if (ruleFilesDirectory == null) {
+        if (ruleFilesDirectory == null && !ephemeralStorage) {
           HikerNetworkBridge.restoreCookies(payload as Map<String, String>);
         }
       case 'variable':
         final (key, value) = payload as (String, String?);
-        _slot?.recordWorkerVariableMutation(key, value);
-        _writes = IsolateAssetsAndStorage.enqueueVarWrite(key, value, rule.title);
-        if (value != null) {
-          onVarChanged?.call(key, value);
-        } else {
-          onVarRemoved?.call(key);
+        if (!ephemeralStorage) {
+          _slot?.recordWorkerVariableMutation(key, value);
+          _writes = IsolateAssetsAndStorage.enqueueVarWrite(key, value, rule.title);
         }
+        if (value != null) { onVarChanged?.call(key, value); } else { onVarRemoved?.call(key); }
       case 'rule_config':
         final cfgMap = payload as Map<String, dynamic>;
-        if (rule.title.trim().isNotEmpty) {
-          _slot?.recordWorkerVariableMutation('__rule_config__:${rule.title.trim()}', jsonEncode(cfgMap));
+        if (!ephemeralStorage) {
+          if (rule.title.trim().isNotEmpty) {
+            _slot?.recordWorkerVariableMutation('__rule_config__:${rule.title.trim()}', jsonEncode(cfgMap));
+          }
+          _writes = IsolateAssetsAndStorage.persistRuleConfig(rule.title, cfgMap);
         }
-        _writes = IsolateAssetsAndStorage.persistRuleConfig(rule.title, cfgMap);
       case 'host':
         final request = IsolateHostRpcHandler.handle(
           request: payload as (int, String, Object),
@@ -403,6 +409,7 @@ class HikerIsolateRunner {
           onWebViewFailure: () => webViewFailures++,
           trackWrite: (write) => _writes = write,
           filesDirectory: ruleFilesDirectory ?? EngineFileSystemBridge.persistentRootDirectory,
+          ephemeralStorage: ephemeralStorage,
         );
         _hostRequests.add(request);
         request.whenComplete(() => _hostRequests.remove(request)).ignore();

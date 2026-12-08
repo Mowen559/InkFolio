@@ -19,6 +19,7 @@ class IsolateSyncRpcBridge {
   static Future<int>? _starting;
   static int _port = 0;
   static final Map<String, SyncRpcSessionHandler> _sessions = {};
+  static final Map<String, Set<Socket>> _activeSockets = {};
 
   static int get port => _port;
 
@@ -60,10 +61,27 @@ class IsolateSyncRpcBridge {
   static void unregisterSession(String? token) {
     if (token == null || token.isEmpty) return;
     _sessions.remove(token);
+    final sockets = _activeSockets.remove(token);
+    if (sockets != null) {
+      for (final socket in sockets.toList()) {
+        try {
+          socket.destroy();
+        } catch (_) {}
+      }
+    }
   }
 
   static Future<void> shutdown() async {
     _sessions.clear();
+    final activeGroups = _activeSockets.values.toList();
+    _activeSockets.clear();
+    for (final group in activeGroups) {
+      for (final socket in group.toList()) {
+        try {
+          socket.destroy();
+        } catch (_) {}
+      }
+    }
     final srv = _server;
     _server = null;
     _port = 0;
@@ -74,14 +92,18 @@ class IsolateSyncRpcBridge {
   }
 
   static Future<void> _handleClient(Socket socket) async {
+    String token = '';
     try {
-      final reqBytes = await _readAsyncFrame(socket);
+      final reqBytes = await _readAsyncFrame(socket).timeout(
+        const Duration(seconds: 5),
+        onTimeout: () => null,
+      );
       if (reqBytes == null) {
         socket.destroy();
         return;
       }
       final req = jsonDecode(utf8.decode(reqBytes)) as Map<String, dynamic>;
-      final token = req['token']?.toString() ?? '';
+      token = req['token']?.toString() ?? '';
       final op = req['op']?.toString() ?? '';
       final payload = req['payload'];
       final handler = _sessions[token];
@@ -90,20 +112,42 @@ class IsolateSyncRpcBridge {
       if (handler == null) {
         respObj = {'ok': false, 'error': 'SESSION_CLOSED'};
       } else {
+        if (token.isNotEmpty) {
+          (_activeSockets[token] ??= <Socket>{}).add(socket);
+        }
         try {
-          final data = await handler(op, payload);
-          respObj = {'ok': true, 'data': data};
+          final data = await handler(op, payload).timeout(
+            const Duration(seconds: 45),
+          );
+          respObj = _sessions.containsKey(token)
+              ? {'ok': true, 'data': data}
+              : {'ok': false, 'error': 'SESSION_CLOSED'};
+        } on TimeoutException {
+          respObj = {'ok': false, 'error': 'HOST_RPC_TIMEOUT'};
         } catch (err) {
           respObj = {'ok': false, 'error': err.toString()};
         }
       }
+      if (token.isNotEmpty && !_sessions.containsKey(token) && handler != null) {
+        return;
+      }
       final respBytes = utf8.encode(jsonEncode(respObj));
       socket.add(_encodeLength(respBytes.length));
       socket.add(respBytes);
-      await socket.flush();
+      await socket.flush().timeout(
+        const Duration(seconds: 2),
+        onTimeout: () {},
+      );
     } catch (_) {
       // 忽略客户端提前断开
     } finally {
+      if (token.isNotEmpty) {
+        final set = _activeSockets[token];
+        set?.remove(socket);
+        if (set != null && set.isEmpty) {
+          _activeSockets.remove(token);
+        }
+      }
       try {
         socket.destroy();
       } catch (_) {}

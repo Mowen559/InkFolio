@@ -1,4 +1,5 @@
 import 'agent_context_registry.dart';
+import '../rules/authoring/rule_content.dart';
 import 'agent_models.dart';
 import 'agent_query_handlers.dart';
 import 'agent_rule_preview_handlers.dart';
@@ -105,6 +106,14 @@ class AppCommandBus {
   }
 
   Future<AgentResult> _dispatchQuery(AgentInvocation invocation) async {
+    try {
+      return await _dispatchQueryRaw(invocation);
+    } on AuthoringFailure catch (e) {
+      return AgentResult.error(e.code, e.message, data: e.data);
+    }
+  }
+
+  Future<AgentResult> _dispatchQueryRaw(AgentInvocation invocation) async {
     switch (invocation.tool) {
       case 'get_app_context':
         return _queryHandlers.getAppContext();
@@ -123,12 +132,16 @@ class AppCommandBus {
         return _ruleQueryHandlers.getRule(invocation.args);
       case 'validate_rule':
         return _ruleQueryHandlers.validateRule(invocation.args);
+      case 'patch_rule_draft':
+        return _ruleQueryHandlers.patchRuleDraft(invocation.args);
       case 'test_rule_draft':
         return _ruleQueryHandlers.testRuleDraft(invocation.args);
       case 'get_rule_debug_logs':
         return _ruleQueryHandlers.getRuleDebugLogs(invocation.args);
       case 'get_rule_dev_guide':
         return _ruleQueryHandlers.getRuleDevGuide(invocation.args);
+      case 'generate_deep_app':
+        return _ruleQueryHandlers.generateDeepApp(invocation.args);
       case 'list_host_capabilities':
         return _ruleQueryHandlers.listHostCapabilities(invocation.args);
       case 'save_rule':

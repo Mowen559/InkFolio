@@ -29,7 +29,7 @@ class LocalMediaProxyService {
   HttpClient? _directClient;
   HttpClient? _proxyClient;
   int _port = 0;
-  bool _isStarting = false;
+  Completer<int>? _starting;
 
   bool get isRunning => _server != null;
   int get port => _port;
@@ -61,34 +61,32 @@ class LocalMediaProxyService {
     return effectiveUri.toString();
   }
 
-  /// 启动本地流媒体代理服务器 (支持端口自适应与防占抢锁)
+  /// 启动本地流媒体代理服务器 (支持端口自适应与 Completer 单飞防重入)
   Future<int> start({int preferredPort = 19896}) async {
     LocalMediaProxyRouter.instance.captureOriginalSystemProxy();
     if (_server != null) return _port;
-    if (_isStarting) {
-      while (_isStarting) {
-        await Future.delayed(const Duration(milliseconds: 50));
-      }
-      return _port;
+    final inFlight = _starting;
+    if (inFlight != null) {
+      return inFlight.future.timeout(const Duration(seconds: 5), onTimeout: () => _port);
     }
 
-    _isStarting = true;
+    final completer = _starting = Completer<int>();
     try {
-      // 尝试绑定指定端口，若占用则动态分配任意可用端口
       try {
         _server = await HttpServer.bind(InternetAddress.anyIPv4, preferredPort);
       } catch (_) {
         _server = await HttpServer.bind(InternetAddress.anyIPv4, 0);
       }
-
       _port = _server!.port;
-      _server!.listen(_handleRequest, onError: (e) {
-        debugPrint('[LocalMediaProxy] 代理服务错误: $e');
-      });
+      _server!.listen(_handleRequest, onError: (e) => debugPrint('[LocalMediaProxy] 代理服务错误: $e'));
       debugPrint('[LocalMediaProxy] 本地防盗链流媒体代理服务就绪: 0.0.0.0:$_port');
+      if (!completer.isCompleted) completer.complete(_port);
       return _port;
+    } catch (e, st) {
+      if (!completer.isCompleted) completer.completeError(e, st);
+      rethrow;
     } finally {
-      _isStarting = false;
+      if (identical(_starting, completer)) _starting = null;
     }
   }
 
@@ -311,10 +309,9 @@ class LocalMediaProxyService {
             'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
           );
         }
-        // M3U8 列表必须完整拉取重写，禁止透传 Range 触发上游 206 绕过重写逻辑
         final clientRange = looksLikeM3u8Target ? null : request.headers.value(HttpHeaders.rangeHeader);
         if (clientRange != null) remoteReq.headers.set(HttpHeaders.rangeHeader, clientRange);
-        return remoteReq.close();
+        return remoteReq.close().timeout(const Duration(seconds: 15));
       }
 
       final outcome = await HlsRemuxHelper.openWithTransientRetry(
@@ -372,7 +369,7 @@ class LocalMediaProxyService {
 
       if (isM3u8 && (remoteRes.statusCode == HttpStatus.ok || remoteRes.statusCode == HttpStatus.partialContent)) {
         // M3U8 播放列表深度解析、自动中插广告清洗与重写（使用 3xx 重定向后的最终 URI 作为基准）
-        final rawBody = await remoteRes.transform(utf8.decoder).join();
+        final rawBody = await remoteRes.transform(utf8.decoder).join().timeout(const Duration(seconds: 20));
         final cleanAds = request.uri.queryParameters['clean_ads'] != '0';
         final rewrittenM3u8 = _rewriteM3u8(
           m3u8Content: rawBody,
@@ -408,23 +405,23 @@ class LocalMediaProxyService {
         request.response.headers.set('Access-Control-Allow-Origin', '*');
         request.response.headers.set('Access-Control-Allow-Headers', '*');
 
-        bool clientClosed = false;
-        unawaited(request.response.done.then((_) {
-          clientClosed = true;
-        }, onError: (_) {
-          clientClosed = true;
-        }));
-        try {
-          await for (final chunk in remoteRes) {
-            if (clientClosed) break;
-            request.response.add(chunk);
-          }
-          await request.response.close();
-        } catch (_) {
-          try {
-            await request.response.close();
-          } catch (_) {}
+        final pipeDone = Completer<void>();
+        late final StreamSubscription<List<int>> sub;
+        void abortPipe() {
+          if (!pipeDone.isCompleted) pipeDone.complete();
+          unawaited(sub.cancel().catchError((_) {}));
         }
+        sub = remoteRes.listen(
+          (chunk) {
+            if (!pipeDone.isCompleted) request.response.add(chunk);
+          },
+          onError: (_) => abortPipe(),
+          onDone: () { if (!pipeDone.isCompleted) pipeDone.complete(); },
+          cancelOnError: true,
+        );
+        unawaited(request.response.done.then((_) => abortPipe(), onError: (_) => abortPipe()));
+        await pipeDone.future;
+        try { await request.response.close(); } catch (_) {}
       }
     } catch (e) {
       try {

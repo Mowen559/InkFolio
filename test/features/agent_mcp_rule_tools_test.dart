@@ -1,3 +1,4 @@
+import '../support/sql_authoring_repository.dart';
 import 'dart:convert';
 import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
@@ -40,6 +41,7 @@ void main() {
         registry: AgentContextRegistry.forTesting(),
         queue: PendingActionQueue.forTesting(),
         dataSource: AgentDataSource(
+          ruleCommitRepository: TestSqlAuthoringRepository(() => store),
           loadRules: () async => List<HikerRule>.from(store),
           loadHistory: ({int limit = 50}) async => const [],
           loadFavorites: () async => const [],
@@ -237,7 +239,8 @@ void main() {
             return (
               statusCode: 200,
               finalUrl: url,
-              html: '<html><title>列表</title><body><script>bad()</script><div class="card"><a href="/1">A</a></div></body></html>',
+              html:
+                  '<html><title>列表</title><body><script>bad()</script><div class="card"><a href="/1">A</a></div></body></html>',
             );
           },
           onManualVerificationNeeded: (url, reason) async {

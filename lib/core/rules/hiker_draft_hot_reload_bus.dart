@@ -1,10 +1,12 @@
 import 'package:flutter/foundation.dart';
 import '../../domain/models/rule.dart';
 import 'hiker_rule_draft_runner.dart';
+import 'authoring/authoring_preview.dart';
 
 /// 内存态海阔规则草稿热更新快照
 class HikerDraftHotReloadSnapshot {
   final int revision;
+  final String? authoringRunId;
   final HikerRule rule;
   final HikerDraftEntry entry;
   final String? pagePath;
@@ -15,6 +17,7 @@ class HikerDraftHotReloadSnapshot {
 
   const HikerDraftHotReloadSnapshot({
     required this.revision,
+    this.authoringRunId,
     required this.rule,
     required this.entry,
     this.pagePath,
@@ -44,15 +47,18 @@ class HikerDraftHotReloadBus extends ChangeNotifier {
   /// 推送新草稿，返回递增后的 revision
   int publishDraft({
     required HikerRule rule,
+    String? authoringRunId,
     HikerDraftEntry entry = HikerDraftEntry.home,
     String? pagePath,
     String? targetUrl,
     String keyword = '',
     int page = 1,
   }) {
+    if (authoringRunId == null) AuthoringPreview.instance.supersede('hiker');
     _revision += 1;
     _latest = HikerDraftHotReloadSnapshot(
       revision: _revision,
+      authoringRunId: authoringRunId,
       rule: rule,
       entry: entry,
       pagePath: pagePath,

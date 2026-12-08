@@ -11,6 +11,7 @@ import '../history/history_episode_snapshot.dart';
 import 'active_media_coordinator.dart';
 import 'danmaku_service.dart';
 import 'm3u8_quality_service.dart';
+import 'player_lifecycle_guard.dart';
 
 /// 移交至应用内悬浮小窗的完整播放会话（支持零卡顿还原回全屏播放器）
 class VideoPipSession {
@@ -196,7 +197,7 @@ class VideoPipManager extends ChangeNotifier {
     ensureChannelInitialized();
     final previous = _session;
     if (previous != null && !identical(previous.player, session.player)) {
-      previous.player.dispose();
+      disposePlayerSafely(previous.player);
     }
     _session = session;
     ActiveMediaCoordinator.instance.claimVideoSlot(
@@ -257,7 +258,7 @@ class VideoPipManager extends ChangeNotifier {
           duration: dur,
         ));
       }
-      await s.player.dispose();
+      disposePlayerSafely(s.player);
     } catch (_) {}
   }
 

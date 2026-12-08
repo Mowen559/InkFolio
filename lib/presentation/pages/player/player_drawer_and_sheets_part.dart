@@ -158,17 +158,16 @@ extension _PlayerDrawerAndSheetsPart on _PlayerPageState {
 
   Future<bool> _downloadEpisodeAtIndex(int epIndex, {bool showToast = true}) async {
     final epList = _episodes;
-    final epTitle = (epList != null && epIndex < epList.length)
-        ? (epList[epIndex]['title'] ?? '第${epIndex + 1}集')
-        : '正片';
+    final epTitle =
+        (epList != null && epIndex < epList.length) ? (epList[epIndex]['title'] ?? '第${epIndex + 1}集') : '正片';
     final targetUrl = (epIndex == _currentEpIndex)
         ? (_resolvedPlayUrl ?? _currentTrack?.url ?? _effectiveVideoUrl)
         : (epList != null && epIndex < epList.length
             ? (epList[epIndex]['url'] ?? _effectiveVideoUrl)
             : _effectiveVideoUrl);
 
-    final taskId = '${widget.ruleTitle ?? "default"}_${_effectiveTitle}_$epTitle'
-        .replaceAll(RegExp(r'[\\/:*?"<>|]'), '_');
+    final taskId =
+        '${widget.ruleTitle ?? "default"}_${_effectiveTitle}_$epTitle'.replaceAll(RegExp(r'[\\/:*?"<>|]'), '_');
 
     try {
       await DownloadService.instance.enqueueTask(
@@ -208,114 +207,6 @@ extension _PlayerDrawerAndSheetsPart on _PlayerPageState {
       _showOsd(text: '已添加 $successCount 个视频至后台下载队列', icon: Icons.download_done_rounded);
       _loadExistingDownloadTasks();
     }
-  }
-
-  void _showDanmakuSettingsSheet() {
-    PlayerSettingsSheets.showDanmakuSettings(
-      context: context,
-      danmakuEnabled: _danmakuEnabled,
-      fontSize: _danmakuFontSize,
-      opacity: _danmakuOpacity,
-      danmakuSourceLabel: _danmakuSourceLabel,
-      danmakuCount: _danmakuList.length,
-      onEnabledChanged: _setDanmakuEnabled,
-      onFontSizeChanged: (val) => _mutateState(() => _danmakuFontSize = val),
-      onOpacityChanged: (val) => _mutateState(() => _danmakuOpacity = val),
-      onOpenDanmakuMatcher: () {
-        final (effectiveSeries, effectiveEp) = _extractEffectiveSeriesAndEpisode();
-        DanmakuMatchSheet.show(
-          context: context,
-          seriesTitle: effectiveSeries,
-          episodeTitle: effectiveEp,
-          videoUrl: _resolvedPlayUrl ?? _currentTrack?.url ?? widget.videoUrl,
-          currentSourceLabel: _danmakuSourceLabel,
-          currentCount: _danmakuList.length,
-          onDanmakuLoaded: (res) {
-            _danmakuCoordinator.markManualLoaded(_currentDanmakuEpisodeKey());
-            _mutateState(() {
-              _danmakuList = res.items;
-              _danmakuSourceLabel = res.sourceLabel;
-            });
-            _setDanmakuEnabled(true);
-            _showOsd(text: '${res.sourceLabel}已装载 ${res.items.length} 条弹幕', icon: Icons.comment);
-          },
-        );
-      },
-    );
-  }
-
-  void _showAvTracksSheet(BuildContext context) {
-    PlayerAvTracksSheet.show(
-      context: context,
-      controller: _avTrackController,
-      onShowOsd: (msg, icon) => _showOsd(text: msg, icon: icon),
-    );
-  }
-
-  void _showSleepTimerSheet(BuildContext context) {
-    SleepTimerDialog.showUniversal(
-      context,
-      isVideo: true,
-      onStatusToast: (msg) => _showOsd(text: msg, icon: Icons.bedtime_rounded),
-    );
-  }
-
-  void _showPictureEqSheet(BuildContext context) {
-    PlayerPictureSheet.show(
-      context,
-      player: _player,
-      onStatusToast: (msg) => _showOsd(text: msg, icon: Icons.tune_rounded),
-    );
-  }
-
-  void _showPlayerMoreSettingsSheet(BuildContext context) {
-    final sleep = SleepTimerService.instance;
-    final sleepLabel = sleep.stopAfterCurrent
-        ? '播完本集后暂停'
-        : (sleep.remainingSeconds > 0 ? '剩余 ${sleep.formattedRemaining}' : null);
-    PlayerSettingsSheets.showPlayerMoreSettings(
-      context: context,
-      m3u8Tracks: _m3u8Tracks,
-      currentTrack: _currentTrack,
-      playbackRate: _playbackRate,
-      fitMode: _fitMode,
-      systemPipSupported: _systemPipSupported,
-      danmakuEnabled: _danmakuEnabled,
-      audioTrackCount: _avTrackController.selectableAudioCount,
-      subtitleTrackCount: _avTrackController.selectableSubtitleCount,
-      sleepTimerStatusLabel: sleepLabel,
-      onOpenAvTracks: () => _showAvTracksSheet(context),
-      onOpenPictureEq: () => _showPictureEqSheet(context),
-      onOpenSleepTimer: () => _showSleepTimerSheet(context),
-      onToggleDanmaku: () {
-        _setDanmakuEnabled(!_danmakuEnabled);
-        _showOsd(
-          text: _danmakuEnabled ? '弹幕已开启' : '弹幕已关闭',
-          icon: _danmakuEnabled ? Icons.comment : Icons.comments_disabled,
-        );
-      },
-      onOpenDownload: () => _handleDownloadAction(context),
-      onSelectTrack: _switchTrack,
-      onSelectPlaybackRate: (rate) {
-        _mutateState(() => _playbackRate = rate);
-        unawaited(_applyPlaybackRate(rate));
-        _showOsd(text: '${rate}x 倍速', icon: Icons.speed);
-      },
-      onSelectFitMode: (fit) => _mutateState(() => _fitMode = fit),
-      onOpenDanmakuSettings: _showDanmakuSettingsSheet,
-      onEnterInAppPip: _enterInAppMiniWindow,
-      onEnterSystemPip: _tryEnterSystemPipSafely,
-      seriesName: _displaySeriesTitle,
-      skipRule: _skipController.rule,
-      currentPosition: _position,
-      totalDuration: _duration,
-      onSkipRuleChanged: (nextRule) {
-        if (nextRule?.hasIntro == true) _skipController.markIntroHandledThisEpisode();
-        unawaited(_updateSeriesSkipRule(nextRule));
-      },
-      player: _player,
-      onSyncHint: (msg) => _showOsd(text: msg, icon: Icons.surround_sound_rounded),
-    );
   }
 
   Widget _buildEpisodeDrawer(double screenWidth) {
@@ -399,14 +290,16 @@ extension _PlayerDrawerAndSheetsPart on _PlayerPageState {
 
   Future<void> _updateSeriesSkipRule(SeriesSkipRule? next) async {
     if (next == null || !next.hasAnyRule) {
-      await PlayerSkipRepository.clearRule(seriesTitle: _displaySeriesTitle, detailUrl: widget.detailUrl, fallbackVideoUrl: widget.videoUrl);
+      await PlayerSkipRepository.clearRule(
+          seriesTitle: _displaySeriesTitle, detailUrl: widget.detailUrl, fallbackVideoUrl: widget.videoUrl);
       if (mounted) {
         _mutateState(() => _skipController.rule = null);
         _showOsd(text: '已清除本剧片头片尾记忆', icon: Icons.clear_all_rounded);
       }
       return;
     }
-    final saved = await PlayerSkipRepository.saveRule(next, detailUrl: widget.detailUrl, fallbackVideoUrl: widget.videoUrl);
+    final saved =
+        await PlayerSkipRepository.saveRule(next, detailUrl: widget.detailUrl, fallbackVideoUrl: widget.videoUrl);
     if (mounted) _mutateState(() => _skipController.rule = saved);
   }
 
@@ -447,7 +340,9 @@ extension _PlayerDrawerAndSheetsPart on _PlayerPageState {
       _showOsd(text: '已跳过并记忆片尾，连播下一集', icon: Icons.skip_next_rounded);
       _switchEpisode(_currentEpIndex + 1);
     } else {
-      _showOsd(text: '已记忆本剧片尾点 (剩余 ${_formatDuration(Duration(seconds: remaining > 0 ? remaining : 0))})', icon: Icons.bookmark_added_rounded);
+      _showOsd(
+          text: '已记忆本剧片尾点 (剩余 ${_formatDuration(Duration(seconds: remaining > 0 ? remaining : 0))})',
+          icon: Icons.bookmark_added_rounded);
     }
   }
 

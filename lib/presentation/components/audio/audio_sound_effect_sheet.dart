@@ -5,7 +5,7 @@ import '../../../core/player/audio_sound_effect_service.dart';
 import '../../../core/player/models/audio_sound_effect_config.dart';
 import '../tv_focusable_card.dart';
 
-/// 移动端 / TV 端音频声音调节器面板（10 段均衡器 / 环境混响 / 音调 / 3D 环绕）
+/// 移动端 / TV 端轻量音频声音调节器面板（10 段均衡器 / 音调升降）
 class AudioSoundEffectSheet extends StatelessWidget {
   const AudioSoundEffectSheet({super.key});
 
@@ -203,48 +203,6 @@ class AudioSoundEffectSheet extends StatelessWidget {
                           const SizedBox(height: 14),
                           _buildSectionHeader(
                             context,
-                            title: '环境混响音效',
-                            actionLabel: cfg.reverbId != null ? '关闭' : null,
-                            onAction: cfg.reverbId != null ? () => service.toggleReverb(cfg.reverbId!) : null,
-                          ),
-                          const SizedBox(height: 8),
-                          Wrap(
-                            spacing: 6,
-                            runSpacing: 6,
-                            children: kMusicReverbPresets.map((preset) {
-                              final selected = cfg.reverbId == preset.id;
-                              return TvFocusable(
-                                key: Key('reverb_preset_${preset.id}'),
-                                borderRadius: BorderRadius.circular(10),
-                                scaleMultiplier: 1.04,
-                                onTap: () => service.toggleReverb(preset.id),
-                                builder: (_, focused) => Container(
-                                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                                  decoration: BoxDecoration(
-                                    color: selected
-                                        ? theme.colorScheme.primary
-                                        : (focused
-                                            ? theme.colorScheme.primary.withAlpha(32)
-                                            : theme.colorScheme.surfaceContainerHighest.withAlpha(130)),
-                                    borderRadius: BorderRadius.circular(10),
-                                  ),
-                                  child: Text(
-                                    preset.name,
-                                    style: TextStyle(
-                                      fontSize: 12,
-                                      fontWeight: selected ? FontWeight.bold : FontWeight.w500,
-                                      color: selected
-                                          ? theme.colorScheme.onPrimary
-                                          : theme.colorScheme.onSurface,
-                                    ),
-                                  ),
-                                ),
-                              );
-                            }).toList(),
-                          ),
-                          const SizedBox(height: 14),
-                          _buildSectionHeader(
-                            context,
                             title: '音调升降 (${cfg.pitchRate.toStringAsFixed(2)}x)',
                             actionLabel: '重置',
                             onAction: service.resetPitch,
@@ -256,36 +214,6 @@ class AudioSoundEffectSheet extends StatelessWidget {
                             value: cfg.pitchRate.clamp(kMusicPitchMin, kMusicPitchMax),
                             onChanged: service.setPitchRate,
                           ),
-                          const SizedBox(height: 6),
-                          Row(
-                            children: [
-                              const Text(
-                                '3D 立体环绕（建议耳机）',
-                                style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
-                              ),
-                              const Spacer(),
-                              Switch(
-                                value: cfg.pannerEnabled,
-                                onChanged: service.setPannerEnabled,
-                              ),
-                            ],
-                          ),
-                          if (cfg.pannerEnabled)
-                            Row(
-                              children: [
-                                Text('声场宽度', style: TextStyle(fontSize: 12.5, color: theme.hintColor)),
-                                Expanded(
-                                  child: Slider(
-                                    min: 1,
-                                    max: 30,
-                                    divisions: 29,
-                                    value: cfg.pannerRadius.toDouble(),
-                                    onChanged: (v) => service.setPannerRadius(v.round()),
-                                  ),
-                                ),
-                                Text('${cfg.pannerRadius}', style: TextStyle(fontSize: 12, color: theme.hintColor)),
-                              ],
-                            ),
                         ],
                       ),
                     ),

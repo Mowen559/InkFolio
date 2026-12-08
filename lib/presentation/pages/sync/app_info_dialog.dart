@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import '../../../core/device/app_device_info_service.dart';
 import '../../../core/device/device_profile.dart';
 import 'app_update_dialog.dart';
+import 'post_update_changelog_dialog.dart';
 
 /// 应用与系统硬件诊断信息弹窗 (AppInfoDialog)
 class AppInfoDialog extends StatefulWidget {
@@ -103,6 +104,14 @@ class _AppInfoDialogState extends State<AppInfoDialog> {
       ),
       actionsPadding: const EdgeInsets.fromLTRB(16, 0, 16, 14),
       actions: [
+        TextButton.icon(
+          onPressed: () {
+            Navigator.pop(context);
+            PostUpdateChangelogDialog.show(context, clientVersion: _info?.clientVersion);
+          },
+          icon: const Icon(Icons.new_releases_outlined, size: 16),
+          label: const Text('更新日志'),
+        ),
         TextButton.icon(
           onPressed: () {
             Navigator.pop(context);

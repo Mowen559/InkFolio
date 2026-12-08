@@ -1,0 +1,98 @@
+{
+  "changeName": "optimize-tv-remote-focus-navigation",
+  "changeDir": "D:\\deepcloud\\deepcloud\\deepcloud-client\\openspec\\changes\\optimize-tv-remote-focus-navigation",
+  "schemaName": "spec-driven",
+  "contextFiles": {
+    "proposal": [
+      "D:\\deepcloud\\deepcloud\\deepcloud-client\\openspec\\changes\\optimize-tv-remote-focus-navigation\\proposal.md"
+    ],
+    "specs": [
+      "D:\\deepcloud\\deepcloud\\deepcloud-client\\openspec\\changes\\optimize-tv-remote-focus-navigation\\specs\\client\\adaptive-runtime\\spec.md",
+      "D:\\deepcloud\\deepcloud\\deepcloud-client\\openspec\\changes\\optimize-tv-remote-focus-navigation\\specs\\media\\player-core\\spec.md"
+    ],
+    "design": [
+      "D:\\deepcloud\\deepcloud\\deepcloud-client\\openspec\\changes\\optimize-tv-remote-focus-navigation\\design.md"
+    ],
+    "tasks": [
+      "D:\\deepcloud\\deepcloud\\deepcloud-client\\openspec\\changes\\optimize-tv-remote-focus-navigation\\tasks.md"
+    ]
+  },
+  "progress": {
+    "total": 9,
+    "complete": 9,
+    "remaining": 0
+  },
+  "tasks": [
+    {
+      "id": "1",
+      "description": "1.1 完成公共导航与最小滚动，并通过关联 Flutter 测试。",
+      "done": true,
+      "sourcePath": "D:\\deepcloud\\deepcloud\\deepcloud-client\\openspec\\changes\\optimize-tv-remote-focus-navigation\\tasks.md",
+      "line": 5
+    },
+    {
+      "id": "2",
+      "description": "1.2 完成主页/负一屏/海报交互与回归测试。",
+      "done": true,
+      "sourcePath": "D:\\deepcloud\\deepcloud\\deepcloud-client\\openspec\\changes\\optimize-tv-remote-focus-navigation\\tasks.md",
+      "line": 6
+    },
+    {
+      "id": "3",
+      "description": "1.3 完成播放器设置与覆盖层交互及回归测试。",
+      "done": true,
+      "sourcePath": "D:\\deepcloud\\deepcloud\\deepcloud-client\\openspec\\changes\\optimize-tv-remote-focus-navigation\\tasks.md",
+      "line": 7
+    },
+    {
+      "id": "4",
+      "description": "1.4 完成静态分析、规范门禁及台账双写；记录真机可用性。",
+      "done": true,
+      "sourcePath": "D:\\deepcloud\\deepcloud\\deepcloud-client\\openspec\\changes\\optimize-tv-remote-focus-navigation\\tasks.md",
+      "line": 8
+    },
+    {
+      "id": "5",
+      "description": "6.1 将普通桌面海报独立焦点、遥控获焦暂停及叠盖顶栏跨区问题转为失败回归；对照原 TV 用例保留行为，记录失败证据。",
+      "done": true,
+      "sourcePath": "D:\\deepcloud\\deepcloud\\deepcloud-client\\openspec\\changes\\optimize-tv-remote-focus-navigation\\tasks.md",
+      "line": 13
+    },
+    {
+      "id": "6",
+      "description": "6.2 保留桌面沉浸视觉与鼠标交互，主动作/频道/缩略图分离；实现明确入口与边界、确认去重和焦点暂停；源列表变化或弹层覆盖时不使用失效节点。",
+      "done": true,
+      "sourcePath": "D:\\deepcloud\\deepcloud\\deepcloud-client\\openspec\\changes\\optimize-tv-remote-focus-navigation\\tasks.md",
+      "line": 14
+    },
+    {
+      "id": "7",
+      "description": "6.3 回归普通桌面/TV、顶栏覆盖、长列表缩略图、鼠标、重复确认、首尾边界和弹层暂停；受影响 analyze、行数/差异与两仓 OpenSpec 门禁通过，记录实际覆盖范围。",
+      "done": true,
+      "sourcePath": "D:\\deepcloud\\deepcloud\\deepcloud-client\\openspec\\changes\\optimize-tv-remote-focus-navigation\\tasks.md",
+      "line": 15
+    },
+    {
+      "id": "8",
+      "description": "6.4 更新实施记录与主仓周台账/根索引，说明桌面漏检根因及真机范围，按真实验证结果完成任务。",
+      "done": true,
+      "sourcePath": "D:\\deepcloud\\deepcloud\\deepcloud-client\\openspec\\changes\\optimize-tv-remote-focus-navigation\\tasks.md",
+      "line": 16
+    },
+    {
+      "id": "9",
+      "description": "6.5 修复视频设置按设备外观误选交互的问题：桌面遥控/键盘激活进入现有 TV 面板，鼠标保留底板；回归音乐已有遥控主控与更多菜单，明确子面板覆盖范围。",
+      "done": true,
+      "sourcePath": "D:\\deepcloud\\deepcloud\\deepcloud-client\\openspec\\changes\\optimize-tv-remote-focus-navigation\\tasks.md",
+      "line": 19
+    }
+  ],
+  "taskTrackingConfigured": true,
+  "state": "all_done",
+  "instruction": "All tracked tasks are complete.\nReview or verify the change as appropriate before archiving.",
+  "context": "Language: zh-CN\nAll artifacts must be written in zh-CN.\nKeep OpenSpec structural headings and SHALL/MUST keywords in English.\n",
+  "root": {
+    "path": "D:\\deepcloud\\deepcloud\\deepcloud-client",
+    "source": "nearest"
+  }
+}

@@ -7,6 +7,7 @@ import 'col_type_resolver.dart';
 import 'col_types/action_button_group.dart';
 import 'col_types/media_webview_tile.dart';
 import 'hiker_banner_carousel.dart';
+import 'tv_logical_rows.dart';
 
 sealed class _FlowRowEntry {
   const _FlowRowEntry();
@@ -89,10 +90,10 @@ class ColTypeSliverBuilder {
               ),
           };
           final isFullBleed = row is _GridCellsRow && row.isFullBleed;
-          final rowBody = Padding(
+          final rowBody = TvLogicalRow(index: index, count: rows.length, child: Padding(
             padding: EdgeInsets.only(bottom: mainAxisSpacing),
             child: child,
-          );
+          ));
           if (isFullBleed) {
             return SizedBox(width: double.infinity, child: rowBody);
           }
@@ -339,7 +340,7 @@ class ColTypeSliverBuilder {
           return LayoutBuilder(
             builder: (innerCtx, constraints) {
               final contentWidth = math.max(0.0, math.min(constraints.maxWidth - horizontalPadding * 2, maxWidth));
-              return CustomScrollView(
+              return TvLogicalRows(child: CustomScrollView(
                 key: _scopedScrollKey(scrollKey, 'sliver'),
                 controller: controller,
                 physics: const AlwaysScrollableScrollPhysics(),
@@ -371,7 +372,7 @@ class ColTypeSliverBuilder {
                   ),
                   if (footer != null) SliverToBoxAdapter(child: footer),
                 ],
-              );
+              ));
             },
           );
         }

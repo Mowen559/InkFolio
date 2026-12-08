@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../../../../core/engine/hiker_debug_console.dart';
 import '../../../../core/engine/hiker_isolate_runner.dart';
+import '../../../../core/rules/hiker_js_formatter.dart';
 import '../../../../core/rules/hiker_rule_draft_runner.dart';
 import '../../../../domain/models/rule.dart';
 import '../../../../domain/models/rule_item.dart';
@@ -19,14 +20,14 @@ class RuleEditorDebugTab extends StatefulWidget {
     String keyword,
     String? pagePath,
     int page,
-  }) draftRunner;
+  })? draftRunner;
   final RuleEditorDraftState? draftState;
   final VoidCallback? onDraftMutated;
 
   const RuleEditorDebugTab({
     super.key,
     required this.buildCurrentDraft,
-    required this.draftRunner,
+    this.draftRunner,
     this.draftState,
     this.onDraftMutated,
   });
@@ -40,10 +41,13 @@ class _RuleEditorDebugTabState extends State<RuleEditorDebugTab> {
   final TextEditingController _targetUrlCtrl = TextEditingController();
   final TextEditingController _keywordCtrl = TextEditingController(text: '测试');
   final TextEditingController _pagePathCtrl = TextEditingController();
+  final TextEditingController _actionCodeCtrl = TextEditingController();
   final TextEditingController _pageCtrl = TextEditingController(text: '1');
 
   bool _running = false;
   bool _phoneViewport = false;
+  bool _keepSandboxVars = true;
+  final Map<String, String> _sandboxVars = {};
   bool? _liveEditOverride;
   int _resultSubTab = 0; // 0: 交互预览, 1: 条目, 2: JSON, 3: 实时日志
   HikerRuleDraftRunResult? _lastResult;
@@ -64,6 +68,7 @@ class _RuleEditorDebugTabState extends State<RuleEditorDebugTab> {
     _targetUrlCtrl.dispose();
     _keywordCtrl.dispose();
     _pagePathCtrl.dispose();
+    _actionCodeCtrl.dispose();
     _pageCtrl.dispose();
     super.dispose();
   }
@@ -107,17 +112,32 @@ class _RuleEditorDebugTabState extends State<RuleEditorDebugTab> {
 
     try {
       final pageNum = int.tryParse(_pageCtrl.text.trim()) ?? 1;
-      final res = await widget.draftRunner(
-        rule: draft,
-        entry: _entry,
-        targetUrl:
-            _targetUrlCtrl.text.trim().isEmpty ? null : _targetUrlCtrl.text.trim(),
-        keyword: _keywordCtrl.text,
-        pagePath:
-            _pagePathCtrl.text.trim().isEmpty ? null : _pagePathCtrl.text.trim(),
-        page: pageNum > 0 ? pageNum : 1,
-      );
+      final customRunner = widget.draftRunner;
+      final res = (_entry == HikerDraftEntry.action || customRunner == null)
+          ? await HikerRuleDraftRunner.runDraft(
+              rule: draft,
+              entry: _entry,
+              targetUrl: _targetUrlCtrl.text.trim().isEmpty ? null : _targetUrlCtrl.text.trim(),
+              keyword: _keywordCtrl.text,
+              pagePath: _pagePathCtrl.text.trim().isEmpty ? null : _pagePathCtrl.text.trim(),
+              actionCode: _entry == HikerDraftEntry.action ? _actionCodeCtrl.text : null,
+              page: pageNum > 0 ? pageNum : 1,
+              sandboxVariables: _keepSandboxVars ? _sandboxVars : null,
+            )
+          : await customRunner(
+              rule: draft,
+              entry: _entry,
+              targetUrl: _targetUrlCtrl.text.trim().isEmpty ? null : _targetUrlCtrl.text.trim(),
+              keyword: _keywordCtrl.text,
+              pagePath: _pagePathCtrl.text.trim().isEmpty ? null : _pagePathCtrl.text.trim(),
+              page: pageNum > 0 ? pageNum : 1,
+            );
       if (!mounted) return;
+      if (_keepSandboxVars && res.capturedVars.isNotEmpty) {
+        _sandboxVars
+          ..clear()
+          ..addAll(res.capturedVars);
+      }
       final entries = HikerDebugConsole.instance.entries;
       _lastObservedConsoleEntry = entries.isNotEmpty ? entries.last : null;
       setState(() {
@@ -162,8 +182,13 @@ class _RuleEditorDebugTabState extends State<RuleEditorDebugTab> {
   void _testItemTarget(RuleItem item) {
     final raw = (item.url ?? '').trim();
     if (raw.isEmpty || raw == 'hiker://empty') return;
+    final lazy = HikerJsFormatter.extractLazyAction(raw);
     setState(() {
-      if (raw.startsWith('hiker://page/')) {
+      if (lazy != null) {
+        _entry = HikerDraftEntry.action;
+        _actionCodeCtrl.text = lazy.actionCode;
+        _targetUrlCtrl.text = lazy.inputUrl;
+      } else if (raw.startsWith('hiker://page/')) {
         _entry = HikerDraftEntry.page;
         _pagePathCtrl.text = raw
             .replaceFirst(RegExp(r'^hiker:\/\/page\/'), '')
@@ -202,15 +227,20 @@ class _RuleEditorDebugTabState extends State<RuleEditorDebugTab> {
               liveEditOpen: liveEditOpen,
               showViewportToggle: _lastResult != null && _resultSubTab == 0,
               phoneViewport: _phoneViewport,
+              keepSandboxVars: _keepSandboxVars,
+              sandboxVarCount: _sandboxVars.length,
               pages: widget.draftState?.pages ?? const [],
               keywordCtrl: _keywordCtrl,
               pagePathCtrl: _pagePathCtrl,
               targetUrlCtrl: _targetUrlCtrl,
+              actionCodeCtrl: _actionCodeCtrl,
               pageCtrl: _pageCtrl,
               onSelectEntry: (e) => setState(() => _entry = e),
               onRun: _executeRun,
               onToggleLiveEdit: (v) => setState(() => _liveEditOverride = v),
               onTogglePhoneViewport: (v) => setState(() => _phoneViewport = v),
+              onToggleKeepVars: (v) => setState(() => _keepSandboxVars = v),
+              onClearSandboxVars: () => setState(() => _sandboxVars.clear()),
               onSelectPagePath: (p) => setState(() => _pagePathCtrl.text = p),
               onStepPage: _stepPage,
             ),

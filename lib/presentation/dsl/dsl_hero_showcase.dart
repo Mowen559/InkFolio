@@ -6,6 +6,8 @@ import '../../core/device/device_profile.dart';
 import '../../domain/dsl/deep_page_models.dart';
 import '../components/hiker_image.dart';
 import '../components/tv_focusable_card.dart';
+import '../components/tv_focus_navigation.dart';
+import '../components/tv_focus_reveal.dart';
 import 'dsl_atomic_and_cards.dart';
 import 'dsl_hero_overlays.dart';
 
@@ -39,6 +41,7 @@ class DslHeroShowcase extends StatefulWidget {
 class _DslHeroShowcaseState extends State<DslHeroShowcase> {
   int _activeIdx = 0;
   bool _paused = false;
+  final _heroGroup = FocusNode(canRequestFocus: false, skipTraversal: true);
   Timer? _autoTimer;
   late FocusNode _internalPlayFocus;
   final List<FocusNode> _dockFocusNodes = [];
@@ -74,7 +77,7 @@ class _DslHeroShowcaseState extends State<DslHeroShowcase> {
     _autoTimer?.cancel();
     _autoTimer = Timer.periodic(const Duration(seconds: 6), (_) {
       final count = widget.slides.length.clamp(0, 8);
-      if (!mounted || _paused || count <= 1) return;
+      if (!mounted || _paused || _heroGroup.hasFocus || !_playFocus.canRequestFocus || ModalRoute.of(context)?.isCurrent == false || count <= 1) return;
       setState(() => _activeIdx = (_activeIdx + 1) % count);
     });
   }
@@ -82,6 +85,7 @@ class _DslHeroShowcaseState extends State<DslHeroShowcase> {
   @override
   void dispose() {
     _autoTimer?.cancel();
+    _heroGroup.dispose();
     _internalPlayFocus.dispose();
     for (final n in _dockFocusNodes) {
       n.dispose();
@@ -121,7 +125,8 @@ class _DslHeroShowcaseState extends State<DslHeroShowcase> {
     final region = (current['region'] ?? '').toString();
     final rating = double.tryParse('${current['rating'] ?? 0}') ?? 0;
 
-    return MouseRegion(
+    return Focus(focusNode: _heroGroup, canRequestFocus: false, skipTraversal: true,
+      onFocusChange: (_) => _startAutoPlay(), child: MouseRegion(
       onEnter: (_) => _paused = true,
       onExit: (_) => _paused = false,
       child: Container(
@@ -297,31 +302,19 @@ class _DslHeroShowcaseState extends State<DslHeroShowcase> {
                           ),
                           onCustomKeyEvent: (node, event) {
                             if (event is! KeyDownEvent || !node.hasPrimaryFocus) return KeyEventResult.ignored;
-                            if (event.logicalKey == LogicalKeyboardKey.arrowRight && items.length > 1) {
-                              setState(() => _activeIdx = (safeIdx + 1) % items.length);
+                            if (event.logicalKey == LogicalKeyboardKey.arrowRight || event.logicalKey == LogicalKeyboardKey.arrowLeft) {
                               return KeyEventResult.handled;
                             }
-                            if (event.logicalKey == LogicalKeyboardKey.arrowLeft) {
-                              if (safeIdx > 0) {
-                                setState(() => _activeIdx = safeIdx - 1);
-                                return KeyEventResult.handled;
-                              }
-                              if (widget.onJumpLeftSidebar != null) {
-                                widget.onJumpLeftSidebar!();
-                                return KeyEventResult.handled;
-                              }
-                            }
                             if (event.logicalKey == LogicalKeyboardKey.arrowDown && isWide && _dockFocusNodes.isNotEmpty) {
-                              _dockFocusNodes[safeIdx.clamp(0, _dockFocusNodes.length - 1)].requestFocus();
+                              TvFocusReveal.request(_dockFocusNodes[safeIdx.clamp(0, _dockFocusNodes.length - 1)]);
                               return KeyEventResult.handled;
                             }
                             if (event.logicalKey == LogicalKeyboardKey.arrowUp) {
-                              if (node.focusInDirection(TraversalDirection.up)) return KeyEventResult.handled;
+                              return TvDirectionalTraversalPolicy.move(node, event);
                             }
                             return KeyEventResult.ignored;
                           },
                           builder: (_, isFocused) {
-                            _paused = isFocused;
                             return AnimatedContainer(
                               duration: const Duration(milliseconds: 160),
                               padding: const EdgeInsets.symmetric(horizontal: 26, vertical: 10),
@@ -380,6 +373,6 @@ class _DslHeroShowcaseState extends State<DslHeroShowcase> {
           ],
         ),
       ),
-    );
+    ));
   }
 }

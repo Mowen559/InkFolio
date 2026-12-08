@@ -5,6 +5,9 @@ import '../../domain/dsl/deep_page_models.dart';
 
 class DslLanPreviewSession {
   final DeepAppPackage package;
+  final String? authoringRunId;
+  final int? authoringRevision;
+  final String? authoringContentHash;
   final Map<String, dynamic> rawPackageJson;
   final String packageHash;
   final String senderName;
@@ -12,6 +15,9 @@ class DslLanPreviewSession {
 
   const DslLanPreviewSession({
     required this.package,
+    this.authoringRunId,
+    this.authoringRevision,
+    this.authoringContentHash,
     required this.rawPackageJson,
     required this.packageHash,
     required this.senderName,
@@ -21,10 +27,10 @@ class DslLanPreviewSession {
 
 /// 接收来自 Electron Studio 的 DEEPCLOUD_LAN_V1 dsl_preview 热推载荷
 class DslLanPreviewHandler {
-  static final ValueNotifier<DslLanPreviewSession?> latestSession =
-      ValueNotifier<DslLanPreviewSession?>(null);
+  static final ValueNotifier<DslLanPreviewSession?> latestSession = ValueNotifier<DslLanPreviewSession?>(null);
 
   static void Function(DslLanPreviewSession session)? onPreviewPushed;
+  static int previewConsumers = 0;
 
   static Future<bool> tryHandle(HttpRequest request, String receiverName) async {
     if (request.method != 'POST' || request.uri.path != '/api/lan/dsl-preview') {

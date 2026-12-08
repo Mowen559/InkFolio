@@ -3,6 +3,9 @@ import '../../../core/workbench/code_language.dart';
 
 /// JetBrains New UI / Darcula 风格轻量级多语言与 Hiker JS 语法高亮控制器
 class CodeSyntaxController extends TextEditingController {
+  /// 超过该字符数时自动跳过全量正则语法着色，防止大脚本编辑掉帧
+  static const int maxHighlightChars = 80000;
+
   CodeLanguage language;
   String searchHighlightQuery;
   int activeSearchMatchIndex;
@@ -80,6 +83,12 @@ class CodeSyntaxController extends TextEditingController {
     if (src.isEmpty) return TextSpan(style: base, text: src);
 
     final matches = findMatches(searchHighlightQuery);
+    if (src.length > maxHighlightChars) {
+      if (matches.isEmpty) return TextSpan(style: base, text: src);
+      final plainSpans = <InlineSpan>[];
+      _appendSegmentWithSearch(plainSpans, src, 0, src.length, base, matches);
+      return TextSpan(style: base, children: plainSpans);
+    }
     final spans = <InlineSpan>[];
     var cursor = 0;
 

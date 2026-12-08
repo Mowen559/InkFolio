@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:deepcloud_mobile/core/player/audio_service.dart';
+import 'package:deepcloud_mobile/core/player/local_media_proxy_service.dart';
 
 void main() {
   group('AudioService 队列管理与模式测试', () {
@@ -31,7 +32,6 @@ void main() {
       const t1 = AudioTrack(id: '1', title: '曲目1', url: 'https://example.com/1.mp3');
       const t2 = AudioTrack(id: '2', title: '曲目2', url: 'https://example.com/2.mp3');
       const t3 = AudioTrack(id: '3', title: '曲目3', url: 'https://example.com/3.mp3');
-      const t4 = AudioTrack(id: '4', title: '曲目4', url: 'https://example.com/4.mp3');
 
       service.addToQueue(t1);
       service.addToQueue(t2);
@@ -85,6 +85,27 @@ void main() {
       expect(service.stopAfterCurrent, isFalse);
       service.setStopAfterCurrent(true);
       expect(service.stopAfterCurrent, isTrue);
+    });
+
+    test('未初始化播放器的 stop 与 seek 不会阻塞且快速返回', () async {
+      await service.stop().timeout(const Duration(seconds: 1));
+      await service.seek(const Duration(seconds: 5)).timeout(const Duration(seconds: 1));
+      expect(service.currentTrack, isNull);
+    });
+
+    test('LocalMediaProxyService 并发 start 单飞返回一致端口', () async {
+      final proxy = LocalMediaProxyService.instance;
+      try {
+        final ports = await Future.wait([
+          proxy.start(preferredPort: 0),
+          proxy.start(preferredPort: 0),
+          proxy.start(preferredPort: 0),
+        ]);
+        expect(ports.toSet().length, 1);
+        expect(ports.first, greaterThan(0));
+      } finally {
+        await proxy.stop();
+      }
     });
   });
 }

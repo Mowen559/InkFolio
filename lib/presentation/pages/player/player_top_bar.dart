@@ -285,29 +285,80 @@ class PlayerTopBar extends StatelessWidget {
   }
 
   Widget _buildRatePopupMenu() {
-    return PopupMenuButton<double>(
-      icon: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-        decoration: BoxDecoration(
-          border: Border.all(color: Colors.white70),
-          borderRadius: BorderRadius.circular(6),
-        ),
-        child: Text(
-          '$playbackRate倍速',
-          style: const TextStyle(color: Colors.white, fontSize: 11),
+    return Builder(
+      builder: (context) => InkWell(
+        onTap: () => _showRateSliderDialog(context),
+        borderRadius: BorderRadius.circular(6),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+          decoration: BoxDecoration(
+            border: Border.all(color: Colors.white70),
+            borderRadius: BorderRadius.circular(6),
+          ),
+          child: Text(
+            '${playbackRate.toStringAsFixed(2)}倍速',
+            style: const TextStyle(color: Colors.white, fontSize: 11),
+          ),
         ),
       ),
-      tooltip: '播放倍速',
-      onSelected: onSelectPlaybackRate,
-      itemBuilder: (_) => const [
-        PopupMenuItem(value: 0.5, child: Text('0.5倍速 慢放')),
-        PopupMenuItem(value: 0.75, child: Text('0.75倍速')),
-        PopupMenuItem(value: 1.0, child: Text('1.0倍速 正常')),
-        PopupMenuItem(value: 1.25, child: Text('1.25倍速')),
-        PopupMenuItem(value: 1.5, child: Text('1.5倍速')),
-        PopupMenuItem(value: 2.0, child: Text('2.0倍速 极速')),
-        PopupMenuItem(value: 3.0, child: Text('3.0倍速 飞驰')),
-      ],
+    );
+  }
+
+  void _showRateSliderDialog(BuildContext context) {
+    var current = playbackRate.clamp(0.25, 3.0);
+    showDialog<void>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
+          title: Row(
+            children: [
+              const Text('播放倍速', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
+              const Spacer(),
+              Text(
+                '${current.toStringAsFixed(2)}x',
+                style: TextStyle(fontSize: 14, color: Theme.of(ctx).colorScheme.primary),
+              ),
+            ],
+          ),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Slider(
+                min: 0.25,
+                max: 3.0,
+                divisions: 275,
+                value: current,
+                onChanged: (v) {
+                  final next = (v * 100).round() / 100;
+                  setDialogState(() => current = next);
+                  onSelectPlaybackRate(next);
+                },
+              ),
+              const Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Text('0.25x', style: TextStyle(fontSize: 11)),
+                  Text('1.00x', style: TextStyle(fontSize: 11)),
+                  Text('3.00x', style: TextStyle(fontSize: 11)),
+                ],
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () {
+                setDialogState(() => current = 1.0);
+                onSelectPlaybackRate(1.0);
+              },
+              child: const Text('重置 1.0x'),
+            ),
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('完成'),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }

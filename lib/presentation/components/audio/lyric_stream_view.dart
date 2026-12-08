@@ -9,6 +9,7 @@ class LyricStreamView extends StatefulWidget {
   final List<LyricLine> lyrics;
   final int currentIndex;
   final int offsetMs;
+  final Duration? position;
   final String? lyricSource;
   final ValueChanged<LyricLine>? onSeekToLyric;
   final VoidCallback? onOpenLyricMatcher;
@@ -18,6 +19,7 @@ class LyricStreamView extends StatefulWidget {
     required this.lyrics,
     required this.currentIndex,
     this.offsetMs = 0,
+    this.position,
     this.lyricSource,
     this.onSeekToLyric,
     this.onOpenLyricMatcher,
@@ -210,10 +212,51 @@ class _LyricStreamViewState extends State<LyricStreamView> {
                                 : theme.colorScheme.onSurface.withOpacity(0.45)),
                         height: 1.4,
                       ),
-                      child: Text(
-                        line.text,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          if (isHighlight && line.words.isNotEmpty && widget.position != null)
+                            Text.rich(
+                              TextSpan(
+                                children: line.words.map((w) {
+                                  final effectiveMs = widget.position!.inMilliseconds + widget.offsetMs;
+                                  final absStart = line.timeMs + w.startMs;
+                                  final sung = effectiveMs >= absStart;
+                                  return TextSpan(
+                                    text: w.text,
+                                    style: TextStyle(
+                                      color: sung
+                                          ? theme.colorScheme.primary
+                                          : theme.colorScheme.primary.withAlpha(110),
+                                    ),
+                                  );
+                                }).toList(),
+                              ),
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              textAlign: TextAlign.center,
+                            )
+                          else
+                            Text(
+                              line.text,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          if (line.extendedLyrics.isNotEmpty)
+                            Text(
+                              line.extendedLyrics.first,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: isHighlight ? 12.5 : 11.5,
+                                fontWeight: FontWeight.normal,
+                                color: (isHighlight
+                                        ? theme.colorScheme.primary
+                                        : theme.colorScheme.onSurface)
+                                    .withAlpha(155),
+                              ),
+                            ),
+                        ],
                       ),
                     ),
                   ),

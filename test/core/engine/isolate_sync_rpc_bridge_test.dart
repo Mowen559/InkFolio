@@ -1,6 +1,20 @@
+import 'dart:async';
 import 'dart:isolate';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:deepcloud_mobile/core/engine/isolate/isolate_sync_rpc_bridge.dart';
+
+void _workerBlockedEntry((SendPort, int, String) args) {
+  final (replyPort, port, token) = args;
+  final watch = Stopwatch()..start();
+  final res = IsolateSyncRpcBridge.callSync(
+    port: port,
+    token: token,
+    op: 'hanging_op',
+    payload: const {'wait': true},
+  );
+  watch.stop();
+  replyPort.send((res.handled, res.data, watch.elapsedMilliseconds));
+}
 
 void _workerEchoEntry((SendPort, int, String) args) {
   final (replyPort, port, token) = args;
@@ -61,5 +75,25 @@ void main() {
       ).handled;
     });
     expect(closedHandled, isFalse);
+  });
+
+  test('IsolateSyncRpcBridge.unregisterSession unblocks actively stalled callSync socket immediately', () async {
+    const token = 'test-session-token-abort';
+    final started = Completer<void>();
+    final port = await IsolateSyncRpcBridge.registerSession(token, (op, payload) {
+      if (!started.isCompleted) started.complete();
+      return Completer<Object?>().future;
+    });
+
+    final receive = ReceivePort();
+    await Isolate.spawn(_workerBlockedEntry, (receive.sendPort, port, token));
+    await started.future.timeout(const Duration(seconds: 3));
+
+    IsolateSyncRpcBridge.unregisterSession(token);
+    final result = await receive.first.timeout(const Duration(seconds: 3)) as (bool, Object?, int);
+    receive.close();
+
+    expect(result.$1, isFalse);
+    expect(result.$3, lessThan(2000));
   });
 }

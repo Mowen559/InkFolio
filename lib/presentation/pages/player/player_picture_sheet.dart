@@ -3,6 +3,8 @@ import 'package:flutter/material.dart';
 import '../../../core/player/image_enhancement_service.dart';
 import '../../../core/player/player_picture_config_service.dart';
 import 'player_enhancement_section.dart';
+import '../../../core/device/device_profile.dart';
+import 'player_tv_picture_settings.dart';
 
 /// 播放器画面均衡调节面板（亮度 / 对比度 / 饱和度 / 色调 / 伽马）
 class PlayerPictureSheet extends StatefulWidget {
@@ -17,9 +19,11 @@ class PlayerPictureSheet extends StatefulWidget {
 
   static Future<void> show(
     BuildContext context, {
+    bool Function()? canApply,
     dynamic player,
     ValueChanged<String>? onStatusToast,
   }) {
+    if (DeviceProfile.isTv(context)) return showTvPictureSettings(context, player, onStatusToast, canApply: canApply);
     return showModalBottomSheet<void>(
       context: context,
       backgroundColor: Colors.transparent,

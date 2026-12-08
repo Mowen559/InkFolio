@@ -216,7 +216,7 @@ void main() {
       expect(textField.focusNode?.hasFocus, isTrue);
     });
 
-    testWidgets('轮播海报大舞台 (HikerBannerCarousel) 在 TV 模式下遥控器可选中、左右键切片、OK键播放', (tester) async {
+    testWidgets('轮播海报大舞台 TV 主动作与缩略图平级，确认切片后返回主动作播放', (tester) async {
       DeviceProfile.overrideMode = FormFactorOverride.tv;
       addTearDown(() {
         DeviceProfile.overrideMode = FormFactorOverride.auto;
@@ -283,16 +283,23 @@ void main() {
       final carouselFinder = find.byType(HikerBannerCarousel);
       expect(carouselFinder, findsOneWidget);
       final carouselFocusFinder = find.descendant(of: carouselFinder, matching: find.byType(TvFocusable));
-      expect(carouselFocusFinder, findsOneWidget);
+      expect(carouselFocusFinder, findsNWidgets(3));
 
       // 2. 遥控器请求海报焦点
       carouselFocusNode.requestFocus();
       await tester.pump(const Duration(milliseconds: 300));
       expect(carouselFocusNode.hasFocus, isTrue);
 
-      // 3. 测试左右键切片联动：按向右键切换到第 2 张海报
+      // 3. 下移到缩略图，右移只聚焦，确认后切换舞台。
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await tester.pump(const Duration(milliseconds: 300));
       await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
-      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(playedItem, isNull);
+      await tester.sendKeyEvent(LogicalKeyboardKey.select);
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+      await tester.pump(const Duration(milliseconds: 300));
 
       // 4. 测试遥控器 OK / Select 键触发播放
       await tester.sendKeyEvent(LogicalKeyboardKey.select);

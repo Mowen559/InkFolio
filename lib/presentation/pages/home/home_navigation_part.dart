@@ -3,6 +3,7 @@ part of '../home_page.dart';
 /// 主视口页面转发、二级子页/详情/搜索栈帧调度与刷新切片
 extension _HomeNavigationPart on _HomePageState {
   void _recordAndResetScrollForNewFrame() {
+    _focusMemory.capture();
     if (_pageStack.isNotEmpty && _scrollController.hasClients) {
       _pageStack[_pageStack.length - 1] = _pageStack.last.copyWith(scrollOffset: _scrollController.offset);
       if (_scrollController.offset > 0) _scrollController.jumpTo(0);
@@ -449,6 +450,7 @@ extension _HomeNavigationPart on _HomePageState {
 
   /// 弹出当前视口栈顶，退回上一层视口，并在子页变更过规则变量时静默刷新
   void _popFrame() {
+    _focusMemory.capture();
     if (_pageStack.length <= 1) return;
     _mutateState(() {
       final popped = _pageStack.removeLast();
@@ -465,9 +467,10 @@ extension _HomeNavigationPart on _HomePageState {
 
     if (_pageStack.isNotEmpty) {
       final prevScroll = _pageStack.last.scrollOffset;
+      final restoredFrame = _pageStack.last.sessionId;
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (_scrollController.hasClients && prevScroll > 0) {
-          _scrollController.jumpTo(prevScroll);
+        if (mounted && !DeviceProfile.isTv(context) && _pageStack.isNotEmpty && _pageStack.last.sessionId == restoredFrame && _scrollController.hasClients && prevScroll > 0) {
+          _scrollController.jumpTo(prevScroll.clamp(0, _scrollController.position.maxScrollExtent));
         }
       });
       _refreshFrameIfVariablesChanged();

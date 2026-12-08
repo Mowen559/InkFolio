@@ -6,10 +6,11 @@ import '../browser/service/headless_webview_fetcher.dart';
 import '../network/http_client.dart';
 import '../rules/hiker_draft_hot_reload_bus.dart';
 import '../rules/hiker_rule_draft_runner.dart';
-import '../rules/hiker_rule_normalizer.dart';
 import '../rules/hiker_rule_validator.dart';
 import 'agent_dom_inspector.dart';
 import 'agent_models.dart';
+import '../rules/authoring/authoring_preview.dart';
+import '../rules/authoring/rule_editable.dart';
 import 'agent_query_handlers.dart';
 
 /// 面向海阔规则的 MCP 目标页面探测与草稿热推处理器
@@ -92,7 +93,7 @@ class AgentRulePreviewHandlers {
           data: validation.toJson(),
         );
       }
-      targetRule = HikerRuleNormalizer.normalizeFromMap(rawMap).rule;
+      targetRule = RuleEditable.normalize(rawMap);
     } else {
       final id = args['id']?.toString().trim() ?? '';
       final title = args['title']?.toString().trim() ?? '';
@@ -120,8 +121,16 @@ class AgentRulePreviewHandlers {
     final page = _parseBoundedInt(args['page'], fallback: 1, min: 1, max: 999);
 
     final bus = hotReloadBus ?? HikerDraftHotReloadBus.instance;
+    final receipt = AuthoringPreview.instance.publish(
+        channel: 'hiker',
+        rule: RuleEditable.project(targetRule),
+        requestId: args['requestId']?.toString(),
+        revision: bus.revision + 1,
+        hasConsumer: bus.isPreviewPageActive);
+    if (!receipt.fresh) return AgentResult.ok(data: receipt.report);
     final revision = bus.publishDraft(
       rule: targetRule,
+      authoringRunId: receipt.run.runId,
       entry: entry,
       pagePath: pagePath,
       targetUrl: targetUrl,
@@ -130,6 +139,7 @@ class AgentRulePreviewHandlers {
     );
 
     return AgentResult.ok(data: {
+      ...receipt.report,
       'previewing': true,
       'persisted': false,
       'revision': revision,

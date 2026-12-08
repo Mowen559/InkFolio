@@ -67,6 +67,7 @@ class AppDatabase {
   }
 
   void _emitUrgentUserDataChanged() => _emitUserDataChanged(urgent: true);
+  void notifyRuleAuthoringCommit() => _emitUrgentUserDataChanged();
 
   Completer<Database>? _openCompleter;
 

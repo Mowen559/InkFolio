@@ -4,6 +4,9 @@ import '../database/app_database.dart';
 import '../engine/hiker_debug_console.dart';
 import '../market/rule_import_service.dart';
 import '../rules/deep_app_draft_runner.dart';
+import '../rules/authoring/authoring_runtime.dart';
+import '../rules/authoring/rule_commit_repository.dart';
+import 'rule_authoring_persistence.dart';
 import '../rules/hiker_rule_draft_runner.dart';
 import 'agent_context_registry.dart';
 import 'agent_fuzzy_matcher.dart';
@@ -20,6 +23,8 @@ class AgentDataSource {
     required int limit,
   }) executeHeadlessSearch;
   final Future<HikerRule> Function(HikerRule rule)? saveRule;
+  final RuleCommitRepository? ruleCommitRepository;
+  final Future<Map<String, dynamic>> Function()? queryAuthoringRuntime;
   final Future<HikerRuleDraftRunResult> Function({
     required HikerRule rule,
     required HikerDraftEntry entry,
@@ -44,6 +49,8 @@ class AgentDataSource {
     required this.loadFavorites,
     required this.executeHeadlessSearch,
     this.saveRule,
+    this.ruleCommitRepository,
+    this.queryAuthoringRuntime,
     this.executeDraftRun,
     this.executeDeepAppPipeline,
     this.loadDebugLogs,
@@ -64,6 +71,8 @@ class AgentDataSource {
   }
 
   factory AgentDataSource.fromAppDatabase() => AgentDataSource(
+        queryAuthoringRuntime: AuthoringRuntime.probe,
+        ruleCommitRepository: RuleAuthoringPersistence.create(AppDatabase.instance),
         loadRules: () => AppDatabase.instance.getAllRules(),
         loadHistory: ({int limit = 50}) => AppDatabase.instance.getHistoryList(limit: limit),
         loadFavorites: () => AppDatabase.instance.getAllFavorites(),
@@ -83,14 +92,14 @@ class AgentDataSource {
           Duration timeout = const Duration(seconds: 25),
         }) =>
             HikerRuleDraftRunner.runDraft(
-              rule: rule,
-              entry: entry,
-              targetUrl: targetUrl,
-              keyword: keyword,
-              pagePath: pagePath,
-              page: page,
-              timeout: timeout,
-            ),
+          rule: rule,
+          entry: entry,
+          targetUrl: targetUrl,
+          keyword: keyword,
+          pagePath: pagePath,
+          page: page,
+          timeout: timeout,
+        ),
       );
 
   static Future<List<Map<String, dynamic>>> _defaultHeadlessSearch({
@@ -161,8 +170,7 @@ class AgentQueryHandlers {
     }
 
     final items = rules.take(limit).map((r) {
-      final searchable = (r.searchUrl?.trim().isNotEmpty ?? false) ||
-          (r.searchFind?.trim().isNotEmpty ?? false);
+      final searchable = (r.searchUrl?.trim().isNotEmpty ?? false) || (r.searchFind?.trim().isNotEmpty ?? false);
       return {
         'id': r.id,
         'title': r.title,
@@ -196,13 +204,9 @@ class AgentQueryHandlers {
       if (ranked.isEmpty) {
         return AgentResult.error(AgentErrorCode.notFound, '未找到小程序: $ruleTitle');
       }
-      if (channelMode == AgentChannelMode.interactive &&
-          AgentFuzzyMatcher.isAmbiguous(ranked)) {
+      if (channelMode == AgentChannelMode.interactive && AgentFuzzyMatcher.isAmbiguous(ranked)) {
         return AgentResult.ambiguous(
-          candidates: ranked
-              .take(5)
-              .map((c) => {'id': c.item.id, 'title': c.item.title, 'score': c.score})
-              .toList(),
+          candidates: ranked.take(5).map((c) => {'id': c.item.id, 'title': c.item.title, 'score': c.score}).toList(),
         );
       }
       targetRules = [ranked.first.item];

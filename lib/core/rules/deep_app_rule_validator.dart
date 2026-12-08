@@ -1,3 +1,5 @@
+import '../ui_assets/ui_asset_data.dart';
+import '../ui_assets/ui_asset_providers.dart';
 import 'dart:convert';
 import '../../domain/dsl/deep_page_models.dart';
 import 'deep_app_dev_guide.dart';
@@ -12,7 +14,8 @@ class DeepAppRuleValidator {
 
   static final RegExp _appIdRegex = RegExp(r'^[a-z0-9][a-z0-9._-]{1,63}$');
   static final RegExp _exprTokenRegex = RegExp(r'\$\{([^}]*)\}');
-  static final RegExp _validPathRegex = RegExp(r'^[a-zA-Z_][a-zA-Z0-9_]*(?:\.[a-zA-Z0-9_]+|\[\d+\])*$');
+  static final RegExp _validPathRegex = RegExp(
+      r'^[a-zA-Z_][a-zA-Z0-9_]*(?:\.[a-zA-Z0-9_]+|\[\d+\])*(?:\s*\|\s*[a-zA-Z_][a-zA-Z0-9_]*)*$');
 
   static HikerRuleValidationResult validateRawJson(String rawJson) {
     try {
@@ -20,7 +23,12 @@ class DeepAppRuleValidator {
       if (decoded is! Map) {
         return const HikerRuleValidationResult(
           valid: false,
-          errors: [HikerValidationIssue(field: r'$', severity: 'error', message: 'DeepApp 规则必须为 JSON 对象')],
+          errors: [
+            HikerValidationIssue(
+                field: r'$',
+                severity: 'error',
+                message: 'DeepApp 规则必须为 JSON 对象')
+          ],
           warnings: [],
         );
       }
@@ -28,15 +36,30 @@ class DeepAppRuleValidator {
     } catch (e) {
       return HikerRuleValidationResult(
         valid: false,
-        errors: [HikerValidationIssue(field: r'$', severity: 'error', message: 'JSON 解析失败: $e')],
+        errors: [
+          HikerValidationIssue(
+              field: r'$', severity: 'error', message: 'JSON 解析失败: $e')
+        ],
         warnings: const [],
       );
     }
   }
 
-  static HikerRuleValidationResult validatePackageMap(Map<String, dynamic> input) {
+  static HikerRuleValidationResult validatePackageMap(
+      Map<String, dynamic> input) {
     final errors = <HikerValidationIssue>[];
     final warnings = <HikerValidationIssue>[];
+    final contributes = input['contributes'];
+    final hasExports =
+        contributes is Map && contributes.containsKey('uiAssets');
+    final contributed = UiAssetProviders.collect(hasExports ? [input] : [],
+        hasExports ? UiAssetData.builtins() : const []);
+    for (final issue in contributed.diagnostics) {
+      errors.add(HikerValidationIssue(
+          field: 'contributes.uiAssets',
+          severity: 'error',
+          message: '${issue['code']}: ${issue['message']}'));
+    }
 
     if (input['kind'] != 'DeepApp') {
       errors.add(const HikerValidationIssue(
@@ -114,7 +137,8 @@ class DeepAppRuleValidator {
           continue;
         }
         _checkExpressions(step, sPath, errors);
-        if (op == 'federate' && (step['sources'] is! List || (step['sources'] as List).isEmpty)) {
+        if (op == 'federate' &&
+            (step['sources'] is! List || (step['sources'] as List).isEmpty)) {
           errors.add(HikerValidationIssue(
             field: '$sPath.sources',
             severity: 'error',
@@ -206,7 +230,8 @@ class DeepAppRuleValidator {
     }
   }
 
-  static void _checkExpressions(dynamic value, String path, List<HikerValidationIssue> errors) {
+  static void _checkExpressions(
+      dynamic value, String path, List<HikerValidationIssue> errors) {
     if (value is String) {
       if (value.contains(r'${') && !RegExp(r'\$\{[^}]+\}').hasMatch(value)) {
         errors.add(HikerValidationIssue(
@@ -285,8 +310,12 @@ class DeepAppRuleValidator {
       ));
     }
 
-    if (node['props'] != null) _checkExpressions(node['props'], '$path.props', errors);
-    if (node['bind'] != null) _checkExpressions(node['bind'], '$path.bind', errors);
+    if (node['props'] != null) {
+      _checkExpressions(node['props'], '$path.props', errors);
+    }
+    if (node['bind'] != null) {
+      _checkExpressions(node['bind'], '$path.bind', errors);
+    }
 
     for (final actKey in const ['onClick', 'onChange', 'onSubmit']) {
       final actions = node[actKey];
@@ -306,7 +335,9 @@ class DeepAppRuleValidator {
         _checkExpressions(act, '$path.$actKey[$i]', errors);
         if (aType == 'navigate' && act['app'] == null) {
           final targetPage = act['page']?.toString() ?? '';
-          if (targetPage.isNotEmpty && !targetPage.contains(r'${') && !pageKeys.contains(targetPage)) {
+          if (targetPage.isNotEmpty &&
+              !targetPage.contains(r'${') &&
+              !pageKeys.contains(targetPage)) {
             errors.add(HikerValidationIssue(
               field: '$path.$actKey[$i].page',
               severity: 'error',

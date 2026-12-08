@@ -164,6 +164,8 @@ class EngineNetworkBridge {
             'redirect': followRedirects,
             'followRedirects': followRedirects,
             'toHex': toHex,
+            if (map['http2'] == true) 'http2': true,
+            if (map['protocols'] is List) 'protocols': map['protocols'],
             'fallbackUa': fallbackUa,
             'ruleTitle': currentRule.title,
             'preloadedCookie': preloadedCookie,

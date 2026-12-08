@@ -28,7 +28,6 @@ class RuleSingleShareSheet {
       context: context,
       showDragHandle: true,
       builder: (ctx) {
-        final theme = Theme.of(ctx);
         return SafeArea(
           child: SingleChildScrollView(
             padding: const EdgeInsets.fromLTRB(16, 4, 16, 18),
@@ -43,14 +42,6 @@ class RuleSingleShareSheet {
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
-                  ),
-                ),
-                const SizedBox(height: 4),
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 8),
-                  child: Text(
-                    '支持海阔视界与 DeepCloud 跨端互导',
-                    style: TextStyle(fontSize: 12, color: theme.hintColor),
                   ),
                 ),
                 const SizedBox(height: 10),

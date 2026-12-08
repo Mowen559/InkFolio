@@ -188,6 +188,8 @@ class ContributedMcpToolDescriptor {
 }
 
 class ContributionBundle {
+  final dynamic uiAssets;
+  final String packageVersion;
   final String providerId;
   final List<ContributedViewerDescriptor> viewers;
   final List<ContributedSlotDescriptor> slots;
@@ -196,6 +198,8 @@ class ContributionBundle {
   final List<ContributedMcpToolDescriptor> mcpTools;
 
   const ContributionBundle({
+    this.uiAssets = const [],
+    this.packageVersion = "0",
     required this.providerId,
     this.viewers = const [],
     this.slots = const [],
@@ -207,8 +211,18 @@ class ContributionBundle {
   static const Map<String, List<String>> _roleDefaultPipelines = {
     'searchable-source': ['search'],
     'pan-search-source': ['search', 'extractLinks'],
-    'netdisk-provider': ['listShareDir', 'flattenEpisodes', 'resolveSharePlay', 'resolveFilePlay'],
-    'stream-resolver': ['resolveSharePlay', 'resolveShare', 'resolvePlay', 'resolveUrl'],
+    'netdisk-provider': [
+      'listShareDir',
+      'flattenEpisodes',
+      'resolveSharePlay',
+      'resolveFilePlay'
+    ],
+    'stream-resolver': [
+      'resolveSharePlay',
+      'resolveShare',
+      'resolvePlay',
+      'resolveUrl'
+    ],
     'danmaku-provider': ['fetchDanmaku', 'searchDanmaku'],
     'lyrics-provider': ['fetchLyrics', 'searchLyrics'],
     'subtitle-provider': ['fetchSubtitle', 'searchSubtitle'],
@@ -244,11 +258,15 @@ class ContributionBundle {
               entryPage: m['entryPage']?.toString(),
               entryUrl: m['entryUrl']?.toString(),
               entryHtml: m['entryHtml']?.toString(),
-              extensions: (m['extensions'] is List ? m['extensions'] as List : const [])
-                  .map((e) => ViewerOpenContext.normalizeExt('$e'))
-                  .where((e) => e.isNotEmpty)
-                  .toList(),
-              mimeTypes: (m['mimeTypes'] is List ? m['mimeTypes'] as List : const []).map((e) => '$e'.toLowerCase()).toList(),
+              extensions:
+                  (m['extensions'] is List ? m['extensions'] as List : const [])
+                      .map((e) => ViewerOpenContext.normalizeExt('$e'))
+                      .where((e) => e.isNotEmpty)
+                      .toList(),
+              mimeTypes:
+                  (m['mimeTypes'] is List ? m['mimeTypes'] as List : const [])
+                      .map((e) => '$e'.toLowerCase())
+                      .toList(),
               priority: int.tryParse('${m['priority'] ?? 0}') ?? 0,
             ))
         .toList();
@@ -263,19 +281,25 @@ class ContributionBundle {
               icon: m['icon']?.toString(),
               when: m['when']?.toString(),
               order: int.tryParse('${m['order'] ?? 100}') ?? 100,
-              action: m['action'] is Map ? Map<String, dynamic>.from(m['action'] as Map) : null,
+              action: m['action'] is Map
+                  ? Map<String, dynamic>.from(m['action'] as Map)
+                  : null,
               actions: (m['actions'] is List ? m['actions'] as List : const [])
                   .whereType<Map>()
                   .map((e) => Map<String, dynamic>.from(e))
                   .toList(),
-              component: m['component'] is Map ? Map<String, dynamic>.from(m['component'] as Map) : null,
+              component: m['component'] is Map
+                  ? Map<String, dynamic>.from(m['component'] as Map)
+                  : null,
             ))
         .where((s) => s.slot.isNotEmpty)
         .toList();
 
     final providers = <ContributedProviderDescriptor>[];
     final seenProviders = <String>{};
-    for (final raw in (c['providers'] is List ? c['providers'] as List : const []).whereType<Map>()) {
+    for (final raw
+        in (c['providers'] is List ? c['providers'] as List : const [])
+            .whereType<Map>()) {
       final role = '${raw['role'] ?? ''}'.trim();
       final pipe = '${raw['pipeline'] ?? ''}'.trim();
       if (role.isEmpty || pipe.isEmpty) continue;
@@ -290,12 +314,15 @@ class ContributionBundle {
       ));
     }
 
-    final exportedPipes = pkg.exports['pipelines'] is Map ? (pkg.exports['pipelines'] as Map) : const {};
+    final exportedPipes = pkg.exports['pipelines'] is Map
+        ? (pkg.exports['pipelines'] as Map)
+        : const {};
     for (final role in pkg.roles) {
       final candidates = _roleDefaultPipelines[role] ?? const <String>[];
       var picked = '';
       for (final cand in candidates) {
-        if (pkg.pipelines.containsKey(cand) || exportedPipes.containsKey(cand)) {
+        if (pkg.pipelines.containsKey(cand) ||
+            exportedPipes.containsKey(cand)) {
           picked = cand;
           break;
         }
@@ -325,7 +352,9 @@ class ContributionBundle {
               tokens: m['tokens'] is Map
                   ? (m['tokens'] as Map).map((k, v) => MapEntry('$k', '$v'))
                   : const {},
-              template: m['template'] is Map ? Map<String, dynamic>.from(m['template'] as Map) : const {},
+              template: m['template'] is Map
+                  ? Map<String, dynamic>.from(m['template'] as Map)
+                  : const {},
             ))
         .toList();
 
@@ -344,6 +373,8 @@ class ContributionBundle {
         .toList();
 
     return ContributionBundle(
+      uiAssets: c['uiAssets'] ?? const [],
+      packageVersion: pkg.version.toString(),
       providerId: pkg.id,
       viewers: viewers,
       slots: slots,

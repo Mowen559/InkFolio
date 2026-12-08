@@ -224,6 +224,24 @@ const List<Map<String, String>> kGeneratedUiKitBlocks = [
         "field": "enableCache",
         "label": "启用本地缓存"
       }
+    },
+    {
+      "id": "blk_form_submit",
+      "type": "ActionButton",
+      "props": {
+        "label": "提交保存"
+      },
+      "onClick": [
+        {
+          "type": "submitForm",
+          "pipeline": "saveConfig",
+          "assignTo": "state.submitResult"
+        },
+        {
+          "type": "toast",
+          "message": "已提交配置"
+        }
+      ]
     }
   ]
 }''',

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../../core/rules/hiker_js_formatter.dart';
 import '../../../core/workbench/code_language.dart';
 import 'code_syntax_controller.dart';
 
@@ -96,6 +97,9 @@ class CodeEditorActions {
     }
     if (language == CodeLanguage.html) {
       return _formatHtml(lines);
+    }
+    if (language == CodeLanguage.javascript) {
+      return HikerJsFormatter.formatJs(source);
     }
     return _formatBraceLines(lines);
   }

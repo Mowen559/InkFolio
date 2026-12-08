@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import '../../core/device/device_profile.dart';
 import 'tv_focusable_card.dart';
 import 'deep_cloud_title_bar.dart';
+import 'tv_focus_viewport.dart';
 
 /// 自适应跨端导航项目
 class AdaptiveNavigationItem {
@@ -35,12 +36,16 @@ class AdaptiveScaffold extends StatelessWidget {
   final bool showSearch;
   final bool showMenuButton;
   final bool showTitleBar;
+
   /// 是否开启全通顶沉浸巨幕（让 body 延伸至顶栏后方，顶栏透明悬浮叠盖）
   final bool extendBodyBehindTitleBar;
+
   /// 通顶巨幕模式下，当前滚动位置是否已越过顶部安全区
   final bool isScrolledOverHero;
+
   /// PC / TV 端启用统一顶栏导航（方案 A：取消左侧独立白柱，将全局导航收编至顶栏，100% 释放巨幕宽度）
   final bool useTopBarNavigation;
+
   /// 是否显示底部/侧边导航栏（子页面或全屏沉浸播放器时可关闭）
   final bool showNavigationBar;
 
@@ -90,7 +95,10 @@ class AdaptiveScaffold extends StatelessWidget {
     final isCompact = DeviceProfile.isCompact(context);
 
     // 1. 手机紧凑屏：标准原生移动沉浸体验 (纯主页保留红框顶栏；其余子页面/二级页面完全不占位)
-    if (!isDesktop && !isTv && !isTablet && (formFactor == DeviceFormFactor.phone || isCompact)) {
+    if (!isDesktop &&
+        !isTv &&
+        !isTablet &&
+        (formFactor == DeviceFormFactor.phone || isCompact)) {
       final phoneTitleBar = appBar ??
           (showTitleBar
               ? DeepCloudTitleBar(
@@ -129,7 +137,9 @@ class AdaptiveScaffold extends StatelessWidget {
                           decoration: BoxDecoration(
                             border: Border(
                               top: BorderSide(
-                                color: Theme.of(context).dividerColor.withOpacity(0.08),
+                                color: Theme.of(context)
+                                    .dividerColor
+                                    .withOpacity(0.08),
                                 width: 0.8,
                               ),
                             ),
@@ -185,35 +195,19 @@ class AdaptiveScaffold extends StatelessWidget {
             if (constraints.maxHeight < 60) {
               return SingleChildScrollView(
                 physics: const NeverScrollableScrollPhysics(),
-                child: SizedBox(height: 60, child: effectiveTitleBar ?? const SizedBox.shrink()),
+                child: SizedBox(
+                    height: 60,
+                    child: effectiveTitleBar ?? const SizedBox.shrink()),
               );
             }
             if (useTopNav) {
               if (extendBodyBehindTitleBar && effectiveTitleBar != null) {
-                return Column(
-                  children: [
-                    Expanded(
-                      child: Stack(
-                        children: [
-                          Positioned.fill(child: body),
-                          Positioned(
-                            top: 0,
-                            left: 0,
-                            right: 0,
-                            child: effectiveTitleBar,
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-                );
+                return TvFocusOverlay(body: body, overlay: effectiveTitleBar);
               }
-              return Column(
-                children: [
-                  if (effectiveTitleBar != null) effectiveTitleBar,
-                  Expanded(child: body),
-                ],
-              );
+              return Column(children: [
+                if (effectiveTitleBar != null) effectiveTitleBar,
+                Expanded(child: body),
+              ]);
             }
             return Column(
               children: [
@@ -245,7 +239,9 @@ class AdaptiveScaffold extends StatelessWidget {
     if (isTablet) {
       final useTopNav = useTopBarNavigation || extendBodyBehindTitleBar;
       final tabletTitleBar = appBar ??
-          ((showTitleBar || (useTopNav && showNavigationBar) || onBackTap != null)
+          ((showTitleBar ||
+                  (useTopNav && showNavigationBar) ||
+                  onBackTap != null)
               ? DeepCloudTitleBar(
                   onMenuTap: onMenuTap ?? onBrandTap,
                   onBrandTap: onBrandTap,
@@ -276,17 +272,7 @@ class AdaptiveScaffold extends StatelessWidget {
               children: [
                 if (extendBodyBehindTitleBar && tabletTitleBar != null)
                   Expanded(
-                    child: Stack(
-                      children: [
-                        Positioned.fill(child: body),
-                        Positioned(
-                          top: 0,
-                          left: 0,
-                          right: 0,
-                          child: tabletTitleBar,
-                        ),
-                      ],
-                    ),
+                    child: TvFocusOverlay(body: body, overlay: tabletTitleBar),
                   )
                 else ...[
                   if (tabletTitleBar != null) tabletTitleBar,
@@ -320,8 +306,14 @@ class AdaptiveScaffold extends StatelessWidget {
       );
     }
 
-    if (!showTitleBar && !showNavigationBar && onBackTap == null && appBar == null) {
-      return Scaffold(drawer: drawer, floatingActionButton: floatingActionButton, body: body);
+    if (!showTitleBar &&
+        !showNavigationBar &&
+        onBackTap == null &&
+        appBar == null) {
+      return Scaffold(
+          drawer: drawer,
+          floatingActionButton: floatingActionButton,
+          body: body);
     }
     final shouldOverlayTitleBar = showTitleBar && extendBodyBehindTitleBar;
     final useTopNavDesktop = useTopBarNavigation || shouldOverlayTitleBar;
@@ -333,14 +325,19 @@ class AdaptiveScaffold extends StatelessWidget {
           title: title,
           onBackTap: onBackTap,
           showSearch: showSearch,
-          showMenuButton: showMenuButton || (useTopNavDesktop && showNavigationBar),
+          showMenuButton:
+              showMenuButton || (useTopNavDesktop && showNavigationBar),
           searchPlaceholder: searchPlaceholder,
           onSearchTap: onSearchTap,
           immersiveOverlay: shouldOverlayTitleBar,
           isScrolledOverHero: isScrolledOverHero,
-          navItems: (useTopNavDesktop && showNavigationBar) ? _toTitleBarNavItems() : const [],
+          navItems: (useTopNavDesktop && showNavigationBar)
+              ? _toTitleBarNavItems()
+              : const [],
           selectedNavIndex: currentIndex,
-          onNavSelected: (useTopNavDesktop && showNavigationBar) ? onNavigationChanged : null,
+          onNavSelected: (useTopNavDesktop && showNavigationBar)
+              ? onNavigationChanged
+              : null,
         );
     return Scaffold(
       drawer: drawer,
@@ -357,12 +354,7 @@ class AdaptiveScaffold extends StatelessWidget {
           }
           if (useTopNavDesktop) {
             if (shouldOverlayTitleBar) {
-              return Stack(
-                children: [
-                  Positioned.fill(child: body),
-                  Positioned(top: 0, left: 0, right: 0, child: effectiveTitleBar),
-                ],
-              );
+              return TvFocusOverlay(body: body, overlay: effectiveTitleBar);
             }
             return Column(children: [effectiveTitleBar, Expanded(child: body)]);
           }
@@ -489,7 +481,8 @@ class AdaptiveScaffold extends StatelessWidget {
                   child: Container(
                     width: double.infinity,
                     alignment: Alignment.center,
-                    padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 6),
+                    padding:
+                        const EdgeInsets.symmetric(vertical: 12, horizontal: 6),
                     decoration: BoxDecoration(
                       color: isSelected
                           ? theme.colorScheme.primaryContainer
@@ -516,7 +509,9 @@ class AdaptiveScaffold extends StatelessWidget {
                           textAlign: TextAlign.center,
                           style: TextStyle(
                             fontSize: 12,
-                            fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
+                            fontWeight: isSelected
+                                ? FontWeight.bold
+                                : FontWeight.normal,
                             color: isSelected
                                 ? theme.colorScheme.onPrimaryContainer
                                 : theme.colorScheme.onSurfaceVariant,

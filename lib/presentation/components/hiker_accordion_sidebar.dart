@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../domain/models/rule.dart';
-import 'hiker_rule_avatar.dart';
+import 'hiker_sidebar_rule_tile.dart';
 import 'tv_focusable_card.dart';
+import 'tv_rule_sidebar.dart';
+import '../../core/device/device_profile.dart';
 
 /// 海阔视界小程序手风琴折叠分组侧边栏 (HikerAccordionSidebar)
 /// 100% 对齐 PC 桌面端 `HikerSidebar`：
@@ -18,6 +20,8 @@ class HikerAccordionSidebar extends StatefulWidget {
   final VoidCallback onRefreshRules;
   final VoidCallback onOpenImport;
   final VoidCallback? onOpenDownloads;
+  final VoidCallback? onClose;
+  final bool autofocus;
 
   const HikerAccordionSidebar({
     super.key,
@@ -27,6 +31,8 @@ class HikerAccordionSidebar extends StatefulWidget {
     required this.onRefreshRules,
     required this.onOpenImport,
     this.onOpenDownloads,
+    this.onClose,
+    this.autofocus = false,
   });
 
   @override
@@ -99,6 +105,13 @@ class _HikerAccordionSidebarState extends State<HikerAccordionSidebar> {
 
   @override
   Widget build(BuildContext context) {
+    if (DeviceProfile.isTv(context)) {
+      return TvRuleSidebar(
+      rules: widget.rules, currentRule: widget.currentRule, groupName: _resolveGroupName,
+      categoryName: _resolveCategoryTag, onSelectRule: widget.onSelectRule,
+      onRefresh: widget.onRefreshRules, onManage: widget.onOpenImport,
+      onDownloads: widget.onOpenDownloads, onClose: widget.onClose, autofocus: widget.autofocus);
+    }
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
 
@@ -385,8 +398,8 @@ class _HikerAccordionSidebarState extends State<HikerAccordionSidebar> {
           color: isSelected
               ? (isDark ? Colors.white.withOpacity(0.9) : const Color(0xFF1E293B))
               : (isDark
-                  ? theme.colorScheme.surfaceVariant.withOpacity(0.3)
-                  : theme.colorScheme.surfaceVariant.withOpacity(0.5)),
+                  ? theme.colorScheme.surfaceContainerHighest.withOpacity(0.3)
+                  : theme.colorScheme.surfaceContainerHighest.withOpacity(0.5)),
           borderRadius: BorderRadius.circular(16),
         ),
         alignment: Alignment.center,
@@ -420,83 +433,6 @@ class _HikerAccordionSidebarState extends State<HikerAccordionSidebar> {
     );
   }
 
-  /// 规则单项 Tile (包含单字头像/网络图标、规则名、作者、高亮选中态)
-  Widget _buildRuleTile(BuildContext context, HikerRule rule, bool isSelected) {
-    final theme = Theme.of(context);
-    final isDark = theme.brightness == Brightness.dark;
-
-    return TvFocusable(
-      onTap: () => widget.onSelectRule(rule),
-      borderRadius: BorderRadius.circular(10),
-      scaleMultiplier: 1.02,
-      child: Container(
-        margin: const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-        decoration: BoxDecoration(
-          color: isSelected
-              ? (isDark
-                  ? theme.colorScheme.surfaceVariant.withOpacity(0.4)
-                  : theme.colorScheme.surfaceVariant.withOpacity(0.65))
-              : Colors.transparent,
-          borderRadius: BorderRadius.circular(10),
-          border: isSelected
-              ? Border.all(
-                  color: isDark ? Colors.white.withOpacity(0.12) : Colors.black.withOpacity(0.08),
-                  width: 0.8,
-                )
-              : null,
-        ),
-        child: Row(
-          children: [
-            // 小程序图标（加载中/无图时自动回退至单字彩质头像）
-            HikerRuleAvatar(rule: rule, size: 32, borderRadius: 8),
-            const SizedBox(width: 10),
-
-            // 规则名 + 作者
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text(
-                    rule.title,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: 13,
-                      fontWeight: isSelected ? FontWeight.bold : FontWeight.w600,
-                      color: isSelected
-                          ? theme.textTheme.titleMedium?.color
-                          : theme.textTheme.bodyMedium?.color?.withOpacity(0.9),
-                    ),
-                  ),
-                  const SizedBox(height: 2),
-                  Text(
-                    rule.author.isNotEmpty ? rule.author : '官方内置',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: 11,
-                      color: theme.hintColor.withOpacity(0.85),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-
-            // 当前选中的指示小圆点或对勾
-            if (isSelected)
-              Container(
-                width: 6,
-                height: 6,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  color: theme.colorScheme.primary,
-                ),
-              ),
-          ],
-        ),
-      ),
-    );
-  }
+  Widget _buildRuleTile(BuildContext context, HikerRule rule, bool isSelected) =>
+      buildHikerSidebarRuleTile(context, rule, isSelected, widget.onSelectRule);
 }

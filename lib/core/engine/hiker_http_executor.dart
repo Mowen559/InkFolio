@@ -9,6 +9,7 @@ import '../network/http_redirect_executor.dart';
 import '../network/hybrid_cookie_bridge.dart';
 import '../network/response_charset_decoder.dart';
 import 'hiker_github_mirror_router.dart';
+import 'hiker_http2_transport.dart';
 import 'hiker_network_bridge.dart';
 
 /// 纯 Dart 高性能海阔网络执行器 (零 curl 依赖 / Keep-Alive 连接复用 / 真并发 batchFetch)
@@ -73,28 +74,31 @@ class HikerHttpExecutor {
     bool onlyHeaders = false,
     bool redirect = true,
     bool toHex = false,
+    bool http2 = false,
+    List<String>? protocols,
     String? fallbackUa,
     String? ruleTitle,
     String? preloadedCookie,
     String? explicitCharset,
   }) async {
-    final cleaned = HikerNetworkBridge.cleanHikerFetchRequest(
-      rawUrl,
-      explicitMethod: method,
-      explicitHeaders: headers,
-    );
+    final cleaned = HikerNetworkBridge.cleanHikerFetchRequest(rawUrl, explicitMethod: method, explicitHeaders: headers);
     final cleanUrl = cleaned.cleanUrl;
     final wantMeta = withHeaders || withStatusCode || onlyHeaders;
     final virtualRes = await HikerVirtualProtocolResolver.resolveForFetch(
-      cleanUrl,
-      ruleTitle: ruleTitle,
-      withHeaders: withHeaders,
-      withStatusCode: withStatusCode,
-      onlyHeaders: onlyHeaders,
+      cleanUrl, ruleTitle: ruleTitle, withHeaders: withHeaders, withStatusCode: withStatusCode, onlyHeaders: onlyHeaders,
     );
     if (virtualRes != null) return virtualRes;
     if (cleanUrl.isEmpty || (!cleanUrl.startsWith('http://') && !cleanUrl.startsWith('https://'))) {
       return wantMeta ? _errorMeta(cleanUrl) : '';
+    }
+    if (HikerHttp2Transport.shouldUseHttp2(url: cleanUrl, headers: cleaned.headers, http2: http2, protocols: protocols)) {
+      final h2 = await HikerHttp2Transport.execute(
+        url: cleanUrl, method: onlyHeaders && (method == null || method.trim().isEmpty) ? 'HEAD' : cleaned.method,
+        headers: cleaned.headers, body: body, timeoutMs: timeoutMs, withHeaders: withHeaders, withStatusCode: withStatusCode,
+        onlyHeaders: onlyHeaders, toHex: toHex, fallbackUa: fallbackUa, ruleTitle: ruleTitle, preloadedCookie: preloadedCookie,
+        explicitCharset: cleaned.charset, protocols: protocols,
+      );
+      if (h2 != null) return h2;
     }
 
     final uri = Uri.tryParse(cleanUrl);
@@ -181,9 +185,7 @@ class HikerHttpExecutor {
           results[idx] = await executeFetch(
             rawUrl: rawUrl,
             method: opts['method']?.toString(),
-            headers: opts['headers'] is Map
-                ? Map<String, dynamic>.from(opts['headers'] as Map)
-                : null,
+            headers: opts['headers'] is Map ? Map<String, dynamic>.from(opts['headers'] as Map) : null,
             body: opts['body'],
             timeoutMs: opts['timeout'] is num ? (opts['timeout'] as num).toInt() : null,
             withHeaders: opts['withHeaders'] == true,
@@ -191,9 +193,8 @@ class HikerHttpExecutor {
             onlyHeaders: opts['onlyHeaders'] == true,
             redirect: opts['redirect'] != false,
             toHex: opts['toHex'] == true,
-            fallbackUa: fallbackUa,
-            ruleTitle: ruleTitle,
-            preloadedCookie: preloadedCookie,
+            http2: opts['http2'] == true,
+            fallbackUa: fallbackUa, ruleTitle: ruleTitle, preloadedCookie: preloadedCookie,
           );
         } catch (_) {
           results[idx] = '';

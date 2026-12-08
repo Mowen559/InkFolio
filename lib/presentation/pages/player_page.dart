@@ -32,6 +32,7 @@ import '../../core/player/multi_line_racing_engine.dart';
 import '../../core/player/pip_restore_guard.dart';
 import '../../core/player/player_av_track_controller.dart';
 import '../../core/player/player_config.dart';
+import '../../core/player/player_lifecycle_guard.dart';
 import '../../core/player/player_eof_and_progress_guard.dart';
 import '../../core/player/player_recovery_coordinator.dart';
 import '../../core/player/player_interaction_math.dart';
@@ -61,11 +62,14 @@ import 'player/player_episode_drawer.dart';
 import 'player/player_picture_sheet.dart';
 import 'player/player_session_handoff.dart';
 import 'player/player_settings_sheets.dart';
+import 'player/tv_settings_models.dart';
+import 'player/player_tv_settings.dart';
+import '../components/tv_focus_reveal.dart';
+import '../components/tv_focus_navigation.dart';
 import 'player/player_skip_settings_section.dart';
 import 'player/player_state_views.dart';
 import 'player/player_track_controller.dart';
 import 'player/player_track_picker_sheet.dart';
-
 part 'player/player_bottom_bar_part.dart';
 part 'player/player_controls_part.dart';
 part 'player/player_drawer_and_sheets_part.dart';
@@ -75,7 +79,7 @@ part 'player/player_pip_lifecycle_part.dart';
 part 'player/player_playback_part.dart';
 part 'player/player_source_heal_part.dart';
 part 'player/player_stage_part.dart';
-
+part 'player/player_tv_overlay_part.dart';
 /// 移动端与电视端全功能流媒体大舞台 (遵循规范 6.3 码率置顶与弹幕双擎网关)
 class PlayerPage extends StatefulWidget {
   final String videoUrl;
@@ -98,7 +102,6 @@ class PlayerPage extends StatefulWidget {
   final VoidCallback? onEmbeddedBack;
   final VoidCallback? onEmbeddedClose;
   final ValueChanged<int>? onEpisodeChanged;
-
   const PlayerPage({
     super.key,
     required this.videoUrl,
@@ -122,40 +125,29 @@ class PlayerPage extends StatefulWidget {
     this.onEmbeddedClose,
     this.onEpisodeChanged,
   });
-
   @override
   State<PlayerPage> createState() => _PlayerPageState();
 }
-
 class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
   late final Player _player;
   late final VideoController _controller;
-  bool _isInitialized = false;
-  bool _hasRenderedFirstFrame = false;
-
+  bool _isPageDisposed = false, _isInitialized = false, _hasRenderedFirstFrame = false;
   // 断点续播与进度同步守护锁 (规范 6.3)
-  Duration? _pendingResumePosition;
-  Duration? _initialResumeTarget;
-  bool _isResumePending = false;
-  bool _hasAppliedResume = false;
-  bool _isSeekingResume = false;
-  bool _isUserSeeking = false;
-  DateTime? _firstShortDurationAt;
-  DateTime? _resumePendingStartedAt;
-  DateTime? _resumeSeekSentAt;
+  Duration? _pendingResumePosition, _initialResumeTarget;
+  bool _isResumePending = false, _hasAppliedResume = false, _isSeekingResume = false, _isUserSeeking = false;
+  DateTime? _firstShortDurationAt, _resumePendingStartedAt, _resumeSeekSentAt;
   int _resumeRetryCount = 0;
   final PipRestoreGuard _pipRestoreGuard = PipRestoreGuard();
   Timer? _pipRestoreVerifyTimer;
-
+  final _tvSettingsMemory = TvSettingsMemory();
+  int _settingsOverlayDepth = 0;
   bool _showControls = true;
   bool _isLocked = false;
   Timer? _hideControlsTimer;
   DateTime _lastToggleTime = DateTime.fromMillisecondsSinceEpoch(0);
-
   String? _osdPrompt;
   IconData? _osdIcon;
   Timer? _osdTimer;
-
   Duration _position = Duration.zero;
   Duration _duration = Duration.zero;
   final PlayerPlaybackClock _clock = PlayerPlaybackClock();
@@ -165,7 +157,6 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
   bool _isPlaying = true;
   double _playbackRate = 1.0;
   BoxFit _fitMode = BoxFit.contain;
-
   double _brightness = 0.5;
   double _volume = 80.0;
   double _volumeBeforeMute = 80.0;
@@ -360,9 +351,12 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
       _syncAutoPipPolicy();
       _startHideTimer();
     } else {
-      VideoPipManager.instance.closePip();
+      unawaited(VideoPipManager.instance.closePip().catchError((_) {}));
       _player = Player(configuration: buildDeepCloudPlayerConfiguration(title: _effectiveTitle.isNotEmpty ? _effectiveTitle : 'DeepCloud Player'));
-      unawaited(configurePlayerDirectAndUa(_player));
+      unawaited(configurePlayerDirectAndUa(
+        _player,
+        isCancelled: () => _isPageDisposed || !mounted,
+      ));
       _controller = VideoController(_player);
       _avTrackController.attach(_player, () => _mutateState(() {}));
       _initPlayer(_effectiveVideoUrl);
@@ -396,10 +390,11 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
 
   @override
   void dispose() {
+    _isPageDisposed = true;
+    if (!(_episodeRequest?.isCompleted ?? true)) _episodeRequest?.complete();
     widget.inlineBridge?.detach();
     SleepTimerService.instance.registerVideoPauseHandler(null);
     _unregisterPlayerAgentHandle();
-    if (!(_episodeRequest?.isCompleted ?? true)) _episodeRequest?.complete();
     if (!widget.embeddedMode) {
       WidgetsBinding.instance.removeObserver(this);
       VideoPipManager.instance.isInSystemPip.removeListener(_onSystemPipChanged);
@@ -438,8 +433,8 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
     }
     if (!_handedOffToPip) {
       ActiveMediaCoordinator.instance.releaseVideoSlot(_mediaSlotToken);
-      _player.dispose();
-      MagnetStreamingManager.instance.stopTask();
+      disposePlayerSafely(_player);
+      unawaited(MagnetStreamingManager.instance.stopTask().catchError((_) => false));
     }
     super.dispose();
   }

@@ -206,6 +206,7 @@ class VideoFastLoaderService {
     String m3u8Url, {
     Map<String, String>? headers,
     int segmentCount = 2,
+    Future<void>? cancelled,
   }) async {
     final extracted = HikerActionParser.extractUrlAndHeaders(m3u8Url, initialHeaders: headers);
     final targetUrl = extracted.url;
@@ -220,7 +221,17 @@ class VideoFastLoaderService {
       return;
     }
 
+    final cancelToken = CancelToken();
+    var isAborted = false;
+    cancelled?.then((_) {
+      isAborted = true;
+      if (!cancelToken.isCancelled) {
+        cancelToken.cancel('prewarm_cancelled');
+      }
+    });
+
     try {
+      if (isAborted) return;
       final m3u8Text = await AppHttpClient.instance.fetchText(
         targetUrl,
         headers: extracted.headers.isNotEmpty ? extracted.headers : null,
@@ -228,7 +239,7 @@ class VideoFastLoaderService {
         silent: true,
       );
 
-      if (m3u8Text.isEmpty) return;
+      if (isAborted || m3u8Text.isEmpty) return;
 
       final lines = m3u8Text.split(RegExp(r'\r?\n'));
       final List<String> segmentUrls = [];
@@ -245,13 +256,15 @@ class VideoFastLoaderService {
         } catch (_) {}
       }
 
-      if (segmentUrls.isEmpty) return;
+      if (isAborted || segmentUrls.isEmpty) return;
 
       await Future.wait(
         segmentUrls.map((segUrl) async {
+          if (isAborted || cancelToken.isCancelled) return;
           try {
             await _dio.get<List<int>>(
               segUrl,
+              cancelToken: cancelToken,
               options: Options(
                 headers: {
                   ...?extracted.headers.isNotEmpty ? extracted.headers : null,

@@ -24,6 +24,9 @@ class HikerPythonRunner {
   static Future<void> _seriousPythonQueue = Future<void>.value();
 
   @visibleForTesting
+  static Duration? debugSeriousPythonQueueTimeoutOverride;
+
+  @visibleForTesting
   static Future<dynamic> runViaSeriousPythonForTest(
     String scriptPath,
     String jsonArg,
@@ -399,7 +402,7 @@ class HikerPythonRunner {
     );
   }
 
-  /// 全平台 (含 iOS/Android) 嵌入式 SeriousPython 执行（串行排队防止 CPython 并发重入崩溃）
+  /// 全平台 (含 iOS/Android) 嵌入式 SeriousPython 执行（串行排队防止 CPython 并发重入崩溃，附带队列防饥饿超时）
   static Future<dynamic> _runViaSeriousPython(
     String scriptPath,
     String jsonArg,
@@ -408,6 +411,9 @@ class HikerPythonRunner {
     String method = '',
   }) {
     final completer = Completer<dynamic>();
+    final queueTimeout = debugSeriousPythonQueueTimeoutOverride ??
+        ((action == 'batch' ? batchExecutionTimeout : executionTimeout) +
+            const Duration(seconds: 2));
     _seriousPythonQueue = _seriousPythonQueue.then((_) async {
       try {
         final res = await _runViaSeriousPythonSerial(
@@ -416,6 +422,12 @@ class HikerPythonRunner {
           workingDir,
           action: action,
           method: method,
+        ).timeout(
+          queueTimeout,
+          onTimeout: () => TvBoxSpiderAdapter.createErrorFallback(
+            method: method,
+            errorMessage: '嵌入式 Python 解释器队列等待超时 (${queueTimeout.inSeconds}s 强制释放)',
+          ),
         );
         if (!completer.isCompleted) completer.complete(res);
       } catch (e) {

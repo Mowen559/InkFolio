@@ -2,10 +2,28 @@ import 'package:flutter/material.dart';
 import '../../core/dsl/dsl_isolate_executor.dart';
 import '../../core/dsl/dsl_lan_preview_handler.dart';
 import 'deep_page_renderer.dart';
+import '../../core/rules/authoring/authoring_preview.dart';
 
 /// 隔离沙箱热预览页：接收 Electron 工作台热推时原地自动热更新，未点击保存前不污染正式应用库
-class DslSandboxPreviewPage extends StatelessWidget {
+class DslSandboxPreviewPage extends StatefulWidget {
   const DslSandboxPreviewPage({super.key});
+
+  @override
+  State<DslSandboxPreviewPage> createState() => _DslSandboxPreviewPageState();
+}
+
+class _DslSandboxPreviewPageState extends State<DslSandboxPreviewPage> {
+  @override
+  void initState() {
+    super.initState();
+    DslLanPreviewHandler.previewConsumers++;
+  }
+
+  @override
+  void dispose() {
+    DslLanPreviewHandler.previewConsumers--;
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -24,6 +42,15 @@ class DslSandboxPreviewPage extends StatelessWidget {
             DeepAppHostPage(
               key: ValueKey('${session.package.id}_${session.packageHash}_${session.receivedAtMs}'),
               pkg: session.package,
+              onPreviewStatus: session.authoringRunId == null
+                  ? null
+                  : (phase, error) {
+                      AuthoringPreview.instance.ack(session.authoringRunId,
+                          revision: session.authoringRevision!,
+                          contentHash: session.authoringContentHash!,
+                          phase: phase,
+                          error: error);
+                    },
             ),
             Positioned(
               right: 16,

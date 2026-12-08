@@ -96,9 +96,10 @@ void main() {
       expect(find.text('离线缓存当前音轨'), findsOneWidget);
       expect(find.text('睡眠定时关闭'), findsOneWidget);
       expect(find.text('歌词匹配与时间校准'), findsOneWidget);
-      expect(find.byKey(const Key('audio_speed_1.5')), findsOneWidget);
+      expect(find.byKey(const Key('audio_speed_slider')), findsOneWidget);
 
-      await tester.tap(find.byKey(const Key('audio_speed_1.5')));
+      final slider = tester.widget<Slider>(find.byKey(const Key('audio_speed_slider')));
+      slider.onChanged?.call(1.5);
       await tester.pumpAndSettle();
       expect(audio.playbackRate, closeTo(1.5, 0.01));
     });
@@ -133,7 +134,7 @@ void main() {
       await tester.pumpAndSettle();
 
       // 1. 初始焦点自动落在播放/暂停核心大圆钮上
-      expect(FocusManager.instance.primaryFocus?.debugLabel, 'audio_transport_2');
+      expect(FocusManager.instance.primaryFocus?.debugLabel, 'audio_transport_3');
 
       // 2. 右移焦点：播放 -> 下一曲 -> 快进 -> 更多三点按钮
       await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
@@ -143,7 +144,7 @@ void main() {
       await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
       await tester.pumpAndSettle();
 
-      expect(FocusManager.instance.primaryFocus?.debugLabel, 'audio_transport_5');
+      expect(FocusManager.instance.primaryFocus?.debugLabel, 'audio_transport_6');
 
       // 3. 回车打开 AudioStageMoreSheet，再按 Escape 关闭
       await tester.sendKeyEvent(LogicalKeyboardKey.enter);

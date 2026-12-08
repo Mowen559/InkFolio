@@ -1,9 +1,11 @@
 import 'package:flutter/material.dart';
+import '../../../../core/rules/hiker_js_formatter.dart';
 import '../../../../core/rules/hiker_rule_dev_guide.dart';
 import '../../../../core/rules/hiker_rule_validator.dart';
 import '../../../../core/workbench/code_language.dart';
 import '../../workbench/code_editor_actions.dart';
 import '../../workbench/code_syntax_controller.dart';
+import 'rule_code_editor_aux_bars.dart';
 import 'rule_dev_guide_sheet.dart';
 
 /// 仿海阔视界全屏高亮规则脚本编辑器弹窗
@@ -12,6 +14,8 @@ class RuleCodeFullscreenEditor extends StatefulWidget {
   final String fieldLabel;
   final String initialCode;
   final bool warnMissingResult;
+  final List<String> availablePagePaths;
+  final ValueChanged<String>? onJumpToPage;
 
   const RuleCodeFullscreenEditor({
     super.key,
@@ -19,6 +23,8 @@ class RuleCodeFullscreenEditor extends StatefulWidget {
     required this.fieldLabel,
     required this.initialCode,
     this.warnMissingResult = false,
+    this.availablePagePaths = const [],
+    this.onJumpToPage,
   });
 
   static Future<String?> open(
@@ -27,6 +33,8 @@ class RuleCodeFullscreenEditor extends StatefulWidget {
     required String fieldLabel,
     required String initialCode,
     bool warnMissingResult = false,
+    List<String> availablePagePaths = const [],
+    ValueChanged<String>? onJumpToPage,
   }) {
     return Navigator.of(context).push<String>(
       MaterialPageRoute(
@@ -36,6 +44,8 @@ class RuleCodeFullscreenEditor extends StatefulWidget {
           fieldLabel: fieldLabel,
           initialCode: initialCode,
           warnMissingResult: warnMissingResult,
+          availablePagePaths: availablePagePaths,
+          onJumpToPage: onJumpToPage,
         ),
       ),
     );
@@ -51,10 +61,14 @@ class _RuleCodeFullscreenEditorState extends State<RuleCodeFullscreenEditor> {
   final TextEditingController _findController = TextEditingController();
   final TextEditingController _replaceController = TextEditingController();
   final ScrollController _editorScroll = ScrollController();
+  final ScrollController _gutterScroll = ScrollController();
 
   bool _darkTheme = true;
   bool _showFindBar = false;
   bool _showSnippets = false;
+  int _lineCount = 1;
+  List<String> _pageRefs = const [];
+  List<({String label, String code, int? backOffset})> _autoSuggestions = const [];
   List<HikerValidationIssue> _issues = const [];
   List<({int start, int end})> _matches = const [];
   int _matchIdx = -1;
@@ -68,27 +82,72 @@ class _RuleCodeFullscreenEditorState extends State<RuleCodeFullscreenEditor> {
       language: CodeLanguage.javascript,
       text: widget.initialCode,
     );
+    _editorScroll.addListener(_syncGutterScroll);
+    _codeController.addListener(_onCodeOrCursorChanged);
+    _refreshCodeMetadata();
   }
 
   @override
   void dispose() {
+    _editorScroll.removeListener(_syncGutterScroll);
+    _codeController.removeListener(_onCodeOrCursorChanged);
     _codeController.dispose();
     _undoController.dispose();
     _findController.dispose();
     _replaceController.dispose();
     _editorScroll.dispose();
+    _gutterScroll.dispose();
     super.dispose();
   }
 
-  void _insertText(String snippet, {int? cursorBackOffset}) {
+  void _syncGutterScroll() {
+    if (_gutterScroll.hasClients && _editorScroll.hasClients) {
+      _gutterScroll.jumpTo(_editorScroll.offset.clamp(0.0, _gutterScroll.position.maxScrollExtent));
+    }
+  }
+
+  void _onCodeOrCursorChanged() {
+    _refreshCodeMetadata();
+  }
+
+  void _refreshCodeMetadata() {
     final text = _codeController.text;
-    final sel = _codeController.selection;
-    final start = sel.isValid && sel.start >= 0 ? sel.start : text.length;
-    final end = sel.isValid && sel.end >= 0 ? sel.end : text.length;
-    final nextText = text.replaceRange(start, end, snippet);
-    var nextOffset = start + snippet.length;
-    if (cursorBackOffset != null && cursorBackOffset > 0 && nextOffset >= cursorBackOffset) {
-      nextOffset -= cursorBackOffset;
+    final nextLines = text.isEmpty ? 1 : '\n'.allMatches(text).length + 1;
+    final allowed = widget.availablePagePaths.map((e) => e.trim()).where((e) => e.isNotEmpty).toSet();
+    final nextRefs = allowed.isEmpty || widget.onJumpToPage == null
+        ? const <String>[]
+        : HikerJsFormatter.extractPageRefs(text).where(allowed.contains).toList();
+    final nextSug = RuleCodeEditorAuxBars.matchSuggestions(_codeController);
+    if (!mounted) return;
+    if (nextLines != _lineCount ||
+        nextRefs.length != _pageRefs.length ||
+        nextSug.length != _autoSuggestions.length) {
+      setState(() {
+        _lineCount = nextLines;
+        _pageRefs = nextRefs;
+        _autoSuggestions = nextSug;
+      });
+    }
+  }
+
+  void _insertText(String snippet, {int? cursorBackOffset}) {
+    CodeEditorActions.insertSnippet(_codeController, snippet, cursorBackOffset: cursorBackOffset);
+  }
+
+  void _applySuggestion(({String label, String code, int? backOffset}) picked) {
+    final text = _codeController.text;
+    final offset = _codeController.selection.baseOffset;
+    if (offset < 0 || offset > text.length) {
+      _insertText(picked.code, cursorBackOffset: picked.backOffset);
+      return;
+    }
+    final before = text.substring(0, offset);
+    final m = RegExp(r'([A-Za-z0-9_$.]{2,})$').firstMatch(before);
+    final replaceStart = m?.start ?? offset;
+    final nextText = text.replaceRange(replaceStart, offset, picked.code);
+    var nextOffset = replaceStart + picked.code.length;
+    if (picked.backOffset != null && picked.backOffset! > 0 && nextOffset >= picked.backOffset!) {
+      nextOffset -= picked.backOffset!;
     }
     _codeController.value = TextEditingValue(
       text: nextText,
@@ -157,6 +216,7 @@ class _RuleCodeFullscreenEditorState extends State<RuleCodeFullscreenEditor> {
     final bg = _darkTheme ? const Color(0xFF1E1F22) : const Color(0xFFFAFAFA);
     final fg = _darkTheme ? const Color(0xFFBCBEC4) : const Color(0xFF1F2328);
     final barBg = _darkTheme ? const Color(0xFF2B2D30) : const Color(0xFFF0F2F5);
+    final isLarge = _codeController.text.length > CodeSyntaxController.maxHighlightChars;
 
     return PopScope(
       canPop: !_isDirty,
@@ -175,7 +235,7 @@ class _RuleCodeFullscreenEditorState extends State<RuleCodeFullscreenEditor> {
             onPressed: _handleBackPressed,
           ),
           title: Text(
-            widget.fieldLabel,
+            '${widget.fieldLabel} (${_lineCount}行${isLarge ? ' · 轻量' : ''})',
             style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
           ),
           actions: [
@@ -204,7 +264,7 @@ class _RuleCodeFullscreenEditorState extends State<RuleCodeFullscreenEditor> {
             ),
             IconButton(
               icon: const Icon(Icons.auto_fix_high_rounded, size: 20),
-              tooltip: '格式化缩进',
+              tooltip: '美化格式化 JS',
               onPressed: () {
                 final formatted = CodeEditorActions.formatCode(_codeController.text, CodeLanguage.javascript);
                 if (formatted != _codeController.text) {
@@ -244,153 +304,81 @@ class _RuleCodeFullscreenEditorState extends State<RuleCodeFullscreenEditor> {
         ),
         body: Column(
           children: [
-            if (_showFindBar) _buildFindBar(barBg, fg),
-            if (_issues.isNotEmpty) _buildIssuesBanner(),
+            if (_showFindBar)
+              RuleCodeEditorAuxBars.buildFindBar(
+                findController: _findController,
+                replaceController: _replaceController,
+                codeController: _codeController,
+                matches: _matches,
+                matchIdx: _matchIdx,
+                barBg: barBg,
+                fg: fg,
+                onUpdateFind: _updateFind,
+              ),
+            if (_pageRefs.isNotEmpty)
+              RuleCodeEditorAuxBars.buildPageRefsBar(
+                pageRefs: _pageRefs,
+                barBg: barBg,
+                fg: fg,
+                onJumpToPage: (path) {
+                  final text = _codeController.text;
+                  Navigator.of(context).pop(text);
+                  widget.onJumpToPage?.call(path);
+                },
+              ),
+            if (_issues.isNotEmpty)
+              RuleCodeEditorAuxBars.buildIssuesBanner(
+                issues: _issues,
+                onDismiss: () => setState(() => _issues = const []),
+              ),
             Expanded(
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                child: TextField(
-                  key: const ValueKey('rule_code_fullscreen_textfield'),
-                  controller: _codeController,
-                  undoController: _undoController,
-                  scrollController: _editorScroll,
-                  expands: true,
-                  maxLines: null,
-                  minLines: null,
-                  textAlignVertical: TextAlignVertical.top,
-                  style: TextStyle(
-                    fontFamily: 'monospace',
-                    fontSize: 13.5,
-                    height: 1.55,
-                    color: fg,
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  RuleCodeEditorAuxBars.buildLineGutter(
+                    scrollController: _gutterScroll,
+                    lineCount: _lineCount,
+                    barBg: barBg,
+                    fg: fg,
                   ),
-                  decoration: InputDecoration(
-                    border: InputBorder.none,
-                    hintText: '以 js: 开头编写脚本，完成后调用 setResult(d); ...',
-                    hintStyle: TextStyle(color: fg.withAlpha(110)),
+                  Expanded(
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                      child: TextField(
+                        key: const ValueKey('rule_code_fullscreen_textfield'),
+                        controller: _codeController,
+                        undoController: _undoController,
+                        scrollController: _editorScroll,
+                        expands: true,
+                        maxLines: null,
+                        minLines: null,
+                        textAlignVertical: TextAlignVertical.top,
+                        style: TextStyle(
+                          fontFamily: 'monospace',
+                          fontSize: 13.5,
+                          height: 1.55,
+                          color: fg,
+                        ),
+                        decoration: InputDecoration(
+                          border: InputBorder.none,
+                          hintText: '以 js: 开头编写脚本，完成后调用 setResult(d); ...',
+                          hintStyle: TextStyle(color: fg.withAlpha(110)),
+                        ),
+                      ),
+                    ),
                   ),
-                ),
+                ],
               ),
             ),
+            if (_autoSuggestions.isNotEmpty)
+              RuleCodeEditorAuxBars.buildAutocompleteBar(
+                matches: _autoSuggestions,
+                barBg: barBg,
+                onPick: _applySuggestion,
+              ),
             _buildBottomQuickBar(barBg, fg),
           ],
         ),
-      ),
-    );
-  }
-
-  Widget _buildFindBar(Color barBg, Color fg) {
-    return Container(
-      color: barBg,
-      padding: const EdgeInsets.fromLTRB(12, 4, 8, 8),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Row(
-            children: [
-              Expanded(
-                child: TextField(
-                  controller: _findController,
-                  style: TextStyle(color: fg, fontSize: 13),
-                  decoration: InputDecoration(
-                    isDense: true,
-                    hintText: '查找关键字...',
-                    hintStyle: TextStyle(color: fg.withAlpha(120)),
-                    contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
-                  ),
-                  onChanged: (q) => _updateFind(q),
-                ),
-              ),
-              const SizedBox(width: 8),
-              Text(
-                _matches.isEmpty ? '0/0' : '${_matchIdx + 1}/${_matches.length}',
-                style: TextStyle(color: fg.withAlpha(180), fontSize: 12),
-              ),
-              IconButton(
-                icon: Icon(Icons.keyboard_arrow_up, color: fg),
-                onPressed: _matches.isEmpty
-                    ? null
-                    : () => _updateFind(_findController.text, forceIndex: _matchIdx - 1),
-              ),
-              IconButton(
-                icon: Icon(Icons.keyboard_arrow_down, color: fg),
-                onPressed: _matches.isEmpty
-                    ? null
-                    : () => _updateFind(_findController.text, forceIndex: _matchIdx + 1),
-              ),
-            ],
-          ),
-          const SizedBox(height: 6),
-          Row(
-            children: [
-              Expanded(
-                child: TextField(
-                  controller: _replaceController,
-                  style: TextStyle(color: fg, fontSize: 13),
-                  decoration: InputDecoration(
-                    isDense: true,
-                    hintText: '替换为...',
-                    hintStyle: TextStyle(color: fg.withAlpha(120)),
-                    contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
-                  ),
-                ),
-              ),
-              const SizedBox(width: 6),
-              TextButton(
-                onPressed: _matches.isEmpty
-                    ? null
-                    : () {
-                        CodeEditorActions.replaceCurrent(_codeController, _findController.text, _replaceController.text, _matchIdx);
-                        _updateFind(_findController.text, forceIndex: _matchIdx);
-                      },
-                child: const Text('替换'),
-              ),
-              TextButton(
-                onPressed: _matches.isEmpty
-                    ? null
-                    : () {
-                        CodeEditorActions.replaceAll(_codeController, _findController.text, _replaceController.text);
-                        _updateFind(_findController.text);
-                      },
-                child: const Text('全部'),
-              ),
-            ],
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildIssuesBanner() {
-    final first = _issues.first;
-    final isErr = first.severity == 'error';
-    return Container(
-      width: double.infinity,
-      color: isErr ? Colors.red.withAlpha(38) : Colors.amber.withAlpha(38),
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-      child: Row(
-        children: [
-          Icon(
-            isErr ? Icons.error_outline : Icons.warning_amber_rounded,
-            size: 16,
-            color: isErr ? Colors.redAccent : Colors.amber,
-          ),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Text(
-              '${first.message}${_issues.length > 1 ? '（共 ${_issues.length} 项）' : ''}',
-              style: const TextStyle(fontSize: 12),
-            ),
-          ),
-          IconButton(
-            icon: const Icon(Icons.close, size: 16),
-            padding: EdgeInsets.zero,
-            constraints: const BoxConstraints(),
-            onPressed: () => setState(() => _issues = const []),
-          ),
-        ],
       ),
     );
   }

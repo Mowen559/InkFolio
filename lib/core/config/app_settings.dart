@@ -30,6 +30,7 @@ class AppSettings extends ChangeNotifier {
   static const String keyTvHwdecMode = '__setting_tv_hwdec_mode__';
   static const String keyUserAgreementAcceptedVersion = '__setting_user_agreement_accepted_version__';
   static const String keyUserAgreementAcceptedAt = '__setting_user_agreement_accepted_at__';
+  static const String keyLastSeenAppVersion = '__setting_last_seen_app_version__';
   static const String keyUpdateMirrorPrefix = '__setting_update_mirror_prefix__';
   static const String currentUserAgreementVersion = UserAgreementContent.version;
 
@@ -49,6 +50,7 @@ class AppSettings extends ChangeNotifier {
   String _tvHwdecMode = 'auto';
   String _acceptedUserAgreementVersion = '';
   String _acceptedUserAgreementAt = '';
+  String _lastSeenAppVersion = '';
   String _updateMirrorPrefix = ReleaseMirror.defaultMirrorPrefix;
   bool _isInitialized = false;
 
@@ -83,6 +85,7 @@ class AppSettings extends ChangeNotifier {
   bool get hasAcceptedUserAgreement => _acceptedUserAgreementVersion == currentUserAgreementVersion;
   String get acceptedUserAgreementVersion => _acceptedUserAgreementVersion;
   String get acceptedUserAgreementAt => _acceptedUserAgreementAt;
+  String get lastSeenAppVersion => _lastSeenAppVersion;
   String get updateMirrorPrefix => _updateMirrorPrefix;
   bool get isInitialized => _isInitialized;
 
@@ -136,6 +139,7 @@ class AppSettings extends ChangeNotifier {
 
       _acceptedUserAgreementVersion = (await AppDatabase.instance.getVar(keyUserAgreementAcceptedVersion))?.trim() ?? '';
       _acceptedUserAgreementAt = (await AppDatabase.instance.getVar(keyUserAgreementAcceptedAt))?.trim() ?? '';
+      _lastSeenAppVersion = (await AppDatabase.instance.getVar(keyLastSeenAppVersion))?.trim() ?? '';
       final valMirror = await AppDatabase.instance.getVar(keyUpdateMirrorPrefix);
       _updateMirrorPrefix = valMirror == null ? ReleaseMirror.defaultMirrorPrefix : ReleaseMirror.normalizePrefix(valMirror);
 
@@ -162,6 +166,7 @@ class AppSettings extends ChangeNotifier {
       _tvHwdecMode = 'auto';
       _acceptedUserAgreementVersion = '';
       _acceptedUserAgreementAt = '';
+      _lastSeenAppVersion = '';
       _updateMirrorPrefix = ReleaseMirror.defaultMirrorPrefix;
       if (_agentPairingToken.isEmpty) _agentPairingToken = generateSecurePairingToken();
     }
@@ -453,31 +458,36 @@ class AppSettings extends ChangeNotifier {
     } catch (_) {}
   }
 
+  /// 记录当前已读版本，确保每次版本升级后自动弹窗仅显示一次
+  Future<void> markAppVersionSeen(String version) async {
+    final norm = version.trim();
+    if (norm.isEmpty || _lastSeenAppVersion == norm) return;
+    _lastSeenAppVersion = norm;
+    notifyListeners();
+    try { await _writeVar(keyLastSeenAppVersion, norm); } catch (_) {}
+  }
+
   /// 设置 GitHub 下载加速镜像前缀（空串代表官方直连）
   Future<void> setUpdateMirrorPrefix(String prefix) async {
     final norm = ReleaseMirror.normalizePrefix(prefix);
     if (_updateMirrorPrefix == norm) return;
     _updateMirrorPrefix = norm;
     notifyListeners();
-    try {
-      await _writeVar(keyUpdateMirrorPrefix, norm);
-    } catch (_) {}
+    try { await _writeVar(keyUpdateMirrorPrefix, norm); } catch (_) {}
   }
 
   /// 仅用于测试重置或注入协议确认状态
   @visibleForTesting
   Future<void> setUserAgreementStateForTest({
-    String version = '',
-    String acceptedAt = '',
-    bool persist = true,
+    String version = '', String acceptedAt = '', String? lastSeenVersion, bool persist = true,
   }) async {
-    _acceptedUserAgreementVersion = version;
-    _acceptedUserAgreementAt = acceptedAt;
-    _isInitialized = true;
-    notifyListeners();
+    _acceptedUserAgreementVersion = version; _acceptedUserAgreementAt = acceptedAt;
+    if (lastSeenVersion != null) _lastSeenAppVersion = lastSeenVersion;
+    _isInitialized = true; notifyListeners();
     if (persist) {
       await _writeVar(keyUserAgreementAcceptedVersion, version);
       await _writeVar(keyUserAgreementAcceptedAt, acceptedAt);
+      if (lastSeenVersion != null) await _writeVar(keyLastSeenAppVersion, lastSeenVersion);
     }
   }
 }

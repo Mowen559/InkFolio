@@ -1,15 +1,46 @@
+/// 逐字歌词时间片实体（卡拉 OK 模式）
+class LyricWordToken {
+  final int startMs;
+  final int durationMs;
+  final String text;
+
+  const LyricWordToken({
+    required this.startMs,
+    required this.durationMs,
+    required this.text,
+  });
+}
+
 /// LRC 歌词行数据实体
 class LyricLine {
   final Duration time;
   final String text;
+  final List<LyricWordToken> words;
+  final List<String> extendedLyrics;
 
   const LyricLine({
     required this.time,
     required this.text,
+    this.words = const [],
+    this.extendedLyrics = const [],
   });
 
   int get timeMs => time.inMilliseconds;
   double get timeSeconds => time.inMilliseconds / 1000.0;
+
+  LyricLine copyWith({
+    Duration? time,
+    String? text,
+    List<LyricWordToken>? words,
+    List<String>? extendedLyrics,
+  }) {
+    return LyricLine(
+      time: time ?? this.time,
+      text: text ?? this.text,
+      words: words ?? this.words,
+      extendedLyrics: extendedLyrics ?? this.extendedLyrics,
+    );
+  }
 
   @override
   String toString() => '[${time.inMinutes}:${(time.inSeconds % 60).toString().padLeft(2, '0')}] $text';

@@ -67,8 +67,10 @@ async function apiJson(url, opts = {}) {
 }
 
 async function invokeTool(tool, args = {}) {
+  const budget = tool === 'test_rule_draft' ? Math.min(120000, Number(args.totalTimeoutMs || 60000)) + 5000 : 10000;
   return apiJson('/api/agent/invoke', {
     method: 'POST',
+    signal: AbortSignal.timeout(budget),
     body: JSON.stringify({ tool, args, channelMode: 'interactive' })
   });
 }
@@ -135,6 +137,7 @@ function esc(s) {
 }
 
 function createEmptyHikerRule() {
+  resetAuthoringBaseline();
   loadRuleIntoEditor({
     title: '', author: '', version: 0, group: '默认',
     url: 'hiker://empty', col_type: 'movie_3', ua: 'mobile', type: 'video',
@@ -149,6 +152,8 @@ async function selectRule(title) {
     toast(res.message || '加载规则失败', true);
     return;
   }
+  resetAuthoringBaseline();
+  setAuthoringBaseline(res.data);
   loadRuleIntoEditor(res.data.rule, res.data.ruleKind || 'hiker');
   renderRuleList();
 }
@@ -157,6 +162,7 @@ function loadRuleIntoEditor(ruleObj, kind) {
   S.currentKind = kind;
   S.currentRule = JSON.parse(JSON.stringify(ruleObj));
   document.getElementById('deepAppBanner').classList.toggle('hidden', kind !== 'deep_app');
+  if (typeof onDeepAppLoaded === 'function') onDeepAppLoaded(S.currentRule, kind);
   if (kind === 'deep_app') {
     document.getElementById('jsonArea').value = JSON.stringify(S.currentRule, null, 2);
     switchTab('json');
@@ -262,7 +268,7 @@ function bumpVersion() {
 }
 
 function setUa(v) { document.getElementById('f_ua').value = v; markDirty(); }
-function markDirty() { S.dirty = true; }
+function markDirty() { S.dirty = true; S.editVersion = (S.editVersion || 0) + 1; }
 function syncFormToJson() { document.getElementById('jsonArea').value = JSON.stringify(collectRuleObj(), null, 2); }
 function formatJsonArea() {
   try {
@@ -280,72 +286,6 @@ function applyJsonToForm() {
 function copyJsonArea() {
   navigator.clipboard.writeText(document.getElementById('jsonArea').value);
   toast('已复制 JSON');
-}
-
-async function runValidate() {
-  const res = await invokeTool('validate_rule', { rule: collectRuleObj() });
-  const d = res.data || {};
-  const box = document.getElementById('validateBox');
-  const errs = (d.errors || []).map(x => '❌ ' + x.field + ': ' + x.message);
-  const warns = (d.warnings || []).map(x => '⚠️ ' + x.field + ': ' + x.message);
-  if (!errs.length && !warns.length) {
-    box.className = 'diag-box';
-    box.textContent = '✅ 校验通过，未发现报错或警告';
-  } else {
-    box.className = 'diag-box' + (errs.length ? ' err' : '');
-    box.textContent = [...errs, ...warns].join('\n');
-  }
-  switchTab('debug');
-}
-
-async function runDraftTest() {
-  switchTab('debug');
-  const rule = collectRuleObj();
-  document.getElementById('dbgMeta').textContent = '正在沙箱执行...';
-  const entry = document.getElementById('dbgEntry').value;
-  const targetVal = document.getElementById('dbgTargetUrl').value.trim();
-  const res = await invokeTool('test_rule_draft', {
-    rule,
-    entry,
-    keyword: document.getElementById('dbgKeyword').value,
-    targetUrl: entry === 'page' ? undefined : (targetVal || undefined),
-    pagePath: entry === 'page' ? targetVal : undefined,
-    page: parseInt(document.getElementById('dbgPage').value || '1', 10) || 1
-  });
-  const d = res.data || {};
-  document.getElementById('dbgMeta').textContent = `(${d.durationMs ?? 0}ms · ${d.itemCount ?? 0} 项)`;
-  document.getElementById('dbgItems').textContent = d.error ? ('错误: ' + d.error) : JSON.stringify(d.items ?? d.data ?? d, null, 2);
-  document.getElementById('dbgLogs').textContent = Array.isArray(d.logs) ? d.logs.join('\n') : '';
-}
-
-async function fetchLogsOnly() {
-  const rule = collectRuleObj();
-  const res = await invokeTool('get_rule_debug_logs', { ruleTitle: rule.title || undefined, limit: 60 });
-  const logs = (res.data && res.data.logs) || [];
-  document.getElementById('dbgLogs').textContent = logs.map(l => l.formatted).join('\n') || '暂无日志';
-}
-
-async function saveCurrentRule() {
-  if (S.currentKind === 'deep_app') {
-    toast('DeepApp 请前往桌面端 DeepCloud /dsl-studio 编辑保存', true);
-    return;
-  }
-  const obj = collectRuleObj();
-  const res = await apiJson('/saveRule', { method: 'POST', body: JSON.stringify(obj) });
-  if (res.isSuccess) {
-    S.dirty = false;
-    toast(`已保存规则「${res.title}」`);
-    await bootstrap();
-  } else {
-    toast(res.errorMsg || '保存失败', true);
-  }
-}
-
-async function previewCurrentDeepApp() {
-  const obj = collectRuleObj();
-  const res = await invokeTool('preview_deep_app', { rule: obj });
-  if (res.status === 'OK') toast('已推送到客户端真机热预览页');
-  else toast(res.message || '预览失败', true);
 }
 
 async function openGuideModal() {

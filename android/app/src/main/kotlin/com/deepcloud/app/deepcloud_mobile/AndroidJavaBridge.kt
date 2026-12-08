@@ -17,7 +17,7 @@ import java.util.concurrent.Executors
 object AndroidJavaBridge {
     private data class Session(val root: File, val reflection: JavaReflectionSession)
     private val sessions = LinkedHashMap<String, Session>(16, 0.75f, true)
-    private val executor = Executors.newSingleThreadExecutor()
+    private val executor = Executors.newCachedThreadPool()
     private val main = Handler(Looper.getMainLooper())
     private var channel: MethodChannel? = null
 
@@ -28,23 +28,29 @@ object AndroidJavaBridge {
                     val response = try {
                         val id = call.argument<String>("session") ?: error("Missing Java session")
                         if (call.method == "close") {
-                            sessions.remove(id)?.reflection?.close()
+                            val removed = synchronized(sessions) { sessions.remove(id) }
+                            removed?.let { synchronized(it) { it.reflection.close() } }
                             null
                         } else {
                             require(call.method == "invoke") { "Unknown native Java method" }
                             val request = call.argument<Map<String, Any?>>("request") ?: error("Missing Java request")
                             val op = request["op"]
-                            val session = sessions[id] ?: createSession(context, id, call.argument<String>("root"))
-                            require(session.root == File(call.argument<String>("root") ?: error("Rule root is required")).canonicalFile) { "Java session root changed" }
+                            val rootArg = call.argument<String>("root")
+                            val session = synchronized(sessions) {
+                                sessions[id] ?: createSession(context, id, rootArg)
+                            }
+                            require(session.root == File(rootArg ?: error("Rule root is required")).canonicalFile) { "Java session root changed" }
                             val value = if (op == "capabilities") {
                                 // Exercise reflection, rather than infer readiness from Platform.isAndroid.
                                 Class.forName("java.lang.String").getMethod("valueOf", Int::class.javaPrimitiveType).invoke(null, 1)
                                 mapOf("androidRuntime" to true, "nativeClassBridge" to true, "dexExecution" to true)
                             } else {
-                                if (op == "load" && !request["path"].toString().let { it == "null" || it.isEmpty() }) {
-                                    session.reflection.setLoader(loadDex(context, session.root, request["path"].toString()))
+                                synchronized(session) {
+                                    if (op == "load" && !request["path"].toString().let { it == "null" || it.isEmpty() }) {
+                                        session.reflection.setLoader(loadDex(context, session.root, request["path"].toString()))
+                                    }
+                                    session.reflection.execute(request)
                                 }
-                                session.reflection.execute(request)
                             }
                             mapOf("ok" to true, "value" to value)
                         }
@@ -110,6 +116,11 @@ object AndroidJavaBridge {
     fun release() {
         channel?.setMethodCallHandler(null)
         channel = null
-        executor.execute { sessions.values.forEach { it.reflection.close() }; sessions.clear() }
+        executor.execute {
+            val snapshot = synchronized(sessions) {
+                sessions.values.toList().also { sessions.clear() }
+            }
+            snapshot.forEach { synchronized(it) { it.reflection.close() } }
+        }
     }
 }

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 import '../../domain/models/rule.dart';
 import '../../domain/models/rule_item.dart';
 import '../engine/hiker_debug_console.dart';
@@ -12,6 +13,7 @@ enum HikerDraftEntry {
   search,
   detail,
   page,
+  action,
 }
 
 /// 规则草稿无状态沙箱试跑结果
@@ -23,6 +25,7 @@ class HikerRuleDraftRunResult {
   final int durationMs;
   final List<RuleItem> items;
   final List<String> logs;
+  final Map<String, String> capturedVars;
   final String? errorMessage;
 
   const HikerRuleDraftRunResult({
@@ -33,6 +36,7 @@ class HikerRuleDraftRunResult {
     this.resolvedCodePreview,
     this.items = const [],
     this.logs = const [],
+    this.capturedVars = const {},
     this.errorMessage,
   });
 
@@ -78,6 +82,9 @@ class HikerRuleDraftRunner {
       case 'page':
       case 'subpage':
         return HikerDraftEntry.page;
+      case 'action':
+      case 'lazy':
+        return HikerDraftEntry.action;
       default:
         return HikerDraftEntry.home;
     }
@@ -114,8 +121,10 @@ class HikerRuleDraftRunner {
     String? targetUrl,
     String keyword = '',
     String? pagePath,
+    String? actionCode,
     int page = 1,
     Map<String, dynamic>? extraParams,
+    Map<String, String>? sandboxVariables,
     Duration timeout = const Duration(seconds: 25),
     HikerRuleSandboxExecutor? sandboxExecutor,
   }) async {
@@ -127,6 +136,7 @@ class HikerRuleDraftRunner {
       targetUrl: targetUrl,
       keyword: keyword,
       pagePath: pagePath,
+      actionCode: actionCode,
       page: page,
     );
 
@@ -141,18 +151,32 @@ class HikerRuleDraftRunner {
       );
     }
 
+    final liveVars = sandboxVariables != null
+        ? Map<String, String>.from(sandboxVariables)
+        : <String, String>{};
     try {
-      final executor = sandboxExecutor ?? _executeInIsolate;
-      final items = await executor(
-        rule: rule,
-        entry: entry,
-        currentUrl: resolved.currentUrl,
-        codeToExecute: resolved.codeToExecute,
-        page: page,
-        keyword: keyword,
-        initialPageParams: extraParams,
-        timeout: timeout,
-      );
+      final items = sandboxExecutor != null
+          ? await sandboxExecutor(
+              rule: rule,
+              entry: entry,
+              currentUrl: resolved.currentUrl,
+              codeToExecute: resolved.codeToExecute,
+              page: page,
+              keyword: keyword,
+              initialPageParams: extraParams,
+              timeout: timeout,
+            )
+          : await _executeInIsolate(
+              rule: rule,
+              entry: entry,
+              currentUrl: resolved.currentUrl,
+              codeToExecute: resolved.codeToExecute,
+              page: page,
+              keyword: keyword,
+              initialPageParams: extraParams,
+              sandboxVariables: liveVars,
+              timeout: timeout,
+            );
       watch.stop();
       return HikerRuleDraftRunResult(
         success: true,
@@ -162,6 +186,7 @@ class HikerRuleDraftRunner {
         durationMs: watch.elapsedMilliseconds,
         items: items,
         logs: _collectNewLogs(beforeEntries, rule.title),
+        capturedVars: Map<String, String>.unmodifiable(liveVars),
       );
     } catch (e) {
       watch.stop();
@@ -177,6 +202,7 @@ class HikerRuleDraftRunner {
         resolvedCodePreview: _summarizeCode(resolved.codeToExecute),
         durationMs: watch.elapsedMilliseconds,
         logs: _collectNewLogs(beforeEntries, rule.title),
+        capturedVars: Map<String, String>.unmodifiable(liveVars),
         errorMessage: e.toString(),
       );
     }
@@ -188,6 +214,7 @@ class HikerRuleDraftRunner {
     String? targetUrl,
     String keyword = '',
     String? pagePath,
+    String? actionCode,
     int page = 1,
   }) {
     final cleanTarget = targetUrl?.trim() ?? '';
@@ -256,6 +283,27 @@ class HikerRuleDraftRunner {
           );
         }
         return (currentUrl: currentUrl, codeToExecute: matched.rule, error: null);
+
+      case HikerDraftEntry.action:
+        var code = (actionCode ?? '').trim();
+        if (code.startsWith('@lazyRule=')) {
+          code = code.substring('@lazyRule='.length).trim();
+        }
+        if (code.startsWith('.js:')) {
+          code = 'js:\n${code.substring(4)}';
+        }
+        if (code.isEmpty) {
+          return (
+            currentUrl: cleanTarget,
+            codeToExecute: '',
+            error: '执行 action 懒解析试跑请提供脚本代码（支持 @lazyRule=.js: 或 js: 前缀）',
+          );
+        }
+        return (
+          currentUrl: cleanTarget.isNotEmpty ? cleanTarget : rule.url,
+          codeToExecute: code,
+          error: null,
+        );
     }
   }
 
@@ -267,13 +315,19 @@ class HikerRuleDraftRunner {
     required int page,
     required String keyword,
     required Map<String, dynamic>? initialPageParams,
+    required Map<String, String> sandboxVariables,
     required Duration timeout,
   }) async {
+    final tempDir = await Directory.systemTemp.createTemp('deepcloud-draft-fs-');
     final engine = HikerIsolateRunner(
       rule: rule,
       timeout: timeout,
       poolable: false,
+      ruleFilesDirectory: tempDir.path,
+      ephemeralStorage: true,
     );
+    engine.onVarChanged = (k, v) => sandboxVariables[k] = v;
+    engine.onVarRemoved = (k) => sandboxVariables.remove(k);
     try {
       await engine.initSandbox(
         currentUrl: currentUrl,
@@ -282,13 +336,22 @@ class HikerRuleDraftRunner {
         input: entry == HikerDraftEntry.search ? keyword : currentUrl,
         myType: entry.name,
         initialPageParams: initialPageParams,
+        initialVariablesOverride: sandboxVariables,
       );
       if (entry == HikerDraftEntry.home) {
         return await engine.executeHome();
       }
-      return await engine.executeCode(codeToExecute);
+      return await engine.executeCode(
+        codeToExecute,
+        fromAction: entry == HikerDraftEntry.action,
+      );
     } finally {
       engine.dispose();
+      unawaited(engine.closed.catchError((_) {}).whenComplete(() {
+        try {
+          if (tempDir.existsSync()) tempDir.deleteSync(recursive: true);
+        } catch (_) {}
+      }));
     }
   }
 

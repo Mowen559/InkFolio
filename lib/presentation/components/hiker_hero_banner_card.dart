@@ -3,6 +3,8 @@ import 'package:flutter/material.dart';
 import '../../domain/models/rule_item.dart';
 import 'hiker_image.dart';
 import 'tv_focusable_card.dart';
+import 'tv_hero_carousel.dart';
+import '../../core/device/device_profile.dart';
 
 /// 影视单列电影级 Hero 海报大舞台 (HikerHeroBannerCard)
 /// 100% 对齐 deepcloud-ui 的 HeroBannerCard.tsx：
@@ -57,6 +59,10 @@ class HikerHeroBannerCard extends StatelessWidget {
 
         final double cardHeight = item.customHeight ?? (isWideScreen ? (availableWidth * 0.34).clamp(300.0, 440.0) : 210.0);
 
+        if (DeviceProfile.isTv(context)) {
+          return TvHeroCarousel(slides: [item], index: 0,
+          onSelect: (_) {}, onActivate: (_) => onTap(), onLongPress: onLongPress, height: cardHeight);
+        }
         return TvFocusable(
           onTap: onTap,
           onLongPress: onLongPress,

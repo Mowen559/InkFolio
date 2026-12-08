@@ -46,6 +46,8 @@ class RuleEditorDraftState {
       yearUrl: _extra('year_url'),
       sortName: _extra('sort_name'),
       sortUrl: _extra('sort_url'),
+      lastChapterRule: _extra('last_chapter_rule'),
+      proxy: _extra('proxy'),
     );
     preRuleCtrl = TextEditingController(text: baseRule.preRule ?? '');
     findRuleCtrl = TextEditingController(text: baseRule.findRule ?? '');
@@ -94,6 +96,8 @@ class RuleEditorDraftState {
     basic.yearUrl.text = _extra('year_url');
     basic.sortName.text = _extra('sort_name');
     basic.sortUrl.text = _extra('sort_url');
+    basic.lastChapterRule.text = _extra('last_chapter_rule');
+    basic.proxy.text = _extra('proxy');
     preRuleCtrl.text = rule.preRule ?? '';
     findRuleCtrl.text = rule.findRule ?? '';
     searchFindCtrl.text = rule.searchFind ?? '';
@@ -122,6 +126,8 @@ class RuleEditorDraftState {
     putExtra('year_url', basic.yearUrl.text);
     putExtra('sort_name', basic.sortName.text);
     putExtra('sort_url', basic.sortUrl.text);
+    putExtra('last_chapter_rule', basic.lastChapterRule.text);
+    putExtra('proxy', basic.proxy.text);
 
     final title = basic.title.text.trim();
     final id = baseRule.id.isNotEmpty

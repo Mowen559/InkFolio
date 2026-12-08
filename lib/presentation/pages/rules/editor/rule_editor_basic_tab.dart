@@ -26,6 +26,8 @@ class RuleBasicFormControllers {
   final TextEditingController yearUrl;
   final TextEditingController sortName;
   final TextEditingController sortUrl;
+  final TextEditingController lastChapterRule;
+  final TextEditingController proxy;
 
   RuleBasicFormControllers({
     required String title,
@@ -49,6 +51,8 @@ class RuleBasicFormControllers {
     required String yearUrl,
     required String sortName,
     required String sortUrl,
+    String lastChapterRule = '',
+    String proxy = '',
   })  : title = TextEditingController(text: title),
         author = TextEditingController(text: author),
         version = TextEditingController(text: version),
@@ -69,7 +73,9 @@ class RuleBasicFormControllers {
         yearName = TextEditingController(text: yearName),
         yearUrl = TextEditingController(text: yearUrl),
         sortName = TextEditingController(text: sortName),
-        sortUrl = TextEditingController(text: sortUrl);
+        sortUrl = TextEditingController(text: sortUrl),
+        lastChapterRule = TextEditingController(text: lastChapterRule),
+        proxy = TextEditingController(text: proxy);
 
   List<TextEditingController> get all => [
         title,
@@ -93,6 +99,8 @@ class RuleBasicFormControllers {
         yearUrl,
         sortName,
         sortUrl,
+        lastChapterRule,
+        proxy,
       ];
 
   void dispose() {
@@ -296,6 +304,10 @@ class RuleEditorBasicTab extends StatelessWidget {
             _field(c.sortName, label: '排序名 (sort_name)'),
             const SizedBox(height: 10),
             _field(c.sortUrl, label: '排序值 (sort_url)'),
+            const SizedBox(height: 10),
+            _field(c.lastChapterRule, label: '最新章节规则 (last_chapter_rule)', hint: '选填：列表或 js: 脚本'),
+            const SizedBox(height: 10),
+            _field(c.proxy, label: '代理脚本 (proxy)', hint: '选填：代理地址或本地路由脚本'),
             const SizedBox(height: 8),
           ],
         ),

@@ -8,6 +8,7 @@ import '../database/app_database.dart';
 import '../dsl/dsl_lan_preview_handler.dart';
 import '../browser/hiker_browser_service.dart';
 import '../rules/hiker_draft_hot_reload_bus.dart';
+import '../rules/authoring/authoring_preview.dart';
 import 'agent_context_registry.dart';
 import '../history/history_replay_service.dart';
 import 'agent_fuzzy_matcher.dart';
@@ -223,14 +224,21 @@ class _AgentUiActionHandlers {
     bool ambiguous = false;
     if (title.isNotEmpty) {
       final ranked = AgentFuzzyMatcher.rankCandidates(
-        items: history, query: title, titleOf: (h) => h['series_title']?.toString() ?? '');
+          items: history, query: title, titleOf: (h) => h['series_title']?.toString() ?? '');
       if (ranked.isEmpty) return AgentResult.error(AgentErrorCode.notFound, '未在足迹中找到: $title');
       ambiguous = AgentFuzzyMatcher.isAmbiguous(ranked);
       if (ambiguous && inv.channelMode == AgentChannelMode.interactive) {
-        return AgentResult.ambiguous(candidates: ranked.take(5).map((c) => {
-          'seriesTitle': c.item['series_title'], 'episodeTitle': c.item['episode_title'],
-          'ruleTitle': c.item['rule_title'], 'detailUrl': c.item['detail_url'], 'score': c.score,
-        }).toList());
+        return AgentResult.ambiguous(
+            candidates: ranked
+                .take(5)
+                .map((c) => {
+                      'seriesTitle': c.item['series_title'],
+                      'episodeTitle': c.item['episode_title'],
+                      'ruleTitle': c.item['rule_title'],
+                      'detailUrl': c.item['detail_url'],
+                      'score': c.score,
+                    })
+                .toList());
       }
       target = ranked.first.item;
     }
@@ -244,7 +252,8 @@ class _AgentUiActionHandlers {
   }) async {
     final rules = await bus.dataSource.loadRules();
     final targetRuleTitle = target['rule_title']?.toString() ?? '';
-    final rule = rules.cast<HikerRule?>().firstWhere((r) => r != null && r.title == targetRuleTitle, orElse: () => null);
+    final rule =
+        rules.cast<HikerRule?>().firstWhere((r) => r != null && r.title == targetRuleTitle, orElse: () => null);
     final seriesTitle = target['series_title']?.toString() ?? '续播';
     final epTitle = target['episode_title']?.toString() ?? '';
     final progress = (target['progress'] as num?)?.toInt() ?? 0;
@@ -347,10 +356,19 @@ class _AgentUiActionHandlers {
     }
 
     final pkg = DeepAppPackage.fromJson(pkgJson);
+    final receipt = AuthoringPreview.instance.publish(
+        channel: 'deep_app',
+        rule: pkgJson,
+        requestId: inv.args['requestId']?.toString(),
+        hasConsumer: DslLanPreviewHandler.previewConsumers > 0);
+    if (!receipt.fresh) return AgentResult.ok(data: receipt.report);
     final session = DslLanPreviewSession(
       package: pkg,
+      authoringRunId: receipt.run.runId,
+      authoringRevision: receipt.revision,
+      authoringContentHash: receipt.run.contentHash,
       rawPackageJson: pkgJson,
-      packageHash: pkgJson.hashCode.toRadixString(16),
+      packageHash: receipt.run.contentHash.split(':').last,
       senderName: 'MCP Agent',
       receivedAtMs: DateTime.now().millisecondsSinceEpoch,
     );
@@ -359,6 +377,7 @@ class _AgentUiActionHandlers {
     _nav?.pushNamed('/dsl_preview');
 
     return AgentResult.ok(data: {
+      ...receipt.report,
       'previewing': true,
       'appId': pkg.id,
       'title': pkg.name,

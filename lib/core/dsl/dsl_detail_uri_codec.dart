@@ -27,6 +27,7 @@ class DslDetailUriCodec {
     'detailUrl',
     'mediaType',
     'kwRid',
+    'wyId',
     'artist',
   ];
 

@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import '../../../domain/models/rule.dart';
 import '../../components/hiker_accordion_sidebar.dart';
+import '../../components/tv_focus_navigation.dart';
+import '../../components/tv_focus_reveal.dart';
 
 /// 负一屏规则侧边抽屉组件 (HomeMinusOneDrawer)
 ///
@@ -8,7 +10,7 @@ import '../../components/hiker_accordion_sidebar.dart';
 /// 1. 左侧抽屉手势滑动展开与收起；
 /// 2. 背景毛玻璃与半透明遮罩淡入淡出；
 /// 3. 承载 HikerAccordionSidebar 规则折叠面板与管理入口。
-class HomeMinusOneDrawer extends StatelessWidget {
+class HomeMinusOneDrawer extends StatefulWidget {
   final Animation<double> animation;
   final AnimationController? controller;
   final double panelWidth;
@@ -35,13 +37,71 @@ class HomeMinusOneDrawer extends StatelessWidget {
   });
 
   @override
+  State<HomeMinusOneDrawer> createState() => _HomeMinusOneDrawerState();
+}
+
+class _HomeMinusOneDrawerState extends State<HomeMinusOneDrawer> {
+  final _scope = FocusScopeNode(debugLabel: 'minus-one-modal');
+  FocusNode? _opener;
+  bool _wasOpen = false, _restore = true;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.animation.addListener(_visibilityChanged);
+  }
+
+  @override
+  void didUpdateWidget(covariant HomeMinusOneDrawer old) {
+    super.didUpdateWidget(old);
+    if (old.animation != widget.animation) {
+      old.animation.removeListener(_visibilityChanged);
+      widget.animation.addListener(_visibilityChanged);
+    }
+  }
+
+  void _visibilityChanged() {
+    final open = widget.animation.value > 0 ||
+        widget.controller?.status == AnimationStatus.forward;
+    if (open && !_wasOpen) {
+      _opener = FocusManager.instance.primaryFocus;
+      _restore = true;
+    }
+    if (!open && _wasOpen && _restore) {
+      final target = _opener;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || _wasOpen || ModalRoute.of(context)?.isCurrent == false) {
+          return;
+        }
+        if (target != null) {
+          TvFocusReveal.request(target, intent: TvFocusIntent.restore);
+        }
+      });
+    }
+    _wasOpen = open;
+  }
+
+  void _selectRule(HikerRule rule) {
+    _restore = rule.id == widget.currentRule?.id;
+    widget.onSelectRule(rule);
+  }
+
+  @override
+  void dispose() {
+    widget.animation.removeListener(_visibilityChanged);
+    _opener = null;
+    _scope.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
 
     return AnimatedBuilder(
-      animation: animation,
+      animation: widget.animation,
       builder: (context, child) {
-        final progress = animation.value;
+        final progress = widget.animation.value;
         if (progress <= 0.001) {
           return const SizedBox.shrink();
         }
@@ -50,21 +110,24 @@ class HomeMinusOneDrawer extends StatelessWidget {
           children: [
             GestureDetector(
               key: const ValueKey('home_minus_one_drawer_mask'),
-              onTap: onClose,
+              onTap: widget.onClose,
               behavior: HitTestBehavior.opaque,
               onHorizontalDragUpdate: (details) {
-                if (controller != null) {
-                  controller!.value =
-                      (controller!.value + details.delta.dx / panelWidth).clamp(0.0, 1.0);
+                if (widget.controller != null) {
+                  widget.controller!.value = (widget.controller!.value +
+                          details.delta.dx / widget.panelWidth)
+                      .clamp(0.0, 1.0);
                 }
               },
               onHorizontalDragEnd: (details) {
-                if (controller != null) {
+                if (widget.controller != null) {
                   final vx = details.velocity.pixelsPerSecond.dx;
-                  if (vx < -320 || (vx.abs() <= 320 && controller!.value < 0.65)) {
-                    onClose();
+                  if (vx < -320 ||
+                      (vx.abs() <= 320 && widget.controller!.value < 0.65)) {
+                    widget.onClose();
                   } else {
-                    controller!.animateTo(1.0, curve: Curves.easeOutCubic);
+                    widget.controller!
+                        .animateTo(1.0, curve: Curves.easeOutCubic);
                   }
                 }
               },
@@ -76,7 +139,7 @@ class HomeMinusOneDrawer extends StatelessWidget {
               top: 0,
               bottom: 0,
               left: 0,
-              width: panelWidth,
+              width: widget.panelWidth,
               child: FractionalTranslation(
                 translation: Offset(progress - 1.0, 0.0),
                 child: child,
@@ -85,23 +148,29 @@ class HomeMinusOneDrawer extends StatelessWidget {
           ],
         );
       },
-      child: Material(
-        elevation: 14,
-        shadowColor: Colors.black38,
-        color: theme.scaffoldBackgroundColor,
-        borderRadius: const BorderRadius.horizontal(right: Radius.circular(18)),
-        clipBehavior: Clip.antiAlias,
-        child: SafeArea(
-          child: HikerAccordionSidebar(
-            rules: rules,
-            currentRule: currentRule,
-            onSelectRule: onSelectRule,
-            onRefreshRules: onRefreshRules,
-            onOpenImport: onOpenImport,
-            onOpenDownloads: onOpenDownloads,
-          ),
-        ),
-      ),
+      child: TvNavigationScope(
+          scopeNode: _scope,
+          onBack: widget.onClose,
+          child: Material(
+            elevation: 14,
+            shadowColor: Colors.black38,
+            color: theme.scaffoldBackgroundColor,
+            borderRadius:
+                const BorderRadius.horizontal(right: Radius.circular(18)),
+            clipBehavior: Clip.antiAlias,
+            child: SafeArea(
+              child: HikerAccordionSidebar(
+                rules: widget.rules,
+                currentRule: widget.currentRule,
+                onSelectRule: _selectRule,
+                onRefreshRules: widget.onRefreshRules,
+                onOpenImport: widget.onOpenImport,
+                onOpenDownloads: widget.onOpenDownloads,
+                onClose: widget.onClose,
+                autofocus: true,
+              ),
+            ),
+          )),
     );
   }
 }

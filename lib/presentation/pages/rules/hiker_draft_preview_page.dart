@@ -1,5 +1,8 @@
 import 'package:flutter/material.dart';
 import '../../../core/database/app_database.dart';
+import '../../../core/rules/authoring/authoring_preview.dart';
+import '../../../core/rules/authoring/rule_content.dart';
+import '../../../core/rules/authoring/rule_editable.dart';
 import '../../../core/market/rule_import_service.dart';
 import '../../../core/rules/hiker_draft_hot_reload_bus.dart';
 import '../../../core/rules/hiker_rule_draft_runner.dart';
@@ -82,6 +85,11 @@ class _HikerDraftPreviewPageState extends State<HikerDraftPreviewPage> {
     final snap = _bus.latest;
     if (snap == null || snap.revision == _lastRevision) return;
     _lastRevision = snap.revision;
+    AuthoringPreview.instance.ack(snap.authoringRunId,
+        revision: snap.revision,
+        contentHash: RuleContent.hash(RuleEditable.project(snap.rule)),
+        phase: 'received',
+        mode: widget.draftRunner != null ? 'fixture' : 'actual');
     _draftRule = snap.rule;
     _entry = snap.entry;
     _pagePath = snap.pagePath;
@@ -95,6 +103,8 @@ class _HikerDraftPreviewPageState extends State<HikerDraftPreviewPage> {
     final rule = _draftRule;
     if (rule == null || !mounted) return;
     final runRevision = _lastRevision;
+    final authoringRunId = _bus.latest?.authoringRunId;
+    final previewHash = RuleContent.hash(RuleEditable.project(rule));
     setState(() => _loading = true);
 
     try {
@@ -131,8 +141,19 @@ class _HikerDraftPreviewPageState extends State<HikerDraftPreviewPage> {
         _items = res.items;
         _loading = false;
       });
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || runRevision != _lastRevision || ModalRoute.of(context)?.isCurrent == false) return;
+        AuthoringPreview.instance.ack(authoringRunId,
+            revision: runRevision,
+            contentHash: previewHash,
+            phase: res.success ? 'rendered' : 'failed',
+            mode: widget.draftRunner != null ? 'fixture' : 'actual',
+            error: res.errorMessage);
+      });
     } catch (e) {
       if (!mounted || runRevision != _lastRevision) return;
+      AuthoringPreview.instance
+          .ack(authoringRunId, revision: runRevision, contentHash: previewHash, phase: 'failed', error: '$e');
       setState(() {
         _loading = false;
         _result = HikerRuleDraftRunResult(

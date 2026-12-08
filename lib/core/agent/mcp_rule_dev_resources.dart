@@ -1,5 +1,7 @@
+import '../ui_assets/ui_asset_guide.dart';
 import 'dart:convert';
 import '../rules/deep_app_dev_examples.dart';
+import '../rules/authoring/authoring_guide.dart';
 import '../rules/deep_app_dev_guide.dart';
 import '../rules/hiker_rule_dev_examples.dart';
 import 'host_capability_catalog.dart';
@@ -8,13 +10,23 @@ import 'host_capability_catalog.dart';
 class McpRuleDevResources {
   McpRuleDevResources._();
 
+  static const String uiAssetCatalogUri = 'deepcloud://docs/ui-asset-catalog';
   static const String workflowUri = 'deepcloud://docs/rule-dev-workflow';
-  static const String hikerQuickstartUri = 'deepcloud://docs/hiker-rule-quickstart';
-  static const String deepAppQuickstartUri = 'deepcloud://docs/deep-app-dsl-quickstart';
+  static const String hikerQuickstartUri =
+      'deepcloud://docs/hiker-rule-quickstart';
+  static const String deepAppQuickstartUri =
+      'deepcloud://docs/deep-app-dsl-quickstart';
   static const String uiComponentsKitUri = 'deepcloud://docs/ui-components-kit';
-  static const String hostCapabilitiesUri = 'deepcloud://docs/host-capabilities';
+  static const String hostCapabilitiesUri =
+      'deepcloud://docs/host-capabilities';
 
   static const List<Map<String, dynamic>> descriptors = [
+    {
+      'uri': uiAssetCatalogUri,
+      'name': 'UI 资产目录与动态场景扩展',
+      'description': '组件、场景、图标、配方的参数、版本和支持范围',
+      'mimeType': 'text/markdown'
+    },
     {
       'uri': workflowUri,
       'name': 'MCP 规则开发与调试闭环指南',
@@ -42,13 +54,16 @@ class McpRuleDevResources {
     {
       'uri': hostCapabilitiesUri,
       'name': '墨海宿主基本能力函数与生态角色字典',
-      'description': '汇总海阔宿主 JS API、DeepPage DSL 新原语（localVault/callRole/QrCode 等）及本机已装生态服务',
+      'description':
+          '汇总海阔宿主 JS API、DeepPage DSL 新原语（localVault/callRole/QrCode 等）及本机已装生态服务',
       'mimeType': 'text/markdown',
     },
   ];
 
   static String? readMarkdown(String uri) {
     switch (uri.trim()) {
+      case uiAssetCatalogUri:
+        return UiAssetGuide.markdown;
       case workflowUri:
         return _buildWorkflowMarkdown();
       case hikerQuickstartUri:
@@ -64,7 +79,8 @@ class McpRuleDevResources {
     }
   }
 
-  static String _prettyJson(Object data) => const JsonEncoder.withIndent('  ').convert(data);
+  static String _prettyJson(Object data) =>
+      const JsonEncoder.withIndent('  ').convert(data);
 
   static String _buildWorkflowMarkdown() {
     final buf = StringBuffer()
@@ -83,7 +99,7 @@ class McpRuleDevResources {
       ..writeln('- `get_rule_dev_guide(topic="examples")`: 一次性获取双引擎完整示例与字段速查')
       ..writeln('- `get_rule_debug_logs(ruleTitle=...)`: 查看沙箱 `log(...)` 与异常堆栈')
       ..writeln('- `preview_deep_app` / `preview_rule_draft`: 零写库推送至客户端真机预览');
-    return buf.toString();
+    return buf.toString() + AuthoringGuide.markdown;
   }
 
   static String _buildHikerMarkdown() {
@@ -119,7 +135,8 @@ class McpRuleDevResources {
     final buf = StringBuffer()
       ..writeln('# 墨海原生 DeepPage DSL v1 快速上手与示例')
       ..writeln()
-      ..writeln('## 1. 完整 HTML 门户应用示例（pages + pipelines + Grid/MediaCard/EpisodeMatrix）')
+      ..writeln(
+          '## 1. 完整 HTML 门户应用示例（pages + pipelines + Grid/MediaCard/EpisodeMatrix）')
       ..writeln('```json')
       ..writeln(_prettyJson(DeepAppDevExamples.minimalHtmlPortalApp))
       ..writeln('```')

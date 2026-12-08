@@ -1,0 +1,163 @@
+part of '../player_page.dart';
+
+extension _PlayerTvOverlayPart on _PlayerPageState {
+  void _showTvQualityPicker() {
+    final episodeIndex = _currentEpIndex;
+    unawaited(_withPlayerOverlay(() => showTvChoices<M3u8Track?>(context,
+        equals: PlayerTrackQualityEnricher.isSameTrackUrl,
+        title: '清晰度',
+        current: () => _currentTrack,
+        options: [for (final track in _m3u8Tracks) (track.label, track)],
+        canApply: () => mounted && _currentEpIndex == episodeIndex && !_handedOffToPip,
+        onSelect: (track) async {
+          if (track == null) return;
+          await _switchTrack(track);
+          if (_failedTrackUrls.contains(track.url)) throw StateError('track failed');
+        })));
+  }
+
+  void _showDanmakuSettingsSheet() {
+    final settingsEpisodeIndex = _currentEpIndex;
+    unawaited(_withPlayerOverlay(() => PlayerSettingsSheets.showDanmakuSettings(
+          canApply: () => mounted && _currentEpIndex == settingsEpisodeIndex && !_handedOffToPip,
+          context: context,
+          danmakuEnabled: _danmakuEnabled,
+          fontSize: _danmakuFontSize,
+          opacity: _danmakuOpacity,
+          danmakuSourceLabel: _danmakuSourceLabel,
+          danmakuCount: _danmakuList.length,
+          onEnabledChanged: _setDanmakuEnabled,
+          onFontSizeChanged: (val) => _mutateState(() => _danmakuFontSize = val),
+          onOpacityChanged: (val) => _mutateState(() => _danmakuOpacity = val),
+          onOpenDanmakuMatcher: () {
+            final (effectiveSeries, effectiveEp) = _extractEffectiveSeriesAndEpisode();
+            DanmakuMatchSheet.show(
+              context: context,
+              seriesTitle: effectiveSeries,
+              episodeTitle: effectiveEp,
+              videoUrl: _resolvedPlayUrl ?? _currentTrack?.url ?? widget.videoUrl,
+              currentSourceLabel: _danmakuSourceLabel,
+              currentCount: _danmakuList.length,
+              onDanmakuLoaded: (res) {
+                if (!mounted || _currentEpIndex != settingsEpisodeIndex) return;
+                _danmakuCoordinator.markManualLoaded(_currentDanmakuEpisodeKey());
+                _mutateState(() {
+                  _danmakuList = res.items;
+                  _danmakuSourceLabel = res.sourceLabel;
+                });
+                _setDanmakuEnabled(true);
+                _showOsd(text: '${res.sourceLabel}已装载 ${res.items.length} 条弹幕', icon: Icons.comment);
+              },
+            );
+          },
+        )));
+  }
+
+  void _showAvTracksSheet(BuildContext context) {
+    final settingsEpisodeIndex = _currentEpIndex;
+    unawaited(_withPlayerOverlay(() => PlayerAvTracksSheet.show(
+          canApply: () => mounted && _currentEpIndex == settingsEpisodeIndex && !_handedOffToPip,
+          context: context,
+          controller: _avTrackController,
+          onShowOsd: (msg, icon) => _showOsd(text: msg, icon: icon),
+        )));
+  }
+
+  void _showSleepTimerSheet(BuildContext context) {
+    unawaited(_withPlayerOverlay(() => SleepTimerDialog.showUniversal(
+          context,
+          isVideo: true,
+          onStatusToast: (msg) => _showOsd(text: msg, icon: Icons.bedtime_rounded),
+        )));
+  }
+
+  void _showPictureEqSheet(BuildContext context) {
+    final settingsEpisodeIndex = _currentEpIndex;
+    unawaited(_withPlayerOverlay(() => PlayerPictureSheet.show(
+          context,
+          canApply: () => mounted && _currentEpIndex == settingsEpisodeIndex && !_handedOffToPip,
+          player: _player,
+          onStatusToast: (msg) => _showOsd(text: msg, icon: Icons.tune_rounded),
+        )));
+  }
+
+  void _showPlayerMoreSettingsSheet(BuildContext context) {
+    final settingsEpisodeIndex = _currentEpIndex;
+    final sleep = SleepTimerService.instance;
+    final sleepLabel =
+        sleep.stopAfterCurrent ? '播完本集后暂停' : (sleep.remainingSeconds > 0 ? '剩余 ${sleep.formattedRemaining}' : null);
+    unawaited(_withPlayerOverlay(() => PlayerSettingsSheets.showPlayerMoreSettings(
+          canApply: () => mounted && _currentEpIndex == settingsEpisodeIndex && !_handedOffToPip,
+          context: context,
+          m3u8Tracks: _m3u8Tracks,
+          currentTrack: _currentTrack,
+          playbackRate: _playbackRate,
+          tvMemory: _tvSettingsMemory,
+          onSelectTrackAsync: (track) async {
+            await _switchTrack(track);
+            if (_failedTrackUrls.contains(track.url)) throw StateError('track failed');
+          },
+          fitMode: _fitMode,
+          systemPipSupported: _systemPipSupported,
+          danmakuEnabled: _danmakuEnabled,
+          audioTrackCount: _avTrackController.selectableAudioCount,
+          subtitleTrackCount: _avTrackController.selectableSubtitleCount,
+          sleepTimerStatusLabel: sleepLabel,
+          onOpenAvTracks: () => _showAvTracksSheet(context),
+          onOpenPictureEq: () => _showPictureEqSheet(context),
+          onOpenSleepTimer: () => _showSleepTimerSheet(context),
+          onToggleDanmaku: () {
+            _setDanmakuEnabled(!_danmakuEnabled);
+            _showOsd(
+              text: _danmakuEnabled ? '弹幕已开启' : '弹幕已关闭',
+              icon: _danmakuEnabled ? Icons.comment : Icons.comments_disabled,
+            );
+          },
+          onOpenDownload: () => _handleDownloadAction(context),
+          onSelectTrack: _switchTrack,
+          onSelectPlaybackRate: (rate) {
+            _mutateState(() => _playbackRate = rate);
+            unawaited(_applyPlaybackRate(rate));
+            _showOsd(text: '${rate}x 倍速', icon: Icons.speed);
+          },
+          onSelectFitMode: (fit) => _mutateState(() => _fitMode = fit),
+          onOpenDanmakuSettings: _showDanmakuSettingsSheet,
+          onEnterInAppPip: _enterInAppMiniWindow,
+          onEnterSystemPip: _tryEnterSystemPipSafely,
+          seriesName: _displaySeriesTitle,
+          skipRule: _skipController.rule,
+          currentPosition: _position,
+          totalDuration: _duration,
+          onSkipRuleChanged: (nextRule) {
+            if (nextRule?.hasIntro == true) _skipController.markIntroHandledThisEpisode();
+            unawaited(_updateSeriesSkipRule(nextRule));
+          },
+          player: _player,
+          onSyncHint: (msg) => _showOsd(text: msg, icon: Icons.surround_sound_rounded),
+        )));
+  }
+
+  Future<void> _withPlayerOverlay(Future<void> Function() open) async {
+    if (!mounted) return;
+    final opener = FocusManager.instance.primaryFocus;
+    _hideControlsTimer?.cancel();
+    _mutateState(() {
+      _settingsOverlayDepth++;
+      _showControls = true;
+    });
+    try {
+      await open();
+    } finally {
+      if (mounted) {
+        _mutateState(() => _settingsOverlayDepth--);
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted || _settingsOverlayDepth != 0 || ModalRoute.of(context)?.isCurrent == false) return;
+          if (opener != null && opener.canRequestFocus && opener.context != null) {
+            TvFocusReveal.request(opener, intent: TvFocusIntent.restore);
+          }
+          _startHideTimer(const Duration(seconds: 8));
+        });
+      }
+    }
+  }
+}

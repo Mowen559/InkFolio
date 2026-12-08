@@ -37,9 +37,9 @@ extension _PlayerControlsPart on _PlayerPageState {
 
   void _startHideTimer([Duration duration = const Duration(seconds: 5)]) {
     _hideControlsTimer?.cancel();
-    if (!_isPlaying || _showEpisodeDrawer) return;
+    if (!_isPlaying || _showEpisodeDrawer || _settingsOverlayDepth > 0) return;
     _hideControlsTimer = Timer(duration, () {
-      if (mounted && _isPlaying && !_showEpisodeDrawer) {
+      if (mounted && _isPlaying && !_showEpisodeDrawer && _settingsOverlayDepth == 0 && ModalRoute.of(context)?.isCurrent != false) {
         _mutateState(() {
           _showControls = false;
           _focusOnControls = false;
@@ -80,7 +80,7 @@ extension _PlayerControlsPart on _PlayerPageState {
   }
 
   KeyEventResult _handleTopBarKeyEvent(FocusNode node, KeyEvent event) {
-    if (event is! KeyDownEvent) return KeyEventResult.ignored;
+    if (event is! KeyDownEvent && event is! KeyRepeatEvent) return KeyEventResult.ignored;
     final key = event.logicalKey;
 
     if (key == LogicalKeyboardKey.arrowDown) {
@@ -102,11 +102,12 @@ extension _PlayerControlsPart on _PlayerPageState {
         _danmakuFocusNode,
         _fitFocusNode,
         _moreSettingsFocusNode,
-      ];
+      ].where((n) => n.context != null && n.canRequestFocus && !n.skipTraversal).toList();
       final idx = nodes.indexOf(node);
       if (idx != -1) {
         final step = key == LogicalKeyboardKey.arrowRight ? 1 : -1;
-        nodes[(idx + step + nodes.length) % nodes.length].requestFocus();
+        final next = idx + step;
+        if (next >= 0 && next < nodes.length && nodes[next].context != null) nodes[next].requestFocus();
       }
       _startHideTimer(const Duration(seconds: 8));
       return KeyEventResult.handled;
@@ -117,7 +118,7 @@ extension _PlayerControlsPart on _PlayerPageState {
   }
 
   KeyEventResult _handleControlBarKeyEvent(FocusNode node, KeyEvent event) {
-    if (event is! KeyDownEvent) return KeyEventResult.ignored;
+    if (event is! KeyDownEvent && event is! KeyRepeatEvent) return KeyEventResult.ignored;
     if (event.logicalKey == LogicalKeyboardKey.arrowUp) {
       _progressBarFocusNode.requestFocus();
       _startHideTimer(const Duration(seconds: 8));
@@ -128,11 +129,11 @@ extension _PlayerControlsPart on _PlayerPageState {
       return KeyEventResult.handled;
     }
     _startHideTimer(const Duration(seconds: 8));
-    return KeyEventResult.ignored;
+    return TvDirectionalTraversalPolicy.move(node, event);
   }
 
   KeyEventResult _handleProgressBarKeyEvent(FocusNode node, KeyEvent event) {
-    if (event is! KeyDownEvent) return KeyEventResult.ignored;
+    if (event is! KeyDownEvent && event is! KeyRepeatEvent) return KeyEventResult.ignored;
     final key = event.logicalKey;
 
     if (key == LogicalKeyboardKey.arrowUp) {
@@ -161,7 +162,7 @@ extension _PlayerControlsPart on _PlayerPageState {
       return KeyEventResult.handled;
     }
     if (TvRemoteKeyMapper.isSelectKey(key)) {
-      _togglePlayPauseWithOsd(keepControlsAwake: true);
+      if (event is KeyDownEvent) _togglePlayPauseWithOsd(keepControlsAwake: true);
       return KeyEventResult.handled;
     }
 
@@ -170,6 +171,7 @@ extension _PlayerControlsPart on _PlayerPageState {
   }
 
   void _handleRootKeyEvent(KeyEvent event) {
+    if (_settingsOverlayDepth > 0 || ModalRoute.of(context)?.isCurrent == false) return;
     if (event is! KeyDownEvent) return;
     final key = event.logicalKey;
 

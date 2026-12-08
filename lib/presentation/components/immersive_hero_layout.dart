@@ -51,7 +51,9 @@ class ImmersiveHeroExtraction {
       type == ArticleColType.cardPic1;
 
   static bool _isCaptchaLike(RuleItem item) {
-    final text = '${item.title} ${item.desc ?? ''} ${item.img ?? ''} ${item.extra['id'] ?? ''}'.toLowerCase();
+    final text =
+        '${item.title} ${item.desc ?? ''} ${item.img ?? ''} ${item.extra['id'] ?? ''}'
+            .toLowerCase();
     return text.contains('captcha') ||
         text.contains('verify') ||
         text.contains('vcode') ||
@@ -68,7 +70,9 @@ class ImmersiveHeroExtraction {
   }
 
   static bool _isNavSelected(RuleItem item) {
-    if (item.extra['selected'] == true || item.extra['isSelected'] == true || item.extra['active'] == true) {
+    if (item.extra['selected'] == true ||
+        item.extra['isSelected'] == true ||
+        item.extra['active'] == true) {
       return true;
     }
     final raw = item.title;
@@ -87,7 +91,8 @@ class ImmersiveHeroExtraction {
     bool enabled = true,
   }) {
     if (!enabled || items.isEmpty) {
-      return ImmersiveHeroExtraction(hasImmersiveHero: false, remainingItems: items);
+      return ImmersiveHeroExtraction(
+          hasImmersiveHero: false, remainingItems: items);
     }
 
     final firstScrollIndices = <int>[];
@@ -139,7 +144,9 @@ class ImmersiveHeroExtraction {
         break;
       }
 
-      if (_isSingleHeroBanner(type) && (item.img?.trim().isNotEmpty ?? false) && !_isCaptchaLike(item)) {
+      if (_isSingleHeroBanner(type) &&
+          (item.img?.trim().isNotEmpty ?? false) &&
+          !_isCaptchaLike(item)) {
         int j = i + 1;
         final group = <RuleItem>[item];
         while (j < items.length && j < i + 8) {
@@ -165,7 +172,8 @@ class ImmersiveHeroExtraction {
     }
 
     if (heroStartIndex == null || heroItem == null) {
-      return ImmersiveHeroExtraction(hasImmersiveHero: false, remainingItems: items);
+      return ImmersiveHeroExtraction(
+          hasImmersiveHero: false, remainingItems: items);
     }
 
     final consumed = <int>{};
@@ -234,6 +242,8 @@ class ImmersiveHeroExtraction {
 /// 巨幕海报自适应悬浮分类导航（宽屏/TV 左侧纵排半透明导轨；手机窄屏顶部透明横排条）
 class ImmersiveHeroOverlayNav extends StatelessWidget {
   final List<ImmersiveNavItem> items;
+  final List<FocusNode>? focusNodes;
+  final KeyEventResult Function(FocusNode, KeyEvent, int)? onKeyEvent;
   final bool isWideScreen;
   final bool isTv;
   final double topSafePadding;
@@ -241,6 +251,8 @@ class ImmersiveHeroOverlayNav extends StatelessWidget {
 
   const ImmersiveHeroOverlayNav({
     super.key,
+    this.focusNodes,
+    this.onKeyEvent,
     required this.items,
     required this.isWideScreen,
     required this.isTv,
@@ -302,11 +314,12 @@ class ImmersiveHeroOverlayNav extends StatelessWidget {
           children: items.map((nav) {
             return Padding(
               padding: const EdgeInsets.only(right: 8),
-              child: GestureDetector(
-                onTap: () => onItemTap(nav),
-                child: AnimatedContainer(
+              child: _horizontalNav(
+                nav,
+                AnimatedContainer(
                   duration: const Duration(milliseconds: 180),
-                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
                   decoration: BoxDecoration(
                     color: nav.isSelected
                         ? const Color(0xFFF43F5E).withOpacity(0.88)
@@ -323,7 +336,8 @@ class ImmersiveHeroOverlayNav extends StatelessWidget {
                     nav.label,
                     style: TextStyle(
                       fontSize: 12,
-                      fontWeight: nav.isSelected ? FontWeight.w700 : FontWeight.w500,
+                      fontWeight:
+                          nav.isSelected ? FontWeight.w700 : FontWeight.w500,
                       color: Colors.white,
                     ),
                   ),
@@ -336,13 +350,31 @@ class ImmersiveHeroOverlayNav extends StatelessWidget {
     );
   }
 
+  Widget _horizontalNav(ImmersiveNavItem nav, Widget child) {
+    if (focusNodes == null) {
+      return GestureDetector(onTap: () => onItemTap(nav), child: child);
+    }
+    final index = items.indexOf(nav);
+    return TvFocusable(
+        focusNode: focusNodes![index],
+        scaleMultiplier: 1,
+        borderRadius: BorderRadius.circular(18),
+        onTap: () => onItemTap(nav),
+        onCustomKeyEvent: onKeyEvent == null
+            ? null
+            : (node, event) => onKeyEvent!(node, event, index),
+        child: child);
+  }
+
   Widget _buildVerticalNavItem(ImmersiveNavItem nav) {
     final content = Container(
       width: double.infinity,
       margin: EdgeInsets.only(bottom: isTv ? 4 : 2),
       padding: EdgeInsets.symmetric(horizontal: 10, vertical: isTv ? 7 : 5),
       decoration: BoxDecoration(
-        color: nav.isSelected ? Colors.white.withOpacity(0.12) : Colors.transparent,
+        color: nav.isSelected
+            ? Colors.white.withOpacity(0.12)
+            : Colors.transparent,
         borderRadius: BorderRadius.circular(8),
       ),
       child: Row(
@@ -382,8 +414,13 @@ class ImmersiveHeroOverlayNav extends StatelessWidget {
       ),
     );
 
-    if (isTv) {
+    if (isTv || focusNodes != null) {
+      final index = items.indexOf(nav);
       return TvFocusable(
+        focusNode: focusNodes?[index],
+        onCustomKeyEvent: onKeyEvent == null
+            ? null
+            : (node, event) => onKeyEvent!(node, event, index),
         onTap: () => onItemTap(nav),
         borderRadius: BorderRadius.circular(8),
         scaleMultiplier: 1.06,

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -8,7 +9,9 @@ import '../../../core/navigation/safe_navigator.dart';
 import '../../../core/rules/hiker_rule_draft_runner.dart';
 import '../../../core/rules/hiker_rule_normalizer.dart';
 import '../../../core/rules/hiker_rule_validator.dart';
+import '../../../core/rules/rule_draft_history_store.dart';
 import '../../../domain/models/rule.dart';
+import 'editor/rule_code_fullscreen_editor.dart';
 import 'editor/rule_dev_guide_sheet.dart';
 import 'editor/rule_editor_basic_tab.dart';
 import 'editor/rule_editor_debug_tab.dart';
@@ -51,6 +54,7 @@ class _HikerRuleEditorPageState extends State<HikerRuleEditorPage>
   List<String> _groups = const [];
   bool _dirty = false;
   bool _saving = false;
+  Timer? _historyTimer;
 
   @override
   void initState() {
@@ -74,6 +78,7 @@ class _HikerRuleEditorPageState extends State<HikerRuleEditorPage>
 
   @override
   void dispose() {
+    _historyTimer?.cancel();
     _tabController.removeListener(_onTabChanged);
     _tabController.dispose();
     _draft.dispose();
@@ -85,9 +90,103 @@ class _HikerRuleEditorPageState extends State<HikerRuleEditorPage>
     if (_tabController.index == 3) _draft.syncJsonFromForm();
   }
 
+  String get _historyScopeKey => RuleDraftHistoryStore.scopeKey(
+        ruleId: _draft.baseRule.id,
+        title: _draft.basic.title.text,
+      );
+
+  void _scheduleSnapshot() {
+    _historyTimer?.cancel();
+    _historyTimer = Timer(const Duration(seconds: 3), () {
+      if (!mounted) return;
+      final draft = _draft.buildDraftRule();
+      final jsonText = jsonEncode(HikerRuleNormalizer.toEditableJsonMap(draft, includeId: true));
+      RuleDraftHistoryStore.record(_historyScopeKey, title: draft.title, jsonText: jsonText);
+    });
+  }
+
   void _markDirty() {
     final changed = _draft.computeIsDirty();
     setState(() => _dirty = changed);
+    if (changed) _scheduleSnapshot();
+  }
+
+  Future<void> _jumpToSubPage(String pagePath) async {
+    _tabController.animateTo(2);
+    final idx = _draft.pages.indexWhere((p) => p.path.trim() == pagePath.trim());
+    if (idx < 0 || !mounted) return;
+    final page = _draft.pages[idx];
+    final availablePaths = _draft.pages.map((p) => p.path.trim()).where((p) => p.isNotEmpty).toList();
+    final updated = await RuleCodeFullscreenEditor.open(
+      context,
+      fieldName: 'pages[${page.path}].rule',
+      fieldLabel: '子页面: ${page.name} (${page.path})',
+      initialCode: page.rule,
+      availablePagePaths: availablePaths,
+      onJumpToPage: _jumpToSubPage,
+    );
+    if (updated != null && mounted) {
+      setState(() {
+        final next = List<HikerSubPageDraft>.from(_draft.pages);
+        next[idx] = page.copyWith(rule: updated);
+        _draft.pages = next;
+      });
+      _draft.syncJsonFromForm();
+      _markDirty();
+    }
+  }
+
+  Future<void> _showHistoryDialog() async {
+    final list = RuleDraftHistoryStore.load(_historyScopeKey);
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('本地草稿历史快照 (${list.length})'),
+        content: SizedBox(
+          width: 420,
+          child: list.isEmpty
+              ? const Text('暂无自动暂存快照（修改内容 3 秒后自动暂存，最多保留 10 份）')
+              : ListView.separated(
+                  shrinkWrap: true,
+                  itemCount: list.length,
+                  separatorBuilder: (_, __) => const Divider(height: 1),
+                  itemBuilder: (_, i) {
+                    final snap = list[i];
+                    final dt = DateTime.fromMillisecondsSinceEpoch(snap.savedAtMs);
+                    final timeStr = '${dt.hour.toString().padLeft(2, '0')}:${dt.minute.toString().padLeft(2, '0')}:${dt.second.toString().padLeft(2, '0')}';
+                    return ListTile(
+                      dense: true,
+                      title: Text('$timeStr · ${snap.title}'),
+                      subtitle: Text('${snap.json.length} 字符'),
+                      trailing: TextButton(
+                        onPressed: () {
+                          Navigator.of(ctx).pop();
+                          if (_draft.applyJsonToForm(snap.json)) {
+                            _markDirty();
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(content: Text('已恢复选定草稿快照')),
+                            );
+                          }
+                        },
+                        child: const Text('恢复'),
+                      ),
+                    );
+                  },
+                ),
+        ),
+        actions: [
+          if (list.isNotEmpty)
+            TextButton(
+              onPressed: () {
+                RuleDraftHistoryStore.clear(_historyScopeKey);
+                Navigator.of(ctx).pop();
+              },
+              child: const Text('清空快照'),
+            ),
+          FilledButton(onPressed: () => Navigator.of(ctx).pop(), child: const Text('关闭')),
+        ],
+      ),
+    );
   }
 
   Future<void> _saveRule() async {
@@ -242,6 +341,12 @@ class _HikerRuleEditorPageState extends State<HikerRuleEditorPage>
           title: Text(pageTitle, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
           actions: [
             IconButton(
+              key: const ValueKey('rule_editor_history_btn'),
+              icon: const Icon(Icons.history_rounded),
+              tooltip: '草稿历史快照',
+              onPressed: _showHistoryDialog,
+            ),
+            IconButton(
               icon: const Icon(Icons.play_circle_outline_rounded),
               tooltip: '跳转到试跑面板',
               onPressed: () => _tabController.animateTo(4),
@@ -305,10 +410,13 @@ class _HikerRuleEditorPageState extends State<HikerRuleEditorPage>
             ),
             RuleEditorScriptsTab(
               fields: _draft.buildScriptSpecs(),
+              availablePagePaths: _draft.pages.map((p) => p.path.trim()).where((p) => p.isNotEmpty).toList(),
+              onJumpToPage: _jumpToSubPage,
               onChanged: _markDirty,
             ),
             RuleEditorPagesTab(
               pages: _draft.pages,
+              onJumpToPage: _jumpToSubPage,
               onPagesChanged: (next) {
                 setState(() => _draft.pages = next);
                 _draft.syncJsonFromForm();
@@ -328,38 +436,7 @@ class _HikerRuleEditorPageState extends State<HikerRuleEditorPage>
               buildCurrentDraft: () => _draft.buildDraftRule(),
               draftState: _draft,
               onDraftMutated: _markDirty,
-              draftRunner: ({
-                required HikerRule rule,
-                required HikerDraftEntry entry,
-                String? targetUrl,
-                String keyword = '',
-                String? pagePath,
-                int page = 1,
-              }) =>
-                  (widget.draftRunner ??
-                      ({
-                        required HikerRule rule,
-                        required HikerDraftEntry entry,
-                        String? targetUrl,
-                        String keyword = '',
-                        String? pagePath,
-                        int page = 1,
-                      }) =>
-                          HikerRuleDraftRunner.runDraft(
-                            rule: rule,
-                            entry: entry,
-                            targetUrl: targetUrl,
-                            keyword: keyword,
-                            pagePath: pagePath,
-                            page: page,
-                          ))(
-                    rule: rule,
-                    entry: entry,
-                    targetUrl: targetUrl,
-                    keyword: keyword,
-                    pagePath: pagePath,
-                    page: page,
-                  ),
+              draftRunner: widget.draftRunner,
             ),
           ],
         ),

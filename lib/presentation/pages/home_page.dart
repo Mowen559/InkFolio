@@ -33,6 +33,8 @@ import '../../domain/models/rule.dart';
 import '../../domain/models/rule_item.dart';
 import '../../domain/models/rule_item_filter.dart';
 import '../components/adaptive_scaffold.dart';
+import '../components/tv_focus_memory.dart';
+import '../components/tv_focus_navigation.dart';
 import '../components/col_type_sliver_builder.dart';
 import '../components/filter_bar.dart';
 import '../components/hiker_banner_carousel.dart';
@@ -58,21 +60,19 @@ import 'rules_manager_page.dart';
 import 'search_page.dart';
 import 'sync_page.dart';
 import 'workbench/code_workbench_page.dart';
-
 part 'home/home_actions_part.dart';
 part 'home/home_execution_part.dart';
 part 'home/home_navigation_part.dart';
 part 'home/home_portal_part.dart';
-
 /// 海阔视界移动端核心主页
 class HomePage extends StatefulWidget {
   const HomePage({super.key});
-
   @override
   State<HomePage> createState() => _HomePageState();
 }
-
 class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin, WidgetsBindingObserver {
+  final _focusMemory = TvFocusMemoryController();
+  int _ruleSelectionEpoch = 0;
   int _currentNavIndex = 0;
   List<HikerRule> _rules = [];
   HikerRule? _currentRule;
@@ -94,7 +94,6 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
   String? _lastPromptedCaptchaHost;
   int _lastPromptedCaptchaTime = 0;
   bool _scrolledPastHero = false;
-
   final List<PageFrame> _pageStack = [];
   final ScrollController _scrollController = ScrollController();
   final TextEditingController _homeSearchController = TextEditingController();
@@ -102,7 +101,6 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
     vsync: this,
     duration: const Duration(milliseconds: 240),
   );
-
   DateTime? _lastPopTime;
   HikerIsolateRunner? _jsEngine;
   InlinePlaybackRequest? _activeInlinePlayback;
@@ -111,18 +109,15 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
   final Set<String> _tabProbingFrameIds = <String>{};
   Timer? _asyncFrameTabTimer;
   bool _isResolvingAutoPlay = false;
-
   bool get _hasActiveInlinePlayer =>
       !DeviceProfile.isTv(context) &&
       _currentNavIndex == 0 &&
       _pageStack.length > 1 &&
       _activeInlinePlayback != null &&
       _activeInlinePlayback!.frameSessionId == _pageStack.last.sessionId;
-
   void _mutateState(VoidCallback fn) {
     if (mounted) setState(fn);
   }
-
   @override
   void initState() {
     super.initState();
@@ -140,7 +135,6 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
     });
     _registerHomeAgentHandle();
   }
-
   void _registerHomeAgentHandle() {
     AgentContextRegistry.instance.register(AgentPageHandle(
       token: 'home_root',
@@ -183,7 +177,6 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
       },
     ));
   }
-
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
@@ -195,7 +188,6 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
       HikerImageFallbackFetcher.instance.clearMemory();
     }
   }
-
   @override
   void didHaveMemoryPressure() {
     super.didHaveMemoryPressure();
@@ -203,10 +195,8 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
     PaintingBinding.instance.imageCache.clear();
     HikerImageFallbackFetcher.instance.clearMemory();
   }
-
   void _onScroll() {
     if (!_scrollController.hasClients) return;
-
     final passedHero = _scrollController.position.pixels > 40.0;
     if (passedHero != _scrolledPastHero) {
       setState(() => _scrolledPastHero = passedHero);
@@ -266,9 +256,9 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
     });
   }
 
-  bool get _isMinusOneOpen => _minusOneController.value > 0.05;
-  void _openMinusOnePanel() => _minusOneController.animateTo(1.0, curve: Curves.easeOutCubic);
-  void _closeMinusOnePanel() => _minusOneController.animateTo(0.0, curve: Curves.easeOutCubic);
+  bool get _isMinusOneOpen => _minusOneController.value > 0 || _minusOneController.status == AnimationStatus.forward;
+  void _openMinusOnePanel() { _focusMemory.capture(); _minusOneController.animateTo(1.0, curve: Curves.easeOutCubic); }
+  void _closeMinusOnePanel() { unawaited(_minusOneController.animateTo(0.0, curve: Curves.easeOutCubic).then((_) { if (mounted) setState(() {}); })); }
   void _toggleMinusOnePanel() {
     if (_isMinusOneOpen || _minusOneController.status == AnimationStatus.forward) {
       _closeMinusOnePanel();
@@ -364,7 +354,10 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
             },
           ),
       3 => const SyncPage(),
-      _ => _buildResponsiveViewport(allowTopBleed: allowTopBleed),
+      _ => TvFocusMemoryScope(controller: _focusMemory, scrollController: _scrollController,
+          contextId: (currentFrame?.sessionId ?? _currentRule?.id ?? 'empty'),
+          items: currentFrame?.items ?? const [], ready: !_isLoading && !(currentFrame?.isLoading ?? false),
+          child: _buildResponsiveViewport(allowTopBleed: allowTopBleed)),
     };
 
     final String? currentTitle = switch (_currentNavIndex) {
@@ -389,7 +382,7 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
         child: Stack(
           fit: StackFit.expand,
           children: [
-            child!,
+            ExcludeFocus(excluding: _isMinusOneOpen, child: child!),
             HomeMinusOneDrawer(
               animation: _minusOneController,
               controller: _minusOneController,
@@ -423,7 +416,7 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
           ],
         ),
       ),
-      child: AdaptiveScaffold(
+      child: TvNavigationScope(child: AdaptiveScaffold(
         currentIndex: _currentNavIndex,
         showTitleBar: isPureHome && !isImmersiveSubpage && !isDeepAppShell,
         showSearch: isPureHome && !isImmersiveSubpage && !isDeepAppShell,
@@ -456,7 +449,7 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
         brandTooltip: '负一屏 · 小程序列表',
         destinations: destinations,
         body: bodyWidget,
-      ),
+      )),
     );
   }
 

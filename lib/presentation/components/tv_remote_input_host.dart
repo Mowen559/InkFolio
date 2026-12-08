@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../core/device/device_profile.dart';
 import '../../core/device/tv_remote_key_mapper.dart';
+import 'tv_focus_navigation.dart';
 
 /// Shares TV input handling across TextField, TextFormField and modal routes.
 class TvRemoteInputHost extends StatefulWidget {
@@ -129,14 +130,7 @@ class _TvRemoteInputHostState extends State<TvRemoteInputHost> with WidgetsBindi
     // geometric fallback, which could otherwise land on an intervening clear button.
     final result = node.onKeyEvent?.call(node, event) ?? KeyEventResult.ignored;
     if (result != KeyEventResult.ignored) return result;
-    if (!node.focusInDirection(direction)) {
-      if (direction == TraversalDirection.up || direction == TraversalDirection.left) {
-        node.previousFocus();
-      } else {
-        node.nextFocus();
-      }
-    }
-    return KeyEventResult.handled;
+    return TvDirectionalTraversalPolicy.move(node, event);
   }
 
   TraversalDirection? _navigationDirection(EditableText field, LogicalKeyboardKey key) {

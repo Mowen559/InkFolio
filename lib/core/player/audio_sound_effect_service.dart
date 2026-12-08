@@ -4,7 +4,7 @@ import 'package:media_kit/media_kit.dart';
 import '../database/app_database.dart';
 import 'models/audio_sound_effect_config.dart';
 
-/// 移动端 / TV 端音频声音调节器服务（10 段均衡器 / 环境混响 / 音调 / 3D 环绕）
+/// 移动端 / TV 端音频声音调节器服务（10 段均衡器 / 音调）
 class AudioSoundEffectService extends ChangeNotifier {
   static final AudioSoundEffectService instance = AudioSoundEffectService._();
   AudioSoundEffectService._();
@@ -54,7 +54,11 @@ class AudioSoundEffectService extends ChangeNotifier {
       _lastAppliedRate = null;
     }
     _boundPlayer = player;
-    unawaited(ensureLoaded());
+    if (_loaded) {
+      unawaited(applyToPlayer(_boundPlayer, force: true));
+    } else {
+      unawaited(ensureLoaded());
+    }
   }
 
   Future<void> applyToPlayer(Player? player, {bool force = false}) async {
@@ -132,14 +136,6 @@ class AudioSoundEffectService extends ChangeNotifier {
     ));
   }
 
-  void toggleReverb(String reverbId) {
-    if (_config.reverbId == reverbId) {
-      _updateConfig(_config.copyWith(clearReverb: true));
-    } else {
-      _updateConfig(_config.copyWith(reverbId: reverbId));
-    }
-  }
-
   void setPitchRate(double rate) {
     final safe = (rate.clamp(kMusicPitchMin, kMusicPitchMax) * 100).round() / 100;
     _updateConfig(_config.copyWith(pitchRate: safe), resetRateIfDefault: true);
@@ -147,14 +143,6 @@ class AudioSoundEffectService extends ChangeNotifier {
 
   void resetPitch() {
     _updateConfig(_config.copyWith(pitchRate: 1.0), resetRateIfDefault: true);
-  }
-
-  void setPannerEnabled(bool enabled) {
-    _updateConfig(_config.copyWith(pannerEnabled: enabled));
-  }
-
-  void setPannerRadius(int radius) {
-    _updateConfig(_config.copyWith(pannerRadius: radius.clamp(1, 30)));
   }
 
   void resetAll() {
