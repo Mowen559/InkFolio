@@ -23,6 +23,7 @@ import '../../core/player/active_media_coordinator.dart';
 import '../../core/player/danmaku/danmaku_session_coordinator.dart';
 import '../../core/player/danmaku_plugin_provider.dart';
 import '../../core/player/danmaku_service.dart';
+import '../../core/player/dash_mpd_resolver.dart';
 import '../../core/player/dlna_service.dart';
 import '../../core/player/episode_preloader_service.dart';
 import '../../core/player/hiker_media_action.dart';

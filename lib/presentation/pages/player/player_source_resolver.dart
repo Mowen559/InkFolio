@@ -5,6 +5,7 @@ import 'package:media_kit/media_kit.dart';
 import '../../../core/database/app_database.dart';
 import '../../../core/download/download_service.dart';
 import '../../../core/network/http_client.dart';
+import '../../../core/player/dash_mpd_resolver.dart';
 import '../../../core/player/hiker_media_action.dart';
 import '../../../core/player/m3u8_quality_service.dart';
 import '../../../core/player/player_config.dart';
@@ -265,8 +266,10 @@ class PlayerSourceResolver {
     await configurePlayerExternalAudio(player, audioUrl: null, isCancelled: aborted);
     if (aborted()) return false;
 
+    final mpd = await DashMpdResolver.unwrapForPlayback(resolved.url, existingAudioUrl: resolved.audioUrl, headers: resolved.headers);
+    if (aborted() || mpd.blocked) return false;
     final preparedAudio = await PlayerRecoveryCoordinator.prepareExternalAudioTarget(
-      resolved.audioUrl,
+      mpd.audioUrl,
       headers: resolved.headers,
       ruleTitle: ruleTitle,
     );
@@ -282,7 +285,7 @@ class PlayerSourceResolver {
 
     await player.open(
       Media(
-        resolved.url,
+        mpd.videoUrl,
         httpHeaders: resolved.headers,
         start: curPos > Duration.zero ? curPos : null,
       ),

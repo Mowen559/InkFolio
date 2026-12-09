@@ -1,7 +1,9 @@
+import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:deepcloud_mobile/core/dsl/dsl_action_executor.dart';
 import 'package:deepcloud_mobile/core/dsl/dsl_isolate_executor.dart';
+import 'package:deepcloud_mobile/core/player/dash_mpd_resolver.dart';
 import 'package:deepcloud_mobile/core/player/player_config.dart';
 import 'package:deepcloud_mobile/core/toolkits/dsl_detail_enrichment_service.dart';
 import 'package:deepcloud_mobile/domain/dsl/deep_page_models.dart';
@@ -335,5 +337,56 @@ void main() {
       expect(capturedArgs!['seriesTitle'], '测试剧集');
       expect((capturedArgs!['episodes'] as List).length, 1);
     });
+
+    test('DashMpdResolver unwraps CatVod biliys CDATA MPD into video + audio BaseURLs and blocks unparseable MPD on Windows', () async {
+      const xml = '''
+<MPD type="static">
+  <Period>
+    <AdaptationSet>
+      <ContentComponent contentType="video"/>
+      <Representation id="80" bandwidth="2500000" height="1080" codecs="avc1" mimeType="video/mp4">
+        <BaseURL><![CDATA[https://upos-sz-mirror.bilivideo.com/v1080.m4s?a=1&amp;b=2]]></BaseURL>
+      </Representation>
+    </AdaptationSet>
+    <AdaptationSet>
+      <ContentComponent contentType="audio"/>
+      <Representation id="30280" bandwidth="192000" codecs="mp4a" mimeType="audio/mp4">
+        <BaseURL><![CDATA[https://upos-sz-mirror.bilivideo.com/a192.m4s?x=3&amp;y=4]]></BaseURL>
+      </Representation>
+    </AdaptationSet>
+  </Period>
+</MPD>
+''';
+      final parsed = DashMpdResolver.parseMpdXml(xml, baseUrl: 'http://127.0.0.1:9988/spider/biliys/3/proxy/mpd/0');
+      expect(parsed, isNotNull);
+      expect(parsed!.videoUrl, 'https://upos-sz-mirror.bilivideo.com/v1080.m4s?a=1&b=2');
+      expect(parsed.audioUrl, 'https://upos-sz-mirror.bilivideo.com/a192.m4s?x=3&y=4');
+
+      final prevOverrides = HttpOverrides.current;
+      HttpOverrides.global = _AllowRealHttpOverrides();
+      addTearDown(() => HttpOverrides.global = prevOverrides);
+      final srv = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() async => srv.close(force: true));
+      srv.listen((req) async {
+        req.response.statusCode = 200;
+        req.response.write(xml);
+        await req.response.close();
+      });
+      final res = await DashMpdResolver.unwrapForPlayback(
+        'http://127.0.0.1:${srv.port}/spider/biliys/3/proxy/mpd/0?id=1',
+        isWindowsOverride: true,
+      );
+      expect(res.blocked, isFalse);
+      expect(res.videoUrl, 'https://upos-sz-mirror.bilivideo.com/v1080.m4s?a=1&b=2');
+      expect(res.audioUrl, 'https://upos-sz-mirror.bilivideo.com/a192.m4s?x=3&y=4');
+
+      final badRes = await DashMpdResolver.unwrapForPlayback(
+        'http://127.0.0.1:1/spider/biliys/3/proxy/mpd/0',
+        isWindowsOverride: true,
+      );
+      expect(badRes.blocked, isTrue);
+    });
   });
 }
+
+class _AllowRealHttpOverrides extends HttpOverrides {}

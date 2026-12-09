@@ -14,12 +14,10 @@ extension _PlayerSourceHealPart on _PlayerPageState {
     String mediaUrl, Map<String, String> headers, Duration? startOffset, Completer<void> request,
     {bool forceProxy = false, String? audioUrl}
   ) async {
-    final prepared = await PlayerRecoveryCoordinator.prepareMediaTarget(
-      mediaUrl, headers: headers, ruleTitle: widget.ruleTitle, forceProxy: forceProxy,
-    );
-    final preparedAudio = await PlayerRecoveryCoordinator.prepareExternalAudioTarget(
-      audioUrl ?? _currentTrack?.audioUrl, headers: headers, ruleTitle: widget.ruleTitle,
-    );
+    final mpd = await DashMpdResolver.unwrapForPlayback(mediaUrl, existingAudioUrl: audioUrl ?? _currentTrack?.audioUrl, headers: headers);
+    if (!_isCurrentEpisode(request) || mpd.blocked) return false;
+    final prepared = await PlayerRecoveryCoordinator.prepareMediaTarget(mpd.videoUrl, headers: headers, ruleTitle: widget.ruleTitle, forceProxy: forceProxy);
+    final preparedAudio = await PlayerRecoveryCoordinator.prepareExternalAudioTarget(mpd.audioUrl, headers: headers, ruleTitle: widget.ruleTitle);
     if (!_isCurrentEpisode(request)) return false;
     _resolvedPlayUrl = prepared.url;
     if (!prepared.proxied) _currentHeaders = prepared.headers;
