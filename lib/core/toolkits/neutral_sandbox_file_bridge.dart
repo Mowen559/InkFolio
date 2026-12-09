@@ -1,4 +1,6 @@
+import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 import 'package:archive/archive.dart';
 import 'package:crypto/crypto.dart';
 import 'package:dio/dio.dart';
@@ -12,6 +14,16 @@ class NeutralSandboxFileBridge {
 
   static Future<dynamic> execute(Map<String, dynamic> step, Dio dio) async {
     final action = '${step['action'] ?? 'fetch'}'.trim();
+    if (action == 'fetchText') {
+      final url = '${step['url'] ?? ''}'.trim();
+      if (url.isEmpty) return '';
+      final bytes = await _download(dio, url);
+      if (bytes == null || bytes.isEmpty) {
+        if (step['optional'] == true) return '';
+        throw StateError('无法拉取文本资源: $url');
+      }
+      return utf8.decode(bytes, allowMalformed: true);
+    }
     if (action == 'readText') {
       final dirPath = '${step['dirPath'] ?? ''}'.trim();
       final fileName = p.basename('${step['fileName'] ?? ''}'.trim());
@@ -94,6 +106,29 @@ class NeutralSandboxFileBridge {
   }
 
   static Future<List<int>?> _download(Dio dio, String url) async {
+    final uri = Uri.tryParse(url);
+    if (uri != null && (uri.scheme == 'http' || uri.scheme == 'https')) {
+      final client = HttpClient()..connectionTimeout = const Duration(seconds: 20);
+      try {
+        final req = await client.getUrl(uri);
+        req.followRedirects = true;
+        req.headers.set(HttpHeaders.userAgentHeader, 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36');
+        final res = await req.close().timeout(const Duration(seconds: 25));
+        if (res.statusCode >= 200 && res.statusCode < 300) {
+          final builder = BytesBuilder(copy: false);
+          await for (final chunk in res) {
+            builder.add(chunk);
+          }
+          return builder.takeBytes();
+        }
+        await res.drain<void>();
+        if (res.statusCode == 404) return null;
+      } catch (_) {
+        // 回退 Dio 以兼容测试 mock adapter 或特殊网络栈
+      } finally {
+        client.close(force: true);
+      }
+    }
     try {
       final resp = await dio.get<List<int>>(
         url,

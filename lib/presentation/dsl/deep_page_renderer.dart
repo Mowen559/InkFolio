@@ -147,17 +147,32 @@ class _DeepPageRendererState extends State<DeepPageRenderer> {
     return Padding(
       padding: const EdgeInsets.only(top: 10, bottom: 14),
       child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          if (title.isNotEmpty)
-            Text(title, style: TextStyle(fontSize: 19, fontWeight: FontWeight.w800, color: theme.colorScheme.onSurface, letterSpacing: 0.2)),
-          if (subtitle.isNotEmpty) ...[
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (title.isNotEmpty)
+                  Text(title, style: TextStyle(fontSize: 19, fontWeight: FontWeight.w800, color: theme.colorScheme.onSurface, letterSpacing: 0.2)),
+                if (subtitle.isNotEmpty) ...[
+                  if (title.isNotEmpty) const SizedBox(height: 4),
+                  Text(
+                    subtitle,
+                    maxLines: 4,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: 12.5, color: theme.hintColor),
+                  ),
+                ],
+              ],
+            ),
+          ),
+          if (trailingWidget != null) ...[
             const SizedBox(width: 10),
-            Text(subtitle, style: TextStyle(fontSize: 12.5, color: theme.hintColor)),
-          ],
-          const Spacer(),
-          if (trailingWidget != null)
-            trailingWidget
-          else if (trailingText.isNotEmpty)
+            trailingWidget,
+          ] else if (trailingText.isNotEmpty) ...[
+            const SizedBox(width: 10),
             TvFocusable(
               scaleMultiplier: 1.04,
               borderRadius: BorderRadius.circular(8),
@@ -167,6 +182,7 @@ class _DeepPageRendererState extends State<DeepPageRenderer> {
                 child: Text(trailingText, style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: theme.hintColor)),
               ),
             ),
+          ],
         ],
       ),
     );

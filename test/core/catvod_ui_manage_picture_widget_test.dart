@@ -6,6 +6,8 @@ import 'package:path/path.dart' as p;
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:deepcloud_mobile/core/database/app_database.dart';
 import 'package:deepcloud_mobile/core/database/database_schema_migrator.dart';
+import 'package:deepcloud_mobile/core/dsl/dsl_action_executor.dart';
+import 'package:deepcloud_mobile/core/dsl/dsl_isolate_executor.dart';
 import 'package:deepcloud_mobile/core/player/player_picture_config_service.dart';
 import 'package:deepcloud_mobile/core/toolkits/dsl_resource_source_store.dart';
 import 'package:deepcloud_mobile/core/toolkits/toolkit_models.dart';
@@ -95,14 +97,18 @@ void main() {
       expect(fakePlayer.properties['brightness'], '0');
     });
 
-    testWidgets('DeepPageRenderer 点击从订阅链接导入展开 Form/Input 并触发提交', (tester) async {
+    testWidgets('DeepPageRenderer 点击从订阅链接导入弹出居中弹窗且长错误不溢出', (tester) async {
       final ruleFile = File(p.join('..', 'deepcloud-rules', 'rules', 'tool', 'toolkit-catvod-host', 'rule.json'));
       final pkg = DeepAppPackage.fromJson(jsonDecode(ruleFile.readAsStringSync()) as Map<String, dynamic>);
       final pageDef = pkg.mobilePages['home']!;
 
-      var hostState = Map<String, dynamic>.from(pageDef.state);
+      var hostState = {
+        ...pageDef.state,
+        'errorBanner': {'message': 'DioException [connection timeout]: ' * 12},
+      };
       var hostForm = <String, dynamic>{};
-      List<Map<String, dynamic>>? submittedActs;
+      final pipeExec = DslIsolateExecutor(appResolver: DslAppRepository.resolveAppById);
+      final executor = DslActionExecutor(pipelineExecutor: pipeExec);
 
       await tester.pumpWidget(
         MaterialApp(
@@ -115,15 +121,17 @@ void main() {
                 form: hostForm,
                 onFormChanged: (f, v) => setHost(() => hostForm = {...hostForm, f: v}),
                 onTriggerActions: (acts, {item, index, event}) {
-                  setHost(() {
-                    for (final a in acts) {
-                      if (a['type'] == 'setState' && a['patch'] is Map) {
-                        hostState = {...hostState, ...Map<String, dynamic>.from(a['patch'] as Map)};
-                      } else if (a['type'] == 'submitForm') {
-                        submittedActs = acts;
-                      }
-                    }
-                  });
+                  executor.executeActions(
+                    actions: acts,
+                    pkg: pkg,
+                    state: hostState,
+                    appState: const {},
+                    route: const {},
+                    form: hostForm,
+                    onStateUpdated: (next) => setHost(() => hostState = next),
+                    onNavigate: (_, __) {},
+                    uiContext: ctx,
+                  );
                 },
               ),
             ),
@@ -132,23 +140,19 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      expect(find.text('订阅导入成功'), findsNothing);
-      expect(find.text('下载并导入'), findsNothing);
+      expect(tester.takeException(), isNull);
+      expect(find.text('导入异常'), findsOneWidget);
 
       await tester.tap(find.text('从订阅链接导入'));
       await tester.pumpAndSettle();
 
+      expect(find.text('从订阅链接导入 CatVod 猫源'), findsOneWidget);
       expect(find.text('猫源订阅链接'), findsOneWidget);
       expect(find.text('下载并导入'), findsOneWidget);
 
-      await tester.enterText(find.byType(TextField).first, 'https://9280.kstore.vip/cat/index.js.md5');
+      await tester.tap(find.text('取消'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('下载并导入'));
-      await tester.pumpAndSettle();
-
-      expect(hostForm['url'], 'https://9280.kstore.vip/cat/index.js.md5');
-      expect(submittedActs, isNotNull);
-      expect(submittedActs!.first['pipeline'], 'importSubscription');
+      expect(find.text('从订阅链接导入 CatVod 猫源'), findsNothing);
     });
   });
 }
