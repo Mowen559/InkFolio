@@ -24,10 +24,12 @@ class DslDetailHeroHeader extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
-    final width = MediaQuery.sizeOf(context).width;
-    final isWide = width >= 760;
     final accent = theme.colorScheme.primary;
     final topInset = fullBleed ? MediaQuery.viewPaddingOf(context).top : 0.0;
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final width = constraints.maxWidth.isFinite ? constraints.maxWidth : MediaQuery.sizeOf(context).width;
+        final isWide = width >= 760;
 
     final cover = HikerImageUrl.promoteToUltraHd((props['cover'] ?? '').toString());
     final backdrop = HikerImageUrl.promoteToUltraHd((props['backdrop'] ?? '').toString());
@@ -252,6 +254,8 @@ class DslDetailHeroHeader extends StatelessWidget {
           ),
         ],
       ),
+    );
+      },
     );
   }
 

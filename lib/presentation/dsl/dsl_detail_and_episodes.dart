@@ -173,21 +173,23 @@ class _DslEpisodeMatrixCardState extends State<DslEpisodeMatrixCard> {
         ? orderedEps.skip(safeChunk * _pageSize).take(_pageSize).toList()
         : orderedEps;
 
-    final width = MediaQuery.sizeOf(context).width;
-    final isCompactPhone = width < 480;
-    final crossCount = width >= 1100 ? 6 : (width >= 760 ? 4 : 3);
-    final showLineTabs = activePlaylists.length > 1 && !widget.hideSourceTabs && activeLine['unified'] != true;
-    final hasNativeStill = rawEps.any(
-      (e) => e['stillFromTmdb'] != true && '${e['still'] ?? e['thumb'] ?? e['pic'] ?? e['cover'] ?? ''}'.trim().isNotEmpty,
-    );
-    final useStillCards = _stillCardMode ?? hasNativeStill;
-    final rawEpNames = [
-      for (var idx = 0; idx < episodes.length; idx++)
-        (episodes[idx]['name'] ?? '第 ${safeChunk * _pageSize + idx + 1} 集').toString().trim(),
-    ];
-    final cleanedEpNames = DslEpisodeMatrixCard.stripSharedEpisodePrefix(rawEpNames);
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final width = constraints.maxWidth.isFinite ? constraints.maxWidth : MediaQuery.sizeOf(context).width;
+        final isCompactPhone = width < 480;
+        final crossCount = width >= 1100 ? 6 : (width >= 760 ? 4 : 3);
+        final showLineTabs = activePlaylists.length > 1 && !widget.hideSourceTabs && activeLine['unified'] != true;
+        final hasNativeStill = rawEps.any(
+          (e) => e['stillFromTmdb'] != true && '${e['still'] ?? e['thumb'] ?? e['pic'] ?? e['cover'] ?? ''}'.trim().isNotEmpty,
+        );
+        final useStillCards = _stillCardMode ?? hasNativeStill;
+        final rawEpNames = [
+          for (var idx = 0; idx < episodes.length; idx++)
+            (episodes[idx]['name'] ?? '第 ${safeChunk * _pageSize + idx + 1} 集').toString().trim(),
+        ];
+        final cleanedEpNames = DslEpisodeMatrixCard.stripSharedEpisodePrefix(rawEpNames);
 
-    return Padding(
+        return Padding(
       padding: EdgeInsets.only(top: isCompactPhone ? 2 : 6, bottom: 8),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -419,6 +421,8 @@ class _DslEpisodeMatrixCardState extends State<DslEpisodeMatrixCard> {
             ),
         ],
       ),
+    );
+      },
     );
   }
 }

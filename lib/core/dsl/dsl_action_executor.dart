@@ -21,32 +21,21 @@ import 'dsl_v2_action_helper.dart';
 
 class DslActionExecutor {
   final DslIsolateExecutor pipelineExecutor;
+  final bool Function(Map<String, dynamic> playbackArgs)? onPlayInlineVideo;
 
-  const DslActionExecutor({required this.pipelineExecutor});
+  const DslActionExecutor({required this.pipelineExecutor, this.onPlayInlineVideo});
 
   static List<dynamic> mergeUniqueRecords(dynamic existing, List<dynamic> incoming) {
     final base = existing is List ? List<dynamic>.from(existing) : <dynamic>[];
-    String keyOf(dynamic it) {
-      if (it is Map) {
-        return '${it['id'] ?? it['url'] ?? it['title'] ?? jsonEncode(it)}';
-      }
-      return '$it';
-    }
-
+    String keyOf(dynamic it) => it is Map ? '${it['id'] ?? it['url'] ?? it['title'] ?? jsonEncode(it)}' : '$it';
     final seen = base.map(keyOf).toSet();
     for (final item in incoming) {
-      final k = keyOf(item);
-      if (seen.add(k)) {
-        base.add(item);
-      }
+      if (seen.add(keyOf(item))) base.add(item);
     }
     return base;
   }
 
-  static ({String pipeline, String assignTo})? inferFeedFromActions(
-    List<Map<String, dynamic>> actions, {
-    Map<String, dynamic>? state,
-  }) =>
+  static ({String pipeline, String assignTo})? inferFeedFromActions(List<Map<String, dynamic>> actions, {Map<String, dynamic>? state}) =>
       DslActionPrimitivesHelper.inferFeedFromActions(actions, state: state);
 
   static Map<String, dynamic> writeStatePath(
@@ -476,21 +465,20 @@ class DslActionExecutor {
           detailUrl: playbackCtx.detailUri.isNotEmpty ? playbackCtx.detailUri : null,
           sourceUrl: playbackCtx.sourceRef,
           onVideo: (url, title) {
-            PlayerLaunchGuard.pushNamedVideoPlayer(
-              context,
-              arguments: {
-                'videoUrl': url,
-                'sourceUrl': playbackCtx.sourceRef,
-                'title': title,
-                'seriesTitle': seriesTitle,
-                'ruleTitle': pkg.name,
-                if (playbackCtx.detailUri.isNotEmpty) 'detailUrl': playbackCtx.detailUri,
-                'detailExtra': playbackCtx.detailExtra,
-                if (drawerEpisodes != null) 'episodes': drawerEpisodes,
-                'initialEpisodeIndex': safeEpIndex,
-                if (routeInitPos != null && routeInitPos > 3) 'initialPosition': Duration(seconds: routeInitPos),
-              },
-            );
+            final playbackArgs = <String, dynamic>{
+              'videoUrl': url,
+              'sourceUrl': playbackCtx.sourceRef,
+              'title': title,
+              'seriesTitle': seriesTitle,
+              'ruleTitle': pkg.name,
+              if (playbackCtx.detailUri.isNotEmpty) 'detailUrl': playbackCtx.detailUri,
+              'detailExtra': playbackCtx.detailExtra,
+              if (drawerEpisodes != null) 'episodes': drawerEpisodes,
+              'initialEpisodeIndex': safeEpIndex,
+              if (routeInitPos != null && routeInitPos > 3) 'initialPosition': Duration(seconds: routeInitPos),
+            };
+            if (onPlayInlineVideo != null && onPlayInlineVideo!(playbackArgs)) return;
+            PlayerLaunchGuard.pushNamedVideoPlayer(context, arguments: playbackArgs);
           },
         );
       },

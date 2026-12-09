@@ -353,10 +353,6 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
     } else {
       unawaited(VideoPipManager.instance.closePip().catchError((_) {}));
       _player = Player(configuration: buildDeepCloudPlayerConfiguration(title: _effectiveTitle.isNotEmpty ? _effectiveTitle : 'DeepCloud Player'));
-      unawaited(configurePlayerDirectAndUa(
-        _player,
-        isCancelled: () => _isPageDisposed || !mounted,
-      ));
       _controller = VideoController(_player);
       _avTrackController.attach(_player, () => _mutateState(() {}));
       _initPlayer(_effectiveVideoUrl);

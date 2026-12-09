@@ -23,10 +23,10 @@ extension _PlayerSourceHealPart on _PlayerPageState {
     if (!_isCurrentEpisode(request)) return false;
     _resolvedPlayUrl = prepared.url;
     if (!prepared.proxied) _currentHeaders = prepared.headers;
-    await _player.stop().catchError((_) {});
+    if (_player.state.playlist.medias.isNotEmpty) await _player.stop().catchError((_) {});
     await configurePlayerExternalAudio(_player, audioUrl: null);
     if (!_isCurrentEpisode(request)) return false;
-    await configurePlayerDirectAndUa(_player, userAgent: headers['User-Agent'] ?? headers['user-agent'] ?? prepared.headers['User-Agent'], playbackRate: _playbackRate);
+    await configurePlayerDirectAndUa(_player, userAgent: headers['User-Agent'] ?? headers['user-agent'] ?? prepared.headers['User-Agent'], playbackRate: _playbackRate, isCancelled: () => _isPageDisposed || !mounted);
     await configurePlayerExternalAudio(_player, audioUrl: preparedAudio);
     if (!_isCurrentEpisode(request)) return false;
     try {

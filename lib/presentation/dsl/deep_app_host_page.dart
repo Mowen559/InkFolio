@@ -8,7 +8,11 @@ import '../../core/dsl/dsl_isolate_executor.dart';
 import '../../core/dsl/dsl_page_lifecycle_helper.dart';
 import '../../core/dsl/dsl_v2_action_helper.dart';
 import '../../domain/dsl/deep_page_models.dart';
+import '../components/hiker_rich_text.dart';
 import '../components/tv_focusable_card.dart';
+import '../pages/player/docked_player_stage.dart';
+import '../pages/player/inline_player_bridge.dart';
+import '../pages/player_page.dart';
 import '../toolkits/dsl_source_card_actions.dart';
 import 'deep_page_renderer.dart';
 part 'deep_app_host_preview_part.dart';
@@ -53,12 +57,18 @@ class _DeepAppHostPageState extends State<DeepAppHostPage> {
   CancelToken? _cancelToken;
   int _executionEpoch = 0;
   int _previewAckedEpoch = -1;
+  final InlinePlayerBridge _inlineBridge = InlinePlayerBridge();
+  InlinePlaybackRequest? _inlinePlayback;
+  int _inlineEpisodeIndex = 0;
 
   @override
   void initState() {
     super.initState();
     _pipelineExecutor = widget.customExecutor ?? DslIsolateExecutor(appResolver: DslAppRepository.resolveAppById);
-    _actionExecutor = DslActionExecutor(pipelineExecutor: _pipelineExecutor);
+    _actionExecutor = DslActionExecutor(
+      pipelineExecutor: _pipelineExecutor,
+      onPlayInlineVideo: _handleInlineVideoRequest,
+    );
     _ownsAppState = widget.sharedAppState == null;
     _appStateNotifier =
         widget.sharedAppState ?? ValueNotifier<Map<String, dynamic>>(Map<String, dynamic>.from(widget.pkg.appState));
@@ -88,6 +98,8 @@ class _DeepAppHostPageState extends State<DeepAppHostPage> {
     _loadingMore = false;
     _hasMore = true;
     _loadError = null;
+    _inlinePlayback = null;
+    _inlineEpisodeIndex = 0;
     _activeFeed = DslV2ActionHelper.resolvePagePagination(widget.pkg, pageDef, _state);
     if (pageDef.root.children.any((n) => n.type == 'DetailHeader')) {
       _syncNativeFavoriteState();
@@ -207,6 +219,53 @@ class _DeepAppHostPageState extends State<DeepAppHostPage> {
     }
   }
 
+  bool _handleInlineVideoRequest(Map<String, dynamic> args) {
+    if (!mounted) return false;
+    final pageDef = widget.pkg.mobilePages[_pageKey];
+    if (pageDef == null || !pageDef.root.children.any((n) => n.type == 'DetailHeader')) {
+      return false;
+    }
+    final videoUrl = '${args['videoUrl'] ?? ''}'.trim();
+    if (videoUrl.isEmpty) return false;
+    final title = '${args['title'] ?? widget.pkg.name}'.trim();
+    final epIdx = args['initialEpisodeIndex'] is int ? args['initialEpisodeIndex'] as int : 0;
+    final eps = args['episodes'] is List ? List<Map<String, String>>.from((args['episodes'] as List).whereType<Map<String, String>>()) : null;
+    final initPos = args['initialPosition'] is Duration ? args['initialPosition'] as Duration : null;
+    final sourceUrl = args['sourceUrl']?.toString();
+    if (_inlinePlayback != null && _inlineBridge.isAttached) {
+      setState(() => _inlineEpisodeIndex = epIdx);
+      _inlineBridge.switchEpisode(
+        epIdx,
+        videoUrl,
+        episodes: eps,
+        title: title,
+        sourceUrl: sourceUrl,
+        initialPosition: initPos,
+      );
+      return true;
+    }
+    final detailUrl = args['detailUrl']?.toString();
+    final seriesTitle = args['seriesTitle']?.toString();
+    final detailExtra = args['detailExtra'] is Map ? Map<String, dynamic>.from(args['detailExtra'] as Map) : null;
+    setState(() {
+      _inlineEpisodeIndex = epIdx;
+      _inlinePlayback = InlinePlaybackRequest(
+        sessionKey: 'dsl_${widget.pkg.id}_${(detailUrl ?? seriesTitle ?? title)}',
+        videoUrl: videoUrl,
+        sourceUrl: sourceUrl,
+        title: title,
+        seriesTitle: seriesTitle,
+        ruleTitle: args['ruleTitle']?.toString() ?? widget.pkg.name,
+        detailUrl: detailUrl,
+        detailExtra: detailExtra,
+        episodes: eps,
+        initialEpisodeIndex: epIdx,
+        initialPosition: initPos,
+      );
+    });
+    return true;
+  }
+
   @override
   void dispose() {
     _cancelToken?.cancel();
@@ -223,143 +282,201 @@ class _DeepAppHostPageState extends State<DeepAppHostPage> {
       return const Scaffold(body: Center(child: Text('当前应用无可用页面')));
     }
     final hasDetailHeader = pageDef.root.children.any((n) => n.type == 'DetailHeader');
+    final activeReq = hasDetailHeader ? _inlinePlayback : null;
+    final hasInlinePlayer = activeReq != null;
     final canAutoInfinite =
         _activeFeed != null && (_activeFeed!.mode == 'cursor' || _state.containsKey(_activeFeed!.paramKey));
 
+    void handleBackNavigation() {
+      if (hasInlinePlayer) {
+        if (_inlineBridge.handleBack()) return;
+        setState(() => _inlinePlayback = null);
+        return;
+      }
+      Navigator.of(context).maybePop();
+    }
+
+    final detailBody = DslSourceMutationScope(
+      appId: widget.pkg.id,
+      onSourcesChanged: _bootPage,
+      child: Stack(
+        children: [
+          DeepPageRenderer(
+            pkg: widget.pkg,
+            root: pageDef.root,
+            state: _state,
+            appState: _appStateNotifier.value,
+            route: widget.routeParams,
+            form: _form,
+            loading: _loading,
+            loadingMore: _loadingMore,
+            hasMore: _hasMore,
+            autoInfiniteScroll: canAutoInfinite,
+            immersiveTopBleed: hasDetailHeader && !hasInlinePlayer,
+            onRefresh: canAutoInfinite ? _handlePullToRefresh : null,
+            onReachBottom: canAutoInfinite ? _handleLoadMore : null,
+            onFormChanged: (f, v) => setState(() => _form = {..._form, f: v}),
+            onQueryPipeline: (pipeline, {extraState}) async {
+              final out = await _pipelineExecutor.execute(
+                widget.pkg,
+                pipeline,
+                {
+                  'state': {..._state, ...?extraState},
+                  'appState': _appStateNotifier.value,
+                  'route': widget.routeParams,
+                  'params': widget.routeParams,
+                  'form': _form,
+                },
+                cancelToken: _cancelToken,
+              );
+              return out.data;
+            },
+            onTriggerActions: (acts, {item, index, event}) {
+              final explicit = DslV2ActionHelper.resolvePagePagination(widget.pkg, pageDef, _state);
+              final inferred = explicit ??
+                  (!widget.pkg.isV2Contract
+                      ? () {
+                          final f = DslActionExecutor.inferFeedFromActions(acts, state: _state);
+                          return f == null ? null : DslPaginationSpec(pipeline: f.pipeline, assignTo: f.assignTo);
+                        }()
+                      : null);
+              if (inferred != null) {
+                _activeFeed = inferred;
+                _hasMore = true;
+              }
+              final epoch = _executionEpoch;
+              setState(() {
+                _loading = true;
+                _loadingMore = false;
+                _loadError = null;
+              });
+              _runActions(acts, epoch: epoch, item: item, index: index, event: event).catchError((e) {
+                if (mounted && epoch == _executionEpoch) setState(() => _loadError = '$e');
+              }).whenComplete(() {
+                if (mounted && epoch == _executionEpoch) setState(() => _loading = false);
+              });
+            },
+          ),
+          if (_loadError != null && !widget.pkg.isV2Contract)
+            Positioned(
+              right: 18,
+              bottom: 24,
+              child: Material(
+                color: Theme.of(context).cardColor.withOpacity(0.95),
+                borderRadius: BorderRadius.circular(12),
+                elevation: 3,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text('加载异常', style: TextStyle(fontSize: 12, color: Theme.of(context).colorScheme.error)),
+                      const SizedBox(width: 8),
+                      TextButton(onPressed: _bootPage, child: const Text('重试')),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          if (hasDetailHeader && !hasInlinePlayer)
+            Positioned(
+              top: MediaQuery.of(context).viewPadding.top + 14,
+              left: 18,
+              child: TvFocusable(
+                scaleMultiplier: 1.08,
+                borderRadius: BorderRadius.circular(999),
+                onTap: () => Navigator.of(context).maybePop(),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                  decoration: BoxDecoration(
+                    color: Colors.black.withOpacity(0.45),
+                    borderRadius: BorderRadius.circular(999),
+                    border: Border.all(color: Colors.white.withOpacity(0.24)),
+                  ),
+                  child: const Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(Icons.arrow_back_ios_new_rounded, size: 14, color: Colors.white),
+                      SizedBox(width: 5),
+                      Text('返回片库',
+                          style: TextStyle(color: Colors.white, fontSize: 12.5, fontWeight: FontWeight.w600)),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+
+    final detailMap = _state['detail'] is Map ? _state['detail'] as Map : const {};
+    final coverStr = '${detailMap['cover'] ?? widget.routeParams['cover'] ?? ''}'.trim();
+    final epList = activeReq?.episodes;
+    final currentEpTitle = (epList != null && _inlineEpisodeIndex >= 0 && _inlineEpisodeIndex < epList.length)
+        ? HikerRichText.getPlainText(epList[_inlineEpisodeIndex]['title'] ?? '').trim()
+        : '';
+
     return CallbackShortcuts(
       bindings: {
-        const SingleActivator(LogicalKeyboardKey.escape): () => Navigator.of(context).maybePop(),
-        const SingleActivator(LogicalKeyboardKey.goBack): () => Navigator.of(context).maybePop(),
+        const SingleActivator(LogicalKeyboardKey.escape): handleBackNavigation,
+        const SingleActivator(LogicalKeyboardKey.goBack): handleBackNavigation,
       },
-      child: Scaffold(
-        appBar: hasDetailHeader
-            ? null
-            : AppBar(
-                elevation: 0,
-                scrolledUnderElevation: 0,
-                title: Text(
-                  pageDef.title.isNotEmpty
-                      ? '${DslExpressionAndExtractors.evaluate(pageDef.title, {
-                              'state': _state,
-                              'route': widget.routeParams,
-                              'params': widget.routeParams,
-                              'form': _form,
-                            })}'
-                      : widget.pkg.name,
-                  style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+      child: PopScope(
+        canPop: !hasInlinePlayer,
+        onPopInvokedWithResult: (didPop, _) {
+          if (!didPop && hasInlinePlayer) handleBackNavigation();
+        },
+        child: Scaffold(
+          appBar: hasDetailHeader
+              ? null
+              : AppBar(
+                  elevation: 0,
+                  scrolledUnderElevation: 0,
+                  title: Text(
+                    pageDef.title.isNotEmpty
+                        ? '${DslExpressionAndExtractors.evaluate(pageDef.title, {
+                                'state': _state,
+                                'route': widget.routeParams,
+                                'params': widget.routeParams,
+                                'form': _form,
+                              })}'
+                        : widget.pkg.name,
+                    style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+                  ),
                 ),
-              ),
-        body: DslSourceMutationScope(
-          appId: widget.pkg.id,
-          onSourcesChanged: _bootPage,
-          child: Stack(
-            children: [
-              DeepPageRenderer(
-                pkg: widget.pkg,
-                root: pageDef.root,
-                state: _state,
-                appState: _appStateNotifier.value,
-                route: widget.routeParams,
-                form: _form,
-                loading: _loading,
-                loadingMore: _loadingMore,
-                hasMore: _hasMore,
-                autoInfiniteScroll: canAutoInfinite,
-                immersiveTopBleed: hasDetailHeader,
-                onRefresh: canAutoInfinite ? _handlePullToRefresh : null,
-                onReachBottom: canAutoInfinite ? _handleLoadMore : null,
-                onFormChanged: (f, v) => setState(() => _form = {..._form, f: v}),
-                onQueryPipeline: (pipeline, {extraState}) async {
-                  final out = await _pipelineExecutor.execute(
-                    widget.pkg,
-                    pipeline,
-                    {
-                      'state': {..._state, ...?extraState},
-                      'appState': _appStateNotifier.value,
-                      'route': widget.routeParams,
-                      'params': widget.routeParams,
-                      'form': _form,
+          body: hasInlinePlayer
+              ? DockedDetailSplitHost(
+                  coverUrl: coverStr.isNotEmpty ? coverStr : null,
+                  statusLabel: currentEpTitle.isNotEmpty ? '正在播放 · $currentEpTitle' : '正在播放 · ${activeReq.title}',
+                  episodeBadge: (epList != null && epList.isNotEmpty) ? '共 ${epList.length} 集' : null,
+                  player: PlayerPage(
+                    key: ValueKey('dsl_inline_${activeReq.sessionKey}'),
+                    videoUrl: activeReq.videoUrl,
+                    sourceUrl: activeReq.sourceUrl,
+                    title: activeReq.title,
+                    seriesTitle: activeReq.seriesTitle,
+                    ruleTitle: activeReq.ruleTitle,
+                    detailUrl: activeReq.detailUrl,
+                    detailInlineRule: activeReq.detailInlineRule,
+                    detailExtra: activeReq.detailExtra,
+                    episodes: activeReq.episodes,
+                    initialEpisodeIndex: activeReq.initialEpisodeIndex,
+                    initialPosition: activeReq.initialPosition,
+                    restoredSession: activeReq.restoredSession,
+                    embeddedMode: true,
+                    showEmbeddedBack: true,
+                    inlineBridge: _inlineBridge,
+                    onEmbeddedBack: handleBackNavigation,
+                    onEmbeddedClose: () {
+                      if (mounted) setState(() => _inlinePlayback = null);
                     },
-                    cancelToken: _cancelToken,
-                  );
-                  return out.data;
-                },
-                onTriggerActions: (acts, {item, index, event}) {
-                  final explicit = DslV2ActionHelper.resolvePagePagination(widget.pkg, pageDef, _state);
-                  final inferred = explicit ??
-                      (!widget.pkg.isV2Contract
-                          ? () {
-                              final f = DslActionExecutor.inferFeedFromActions(acts, state: _state);
-                              return f == null ? null : DslPaginationSpec(pipeline: f.pipeline, assignTo: f.assignTo);
-                            }()
-                          : null);
-                  if (inferred != null) {
-                    _activeFeed = inferred;
-                    _hasMore = true;
-                  }
-                  final epoch = _executionEpoch;
-                  setState(() {
-                    _loading = true;
-                    _loadingMore = false;
-                    _loadError = null;
-                  });
-                  _runActions(acts, epoch: epoch, item: item, index: index, event: event).catchError((e) {
-                    if (mounted && epoch == _executionEpoch) setState(() => _loadError = '$e');
-                  }).whenComplete(() {
-                    if (mounted && epoch == _executionEpoch) setState(() => _loading = false);
-                  });
-                },
-              ),
-              if (_loadError != null && !widget.pkg.isV2Contract)
-                Positioned(
-                  right: 18,
-                  bottom: 24,
-                  child: Material(
-                    color: Theme.of(context).cardColor.withOpacity(0.95),
-                    borderRadius: BorderRadius.circular(12),
-                    elevation: 3,
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Text('加载异常', style: TextStyle(fontSize: 12, color: Theme.of(context).colorScheme.error)),
-                          const SizedBox(width: 8),
-                          TextButton(onPressed: _bootPage, child: const Text('重试')),
-                        ],
-                      ),
-                    ),
+                    onEpisodeChanged: (idx) {
+                      if (mounted) setState(() => _inlineEpisodeIndex = idx);
+                    },
                   ),
-                ),
-              if (hasDetailHeader)
-                Positioned(
-                  top: MediaQuery.of(context).viewPadding.top + 14,
-                  left: 18,
-                  child: TvFocusable(
-                    scaleMultiplier: 1.08,
-                    borderRadius: BorderRadius.circular(999),
-                    onTap: () => Navigator.of(context).maybePop(),
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                      decoration: BoxDecoration(
-                        color: Colors.black.withOpacity(0.45),
-                        borderRadius: BorderRadius.circular(999),
-                        border: Border.all(color: Colors.white.withOpacity(0.24)),
-                      ),
-                      child: const Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(Icons.arrow_back_ios_new_rounded, size: 14, color: Colors.white),
-                          SizedBox(width: 5),
-                          Text('返回片库',
-                              style: TextStyle(color: Colors.white, fontSize: 12.5, fontWeight: FontWeight.w600)),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-            ],
-          ),
+                  detail: detailBody,
+                )
+              : detailBody,
         ),
       ),
     );

@@ -142,10 +142,14 @@ Map<String, String> buildDeepCloudStreamingProperties({
   required bool isMobile,
   bool? isTv,
   String? tvHwdecMode,
+  bool? isWindows,
 }) {
   // 严禁设置 reconnect_at_eof=1：FFmpeg 读完 M3U8 正常 EOF 会被误判为断流，触发无限重连循环永不解码出帧
-  const lavfReconnectOpts =
-      'http_persistent=1,multiple_requests=1,reconnect=1,reconnect_streamed=1,reconnect_on_network_error=1,reconnect_delay_max=2';
+  // Windows 下 2023 版 libmpv 内置 mbedtls 在 http_persistent+multiple_requests+reconnect 时易出现并发临界区崩溃，改用单次重连
+  final winDesktop = isWindows ?? (!kIsWeb && Platform.isWindows);
+  final lavfReconnectOpts = winDesktop
+      ? 'reconnect=1,reconnect_streamed=1,reconnect_on_network_error=1,reconnect_delay_max=2'
+      : 'http_persistent=1,multiple_requests=1,reconnect=1,reconnect_streamed=1,reconnect_on_network_error=1,reconnect_delay_max=2';
   final tv = isTv ?? PlayerTvSyncHelper.isCurrentDeviceTv();
   final tvOverrides = PlayerTvSyncHelper.buildStreamingSyncOverrides(isTv: tv, tvHwdecMode: tvHwdecMode);
   return <String, String>{

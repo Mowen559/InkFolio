@@ -1,5 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:deepcloud_mobile/core/dsl/dsl_action_executor.dart';
+import 'package:deepcloud_mobile/core/dsl/dsl_isolate_executor.dart';
+import 'package:deepcloud_mobile/core/player/player_config.dart';
 import 'package:deepcloud_mobile/core/toolkits/dsl_detail_enrichment_service.dart';
 import 'package:deepcloud_mobile/domain/dsl/deep_page_models.dart';
 import 'package:deepcloud_mobile/presentation/dsl/dsl_detail_and_episodes.dart';
@@ -255,6 +258,82 @@ void main() {
       await tester.pump();
       expect(find.byType(DslEpisodeStillCard), findsNWidgets(2));
       expect(find.text('第一话简介'), findsOneWidget);
+    });
+
+    test('buildDeepCloudStreamingProperties disables http_persistent and multiple_requests on Windows', () {
+      final winProps = buildDeepCloudStreamingProperties(isMobile: false, isWindows: true);
+      expect(winProps['demuxer-lavf-o'], isNot(contains('http_persistent')));
+      expect(winProps['demuxer-lavf-o'], isNot(contains('multiple_requests')));
+      expect(winProps['demuxer-lavf-o'], contains('reconnect=1'));
+    });
+
+    testWidgets('DslActionExecutor routes video playMedia to onPlayInlineVideo when provided', (tester) async {
+      Map<String, dynamic>? capturedArgs;
+      final executor = DslActionExecutor(
+        pipelineExecutor: DslIsolateExecutor(),
+        onPlayInlineVideo: (args) {
+          capturedArgs = args;
+          return true;
+        },
+      );
+      final pkg = DeepAppPackage.fromJson({
+        'kind': 'DeepApp',
+        'schemaVersion': '1.0',
+        'app': {'id': 'test-inline-play', 'name': '影客', 'version': 1, 'entryPage': 'detail'},
+        'pages': {
+          'detail': {'title': '详情', 'root': {'id': 'r', 'type': 'Page', 'children': []}},
+        },
+      });
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Builder(
+            builder: (ctx) => TextButton(
+              onPressed: () {
+                executor.executeActions(
+                  actions: const [
+                    {
+                      'type': 'playMedia',
+                      'mediaType': 'video',
+                      'url': 'https://cdn.example.com/ep1.m3u8',
+                      'title': '测试剧集',
+                      'episodeTitle': '第1集',
+                    },
+                  ],
+                  pkg: pkg,
+                  state: {
+                    'detail': {
+                      'title': '测试剧集',
+                      'playlists': [
+                        {
+                          'sourceName': '默认',
+                          'episodes': [
+                            {'name': '第1集', 'url': 'https://cdn.example.com/ep1.m3u8'},
+                          ],
+                        },
+                      ],
+                    },
+                  },
+                  route: const {'sourceId': 's1', 'id': 'v1'},
+                  form: const {},
+                  index: 0,
+                  item: const {'name': '第1集', 'url': 'https://cdn.example.com/ep1.m3u8'},
+                  uiContext: ctx,
+                  onStateUpdated: (_) {},
+                  onAppStateUpdated: (_) {},
+                  onNavigate: (_, __) {},
+                );
+              },
+              child: const Text('play'),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('play'));
+      await tester.pumpAndSettle();
+      expect(capturedArgs, isNotNull);
+      expect(capturedArgs!['videoUrl'], 'https://cdn.example.com/ep1.m3u8');
+      expect(capturedArgs!['seriesTitle'], '测试剧集');
+      expect((capturedArgs!['episodes'] as List).length, 1);
     });
   });
 }
