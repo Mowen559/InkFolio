@@ -115,6 +115,25 @@ exports.start = async function () {
       }));
       return;
     }
+    if (req.url === '/spider/biliys/3/detail') {
+      res.end(JSON.stringify({
+        list: [{
+          vod_id: 'bl1',
+          vod_name: '哔哩番剧1',
+          vod_play_from: 'B站',
+          vod_play_url: '第1话 呼吸$ep1_token#第2话 修行$ep2_token',
+        }],
+      }));
+      return;
+    }
+    if (req.url === '/spider/biliys/3/play') {
+      res.end(JSON.stringify({
+        parse: 0,
+        url: ['清晰 480P', 'https://cdn.example/480p.mpd', '流畅 360P', 'https://cdn.example/360p.mpd'],
+        header: { Referer: 'https://www.bilibili.com' },
+      }));
+      return;
+    }
     res.statusCode = 404;
     res.end(JSON.stringify({ statusCode: 404, error: 'Not Found' }));
   });
@@ -378,6 +397,26 @@ void main() {
         dio: dio,
       ) as List;
       expect(biliHome.first['title'], '哔哩番剧1');
+      expect(biliHome.first['sourceId'], biliys.id);
+
+      final biliDet = await DslToolkitCatalogRouter.handleCatalogStage(
+        biliys,
+        stage: 'detail',
+        step: const {'id': 'bl1'},
+        dio: dio,
+      ) as Map;
+      final pls = biliDet['playlists'] as List;
+      expect(pls.first['sourceName'], 'B站');
+      expect((pls.first['episodes'] as List).first['name'], '第1话 呼吸');
+
+      final biliPlay = await DslToolkitCatalogRouter.handleCatalogStage(
+        biliys,
+        stage: 'play',
+        step: const {'flag': 'B站', 'url': 'ep1_token'},
+        dio: dio,
+      ) as Map;
+      expect(biliPlay['url'], startsWith('https://cdn.example/480p.mpd;'));
+      expect((biliPlay['urls'] as List).length, 2);
     });
   });
 }
