@@ -201,6 +201,26 @@ extension _DslFreeformBuilderPart on _DeepPageRendererState {
       case 'FloatingBar':
         return DslFloatingBar(children: [for (final c in node.children) _buildBoxWidget(context, c, item: item, index: index)]);
 
+      case 'CapabilityProviders':
+        return DslCapabilityProvidersPanel(
+          props: props,
+          boundData: bound,
+          appId: widget.pkg.id,
+          onOpenProvider: (providerId) async {
+            if (node.onClick.isNotEmpty) {
+              widget.onTriggerActions(
+                node.onClick,
+                item: {'providerId': providerId, 'appId': providerId},
+              );
+            } else {
+              widget.onTriggerActions([
+                {'type': 'navigate', 'app': providerId, 'page': 'home'},
+              ]);
+            }
+          },
+          onCapabilityMutated: node.onChange.isEmpty ? null : () => widget.onTriggerActions(node.onChange),
+        );
+
       case 'BentoBoard':
         final bentoCols = MediaQuery.sizeOf(context).width >= 600
             ? (int.tryParse('${props['columns'] ?? 2}') ?? 2).clamp(1, 4)

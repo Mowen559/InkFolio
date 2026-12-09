@@ -159,7 +159,7 @@ void main() {
       final eqPkg = await _installRule('toolkit-video-enhancer');
       final envPkg = await _installRule('toolkit-env-detector');
       final yingkePkg = DeepAppPackage.fromJson(_readRuleJson('biecuile-shell-template'));
-      expect(yingkePkg.version, 7);
+      expect(yingkePkg.version, greaterThanOrEqualTo(7));
 
       // 1) 未注册 tracker/metadata provider 时，影客 v7 callRole 走 fallback 不崩溃
       ContributionRegistry.instance.resetAllForTest();

@@ -129,6 +129,12 @@ class ContributionRegistry extends ChangeNotifier {
   bool isPackageEnabled(String providerId) =>
       !_disabledPackages.contains(providerId);
 
+  Future<void> setProviderEnabled(String uniqueKey, bool enabled) async {
+    providers.setEnabled(uniqueKey, enabled);
+    await savePersistedPreferences();
+    notifyListeners();
+  }
+
   List<String> get registeredPackageIds => List.unmodifiable(_bundles.keys);
 
   void _applyBundle(ContributionBundle bundle) {

@@ -6,6 +6,7 @@ import '../../core/dsl/dsl_block_ref_resolver.dart';
 import '../../core/dsl/dsl_expression_and_extractors.dart';
 import '../../domain/dsl/deep_page_models.dart';
 import '../components/tv_focusable_card.dart';
+import '../toolkits/dsl_capability_providers_panel.dart';
 import 'dsl_atomic_and_cards.dart';
 import 'dsl_cinema_sidebar.dart';
 import 'dsl_controls_and_host.dart';

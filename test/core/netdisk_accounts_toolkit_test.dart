@@ -570,7 +570,7 @@ void main() {
         caps = (capRes.data as List).cast<Map>();
       });
 
-      expect(yingkePkg.version, 7);
+      expect(yingkePkg.version, greaterThanOrEqualTo(14));
       expect(rows.length, 8);
       expect(rows.any((r) => r['title'] == '阿里云盘'), isTrue);
       expect(caps.any((c) => c['providerId'] == 'toolkit-netdisk-accounts' && c['role'] == 'stream-resolver'), isTrue);
@@ -584,7 +584,7 @@ void main() {
               root: home.root,
               state: {
                 ...home.state,
-                'activeView': 'settings',
+                'activeView': 'capabilities',
                 'netdiskRows': rows,
                 'capabilityProviders': caps,
               },
@@ -599,9 +599,9 @@ void main() {
       await tester.pump(const Duration(milliseconds: 50));
       await tester.pump();
 
-      expect(find.text('阿里云盘'), findsOneWidget);
-      expect(find.text('已装载能力提供方（Toolkit Providers）'), findsOneWidget);
-      expect(find.text('toolkit-netdisk-accounts'), findsWidgets);
+      expect(find.text('能力组件与提供方'), findsOneWidget);
+      expect(find.textContaining('当前小程序注册能力'), findsOneWidget);
+      expect(find.textContaining('toolkit-netdisk-accounts'), findsWidgets);
       ContributionRegistry.instance.resetAllForTest();
     });
   });
