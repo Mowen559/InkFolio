@@ -87,11 +87,11 @@ class _DslModernMediaCardState extends State<DslModernMediaCard> {
                       borderRadius: BorderRadius.circular(11),
                       border: Border.all(
                         color: isFocused
-                            ? Colors.white
+                            ? theme.colorScheme.primary
                             : (_hovered
-                                ? Colors.white.withOpacity(0.55)
-                                : (isDark ? Colors.white.withOpacity(0.08) : Colors.black.withOpacity(0.06))),
-                        width: isFocused ? 2.4 : (_hovered ? 1.4 : 0.8),
+                                ? theme.colorScheme.primary.withOpacity(0.6)
+                                : (isDark ? Colors.white.withOpacity(0.10) : Colors.black.withOpacity(0.06))),
+                        width: isFocused ? 2.2 : (_hovered ? 1.4 : 0.8),
                       ),
                       boxShadow: [
                         BoxShadow(
@@ -473,23 +473,13 @@ class DslAtomicAndCards {
         );
 
       case 'DetailHeader':
-        return DslDetailHeroHeader(props: props, fullBleed: fullBleedHero, onQuickPlayFirst: onQuickPlayFirst);
+        return DslDetailHeroHeader(props: props, fullBleed: fullBleedHero, onQuickPlayFirst: onQuickPlayFirst, actionButtons: node.children.map((c) => buildChild(c, item: item, index: index)).toList());
 
       case 'EpisodeMatrix':
         final rawList = boundData is List && boundData.isNotEmpty ? boundData : (props['fallbackPlaylists'] is List ? props['fallbackPlaylists'] : null);
-        final playlists = rawList is List
-            ? rawList.whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList()
-            : const <Map<String, dynamic>>[];
-        final rawPls = props['rawPlaylists'] is List
-            ? (props['rawPlaylists'] as List).whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList()
-            : const <Map<String, dynamic>>[];
-        return DslEpisodeMatrixCard(
-          node: node,
-          playlists: playlists,
-          rawPlaylists: rawPls,
-          hideSourceTabs: props['hideSourceTabs'] == true,
-          onTrigger: onTrigger,
-        );
+        final playlists = rawList is List ? rawList.whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList() : const <Map<String, dynamic>>[];
+        final rawPls = props['rawPlaylists'] is List ? (props['rawPlaylists'] as List).whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList() : const <Map<String, dynamic>>[];
+        return DslEpisodeMatrixCard(node: node, playlists: playlists, rawPlaylists: rawPls, hideSourceTabs: props['hideSourceTabs'] == true, onTrigger: onTrigger);
 
       default:
         return const SizedBox.shrink();

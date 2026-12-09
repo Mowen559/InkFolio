@@ -174,6 +174,10 @@ class DslActionIconButton extends StatelessWidget {
         return Icons.play_arrow_rounded;
       case 'favorite':
         return Icons.favorite_border_rounded;
+      case 'calendar':
+      case 'track':
+      case 'schedule':
+        return Icons.calendar_month_rounded;
       case 'bookmark':
         return Icons.bookmark_border_rounded;
       case 'download':
@@ -198,10 +202,14 @@ class DslActionIconButton extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
-    final iconOnly = props['iconOnly'] == true;
+    final iconOnly = props['iconOnly'] == true || variant == 'icon';
     final isGhost = variant == 'ghost';
+    final isActive = props['active'] == true || props['checked'] == true;
     final label = props['label']?.toString() ?? '';
-    final iconData = _resolveIcon('${props['icon'] ?? ''}', label);
+    final rawIcon = '${props['icon'] ?? ''}';
+    final iconData = (isActive && rawIcon == 'favorite')
+        ? Icons.favorite_rounded
+        : _resolveIcon(rawIcon, label);
     final accent = theme.colorScheme.primary;
 
     return Tooltip(
@@ -215,16 +223,18 @@ class DslActionIconButton extends StatelessWidget {
         builder: (_, focused) {
           final idleBg = isGhost
               ? Colors.transparent
-              : (isDark ? const Color(0xFF1E293B) : theme.cardColor);
+              : (isActive
+                  ? accent.withOpacity(isDark ? 0.24 : 0.12)
+                  : (isDark ? const Color(0xFF1E293B) : theme.cardColor));
           final bg = focused ? accent.withOpacity(isDark ? 0.28 : 0.14) : idleBg;
-          final fg = focused
+          final fg = (focused || isActive)
               ? accent
               : (isGhost ? theme.colorScheme.onSurface.withOpacity(0.82) : accent);
           return AnimatedContainer(
             duration: const Duration(milliseconds: 140),
             padding: EdgeInsets.symmetric(
-              horizontal: iconOnly ? 9 : 15,
-              vertical: iconOnly ? 7 : 7.5,
+              horizontal: iconOnly ? 9.5 : 15,
+              vertical: iconOnly ? 9.5 : 7.5,
             ),
             decoration: isGhost
                 ? BoxDecoration(color: bg, borderRadius: BorderRadius.circular(999))
@@ -232,8 +242,8 @@ class DslActionIconButton extends StatelessWidget {
                     color: bg,
                     borderRadius: BorderRadius.circular(999),
                     border: Border.all(
-                      color: focused ? accent : theme.dividerColor,
-                      width: 0.8,
+                      color: (focused || isActive) ? accent : theme.dividerColor,
+                      width: (focused || isActive) ? 1.1 : 0.8,
                     ),
                   ),
             child: Row(

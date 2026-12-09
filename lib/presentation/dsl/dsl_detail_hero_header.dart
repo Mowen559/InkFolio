@@ -1,0 +1,284 @@
+import 'dart:ui';
+import 'package:flutter/material.dart';
+import '../components/hiker_image.dart';
+import '../components/hiker_rich_text.dart';
+import '../components/tv_focusable_card.dart';
+import 'dsl_editorial_theme_scope.dart';
+
+/// 电影级详情幕布头部（顶部剧照自然渐变融合宿主主题 + 竖版海报 + 玻璃标签 + TMDB 评分徽章）
+class DslDetailHeroHeader extends StatelessWidget {
+  final Map<String, dynamic> props;
+  final bool fullBleed;
+  final VoidCallback? onQuickPlayFirst;
+  final List<Widget> actionButtons;
+
+  const DslDetailHeroHeader({
+    super.key,
+    required this.props,
+    this.fullBleed = false,
+    this.onQuickPlayFirst,
+    this.actionButtons = const [],
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    final isWide = MediaQuery.sizeOf(context).width >= 760;
+    final accent = theme.colorScheme.primary;
+    final surfaceBg = theme.scaffoldBackgroundColor == Colors.transparent
+        ? (isDark ? const Color(0xFF0B0F19) : const Color(0xFFF8FAFC))
+        : theme.scaffoldBackgroundColor;
+
+    final cover = HikerImageUrl.promoteToUltraHd((props['cover'] ?? '').toString());
+    final backdrop = HikerImageUrl.promoteToUltraHd((props['backdrop'] ?? '').toString());
+    final bgImage = backdrop.isNotEmpty ? backdrop : cover;
+    final referer = '${props['referer'] ?? ''}'.trim();
+    final title = HikerRichText.getPlainText((props['title'] ?? '影片详情').toString());
+    final desc = HikerRichText.getPlainText((props['description'] ?? '').toString());
+    final year = (props['year'] ?? '').toString().trim();
+    final region = (props['region'] ?? '').toString().trim();
+    final genresRaw = (props['genres'] ?? '').toString().trim();
+    final genreTags = genresRaw
+        .split(RegExp(r'[,，/·|]+'))
+        .map((e) => e.trim())
+        .where((e) => e.isNotEmpty)
+        .take(3)
+        .toList();
+    final tmdbMatched = props['tmdbMatched'] == true;
+    final ratingNum = double.tryParse('${props['rating'] ?? 0}') ?? 0;
+    final bannerHeight = isWide ? 210.0 : 168.0;
+    final headerOverlapTop = isWide ? 132.0 : 108.0;
+
+    return ClipRRect(
+      borderRadius: fullBleed ? BorderRadius.zero : BorderRadius.circular(24),
+      child: Stack(
+        children: [
+          if (bgImage.isNotEmpty)
+            Positioned(
+              top: 0,
+              left: 0,
+              right: 0,
+              height: bannerHeight + 90,
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  ImageFiltered(
+                    imageFilter: ImageFilter.blur(
+                      sigmaX: backdrop.isNotEmpty ? 2 : 22,
+                      sigmaY: backdrop.isNotEmpty ? 2 : 22,
+                    ),
+                    child: Transform.scale(
+                      scale: backdrop.isNotEmpty ? 1.02 : 1.15,
+                      child: HikerImage(
+                        imageUrl: bgImage,
+                        fit: BoxFit.cover,
+                        fallbackReferer: referer.isNotEmpty ? referer : null,
+                      ),
+                    ),
+                  ),
+                  DecoratedBox(
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: Alignment.topCenter,
+                        end: Alignment.bottomCenter,
+                        stops: const [0.0, 0.45, 0.78, 1.0],
+                        colors: [
+                          Colors.black.withOpacity(0.18),
+                          Colors.transparent,
+                          surfaceBg.withOpacity(0.84),
+                          surfaceBg,
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 1320),
+              child: Padding(
+                padding: EdgeInsets.fromLTRB(
+                  isWide ? 28 : 16,
+                  bgImage.isNotEmpty ? headerOverlapTop : (fullBleed ? 72 : 24),
+                  isWide ? 28 : 16,
+                  18,
+                ),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    if (cover.isNotEmpty) ...[
+                      Container(
+                        width: isWide ? 152 : 112,
+                        decoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(14),
+                          border: Border.all(
+                            color: isDark ? Colors.white.withOpacity(0.18) : Colors.white.withOpacity(0.88),
+                            width: 1.2,
+                          ),
+                          boxShadow: [
+                            BoxShadow(
+                              color: Colors.black.withOpacity(isDark ? 0.48 : 0.18),
+                              blurRadius: 22,
+                              offset: const Offset(0, 10),
+                            ),
+                          ],
+                        ),
+                        clipBehavior: Clip.antiAlias,
+                        child: AspectRatio(
+                          aspectRatio: 3 / 4,
+                          child: HikerImage(
+                            imageUrl: cover,
+                            fit: BoxFit.cover,
+                            fallbackReferer: referer.isNotEmpty ? referer : null,
+                          ),
+                        ),
+                      ),
+                      SizedBox(width: isWide ? 24 : 16),
+                    ],
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            title,
+                            style: TextStyle(
+                              color: theme.colorScheme.onSurface,
+                              fontSize: isWide ? 26 : 20,
+                              fontWeight: FontWeight.w800,
+                              letterSpacing: -0.3,
+                              height: 1.2,
+                            ),
+                          ),
+                          if (genreTags.isNotEmpty || year.isNotEmpty || region.isNotEmpty) ...[
+                            const SizedBox(height: 8),
+                            Wrap(
+                              spacing: 6,
+                              runSpacing: 6,
+                              children: [
+                                for (final g in genreTags) _buildTagPill(theme, isDark, g),
+                                if (year.isNotEmpty) _buildTagPill(theme, isDark, year),
+                                if (region.isNotEmpty) _buildTagPill(theme, isDark, region),
+                              ],
+                            ),
+                          ],
+                          if (tmdbMatched || ratingNum > 0) ...[
+                            const SizedBox(height: 8),
+                            Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                if (tmdbMatched) ...[
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2.5),
+                                    decoration: BoxDecoration(
+                                      color: const Color(0xFF01B4E4).withOpacity(0.16),
+                                      borderRadius: BorderRadius.circular(6),
+                                      border: Border.all(color: const Color(0xFF01B4E4).withOpacity(0.45), width: 0.7),
+                                    ),
+                                    child: const Text(
+                                      'TMDB',
+                                      style: TextStyle(
+                                        fontSize: 10.5,
+                                        fontWeight: FontWeight.w900,
+                                        color: Color(0xFF0284C7),
+                                        letterSpacing: 0.4,
+                                      ),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 6),
+                                ],
+                                if (ratingNum > 0) ...[
+                                  Icon(Icons.star_rounded, size: 15, color: Colors.amber.shade600),
+                                  const SizedBox(width: 3),
+                                  Text(
+                                    ratingNum.toStringAsFixed(1),
+                                    style: TextStyle(
+                                      fontSize: 13,
+                                      fontWeight: FontWeight.w800,
+                                      color: theme.colorScheme.onSurface,
+                                    ),
+                                  ),
+                                ],
+                              ],
+                            ),
+                          ],
+                          if (desc.isNotEmpty) ...[
+                            const SizedBox(height: 10),
+                            Text(
+                              desc,
+                              maxLines: 3,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                color: theme.colorScheme.onSurface.withOpacity(0.72),
+                                fontSize: 13,
+                                height: 1.55,
+                              ),
+                            ),
+                          ],
+                          if (onQuickPlayFirst != null || actionButtons.isNotEmpty) ...[
+                            const SizedBox(height: 14),
+                            Wrap(
+                              spacing: 10,
+                              runSpacing: 10,
+                              crossAxisAlignment: WrapCrossAlignment.center,
+                              children: [
+                                if (onQuickPlayFirst != null)
+                                  TvFocusable(
+                                    scaleMultiplier: 1.04,
+                                    borderRadius: BorderRadius.circular(999),
+                                    onTap: onQuickPlayFirst,
+                                    child: Container(
+                                      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 9),
+                                      decoration: BoxDecoration(
+                                        gradient: LinearGradient(colors: [accent, accent.withOpacity(0.84)]),
+                                        borderRadius: BorderRadius.circular(999),
+                                        boxShadow: [
+                                          BoxShadow(color: accent.withOpacity(0.32), blurRadius: 14, offset: const Offset(0, 5)),
+                                        ],
+                                      ),
+                                      child: const Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          Icon(Icons.play_arrow_rounded, color: Colors.white, size: 19),
+                                          SizedBox(width: 5),
+                                          Text('立即播放正片', style: TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.w700)),
+                                        ],
+                                      ),
+                                    ),
+                                  ),
+                                ...actionButtons,
+                              ],
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildTagPill(ThemeData theme, bool isDark, String text) {
+    return DslGlassSurface(
+      borderRadius: BorderRadius.circular(8),
+      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3.5),
+      tintColor: isDark ? Colors.white.withOpacity(0.08) : Colors.black.withOpacity(0.05),
+      borderColor: isDark ? Colors.white.withOpacity(0.12) : Colors.black.withOpacity(0.06),
+      boxShadow: const [],
+      child: Text(
+        text,
+        style: TextStyle(
+          color: theme.colorScheme.onSurface.withOpacity(0.84),
+          fontSize: 11.5,
+          fontWeight: FontWeight.w600,
+        ),
+      ),
+    );
+  }
+}
