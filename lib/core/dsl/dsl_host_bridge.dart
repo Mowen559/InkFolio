@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import '../agent/host_capability_catalog.dart';
+import '../toolkits/dsl_app_capability_binding_store.dart';
 import '../toolkits/dsl_detail_enrichment_service.dart';
 import '../toolkits/dsl_resource_source_store.dart';
 import '../toolkits/dsl_source_projection_service.dart';
@@ -108,6 +109,8 @@ class DslHostBridge {
         return NeutralSandboxFileBridge.execute(step, dio);
       case 'listProviders':
         return DslRoleDispatcher.listProvidersForHost(step);
+      case 'capabilityStatus':
+        return DslAppCapabilityBindingStore.computeCapabilityStatus(appId);
       case 'hostCapabilities':
         return HostCapabilityCatalog.query(
           category: '${step['category'] ?? 'all'}',

@@ -333,13 +333,16 @@ class DslAtomicAndCards {
 
       case 'Column':
         final gap = double.tryParse('${props['gap'] ?? 0}') ?? 0;
+        final builtCols = [
+          for (final c in node.children) buildChild(c, item: item, index: index),
+        ].where((w) => w is! SizedBox || w.child != null || (w.width ?? 0) > 0 || (w.height ?? 0) > 0).toList();
         Widget col = Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           mainAxisSize: MainAxisSize.min,
           children: [
-            for (var i = 0; i < node.children.length; i++) ...[
+            for (var i = 0; i < builtCols.length; i++) ...[
               if (i > 0 && gap > 0) SizedBox(height: gap),
-              buildChild(node.children[i], item: item, index: index),
+              builtCols[i],
             ],
           ],
         );

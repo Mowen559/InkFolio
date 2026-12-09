@@ -1,24 +1,30 @@
 import 'package:flutter/material.dart';
 import '../../core/kernel/contribution_registry.dart';
+import '../../core/toolkits/dsl_app_capability_binding_store.dart';
 import '../../core/toolkits/dsl_capability_install_helper.dart';
+import '../../domain/dsl/deep_page_models.dart';
 import '../dsl/dsl_editorial_theme_scope.dart';
 import 'dsl_capability_providers_widgets.dart';
 
-/// 内置可动态引用的能力装载与提供方管理组件 (`type: "CapabilityProviders"`)
+/// 内置按小程序隔离的双分区能力组件 (`type: "CapabilityProviders"`)
 class DslCapabilityProvidersPanel extends StatefulWidget {
+  final DeepAppPackage? hostPkg;
   final Map<String, dynamic> props;
   final dynamic boundData;
   final String appId;
   final Future<void> Function(String providerId) onOpenProvider;
   final VoidCallback? onCapabilityMutated;
+  final VoidCallback? onBackToSettings;
 
   const DslCapabilityProvidersPanel({
     super.key,
+    this.hostPkg,
     required this.props,
     this.boundData,
     required this.appId,
     required this.onOpenProvider,
     this.onCapabilityMutated,
+    this.onBackToSettings,
   });
 
   @override
@@ -26,13 +32,16 @@ class DslCapabilityProvidersPanel extends StatefulWidget {
 }
 
 class _DslCapabilityProvidersPanelState extends State<DslCapabilityProvidersPanel> {
-  String _roleFilter = 'all';
   String? _busyKey;
+  bool _showOtherPlugins = false;
 
   @override
   void initState() {
     super.initState();
     ContributionRegistry.instance.addListener(_onRegistryChanged);
+    DslAppCapabilityBindingStore.ensureLoaded(widget.appId).then((_) {
+      if (mounted) setState(() {});
+    });
   }
 
   @override
@@ -52,20 +61,34 @@ class _DslCapabilityProvidersPanelState extends State<DslCapabilityProvidersPane
     );
   }
 
-  Future<void> _handleToggle(CapabilityProviderEntry entry, bool enabled) async {
-    setState(() => _busyKey = entry.descriptor.uniqueKey);
+  Future<void> _toggleExport(ExportedCapabilityItem item, bool enabled) async {
+    setState(() => _busyKey = item.uniqueKey);
     try {
-      await DslCapabilityInstallHelper.toggleProvider(entry.descriptor.uniqueKey, enabled);
+      await DslCapabilityInstallHelper.toggleExportProvider(item.uniqueKey, enabled);
       widget.onCapabilityMutated?.call();
     } finally {
       if (mounted) setState(() => _busyKey = null);
     }
   }
 
-  Future<void> _handleQuickInstall(CapabilityRequirement req) async {
-    setState(() => _busyKey = 'install:${req.role}');
+  Future<void> _toggleDependency(DependencyPluginItem plugin, bool enabled) async {
+    setState(() => _busyKey = plugin.resolvedAppId);
     try {
-      final res = await DslCapabilityInstallHelper.tryInstallFromConfiguredRepo(req);
+      await DslCapabilityInstallHelper.toggleDependencyForHost(widget.appId, plugin.resolvedAppId, enabled);
+      widget.onCapabilityMutated?.call();
+    } finally {
+      if (mounted) setState(() => _busyKey = null);
+    }
+  }
+
+  Future<void> _installPlugin(DependencyPluginItem plugin) async {
+    final key = plugin.resolvedAppId.isNotEmpty ? plugin.resolvedAppId : plugin.requirement.role;
+    setState(() => _busyKey = 'install:$key');
+    try {
+      final res = await DslCapabilityInstallHelper.installDependencyInPlace(
+        plugin.requirement,
+        hostAppId: widget.appId,
+      );
       if (res.ok) {
         _toast(res.message);
         widget.onCapabilityMutated?.call();
@@ -74,7 +97,8 @@ class _DslCapabilityProvidersPanelState extends State<DslCapabilityProvidersPane
       if (!mounted) return;
       final imported = await DslCapabilityInstallHelper.showQuickImportDialog(
         context,
-        targetRequirement: req,
+        targetRequirement: plugin.requirement,
+        hostAppId: widget.appId,
       );
       if (imported != null) {
         _toast(imported.message, isError: !imported.ok);
@@ -88,7 +112,7 @@ class _DslCapabilityProvidersPanelState extends State<DslCapabilityProvidersPane
   }
 
   Future<void> _handleQuickImport() async {
-    final res = await DslCapabilityInstallHelper.showQuickImportDialog(context);
+    final res = await DslCapabilityInstallHelper.showQuickImportDialog(context, hostAppId: widget.appId);
     if (res != null) {
       _toast(res.message, isError: !res.ok);
       if (res.ok) widget.onCapabilityMutated?.call();
@@ -109,72 +133,69 @@ class _DslCapabilityProvidersPanelState extends State<DslCapabilityProvidersPane
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final reqs = DslCapabilityInstallHelper.parseRequirements(widget.props, widget.boundData);
-    final showUnregistered = widget.props['showUnregistered'] != false;
     final allowToggle = widget.props['allowToggle'] != false;
     final allowQuickInstall = widget.props['allowQuickInstall'] != false;
     final snap = DslCapabilityInstallHelper.buildSnapshot(
+      hostPkg: widget.hostPkg,
+      hostAppId: widget.appId,
       requirements: reqs,
-      showUnregistered: showUnregistered,
+      showOtherPlugins: _showOtherPlugins || widget.props['showOtherPlugins'] == true,
     );
 
-    final title = '${widget.props['title'] ?? '已装载能力提供方（Toolkit Providers）'}'.trim();
+    final appName = widget.hostPkg?.name ?? widget.appId;
+    final title = '${widget.props['title'] ?? '$appName · 能力组件与插件'}'.trim();
     final subtitle = '${widget.props['subtitle'] ?? ''}'.trim();
-    final extraRoles = snap.extras.map((e) => e.descriptor.role).toSet().toList()..sort();
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       mainAxisSize: MainAxisSize.min,
       children: [
-        _buildTopHeader(theme, title, subtitle, snap, allowQuickInstall),
-        if (snap.registered.isNotEmpty) ...[
-          const SizedBox(height: 16),
-          _buildSectionLabel(
-            theme,
-            '当前小程序注册能力（${snap.satisfiedCount}/${snap.registered.length} 已就绪）',
-          ),
-          const SizedBox(height: 8),
-          DslGlassSurface(
-            borderRadius: BorderRadius.circular(18),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                for (var i = 0; i < snap.registered.length; i++) ...[
-                  if (i > 0) Divider(height: 1, indent: 16, endIndent: 16, color: theme.dividerColor),
-                  _buildRegisteredGroup(theme, snap.registered[i], allowToggle, allowQuickInstall),
-                ],
-              ],
+        _buildHeader(theme, title, subtitle, snap, allowQuickInstall),
+        const SizedBox(height: 16),
+        _sectionLabel(theme, '一、当前小程序对外提供的能力（${snap.exports.length}）'),
+        const SizedBox(height: 8),
+        _buildExportsSection(theme, snap.exports, allowToggle),
+        const SizedBox(height: 18),
+        _sectionLabel(
+          theme,
+          snap.dependencies.isNotEmpty
+              ? '二、需要外部插件完善的功能（${snap.readyDependencyCount}/${snap.dependencies.length} 已就绪）'
+              : '二、已安装的扩展 DSL 插件（${snap.otherPlugins.length}）',
+        ),
+        const SizedBox(height: 8),
+        _buildPluginsSection(
+          theme,
+          snap.dependencies.isNotEmpty ? snap.dependencies : snap.otherPlugins,
+          allowToggle,
+          allowQuickInstall,
+        ),
+        if (snap.dependencies.isNotEmpty) ...[
+          const SizedBox(height: 14),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton.icon(
+              onPressed: () => setState(() => _showOtherPlugins = !_showOtherPlugins),
+              icon: Icon(_showOtherPlugins ? Icons.expand_less_rounded : Icons.expand_more_rounded, size: 18),
+              label: Text(_showOtherPlugins ? '收起本机其他已安装插件' : '查看本机其他已安装插件'),
             ),
           ),
-        ],
-        if (snap.extras.isNotEmpty || snap.registered.isEmpty) ...[
-          const SizedBox(height: 18),
-          _buildSectionLabel(
-            theme,
-            snap.registered.isEmpty
-                ? '本机已装载能力提供方（${snap.extras.length}）'
-                : '其他已装载能力提供方（${snap.extras.length}）',
-          ),
-          if (extraRoles.length > 1) ...[
-            const SizedBox(height: 8),
-            _buildRoleFilterBar(theme, extraRoles),
-          ],
-          const SizedBox(height: 8),
-          _buildExtrasList(theme, snap.extras, allowToggle, allowQuickInstall),
+          if (_showOtherPlugins && snap.otherPlugins.isNotEmpty)
+            _buildPluginsSection(theme, snap.otherPlugins, allowToggle, allowQuickInstall),
         ],
       ],
     );
   }
 
-  Widget _buildTopHeader(
+  Widget _buildHeader(
     ThemeData theme,
     String title,
     String subtitle,
     CapabilitySnapshot snap,
     bool allowQuickInstall,
   ) {
-    final summary = snap.registered.isNotEmpty
-        ? '已就绪 ${snap.satisfiedCount}/${snap.registered.length} 项能力 · 本机共 ${snap.totalInstalled} 个提供方'
-        : '本机共装载 ${snap.totalInstalled} 个能力提供方';
+    final summary = snap.dependencies.isNotEmpty
+        ? '对外导出 ${snap.exports.length} 项 · 依赖插件已就绪 ${snap.readyDependencyCount}/${snap.dependencies.length}'
+        : '对外导出 ${snap.exports.length} 项能力';
     return DslGlassSurface(
       borderRadius: BorderRadius.circular(18),
       padding: const EdgeInsets.fromLTRB(18, 16, 18, 16),
@@ -207,7 +228,7 @@ class _DslCapabilityProvidersPanelState extends State<DslCapabilityProvidersPane
             ],
           ),
           if (subtitle.isNotEmpty) ...[
-            const SizedBox(height: 10),
+            const SizedBox(height: 8),
             Text(subtitle, style: TextStyle(fontSize: 12.5, color: theme.hintColor)),
           ],
           const SizedBox(height: 12),
@@ -215,21 +236,22 @@ class _DslCapabilityProvidersPanelState extends State<DslCapabilityProvidersPane
             spacing: 8,
             runSpacing: 8,
             children: [
+              if (widget.onBackToSettings != null)
+                CapabilityActionChip(
+                  icon: Icons.arrow_back_rounded,
+                  label: '返回设置',
+                  onTap: widget.onBackToSettings,
+                ),
               if (allowQuickInstall)
                 CapabilityActionChip(
                   icon: Icons.download_for_offline_rounded,
-                  label: '快速导入 / 安装',
+                  label: '导入外部组件',
                   primary: true,
                   onTap: _handleQuickImport,
                 ),
               CapabilityActionChip(
-                icon: Icons.storefront_rounded,
-                label: '规则仓库',
-                onTap: () => DslCapabilityInstallHelper.openMarket(context),
-              ),
-              CapabilityActionChip(
                 icon: Icons.refresh_rounded,
-                label: _busyKey == 'refresh' ? '同步中...' : '刷新同步',
+                label: _busyKey == 'refresh' ? '同步中...' : '刷新状态',
                 onTap: _busyKey == 'refresh' ? null : _handleRefresh,
               ),
             ],
@@ -239,135 +261,17 @@ class _DslCapabilityProvidersPanelState extends State<DslCapabilityProvidersPane
     );
   }
 
-  Widget _buildSectionLabel(ThemeData theme, String text) => Padding(
+  Widget _sectionLabel(ThemeData theme, String text) => Padding(
         padding: const EdgeInsets.symmetric(horizontal: 4),
-        child: Text(
-          text,
-          style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: theme.hintColor),
-        ),
+        child: Text(text, style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: theme.hintColor)),
       );
 
-  Widget _buildRegisteredGroup(
-    ThemeData theme,
-    ResolvedCapabilityGroup group,
-    bool allowToggle,
-    bool allowQuickInstall,
-  ) {
-    final req = group.requirement;
-    final satisfied = group.isSatisfied;
-    final accent = satisfied ? const Color(0xFF10B981) : (req.required ? const Color(0xFFF59E0B) : theme.hintColor);
-    final statusText = satisfied ? '已就绪 · ${group.providers.length} 个提供方' : (group.hasInstalled ? '已停用' : '未装载');
-
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Row(
-            children: [
-              Container(
-                width: 30,
-                height: 30,
-                decoration: BoxDecoration(color: accent.withOpacity(0.14), shape: BoxShape.circle),
-                alignment: Alignment.center,
-                child: Icon(satisfied ? Icons.check_circle_rounded : Icons.layers_outlined, size: 16, color: accent),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        Flexible(
-                          child: Text(
-                            req.title,
-                            style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w700, color: theme.colorScheme.onSurface),
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        CapabilityStatusBadge(text: statusText, color: accent),
-                      ],
-                    ),
-                    const SizedBox(height: 2),
-                    Text(
-                      req.description.isNotEmpty ? '${req.role} · ${req.description}' : req.role,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(fontSize: 11.5, color: theme.hintColor),
-                    ),
-                  ],
-                ),
-              ),
-              if (!group.hasInstalled && allowQuickInstall) ...[
-                const SizedBox(width: 8),
-                CapabilityActionChip(
-                  icon: Icons.bolt_rounded,
-                  label: _busyKey == 'install:${req.role}' ? '安装中...' : '快速安装',
-                  primary: true,
-                  onTap: _busyKey == 'install:${req.role}' ? null : () => _handleQuickInstall(req),
-                ),
-              ],
-            ],
-          ),
-          if (group.providers.isNotEmpty) ...[
-            const SizedBox(height: 10),
-            for (final entry in group.providers)
-              CapabilityProviderTile(
-                entry: entry,
-                allowToggle: allowToggle,
-                compact: true,
-                busy: _busyKey == entry.descriptor.uniqueKey,
-                onOpen: () => widget.onOpenProvider(entry.descriptor.providerId),
-                onToggle: (val) => _handleToggle(entry, val),
-              ),
-          ],
-        ],
-      ),
-    );
-  }
-
-  Widget _buildRoleFilterBar(ThemeData theme, List<String> roles) {
-    final chips = ['all', ...roles];
-    return SingleChildScrollView(
-      scrollDirection: Axis.horizontal,
-      child: Row(
-        children: [
-          for (var i = 0; i < chips.length; i++) ...[
-            if (i > 0) const SizedBox(width: 8),
-            ChoiceChip(
-              label: Text(chips[i] == 'all' ? '全部角色' : chips[i], style: const TextStyle(fontSize: 12)),
-              selected: _roleFilter == chips[i],
-              onSelected: (_) => setState(() => _roleFilter = chips[i]),
-            ),
-          ],
-        ],
-      ),
-    );
-  }
-
-  Widget _buildExtrasList(
-    ThemeData theme,
-    List<CapabilityProviderEntry> extras,
-    bool allowToggle,
-    bool allowQuickInstall,
-  ) {
-    final visible = _roleFilter == 'all' ? extras : extras.where((e) => e.descriptor.role == _roleFilter).toList();
-    if (visible.isEmpty) {
+  Widget _buildExportsSection(ThemeData theme, List<ExportedCapabilityItem> items, bool allowToggle) {
+    if (items.isEmpty) {
       return DslGlassSurface(
         borderRadius: BorderRadius.circular(18),
-        padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 26),
-        child: Column(
-          children: [
-            Text('暂未装载其他能力提供方', style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600, color: theme.colorScheme.onSurface)),
-            const SizedBox(height: 6),
-            Text('可通过规则仓库、链接或本地文件快速安装扩展组件。', style: TextStyle(fontSize: 12, color: theme.hintColor)),
-            if (allowQuickInstall) ...[
-              const SizedBox(height: 12),
-              CapabilityActionChip(icon: Icons.add_circle_outline_rounded, label: '快速安装组件', primary: true, onTap: _handleQuickImport),
-            ],
-          ],
-        ),
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 18),
+        child: Text('当前小程序未向外声明公开能力（仅消费外部依赖插件）', style: TextStyle(fontSize: 12.5, color: theme.hintColor)),
       );
     }
     return DslGlassSurface(
@@ -375,15 +279,48 @@ class _DslCapabilityProvidersPanelState extends State<DslCapabilityProvidersPane
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          for (var i = 0; i < visible.length; i++) ...[
+          for (var i = 0; i < items.length; i++) ...[
             if (i > 0) Divider(height: 1, indent: 56, color: theme.dividerColor),
-            CapabilityProviderTile(
-              entry: visible[i],
+            CapabilityExportTile(
+              item: items[i],
               allowToggle: allowToggle,
-              compact: false,
-              busy: _busyKey == visible[i].descriptor.uniqueKey,
-              onOpen: () => widget.onOpenProvider(visible[i].descriptor.providerId),
-              onToggle: (val) => _handleToggle(visible[i], val),
+              busy: _busyKey == items[i].uniqueKey,
+              onToggle: (v) => _toggleExport(items[i], v),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _buildPluginsSection(
+    ThemeData theme,
+    List<DependencyPluginItem> plugins,
+    bool allowToggle,
+    bool allowQuickInstall,
+  ) {
+    if (plugins.isEmpty) {
+      return DslGlassSurface(
+        borderRadius: BorderRadius.circular(18),
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 20),
+        child: Text('暂未装载扩展插件，可通过上方「导入外部组件」接入', style: TextStyle(fontSize: 12.5, color: theme.hintColor)),
+      );
+    }
+    return DslGlassSurface(
+      borderRadius: BorderRadius.circular(18),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          for (var i = 0; i < plugins.length; i++) ...[
+            if (i > 0) Divider(height: 1, indent: 60, color: theme.dividerColor),
+            CapabilityPluginCard(
+              plugin: plugins[i],
+              allowToggle: allowToggle,
+              allowQuickInstall: allowQuickInstall,
+              busy: _busyKey == plugins[i].resolvedAppId || _busyKey == 'install:${plugins[i].resolvedAppId}' || _busyKey == 'install:${plugins[i].requirement.role}',
+              onInstall: () => _installPlugin(plugins[i]),
+              onOpen: () => widget.onOpenProvider(plugins[i].resolvedAppId),
+              onToggle: (v) => _toggleDependency(plugins[i], v),
             ),
           ],
         ],

@@ -167,7 +167,11 @@ extension _DslFreeformBuilderPart on _DeepPageRendererState {
               _buildBoxWidget(context, node.itemTemplate!, item: rows[i], index: i, siblingItems: rows),
           ]);
         }
-        return DslListGroup(children: [for (final c in node.children) _buildBoxWidget(context, c, item: item, index: index)]);
+        return DslListGroup(children: [
+          for (final c in node.children)
+            if (c.visibleWhen == null || DslActionConditionHelper.matches(c.visibleWhen, _scope(item: item, index: index)))
+              _buildBoxWidget(context, c, item: item, index: index),
+        ]);
 
       case 'ListRow':
         return DslListRow(node: node, props: props, item: item, index: index, onTrigger: widget.onTriggerActions);
@@ -203,9 +207,15 @@ extension _DslFreeformBuilderPart on _DeepPageRendererState {
 
       case 'CapabilityProviders':
         return DslCapabilityProvidersPanel(
+          hostPkg: widget.pkg,
           props: props,
           boundData: bound,
           appId: widget.pkg.id,
+          onBackToSettings: '${props['backView'] ?? ''}'.trim().isNotEmpty
+              ? () => widget.onTriggerActions([
+                    {'type': 'setState', 'patch': {'activeView': '${props['backView']}'}}
+                  ])
+              : null,
           onOpenProvider: (providerId) async {
             if (node.onClick.isNotEmpty) {
               widget.onTriggerActions(

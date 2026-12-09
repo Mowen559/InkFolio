@@ -2,6 +2,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import '../../domain/dsl/deep_page_models.dart';
 import '../kernel/contribution_registry.dart';
+import '../toolkits/dsl_app_capability_binding_store.dart';
 import 'dsl_isolate_executor.dart';
 
 /// 基于微内核 ProviderRegistry 的跨应用角色分发与提供方查询桥接
@@ -94,6 +95,7 @@ class DslRoleDispatcher {
   static Future<dynamic> executeCallRole(
     Map<String, dynamic> step,
     DslIsolateExecutor executor, {
+    String hostAppId = '',
     Future<DeepAppPackage?> Function(String appId)? appResolver,
     Future<List<DeepAppPackage>> Function(String role, String mode)? roleResolver,
     CancelToken? cancelToken,
@@ -113,6 +115,7 @@ class DslRoleDispatcher {
       targetPipe: targetPipe,
       protocol: protocol,
       mode: mode,
+      hostAppId: hostAppId,
       appResolver: appResolver,
       roleResolver: roleResolver,
     );
@@ -199,6 +202,7 @@ class DslRoleDispatcher {
     required String targetPipe,
     String protocol = '',
     required String mode,
+    String hostAppId = '',
     Future<DeepAppPackage?> Function(String appId)? appResolver,
     Future<List<DeepAppPackage>> Function(String role, String mode)? roleResolver,
   }) async {
@@ -206,6 +210,7 @@ class DslRoleDispatcher {
     if (roleResolver != null) {
       final list = await roleResolver(role, mode);
       for (final pkg in list) {
+        if (hostAppId.isNotEmpty && DslAppCapabilityBindingStore.isDisabledSync(hostAppId, pkg.id)) continue;
         if (_exportsPipeline(pkg, targetPipe) && matchesProtocol(pkg, protocol)) {
           out.add(_RoleCandidate(pkg: pkg));
         }
@@ -217,6 +222,9 @@ class DslRoleDispatcher {
     final seenProviders = <String>{};
     final resolver = appResolver ?? DslAppRepository.resolveAppById;
     for (final desc in descriptors) {
+      if (hostAppId.isNotEmpty && DslAppCapabilityBindingStore.isDisabledSync(hostAppId, desc.providerId)) {
+        continue;
+      }
       if (protocol.isEmpty && desc.customInvoker != null && (targetPipe.isEmpty || desc.pipeline == targetPipe)) {
         if (seenProviders.add('${desc.providerId}::custom::${desc.pipeline}')) {
           out.add(_RoleCandidate(customInvoker: desc.customInvoker));

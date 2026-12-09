@@ -553,6 +553,7 @@ void main() {
       late DeepAppPackage yingkePkg;
       late List<Map> rows;
       late List<Map> caps;
+      late Map<String, dynamic> capStatus;
 
       await tester.runAsync(() async {
         ContributionRegistry.instance.resetAllForTest();
@@ -568,12 +569,16 @@ void main() {
 
         final capRes = await exec.execute(yingkePkg, 'loadCapabilityProviders', const {});
         caps = (capRes.data as List).cast<Map>();
+
+        final stRes = await exec.execute(yingkePkg, 'loadCapabilityStatus', const {});
+        capStatus = Map<String, dynamic>.from(stRes.data as Map);
       });
 
-      expect(yingkePkg.version, greaterThanOrEqualTo(14));
+      expect(yingkePkg.version, greaterThanOrEqualTo(15));
       expect(rows.length, 8);
       expect(rows.any((r) => r['title'] == '阿里云盘'), isTrue);
       expect(caps.any((c) => c['providerId'] == 'toolkit-netdisk-accounts' && c['role'] == 'stream-resolver'), isTrue);
+      expect(capStatus['hasNetdisk'], isTrue);
 
       final home = yingkePkg.pages['home']!;
       await tester.pumpWidget(
@@ -584,9 +589,10 @@ void main() {
               root: home.root,
               state: {
                 ...home.state,
-                'activeView': 'capabilities',
+                'activeView': 'settings',
                 'netdiskRows': rows,
                 'capabilityProviders': caps,
+                'capabilityStatus': capStatus,
               },
               form: const {},
               loading: false,
@@ -599,8 +605,34 @@ void main() {
       await tester.pump(const Duration(milliseconds: 50));
       await tester.pump();
 
-      expect(find.text('能力组件与提供方'), findsOneWidget);
-      expect(find.textContaining('当前小程序注册能力'), findsOneWidget);
+      expect(find.text('网盘服务'), findsOneWidget);
+      expect(find.text('能力组件与依赖插件'), findsOneWidget);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: DeepPageRenderer(
+              pkg: yingkePkg,
+              root: home.root,
+              state: {
+                ...home.state,
+                'activeView': 'capabilities',
+                'netdiskRows': rows,
+                'capabilityProviders': caps,
+                'capabilityStatus': capStatus,
+              },
+              form: const {},
+              loading: false,
+              onFormChanged: (_, __) {},
+              onTriggerActions: (_, {item, index, event}) {},
+            ),
+          ),
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 50));
+      await tester.pump();
+
+      expect(find.text('网盘服务与账号登录'), findsOneWidget);
       expect(find.textContaining('toolkit-netdisk-accounts'), findsWidgets);
       ContributionRegistry.instance.resetAllForTest();
     });

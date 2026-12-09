@@ -137,6 +137,12 @@ class ContributionRegistry extends ChangeNotifier {
 
   List<String> get registeredPackageIds => List.unmodifiable(_bundles.keys);
 
+  ContributionBundle? bundleFor(String providerId) => _bundles[providerId];
+
+  List<ContributionBundle> get registeredBundles => List.unmodifiable(_bundles.values);
+
+  void notifyContributionChanged() => notifyListeners();
+
   void _applyBundle(ContributionBundle bundle) {
     viewers.unregisterByProvider(bundle.providerId);
     providers.unregisterByProvider(bundle.providerId);

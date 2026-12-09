@@ -16,6 +16,7 @@ import 'dsl_host_bridge.dart';
 import 'dsl_http_failover.dart';
 import 'dsl_role_dispatcher.dart';
 import '../toolkits/builtin_toolkit_registry.dart';
+import '../toolkits/dsl_app_capability_binding_store.dart';
 import '../toolkits/dsl_toolkit_catalog_router.dart';
 
 class DslPipelineOutcome {
@@ -128,9 +129,8 @@ class DslIsolateExecutor {
       throw StateError('CALL_PROVIDER_DEPTH_EXCEEDED: 跨应用调用深度超过上限 3');
     }
     final steps = pkg.pipelines[pipelineName];
-    if (steps == null || steps.isEmpty) {
-      throw ArgumentError('未找到数据管道: $pipelineName');
-    }
+    if (steps == null || steps.isEmpty) throw ArgumentError('未找到数据管道: $pipelineName');
+    await DslAppCapabilityBindingStore.ensureLoaded(pkg.id);
 
     final evaluatedSteps = steps
         .map((s) => Map<String, dynamic>.from(DslExpressionAndExtractors.evaluate(s, context) as Map))
@@ -153,6 +153,7 @@ class DslIsolateExecutor {
               target == 'installedRules' ||
               target == 'localVault' ||
               target == 'listProviders' ||
+              target == 'capabilityStatus' ||
               target == 'nodeWorker' ||
               target == 'pythonSpider' ||
               target == 'androidJarBridge' ||
@@ -321,7 +322,8 @@ class DslIsolateExecutor {
         } else {
           final targetAppId = step['app']?.toString() ?? '';
           final targetPipe = step['pipeline']?.toString() ?? '';
-          final targetPkg = appResolver != null ? await appResolver!(targetAppId) : null;
+          final isDepDisabled = DslAppCapabilityBindingStore.isDisabledSync(pkg.id, targetAppId);
+          final targetPkg = (!isDepDisabled && appResolver != null) ? await appResolver!(targetAppId) : null;
           if (targetPkg == null) {
             currentData = step['fallback'];
           } else {
@@ -360,6 +362,7 @@ class DslIsolateExecutor {
         currentData = await DslRoleDispatcher.executeCallRole(
           step,
           this,
+          hostAppId: pkg.id,
           appResolver: appResolver,
           roleResolver: roleResolver,
           cancelToken: cancelToken,
