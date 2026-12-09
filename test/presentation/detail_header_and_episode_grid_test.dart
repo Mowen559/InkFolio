@@ -108,5 +108,68 @@ void main() {
       expect(size0.height, closeTo(52.0, 0.5));
       expect(size1.height, closeTo(size0.height, 0.5));
     });
+
+    testWidgets('DslDetailHeroHeader places quick play and 3 icons on one row on 390px phone screen', (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+
+      final buttons = [
+        DslActionIconButton(
+          node: const DeepNodeDefinition(id: 'btn_dl', type: 'ActionButton', variant: 'icon'),
+          props: const {'label': '离线缓存', 'icon': 'download', 'iconOnly': true},
+          variant: 'icon',
+          item: null,
+          index: null,
+          onTrigger: (_, {item, index, event}) {},
+        ),
+        DslActionIconButton(
+          node: const DeepNodeDefinition(id: 'btn_fav', type: 'ActionButton', variant: 'icon'),
+          props: const {'label': '加入收藏', 'icon': 'favorite', 'iconOnly': true},
+          variant: 'icon',
+          item: null,
+          index: null,
+          onTrigger: (_, {item, index, event}) {},
+        ),
+        DslActionIconButton(
+          node: const DeepNodeDefinition(id: 'btn_trk', type: 'ActionButton', variant: 'icon'),
+          props: const {'label': '加入追更', 'icon': 'calendar', 'iconOnly': true},
+          variant: 'icon',
+          item: null,
+          index: null,
+          onTrigger: (_, {item, index, event}) {},
+        ),
+      ];
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: SingleChildScrollView(
+              child: DslDetailHeroHeader(
+                props: const {
+                  'title': '鬼灭之刃 刀匠村篇',
+                  'cover': 'https://example.com/poster.jpg',
+                  'genres': '动画/动作/奇幻',
+                  'year': '2025',
+                  'rating': '7.2',
+                  'description': '故事来到了新的地方——炭治郎的目的地是刀匠村，与霞柱与恋柱再会，而鬼也悄然逼近。',
+                },
+                fullBleed: true,
+                onQuickPlayFirst: () {},
+                actionButtons: buttons,
+              ),
+            ),
+          ),
+        ),
+      );
+
+      final playCenterY = tester.getCenter(find.text('立即播放正片')).dy;
+      final dlCenterY = tester.getCenter(find.byIcon(Icons.download_rounded)).dy;
+      final favCenterY = tester.getCenter(find.byIcon(Icons.favorite_border_rounded)).dy;
+      final calCenterY = tester.getCenter(find.byIcon(Icons.calendar_month_rounded)).dy;
+      expect(dlCenterY, closeTo(playCenterY, 2.0));
+      expect(favCenterY, closeTo(playCenterY, 2.0));
+      expect(calCenterY, closeTo(playCenterY, 2.0));
+    });
   });
 }

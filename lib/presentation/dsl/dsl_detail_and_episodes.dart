@@ -166,6 +166,7 @@ class _DslEpisodeMatrixCardState extends State<DslEpisodeMatrixCard> {
         : orderedEps;
 
     final width = MediaQuery.sizeOf(context).width;
+    final isCompactPhone = width < 480;
     final crossCount = width >= 1100 ? 6 : (width >= 760 ? 4 : 3);
     final showLineTabs = activePlaylists.length > 1 && !widget.hideSourceTabs && activeLine['unified'] != true;
     final hasAnyStill = rawEps.any((e) => '${e['still'] ?? e['thumb'] ?? e['pic'] ?? e['cover'] ?? ''}'.trim().isNotEmpty);
@@ -173,73 +174,86 @@ class _DslEpisodeMatrixCardState extends State<DslEpisodeMatrixCard> {
 
     return DslGlassSurface(
       borderRadius: BorderRadius.circular(20),
-      padding: EdgeInsets.all(width >= 760 ? 22 : 16),
+      padding: EdgeInsets.all(width >= 760 ? 22 : (isCompactPhone ? 12 : 16)),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
             children: [
-              Container(
-                width: 28,
-                height: 28,
-                decoration: BoxDecoration(
-                  gradient: LinearGradient(colors: [accent, accent.withOpacity(0.72)]),
-                  borderRadius: BorderRadius.circular(8),
-                ),
-                child: const Icon(Icons.playlist_play_rounded, size: 17, color: Colors.white),
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Container(
+                    width: 28,
+                    height: 28,
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(colors: [accent, accent.withOpacity(0.72)]),
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: const Icon(Icons.playlist_play_rounded, size: 17, color: Colors.white),
+                  ),
+                  const SizedBox(width: 8),
+                  Text('选集', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: theme.colorScheme.onSurface)),
+                  const SizedBox(width: 8),
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2.5),
+                    decoration: BoxDecoration(
+                      color: accent.withOpacity(isDark ? 0.18 : 0.10),
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                    child: Text(
+                      hasRawLines ? '${widget.rawPlaylists.length}线 · ${rawEps.length}集' : '共 ${rawEps.length} 集',
+                      style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: accent),
+                    ),
+                  ),
+                ],
               ),
-              const SizedBox(width: 10),
-              Text('选集', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: theme.colorScheme.onSurface)),
-              const SizedBox(width: 8),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2.5),
-                decoration: BoxDecoration(
-                  color: accent.withOpacity(isDark ? 0.18 : 0.10),
-                  borderRadius: BorderRadius.circular(999),
-                ),
-                child: Text(
-                  hasRawLines ? '${widget.rawPlaylists.length}线 · ${rawEps.length}集' : '共 ${rawEps.length} 集',
-                  style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: accent),
-                ),
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (hasRawLines) ...[
+                    _buildPillAction(
+                      theme: theme,
+                      isDark: isDark,
+                      icon: Icons.alt_route_rounded,
+                      label: _showRawLines ? '收敛' : '${widget.rawPlaylists.length} 线',
+                      active: _showRawLines,
+                      onTap: () => setState(() {
+                        _showRawLines = !_showRawLines;
+                        _lineIdx = 0;
+                        _chunkIdx = 0;
+                      }),
+                    ),
+                    const SizedBox(width: 6),
+                  ],
+                  if (rawEps.length > 1) ...[
+                    _buildPillAction(
+                      theme: theme,
+                      isDark: isDark,
+                      icon: useStillCards ? Icons.grid_view_rounded : Icons.view_carousel_rounded,
+                      label: useStillCards ? '宫格' : '剧照',
+                      active: useStillCards,
+                      onTap: () => setState(() => _stillCardMode = !useStillCards),
+                    ),
+                    const SizedBox(width: 6),
+                    _buildPillAction(
+                      theme: theme,
+                      isDark: isDark,
+                      icon: _reversed ? Icons.south_rounded : Icons.north_rounded,
+                      label: _reversed ? '倒序' : '正序',
+                      active: _reversed,
+                      onTap: () => setState(() {
+                        _reversed = !_reversed;
+                        _chunkIdx = 0;
+                      }),
+                    ),
+                  ],
+                ],
               ),
-              const Spacer(),
-              if (hasRawLines) ...[
-                _buildPillAction(
-                  theme: theme,
-                  isDark: isDark,
-                  icon: Icons.alt_route_rounded,
-                  label: _showRawLines ? '收敛' : '${widget.rawPlaylists.length} 线',
-                  active: _showRawLines,
-                  onTap: () => setState(() {
-                    _showRawLines = !_showRawLines;
-                    _lineIdx = 0;
-                    _chunkIdx = 0;
-                  }),
-                ),
-                const SizedBox(width: 6),
-              ],
-              if (rawEps.length > 1) ...[
-                _buildPillAction(
-                  theme: theme,
-                  isDark: isDark,
-                  icon: useStillCards ? Icons.grid_view_rounded : Icons.view_carousel_rounded,
-                  label: useStillCards ? '宫格' : '剧照',
-                  active: useStillCards,
-                  onTap: () => setState(() => _stillCardMode = !useStillCards),
-                ),
-                const SizedBox(width: 6),
-                _buildPillAction(
-                  theme: theme,
-                  isDark: isDark,
-                  icon: _reversed ? Icons.south_rounded : Icons.north_rounded,
-                  label: _reversed ? '倒序' : '正序',
-                  active: _reversed,
-                  onTap: () => setState(() {
-                    _reversed = !_reversed;
-                    _chunkIdx = 0;
-                  }),
-                ),
-              ],
             ],
           ),
           if (showLineTabs) ...[
@@ -381,8 +395,8 @@ class _DslEpisodeMatrixCardState extends State<DslEpisodeMatrixCard> {
                   itemCount: episodes.length,
                   gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
                     crossAxisCount: crossCount,
-                    mainAxisSpacing: 10,
-                    crossAxisSpacing: 10,
+                    mainAxisSpacing: isCompactPhone ? 8 : 10,
+                    crossAxisSpacing: isCompactPhone ? 8 : 10,
                     mainAxisExtent: 52,
                   ),
                   itemBuilder: (_, idx) {

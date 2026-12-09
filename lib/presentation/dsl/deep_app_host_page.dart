@@ -48,7 +48,6 @@ class _DeepAppHostPageState extends State<DeepAppHostPage> {
   bool _loading = false;
   bool _loadingMore = false;
   bool _hasMore = true;
-  bool _isFavorited = false;
   String? _loadError;
   DslPaginationSpec? _activeFeed;
   CancelToken? _cancelToken;
@@ -130,11 +129,7 @@ class _DeepAppHostPageState extends State<DeepAppHostPage> {
         uiContext: context,
         onStateUpdated: (next) {
           if (mounted && (epoch == null || epoch == _executionEpoch)) {
-            setState(() {
-              _state = next;
-              final fs = next['favoriteState'];
-              if (fs is Map && fs['favorited'] is bool) _isFavorited = fs['favorited'] == true;
-            });
+            setState(() => _state = next);
           }
         },
         onAppStateUpdated: (nextApp) => _appStateNotifier.value = nextApp,
@@ -205,38 +200,11 @@ class _DeepAppHostPageState extends State<DeepAppHostPage> {
     );
     if (mounted && res is Map) {
       setState(() {
-        _isFavorited = res['favorited'] == true;
         if (_state.containsKey('favoriteState')) {
           _state = {..._state, 'favoriteState': Map<String, dynamic>.from(res)};
         }
       });
     }
-  }
-
-  Future<void> _toggleNativeFavorite() async {
-    final detail =
-        _state['detail'] is Map ? Map<String, dynamic>.from(_state['detail'] as Map) : const <String, dynamic>{};
-    final res = await DslHistoryFavoriteBridge.executeFavoritesQuery(
-      widget.pkg.id,
-      {
-        'action': 'toggle',
-        ...widget.routeParams,
-        if ('${widget.routeParams['title'] ?? ''}'.trim().isEmpty && detail['title'] != null) 'title': detail['title'],
-        if ('${widget.routeParams['cover'] ?? ''}'.trim().isEmpty && detail['cover'] != null) 'cover': detail['cover'],
-      },
-      appName: widget.pkg.name,
-    );
-    if (!mounted || res is! Map) return;
-    final fav = res['favorited'] == true;
-    setState(() {
-      _isFavorited = fav;
-      if (_state.containsKey('favoriteState')) {
-        _state = {..._state, 'favoriteState': Map<String, dynamic>.from(res)};
-      }
-    });
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(fav ? '已加入墨海收藏夹' : '已从收藏夹移除')),
-    );
   }
 
   @override
@@ -385,39 +353,6 @@ class _DeepAppHostPageState extends State<DeepAppHostPage> {
                           SizedBox(width: 5),
                           Text('返回片库',
                               style: TextStyle(color: Colors.white, fontSize: 12.5, fontWeight: FontWeight.w600)),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-              if (hasDetailHeader)
-                Positioned(
-                  top: MediaQuery.of(context).viewPadding.top + 14,
-                  right: 18,
-                  child: TvFocusable(
-                    scaleMultiplier: 1.08,
-                    borderRadius: BorderRadius.circular(999),
-                    onTap: _toggleNativeFavorite,
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                      decoration: BoxDecoration(
-                        color: Colors.black.withOpacity(0.45),
-                        borderRadius: BorderRadius.circular(999),
-                        border: Border.all(color: Colors.white.withOpacity(0.24)),
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(
-                            _isFavorited ? Icons.favorite_rounded : Icons.favorite_border_rounded,
-                            size: 15,
-                            color: _isFavorited ? Colors.redAccent : Colors.white,
-                          ),
-                          const SizedBox(width: 5),
-                          Text(
-                            _isFavorited ? '已收藏' : '收藏',
-                            style: const TextStyle(color: Colors.white, fontSize: 12.5, fontWeight: FontWeight.w600),
-                          ),
                         ],
                       ),
                     ),

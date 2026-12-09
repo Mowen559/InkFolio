@@ -30,6 +30,7 @@ class _DslEpisodeTileState extends State<DslEpisodeTile> {
     final isDark = theme.brightness == Brightness.dark;
     final accent = theme.colorScheme.primary;
 
+    final isCompact = MediaQuery.sizeOf(context).width < 480;
     final rawTooltip = widget.tooltip?.trim();
     final tile = MouseRegion(
       cursor: SystemMouseCursors.click,
@@ -48,7 +49,7 @@ class _DslEpisodeTileState extends State<DslEpisodeTile> {
             width: double.infinity,
             height: double.infinity,
             alignment: Alignment.center,
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+            padding: EdgeInsets.symmetric(horizontal: isCompact ? 6 : 10, vertical: 5),
             decoration: BoxDecoration(
               gradient: isFocused
                   ? LinearGradient(colors: [accent, accent.withOpacity(0.82)])
@@ -84,8 +85,8 @@ class _DslEpisodeTileState extends State<DslEpisodeTile> {
                     textAlign: TextAlign.center,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
-                      fontSize: 12,
-                      height: 1.25,
+                      fontSize: isCompact ? 11.5 : 12,
+                      height: 1.24,
                       fontWeight: active ? FontWeight.w700 : FontWeight.w600,
                       color: isFocused
                           ? Colors.white

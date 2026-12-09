@@ -327,7 +327,7 @@ void main() {
     expect(favs.first['detail_url'], equals(detailUri));
   });
 
-  testWidgets('5. DeepAppHostPage 渲染影客详情页时自动挂载原生顶部收藏按钮', (tester) async {
+  testWidgets('5. DeepAppHostPage 渲染影客详情页时仅保留返回片库悬浮按钮，不再显示顶部冗余收藏按钮', (tester) async {
     final pkg = _buildMockYingkePkg();
     await tester.pumpWidget(
       MaterialApp(
@@ -341,7 +341,9 @@ void main() {
     await tester.pump(const Duration(milliseconds: 100));
     expect(find.byType(DeepAppHostPage), findsOneWidget);
     expect(find.text('盗梦空间'), findsOneWidget);
-    expect(find.text('收藏'), findsOneWidget);
+    expect(find.text('返回片库'), findsOneWidget);
+    expect(find.text('收藏'), findsNothing);
+    expect(find.text('已收藏'), findsNothing);
   });
 
   testWidgets('6. 市场带分组前缀主键 (tool:biecuile-shell-template) 与轻量 metadata matchedRule 可从墨海「我的收藏」回跳详情页',

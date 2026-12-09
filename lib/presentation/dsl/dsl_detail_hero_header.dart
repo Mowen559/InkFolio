@@ -24,11 +24,10 @@ class DslDetailHeroHeader extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
-    final isWide = MediaQuery.sizeOf(context).width >= 760;
+    final width = MediaQuery.sizeOf(context).width;
+    final isWide = width >= 760;
     final accent = theme.colorScheme.primary;
-    final surfaceBg = theme.scaffoldBackgroundColor == Colors.transparent
-        ? (isDark ? const Color(0xFF0B0F19) : const Color(0xFFF8FAFC))
-        : theme.scaffoldBackgroundColor;
+    final topInset = fullBleed ? MediaQuery.viewPaddingOf(context).top : 0.0;
 
     final cover = HikerImageUrl.promoteToUltraHd((props['cover'] ?? '').toString());
     final backdrop = HikerImageUrl.promoteToUltraHd((props['backdrop'] ?? '').toString());
@@ -47,52 +46,63 @@ class DslDetailHeroHeader extends StatelessWidget {
         .toList();
     final tmdbMatched = props['tmdbMatched'] == true;
     final ratingNum = double.tryParse('${props['rating'] ?? 0}') ?? 0;
-    final bannerHeight = isWide ? 210.0 : 168.0;
-    final headerOverlapTop = isWide ? 132.0 : 108.0;
+    final headerOverlapTop = isWide ? (132.0 + topInset * 0.4) : (topInset + 64.0);
 
     return ClipRRect(
       borderRadius: fullBleed ? BorderRadius.zero : BorderRadius.circular(24),
       child: Stack(
         children: [
           if (bgImage.isNotEmpty)
-            Positioned(
-              top: 0,
-              left: 0,
-              right: 0,
-              height: bannerHeight + 90,
-              child: Stack(
-                fit: StackFit.expand,
-                children: [
-                  ImageFiltered(
-                    imageFilter: ImageFilter.blur(
-                      sigmaX: backdrop.isNotEmpty ? 2 : 22,
-                      sigmaY: backdrop.isNotEmpty ? 2 : 22,
-                    ),
-                    child: Transform.scale(
-                      scale: backdrop.isNotEmpty ? 1.02 : 1.15,
-                      child: HikerImage(
-                        imageUrl: bgImage,
-                        fit: BoxFit.cover,
-                        fallbackReferer: referer.isNotEmpty ? referer : null,
+            Positioned.fill(
+              child: ShaderMask(
+                blendMode: BlendMode.dstIn,
+                shaderCallback: (rect) => const LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  stops: [0.0, 0.36, 0.78, 1.0],
+                  colors: [Colors.white, Colors.white, Color(0x55FFFFFF), Colors.transparent],
+                ).createShader(rect),
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    ImageFiltered(
+                      imageFilter: ImageFilter.blur(
+                        sigmaX: backdrop.isNotEmpty ? 2 : 22,
+                        sigmaY: backdrop.isNotEmpty ? 2 : 22,
+                      ),
+                      child: Transform.scale(
+                        scale: backdrop.isNotEmpty ? 1.02 : 1.15,
+                        child: HikerImage(
+                          imageUrl: bgImage,
+                          fit: BoxFit.cover,
+                          fallbackReferer: referer.isNotEmpty ? referer : null,
+                        ),
                       ),
                     ),
-                  ),
-                  DecoratedBox(
-                    decoration: BoxDecoration(
-                      gradient: LinearGradient(
-                        begin: Alignment.topCenter,
-                        end: Alignment.bottomCenter,
-                        stops: const [0.0, 0.45, 0.78, 1.0],
-                        colors: [
-                          Colors.black.withOpacity(0.18),
-                          Colors.transparent,
-                          surfaceBg.withOpacity(0.84),
-                          surfaceBg,
-                        ],
+                    DecoratedBox(
+                      decoration: BoxDecoration(
+                        gradient: LinearGradient(
+                          begin: Alignment.topCenter,
+                          end: Alignment.bottomCenter,
+                          stops: const [0.0, 0.38, 0.85, 1.0],
+                          colors: isDark
+                              ? [
+                                  Colors.black.withOpacity(0.22),
+                                  Colors.black.withOpacity(0.48),
+                                  Colors.black.withOpacity(0.80),
+                                  Colors.black.withOpacity(0.92),
+                                ]
+                              : [
+                                  Colors.black.withOpacity(0.14),
+                                  Colors.white.withOpacity(0.50),
+                                  Colors.white.withOpacity(0.82),
+                                  Colors.white.withOpacity(0.92),
+                                ],
+                        ),
                       ),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
             ),
           Center(
@@ -101,56 +111,62 @@ class DslDetailHeroHeader extends StatelessWidget {
               child: Padding(
                 padding: EdgeInsets.fromLTRB(
                   isWide ? 28 : 16,
-                  bgImage.isNotEmpty ? headerOverlapTop : (fullBleed ? 72 : 24),
+                  bgImage.isNotEmpty ? headerOverlapTop : (fullBleed ? topInset + 64 : 24),
                   isWide ? 28 : 16,
                   18,
                 ),
-                child: Row(
+                child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
                   children: [
-                    if (cover.isNotEmpty) ...[
-                      Container(
-                        width: isWide ? 152 : 112,
-                        decoration: BoxDecoration(
-                          borderRadius: BorderRadius.circular(14),
-                          border: Border.all(
-                            color: isDark ? Colors.white.withOpacity(0.18) : Colors.white.withOpacity(0.88),
-                            width: 1.2,
-                          ),
-                          boxShadow: [
-                            BoxShadow(
-                              color: Colors.black.withOpacity(isDark ? 0.48 : 0.18),
-                              blurRadius: 22,
-                              offset: const Offset(0, 10),
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        if (cover.isNotEmpty) ...[
+                          Container(
+                            width: isWide ? 152 : 96,
+                            decoration: BoxDecoration(
+                              borderRadius: BorderRadius.circular(14),
+                              border: Border.all(
+                                color: isDark ? Colors.white.withOpacity(0.18) : Colors.white.withOpacity(0.88),
+                                width: 1.2,
+                              ),
+                              boxShadow: [
+                                BoxShadow(
+                                  color: Colors.black.withOpacity(isDark ? 0.48 : 0.18),
+                                  blurRadius: 22,
+                                  offset: const Offset(0, 10),
+                                ),
+                              ],
                             ),
-                          ],
-                        ),
-                        clipBehavior: Clip.antiAlias,
-                        child: AspectRatio(
-                          aspectRatio: 3 / 4,
-                          child: HikerImage(
-                            imageUrl: cover,
-                            fit: BoxFit.cover,
-                            fallbackReferer: referer.isNotEmpty ? referer : null,
-                          ),
-                        ),
-                      ),
-                      SizedBox(width: isWide ? 24 : 16),
-                    ],
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            title,
-                            style: TextStyle(
-                              color: theme.colorScheme.onSurface,
-                              fontSize: isWide ? 26 : 20,
-                              fontWeight: FontWeight.w800,
-                              letterSpacing: -0.3,
-                              height: 1.2,
+                            clipBehavior: Clip.antiAlias,
+                            child: AspectRatio(
+                              aspectRatio: 3 / 4,
+                              child: HikerImage(
+                                imageUrl: cover,
+                                fit: BoxFit.cover,
+                                fallbackReferer: referer.isNotEmpty ? referer : null,
+                              ),
                             ),
                           ),
+                          SizedBox(width: isWide ? 24 : 14),
+                        ],
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                title,
+                                maxLines: isWide ? 2 : 3,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  color: theme.colorScheme.onSurface,
+                                  fontSize: isWide ? 26 : 18.5,
+                                  fontWeight: FontWeight.w800,
+                                  letterSpacing: -0.3,
+                                  height: 1.2,
+                                ),
+                              ),
                           if (genreTags.isNotEmpty || year.isNotEmpty || region.isNotEmpty) ...[
                             const SizedBox(height: 8),
                             Wrap(
@@ -216,44 +232,19 @@ class DslDetailHeroHeader extends StatelessWidget {
                               ),
                             ),
                           ],
-                          if (onQuickPlayFirst != null || actionButtons.isNotEmpty) ...[
-                            const SizedBox(height: 14),
-                            Wrap(
-                              spacing: 10,
-                              runSpacing: 10,
-                              crossAxisAlignment: WrapCrossAlignment.center,
-                              children: [
-                                if (onQuickPlayFirst != null)
-                                  TvFocusable(
-                                    scaleMultiplier: 1.04,
-                                    borderRadius: BorderRadius.circular(999),
-                                    onTap: onQuickPlayFirst,
-                                    child: Container(
-                                      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 9),
-                                      decoration: BoxDecoration(
-                                        gradient: LinearGradient(colors: [accent, accent.withOpacity(0.84)]),
-                                        borderRadius: BorderRadius.circular(999),
-                                        boxShadow: [
-                                          BoxShadow(color: accent.withOpacity(0.32), blurRadius: 14, offset: const Offset(0, 5)),
-                                        ],
-                                      ),
-                                      child: const Row(
-                                        mainAxisSize: MainAxisSize.min,
-                                        children: [
-                                          Icon(Icons.play_arrow_rounded, color: Colors.white, size: 19),
-                                          SizedBox(width: 5),
-                                          Text('立即播放正片', style: TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.w700)),
-                                        ],
-                                      ),
-                                    ),
-                                  ),
-                                ...actionButtons,
+                              if (isWide && (onQuickPlayFirst != null || actionButtons.isNotEmpty)) ...[
+                                const SizedBox(height: 14),
+                                _buildActionRow(accent, isWide),
                               ],
-                            ),
-                          ],
-                        ],
-                      ),
+                            ],
+                          ),
+                        ),
+                      ],
                     ),
+                    if (!isWide && (onQuickPlayFirst != null || actionButtons.isNotEmpty)) ...[
+                      const SizedBox(height: 14),
+                      _buildActionRow(accent, isWide),
+                    ],
                   ],
                 ),
               ),
@@ -261,6 +252,41 @@ class DslDetailHeroHeader extends StatelessWidget {
           ),
         ],
       ),
+    );
+  }
+
+  Widget _buildActionRow(Color accent, bool isWide) {
+    return Wrap(
+      spacing: isWide ? 10 : 8,
+      runSpacing: 8,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        if (onQuickPlayFirst != null)
+          TvFocusable(
+            scaleMultiplier: 1.04,
+            borderRadius: BorderRadius.circular(999),
+            onTap: onQuickPlayFirst,
+            child: Container(
+              padding: EdgeInsets.symmetric(horizontal: isWide ? 20 : 16, vertical: 9),
+              decoration: BoxDecoration(
+                gradient: LinearGradient(colors: [accent, accent.withOpacity(0.84)]),
+                borderRadius: BorderRadius.circular(999),
+                boxShadow: [
+                  BoxShadow(color: accent.withOpacity(0.32), blurRadius: 14, offset: const Offset(0, 5)),
+                ],
+              ),
+              child: const Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(Icons.play_arrow_rounded, color: Colors.white, size: 19),
+                  SizedBox(width: 5),
+                  Text('立即播放正片', style: TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.w700)),
+                ],
+              ),
+            ),
+          ),
+        ...actionButtons,
+      ],
     );
   }
 
