@@ -10,6 +10,7 @@ import 'dsl_hiker_catalog_normalizer.dart';
 import 'dsl_resource_source_store.dart';
 import 'dsl_widget_tmdb_router.dart';
 import 'emby_jellyfin_client.dart';
+import 'lan_tvbox_relay_helper.dart';
 import 'live_playlist_catalog_helper.dart';
 import 'netdisk_account_store.dart';
 import 'netdisk_catalog_helper.dart';
@@ -121,15 +122,17 @@ class DslToolkitCatalogRouter {
     final cover = '${step['cover'] ?? ''}'.trim();
 
     if (entry.kind == 'tvbox_jar' || entry.kind == 'tvbox_js') {
-      return _delegateToDslCatalogProvider(
-        entry,
-        stage: stage,
-        step: step,
-        itemId: itemId,
-        title: title,
-        dio: dio,
-        cancelToken: cancelToken,
+      final relay = await LanTvboxRelayHelper.tryRelayOnDesktop(
+        entry, stage: stage, step: step, dio: dio, cancelToken: cancelToken,
       );
+      if (relay.handled) return relay.data;
+      final out = await _delegateToDslCatalogProvider(
+        entry, stage: stage, step: step, itemId: itemId, title: title, dio: dio, cancelToken: cancelToken,
+      );
+      if (entry.kind == 'tvbox_jar' && LanTvboxRelayHelper.isDesktopNonAndroid && LanTvboxRelayHelper.isEmptyOrUnsupported(out)) {
+        return LanTvboxRelayHelper.buildDesktopGuidance(stage: stage, itemId: itemId, title: title, hasConfiguredPeer: relay.hasPeer);
+      }
+      return out;
     }
     if (entry.kind == 'tvbox_cat') {
       final catRes = await DslExtendedToolkitRouter.handleCatVodStage(

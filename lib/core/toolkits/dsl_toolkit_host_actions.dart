@@ -77,8 +77,6 @@ class DslToolkitHostActions {
         return _runImportWithFeedback(context, () => LocalResourceImportService.pickAndImportZip());
       case 'toolkitImportCatVod':
         return _runImportWithFeedback(context, () => LocalResourceImportService.pickAndImportCatVodPackage());
-      case 'toolkitImportCatVodUrl':
-        return _promptCatVodUrlImport(context);
       case 'toolkitManageSources':
         return DslResourceManageSheet.show(context);
       case 'toolkitConfigPictureEq':
@@ -260,38 +258,6 @@ class DslToolkitHostActions {
     }
   }
 
-  static Future<bool> _promptCatVodUrlImport(BuildContext context) async {
-    final form = await DslHostBridge.showDslModal(context, {
-      'title': '从订阅链接导入 CatVod 猫源',
-      'message': '支持标准 index.js.md5、index.js.gz、index.js 或 .zip 远程链接；脚本将下载并隔离保存于本机沙箱运行。',
-      'submitLabel': '下载并导入',
-      'fields': [
-        {
-          'field': 'url',
-          'label': '猫源订阅链接',
-          'placeholder': 'https://example.com/cat/index.js.md5',
-        },
-        {
-          'field': 'name',
-          'label': '自定义名称（可选）',
-          'placeholder': '留空将自动从域名与路径生成',
-        },
-      ],
-    });
-    if (form == null) return false;
-    final url = '${form['url'] ?? ''}'.trim();
-    if (url.isEmpty) return false;
-    final name = '${form['name'] ?? ''}'.trim();
-    if (!context.mounted) return false;
-    return _runImportWithFeedback(
-      context,
-      () => LocalResourceImportService.importCatVodUrl(
-        url,
-        customTitle: name.isEmpty ? null : name,
-      ),
-    );
-  }
-
   static Future<bool> _promptNetdiskConfig(BuildContext context) async {
     final form = await DslHostBridge.showDslModal(context, {
       'title': '挂载网盘 / WebDAV / AList',
@@ -336,7 +302,7 @@ class DslToolkitHostActions {
           : '可填写局域网对端节点地址，或在本机开启协同服务（enableServer=true）。',
       'submitLabel': '保存设置',
       'fields': [
-        {'field': 'endpoint', 'label': '远端节点地址（如 http://192.168.1.10:19898）', 'defaultValue': current.endpoint, 'placeholder': 'http://192.168.1.10:19898'},
+        {'field': 'endpoint', 'label': '远端节点地址（如 http://192.168.1.10:19896）', 'defaultValue': current.endpoint, 'placeholder': 'http://192.168.1.10:19896'},
         {'field': 'token', 'label': '配对口令（可选）', 'defaultValue': current.token, 'placeholder': 'token'},
         {'field': 'enableServer', 'label': '本机开启局域网节点服务 (true / false)', 'defaultValue': NeutralLanRpcBridge.isServerRunning ? 'true' : 'false', 'placeholder': 'false'},
       ],

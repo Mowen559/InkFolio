@@ -191,6 +191,7 @@ class DslIsolateExecutor {
 
     dynamic currentData = context['input'];
     var lastBaseUrl = (context['env'] is Map ? context['env']['baseUrl']?.toString() : null) ?? '';
+    final vars = <String, dynamic>{};
     final pendingComputeBatch = <Map<String, dynamic>>[];
     final isSingleFederatePipeline = steps.length == 1 && steps.first['op'] == 'federate';
 
@@ -209,12 +210,13 @@ class DslIsolateExecutor {
       if (cancelToken?.isCancelled == true) {
         throw DioException.requestCancelled(requestOptions: RequestOptions(), reason: 'cancelled');
       }
-      final stepCtx = {...context, 'response': {'data': currentData, 'url': lastBaseUrl}};
+      final stepCtx = {...context, 'vars': vars, 'response': {'data': currentData, 'url': lastBaseUrl}};
       if (rawStep['when'] != null && !DslActionConditionHelper.matches(rawStep['when'], stepCtx)) {
         continue;
       }
       final step = Map<String, dynamic>.from(DslExpressionAndExtractors.evaluate(rawStep, stepCtx) as Map);
       final op = step['op']?.toString() ?? '';
+      final saveAs = rawStep['saveAs']?.toString().trim() ?? '';
 
       if (op == 'http') {
         await flushComputeBatch();
@@ -254,6 +256,7 @@ class DslIsolateExecutor {
             'cookies': detailed.cookies,
             'cookie': detailed.cookie,
           };
+          if (saveAs.isNotEmpty) vars[saveAs] = currentData;
           continue;
         }
         final res = await DslFederationEngine.executeHttpWithFailover(
@@ -366,6 +369,10 @@ class DslIsolateExecutor {
         );
       } else {
         pendingComputeBatch.add(step);
+      }
+      if (saveAs.isNotEmpty) {
+        await flushComputeBatch();
+        vars[saveAs] = currentData;
       }
     }
 

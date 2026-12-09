@@ -10,6 +10,7 @@ import '../toolkits/dsl_toolkit_host_actions.dart';
 import '../toolkits/local_credential_vault_service.dart';
 import '../toolkits/neutral_js_eval_bridge.dart';
 import '../toolkits/neutral_lan_rpc_bridge.dart';
+import '../toolkits/neutral_sandbox_file_bridge.dart';
 import '../toolkits/neutral_worker_runtime_bridge.dart';
 import '../toolkits/series_tracker_service.dart';
 import '../toolkits/toolkit_models.dart';
@@ -103,6 +104,8 @@ class DslHostBridge {
         return NeutralLanRpcBridge.execute(step, dio, cancelToken: cancelToken);
       case 'resourceStore':
         return _executeResourceStoreQuery(step);
+      case 'sandboxFile':
+        return NeutralSandboxFileBridge.execute(step, dio);
       case 'listProviders':
         return DslRoleDispatcher.listProvidersForHost(step);
       case 'hostCapabilities':

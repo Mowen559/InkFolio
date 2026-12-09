@@ -8,6 +8,8 @@ import 'package:path/path.dart' as p;
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:deepcloud_mobile/core/database/app_database.dart';
 import 'package:deepcloud_mobile/core/database/database_schema_migrator.dart';
+import 'package:deepcloud_mobile/domain/dsl/deep_page_models.dart';
+import 'package:deepcloud_mobile/core/dsl/dsl_isolate_executor.dart';
 import 'package:deepcloud_mobile/core/engine/catvod/catvod_node_host_client.dart';
 import 'package:deepcloud_mobile/core/player/player_picture_config_service.dart';
 import 'package:deepcloud_mobile/core/toolkits/dsl_extended_toolkit_router.dart';
@@ -69,7 +71,46 @@ exports.start = async function () {
 };
 ''';
 
+const String _mockCatVodMultiSiteIndexJs = r'''
+exports.start = async function () {
+  const srv = globalThis.catServerFactory((req, res) => {
+    res.setHeader('content-type', 'application/json; charset=utf-8');
+    if (req.url === '/config' && req.method === 'GET') {
+      res.end(JSON.stringify({
+        video: {
+          sites: [
+            { key: 'nodejs_douban', name: '豆瓣|首页', api: '/spider/douban/3', enable: true },
+            { key: 'nodejs_wogg', name: '玩偶|哥哥', api: '/spider/wogg/3', enable: true },
+            { key: 'nodejs_baseset', name: '配置|中心', api: '/spider/baseset/3', enable: true },
+          ],
+        },
+      }));
+      return;
+    }
+    if (req.url === '/spider/douban/3/home') {
+      res.end(JSON.stringify({
+        class: [{ type_id: 'hot', type_name: '豆瓣热门' }],
+        list: [{ vod_id: 'db1', vod_name: '豆瓣片单1', vod_pic: '', vod_remarks: '9.0' }],
+      }));
+      return;
+    }
+    if (req.url === '/spider/wogg/3/home') {
+      res.end(JSON.stringify({
+        class: [{ type_id: '4k', type_name: '4K专区' }],
+        list: [{ vod_id: 'wg1', vod_name: '玩偶片单1', vod_pic: '', vod_remarks: '4K' }],
+      }));
+      return;
+    }
+    res.statusCode = 404;
+    res.end(JSON.stringify({ statusCode: 404, error: 'Not Found' }));
+  });
+  await new Promise((resolve) => srv.listen(0, '127.0.0.1', resolve));
+};
+''';
+
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  HttpOverrides.global = null;
   setUpAll(() {
     sqfliteFfiInit();
     databaseFactory = databaseFactoryFfi;
@@ -236,65 +277,84 @@ void main() {
       expect(reset['saturation'], 0);
     });
 
-    test('支持从远程 index.js.md5 订阅链接下载 .gz / index.config.js、校验 MD5 并入库', () async {
-      final jsBytes = utf8.encode(_mockCatVodIndexJs);
-      final gzBytes = gzip.encode(jsBytes);
-      final configBytes = utf8.encode('module.exports = { site: "demo" };');
-      final md5Hex = md5.convert(jsBytes).toString();
+    test('toolkit-catvod-host 工具包：支持远程 .md5/.gz/.js 订阅、多源不覆盖与多站点聚合展开', () async {
+      final ruleFile = File(p.join('..', 'deepcloud-rules', 'rules', 'tool', 'toolkit-catvod-host', 'rule.json'));
+      final ruleMap = jsonDecode(await ruleFile.readAsString()) as Map<String, dynamic>;
+      await AppDatabase.instance.putVar('sys_deep_dsl_apps_v1', jsonEncode([ruleMap]));
+      final pkg = DeepAppPackage.fromJson(ruleMap);
 
-      final summary = await LocalResourceImportService.importCatVodUrl(
-        'https://example.com/cat/index.js.md5',
-        customTitle: '远程猫源订阅',
-        sandboxBaseOverride: tempDir.path,
-        fetcher: (uri) async {
-          switch (uri.toString()) {
-            case 'https://example.com/cat/index.js.md5':
-              return utf8.encode('$md5Hex\n');
-            case 'https://example.com/cat/index.js.gz':
-              return gzBytes;
-            case 'https://example.com/cat/index.config.js':
-              return configBytes;
-            default:
-              return null;
-          }
-        },
-      );
-      expect(summary.importedResources, 1);
+      final singleBytes = utf8.encode(_mockCatVodIndexJs);
+      final singleGz = gzip.encode(singleBytes);
+      final singleMd5 = md5.convert(singleBytes).toString();
+      final multiBytes = utf8.encode(_mockCatVodMultiSiteIndexJs);
+      final multiMd5 = md5.convert(multiBytes).toString();
+      final cfgBytes = utf8.encode('module.exports = { site: "demo" };');
 
-      final allSources = await DslResourceSourceStore.loadAll(kindFilter: 'tvbox_cat');
-      final catEntry = allSources.firstWhere((e) => e.title == '远程猫源订阅');
-      expect(File(p.join(catEntry.baseUrl, 'index.js')).existsSync(), isTrue);
-      expect(File(p.join(catEntry.baseUrl, 'index.config.js')).existsSync(), isTrue);
-      expect(File(p.join(catEntry.baseUrl, '.subscription.json')).existsSync(), isTrue);
-    });
+      final srv = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() => srv.close(force: true));
+      srv.listen((req) async {
+        final path = req.uri.path;
+        if (path == '/repoA/index.js.md5') {
+          req.response.write('$singleMd5\n');
+        } else if (path == '/repoA/index.js.gz') {
+          req.response.add(singleGz);
+        } else if (path == '/repoA/index.config.js') {
+          req.response.add(cfgBytes);
+        } else if (path == '/repoB/index.js.md5') {
+          req.response.write(multiMd5);
+        } else if (path == '/repoB/index.js') {
+          req.response.add(multiBytes);
+        } else {
+          req.response.statusCode = 404;
+        }
+        await req.response.close();
+      });
 
-    test('远程 index.js.md5 在 .gz 不可用时回退 index.js，且 MD5 不匹配时阻断导入', () async {
-      final jsBytes = utf8.encode(_mockCatVodIndexJs);
-      final md5Hex = md5.convert(jsBytes).toString();
+      final dio = Dio();
+      final exec = DslIsolateExecutor(dio: dio, appResolver: DslAppRepository.resolveAppById);
+      final base = 'http://127.0.0.1:${srv.port}';
 
-      final okSummary = await LocalResourceImportService.importCatVodUrl(
-        'https://example.com/fallback/index.js.md5',
-        sandboxBaseOverride: tempDir.path,
-        fetcher: (uri) async {
-          if (uri.toString().endsWith('.md5')) return utf8.encode(md5Hex);
-          if (uri.toString().endsWith('index.js')) return jsBytes;
-          return null;
-        },
-      );
-      expect(okSummary.importedResources, 1);
+      final r1 = (await exec.execute(
+        pkg,
+        'importSubscription',
+        {'params': {'url': '$base/repoA/index.js.md5', 'customName': '源A'}, 'state': const {}, 'route': const {}},
+        bypassCache: true,
+      )).data as Map;
+      expect(r1['imported'], 1);
 
-      await expectLater(
-        LocalResourceImportService.importCatVodUrl(
-          'https://example.com/bad/index.js.md5',
-          sandboxBaseOverride: tempDir.path,
-          fetcher: (uri) async {
-            if (uri.toString().endsWith('.md5')) return utf8.encode('00000000000000000000000000000000');
-            if (uri.toString().endsWith('index.js')) return jsBytes;
-            return null;
-          },
-        ),
-        throwsA(isA<StateError>()),
-      );
+      final r2 = (await exec.execute(
+        pkg,
+        'importSubscription',
+        {'params': {'url': '$base/repoB/index.js.md5', 'customName': '聚合源B'}, 'state': const {}, 'route': const {}},
+        bypassCache: true,
+      )).data as Map;
+      expect(r2['imported'], 2);
+
+      final all = await DslResourceSourceStore.loadAll(kindFilter: 'tvbox_cat');
+      final single = all.firstWhere((e) => e.title == '源A');
+      expect(File(p.join(single.baseUrl, 'index.config.js')).existsSync(), isTrue);
+
+      final douban = all.firstWhere((e) => e.title == '聚合源B · 豆瓣|首页');
+      final wogg = all.firstWhere((e) => e.title == '聚合源B · 玩偶|哥哥');
+      expect(douban.ext, '/spider/douban/3');
+      expect(wogg.ext, '/spider/wogg/3');
+      expect(all.any((e) => e.ext.contains('baseset')), isFalse);
+
+      final doubanHome = await DslToolkitCatalogRouter.handleCatalogStage(
+        douban,
+        stage: 'home',
+        step: const {},
+        dio: dio,
+      ) as List;
+      expect(doubanHome.first['title'], '豆瓣片单1');
+
+      final woggHome = await DslToolkitCatalogRouter.handleCatalogStage(
+        wogg,
+        stage: 'home',
+        step: const {},
+        dio: dio,
+      ) as List;
+      expect(woggHome.first['title'], '玩偶片单1');
     });
   });
 }

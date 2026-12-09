@@ -1,5 +1,6 @@
 import 'dart:io';
 import 'package:dio/dio.dart';
+import '../dsl/dsl_isolate_executor.dart';
 import 'package:flutter/foundation.dart';
 import '../dsl/dsl_expression_and_extractors.dart';
 import '../engine/catvod/catvod_node_host_client.dart';
@@ -205,6 +206,18 @@ class DslExtendedToolkitRouter {
     required Dio dio,
     CancelToken? cancelToken,
   }) async {
+    final pkg = await DslAppRepository.resolveAppById('toolkit-catvod-host');
+    if (pkg != null && pkg.pipelines.containsKey('resolveCatalogStage')) {
+      final exec = DslIsolateExecutor(dio: dio, appResolver: DslAppRepository.resolveAppById);
+      final out = (await exec.execute(
+        pkg,
+        'resolveCatalogStage',
+        {'params': {'entry': entry.toJson(), 'stage': stage, 'step': step}, 'state': const {}, 'route': const {}},
+        cancelToken: cancelToken,
+        bypassCache: true,
+      )).data;
+      if (out != null) return out;
+    }
     final category = '${step['category'] ?? ''}'.trim();
     final keyword = '${step['keyword'] ?? ''}'.trim();
     final page = int.tryParse('${step['page'] ?? 1}') ?? 1;

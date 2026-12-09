@@ -126,9 +126,10 @@ class CatVodNodeHostClient {
     }
   }
 
-  /// 加载指定猫源目录并缓存其 HTTP Worker 端口
+  /// 加载指定猫源目录并缓存其 HTTP Worker 端口（按目录复用同一 Worker）
   Future<({int? port, String? error})> loadSource(String sourceId, String dirPath, Dio dio) async {
-    final cached = _loadedPorts[sourceId];
+    final dirKey = p.normalize(dirPath);
+    final cached = _loadedPorts[dirKey];
     if (cached != null && cached > 0) return (port: cached, error: null);
     final dir = Directory(dirPath);
     if (!await dir.exists() || !await File(p.join(dir.path, 'index.js')).exists()) {
@@ -141,14 +142,14 @@ class CatVodNodeHostClient {
     try {
       final resp = await dio.post<dynamic>(
         'http://127.0.0.1:$ctrlPort/load',
-        data: {'id': sourceId, 'dir': dir.path},
+        data: {'id': dirKey, 'dir': dir.path},
         options: Options(headers: {'x-token': _token!}, sendTimeout: const Duration(seconds: 30), receiveTimeout: const Duration(seconds: 35), validateStatus: (_) => true),
       );
       final map = resp.data is Map ? Map<String, dynamic>.from(resp.data as Map) : (resp.data is String ? jsonDecode(resp.data as String) : {});
       if (resp.statusCode == 200 && map is Map && map['port'] != null) {
         final port = int.tryParse('${map['port']}');
         if (port != null && port > 0) {
-          _loadedPorts[sourceId] = port;
+          _loadedPorts[dirKey] = port;
           return (port: port, error: null);
         }
       }
@@ -184,7 +185,11 @@ class CatVodNodeHostClient {
         receiveTimeout: const Duration(seconds: 12),
       ),
     );
-    return resp.data is String ? jsonDecode(resp.data as String) : resp.data;
+    final parsed = resp.data is String ? jsonDecode(resp.data as String) : resp.data;
+    if ((resp.statusCode ?? 200) == 404 && parsed is Map && parsed['statusCode'] == null) {
+      return {...parsed, 'statusCode': 404};
+    }
+    return parsed;
   }
 
   /// 调用 CatVod HTTP Worker 标准路由（兼容 OpenVod / CatVod HTTP POST/GET 契约）
