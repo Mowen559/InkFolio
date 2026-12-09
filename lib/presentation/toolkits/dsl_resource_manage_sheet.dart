@@ -33,9 +33,14 @@ class _DslResourceManageSheetState extends State<DslResourceManageSheet> {
   List<ToolkitResourceEntry> _entries = const [];
   final Set<String> _selectedIds = {};
   final Map<String, String> _probeNotes = {};
+  String _activeGroup = '';
   bool _loading = true;
   bool _probing = false;
   bool _mutated = false;
+
+  List<ToolkitResourceEntry> get _visibleEntries => _activeGroup.isEmpty
+      ? _entries
+      : _entries.where((e) => (e.group.isEmpty ? '其他' : e.group) == _activeGroup).toList();
 
   @override
   void initState() {
@@ -49,6 +54,9 @@ class _DslResourceManageSheetState extends State<DslResourceManageSheet> {
     setState(() {
       _entries = items;
       _selectedIds.removeWhere((id) => !items.any((e) => e.id == id));
+      if (_activeGroup.isNotEmpty && !items.any((e) => (e.group.isEmpty ? '其他' : e.group) == _activeGroup)) {
+        _activeGroup = '';
+      }
       _loading = false;
     });
   }
@@ -62,13 +70,13 @@ class _DslResourceManageSheetState extends State<DslResourceManageSheet> {
   }
 
   void _toggleSelectAll() {
+    final visible = _visibleEntries;
+    final allVisibleSelected = visible.isNotEmpty && visible.every((e) => _selectedIds.contains(e.id));
     setState(() {
-      if (_selectedIds.length == _entries.length) {
-        _selectedIds.clear();
+      if (allVisibleSelected) {
+        _selectedIds.removeAll(visible.map((e) => e.id));
       } else {
-        _selectedIds
-          ..clear()
-          ..addAll(_entries.map((e) => e.id));
+        _selectedIds.addAll(visible.map((e) => e.id));
       }
     });
   }
@@ -165,6 +173,129 @@ class _DslResourceManageSheetState extends State<DslResourceManageSheet> {
     }
   }
 
+  Widget _buildGroupChips(ThemeData theme) {
+    final counts = <String, int>{};
+    for (final e in _entries) {
+      final g = e.group.isEmpty ? '其他' : e.group;
+      counts[g] = (counts[g] ?? 0) + 1;
+    }
+    if (counts.length <= 1) return const SizedBox.shrink();
+    final accent = theme.colorScheme.primary;
+    final groups = counts.keys.toList();
+    Widget chip(String key, String label) {
+      final active = _activeGroup == key;
+      return TvFocusable(
+        scaleMultiplier: 1.02,
+        showFocusShadow: false,
+        showFocusBorder: false,
+        borderRadius: BorderRadius.circular(999),
+        onTap: () => setState(() => _activeGroup = key),
+        builder: (_, focused) => Container(
+          padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 5),
+          decoration: BoxDecoration(
+            color: active
+                ? accent
+                : (focused ? accent.withOpacity(0.14) : theme.colorScheme.surfaceContainerHighest.withOpacity(0.45)),
+            borderRadius: BorderRadius.circular(999),
+            border: Border.all(color: focused && !active ? accent : Colors.transparent, width: 1),
+          ),
+          child: Text(
+            label,
+            style: TextStyle(fontSize: 12, fontWeight: active ? FontWeight.w700 : FontWeight.w500, color: active ? Colors.white : theme.colorScheme.onSurface),
+          ),
+        ),
+      );
+    }
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+      child: SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        child: Row(
+          children: [
+            chip('', '全部 (${_entries.length})'),
+            for (final g in groups) ...[const SizedBox(width: 6), chip(g, '$g (${counts[g]})')],
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildResourceRow(BuildContext context, ThemeData theme, Color cardBg, ToolkitResourceEntry e, int idx) {
+    final checked = _selectedIds.contains(e.id);
+    final probeNote = _probeNotes[e.id];
+    final accent = theme.colorScheme.primary;
+    final isDark = theme.brightness == Brightness.dark;
+    Future<void> openEdit() async {
+      final saved = await DslResourceEditDialog.show(context, e);
+      if (saved != null) {
+        _mutated = true;
+        await _reload();
+      }
+    }
+
+    return TvFocusable(
+      autoFocus: idx == 0,
+      scaleMultiplier: 1.012,
+      showFocusBorder: false,
+      showFocusShadow: false,
+      borderRadius: BorderRadius.circular(14),
+      onTap: () => _toggleSelect(e.id),
+      onLongPress: openEdit,
+      builder: (_, focused) => AnimatedContainer(
+        duration: const Duration(milliseconds: 140),
+        padding: const EdgeInsets.fromLTRB(14, 10, 8, 10),
+        decoration: BoxDecoration(
+          color: focused
+              ? accent.withOpacity(isDark ? 0.18 : 0.08)
+              : (checked ? accent.withOpacity(isDark ? 0.12 : 0.05) : cardBg),
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(
+            color: focused ? accent : (checked ? accent.withOpacity(0.55) : Colors.grey.withOpacity(0.18)),
+            width: focused ? 1.6 : (checked ? 1.2 : 0.9),
+          ),
+        ),
+        child: Row(
+          children: [
+            Icon(
+              checked ? Icons.check_box_rounded : Icons.check_box_outline_blank_rounded,
+              color: (checked || focused) ? accent : Colors.grey,
+              size: 20,
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    e.title,
+                    style: TextStyle(fontSize: 14, fontWeight: (focused || checked) ? FontWeight.w700 : FontWeight.w600),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    '${e.badgeLabel}${e.group.isNotEmpty ? " · ${e.group}" : ""}${probeNote != null ? " · $probeNote" : ""}',
+                    style: TextStyle(fontSize: 11.5, color: theme.textTheme.bodySmall?.color?.withOpacity(0.75)),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ],
+              ),
+            ),
+            ExcludeFocus(
+              child: IconButton(
+                tooltip: '编辑资源',
+                icon: Icon(Icons.edit_outlined, size: 18, color: focused ? accent : theme.hintColor),
+                onPressed: openEdit,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -172,7 +303,11 @@ class _DslResourceManageSheetState extends State<DslResourceManageSheet> {
     final sheetBg = isDark ? const Color(0xFF171920) : const Color(0xFFF6F5F0);
     final cardBg = isDark ? const Color(0xFF21242D) : Colors.white;
     final hasSel = _selectedIds.isNotEmpty;
+    final visible = _visibleEntries;
+    final allVisibleSelected = visible.isNotEmpty && visible.every((e) => _selectedIds.contains(e.id));
 
+    final screenW = MediaQuery.sizeOf(context).width;
+    final isNarrow = screenW < 520;
     return FocusScope(
       autofocus: true,
       onKeyEvent: (node, evt) {
@@ -186,7 +321,9 @@ class _DslResourceManageSheetState extends State<DslResourceManageSheet> {
       child: Dialog(
         backgroundColor: Colors.transparent,
         elevation: 0,
-        insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
+        insetPadding: isNarrow
+            ? const EdgeInsets.symmetric(horizontal: 12, vertical: 16)
+            : const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
         child: ConstrainedBox(
           constraints: BoxConstraints(maxWidth: 560, maxHeight: MediaQuery.sizeOf(context).height * 0.85),
           child: Material(
@@ -197,29 +334,16 @@ class _DslResourceManageSheetState extends State<DslResourceManageSheet> {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 Padding(
-                  padding: const EdgeInsets.fromLTRB(20, 18, 14, 10),
+                  padding: const EdgeInsets.fromLTRB(20, 16, 12, 8),
                   child: Row(
                     children: [
                       const Expanded(
-                        child: Text('批量管理资源', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
-                      ),
-                      TextButton(
-                        onPressed: () async {
-                          final changed = await DslHostBridge.handleOpenHost(context, 'toolkitSourceScope');
-                          _mutated = _mutated || changed;
-                        },
-                        child: const Text('源策略'),
-                      ),
-                      TextButton(
-                        onPressed: () => DslHostBridge.handleOpenHost(context, 'toolkitEnvDetector'),
-                        child: const Text('环境检测'),
-                      ),
-                      TextButton(
-                        onPressed: () {
-                          Navigator.of(context).pop(_mutated);
-                          DslHostBridge.handleOpenHost(context, 'ruleManager');
-                        },
-                        child: const Text('规则仓库'),
+                        child: Text(
+                          '批量管理资源',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
+                        ),
                       ),
                       IconButton(
                         icon: const Icon(Icons.close_rounded, size: 20),
@@ -235,9 +359,30 @@ class _DslResourceManageSheetState extends State<DslResourceManageSheet> {
                     runSpacing: 8,
                     children: [
                       _ActionPill(
-                        label: _selectedIds.length == _entries.length && _entries.isNotEmpty ? '取消全选' : '全选',
+                        label: '源策略',
+                        icon: Icons.tune_rounded,
+                        onTap: () async {
+                          final changed = await DslHostBridge.handleOpenHost(context, 'toolkitSourceScope');
+                          _mutated = _mutated || changed;
+                        },
+                      ),
+                      _ActionPill(
+                        label: '环境检测',
+                        icon: Icons.memory_rounded,
+                        onTap: () => DslHostBridge.handleOpenHost(context, 'toolkitEnvDetector'),
+                      ),
+                      _ActionPill(
+                        label: '规则仓库',
+                        icon: Icons.storefront_rounded,
+                        onTap: () {
+                          Navigator.of(context).pop(_mutated);
+                          DslHostBridge.handleOpenHost(context, 'ruleManager');
+                        },
+                      ),
+                      _ActionPill(
+                        label: allVisibleSelected ? '取消全选' : '全选',
                         icon: Icons.select_all_rounded,
-                        onTap: _entries.isEmpty ? null : _toggleSelectAll,
+                        onTap: visible.isEmpty ? null : _toggleSelectAll,
                       ),
                       _ActionPill(
                         label: hasSel ? '改分组 (${_selectedIds.length})' : '改分组',
@@ -258,81 +403,18 @@ class _DslResourceManageSheetState extends State<DslResourceManageSheet> {
                     ],
                   ),
                 ),
+                if (!_loading && _entries.isNotEmpty) _buildGroupChips(theme),
                 const Divider(height: 1),
                 Expanded(
                   child: _loading
                       ? const Center(child: CircularProgressIndicator(strokeWidth: 2))
-                      : _entries.isEmpty
+                      : visible.isEmpty
                           ? const Center(child: Text('暂无已导入资源，可点击右上角 + 添加', style: TextStyle(color: Colors.grey)))
                           : ListView.separated(
-                              padding: const EdgeInsets.fromLTRB(16, 12, 16, 20),
-                              itemCount: _entries.length,
+                              padding: const EdgeInsets.fromLTRB(18, 12, 18, 20),
+                              itemCount: visible.length,
                               separatorBuilder: (_, __) => const SizedBox(height: 8),
-                              itemBuilder: (ctx, idx) {
-                                final e = _entries[idx];
-                                final checked = _selectedIds.contains(e.id);
-                                final probeNote = _probeNotes[e.id];
-                                return Container(
-                                  decoration: BoxDecoration(
-                                    color: cardBg,
-                                    borderRadius: BorderRadius.circular(14),
-                                    border: Border.all(
-                                      color: checked ? theme.colorScheme.primary : Colors.grey.withOpacity(0.18),
-                                      width: checked ? 1.4 : 1,
-                                    ),
-                                  ),
-                                  child: Row(
-                                    children: [
-                                      Expanded(
-                                        child: TvFocusable(
-                                          autoFocus: idx == 0,
-                                          borderRadius: BorderRadius.circular(14),
-                                          onTap: () => _toggleSelect(e.id),
-                                          child: Padding(
-                                            padding: const EdgeInsets.fromLTRB(14, 11, 4, 11),
-                                            child: Row(
-                                              children: [
-                                                Icon(
-                                                  checked ? Icons.check_box_rounded : Icons.check_box_outline_blank_rounded,
-                                                  color: checked ? theme.colorScheme.primary : Colors.grey,
-                                                  size: 20,
-                                                ),
-                                                const SizedBox(width: 10),
-                                                Expanded(
-                                                  child: Column(
-                                                    crossAxisAlignment: CrossAxisAlignment.start,
-                                                    children: [
-                                                      Text(e.title, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600), maxLines: 1, overflow: TextOverflow.ellipsis),
-                                                      const SizedBox(height: 2),
-                                                      Text(
-                                                        '${e.badgeLabel}${e.group.isNotEmpty ? " · ${e.group}" : ""}${probeNote != null ? " · $probeNote" : ""}',
-                                                        style: TextStyle(fontSize: 11.5, color: theme.textTheme.bodySmall?.color?.withOpacity(0.75)),
-                                                        maxLines: 1,
-                                                        overflow: TextOverflow.ellipsis,
-                                                      ),
-                                                    ],
-                                                  ),
-                                                ),
-                                              ],
-                                            ),
-                                          ),
-                                        ),
-                                      ),
-                                      IconButton(
-                                        tooltip: '编辑资源',
-                                        icon: Icon(Icons.edit_outlined, size: 18, color: theme.hintColor),
-                                        onPressed: () async {
-                                          final saved = await DslResourceEditDialog.show(context, e);
-                                          if (saved != null) {
-                                            _mutated = true;
-                                            await _reload();
-                                          }
-                                        },
-                                      ),
-                                    ],
-                                  ),
-                                );
-                              },
+                              itemBuilder: (ctx, idx) => _buildResourceRow(ctx, theme, cardBg, visible[idx], idx),
                             ),
                 ),
               ],
@@ -358,6 +440,8 @@ class _ActionPill extends StatelessWidget {
     final enabled = onTap != null;
     final fg = !enabled ? Colors.grey : (danger ? Colors.red.shade600 : theme.colorScheme.onSurface);
     return TvFocusable(
+      scaleMultiplier: 1.02,
+      showFocusShadow: false,
       borderRadius: BorderRadius.circular(999),
       onTap: onTap,
       child: Container(

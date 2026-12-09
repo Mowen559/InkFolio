@@ -81,6 +81,27 @@ void main() {
       expect(remaining, isEmpty);
     });
 
+    testWidgets('DslResourceManageSheet 按分组筛选独立 Python 源且行聚焦无双层嵌套框', (tester) async {
+      await tester.runAsync(() async {
+        await DslResourceSourceStore.upsertAll(const [
+          ToolkitResourceEntry(id: 'py1', kind: 'tvbox_py', title: 'py_site_a', baseUrl: '/tmp/a.py', group: '本地 Python 源'),
+          ToolkitResourceEntry(id: 'cat1', kind: 'tvbox_cat', title: 'cat_site', baseUrl: 'http://127.0.0.1:9988/spider/a', group: 'CatVod 猫源'),
+        ]);
+      });
+
+      await tester.pumpWidget(const MaterialApp(home: Scaffold(body: DslResourceManageSheet())));
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 120)));
+      await tester.pumpAndSettle();
+
+      expect(find.text('全部 (2)'), findsOneWidget);
+      expect(find.text('本地 Python 源 (1)'), findsOneWidget);
+      await tester.tap(find.text('本地 Python 源 (1)'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('py_site_a'), findsOneWidget);
+      expect(find.text('cat_site'), findsNothing);
+    });
+
     testWidgets('PlayerPictureSheet 渲染当前参数并支持恢复默认', (tester) async {
       final fakePlayer = _FakeMpvWidgetPlayer();
       await tester.runAsync(() => PlayerPictureConfigService.saveConfig(const PictureEqConfig(brightness: 25)));
