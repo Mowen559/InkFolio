@@ -1,12 +1,16 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 import 'package:archive/archive.dart';
+import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
 import '../engine/bridge/engine_filesystem_bridge.dart';
 import 'toolkit_models.dart';
 import 'tvbox_live_parser.dart';
 
-/// CatVod / 猫源本地目录及 ZIP 包识别与沙箱导入器
+typedef RemoteBytesFetcher = Future<List<int>?> Function(Uri uri);
+
+/// CatVod / 猫源本地目录、ZIP 包与远程订阅（.md5/.gz/.js/.zip）识别及沙箱导入器
 class CatVodPackageImporter {
   CatVodPackageImporter._();
 
@@ -80,6 +84,162 @@ class CatVodPackageImporter {
       baseUrl: targetDir.path,
       group: 'CatVod 猫源',
     );
+  }
+
+  /// 从远程订阅链接（index.js.md5 / index.js.gz / index.js / .zip）下载、解压并落盘至沙箱
+  static Future<ToolkitResourceEntry?> tryImportRemoteUrl(
+    String rawUrl, {
+    String? customTitle,
+    String? sandboxBaseOverride,
+    RemoteBytesFetcher? fetcher,
+  }) async {
+    final cleanUrl = rawUrl.trim();
+    final uri = Uri.tryParse(cleanUrl);
+    if (uri == null || (uri.scheme != 'http' && uri.scheme != 'https') || uri.host.isEmpty) {
+      throw const FormatException('请输入有效的 http/https 猫源订阅链接');
+    }
+
+    final load = fetcher ?? _defaultFetchBytes;
+    final lowerPath = uri.path.toLowerCase();
+
+    if (lowerPath.endsWith('.zip')) {
+      final zipBytes = await load(uri);
+      if (zipBytes == null || zipBytes.isEmpty) {
+        throw StateError('无法下载猫源 ZIP 包: $cleanUrl');
+      }
+      final archive = ZipDecoder().decodeBytes(zipBytes);
+      final baseName = p.basenameWithoutExtension(uri.pathSegments.isNotEmpty ? uri.pathSegments.last : 'catvod');
+      final entry = await tryImportZip('$baseName.zip', archive, sandboxBaseOverride: sandboxBaseOverride);
+      if (entry == null) return null;
+      final title = (customTitle ?? '').trim();
+      return title.isEmpty
+          ? entry
+          : ToolkitResourceEntry(
+              id: entry.id,
+              kind: entry.kind,
+              title: title,
+              baseUrl: entry.baseUrl,
+              group: entry.group,
+            );
+    }
+
+    String? expectedMd5;
+    List<int>? rawGzBytes;
+    List<int>? jsBytes;
+
+    if (lowerPath.endsWith('.md5')) {
+      final md5Bytes = await load(uri);
+      if (md5Bytes == null || md5Bytes.isEmpty) {
+        throw StateError('无法获取猫源 MD5 文件: $cleanUrl');
+      }
+      final md5Text = utf8.decode(md5Bytes, allowMalformed: true);
+      expectedMd5 = RegExp(r'\b[0-9a-fA-F]{32}\b').firstMatch(md5Text)?.group(0)?.toLowerCase();
+
+      final stripped = cleanUrl.replaceFirst(RegExp(r'\.md5$', caseSensitive: false), '');
+      final baseJsUri = stripped.toLowerCase().endsWith('.js')
+          ? Uri.parse(stripped)
+          : uri.resolve('index.js');
+      final gzUri = Uri.parse('${baseJsUri.toString()}.gz');
+
+      rawGzBytes = await load(gzUri);
+      if (rawGzBytes != null && rawGzBytes.isNotEmpty) {
+        jsBytes = _decodeGzOrPlainJs(rawGzBytes);
+      }
+      jsBytes ??= await load(baseJsUri);
+      if (jsBytes == null || jsBytes.isEmpty) {
+        throw StateError('无法下载猫源包: ${gzUri.toString()} 或 ${baseJsUri.toString()}');
+      }
+      if (expectedMd5 != null) {
+        final jsMd5 = md5.convert(jsBytes).toString().toLowerCase();
+        final gzMd5 = rawGzBytes != null ? md5.convert(rawGzBytes).toString().toLowerCase() : '';
+        if (jsMd5 != expectedMd5 && gzMd5 != expectedMd5) {
+          throw StateError('猫源 MD5 校验失败（期望 $expectedMd5）');
+        }
+      }
+    } else if (lowerPath.endsWith('.gz')) {
+      rawGzBytes = await load(uri);
+      if (rawGzBytes == null || rawGzBytes.isEmpty) {
+        throw StateError('无法下载猫源压缩包: $cleanUrl');
+      }
+      jsBytes = _decodeGzOrPlainJs(rawGzBytes);
+    } else {
+      jsBytes = await load(uri);
+    }
+
+    if (jsBytes == null || jsBytes.isEmpty) {
+      throw StateError('猫源脚本内容为空: $cleanUrl');
+    }
+    final jsText = utf8.decode(jsBytes, allowMalformed: true);
+    if (!looksLikeCatVodIndex(jsText)) {
+      throw StateError('下载的脚本不包含标准 CatVod start() / catServerFactory 导出');
+    }
+
+    final configBytes = await load(uri.resolve('index.config.js'));
+    final slug = _safeSlug('${uri.host}_${TvBoxLiveParser.stableId('cat_url', cleanUrl).substring(0, 8)}');
+    final targetDir = await _resolveTargetDir(slug, sandboxBaseOverride: sandboxBaseOverride);
+
+    await File(p.join(targetDir.path, 'index.js')).writeAsBytes(jsBytes, flush: true);
+    if (configBytes != null && configBytes.isNotEmpty) {
+      await File(p.join(targetDir.path, 'index.config.js')).writeAsBytes(configBytes, flush: true);
+    }
+    await File(p.join(targetDir.path, '.subscription.json')).writeAsString(
+      jsonEncode({
+        'url': cleanUrl,
+        if (expectedMd5 != null) 'md5': expectedMd5,
+        'updatedAt': DateTime.now().toIso8601String(),
+      }),
+      flush: true,
+    );
+
+    final fallbackTitle = _inferRemoteTitle(uri);
+    final title = (customTitle ?? '').trim().isNotEmpty ? customTitle!.trim() : fallbackTitle;
+    return ToolkitResourceEntry(
+      id: TvBoxLiveParser.stableId('tvbox_cat', targetDir.path),
+      kind: 'tvbox_cat',
+      title: title,
+      baseUrl: targetDir.path,
+      group: 'CatVod 猫源',
+    );
+  }
+
+  static List<int>? _decodeGzOrPlainJs(List<int> bytes) {
+    try {
+      return gzip.decode(bytes);
+    } catch (_) {
+      final text = utf8.decode(bytes, allowMalformed: true);
+      return looksLikeCatVodIndex(text) ? bytes : null;
+    }
+  }
+
+  static String _inferRemoteTitle(Uri uri) {
+    final segs = uri.pathSegments.where((s) => s.trim().isNotEmpty).toList();
+    if (segs.length >= 2) {
+      return '${uri.host} · ${segs[segs.length - 2]}';
+    }
+    return uri.host;
+  }
+
+  static Future<List<int>?> _defaultFetchBytes(Uri uri) async {
+    final client = HttpClient()..connectionTimeout = const Duration(seconds: 15);
+    try {
+      final req = await client.getUrl(uri);
+      req.followRedirects = true;
+      req.headers.set(HttpHeaders.userAgentHeader, 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36');
+      final res = await req.close().timeout(const Duration(seconds: 25));
+      if (res.statusCode < 200 || res.statusCode >= 300) {
+        await res.drain<void>();
+        return null;
+      }
+      final builder = BytesBuilder(copy: false);
+      await for (final chunk in res) {
+        builder.add(chunk);
+      }
+      return builder.takeBytes();
+    } catch (_) {
+      return null;
+    } finally {
+      client.close(force: true);
+    }
   }
 
   static Future<Directory> _resolveTargetDir(String slug, {String? sandboxBaseOverride}) async {

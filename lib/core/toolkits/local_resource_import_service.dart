@@ -95,6 +95,29 @@ class LocalResourceImportService {
     return const LocalResourceImportSummary(notes: ['请选择 CatVod 猫源 index.js 或 .zip 压缩包']);
   }
 
+  /// 从远程订阅链接（index.js.md5 / index.js.gz / index.js / .zip）拉取并导入 CatVod 猫源
+  static Future<LocalResourceImportSummary> importCatVodUrl(
+    String rawUrl, {
+    String? customTitle,
+    String? sandboxBaseOverride,
+    RemoteBytesFetcher? fetcher,
+  }) async {
+    final entry = await CatVodPackageImporter.tryImportRemoteUrl(
+      rawUrl,
+      customTitle: customTitle,
+      sandboxBaseOverride: sandboxBaseOverride,
+      fetcher: fetcher,
+    );
+    if (entry == null) {
+      return const LocalResourceImportSummary(notes: ['未识别到有效 CatVod 猫源（需包含 index.js）']);
+    }
+    await DslResourceSourceStore.upsert(entry);
+    return LocalResourceImportSummary(
+      importedResources: 1,
+      notes: ['已导入 CatVod 订阅：${entry.title}'],
+    );
+  }
+
   static Future<LocalResourceImportSummary> importLiveFiles(List<String> paths) async {
     final toSave = <ToolkitResourceEntry>[];
     for (final rawPath in paths) {

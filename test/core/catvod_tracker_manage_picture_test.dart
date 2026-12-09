@@ -1,5 +1,7 @@
+import 'dart:convert';
 import 'dart:io';
 import 'package:archive/archive.dart';
+import 'package:crypto/crypto.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
@@ -232,6 +234,67 @@ void main() {
       ) as Map;
       expect(reset['brightness'], 0);
       expect(reset['saturation'], 0);
+    });
+
+    test('支持从远程 index.js.md5 订阅链接下载 .gz / index.config.js、校验 MD5 并入库', () async {
+      final jsBytes = utf8.encode(_mockCatVodIndexJs);
+      final gzBytes = gzip.encode(jsBytes);
+      final configBytes = utf8.encode('module.exports = { site: "demo" };');
+      final md5Hex = md5.convert(jsBytes).toString();
+
+      final summary = await LocalResourceImportService.importCatVodUrl(
+        'https://example.com/cat/index.js.md5',
+        customTitle: '远程猫源订阅',
+        sandboxBaseOverride: tempDir.path,
+        fetcher: (uri) async {
+          switch (uri.toString()) {
+            case 'https://example.com/cat/index.js.md5':
+              return utf8.encode('$md5Hex\n');
+            case 'https://example.com/cat/index.js.gz':
+              return gzBytes;
+            case 'https://example.com/cat/index.config.js':
+              return configBytes;
+            default:
+              return null;
+          }
+        },
+      );
+      expect(summary.importedResources, 1);
+
+      final allSources = await DslResourceSourceStore.loadAll(kindFilter: 'tvbox_cat');
+      final catEntry = allSources.firstWhere((e) => e.title == '远程猫源订阅');
+      expect(File(p.join(catEntry.baseUrl, 'index.js')).existsSync(), isTrue);
+      expect(File(p.join(catEntry.baseUrl, 'index.config.js')).existsSync(), isTrue);
+      expect(File(p.join(catEntry.baseUrl, '.subscription.json')).existsSync(), isTrue);
+    });
+
+    test('远程 index.js.md5 在 .gz 不可用时回退 index.js，且 MD5 不匹配时阻断导入', () async {
+      final jsBytes = utf8.encode(_mockCatVodIndexJs);
+      final md5Hex = md5.convert(jsBytes).toString();
+
+      final okSummary = await LocalResourceImportService.importCatVodUrl(
+        'https://example.com/fallback/index.js.md5',
+        sandboxBaseOverride: tempDir.path,
+        fetcher: (uri) async {
+          if (uri.toString().endsWith('.md5')) return utf8.encode(md5Hex);
+          if (uri.toString().endsWith('index.js')) return jsBytes;
+          return null;
+        },
+      );
+      expect(okSummary.importedResources, 1);
+
+      await expectLater(
+        LocalResourceImportService.importCatVodUrl(
+          'https://example.com/bad/index.js.md5',
+          sandboxBaseOverride: tempDir.path,
+          fetcher: (uri) async {
+            if (uri.toString().endsWith('.md5')) return utf8.encode('00000000000000000000000000000000');
+            if (uri.toString().endsWith('index.js')) return jsBytes;
+            return null;
+          },
+        ),
+        throwsA(isA<StateError>()),
+      );
     });
   });
 }
