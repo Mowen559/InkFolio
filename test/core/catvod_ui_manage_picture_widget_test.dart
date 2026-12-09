@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -8,6 +9,8 @@ import 'package:deepcloud_mobile/core/database/database_schema_migrator.dart';
 import 'package:deepcloud_mobile/core/player/player_picture_config_service.dart';
 import 'package:deepcloud_mobile/core/toolkits/dsl_resource_source_store.dart';
 import 'package:deepcloud_mobile/core/toolkits/toolkit_models.dart';
+import 'package:deepcloud_mobile/domain/dsl/deep_page_models.dart';
+import 'package:deepcloud_mobile/presentation/dsl/deep_page_renderer.dart';
 import 'package:deepcloud_mobile/presentation/pages/player/player_picture_sheet.dart';
 import 'package:deepcloud_mobile/presentation/toolkits/dsl_resource_manage_sheet.dart';
 
@@ -90,6 +93,62 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(fakePlayer.properties['brightness'], '0');
+    });
+
+    testWidgets('DeepPageRenderer 点击从订阅链接导入展开 Form/Input 并触发提交', (tester) async {
+      final ruleFile = File(p.join('..', 'deepcloud-rules', 'rules', 'tool', 'toolkit-catvod-host', 'rule.json'));
+      final pkg = DeepAppPackage.fromJson(jsonDecode(ruleFile.readAsStringSync()) as Map<String, dynamic>);
+      final pageDef = pkg.mobilePages['home']!;
+
+      var hostState = Map<String, dynamic>.from(pageDef.state);
+      var hostForm = <String, dynamic>{};
+      List<Map<String, dynamic>>? submittedActs;
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: StatefulBuilder(
+            builder: (ctx, setHost) => Scaffold(
+              body: DeepPageRenderer(
+                pkg: pkg,
+                root: pageDef.root,
+                state: hostState,
+                form: hostForm,
+                onFormChanged: (f, v) => setHost(() => hostForm = {...hostForm, f: v}),
+                onTriggerActions: (acts, {item, index, event}) {
+                  setHost(() {
+                    for (final a in acts) {
+                      if (a['type'] == 'setState' && a['patch'] is Map) {
+                        hostState = {...hostState, ...Map<String, dynamic>.from(a['patch'] as Map)};
+                      } else if (a['type'] == 'submitForm') {
+                        submittedActs = acts;
+                      }
+                    }
+                  });
+                },
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('订阅导入成功'), findsNothing);
+      expect(find.text('下载并导入'), findsNothing);
+
+      await tester.tap(find.text('从订阅链接导入'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('猫源订阅链接'), findsOneWidget);
+      expect(find.text('下载并导入'), findsOneWidget);
+
+      await tester.enterText(find.byType(TextField).first, 'https://9280.kstore.vip/cat/index.js.md5');
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('下载并导入'));
+      await tester.pumpAndSettle();
+
+      expect(hostForm['url'], 'https://9280.kstore.vip/cat/index.js.md5');
+      expect(submittedActs, isNotNull);
+      expect(submittedActs!.first['pipeline'], 'importSubscription');
     });
   });
 }

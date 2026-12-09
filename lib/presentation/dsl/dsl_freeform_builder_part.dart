@@ -108,10 +108,32 @@ extension _DslFreeformBuilderPart on _DeepPageRendererState {
         final isSourceGrid = node.itemTemplate?.type == 'SourceCard';
         final aspect = isSourceGrid ? (cols == 1 ? 2.6 : 1.72) : 0.64;
         if (recs.isEmpty) {
-          return Container(
-            padding: const EdgeInsets.symmetric(vertical: 28),
+          final emptyText = '${props['emptyText'] ?? '暂无数据 · 可在右上角切换或添加数据源'}';
+          final accent = theme.colorScheme.primary;
+          return DslGlassSurface(
+            borderRadius: BorderRadius.circular(18),
+            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 34),
             alignment: Alignment.center,
-            child: Text('暂无数据 · 可在右上角切换或添加数据源', style: TextStyle(fontSize: 13, color: theme.hintColor)),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(
+                  width: 42,
+                  height: 42,
+                  decoration: BoxDecoration(
+                    color: accent.withOpacity(0.10),
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Icon(Icons.inbox_rounded, size: 21, color: accent),
+                ),
+                const SizedBox(height: 10),
+                Text(
+                  emptyText,
+                  textAlign: TextAlign.center,
+                  style: TextStyle(fontSize: 13, color: theme.hintColor),
+                ),
+              ],
+            ),
           );
         }
         if (node.variant == 'staggered') {
@@ -149,6 +171,26 @@ extension _DslFreeformBuilderPart on _DeepPageRendererState {
 
       case 'ListRow':
         return DslListRow(node: node, props: props, item: item, index: index, onTrigger: widget.onTriggerActions);
+
+      case 'Form':
+        return DslFormCard(
+          node: node,
+          props: props,
+          children: [for (final c in node.children) _buildBoxWidget(context, c, item: item, index: index)],
+          onTrigger: (acts) => widget.onTriggerActions(acts, item: item, index: index),
+        );
+
+      case 'Input':
+        final field = '${props['field'] ?? node.id}'.trim();
+        final currentVal = '${widget.form[field] ?? props['defaultValue'] ?? ''}';
+        return DslFormInput(
+          field: field,
+          label: '${props['label'] ?? ''}'.trim(),
+          placeholder: '${props['placeholder'] ?? ''}'.trim(),
+          initialValue: currentVal,
+          obscureText: props['obscureText'] == true || props['type'] == 'password',
+          onFormChanged: widget.onFormChanged,
+        );
 
       case 'SourceCard':
         return DslSourceCard(node: node, props: props, record: item ?? const <String, dynamic>{}, index: index ?? 0, onTrigger: widget.onTriggerActions);

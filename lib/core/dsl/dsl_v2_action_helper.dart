@@ -140,9 +140,13 @@ class DslV2ActionHelper {
     }
 
     try {
-      final pipeParams = act['params'] is Map
+      final explicitParams = act['params'] is Map
           ? Map<String, dynamic>.from(act['params'])
           : (pkg.isV2Contract ? const <String, dynamic>{} : route);
+      final formParams = (isSubmit && scope['form'] is Map)
+          ? Map<String, dynamic>.from(scope['form'] as Map)
+          : const <String, dynamic>{};
+      final pipeParams = {...formParams, ...explicitParams};
       final bypass = isSubmit || bypassNextFetchCache || act['bypassCache'] == true;
       var out = await pipelineExecutor.execute(
         pkg,

@@ -10,6 +10,7 @@ import 'dsl_atomic_and_cards.dart';
 import 'dsl_cinema_sidebar.dart';
 import 'dsl_controls_and_host.dart';
 import 'dsl_floating_toolbar.dart';
+import 'dsl_form_widgets.dart';
 import 'dsl_freeform_widgets.dart';
 import 'dsl_shell_widgets.dart';
 
