@@ -144,13 +144,12 @@ class _DslCapabilityProvidersPanelState extends State<DslCapabilityProvidersPane
 
     final appName = widget.hostPkg?.name ?? widget.appId;
     final title = '${widget.props['title'] ?? '$appName · 能力组件与插件'}'.trim();
-    final subtitle = '${widget.props['subtitle'] ?? ''}'.trim();
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       mainAxisSize: MainAxisSize.min,
       children: [
-        _buildHeader(theme, title, subtitle, snap, allowQuickInstall),
+        _buildTopBar(theme, title, allowQuickInstall),
         const SizedBox(height: 16),
         _sectionLabel(theme, '一、当前小程序对外提供的能力（${snap.exports.length}）'),
         const SizedBox(height: 8),
@@ -186,75 +185,52 @@ class _DslCapabilityProvidersPanelState extends State<DslCapabilityProvidersPane
     );
   }
 
-  Widget _buildHeader(
+  Widget _buildTopBar(
     ThemeData theme,
     String title,
-    String subtitle,
-    CapabilitySnapshot snap,
     bool allowQuickInstall,
   ) {
-    final summary = snap.dependencies.isNotEmpty
-        ? '对外导出 ${snap.exports.length} 项 · 依赖插件已就绪 ${snap.readyDependencyCount}/${snap.dependencies.length}'
-        : '对外导出 ${snap.exports.length} 项能力';
-    return DslGlassSurface(
-      borderRadius: BorderRadius.circular(18),
-      padding: const EdgeInsets.fromLTRB(18, 16, 18, 16),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+    final backLabel = widget.onBackToSettings != null ? '返回设置' : '返回';
+    void handleBack() {
+      if (widget.onBackToSettings != null) {
+        widget.onBackToSettings!();
+      } else {
+        Navigator.of(context).maybePop();
+      }
+    }
+
+    return Padding(
+      padding: const EdgeInsets.only(top: 4, bottom: 2),
+      child: Row(
         children: [
-          Row(
-            children: [
-              Container(
-                width: 38,
-                height: 38,
-                decoration: BoxDecoration(
-                  color: theme.colorScheme.primary.withOpacity(0.12),
-                  borderRadius: BorderRadius.circular(12),
-                ),
-                alignment: Alignment.center,
-                child: Icon(Icons.extension_rounded, size: 20, color: theme.colorScheme.primary),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(title, style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: theme.colorScheme.onSurface)),
-                    const SizedBox(height: 2),
-                    Text(summary, style: TextStyle(fontSize: 12, color: theme.hintColor)),
-                  ],
-                ),
-              ),
-            ],
+          CapabilityActionChip(
+            icon: Icons.arrow_back_ios_new_rounded,
+            label: backLabel,
+            onTap: handleBack,
           ),
-          if (subtitle.isNotEmpty) ...[
-            const SizedBox(height: 8),
-            Text(subtitle, style: TextStyle(fontSize: 12.5, color: theme.hintColor)),
-          ],
-          const SizedBox(height: 12),
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: [
-              if (widget.onBackToSettings != null)
-                CapabilityActionChip(
-                  icon: Icons.arrow_back_rounded,
-                  label: '返回设置',
-                  onTap: widget.onBackToSettings,
-                ),
-              if (allowQuickInstall)
-                CapabilityActionChip(
-                  icon: Icons.download_for_offline_rounded,
-                  label: '导入外部组件',
-                  primary: true,
-                  onTap: _handleQuickImport,
-                ),
-              CapabilityActionChip(
-                icon: Icons.refresh_rounded,
-                label: _busyKey == 'refresh' ? '同步中...' : '刷新状态',
-                onTap: _busyKey == 'refresh' ? null : _handleRefresh,
-              ),
-            ],
+          const SizedBox(width: 12),
+          Expanded(
+            child: Text(
+              title,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800, color: theme.colorScheme.onSurface),
+            ),
+          ),
+          if (allowQuickInstall)
+            IconButton(
+              tooltip: '导入外部组件',
+              onPressed: _handleQuickImport,
+              icon: Icon(Icons.add_circle_outline_rounded, size: 20, color: theme.colorScheme.onSurface),
+            ),
+          IconButton(
+            tooltip: '刷新状态',
+            onPressed: _busyKey == 'refresh' ? null : _handleRefresh,
+            icon: Icon(
+              _busyKey == 'refresh' ? Icons.hourglass_top_rounded : Icons.refresh_rounded,
+              size: 20,
+              color: theme.colorScheme.onSurface,
+            ),
           ),
         ],
       ),

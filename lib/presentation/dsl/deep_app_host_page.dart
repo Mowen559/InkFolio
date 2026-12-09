@@ -282,6 +282,8 @@ class _DeepAppHostPageState extends State<DeepAppHostPage> {
       return const Scaffold(body: Center(child: Text('当前应用无可用页面')));
     }
     final hasDetailHeader = pageDef.root.children.any((n) => n.type == 'DetailHeader');
+    final hasCustomTopBack = pageDef.root.children.any((n) => n.type == 'CapabilityProviders');
+    final isCapabilitiesTab = _state['activeView']?.toString() == 'capabilities';
     final activeReq = hasDetailHeader ? _inlinePlayback : null;
     final hasInlinePlayer = activeReq != null;
     final canAutoInfinite =
@@ -291,6 +293,10 @@ class _DeepAppHostPageState extends State<DeepAppHostPage> {
       if (hasInlinePlayer) {
         if (_inlineBridge.handleBack()) return;
         setState(() => _inlinePlayback = null);
+        return;
+      }
+      if (isCapabilitiesTab) {
+        setState(() => _state = {..._state, 'activeView': 'settings'});
         return;
       }
       Navigator.of(context).maybePop();
@@ -422,12 +428,12 @@ class _DeepAppHostPageState extends State<DeepAppHostPage> {
         const SingleActivator(LogicalKeyboardKey.goBack): handleBackNavigation,
       },
       child: PopScope(
-        canPop: !hasInlinePlayer,
+        canPop: !hasInlinePlayer && !isCapabilitiesTab,
         onPopInvokedWithResult: (didPop, _) {
-          if (!didPop && hasInlinePlayer) handleBackNavigation();
+          if (!didPop && (hasInlinePlayer || isCapabilitiesTab)) handleBackNavigation();
         },
         child: Scaffold(
-          appBar: hasDetailHeader
+          appBar: (hasDetailHeader || hasCustomTopBack)
               ? null
               : AppBar(
                   elevation: 0,

@@ -228,9 +228,8 @@ class CapabilityActionChip extends StatelessWidget {
         decoration: BoxDecoration(
           color: primary
               ? accent
-              : (focused
-                  ? theme.dividerColor.withOpacity(0.5)
-                  : theme.colorScheme.surfaceContainerHighest.withOpacity(0.45)),
+              : (focused ? theme.dividerColor.withOpacity(0.55) : theme.cardColor.withOpacity(0.85)),
+          border: primary ? null : Border.all(color: focused ? accent : theme.dividerColor.withOpacity(0.8), width: focused ? 1.2 : 0.8),
           borderRadius: BorderRadius.circular(999),
         ),
         child: Row(

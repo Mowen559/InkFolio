@@ -344,7 +344,7 @@ void main() {
       final capDisabled = await tester.runAsync(() => exec.execute(yingke, 'loadCapabilityStatus', const {}));
       expect(capDisabled?.data['hasNetdisk'], isFalse);
 
-      // 4) 独立 pages.capabilities 视图正常渲染双分区
+      // 4) 独立 pages.capabilities 视图正常渲染双分区且不展示大框副标题，支持点击返回
       final capPage = yingke.pages['capabilities']!;
       await tester.pumpWidget(
         MaterialApp(
@@ -362,8 +362,38 @@ void main() {
       );
       await tester.pump();
       expect(find.byType(DslCapabilityProvidersPanel), findsOneWidget);
+      expect(find.text('返回'), findsOneWidget);
+      expect(find.textContaining('上区展示当前小程序向外提供的能力'), findsNothing);
       expect(find.text('网盘服务与账号登录'), findsOneWidget);
       expect(find.text('剧集追更服务'), findsOneWidget);
+
+      // 5) 在 SidebarShell 内通过 backView: 'settings' 渲染时展示「返回设置」且点击可回调返回设置视图
+      final homeEvents = <String>[];
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: DeepPageRenderer(
+              pkg: yingke,
+              root: home.root,
+              state: {...home.state, 'activeView': 'capabilities'},
+              form: const {},
+              onFormChanged: (_, __) {},
+              onTriggerActions: (acts, {item, index, event}) {
+                for (final a in acts) {
+                  if (a['type'] == 'setState' && a['patch'] is Map) {
+                    homeEvents.add('${a['patch']['activeView'] ?? ''}');
+                  }
+                }
+              },
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      expect(find.text('返回设置'), findsOneWidget);
+      await tester.tap(find.text('返回设置'));
+      await tester.pump();
+      expect(homeEvents, contains('settings'));
     });
   });
 }
