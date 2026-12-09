@@ -81,6 +81,7 @@ exports.start = async function () {
           sites: [
             { key: 'nodejs_douban', name: '豆瓣|首页', api: '/spider/douban/3', enable: true },
             { key: 'nodejs_wogg', name: '玩偶|哥哥', api: '/spider/wogg/3', enable: true },
+            { key: 'nodejs_biliys', name: '哔哩|影视', api: '/spider/biliys/3', enable: true },
             { key: 'nodejs_baseset', name: '配置|中心', api: '/spider/baseset/3', enable: true },
           ],
         },
@@ -98,6 +99,19 @@ exports.start = async function () {
       res.end(JSON.stringify({
         class: [{ type_id: '4k', type_name: '4K专区' }],
         list: [{ vod_id: 'wg1', vod_name: '玩偶片单1', vod_pic: '', vod_remarks: '4K' }],
+      }));
+      return;
+    }
+    if (req.url === '/spider/biliys/3/home') {
+      res.end(JSON.stringify({
+        class: [{ type_id: '{"cate":"番剧","id":"1"}', type_name: '番剧' }],
+        list: [],
+      }));
+      return;
+    }
+    if (req.url === '/spider/biliys/3/category') {
+      res.end(JSON.stringify({
+        list: [{ vod_id: 'bl1', vod_name: '哔哩番剧1', vod_pic: '', vod_remarks: '12集' }],
       }));
       return;
     }
@@ -328,7 +342,7 @@ void main() {
         {'params': {'url': '$base/repoB/index.js.md5', 'customName': '聚合源B'}, 'state': const {}, 'route': const {}},
         bypassCache: true,
       )).data as Map;
-      expect(r2['imported'], 2);
+      expect(r2['imported'], 3);
 
       final all = await DslResourceSourceStore.loadAll(kindFilter: 'tvbox_cat');
       final single = all.firstWhere((e) => e.title == '源A');
@@ -336,6 +350,7 @@ void main() {
 
       final douban = all.firstWhere((e) => e.title == '聚合源B · 豆瓣|首页');
       final wogg = all.firstWhere((e) => e.title == '聚合源B · 玩偶|哥哥');
+      final biliys = all.firstWhere((e) => e.title == '聚合源B · 哔哩|影视');
       expect(douban.ext, '/spider/douban/3');
       expect(wogg.ext, '/spider/wogg/3');
       expect(all.any((e) => e.ext.contains('baseset')), isFalse);
@@ -355,6 +370,14 @@ void main() {
         dio: dio,
       ) as List;
       expect(woggHome.first['title'], '玩偶片单1');
+
+      final biliHome = await DslToolkitCatalogRouter.handleCatalogStage(
+        biliys,
+        stage: 'home',
+        step: const {},
+        dio: dio,
+      ) as List;
+      expect(biliHome.first['title'], '哔哩番剧1');
     });
   });
 }
