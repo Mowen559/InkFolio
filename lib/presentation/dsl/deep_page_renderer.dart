@@ -124,10 +124,11 @@ class _DeepPageRendererState extends State<DeepPageRenderer> {
   }
 
   Widget _constrainWidth(BuildContext context, Widget child, {double bottomGap = 14}) {
+    final hPad = MediaQuery.sizeOf(context).width >= 760 ? 28.0 : 16.0;
     return Center(
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 1520),
-        child: Padding(padding: EdgeInsets.fromLTRB(26, 0, 26, bottomGap), child: child),
+        child: Padding(padding: EdgeInsets.fromLTRB(hPad, 0, hPad, bottomGap), child: child),
       ),
     );
   }

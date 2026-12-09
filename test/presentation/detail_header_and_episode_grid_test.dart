@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:deepcloud_mobile/core/toolkits/dsl_detail_enrichment_service.dart';
 import 'package:deepcloud_mobile/domain/dsl/deep_page_models.dart';
 import 'package:deepcloud_mobile/presentation/dsl/dsl_detail_and_episodes.dart';
+import 'package:deepcloud_mobile/presentation/dsl/dsl_editorial_theme_scope.dart';
 import 'package:deepcloud_mobile/presentation/dsl/dsl_episode_tile.dart';
 import 'package:deepcloud_mobile/presentation/dsl/dsl_floating_toolbar.dart';
 
@@ -170,6 +172,89 @@ void main() {
       expect(dlCenterY, closeTo(playCenterY, 2.0));
       expect(favCenterY, closeTo(playCenterY, 2.0));
       expect(calCenterY, closeTo(playCenterY, 2.0));
+    });
+
+    test('stripSharedEpisodePrefix cleans netdisk extensions and repeated series prefix while keeping size tags', () {
+      expect(
+        DslEpisodeMatrixCard.stripSharedEpisodePrefix([
+          '云初令 S01E01 [1.9GB].mp4',
+          '云初令 S01E02 [1.8GB].mkv',
+          '云初令 S01E01 [675.2MB].mp4',
+          '终极预告一朝梦醒.mp4',
+        ]),
+        [
+          'S01E01 [1.9GB]',
+          'S01E02 [1.8GB]',
+          'S01E01 [675.2MB]',
+          '终极预告一朝梦醒',
+        ],
+      );
+    });
+
+    test('mergeTmdbIntoDetail enriches matching episodes with TMDB stills and skips trailers', () {
+      final merged = DslDetailEnrichmentService.mergeTmdbIntoDetail(
+        {
+          'title': '鬼灭之刃 游郭篇',
+          'playlists': [
+            {
+              'name': '默认线路',
+              'episodes': [
+                {'name': '1上 音柱 宇髄天元 (上)', 'url': 'u1'},
+                {'name': '第2话 潜入游郭', 'url': 'u2'},
+                {'name': '终极预告 [14MB]', 'url': 'u3'},
+              ],
+            },
+          ],
+        },
+        {
+          'tmdbId': 85937,
+          'mediaType': 'tv',
+          'title': '鬼灭之刃',
+          'episodes': [
+            {'episodeNumber': 1, 'name': '音柱・宇髄天元', 'overview': '前往花街潜入调查', 'runtime': 46, 'still': 'https://image.tmdb.org/t/p/w300/ep1.jpg'},
+            {'episodeNumber': 2, 'name': '潜入游郭', 'overview': '炭治郎乔装进入', 'runtime': 24, 'still': 'https://image.tmdb.org/t/p/w300/ep2.jpg'},
+            {'episodeNumber': 3, 'name': '什么人', 'overview': '堕姬现身', 'runtime': 24, 'still': 'https://image.tmdb.org/t/p/w300/ep3.jpg'},
+          ],
+        },
+      );
+      final eps = ((merged['playlists'] as List).first as Map)['episodes'] as List;
+      expect((eps[0] as Map)['still'], 'https://image.tmdb.org/t/p/w300/ep1.jpg');
+      expect((eps[0] as Map)['stillFromTmdb'], isTrue);
+      expect((eps[1] as Map)['still'], 'https://image.tmdb.org/t/p/w300/ep2.jpg');
+      expect((eps[2] as Map)['still'], isNull);
+    });
+
+    testWidgets('DslEpisodeMatrixCard renders borderless without outer DslGlassSurface and toggles TMDB still cards', (tester) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: SingleChildScrollView(
+              child: DslEpisodeMatrixCard(
+                node: const DeepNodeDefinition(id: 'detail_episodes', type: 'EpisodeMatrix'),
+                playlists: const [
+                  {
+                    'name': '默认线路',
+                    'episodes': [
+                      {'name': '第1话', 'still': 'https://image.tmdb.org/t/p/w300/s1.jpg', 'stillFromTmdb': true, 'subtitle': '第一话简介', 'url': 'u1'},
+                      {'name': '第2话', 'still': 'https://image.tmdb.org/t/p/w300/s2.jpg', 'stillFromTmdb': true, 'subtitle': '第二话简介', 'url': 'u2'},
+                    ],
+                  },
+                ],
+                onTrigger: (_, {item, index, event}) {},
+              ),
+            ),
+          ),
+        ),
+      );
+
+      expect(find.byType(DslGlassSurface), findsNothing);
+      expect(find.byType(DslEpisodeTile), findsNWidgets(2));
+      expect(find.text('剧照'), findsOneWidget);
+
+      await tester.tap(find.text('剧照'));
+      await tester.pump();
+      expect(find.byType(DslEpisodeStillCard), findsNWidgets(2));
+      expect(find.text('第一话简介'), findsOneWidget);
     });
   });
 }

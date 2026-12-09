@@ -25,14 +25,22 @@ class DslEpisodeMatrixCard extends StatefulWidget {
     required this.onTrigger,
   });
 
-  /// 剥离剧集标题中批量重复的片名/《书名号》前缀，保留真实集数与副标题
+  /// 清洗单集名称（去文件扩展名与网盘分享冗余前缀）并剥离多集重复片名前缀
   static List<String> stripSharedEpisodePrefix(List<String> names) {
-    if (names.length < 2) return names;
-    final minMatches = (names.length * 0.6).ceil().clamp(2, names.length);
+    final normalized = [
+      for (final raw in names)
+        raw
+            .trim()
+            .replaceFirst(RegExp(r'^F\^'), '')
+            .replaceFirst(RegExp(r'\.(?:mp4|mkv|avi|ts|flv|mov|wmv|rmvb|webm)$', caseSensitive: false), '')
+            .trim(),
+    ];
+    if (normalized.length < 2) return normalized;
+    final minMatches = (normalized.length * 0.6).ceil().clamp(2, normalized.length);
     String? sharedPrefix;
     final bracketRe = RegExp(r'^([《【\[（(][^》】\]）)]+[》】\]）)]\s*[-:|：_—·]*\s*)');
     final bracketCounts = <String, int>{};
-    for (final name in names) {
+    for (final name in normalized) {
       final match = bracketRe.firstMatch(name);
       if (match != null) {
         final candidate = match.group(1)!;
@@ -48,9 +56,9 @@ class DslEpisodeMatrixCard extends StatefulWidget {
       }
     }
     if (sharedPrefix == null) {
-      final sepRe = RegExp(r'^(.{3,}?(?:\s+|[-:|：_—·]\s*))');
+      final sepRe = RegExp(r'^(.{2,}?(?:\s+|[-:|：_—·]\s*))');
       final sepCounts = <String, int>{};
-      for (final name in names) {
+      for (final name in normalized) {
         final match = sepRe.firstMatch(name);
         if (match != null) {
           final candidate = match.group(1)!;
@@ -65,10 +73,10 @@ class DslEpisodeMatrixCard extends StatefulWidget {
         }
       }
     }
-    if (sharedPrefix == null) return names;
+    if (sharedPrefix == null) return normalized;
     final digitsOnly = RegExp(r'^\d{1,4}$');
     return [
-      for (final name in names)
+      for (final name in normalized)
         () {
           if (!name.startsWith(sharedPrefix!)) return name;
           final stripped = name.substring(sharedPrefix.length).trim();
@@ -169,12 +177,18 @@ class _DslEpisodeMatrixCardState extends State<DslEpisodeMatrixCard> {
     final isCompactPhone = width < 480;
     final crossCount = width >= 1100 ? 6 : (width >= 760 ? 4 : 3);
     final showLineTabs = activePlaylists.length > 1 && !widget.hideSourceTabs && activeLine['unified'] != true;
-    final hasAnyStill = rawEps.any((e) => '${e['still'] ?? e['thumb'] ?? e['pic'] ?? e['cover'] ?? ''}'.trim().isNotEmpty);
-    final useStillCards = _stillCardMode ?? hasAnyStill;
+    final hasNativeStill = rawEps.any(
+      (e) => e['stillFromTmdb'] != true && '${e['still'] ?? e['thumb'] ?? e['pic'] ?? e['cover'] ?? ''}'.trim().isNotEmpty,
+    );
+    final useStillCards = _stillCardMode ?? hasNativeStill;
+    final rawEpNames = [
+      for (var idx = 0; idx < episodes.length; idx++)
+        (episodes[idx]['name'] ?? '第 ${safeChunk * _pageSize + idx + 1} 集').toString().trim(),
+    ];
+    final cleanedEpNames = DslEpisodeMatrixCard.stripSharedEpisodePrefix(rawEpNames);
 
-    return DslGlassSurface(
-      borderRadius: BorderRadius.circular(20),
-      padding: EdgeInsets.all(width >= 760 ? 22 : (isCompactPhone ? 12 : 16)),
+    return Padding(
+      padding: EdgeInsets.only(top: isCompactPhone ? 2 : 6, bottom: 8),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -369,9 +383,9 @@ class _DslEpisodeMatrixCardState extends State<DslEpisodeMatrixCard> {
                   final ep = episodes[idx];
                   final globalIdx = safeChunk * _pageSize + idx;
                   final img = '${ep['still'] ?? ep['thumb'] ?? ep['pic'] ?? ep['cover'] ?? ''}'.trim();
-                  final sub = '${ep['subtitle'] ?? ep['overview'] ?? ep['runtime'] ?? ''}'.trim();
+                  final sub = '${ep['subtitle'] ?? ep['overview'] ?? ep['runtime'] ?? ep['tmdbName'] ?? ''}'.trim();
                   return DslEpisodeStillCard(
-                    title: (ep['name'] ?? '第 ${globalIdx + 1} 集').toString(),
+                    title: cleanedEpNames[idx],
                     subtitle: sub,
                     imageUrl: img,
                     selected: idx == 0,
@@ -381,38 +395,28 @@ class _DslEpisodeMatrixCardState extends State<DslEpisodeMatrixCard> {
                 },
               ),
             )
-          else ...[
-            Builder(
-              builder: (_) {
-                final rawNames = [
-                  for (var idx = 0; idx < episodes.length; idx++)
-                    (episodes[idx]['name'] ?? '第 ${safeChunk * _pageSize + idx + 1} 集').toString().trim(),
-                ];
-                final displayNames = DslEpisodeMatrixCard.stripSharedEpisodePrefix(rawNames);
-                return GridView.builder(
-                  shrinkWrap: true,
-                  physics: const NeverScrollableScrollPhysics(),
-                  itemCount: episodes.length,
-                  gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                    crossAxisCount: crossCount,
-                    mainAxisSpacing: isCompactPhone ? 8 : 10,
-                    crossAxisSpacing: isCompactPhone ? 8 : 10,
-                    mainAxisExtent: 52,
-                  ),
-                  itemBuilder: (_, idx) {
-                    final ep = episodes[idx];
-                    final globalIdx = safeChunk * _pageSize + idx;
-                    return DslEpisodeTile(
-                      label: displayNames[idx],
-                      tooltip: rawNames[idx],
-                      autoFocus: isTv && idx == 0,
-                      onTap: () => widget.onTrigger(widget.node.onClick, item: ep, index: globalIdx),
-                    );
-                  },
+          else
+            GridView.builder(
+              shrinkWrap: true,
+              physics: const NeverScrollableScrollPhysics(),
+              itemCount: episodes.length,
+              gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                crossAxisCount: crossCount,
+                mainAxisSpacing: isCompactPhone ? 8 : 10,
+                crossAxisSpacing: isCompactPhone ? 8 : 10,
+                mainAxisExtent: 52,
+              ),
+              itemBuilder: (_, idx) {
+                final ep = episodes[idx];
+                final globalIdx = safeChunk * _pageSize + idx;
+                return DslEpisodeTile(
+                  label: cleanedEpNames[idx],
+                  tooltip: rawEpNames[idx],
+                  autoFocus: isTv && idx == 0,
+                  onTap: () => widget.onTrigger(widget.node.onClick, item: ep, index: globalIdx),
                 );
               },
             ),
-          ],
         ],
       ),
     );

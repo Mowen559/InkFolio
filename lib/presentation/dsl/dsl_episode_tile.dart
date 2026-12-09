@@ -61,14 +61,14 @@ class _DslEpisodeTileState extends State<DslEpisodeTile> {
                           ],
                         )
                       : null),
-              color: active ? null : (isDark ? Colors.white.withOpacity(0.05) : Colors.black.withOpacity(0.03)),
+              color: active ? null : (isDark ? Colors.white.withOpacity(0.08) : Colors.white.withOpacity(0.68)),
               borderRadius: BorderRadius.circular(12),
               border: Border.all(
                 color: isFocused
                     ? accent
                     : (_hovered
                         ? accent.withOpacity(0.55)
-                        : (isDark ? Colors.white.withOpacity(0.10) : Colors.black.withOpacity(0.07))),
+                        : (isDark ? Colors.white.withOpacity(0.12) : Colors.black.withOpacity(0.06))),
                 width: active ? 1.1 : 0.8,
               ),
               boxShadow: isFocused

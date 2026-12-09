@@ -133,12 +133,88 @@ class DslDetailEnrichmentService {
         dio,
         tmdbId: tmdbId,
         mediaType: mediaType == 'tv' ? 'tv' : 'movie',
+        contextTitle: '${detail['title'] ?? ''}',
+        expectedEpisodeCount: _firstPlaylistEpisodeCount(detail),
         cancelToken: cancelToken,
       );
       return mergeTmdbIntoDetail(detail, tmdb, preferTmdbCover: manual != null);
     } catch (_) {
       return manual != null ? mergeTmdbIntoDetail(detail, manual, preferTmdbCover: true) : detail;
     }
+  }
+
+  static int? _firstPlaylistEpisodeCount(Map<String, dynamic> detail) {
+    final pls = detail['playlists'];
+    if (pls is! List || pls.isEmpty || pls.first is! Map) return null;
+    final eps = (pls.first as Map)['episodes'];
+    return eps is List ? eps.length : null;
+  }
+
+  static bool _isExtraOrTrailer(String rawName) =>
+      RegExp(r'预告|花絮|彩蛋|特辑|\bPV\b|\bSP\b', caseSensitive: true).hasMatch(rawName);
+
+  /// 从剧集标题提取集数序号（预告/花絮/PV 返回 null，避免错配正片剧照）
+  static int? extractEpisodeNumber(String rawName) {
+    final clean = rawName.trim();
+    if (clean.isEmpty || _isExtraOrTrailer(clean)) return null;
+    final se = RegExp(r'S\d{1,2}E(\d{1,4})', caseSensitive: false).firstMatch(clean);
+    if (se != null) return int.tryParse(se.group(1) ?? '');
+    final cn = RegExp(r'第\s*0*(\d{1,4})\s*[话集期回]').firstMatch(clean);
+    if (cn != null) return int.tryParse(cn.group(1) ?? '');
+    final epPrefix = RegExp(r'(?:^|\s)E[Pp]?0*(\d{1,4})(?:\b|[^\d])').firstMatch(clean);
+    if (epPrefix != null) return int.tryParse(epPrefix.group(1) ?? '');
+    final leadNum = RegExp(r'^0*(\d{1,4})(?:[上中下]|\s|\(|（|\[|[-._]|$)').firstMatch(clean);
+    if (leadNum != null) return int.tryParse(leadNum.group(1) ?? '');
+    return null;
+  }
+
+  static List<Map<String, dynamic>> _mergeTmdbEpisodeStills(
+    dynamic rawPlaylists,
+    Map<int, Map<String, dynamic>> tmdbEpMap,
+  ) {
+    if (rawPlaylists is! List || tmdbEpMap.isEmpty) return const [];
+    return [
+      for (final pl in rawPlaylists.whereType<Map>())
+        () {
+          final map = Map<String, dynamic>.from(pl);
+          final eps = map['episodes'];
+          if (eps is List) {
+            final epList = eps.whereType<Map>().toList();
+            map['episodes'] = [
+              for (var idx = 0; idx < epList.length; idx++)
+                () {
+                  final ep = Map<String, dynamic>.from(epList[idx]);
+                  final epName = '${ep['name'] ?? ''}'.trim();
+                  final epNum = _isExtraOrTrailer(epName) ? null : (extractEpisodeNumber(epName) ?? (idx + 1));
+                  final tEp = epNum != null ? tmdbEpMap[epNum] : null;
+                  if (tEp != null) {
+                    final existingImg = '${ep['still'] ?? ep['thumb'] ?? ep['pic'] ?? ep['cover'] ?? ''}'.trim();
+                    final tStill = '${tEp['still'] ?? ''}'.trim();
+                    if (existingImg.isEmpty && tStill.isNotEmpty) {
+                      ep['still'] = tStill;
+                      ep['stillFromTmdb'] = true;
+                    }
+                    final tName = '${tEp['name'] ?? ''}'.trim();
+                    if (tName.isNotEmpty && '${ep['tmdbName'] ?? ''}'.isEmpty) ep['tmdbName'] = tName;
+                    final tOverview = '${tEp['overview'] ?? ''}'.trim();
+                    if (tOverview.isNotEmpty && '${ep['subtitle'] ?? ep['overview'] ?? ''}'.trim().isEmpty) {
+                      ep['overview'] = tOverview;
+                      ep['subtitle'] = tOverview;
+                    } else if (tName.isNotEmpty && '${ep['subtitle'] ?? ''}'.trim().isEmpty) {
+                      ep['subtitle'] = tName;
+                    }
+                    final rt = tEp['runtime'];
+                    if (rt is int && rt > 0 && '${ep['runtime'] ?? ''}'.trim().isEmpty) {
+                      ep['runtime'] = '$rt 分钟';
+                    }
+                  }
+                  return ep;
+                }(),
+            ];
+          }
+          return map;
+        }(),
+    ];
   }
 
   static Map<String, dynamic> mergeTmdbIntoDetail(
@@ -156,6 +232,16 @@ class DslDetailEnrichmentService {
     final tmdbGenres = '${tmdb['genres'] ?? ''}'.trim();
     final tmdbCast = '${tmdb['cast'] ?? ''}'.trim();
 
+    final tmdbEpMap = <int, Map<String, dynamic>>{};
+    if (tmdb['episodes'] is List) {
+      for (final e in (tmdb['episodes'] as List).whereType<Map>()) {
+        final numVal = e['episodeNumber'];
+        if (numVal is int) tmdbEpMap[numVal] = Map<String, dynamic>.from(e);
+      }
+    }
+    final enrichedPls = _mergeTmdbEpisodeStills(base['playlists'], tmdbEpMap);
+    final enrichedRawPls = _mergeTmdbEpisodeStills(base['rawPlaylists'], tmdbEpMap);
+
     return {
       ...base,
       'tmdbMatched': true,
@@ -170,6 +256,8 @@ class DslDetailEnrichmentService {
       if (tmdbGenres.isNotEmpty) 'genres': tmdbGenres,
       if (tmdbCast.isNotEmpty) 'cast': tmdbCast,
       if (tmdbDesc.isNotEmpty && (preferTmdbCover || existingDesc.length < 24)) 'description': tmdbDesc,
+      if (enrichedPls.isNotEmpty) 'playlists': enrichedPls,
+      if (enrichedRawPls.isNotEmpty) 'rawPlaylists': enrichedRawPls,
     };
   }
 

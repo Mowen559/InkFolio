@@ -344,10 +344,42 @@ class TmdbToolkitService {
     return normalizeResultList(data, cfg, fallbackMediaType: mediaType == 'multi' ? null : mediaType);
   }
 
+  static int? _pickTargetSeasonNumber(
+    List seasons, {
+    String? contextTitle,
+    int? expectedEpisodeCount,
+  }) {
+    final valid = seasons.whereType<Map>().where((s) => (s['season_number'] is int) && (s['season_number'] as int) > 0).toList();
+    if (valid.isEmpty) return null;
+    final cleanTitle = (contextTitle ?? '').trim();
+    final seasonNumMatch = RegExp(r'(?:S0?(\d{1,2})|第\s*(\d{1,2})\s*季)', caseSensitive: false).firstMatch(cleanTitle);
+    if (seasonNumMatch != null) {
+      final wanted = int.tryParse(seasonNumMatch.group(1) ?? seasonNumMatch.group(2) ?? '');
+      if (wanted != null && valid.any((s) => s['season_number'] == wanted)) return wanted;
+    }
+    if (cleanTitle.isNotEmpty) {
+      for (final s in valid) {
+        final sName = '${s['name'] ?? ''}'.trim();
+        if (sName.length >= 2 && !RegExp(r'^(?:第\s*\d+\s*季|Season\s*\d+)$', caseSensitive: false).hasMatch(sName) && cleanTitle.contains(sName)) {
+          return s['season_number'] as int;
+        }
+      }
+    }
+    if (expectedEpisodeCount != null && expectedEpisodeCount > 0) {
+      for (final s in valid) {
+        if (s['episode_count'] == expectedEpisodeCount) return s['season_number'] as int;
+      }
+    }
+    final s1 = valid.where((s) => s['season_number'] == 1).toList();
+    return (s1.isNotEmpty ? s1.first['season_number'] : valid.first['season_number']) as int?;
+  }
+
   static Future<Map<String, dynamic>> fetchDetail(
     Dio dio, {
     required String tmdbId,
     String mediaType = 'movie',
+    String? contextTitle,
+    int? expectedEpisodeCount,
     CancelToken? cancelToken,
   }) async {
     final cfg = await loadConfig();
@@ -370,6 +402,33 @@ class TmdbToolkitService {
     final dateStr = '${data['release_date'] ?? data['first_air_date'] ?? ''}';
     final year = dateStr.length >= 4 ? dateStr.substring(0, 4) : '';
     final vote = data['vote_average'] is num ? (data['vote_average'] as num).toStringAsFixed(1) : '';
+    var tmdbEpisodes = const <Map<String, dynamic>>[];
+    int? seasonNum;
+    if (mediaType == 'tv' && data['seasons'] is List) {
+      seasonNum = _pickTargetSeasonNumber(
+        data['seasons'] as List,
+        contextTitle: contextTitle,
+        expectedEpisodeCount: expectedEpisodeCount,
+      );
+      if (seasonNum != null) {
+        try {
+          final sData = await requestEndpoint(dio, '/tv/$cleanId/season/$seasonNum', cancelToken: cancelToken, overrideConfig: cfg);
+          if (sData is Map && sData['episodes'] is List) {
+            tmdbEpisodes = [
+              for (final ep in (sData['episodes'] as List).whereType<Map>())
+                if (ep['episode_number'] is int)
+                  {
+                    'episodeNumber': ep['episode_number'],
+                    'name': '${ep['name'] ?? ''}'.trim(),
+                    'overview': '${ep['overview'] ?? ''}'.trim(),
+                    'runtime': ep['runtime'],
+                    'still': resolveImageUrl(ep['still_path']?.toString(), size: 'w300', config: cfg),
+                  },
+            ];
+          }
+        } catch (_) {}
+      }
+    }
     return {
       'id': cleanId,
       'tmdbId': data['id'],
@@ -386,6 +445,8 @@ class TmdbToolkitService {
       ].join('\n'),
       'genres': genres,
       'cast': cast,
+      if (seasonNum != null) 'seasonNumber': seasonNum,
+      if (tmdbEpisodes.isNotEmpty) 'episodes': tmdbEpisodes,
       'similar': normalizeResultList(data['similar'], cfg, fallbackMediaType: mediaType),
       'playlists': const [],
     };
