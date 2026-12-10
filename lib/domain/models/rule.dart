@@ -14,6 +14,7 @@ class HikerRule {
     }
     return 'rule_${DateTime.now().microsecondsSinceEpoch}_${_fallbackIdSeq++}';
   }
+  bool? nativeJavaCompatibility; // Transient page policy; never serialized.
   final String id;
   final String title;
   final String author;
@@ -37,6 +38,7 @@ class HikerRule {
 
   HikerRule({
     required this.id,
+    this.nativeJavaCompatibility,
     required this.title,
     this.author = '',
     this.version = '1.0.0',
@@ -249,6 +251,7 @@ class HikerRule {
       group: group ?? this.group,
       ua: ua ?? this.ua,
       sourceJson: sourceJson ?? this.sourceJson,
+      nativeJavaCompatibility: nativeJavaCompatibility,
     );
   }
 

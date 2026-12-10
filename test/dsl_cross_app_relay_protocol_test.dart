@@ -1,4 +1,5 @@
 import 'package:deepcloud_mobile/core/dsl/dsl_action_executor.dart';
+import 'package:deepcloud_mobile/core/dsl/dsl_capability_policy.dart';
 import 'package:deepcloud_mobile/core/dsl/dsl_function_runner.dart';
 import 'package:deepcloud_mobile/core/dsl/dsl_hiker_interop_helper.dart';
 import 'package:deepcloud_mobile/core/dsl/dsl_isolate_executor.dart';
@@ -69,6 +70,7 @@ void main() {
     });
 
     final executor = DslIsolateExecutor(
+      capabilityPolicy: DslCapabilityPolicy(prompt: (_, __, ___) async => true),
       appResolver: (id) async => {'pan-source-wogg': woggPkg, 'quark-admin': quarkPkg, 'ali-admin': aliPkg}[id],
       roleResolver: (role, mode) async {
         if (role == 'pan-search-source') return [woggPkg];
@@ -153,13 +155,16 @@ void main() {
     });
 
     final withBridge = DslIsolateExecutor(
+      capabilityPolicy: DslCapabilityPolicy(prompt: (_, __, ___) async => true),
       legacyHikerBridge: (req) async => ['hit:${req['rule']}:${req['keyword']}'],
       customFunctionRunner: (fn, code, params, input) => const [],
     );
     final bridged = await withBridge.execute(pkg, 'hikerPipe', {'state': const {}, 'route': const {}, 'form': const {}});
     expect(bridged.data, ['hit:__nonexistent_hiker_rule__:测试']);
 
-    final noBridge = DslIsolateExecutor();
+    final noBridge = DslIsolateExecutor(
+      capabilityPolicy: DslCapabilityPolicy(prompt: (_, __, ___) async => true),
+    );
     final fallbackRes = await noBridge.execute(
       pkg,
       'hikerPipe',

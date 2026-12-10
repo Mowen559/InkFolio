@@ -134,7 +134,74 @@ extension _PlayerTvOverlayPart on _PlayerPageState {
           },
           player: _player,
           onSyncHint: (msg) => _showOsd(text: msg, icon: Icons.surround_sound_rounded),
+          onHwdecChanged: _reloadForDecodeModeSwitch,
         )));
+  }
+
+  bool _maybeRecoverAudioWithoutVideo(Completer<void> req) {
+    final isDesktop = !kIsWeb && (Platform.isWindows || Platform.isLinux || Platform.isMacOS);
+    if (!PlayerVideoHealthHelper.shouldTriggerAudioOnlyVideoRecovery(
+      isResolving: _resolvingSource,
+      isRecovering: _recoveringPlayback,
+      hasPlaybackError: _playbackError != null,
+      hasTriedSwDecode: _recoveryTracker.hasTriedSwDecode,
+      isPlaying: _isPlaying,
+      isBuffering: _isBuffering,
+      duration: _duration,
+      position: _position,
+      width: _player.state.width,
+      height: _player.state.height,
+      isDesktopNativeTexture: isDesktop,
+      controllerRect: _controller.rect.value,
+    )) {
+      return false;
+    }
+    _recoveringPlayback = true;
+    final resumePos = _progressGuard.effectiveResumePosition(
+      currentPosition: _position,
+      pendingResumePosition: _pendingResumePosition,
+    ) ?? _position;
+    final activeUrl = _currentTrack?.url ?? _resolvedPlayUrl ?? _effectiveVideoUrl;
+    unawaited(PlayerVideoHealthHelper.tryRecoverSilentAudioOnlyVideo(
+      player: _player,
+      markSwAttempted: () {
+        if (_recoveryTracker.hasTriedSwDecode) return false;
+        _recoveryTracker.hasTriedSwDecode = true;
+        return true;
+      },
+      triedTrackIds: _triedVideoTrackIds,
+      reopenMedia: () => _configureAndOpenMedia(
+        activeUrl,
+        _currentHeaders,
+        resumePos > Duration.zero ? resumePos : null,
+        req,
+        audioUrl: _currentTrack?.audioUrl,
+      ),
+      showOsd: (msg) => _showOsd(text: msg, icon: Icons.video_settings_rounded),
+    ).catchError((_) => false).whenComplete(() {
+      if (_isCurrentEpisode(req)) _recoveringPlayback = false;
+    }));
+    return true;
+  }
+
+  Future<void> _reloadForDecodeModeSwitch(String mode) async {
+    final req = _episodeRequest;
+    final activeUrl = _currentTrack?.url ?? _resolvedPlayUrl;
+    if (!mounted || req == null || req.isCompleted || activeUrl == null || activeUrl.isEmpty || _resolvingSource) {
+      return;
+    }
+    if (mode == 'no') {
+      _recoveryTracker.hasTriedSwDecode = true;
+      await PlayerVideoHealthHelper.applyHighCompatSoftwareDecode(_player);
+    }
+    final resumePos = _position > Duration.zero ? _position : _pendingResumePosition;
+    await _configureAndOpenMedia(
+      activeUrl,
+      _currentHeaders,
+      resumePos,
+      req,
+      audioUrl: _currentTrack?.audioUrl,
+    );
   }
 
   Future<void> _withPlayerOverlay(Future<void> Function() open) async {

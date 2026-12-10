@@ -125,7 +125,7 @@ class AudioService extends ChangeNotifier {
       sleep.removeListener(_sleepSyncListener!);
       sleep.addListener(_sleepSyncListener!);
 
-      _isInitialized = true; AudioSoundEffectService.instance.bindPlayer(_player);
+      _isInitialized = true; AudioSoundEffectService.instance.bindPlayer(_player, basePlaybackRate: _playbackRate);
     } catch (e) {
       debugPrint('[AudioService] 初始化底层播放引擎异常: $e');
     }
@@ -189,7 +189,7 @@ class AudioService extends ChangeNotifier {
       notifyListeners();
       await _player!.open(Media(resolved.url, httpHeaders: resolved.headers.isNotEmpty ? resolved.headers : null)).timeout(const Duration(seconds: 12));
       if (request != _playRequest) return;
-      _openedRequest = request; if (AudioSoundEffectService.instance.config.hasAnyActive) unawaited(AudioSoundEffectService.instance.applyToPlayer(_player, force: true));
+      _openedRequest = request; if ((_playbackRate - 1.0).abs() >= 0.005 || AudioSoundEffectService.instance.config.hasAnyActive) unawaited(AudioSoundEffectService.instance.applyToPlayer(_player, force: true, basePlaybackRate: _playbackRate));
 
       if (resolved.lyric != null && resolved.lyric!.trim().isNotEmpty) {
         unawaited(_loadLyricSource(resolved.lyric!, resolved.headers, request: request, trackId: cleanTrack.id));
@@ -423,7 +423,7 @@ class AudioService extends ChangeNotifier {
 
   Future<void> setPlaybackRate(double rate) async {
     _playbackRate = (rate.clamp(0.25, 3.0) * 100).round() / 100;
-    await _player?.setRate(_playbackRate);
+    await AudioSoundEffectService.instance.setBasePlaybackRate(_playbackRate);
     notifyListeners();
   }
 

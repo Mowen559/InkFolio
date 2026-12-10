@@ -21,16 +21,13 @@ import '../hiker_http_executor.dart';
 import '../python/hiker_python_runner.dart';
 import 'isolate_assets_and_storage.dart';
 import 'isolate_sync_rpc_bridge.dart';
-
 typedef IsolateWebViewFetcher = Future<String> Function(
   String url,
   Map<String, dynamic> options,
 );
-
 /// 宿主 Isolate RPC 请求处理器（处理 WebView 抓取、HTTP、Cookie、Proxy 等宿主能力）
 class IsolateHostRpcHandler {
   IsolateHostRpcHandler._();
-
   static const MethodChannel _mediaStoreChannel =
       MethodChannel('deepcloud/media_store');
   static const int _missingRuleCacheTtlMs = 5000;
@@ -88,7 +85,7 @@ class IsolateHostRpcHandler {
     required void Function() onWebViewFailure,
     required void Function(Future<void> write) trackWrite,
     String? filesDirectory,
-    bool ephemeralStorage = false,
+    bool ephemeralStorage = false, bool javaEnhanced = false,
   }) =>
       IsolateSyncRpcBridge.registerSession(token, (op, payload) async {
         try {
@@ -103,7 +100,7 @@ class IsolateHostRpcHandler {
             trackWrite: trackWrite,
             filesDirectory: filesDirectory,
             javaSession: token,
-            ephemeralStorage: ephemeralStorage,
+            ephemeralStorage: ephemeralStorage, javaEnhanced: javaEnhanced,
           );
         } catch (error) {
           if (op == 'webview') onWebViewFailure();
@@ -128,7 +125,7 @@ class IsolateHostRpcHandler {
     required void Function() onWebViewFailure,
     required void Function(Future<void> write) trackWrite,
     String? filesDirectory,
-    bool ephemeralStorage = false,
+    bool ephemeralStorage = false, bool javaEnhanced = false,
   }) async {
     final (id, kind, payload) = request;
     Object? response;
@@ -144,7 +141,7 @@ class IsolateHostRpcHandler {
         trackWrite: trackWrite,
         filesDirectory: filesDirectory,
         javaSession: getRepliesDir()?.path,
-        ephemeralStorage: ephemeralStorage,
+        ephemeralStorage: ephemeralStorage, javaEnhanced: javaEnhanced,
       );
     } catch (error) {
       if (kind == 'webview') onWebViewFailure();
@@ -167,12 +164,12 @@ class IsolateHostRpcHandler {
     required void Function() onWebViewFailure,
     required void Function(Future<void> write) trackWrite,
     String? filesDirectory,
-    bool ephemeralStorage = false,
+    bool ephemeralStorage = false, bool javaEnhanced = false,
   }) async {
     switch (kind) {
       case 'native_java':
         return NativeJavaHost.invoke(Map<String, dynamic>.from(payload as Map),
-            session: javaSession ?? '', filesDirectory: filesDirectory);
+            session: javaSession ?? '', filesDirectory: filesDirectory, enhanced: javaEnhanced);
       case 'rule':
         return _lookupRuleMap(payload as String);
 

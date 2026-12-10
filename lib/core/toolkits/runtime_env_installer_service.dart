@@ -1,0 +1,415 @@
+import 'dart:io';
+import 'package:archive/archive.dart';
+import 'package:dio/dio.dart';
+import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
+import 'package:path/path.dart' as p;
+import '../engine/bridge/engine_filesystem_bridge.dart';
+import '../engine/python/python_executable_resolver.dart';
+import '../player/magnet/magnet_manager.dart';
+import '../player/magnet/magnet_local_daemon_launcher.dart';
+import '../player/magnet/drivers/http_daemon_driver.dart';
+import '../workbench/code_environment_config.dart';
+import 'magnet_tracker_store.dart';
+import 'runtime_env_detector_service.dart';
+
+/// 中立沙箱运行时下载、本地包导入与路径配置服务（零内置下载源地址）
+class RuntimeEnvInstallerService {
+  RuntimeEnvInstallerService._();
+
+  static const Set<String> supportedIds = {'python', 'node', 'java', 'magnet', 'thunder'};
+  static final ValueNotifier<RuntimeDownloadProgress?> progressNotifier = ValueNotifier<RuntimeDownloadProgress?>(null);
+
+  static Directory _resolveRuntimeDir(String runtimeId, Directory? overrideRoot) {
+    final safeId = supportedIds.contains(runtimeId) ? runtimeId : 'custom';
+    final root = overrideRoot?.path ?? EngineFileSystemBridge.persistentRootDirectory ?? Directory.systemTemp.path;
+    return Directory(p.join(root, 'runtimes', safeId));
+  }
+
+  /// 从外部传入 URL 下载压缩包或动态库/可执行文件并解压安装到应用沙箱
+  static Future<Map<String, dynamic>> downloadAndInstall({
+    required String runtimeId,
+    required String url,
+    Dio? dio,
+    Directory? sandboxRootOverride,
+  }) async {
+    final cleanUrl = url.trim();
+    if (!supportedIds.contains(runtimeId)) {
+      return {'ok': false, 'runtimeId': runtimeId, 'message': '不支持的运行时类型: $runtimeId'};
+    }
+    if (!cleanUrl.startsWith('http://') && !cleanUrl.startsWith('https://')) {
+      return {'ok': false, 'runtimeId': runtimeId, 'message': '请先填写有效下载地址 (http/https) 或改用“从文件安装”'};
+    }
+    final targetDir = _resolveRuntimeDir(runtimeId, sandboxRootOverride);
+    if (!await targetDir.exists()) await targetDir.create(recursive: true);
+
+    final client = dio ??
+        Dio(
+          BaseOptions(
+            connectTimeout: const Duration(seconds: 30),
+            receiveTimeout: const Duration(minutes: 10),
+            sendTimeout: const Duration(seconds: 30),
+          ),
+        );
+    final fileName = _deriveFileName(cleanUrl);
+    progressNotifier.value = RuntimeDownloadProgress(runtimeId: runtimeId, label: fileName, receivedBytes: 0, totalBytes: -1, phase: '正在连接');
+    try {
+      final resp = await client.get<List<int>>(
+        cleanUrl,
+        options: Options(
+          responseType: ResponseType.bytes,
+          followRedirects: true,
+          sendTimeout: const Duration(seconds: 30),
+          receiveTimeout: const Duration(minutes: 10),
+        ),
+        onReceiveProgress: (received, total) {
+          progressNotifier.value = RuntimeDownloadProgress(
+            runtimeId: runtimeId,
+            label: fileName,
+            receivedBytes: received,
+            totalBytes: total,
+            phase: '正在下载',
+          );
+        },
+      );
+      final bytes = resp.data;
+      if (bytes == null || bytes.isEmpty) {
+        return {'ok': false, 'runtimeId': runtimeId, 'message': '下载返回空内容，请检查下载地址或镜像可用性'};
+      }
+      progressNotifier.value = RuntimeDownloadProgress(
+        runtimeId: runtimeId,
+        label: fileName,
+        receivedBytes: bytes.length,
+        totalBytes: bytes.length,
+        phase: '正在解压安装',
+      );
+      final installedPath = await _installBytes(runtimeId: runtimeId, bytes: bytes, fileName: fileName, targetDir: targetDir);
+      final savedCfg = await _persistRuntimePath(runtimeId, installedPath);
+      final probed = await RuntimeEnvDetectorService.probeRuntime(runtimeId == 'thunder' ? 'magnet' : runtimeId, config: savedCfg);
+      return {
+        'ok': true,
+        'runtimeId': runtimeId,
+        'installedPath': installedPath,
+        'item': probed.toJson(),
+        'message': '安装成功: $installedPath',
+      };
+    } catch (e) {
+      return {'ok': false, 'runtimeId': runtimeId, 'message': '下载或安装失败: $e'};
+    } finally {
+      progressNotifier.value = null;
+    }
+  }
+
+  /// 从本机已下载的 `.zip` 压缩包或单文件（`.so` / 可执行程序）导入并配置运行时
+  static Future<Map<String, dynamic>> installFromFile({
+    required String runtimeId,
+    Future<String?> Function()? filePickerOverride,
+    Directory? sandboxRootOverride,
+  }) async {
+    if (!supportedIds.contains(runtimeId)) {
+      return {'ok': false, 'runtimeId': runtimeId, 'message': '不支持的运行时类型: $runtimeId'};
+    }
+    String? pickedPath;
+    if (filePickerOverride != null) {
+      pickedPath = await filePickerOverride();
+    } else {
+      final res = await FilePicker.pickFiles(
+        dialogTitle: '选择 $runtimeId 安装包 (.zip) 或可执行/动态库文件',
+        allowMultiple: false,
+      );
+      pickedPath = res?.files.single.path;
+    }
+    if (pickedPath == null || pickedPath.trim().isEmpty) {
+      return {'ok': false, 'cancelled': true, 'runtimeId': runtimeId, 'message': '已取消选择文件'};
+    }
+    final src = File(pickedPath.trim());
+    if (!await src.exists()) {
+      return {'ok': false, 'runtimeId': runtimeId, 'message': '选中的文件不存在: $pickedPath'};
+    }
+
+    final targetDir = _resolveRuntimeDir(runtimeId, sandboxRootOverride);
+    if (!await targetDir.exists()) await targetDir.create(recursive: true);
+    try {
+      final bytes = await src.readAsBytes();
+      final installedPath = await _installBytes(
+        runtimeId: runtimeId,
+        bytes: bytes,
+        fileName: p.basename(src.path),
+        targetDir: targetDir,
+      );
+      final savedCfg = await _persistRuntimePath(runtimeId, installedPath);
+      final probed = await RuntimeEnvDetectorService.probeRuntime(runtimeId == 'thunder' ? 'magnet' : runtimeId, config: savedCfg);
+      return {
+        'ok': true,
+        'runtimeId': runtimeId,
+        'installedPath': installedPath,
+        'item': probed.toJson(),
+        'message': '从本地文件安装成功: ${p.basename(installedPath)}',
+      };
+    } catch (e) {
+      return {'ok': false, 'runtimeId': runtimeId, 'message': '文件解析或安装失败: $e'};
+    }
+  }
+
+  /// 手动配置指定运行时的自定义可执行路径或远端/守护服务地址
+  static Future<Map<String, dynamic>> setConfig({
+    required String runtimeId,
+    String? path,
+    String? endpoint,
+  }) async {
+    final current = await CodeEnvironmentConfig.load();
+    var next = current;
+    final cleanPath = path?.trim();
+    final cleanEndpoint = endpoint?.trim();
+    switch (runtimeId) {
+      case 'python':
+        if (cleanPath != null) {
+          next = next.copyWith(pythonPath: cleanPath);
+          PythonExecutableResolver.setCustomPythonPath(cleanPath);
+        }
+        break;
+      case 'node':
+        if (cleanPath != null) next = next.copyWith(nodePath: cleanPath);
+        break;
+      case 'java':
+        if (cleanPath != null) next = next.copyWith(javaPath: cleanPath);
+        break;
+      case 'thunder':
+        if (cleanPath != null) next = next.copyWith(thunderPath: cleanPath);
+        break;
+      case 'magnet':
+        if (cleanPath != null) {
+          next = next.copyWith(magnetPath: cleanPath);
+          await MagnetLocalDaemonLauncher.instance.stopManagedDaemon();
+        }
+        if (cleanEndpoint != null) {
+          next = next.copyWith(magnetEndpoint: cleanEndpoint);
+          await MagnetLocalDaemonLauncher.instance.stopManagedDaemon();
+          for (final driver in MagnetStreamingManager.instance.registeredDrivers) {
+            if (driver is HttpDaemonEngineDriver) {
+              driver.baseUrl = next.effectiveMagnetEndpoint;
+            }
+          }
+        }
+        break;
+      default:
+        return {'ok': false, 'runtimeId': runtimeId, 'message': '不支持配置的运行时: $runtimeId'};
+    }
+    await CodeEnvironmentConfig.save(next);
+    final probeId = runtimeId == 'thunder' ? 'magnet' : runtimeId;
+    final probed = await RuntimeEnvDetectorService.probeRuntime(probeId, config: next);
+    return {
+      'ok': true,
+      'runtimeId': runtimeId,
+      'config': next.toJson(),
+      'item': probed.toJson(),
+      'message': '配置已保存并重新检测',
+    };
+  }
+
+  static const Map<String, String> _pyPkgAliases = {
+    'bs4': 'beautifulsoup4',
+  };
+  static const List<String> _defaultPyDeps = [
+    'requests',
+    'urllib3',
+    'beautifulsoup4',
+    'lxml',
+    'pyquery',
+    'aiohttp',
+    'pycryptodome',
+  ];
+
+  /// 通过本机或已配置 Python 的 pip 下载并安装缺失爬虫依赖（支持外部传入镜像源）
+  static Future<Map<String, dynamic>> installPythonDeps({
+    List<String>? packages,
+    String? indexUrl,
+    EnvCmdRunner? commandRunnerOverride,
+    RuntimeEnvItem? probedOverride,
+  }) async {
+    final probed = probedOverride ?? await RuntimeEnvDetectorService.probePython();
+    final exe = probed.binaryPath.trim();
+    if (exe.isEmpty) {
+      return {
+        'ok': false,
+        'runtimeId': 'python',
+        'message': '当前平台未发现本机 Python 可执行程序，无法执行 pip 安装',
+      };
+    }
+    final rawPkgs = (packages != null && packages.isNotEmpty)
+        ? packages
+        : (probed.missingItems.isNotEmpty
+            ? probed.missingItems.map((m) => _pyPkgAliases[m] ?? m).toList()
+            : _defaultPyDeps);
+    final targetPkgs = rawPkgs.map((e) => e.trim()).where((e) => e.isNotEmpty).toSet().toList();
+    if (targetPkgs.isEmpty) {
+      return {'ok': true, 'runtimeId': 'python', 'installed': const <String>[], 'message': 'Python 常用依赖均已就绪'};
+    }
+    final cleanIndex = (indexUrl ?? '').trim();
+    final args = <String>[
+      '-m',
+      'pip',
+      'install',
+      '--upgrade',
+      ...targetPkgs,
+      if (cleanIndex.startsWith('http://') || cleanIndex.startsWith('https://')) ...['-i', cleanIndex],
+    ];
+    progressNotifier.value = RuntimeDownloadProgress(
+      runtimeId: 'python',
+      label: targetPkgs.join(', '),
+      receivedBytes: 0,
+      totalBytes: -1,
+      phase: 'pip 安装依赖',
+    );
+    try {
+      final res = commandRunnerOverride != null
+          ? await commandRunnerOverride(exe, args, false)
+          : await _runPip(exe, args);
+      if (res.exitCode != 0) {
+        final errLine = res.stderr.trim().isNotEmpty ? res.stderr.trim() : res.stdout.trim();
+        return {
+          'ok': false,
+          'runtimeId': 'python',
+          'message': 'pip 安装失败: ${errLine.isEmpty ? "exitCode=${res.exitCode}" : errLine}',
+        };
+      }
+      final refreshed = await RuntimeEnvDetectorService.probePython();
+      return {
+        'ok': true,
+        'runtimeId': 'python',
+        'installed': targetPkgs,
+        'item': refreshed.toJson(),
+        'message': 'Python 依赖已安装完成 (${targetPkgs.join(", ")})',
+      };
+    } catch (e) {
+      return {'ok': false, 'runtimeId': 'python', 'message': '执行 pip 失败: $e'};
+    } finally {
+      progressNotifier.value = null;
+    }
+  }
+
+  static Future<({int exitCode, String stdout, String stderr})> _runPip(String exe, List<String> args) async {
+    final res = await Process.run(
+      exe,
+      args,
+      runInShell: false,
+      environment: PythonExecutableResolver.cleanProcessEnv(),
+    ).timeout(const Duration(minutes: 3));
+    return (exitCode: res.exitCode, stdout: '${res.stdout}', stderr: '${res.stderr}');
+  }
+
+  static Future<Map<String, dynamic>> getTrackers({Directory? sandboxRootOverride}) =>
+      MagnetTrackerStore.readTrackers(sandboxRootOverride: sandboxRootOverride);
+
+  static Future<Map<String, dynamic>> saveTrackers({required String rawText, Directory? sandboxRootOverride}) =>
+      MagnetTrackerStore.saveTrackers(rawText: rawText, sandboxRootOverride: sandboxRootOverride);
+
+  static Future<Map<String, dynamic>> seedTrackers({required List<String> trackers, Directory? sandboxRootOverride}) =>
+      MagnetTrackerStore.seedTrackers(trackers: trackers, sandboxRootOverride: sandboxRootOverride);
+
+  static Future<Map<String, dynamic>> updateTrackers({required String url, Dio? dio, Directory? sandboxRootOverride}) =>
+      MagnetTrackerStore.updateTrackers(url: url, dio: dio, sandboxRootOverride: sandboxRootOverride, progressNotifier: progressNotifier);
+
+  static Future<Map<String, dynamic>> copyText(String text) async {
+    final clean = text.trim();
+    if (clean.isEmpty) {
+      return {'ok': false, 'message': '当前没有可复制的地址或内容'};
+    }
+    await Clipboard.setData(ClipboardData(text: clean));
+    return {'ok': true, 'text': clean, 'message': '已复制到剪贴板'};
+  }
+
+  static Future<CodeEnvironmentConfig> _persistRuntimePath(String runtimeId, String installedPath) async {
+    final current = await CodeEnvironmentConfig.load();
+    late final CodeEnvironmentConfig next;
+    switch (runtimeId) {
+      case 'python':
+        PythonExecutableResolver.setCustomPythonPath(installedPath);
+        next = current.copyWith(pythonPath: installedPath);
+        break;
+      case 'node':
+        next = current.copyWith(nodePath: installedPath);
+        break;
+      case 'java':
+        next = current.copyWith(javaPath: installedPath);
+        break;
+      case 'thunder':
+        next = current.copyWith(thunderPath: installedPath);
+        break;
+      case 'magnet':
+      default:
+        await MagnetLocalDaemonLauncher.instance.stopManagedDaemon();
+        next = current.copyWith(magnetPath: installedPath);
+        break;
+    }
+    await CodeEnvironmentConfig.save(next);
+    return next;
+  }
+
+  static Future<String> _installBytes({
+    required String runtimeId,
+    required List<int> bytes,
+    required String fileName,
+    required Directory targetDir,
+  }) async {
+    final lower = fileName.toLowerCase();
+    final isZip = lower.endsWith('.zip') || (bytes.length >= 2 && bytes[0] == 0x50 && bytes[1] == 0x4B);
+    if (!isZip) {
+      final outFile = File(p.join(targetDir.path, fileName.isEmpty ? 'runtime.bin' : fileName));
+      await outFile.writeAsBytes(bytes, flush: true);
+      await _chmodExecutableIfPosix(outFile.path);
+      return outFile.path;
+    }
+    final archive = ZipDecoder().decodeBytes(bytes);
+    final extractedPaths = <String>[];
+    for (final f in archive.files) {
+      if (!f.isFile) continue;
+      final norm = f.name.replaceAll('\\', '/');
+      if (norm.contains('..')) continue;
+      final outFile = File(p.join(targetDir.path, norm.replaceAll('/', Platform.pathSeparator)));
+      await outFile.parent.create(recursive: true);
+      await outFile.writeAsBytes(f.content as List<int>, flush: true);
+      if (!norm.endsWith('.txt') && !norm.endsWith('.md') && !norm.endsWith('.json')) {
+        await _chmodExecutableIfPosix(outFile.path);
+      }
+      extractedPaths.add(outFile.path);
+    }
+    return _pickPrimaryBinary(runtimeId, extractedPaths, targetDir.path);
+  }
+
+  static String _pickPrimaryBinary(String runtimeId, List<String> files, String fallbackDir) {
+    final priorities = switch (runtimeId) {
+      'node' => ['node.exe', 'libnode.so', 'node'],
+      'python' => ['python.exe', 'python3', 'python', 'libpython3.so'],
+      'java' => ['java.exe', 'java'],
+      'thunder' => ['libxl_thunder_sdk.so', 'libthunder.so'],
+      'magnet' => ['torrest.exe', 'torrest', 'rqbit.exe', 'librqbit.exe', 'librqbit', 'bt-daemon.exe'],
+      _ => const <String>[],
+    };
+    for (final candidate in priorities) {
+      for (final f in files) {
+        if (p.basename(f).toLowerCase() == candidate) return f;
+      }
+    }
+    if (files.isNotEmpty) {
+      final exec = files.where((f) => f.endsWith('.exe') || f.endsWith('.so') || f.endsWith('.dylib')).toList();
+      if (exec.isNotEmpty) return exec.first;
+      return files.first;
+    }
+    return fallbackDir;
+  }
+
+  static Future<void> _chmodExecutableIfPosix(String path) async {
+    if (Platform.isWindows) return;
+    try {
+      await Process.run('chmod', ['+x', path]);
+    } catch (_) {}
+  }
+
+  static String _deriveFileName(String url) {
+    final uri = Uri.tryParse(url);
+    final seg = uri != null && uri.pathSegments.isNotEmpty ? uri.pathSegments.last.trim() : '';
+    return seg.isEmpty ? 'runtime_package.zip' : seg;
+  }
+}

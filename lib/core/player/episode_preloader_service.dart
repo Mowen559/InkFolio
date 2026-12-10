@@ -306,6 +306,7 @@ class EpisodePreloaderService {
         rawPlayUrl: rawUrl,
         tracks: resolvedTracks,
         activeTrack: primary,
+        episodeIndex: episodeIndex,
       );
 
       // 若是 HLS 流且不含一次性高敏 Token，顺带预热前几片 TS 分片；若是 CENC 加密短剧流则提前预拉取并解密

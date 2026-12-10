@@ -25,7 +25,7 @@ class AuthoringReport {
                 HikerRuleNormalizer.normalizeFromMap(rule, generateIdIfMissing: false).normalizedMap)
             .toJson();
     final errors = List<dynamic>.from(result['errors'] as List? ?? []);
-    if (deep && rule['dslContract'] != null && !['v1', 'v2'].contains(rule['dslContract'])) {
+    if (deep && rule['dslContract'] != null && !['v1', 'v2', 'v3'].contains(rule['dslContract'])) {
       errors.add(
           {'field': 'dslContract', 'severity': 'error', 'message': '不支持的 DSL 协议版本', 'code': 'VERSION_UNSUPPORTED'});
     }

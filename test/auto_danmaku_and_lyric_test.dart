@@ -5,10 +5,18 @@ import 'package:fast_gbk/fast_gbk.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
+import 'package:deepcloud_mobile/core/engine/hiker_isolate_runner.dart';
+import 'package:deepcloud_mobile/core/engine/js_engine/js_engine_subpages.dart';
+import 'package:deepcloud_mobile/core/kernel/contribution_models.dart';
+import 'package:deepcloud_mobile/core/kernel/contribution_registry.dart';
 import 'package:deepcloud_mobile/core/player/danmaku/bilibili_danmaku_client.dart';
 import 'package:deepcloud_mobile/core/player/danmaku/danmaku_match_cache.dart';
 import 'package:deepcloud_mobile/core/player/danmaku/danmaku_matcher_utils.dart';
+import 'package:deepcloud_mobile/core/player/danmaku/hiker_danmaku_plugin_resolver.dart';
+import 'package:deepcloud_mobile/core/player/danmaku_plugin_provider.dart';
 import 'package:deepcloud_mobile/core/player/danmaku_service.dart';
+import 'package:deepcloud_mobile/domain/models/rule.dart';
+import 'package:deepcloud_mobile/domain/models/rule_item.dart';
 import 'package:deepcloud_mobile/core/player/lyrics/lyric_match_engine.dart';
 import 'package:deepcloud_mobile/core/player/lyrics/lyric_matcher_cleaner.dart';
 import 'package:deepcloud_mobile/core/player/lyrics/lyric_matcher_models.dart';
@@ -328,6 +336,165 @@ void main() {
       expect(outcome.lyric, contains('沉睡在无尽夜空'));
     });
   });
+
+  group('dm盒子 & local danmaku plugin resolver', () {
+    test('extracts danmu#* subpages, ignores date prefixes when matching episodes, and discovers dm盒子', () {
+      final dmRule = HikerRule(
+        id: 'rule_dmbox',
+        title: 'dm盒子',
+        url: 'hiker://empty##',
+        type: 'tool',
+        pages: jsonEncode([
+          {'path': 'dmFun', 'name': 'dmFun', 'rule': '// ok'},
+          {'path': 'danmu#danmuAPI', 'name': 'API', 'rule': '// skip'},
+          {'path': 'danmu#hxq_zhao', 'name': 'hxq', 'rule': '// skip'},
+          {'path': 'danmu#奇Y', 'name': '奇Y', 'rule': 'search(input)'},
+          {'path': 'danmu#腾X', 'name': '腾X', 'rule': 'search(input)'},
+        ]),
+      );
+      final found = HikerDanmakuPluginResolver.findInstalledDanmakuPlugin([dmRule]);
+      expect(found?.id, 'rule_dmbox');
+
+      final reg = JsEngineSubpageRegistry()..loadFromJson(dmRule.pages);
+      expect(
+        HikerDanmakuPluginResolver.extractDanmuSearchSubpages(reg),
+        ['danmu#腾X', 'danmu#奇Y'],
+      );
+
+      expect(HikerDanmakuPluginResolver.extractPluginEpisodeNumber('2024-08-22\t第1集_星辰之力'), 1);
+      expect(HikerDanmakuPluginResolver.extractPluginEpisodeNumber('2025-11-03\t斗破苍穹_12'), 12);
+
+      final ep1 = RuleItem(title: '2024-08-22\t1_星辰之力', url: 'hiker://empty@lazyRule=.js:ep1');
+      final ep8 = RuleItem(title: '2024-08-22\t8_激战', url: 'hiker://empty@lazyRule=.js:ep8');
+      expect(HikerDanmakuPluginResolver.pickBestEpisodeMatch([ep1, ep8], '第01集')?.url, ep1.url);
+    });
+
+    test('resolves danmaku via danmu#* -> show lazyRule -> episode downloadRoute & dm_share fallback', () async {
+      final dmRule = HikerRule(
+        id: 'rule_dmbox',
+        title: 'dm盒子',
+        url: 'hiker://empty##',
+        type: 'tool',
+        pages: jsonEncode([
+          {'path': 'dmFun', 'name': 'dmFun', 'rule': '// ok'},
+          {'path': 'danmu#腾X', 'name': '腾X', 'rule': 'search(input)'},
+        ]),
+      );
+      final fakeRunner = _FakeDanmakuRunner(
+        rule: dmRule,
+        shows: [
+          RuleItem(title: '斗破苍穹年番⭐动漫-2022', url: 'hiker://empty@lazyRule=.js:fetchShowEps'),
+        ],
+        episodes: [
+          RuleItem(title: '2024-08-22\t第1集_星辰之力', url: 'hiker://empty@lazyRule=.js:downloadRouteEp1'),
+        ],
+        resolvedPath: '/D:/broken_rename_target.xml',
+        dmSharePath: 'hiker://files/cache/danmu/TX_from_dp.xml',
+      );
+
+      final res = await HikerDanmakuPluginResolver.resolve(
+        dmRule: dmRule,
+        videoUrl: 'https://cdn.example/dp_01.mp4',
+        seriesTitle: '斗破苍穹',
+        episodeTitle: '第1集',
+        runnerFactory: (_) => fakeRunner,
+        loadDanmaku: (path, label) async {
+          if (path == 'hiker://files/cache/danmu/TX_from_dp.xml') {
+            return DanmakuMatchResult(
+              items: DanmakuItem.parseXmlDanmaku('<i><d p="3.0,1,25,16777215,0">萧炎登场</d></i>'),
+              sourceLabel: label,
+            );
+          }
+          return null;
+        },
+      );
+
+      expect(res, isNotNull);
+      expect(res!.sourceLabel, 'dm盒子 · 腾X');
+      expect(res.items.single.text, '萧炎登场');
+      expect(fakeRunner.disposedOrRecycled, isTrue);
+    });
+
+    test('DanmakuPluginProvider prioritizes Stage 1 danmaku-provider before online matchers', () async {
+      ContributionRegistry.instance.providers.unregisterByProvider('test-dm-app');
+      ContributionRegistry.instance.providers.register(
+        ContributedProviderDescriptor(
+          id: 'dm-custom',
+          providerId: 'test-dm-app',
+          role: 'danmaku-provider',
+          pipeline: 'custom',
+          description: '本地优先弹幕源',
+          customInvoker: (ctx) async => DanmakuMatchResult(
+            items: DanmakuItem.parseXmlDanmaku('<i><d p="1.5,1,25,16777215,0">本地优先命中</d></i>'),
+            sourceLabel: 'dm盒子优先源',
+          ),
+        ),
+      );
+      addTearDown(() => ContributionRegistry.instance.providers.unregisterByProvider('test-dm-app'));
+
+      final res = await DanmakuPluginProvider.instance.loadDanmaku(
+        videoUrl: 'https://cdn.example/unique_priority_check.mp4',
+        seriesTitle: '吞噬星空测试片_${DateTime.now().microsecondsSinceEpoch}',
+        episodeTitle: '第1集',
+        bypassLocalCache: true,
+      );
+
+      expect(res, isNotNull);
+      expect(res!.sourceLabel, 'dm盒子优先源');
+      expect(res.items.single.text, '本地优先命中');
+    });
+  });
+}
+
+class _FakeDanmakuRunner extends HikerIsolateRunner {
+  final List<RuleItem> shows;
+  final List<RuleItem> episodes;
+  final String resolvedPath;
+  final String dmSharePath;
+  bool disposedOrRecycled = false;
+
+  _FakeDanmakuRunner({
+    required super.rule,
+    required this.shows,
+    required this.episodes,
+    required this.resolvedPath,
+    required this.dmSharePath,
+  });
+
+  @override
+  Future<void> initSandbox({
+    required String currentUrl,
+    int page = 1,
+    String myCate = '',
+    String input = '',
+    String keyword = '',
+    String myType = 'home',
+    int? myIndex,
+    Map<String, dynamic>? initialPageParams,
+    bool prefetchUrl = true,
+    String? initialHtml,
+    List<RuleItem>? initialItems,
+    Map<String, String>? initialVariablesOverride,
+  }) async {}
+
+  @override
+  Future<List<RuleItem>> executeCode(String code, {bool fromAction = false}) async {
+    if (code.contains('fetchShowEps')) return episodes;
+    if (code.contains('downloadRouteEp1')) return [RuleItem(title: resolvedPath, url: resolvedPath)];
+    if (code.contains('getVar("dm_share"')) return [RuleItem(title: dmSharePath, url: dmSharePath)];
+    if (code.contains('search(input)')) return shows;
+    return const [];
+  }
+
+  @override
+  void recycleOrDispose() {
+    disposedOrRecycled = true;
+  }
+
+  @override
+  void dispose() {
+    disposedOrRecycled = true;
+  }
 }
 
 class _FakeLyricProvider implements OnlineLyricProvider {

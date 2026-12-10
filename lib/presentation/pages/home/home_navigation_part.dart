@@ -263,10 +263,15 @@ extension _HomeNavigationPart on _HomePageState {
     final inheritedParams = _pageStack.isNotEmpty ? _pageStack.last.pageParams : null;
     final pageParams = HikerActionDispatcher.extractPageParams(item, effectiveUrl, inheritedParams);
 
+    final pageTitle = HikerActionDispatcher.resolvePageTitle(item, path, targetUrl: effectiveUrl, rule: _currentRule, subpagePath: path, defaultLabel: '子页面');
+    final targetRes = await DslHikerInteropHelper.resolveSubpageTarget(
+      context, fallbackRule: _currentRule!, subpageUrl: effectiveUrl, cleanPath: path, fallbackTitle: pageTitle,
+    );
+    if (targetRes.forwardedToDeepApp || !mounted) return;
     final subpageFrame = PageFrame(
       sessionId: 'subpage_${DateTime.now().millisecondsSinceEpoch}',
-      rule: _currentRule!, entry: 'subpage', targetUrl: effectiveUrl, inlineRule: effectiveInline,
-      pageTitle: HikerActionDispatcher.resolvePageTitle(item, path, targetUrl: effectiveUrl, rule: _currentRule, subpagePath: path, defaultLabel: '子页面'), subpagePath: path,
+      rule: targetRes.effectiveRule, entry: 'subpage', targetUrl: effectiveUrl, inlineRule: effectiveInline,
+      pageTitle: pageTitle, subpagePath: path,
       parentItem: item, pageParams: pageParams, items: const [], isLoading: true,
     );
 

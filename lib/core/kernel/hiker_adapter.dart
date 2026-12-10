@@ -37,7 +37,9 @@ class HikerAdapter {
     final viewers = <ContributedViewerDescriptor>[];
 
     final hasSearch = (rule.searchUrl?.trim().isNotEmpty ?? false) || (rule.searchFind?.trim().isNotEmpty ?? false);
-    if (hasSearch) {
+    final isIconTool = isIconProviderRule(rule);
+    final suppressMediaSearch = isIconTool && (rule.type ?? '').trim().toLowerCase() == 'tool';
+    if (hasSearch && !suppressMediaSearch) {
       providers.add(ContributedProviderDescriptor(
         id: 'search',
         providerId: pid,
@@ -45,6 +47,17 @@ class HikerAdapter {
         pipeline: 'hiker:search',
         description: '海阔规则搜索源: ${rule.title}',
         customInvoker: providerExecutor != null ? (p) => providerExecutor(rule, 'searchable-source', p) : null,
+      ));
+    }
+
+    if (isIconTool) {
+      providers.add(ContributedProviderDescriptor(
+        id: 'icon',
+        providerId: pid,
+        role: 'icon-provider',
+        pipeline: 'hiker:icon',
+        description: '海阔图标服务: ${rule.title}',
+        customInvoker: providerExecutor != null ? (p) => providerExecutor(rule, 'icon-provider', p) : null,
       ));
     }
 
@@ -81,9 +94,27 @@ class HikerAdapter {
       ));
     }
 
-    // 尝试解析规则 sourceJson 内可选的轻量 contributes 声明（如自定义 mcpTools/viewers）
+    // 尝试解析规则 sourceJson 内可选的轻量 contributes 声明（如自定义 providers/mcpTools/viewers）
     final extraManifest = _tryExtractManifest(rule.sourceJson);
     if (extraManifest != null) {
+      if (extraManifest['providers'] is List) {
+        for (final rawProv in (extraManifest['providers'] as List).whereType<Map>()) {
+          final pRole = '${rawProv['role'] ?? ''}'.trim();
+          if (pRole.isEmpty) continue;
+          final pPipe = '${rawProv['pipeline'] ?? 'hiker:$pRole'}'.trim();
+          final pId = '${rawProv['id'] ?? pRole}'.trim();
+          if (providers.any((e) => e.role == pRole && e.pipeline == pPipe)) continue;
+          providers.add(ContributedProviderDescriptor(
+            id: pId,
+            providerId: pid,
+            role: pRole,
+            pipeline: pPipe,
+            description: '${rawProv['description'] ?? '海阔扩展能力: ${rule.title}'}',
+            priority: int.tryParse('${rawProv['priority'] ?? 70}') ?? 70,
+            customInvoker: providerExecutor != null ? (p) => providerExecutor(rule, pRole, p) : null,
+          ));
+        }
+      }
       if (extraManifest['mcpTools'] is List) {
         for (final rawTool in (extraManifest['mcpTools'] as List).whereType<Map>()) {
           final toolName = '${rawTool['name'] ?? ''}'.trim();
@@ -180,6 +211,36 @@ class HikerAdapter {
       return resolved;
     }
     return null;
+  }
+
+  static bool isIconProviderRule(HikerRule rule) {
+    final lowerTitle = rule.title.toLowerCase();
+    final lowerFind = (rule.findRule ?? '').toLowerCase();
+    final lowerSearchFind = (rule.searchFind ?? '').toLowerCase();
+    if (lowerTitle.contains('图标') ||
+        lowerTitle.contains('iconlib') ||
+        lowerFind.contains('iconlib') ||
+        lowerSearchFind.contains('iconlib')) {
+      return true;
+    }
+    final rawPages = rule.pages?.trim() ?? '';
+    if (rawPages.startsWith('[')) {
+      try {
+        final decoded = jsonDecode(rawPages);
+        if (decoded is List) {
+          for (final p in decoded.whereType<Map>()) {
+            final path = '${p['path'] ?? ''}'.trim().toLowerCase();
+            if (path == 'iconlib') return true;
+          }
+        }
+      } catch (_) {}
+    }
+    final manifest = _tryExtractManifest(rule.sourceJson);
+    if (manifest != null && manifest['roles'] is List) {
+      final roles = (manifest['roles'] as List).map((e) => e.toString().trim()).toSet();
+      if (roles.contains('icon-provider')) return true;
+    }
+    return false;
   }
 
   static Map<String, dynamic>? _tryExtractManifest(String? sourceJson) {

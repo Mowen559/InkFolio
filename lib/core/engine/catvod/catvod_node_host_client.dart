@@ -5,8 +5,9 @@ import 'dart:math';
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
-import 'package:path_provider/path_provider.dart';
+import '../../config/app_directory_resolver.dart';
 import '../../workbench/code_environment_config.dart';
+import 'catvod_credential_sync_helper.dart';
 import 'catvod_host_source.dart';
 
 /// 桌面端 CatVod / 猫源 Node Worker 宿主客户端
@@ -22,6 +23,7 @@ class CatVodNodeHostClient {
   String? _token;
   Completer<int?>? _starting;
   final Map<String, int> _loadedPorts = {};
+  final Map<String, String> _lastCredDigestByDir = {};
   String? debugWorkingDirOverride;
 
   bool get isSupportedPlatform =>
@@ -71,7 +73,7 @@ class CatVodNodeHostClient {
         baseDir = debugWorkingDirOverride!.trim();
       } else {
         try {
-          baseDir = (await getApplicationSupportDirectory()).path;
+          baseDir = (await AppDirectoryResolver.resolveSupportDirectory()).path;
         } catch (_) {
           baseDir = Directory.systemTemp.path;
         }
@@ -129,12 +131,22 @@ class CatVodNodeHostClient {
   /// 加载指定猫源目录并缓存其 HTTP Worker 端口（按目录复用同一 Worker）
   Future<({int? port, String? error})> loadSource(String sourceId, String dirPath, Dio dio) async {
     final dirKey = p.normalize(dirPath);
-    final cached = _loadedPorts[dirKey];
-    if (cached != null && cached > 0) return (port: cached, error: null);
     final dir = Directory(dirPath);
     if (!await dir.exists() || !await File(p.join(dir.path, 'index.js')).exists()) {
       return (port: null, error: '猫源目录缺少 index.js: $dirPath');
     }
+    var credDigest = '';
+    try {
+      credDigest = await CatVodCredentialSyncHelper.syncCredentialsToDir(dir.path);
+    } catch (_) {}
+    final prevDigest = _lastCredDigestByDir[dirKey];
+    var cached = _loadedPorts[dirKey];
+    if (cached != null && cached > 0 && prevDigest != null && prevDigest != credDigest) {
+      await _unloadWorker(dirKey, dio);
+      cached = null;
+    }
+    _lastCredDigestByDir[dirKey] = credDigest;
+    if (cached != null && cached > 0) return (port: cached, error: null);
     final ctrlPort = await _ensureStarted();
     if (ctrlPort == null || _token == null) {
       return (port: null, error: '未检测到 Node.js 环境（桌面端运行 CatVod 猫源需 Node 18+）');
@@ -253,8 +265,23 @@ class CatVodNodeHostClient {
     return {'ok': false, 'note': '无响应数据', 'ms': sw.elapsedMilliseconds};
   }
 
+  Future<void> _unloadWorker(String dirKey, Dio dio) async {
+    _loadedPorts.remove(dirKey);
+    final ctrlPort = _controlPort;
+    final tok = _token;
+    if (ctrlPort == null || tok == null) return;
+    try {
+      await dio.post<dynamic>(
+        'http://127.0.0.1:$ctrlPort/unload',
+        data: {'id': dirKey},
+        options: Options(headers: {'x-token': tok}, receiveTimeout: const Duration(seconds: 3), validateStatus: (_) => true),
+      );
+    } catch (_) {}
+  }
+
   void _teardown() {
     _loadedPorts.clear();
+    _lastCredDigestByDir.clear();
     _proc = null;
     _controlPort = null;
     _token = null;

@@ -1,7 +1,20 @@
 import 'dart:convert';
 import 'package:dio/dio.dart';
 import 'netdisk_account_store.dart';
+import 'netdisk_quark_play_helper.dart';
 import 'netdisk_share_resolver.dart';
+
+typedef QuarkLikeShareContext = ({
+  String provider,
+  String apiBase,
+  String pr,
+  String shareId,
+  String passcode,
+  String stoken,
+  String shareTitle,
+  Map<String, String> headers,
+  String? error,
+});
 
 /// 夸克 / UC 网盘分享目录递归浏览、剧集自动展平清洗与指定文件直链解析
 class NetdiskShareBrowserHelper {
@@ -9,8 +22,14 @@ class NetdiskShareBrowserHelper {
 
   static const String _browserUa =
       'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/124.0.0.0 Safari/537.36';
+  static const String _quarkPcUa =
+      'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) quark-cloud-drive/2.5.20 Chrome/100.0.4896.160 Electron/18.3.5.4-b478491100 Safari/537.36 Channel/pckk_other_ch';
   static final RegExp _videoExtRe = RegExp(
     r'\.(mp4|mkv|ts|m2ts|mov|avi|flv|webm|m4v|rmvb|rm|wmv|mpg|mpeg|3gp|vob|iso|strm)$',
+    caseSensitive: false,
+  );
+  static final RegExp _disguisedMediaExtRe = RegExp(
+    r'\.(mp3|m4a|aac|flac|wav|ogg)$',
     caseSensitive: false,
   );
   static final RegExp _nonVideoExtRe = RegExp(
@@ -19,6 +38,8 @@ class NetdiskShareBrowserHelper {
   );
   static final RegExp _skipAdDirRe = RegExp(r'(更多资源|公众号|加群|防失联|广告)');
   static final RegExp _resNoiseRe = RegExp(r'(?:4k|2160p|1080p|720p|480p|[xh]\.?26[45])', caseSensitive: false);
+
+  static String clientUaFor(String provider) => provider == 'quark' ? _quarkPcUa : _browserUa;
 
   static Future<List<Map<String, dynamic>>> listShareDir(
     String rawUrl,
@@ -29,27 +50,30 @@ class NetdiskShareBrowserHelper {
     String sort = 'file_type:asc,file_name:asc',
     CancelToken? cancelToken,
   }) async {
-    final ctx = await _prepareQuarkLikeContext(rawUrl, dio, passcode: passcode, stoken: stoken, cancelToken: cancelToken);
+    final ctx = await prepareQuarkLikeContext(rawUrl, dio, passcode: passcode, stoken: stoken, cancelToken: cancelToken);
     if (ctx.error != null) {
       return [
         {'id': 'auth-hint', 'name': ctx.error!, 'title': ctx.error!, 'subtitle': '请先在「网盘服务」完成登录', 'badge': '需登录', 'isDir': false, 'url': rawUrl},
       ];
     }
-    final cleanFid = folderId.trim().isEmpty ? '0' : folderId.trim();
-    var rows = await _fetchDirEntries(
+    var effectiveDirFid = folderId.trim().isEmpty ? '0' : folderId.trim();
+    var rows = await fetchDirEntries(
       dio: dio, apiBase: ctx.apiBase, pr: ctx.pr, headers: ctx.headers,
       shareId: ctx.shareId, stoken: ctx.stoken,
-      pdirFid: cleanFid, sort: sort, cancelToken: cancelToken,
+      pdirFid: effectiveDirFid, sort: sort, cancelToken: cancelToken,
     );
-    if (cleanFid == '0' && rows.length == 1 && rows.first['dir'] == true) {
+    if (effectiveDirFid == '0' && rows.length == 1 && rows.first['dir'] == true) {
       final childFid = '${rows.first['fid'] ?? ''}'.trim();
       if (childFid.isNotEmpty) {
-        final subRows = await _fetchDirEntries(
+        final subRows = await fetchDirEntries(
           dio: dio, apiBase: ctx.apiBase, pr: ctx.pr, headers: ctx.headers,
           shareId: ctx.shareId, stoken: ctx.stoken,
           pdirFid: childFid, sort: sort, cancelToken: cancelToken,
         );
-        if (subRows.isNotEmpty) rows = subRows;
+        if (subRows.isNotEmpty) {
+          rows = subRows;
+          effectiveDirFid = childFid;
+        }
       }
     }
 
@@ -69,6 +93,7 @@ class NetdiskShareBrowserHelper {
         'badge': isDir ? '目录' : '视频',
         'size': sizeBytes,
         'fid': fid,
+        'pdirFid': effectiveDirFid,
         'shareFidToken': shareFidToken,
         'folderId': fid,
         'stoken': ctx.stoken,
@@ -89,7 +114,7 @@ class NetdiskShareBrowserHelper {
     int maxFolders = 60,
     CancelToken? cancelToken,
   }) async {
-    final ctx = await _prepareQuarkLikeContext(rawUrl, dio, passcode: passcode, cancelToken: cancelToken);
+    final ctx = await prepareQuarkLikeContext(rawUrl, dio, passcode: passcode, cancelToken: cancelToken);
     if (ctx.error != null) {
       return {
         'title': title.isNotEmpty ? title : '网盘剧集清洗',
@@ -106,7 +131,7 @@ class NetdiskShareBrowserHelper {
     Future<void> walk(String pdirFid, int depth) async {
       if (depth > maxDepth || visitedFolders >= maxFolders) return;
       visitedFolders++;
-      final entries = await _fetchDirEntries(
+      final entries = await fetchDirEntries(
         dio: dio,
         apiBase: ctx.apiBase,
         pr: ctx.pr,
@@ -127,13 +152,16 @@ class NetdiskShareBrowserHelper {
           }
           continue;
         }
-        final isVideo = f['category'] == 1 || f['category'] == '1' || _videoExtRe.hasMatch(name);
-        if (fid.isEmpty || !isVideo || _nonVideoExtRe.hasMatch(name) || !seenFids.add(fid)) continue;
+        final sizeBytes = int.tryParse('${f['size'] ?? 0}') ?? 0;
+        final isDisguisedLargeMedia = sizeBytes >= 20 * 1024 * 1024 && _disguisedMediaExtRe.hasMatch(name);
+        final isPlayable = f['category'] == 1 || f['category'] == '1' || _videoExtRe.hasMatch(name) || isDisguisedLargeMedia;
+        if (fid.isEmpty || !isPlayable || _nonVideoExtRe.hasMatch(name) || !seenFids.add(fid)) continue;
         allEpisodes.add({
           'name': _cleanEpisodeName(name),
           'rawName': name,
           'url': rawUrl,
           'fid': fid,
+          'pdirFid': pdirFid,
           'shareFidToken': '${f['share_fid_token'] ?? ''}'.trim(),
           'stoken': ctx.stoken,
           'pwd': ctx.passcode,
@@ -159,201 +187,31 @@ class NetdiskShareBrowserHelper {
     };
   }
 
-  /// 解析指定 `fid` + `shareFidToken` 的直链播放地址
+  /// 解析指定 `fid` + `shareFidToken` 的直链播放地址（支持跨规则无 stoken / 失效 token 自愈重取）
   static Future<Map<String, dynamic>> resolveFilePlay(
     String rawUrl,
     Dio dio, {
     required String fid,
     String shareFidToken = '',
     String stoken = '',
+    String pdirFid = '',
     String passcode = '',
+    bool preferOriginal = false,
     CancelToken? cancelToken,
-  }) async {
-    if (fid.trim().isEmpty) {
-      return NetdiskShareResolver.resolveSharePlay(rawUrl, dio, passcode: passcode, cancelToken: cancelToken);
-    }
-    final ctx = await _prepareQuarkLikeContext(rawUrl, dio, passcode: passcode, stoken: stoken, cancelToken: cancelToken);
-    if (ctx.error != null) return {'url': '', 'error': ctx.error!};
-
-    var dlMap = await _postDownload(dio, ctx.apiBase, ctx.pr, ctx.headers, fid.trim(), shareFidToken.trim(), cancelToken);
-    var downloadUrl = _extractDownloadUrl(dlMap);
-    var saveErr = '';
-    if (downloadUrl.isEmpty) {
-      final saved = await _saveShareFileToDrive(
-        dio: dio,
-        apiBase: ctx.apiBase,
-        pr: ctx.pr,
-        headers: ctx.headers,
-        shareId: ctx.shareId,
-        stoken: ctx.stoken,
-        fid: fid.trim(),
-        shareFidToken: shareFidToken.trim(),
+  }) =>
+      NetdiskQuarkPlayHelper.resolveFilePlay(
+        rawUrl,
+        dio,
+        fid: fid,
+        shareFidToken: shareFidToken,
+        stoken: stoken,
+        pdirFid: pdirFid,
+        passcode: passcode,
+        preferOriginal: preferOriginal,
         cancelToken: cancelToken,
       );
-      saveErr = saved.error;
-      if (saved.fid.isNotEmpty) {
-        for (var attempt = 0; attempt < 2; attempt++) {
-          if (attempt > 0) await Future<void>.delayed(const Duration(milliseconds: 600));
-          dlMap = await _postDownload(dio, ctx.apiBase, ctx.pr, ctx.headers, saved.fid, '', cancelToken);
-          downloadUrl = _extractDownloadUrl(dlMap);
-          if (downloadUrl.isEmpty) {
-            downloadUrl = await _fetchTranscodePlayUrl(dio, ctx.apiBase, ctx.pr, ctx.headers, saved.fid, cancelToken);
-          }
-          if (downloadUrl.isNotEmpty) break;
-        }
-        await _deleteTempSavedFile(dio, ctx.apiBase, ctx.pr, ctx.headers, saved.fid);
-      }
-    }
-    if (downloadUrl.isEmpty) {
-      final errMsg = saveErr.isNotEmpty ? saveErr : (dlMap['message']?.toString() ?? '直链提取失败，请检查网盘登录状态');
-      return {'url': '', 'provider': ctx.provider, 'error': errMsg};
-    }
-    return {
-      'url': downloadUrl,
-      'provider': ctx.provider,
-      'headers': {'Cookie': ctx.headers['Cookie'] ?? '', 'Referer': ctx.headers['Referer'] ?? '', 'User-Agent': _browserUa},
-    };
-  }
 
-  static Future<Map<String, dynamic>> _postDownload(
-    Dio dio,
-    String apiBase,
-    String pr,
-    Map<String, String> headers,
-    String fid,
-    String shareFidToken,
-    CancelToken? cancelToken,
-  ) async {
-    final resp = await dio.post<dynamic>(
-      '$apiBase/1/clouddrive/file/download?pr=$pr&fr=pc',
-      data: {
-        'fids': [fid],
-        if (shareFidToken.isNotEmpty) 'fids_token': [shareFidToken],
-      },
-      cancelToken: cancelToken,
-      options: Options(headers: headers, validateStatus: (_) => true),
-    );
-    return _decodeMap(resp.data);
-  }
-
-  static String _extractDownloadUrl(Map<String, dynamic> dlMap) {
-    final dlList = dlMap['data'] is List ? (dlMap['data'] as List).whereType<Map>().toList() : const <Map>[];
-    return dlList.isNotEmpty ? '${dlList.first['download_url'] ?? ''}'.trim() : '';
-  }
-
-  static Future<void> _deleteTempSavedFile(
-    Dio dio,
-    String apiBase,
-    String pr,
-    Map<String, String> headers,
-    String fid,
-  ) async {
-    if (fid.trim().isEmpty) return;
-    try {
-      await dio.post<dynamic>(
-        '$apiBase/1/clouddrive/file/delete?pr=$pr&fr=pc',
-        data: {'action_type': 2, 'filelist': [fid], 'exclude_fids': const []},
-        options: Options(headers: headers, validateStatus: (_) => true),
-      );
-    } catch (_) {}
-  }
-
-  static Future<({String fid, String error})> _saveShareFileToDrive({
-    required Dio dio,
-    required String apiBase,
-    required String pr,
-    required Map<String, String> headers,
-    required String shareId,
-    required String stoken,
-    required String fid,
-    required String shareFidToken,
-    CancelToken? cancelToken,
-  }) async {
-    final saveResp = await dio.post<dynamic>(
-      '$apiBase/1/clouddrive/share/sharepage/save?pr=$pr&fr=pc',
-      data: {
-        'fid_list': [fid],
-        if (shareFidToken.isNotEmpty) 'fid_token_list': [shareFidToken],
-        'to_pdir_fid': '0',
-        'pwd_id': shareId,
-        'stoken': stoken,
-        'pdir_fid': '0',
-        'pdir_save_all': false,
-        'exclude_fids': const [],
-        'scene': 'link',
-      },
-      cancelToken: cancelToken,
-      options: Options(headers: headers, validateStatus: (_) => true),
-    );
-    final saveMap = _decodeMap(saveResp.data);
-    final data = saveMap['data'] is Map ? saveMap['data'] as Map : const {};
-    final taskId = '${data['task_id'] ?? ''}'.trim();
-    if (taskId.isEmpty) {
-      return (fid: '', error: '${saveMap['message'] ?? '转存失败'}'.trim());
-    }
-    for (var i = 0; i < 10; i++) {
-      await Future<void>.delayed(const Duration(milliseconds: 350));
-      final taskResp = await dio.get<dynamic>(
-        '$apiBase/1/clouddrive/task?pr=$pr&fr=pc&task_id=$taskId&retry_index=$i',
-        cancelToken: cancelToken,
-        options: Options(headers: headers, validateStatus: (_) => true),
-      );
-      final taskMap = _decodeMap(taskResp.data);
-      final tData = taskMap['data'] is Map ? taskMap['data'] as Map : const {};
-      final isDone = '${tData['status'] ?? ''}' == '2';
-      if (!isDone) continue;
-      final saveAs = tData['save_as'] is Map ? tData['save_as'] as Map : const {};
-      final fids = saveAs['save_as_top_fids'] is List ? saveAs['save_as_top_fids'] as List : const [];
-      await Future<void>.delayed(const Duration(milliseconds: 450));
-      if (fids.isNotEmpty && '${fids.first}'.trim().isNotEmpty) {
-        return (fid: '${fids.first}'.trim(), error: '');
-      }
-      final fList = saveAs['file_list'] is List ? saveAs['file_list'] as List : const [];
-      if (fList.isNotEmpty && fList.first is Map && '${fList.first['fid'] ?? ''}'.trim().isNotEmpty) {
-        return (fid: '${fList.first['fid']}'.trim(), error: '');
-      }
-      break;
-    }
-    return (fid: '', error: '转存任务超时或未返回文件ID');
-  }
-
-  static Future<String> _fetchTranscodePlayUrl(
-    Dio dio,
-    String apiBase,
-    String pr,
-    Map<String, String> headers,
-    String fid,
-    CancelToken? cancelToken,
-  ) async {
-    final resp = await dio.post<dynamic>(
-      '$apiBase/1/clouddrive/file/v2/play?pr=$pr&fr=pc',
-      data: {'fid': fid, 'resolutions': 'normal,low,high,super,2k,4k', 'supports': 'fmp4,m3u8'},
-      cancelToken: cancelToken,
-      options: Options(headers: headers, validateStatus: (_) => true),
-    );
-    final map = _decodeMap(resp.data);
-    final data = map['data'] is Map ? map['data'] as Map : const {};
-    final vList = data['video_list'] is List ? (data['video_list'] as List).whereType<Map>().toList() : const <Map>[];
-    for (final v in vList) {
-      final info = v['video_info'] is Map ? v['video_info'] as Map : const {};
-      final u = '${info['url'] ?? ''}'.trim();
-      if (u.isNotEmpty) return u;
-    }
-    return '';
-  }
-
-  static Future<
-      ({
-        String provider,
-        String apiBase,
-        String pr,
-        String shareId,
-        String passcode,
-        String stoken,
-        String shareTitle,
-        Map<String, String> headers,
-        String? error,
-      })> _prepareQuarkLikeContext(
+  static Future<QuarkLikeShareContext> prepareQuarkLikeContext(
     String rawUrl,
     Dio dio, {
     String passcode = '',
@@ -372,7 +230,7 @@ class NetdiskShareBrowserHelper {
     }
     final apiBase = provider == 'uc' ? 'https://pc-api.uc.cn' : 'https://drive-pc.quark.cn';
     final pr = provider == 'uc' ? 'UCBrowser' : 'ucpro';
-    final headers = <String, String>{'Cookie': cookie, 'User-Agent': _browserUa, 'Referer': meta.referer, 'Content-Type': 'application/json'};
+    final headers = <String, String>{'Cookie': cookie, 'User-Agent': clientUaFor(provider), 'Referer': meta.referer, 'Content-Type': 'application/json'};
     var effectiveStoken = stoken.trim();
     var shareTitle = '';
     if (effectiveStoken.isEmpty) {
@@ -382,7 +240,7 @@ class NetdiskShareBrowserHelper {
         cancelToken: cancelToken,
         options: Options(headers: headers, validateStatus: (_) => true),
       );
-      final tokenMap = _decodeMap(tokenResp.data);
+      final tokenMap = decodeMap(tokenResp.data);
       final dataMap = tokenMap['data'] is Map ? Map<String, dynamic>.from(tokenMap['data']) : const <String, dynamic>{};
       effectiveStoken = '${dataMap['stoken'] ?? ''}'.trim();
       shareTitle = '${dataMap['title'] ?? ''}'.trim();
@@ -393,7 +251,7 @@ class NetdiskShareBrowserHelper {
     return (provider: provider, apiBase: apiBase, pr: pr, shareId: extracted.shareId, passcode: extracted.passcode, stoken: effectiveStoken, shareTitle: shareTitle, headers: headers, error: null);
   }
 
-  static Future<List<Map<String, dynamic>>> _fetchDirEntries({
+  static Future<List<Map<String, dynamic>>> fetchDirEntries({
     required Dio dio,
     required String apiBase,
     required String pr,
@@ -415,7 +273,7 @@ class NetdiskShareBrowserHelper {
         cancelToken: cancelToken,
         options: Options(headers: headers, validateStatus: (_) => true),
       );
-      final map = _decodeMap(resp.data);
+      final map = decodeMap(resp.data);
       final raw = (map['data'] is Map && map['data']['list'] is List) ? map['data']['list'] as List : const [];
       final batch = raw.whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList();
       allRows.addAll(batch);
@@ -424,7 +282,7 @@ class NetdiskShareBrowserHelper {
     return allRows;
   }
 
-  static Map<String, dynamic> _decodeMap(dynamic raw) {
+  static Map<String, dynamic> decodeMap(dynamic raw) {
     if (raw is Map) return Map<String, dynamic>.from(raw);
     if (raw is String && raw.trim().startsWith('{')) {
       try {

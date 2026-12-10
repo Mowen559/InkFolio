@@ -27,13 +27,14 @@ class DownloadCurlFallback {
     Map<String, String> headers, {
     int maxTimeSec = 25,
     bool noProxy = false,
+    String? proxyUrl,
   }) {
     final args = <String>[
       '-sS',
       '-L',
       '-k',
       '--http1.1',
-      if (noProxy) ...['--noproxy', '*'],
+      if (noProxy) ...['--noproxy', '*'] else if (proxyUrl != null && proxyUrl.isNotEmpty) ...['--noproxy', '', '-x', proxyUrl],
       if (Platform.isWindows) '--ssl-no-revoke',
       '--fail',
       '--max-time',
@@ -48,18 +49,19 @@ class DownloadCurlFallback {
     return args;
   }
 
-  /// 桌面端直连 `curl` 文本抓取（用于绕过 BoringSSL TLS 握手/IP-SNI 拦截）
+  /// 桌面端直连 `curl` 文本抓取（用于绕过 BoringSSL TLS 握手/IP-SNI 拦截或继承已快照系统代理）
   static Future<String?> runCurlText(
     String url, {
     Map<String, String> headers = const {},
     int maxTimeSec = 10,
     bool noProxy = false,
+    String? proxyUrl,
   }) async {
     if (!_isDesktop) return null;
     try {
       final proc = await Process.run(
         _executable,
-        _buildArgs(url, headers, maxTimeSec: maxTimeSec, noProxy: noProxy),
+        _buildArgs(url, headers, maxTimeSec: maxTimeSec, noProxy: noProxy, proxyUrl: proxyUrl),
         stdoutEncoding: utf8,
       );
       if (proc.exitCode == 0 && proc.stdout is String && (proc.stdout as String).isNotEmpty) {

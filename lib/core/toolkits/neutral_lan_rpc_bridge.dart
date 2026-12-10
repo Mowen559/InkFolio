@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 import '../database/app_database.dart';
@@ -12,10 +13,12 @@ import '../dsl/dsl_role_dispatcher.dart';
 class NeutralLanRpcBridge {
   NeutralLanRpcBridge._();
 
+  static const int defaultRpcPort = 19898;
   static const String _prefEndpointKey = 'sys_lan_rpc_endpoint';
   static const String _prefTokenKey = 'sys_lan_rpc_token';
   static HttpServer? _server;
   static String _serverToken = '';
+  static final ValueNotifier<bool> serverRunningNotifier = ValueNotifier<bool>(false);
 
   static Future<({String endpoint, String token})> loadConfig() async {
     final ep = (await AppDatabase.instance.getVar(_prefEndpointKey)) ?? '';
@@ -28,8 +31,17 @@ class NeutralLanRpcBridge {
     await AppDatabase.instance.putVar(_prefTokenKey, token.trim());
   }
 
+  static Future<String> ensureServerToken() async {
+    final cur = await loadConfig();
+    if (cur.token.isNotEmpty) return cur.token;
+    final code = (100000 + Random.secure().nextInt(900000)).toString();
+    await saveConfig(endpoint: cur.endpoint, token: code);
+    return code;
+  }
+
   static bool get isServerRunning => _server != null;
   static int get serverPort => _server?.port ?? 0;
+  static String get serverToken => _serverToken;
 
   static Future<dynamic> execute(Map<String, dynamic> step, Dio dio, {CancelToken? cancelToken}) async {
     final action = '${step['action'] ?? 'invoke'}'.trim();
@@ -43,7 +55,7 @@ class NeutralLanRpcBridge {
       };
     }
     if (action == 'startServer') {
-      final port = int.tryParse('${step['port'] ?? 19896}') ?? 19896;
+      final port = int.tryParse('${step['port'] ?? defaultRpcPort}') ?? defaultRpcPort;
       final token = '${step['token'] ?? ''}'.trim();
       final actualPort = await startServer(port: port, token: token);
       return {'running': actualPort > 0, 'port': actualPort};
@@ -97,12 +109,18 @@ class NeutralLanRpcBridge {
     return null;
   }
 
-  static Future<int> startServer({int port = 19896, String token = ''}) async {
+  static Future<int> startServer({int port = defaultRpcPort, String token = ''}) async {
     if (kIsWeb) return 0;
     await stopServer();
     _serverToken = token.trim();
-    final srv = await HttpServer.bind(InternetAddress.anyIPv4, port);
+    HttpServer srv;
+    try {
+      srv = await HttpServer.bind(InternetAddress.anyIPv4, port);
+    } catch (_) {
+      srv = await HttpServer.bind(InternetAddress.anyIPv4, 0);
+    }
     _server = srv;
+    serverRunningNotifier.value = true;
     srv.listen((HttpRequest req) async {
       try {
         if (_serverToken.isNotEmpty && req.headers.value('x-lan-token') != _serverToken) {
@@ -157,6 +175,7 @@ class NeutralLanRpcBridge {
   static Future<void> stopServer() async {
     final s = _server;
     _server = null;
+    serverRunningNotifier.value = false;
     if (s != null) await s.close(force: true);
   }
 }

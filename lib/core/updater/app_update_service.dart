@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:url_launcher/url_launcher.dart';
+import '../config/app_directory_resolver.dart';
 import '../config/app_settings.dart';
 import '../device/app_device_info_service.dart';
 import 'release_mirror.dart';
@@ -250,9 +251,13 @@ class AppUpdateService {
     }
     Directory baseDir;
     try {
-      baseDir = (await getDownloadsDirectory()) ?? await getApplicationSupportDirectory();
+      if (AppDirectoryResolver.isPortableWindowsDataActive()) {
+        baseDir = await AppDirectoryResolver.resolveSupportDirectory();
+      } else {
+        baseDir = (await getDownloadsDirectory()) ?? await AppDirectoryResolver.resolveSupportDirectory();
+      }
     } catch (_) {
-      baseDir = await getTemporaryDirectory();
+      baseDir = await AppDirectoryResolver.resolveCacheDirectory();
     }
     final updateDir = Directory(p.join(baseDir.path, 'SeaCloudUpdates'));
     if (!await updateDir.exists()) {

@@ -179,15 +179,18 @@ class DanmakuMatcherUtils {
     return p.startsWith('file://') || p.startsWith('/') || RegExp(r'^[a-zA-Z]:[/\\]').hasMatch(p);
   }
 
-  /// 规范化本地路径（解包 file://）
+  /// 规范化本地路径（解包 file://，修复 Windows 下 /D:/... 前导斜杠）
   static String normalizeLocalPath(String rawPath) {
-    final trimmed = rawPath.trim();
+    var trimmed = rawPath.trim();
     if (trimmed.startsWith('file://')) {
       try {
         final uri = Uri.parse(trimmed);
         if (uri.scheme == 'file') return uri.toFilePath(windows: Platform.isWindows);
       } catch (_) {}
-      return Uri.decodeFull(trimmed.replaceFirst(RegExp(r'^file://+'), ''));
+      trimmed = Uri.decodeFull(trimmed.replaceFirst(RegExp(r'^file://+'), ''));
+    }
+    if (Platform.isWindows && RegExp(r'^/[a-zA-Z]:[/\\]').hasMatch(trimmed)) {
+      return trimmed.substring(1);
     }
     return trimmed;
   }

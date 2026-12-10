@@ -92,7 +92,7 @@ class TmdbMatchAndSettingsSheet {
                                     language: langCtrl.text.trim().isEmpty ? 'zh-CN' : langCtrl.text.trim(),
                                   );
                                   final data = await TmdbToolkitService.requestEndpoint(
-                                    AppHttpClient.instance.directDio,
+                                    AppHttpClient.instance.dio,
                                     '/trending/all/day',
                                     overrideConfig: probeCfg,
                                   );
@@ -170,7 +170,7 @@ class TmdbMatchAndSettingsSheet {
               errMsg = null;
             });
             try {
-              final outcome = await TmdbToolkitService.scrapeFilename(AppHttpClient.instance.directDio, q);
+              final outcome = await TmdbToolkitService.scrapeFilename(AppHttpClient.instance.dio, q);
               if (outcome['configured'] != true) {
                 setLocal(() => errMsg = '尚未配置 TMDB API Key，请先点击右上角「配置 Key」');
                 return;

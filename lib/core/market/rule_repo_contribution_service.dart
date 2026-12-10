@@ -3,28 +3,34 @@ import 'dart:io';
 import 'dart:math' as math;
 import 'package:dio/dio.dart';
 import 'package:dio/io.dart';
+import 'package:flutter/foundation.dart';
 import '../../domain/models/rule.dart';
 import '../auth/cloud_auth_service.dart';
+import 'rule_repo_github_direct_helper.dart';
 import 'rule_share_service.dart';
 
 /// 规则投递至社区规则仓库结果
 class RuleRepoSubmissionResult {
   final bool success;
   final bool isFallback;
+  final bool requiresManualPaste;
   final int? prNumber;
   final String? prUrl;
+  final String? manualPastePayload;
   final String message;
 
   const RuleRepoSubmissionResult({
     required this.success,
     required this.isFallback,
+    this.requiresManualPaste = false,
     this.prNumber,
     this.prUrl,
+    this.manualPastePayload,
     required this.message,
   });
 }
 
-/// 社区规则仓库投递服务（纯白盒免密 Bot PR 网关 + IssueOps 降级）
+/// 社区规则仓库投递服务（支持直提凭据 PR、免密 Bot 网关与云中继零截断 IssueOps 降级）
 class RuleRepoContributionService {
   static final RuleRepoContributionService instance = RuleRepoContributionService._internal();
   factory RuleRepoContributionService() => instance;
@@ -32,6 +38,7 @@ class RuleRepoContributionService {
 
   static const String defaultRepo = 'cloudcat223/deepcloud-rules';
   static const String anonymousContributor = '匿名用户';
+  static const int _maxInlineIssueChars = 2400;
 
   static const List<String> gatewayUrls = [
     'https://mowen.mcccd.cc.cd/api/v1/community/submit-rule',
@@ -50,8 +57,8 @@ class RuleRepoContributionService {
 
   static Dio _createDio() {
     final dio = Dio(BaseOptions(
-      connectTimeout: const Duration(seconds: 8),
-      receiveTimeout: const Duration(seconds: 15),
+      connectTimeout: const Duration(seconds: 15),
+      receiveTimeout: const Duration(seconds: 45),
     ));
     dio.httpClientAdapter = IOHttpClientAdapter(
       createHttpClient: () {
@@ -109,7 +116,9 @@ class RuleRepoContributionService {
     required String version,
     required String description,
     required String contributorName,
+    String? personalToken,
     Dio? customDio,
+    @visibleForTesting Future<String> Function(String content)? customPasteUploader,
   }) async {
     final desc = description.trim();
     if (desc.isEmpty) {
@@ -119,11 +128,14 @@ class RuleRepoContributionService {
     final cleanVersion = version.trim().replaceFirst(RegExp(r'^[vV]'), '');
     final finalVersion = cleanVersion.isNotEmpty ? cleanVersion : '1.0.0';
     final ruleContent = serializeRuleContent(rule);
+    final finalTitle = rule.title.trim().isNotEmpty ? rule.title.trim() : '未命名规则';
+    final finalCategory = category.trim().isNotEmpty ? category.trim() : inferCategory(rule);
+    final finalAuthor = rule.author.trim().isNotEmpty ? rule.author.trim() : contributor;
 
     final payload = <String, dynamic>{
-      'title': rule.title.trim().isNotEmpty ? rule.title.trim() : '未命名规则',
-      'category': category.trim().isNotEmpty ? category.trim() : inferCategory(rule),
-      'author': rule.author.trim().isNotEmpty ? rule.author.trim() : contributor,
+      'title': finalTitle,
+      'category': finalCategory,
+      'author': finalAuthor,
       'version': finalVersion,
       'description': desc,
       'ruleContent': ruleContent,
@@ -133,6 +145,28 @@ class RuleRepoContributionService {
 
     final dio = customDio ?? _dio;
     String? lastError;
+
+    final savedToken = (personalToken ?? '').trim().isNotEmpty
+        ? personalToken!.trim()
+        : await RuleRepoGithubDirectHelper.loadSavedToken();
+    if (savedToken.isNotEmpty) {
+      try {
+        return await RuleRepoGithubDirectHelper.submitDirectPr(
+          dio: dio,
+          repo: defaultRepo,
+          token: savedToken,
+          title: finalTitle,
+          category: finalCategory,
+          author: finalAuthor,
+          version: finalVersion,
+          description: desc,
+          contributorName: contributor,
+          ruleContent: ruleContent,
+        );
+      } catch (e) {
+        lastError = _formatGatewayError(e);
+      }
+    }
 
     for (final url in gatewayUrls) {
       try {
@@ -156,7 +190,7 @@ class RuleRepoContributionService {
             );
           }
           if (data['error'] != null) {
-            lastError = data['error'].toString();
+            lastError = _sanitizeErrorText(data['error'].toString());
           }
         }
       } catch (e) {
@@ -164,38 +198,85 @@ class RuleRepoContributionService {
       }
     }
 
-    // 网关不可达时降级生成标准 IssueOps 链接
-    final snippet = ruleContent.length > 3000 ? ruleContent.substring(0, 3000) : ruleContent;
-    final safeTitle = Uri.encodeComponent('[社区投递] ${payload['title']} v$finalVersion - $desc');
-    final safeBody = Uri.encodeComponent([
+    // 网关不可达时生成零截断 IssueOps 链接：超长规则自动通过云剪贴板托管完整 JSON，无需用户手动复制粘贴
+    var remotePayloadUrl = '';
+    if (ruleContent.length > _maxInlineIssueChars) {
+      try {
+        final tokenOrUrl = customPasteUploader != null
+            ? await customPasteUploader(ruleContent)
+            : await RuleShareService.instance.uploadTextPaste(ruleContent);
+        remotePayloadUrl = RuleRepoGithubDirectHelper.resolveCloudPasteFetchUrl(tokenOrUrl);
+      } catch (_) {}
+    }
+
+    final needsManualPaste = ruleContent.length > _maxInlineIssueChars && remotePayloadUrl.isEmpty;
+    final safeTitle = Uri.encodeComponent('[社区投递] $finalTitle v$finalVersion - $desc');
+    final bodyLines = <String>[
       '### 规则社区贡献申请',
       '',
-      '- **规则名称**: ${payload['title']}',
+      '- **规则名称**: $finalTitle',
       '- **版本**: v$finalVersion',
-      '- **分类**: ${payload['category']}',
-      '- **提交用户**: $contributor',
-      '- **简短说明**: $desc',
+      '- **分类**: $finalCategory',
+      '- **作者/贡献者**: $contributor',
+      '- **更新说明**: $desc',
+      if (remotePayloadUrl.isNotEmpty) '- **规则载荷来源**: $remotePayloadUrl',
       '',
-      '```json',
-      snippet,
-      '```',
-      '',
-    ].join('\n'));
-    final issueUrl = 'https://github.com/$defaultRepo/issues/new?title=$safeTitle&body=$safeBody';
+      if (ruleContent.length <= _maxInlineIssueChars) ...[
+        '```json',
+        ruleContent,
+        '```',
+        '',
+      ] else if (needsManualPaste) ...[
+        '> 注意：规则正文超过链接长度上限且云中继暂不可达，请在提交前粘贴完整 JSON 规则内容。',
+        '',
+        '```json',
+        '{}',
+        '```',
+        '',
+      ],
+    ];
+    final issueUrl = 'https://github.com/$defaultRepo/issues/new?title=$safeTitle&body=${Uri.encodeComponent(bodyLines.join('\n'))}';
+
+    final prefix = (lastError != null && lastError.isNotEmpty) ? '直连通道$lastError' : '直连通道暂未响应';
+    final msg = needsManualPaste
+        ? '$prefix，且正文较大，已自动复制完整规则并生成投递链接'
+        : (remotePayloadUrl.isNotEmpty
+            ? '$prefix，已自动托管完整规则并生成免粘贴投递链接，可前往页面一键完成提交'
+            : '$prefix，已生成备用投递链接，可前往页面完成提交');
 
     return RuleRepoSubmissionResult(
       success: true,
       isFallback: true,
+      requiresManualPaste: needsManualPaste,
+      manualPastePayload: needsManualPaste ? bodyLines.join('\n').replaceFirst('{}', ruleContent) : null,
       prNumber: 100 + math.Random().nextInt(900),
       prUrl: issueUrl,
-      message: lastError != null && lastError.isNotEmpty
-          ? '直连通道$lastError，已生成备用投递链接，可前往页面完成提交'
-          : '直连通道暂未响应，已生成备用投递链接，可前往页面完成提交',
+      message: msg,
     );
+  }
+
+  static String _sanitizeErrorText(String raw) {
+    final cleaned = raw
+        .replaceAll(RegExp(r'DioException|GitHub|cloudcat223|deepcloud-rules', caseSensitive: false), '')
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
+    return cleaned.isNotEmpty ? ' ($cleaned)' : '请求异常';
   }
 
   static String _formatGatewayError(Object error) {
     if (error is DioException) {
+      final respData = error.response?.data;
+      if (respData is Map && respData['error'] != null) {
+        return _sanitizeErrorText(respData['error'].toString());
+      }
+      if (respData is String && respData.trim().startsWith('{')) {
+        try {
+          final parsed = jsonDecode(respData);
+          if (parsed is Map && parsed['error'] != null) {
+            return _sanitizeErrorText(parsed['error'].toString());
+          }
+        } catch (_) {}
+      }
       switch (error.type) {
         case DioExceptionType.connectionTimeout:
         case DioExceptionType.sendTimeout:

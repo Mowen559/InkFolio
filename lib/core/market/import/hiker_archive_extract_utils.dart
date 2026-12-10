@@ -5,7 +5,7 @@ import 'package:archive/archive.dart';
 import 'package:fast_gbk/fast_gbk.dart';
 import 'package:path/path.dart' as p;
 import '../../engine/bridge/engine_filesystem_bridge.dart';
-import 'package:path_provider/path_provider.dart';
+import '../../config/app_directory_resolver.dart';
 
 /// 文件魔数探测类型
 enum HikerFileSignature { zip, sqlite, text }
@@ -190,7 +190,7 @@ class HikerArchiveExtractUtils {
     }
     Directory support;
     try {
-      support = await getApplicationSupportDirectory();
+      support = await AppDirectoryResolver.resolveSupportDirectory();
     } catch (_) {
       support = Directory.systemTemp;
     }

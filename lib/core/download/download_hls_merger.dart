@@ -1,8 +1,9 @@
 import 'dart:io';
+import 'dart:isolate';
 import 'package:encrypt/encrypt.dart' as enc;
 import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
-import 'package:path_provider/path_provider.dart';
+import '../config/app_directory_resolver.dart';
 
 /// HLS 切片合并与下载输出模式配置（合并原视频 vs 保留 M3U8 切片）
 class DownloadHlsMerger {
@@ -12,7 +13,7 @@ class DownloadHlsMerger {
   static String? debugConfigDirOverride;
 
   static Future<File> _configFile() async {
-    final dirPath = debugConfigDirOverride ?? (await getApplicationSupportDirectory()).path;
+    final dirPath = debugConfigDirOverride ?? (await AppDirectoryResolver.resolveSupportDirectory()).path;
     return File(p.join(dirPath, 'download_hls_mode.txt'));
   }
 
@@ -84,41 +85,68 @@ class DownloadHlsMerger {
       }
     }
 
-    // 2. 纯 Dart 合并（支持 AES-128-CBC 解密 + init.mp4 头拼接）
+    // 2. 后台 Isolate 纯 Dart 合并（支持 AES-128-CBC 解密 + init.mp4 头拼接，彻底不阻塞 UI 主线程）
+    final segmentPaths = segmentFiles.map((f) => f.path).toList(growable: false);
+    return Isolate.run(
+      () => _mergePureDartInBackground(
+        taskDirPath: taskDir.path,
+        segmentPaths: segmentPaths,
+        localM3u8Path: localM3u8Path,
+        encKeyPath: encKeyPath,
+        keyIv: keyIv,
+        initMapPath: initMapPath,
+      ),
+    );
+  }
+
+  static ({String path, int bytes})? _mergePureDartInBackground({
+    required String taskDirPath,
+    required List<String> segmentPaths,
+    required String localM3u8Path,
+    String? encKeyPath,
+    Uint8List? keyIv,
+    String? initMapPath,
+  }) {
     Uint8List? keyBytes;
     if (encKeyPath != null && encKeyPath.isNotEmpty) {
       final kf = File(encKeyPath);
-      if (await kf.exists()) {
-        final rawKey = await kf.readAsBytes();
+      if (kf.existsSync()) {
+        final rawKey = kf.readAsBytesSync();
         if (rawKey.length == 16) keyBytes = rawKey;
       }
     }
+    final encrypter = keyBytes != null
+        ? enc.Encrypter(enc.AES(enc.Key(keyBytes), mode: enc.AESMode.cbc))
+        : null;
 
-    final hasInitMap = initMapPath != null && initMapPath.isNotEmpty && await File(initMapPath).exists();
-    final outFile = File(p.join(taskDir.path, hasInitMap ? 'media.mp4' : 'media.ts'));
-    final sink = outFile.openWrite(mode: FileMode.write);
+    final hasInitMap =
+        initMapPath != null && initMapPath.isNotEmpty && File(initMapPath).existsSync();
+    final outFile = File(p.join(taskDirPath, hasInitMap ? 'media.mp4' : 'media.ts'));
+    final raf = outFile.openSync(mode: FileMode.write);
     try {
       if (hasInitMap) {
-        sink.add(await File(initMapPath).readAsBytes());
+        raf.writeFromSync(File(initMapPath).readAsBytesSync());
       }
-      for (int i = 0; i < segmentFiles.length; i++) {
-        final f = segmentFiles[i];
-        if (!await f.exists()) continue;
-        var bytes = await f.readAsBytes();
+      for (int i = 0; i < segmentPaths.length; i++) {
+        final f = File(segmentPaths[i]);
+        if (!f.existsSync()) continue;
+        var bytes = f.readAsBytesSync();
         if (bytes.isEmpty) continue;
-        if (keyBytes != null) {
-          bytes = _decryptAes128Cbc(bytes, keyBytes, keyIv ?? _seqIv(i));
+        if (encrypter != null) {
+          bytes = _decryptAes128Cbc(bytes, encrypter, keyIv ?? _seqIv(i));
         }
-        sink.add(bytes);
+        raf.writeFromSync(bytes);
       }
-      await sink.flush();
+      raf.flushSync();
     } finally {
-      await sink.close();
+      raf.closeSync();
     }
 
-    if (!await outFile.exists() || await outFile.length() == 0) return null;
-    await _cleanupHlsArtifacts(segmentFiles, localM3u8Path, encKeyPath, initMapPath);
-    return (path: outFile.path, bytes: await outFile.length());
+    if (!outFile.existsSync()) return null;
+    final outLen = outFile.lengthSync();
+    if (outLen <= 0) return null;
+    _cleanupHlsArtifactsSync(segmentPaths, localM3u8Path, encKeyPath, initMapPath);
+    return (path: outFile.path, bytes: outLen);
   }
 
   static Uint8List _seqIv(int seq) {
@@ -131,10 +159,15 @@ class DownloadHlsMerger {
     return iv;
   }
 
-  static Uint8List _decryptAes128Cbc(Uint8List cipherBytes, Uint8List key, Uint8List iv) {
+  static Uint8List _decryptAes128Cbc(
+    Uint8List cipherBytes,
+    enc.Encrypter decrypter,
+    Uint8List iv,
+  ) {
     try {
-      final decrypter = enc.Encrypter(enc.AES(enc.Key(key), mode: enc.AESMode.cbc));
-      return Uint8List.fromList(decrypter.decryptBytes(enc.Encrypted(cipherBytes), iv: enc.IV(iv)));
+      return Uint8List.fromList(
+        decrypter.decryptBytes(enc.Encrypted(cipherBytes), iv: enc.IV(iv)),
+      );
     } catch (_) {
       return cipherBytes;
     }
@@ -146,14 +179,31 @@ class DownloadHlsMerger {
     String? encKeyPath,
     String? initMapPath,
   ) async {
-    for (final f in segmentFiles) {
-      try { if (await f.exists()) await f.delete(); } catch (_) {}
+    _cleanupHlsArtifactsSync(
+      segmentFiles.map((f) => f.path).toList(growable: false),
+      localM3u8Path,
+      encKeyPath,
+      initMapPath,
+    );
+  }
+
+  static void _cleanupHlsArtifactsSync(
+    List<String> segmentPaths,
+    String localM3u8Path,
+    String? encKeyPath,
+    String? initMapPath,
+  ) {
+    for (final path in segmentPaths) {
+      try {
+        final f = File(path);
+        if (f.existsSync()) f.deleteSync();
+      } catch (_) {}
     }
     for (final pth in [localM3u8Path, encKeyPath, initMapPath]) {
       if (pth != null && pth.isNotEmpty) {
         try {
           final f = File(pth);
-          if (await f.exists()) await f.delete();
+          if (f.existsSync()) f.deleteSync();
         } catch (_) {}
       }
     }

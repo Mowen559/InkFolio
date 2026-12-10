@@ -4,7 +4,7 @@ import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
-import 'package:path_provider/path_provider.dart';
+import '../../config/app_directory_resolver.dart';
 import 'pyspider_daemon_source.dart';
 import 'pyspider_embedded_script.dart';
 
@@ -266,7 +266,7 @@ class PythonRuntimeLoader {
 
   /// 解析当前平台的持久化目标存储目录
   static Future<Directory> _resolveTargetDirectory() async {
-    final appDir = await getApplicationSupportDirectory();
+    final appDir = await AppDirectoryResolver.resolveSupportDirectory();
     final target = Directory(p.join(appDir.path, runtimeFolderName));
     if (!await target.exists()) {
       await target.create(recursive: true);

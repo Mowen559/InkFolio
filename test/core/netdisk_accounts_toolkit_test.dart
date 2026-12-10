@@ -9,6 +9,7 @@ import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:deepcloud_mobile/core/database/app_database.dart';
 import 'package:deepcloud_mobile/core/database/database_schema_migrator.dart';
 import 'package:deepcloud_mobile/core/dsl/dsl_action_executor.dart';
+import 'package:deepcloud_mobile/core/dsl/dsl_capability_policy.dart';
 import 'package:deepcloud_mobile/core/dsl/dsl_isolate_executor.dart';
 import 'package:deepcloud_mobile/core/kernel/contribution_registry.dart';
 import 'package:deepcloud_mobile/core/network/hybrid_cookie_bridge.dart';
@@ -200,7 +201,10 @@ void main() {
       });
 
       await NetdiskAccountStore.saveAccount('uc', '__puus=uc_token');
-      final executor = DslIsolateExecutor(appResolver: DslAppRepository.resolveAppById);
+      final executor = DslIsolateExecutor(
+        appResolver: DslAppRepository.resolveAppById,
+        capabilityPolicy: DslCapabilityPolicy(prompt: (_, __, ___) async => true),
+      );
       final out = await executor.execute(shellCaller, 'loadNetdiskAccounts', {});
       expect(out.data['uc']['statusText'], '已登录');
       expect(out.data['quark']['statusText'], '未登录');
@@ -499,7 +503,10 @@ void main() {
         return _jsonBody({});
       });
 
-      final exec = DslIsolateExecutor(dio: dio);
+      final exec = DslIsolateExecutor(
+        dio: dio,
+        capabilityPolicy: DslCapabilityPolicy(prompt: (_, __, ___) async => true),
+      );
       final listRes = await exec.execute(pkg, 'listAccounts', const {});
       final rows = (listRes.data as List).cast<Map>();
       expect(rows.length, 8);
@@ -563,7 +570,10 @@ void main() {
         await DslAppRepository.syncContributions();
         yingkePkg = DeepAppPackage.fromJson(_loadToolRuleJson('biecuile-shell-template'));
 
-        final exec = DslIsolateExecutor(appResolver: DslAppRepository.resolveAppById);
+        final exec = DslIsolateExecutor(
+          appResolver: DslAppRepository.resolveAppById,
+          capabilityPolicy: DslCapabilityPolicy(prompt: (_, __, ___) async => true),
+        );
         final netdiskRowsRes = await exec.execute(yingkePkg, 'loadNetdiskRows', const {});
         rows = (netdiskRowsRes.data as List).cast<Map>();
 

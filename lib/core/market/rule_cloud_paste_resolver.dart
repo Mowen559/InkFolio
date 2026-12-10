@@ -93,21 +93,30 @@ class RuleCloudPasteResolver {
       final codeId = segments.isNotEmpty ? segments.last : pathPart;
       final apiUrl = 'https://cmd.im/$codeId';
       debugPrint('[RuleCloudPasteResolver] 请求 cmd.im 云剪贴板: $apiUrl');
-      final resp = await AppHttpClient.instance.fetchText(apiUrl, timeoutMs: 12000);
-      if (resp.isNotEmpty) {
-        final preMatch = RegExp(r'<pre[^>]*>([\s\S]*?)<\/pre>', caseSensitive: false).firstMatch(resp);
+      final res = await AppHttpClient.instance.fetchTextDetailed(
+        apiUrl,
+        headers: const {
+          'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+          'Referer': 'https://cmd.im/',
+        },
+        timeoutMs: 20000,
+      );
+      if (res.body.isNotEmpty) {
+        final preMatch = RegExp(r'<pre[^>]*>([\s\S]*?)<\/pre>', caseSensitive: false).firstMatch(res.body);
         final boxMatch = RegExp(
           r'<div[^>]*class=["\x27][^"\x27]*\btest_box\b[^"\x27]*["\x27][^>]*>([\s\S]*?)<\/div>',
           caseSensitive: false,
-        ).firstMatch(resp);
-        final textareaMatch = RegExp(r'<textarea[^>]*>([\s\S]*?)<\/textarea>', caseSensitive: false).firstMatch(resp);
+        ).firstMatch(res.body);
+        final textareaMatch = RegExp(r'<textarea[^>]*>([\s\S]*?)<\/textarea>', caseSensitive: false).firstMatch(res.body);
         final rawContent = preMatch?.group(1) ??
             boxMatch?.group(1) ??
             textareaMatch?.group(1) ??
-            resp;
-        return decodeHtmlEntities(rawContent.trim());
+            res.body;
+        final decoded = decodeHtmlEntities(rawContent.trim());
+        if (decoded.isNotEmpty) return decoded;
       }
-      throw Exception('无法从 cmd.im 获取有效规则内容');
+      final suffix = (res.error != null && res.error!.isNotEmpty) ? '（${res.error}）' : '';
+      throw Exception('无法从 cmd.im 获取有效规则内容$suffix');
     }
 
     // 3. NetCut / TextDB (云2oooole)

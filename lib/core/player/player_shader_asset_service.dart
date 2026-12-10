@@ -1,7 +1,7 @@
 import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
-import 'package:path_provider/path_provider.dart';
+import '../config/app_directory_resolver.dart';
 
 typedef ShaderAssetLoader = Future<String> Function(String assetPath);
 
@@ -21,7 +21,7 @@ class PlayerShaderAssetService {
       if (!dirOverride.existsSync()) dirOverride.createSync(recursive: true);
       return dirOverride;
     }
-    final support = await getApplicationSupportDirectory();
+    final support = await AppDirectoryResolver.resolveSupportDirectory();
     final dir = Directory(p.join(support.path, 'shaders'));
     if (!dir.existsSync()) dir.createSync(recursive: true);
     return dir;

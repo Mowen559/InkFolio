@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_js/flutter_js.dart';
+import 'netdisk_account_store.dart';
 
 /// 跨平台纯中立 JS 模块求值沙箱（Android/PC 使用 QuickJS，iOS/macOS 使用 JavaScriptCore）
 /// 仅执行 DSL 传入的脚本与方法名，零内置任何第三方站点或协议逻辑。
@@ -40,6 +41,7 @@ class NeutralJsEvalBridge {
     rt.evaluate('''
       var globalThis = typeof globalThis !== 'undefined' ? globalThis : this;
       var __dcJsModules = {};
+      var __dcJsModuleExts = {};
       function req(url, opt) {
         return sendMessage('httpReq', JSON.stringify(Object.assign({ url: url }, opt || {})));
       }
@@ -65,7 +67,7 @@ class NeutralJsEvalBridge {
     final codeOrUrl = '${step['code'] ?? step['url'] ?? step['path'] ?? ''}'.trim();
     final initMethod = '${step['initMethod'] ?? 'init'}'.trim();
     final method = '${step['method'] ?? ''}'.trim();
-    final ext = '${step['ext'] ?? ''}'.trim();
+    final ext = await NetdiskAccountStore.buildMergedTvboxExtend('${step['ext'] ?? ''}');
     final args = step['args'] is List ? step['args'] as List : const [];
     final exportExpr = '${step['exportExpr'] ?? ''}'.trim();
     if (codeOrUrl.isEmpty || method.isEmpty) return const <String, dynamic>{};
@@ -94,6 +96,13 @@ class NeutralJsEvalBridge {
             await inst[$safeInit]($safeExt);
           }
           __dcJsModules[$modKey] = inst || globalThis;
+          __dcJsModuleExts[$modKey] = $safeExt;
+        } else if (__dcJsModuleExts[$modKey] !== $safeExt) {
+          var existing = __dcJsModules[$modKey];
+          if (existing && $safeInit && typeof existing[$safeInit] === 'function') {
+            await existing[$safeInit]($safeExt);
+          }
+          __dcJsModuleExts[$modKey] = $safeExt;
         }
         var target = __dcJsModules[$modKey];
         var m = target && target[$safeMethod];

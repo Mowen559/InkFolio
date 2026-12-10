@@ -1,5 +1,6 @@
 import 'package:dio/dio.dart';
 import 'dsl_detail_enrichment_service.dart';
+import 'tmdb_cache_store.dart';
 import 'tmdb_toolkit_service.dart';
 import 'widget_models.dart';
 import 'widget_repository_store.dart';
@@ -113,12 +114,18 @@ class DslWidgetTmdbRouter {
           year: int.tryParse('${step['year'] ?? ''}'),
           cancelToken: cancelToken,
         );
+      case 'getHistory':
+      case 'history':
+        return TmdbCacheStore.loadHistory();
+      case 'clearHistory':
+        await TmdbCacheStore.clearHistory();
+        return const <Map<String, dynamic>>[];
       case 'scrape':
       case 'scrapeFilename':
       case 'matchTitle':
         return TmdbToolkitService.scrapeFilename(
           dio,
-          '${step['filename'] ?? step['title'] ?? step['keyword'] ?? ''}',
+          '${step['filename'] ?? step['title'] ?? step['keyword'] ?? step['query'] ?? ''}',
           overrideYear: int.tryParse('${step['year'] ?? ''}'),
           overrideMediaType: '${step['mediaType'] ?? ''}'.isEmpty ? null : '${step['mediaType']}',
           cancelToken: cancelToken,
@@ -135,6 +142,10 @@ class DslWidgetTmdbRouter {
         final baseMap = step['detail'] is Map
             ? Map<String, dynamic>.from(step['detail'] as Map)
             : Map<String, dynamic>.from(step);
+        if ('${baseMap['title'] ?? ''}'.trim().isEmpty) {
+          final fallbackName = '${step['filename'] ?? step['query'] ?? step['keyword'] ?? ''}'.trim();
+          if (fallbackName.isNotEmpty) baseMap['title'] = fallbackName;
+        }
         for (final k in const ['id', 'title', 'cover', 'backdrop', 'referer', 'sourceId', 'sourceType', 'detailUrl', 'year', 'rating', 'description']) {
           final v = '${step[k] ?? ''}'.trim();
           if ('${baseMap[k] ?? ''}'.trim().isEmpty && v.isNotEmpty) {

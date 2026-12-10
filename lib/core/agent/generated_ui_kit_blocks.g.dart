@@ -6,6 +6,7 @@ const List<String> kGeneratedEcosystemRoles = [
   'searchable-source',
   'pan-search-source',
   'netdisk-provider',
+  'magnet-provider',
   'stream-resolver',
   'danmaku-provider',
   'lyrics-provider',

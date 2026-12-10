@@ -59,14 +59,38 @@ class SearchEngineController {
     }
   }
 
+  /// 判定规则是否属于全网聚合应隔离的工具/弹幕辅助插件（单源、工具分组或自定义聚合仍可用）
+  static bool isUtilityOrDanmakuPlugin(HikerRule rule) {
+    final type = (rule.type ?? '').trim().toLowerCase();
+    if (type == 'danmaku' || type == 'dm' || type == 'utility') return true;
+    final meta = '${rule.title} ${rule.group ?? ''}'.toLowerCase();
+    if (meta.contains('dm盒子') || meta.contains('弹幕') || meta.contains('danmaku')) {
+      return true;
+    }
+    if (type == 'tool' && !rule.isDeepApp) {
+      final sf = (rule.searchFind ?? '').trim();
+      // 纯重定向型工具规则（如 hiker://search?s=）不应在全网内容聚合中占坑误导
+      if (sf.contains('hiker://search')) return true;
+    }
+    return false;
+  }
+
   /// 过滤出具备搜索能力（拥有 search_url、search_find 或原生 DeepApp 搜索管道）的规则
-  List<HikerRule> getSearchableRules(List<HikerRule> rules) {
+  List<HikerRule> getSearchableRules(
+    List<HikerRule> rules, {
+    SearchScope? scope,
+  }) {
+    final excludeUtility = scope?.type == SearchScopeType.all;
     final filtered = rules.where((r) {
+      if (excludeUtility && isUtilityOrDanmakuPlugin(r)) {
+        return false;
+      }
       return r.isDeepApp ||
           (r.searchUrl != null && r.searchUrl!.trim().isNotEmpty) ||
           (r.searchFind != null && r.searchFind!.trim().isNotEmpty);
     }).toList();
-    return filtered.isEmpty && rules.isNotEmpty ? rules : filtered;
+    if (filtered.isNotEmpty) return filtered;
+    return (!excludeUtility && rules.isNotEmpty) ? rules : const [];
   }
 
   /// 获取搜索输入框的动态占位提示

@@ -3,9 +3,11 @@ import 'package:flutter/material.dart';
 import '../../domain/dsl/deep_page_models.dart';
 import '../../domain/models/rule.dart';
 import '../../domain/models/rule_item.dart';
+import '../../presentation/dsl/deep_app_host_page.dart';
 import '../../presentation/pages/subpage_page.dart';
 import '../database/app_database.dart';
 import '../engine/hiker_isolate_runner.dart';
+import '../router/subpage_rule_resolver.dart';
 import 'dsl_isolate_executor.dart';
 import 'dsl_media_catalog_bridge.dart';
 
@@ -163,7 +165,7 @@ setResult([{ title: 'resolved', url: String(__r || '') }]);
         .where((it) => it.title.trim().isNotEmpty)
         .map((it) {
           final u = (it.url ?? '').trim();
-          final extraBadge = it.extra is Map ? '${it.extra!['badge'] ?? it.extra!['source'] ?? ''}'.trim() : '';
+          final extraBadge = '${it.extra['badge'] ?? it.extra['source'] ?? ''}'.trim();
           return {
             'id': u.isNotEmpty ? u : it.title.trim(),
             'title': it.title.trim(),
@@ -174,7 +176,7 @@ setResult([{ title: 'resolved', url: String(__r || '') }]);
             'colType': it.colType.name,
             '_hikerRule': rule.title,
             '_hikerRuleId': rule.id,
-            if (it.extra != null) 'extra': it.extra,
+            'extra': it.extra,
           };
         })
         .toList();
@@ -221,37 +223,197 @@ setResult([{ title: 'resolved', url: String(__r || '') }]);
       return;
     }
 
+    final targetRule = found;
     if (uiContext == null || !uiContext.mounted) return;
     await Navigator.of(uiContext).push(
       MaterialPageRoute(
         builder: (_) => SubpagePage(
-          rule: found!,
+          rule: targetRule,
           subpagePath: subpagePath,
           initialTitle: title,
           targetUrl: targetUrl.isNotEmpty
               ? targetUrl
-              : (subpagePath.isNotEmpty ? 'hiker://page/$subpagePath' : found!.url),
+              : (subpagePath.isNotEmpty ? 'hiker://page/$subpagePath' : targetRule.url),
         ),
       ),
     );
   }
 
-  static String encodeMultiSourcePayload(dynamic rawUrls, String fallbackUrl) {
+  static String encodeMultiSourcePayload(
+    dynamic rawUrls,
+    String fallbackUrl, {
+    Map<String, String> fallbackHeaders = const {},
+  }) {
     final urls = <String>[];
+    final names = <String>[];
     if (rawUrls is List) {
       for (final entry in rawUrls) {
-        final u = entry is Map ? '${entry['url'] ?? ''}'.trim() : '$entry'.trim();
-        if (u.isNotEmpty && !urls.contains(u)) urls.add(u);
+        final rawU = entry is Map ? '${entry['url'] ?? ''}'.trim() : '$entry'.trim();
+        if (rawU.isEmpty) continue;
+        final mergedHdrs = <String, String>{
+          ...fallbackHeaders,
+          if (entry is Map) ...coerceHeaderMap(entry['headers'] ?? entry['header']),
+        };
+        final packed = packHeadersIntoUrl(rawU, mergedHdrs);
+        if (packed.isEmpty || urls.contains(packed)) continue;
+        final rawName = entry is Map ? '${entry['name'] ?? entry['label'] ?? ''}'.trim() : '';
+        urls.add(packed);
+        names.add(rawName.isNotEmpty ? rawName : '优选源 ${urls.length}');
       }
     }
-    if (urls.isEmpty && fallbackUrl.trim().isNotEmpty) {
-      urls.add(fallbackUrl.trim());
+    final packedFallback = packHeadersIntoUrl(fallbackUrl.trim(), fallbackHeaders);
+    if (urls.isEmpty && packedFallback.isNotEmpty) {
+      urls.add(packedFallback);
+      names.add('默认');
     }
     if (urls.isEmpty) return '';
-    if (urls.length == 1) return urls.first;
+    if (urls.length == 1 && (names.first == '默认' || names.first.startsWith('优选源'))) return urls.first;
     return jsonEncode({
-      'names': List<String>.generate(urls.length, (i) => '优选源 ${i + 1}'),
+      'names': names,
       'urls': urls,
     });
+  }
+
+  static Map<String, String> coerceHeaderMap(dynamic raw) {
+    if (raw is! Map) return const {};
+    return {
+      for (final e in raw.entries)
+        if ('${e.key}'.trim().isNotEmpty && '${e.value}'.trim().isNotEmpty)
+          '${e.key}'.trim(): '${e.value}'.trim(),
+    };
+  }
+
+  static String packHeadersIntoUrl(String rawUrl, Map<String, String> headers) {
+    final clean = rawUrl.trim();
+    if (clean.isEmpty || headers.isEmpty || clean.contains('@Referer=') || clean.contains('@Cookie=')) {
+      return clean;
+    }
+    final parts = <String>[clean];
+    headers.forEach((k, v) {
+      if (k.trim().isNotEmpty && v.trim().isNotEmpty) parts.add('${k.trim()}=${v.trim()}');
+    });
+    return parts.join('@');
+  }
+
+  static String extractStatePlayError(Map<String, dynamic> scope) {
+    final state = scope['state'];
+    if (state is! Map) return '';
+    final pr = state['playResult'];
+    return pr is Map ? '${pr['error'] ?? ''}'.trim() : '';
+  }
+
+  /// 将海阔 `hiker://page/{path}?rule=...&realurl=...&sharePwd=...` 查询参数映射为 DeepPage DSL `routeParams`
+  static Map<String, dynamic> buildDeepAppRouteParamsFromHikerUrl(
+    String subpageUrl, {
+    String? fallbackTitle,
+  }) {
+    final normalized = subpageUrl
+        .replaceAll('？？', '?')
+        .replaceAll('＆＆', '&')
+        .replaceAll(RegExp(r'#(?:noHistory|noRecordHistory|noLoading|autoCache|fullTheme)#'), '');
+    final qIdx = normalized.indexOf('?');
+    final out = <String, dynamic>{};
+    if (qIdx != -1) {
+      var queryPart = normalized.substring(qIdx + 1);
+      final fragIdx = queryPart.indexOf('#');
+      if (fragIdx != -1) queryPart = queryPart.substring(0, fragIdx);
+      for (final rawPair in queryPart.split('&')) {
+        if (rawPair.isEmpty) continue;
+        final eqIdx = rawPair.indexOf('=');
+        final rawKey = eqIdx == -1 ? rawPair : rawPair.substring(0, eqIdx);
+        final rawVal = eqIdx == -1 ? '' : rawPair.substring(eqIdx + 1);
+        final key = _safeDecodeQueryComponent(rawKey).trim();
+        if (key.isEmpty) continue;
+        out[key] = _safeDecodeQueryComponent(rawVal);
+      }
+    }
+    final realUrl = '${out['url'] ?? out['realurl'] ?? out['link'] ?? ''}'.trim();
+    if (realUrl.isNotEmpty) out['url'] = realUrl;
+    final pwd = '${out['pwd'] ?? out['sharePwd'] ?? out['passcode'] ?? ''}'.trim();
+    if (pwd.isNotEmpty) out['pwd'] = pwd;
+    final title = '${out['title'] ?? fallbackTitle ?? ''}'.trim();
+    if (title.isNotEmpty) out['title'] = title;
+    return out;
+  }
+
+  /// 若跨规则目标本身是 DeepApp（如 `Quark.简` -> `quark-admin`），直接映射参数并用 `DeepAppHostPage` 接管打开
+  static Future<bool> tryForwardHikerPageToDeepApp(
+    BuildContext context, {
+    required HikerRule targetRule,
+    required String subpageUrl,
+    required String cleanPath,
+    String? fallbackTitle,
+    bool replaceCurrent = false,
+  }) async {
+    final rawJson = (targetRule.sourceJson ?? '').trim();
+    if (!targetRule.isDeepApp || rawJson.isEmpty) return false;
+    DeepAppPackage? pkg;
+    try {
+      final decoded = jsonDecode(rawJson);
+      if (decoded is Map && DeepAppPackage.isValidJson(Map<String, dynamic>.from(decoded))) {
+        pkg = DeepAppPackage.fromJson(Map<String, dynamic>.from(decoded));
+      }
+    } catch (_) {}
+    if (pkg == null) return false;
+    final resolvedPkg = (await DslAppRepository.resolveAppById(pkg.id)) ?? pkg;
+    final targetPage = resolvedPkg.mobilePages.containsKey(cleanPath) ? cleanPath : resolvedPkg.entryPage;
+    final cleanFallbackTitle = (fallbackTitle ?? '').trim();
+    final safeFallback = (cleanFallbackTitle.isNotEmpty && cleanFallbackTitle != cleanPath)
+        ? cleanFallbackTitle
+        : (targetRule.title.trim().isNotEmpty ? targetRule.title.trim() : '夸克网盘');
+    final routeParams = buildDeepAppRouteParamsFromHikerUrl(
+      subpageUrl,
+      fallbackTitle: safeFallback,
+    );
+    if (!context.mounted) return false;
+    final route = MaterialPageRoute<void>(
+      builder: (_) => DeepAppHostPage(pkg: resolvedPkg, initialPage: targetPage, routeParams: routeParams),
+    );
+    if (replaceCurrent) {
+      Navigator.of(context).pushReplacement(route);
+    } else {
+      Navigator.of(context).push(route);
+    }
+    return true;
+  }
+
+  /// 统一解析 `hiker://page/{path}?rule=...` 跨规则目标；若命中 DeepApp 则直接接管打开
+  static Future<({HikerRule effectiveRule, bool forwardedToDeepApp})> resolveSubpageTarget(
+    BuildContext context, {
+    required HikerRule fallbackRule,
+    required String subpageUrl,
+    required String cleanPath,
+    String? fallbackTitle,
+    bool replaceCurrent = false,
+  }) async {
+    final (resolvedRule, _) = await SubpageRuleResolver.resolve(
+      activeUrl: subpageUrl,
+      cleanPath: cleanPath,
+      fallbackRule: fallbackRule,
+    );
+    if (!resolvedRule.isDeepApp || !context.mounted) {
+      return (effectiveRule: resolvedRule, forwardedToDeepApp: false);
+    }
+    final forwarded = await tryForwardHikerPageToDeepApp(
+      context,
+      targetRule: resolvedRule,
+      subpageUrl: subpageUrl,
+      cleanPath: cleanPath,
+      fallbackTitle: fallbackTitle,
+      replaceCurrent: replaceCurrent,
+    );
+    return (effectiveRule: resolvedRule, forwardedToDeepApp: forwarded);
+  }
+
+  static String _safeDecodeQueryComponent(String value) {
+    try {
+      return Uri.decodeQueryComponent(value);
+    } catch (_) {
+      try {
+        return Uri.decodeComponent(value);
+      } catch (_) {
+        return value;
+      }
+    }
   }
 }

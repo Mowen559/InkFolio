@@ -2,7 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
-import 'package:path_provider/path_provider.dart';
+import '../config/app_directory_resolver.dart';
 import 'package:sqflite/sqflite.dart';
 import '../database/app_database.dart';
 import '../market/import/hiker_archive_import_service.dart';
@@ -212,7 +212,7 @@ class WebDavRestoreHelper {
     try {
       Directory appCache;
       try {
-        appCache = await getTemporaryDirectory();
+        appCache = await AppDirectoryResolver.resolveCacheDirectory();
       } catch (_) {
         appCache = Directory.systemTemp;
       }

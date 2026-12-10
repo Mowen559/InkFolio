@@ -129,6 +129,7 @@ class DslV2ActionHelper {
     Future<bool> Function(String url, String ua)? onAuthChallenge,
     BuildContext? uiContext,
   }) async {
+    final isRoleCall = act['type']?.toString() == 'callRole';
     final pipeName = act['pipeline']?.toString() ?? '';
     if (pipeName.isEmpty) return workingState;
     final assignTo = act['assignTo']?.toString();
@@ -148,19 +149,29 @@ class DslV2ActionHelper {
           : const <String, dynamic>{};
       final pipeParams = {...formParams, ...explicitParams};
       final bypass = isSubmit || bypassNextFetchCache || act['bypassCache'] == true;
-      var out = await pipelineExecutor.execute(
-        pkg,
-        pipeName,
-        {...scope, 'params': pipeParams},
-        cancelToken: cancelToken,
-        bypassCache: bypass,
-        onPartialData: (!isSubmit && !isAppend && assignTo != null && assignTo.isNotEmpty)
-            ? (partial) {
-                if (cancelToken?.isCancelled == true) return;
-                sync(DslActionExecutor.writeStatePath(nextState, assignTo, partial));
-              }
-            : null,
-      );
+      var out = isRoleCall
+          ? DslPipelineOutcome(
+              data: await DslRoleDispatcher.executeCallRole(
+                {...act, 'params': pipeParams},
+                pipelineExecutor,
+                hostAppId: pkg.id,
+                cancelToken: cancelToken,
+                bypassCache: bypass,
+              ),
+            )
+          : await pipelineExecutor.execute(
+              pkg,
+              pipeName,
+              {...scope, 'params': pipeParams},
+              cancelToken: cancelToken,
+              bypassCache: bypass,
+              onPartialData: (!isSubmit && !isAppend && assignTo != null && assignTo.isNotEmpty)
+                  ? (partial) {
+                      if (cancelToken?.isCancelled == true) return;
+                      sync(DslActionExecutor.writeStatePath(nextState, assignTo, partial));
+                    }
+                  : null,
+            );
       if (!isSubmit && out.authChallengeRequired != null && onAuthChallenge != null) {
         final ok = await onAuthChallenge(
           out.authChallengeRequired!['url']?.toString() ?? '',

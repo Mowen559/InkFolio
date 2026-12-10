@@ -14,6 +14,7 @@ import '../toolkits/dsl_resource_source_store.dart';
 import '../toolkits/dsl_source_projection_service.dart';
 import '../toolkits/dsl_toolkit_catalog_router.dart';
 import '../toolkits/dsl_widget_tmdb_router.dart';
+import '../toolkits/netdisk_share_resolver.dart';
 import '../util/hiker_url_resolver.dart';
 import 'dsl_expression_and_extractors.dart';
 import 'dsl_history_favorite_bridge.dart';
@@ -115,7 +116,7 @@ class DslMediaCatalogBridge {
       case 'detail':
         return _fetchDetail(resolved, effectiveStep, dio, cancelToken: cancelToken);
       case 'play':
-        return {'url': '${effectiveStep['url'] ?? effectiveStep['id'] ?? ''}'};
+        return NetdiskShareResolver.resolveCatalogPlay(kind: resolved.kind, pkg: resolved.pkg, step: effectiveStep, dio: dio, cancelToken: cancelToken);
       default:
         return const [];
     }
@@ -261,12 +262,12 @@ class DslMediaCatalogBridge {
         {'state': {...baseState, 'category': category, 'page': page}, 'route': const {}},
         cancelToken: cancelToken,
       );
-      return _tagRecords(out.data, src.id, 'deep-app');
+      return DslHikerCatalogNormalizer.tagRecords(out.data, src.id, 'deep-app');
     }
 
     if (src.kind == 'hiker-rule' && src.rule != null) {
       final rule = src.rule!;
-      final defaultCat = _extractDefaultHikerCategory(rule);
+      final defaultCat = DslHikerCatalogNormalizer.extractDefaultHikerCategory(rule);
       final effectiveCate = category.trim().isNotEmpty ? category.trim() : defaultCat;
       final rawUrl = HikerUrlResolver.resolveHikerUrl(
         rule.url,
@@ -286,7 +287,7 @@ class DslMediaCatalogBridge {
         },
         timeout: const Duration(seconds: 15),
       );
-      return _normalizeHikerItems(items, rule.id, sourceUrl: rawUrl);
+      return DslHikerCatalogNormalizer.normalizeHikerItems(items, rule.id, sourceUrl: rawUrl);
     }
 
     if (src.kind == 'cms-json') {
@@ -314,7 +315,7 @@ class DslMediaCatalogBridge {
         },
         baseUrl: src.apiUrl,
       );
-      return _tagRecords(extracted, src.id, 'cms-json');
+      return DslHikerCatalogNormalizer.tagRecords(extracted, src.id, 'cms-json');
     }
     return const [];
   }
@@ -341,7 +342,7 @@ class DslMediaCatalogBridge {
         },
         cancelToken: cancelToken,
       );
-      return _tagRecords(out.data, src.id, 'deep-app');
+      return DslHikerCatalogNormalizer.tagRecords(out.data, src.id, 'deep-app');
     }
 
     if (src.kind == 'hiker-rule' && src.rule != null) {
@@ -365,7 +366,7 @@ class DslMediaCatalogBridge {
         myType: 'search',
         timeout: const Duration(seconds: 15),
       );
-      return _normalizeHikerItems(items, rule.id, sourceUrl: searchUrl);
+      return DslHikerCatalogNormalizer.normalizeHikerItems(items, rule.id, sourceUrl: searchUrl);
     }
 
     if (src.kind == 'cms-json') {
@@ -388,7 +389,7 @@ class DslMediaCatalogBridge {
         },
         baseUrl: src.apiUrl,
       );
-      return _tagRecords(extracted, src.id, 'cms-json');
+      return DslHikerCatalogNormalizer.tagRecords(extracted, src.id, 'cms-json');
     }
     return const [];
   }
@@ -485,13 +486,4 @@ class DslMediaCatalogBridge {
   @visibleForTesting
   static List<Map<String, dynamic>> debugNormalizeHikerItems(List<RuleItem> raw, String ruleId) =>
       DslHikerCatalogNormalizer.normalizeHikerItems(raw, ruleId);
-
-  static String _extractDefaultHikerCategory(HikerRule rule) =>
-      DslHikerCatalogNormalizer.extractDefaultHikerCategory(rule);
-
-  static List<Map<String, dynamic>> _normalizeHikerItems(List<RuleItem> raw, String ruleId, {String? sourceUrl}) =>
-      DslHikerCatalogNormalizer.normalizeHikerItems(raw, ruleId, sourceUrl: sourceUrl);
-
-  static List<Map<String, dynamic>> _tagRecords(dynamic data, String sourceId, String sourceType) =>
-      DslHikerCatalogNormalizer.tagRecords(data, sourceId, sourceType);
 }

@@ -6,6 +6,7 @@ import 'pc_jvm_reflect_bridge.dart';
 /// Root-isolate adapter; Android availability requires a successful host handshake.
 class NativeJavaHost {
   static const channel = MethodChannel('deepcloud/native_java');
+  static final Map<String, Future<void>> _closing = {};
   static const Duration defaultInvokeTimeout = Duration(seconds: 15);
   static const Duration defaultCloseTimeout = Duration(seconds: 2);
 
@@ -15,12 +16,14 @@ class NativeJavaHost {
     required String? filesDirectory,
     bool? androidForTesting,
     Duration timeout = defaultInvokeTimeout,
+    bool enhanced = false,
   }) async {
+    await _closing[session];
     if (!(androidForTesting ?? Platform.isAndroid)) {
       if (androidForTesting == null &&
           PcJvmReflectBridge.isDesktopSupported &&
           session.isNotEmpty) {
-        return PcJvmReflectBridge.invoke(payload, session: session);
+        return PcJvmReflectBridge.invoke(payload, session: session, enhanced: enhanced);
       }
       return {
         'ok': false,
@@ -34,6 +37,7 @@ class NativeJavaHost {
     try {
       final response = await channel.invokeMapMethod<String, dynamic>('invoke', {
         'session': session,
+        'enhanced': enhanced,
         'root': filesDirectory,
         'request': payload,
       }).timeout(timeout);
@@ -49,7 +53,17 @@ class NativeJavaHost {
     }
   }
 
-  static Future<void> close(
+  static Future<void> close(String? session, {bool? androidForTesting, Duration timeout = defaultCloseTimeout}) {
+    if (session == null) return Future.value();
+    final previous = _closing[session] ?? Future<void>.value();
+    late final Future<void> pending;
+    pending = previous.then((_) => _close(session, androidForTesting: androidForTesting, timeout: timeout))
+        .whenComplete(() { if (identical(_closing[session], pending)) _closing.remove(session); });
+    _closing[session] = pending;
+    return pending;
+  }
+
+  static Future<void> _close(
     String? session, {
     bool? androidForTesting,
     Duration timeout = defaultCloseTimeout,

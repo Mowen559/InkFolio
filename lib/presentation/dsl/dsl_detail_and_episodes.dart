@@ -14,6 +14,7 @@ class DslEpisodeMatrixCard extends StatefulWidget {
   final List<Map<String, dynamic>> playlists;
   final List<Map<String, dynamic>> rawPlaylists;
   final bool hideSourceTabs;
+  final bool isLoading;
   final DslActionCallback onTrigger;
 
   const DslEpisodeMatrixCard({
@@ -22,6 +23,7 @@ class DslEpisodeMatrixCard extends StatefulWidget {
     required this.playlists,
     this.rawPlaylists = const [],
     this.hideSourceTabs = false,
+    this.isLoading = false,
     required this.onTrigger,
   });
 
@@ -148,14 +150,32 @@ class _DslEpisodeMatrixCardState extends State<DslEpisodeMatrixCard> {
     final activePlaylists = (_showRawLines && hasRawLines) ? widget.rawPlaylists : widget.playlists;
 
     if (activePlaylists.isEmpty) {
+      if (widget.isLoading) {
+        return DslGlassSurface(
+          borderRadius: BorderRadius.circular(20),
+          padding: const EdgeInsets.all(22),
+          child: Row(
+            children: [
+              SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: accent)),
+              const SizedBox(width: 10),
+              Text('正在加载剧集...', style: TextStyle(fontSize: 13, color: theme.hintColor)),
+            ],
+          ),
+        );
+      }
       return DslGlassSurface(
         borderRadius: BorderRadius.circular(20),
         padding: const EdgeInsets.all(22),
         child: Row(
           children: [
-            SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: accent)),
+            Icon(Icons.playlist_remove_rounded, size: 18, color: theme.hintColor),
             const SizedBox(width: 10),
-            Text('正在加载剧集...', style: TextStyle(fontSize: 13, color: theme.hintColor)),
+            Expanded(
+              child: Text(
+                '暂未扫描到可播放剧集，请检查网盘登录状态或点击上方「目录浏览」查看分享目录',
+                style: TextStyle(fontSize: 13, color: theme.hintColor),
+              ),
+            ),
           ],
         ),
       );
@@ -384,6 +404,7 @@ class _DslEpisodeMatrixCardState extends State<DslEpisodeMatrixCard> {
                 itemBuilder: (_, idx) {
                   final ep = episodes[idx];
                   final globalIdx = safeChunk * _pageSize + idx;
+                  final realIdx = _reversed ? (rawEps.length - 1 - globalIdx) : globalIdx;
                   final img = '${ep['still'] ?? ep['thumb'] ?? ep['pic'] ?? ep['cover'] ?? ''}'.trim();
                   final sub = '${ep['subtitle'] ?? ep['overview'] ?? ep['runtime'] ?? ep['tmdbName'] ?? ''}'.trim();
                   return DslEpisodeStillCard(
@@ -392,7 +413,7 @@ class _DslEpisodeMatrixCardState extends State<DslEpisodeMatrixCard> {
                     imageUrl: img,
                     selected: idx == 0,
                     autoFocus: isTv && idx == 0,
-                    onTap: () => widget.onTrigger(widget.node.onClick, item: ep, index: globalIdx),
+                    onTap: () => widget.onTrigger(widget.node.onClick, item: ep, index: realIdx),
                   );
                 },
               ),
@@ -411,11 +432,12 @@ class _DslEpisodeMatrixCardState extends State<DslEpisodeMatrixCard> {
               itemBuilder: (_, idx) {
                 final ep = episodes[idx];
                 final globalIdx = safeChunk * _pageSize + idx;
+                final realIdx = _reversed ? (rawEps.length - 1 - globalIdx) : globalIdx;
                 return DslEpisodeTile(
                   label: cleanedEpNames[idx],
                   tooltip: rawEpNames[idx],
                   autoFocus: isTv && idx == 0,
-                  onTap: () => widget.onTrigger(widget.node.onClick, item: ep, index: globalIdx),
+                  onTap: () => widget.onTrigger(widget.node.onClick, item: ep, index: realIdx),
                 );
               },
             ),

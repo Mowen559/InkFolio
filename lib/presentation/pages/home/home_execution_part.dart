@@ -99,7 +99,7 @@ extension _HomeExecutionPart on _HomePageState {
       return;
     }
 
-    final activeCate = filter ?? _selectedFilterValue;
+    if (forceRefresh && isUserInitiated) targetRule.nativeJavaCompatibility = null; final activeCate = filter ?? _selectedFilterValue;
     final now = DateTime.now();
     final sameTarget = _activeExecutingRuleId == targetRule.id && _activeExecutingCate == activeCate;
 

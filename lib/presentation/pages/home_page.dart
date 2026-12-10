@@ -10,6 +10,7 @@ import '../../core/browser/hiker_browser_service.dart';
 import '../../core/cache/rule_page_cache_lifecycle.dart';
 import '../../core/config/app_settings.dart';
 import '../../core/database/app_database.dart';
+import '../../core/dsl/dsl_hiker_interop_helper.dart';
 import '../../core/device/device_profile.dart';
 import '../../core/engine/hiker_isolate_runner.dart';
 import '../../core/engine/hiker_ui_actions.dart';
@@ -129,9 +130,10 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
     RuleImportService.changeNotifier.addListener(_onRuleListChanged);
     AppSettings.instance.addListener(_onSettingsChanged);
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (AppSettings.instance.hasAcceptedUserAgreement) {
-        RuleClipboardDetector.instance.checkAndPrompt(context);
-      }
+      RuleClipboardDetector.instance.startForegroundWatch(
+        () => context,
+        canPrompt: () => mounted && AppSettings.instance.hasAcceptedUserAgreement,
+      );
     });
     _registerHomeAgentHandle();
   }
@@ -181,9 +183,10 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
       if (AppSettings.instance.hasAcceptedUserAgreement) {
-        RuleClipboardDetector.instance.checkAndPrompt(context);
+        RuleClipboardDetector.instance.resumeForegroundWatch(context);
       }
     } else if (state == AppLifecycleState.paused || state == AppLifecycleState.hidden) {
+      RuleClipboardDetector.instance.pauseForegroundWatch();
       PaintingBinding.instance.imageCache.clearLiveImages();
       HikerImageFallbackFetcher.instance.clearMemory();
     }
@@ -229,6 +232,7 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
 
   @override
   void dispose() {
+    RuleClipboardDetector.instance.stopForegroundWatch();
     AgentContextRegistry.instance.unregister('home_root');
     WidgetsBinding.instance.removeObserver(this);
     _scrollController.removeListener(_onScroll);

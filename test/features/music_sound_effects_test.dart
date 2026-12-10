@@ -56,8 +56,61 @@ void main() {
       await tester.pumpWidget(const MaterialApp(home: Scaffold(body: AudioSoundEffectSheet())));
       expect(find.text('均衡器'), findsOneWidget);
       expect(find.textContaining('音调升降'), findsOneWidget);
+      expect(find.textContaining('轻量内核下音调通过播放速率联动实现'), findsOneWidget);
       expect(find.text('环境混响音效'), findsNothing);
       expect(find.text('3D 立体环绕（建议耳机）'), findsNothing);
+    });
+  });
+
+  group('AudioSoundEffectService 音调与倍速统一协调测试', () {
+    setUp(() {
+      AudioSoundEffectService.instance.resetForTest();
+    });
+
+    tearDown(() {
+      AudioSoundEffectService.instance.resetForTest();
+    });
+
+    test('倍速与音调协同合成速率，重置音调不丢失用户倍速且恢复音高修正', () async {
+      final service = AudioSoundEffectService.instance;
+      final props = <(String, String)>[];
+      final rates = <double>[];
+      service.debugSetPropertyOverride = (k, v) async => props.add((k, v));
+      service.debugSetRateOverride = (r) async => rates.add(r);
+
+      // 1. 设置 1.5x 倍速、保持默认音调 -> 开启 audio-pitch-correction=yes，速率 1.5
+      await service.setBasePlaybackRate(1.5);
+      expect(service.basePlaybackRate, 1.5);
+      expect(service.effectivePlaybackRate, 1.5);
+      expect(props, contains(('audio-pitch-correction', 'yes')));
+      expect(rates.last, 1.5);
+
+      // 2. 调音调为 1.2x -> 关闭 audio-pitch-correction，合成速率 1.8，保留 1.5x 倍速记忆
+      props.clear();
+      rates.clear();
+      service.setPitchRate(1.2);
+      await service.applyToPlayer(null);
+      expect(service.basePlaybackRate, 1.5);
+      expect(service.effectivePlaybackRate, 1.8);
+      expect(props, contains(('audio-pitch-correction', 'no')));
+      expect(rates.last, 1.8);
+
+      // 3. 在非默认音调期间修改倍速为 1.25x -> 复合速率 1.50，不覆写音调 1.2x
+      rates.clear();
+      await service.setBasePlaybackRate(1.25);
+      expect(service.config.pitchRate, 1.2);
+      expect(service.effectivePlaybackRate, 1.5);
+      expect(rates.last, 1.5);
+
+      // 4. 重置音调 -> 恢复 audio-pitch-correction=yes，同时还原用户倍速 1.25x（而非重置成 1.0）
+      props.clear();
+      rates.clear();
+      service.resetPitch();
+      await service.applyToPlayer(null);
+      expect(service.config.pitchRate, 1.0);
+      expect(service.basePlaybackRate, 1.25);
+      expect(props, contains(('audio-pitch-correction', 'yes')));
+      expect(rates.last, 1.25);
     });
   });
 }

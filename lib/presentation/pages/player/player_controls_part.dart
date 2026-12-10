@@ -225,7 +225,15 @@ extension _PlayerControlsPart on _PlayerPageState {
     } else if (key == LogicalKeyboardKey.keyF || key == LogicalKeyboardKey.f11) {
       _setFullscreen(!_isFullscreen);
     } else if (TvRemoteKeyMapper.isBackKey(key)) {
-      if (_handleBackAction()) Navigator.maybePop(context);
+      if (widget.embeddedMode) {
+        if (_showEpisodeDrawer) {
+          _closeEpisodeDrawerAndRestoreFocus();
+        } else {
+          widget.onEmbeddedBack?.call();
+        }
+      } else if (_handleBackAction() && mounted) {
+        Navigator.of(context).pop();
+      }
     }
   }
 

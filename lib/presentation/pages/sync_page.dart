@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../../core/auth/cloud_auth_service.dart';
 import '../../core/config/app_settings.dart';
+import '../../core/config/download_preferences.dart';
 import '../../core/database/app_database.dart';
 import '../../core/device/device_profile.dart';
 import '../../core/sync/lan_sync_service.dart';
@@ -27,6 +28,7 @@ import '../../core/device/app_device_info_service.dart';
 import '../../core/util/cache_manager_service.dart';
 import 'downloads_page.dart';
 import 'settings/cache_detail_dialog.dart';
+import 'settings/download_settings_sheet.dart';
 
 /// 全端协同与数据同步总览 (四行分级导航)
 class SyncPage extends StatefulWidget {
@@ -51,6 +53,7 @@ class _SyncPageState extends State<SyncPage> {
     CloudAuthService.instance.addListener(_onAuthChanged);
     SyncManager.instance.addListener(_onSyncManagerChanged);
     AppSettings.instance.addListener(_onSettingsChanged);
+    DownloadPreferences.instance.addListener(_onSettingsChanged);
   }
 
   @override
@@ -58,6 +61,7 @@ class _SyncPageState extends State<SyncPage> {
     CloudAuthService.instance.removeListener(_onAuthChanged);
     SyncManager.instance.removeListener(_onSyncManagerChanged);
     AppSettings.instance.removeListener(_onSettingsChanged);
+    DownloadPreferences.instance.removeListener(_onSettingsChanged);
     super.dispose();
   }
 
@@ -180,6 +184,9 @@ class _SyncPageState extends State<SyncPage> {
             await Navigator.of(context).push(MaterialPageRoute(builder: (_) => const DownloadsPage()));
             _refreshCacheReport();
           },
+          downloadSettingsSummary:
+              '${DownloadPreferences.instance.maxConcurrentTasks}任务 · ${DownloadPreferences.instance.hlsSegmentThreads}线程',
+          onOpenDownloadSettings: () => DownloadSettingsSheet.show(context),
         ),
         SizedBox(height: isTv ? 24 : 20),
         _buildSectionHeader(theme, '关于与支持', isTv: isTv),

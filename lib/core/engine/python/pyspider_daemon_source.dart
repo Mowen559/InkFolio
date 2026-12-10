@@ -45,30 +45,50 @@ def _reply(msg):
         _PROTO_OUT.flush()
 
 
+def _refresh_spider_extend(inst, extend):
+    if getattr(inst, "_last_extend", None) == extend:
+        return
+    if hasattr(inst, "setExtendInfo"):
+        try:
+            entry._invoke_adapted(inst.setExtendInfo, [extend])
+        except Exception:
+            pass
+    if hasattr(inst, "init"):
+        try:
+            entry._invoke_adapted(inst.init, [extend])
+        except Exception:
+            pass
+    try:
+        inst._last_extend = extend
+    except Exception:
+        pass
+
+
 def _get_spider(key, py_path, extend="", extra_lib_paths=None):
     global _RECENT_KEY
     norm_path = entry._resolve_norm_path(py_path)
     if not norm_path or not os.path.exists(norm_path):
         raise FileNotFoundError(f"File not found: {norm_path}")
     cache_key = f"{key}|{norm_path}"
-    inst = _SPIDERS.get(cache_key)
-    if inst is None:
-        with _LOCK:
-            init_lock = _INIT_LOCKS.setdefault(cache_key, threading.Lock())
-        with init_lock:
-            inst = _SPIDERS.get(cache_key)
-            if inst is None:
-                inst = entry._load_spider_instance(
-                    norm_path,
-                    extend=extend,
-                    extra_lib_paths=extra_lib_paths or [],
-                )
-                try:
-                    inst._site_key = cache_key
-                    inst._proxy_port = _PROXY_PORT
-                except Exception:
-                    pass
-                _SPIDERS[cache_key] = inst
+    with _LOCK:
+        init_lock = _INIT_LOCKS.setdefault(cache_key, threading.Lock())
+    with init_lock:
+        inst = _SPIDERS.get(cache_key)
+        if inst is None:
+            inst = entry._load_spider_instance(
+                norm_path,
+                extend=extend,
+                extra_lib_paths=extra_lib_paths or [],
+            )
+            try:
+                inst._site_key = cache_key
+                inst._proxy_port = _PROXY_PORT
+                inst._last_extend = extend
+            except Exception:
+                pass
+            _SPIDERS[cache_key] = inst
+        elif getattr(inst, "_last_extend", None) != extend:
+            _refresh_spider_extend(inst, extend)
     with _LOCK:
         _RECENT_KEY = cache_key
     return inst

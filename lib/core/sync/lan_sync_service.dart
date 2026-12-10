@@ -8,23 +8,20 @@ import 'sync_models.dart';
 
 /// 局域网在线节点描述
 class LanPeerDevice {
-  final String deviceId;
-  final String deviceName;
-  final String platform;
-  final String ip;
-  final int port;
-  final int lastSeenMs;
+  final String deviceId, deviceName, platform, ip;
+  final int port, lastSeenMs;
+  final int? lanRpcPort;
+  final List<String> capabilities;
 
   const LanPeerDevice({
-    required this.deviceId,
-    required this.deviceName,
-    required this.platform,
-    required this.ip,
-    required this.port,
-    required this.lastSeenMs,
+    required this.deviceId, required this.deviceName, required this.platform,
+    required this.ip, required this.port, required this.lastSeenMs,
+    this.lanRpcPort, this.capabilities = const [],
   });
 
   String get endpoint => '$ip:$port';
+  bool get hasLanRpc => (lanRpcPort ?? 0) > 0;
+  String? get lanRpcEndpoint => hasLanRpc ? 'http://$ip:$lanRpcPort' : null;
 }
 
 /// 跨端局域网视频播放接力载荷
@@ -130,6 +127,14 @@ class LanSyncService extends ChangeNotifier {
   final String _deviceId = 'dc_${Platform.operatingSystem}_${DateTime.now().millisecondsSinceEpoch % 100000}';
   final Map<String, LanPeerDevice> _peers = {};
   void Function(LanPlaybackHandoffPayload payload)? onHandoffReceived;
+  int? Function()? lanRpcPortProvider;
+  List<String> Function()? lanCapabilitiesProvider;
+
+  Map<String, dynamic> _discoveryMeta() {
+    final rpcPort = lanRpcPortProvider?.call();
+    final caps = lanCapabilitiesProvider?.call() ?? (rpcPort != null && rpcPort > 0 ? const ['tvbox_jar'] : const <String>[]);
+    return {if (rpcPort != null && rpcPort > 0) 'lanRpcPort': rpcPort, if (caps.isNotEmpty) 'capabilities': caps};
+  }
 
   LanSyncService._init();
 
@@ -213,12 +218,8 @@ class LanSyncService extends ChangeNotifier {
       if (await DslLanPreviewHandler.tryHandle(request, localDeviceName)) return;
       if (request.method == 'GET' && path == '/api/lan/ping') {
         await _writeJson(request, {
-          'code': 200,
-          'ok': true,
-          'deviceId': _deviceId,
-          'deviceName': localDeviceName,
-          'platform': Platform.operatingSystem,
-          'port': port,
+          'code': 200, 'ok': true, 'deviceId': _deviceId, 'deviceName': localDeviceName,
+          'platform': Platform.operatingSystem, 'port': port, ..._discoveryMeta(),
         });
         return;
       }
@@ -307,25 +308,22 @@ class LanSyncService extends ChangeNotifier {
       if (peerId.isEmpty || peerId == _deviceId) return;
 
       final peerPort = (map['httpPort'] as num?)?.toInt() ?? defaultHttpPort;
+      final capsRaw = map['capabilities'];
       final peer = LanPeerDevice(
-        deviceId: peerId,
-        deviceName: map['deviceName']?.toString() ?? dg.address.address,
-        platform: map['platform']?.toString() ?? 'unknown',
-        ip: dg.address.address,
-        port: peerPort,
-        lastSeenMs: DateTime.now().millisecondsSinceEpoch,
+        deviceId: peerId, deviceName: map['deviceName']?.toString() ?? dg.address.address,
+        platform: map['platform']?.toString() ?? 'unknown', ip: dg.address.address,
+        port: peerPort, lastSeenMs: DateTime.now().millisecondsSinceEpoch,
+        lanRpcPort: (map['lanRpcPort'] as num?)?.toInt(),
+        capabilities: capsRaw is List ? capsRaw.map((e) => '$e').toList() : const [],
       );
       _peers[peer.endpoint] = peer;
       notifyListeners();
 
       if (map['type'] == 'discover' && _isRunning) {
         final reply = utf8.encode(jsonEncode({
-          'magic': protocolMagic,
-          'type': 'announce',
-          'deviceId': _deviceId,
-          'deviceName': localDeviceName,
-          'platform': Platform.operatingSystem,
-          'httpPort': port,
+          'magic': protocolMagic, 'type': 'announce', 'deviceId': _deviceId,
+          'deviceName': localDeviceName, 'platform': Platform.operatingSystem,
+          'httpPort': port, ..._discoveryMeta(),
         }));
         _udpSocket?.send(reply, dg.address, dg.port);
       }
@@ -346,12 +344,9 @@ class LanSyncService extends ChangeNotifier {
         });
       }
       final packet = utf8.encode(jsonEncode({
-        'magic': protocolMagic,
-        'type': 'discover',
-        'deviceId': _deviceId,
-        'deviceName': localDeviceName,
-        'platform': Platform.operatingSystem,
-        'httpPort': port,
+        'magic': protocolMagic, 'type': 'discover', 'deviceId': _deviceId,
+        'deviceName': localDeviceName, 'platform': Platform.operatingSystem,
+        'httpPort': port, ..._discoveryMeta(),
       }));
       sock.send(packet, InternetAddress('255.255.255.255'), discoveryUdpPort);
       final localIps = await getLocalIpAddresses();
@@ -400,13 +395,15 @@ class LanSyncService extends ChangeNotifier {
       if (res.statusCode != HttpStatus.ok) return null;
       final body = jsonDecode(await utf8.decoder.bind(res).join()) as Map<String, dynamic>;
       final uri = Uri.parse(base);
+      final capsRaw = body['capabilities'];
       final peer = LanPeerDevice(
         deviceId: body['deviceId']?.toString() ?? base,
         deviceName: body['deviceName']?.toString() ?? uri.host,
         platform: body['platform']?.toString() ?? 'remote',
-        ip: uri.host,
-        port: (body['port'] as num?)?.toInt() ?? uri.port,
+        ip: uri.host, port: (body['port'] as num?)?.toInt() ?? uri.port,
         lastSeenMs: DateTime.now().millisecondsSinceEpoch,
+        lanRpcPort: (body['lanRpcPort'] as num?)?.toInt(),
+        capabilities: capsRaw is List ? capsRaw.map((e) => '$e').toList() : const [],
       );
       _peers[peer.endpoint] = peer;
       notifyListeners();

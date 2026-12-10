@@ -19,7 +19,12 @@ class PlayerStallWatchdog {
   final int thrashCountThreshold;
   final Duration switchCooldown;
   final Duration startupTimeout;
+  final Duration cloudStartupTimeout;
+  final Duration p2pStartupTimeout;
+  final Duration p2pHardStallThreshold;
 
+  bool _isP2pStream = false;
+  bool _isCloudStream = false;
   DateTime? _bufferingStartedAt;
   DateTime? _startupStallStartedAt;
   Duration _positionAtBufferStart = Duration.zero;
@@ -35,7 +40,34 @@ class PlayerStallWatchdog {
     this.thrashCountThreshold = 3,
     this.switchCooldown = const Duration(seconds: 8),
     this.startupTimeout = const Duration(seconds: 18),
+    this.cloudStartupTimeout = const Duration(seconds: 45),
+    this.p2pStartupTimeout = const Duration(seconds: 90),
+    this.p2pHardStallThreshold = const Duration(seconds: 30),
   });
+
+  /// 识别本地 Torrest / rqbit P2P 边下边播流，放宽首帧与中途分片拉取等待阈值
+  static bool isLocalTorrentStreamUrl(String rawUrl) {
+    final uri = Uri.tryParse(rawUrl.trim());
+    if (uri == null) return false;
+    final host = uri.host.trim().toLowerCase();
+    final isLocalHost = host == '127.0.0.1' ||
+        host == 'localhost' ||
+        host == '::1' ||
+        host.startsWith('192.168.') ||
+        host.startsWith('10.');
+    final path = uri.path.toLowerCase();
+    return isLocalHost && path.contains('/torrents/') && (path.contains('/serve') || path.contains('/stream'));
+  }
+
+  void setStreamMode({required bool isP2pStream, bool isCloudStream = false}) {
+    _isP2pStream = isP2pStream;
+    _isCloudStream = isCloudStream;
+  }
+
+  Duration get _effectiveStartupTimeout =>
+      _isP2pStream ? p2pStartupTimeout : (_isCloudStream ? cloudStartupTimeout : startupTimeout);
+  Duration get _effectiveHardStallThreshold =>
+      _isP2pStream ? p2pHardStallThreshold : (_isCloudStream ? const Duration(seconds: 15) : hardStallThreshold);
 
   void resetForNewEpisode([DateTime? now]) {
     _bufferingStartedAt = null;
@@ -92,7 +124,7 @@ class PlayerStallWatchdog {
       } else if ((position - _positionAtStartupStart).inMilliseconds.abs() > 600) {
         _startupStallStartedAt = ts;
         _positionAtStartupStart = position;
-      } else if (ts.difference(_startupStallStartedAt!) >= startupTimeout) {
+      } else if (ts.difference(_startupStallStartedAt!) >= _effectiveStartupTimeout) {
         return StallRecoveryAction.hardStallFailover;
       }
       return StallRecoveryAction.none;
@@ -134,7 +166,7 @@ class PlayerStallWatchdog {
       return StallRecoveryAction.none;
     }
 
-    if (_bufferingStartedAt != null && ts.difference(_bufferingStartedAt!) >= hardStallThreshold) {
+    if (_bufferingStartedAt != null && ts.difference(_bufferingStartedAt!) >= _effectiveHardStallThreshold) {
       return StallRecoveryAction.hardStallFailover;
     }
     return StallRecoveryAction.none;

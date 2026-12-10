@@ -2,8 +2,10 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'magnet_driver.dart';
 import 'magnet_models.dart';
+import 'magnet_uri_normalizer.dart';
 import 'drivers/thunder_driver.dart';
 import 'drivers/http_daemon_driver.dart';
+import 'drivers/http_daemon_protocol_adapter.dart';
 
 /// 磁力流媒体解析引擎统一管理器与热插拔注册中心 (MagnetStreamingManager)
 ///
@@ -127,7 +129,8 @@ class MagnetStreamingManager {
     }
     try {
       await driver.init();
-      return await driver.parseMagnet(url);
+      final preparedUrl = await MagnetUriNormalizer.prepareForDriver(url, driverId: driver.id);
+      return await driver.parseMagnet(preparedUrl);
     } catch (e) {
       debugPrint('[MagnetStreamingManager] parseMagnet error with driver ${driver.id}: $e');
       return null;
@@ -161,6 +164,24 @@ class MagnetStreamingManager {
     }
     final tid = taskId ?? _currentTaskId ?? '';
     return await driver.getTaskInfo(tid, fileIndex: fileIndex);
+  }
+
+  /// 退出播放器时按媒体源类型清理：直链磁力整包停止；Torrest 单文件 HTTP 流则停下对应 fileIndex 而不删种子列表
+  Future<bool> stopStreamForUrl(String? videoUrl) async {
+    final raw = videoUrl?.trim() ?? '';
+    if (raw.isEmpty) return false;
+    if (isMagnetOrThunder(raw)) {
+      return stopTask();
+    }
+    if (raw.contains('/torrents/') && raw.contains('/files/') && raw.contains('/serve')) {
+      final client = HttpClient()..connectionTimeout = const Duration(seconds: 2);
+      try {
+        return await HttpDaemonProtocolAdapter.stopTorrestFileByServeUrl(client, raw);
+      } finally {
+        client.close(force: true);
+      }
+    }
+    return false;
   }
 
   /// 停止下载任务并释放资源（强幂等性）

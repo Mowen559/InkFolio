@@ -317,7 +317,7 @@ class DeepAppRuleValidator {
       _checkExpressions(node['bind'], '$path.bind', errors);
     }
 
-    for (final actKey in const ['onClick', 'onChange', 'onSubmit']) {
+    for (final actKey in const ['onClick', 'onChange', 'onChangeEnd', 'onSubmit']) {
       final actions = node[actKey];
       if (actions is! List) continue;
       for (var i = 0; i < actions.length; i++) {
@@ -348,27 +348,19 @@ class DeepAppRuleValidator {
       }
     }
 
-    if (node['itemTemplate'] is Map) {
-      _validateNode(
-        Map<String, dynamic>.from(node['itemTemplate'] as Map),
-        '$path.itemTemplate',
-        pageKeys: pageKeys,
-        components: components,
-        supportsMobile: supportsMobile,
-        errors: errors,
-        warnings: warnings,
-      );
+    final branchList = <MapEntry<String, dynamic>>[
+      if (node['thenChild'] is Map) MapEntry('thenChild', node['thenChild']),
+      if (node['elseChild'] is Map) MapEntry('elseChild', node['elseChild']),
+      if (node['defaultCase'] is Map) MapEntry('defaultCase', node['defaultCase']),
+      if (node['itemTemplate'] is Map) MapEntry('itemTemplate', node['itemTemplate']),
+      if (node['mobileFallback'] is Map) MapEntry('mobileFallback', node['mobileFallback']),
+    ];
+    if (node['cases'] is Map) {
+      (node['cases'] as Map).forEach((k, v) { if (v is Map) branchList.add(MapEntry('cases.$k', v)); });
     }
-    if (node['mobileFallback'] is Map) {
-      _validateNode(
-        Map<String, dynamic>.from(node['mobileFallback'] as Map),
-        '$path.mobileFallback',
-        pageKeys: pageKeys,
-        components: components,
-        supportsMobile: supportsMobile,
-        errors: errors,
-        warnings: warnings,
-      );
+    for (final b in branchList) {
+      _validateNode(Map<String, dynamic>.from(b.value as Map), '$path.${b.key}',
+        pageKeys: pageKeys, components: components, supportsMobile: supportsMobile, errors: errors, warnings: warnings);
     }
     if (node['children'] is List) {
       final list = node['children'] as List;
@@ -414,7 +406,14 @@ class DeepAppRuleValidator {
             walk(c);
           }
         }
-        if (node['itemTemplate'] is Map) walk(node['itemTemplate']);
+        for (final k in const ['itemTemplate', 'thenChild', 'elseChild', 'defaultCase', 'mobileFallback']) {
+          if (node[k] is Map) walk(node[k]);
+        }
+        if (node['cases'] is Map) {
+          for (final v in (node['cases'] as Map).values) {
+            walk(v);
+          }
+        }
       }
 
       walk(comp['root']);

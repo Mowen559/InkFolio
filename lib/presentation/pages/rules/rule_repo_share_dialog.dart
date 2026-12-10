@@ -2,7 +2,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../../../core/market/rule_repo_contribution_service.dart';
+import '../../../core/market/rule_repo_github_direct_helper.dart';
 import '../../../domain/models/rule.dart';
+import 'rule_repo_token_tile.dart';
 
 /// 分享规则到社区规则仓库对话框
 class RuleRepoShareDialog extends StatefulWidget {
@@ -31,6 +33,7 @@ class _RuleRepoShareDialogState extends State<RuleRepoShareDialog> {
   late final TextEditingController _contributorCtrl;
   late final TextEditingController _versionCtrl;
   final TextEditingController _descCtrl = TextEditingController();
+  final TextEditingController _tokenCtrl = TextEditingController();
   late String _category;
 
   bool _submitting = false;
@@ -55,6 +58,7 @@ class _RuleRepoShareDialogState extends State<RuleRepoShareDialog> {
     _contributorCtrl.dispose();
     _versionCtrl.dispose();
     _descCtrl.dispose();
+    _tokenCtrl.dispose();
     super.dispose();
   }
 
@@ -69,13 +73,19 @@ class _RuleRepoShareDialogState extends State<RuleRepoShareDialog> {
       _errorText = null;
     });
     try {
+      final token = _tokenCtrl.text.trim();
+      await RuleRepoGithubDirectHelper.saveToken(token);
       final res = await RuleRepoContributionService.instance.submitRule(
         rule: widget.rule,
         category: _category,
         version: _versionCtrl.text,
         description: desc,
         contributorName: _contributorCtrl.text,
+        personalToken: token,
       );
+      if (res.requiresManualPaste && (res.manualPastePayload ?? '').isNotEmpty) {
+        await Clipboard.setData(ClipboardData(text: res.manualPastePayload!));
+      }
       if (mounted) setState(() => _result = res);
     } catch (e) {
       if (mounted) setState(() => _errorText = e.toString().replaceFirst('Exception: ', ''));
@@ -267,7 +277,9 @@ class _RuleRepoShareDialogState extends State<RuleRepoShareDialog> {
             errorText: _errorText,
           ),
         ),
-        const SizedBox(height: 18),
+        const SizedBox(height: 8),
+        RuleRepoTokenTile(controller: _tokenCtrl, disabled: _submitting),
+        const SizedBox(height: 12),
         Row(
           mainAxisAlignment: MainAxisAlignment.end,
           children: [

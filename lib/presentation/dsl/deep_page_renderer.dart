@@ -4,6 +4,7 @@ import '../../core/device/device_profile.dart';
 import '../../core/dsl/dsl_action_condition_helper.dart';
 import '../../core/dsl/dsl_block_ref_resolver.dart';
 import '../../core/dsl/dsl_expression_and_extractors.dart';
+import '../../core/dsl/dsl_v3_action_helper.dart';
 import '../../domain/dsl/deep_page_models.dart';
 import '../components/tv_focusable_card.dart';
 import '../toolkits/dsl_capability_providers_panel.dart';
@@ -14,6 +15,9 @@ import 'dsl_floating_toolbar.dart';
 import 'dsl_form_widgets.dart';
 import 'dsl_freeform_widgets.dart';
 import 'dsl_shell_widgets.dart';
+import 'dsl_v3_controls_builder.dart';
+import 'dsl_v3_style_tokens.dart';
+import 'dsl_v3_widgets.dart';
 
 export 'dsl_controls_and_host.dart' show DeepAppHostPage;
 
@@ -93,30 +97,34 @@ class _DeepPageRendererState extends State<DeepPageRenderer> {
     _sidebarFocusNodes[idx].requestFocus();
   }
 
-  Map<String, dynamic> _scope({Map<String, dynamic>? item, int? index}) => {
-        'state': widget.state,
-        'appState': widget.appState,
-        'route': widget.route,
-        if (!widget.pkg.isV2Contract) 'params': widget.route,
-        'form': widget.form,
+  Map<String, dynamic> _scope({Map<String, dynamic>? item, int? index, Map<String, dynamic>? compProps}) => {
+        if (compProps == null) ...{
+          'state': widget.state,
+          'appState': widget.appState,
+          'route': widget.route,
+          if (!widget.pkg.isStrictContract) 'params': widget.route,
+          'form': widget.form,
+        },
+        if (compProps != null) 'props': compProps,
         if (item != null) 'item': item,
         if (index != null) 'index': index,
       };
 
-  Map<String, dynamic> _resolveProps(DeepNodeDefinition node, {Map<String, dynamic>? item, int? index}) {
-    final evaluated = DslExpressionAndExtractors.evaluate(node.props, _scope(item: item, index: index));
+  Map<String, dynamic> _resolveProps(DeepNodeDefinition node, {Map<String, dynamic>? item, int? index, Map<String, dynamic>? compProps}) {
+    final evaluated = DslExpressionAndExtractors.evaluate(node.props, _scope(item: item, index: index, compProps: compProps));
     return evaluated is Map ? Map<String, dynamic>.from(evaluated) : const {};
   }
 
-  dynamic _resolveBind(DeepNodeDefinition node, {Map<String, dynamic>? item, int? index}) {
+  dynamic _resolveBind(DeepNodeDefinition node, {Map<String, dynamic>? item, int? index, Map<String, dynamic>? compProps}) {
     final raw = node.bind?.trim();
     if (raw == null || raw.isEmpty) return null;
-    final scope = _scope(item: item, index: index);
+    final scope = _scope(item: item, index: index, compProps: compProps);
     if (!raw.contains(r'${') &&
         (raw.startsWith('state.') ||
             raw.startsWith('appState.') ||
             raw.startsWith('route.') ||
-            (!widget.pkg.isV2Contract && raw.startsWith('params.')) ||
+            (!widget.pkg.isStrictContract && raw.startsWith('params.')) ||
+            raw.startsWith('props.') ||
             raw.startsWith('item.') ||
             raw.startsWith('form.'))) {
       return DslExpressionAndExtractors.readPath(scope, raw);
@@ -139,56 +147,8 @@ class _DeepPageRendererState extends State<DeepPageRenderer> {
     Map<String, dynamic> props, {
     Widget? trailingWidget,
     VoidCallback? onTrailingTap,
-  }) {
-    final theme = Theme.of(context);
-    final title = props['title']?.toString() ?? '';
-    final subtitle = props['subtitle']?.toString() ?? '';
-    final trailingText = props['trailingText']?.toString() ?? '';
-    if (title.isEmpty && trailingWidget == null && trailingText.isEmpty) return const SizedBox.shrink();
-
-    return Padding(
-      padding: const EdgeInsets.only(top: 10, bottom: 14),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                if (title.isNotEmpty)
-                  Text(title, style: TextStyle(fontSize: 19, fontWeight: FontWeight.w800, color: theme.colorScheme.onSurface, letterSpacing: 0.2)),
-                if (subtitle.isNotEmpty) ...[
-                  if (title.isNotEmpty) const SizedBox(height: 4),
-                  Text(
-                    subtitle,
-                    maxLines: 4,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(fontSize: 12.5, color: theme.hintColor),
-                  ),
-                ],
-              ],
-            ),
-          ),
-          if (trailingWidget != null) ...[
-            const SizedBox(width: 10),
-            trailingWidget,
-          ] else if (trailingText.isNotEmpty) ...[
-            const SizedBox(width: 10),
-            TvFocusable(
-              scaleMultiplier: 1.04,
-              borderRadius: BorderRadius.circular(8),
-              onTap: onTrailingTap,
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
-                child: Text(trailingText, style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: theme.hintColor)),
-              ),
-            ),
-          ],
-        ],
-      ),
-    );
-  }
+  }) =>
+      buildDslSectionHeaderWidget(context, props, trailingWidget: trailingWidget, onTrailingTap: onTrailingTap);
 
   VoidCallback? _resolveQuickPlayFirst(DeepNodeDefinition tree) {
     DeepNodeDefinition? epNode;
@@ -211,6 +171,8 @@ class _DeepPageRendererState extends State<DeepPageRenderer> {
     return () => widget.onTriggerActions(epNode!.onClick, item: firstEp, index: 0);
   }
 
+  int _renderNodeCount = 0;
+
   Widget _buildBoxWidget(
     BuildContext context,
     DeepNodeDefinition node, {
@@ -221,20 +183,58 @@ class _DeepPageRendererState extends State<DeepPageRenderer> {
     Map<String, dynamic>? item,
     int? index,
     List<Map<String, dynamic>>? siblingItems,
+    Map<String, dynamic>? compProps,
+    List<DeepNodeDefinition>? slotChildren,
+    Map<String, List<Map<String, dynamic>>>? compEvents,
+    int componentDepth = 0,
   }) {
+    _renderNodeCount += 1;
+    if (_renderNodeCount > DslV3ControlsBuilder.maxRenderNodes) {
+      return _renderNodeCount == DslV3ControlsBuilder.maxRenderNodes + 1
+          ? const DslV3TruncationBanner(text: '页面展开节点已触及渲染上限 2000，超出部分已安全截断。')
+          : const SizedBox.shrink();
+    }
+    final exprScope = _scope(item: item, index: index, compProps: compProps);
     if (widget.autoInfiniteScroll && node.type == 'Pagination') return const SizedBox.shrink();
-    if (node.visibleWhen != null && !DslActionConditionHelper.matches(node.visibleWhen, _scope(item: item, index: index))) {
+    if (node.visibleWhen != null && !DslActionConditionHelper.matches(node.visibleWhen, exprScope)) {
       return const SizedBox.shrink();
     }
     if (node.type == 'BlockRef') {
       final expanded = resolveDslBlockRefNode(node);
       if (expanded != null) {
-        return _buildBoxWidget(context, expanded, fullBleedHero: fullBleedHero, stageFocusNode: stageFocusNode, onJumpLeftSidebar: onJumpLeftSidebar, onQuickPlayFirst: onQuickPlayFirst, item: item, index: index);
+        return _buildBoxWidget(context, expanded, fullBleedHero: fullBleedHero, stageFocusNode: stageFocusNode, onJumpLeftSidebar: onJumpLeftSidebar, onQuickPlayFirst: onQuickPlayFirst, item: item, index: index, compProps: compProps, slotChildren: slotChildren, compEvents: compEvents, componentDepth: componentDepth);
       }
     }
-    final props = _resolveProps(node, item: item, index: index);
-    final bound = _resolveBind(node, item: item, index: index);
+    final customOrSlot = DslV3ControlsBuilder.buildCustomOrSlot(
+      context: context, pkg: widget.pkg, node: node, outerScope: _scope(item: item, index: index),
+      componentDepth: componentDepth, slotChildren: slotChildren, compEvents: compEvents ?? node.events,
+      evalFn: DslExpressionAndExtractors.evaluate,
+      renderScoped: (nextNode, {compProps, slotChildren, compEvents, componentDepth = 0}) => _buildBoxWidget(
+        context, nextNode, item: item, index: index, siblingItems: siblingItems,
+        compProps: compProps, slotChildren: slotChildren, compEvents: compEvents, componentDepth: componentDepth,
+      ),
+    );
+    if (customOrSlot != null) return customOrSlot;
+    final props = _resolveProps(node, item: item, index: index, compProps: compProps);
+    final bound = _resolveBind(node, item: item, index: index, compProps: compProps);
     final variant = node.variant ?? 'default';
+
+    void scopedTrigger(List<Map<String, dynamic>> acts, {Map<String, dynamic>? item, int? index, Map<String, dynamic>? event}) {
+      final resolved = DslV3ActionHelper.resolveEmittedEvents(acts, compEvents ?? node.events);
+      if (resolved.isNotEmpty) {
+        widget.onTriggerActions(resolved, item: item, index: index, event: {...?event, if (siblingItems != null && event?['__siblingItems'] == null) '__siblingItems': siblingItems});
+      }
+    }
+    Widget scopedChild(DeepNodeDefinition c, {Map<String, dynamic>? item, int? index, List<Map<String, dynamic>>? siblingItems}) =>
+        _buildBoxWidget(context, c, item: item, index: index, siblingItems: siblingItems, compProps: compProps, slotChildren: slotChildren, compEvents: compEvents, componentDepth: componentDepth);
+
+    Widget wrapStyle(Widget built) => node.style.isEmpty ? built : DslV3StyleTokens.wrapNodeStyle(context, node.style, built);
+
+    final v3Widget = DslV3ControlsBuilder.buildIfMatched(
+      node: node, props: props, bound: bound, exprScope: exprScope,
+      buildChild: scopedChild, onTrigger: scopedTrigger, item: item, index: index,
+    );
+    if (v3Widget != null) return wrapStyle(v3Widget);
 
     switch (node.type) {
       case 'FilterBar':
@@ -255,7 +255,7 @@ class _DeepPageRendererState extends State<DeepPageRenderer> {
           suggestPipeline: props['suggestPipeline']?.toString() ?? '',
           hotSearchPipeline: props['hotSearchPipeline']?.toString() ?? '',
           onQueryPipeline: widget.onQueryPipeline,
-          onSubmit: (kw) => widget.onTriggerActions(node.onSubmit, event: {'keyword': kw}),
+          onSubmit: (kw) => widget.onTriggerActions(node.onSubmit, event: {'keyword': kw, 'value': kw}),
         );
 
       case 'DataList':
@@ -280,23 +280,11 @@ class _DeepPageRendererState extends State<DeepPageRenderer> {
             ),
             for (final child in node.children)
               if (!(widget.autoInfiniteScroll && child.type == 'Pagination'))
-                Padding(padding: const EdgeInsets.only(bottom: 12), child: _buildBoxWidget(context, child, item: item, index: index)),
+                Padding(padding: const EdgeInsets.only(bottom: 12), child: scopedChild(child, item: item, index: index)),
           ],
         );
 
       default:
-        final effectiveTrigger = siblingItems != null
-            ? (List<Map<String, dynamic>> acts,
-                    {Map<String, dynamic>? item,
-                    int? index,
-                    Map<String, dynamic>? event}) =>
-                widget.onTriggerActions(
-                  acts,
-                  item: item,
-                  index: index,
-                  event: {...?event, if (event?['__siblingItems'] == null) '__siblingItems': siblingItems},
-                )
-            : widget.onTriggerActions;
         final freeform = _buildFreeformNodeIfMatched(
           context,
           node,
@@ -307,8 +295,8 @@ class _DeepPageRendererState extends State<DeepPageRenderer> {
           index: index,
           siblingItems: siblingItems,
         );
-        if (freeform != null) return freeform;
-        return DslAtomicAndCards.buildAtomicOrCard(
+        if (freeform != null) return wrapStyle(freeform);
+        return wrapStyle(DslAtomicAndCards.buildAtomicOrCard(
           context: context,
           node: node,
           props: props,
@@ -321,22 +309,24 @@ class _DeepPageRendererState extends State<DeepPageRenderer> {
           onQuickPlayFirst: onQuickPlayFirst,
           item: item,
           index: index,
-          onTrigger: effectiveTrigger,
-          buildChild: (c, {item, index, siblingItems}) =>
-              _buildBoxWidget(context, c, item: item, index: index, siblingItems: siblingItems),
-        );
+          onTrigger: scopedTrigger,
+          buildChild: scopedChild,
+        ));
     }
   }
 
   @override
   Widget build(BuildContext context) {
+    _renderNodeCount = 0;
     final mobileTree = widget.pkg.resolveMobileNode(widget.root);
     final isFreeformShell = mobileTree.type == 'SidebarShell' || widget.pkg.isAppShell;
     final isCinema = widget.pkg.styleRecipe.preset == 'cinema' && !isFreeformShell;
 
-    return DslCinemaThemeScope(
-      enabled: isCinema,
-      child: DslEditorialThemeScope(
+    return Theme(
+      data: DslV3StyleTokens.applyBrandAccent(Theme.of(context), widget.pkg.styleRecipe.brandAccent),
+      child: DslCinemaThemeScope(
+        enabled: isCinema,
+        child: DslEditorialThemeScope(
         surfaceMode: widget.pkg.styleRecipe.surfaceMode,
         enabled: !isCinema,
         child: Builder(
@@ -468,6 +458,7 @@ class _DeepPageRendererState extends State<DeepPageRenderer> {
           },
         ),
       ),
+    ),
     );
   }
 }

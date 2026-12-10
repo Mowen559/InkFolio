@@ -8,6 +8,7 @@ import 'package:dio_cookie_manager/dio_cookie_manager.dart';
 import 'package:native_dio_adapter/native_dio_adapter.dart';
 import '../download/download_curl_fallback.dart';
 import '../engine/hiker_github_mirror_router.dart';
+import '../player/local_media_proxy_router.dart';
 import 'hiker_virtual_protocol_resolver.dart';
 import 'resilient_http_connector.dart';
 import 'response_charset_decoder.dart';
@@ -39,8 +40,10 @@ class AppHttpClient {
 
   /// 将海阔规则 UA 别名（mobile / pc / system / auto / MOBILE_UA / PC_UA）归一化为真实浏览器 User-Agent，
   /// 避免将字面量 "mobile" / "pc" 发送给源站触发 nginx / WAF 404/403 拦截。
-  static String resolveUserAgent(String? rawUa, {bool preferDesktopFallback = false}) {
-    final fallback = preferDesktopFallback ? defaultDesktopUa : platformDefaultUa;
+  static String resolveUserAgent(String? rawUa, {bool? preferDesktopFallback}) {
+    final fallback = preferDesktopFallback == true
+        ? defaultDesktopUa
+        : (preferDesktopFallback == false ? defaultUa : platformDefaultUa);
     final trimmed = rawUa?.trim() ?? '';
     if (trimmed.isEmpty) return fallback;
     switch (trimmed.toLowerCase()) {
@@ -75,10 +78,12 @@ class AppHttpClient {
       ),
     );
 
-    // 忽略 SSL 证书自签或过期问题 (影视与海阔生态抓取必备)
+    // 忽略 SSL 证书自签或过期问题，并沿用快照后的真实系统代理（避免 libmpv 清空环境代理后失效）
+    LocalMediaProxyRouter.instance.captureOriginalSystemProxy();
     if (dio.httpClientAdapter is IOHttpClientAdapter) {
       (dio.httpClientAdapter as IOHttpClientAdapter).createHttpClient = () {
         final client = HttpClient();
+        client.findProxy = LocalMediaProxyRouter.instance.resolveProxyDirective;
         client.badCertificateCallback = (cert, host, port) => true;
         return client;
       };
@@ -229,7 +234,6 @@ class AppHttpClient {
 
     int? lastStatusCode;
     String? lastError;
-    bool sawHandshakeError = false;
 
     for (final targetUrl in urlsToTry) {
       for (int ci = 0; ci < clients.length; ci++) {
@@ -268,18 +272,12 @@ class AppHttpClient {
           }
           lastStatusCode = e.response?.statusCode ?? lastStatusCode;
           lastError = _formatDioError(e);
-          if (e.error is HandshakeException || '$e'.contains('HandshakeException')) {
-            sawHandshakeError = true;
-          }
           if (!silent && ci == clients.length - 1 && targetUrl == urlsToTry.last) {
             debugPrint('[AppHttpClient] fetchText 异常 ($url): $e');
           }
           if (e.response != null) break;
         } catch (e) {
           lastError = e.toString();
-          if (e is HandshakeException || '$e'.contains('HandshakeException')) {
-            sawHandshakeError = true;
-          }
           if (!silent && ci == clients.length - 1 && targetUrl == urlsToTry.last) {
             debugPrint('[AppHttpClient] fetchText 异常 ($url): $e');
           }
@@ -301,13 +299,14 @@ class AppHttpClient {
         lastError ??= resilient.error;
       }
 
-      if (effectiveMethod.toUpperCase() == 'GET' &&
-          (sawHandshakeError || (lastError?.contains('HandshakeException') ?? false))) {
+      if (effectiveMethod.toUpperCase() == 'GET') {
         final strHeaders = effectiveHeaders.map((k, v) => MapEntry(k, '$v'));
+        final proxyUrl = direct ? null : _extractHttpProxyUrl(Uri.tryParse(targetUrl));
         final curlBody = await DownloadCurlFallback.runCurlText(
           targetUrl,
           headers: strHeaders,
-          noProxy: true,
+          noProxy: direct || proxyUrl == null,
+          proxyUrl: proxyUrl,
         );
         if (curlBody != null && curlBody.trim().isNotEmpty && !_isHtmlErrorPage(targetUrl, curlBody)) {
           return (body: curlBody, statusCode: 200, error: null);
@@ -316,6 +315,15 @@ class AppHttpClient {
     }
 
     return (body: '', statusCode: lastStatusCode, error: lastError);
+  }
+
+  static String? _extractHttpProxyUrl(Uri? uri) {
+    if (uri == null) return null;
+    final dir = LocalMediaProxyRouter.instance.resolveProxyDirective(uri).trim();
+    if (!dir.startsWith('PROXY ')) return null;
+    final hostPort = dir.substring(6).split(';').first.trim();
+    if (hostPort.isEmpty) return null;
+    return hostPort.contains('://') ? hostPort : 'http://$hostPort';
   }
 
   Map<String, dynamic> _buildEffectiveHeaders(
@@ -433,5 +441,18 @@ class AppHttpClient {
       default:
         return e.message?.trim().isNotEmpty == true ? e.message!.trim() : e.type.name;
     }
+  }
+}
+
+/// 全局 dart:io HttpClient 覆盖：保留系统代理快照、穿透自签/过期 SSL 证书并默认注入 UA
+class DeepCloudHttpOverrides extends HttpOverrides {
+  @override
+  HttpClient createHttpClient(SecurityContext? context) {
+    final client = super.createHttpClient(context);
+    client.findProxy = LocalMediaProxyRouter.instance.resolveProxyDirective;
+    client.badCertificateCallback = (X509Certificate cert, String host, int port) => true;
+    client.userAgent = AppHttpClient.defaultUa;
+    client.connectionTimeout = const Duration(seconds: 10);
+    return client;
   }
 }

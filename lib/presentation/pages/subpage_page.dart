@@ -8,6 +8,7 @@ import '../../domain/models/rule_item.dart';
 import '../../domain/models/rule_item_filter.dart';
 import '../../domain/models/col_type.dart';
 import '../../core/config/app_settings.dart';
+import '../../core/dsl/dsl_hiker_interop_helper.dart';
 import '../../core/router/subpage_rule_resolver.dart';
 import '../../core/engine/js_engine.dart';
 import '../../core/engine/hiker_isolate_runner.dart';
@@ -123,7 +124,14 @@ class _SubpagePageState extends State<SubpagePage> {
 
     final (effectiveRule, missingTargetRule) = await _resolveEffectiveRule();
     if (!mounted) return;
-    _effectiveRule = effectiveRule;
+    final cleanPath = _activeUrl.replaceFirst(RegExp(r'^hiker:\/\/page\/'), '').split('?')[0].split('#')[0].trim();
+    if (effectiveRule.isDeepApp &&
+        await DslHikerInteropHelper.tryForwardHikerPageToDeepApp(
+          context, targetRule: effectiveRule, subpageUrl: _activeUrl, cleanPath: cleanPath, fallbackTitle: _pageTitle, replaceCurrent: true,
+        )) {
+      return;
+    }
+    effectiveRule.nativeJavaCompatibility ??= widget.rule.nativeJavaCompatibility; _effectiveRule = effectiveRule;
     final savedParams = _jsEngine?.pageParams;
     HikerUiActionBatcher.disposeFor(this);
     _jsEngine?.dispose();

@@ -297,4 +297,20 @@ class LineAggregatorHelpers {
     }
     return true;
   }
+
+  /// 拦截交互型伪协议（input/select/confirm/toast/copy/share/rule）及头像控制栏，避免误当可播剧集
+  static bool isNonMediaActionOrControl(RuleItem item, String title, String url) {
+    if (item.colType == ArticleColType.avatar) return true;
+    final lowerUrl = url.toLowerCase();
+    if (lowerUrl.startsWith('input://') ||
+        lowerUrl.startsWith('select://') ||
+        lowerUrl.startsWith('confirm://') ||
+        lowerUrl.startsWith('toast://') ||
+        lowerUrl.startsWith('copy://') ||
+        lowerUrl.startsWith('share://') ||
+        lowerUrl.startsWith('rule://')) {
+      return true;
+    }
+    return title.contains('单项下载') || title.contains('批量下载') || title.contains('长按设置');
+  }
 }

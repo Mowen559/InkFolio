@@ -2,7 +2,7 @@ import 'dart:io';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:path/path.dart' as p;
-import 'package:path_provider/path_provider.dart';
+import '../config/app_directory_resolver.dart';
 import '../database/app_database.dart';
 import '../download/download_service.dart';
 import '../engine/bridge/filesystem_path_resolver.dart';
@@ -76,7 +76,7 @@ class CacheManagerService {
     Map<DownloadMediaType, ({int count, int bytes})> dlStats = const {};
 
     try {
-      final tempDir = await getTemporaryDirectory();
+      final tempDir = await AppDirectoryResolver.resolveCacheDirectory();
       if (tempDir.existsSync()) {
         final imgCacheDir = Directory(p.join(tempDir.path, HikerImageCacheManager.key));
         if (imgCacheDir.existsSync()) {
@@ -173,7 +173,7 @@ class CacheManagerService {
   /// 清理系统临时目录残余文件
   Future<void> clearTempFiles() async {
     try {
-      final tempDir = await getTemporaryDirectory();
+      final tempDir = await AppDirectoryResolver.resolveCacheDirectory();
       if (tempDir.existsSync()) {
         await for (final entity in tempDir.list(followLinks: false)) {
           final base = p.basename(entity.path);

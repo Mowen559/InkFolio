@@ -208,7 +208,7 @@ extension _PlayerOverlaysPart on _PlayerPageState {
     if (synced.changed && _m3u8Tracks.isNotEmpty) {
       PlayerQualityMemory.instance.rememberEpisodeTracks(
         ruleTitle: widget.ruleTitle, detailUrl: widget.detailUrl,
-        rawPlayUrl: _effectiveVideoUrl, tracks: _m3u8Tracks, activeTrack: _currentTrack,
+        rawPlayUrl: _effectiveVideoUrl, tracks: _m3u8Tracks, activeTrack: _currentTrack, episodeIndex: _currentEpIndex,
       );
     }
   }

@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 import '../../domain/models/rule.dart';
 import '../database/app_database.dart';
+import '../dsl/dsl_isolate_executor.dart';
 import 'import/juyue_template_host.dart';
 import 'import/rule_command_classifier.dart';
 import 'import/rule_group_recommender.dart';
@@ -174,10 +175,18 @@ class RuleImportService {
 
       final mergedRules = <HikerRule>[];
       for (final rule in parsedRules) {
-        final existing = (rule.id.isNotEmpty ? await AppDatabase.instance.getRuleById(rule.id) : null) ??
-            await AppDatabase.instance.getRuleByTitle(rule.title);
+        final existingById = rule.id.isNotEmpty ? await AppDatabase.instance.getRuleById(rule.id) : null;
+        final idCollidesWithOtherType = existingById != null && existingById.isDeepApp != rule.isDeepApp;
+        final existingByTitle = await AppDatabase.instance.getRuleByTitle(rule.title);
+        final titleCollidesWithOtherType = existingByTitle != null && existingByTitle.isDeepApp != rule.isDeepApp;
+        final existing = idCollidesWithOtherType
+            ? (titleCollidesWithOtherType ? null : existingByTitle)
+            : (existingById ?? (titleCollidesWithOtherType ? null : existingByTitle));
+        final incomingSafe = ((idCollidesWithOtherType || titleCollidesWithOtherType) && existing == null && rule.id.isNotEmpty)
+            ? rule.copyWith(id: '${rule.id}_${rule.isDeepApp ? "deep" : "hiker"}')
+            : rule;
         final resolvedGroup = RuleGroupRecommender.resolveEffectiveGroupForImport(
-          rule,
+          incomingSafe,
           existing: existing,
           targetGroup: targetGroup,
           useAutoGroupRecommendation: useAutoGroupRecommendation,
@@ -185,7 +194,7 @@ class RuleImportService {
           existingRules: existingRules,
         );
         final merged = RuleMergeStrategy.merge(
-          incoming: rule.copyWith(group: resolvedGroup),
+          incoming: incomingSafe.copyWith(group: resolvedGroup),
           existing: existing,
         );
         final effectiveRule = (targetGroup != null && targetGroup.trim().isNotEmpty)
@@ -198,6 +207,9 @@ class RuleImportService {
       final allImported = <HikerRule>[...mergedRules, ...importedInterfaces];
       if (activateImported && allImported.isNotEmpty) {
         await AppDatabase.instance.setActiveRuleId(allImported.first.id);
+      }
+      if (allImported.any((r) => r.isDeepApp)) {
+        await DslAppRepository.syncContributions();
       }
 
       changeNotifier.notifyRuleChanged();

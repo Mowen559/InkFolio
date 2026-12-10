@@ -214,6 +214,13 @@ class AudioSoundEffectSheet extends StatelessWidget {
                             value: cfg.pitchRate.clamp(kMusicPitchMin, kMusicPitchMax),
                             onChanged: service.setPitchRate,
                           ),
+                          Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 4),
+                            child: Text(
+                              '轻量内核下音调通过播放速率联动实现 · 当前倍速 ${service.basePlaybackRate.toStringAsFixed(2)}x · 实际速率 ${service.effectivePlaybackRate.toStringAsFixed(2)}x',
+                              style: TextStyle(fontSize: 11, color: theme.hintColor),
+                            ),
+                          ),
                         ],
                       ),
                     ),

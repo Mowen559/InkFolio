@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
+import '../config/download_preferences.dart';
 import '../player/hiker_web_proxy_service.dart';
 import '../player/m3u8_cleaner_service.dart';
 import '../player/m3u8_quality_service.dart';
@@ -133,11 +134,12 @@ class DownloadHlsExecutor {
     final png2Ts = forcePng2Ts || (HikerWebProxyService.instance.matchUrl(effectiveUrl)?.png2Ts == true);
     int completedCount = 0;
     int accumulatedBytes = 0;
+    final reportStride = segmentUrls.length > 40 ? 8 : 4;
 
     late final LiveHlsSession session;
     Future<File?> downloadSegment(int idx) {
       final segFile = session.segmentFile(idx);
-      if (segFile.existsSync() && segFile.lengthSync() > 0) {
+      if (!session.isSegmentPending(idx) && segFile.existsSync() && segFile.lengthSync() > 0) {
         return Future.value(segFile);
       }
       final existing = session.inFlightSegments[idx];
@@ -150,17 +152,17 @@ class DownloadHlsExecutor {
         headers: headers,
         cancelToken: cancelToken,
         stripPng: png2Ts,
-      ).then((saved) async {
+      ).then((saved) {
         session.inFlightSegments.remove(idx);
-        if (saved != null) {
+        if (saved.file != null) {
           completedCount++;
-          accumulatedBytes += await saved.length();
-          final progress = (completedCount / segmentUrls.length).clamp(0.0, 0.99);
-          if (completedCount % 4 == 0 || completedCount == segmentUrls.length) {
-            await onProgress(progress, accumulatedBytes);
+          accumulatedBytes += saved.bytes;
+          if (completedCount % reportStride == 0 || completedCount == segmentUrls.length) {
+            final progress = (completedCount / segmentUrls.length).clamp(0.0, 0.99);
+            unawaited(onProgress(progress, accumulatedBytes).catchError((_) {}));
           }
         }
-        return saved;
+        return saved.file;
       });
       session.inFlightSegments[idx] = future;
       return future;
@@ -178,14 +180,27 @@ class DownloadHlsExecutor {
       fetchSegmentNow: downloadSegment,
     );
 
-    // 断点统计已落盘切片
+    // 单次目录扫描统计已落盘切片，避免逐片异步 stat 引发平台 I/O 风暴
+    final existingSizes = <String, int>{};
+    try {
+      await for (final entity in taskDir.list(followLinks: false)) {
+        if (entity is File) {
+          final len = await entity.length().catchError((_) => 0);
+          if (len > 0) existingSizes[p.basename(entity.path)] = len;
+        }
+      }
+    } catch (_) {}
+    final completedIndices = <int>[];
     for (int i = 0; i < segmentUrls.length; i++) {
-      final f = session.segmentFile(i);
-      if (await f.exists() && await f.length() > 0) {
+      final segName = 'segment_${i.toString().padLeft(5, '0')}.ts';
+      final size = existingSizes[segName];
+      if (size != null && size > 0) {
         completedCount++;
-        accumulatedBytes += await f.length();
+        accumulatedBytes += size;
+        completedIndices.add(i);
       }
     }
+    session.markAlreadyDownloaded(completedIndices);
     onSessionReady(session);
     await onProgress((completedCount / segmentUrls.length).clamp(0.0, 0.99), accumulatedBytes);
 
@@ -197,7 +212,8 @@ class DownloadHlsExecutor {
       }
     }
 
-    await Future.wait(List.generate(3, (_) => worker()));
+    final workerCount = DownloadPreferences.instance.hlsSegmentThreads.clamp(1, 8);
+    await Future.wait(List.generate(workerCount, (_) => worker()));
     if (cancelToken.isCancelled) {
       throw DioException.requestCancelled(requestOptions: RequestOptions(path: effectiveUrl), reason: 'paused');
     }
@@ -228,7 +244,7 @@ class DownloadHlsExecutor {
     return (localM3u8Path: localM3u8File.path, totalBytes: accumulatedBytes);
   }
 
-  static Future<File?> _fetchAndSaveSegment({
+  static Future<({File? file, int bytes})> _fetchAndSaveSegment({
     required Dio dio,
     required String url,
     required File destFile,
@@ -238,7 +254,7 @@ class DownloadHlsExecutor {
   }) async {
     final tempFile = File('${destFile.path}.tmp');
     for (int attempt = 0; attempt < 2; attempt++) {
-      if (cancelToken.isCancelled) return null;
+      if (cancelToken.isCancelled) return (file: null, bytes: 0);
       try {
         final raw = await DownloadCurlFallback.fetchBytes(
           dio,
@@ -247,20 +263,24 @@ class DownloadHlsExecutor {
           cancelToken: cancelToken,
         );
         if (raw == null || raw.isEmpty) continue;
-        final uint8 = Uint8List.fromList(raw);
+        final uint8 = raw is Uint8List ? raw : Uint8List.fromList(raw);
         final finalBytes = (stripPng || _looksLikePngHeader(uint8))
             ? HikerWebProxyService.stripFakeImageHeaderToTs(uint8)
             : uint8;
-        await tempFile.writeAsBytes(finalBytes, flush: true);
-        if (await destFile.exists()) await destFile.delete();
-        await tempFile.rename(destFile.path);
-        return destFile;
+        await tempFile.writeAsBytes(finalBytes, flush: false);
+        try {
+          await tempFile.rename(destFile.path);
+        } catch (_) {
+          if (await destFile.exists()) await destFile.delete();
+          await tempFile.rename(destFile.path);
+        }
+        return (file: destFile, bytes: finalBytes.length);
       } catch (e) {
-        if (cancelToken.isCancelled) return null;
+        if (cancelToken.isCancelled) return (file: null, bytes: 0);
         debugPrint('[DownloadHlsExecutor] 切片重试($attempt) $url: $e');
       }
     }
-    return null;
+    return (file: null, bytes: 0);
   }
 
   static bool _looksLikePngHeader(Uint8List bytes) =>

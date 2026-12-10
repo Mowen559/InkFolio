@@ -12,6 +12,8 @@
 -keep class com.alexmercerind.media_kit_video.** { *; }
 -keep class com.tekartik.sqflite.** { *; }
 
+-keep class * extends com.github.catvod.crawler.Spider { *; }
+
 -keepclassmembers class * {
     @android.webkit.JavascriptInterface <methods>;
 }

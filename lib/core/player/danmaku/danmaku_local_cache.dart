@@ -3,7 +3,7 @@ import 'dart:io';
 import 'package:crypto/crypto.dart';
 import 'package:flutter/material.dart';
 import 'package:path/path.dart' as p;
-import 'package:path_provider/path_provider.dart';
+import '../../config/app_directory_resolver.dart';
 import '../danmaku_service.dart';
 import 'danmaku_matcher_utils.dart';
 
@@ -46,7 +46,7 @@ class DanmakuLocalCache {
 
   static Future<Directory?> _resolveCacheDir({bool create = false}) async {
     try {
-      final dir = debugDirOverride ?? Directory(p.join((await getTemporaryDirectory()).path, dirName));
+      final dir = debugDirOverride ?? Directory(p.join((await AppDirectoryResolver.resolveCacheDirectory()).path, dirName));
       if (!dir.existsSync() && create) {
         await dir.create(recursive: true);
       }

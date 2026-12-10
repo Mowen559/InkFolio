@@ -29,12 +29,20 @@ class ActionDialogHelper {
   /// 提取 select 选项列表 (支持带问号参数 select://title?opts 与直连 select://opts，兼容 , 与 && 分隔)
   static List<String> extractSelectOptions(String baseUrl) {
     try {
-      final clean = baseUrl
-          .split('@')[0]
-          .split('#')[0]
-          .replaceFirst(RegExp(r'^select:\/\/'), '');
-      final queryIdx = clean.indexOf('?');
-      final optsPart = queryIdx != -1 ? clean.substring(queryIdx + 1) : clean;
+      var optsPart = ActionParamsAndPrompt.splitSelectPromptAndOptions(
+        baseUrl,
+        defaultPrompt: '请选择',
+      ).optionsPart;
+      if (optsPart.isEmpty) return [];
+      optsPart = optsPart.replaceFirst(RegExp(r'(?:&(?:col|def)=-?\d+)+$'), '');
+      if (optsPart.contains('&&') || optsPart.contains(',')) {
+        final separator = optsPart.contains('&&') ? '&&' : ',';
+        return optsPart
+            .split(separator)
+            .map((s) => ActionParamsAndPrompt.safeDecodeUriComponent(s).trim())
+            .where((s) => s.isNotEmpty)
+            .toList();
+      }
       final decodedOpts = ActionParamsAndPrompt.safeDecodeUriComponent(optsPart);
       final separator = decodedOpts.contains('&&') ? '&&' : ',';
       return decodedOpts

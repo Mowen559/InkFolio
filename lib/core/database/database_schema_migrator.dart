@@ -3,6 +3,7 @@ import 'package:flutter/foundation.dart';
 import 'package:path/path.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:sqflite/sqflite.dart';
+import '../config/app_directory_resolver.dart';
 
 /// 数据库路径解析、建表、多版本升级与表结构自愈迁移器
 class DatabaseSchemaMigrator {
@@ -59,13 +60,17 @@ class DatabaseSchemaMigrator {
   static Future<String> resolveDatabaseFilePath(String filePath) async {
     if (Platform.isWindows || Platform.isLinux || Platform.isMacOS) {
       try {
-        final supportDir = await getApplicationSupportDirectory();
+        final supportDir = await AppDirectoryResolver.resolveSupportDirectory();
         final dbDir = Directory(join(supportDir.path, 'databases'));
         if (!dbDir.existsSync()) {
           dbDir.createSync(recursive: true);
         }
         final targetPath = join(dbDir.path, filePath);
-        _migrateDevDatabaseIfNeeded(filePath, targetPath);
+        Directory? legacyAppSupport;
+        try {
+          legacyAppSupport = await getApplicationSupportDirectory();
+        } catch (_) {}
+        _migrateDevDatabaseIfNeeded(filePath, targetPath, legacySupportDir: legacyAppSupport);
         return targetPath;
       } catch (e) {
         debugPrint('[AppDatabase] 获取桌面支持目录失败，回退默认路径: $e');
@@ -75,13 +80,14 @@ class DatabaseSchemaMigrator {
     return join(dbPath, filePath);
   }
 
-  static void _migrateDevDatabaseIfNeeded(String filePath, String targetPath) {
+  static void _migrateDevDatabaseIfNeeded(String filePath, String targetPath, {Directory? legacySupportDir}) {
     final targetFile = File(targetPath);
     final targetSize = targetFile.existsSync() ? targetFile.lengthSync() : 0;
-    // 严格防覆盖：仅当目标库完全不存在或为空文件时才执行首次历史开发库迁移，绝不覆盖含登录凭据的已有库
+    // 严格防覆盖：仅当目标库完全不存在或为空文件时才执行首次历史/旧 AppSupport 库迁移，绝不覆盖含登录凭据的已有库
     if (targetFile.existsSync() && targetSize > 0) return;
 
     final candidates = [
+      if (legacySupportDir != null) File(join(legacySupportDir.path, 'databases', filePath)),
       File(join(Directory.current.path, 'build', 'windows', 'x64', 'runner', 'Debug', '.dart_tool', 'sqflite_common_ffi', 'databases', filePath)),
       File(join(Directory.current.path, '.dart_tool', 'sqflite_common_ffi', 'databases', filePath)),
       File(join(Directory.current.path, 'deepcloud-client', 'build', 'windows', 'x64', 'runner', 'Debug', '.dart_tool', 'sqflite_common_ffi', 'databases', filePath)),
@@ -90,6 +96,7 @@ class DatabaseSchemaMigrator {
     File? bestCandidate;
     int bestSize = targetSize;
     for (final c in candidates) {
+      if (c.path == targetPath) continue;
       if (c.existsSync() && c.lengthSync() > bestSize) {
         bestCandidate = c;
         bestSize = c.lengthSync();
@@ -99,6 +106,10 @@ class DatabaseSchemaMigrator {
       debugPrint('[AppDatabase] 检测到历史数据库 (${bestCandidate.path}, $bestSize 字节)，自动迁移导入...');
       try {
         bestCandidate.copySync(targetPath);
+        for (final suffix in const ['-wal', '-shm']) {
+          final aux = File('${bestCandidate.path}$suffix');
+          if (aux.existsSync()) aux.copySync('$targetPath$suffix');
+        }
       } catch (e) {
         debugPrint('[AppDatabase] 数据库迁移复制异常: $e');
       }
@@ -125,6 +136,7 @@ class DatabaseSchemaMigrator {
       'CREATE INDEX IF NOT EXISTS idx_hk_rules_sync_state ON hk_rules(is_deleted, updated_at)',
       'CREATE INDEX IF NOT EXISTS idx_hk_rule_cache_title ON hk_rule_cache(rule_title)',
       'CREATE INDEX IF NOT EXISTS idx_hk_history_rule_time ON hk_history(rule_title, update_time DESC)',
+      'CREATE INDEX IF NOT EXISTS idx_hk_downloads_status_time ON hk_downloads(status, create_time DESC)',
     ];
     for (final sql in indexSqls) {
       try {

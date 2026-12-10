@@ -118,6 +118,17 @@ class HikerCryptoJsPrimitivesShim {
       global.java.lang.reflect.Array.newInstance = function(type, length) {
         return new Int8Array(length);
       };
+      global.java.lang.reflect.Array.getByte = function(arr, idx) {
+        var v = (arr && idx >= 0 && idx < arr.length) ? arr[idx] : 0;
+        v = v & 0xff;
+        return v > 127 ? v - 256 : v;
+      };
+      global.java.lang.reflect.Array.setByte = function(arr, idx, val) {
+        if (arr && idx >= 0 && idx < arr.length) {
+          var v = Number(val) & 0xff;
+          arr[idx] = v > 127 ? v - 256 : v;
+        }
+      };
 
       // 1.5 java.math.BigInteger 支持 (signum, byte[]) 构造与 Hex 输出
       if (!global.java.math) global.java.math = {};

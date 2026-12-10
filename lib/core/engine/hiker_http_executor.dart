@@ -269,14 +269,12 @@ class HikerHttpExecutor {
       });
 
       if (!hasUa) {
-        final boundUa = uri.host.isNotEmpty
-            ? HybridCookieBridge.instance.getBoundUaForHost(uri.host)
-            : null;
-        reqHeaders[HttpHeaders.userAgentHeader] = (boundUa != null && boundUa.isNotEmpty)
-            ? boundUa
-            : ((fallbackUa != null && fallbackUa.trim().isNotEmpty)
-                ? AppHttpClient.resolveUserAgent(fallbackUa.trim())
-                : AppHttpClient.platformDefaultUa);
+        final boundUa = uri.host.isNotEmpty ? HybridCookieBridge.instance.getBoundUaForHost(uri.host) : null;
+        final fallbackOrHostUa = AppHttpClient.resolveUserAgent(
+          fallbackUa,
+          preferDesktopFallback: !host.startsWith('m.'),
+        );
+        reqHeaders[HttpHeaders.userAgentHeader] = (boundUa != null && boundUa.isNotEmpty) ? boundUa : fallbackOrHostUa;
       }
       if (!hasCookie) {
         final String activeDomainCookie = uri.host.isNotEmpty

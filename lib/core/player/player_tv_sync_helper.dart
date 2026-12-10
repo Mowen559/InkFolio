@@ -24,6 +24,7 @@ class PlayerTvSyncHelper {
     if (norm == 'no' || norm == 'sw') return 'no';
     if (norm == 'mediacodec') return 'mediacodec';
     if (norm == 'mediacodec-copy') return 'mediacodec-copy';
+    if (norm == 'auto-copy') return 'auto-copy';
     if (norm == 'auto-safe') return 'auto-safe';
     return isTv ? 'mediacodec-copy' : 'auto-safe';
   }
@@ -41,8 +42,8 @@ class PlayerTvSyncHelper {
         'hwdec': hwdec,
         'cache-pause-initial': 'no',
         'cache-pause-wait': '2.5',
-        'demuxer-lavf-probesize': '262144',
-        'demuxer-lavf-analyzeduration': '0.4',
+        'demuxer-lavf-probesize': '1048576',
+        'demuxer-lavf-analyzeduration': '1.2',
       };
     }
     return <String, String>{

@@ -19,17 +19,27 @@ public final class PcJavaReflectHost {
         final AtomicInteger nextId = new AtomicInteger();
         ClassLoader loader = ClassLoader.getSystemClassLoader();
         volatile boolean closed = false;
+        final boolean enhanced;
+        final String token = UUID.randomUUID().toString();
+        Session(boolean enhanced) { this.enhanced = enhanced; }
+        boolean enhancementReady() {
+            try { Class.forName("com.deepcloud.hiker.EnhancedJavaCalls"); return enhanced; }
+            catch (ClassNotFoundException ignored) { return false; }
+        }
 
         synchronized Object execute(Map<String, Object> req) throws Exception {
             if (closed) throw new IllegalStateException("Java session is closed");
             String op = String.valueOf(req.get("op"));
+            if (enhancementReady() && req.get("args") != null) Class.forName("com.deepcloud.hiker.NativeJavaSupport")
+                .getMethod("validate", Object.class, String.class, int.class).invoke(null, req.get("args"), token, 0);
             if ("capabilities".equals(op)) {
                 Map<String, Object> caps = new LinkedHashMap<>();
                 caps.put("nativeJvm", true);
                 caps.put("nativeClassBridge", true);
-                caps.put("dexExecution", false);
+                caps.put("dexExecution", false); caps.put("nativeJavaEnhancement", enhancementReady());
                 return caps;
             }
+            if (enhanced && "release".equals(op)) return objects.remove(((Number) req.get("handle")).intValue()) != null;
             String name = String.valueOf(req.get("name"));
             if ("probe".equals(op)) {
                 try {
@@ -109,6 +119,11 @@ public final class PcJavaReflectHost {
                     if (score < best) { best = score; selected = cand; converted = vals; }
                 } catch (IllegalArgumentException ignored) {}
             }
+            if (selected == null && enhancementReady()) {
+                Object[] match = (Object[]) Class.forName("com.deepcloud.hiker.EnhancedJavaCalls")
+                    .getMethod("select", List.class, List.class, Map.class).invoke(null, cands, args, objects);
+                selected = (Executable) match[0]; converted = (Object[]) match[1];
+            }
             if (selected == null) throw new NoSuchMethodException(type.getName() + "." + name);
             Object res = selected instanceof Constructor<?>
                 ? ((Constructor<?>) selected).newInstance(converted)
@@ -129,7 +144,7 @@ public final class PcJavaReflectHost {
             int id = nextId.incrementAndGet();
             objects.put(id, v);
             Map<String, Object> ref = new LinkedHashMap<>();
-            ref.put("__javaRef", id);
+            ref.put("__javaRef", id); if (enhancementReady()) ref.put("__javaSession", token);
             ref.put("kind", v instanceof Class<?> ? "class" : "object");
             ref.put("name", v instanceof Class<?> ? ((Class<?>) v).getName() : v.getClass().getName());
             return ref;
@@ -233,6 +248,7 @@ public final class PcJavaReflectHost {
 
     @SuppressWarnings("unchecked")
     private static String processLine(String line) {
+        boolean enhancedError = false;
         try {
             Map<String, Object> msg = (Map<String, Object>) JsonCodec.parse(line);
             String method = String.valueOf(msg.get("method"));
@@ -243,12 +259,16 @@ public final class PcJavaReflectHost {
                 return JsonCodec.stringify(mapOf("ok", true, "value", null));
             }
             Map<String, Object> req = (Map<String, Object>) msg.get("request");
-            Session s = SESSIONS.computeIfAbsent(sid, k -> new Session());
+            Session s = SESSIONS.computeIfAbsent(sid, k -> new Session(Boolean.TRUE.equals(msg.get("enhanced"))));
+            if (s.enhanced != Boolean.TRUE.equals(msg.get("enhanced"))) throw new IllegalStateException("Java session mode changed");
+            enhancedError = s.enhancementReady();
             Object val = s.execute(req);
             return JsonCodec.stringify(mapOf("ok", true, "value", val));
         } catch (Throwable t) {
             Throwable c = t.getCause() != null ? t.getCause() : t;
-            return JsonCodec.stringify(mapOf("ok", false, "error", c.getMessage() != null ? c.getMessage() : c.getClass().getName()));
+            Map<String, Object> result = mapOf("ok", false, "error", c.getMessage() != null ? c.getMessage() : c.getClass().getName());
+            try { if (enhancedError) result.put("javaError", Class.forName("com.deepcloud.hiker.NativeJavaSupport").getMethod("error", Throwable.class).invoke(null, c)); } catch (Exception ignored) {}
+            return JsonCodec.stringify(result);
         }
     }
 

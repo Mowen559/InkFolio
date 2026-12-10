@@ -31,6 +31,15 @@ class LiveHlsSession {
     required this.fetchSegmentNow,
   }) : _pendingSet = Set<int>.from(List.generate(segmentUrls.length, (i) => i));
 
+  /// 预标记启动扫描阶段已落盘的切片索引，避免工作协程重复触发文件 stat
+  void markAlreadyDownloaded(Iterable<int> completedIndices) {
+    for (final idx in completedIndices) {
+      _pendingSet.remove(idx);
+    }
+  }
+
+  bool isSegmentPending(int index) => _pendingSet.contains(index);
+
   File segmentFile(int index) {
     final name = 'segment_${index.toString().padLeft(5, '0')}.ts';
     return File('${taskDir.path}${Platform.pathSeparator}$name');
@@ -98,6 +107,7 @@ class LiveDirectSession {
   int totalBytes;
   bool isCompleted;
   bool isStopped;
+  bool hasActiveViewer;
 
   LiveDirectSession({
     required this.taskId,
@@ -110,6 +120,7 @@ class LiveDirectSession {
     this.totalBytes = 0,
     this.isCompleted = false,
     this.isStopped = false,
+    this.hasActiveViewer = false,
   });
 
   File get activeFile {

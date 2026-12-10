@@ -2,7 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
-import 'package:path_provider/path_provider.dart';
+import '../config/app_directory_resolver.dart';
 
 /// 云端认证与设备私钥原子落盘保险箱 (CloudAuthVaultStore)
 ///
@@ -41,7 +41,7 @@ class CloudAuthVaultStore {
     if (_vaultFilePath != null && _vaultFilePath!.isNotEmpty) return _vaultFilePath;
     if (_disableDefaultPathForTest || kIsWeb) return null;
     try {
-      final dir = await getApplicationSupportDirectory();
+      final dir = await AppDirectoryResolver.resolveSupportDirectory();
       _vaultFilePath = p.join(dir.path, vaultFileName);
       return _vaultFilePath;
     } catch (_) {

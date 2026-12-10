@@ -59,7 +59,11 @@ class SubpageRuleResolver {
         }
       })();
       if (targetTitle.isNotEmpty && targetTitle != fallbackRule.title) {
-        final found = await (findByTitle ?? AppDatabase.instance.getRuleByTitle)(targetTitle);
+        final finder = findByTitle ?? AppDatabase.instance.getRuleByTitle;
+        var found = await finder(targetTitle);
+        if (found == null && targetTitle == 'Quark.简') {
+          found = await finder('QuarkPRO');
+        }
         if (found != null) return (found, null);
         return (fallbackRule, targetTitle);
       }

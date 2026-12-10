@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import '../../domain/dsl/deep_page_models.dart';
 import '../components/tv_focusable_card.dart';
 import 'dsl_atomic_and_cards.dart';
+import 'dsl_icon_or_image.dart';
 
 /// 自由壳舞台跨区域遥控器寻焦协调器（连接左侧导航 ⇄ 顶部浮动工具栏 ⇄ 下方网格）
 class DslStageFocusController {
@@ -184,10 +185,28 @@ class DslActionIconButton extends StatelessWidget {
         return Icons.download_rounded;
       case 'sparkles':
       case 'tmdb':
+      case 'auto_awesome':
         return Icons.auto_awesome_rounded;
+      case 'local_fire_department':
+        return Icons.local_fire_department_rounded;
+      case 'tv':
+        return Icons.tv_rounded;
+      case 'movie':
+        return Icons.movie_rounded;
+      case 'folder':
+        return Icons.folder_rounded;
+      case 'settings':
+        return Icons.settings_rounded;
+      case 'cloud':
+        return Icons.cloud_queue_rounded;
+      case 'list':
+        return Icons.checklist_rounded;
+      case 'sort':
+        return Icons.sort_rounded;
       case 'back':
         return Icons.arrow_back_rounded;
       case 'delete':
+      case 'delete_outline':
       case 'clear':
       case 'trash':
         return Icons.delete_outline_rounded;
@@ -249,7 +268,7 @@ class DslActionIconButton extends StatelessWidget {
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                Icon(iconData, size: 17, color: fg),
+                DslIconOrImage(rawIcon: rawIcon, fallbackIcon: iconData, size: 17, color: fg),
                 if (!iconOnly) ...[
                   const SizedBox(width: 6),
                   Text(

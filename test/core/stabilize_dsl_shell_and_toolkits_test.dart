@@ -8,6 +8,7 @@ import 'package:path/path.dart' as p;
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:deepcloud_mobile/core/database/app_database.dart';
 import 'package:deepcloud_mobile/core/database/database_schema_migrator.dart';
+import 'package:deepcloud_mobile/core/dsl/dsl_capability_policy.dart';
 import 'package:deepcloud_mobile/core/dsl/dsl_isolate_executor.dart';
 import 'package:deepcloud_mobile/core/dsl/dsl_media_catalog_bridge.dart';
 import 'package:deepcloud_mobile/core/engine/python/pyspider_daemon_source.dart';
@@ -209,7 +210,10 @@ void main() {
           return ResponseBody.fromString('{}', 404);
         });
 
-      final exec = DslIsolateExecutor(dio: dio);
+      final exec = DslIsolateExecutor(
+        dio: dio,
+        capabilityPolicy: DslCapabilityPolicy(prompt: (_, __, ___) async => true),
+      );
       final pkg = DeepAppPackage.fromJson({
         'kind': 'DeepApp',
         'schemaVersion': '1.0',

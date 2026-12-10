@@ -243,4 +243,92 @@ void main() {
     expect(find.text('外观'), findsOneWidget);
     expect(find.text('深浅色与状态栏'), findsOneWidget);
   });
+
+  testWidgets('SidebarShell 支持 tune/local_fire_department 图标映射与无 onChange 时的状态回落切换', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(1280, 820));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    var state = <String, dynamic>{'activeView': 'home'};
+    final pkg = DeepAppPackage.fromJson({
+      'kind': 'DeepApp',
+      'schemaVersion': '1.0',
+      'engine': 'deep-dsl-v1',
+      'app': {'id': 'toolkit-tmdb-scraper', 'name': '影视元数据刮削', 'version': 4, 'entryPage': 'home'},
+      'styleRecipe': {'preset': 'editorial', 'chrome': 'app-shell', 'surfaceMode': 'light'},
+      'pages': {
+        'home': {
+          'title': '影视元数据刮削',
+          'root': {
+            'id': 'tmdb_shell',
+            'type': 'SidebarShell',
+            'props': {
+              'brandTitle': 'TMDB 刮削',
+              'activeValue': r'${state.activeView}',
+              'sections': [
+                {
+                  'items': [
+                    {'label': 'TMDB 刮削', 'value': 'home', 'icon': 'tune'},
+                    {'label': '词条刮削检索', 'value': 'explore', 'icon': 'search'},
+                    {'label': '热门趋势', 'value': 'trending', 'icon': 'local_fire_department'},
+                  ],
+                },
+              ],
+            },
+            'children': [
+              {
+                'id': 'tmdb_views',
+                'type': 'ViewSwitch',
+                'bind': r'${state.activeView}',
+                'children': [
+                  {'id': 'v_home', 'type': 'Text', 'props': {'viewKey': 'home', 'text': '主面板'}},
+                  {'id': 'v_explore', 'type': 'Text', 'props': {'viewKey': 'explore', 'text': '检索面板'}},
+                  {'id': 'v_trending', 'type': 'Text', 'props': {'viewKey': 'trending', 'text': '趋势面板'}},
+                ],
+              },
+            ],
+          },
+        },
+      },
+    });
+
+    late StateSetter outerSetState;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: StatefulBuilder(
+            builder: (ctx, setState) {
+              outerSetState = setState;
+              return DeepPageRenderer(
+                pkg: pkg,
+                root: pkg.pages['home']!.root,
+                state: state,
+                onTriggerActions: (acts, {item, index, event}) {
+                  for (final act in acts) {
+                    if (act['type'] == 'setState' && act['patch'] is Map) {
+                      outerSetState(() => state = {...state, ...Map<String, dynamic>.from(act['patch'])});
+                    }
+                  }
+                },
+              );
+            },
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    expect(find.byIcon(Icons.tune_rounded), findsOneWidget);
+    expect(find.byIcon(Icons.search_rounded), findsOneWidget);
+    expect(find.byIcon(Icons.local_fire_department_rounded), findsOneWidget);
+    expect(find.byIcon(Icons.circle_outlined), findsNothing);
+    expect(find.text('主面板'), findsOneWidget);
+
+    await tester.tap(find.text('词条刮削检索'));
+    await tester.pump();
+    expect(find.text('检索面板'), findsOneWidget);
+
+    await tester.tap(find.text('热门趋势'));
+    await tester.pump();
+    expect(find.text('趋势面板'), findsOneWidget);
+  });
 }

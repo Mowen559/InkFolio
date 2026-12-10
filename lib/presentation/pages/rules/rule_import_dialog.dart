@@ -1,10 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../../core/database/app_database.dart';
+import '../../../core/market/clipboard_media_link_detector.dart';
 import '../../../core/market/cloud_share_drive_service.dart';
 import '../../../core/market/cloud_share_import_coordinator.dart';
 import '../../../core/market/rule_import_service.dart';
 import '../../../domain/models/rule.dart';
+import 'clipboard_media_action_dialog.dart';
 import 'hiker_file_import_helper.dart';
 import 'local_script_discovery_sheet.dart';
 import 'rule_import_group_selector.dart';
@@ -46,6 +48,11 @@ class RuleImportDialog {
         onReloadRules: onReloadRules,
         onOpenRule: onOpenRule,
       );
+      return;
+    }
+    final mediaMatch = ClipboardMediaLinkDetector.detect(rawText);
+    if (mediaMatch != null) {
+      await ClipboardMediaActionDialog.promptAndHandle(context, mediaMatch);
       return;
     }
     final messenger = ScaffoldMessenger.of(context);
@@ -261,7 +268,8 @@ class _ManualRuleImportDialogState extends State<_ManualRuleImportDialog> {
   @override
   Widget build(BuildContext context) {
     final raw = _controller.text.trim();
-    final isInterface = raw.contains('@import=');
+    final isMediaLink = ClipboardMediaLinkDetector.detect(raw) != null;
+    final isInterface = raw.contains('@import=') || isMediaLink;
 
     return AlertDialog(
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
@@ -402,7 +410,7 @@ class _ManualRuleImportDialogState extends State<_ManualRuleImportDialog> {
               onOpenRule: widget.onOpenRule,
             );
           },
-          child: const Text('确认导入'),
+          child: Text(isMediaLink ? '解析/云播' : '确认导入'),
         ),
       ],
     );

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import '../database/app_database.dart';
 import '../network/hybrid_cookie_bridge.dart';
@@ -71,6 +72,7 @@ class LocalVaultRule {
   }
 
   Map<String, dynamic> toJson() => {
+        ...extra,
         'namespace': namespace,
         'key': key,
         'title': title,
@@ -144,26 +146,72 @@ class LocalCredentialVaultService {
   LocalCredentialVaultService._();
 
   static const String storageKey = 'dsl_local_vault_v1';
+  static const String rulesStorageKey = 'dsl_local_vault_rules_v1';
 
   static final Map<String, Map<String, LocalVaultRule>> _rulesByNs = {};
   static final Map<String, Map<String, LocalVaultRecord>> _memoryCache = {};
+  static bool _rulesLoadedFromDb = false;
 
   static void resetForTest() {
     _rulesByNs.clear();
     _memoryCache.clear();
+    _rulesLoadedFromDb = false;
+  }
+
+  static Future<void> ensureRulesLoaded() async {
+    if (_rulesLoadedFromDb) return;
+    _rulesLoadedFromDb = true;
+    try {
+      final raw = await AppDatabase.instance.getVar(rulesStorageKey);
+      if (raw == null || raw.trim().isEmpty) return;
+      final decoded = jsonDecode(raw);
+      if (decoded is! Map) return;
+      decoded.forEach((nsKey, rawMap) {
+        if (rawMap is Map) {
+          final ns = '$nsKey'.trim().isEmpty ? 'default' : '$nsKey'.trim();
+          final target = _rulesByNs.putIfAbsent(ns, () => <String, LocalVaultRule>{});
+          rawMap.forEach((rk, rv) {
+            if (rv is Map) {
+              final rule = LocalVaultRule.fromJson(ns, Map<String, dynamic>.from(rv));
+              if (rule.key.isNotEmpty) target.putIfAbsent(rule.key, () => rule);
+            }
+          });
+        }
+      });
+    } catch (_) {}
+  }
+
+  static Future<void> _persistRules() async {
+    try {
+      final payload = <String, dynamic>{
+        for (final nsEntry in _rulesByNs.entries)
+          nsEntry.key: {
+            for (final rEntry in nsEntry.value.entries) rEntry.key: rEntry.value.toJson(),
+          },
+      };
+      await AppDatabase.instance.putVar(rulesStorageKey, jsonEncode(payload));
+    } catch (_) {}
   }
 
   static void registerRules(String namespace, List<dynamic> rawRules) {
     final ns = namespace.trim().isEmpty ? 'default' : namespace.trim();
     final map = _rulesByNs.putIfAbsent(ns, () => <String, LocalVaultRule>{});
+    var changed = false;
     for (final raw in rawRules) {
       if (raw is! Map) continue;
       final rule = LocalVaultRule.fromJson(ns, Map<String, dynamic>.from(raw));
-      if (rule.key.isNotEmpty) map[rule.key] = rule;
+      if (rule.key.isNotEmpty) {
+        map[rule.key] = rule;
+        changed = true;
+      }
+    }
+    if (changed) {
+      unawaited(_persistRules());
     }
   }
 
   static Future<Map<String, LocalVaultRecord>> loadNamespace(String namespace) async {
+    await ensureRulesLoaded();
     final ns = namespace.trim().isEmpty ? 'default' : namespace.trim();
     final out = <String, LocalVaultRecord>{};
     try {
@@ -326,6 +374,25 @@ class LocalCredentialVaultService {
       } catch (_) {}
     }
     return rawExt;
+  }
+
+  static String? matchShareProvider(String rawUrl) {
+    final lower = rawUrl.trim().toLowerCase();
+    if (lower.isEmpty) return null;
+    for (final nsEntry in _rulesByNs.entries) {
+      for (final rule in nsEntry.value.values) {
+        final shareDomains = rule.extra['shareDomains'];
+        if (shareDomains is List) {
+          for (final rawD in shareDomains) {
+            final d = '$rawD'.trim().toLowerCase();
+            if (d.isNotEmpty && (lower.contains('$d/s/') || lower.contains('$d/t/') || lower.contains('$d/web/share'))) {
+              return rule.key;
+            }
+          }
+        }
+      }
+    }
+    return null;
   }
 
   static Map<String, String> matchStreamHeadersSync(String streamUrl) {

@@ -110,6 +110,9 @@ class DownloadContentExecutor {
       final headBuffer = <int>[];
       int received = existingBytes;
       int lastReportedBytes = existingBytes;
+      int lastFlushedBytes = existingBytes;
+      DateTime lastFlushAt = DateTime.now();
+      DateTime lastProgressAt = DateTime.fromMillisecondsSinceEpoch(0);
       bool checkedMagic = isPartial;
       final activeSink = partFile.openWrite(mode: isPartial ? FileMode.append : FileMode.write);
       sink = activeSink;
@@ -147,13 +150,25 @@ class DownloadContentExecutor {
         activeSink.add(chunk);
         received += chunk.length;
 
-        final shouldFlush = session.flushedBytes == 0 || (received - lastReportedBytes >= 128 * 1024);
+        final now = DateTime.now();
+        final flushThreshold = session.hasActiveViewer ? 512 * 1024 : 4 * 1024 * 1024;
+        final shouldFlush = session.flushedBytes == 0 ||
+            (received - lastFlushedBytes >= flushThreshold) ||
+            (session.hasActiveViewer && now.difference(lastFlushAt).inMilliseconds >= 500);
         if (shouldFlush) {
-          lastReportedBytes = received;
+          lastFlushedBytes = received;
+          lastFlushAt = now;
           await activeSink.flush();
           session.flushedBytes = received;
+        }
+        final shouldReport = (received - lastReportedBytes >= 512 * 1024) ||
+            now.difference(lastProgressAt).inMilliseconds >= 300 ||
+            session.flushedBytes == received;
+        if (shouldReport) {
+          lastReportedBytes = received;
+          lastProgressAt = now;
           final progress = totalExpected > 0 ? (received / totalExpected).clamp(0.0, 0.99) : 0.15;
-          await onProgress(progress, received);
+          unawaited(onProgress(progress, received).catchError((_) {}));
         }
       }
 

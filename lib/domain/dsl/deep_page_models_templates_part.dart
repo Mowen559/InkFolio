@@ -141,3 +141,55 @@ DeepNodeDefinition _interpolateCustomProps(
         .toList(),
   );
 }
+
+DeepNodeDefinition _resolveMobileNodeHelper(DeepAppPackage pkg, DeepNodeDefinition node, int depth) {
+  if (depth > 8) return node;
+  var cur = node;
+  if (cur.type.startsWith('custom:') && !pkg.isV3Contract) {
+    final key = cur.type.substring('custom:'.length);
+    final def = pkg.components[key];
+    if (def != null && !def.usesRuntimeScope) {
+      final mergedProps = {...def.effectiveDefaults, ...cur.props};
+      cur = _interpolateCustomProps(def.root, mergedProps, '${cur.id}__${def.root.id}', cur.onClick);
+    }
+  }
+  var resolvedType = cur.type;
+  var resolvedVariant = cur.variant;
+  if (DeepAppPackage.desktopSupersetTypes.contains(cur.type)) {
+    if (cur.mobileFallback != null) {
+      cur = cur.mobileFallback!;
+      resolvedType = cur.type;
+      resolvedVariant = cur.variant;
+    } else {
+      final fb = DeepAppPackage._defaultMobileFallbacks[cur.type];
+      if (fb != null) {
+        resolvedType = fb.type;
+        resolvedVariant = fb.variant;
+      }
+    }
+  }
+  return DeepNodeDefinition(
+    id: cur.id,
+    type: resolvedType,
+    variant: resolvedVariant,
+    props: cur.props,
+    style: cur.style,
+    bind: cur.bind,
+    pagination: cur.pagination,
+    visibleWhen: cur.visibleWhen,
+    thenChild: cur.thenChild != null ? _resolveMobileNodeHelper(pkg, cur.thenChild!, depth + 1) : null,
+    elseChild: cur.elseChild != null ? _resolveMobileNodeHelper(pkg, cur.elseChild!, depth + 1) : null,
+    cases: cur.cases.map((k, v) => MapEntry(k, _resolveMobileNodeHelper(pkg, v, depth + 1))),
+    defaultCase: cur.defaultCase != null ? _resolveMobileNodeHelper(pkg, cur.defaultCase!, depth + 1) : null,
+    itemTemplate: cur.itemTemplate != null ? _resolveMobileNodeHelper(pkg, cur.itemTemplate!, depth + 1) : null,
+    onClick: cur.onClick,
+    onRemove: cur.onRemove,
+    onChange: cur.onChange,
+    onChangeEnd: cur.onChangeEnd,
+    onSubmit: cur.onSubmit,
+    onRefresh: cur.onRefresh,
+    onLoadMore: cur.onLoadMore,
+    events: cur.events,
+    children: cur.children.map((c) => _resolveMobileNodeHelper(pkg, c, depth + 1)).toList(),
+  );
+}

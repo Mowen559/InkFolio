@@ -4,7 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:path/path.dart' as p;
-import 'package:path_provider/path_provider.dart';
+import 'core/config/app_directory_resolver.dart';
 import 'core/agent/agent_action_handlers.dart';
 import 'core/agent/agent_context_registry.dart';
 import 'core/agent/agent_media_bridge.dart';
@@ -26,6 +26,7 @@ import 'core/auth/cloud_auth_service.dart';
 import 'core/auth/cloud_auth_vault_store.dart';
 import 'core/device/device_profile.dart';
 import 'core/engine/python/python_runtime_loader.dart';
+import 'core/toolkits/neutral_lan_rpc_bridge.dart';
 import 'core/player/audio_service.dart';
 import 'core/player/dlna_dmr_service.dart';
 import 'core/player/floating_overlay_focus_bridge.dart';
@@ -71,7 +72,7 @@ void main() async {
   PaintingBinding.instance.imageCache.maximumSizeBytes = 40 << 20; // 40MB
 
   // 全局 HTTP 覆盖：穿透自签/过期证书并注入浏览器默认 UA（确保 CachedNetworkImage/Image.network 不被图床 403/HandshakeException 拦截）
-  HttpOverrides.global = _AppHttpOverrides();
+  HttpOverrides.global = DeepCloudHttpOverrides();
 
   // 0. 全局异常过滤器 (彻底防御 QuickJS 引擎后台析构微任务中 JSValue released 或网络图片 403 防盗链引起的非阻断性抖动)
   FlutterError.onError = (FlutterErrorDetails details) {
@@ -99,7 +100,7 @@ void main() async {
 
   // 0.6 装配持久化沙箱文件与 Cookie 目录（Android / iOS 存入受保护的应用数据目录，绝不被厂商清缓存误删）
   try {
-    final supportDir = await getApplicationSupportDirectory();
+    final supportDir = await AppDirectoryResolver.resolveSupportDirectory();
     final filesDir = Directory(p.join(supportDir.path, 'deepcloud_hiker_files'));
     final cookieDir = Directory(p.join(supportDir.path, 'deepcloud_cookies'));
     filesDir.createSync(recursive: true);
@@ -191,6 +192,7 @@ void _initServicesAsync() async {
   }
 
   // 3. 初始化全端同步管理器与局域网播放接力监听
+  LanSyncService.instance.lanRpcPortProvider = () => NeutralLanRpcBridge.isServerRunning ? NeutralLanRpcBridge.serverPort : null;
   LanSyncService.instance.onHandoffReceived = (payload) {
     final target = payload.videoUrl.isNotEmpty ? payload.videoUrl : payload.sourceUrl;
     if (target.isEmpty) return;
@@ -221,7 +223,7 @@ void _initServicesAsync() async {
 
   // 5. 异步预热端侧 Python 运行时与 Chaquopy 兼容脚手架
   try {
-    final supportDir = await getApplicationSupportDirectory();
+    final supportDir = await AppDirectoryResolver.resolveSupportDirectory();
     final filesDir = p.join(supportDir.path, 'deepcloud_hiker_files');
     await PythonRuntimeLoader.getRuntimePath();
     await PythonRuntimeLoader.ensureChaquopyVirtualStubs(baseFilesDir: filesDir);
@@ -481,17 +483,5 @@ class DeepCloudMobileApp extends StatelessWidget {
     );
       },
     );
-  }
-}
-
-/// 全局 dart:io HttpClient 覆盖：穿透自签/过期 SSL 证书并默认注入移动端浏览器 UA
-class _AppHttpOverrides extends HttpOverrides {
-  @override
-  HttpClient createHttpClient(SecurityContext? context) {
-    final client = super.createHttpClient(context);
-    client.badCertificateCallback = (X509Certificate cert, String host, int port) => true;
-    client.userAgent = AppHttpClient.defaultUa;
-    client.connectionTimeout = const Duration(seconds: 10);
-    return client;
   }
 }

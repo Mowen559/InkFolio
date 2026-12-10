@@ -406,7 +406,7 @@ class PlaybackPayloadParser {
         .trim()
         .replaceAll(
           RegExp(
-            r'#(?:noLoading|noHistory|noRecordHistory|isVideo=true|isVideo|immersiveTheme)#',
+            r'#(?:noLoading|noHistory|noRecordHistory|isVideo=true|isVideo|immersiveTheme|fastPlayMode|threads=\d+)#',
             caseSensitive: false,
           ),
           '',

@@ -13,7 +13,6 @@ import '../hiker_network_bridge.dart';
 import '../js_engine.dart';
 import 'isolate_assets_and_storage.dart';
 import 'isolate_sync_rpc_bridge.dart';
-
 typedef WorkerSpawnContext = (
   SendPort,
   HikerRule,
@@ -22,22 +21,20 @@ typedef WorkerSpawnContext = (
   RuleVaultSnapshot,
   String?,
   int,
+  bool,
 );
-
 bool _isReplySessionClosed(String replyPath) =>
     !Directory(replyPath).existsSync() ||
     File(path.join(replyPath, '__cancelled__')).existsSync();
-
 /// Worker Isolate 入口点：初始化 HikerJsEngine 并在独立 Isolate 中处理命令循环
 void runHikerWorkerSession(WorkerSpawnContext context) async {
-  final (output, rule, assets, replyPath, vault, filesDirectory, syncRpcPort) = context;
+  final (output, rule, assets, replyPath, vault, filesDirectory, syncRpcPort, nativeJavaEnhanced) = context;
   if (filesDirectory != null && filesDirectory.isNotEmpty) {
     EngineFileSystemBridge.setPersistentRootDirectory(filesDirectory);
   }
   RuleKeyVaultService.instance.loadSnapshot(vault);
   final commands = ReceivePort();
   var hostId = 0;
-
   Object? toJsonSafePayload(Object payload) {
     if (payload is (String, String)) return [payload.$1, payload.$2];
     if (payload is (String, String?)) return [payload.$1, payload.$2];
@@ -65,6 +62,7 @@ void runHikerWorkerSession(WorkerSpawnContext context) async {
         throw StateError('HikerIsolateRunner session cancelled');
       }
       if (syncRes.handled) return syncRes.data;
+      if (operation == 'native_java' && nativeJavaEnhanced) return {'ok': false, 'error': 'Java RPC interrupted; not retried'};
     }
     final id = ++hostId;
     final file = File(path.join(replyPath, '$id.json'));
@@ -120,6 +118,7 @@ void runHikerWorkerSession(WorkerSpawnContext context) async {
     askHost: askHost,
   );
 
+  engine.jsRuntime.evaluate('Object.defineProperty(globalThis, "__hikerJavaEnhanced", {value: $nativeJavaEnhanced})');
   output.send(('ready', commands.sendPort));
   String publishedHtml = '';
   var publishedCookies = <String, String>{};

@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 import 'package:flutter/foundation.dart';
+import '../toolkits/netdisk_account_store.dart';
 
 class _CachedRoute {
   final bool useProxy;
@@ -94,6 +95,13 @@ class LocalMediaProxyRouter {
     return directive.isNotEmpty && directive != 'DIRECT';
   }
 
+  /// 国内主流网盘媒体 CDN 强制优先直连，避免 Happy Eyeballs 被海外系统代理抢跑导致限速卡顿
+  static bool shouldPreferDirectFirst(Uri uri) {
+    final host = uri.host.trim().toLowerCase();
+    if (host.isEmpty) return false;
+    return NetdiskAccountStore.matchProviderByHost(host, includeStreamDomains: true) != null;
+  }
+
   /// 兼容自定义响应类型（便于单测 mock）的自适应直连/代理选路与 Happy Eyeballs 竞速
   Future<({T response, bool usedProxy})> openAdaptive<T>({
     required Uri uri,
@@ -106,6 +114,16 @@ class LocalMediaProxyRouter {
     if (!hasUsableSystemProxy(uri)) {
       final res = await _openDirectWithRetry(open);
       return (response: res, usedProxy: false);
+    }
+    if (shouldPreferDirectFirst(uri)) {
+      try {
+        final directRes = await _openDirectWithRetry(open);
+        rememberHostRoute(host, useProxy: false, now: now);
+        return (response: directRes, usedProxy: false);
+      } catch (_) {
+        final proxyRes = await open(direct: false);
+        return (response: proxyRes, usedProxy: true);
+      }
     }
 
     final cachedUseProxy = getCachedUseProxy(host, now: now);

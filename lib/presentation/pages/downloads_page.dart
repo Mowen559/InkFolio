@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import '../../core/database/app_database.dart';
 import '../../core/download/download_hls_merger.dart';
@@ -7,6 +8,7 @@ import '../../core/util/cache_manager_service.dart';
 import 'downloads/download_series_group_card.dart';
 import 'downloads/download_series_grouping.dart';
 import 'downloads/download_task_card.dart';
+import 'settings/download_settings_sheet.dart';
 
 /// 全品类离线下载与缓存管理中心（视频 / 音乐 / 听书 / 小说 / 图片）
 class DownloadsPage extends StatefulWidget {
@@ -26,6 +28,10 @@ class _DownloadsPageState extends State<DownloadsPage> with SingleTickerProvider
   bool _sortAscending = true;
   bool _mergeHlsToVideo = true;
   final Set<String> _collapsedSeriesKeys = <String>{};
+  int _loadedTaskListVersion = -1;
+  Timer? _reloadDebounceTimer;
+  bool _isReloadingTasks = false;
+  bool _pendingReload = false;
 
   @override
   void initState() {
@@ -53,24 +59,54 @@ class _DownloadsPageState extends State<DownloadsPage> with SingleTickerProvider
 
   @override
   void dispose() {
+    _reloadDebounceTimer?.cancel();
     DownloadService.instance.removeListener(_onDownloadServiceUpdate);
     _tabController.dispose();
     super.dispose();
   }
 
   void _onDownloadServiceUpdate() {
-    if (mounted) _loadTasks(showLoading: false);
+    if (!mounted) return;
+    final ver = DownloadService.instance.taskListVersion;
+    if (ver != _loadedTaskListVersion) {
+      _scheduleReloadTasks();
+    } else {
+      // 纯进度/字节心跳：直接读取内存快照重绘，零 SQLite 查询
+      setState(() {});
+    }
+  }
+
+  void _scheduleReloadTasks() {
+    if (_reloadDebounceTimer?.isActive ?? false) return;
+    _reloadDebounceTimer = Timer(const Duration(milliseconds: 80), () {
+      if (mounted) _loadTasks(showLoading: false);
+    });
   }
 
   Future<void> _loadTasks({bool showLoading = true}) async {
-    if (showLoading) setState(() => _isLoading = true);
-    await DownloadService.instance.init();
-    final tasks = await AppDatabase.instance.getAllDownloads();
-    if (mounted) {
-      setState(() {
-        _allTasks = tasks;
-        _isLoading = false;
-      });
+    if (_isReloadingTasks) {
+      _pendingReload = true;
+      return;
+    }
+    _isReloadingTasks = true;
+    try {
+      if (showLoading && mounted) setState(() => _isLoading = true);
+      await DownloadService.instance.init();
+      final targetVer = DownloadService.instance.taskListVersion;
+      final tasks = await AppDatabase.instance.getAllDownloads();
+      if (mounted) {
+        setState(() {
+          _allTasks = tasks;
+          _loadedTaskListVersion = targetVer;
+          _isLoading = false;
+        });
+      }
+    } finally {
+      _isReloadingTasks = false;
+      if (_pendingReload && mounted) {
+        _pendingReload = false;
+        unawaited(_loadTasks(showLoading: false));
+      }
     }
   }
 
@@ -124,6 +160,14 @@ class _DownloadsPageState extends State<DownloadsPage> with SingleTickerProvider
           ],
         ),
         actions: [
+          IconButton(
+            icon: const Icon(Icons.tune_rounded, size: 19),
+            tooltip: '下载管理与并发设置',
+            onPressed: () async {
+              await DownloadSettingsSheet.show(context);
+              await _loadMergePref();
+            },
+          ),
           IconButton(
             icon: Icon(_mergeHlsToVideo ? Icons.movie_creation_outlined : Icons.playlist_play_rounded, size: 19),
             tooltip: _mergeHlsToVideo ? '当前：M3U8 合并为原视频（点击切为保留 M3U8）' : '当前：保留 M3U8 切片（点击切为合并原视频）',

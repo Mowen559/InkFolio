@@ -6,6 +6,7 @@ import '../../core/device/device_profile.dart';
 import '../../core/window/window_service.dart';
 import '../components/tv_focusable_card.dart';
 import 'dsl_floating_toolbar.dart';
+import 'dsl_icon_or_image.dart';
 export 'dsl_editorial_theme_scope.dart';
 export 'dsl_shell_window_bar.dart';
 
@@ -93,11 +94,15 @@ class _DslSidebarShellState extends State<DslSidebarShell> {
   }
 
   static IconData _resolveIcon(String? key) {
-    switch (key) {
+    switch (key?.trim()) {
       case 'search':
         return Icons.search_rounded;
       case 'home':
         return Icons.smart_display_rounded;
+      case 'tune':
+        return Icons.tune_rounded;
+      case 'local_fire_department':
+        return Icons.local_fire_department_rounded;
       case 'favorite':
         return Icons.favorite_rounded;
       case 'tracking':
@@ -110,6 +115,29 @@ class _DslSidebarShellState extends State<DslSidebarShell> {
         return Icons.settings_rounded;
       case 'cloud':
         return Icons.cloud_queue_rounded;
+      case 'widgets':
+        return Icons.widgets_rounded;
+      case 'badge':
+        return Icons.emoji_events_rounded;
+      case 'layers':
+        return Icons.layers_rounded;
+      case 'network':
+        return Icons.hub_rounded;
+      case 'live':
+        return Icons.live_tv_rounded;
+      case 'movie':
+        return Icons.movie_rounded;
+      case 'tv':
+        return Icons.tv_rounded;
+      case 'folder':
+        return Icons.folder_rounded;
+      case 'auto_awesome':
+      case 'tmdb':
+        return Icons.auto_awesome_rounded;
+      case 'key':
+        return Icons.vpn_key_rounded;
+      case 'list':
+        return Icons.playlist_play_rounded;
       default:
         return Icons.circle_outlined;
     }
@@ -142,7 +170,8 @@ class _DslSidebarShellState extends State<DslSidebarShell> {
     final selected = val == widget.activeValue;
     final accent = theme.colorScheme.primary;
     final activeBg = accent.withOpacity(isDark ? 0.20 : 0.11);
-    final icon = _resolveIcon(item['icon']?.toString());
+    final rawIconStr = item['icon']?.toString();
+    final icon = _resolveIcon(rawIconStr);
 
     return TvFocusable(
       focusNode: flatIdx < _navNodes.length ? _navNodes[flatIdx] : null,
@@ -153,7 +182,7 @@ class _DslSidebarShellState extends State<DslSidebarShell> {
       showFocusShadow: isTv,
       focusBorderColor: accent,
       onTap: () {
-        if (isTv && flatIdx < _navNodes.length) _navNodes[flatIdx].requestFocus();
+        if (flatIdx < _navNodes.length) _navNodes[flatIdx].requestFocus();
         widget.onSelect(val, label);
       },
       onCustomKeyEvent: (node, event) {
@@ -191,7 +220,7 @@ class _DslSidebarShellState extends State<DslSidebarShell> {
                     color: selected ? activeBg : Colors.transparent,
                     borderRadius: BorderRadius.circular(999),
                   ),
-                  child: Icon(icon, size: 19, color: highlight ? accent : theme.hintColor),
+                  child: DslIconOrImage(rawIcon: rawIconStr, fallbackIcon: icon, size: 19, color: highlight ? accent : theme.hintColor),
                 ),
                 const SizedBox(height: 2),
                 Text(
@@ -218,7 +247,12 @@ class _DslSidebarShellState extends State<DslSidebarShell> {
           ),
           child: Row(
             children: [
-              Icon(icon, size: 18, color: selected ? accent : theme.colorScheme.onSurface.withOpacity(0.76)),
+              DslIconOrImage(
+                rawIcon: rawIconStr,
+                fallbackIcon: icon,
+                size: 18,
+                color: selected ? accent : theme.colorScheme.onSurface.withOpacity(0.76),
+              ),
               const SizedBox(width: 11),
               Expanded(
                 child: Text(
@@ -249,15 +283,21 @@ class _DslSidebarShellState extends State<DslSidebarShell> {
     required Widget child,
   }) {
     final glass = AppearanceConfigService.instance.liquidGlassEnabled;
+    final isDark = theme.brightness == Brightness.dark;
     final box = Container(
       width: width,
       height: height,
       padding: padding,
       alignment: alignment,
-      decoration: BoxDecoration(color: glass ? theme.cardColor.withOpacity(0.72) : theme.cardColor, border: border),
+      decoration: BoxDecoration(
+        color: glass
+            ? (isDark ? const Color(0xFF131A2B).withOpacity(0.58) : Colors.white.withOpacity(0.68))
+            : theme.cardColor,
+        border: border,
+      ),
       child: child,
     );
-    return glass ? ClipRect(child: BackdropFilter(filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16), child: box)) : box;
+    return glass ? ClipRect(child: BackdropFilter(filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20), child: box)) : box;
   }
 
   @override
@@ -315,11 +355,12 @@ class _DslSidebarShellState extends State<DslSidebarShell> {
             child: Text(widget.brandTitle, style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w900)),
           ),
           Expanded(child: stageBody),
-          _glassChrome(
-            theme,
-            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
-            border: Border(top: BorderSide(color: theme.dividerColor, width: 0.8)),
-            child: SafeArea(
+          if (items.length > 1)
+            _glassChrome(
+              theme,
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+              border: Border(top: BorderSide(color: theme.dividerColor, width: 0.8)),
+              child: SafeArea(
               top: false,
               child: LayoutBuilder(
                 builder: (context, constraints) {

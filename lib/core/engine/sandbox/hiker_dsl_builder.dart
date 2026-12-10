@@ -131,13 +131,27 @@ class HikerDslBuilder {
           title = args[1] !== undefined ? args[1] : '';
         }
 
-        var isEmptyArray = Array.isArray(url) && url.length === 0;
-        var normalizedUrl = Array.isArray(url)
+        var isArrayInput = Array.isArray(url);
+        var isEmptyArray = isArrayInput && url.length === 0;
+        var rawOptions = isArrayInput
           ? url.map(function(it) {
               return (it && typeof it === 'object') ? (it.title || it.name || '') : String(it !== undefined && it !== null ? it : '');
-            }).join(',')
+            })
+          : null;
+        var normalizedUrl = rawOptions
+          ? rawOptions.join(',')
           : (url !== undefined && url !== null ? String(url) : '');
         var normalizedTitle = title !== undefined && title !== null ? String(title) : '';
+
+        function _encodeSelectOption(part, encodeAmp) {
+          var s = String(part !== undefined && part !== null ? part : '');
+          s = s.replace(/%/g, '%25')
+               .replace(/\?/g, '%3F')
+               .replace(/@/g, '%40')
+               .replace(/#/g, '%23');
+          if (encodeAmp) s = s.replace(/&/g, '%26');
+          return s;
+        }
 
         var builder = {
           __hikerUrl: true,
@@ -229,8 +243,18 @@ class HikerDslBuilder {
                 var promptTitle = this.title || this.url || '';
                 finalUrl = 'confirm://' + encodeURIComponent(promptTitle) + '@lazyRule=' + code;
               } else if (type === 'select') {
-                var promptTitle = this.title ? (encodeURIComponent(this.title) + '?') : '';
-                finalUrl = 'select://' + promptTitle + this.url + '@lazyRule=' + code;
+                var selectBody;
+                if (rawOptions) {
+                  var hasComma = rawOptions.some(function(it) { return it.indexOf(',') !== -1; });
+                  var sep = hasComma ? '&&' : ',';
+                  selectBody = rawOptions.map(function(it) {
+                    return _encodeSelectOption(it, hasComma);
+                  }).join(sep);
+                } else {
+                  selectBody = _encodeSelectOption(finalUrl, false);
+                }
+                var promptTitle = this.title ? (encodeURIComponent(this.title) + '?') : '?';
+                finalUrl = 'select://' + promptTitle + selectBody + '@lazyRule=' + code;
               } else {
                 finalUrl = type + '://' + finalUrl + '@' + code;
               }

@@ -16,6 +16,8 @@ class StorageCacheSection extends StatelessWidget {
   final VoidCallback onExportBackup;
   final VoidCallback onManageCache;
   final VoidCallback onOpenDownloads;
+  final String? downloadSettingsSummary;
+  final VoidCallback? onOpenDownloadSettings;
 
   const StorageCacheSection({
     super.key,
@@ -26,6 +28,8 @@ class StorageCacheSection extends StatelessWidget {
     required this.onExportBackup,
     required this.onManageCache,
     required this.onOpenDownloads,
+    this.downloadSettingsSummary,
+    this.onOpenDownloadSettings,
   });
 
   String _buildCacheSummary() {
@@ -95,6 +99,15 @@ class StorageCacheSection extends StatelessWidget {
         trailingText: downloadTrailing,
         onTap: onOpenDownloads,
       ),
+      if (onOpenDownloadSettings != null)
+        _StorageRowSpec(
+          icon: Icons.tune_rounded,
+          tint: Colors.indigo,
+          title: '下载管理与并发控制',
+          subtitle: '调节同时下载任务上限（1~5）与单任务 HLS 切片线程（1~8）',
+          trailingText: downloadSettingsSummary ?? '2任务 · 3线程',
+          onTap: onOpenDownloadSettings,
+        ),
     ];
 
     return Container(

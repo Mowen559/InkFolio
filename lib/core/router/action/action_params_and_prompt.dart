@@ -106,6 +106,11 @@ class ActionParamsAndPrompt {
 
   static final RegExp _percentSequenceRegex = RegExp(r'(?:%[0-9A-Fa-f]{2})+');
   static final RegExp _interactionSchemeRegex = RegExp(r'^(?:input|select|confirm):\/\/');
+  static final RegExp _selectScriptSuffixRegex =
+      RegExp(r'@(?:lazyRule=|lazy=|rule=|webLazyRule=|\.?js:)[\s\S]*$');
+  static final RegExp _selectTrailingTagRegex = RegExp(r'(?:#[A-Za-z0-9_=-]+#)+$');
+  static final RegExp _asciiOptionListRegex =
+      RegExp(r'^[A-Za-z0-9_.\-/:%?=&]+(?:,[A-Za-z0-9_.\-/:%?=&]+)+$');
 
   /// 安全解码 URL percent 编码片段：合法 UTF-8 序列完整解码，若含孤立字面 `%`（如 `100%`）则保留并继续解码其余部分
   static String safeDecodeUriComponent(String raw) {
@@ -123,14 +128,69 @@ class ActionParamsAndPrompt {
     }
   }
 
+  /// 剥离 select:// 的头部和末尾脚本/修饰符，并拆分为标题与选项主体。
+  /// 当未提供标题且选项自身携带 `?pwd=...` 等查询串时，不会把前几项误判为标题。
+  static ({String prompt, String optionsPart}) splitSelectPromptAndOptions(
+    String rawUrl, {
+    required String defaultPrompt,
+  }) {
+    final trimmed = rawUrl.trim();
+    final withoutScript = trimmed.replaceFirst(_selectScriptSuffixRegex, '');
+    final clean = withoutScript
+        .replaceFirst(_selectTrailingTagRegex, '')
+        .replaceFirst(RegExp(r'^select:\/\/'), '')
+        .trim();
+    if (clean.isEmpty || clean.startsWith('{')) {
+      return (prompt: defaultPrompt, optionsPart: '');
+    }
+
+    final queryIdx = clean.indexOf('?');
+    if (queryIdx == -1) {
+      final decoded = safeDecodeUriComponent(clean).trim();
+      if (clean.contains(',') ||
+          clean.contains('&&') ||
+          decoded.contains(',') ||
+          decoded.contains('&&') ||
+          decoded.isEmpty ||
+          decoded.startsWith('{')) {
+        return (prompt: defaultPrompt, optionsPart: clean);
+      }
+      return (prompt: decoded, optionsPart: clean);
+    }
+
+    if (queryIdx == 0) {
+      return (prompt: defaultPrompt, optionsPart: clean.substring(1));
+    }
+
+    final rawBefore = clean.substring(0, queryIdx);
+    final rawAfter = clean.substring(queryIdx + 1);
+    final decBefore = safeDecodeUriComponent(rawBefore).trim();
+    final looksLikeOptionsWithQuery = decBefore.contains('&&') ||
+        (decBefore.contains(',') &&
+            (safeDecodeUriComponent(rawAfter.split(RegExp(r'&&|,')).first)
+                    .contains('=') ||
+                rawAfter.contains('?') ||
+                _asciiOptionListRegex.hasMatch(decBefore)));
+    if (looksLikeOptionsWithQuery) {
+      return (prompt: defaultPrompt, optionsPart: clean);
+    }
+
+    final prompt =
+        (decBefore.isEmpty || decBefore.startsWith('{')) ? defaultPrompt : decBefore;
+    return (prompt: prompt, optionsPart: rawAfter);
+  }
+
   static String extractInteractionPrompt(
     String baseUrl, {
     required String defaultPrompt,
   }) {
     try {
       final trimmed = baseUrl.trim();
+      if (trimmed.startsWith('select://')) {
+        return splitSelectPromptAndOptions(trimmed, defaultPrompt: defaultPrompt)
+            .prompt;
+      }
       final isConfirm = trimmed.startsWith('confirm://');
-      final isSelect = trimmed.startsWith('select://');
       final clean = trimmed.replaceFirst(_interactionSchemeRegex, '').trim();
       if (clean.isEmpty || clean.startsWith('{')) return defaultPrompt;
       if (isConfirm) {
@@ -138,9 +198,6 @@ class ActionParamsAndPrompt {
         return (dec.isEmpty || dec.startsWith('{')) ? defaultPrompt : dec;
       }
       final queryIdx = clean.indexOf('?');
-      if (isSelect && queryIdx == -1 && (clean.contains(',') || clean.contains('&&'))) {
-        return defaultPrompt;
-      }
       final promptPart = queryIdx != -1 ? clean.substring(0, queryIdx) : clean;
       final dec = safeDecodeUriComponent(promptPart).trim();
       if (dec.startsWith('{')) return defaultPrompt;

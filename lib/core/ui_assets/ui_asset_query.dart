@@ -25,8 +25,8 @@ class UiAssetQuery {
         !['component', 'block', 'icon', 'recipe'].contains(kind)) {
       invalid('未知资产类型');
     }
-    if (dsl != null && !['v1', 'v2'].contains(dsl)) {
-      UiAssetData.fail('ASSET_VERSION_UNSUPPORTED', '仅支持 v1/v2');
+    if (dsl != null && !['v1', 'v2', 'v3'].contains(dsl)) {
+      UiAssetData.fail('ASSET_VERSION_UNSUPPORTED', '仅支持 v1/v2/v3');
     }
     if (platform != null &&
         !['web', 'electron', 'flutter-windows', 'android'].contains(platform)) {

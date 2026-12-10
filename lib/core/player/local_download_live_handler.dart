@@ -11,7 +11,12 @@ class LocalDownloadLiveHandler {
   LocalDownloadLiveHandler._();
 
   static const int _sequentialLookaheadBytes = 2 * 1024 * 1024;
-  static const int _streamSliceBytes = 64 * 1024;
+  static const int _streamSliceBytes = 512 * 1024;
+  static final Map<String, String> _offlineTaskDirCache = {};
+
+  static void evictOfflineDirCache(String taskId) {
+    _offlineTaskDirCache.remove(taskId);
+  }
 
   static Future<bool> tryHandle(HttpRequest request, int port) async {
     final path = request.uri.path;
@@ -38,6 +43,7 @@ class LocalDownloadLiveHandler {
 
     final direct = DownloadService.instance.getLiveDirectSession(taskId);
     if (direct != null && action == 'media') {
+      direct.hasActiveViewer = true;
       await _handleDirectLive(request, direct);
       return true;
     }
@@ -231,8 +237,10 @@ class LocalDownloadLiveHandler {
           await for (final chunk in file.openRead(cursor, nextEnd)) {
             request.response.add(chunk);
           }
-          await request.response.flush();
           cursor = nextEnd;
+          if (cursor >= avail) {
+            await request.response.flush();
+          }
           continue;
         }
         if (session.isCompleted || session.isStopped) break;
@@ -292,15 +300,22 @@ class LocalDownloadLiveHandler {
       await request.response.close();
       return;
     }
-    final task = await AppDatabase.instance.getDownloadById(taskId);
-    final localPath = task?['local_path']?.toString() ?? '';
-    if (localPath.isEmpty) {
-      request.response.statusCode = HttpStatus.notFound;
-      await request.response.close();
-      return;
+    var taskDirPath = _offlineTaskDirCache[taskId];
+    if (taskDirPath == null || taskDirPath.isEmpty) {
+      final task = await AppDatabase.instance.getDownloadById(taskId);
+      final localPath = task?['local_path']?.toString() ?? '';
+      if (localPath.isEmpty) {
+        request.response.statusCode = HttpStatus.notFound;
+        await request.response.close();
+        return;
+      }
+      taskDirPath = File(localPath).parent.path;
+      if (_offlineTaskDirCache.length >= 64) {
+        _offlineTaskDirCache.remove(_offlineTaskDirCache.keys.first);
+      }
+      _offlineTaskDirCache[taskId] = taskDirPath;
     }
-    final taskDir = File(localPath).parent;
-    final targetFile = File('${taskDir.path}${Platform.pathSeparator}$fileName');
+    final targetFile = File('$taskDirPath${Platform.pathSeparator}$fileName');
     if (!await targetFile.exists()) {
       request.response.statusCode = HttpStatus.notFound;
       await request.response.close();

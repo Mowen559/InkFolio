@@ -41,8 +41,13 @@ class PlayerQualityMemory {
   static String _seriesKey(String? ruleTitle, String? detailUrl) =>
       '${ruleTitle ?? ''}|${detailUrl ?? ''}';
 
-  static String _episodeKey(String? ruleTitle, String? detailUrl, String rawPlayUrl) =>
-      '${ruleTitle ?? ''}|${detailUrl ?? ''}|${rawPlayUrl.trim()}';
+  static String _episodeKey(
+    String? ruleTitle,
+    String? detailUrl,
+    String rawPlayUrl, {
+    int? episodeIndex,
+  }) =>
+      '${ruleTitle ?? ''}|${detailUrl ?? ''}|${episodeIndex ?? -1}|${rawPlayUrl.trim()}';
 
   /// 标准画质等级序（数值越高画质越好）
   static int qualityTierRank(String? qualityLabel) {
@@ -114,8 +119,9 @@ class PlayerQualityMemory {
     required String rawPlayUrl,
     required List<M3u8Track> tracks,
     M3u8Track? activeTrack,
+    int? episodeIndex,
   }) {
-    final key = _episodeKey(ruleTitle, detailUrl, rawPlayUrl);
+    final key = _episodeKey(ruleTitle, detailUrl, rawPlayUrl, episodeIndex: episodeIndex);
     if (rawPlayUrl.trim().isEmpty || tracks.isEmpty) return;
 
     final seen = <String>{};
@@ -152,10 +158,11 @@ class PlayerQualityMemory {
     required String? ruleTitle,
     required String? detailUrl,
     required String rawPlayUrl,
+    int? episodeIndex,
     DateTime? now,
     Duration ttl = defaultPoolTtl,
   }) {
-    final key = _episodeKey(ruleTitle, detailUrl, rawPlayUrl);
+    final key = _episodeKey(ruleTitle, detailUrl, rawPlayUrl, episodeIndex: episodeIndex);
     final pool = _episodePools[key];
     if (pool == null) return null;
     if (!pool.isFresh(now ?? DateTime.now(), ttl)) {
@@ -169,8 +176,9 @@ class PlayerQualityMemory {
     required String? ruleTitle,
     required String? detailUrl,
     required String rawPlayUrl,
+    int? episodeIndex,
   }) {
-    _episodePools.remove(_episodeKey(ruleTitle, detailUrl, rawPlayUrl));
+    _episodePools.remove(_episodeKey(ruleTitle, detailUrl, rawPlayUrl, episodeIndex: episodeIndex));
   }
 
   void clearForTesting() {

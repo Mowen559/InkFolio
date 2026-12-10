@@ -217,6 +217,11 @@ class ContributionBundle {
       'resolveSharePlay',
       'resolveFilePlay'
     ],
+    'magnet-provider': [
+      'listTorrentFiles',
+      'resolveTorrentPlay',
+      'resolveSharePlay',
+    ],
     'stream-resolver': [
       'resolveSharePlay',
       'resolveShare',

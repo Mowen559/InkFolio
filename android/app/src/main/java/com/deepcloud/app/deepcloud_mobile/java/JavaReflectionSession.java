@@ -10,14 +10,18 @@ public final class JavaReflectionSession {
     private static final AtomicInteger NEXT_ID = new AtomicInteger();
     private boolean closed;
     private ClassLoader loader;
+    private final boolean enhanced;
+    private final String token = UUID.randomUUID().toString();
 
-    public JavaReflectionSession(ClassLoader loader) { this.loader = loader; }
+    public JavaReflectionSession(ClassLoader loader) { this(loader, false); }
+    public JavaReflectionSession(ClassLoader loader, boolean enhanced) { this.loader = loader; this.enhanced = enhanced; }
     public void setLoader(ClassLoader loader) { this.loader = loader; }
     public void close() { closed = true; objects.clear(); loader = null; }
 
     public Object execute(Map<String, Object> request) throws Exception {
         if (closed) throw new IllegalStateException("Java session is closed");
         String op = String.valueOf(request.get("op"));
+        if (enhanced && request.get("args") != null) com.deepcloud.hiker.NativeJavaSupport.validate(request.get("args"), token, 0);
         String name = String.valueOf(request.get("name"));
         if ("probe".equals(op)) {
             try { Class.forName(name, false, loader); return true; }
@@ -83,6 +87,10 @@ public final class JavaReflectionSession {
                 if (score < best) { best = score; selected = candidate; converted = values; }
             } catch (IllegalArgumentException ignored) { /* Try the next public overload. */ }
         }
+        if (selected == null && enhanced) {
+            Object[] match = com.deepcloud.hiker.EnhancedJavaCalls.select(candidates, args, objects);
+            selected = match[0]; converted = (Object[]) match[1];
+        }
         if (selected == null) throw new NoSuchMethodException(type.getName() + "." + name + " has no compatible public overload");
         Object result = selected instanceof Constructor
             ? ((Constructor<?>) selected).newInstance(converted)
@@ -146,8 +154,10 @@ public final class JavaReflectionSession {
         if (objects.size() >= 1024) throw new IllegalStateException("Java reference limit");
         int handle = NEXT_ID.incrementAndGet();
         objects.put(handle, value);
-        return map("__javaRef", handle, "kind", value instanceof Class ? "class" : "object",
+        Map<String, Object> ref = map("__javaRef", handle, "kind", value instanceof Class ? "class" : "object",
             "name", value instanceof Class ? ((Class<?>) value).getName() : value.getClass().getName());
+        if (enhanced) ref.put("__javaSession", token);
+        return ref;
     }
 
     private static Map<String, Object> map(Object... pairs) {

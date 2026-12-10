@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import '../../domain/models/rule.dart';
 import '../database/app_database.dart';
 import '../updater/release_mirror.dart';
+import 'download_preferences.dart';
 import 'rule_override_helpers.dart';
 import 'user_agreement_content.dart';
 
@@ -150,6 +151,7 @@ class AppSettings extends ChangeNotifier {
         _agentPairingToken = generateSecurePairingToken();
         await AppDatabase.instance.putVar(keyAgentPairingToken, _agentPairingToken);
       }
+      await DownloadPreferences.instance.load();
     } catch (_) {
       _hideRuleSearchInput = true;
       _ruleHideSearchOverrides = <String, bool>{};

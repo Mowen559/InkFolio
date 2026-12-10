@@ -1,10 +1,15 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import '../../core/toolkits/runtime_env_installer_service.dart';
+import '../../core/toolkits/runtime_env_models.dart';
 import '../../domain/dsl/deep_page_models.dart';
 import '../components/tv_focusable_card.dart';
 import '../toolkits/dsl_source_card_actions.dart';
 import 'dsl_atomic_and_cards.dart';
+import 'dsl_editorial_theme_scope.dart';
 import 'dsl_floating_toolbar.dart';
+import 'dsl_icon_or_image.dart';
+import 'dsl_select_pill_sheet.dart';
 
 /// 设置分组列表卡片容器 & 行条目
 class DslListGroup extends StatelessWidget {
@@ -15,13 +20,8 @@ class DslListGroup extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    return Container(
-      decoration: BoxDecoration(
-        color: theme.cardColor,
-        borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: theme.dividerColor, width: 0.8),
-      ),
-      clipBehavior: Clip.antiAlias,
+    return DslGlassSurface(
+      borderRadius: BorderRadius.circular(18),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -94,6 +94,18 @@ class DslListRow extends StatelessWidget {
         return Icons.link_rounded;
       case 'swap':
         return Icons.swap_horiz_rounded;
+      case 'download':
+        return Icons.cloud_download_rounded;
+      case 'refresh':
+        return Icons.refresh_rounded;
+      case 'bolt':
+        return Icons.bolt_rounded;
+      case 'cube':
+        return Icons.inventory_2_rounded;
+      case 'copy':
+        return Icons.content_copy_rounded;
+      case 'radar':
+        return Icons.track_changes_rounded;
       case 'server':
         return Icons.dns_rounded;
       case 'nas':
@@ -117,42 +129,86 @@ class DslListRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final progressKey = '${props['progressKey'] ?? ''}'.trim();
+    if (progressKey.isEmpty) return _buildRowContent(context, null);
+    return ValueListenableBuilder<RuntimeDownloadProgress?>(
+      valueListenable: RuntimeEnvInstallerService.progressNotifier,
+      builder: (ctx, prog, _) => _buildRowContent(ctx, (prog != null && prog.runtimeId == progressKey) ? prog : null),
+    );
+  }
+
+  Widget _buildRowContent(BuildContext context, RuntimeDownloadProgress? prog) {
     final theme = Theme.of(context);
     final trailing = '${props['trailing'] ?? ''}'.trim();
-    final subtitle = '${props['subtitle'] ?? ''}'.trim();
+    final rawSub = '${props['subtitle'] ?? ''}'.trim();
+    final pct = prog?.percent;
+    final subMb = prog != null
+        ? (prog.totalBytes > 0
+            ? '${prog.phase} · ${(prog.receivedBytes / (1024 * 1024)).toStringAsFixed(1)} / ${(prog.totalBytes / (1024 * 1024)).toStringAsFixed(1)} MB'
+            : '${prog.phase} · ${(prog.receivedBytes / (1024 * 1024)).toStringAsFixed(1)} MB')
+        : rawSub;
     return TvFocusable(
       scaleMultiplier: 1.0,
       borderRadius: BorderRadius.circular(10),
       showFocusBorder: true,
+      showFocusShadow: true,
       focusBorderColor: theme.colorScheme.primary,
-      onTap: node.onClick.isEmpty ? null : () => onTrigger(node.onClick, item: item, index: index),
+      onTap: (prog != null || node.onClick.isEmpty) ? null : () => onTrigger(node.onClick, item: item, index: index),
       builder: (_, focused) => Container(
         color: focused ? theme.dividerColor.withOpacity(0.45) : Colors.transparent,
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 13),
-        child: Row(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
           children: [
-            Container(
-              width: 30,
-              height: 30,
-              decoration: BoxDecoration(color: _badgeColor(props['iconColor']?.toString()), shape: BoxShape.circle),
-              alignment: Alignment.center,
-              child: Icon(_rowIcon(props['icon']?.toString()), size: 16, color: Colors.white),
-            ),
-            const SizedBox(width: 14),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text('${props['title'] ?? ''}', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: theme.colorScheme.onSurface)),
-                  if (subtitle.isNotEmpty) Text(subtitle, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 11.5, color: theme.hintColor)),
+            Row(
+              children: [
+                if (DslIconOrImage.isImageSource(props['icon']?.toString()))
+                  DslIconOrImage(
+                    rawIcon: props['icon']?.toString(),
+                    fallbackIcon: _rowIcon(props['icon']?.toString()),
+                    size: 30,
+                    borderRadius: BorderRadius.circular(8),
+                  )
+                else
+                  Container(
+                    width: 30,
+                    height: 30,
+                    decoration: BoxDecoration(color: _badgeColor(props['iconColor']?.toString()), shape: BoxShape.circle),
+                    alignment: Alignment.center,
+                    child: Icon(_rowIcon(props['icon']?.toString()), size: 16, color: Colors.white),
+                  ),
+                const SizedBox(width: 14),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text('${props['title'] ?? ''}', maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: theme.colorScheme.onSurface)),
+                      if (subMb.isNotEmpty) Text(subMb, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 11.5, color: prog != null ? theme.colorScheme.primary : theme.hintColor)),
+                    ],
+                  ),
+                ),
+                if (prog != null) ...[
+                  const SizedBox(width: 8),
+                  SizedBox(width: 14, height: 14, child: CircularProgressIndicator(value: prog.ratio, strokeWidth: 2)),
+                  const SizedBox(width: 6),
+                  Text(pct != null ? '$pct%' : '进行中', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: theme.colorScheme.primary)),
+                ] else ...[
+                  if (trailing.isNotEmpty) ...[
+                    const SizedBox(width: 8),
+                    ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 145),
+                      child: Text(trailing, maxLines: 1, overflow: TextOverflow.ellipsis, textAlign: TextAlign.right, style: TextStyle(fontSize: 12.5, color: theme.hintColor)),
+                    ),
+                    const SizedBox(width: 4),
+                  ],
+                  Icon(Icons.chevron_right_rounded, size: 18, color: theme.hintColor),
                 ],
-              ),
+              ],
             ),
-            if (trailing.isNotEmpty) ...[
-              Text(trailing, style: TextStyle(fontSize: 12.5, color: theme.hintColor)),
-              const SizedBox(width: 4),
+            if (prog != null) ...[
+              const SizedBox(height: 8),
+              ClipRRect(borderRadius: BorderRadius.circular(4), child: LinearProgressIndicator(value: prog.ratio, minHeight: 3.5)),
             ],
-            Icon(Icons.chevron_right_rounded, size: 18, color: theme.hintColor),
           ],
         ),
       ),
@@ -336,62 +392,100 @@ class _DslSelectPillState extends State<DslSelectPill> {
     }
     final iconData = widget.props['icon'] == 'layers' ? Icons.layers_outlined : Icons.code_rounded;
     final accent = theme.colorScheme.primary;
+    final isNarrow = MediaQuery.sizeOf(context).width < 720;
+    final sheetTitle = '${widget.props['sheetTitle'] ?? widget.props['label'] ?? '切换'}'.trim();
+    final useSheet = isNarrow || opts.length > 6 || '${widget.props['sheetTitle'] ?? ''}'.trim().isNotEmpty;
+
+    void emitSelected(Map opt) {
+      widget.onTrigger(widget.node.onChange, event: {
+        'value': '${opt['value'] ?? opt['id'] ?? ''}',
+        'label': '${opt['label'] ?? opt['title'] ?? ''}',
+        'url': '${opt['url'] ?? opt['value'] ?? ''}',
+      });
+    }
+
+    Future<void> openSheet() async {
+      final picked = await DslSelectPillSheet.show(
+        context,
+        title: sheetTitle.isNotEmpty ? sheetTitle : '切换平台',
+        options: opts,
+        currentValue: curVal,
+      );
+      if (picked != null && mounted) emitSelected(picked);
+    }
+
+    Widget buildPill(bool focused) => DslGlassSurface(
+          borderRadius: BorderRadius.circular(999),
+          tintColor: focused ? accent.withOpacity(0.14) : null,
+          borderColor: focused ? accent : null,
+          borderWidth: focused ? 1.2 : 0.9,
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(iconData, size: 14, color: focused ? accent : theme.hintColor),
+              const SizedBox(width: 6),
+              ConstrainedBox(
+                constraints: BoxConstraints(maxWidth: isNarrow ? 132 : 210),
+                child: Text(
+                  displayLabel,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w600,
+                    color: focused ? accent : theme.colorScheme.onSurface,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 4),
+              Icon(Icons.keyboard_arrow_down_rounded, size: 15, color: focused ? accent : theme.hintColor),
+            ],
+          ),
+        );
 
     return TvFocusable(
       scaleMultiplier: 1.04,
       borderRadius: BorderRadius.circular(999),
       showFocusBorder: true,
       focusBorderColor: accent,
-      onTap: () => _menuKey.currentState?.showButtonMenu(),
-      builder: (_, focused) => PopupMenuButton<Map>(
-        key: _menuKey,
-        tooltip: displayLabel,
-        onSelected: (opt) => widget.onTrigger(widget.node.onChange, event: {
-          'value': '${opt['value'] ?? opt['id'] ?? ''}',
-          'label': '${opt['label'] ?? opt['title'] ?? ''}',
-          'url': '${opt['url'] ?? opt['value'] ?? ''}',
-        }),
-        itemBuilder: (_) {
-          final menuItems = <PopupMenuEntry<Map>>[];
-          String? lastGroup;
-          for (final o in opts) {
-            final g = '${o['group'] ?? ''}'.trim();
-            if (g.isNotEmpty && g != lastGroup) {
-              if (menuItems.isNotEmpty) menuItems.add(const PopupMenuDivider(height: 8));
-              menuItems.add(PopupMenuItem<Map>(
-                enabled: false,
-                height: 26,
-                child: Text(g, style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: accent)),
-              ));
-              lastGroup = g;
-            }
-            menuItems.add(PopupMenuItem<Map>(
-              value: o,
-              child: Text('${o['label'] ?? o['title'] ?? o['value'] ?? ''}'),
-            ));
-          }
-          return menuItems;
-        },
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
-          decoration: BoxDecoration(
-            color: focused ? accent.withOpacity(0.12) : theme.cardColor,
+      onTap: () => useSheet ? openSheet() : _menuKey.currentState?.showButtonMenu(),
+      builder: (_, focused) {
+        if (useSheet) {
+          return InkWell(
             borderRadius: BorderRadius.circular(999),
-            border: Border.all(color: focused ? accent : theme.dividerColor, width: 0.8),
-            boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.05), blurRadius: 8, offset: const Offset(0, 2))],
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(iconData, size: 14, color: focused ? accent : theme.hintColor),
-              const SizedBox(width: 6),
-              Text(displayLabel, style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: focused ? accent : theme.colorScheme.onSurface)),
-              const SizedBox(width: 4),
-              Icon(Icons.keyboard_arrow_down_rounded, size: 15, color: focused ? accent : theme.hintColor),
-            ],
-          ),
-        ),
-      ),
+            onTap: openSheet,
+            child: buildPill(focused),
+          );
+        }
+        return PopupMenuButton<Map>(
+          key: _menuKey,
+          tooltip: displayLabel,
+          onSelected: emitSelected,
+          itemBuilder: (_) {
+            final menuItems = <PopupMenuEntry<Map>>[];
+            String? lastGroup;
+            for (final o in opts) {
+              final g = '${o['group'] ?? ''}'.trim();
+              if (g.isNotEmpty && g != lastGroup) {
+                if (menuItems.isNotEmpty) menuItems.add(const PopupMenuDivider(height: 8));
+                menuItems.add(PopupMenuItem<Map>(
+                  enabled: false,
+                  height: 26,
+                  child: Text(g, style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: accent)),
+                ));
+                lastGroup = g;
+              }
+              menuItems.add(PopupMenuItem<Map>(
+                value: o,
+                child: Text('${o['label'] ?? o['title'] ?? o['value'] ?? ''}'),
+              ));
+            }
+            return menuItems;
+          },
+          child: buildPill(focused),
+        );
+      },
     );
   }
 }

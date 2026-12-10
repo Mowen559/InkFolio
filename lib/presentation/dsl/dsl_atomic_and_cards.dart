@@ -8,6 +8,7 @@ import 'dsl_floating_toolbar.dart';
 import 'dsl_freeform_widgets.dart';
 import 'dsl_hero_overlays.dart';
 import 'dsl_hero_showcase.dart';
+import 'dsl_v3_style_tokens.dart';
 
 typedef DslActionCallback = void Function(
   List<Map<String, dynamic>> actions, {
@@ -306,6 +307,13 @@ class DslAtomicAndCards {
 
       case 'Row':
         final gap = double.tryParse(props['gap']?.toString() ?? '8') ?? 8;
+        final flexRow = DslV3StyleTokens.buildFlexRowIfNeeded(
+          children: node.children,
+          props: {...props, ...node.style},
+          gap: gap,
+          renderChild: (c) => buildChild(c, item: item, index: index),
+        );
+        if (flexRow != null) return flexRow;
         if (props['justify'] == 'between' && node.children.length == 2) {
           return Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -362,15 +370,13 @@ class DslAtomicAndCards {
               fit: StackFit.expand,
               children: [
                 for (var i = 0; i < node.children.length; i++)
-                  i == 0
-                      ? buildChild(node.children[i], item: item, index: index)
-                      : Positioned(
-                          top: align.startsWith('top') ? inset : null,
-                          bottom: align.startsWith('bottom') ? inset : null,
-                          left: align.endsWith('Left') ? inset : null,
-                          right: align.endsWith('Right') ? inset : null,
-                          child: buildChild(node.children[i], item: item, index: index),
-                        ),
+                  DslV3StyleTokens.buildAnchoredStackChild(
+                    child: node.children[i],
+                    index: i,
+                    defaultAlign: align,
+                    inset: inset,
+                    built: buildChild(node.children[i], item: item, index: index),
+                  ),
               ],
             ),
           ),
@@ -482,7 +488,7 @@ class DslAtomicAndCards {
         final rawList = boundData is List && boundData.isNotEmpty ? boundData : (props['fallbackPlaylists'] is List ? props['fallbackPlaylists'] : null);
         final playlists = rawList is List ? rawList.whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList() : const <Map<String, dynamic>>[];
         final rawPls = props['rawPlaylists'] is List ? (props['rawPlaylists'] as List).whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList() : const <Map<String, dynamic>>[];
-        return DslEpisodeMatrixCard(node: node, playlists: playlists, rawPlaylists: rawPls, hideSourceTabs: props['hideSourceTabs'] == true, onTrigger: onTrigger);
+        return DslEpisodeMatrixCard(node: node, playlists: playlists, rawPlaylists: rawPls, hideSourceTabs: props['hideSourceTabs'] == true, isLoading: loading, onTrigger: onTrigger);
 
       default:
         return const SizedBox.shrink();

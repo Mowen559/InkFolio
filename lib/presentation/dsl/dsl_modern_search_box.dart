@@ -5,7 +5,7 @@ import 'package:flutter/services.dart';
 import '../../core/device/device_profile.dart';
 import '../../core/dsl/dsl_search_history_store.dart';
 import '../components/tv_focusable_card.dart';
-import 'dsl_search_popover_panel.dart';
+import 'dsl_modern_search_bar_controls.dart';
 
 typedef DslPipelineQueryCallback = Future<dynamic> Function(
   String pipeline, {
@@ -43,7 +43,10 @@ class _DslModernSearchBoxState extends State<DslModernSearchBox> {
   late final TextEditingController _ctrl = TextEditingController(text: widget.initialText);
   final FocusNode _outerFocus = FocusNode();
   final FocusNode _inputFocus = FocusNode();
+  final FocusNode _clearFocus = FocusNode();
   final FocusNode _submitFocus = FocusNode();
+  final FocusNode _firstPopoverFocus = FocusNode();
+  final FocusScopeNode _popoverFocusScope = FocusScopeNode();
   final OverlayPortalController _overlayCtrl = OverlayPortalController();
   final LayerLink _layerLink = LayerLink();
   final GlobalKey _barKey = GlobalKey();
@@ -90,7 +93,10 @@ class _DslModernSearchBoxState extends State<DslModernSearchBox> {
     _ctrl.dispose();
     _outerFocus.dispose();
     _inputFocus.dispose();
+    _clearFocus.dispose();
     _submitFocus.dispose();
+    _firstPopoverFocus.dispose();
+    _popoverFocusScope.dispose();
     super.dispose();
   }
 
@@ -139,7 +145,7 @@ class _DslModernSearchBoxState extends State<DslModernSearchBox> {
       final raw = await widget.onQueryPipeline!(widget.hotSearchPipeline);
       if (!mounted) return;
       setState(() {
-        _hotItems = _normalizeItems(raw, defaultBadge: '热搜').take(12).toList();
+        _hotItems = normalizeDslSearchItems(raw, defaultBadge: '热搜').take(12).toList();
         _hotLoaded = true;
       });
     } catch (_) {
@@ -179,7 +185,7 @@ class _DslModernSearchBoxState extends State<DslModernSearchBox> {
       );
       if (!mounted || myEpoch != _suggestEpoch) return;
       final localHits = _matchHistorySuggestions(trimmed);
-      final remoteHits = _normalizeItems(raw);
+      final remoteHits = normalizeDslSearchItems(raw);
       final seen = <String>{};
       final merged = <Map<String, String>>[];
       for (final item in [...localHits, ...remoteHits]) {
@@ -209,23 +215,6 @@ class _DslModernSearchBoxState extends State<DslModernSearchBox> {
         .toList();
   }
 
-  List<Map<String, String>> _normalizeItems(dynamic raw, {String defaultBadge = ''}) {
-    if (raw is! List) return const [];
-    final out = <Map<String, String>>[];
-    for (final e in raw) {
-      if (e is String && e.trim().isNotEmpty) {
-        out.add({'title': e.trim(), 'subtitle': '', 'badge': defaultBadge});
-      } else if (e is Map) {
-        final title = '${e['keyword'] ?? e['title'] ?? e['name'] ?? ''}'.trim();
-        if (title.isEmpty) continue;
-        final subtitle = '${e['subtitle'] ?? e['artist'] ?? ''}'.trim();
-        final badge = '${e['badge'] ?? e['type'] ?? e['category'] ?? defaultBadge}'.trim();
-        out.add({'title': title, 'subtitle': subtitle, 'badge': badge});
-      }
-    }
-    return out;
-  }
-
   Future<void> _submitKeyword(String raw) async {
     final kw = raw.trim();
     if (_overlayCtrl.isShowing) _overlayCtrl.hide();
@@ -246,6 +235,32 @@ class _DslModernSearchBoxState extends State<DslModernSearchBox> {
     if (mounted) setState(() => _history = const []);
   }
 
+  bool get _hasPopoverContent {
+    final q = _ctrl.text.trim();
+    return q.isEmpty
+        ? ((widget.showHistory && _history.isNotEmpty) || _hotItems.isNotEmpty)
+        : _suggestItems.isNotEmpty;
+  }
+
+  bool _focusPopoverFirst() {
+    if (!_hasPopoverContent) return false;
+    if (!_overlayCtrl.isShowing) _openPopover();
+    _inputFocus.unfocus();
+    if (mounted && _editing) setState(() => _editing = false);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      if (_firstPopoverFocus.canRequestFocus) {
+        _firstPopoverFocus.requestFocus();
+      } else {
+        _popoverFocusScope.descendants
+            .where((d) => d != _popoverFocusScope && d.canRequestFocus && !d.skipTraversal)
+            .firstOrNull
+            ?.requestFocus();
+      }
+    });
+    return true;
+  }
+
   void _enterEditMode() {
     setState(() => _editing = true);
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -256,11 +271,41 @@ class _DslModernSearchBoxState extends State<DslModernSearchBox> {
     });
   }
 
-  void _exitEditModeToOuter() {
-    if (_overlayCtrl.isShowing) _overlayCtrl.hide();
+  void _exitEditModeToFocus(FocusNode target, {bool hideOverlay = true}) {
+    if (hideOverlay && _overlayCtrl.isShowing) _overlayCtrl.hide();
     _inputFocus.unfocus();
-    setState(() => _editing = false);
-    _outerFocus.requestFocus();
+    if (mounted) setState(() => _editing = false);
+    target.requestFocus();
+  }
+
+  void _exitEditModeToOuter() => _exitEditModeToFocus(_outerFocus);
+
+  KeyEventResult _handleInputKey(FocusNode node, KeyEvent event) {
+    if (!_editing || event is! KeyDownEvent) return KeyEventResult.ignored;
+    final key = event.logicalKey;
+    if (key == LogicalKeyboardKey.escape || key == LogicalKeyboardKey.goBack) {
+      _exitEditModeToOuter();
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.arrowDown) {
+      if (_focusPopoverFirst()) return KeyEventResult.handled;
+      _exitEditModeToOuter();
+      _outerFocus.focusInDirection(TraversalDirection.down);
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.arrowUp) {
+      _exitEditModeToOuter();
+      _outerFocus.focusInDirection(TraversalDirection.up);
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.arrowRight) {
+      final sel = _ctrl.selection;
+      if (_ctrl.text.isEmpty || (sel.isValid && sel.baseOffset >= _ctrl.text.length)) {
+        _exitEditModeToFocus(_ctrl.text.isNotEmpty ? _clearFocus : _submitFocus);
+        return KeyEventResult.handled;
+      }
+    }
+    return KeyEventResult.ignored;
   }
 
   @override
@@ -283,64 +328,67 @@ class _DslModernSearchBoxState extends State<DslModernSearchBox> {
               Expanded(
                 child: TvFocusable(
                   focusNode: _outerFocus,
-                  scaleMultiplier: 1.02,
+                  scaleMultiplier: isTv ? 1.02 : 1.0,
                   borderRadius: BorderRadius.circular(20),
+                  showFocusBorder: false,
+                  showFocusShadow: false,
                   onTap: _enterEditMode,
                   onCustomKeyEvent: (node, event) {
                     if (event is! KeyDownEvent || !node.hasPrimaryFocus) return KeyEventResult.ignored;
-                    if (event.logicalKey == LogicalKeyboardKey.arrowRight) {
-                      _submitFocus.requestFocus();
+                    final key = event.logicalKey;
+                    if (key == LogicalKeyboardKey.escape || key == LogicalKeyboardKey.goBack) {
+                      if (_overlayCtrl.isShowing) {
+                        _closeOverlay();
+                        return KeyEventResult.handled;
+                      }
+                      return KeyEventResult.ignored;
+                    }
+                    if (key == LogicalKeyboardKey.arrowRight) {
+                      (_ctrl.text.isNotEmpty ? _clearFocus : _submitFocus).requestFocus();
                       return KeyEventResult.handled;
+                    }
+                    if (key == LogicalKeyboardKey.arrowDown && _focusPopoverFirst()) {
+                      return KeyEventResult.handled;
+                    }
+                    if (key == LogicalKeyboardKey.arrowUp && _overlayCtrl.isShowing) {
+                      _closeOverlay();
                     }
                     return KeyEventResult.ignored;
                   },
                   builder: (_, isOuterFocused) {
+                    final activeRing = _editing || isOuterFocused;
                     return Focus(
-                      onKeyEvent: (_, event) {
-                        if (!_editing || event is! KeyDownEvent) return KeyEventResult.ignored;
-                        if (event.logicalKey == LogicalKeyboardKey.escape ||
-                            event.logicalKey == LogicalKeyboardKey.goBack ||
-                            event.logicalKey == LogicalKeyboardKey.arrowDown ||
-                            event.logicalKey == LogicalKeyboardKey.arrowUp) {
-                          final dir = event.logicalKey == LogicalKeyboardKey.arrowUp
-                              ? TraversalDirection.up
-                              : TraversalDirection.down;
-                          _exitEditModeToOuter();
-                          if (event.logicalKey == LogicalKeyboardKey.arrowDown ||
-                              event.logicalKey == LogicalKeyboardKey.arrowUp) {
-                            _outerFocus.focusInDirection(dir);
-                          }
-                          return KeyEventResult.handled;
-                        }
-                        if (event.logicalKey == LogicalKeyboardKey.arrowRight) {
-                          final sel = _ctrl.selection;
-                          if (_ctrl.text.isEmpty || (sel.isValid && sel.baseOffset >= _ctrl.text.length)) {
-                            _inputFocus.unfocus();
-                            if (_overlayCtrl.isShowing) _overlayCtrl.hide();
-                            setState(() => _editing = false);
-                            _submitFocus.requestFocus();
-                            return KeyEventResult.handled;
-                          }
-                        }
-                        return KeyEventResult.ignored;
-                      },
-                      child: Container(
-                        height: 36,
-                        padding: const EdgeInsets.symmetric(horizontal: 12),
+                      onKeyEvent: _handleInputKey,
+                      child: AnimatedContainer(
+                        duration: const Duration(milliseconds: 140),
+                        height: 40,
+                        padding: const EdgeInsets.only(left: 14, right: 6),
                         decoration: BoxDecoration(
                           color: isDark ? const Color(0xFF1E293B) : const Color(0xFFF1F5F9),
                           borderRadius: BorderRadius.circular(20),
                           border: Border.all(
-                            color: (_editing || isOuterFocused)
+                            color: activeRing
                                 ? theme.colorScheme.primary
                                 : (isDark ? const Color(0xFF334155) : const Color(0xFFE2E8F0)),
-                            width: (_editing || isOuterFocused) ? 1.5 : 0.8,
+                            width: activeRing ? (isTv ? 2.0 : 1.5) : 0.9,
                           ),
+                          boxShadow: activeRing
+                              ? [
+                                  BoxShadow(
+                                    color: theme.colorScheme.primary.withOpacity(isDark ? 0.22 : 0.14),
+                                    blurRadius: isTv ? 12 : 8,
+                                  ),
+                                ]
+                              : null,
                         ),
                         child: Row(
                           children: [
-                            Icon(Icons.search_rounded, size: 16, color: theme.hintColor),
-                            const SizedBox(width: 6),
+                            Icon(
+                              Icons.search_rounded,
+                              size: 16,
+                              color: activeRing ? theme.colorScheme.primary : theme.hintColor,
+                            ),
+                            const SizedBox(width: 8),
                             Expanded(
                               child: GestureDetector(
                                 behavior: HitTestBehavior.opaque,
@@ -351,11 +399,19 @@ class _DslModernSearchBoxState extends State<DslModernSearchBox> {
                                     controller: _ctrl,
                                     focusNode: _inputFocus,
                                     canRequestFocus: !isTv || _editing,
-                                    style: const TextStyle(fontSize: 12.5),
+                                    textAlignVertical: TextAlignVertical.center,
+                                    style: const TextStyle(fontSize: 13, height: 1.25),
                                     decoration: InputDecoration(
                                       hintText: widget.placeholder.isNotEmpty ? widget.placeholder : '搜索影片、剧集、演员...',
-                                      hintStyle: TextStyle(fontSize: 12, color: theme.hintColor),
+                                      hintStyle: TextStyle(fontSize: 12.5, color: theme.hintColor),
+                                      filled: false,
+                                      fillColor: Colors.transparent,
                                       border: InputBorder.none,
+                                      enabledBorder: InputBorder.none,
+                                      focusedBorder: InputBorder.none,
+                                      disabledBorder: InputBorder.none,
+                                      errorBorder: InputBorder.none,
+                                      focusedErrorBorder: InputBorder.none,
                                       isDense: true,
                                       contentPadding: EdgeInsets.zero,
                                     ),
@@ -376,16 +432,21 @@ class _DslModernSearchBoxState extends State<DslModernSearchBox> {
                               ),
                             ),
                             if (_ctrl.text.isNotEmpty)
-                              GestureDetector(
+                              DslSearchClearButton(
+                                focusNode: _clearFocus,
                                 onTap: () {
                                   _ctrl.clear();
                                   setState(() => _suggestItems = const []);
-                                  _openPopover();
+                                  if (isTv) {
+                                    _outerFocus.requestFocus();
+                                    _openPopover();
+                                  } else {
+                                    _enterEditMode();
+                                  }
                                 },
-                                child: Padding(
-                                  padding: const EdgeInsets.only(left: 4),
-                                  child: Icon(Icons.close_rounded, size: 14, color: theme.hintColor),
-                                ),
+                                onLeft: () => _outerFocus.requestFocus(),
+                                onRight: () => _submitFocus.requestFocus(),
+                                onDown: _focusPopoverFirst,
                               ),
                           ],
                         ),
@@ -394,30 +455,12 @@ class _DslModernSearchBoxState extends State<DslModernSearchBox> {
                   },
                 ),
               ),
-              const SizedBox(width: 6),
-              TvFocusable(
+              const SizedBox(width: 8),
+              DslSearchSubmitButton(
                 focusNode: _submitFocus,
-                scaleMultiplier: 1.06,
-                borderRadius: BorderRadius.circular(20),
                 onTap: () => _submitKeyword(_ctrl.text),
-                onCustomKeyEvent: (node, event) {
-                  if (event is! KeyDownEvent || !node.hasPrimaryFocus) return KeyEventResult.ignored;
-                  if (event.logicalKey == LogicalKeyboardKey.arrowLeft) {
-                    _outerFocus.requestFocus();
-                    return KeyEventResult.handled;
-                  }
-                  return KeyEventResult.ignored;
-                },
-                child: Container(
-                  height: 36,
-                  padding: const EdgeInsets.symmetric(horizontal: 14),
-                  alignment: Alignment.center,
-                  decoration: BoxDecoration(
-                    color: theme.colorScheme.primary,
-                    borderRadius: BorderRadius.circular(20),
-                  ),
-                  child: const Text('搜索', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Colors.white)),
-                ),
+                onLeft: () => (_ctrl.text.isNotEmpty ? _clearFocus : _outerFocus).requestFocus(),
+                onDown: _focusPopoverFirst,
               ),
             ],
           ),
@@ -427,57 +470,26 @@ class _DslModernSearchBoxState extends State<DslModernSearchBox> {
   }
 
   Widget _buildOverlayPopover(BuildContext context) {
-    final query = _ctrl.text.trim();
-    final hasEmptyContent = _history.isNotEmpty || _hotItems.isNotEmpty || _loadingHot;
-    if (query.isEmpty && !hasEmptyContent) return const SizedBox.shrink();
-    if (query.isNotEmpty && _suggestItems.isEmpty && !_loadingSuggest) return const SizedBox.shrink();
-
-    final theme = Theme.of(context);
-    final isDark = theme.brightness == Brightness.dark;
-    final screenW = MediaQuery.sizeOf(context).width;
-    final cardW = math.min(_overlayWidth, screenW - 24);
-
-    return Positioned(
-      left: 0,
-      top: 0,
-      child: CompositedTransformFollower(
-        link: _layerLink,
-        showWhenUnlinked: false,
-        offset: const Offset(0, 42),
-        child: TextFieldTapRegion(
-          child: TapRegion(
-            groupId: _tapGroupId,
-            child: Material(
-              elevation: 8,
-              color: isDark ? const Color(0xFF1E293B) : Colors.white,
-              borderRadius: BorderRadius.circular(14),
-              clipBehavior: Clip.antiAlias,
-              child: Container(
-                width: cardW,
-                constraints: const BoxConstraints(maxHeight: 360),
-                decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(14),
-                  border: Border.all(
-                    color: isDark ? const Color(0xFF334155) : const Color(0xFFE2E8F0),
-                    width: 0.9,
-                  ),
-                ),
-                child: DslSearchPopoverPanel(
-                  query: query,
-                  showHistory: widget.showHistory,
-                  loadingHot: _loadingHot,
-                  loadingSuggest: _loadingSuggest,
-                  history: _history,
-                  hotItems: _hotItems,
-                  suggestItems: _suggestItems,
-                  onSelectKeyword: _submitKeyword,
-                  onClearHistory: _clearHistory,
-                ),
-              ),
-            ),
-          ),
-        ),
-      ),
+    return DslSearchPopoverOverlay(
+      layerLink: _layerLink,
+      tapGroupId: _tapGroupId,
+      overlayWidth: _overlayWidth,
+      query: _ctrl.text.trim(),
+      showHistory: widget.showHistory,
+      loadingHot: _loadingHot,
+      loadingSuggest: _loadingSuggest,
+      history: _history,
+      hotItems: _hotItems,
+      suggestItems: _suggestItems,
+      onSelectKeyword: _submitKeyword,
+      onClearHistory: _clearHistory,
+      popoverFocusScope: _popoverFocusScope,
+      firstKeywordFocus: _firstPopoverFocus,
+      onExitUp: () => _outerFocus.requestFocus(),
+      onDismiss: () {
+        _closeOverlay();
+        _outerFocus.requestFocus();
+      },
     );
   }
 }

@@ -2,12 +2,16 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:deepcloud_mobile/core/config/app_settings.dart';
+import 'package:deepcloud_mobile/core/player/multi_line_aggregator.dart';
+import 'package:deepcloud_mobile/core/router/action/action_search_rules_resolver.dart';
 import 'package:deepcloud_mobile/domain/models/col_type.dart';
 import 'package:deepcloud_mobile/domain/models/rule.dart';
 import 'package:deepcloud_mobile/domain/models/rule_item.dart';
+import 'package:deepcloud_mobile/presentation/pages/search/search_engine_controller.dart';
 import 'package:deepcloud_mobile/presentation/pages/search/search_featured_hero_card.dart';
 import 'package:deepcloud_mobile/presentation/pages/search/search_featured_hero_gate.dart';
 import 'package:deepcloud_mobile/presentation/pages/search/search_results_body.dart';
+import 'package:deepcloud_mobile/presentation/pages/search/search_scope.dart';
 import 'package:deepcloud_mobile/presentation/pages/search/search_top_hit_hydrator.dart';
 
 void main() {
@@ -206,6 +210,64 @@ void main() {
       await tester.tap(find.text('dm盒子 · 弹幕接口 A'));
       await tester.pump();
       expect(tappedItem?.title, 'dm盒子 · 弹幕接口 A');
+    });
+
+    test('dm盒子 extra.rules 派生的子规则继承工具身份，全网聚合过滤工具插件且拦截 input:// 控制栏', () {
+      final dmBoxParent = HikerRule(
+        id: 'rule_dmbox',
+        title: 'dm盒子',
+        url: 'hiker://empty##',
+        type: 'tool',
+        group: '工具',
+        searchUrl: 'hiker://empty##**##fypage',
+        searchFind: 'js:setResult([])',
+      );
+      final vodRule = HikerRule(
+        id: 'rule_vod',
+        title: '樱花动漫',
+        url: 'https://vod.example',
+        type: 'video',
+        group: '动漫',
+        searchUrl: 'https://vod.example/search?wd=**',
+      );
+
+      final subRules = ActionSearchRulesResolver.parseRulesPayload(
+        [
+          {'title': '奇Y', 'url': 'hiker://empty##**', 'col_type': 'movie_1_left_pic'},
+          {'title': '腾X', 'url': 'hiker://empty##**', 'col_type': 'movie_1_left_pic'},
+        ],
+        inheritFromParent: dmBoxParent,
+      );
+      expect(subRules.length, 2);
+      expect(subRules.first.type, 'tool');
+      expect(subRules.first.group, '工具');
+
+      final subResultItem = RuleItem(
+        title: '斗破苍穹 动态漫画 第5季',
+        desc: '★来源：爱奇艺',
+        img: 'https://cdn.example/poster.jpg',
+        url: 'hiker://page/filmerji#immersiveTheme#',
+        colType: ArticleColType.movie1LeftPic,
+      );
+      expect(SearchFeaturedHeroGate.shouldRenderAsFeaturedHero(subRules.first, subResultItem), isFalse);
+      expect(SearchFeaturedHeroGate.isNonCinemaCustomLabel('dm盒子·聚合搜索'), isTrue);
+
+      final ctrl = SearchEngineController();
+      expect(
+        ctrl.getSearchableRules([dmBoxParent, vodRule], scope: SearchScope.all()).map((r) => r.title),
+        ['樱花动漫'],
+      );
+      expect(
+        ctrl.getSearchableRules([dmBoxParent, vodRule], scope: SearchScope.group('工具')).map((r) => r.title),
+        containsAll(['dm盒子', '樱花动漫']),
+      );
+
+      final batchInputControlItem = RuleItem(
+        title: '斗破苍穹 动态漫画 第5季（👇️单项下载 🫱批量下载 *️⃣长按设置）',
+        url: 'input://请输入下载范围?@lazyRule=.js:toast("ok")',
+        colType: ArticleColType.avatar,
+      );
+      expect(MultiLineAggregator.isPlayableEpisode(batchInputControlItem), isFalse);
     });
   });
 }

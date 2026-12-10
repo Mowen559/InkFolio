@@ -39,6 +39,7 @@ import '../../core/player/player_recovery_coordinator.dart';
 import '../../core/player/player_interaction_math.dart';
 import '../../core/player/player_playback_clock.dart';
 import '../../core/player/player_skip_intro_outro.dart';
+import '../../core/player/player_video_health_helper.dart';
 import '../../core/player/sleep_timer_service.dart';
 import '../../core/player/video_fast_loader_service.dart';
 import '../../core/player/video_pip_manager.dart';
@@ -194,6 +195,7 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
   M3u8Track? _currentTrack;
   Map<String, String> _currentHeaders = {};
   final Set<String> _failedTrackUrls = {};
+  final Set<String> _triedVideoTrackIds = {};
   final List<StreamSubscription<dynamic>> _subscriptions = [];
   bool _listenersAttached = false;
   bool _isBuffering = false;
@@ -298,17 +300,15 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
 
   void _checkFirstFrameRendered([Duration? currentEnginePos]) {
     if (_hasRenderedFirstFrame || !mounted) return;
-    if (_playbackError != null) { setState(() => _hasRenderedFirstFrame = true); _syncAutoPipPolicy(); return; }
-    if (!_isInitialized || _resolvingSource) return;
-    final pos = currentEnginePos;
-    final w = _player.state.width ?? 0;
-    if ((w > 0 && !_isBuffering && _duration > Duration.zero) ||
-        (!_isBuffering && _duration > Duration.zero && pos != null && pos.inSeconds > 0)) {
-      setState(() => _hasRenderedFirstFrame = true);
-      _syncClockForDanmaku();
-      _checkAndApplyResumeIfReady(pos ?? _position);
-      _syncAutoPipPolicy();
-    }
+    final pos = currentEnginePos ?? _position;
+    if (!PlayerVideoHealthHelper.shouldMarkFirstFrameRendered(
+      isInitialized: _isInitialized, isResolvingSource: _resolvingSource, hasPlaybackError: _playbackError != null,
+      isBuffering: _isBuffering, duration: _duration, width: _player.state.width, height: _player.state.height,
+      position: pos, hasTriedSwDecode: _recoveryTracker.hasTriedSwDecode,
+    )) return;
+    setState(() => _hasRenderedFirstFrame = true);
+    if (_playbackError == null) { _syncClockForDanmaku(); _checkAndApplyResumeIfReady(pos); }
+    _syncAutoPipPolicy();
   }
 
   @override
@@ -431,7 +431,7 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
     if (!_handedOffToPip) {
       ActiveMediaCoordinator.instance.releaseVideoSlot(_mediaSlotToken);
       disposePlayerSafely(_player);
-      unawaited(MagnetStreamingManager.instance.stopTask().catchError((_) => false));
+      unawaited(MagnetStreamingManager.instance.stopStreamForUrl(widget.videoUrl).catchError((_) => false));
     }
     super.dispose();
   }
@@ -478,7 +478,7 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
           }
           return;
         }
-        if (_handleBackAction() && mounted) Navigator.maybePop(context);
+        if (_handleBackAction() && mounted) Navigator.of(context).pop();
       },
       child: Scaffold(
         backgroundColor: Colors.black, extendBody: true, extendBodyBehindAppBar: true, resizeToAvoidBottomInset: false,

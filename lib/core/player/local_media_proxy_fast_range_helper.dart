@@ -1,0 +1,313 @@
+import 'dart:async';
+import 'dart:io';
+import 'dart:typed_data';
+import 'package:flutter/foundation.dart';
+import 'local_media_proxy_redirect_helper.dart';
+
+typedef FastChunkOpener = Future<HttpClientResponse> Function(String rangeHeader);
+
+/// 本地代理多线程并发 Range 预读转发助手（对应海阔 `#fastPlayMode##threads=N#`）
+///
+/// 对支持 `206 Partial Content` 的大体积 HTTP 直链（如网盘原画下载或大文件）维护有界滑动窗口并发分片预读，
+/// 严格按字节序零落盘吐给播放器，客户端断开或 seek 时立即中止所有在途分片连接。
+class LocalMediaProxyFastRangeHelper {
+  LocalMediaProxyFastRangeHelper._();
+
+  static final RegExp _fastPlayReg = RegExp(r'#fastPlayMode#', caseSensitive: false);
+  static final RegExp _threadsReg = RegExp(r'#threads=(\d+)#', caseSensitive: false);
+  static final RegExp _contentRangeReg = RegExp(r'^bytes\s+(\d+)-(\d+)/(\d+|\*)', caseSensitive: false);
+  static final RegExp _reqRangeReg = RegExp(r'^bytes=(\d+)-(\d*)', caseSensitive: false);
+
+  static const int defaultThreads = 8;
+  static const int minThreads = 2;
+  static const int maxThreads = 12;
+  static const int defaultChunkBytes = 512 * 1024;
+  static const int minParallelTotalBytes = 1024 * 1024;
+
+  /// 解析海阔 `#fastPlayMode#` / `#threads=N#` 并发线程数；未声明时返回 null
+  static int? parseFastPlayThreads(String rawUrl) {
+    final tMatch = _threadsReg.firstMatch(rawUrl);
+    final hasFast = _fastPlayReg.hasMatch(rawUrl);
+    if (!hasFast && tMatch == null) return null;
+    final parsed = int.tryParse(tMatch?.group(1) ?? '') ?? defaultThreads;
+    return parsed.clamp(minThreads, maxThreads);
+  }
+
+  static String stripFastPlayTags(String rawUrl) =>
+      rawUrl.replaceAll(_fastPlayReg, '').replaceAll(_threadsReg, '').trim();
+
+  static ({int start, int? end}) parseRangeRequestHeader(String? header) {
+    if (header == null || header.trim().isEmpty) return (start: 0, end: null);
+    final m = _reqRangeReg.firstMatch(header.trim());
+    if (m == null) return (start: 0, end: null);
+    final s = int.tryParse(m.group(1) ?? '') ?? 0;
+    final eRaw = m.group(2) ?? '';
+    final e = eRaw.isNotEmpty ? int.tryParse(eRaw) : null;
+    return (start: s < 0 ? 0 : s, end: (e != null && e >= s) ? e : null);
+  }
+
+  static ({int start, int end, int? total})? parseContentRangeHeader(String? header) {
+    if (header == null || header.trim().isEmpty) return null;
+    final m = _contentRangeReg.firstMatch(header.trim());
+    if (m == null) return null;
+    final start = int.tryParse(m.group(1) ?? '');
+    final end = int.tryParse(m.group(2) ?? '');
+    if (start == null || end == null || end < start) return null;
+    final totalStr = m.group(3) ?? '*';
+    final total = totalStr == '*' ? null : int.tryParse(totalStr);
+    return (start: start, end: end, total: total);
+  }
+
+  static int resolveChunkBytes({int chunkBytes = defaultChunkBytes, int? requestedSpan}) {
+    if (requestedSpan == null || requestedSpan <= 0) return chunkBytes;
+    return requestedSpan < chunkBytes ? requestedSpan : chunkBytes;
+  }
+
+  /// 执行首片探测，若上游支持 206 且总长充足，则并发预读后续分片并按序流式转发
+  static Future<void> serveFastRangeStream({
+    required HttpRequest clientReq,
+    required FastChunkOpener openChunk,
+    int threads = defaultThreads,
+    int chunkBytes = defaultChunkBytes,
+    Future<void> Function(HttpClientResponse res)? onFallbackNonRange,
+  }) async {
+    final workerCount = threads.clamp(minThreads, maxThreads);
+    final rawReqRange = clientReq.headers.value(HttpHeaders.rangeHeader);
+    final hasExplicitRange = rawReqRange != null && rawReqRange.trim().isNotEmpty;
+    final parsedReq = parseRangeRequestHeader(rawReqRange);
+    final reqStart = parsedReq.start;
+    final reqEnd = parsedReq.end;
+    final requestedSpan = reqEnd != null ? (reqEnd - reqStart + 1) : null;
+    final firstSpan = resolveChunkBytes(chunkBytes: chunkBytes, requestedSpan: requestedSpan);
+    final probeEnd = reqStart + firstSpan - 1;
+
+    final firstRes = await openChunk('bytes=$reqStart-$probeEnd');
+    final firstContentType = firstRes.headers.contentType?.toString().toLowerCase() ?? '';
+    final parsedCr = parseContentRangeHeader(firstRes.headers.value(HttpHeaders.contentRangeHeader));
+    final totalBytes = parsedCr?.total;
+    final isM3u8 = firstContentType.contains('mpegurl') || firstContentType.contains('x-mpegurl');
+    final isNonMediaText = firstContentType.contains('text/html') ||
+        firstContentType.contains('application/json') ||
+        firstContentType.contains('application/xml');
+
+    if (firstRes.statusCode != HttpStatus.partialContent ||
+        isM3u8 ||
+        isNonMediaText ||
+        totalBytes == null ||
+        totalBytes < minParallelTotalBytes ||
+        parsedCr == null ||
+        parsedCr.start != reqStart) {
+      if (firstRes.statusCode >= 400 || isNonMediaText) {
+        final cdnErr = firstRes.headers.value('x-tengine-error') ?? '';
+        debugPrint(
+          '[LocalMediaProxyFastRange] 探测异常/退回单流: status=${firstRes.statusCode}${cdnErr.isNotEmpty ? " ($cdnErr)" : ""}, ct=$firstContentType, host=${clientReq.uri.queryParameters['url'] ?? ''}',
+        );
+      }
+      if (onFallbackNonRange != null) {
+        await onFallbackNonRange(firstRes);
+      } else {
+        await LocalMediaProxyRedirectHelper.pipeWithBackpressure(firstRes, clientReq);
+      }
+      return;
+    }
+
+    final effectiveEnd = (reqEnd != null && reqEnd < totalBytes) ? reqEnd : (totalBytes - 1);
+    final totalOutLen = effectiveEnd - reqStart + 1;
+    if (effectiveEnd <= parsedCr.end || totalOutLen <= firstSpan) {
+      await _writeSinglePartialOrFullResponse(
+        clientReq: clientReq,
+        firstRes: firstRes,
+        hasExplicitRange: hasExplicitRange,
+        reqStart: reqStart,
+        effectiveEnd: effectiveEnd,
+        totalBytes: totalBytes,
+      );
+      return;
+    }
+
+    final res = clientReq.response;
+    res.bufferOutput = false;
+    res.statusCode = hasExplicitRange ? HttpStatus.partialContent : HttpStatus.ok;
+    if (hasExplicitRange) {
+      res.headers.set(HttpHeaders.contentRangeHeader, 'bytes $reqStart-$effectiveEnd/$totalBytes');
+    }
+    res.headers.set(HttpHeaders.acceptRangesHeader, 'bytes');
+    res.headers.set(HttpHeaders.contentLengthHeader, totalOutLen.toString());
+    final rawCt = firstRes.headers.value(HttpHeaders.contentTypeHeader);
+    if (rawCt != null && rawCt.isNotEmpty) res.headers.set(HttpHeaders.contentTypeHeader, rawCt);
+    res.headers.set('Access-Control-Allow-Origin', '*');
+    res.headers.set('Access-Control-Allow-Headers', '*');
+
+    var aborted = false;
+    final activeSubs = <StreamSubscription<List<int>>>{};
+    unawaited(res.done.then((_) {
+      aborted = true;
+      for (final sub in List<StreamSubscription<List<int>>>.of(activeSubs)) {
+        unawaited(sub.cancel().catchError((_) {}));
+      }
+      activeSubs.clear();
+    }, onError: (_) {
+      aborted = true;
+    }));
+
+    final chunks = <({int start, int end})>[];
+    var cursor = parsedCr.end + 1;
+    while (cursor <= effectiveEnd) {
+      final cEnd = (cursor + chunkBytes - 1) <= effectiveEnd ? (cursor + chunkBytes - 1) : effectiveEnd;
+      chunks.add((start: cursor, end: cEnd));
+      cursor = cEnd + 1;
+    }
+
+    final bufferedChunks = <int, Uint8List>{};
+    var nextToDispatch = 0;
+    var nextToFlush = 0;
+    final readyNotify = ValueNotifier<int>(0);
+    Object? fatalErr;
+
+    Future<Uint8List> readChunkBytes(HttpClientResponse r) async {
+      final builder = BytesBuilder(copy: false);
+      final done = Completer<void>();
+      late final StreamSubscription<List<int>> sub;
+      sub = r.listen(
+        (d) => builder.add(d),
+        onError: (Object e, StackTrace st) {
+          if (!done.isCompleted) done.completeError(e, st);
+        },
+        onDone: () {
+          if (!done.isCompleted) done.complete();
+        },
+        cancelOnError: true,
+      );
+      activeSubs.add(sub);
+      try {
+        await done.future;
+        return builder.takeBytes();
+      } finally {
+        activeSubs.remove(sub);
+        unawaited(sub.cancel().catchError((_) {}));
+      }
+    }
+
+    Future<void> runWorker() async {
+      while (!aborted && fatalErr == null) {
+        if (nextToDispatch >= chunks.length) return;
+        // 滑动窗口防内存堆积：超前于当前写入位超过 workerCount * 2 时等待写入追赶
+        if (nextToDispatch - nextToFlush >= workerCount * 2) {
+          await Future<void>.delayed(const Duration(milliseconds: 25));
+          continue;
+        }
+        final idx = nextToDispatch++;
+        final seg = chunks[idx];
+        Uint8List? data;
+        for (var attempt = 0; attempt < 2 && !aborted; attempt++) {
+          HttpClientResponse? segRes;
+          try {
+            segRes = await openChunk('bytes=${seg.start}-${seg.end}');
+            if (aborted) {
+              unawaited(segRes.drain<void>().catchError((_) {}));
+              return;
+            }
+            if (segRes.statusCode != HttpStatus.partialContent && segRes.statusCode != HttpStatus.ok) {
+              throw HttpException('Unexpected Range status ${segRes.statusCode}');
+            }
+            data = await readChunkBytes(segRes);
+            break;
+          } catch (e) {
+            unawaited(segRes?.drain<void>().catchError((_) {}));
+            if (attempt == 1) fatalErr ??= e;
+          }
+        }
+        if (data != null && !aborted) {
+          bufferedChunks[idx] = data;
+          readyNotify.value++;
+        }
+      }
+    }
+
+    // 在首个字节段流式输出前就拉起并发预读工人
+    final workersFuture = Future.wait(
+      List.generate(workerCount < chunks.length ? workerCount : chunks.length, (_) => runWorker()),
+    );
+
+    try {
+      // 1. 直接流式写出 chunk 0 (firstRes)
+      final firstDone = Completer<void>();
+      late final StreamSubscription<List<int>> firstSub;
+      firstSub = firstRes.listen(
+        (data) {
+          if (!aborted) res.add(data);
+        },
+        onError: (Object e, StackTrace st) {
+          if (!firstDone.isCompleted) firstDone.completeError(e, st);
+        },
+        onDone: () {
+          if (!firstDone.isCompleted) firstDone.complete();
+        },
+        cancelOnError: true,
+      );
+      activeSubs.add(firstSub);
+      try {
+        await firstDone.future;
+      } finally {
+        activeSubs.remove(firstSub);
+        unawaited(firstSub.cancel().catchError((_) {}));
+      }
+      if (!aborted) await res.flush();
+
+      // 2. 按顺序吐出并发预取到的分片 [0 .. chunks.length - 1]
+      while (nextToFlush < chunks.length && !aborted && fatalErr == null) {
+        final readyBytes = bufferedChunks.remove(nextToFlush);
+        if (readyBytes == null) {
+          final waitCompleter = Completer<void>();
+          void listener() {
+            if (aborted || fatalErr != null || bufferedChunks.containsKey(nextToFlush)) {
+              if (!waitCompleter.isCompleted) waitCompleter.complete();
+            }
+          }
+          readyNotify.addListener(listener);
+          if (bufferedChunks.containsKey(nextToFlush) || aborted || fatalErr != null) {
+            if (!waitCompleter.isCompleted) waitCompleter.complete();
+          }
+          await waitCompleter.future.timeout(const Duration(seconds: 30), onTimeout: () {});
+          readyNotify.removeListener(listener);
+          continue;
+        }
+        res.add(readyBytes);
+        await res.flush();
+        nextToFlush++;
+      }
+      if (fatalErr != null && !aborted) {
+        debugPrint('[LocalMediaProxyFastRange] 并发分片拉取中止: $fatalErr');
+      }
+    } finally {
+      aborted = true;
+      readyNotify.dispose();
+      unawaited(workersFuture.catchError((_) => const <void>[]));
+      try {
+        await res.close();
+      } catch (_) {}
+    }
+  }
+
+  static Future<void> _writeSinglePartialOrFullResponse({
+    required HttpRequest clientReq,
+    required HttpClientResponse firstRes,
+    required bool hasExplicitRange,
+    required int reqStart,
+    required int effectiveEnd,
+    required int totalBytes,
+  }) async {
+    if (hasExplicitRange) {
+      await LocalMediaProxyRedirectHelper.pipeWithBackpressure(firstRes, clientReq);
+      return;
+    }
+    clientReq.response.statusCode = HttpStatus.ok;
+    clientReq.response.headers.set(HttpHeaders.acceptRangesHeader, 'bytes');
+    clientReq.response.headers.set(HttpHeaders.contentLengthHeader, (effectiveEnd - reqStart + 1).toString());
+    final rawCt = firstRes.headers.value(HttpHeaders.contentTypeHeader);
+    if (rawCt != null && rawCt.isNotEmpty) {
+      clientReq.response.headers.set(HttpHeaders.contentTypeHeader, rawCt);
+    }
+    await LocalMediaProxyRedirectHelper.pipeWithBackpressure(firstRes, clientReq);
+  }
+}

@@ -8,27 +8,12 @@ class HikerCookieFetchShim {
     return BinaryFetchBodyShim.jsHelper + r'''
       var window = (typeof global.window !== 'undefined') ? global.window : (global.window = global);
       // 0. 基础原型链防崩垫片与容错增强
-      (function() {
-        var _origKeys = Object.keys;
-        Object.keys = function(o) {
-          if (o === null || o === undefined) return [];
-          return _origKeys.call(Object, o);
-        };
-        if (Object.entries) {
-          var _origEntries = Object.entries;
-          Object.entries = function(o) {
-            if (o === null || o === undefined) return [];
-            return _origEntries.call(Object, o);
-          };
+      ['keys', 'entries', 'values'].forEach(function(m) {
+        var orig = Object[m];
+        if (orig) {
+          Object[m] = function(o) { return (o === null || o === undefined) ? [] : orig.call(Object, o); };
         }
-        if (Object.values) {
-          var _origValues = Object.values;
-          Object.values = function(o) {
-            if (o === null || o === undefined) return [];
-            return _origValues.call(Object, o);
-          };
-        }
-      })();
+      });
       if (!String.prototype.then) {
         String.prototype.then = function(onResolve) {
           return typeof onResolve === 'function' ? onResolve(this.toString()) : this;
@@ -128,12 +113,13 @@ class HikerCookieFetchShim {
       };
       window.setCookie = global.setCookie;
 
-      // 海阔官方标准 API: fetchCookie(url, options)
+      // 海阔官方标准 API: fetchCookie(url, options) -> 返回 JSON 字符串数组，兼容 JSON.parse(fetchCookie(...))[0]
       global.fetchCookie = function(url, options) {
-        options = options || {};
-        options.withHeaders = true;
-        global.fetch(url, options);
-        return global.getCookie(url);
+        var opt = (options && typeof options === 'object') ? Object.assign({}, options) : {};
+        opt.withHeaders = true;
+        global.fetch(url, opt);
+        var ck = String(global.getCookie(url) || '').trim();
+        return JSON.stringify(ck ? [ck] : []);
       };
 
       function _cleanRuleHttpOrigin(raw) {
@@ -345,9 +331,11 @@ class HikerCookieFetchShim {
           return '';
         }
 
-        // 核心同步拦截 4: 如果请求的是当前预取的网页且已成功预取，直接同步返回；若要求特殊选项则放行真实网络请求
+        // 核心同步拦截 4: 仅当请求 URL 与宿主预取的 __preloadedUrl 完全一致时才复用 global.html
         var isPlainGet = !options || (typeof options === 'object' && !options.withHeaders && !options.withStatusCode && !options.onlyHeaders && options.redirect !== false && !options.toHex && !options.body && !options.data && (!options.method || String(options.method).toUpperCase() === 'GET'));
-        if (isPlainGet && (url === global.MY_URL || url === global.__preloadedUrl) && global.html && String(global.html).length > 0) {
+        var hasPreloadedUrl = (typeof global.__preloadedUrl === 'string' && global.__preloadedUrl.length > 0);
+        var matchesPreloadedHtml = hasPreloadedUrl ? (url === global.__preloadedUrl) : (url === global.MY_URL);
+        if (isPlainGet && matchesPreloadedHtml && global.html && String(global.html).length > 0) {
           return global.html;
         }
 

@@ -1,5 +1,7 @@
 import 'dart:convert';
+import 'package:flutter/foundation.dart';
 import '../database/app_database.dart';
+import '../dsl/dsl_capability_policy.dart';
 import '../network/hybrid_cookie_bridge.dart';
 import 'local_credential_vault_service.dart';
 import 'netdisk_provider_catalog.dart';
@@ -159,8 +161,21 @@ class NetdiskAccountStore {
     return all[key] ?? NetdiskAccountRecord(provider: key);
   }
 
-  static Future<String> getCredential(String provider) async =>
-      (await getAccount(provider)).cookie.trim();
+  @visibleForTesting
+  static Future<String> Function(String provider)? debugCredentialOverride;
+
+  static Future<String> getCredential(String provider) async {
+    final over = debugCredentialOverride;
+    if (over != null) return (await over(normalizeProvider(provider))).trim();
+    return (await getAccount(provider)).cookie.trim();
+  }
+
+  static Future<void> refreshCookieIfPersisted(String provider, String refreshedCookie) async {
+    if (debugCredentialOverride != null || refreshedCookie.trim().isEmpty) return;
+    try {
+      await saveAccount(provider, refreshedCookie);
+    } catch (_) {}
+  }
 
   static Future<Map<String, dynamic>> saveAccount(
     String provider,
@@ -338,6 +353,22 @@ class NetdiskAccountStore {
       } catch (_) {}
     }
     return rawExt;
+  }
+
+  /// 统一合并动态凭据规则库（LocalCredentialVaultService）与内置网盘目录（NetdiskAccountStore）的 extend 配置
+  static Future<String> buildMergedTvboxExtend(
+    String rawExt, {
+    String namespace = 'netdisk',
+  }) async {
+    if (DslCapabilityPolicy.hasActiveScope) {
+      final scopeNs = namespace.trim().isEmpty ? 'netdisk' : namespace.trim();
+      await DslCapabilityPolicy.require('credential', '$scopeNs:use');
+    }
+    final withVault = await LocalCredentialVaultService.buildMergedExtend(
+      rawExt,
+      namespace: namespace,
+    );
+    return buildTvboxExtend(withVault);
   }
 
   /// 同步查询内存缓存中的网盘请求头，供 LocalMediaProxyService 补齐防盗链头

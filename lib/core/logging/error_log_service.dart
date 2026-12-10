@@ -1,7 +1,7 @@
 import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
-import 'package:path_provider/path_provider.dart';
+import '../config/app_directory_resolver.dart';
 
 class ErrorLogStats {
   const ErrorLogStats({
@@ -42,7 +42,7 @@ class ErrorLogService {
   Future<void> init({Directory? baseDirOverride, int retentionDays = 7}) async {
     _retentionDays = retentionDays;
     try {
-      final base = baseDirOverride ?? await getApplicationSupportDirectory();
+      final base = baseDirOverride ?? await AppDirectoryResolver.resolveSupportDirectory();
       final dir = Directory(p.join(base.path, 'logs'));
       if (!dir.existsSync()) dir.createSync(recursive: true);
       _logDir = dir.path;

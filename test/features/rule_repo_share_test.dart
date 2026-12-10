@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:deepcloud_mobile/core/auth/cloud_auth_service.dart';
 import 'package:deepcloud_mobile/core/market/rule_repo_contribution_service.dart';
+import 'package:deepcloud_mobile/core/market/rule_repo_github_direct_helper.dart';
 import 'package:deepcloud_mobile/domain/models/rule.dart';
 import 'package:deepcloud_mobile/presentation/pages/rules/rule_repo_share_dialog.dart';
 import 'package:deepcloud_mobile/presentation/pages/rules/rule_single_share_sheet.dart';
@@ -12,7 +13,12 @@ import 'package:deepcloud_mobile/presentation/pages/rules/rule_single_share_shee
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
+  setUp(() {
+    RuleRepoGithubDirectHelper.testMemoryToken = '';
+  });
+
   tearDown(() {
+    RuleRepoGithubDirectHelper.testMemoryToken = null;
     CloudAuthService.instance.setSessionForTesting(
       token: '',
       userId: '',
@@ -222,7 +228,92 @@ void main() {
       );
       await tester.tap(find.text('打开分享'));
       await tester.pumpAndSettle();
-      expect(find.text('分享到规则仓库'), findsOneWidget);
+      expect(find.text('提交到规则仓库'), findsOneWidget);
+    });
+
+    test('超长规则 (>3000 字符) 降级自动走云中继托管，不截断 JSON 且免手动粘贴', () async {
+      final hugeCode = 'js:\n// ${'x' * 4200}\nsetResult([]);';
+      final hugeRule = HikerRule(
+        id: 'icon_big',
+        title: '应用图标库',
+        url: 'hiker://empty',
+        author: '灵梦',
+        version: '1',
+        type: 'tool',
+        findRule: hugeCode,
+      );
+      final failDio = Dio()..httpClientAdapter = _FailingAdapter();
+      var uploadedContent = '';
+
+      final res = await RuleRepoContributionService.instance.submitRule(
+        rule: hugeRule,
+        category: 'tool',
+        version: '1',
+        description: '大体积规则免粘贴投递',
+        contributorName: '灵梦',
+        customDio: failDio,
+        customPasteUploader: (content) async {
+          uploadedContent = content;
+          return '云6oooole/xxxxxx/bflgd6rbjlaqco3m';
+        },
+      );
+
+      expect(res.success, isTrue);
+      expect(res.isFallback, isTrue);
+      expect(res.requiresManualPaste, isFalse);
+      expect(uploadedContent.length, greaterThan(3000));
+      expect(jsonDecode(uploadedContent)['title'], '应用图标库');
+
+      final issueUri = Uri.parse(res.prUrl!);
+      final decodedBody = issueUri.queryParameters['body'] ?? '';
+      expect(decodedBody, contains('https://pasteme.tyrantg.com/api/getContent/bflgd6rbjlaqco3m'));
+      expect(decodedBody, isNot(contains('```json')));
+    });
+
+    test('个人仓库 Token 直提 PR 与中文防撞车 slug 生成', () async {
+      final s1 = RuleRepoGithubDirectHelper.buildDeterministicSlug(category: 'tool', title: '应用图标库', author: '灵梦');
+      final s2 = RuleRepoGithubDirectHelper.buildDeterministicSlug(category: 'tool', title: '应用商店', author: '灵梦');
+      expect(s1, isNot(equals(s2)));
+      expect(s1, startsWith('rule-'));
+
+      final calls = <String>[];
+      final directDio = Dio()
+        ..httpClientAdapter = _PathRouterAdapter((method, path, body) {
+          calls.add('$method $path');
+          if (method == 'GET' && path.endsWith('/git/ref/heads/main')) {
+            return (200, {'object': {'sha': 'base_sha_123'}});
+          }
+          if (method == 'POST' && path.endsWith('/git/refs')) {
+            return (201, {'ref': 'refs/heads/submit/x'});
+          }
+          if (method == 'GET' && path.contains('/contents/')) {
+            return (404, {'message': 'Not Found'});
+          }
+          if (method == 'PUT' && path.contains('/contents/')) {
+            return (201, {'content': {'sha': 'new_sha'}});
+          }
+          if (method == 'POST' && path.endsWith('/pulls')) {
+            return (201, {'number': 99, 'html_url': 'https://github.com/cloudcat223/deepcloud-rules/pull/99'});
+          }
+          return (404, {'message': 'unexpected'});
+        });
+
+      final rule = HikerRule(id: 'd3', title: '应用图标库', url: 'hiker://empty', author: '灵梦', version: '1', type: 'tool');
+      final res = await RuleRepoContributionService.instance.submitRule(
+        rule: rule,
+        category: 'tool',
+        version: '1',
+        description: '直提 PR 验证',
+        contributorName: '灵梦',
+        personalToken: 'ghp_test_123456',
+        customDio: directDio,
+      );
+
+      expect(res.success, isTrue);
+      expect(res.isFallback, isFalse);
+      expect(res.prNumber, 99);
+      expect(res.prUrl, 'https://github.com/cloudcat223/deepcloud-rules/pull/99');
+      expect(calls.any((c) => c.startsWith('POST /repos/cloudcat223/deepcloud-rules/pulls')), isTrue);
     });
   });
 }
@@ -272,4 +363,33 @@ class _FailingAdapter implements HttpClientAdapter {
 class _MockReq {
   final Uint8List body;
   _MockReq(this.body);
+}
+
+class _PathRouterAdapter implements HttpClientAdapter {
+  final (int, Map<String, dynamic>) Function(String method, String path, dynamic body) handler;
+  _PathRouterAdapter(this.handler);
+
+  @override
+  Future<ResponseBody> fetch(
+    RequestOptions options,
+    Stream<Uint8List>? requestStream,
+    Future<void>? cancelFuture,
+  ) async {
+    final chunks = <int>[];
+    if (requestStream != null) {
+      await for (final c in requestStream) {
+        chunks.addAll(c);
+      }
+    }
+    final raw = chunks.isEmpty ? null : jsonDecode(utf8.decode(chunks));
+    final (status, body) = handler(options.method, options.uri.path, raw);
+    return ResponseBody.fromString(
+      jsonEncode(body),
+      status,
+      headers: {Headers.contentTypeHeader: ['application/json']},
+    );
+  }
+
+  @override
+  void close({bool force = false}) {}
 }

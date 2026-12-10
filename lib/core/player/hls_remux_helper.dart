@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:flutter/foundation.dart';
 
 /// HLS 重封装与分片断流自愈辅助器
 ///
@@ -63,5 +64,36 @@ class HlsRemuxHelper {
     }
     if (lastResponse != null) return lastResponse;
     throw lastError ?? StateError('Upstream segment fetch failed');
+  }
+
+  /// 夸克/UC CDN 若偶发返回 HTTP 412，剥离防盗链 Referer 并切换兼容 UA (`LogStatistic`) 重试一次
+  static Future<T> openWithQuark412Fallback<T>({
+    required Uri targetUri,
+    required Map<String, String> requestHeaders,
+    required Future<T> Function() open,
+    required int Function(T) statusCodeOf,
+    required void Function(T) discard,
+  }) async {
+    final first = await openWithTransientRetry(
+      open: open,
+      statusCodeOf: statusCodeOf,
+      discard: discard,
+    );
+    final host = targetUri.host.toLowerCase();
+    final status = statusCodeOf(first);
+    final curUa = requestHeaders['User-Agent'] ?? requestHeaders['user-agent'] ?? '';
+    final hasReferer = requestHeaders.keys.any(
+      (k) => k.toLowerCase() == 'referer' && (requestHeaders[k] ?? '').trim().isNotEmpty,
+    );
+    if ((status == 412 || status == 403) &&
+        (hasReferer || curUa != 'LogStatistic') &&
+        (host.endsWith('.quark.cn') || host.endsWith('.uc.cn'))) {
+      debugPrint('[HlsRemuxHelper] 夸克/UC CDN 返回 $status，剥离 Referer 并切换 LogStatistic 重试: $host');
+      discard(first);
+      requestHeaders.removeWhere((k, _) => k.toLowerCase() == 'referer');
+      requestHeaders['User-Agent'] = 'LogStatistic';
+      return open();
+    }
+    return first;
   }
 }

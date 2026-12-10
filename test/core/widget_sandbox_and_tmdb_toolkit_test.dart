@@ -6,6 +6,7 @@ import 'package:path/path.dart' as p;
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:deepcloud_mobile/core/database/app_database.dart';
 import 'package:deepcloud_mobile/core/database/database_schema_migrator.dart';
+import 'package:deepcloud_mobile/core/dsl/dsl_capability_policy.dart';
 import 'package:deepcloud_mobile/core/dsl/dsl_host_bridge.dart';
 import 'package:deepcloud_mobile/core/dsl/dsl_media_catalog_bridge.dart';
 import 'package:deepcloud_mobile/core/toolkits/dsl_widget_tmdb_router.dart';
@@ -230,11 +231,14 @@ async function loadBoard(params) {
       expect(page.summaryText, '1 个组件 · 轮播图');
       await WidgetRepositoryStore.upsertCustomPage(page);
 
-      final sources = await DslHostBridge.executeHostQuery(
-        const {'target': 'installedRules'},
-        const {},
-        appId: 'biecuile-shell-template',
-        dio: dio,
+      final sources = await DslCapabilityPolicy(prompt: (_, __, ___) async => true).run(
+        'biecuile-shell-template',
+        () => DslHostBridge.executeHostQuery(
+          const {'target': 'installedRules'},
+          const {},
+          appId: 'biecuile-shell-template',
+          dio: dio,
+        ),
       ) as List;
 
       final customEntry = sources.whereType<Map>().firstWhere(

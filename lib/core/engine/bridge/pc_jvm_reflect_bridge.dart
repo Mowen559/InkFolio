@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'hiker_java_resources.dart';
 import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/services.dart' show rootBundle;
@@ -51,12 +52,13 @@ class PcJvmReflectBridge {
           '${Directory.systemTemp.path}${Platform.pathSeparator}deepcloud_jvm_host',
         );
         if (!cacheDir.existsSync()) cacheDir.createSync(recursive: true);
+        await HikerJavaResources.materialize(cacheDir);
         final srcPath = await _materializeJavaSource(cacheDir);
         if (srcPath == null) {
           _unavailable = true;
           return null;
         }
-        final javaHome = Platform.environment['JAVA_HOME'];
+        final javaHome = await HikerJavaResources.javaHome();
         final exeName = Platform.isWindows ? 'java.exe' : 'java';
         final javaExe = (javaHome != null && javaHome.isNotEmpty)
             ? '$javaHome${Platform.pathSeparator}bin${Platform.pathSeparator}$exeName'
@@ -72,12 +74,12 @@ class PcJvmReflectBridge {
           final javacExe = (javaHome != null && javaHome.isNotEmpty)
               ? '$javaHome${Platform.pathSeparator}bin${Platform.pathSeparator}$javacName'
               : javacName;
-          final comp = await Process.run(javacExe, ['-d', cacheDir.path, srcPath])
-              .timeout(const Duration(seconds: 10));
-          if (comp.exitCode == 0 && classFile.existsSync()) {
+          ProcessResult? comp;
+          try { comp = await Process.run(javacExe, ['-d', cacheDir.path, srcPath]).timeout(const Duration(seconds: 10)); } catch (_) {}
+          if (comp?.exitCode == 0 && classFile.existsSync()) {
             runArgs = ['-cp', cacheDir.path, 'PcJavaReflectHost'];
           } else {
-            runArgs = [srcPath];
+            runArgs = ['--class-path', cacheDir.path, srcPath];
           }
         }
 
@@ -152,12 +154,14 @@ class PcJvmReflectBridge {
   static Future<Map<String, dynamic>> invoke(
     Map<String, dynamic> payload, {
     required String session,
+    bool enhanced = false,
   }) {
     final completer = Completer<Map<String, dynamic>>();
     _rpcQueue = _rpcQueue.then((_) async {
       try {
         final res = await _sendRpc({
           'method': 'invoke',
+          'enhanced': enhanced,
           'session': session,
           'request': payload,
         });
@@ -171,7 +175,9 @@ class PcJvmReflectBridge {
 
   static Future<void> close(String session) async {
     if (_port == null) return;
-    await _sendRpc({'method': 'close', 'session': session});
+    final close = _rpcQueue.then((_) => _sendRpc({'method': 'close', 'session': session}));
+    _rpcQueue = close.then((_) {});
+    await close;
   }
 
   static Future<Map<String, dynamic>> _sendRpc(Map<String, dynamic> msg) async {
@@ -179,7 +185,7 @@ class PcJvmReflectBridge {
     if (port == null) {
       return {'ok': false, 'error': 'Local PC JVM is unavailable'};
     }
-    for (int attempt = 0; attempt < 2; attempt++) {
+    for (int attempt = 0; attempt < (msg['enhanced'] == true ? 1 : 2); attempt++) {
       if (!await _ensureSocketConnected(port)) {
         continue;
       }

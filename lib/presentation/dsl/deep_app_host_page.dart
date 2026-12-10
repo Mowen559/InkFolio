@@ -1,3 +1,5 @@
+import '../../core/dsl/dsl_capability_policy.dart';
+import 'dsl_capability_dialog.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -64,7 +66,7 @@ class _DeepAppHostPageState extends State<DeepAppHostPage> {
   @override
   void initState() {
     super.initState();
-    _pipelineExecutor = widget.customExecutor ?? DslIsolateExecutor(appResolver: DslAppRepository.resolveAppById);
+    _pipelineExecutor = widget.customExecutor ?? DslIsolateExecutor(appResolver: DslAppRepository.resolveAppById, capabilityPolicy: DslCapabilityPolicy(prompt: (app, capability, resource) => showDslCapabilityDialog(context, app, capability, resource)));
     _actionExecutor = DslActionExecutor(
       pipelineExecutor: _pipelineExecutor,
       onPlayInlineVideo: _handleInlineVideoRequest,

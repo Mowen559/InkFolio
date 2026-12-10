@@ -1,3 +1,9 @@
+import 'dsl_credential_broker.dart';
+export 'dsl_app_repository.dart';
+import 'dsl_capability_policy.dart';
+import 'dsl_contract_guard.dart';
+import 'dsl_declarative_transforms.dart';
+import 'dsl_isolated_script.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:isolate';
@@ -5,7 +11,6 @@ import 'package:crypto/crypto.dart';
 import 'package:dio/dio.dart';
 import '../../domain/dsl/deep_page_models.dart';
 import '../database/app_database.dart';
-import '../kernel/contribution_registry.dart';
 import '../network/http_client.dart';
 import 'dsl_action_condition_helper.dart';
 import 'dsl_expression_and_extractors.dart';
@@ -15,7 +20,6 @@ import 'dsl_hiker_interop_helper.dart';
 import 'dsl_host_bridge.dart';
 import 'dsl_http_failover.dart';
 import 'dsl_role_dispatcher.dart';
-import '../toolkits/builtin_toolkit_registry.dart';
 import '../toolkits/dsl_app_capability_binding_store.dart';
 import '../toolkits/dsl_toolkit_catalog_router.dart';
 
@@ -24,11 +28,7 @@ class DslPipelineOutcome {
   final bool fromCache;
   final Map<String, dynamic>? authChallengeRequired;
 
-  const DslPipelineOutcome({
-    required this.data,
-    this.fromCache = false,
-    this.authChallengeRequired,
-  });
+  const DslPipelineOutcome({required this.data, this.fromCache = false, this.authChallengeRequired});
 }
 
 /// 纯数据计算步骤在后台 Worker Isolate 中执行，严禁直接访问 AppDatabase SQLite（遵守 Isolate 解耦铁律）
@@ -36,6 +36,7 @@ Future<dynamic> _evaluateComputeStepsInIsolate(Map<String, dynamic> payload) asy
   return Isolate.run(() {
     dynamic current = payload['initialData'];
     final baseUrl = payload['baseUrl']?.toString() ?? '';
+    final stepCtx = payload['stepCtx'] is Map ? Map<String, dynamic>.from(payload['stepCtx'] as Map) : const <String, dynamic>{};
     final steps = (payload['steps'] as List).cast<Map<String, dynamic>>();
 
     for (final step in steps) {
@@ -48,6 +49,8 @@ Future<dynamic> _evaluateComputeStepsInIsolate(Map<String, dynamic> payload) asy
         current = DslExpressionAndExtractors.runParsePlaylists(Map<String, dynamic>.from(current), step);
       } else if (const {'md5', 'sha256', 'hmac', 'base64', 'aesEncrypt', 'aesDecrypt'}.contains(op)) {
         current = DslExpressionAndExtractors.runCryptoStep(current, step);
+      } else if (DslDeclarativeTransforms.isTransformOp(op)) {
+        current = DslDeclarativeTransforms.runStep(current, step, stepCtx);
       }
     }
     return current;
@@ -62,6 +65,8 @@ class DslCacheEntry {
 
 class DslIsolateExecutor {
   static final Map<String, DslCacheEntry> _sharedCache = {};
+  static String principalFor(DeepAppPackage pkg) => '${pkg.id}@${sha256.convert(utf8.encode(jsonEncode([pkg.version, pkg.pipelineMeta, pkg.functions, pkg.contributes])))}';
+  final DslCapabilityPolicy capabilityPolicy;
   final Dio _dio;
   Dio get dio => _dio;
   final Future<DeepAppPackage?> Function(String appId)? appResolver;
@@ -75,7 +80,8 @@ class DslIsolateExecutor {
     this.roleResolver,
     this.legacyHikerBridge,
     this.customFunctionRunner,
-  }) : _dio = dio ?? AppHttpClient.instance.directDio;
+    DslCapabilityPolicy? capabilityPolicy,
+  }) : capabilityPolicy = capabilityPolicy ?? DslCapabilityPolicy(), _dio = dio ?? AppHttpClient.instance.directDio;
 
   static void evictAllForTest() {
     _sharedCache.clear();
@@ -115,7 +121,15 @@ class DslIsolateExecutor {
     } catch (_) {}
   }
 
-  Future<DslPipelineOutcome> execute(
+  Future<DslPipelineOutcome> execute(DeepAppPackage pkg, String pipelineName, Map<String, dynamic> context, {
+    CancelToken? cancelToken, bool bypassCache = false, int callDepth = 0,
+    void Function(dynamic)? onPartialData,
+    Future<({int status, String body, String finalUrl})> Function(Map<String, dynamic>)? customHttpAdapter,
+  }) => capabilityPolicy.run(principalFor(pkg), () => _execute(pkg, pipelineName, context,
+      cancelToken: DslCapabilityPolicy.currentToken, bypassCache: bypassCache, callDepth: callDepth,
+      onPartialData: onPartialData, customHttpAdapter: customHttpAdapter), token: cancelToken);
+
+  Future<DslPipelineOutcome> _execute(
     DeepAppPackage pkg,
     String pipelineName,
     Map<String, dynamic> context, {
@@ -128,14 +142,22 @@ class DslIsolateExecutor {
     if (callDepth > 3) {
       throw StateError('CALL_PROVIDER_DEPTH_EXCEEDED: 跨应用调用深度超过上限 3');
     }
+    if (pkg.dslContract != null && pkg.dslContract != 'v2' && pkg.dslContract != 'v3') throw StateError('CONTRACT_VERSION_UNSUPPORTED');
     final steps = pkg.pipelines[pipelineName];
     if (steps == null || steps.isEmpty) throw ArgumentError('未找到数据管道: $pipelineName');
+    final meta = pkg.pipelineMeta[pipelineName] ?? const <String, dynamic>{};
+    if (meta['paramsSchema'] != null) {
+      DslContractGuard.requireValid(DslContractGuard.shape(context['params'] ?? {}, meta['paramsSchema']), 'PIPELINE_INPUT_INVALID');
+    }
     await DslAppCapabilityBindingStore.ensureLoaded(pkg.id);
 
     final evaluatedSteps = steps
-        .map((s) => Map<String, dynamic>.from(DslExpressionAndExtractors.evaluate(s, context) as Map))
+        .map((s) {
+          final inputMap = s['op'] == 'mapFields' ? (Map<String, dynamic>.from(s)..remove('fields')) : s;
+          return Map<String, dynamic>.from(DslExpressionAndExtractors.evaluate(inputMap, context) as Map);
+        })
         .toList();
-    final cacheKey = '${pkg.id}::$pipelineName::${jsonEncode(evaluatedSteps)}';
+    final cacheKey = '${pkg.id}::$pipelineName::${sha256.convert(utf8.encode(jsonEncode([pkg.version, pkg.pipelineMeta, pkg.functions, context, evaluatedSteps, DslCapabilityPolicy.revision])))}';
     final cachePolicy = pkg.pipelineCachePolicy(pipelineName);
     final configuredTtl = pkg.pipelineCacheTtlMs(pipelineName);
     final nowMs = DateTime.now().millisecondsSinceEpoch;
@@ -167,6 +189,7 @@ class DslIsolateExecutor {
               toolkit == 'mediaServer' ||
               toolkit == 'pictureEq' ||
               toolkit == 'envDetector' ||
+              toolkit == 'magnet' ||
               toolkit == 'widget' ||
               op == 'callRole' ||
               s['app'] == 'toolkit-netdisk-accounts';
@@ -178,6 +201,7 @@ class DslIsolateExecutor {
       final allowSwr = cachePolicy == 'swr-disk' || (!pkg.isV2Contract && cachePolicy == null);
       if (hit != null && effectiveTtlMs > 0) {
         if (nowMs - hit.timestampMs < effectiveTtlMs) {
+          DslContractGuard.requireValid(DslContractGuard.output(hit.data, meta['outputContract']), 'PIPELINE_OUTPUT_INVALID');
           return DslPipelineOutcome(data: hit.data, fromCache: true);
         }
         if (allowSwr && onPartialData != null) onPartialData(hit.data);
@@ -203,6 +227,7 @@ class DslIsolateExecutor {
       currentData = await _evaluateComputeStepsInIsolate({
         'initialData': currentData,
         'baseUrl': lastBaseUrl,
+        'stepCtx': {...context, 'vars': vars},
         'steps': batch,
       });
     }
@@ -211,12 +236,17 @@ class DslIsolateExecutor {
       if (cancelToken?.isCancelled == true) {
         throw DioException.requestCancelled(requestOptions: RequestOptions(), reason: 'cancelled');
       }
-      final stepCtx = {...context, 'vars': vars, 'response': {'data': currentData, 'url': lastBaseUrl}};
+      final stepCtx = {...context, 'vars': vars, 'input': currentData, 'response': {'data': currentData, 'url': lastBaseUrl}};
       if (rawStep['when'] != null && !DslActionConditionHelper.matches(rawStep['when'], stepCtx)) {
         continue;
       }
-      final step = Map<String, dynamic>.from(DslExpressionAndExtractors.evaluate(rawStep, stepCtx) as Map);
+      final stepSource = rawStep['op'] == 'mapFields' ? (Map<String, dynamic>.from(rawStep)..remove('fields')) : rawStep;
+      final step = Map<String, dynamic>.from(DslExpressionAndExtractors.evaluate(stepSource, stepCtx) as Map);
+      if (rawStep['op'] == 'mapFields' && rawStep['fields'] is Map) {
+        step['fields'] = Map<String, dynamic>.from(rawStep['fields'] as Map);
+      }
       final op = step['op']?.toString() ?? '';
+      await DslCapabilityPolicy.requireStep(step);
       final saveAs = rawStep['saveAs']?.toString().trim() ?? '';
 
       if (op == 'http') {
@@ -300,6 +330,8 @@ class DslIsolateExecutor {
             cancelToken: cancelToken,
           );
         }
+        if (!(step['target'] == 'localVault' && step['action'] == 'get')) currentData = DslCredentialBroker.protect(currentData, DslCapabilityPolicy.currentOwners);
+        if (step['target'] == 'localVault' && {'clear', 'logout', 'save'}.contains(step['action'])) DslCapabilityPolicy.invalidateCredentials();
       } else if (op == 'federate') {
         await flushComputeBatch();
         currentData = await DslFederationEngine.runFederateStep(
@@ -339,6 +371,10 @@ class DslIsolateExecutor {
             currentData = sub.data;
           }
         }
+      } else if (op == 'optionalScript') {
+        await flushComputeBatch();
+        currentData = await DslIsolatedScript.execute('${step['code'] ?? ''}',
+            Map<String, dynamic>.from(context['params'] as Map? ?? {}), currentData, cancelToken: cancelToken);
       } else if (op == 'callFunction') {
         await flushComputeBatch();
         currentData = await DslFunctionRunner.execute(
@@ -347,6 +383,7 @@ class DslIsolateExecutor {
           stepCtx: stepCtx,
           inputData: currentData,
           customRunner: customFunctionRunner,
+          cancelToken: cancelToken,
         );
       } else if (op == 'callHikerRule') {
         await flushComputeBatch();
@@ -380,6 +417,9 @@ class DslIsolateExecutor {
     }
 
     await flushComputeBatch();
+    if (meta['outputEnvelope'] is Map) currentData = {'data': currentData, ...Map<String, dynamic>.from(meta['outputEnvelope'] as Map)};
+    if (cancelToken?.isCancelled == true) throw StateError('ABORT_ERR');
+    DslContractGuard.requireValid(DslContractGuard.output(currentData, meta['outputContract']), 'PIPELINE_OUTPUT_INVALID');
     final hasNonEmptyResult =
         (currentData is List && currentData.isNotEmpty) || (currentData is Map && currentData.isNotEmpty) || (currentData is String && currentData.isNotEmpty);
     if (hasNonEmptyResult && !skipLocalStateCache) {
@@ -393,104 +433,3 @@ class DslIsolateExecutor {
   }
 }
 
-/// 主 Isolate 应用存储仓库（统一接入 AppDatabase KV 以自动纳入 SyncManager WebDAV 备份同步）
-class DslAppRepository {
-  static const String _storageKey = 'sys_deep_dsl_apps_v1';
-
-  static Future<List<DeepAppPackage>> loadInstalledApps() async {
-    final raw = await AppDatabase.instance.getVar(_storageKey);
-    if (raw == null || raw.isEmpty) return const [];
-    try {
-      final decoded = jsonDecode(raw);
-      if (decoded is! List) return const [];
-      return decoded
-          .whereType<Map>()
-          .map((m) => Map<String, dynamic>.from(m))
-          .where(DeepAppPackage.isValidJson)
-          .map(DeepAppPackage.fromJson)
-          .toList();
-    } catch (_) {
-      return const [];
-    }
-  }
-
-  /// 按 appId 解析小程序（优先读取用户已安装应用与 hk_rules 中的 DeepApp，缺失时回落内置纯白盒工具包）
-  static Future<DeepAppPackage?> resolveAppById(String appId) async {
-    final cleanId = appId.trim();
-    if (cleanId.isEmpty) return null;
-    final installed = await loadInstalledApps();
-    for (final a in installed) {
-      if (a.id == cleanId) return BuiltinToolkitRegistry.preferNewerBuiltinIfOutdated(a);
-    }
-    try {
-      final rules = await AppDatabase.instance.getAllRules();
-      for (final r in rules) {
-        if (!r.isDeepApp || (r.sourceJson?.trim().isEmpty ?? true)) continue;
-        final rawUrl = r.url.trim();
-        final directMatch = r.id == cleanId ||
-            r.title == cleanId ||
-            rawUrl == 'deepapp://$cleanId' ||
-            r.id.endsWith(':$cleanId');
-        try {
-          final decoded = jsonDecode(r.sourceJson!);
-          if (decoded is Map) {
-            final map = Map<String, dynamic>.from(decoded);
-            final pkgAppId = (map['app'] is Map ? map['app']['id']?.toString().trim() : '') ?? '';
-            if ((directMatch || pkgAppId == cleanId) && DeepAppPackage.isValidJson(map)) {
-              return BuiltinToolkitRegistry.preferNewerBuiltinIfOutdated(
-                DeepAppPackage.fromJson(map),
-              );
-            }
-          }
-        } catch (_) {}
-      }
-    } catch (_) {}
-    return BuiltinToolkitRegistry.findById(cleanId);
-  }
-
-  static Future<void> saveRawPackageJson(Map<String, dynamic> rawPkg) async {
-    if (!DeepAppPackage.isValidJson(rawPkg)) {
-      throw const FormatException('不合法的 DeepPage DSL v1 应用包');
-    }
-    final raw = await AppDatabase.instance.getVar(_storageKey);
-    final list = (raw != null && raw.isNotEmpty)
-        ? (jsonDecode(raw) as List).whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList()
-        : <Map<String, dynamic>>[];
-    final appId = (rawPkg['app'] as Map)['id']?.toString() ?? '';
-    list.removeWhere((item) => (item['app'] is Map ? item['app']['id'] : null) == appId);
-    list.insert(0, rawPkg);
-    await AppDatabase.instance.putVar(_storageKey, jsonEncode(list));
-    try {
-      ContributionRegistry.instance.registerDeepApp(
-        BuiltinToolkitRegistry.preferNewerBuiltinIfOutdated(DeepAppPackage.fromJson(rawPkg)),
-      );
-    } catch (_) {}
-  }
-
-  /// 将已安装的 DeepApp 与内置能力工具包同步至微内核 ProviderRegistry
-  static Future<void> syncContributions() async {
-    final syncedIds = <String>{};
-    try {
-      final installed = await loadInstalledApps();
-      for (final pkg in installed) {
-        final eff = BuiltinToolkitRegistry.preferNewerBuiltinIfOutdated(pkg);
-        ContributionRegistry.instance.registerDeepApp(eff);
-        syncedIds.add(eff.id);
-      }
-      final rules = await AppDatabase.instance.getAllRules();
-      for (final r in rules) {
-        if (!r.isDeepApp || (r.sourceJson?.trim().isEmpty ?? true)) continue;
-        try {
-          final decoded = jsonDecode(r.sourceJson!);
-          if (decoded is Map && DeepAppPackage.isValidJson(Map<String, dynamic>.from(decoded))) {
-            final eff = BuiltinToolkitRegistry.preferNewerBuiltinIfOutdated(
-              DeepAppPackage.fromJson(Map<String, dynamic>.from(decoded)),
-            );
-            ContributionRegistry.instance.registerDeepApp(eff);
-            syncedIds.add(eff.id);
-          }
-        } catch (_) {}
-      }
-    } catch (_) {}
-  }
-}

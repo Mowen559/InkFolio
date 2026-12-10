@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'package:dio/dio.dart';
+import '../dsl/dsl_capability_policy.dart';
 import '../dsl/dsl_expression_and_extractors.dart';
 import '../dsl/dsl_isolate_executor.dart';
 import '../dsl/dsl_role_dispatcher.dart';
@@ -50,12 +51,8 @@ class DslToolkitCatalogRouter {
     if (toolkit == 'tmdb') {
       return DslWidgetTmdbRouter.queryTmdbToolkit(action, step, dio, cancelToken: cancelToken);
     }
-    if (toolkit == 'catvod' ||
-        toolkit == 'tracker' ||
-        toolkit == 'pictureEq' ||
-        toolkit == 'jarSpider' ||
-        toolkit == 'envDetector' ||
-        toolkit == 'netdiskAccounts') {
+    const extToolkits = {'catvod', 'tracker', 'pictureEq', 'jarSpider', 'envDetector', 'magnet', 'netdiskAccounts'};
+    if (extToolkits.contains(toolkit)) {
       return DslExtendedToolkitRouter.queryExtendedToolkit(toolkit, action, step, dio, cancelToken: cancelToken);
     }
 
@@ -125,14 +122,16 @@ class DslToolkitCatalogRouter {
       final relay = await LanTvboxRelayHelper.tryRelayOnDesktop(
         entry, stage: stage, step: step, dio: dio, cancelToken: cancelToken,
       );
-      if (relay.handled) return relay.data;
+      if (relay.handled) {
+        return stage == 'play' ? NetdiskShareResolver.resolveIfShareResult(relay.data, dio, cancelToken: cancelToken) : relay.data;
+      }
       final out = await _delegateToDslCatalogProvider(
         entry, stage: stage, step: step, itemId: itemId, title: title, dio: dio, cancelToken: cancelToken,
       );
       if (entry.kind == 'tvbox_jar' && LanTvboxRelayHelper.isDesktopNonAndroid && LanTvboxRelayHelper.isEmptyOrUnsupported(out)) {
         return LanTvboxRelayHelper.buildDesktopGuidance(stage: stage, itemId: itemId, title: title, hasConfiguredPeer: relay.hasPeer);
       }
-      return out;
+      return stage == 'play' ? NetdiskShareResolver.resolveIfShareResult(out, dio, cancelToken: cancelToken) : out;
     }
     if (entry.kind == 'tvbox_cat') {
       final catRes = await DslExtendedToolkitRouter.handleCatVodStage(
@@ -142,10 +141,7 @@ class DslToolkitCatalogRouter {
         dio: dio,
         cancelToken: cancelToken,
       );
-      if (stage == 'play' && catRes is Map && NetdiskShareResolver.detectProvider('${catRes['url'] ?? ''}') != null) {
-        return NetdiskShareResolver.resolveSharePlay('${catRes['url']}', dio, cancelToken: cancelToken);
-      }
-      return catRes;
+      return stage == 'play' ? NetdiskShareResolver.resolveIfShareResult(catRes, dio, cancelToken: cancelToken) : catRes;
     }
 
     if (entry.isMediaServer) {
@@ -218,11 +214,7 @@ class DslToolkitCatalogRouter {
 
     if (entry.kind == 'tvbox_cms') {
       if (stage == 'play') {
-        final rawPlay = '${step['url'] ?? itemId}'.trim();
-        if (NetdiskShareResolver.detectProvider(rawPlay) != null) {
-          return NetdiskShareResolver.resolveSharePlay(rawPlay, dio, cancelToken: cancelToken);
-        }
-        return {'url': rawPlay};
+        return NetdiskShareResolver.resolveIfShareResult({'url': '${step['url'] ?? itemId}'.trim()}, dio, cancelToken: cancelToken);
       }
       return _handleTvBoxCmsStage(entry, stage: stage, category: category, keyword: keyword, page: page, itemId: itemId, title: title, cover: cover, dio: dio, cancelToken: cancelToken);
     }
@@ -238,7 +230,11 @@ class DslToolkitCatalogRouter {
     required Dio dio,
     CancelToken? cancelToken,
   }) async {
-    final exec = DslIsolateExecutor(dio: dio, appResolver: DslAppRepository.resolveAppById);
+    final exec = DslIsolateExecutor(
+      dio: dio,
+      appResolver: DslAppRepository.resolveAppById,
+      capabilityPolicy: DslCapabilityPolicy.currentPolicy,
+    );
     final params = {'entry': entry.toJson(), 'stage': stage, 'step': step};
     dynamic roleOut;
     try {
@@ -288,7 +284,7 @@ class DslToolkitCatalogRouter {
     CancelToken? cancelToken,
     Map<String, dynamic> step = const {},
   }) async {
-    final effectiveExt = await NetdiskAccountStore.buildTvboxExtend(entry.ext);
+    final effectiveExt = await NetdiskAccountStore.buildMergedTvboxExtend(entry.ext);
     if (stage == 'categories') {
       final raw = await HikerPythonRunner.dispatch({'action': 'invoke', 'pyPath': entry.baseUrl, 'method': 'homeContent', 'args': [true], 'extend': effectiveExt});
       final norm = TvBoxSpiderAdapter.normalizeHomeContent(raw);
@@ -389,8 +385,8 @@ class DslToolkitCatalogRouter {
         'extend': effectiveExt,
       });
       final norm = TvBoxSpiderAdapter.normalizePlayerContent(raw);
-      var url = '${norm['url'] ?? ''}'.trim();
-      if (url.isEmpty) url = '${step['url'] ?? playId}'.trim();
+      var url = NetdiskShareResolver.stripPushScheme('${norm['url'] ?? ''}');
+      if (url.isEmpty) url = NetdiskShareResolver.stripPushScheme('${step['url'] ?? playId}');
       if (NetdiskShareResolver.detectProvider(url) != null) {
         return NetdiskShareResolver.resolveSharePlay(url, dio, cancelToken: cancelToken);
       }

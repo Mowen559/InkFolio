@@ -68,6 +68,13 @@ class SearchFeaturedHeroGate {
     ArticleColType.icon1LeftPic,
   };
 
+  /// 判断自定义聚合搜索范围标签本身是否明确指向非影视/弹幕/工具宿主
+  static bool isNonCinemaCustomLabel(String? customLabel) {
+    final label = (customLabel ?? '').trim();
+    if (label.isEmpty) return false;
+    return _nonCinemaTitleOrGroupRe.hasMatch(label);
+  }
+
   /// 判断规则在搜索场景下是否属于非影视/弹幕盒/工具/网盘/聚合类别
   static bool isNonCinemaSearchRule(HikerRule rule) {
     if (AppSettings.isExplicitNonVideoRule(rule)) return true;

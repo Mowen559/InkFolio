@@ -1,17 +1,13 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'package:flutter/foundation.dart';
-import '../../domain/models/rule.dart';
-import '../database/app_database.dart';
-import '../kernel/contribution_registry.dart';
 import '../engine/bridge/engine_filesystem_bridge.dart';
-import '../engine/hiker_isolate_runner.dart';
 import '../network/http_client.dart';
-import '../router/hiker_action_parser.dart';
 import 'danmaku/bilibili_danmaku_client.dart';
 import 'danmaku/danmaku_local_cache.dart';
 import 'danmaku/danmaku_match_cache.dart';
 import 'danmaku/danmaku_matcher_utils.dart';
+import 'danmaku/dynamic_danmaku_plugin_coordinator.dart';
 import 'danmaku_service.dart';
 
 /// 弹幕插件匹配结果
@@ -31,8 +27,8 @@ class DanmakuMatchResult {
 ///
 /// 遵循规范 6.3 与铁律四（中立测试器定位）：
 /// - Stage 0: 源站直链/extra 自带弹幕 & 本地视频同目录同名 `.xml` 伴生弹幕；
-/// - Stage 1: 本地持久化记忆缓存（含通用词脏缓存自动清洗）；
-/// - Stage 2: 动态探测本地已安装海阔弹幕规则（如《dm盒子》等）；
+/// - Stage 1: 本地已安装弹幕插件优先（`ContributionRegistry` `danmaku-provider` /《dm盒子》等规则）；
+/// - Stage 2: 本地持久化记忆缓存（含通用词脏缓存自动清洗）；
 /// - Stage 3: 弹弹play（本地文件 16MB MD5 特征库 -> 多候选剧名+集数参数级联搜索）；
 /// - Stage 4: B站公开 WBI 检索 + 分集 cid 匹配 + XML 自动解压兜底。
 class DanmakuPluginProvider {
@@ -45,6 +41,7 @@ class DanmakuPluginProvider {
     required String seriesTitle,
     String episodeTitle = '',
     Map<String, dynamic>? extra,
+    bool bypassLocalCache = false,
   }) async {
     final hintSeries = (extra?['__seriesTitleHint']?.toString() ?? '').trim();
     final seriesCandidates = <String>[
@@ -54,18 +51,20 @@ class DanmakuPluginProvider {
     if (seriesCandidates.isEmpty) seriesCandidates.add('');
 
     // 优先读取本地 30 分钟内已缓存的弹幕正文，命中则直接秒开，绝不重复向网络拉取同一剧集
-    final freshLocal = await DanmakuLocalCache.getFresh(
-      seriesTitle: seriesCandidates.first,
-      altSeriesTitles: seriesCandidates.skip(1).toList(),
-      episodeTitle: episodeTitle,
-      videoUrl: videoUrl,
-    );
-    if (freshLocal != null && freshLocal.items.isNotEmpty) {
-      return DanmakuMatchResult(
-        items: freshLocal.items,
-        sourceLabel: freshLocal.sourceLabel,
-        matchedTitle: freshLocal.matchedTitle,
+    if (!bypassLocalCache) {
+      final freshLocal = await DanmakuLocalCache.getFresh(
+        seriesTitle: seriesCandidates.first,
+        altSeriesTitles: seriesCandidates.skip(1).toList(),
+        episodeTitle: episodeTitle,
+        videoUrl: videoUrl,
       );
+      if (freshLocal != null && freshLocal.items.isNotEmpty) {
+        return DanmakuMatchResult(
+          items: freshLocal.items,
+          sourceLabel: freshLocal.sourceLabel,
+          matchedTitle: freshLocal.matchedTitle,
+        );
+      }
     }
 
     Future<DanmakuMatchResult> persistAndReturn(DanmakuMatchResult result, {String? matchedSeries}) async {
@@ -96,7 +95,18 @@ class DanmakuPluginProvider {
       ));
     }
 
-    // Stage 1: 本地记忆缓存命中
+    // Stage 1: 优先调度用户选择的 / 已注入的动态弹幕小程序（DSL DeepApp & 海阔投影规则）
+    final pluginResult = await _tryMatchFromLocalPlugin(
+      videoUrl: videoUrl,
+      seriesTitle: seriesCandidates.first,
+      episodeTitle: episodeTitle,
+      extra: extra,
+    );
+    if (pluginResult != null && pluginResult.items.isNotEmpty) {
+      return persistAndReturn(pluginResult);
+    }
+
+    // Stage 2-4: 静默默认兜底弹幕通道（对外不暴露第三方兜底品牌名）
     for (final s in seriesCandidates) {
       final cached = await DanmakuMatchCache.get(
         seriesTitle: s,
@@ -111,7 +121,7 @@ class DanmakuPluginProvider {
           return persistAndReturn(
             DanmakuMatchResult(
               items: cachedItems,
-              sourceLabel: cached.source == 'bilibili' ? 'B站记忆弹幕' : '弹弹play记忆',
+              sourceLabel: '默认记忆弹幕',
               matchedTitle: '${cached.animeTitle} ${cached.episodeTitle}'.trim(),
             ),
             matchedSeries: s,
@@ -120,17 +130,7 @@ class DanmakuPluginProvider {
       }
     }
 
-    // Stage 2: 本地已安装海阔弹幕插件规则 (如《dm盒子》)
-    final pluginResult = await _tryMatchFromLocalPlugin(
-      videoUrl: videoUrl,
-      seriesTitle: seriesCandidates.first,
-      episodeTitle: episodeTitle,
-    );
-    if (pluginResult != null && pluginResult.items.isNotEmpty) {
-      return persistAndReturn(pluginResult);
-    }
-
-    // Stage 3a: 本地物理视频 16MB MD5 特征库精准匹配
+    // Stage 3a: 本地物理视频 16MB MD5 特征库静默兜底
     if (DanmakuMatcherUtils.isLocalFilePath(videoUrl)) {
       final hashInfo = await DanmakuMatcherUtils.computeLocalFile16MbMd5(videoUrl);
       if (hashInfo != null) {
@@ -146,7 +146,7 @@ class DanmakuPluginProvider {
             await _saveCache(seriesCandidates.first, episodeTitle, videoUrl, hashCandidate);
             return persistAndReturn(DanmakuMatchResult(
               items: hashItems,
-              sourceLabel: hashCandidate.sourceLabel,
+              sourceLabel: '默认特征弹幕',
               matchedTitle: '${hashCandidate.animeTitle} ${hashCandidate.episodeTitle}'.trim(),
             ));
           }
@@ -154,7 +154,7 @@ class DanmakuPluginProvider {
       }
     }
 
-    // Stage 3b: 弹弹play Weeblify 镜像 / 官方双擎多候选剧名+集数搜索
+    // Stage 3b: 静默在线兜底通道 A
     for (final s in seriesCandidates) {
       final ddpMatched = await DanmakuService.instance.fetchDanmakuWithInfo(
         seriesTitle: s,
@@ -165,7 +165,7 @@ class DanmakuPluginProvider {
         return persistAndReturn(
           DanmakuMatchResult(
             items: ddpMatched.items,
-            sourceLabel: ddpMatched.candidate.sourceLabel,
+            sourceLabel: '默认自动弹幕',
             matchedTitle: '${ddpMatched.candidate.animeTitle} ${ddpMatched.candidate.episodeTitle}'.trim(),
           ),
           matchedSeries: s,
@@ -173,7 +173,7 @@ class DanmakuPluginProvider {
       }
     }
 
-    // Stage 4: B站公开 WBI 零配置兜底匹配
+    // Stage 4: 静默在线兜底通道 B
     for (final s in seriesCandidates) {
       final biliMatched = await BilibiliDanmakuClient.instance.autoMatch(
         seriesTitle: s,
@@ -184,7 +184,7 @@ class DanmakuPluginProvider {
         return persistAndReturn(
           DanmakuMatchResult(
             items: biliMatched.items,
-            sourceLabel: biliMatched.candidate.sourceLabel,
+            sourceLabel: '默认自动弹幕',
             matchedTitle: '${biliMatched.candidate.animeTitle} ${biliMatched.candidate.episodeTitle}'.trim(),
           ),
           matchedSeries: s,
@@ -222,6 +222,63 @@ class DanmakuPluginProvider {
     );
     return res;
   }
+
+  /// 列举当前已动态注入的所有 `danmaku-provider` 小程序
+  Future<List<DanmakuInjectedPluginInfo>> listInjectedPlugins() =>
+      DynamicDanmakuPluginCoordinator.listInjectedProviders();
+
+  /// 设置并持久化用户首选的默认弹幕插件（下次自动识别优先调度）
+  Future<void> setPreferredPlugin(String? providerId) =>
+      DynamicDanmakuPluginCoordinator.setPreferredProviderId(providerId);
+
+  /// 检索已注入的动态弹幕小程序候选剧目/分集
+  Future<List<DanmakuPluginSearchCandidate>> searchPluginCandidates({
+    required String keyword,
+    String? providerIdFilter,
+    String? seriesTitle,
+    String? episodeTitle,
+    String? videoUrl,
+  }) =>
+      DynamicDanmakuPluginCoordinator.searchCandidates(
+        keyword: keyword,
+        providerIdFilter: providerIdFilter,
+        seriesTitle: seriesTitle,
+        episodeTitle: episodeTitle,
+        videoUrl: videoUrl,
+      );
+
+  /// 展开可折叠的剧目候选条目（如《dm盒子》频道搜剧结果 -> 具体分集）
+  Future<List<DanmakuPluginSearchCandidate>> expandPluginCandidate(
+    DanmakuPluginSearchCandidate candidate,
+  ) =>
+      DynamicDanmakuPluginCoordinator.expandCandidate(candidate);
+
+  /// 装载用户手动选中的动态弹幕插件分集，并写入本地 30 分钟缓存
+  Future<DanmakuMatchResult?> loadPluginCandidate({
+    required DanmakuPluginSearchCandidate candidate,
+    required String seriesTitle,
+    required String episodeTitle,
+    required String videoUrl,
+  }) async {
+    final res = await DynamicDanmakuPluginCoordinator.loadPluginCandidate(
+      candidate,
+      loadTarget: (target, label) => loadDanmakuFromTarget(target, label: label),
+    );
+    if (res == null || res.items.isEmpty) return null;
+    unawaited(DanmakuLocalCache.put(
+      seriesTitle: seriesTitle,
+      episodeTitle: episodeTitle,
+      videoUrl: videoUrl,
+      items: res.items,
+      sourceLabel: res.sourceLabel,
+      matchedTitle: res.matchedTitle,
+    ));
+    return res;
+  }
+
+  /// 通过路径/URL 加载 XML 或 JSON 弹幕
+  Future<DanmakuMatchResult?> loadDanmakuFromTarget(String pathStr, {required String label}) =>
+      _loadDanmakuFromPath(pathStr, label: label);
 
   /// 手动导入本地 XML/JSON 弹幕文件
   Future<DanmakuMatchResult?> loadFromLocalFilePath(String filePath) =>
@@ -269,72 +326,15 @@ class DanmakuPluginProvider {
     required String videoUrl,
     required String seriesTitle,
     required String episodeTitle,
-  }) async {
-    final contributed = ContributionRegistry.instance.providers.listByRole('danmaku-provider');
-    for (final p in contributed) {
-      if (p.customInvoker == null) continue;
-      try {
-        final raw = await p.customInvoker!({
-          'videoUrl': videoUrl,
-          'seriesTitle': seriesTitle,
-          'episodeTitle': episodeTitle,
-        }).timeout(const Duration(seconds: 4));
-        if (raw is DanmakuMatchResult && raw.items.isNotEmpty) return raw;
-        if (raw is String && raw.trim().isNotEmpty) {
-          final loaded = await _loadDanmakuFromPath(raw.trim(), label: p.description.isNotEmpty ? p.description : p.providerId);
-          if (loaded != null && loaded.items.isNotEmpty) return loaded;
-        }
-      } catch (_) {}
-    }
-
-    try {
-      final rules = await AppDatabase.instance.getAllRules();
-      HikerRule? dmRule;
-      for (final r in rules) {
-        final t = r.title.toLowerCase();
-        if (t.contains('dm盒子') || t.contains('弹幕') || t.contains('danmaku')) {
-          dmRule = r;
-          break;
-        }
-      }
-      if (dmRule == null) return null;
-
-      final cleanUrl = HikerActionParser.extractUrlAndHeaders(videoUrl).url;
-      if (cleanUrl.isEmpty) return null;
-
-      final script = '''
-        (function() {
-          try {
-            var mod = \$.require(${jsonEncode('hiker://page/videoDm.js?rule=${dmRule.title}')});
-            if (mod && typeof mod.getFor === 'function') {
-              return mod.getFor(${jsonEncode(cleanUrl)}, [${jsonEncode(cleanUrl)}], [${jsonEncode(episodeTitle)}], {});
-            }
-          } catch(e) {
-            log('调用弹幕规则异常: ' + e);
-          }
-          return null;
-        })()
-      ''';
-
-      final items = await HikerIsolateRunner.execute(
-        rule: dmRule,
-        currentUrl: dmRule.url,
-        codeToExecute: script,
-        timeout: const Duration(seconds: 4),
-      );
-
-      for (final it in items) {
-        final itemUrl = it.url ?? '';
-        final target = itemUrl.isNotEmpty ? itemUrl : (it.extra['danmaku']?.toString() ?? '');
-        if (target.isNotEmpty) {
-          final res = await _loadDanmakuFromPath(target, label: '${dmRule.title} 匹配');
-          if (res != null) return res;
-        }
-      }
-    } catch (e) {
-      debugPrint('[DanmakuPluginProvider] 本地弹幕插件匹配异常 (静默降级): $e');
-    }
-    return null;
+    Map<String, dynamic>? extra,
+  }) {
+    return DynamicDanmakuPluginCoordinator.tryAutoMatch(
+      videoUrl: videoUrl,
+      seriesTitle: seriesTitle,
+      episodeTitle: episodeTitle,
+      extra: extra,
+      loadTarget: (target, label) => loadDanmakuFromTarget(target, label: label),
+    );
   }
 
   Future<DanmakuMatchResult?> _loadDanmakuFromPath(String pathStr, {required String label}) async {

@@ -114,17 +114,21 @@ class DslDetailEnrichmentService {
       final title = '${detail['title'] ?? ''}'.trim();
       if (title.isEmpty) return detail;
       final year = int.tryParse('${detail['year'] ?? ''}'.trim());
-      final scraped = await TmdbToolkitService.scrapeFilename(
-        dio,
-        title,
-        overrideMediaType: mediaType.isEmpty ? 'multi' : mediaType,
-        overrideYear: year,
-        cancelToken: cancelToken,
-      );
-      final matched = scraped['matched'];
-      if (matched is! Map) return detail;
-      tmdbId = '${matched['tmdbId'] ?? matched['id'] ?? ''}'.trim();
-      mediaType = '${matched['mediaType'] ?? 'movie'}'.trim();
+      try {
+        final scraped = await TmdbToolkitService.scrapeFilename(
+          dio,
+          title,
+          overrideMediaType: mediaType.isEmpty ? 'multi' : mediaType,
+          overrideYear: year,
+          cancelToken: cancelToken,
+        );
+        final matched = scraped['matched'];
+        if (matched is! Map) return detail;
+        tmdbId = '${matched['tmdbId'] ?? matched['id'] ?? ''}'.trim();
+        mediaType = '${matched['mediaType'] ?? 'movie'}'.trim();
+      } catch (_) {
+        return detail;
+      }
     }
     if (tmdbId.isEmpty) return detail;
 

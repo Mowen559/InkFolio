@@ -125,7 +125,7 @@ Future<void> showPointerDanmakuSettings({
                       subtitle: Text(
                         danmakuCount > 0
                             ? '当前已装载: ${danmakuSourceLabel ?? '弹幕库'} ($danmakuCount 条)'
-                            : '支持弹弹play、B站公开弹幕/BV号与本地 XML',
+                            : '支持已注入弹幕小程序选源、自动识别与本地 XML',
                         style: const TextStyle(fontSize: 11.5),
                       ),
                       trailing:

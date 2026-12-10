@@ -13,6 +13,7 @@ class AudioSoundEffectService extends ChangeNotifier {
 
   AudioSoundEffectConfig _config = const AudioSoundEffectConfig();
   Player? _boundPlayer;
+  double _basePlaybackRate = 1.0;
   bool _loaded = false;
   Timer? _applyDebounceTimer;
   DateTime? _guardWindowUntil;
@@ -20,8 +21,28 @@ class AudioSoundEffectService extends ChangeNotifier {
   String? _lastAppliedPitchCorr;
   double? _lastAppliedRate;
 
+  @visibleForTesting
+  Future<void> Function(String property, String value)? debugSetPropertyOverride;
+  @visibleForTesting
+  Future<void> Function(double rate)? debugSetRateOverride;
+
   AudioSoundEffectConfig get config => _config;
+  double get basePlaybackRate => _basePlaybackRate;
+  double get effectivePlaybackRate =>
+      resolveRateAndPitchCorrection(playbackRate: _basePlaybackRate, pitchRate: _config.pitchRate).rate;
   bool get isInGuardWindow => _guardWindowUntil != null && DateTime.now().isBefore(_guardWindowUntil!);
+
+  /// 精简内核下统一计算实际播放速率与音高修正开关，防止倍速与音调互相覆盖
+  static ({double rate, bool pitchCorrection}) resolveRateAndPitchCorrection({
+    required double playbackRate,
+    required double pitchRate,
+  }) {
+    final safePlayback = playbackRate.isFinite ? playbackRate.clamp(0.25, 3.0) : 1.0;
+    final safePitch = pitchRate.isFinite ? pitchRate.clamp(kMusicPitchMin, kMusicPitchMax) : 1.0;
+    final isDefaultPitch = (safePitch - 1.0).abs() < 0.005;
+    final combined = isDefaultPitch ? safePlayback : (safePlayback * safePitch).clamp(0.25, 3.0);
+    return (rate: (combined * 100).round() / 100, pitchCorrection: isDefaultPitch);
+  }
 
   bool shouldIgnorePlaybackError(String err) {
     if (!isInGuardWindow) return false;
@@ -47,7 +68,10 @@ class AudioSoundEffectService extends ChangeNotifier {
     }
   }
 
-  void bindPlayer(Player? player) {
+  void bindPlayer(Player? player, {double? basePlaybackRate}) {
+    if (basePlaybackRate != null && basePlaybackRate.isFinite) {
+      _basePlaybackRate = (basePlaybackRate.clamp(0.25, 3.0) * 100).round() / 100;
+    }
     if (!identical(_boundPlayer, player)) {
       _lastAppliedAf = null;
       _lastAppliedPitchCorr = null;
@@ -61,36 +85,96 @@ class AudioSoundEffectService extends ChangeNotifier {
     }
   }
 
-  Future<void> applyToPlayer(Player? player, {bool force = false}) async {
-    if (player == null) return;
-    if (!_config.hasAnyActive && _lastAppliedAf == null && _lastAppliedPitchCorr == null && _lastAppliedRate == null) {
+  /// 由 AudioService 统一透传当前播放倍速，避免与音调调节器互相踩覆
+  Future<void> setBasePlaybackRate(double rate) async {
+    final safe = rate.isFinite ? (rate.clamp(0.25, 3.0) * 100).round() / 100 : 1.0;
+    _basePlaybackRate = safe;
+    notifyListeners();
+    await applyToPlayer(_boundPlayer);
+  }
+
+  Future<void> applyToPlayer(
+    Player? player, {
+    bool force = false,
+    double? basePlaybackRate,
+  }) async {
+    if (basePlaybackRate != null && basePlaybackRate.isFinite) {
+      _basePlaybackRate = (basePlaybackRate.clamp(0.25, 3.0) * 100).round() / 100;
+    }
+    if (player == null && debugSetPropertyOverride == null && debugSetRateOverride == null) {
+      return;
+    }
+    final resolved = resolveRateAndPitchCorrection(
+      playbackRate: _basePlaybackRate,
+      pitchRate: _config.pitchRate,
+    );
+    if (!force &&
+        !_config.hasAnyActive &&
+        (resolved.rate - 1.0).abs() < 0.005 &&
+        _lastAppliedAf == null &&
+        _lastAppliedPitchCorr == null &&
+        _lastAppliedRate == null) {
       return;
     }
     _guardWindowUntil = DateTime.now().add(const Duration(milliseconds: 1200));
     try {
-      final platform = player.platform as dynamic;
+      Future<void> writeProp(String key, String value) async {
+        final override = debugSetPropertyOverride;
+        if (override != null) {
+          await override(key, value);
+          return;
+        }
+        await (player!.platform as dynamic).setProperty(key, value);
+      }
+
+      Future<void> writeRate(double rate) async {
+        final override = debugSetRateOverride;
+        if (override != null) {
+          await override(rate);
+          return;
+        }
+        await player!.setRate(rate);
+      }
+
       final af = _config.buildLibmpvAfFilter();
       if (force || af != _lastAppliedAf) {
-        await platform.setProperty('af', af);
+        await writeProp('af', af);
         _lastAppliedAf = af;
       }
 
-      final isDefaultPitch = (_config.pitchRate - 1.0).abs() < 0.005;
-      if (!isDefaultPitch || _lastAppliedPitchCorr == 'no') {
-        final pitchCorr = isDefaultPitch ? 'yes' : 'no';
+      final needPitchProperty = !resolved.pitchCorrection ||
+          _lastAppliedPitchCorr != null ||
+          (resolved.rate - 1.0).abs() >= 0.005;
+      if (needPitchProperty) {
+        final pitchCorr = resolved.pitchCorrection ? 'yes' : 'no';
         if (force || pitchCorr != _lastAppliedPitchCorr) {
-          await platform.setProperty('audio-pitch-correction', pitchCorr);
+          await writeProp('audio-pitch-correction', pitchCorr);
           _lastAppliedPitchCorr = pitchCorr;
         }
-        final targetRate = isDefaultPitch ? 1.0 : _config.pitchRate;
-        if (force || _lastAppliedRate == null || (targetRate - _lastAppliedRate!).abs() >= 0.005) {
-          await player.setRate(targetRate);
-          _lastAppliedRate = targetRate;
-        }
+      }
+      final needRateApply = force ||
+          _lastAppliedRate != null ||
+          (resolved.rate - 1.0).abs() >= 0.005;
+      if (needRateApply &&
+          (force || _lastAppliedRate == null || (resolved.rate - _lastAppliedRate!).abs() >= 0.005)) {
+        await writeRate(resolved.rate);
+        _lastAppliedRate = resolved.rate;
       }
     } catch (e) {
       debugPrint('[AudioSoundEffectService] 应用音效滤镜失败: $e');
     }
+  }
+
+  @visibleForTesting
+  void resetForTest() {
+    _applyDebounceTimer?.cancel();
+    _config = const AudioSoundEffectConfig();
+    _basePlaybackRate = 1.0;
+    _lastAppliedAf = null;
+    _lastAppliedPitchCorr = null;
+    _lastAppliedRate = null;
+    debugSetPropertyOverride = null;
+    debugSetRateOverride = null;
   }
 
   void _updateConfig(AudioSoundEffectConfig next, {bool resetRateIfDefault = false}) {

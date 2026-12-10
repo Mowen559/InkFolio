@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import '../../../core/sync/lan_sync_service.dart';
 import '../../../core/sync/sync_manager.dart';
 import 'lan_sync_cards.dart';
+import 'lan_tvbox_relay_card.dart';
 
 /// 局域网极速互传与自动发现子页面 (支持 PC Electron ↔ 手机/TV 免密同步与播放接力)
 class LanSyncSubpage extends StatefulWidget {
@@ -153,6 +154,8 @@ class _LanSyncSubpageState extends State<LanSyncSubpage> {
                   isSending: _isSending,
                   onSend: () => _sendSnapshotTo(_targetLanController.text),
                 ),
+                const SizedBox(height: 12),
+                LanTvboxRelayCard(peers: _effectivePeers, onRefreshPeers: _scanPeers),
               ],
             ),
           ),

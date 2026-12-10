@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'col_type_smoke_preview_sheet.dart';
 import 'secret_space_dialog.dart';
+import 'hiker_java_settings.dart';
 
 /// 管理页「更多工具与管理」自适应抽屉菜单
 ///
@@ -130,6 +131,7 @@ class RuleManagerMoreSheet {
                   ),
                 ),
                 sectionLabel('整理与导入'),
+                buildTile(icon: Icons.settings_ethernet, title: 'Java 兼容设置', subtitle: '原生调用增强', onTap: () => showModalBottomSheet(context: context, builder: (_) => const HikerJavaSettings())),
                 buildTile(
                   icon: Icons.checklist_rounded,
                   title: '批量管理',

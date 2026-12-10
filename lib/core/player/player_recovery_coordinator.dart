@@ -2,7 +2,10 @@ import '../browser/hiker_browser_service.dart';
 import '../network/http_client.dart';
 import '../network/hybrid_cookie_bridge.dart';
 import '../router/hiker_action_parser.dart';
+import '../toolkits/local_credential_vault_service.dart';
+import '../toolkits/netdisk_account_store.dart';
 import 'hiker_web_proxy_service.dart';
+import 'local_media_proxy_fast_range_helper.dart';
 import 'local_media_proxy_service.dart';
 import 'm3u8_quality_service.dart';
 
@@ -53,7 +56,7 @@ class PlayerRecoveryCoordinator {
   PlayerRecoveryCoordinator._();
 
   static final RegExp _fatalOrRecoverableErrorReg = RegExp(
-    r'(?:40[0134]|410|50\d|http|timed?\s*out|timeout|end of file|eof|invalid data|failed to open|error opening|connection|socket|reset by peer|tls|ssl|handshake|certificate|protocol|demux|decoder|codec|hwdec|mediacodec|d3d11|dxva|nvdec|videotoolbox|vaapi)',
+    r'(?:40[0134]|410|412|429|50\d|http|timed?\s*out|timeout|end of file|eof|invalid data|failed to open|error opening|connection|socket|reset by peer|tls|ssl|handshake|certificate|protocol|demux|decoder|codec|hwdec|mediacodec|d3d11|dxva|nvdec|videotoolbox|vaapi)',
     caseSensitive: false,
   );
 
@@ -63,7 +66,7 @@ class PlayerRecoveryCoordinator {
   );
 
   static final RegExp _proxyRecoverableErrorReg = RegExp(
-    r'(?:40[013]|50\d|tls|ssl|handshake|certificate|protocol|redirect|invalid data|demux|failed to open|error opening|connection|end of file)',
+    r'(?:40[013]|412|429|50\d|tls|ssl|handshake|certificate|protocol|redirect|invalid data|demux|failed to open|error opening|connection|end of file)',
     caseSensitive: false,
   );
 
@@ -224,7 +227,17 @@ class PlayerRecoveryCoordinator {
     return out;
   }
 
-  /// 按需将命中 WebProxyRule、远程 M3U8（自动去广告清洗）或失败回退流的链接包装进 LocalMediaProxyService
+  /// 判定是否为网盘/高鉴权 CDN 直链（需强制经由 LocalMediaProxyService 注入凭据与 412 自愈，避免 libmpv 直连卡死）
+  static bool needsCloudProxyForUrl(String cleanUrl) {
+    final uri = Uri.tryParse(cleanUrl.trim());
+    if (uri == null || (uri.scheme != 'http' && uri.scheme != 'https')) return false;
+    final host = uri.host.trim().toLowerCase();
+    if (host.isEmpty || isLoopbackProxyUrl(cleanUrl)) return false;
+    return NetdiskAccountStore.matchProviderByHost(host, includeStreamDomains: true) != null ||
+        LocalCredentialVaultService.matchStreamHeadersSync(cleanUrl).isNotEmpty;
+  }
+
+  /// 按需将命中 WebProxyRule、远程 M3U8（自动去广告清洗）或网盘鉴权流的链接包装进 LocalMediaProxyService
   static Future<({String url, Map<String, String> headers, bool proxied})>
       prepareMediaTarget(
     String rawUrl, {
@@ -233,6 +246,7 @@ class PlayerRecoveryCoordinator {
     bool forceProxy = false,
     bool autoCleanM3u8 = true,
   }) async {
+    final explicitFastThreads = LocalMediaProxyFastRangeHelper.parseFastPlayThreads(rawUrl);
     final extracted = HikerActionParser.extractUrlAndHeaders(
       rawUrl,
       initialHeaders: headers,
@@ -267,11 +281,15 @@ class PlayerRecoveryCoordinator {
     final isRemoteHls = autoCleanM3u8 &&
         M3u8QualityService.instance.isM3u8(cleanUrl) &&
         !cleanUrl.contains('/download-live/');
+    final isCloudStream = needsCloudProxyForUrl(cleanUrl);
+    final fastThreads = explicitFastThreads ?? (isCloudStream && !isRemoteHls ? 8 : null);
     final needsRuleProxy = (matchedRule != null &&
             (matchedRule.png2Ts ||
                 matchedRule.headers.isNotEmpty ||
                 matchedRule.rewrite.isNotEmpty)) ||
-        isRemoteHls;
+        isRemoteHls ||
+        isCloudStream ||
+        fastThreads != null;
     if (!forceProxy && !needsRuleProxy) {
       return (url: cleanUrl, headers: enrichedHeaders, proxied: false);
     }
@@ -280,6 +298,7 @@ class PlayerRecoveryCoordinator {
       final proxyUrl = await LocalMediaProxyService.instance.buildProxyUrl(
         cleanUrl,
         extraHeaders: enrichedHeaders,
+        fastThreads: fastThreads,
       );
       return (url: proxyUrl, headers: const <String, String>{}, proxied: true);
     } catch (_) {

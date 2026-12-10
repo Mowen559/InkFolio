@@ -218,6 +218,91 @@ class HikerJavaIoFileShimScript {
       global.java.util.zip.ZipFile.prototype.size = function() { return this._entries.length; };
       global.java.util.zip.ZipFile.prototype.close = function() {};
 
+      global.java.nio = global.java.nio || {};
+      global.java.nio.charset = global.java.nio.charset || {};
+      if (!global.java.nio.charset.StandardCharsets) {
+        global.java.nio.charset.StandardCharsets = {
+          UTF_8: { name: function() { return 'UTF-8'; } },
+          ISO_8859_1: { name: function() { return 'ISO-8859-1'; } },
+          US_ASCII: { name: function() { return 'US-ASCII'; } }
+        };
+      }
+
+      var _zipB64Chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+      function _zipBytesToB64(bytes) {
+        if (typeof global.base64Encode === 'function') {
+          var copy = new Uint8Array(bytes ? bytes.length : 0);
+          for (var i = 0; i < copy.length; i++) copy[i] = bytes[i] & 0xff;
+          return global.base64Encode(copy);
+        }
+        var out = '';
+        for (var i = 0; i < (bytes ? bytes.length : 0); i += 3) {
+          var b0 = bytes[i] & 0xff;
+          var b1 = (i + 1 < bytes.length) ? (bytes[i + 1] & 0xff) : 0;
+          var b2 = (i + 2 < bytes.length) ? (bytes[i + 2] & 0xff) : 0;
+          out += _zipB64Chars[b0 >> 2] + _zipB64Chars[((b0 & 3) << 4) | (b1 >> 4)];
+          out += (i + 1 < bytes.length) ? _zipB64Chars[((b1 & 15) << 2) | (b2 >> 6)] : '=';
+          out += (i + 2 < bytes.length) ? _zipB64Chars[b2 & 63] : '=';
+        }
+        return out;
+      }
+      function _zipB64ToInt8(b64) {
+        var clean = String(b64 || '').replace(/[^A-Za-z0-9+/=]/g, '');
+        if (!clean) return new Int8Array(0);
+        var pad = clean.endsWith('==') ? 2 : (clean.endsWith('=') ? 1 : 0);
+        var out = new Int8Array((clean.length * 3) / 4 - pad);
+        var p = 0;
+        for (var i = 0; i < clean.length; i += 4) {
+          var c0 = _zipB64Chars.indexOf(clean[i]);
+          var c1 = _zipB64Chars.indexOf(clean[i + 1]);
+          var c2 = _zipB64Chars.indexOf(clean[i + 2]);
+          var c3 = _zipB64Chars.indexOf(clean[i + 3]);
+          out[p++] = ((c0 << 2) | (c1 >> 4)) & 0xff;
+          if (c2 >= 0 && p < out.length) out[p++] = (((c1 & 15) << 4) | (c2 >> 2)) & 0xff;
+          if (c3 >= 0 && p < out.length) out[p++] = (((c2 & 3) << 6) | c3) & 0xff;
+        }
+        return out;
+      }
+      function _readAllStreamBytes(stream) {
+        if (!stream) return new Int8Array(0);
+        if (stream._buf) return stream._buf.subarray ? stream._buf.subarray(stream._pos || 0) : stream._buf;
+        var out = [];
+        var tmp = new Int8Array(4096);
+        var n;
+        while (typeof stream.read === 'function' && (n = stream.read(tmp, 0, tmp.length)) > 0) {
+          for (var i = 0; i < n; i++) out.push(tmp[i]);
+        }
+        return new Int8Array(out);
+      }
+      function _NativeInflaterStream(inputStream, mode) {
+        var src = _readAllStreamBytes(inputStream);
+        var b64In = _zipBytesToB64(src);
+        var b64Out = (typeof global.sendMessage === 'function' && b64In)
+            ? global.sendMessage('__native_zlibInflate', JSON.stringify({ data: b64In, mode: mode }))
+            : '';
+        this._out = _zipB64ToInt8(b64Out);
+        this._pos = 0;
+      }
+      _NativeInflaterStream.prototype.read = function(buf, off, len) {
+        if (this._pos >= this._out.length) return -1;
+        if (!buf) return this._out[this._pos++] & 0xff;
+        var start = Math.max(0, off || 0);
+        var maxLen = Math.max(0, len === undefined ? (buf.length - start) : len);
+        var count = Math.min(maxLen, this._out.length - this._pos);
+        for (var i = 0; i < count; i++) buf[start + i] = this._out[this._pos++];
+        return count;
+      };
+      _NativeInflaterStream.prototype.close = function() {};
+      global.java.util.zip.Inflater = function(nowrap) { this._nowrap = Boolean(nowrap); };
+      global.java.util.zip.Inflater.prototype.end = function() {};
+      global.java.util.zip.InflaterInputStream = function(stream, inflater) {
+        var mode = (inflater && inflater._nowrap) ? 'nowrap' : 'zlib';
+        return new _NativeInflaterStream(stream, mode);
+      };
+      global.java.util.zip.GZIPInputStream = function(stream) {
+        return new _NativeInflaterStream(stream, 'gzip');
+      };
+
       if (typeof global.readDir !== 'function') {
         global.readDir = function(dirPath) {
           if (typeof global.sendMessage !== 'function') return [];

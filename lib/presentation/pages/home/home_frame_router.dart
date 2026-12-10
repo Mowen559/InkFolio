@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'package:flutter/material.dart';
+import '../../../core/dsl/dsl_hiker_interop_helper.dart';
 import '../../../core/engine/hiker_isolate_runner.dart';
 import '../../../core/engine/hiker_ui_actions.dart';
 import '../../../core/engine/js_engine.dart';
@@ -61,17 +62,16 @@ class HomeFrameRouter {
     final inheritedParams = pageStack.isNotEmpty ? pageStack.last.pageParams : null;
     final pageParams = HikerActionDispatcher.extractPageParams(item, effectiveUrl, inheritedParams);
     final pageTitle = HikerActionDispatcher.resolvePageTitle(
-      item,
-      path,
-      targetUrl: effectiveUrl,
-      rule: rule,
-      subpagePath: path,
-      defaultLabel: '子页面',
+      item, path, targetUrl: effectiveUrl, rule: rule, subpagePath: path, defaultLabel: '子页面',
     );
-
+    final targetRes = await DslHikerInteropHelper.resolveSubpageTarget(
+      context, fallbackRule: rule, subpageUrl: effectiveUrl, cleanPath: path, fallbackTitle: pageTitle,
+    );
+    if (targetRes.forwardedToDeepApp || !context.mounted) return;
+    final targetRule = targetRes.effectiveRule;
     final subpageFrame = PageFrame(
       sessionId: 'subpage_${DateTime.now().millisecondsSinceEpoch}',
-      rule: rule,
+      rule: targetRule,
       entry: 'subpage',
       targetUrl: effectiveUrl,
       inlineRule: effectiveInline,
@@ -82,17 +82,15 @@ class HomeFrameRouter {
       items: const [],
       isLoading: true,
     );
-
     setState(() {
       pageStack.add(subpageFrame);
     });
-
     final sandboxUrl = HikerActionDispatcher.resolveSubpageExecutionUrl(effectiveUrl, item);
     await _runFrameEngine(
       targetFrame: subpageFrame,
       targetUrl: sandboxUrl,
       pageParams: pageParams,
-      codeResolver: (engine) => _resolveSubpageCode(engine, rule, path, effectiveInline),
+      codeResolver: (engine) => _resolveSubpageCode(engine, targetRule, path, effectiveInline),
       onEmptyCodeFallback: () => throw Exception('子页面 [$path] 未配置执行脚本'),
     );
   }
@@ -160,7 +158,7 @@ class HomeFrameRouter {
       targetFrame: frame,
       targetUrl: sandboxUrl,
       pageParams: pageParams,
-      codeResolver: (engine) => _resolveSubpageCode(engine, rule, frame.subpagePath!, frame.inlineRule),
+      codeResolver: (engine) => _resolveSubpageCode(engine, frame.rule, frame.subpagePath!, frame.inlineRule),
       onEmptyCodeFallback: () => throw Exception('子页面 [${frame.subpagePath}] 未配置执行脚本'),
     );
   }
@@ -288,7 +286,7 @@ class HomeFrameRouter {
       });
     }
 
-    final engine = HikerIsolateRunner(rule: currentRule!);
+    final engine = HikerIsolateRunner(rule: targetFrame.rule);
     _wireEngineCallbacks(engine, targetFrame.sessionId);
 
     try {

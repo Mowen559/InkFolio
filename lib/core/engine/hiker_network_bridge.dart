@@ -331,7 +331,7 @@ class HikerNetworkBridge {
       });
 
       if (!hasUa) {
-        final effectiveUa = AppHttpClient.resolveUserAgent(fallbackUa, preferDesktopFallback: true);
+        final effectiveUa = AppHttpClient.resolveUserAgent(fallbackUa, preferDesktopFallback: !host.startsWith('m.'));
         baseCurlArgs.addAll(['-H', 'User-Agent: $effectiveUa']);
       }
 

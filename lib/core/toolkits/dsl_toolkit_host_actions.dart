@@ -1,10 +1,10 @@
 import 'package:flutter/material.dart';
+import '../../presentation/dsl/deep_app_host_page.dart';
 import '../../presentation/pages/player/player_picture_sheet.dart';
 import '../../presentation/pages/sync/appearance_settings_sheet.dart';
 import '../../presentation/toolkits/dsl_add_resource_sheet.dart';
 import '../../presentation/toolkits/dsl_resource_manage_sheet.dart';
 import '../../presentation/toolkits/dsl_shell_source_mount_sheet.dart';
-import '../../presentation/toolkits/env_detector_sheet.dart';
 import '../../presentation/toolkits/netdisk_account_login_sheet.dart';
 import '../../presentation/toolkits/tmdb_match_and_settings_sheet.dart';
 import '../../presentation/toolkits/widget_repo_hub_page.dart';
@@ -83,7 +83,26 @@ class DslToolkitHostActions {
         await PlayerPictureSheet.show(context);
         return true;
       case 'toolkitEnvDetector':
-        await EnvDetectorSheet.show(context);
+        final pkg = await DslAppRepository.resolveAppById('toolkit-env-detector');
+        if (pkg == null) {
+          if (context.mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              const SnackBar(content: Text('未安装运行环境检测组件 (toolkit-env-detector)，请前往规则仓库导入')),
+            );
+          }
+          return false;
+        }
+        if (!context.mounted) return false;
+        final targetPage = '${params?['page'] ?? ''}'.trim();
+        await Navigator.of(context).push(
+          MaterialPageRoute(
+            builder: (_) => DeepAppHostPage(
+              pkg: pkg,
+              initialPage: targetPage.isNotEmpty ? targetPage : pkg.entryPage,
+              routeParams: params ?? const <String, dynamic>{},
+            ),
+          ),
+        );
         return true;
       case 'toolkitAppearance':
         await AppearanceSettingsSheet.show(context);
@@ -120,7 +139,7 @@ class DslToolkitHostActions {
     if (tmdbId.isNotEmpty) {
       try {
         return await TmdbToolkitService.fetchDetail(
-          AppHttpClient.instance.directDio,
+          AppHttpClient.instance.dio,
           tmdbId: tmdbId,
           mediaType: mediaType == 'tv' ? 'tv' : 'movie',
         );

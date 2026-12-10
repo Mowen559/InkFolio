@@ -13,6 +13,10 @@ class CodeEnvironmentConfig {
   final String goPath;
   final String javacPath;
   final String javaPath;
+  final String magnetPath;
+  final String magnetEndpoint;
+  final String thunderPath;
+  final int trackerCount;
   final String remoteRunnerUrl;
   final String remoteRunnerToken;
   final bool preferRemoteForCli;
@@ -23,6 +27,10 @@ class CodeEnvironmentConfig {
     this.goPath = '',
     this.javacPath = '',
     this.javaPath = '',
+    this.magnetPath = '',
+    this.magnetEndpoint = '',
+    this.thunderPath = '',
+    this.trackerCount = 0,
     this.remoteRunnerUrl = '',
     this.remoteRunnerToken = '',
     this.preferRemoteForCli = false,
@@ -33,6 +41,7 @@ class CodeEnvironmentConfig {
   String get effectiveGoBin => goPath.trim().isNotEmpty ? goPath.trim() : 'go';
   String get effectiveJavacBin => javacPath.trim().isNotEmpty ? javacPath.trim() : 'javac';
   String get effectiveJavaBin => javaPath.trim().isNotEmpty ? javaPath.trim() : 'java';
+  String get effectiveMagnetEndpoint => magnetEndpoint.trim().isNotEmpty ? magnetEndpoint.trim().replaceFirst(RegExp(r'/+$'), '') : 'http://127.0.0.1:3030';
   bool get hasRemoteRunner => remoteRunnerUrl.trim().isNotEmpty;
 
   Map<String, dynamic> toJson() => {
@@ -41,6 +50,10 @@ class CodeEnvironmentConfig {
         'goPath': goPath,
         'javacPath': javacPath,
         'javaPath': javaPath,
+        'magnetPath': magnetPath,
+        'magnetEndpoint': magnetEndpoint,
+        'thunderPath': thunderPath,
+        'trackerCount': trackerCount,
         'remoteRunnerUrl': remoteRunnerUrl,
         'remoteRunnerToken': remoteRunnerToken,
         'preferRemoteForCli': preferRemoteForCli,
@@ -52,6 +65,10 @@ class CodeEnvironmentConfig {
         goPath: '${json['goPath'] ?? ''}',
         javacPath: '${json['javacPath'] ?? ''}',
         javaPath: '${json['javaPath'] ?? ''}',
+        magnetPath: '${json['magnetPath'] ?? ''}',
+        magnetEndpoint: '${json['magnetEndpoint'] ?? ''}',
+        thunderPath: '${json['thunderPath'] ?? ''}',
+        trackerCount: int.tryParse('${json['trackerCount'] ?? 0}') ?? 0,
         remoteRunnerUrl: '${json['remoteRunnerUrl'] ?? ''}',
         remoteRunnerToken: '${json['remoteRunnerToken'] ?? ''}',
         preferRemoteForCli: json['preferRemoteForCli'] == true,
@@ -63,6 +80,10 @@ class CodeEnvironmentConfig {
     String? goPath,
     String? javacPath,
     String? javaPath,
+    String? magnetPath,
+    String? magnetEndpoint,
+    String? thunderPath,
+    int? trackerCount,
     String? remoteRunnerUrl,
     String? remoteRunnerToken,
     bool? preferRemoteForCli,
@@ -73,6 +94,10 @@ class CodeEnvironmentConfig {
         goPath: goPath ?? this.goPath,
         javacPath: javacPath ?? this.javacPath,
         javaPath: javaPath ?? this.javaPath,
+        magnetPath: magnetPath ?? this.magnetPath,
+        magnetEndpoint: magnetEndpoint ?? this.magnetEndpoint,
+        thunderPath: thunderPath ?? this.thunderPath,
+        trackerCount: trackerCount ?? this.trackerCount,
         remoteRunnerUrl: remoteRunnerUrl ?? this.remoteRunnerUrl,
         remoteRunnerToken: remoteRunnerToken ?? this.remoteRunnerToken,
         preferRemoteForCli: preferRemoteForCli ?? this.preferRemoteForCli,

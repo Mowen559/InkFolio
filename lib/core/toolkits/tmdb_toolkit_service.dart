@@ -1,82 +1,12 @@
 import 'dart:convert';
 import 'package:dio/dio.dart';
 import '../database/app_database.dart';
+import '../network/http_client.dart';
 import 'local_credential_vault_service.dart';
+import 'tmdb_cache_store.dart';
+import 'tmdb_models.dart';
 
-/// TMDB 用户配置（严禁内置个人 Key，仅存本地 SQLite）
-class TmdbConfig {
-  static const String defaultApiBase = 'https://api.themoviedb.org/3';
-  static const String defaultImageBase = 'https://image.tmdb.org/t/p';
-
-  final String apiKey;
-  final String apiProxy;
-  final String imageProxy;
-  final String language;
-
-  const TmdbConfig({
-    this.apiKey = '',
-    this.apiProxy = '',
-    this.imageProxy = '',
-    this.language = 'zh-CN',
-  });
-
-  bool get isConfigured => apiKey.trim().isNotEmpty;
-
-  String get effectiveApiBase {
-    final custom = apiProxy.trim().replaceAll(RegExp(r'/+$'), '');
-    if (custom.isEmpty) return defaultApiBase;
-    if (custom.endsWith('/3')) return custom;
-    return '$custom/3';
-  }
-
-  String get effectiveImageBase {
-    final custom = imageProxy.trim().replaceAll(RegExp(r'/+$'), '');
-    if (custom.isEmpty) return defaultImageBase;
-    if (custom.endsWith('/t/p')) return custom;
-    return '$custom/t/p';
-  }
-
-  factory TmdbConfig.fromMap(Map<String, dynamic> map) => TmdbConfig(
-        apiKey: '${map['apiKey'] ?? ''}'.trim(),
-        apiProxy: '${map['apiProxy'] ?? ''}'.trim(),
-        imageProxy: '${map['imageProxy'] ?? ''}'.trim(),
-        language: '${map['language'] ?? 'zh-CN'}'.trim().isEmpty ? 'zh-CN' : '${map['language'] ?? 'zh-CN'}'.trim(),
-      );
-
-  Map<String, dynamic> toMap() => {
-        'apiKey': apiKey,
-        'apiProxy': apiProxy,
-        'imageProxy': imageProxy,
-        'language': language,
-      };
-}
-
-class ParsedMediaFilename {
-  final String type; // movie | episode
-  final String title;
-  final int? year;
-  final String? series;
-  final int? season;
-  final int? episode;
-
-  const ParsedMediaFilename({
-    required this.type,
-    required this.title,
-    this.year,
-    this.series,
-    this.season,
-    this.episode,
-  });
-
-  Map<String, dynamic> toMap() => {
-        'type': type,
-        'title': title,
-        if (year != null) 'year': year,
-        if (series != null) 'series': series,
-        if (season != null) 'season': season,
-        if (episode != null) 'episode': episode,
-      };
-}
+export 'tmdb_models.dart';
 
 class _TmdbCacheItem {
   final dynamic data;
@@ -98,7 +28,10 @@ class TmdbToolkitService {
   static final RegExp _episodeRe = RegExp(r'S(\d{1,2})E(\d{1,3})', caseSensitive: false);
   static final RegExp _movieYearRe = RegExp(r'^(.+?)[.(（【\[\s]+((?:19|20)\d{2})');
 
-  static void clearCacheForTest() => _memoryCache.clear();
+  static void clearCacheForTest() {
+    _memoryCache.clear();
+    TmdbCacheStore.clearForTest();
+  }
 
   static Future<TmdbConfig> loadConfig() async {
     try {
@@ -143,7 +76,9 @@ class TmdbToolkitService {
     }
     return trimmed
         .replaceFirst(RegExp(r'^[A-Za-z0-9]{1,3}\^'), '')
-        .replaceAll(RegExp(r'[\(\（\[【][^)\）\]】]*(?:国漫|日漫|美剧|韩剧|全集|4K|1080P|HDR|夸克|阿里|UC|完结|更新|\d{4})[^)\）\]】]*[\)\）\]】]', caseSensitive: false), ' ')
+        .replaceAll(RegExp(r'[《》〈〉「」『』]'), '')
+        .replaceAll(RegExp(r'[\(\（\[【][^)\）\]】]*(?:国漫|日漫|美剧|韩剧|全集|4K|1080P|HDR|臻彩|高码|杜比|蓝光|原盘|纯享|重制|特效|国语|粤语|中字|双语|双字|内封|内嵌|压制|修复|未删减|合集|抢先|DV|IMAX|\d+fps|夸克|阿里|百度|迅雷|UC|完结|更新|\d{4})[^)\）\]】]*[\)\）\]】]', caseSensitive: false), ' ')
+        .replaceAll(RegExp(r'(?:更新至?\s*\d+\s*集|全\s*\d+\s*集|第\s*\d+\s*[-~～到至]\s*\d+\s*集|夸克网盘|阿里云盘|百度网盘|UC网盘|高码率|无删减|网盘资源).*$'), '')
         .replaceAll(RegExp(r'(?<=[\u4e00-\u9fa5])[._]+(?=[\u4e00-\u9fa5])'), '')
         .replaceAll(RegExp(r'[._]+'), ' ')
         .replaceAll(_noiseRe, '')
@@ -224,18 +159,14 @@ class TmdbToolkitService {
     if (hit != null && now - hit.timestampMs < 120000) return hit.data;
 
     final url = '${cfg.effectiveApiBase}$cleanEp';
-    final resp = await dio.get<dynamic>(
-      url,
-      queryParameters: params,
-      cancelToken: cancelToken,
-      options: Options(
-        headers: headers,
-        responseType: ResponseType.json,
-        sendTimeout: const Duration(seconds: 10),
-        receiveTimeout: const Duration(seconds: 12),
-        validateStatus: (_) => true,
-      ),
-    );
+    final opts = Options(headers: headers, responseType: ResponseType.json, connectTimeout: const Duration(seconds: 6), sendTimeout: const Duration(seconds: 10), receiveTimeout: const Duration(seconds: 12), validateStatus: (_) => true);
+    Response<dynamic> resp;
+    try {
+      resp = await dio.get<dynamic>(url, queryParameters: params, cancelToken: cancelToken, options: opts);
+    } on DioException {
+      if (!identical(dio, AppHttpClient.instance.directDio)) rethrow;
+      resp = await AppHttpClient.instance.dio.get<dynamic>(url, queryParameters: params, cancelToken: cancelToken, options: opts);
+    }
     final code = resp.statusCode ?? 0;
     if (code < 200 || code >= 300) {
       final errMsg = resp.data is Map ? '${resp.data['status_message'] ?? resp.data['message'] ?? ''}' : '';
@@ -328,20 +259,41 @@ class TmdbToolkitService {
     CancelToken? cancelToken,
   }) async {
     final cfg = await loadConfig();
-    if (!cfg.isConfigured || keyword.trim().isEmpty) return const [];
-    final data = await requestEndpoint(
-      dio,
-      '/search/$mediaType',
-      query: {
-        'query': keyword.trim(),
-        'page': page,
-        if (year != null && mediaType == 'movie') 'primary_release_year': year,
-        if (year != null && mediaType == 'tv') 'first_air_date_year': year,
-      },
-      cancelToken: cancelToken,
-      overrideConfig: cfg,
-    );
-    return normalizeResultList(data, cfg, fallbackMediaType: mediaType == 'multi' ? null : mediaType);
+    if (keyword.trim().isEmpty) return const [];
+    if (!cfg.isConfigured) {
+      return page == 1
+          ? await TmdbCacheStore.searchOfflineHistory(keyword)
+          : const <Map<String, dynamic>>[];
+    }
+    try {
+      final data = await requestEndpoint(
+        dio,
+        '/search/$mediaType',
+        query: {
+          'query': keyword.trim(),
+          'page': page,
+          if (year != null && mediaType == 'movie') 'primary_release_year': year,
+          if (year != null && mediaType == 'tv') 'first_air_date_year': year,
+        },
+        cancelToken: cancelToken,
+        overrideConfig: cfg,
+      );
+      final out = normalizeResultList(data, cfg, fallbackMediaType: mediaType == 'multi' ? null : mediaType);
+      if (out.isEmpty && page == 1) {
+        final cleaned = _cleanTitle(keyword);
+        if (cleaned.isNotEmpty && cleaned != keyword.trim()) {
+          return search(dio, cleaned, mediaType: mediaType, year: year, cancelToken: cancelToken);
+        }
+      }
+      if (out.isNotEmpty && page == 1) {
+        await TmdbCacheStore.recordHistoryItem(out.first, query: keyword.trim());
+      }
+      return out;
+    } catch (_) {
+      final offline = page == 1 ? await TmdbCacheStore.searchOfflineHistory(keyword) : const <Map<String, dynamic>>[];
+      if (offline.isNotEmpty) return offline;
+      rethrow;
+    }
   }
 
   static int? _pickTargetSeasonNumber(
@@ -384,6 +336,11 @@ class TmdbToolkitService {
   }) async {
     final cfg = await loadConfig();
     final cleanId = tmdbId.replaceAll('tmdb://', '').split('/').last;
+    final diskHit = await TmdbCacheStore.getCachedDetail(mediaType, cleanId);
+    if (diskHit != null) {
+      await TmdbCacheStore.recordHistoryItem(diskHit);
+      return diskHit;
+    }
     if (!cfg.isConfigured || cleanId.isEmpty) {
       return {'id': tmdbId, 'title': tmdbId, 'description': '尚未配置 TMDB API Key', 'playlists': const []};
     }
@@ -429,7 +386,7 @@ class TmdbToolkitService {
         } catch (_) {}
       }
     }
-    return {
+    final detailOut = {
       'id': cleanId,
       'tmdbId': data['id'],
       'mediaType': mediaType,
@@ -450,9 +407,11 @@ class TmdbToolkitService {
       'similar': normalizeResultList(data['similar'], cfg, fallbackMediaType: mediaType),
       'playlists': const [],
     };
+    await TmdbCacheStore.putCachedDetail(mediaType, cleanId, detailOut);
+    return detailOut;
   }
 
-  /// 文件名/片名一站式刮削（离线解析 + TMDB 候选匹配）
+  /// 文件名/片名一站式刮削（离线解析 + 持久缓存 + TMDB 候选匹配）
   static Future<Map<String, dynamic>> scrapeFilename(
     Dio dio,
     String filenameOrTitle, {
@@ -463,6 +422,11 @@ class TmdbToolkitService {
     final parsed = parseMediaFilename(filenameOrTitle);
     final queryType = overrideMediaType ?? (parsed.type == 'episode' ? 'tv' : 'movie');
     final queryTitle = parsed.series ?? parsed.title;
+    final targetYear = overrideYear ?? parsed.year;
+    final cachedScrape = await TmdbCacheStore.getCachedScrape(queryTitle, queryType, targetYear);
+    if (cachedScrape != null) {
+      return {'parsed': parsed.toMap(), ...cachedScrape, 'configured': true, 'fromCache': true};
+    }
     final cfg = await loadConfig();
     if (!cfg.isConfigured) {
       return {'parsed': parsed.toMap(), 'matched': null, 'candidates': const [], 'configured': false};
@@ -471,17 +435,28 @@ class TmdbToolkitService {
       dio,
       queryTitle,
       mediaType: queryType,
-      year: overrideYear ?? parsed.year,
+      year: targetYear,
       cancelToken: cancelToken,
     );
-    if (hits.isEmpty && (overrideYear ?? parsed.year) != null) {
+    if (hits.isEmpty && targetYear != null) {
       hits = await search(dio, queryTitle, mediaType: queryType, cancelToken: cancelToken);
     }
-    return {
+    if (hits.isEmpty) {
+      final bareTitle = queryTitle
+          .replaceAll(RegExp(r'[\(\（\[【](?!第\s*\d+\s*季|Season\s*\d+)[^)\）\]】]*[\)\）\]】]'), ' ')
+          .replaceAll(RegExp(r'\s+'), ' ')
+          .trim();
+      if (bareTitle.isNotEmpty && bareTitle != queryTitle) {
+        hits = await search(dio, bareTitle, mediaType: queryType, cancelToken: cancelToken);
+      }
+    }
+    final result = {
       'parsed': parsed.toMap(),
       'matched': hits.isNotEmpty ? hits.first : null,
       'candidates': hits.take(8).toList(),
       'configured': true,
     };
+    await TmdbCacheStore.putCachedScrape(queryTitle, queryType, targetYear, result);
+    return result;
   }
 }

@@ -15,7 +15,7 @@ import java.util.concurrent.Executors
 
 /** Optional native bridge. Flutter workers supply the synchronous facade. */
 object AndroidJavaBridge {
-    private data class Session(val root: File, val reflection: JavaReflectionSession)
+    private data class Session(val root: File, val reflection: JavaReflectionSession, val enhanced: Boolean)
     private val sessions = LinkedHashMap<String, Session>(16, 0.75f, true)
     private val executor = Executors.newCachedThreadPool()
     private val main = Handler(Looper.getMainLooper())
@@ -35,15 +35,17 @@ object AndroidJavaBridge {
                             require(call.method == "invoke") { "Unknown native Java method" }
                             val request = call.argument<Map<String, Any?>>("request") ?: error("Missing Java request")
                             val op = request["op"]
+                            val enhanced = call.argument<Boolean>("enhanced") == true
                             val rootArg = call.argument<String>("root")
                             val session = synchronized(sessions) {
-                                sessions[id] ?: createSession(context, id, rootArg)
+                                sessions[id] ?: createSession(context, id, rootArg, enhanced)
                             }
+                            require(session.enhanced == enhanced) { "Java session mode changed" }
                             require(session.root == File(rootArg ?: error("Rule root is required")).canonicalFile) { "Java session root changed" }
                             val value = if (op == "capabilities") {
                                 // Exercise reflection, rather than infer readiness from Platform.isAndroid.
                                 Class.forName("java.lang.String").getMethod("valueOf", Int::class.javaPrimitiveType).invoke(null, 1)
-                                mapOf("androidRuntime" to true, "nativeClassBridge" to true, "dexExecution" to true)
+                                mapOf("androidRuntime" to true, "nativeClassBridge" to true, "dexExecution" to true, "nativeJavaEnhancement" to session.enhanced)
                             } else {
                                 synchronized(session) {
                                     if (op == "load" && !request["path"].toString().let { it == "null" || it.isEmpty() }) {
@@ -55,7 +57,9 @@ object AndroidJavaBridge {
                             mapOf("ok" to true, "value" to value)
                         }
                     } catch (error: Throwable) {
-                        mapOf("ok" to false, "error" to (error.cause?.message ?: error.message ?: error.javaClass.name))
+                        val failure = mutableMapOf<String, Any?>("ok" to false, "error" to (error.cause?.message ?: error.message ?: error.javaClass.name))
+                        if (call.argument<Boolean>("enhanced") == true) failure["javaError"] = com.deepcloud.hiker.NativeJavaSupport.error(error)
+                        failure
                     }
                     main.post { result.success(response) }
                 }
@@ -63,7 +67,7 @@ object AndroidJavaBridge {
         }
     }
 
-    private fun createSession(context: Context, id: String, path: String?): Session {
+    private fun createSession(context: Context, id: String, path: String?, enhanced: Boolean): Session {
         while (sessions.size >= 32) {
             val oldestKey = sessions.keys.firstOrNull() ?: break
             sessions.remove(oldestKey)?.reflection?.close()
@@ -72,7 +76,7 @@ object AndroidJavaBridge {
         val appRoot = context.filesDir.parentFile!!.canonicalFile
         require(root.path.startsWith(appRoot.path + File.separator)) { "Rule root must be app-private" }
         root.mkdirs()
-        return Session(root, JavaReflectionSession(context.classLoader)).also { sessions[id] = it }
+        return Session(root, JavaReflectionSession(context.classLoader, enhanced), enhanced).also { sessions[id] = it }
     }
 
     private fun loadDex(context: Context, root: File, raw: String): ClassLoader {

@@ -1,10 +1,16 @@
+import 'dsl_credential_broker.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
+import '../kernel/contribution_registry.dart';
+import '../network/http_client.dart';
 import '../player/hiker_media_action.dart';
 import '../router/hiker_action_parser.dart';
+import '../toolkits/netdisk_share_resolver.dart';
+import 'dsl_episode_params_helper.dart';
 import 'dsl_isolate_executor.dart';
+import 'dsl_role_dispatcher.dart';
 
 typedef DslResolveOverride = Future<dynamic> Function({
   required String appId,
@@ -19,6 +25,17 @@ class DslEpisodePlayResolver {
 
   @visibleForTesting
   static DslResolveOverride? debugResolveOverride;
+
+  @visibleForTesting
+  static Future<Map<String, dynamic>> Function(String rawUrl)? debugBareNetdiskResolverOverride;
+
+  static String? _lastResolutionError;
+
+  static String? consumeLastError() {
+    final err = _lastResolutionError;
+    _lastResolutionError = null;
+    return err;
+  }
 
   static const Set<String> _directSchemes = {
     'http',
@@ -54,69 +71,75 @@ class DslEpisodePlayResolver {
     return appId.isNotEmpty && pipeline.isNotEmpty;
   }
 
-  /// 判断当前候选播放串是否需要交由 DSL `resolvePlay` 管线转换（已解析 HTTP 直链不重复解析）
+  static bool isBareNetdiskShareUrl(String rawUrl) {
+    final trimmed = rawUrl.trim();
+    if (trimmed.isEmpty) return false;
+    final cleanUrl = NetdiskShareResolver.stripPushScheme(
+      HikerActionParser.extractUrlAndHeaders(trimmed).url,
+    );
+    if (cleanUrl.isEmpty) return false;
+    return NetdiskShareResolver.detectProvider(cleanUrl) != null;
+  }
+
+  /// 判断当前候选播放串是否需要交由 DSL `resolvePlay` 或网盘直链管线转换（已解析 HTTP 直链不重复解析）
   static bool needsDslResolution(String rawUrl, {Map<String, dynamic>? pageParams}) {
-    if (!hasDslResolveContext(pageParams)) return false;
+    final hasCtx = hasDslResolveContext(pageParams);
     final trimmed = rawUrl.trim();
     if (trimmed.isEmpty) return false;
     if (HikerActionParser.parseScriptAction(trimmed) != null) return false;
     if (trimmed.startsWith('//') || trimmed.startsWith('/') || RegExp(r'^[a-zA-Z]:[/\\]').hasMatch(trimmed)) {
       return false;
     }
-    final cleanUrl = HikerActionParser.extractUrlAndHeaders(trimmed).url.trim();
+    final cleanUrl = NetdiskShareResolver.stripPushScheme(
+      HikerActionParser.extractUrlAndHeaders(trimmed).url,
+    );
     if (cleanUrl.isEmpty) return false;
+    if (!hasCtx) return NetdiskShareResolver.detectProvider(cleanUrl) != null;
     final uri = Uri.tryParse(cleanUrl);
     if (uri == null || !uri.hasScheme) return true;
     final scheme = uri.scheme.toLowerCase();
     if (!_directSchemes.contains(scheme)) return true;
     if (scheme == 'http' || scheme == 'https') {
-      return _shareHosts.contains(uri.host.toLowerCase());
+      return _shareHosts.contains(uri.host.toLowerCase()) || NetdiskShareResolver.detectProvider(cleanUrl) != null;
     }
     return false;
   }
 
-  /// 将目标剧集的 `flag` 与 `dslUrlFlags` 合并进 `pageParams`，供解析、竞速与预加载复用
+  static Map<String, String> buildDrawerEpisodeEntry(
+    Map<dynamic, dynamic> ep, {
+    required int index,
+    required String payload,
+    required String flag,
+    required Map<String, String> urlFlags,
+  }) =>
+      DslEpisodeParamsHelper.buildDrawerEpisodeEntry(
+        ep,
+        index: index,
+        payload: payload,
+        flag: flag,
+        urlFlags: urlFlags,
+      );
+
+  static int resolveEpisodeIndex({
+    required Map<String, dynamic> scope,
+    required List<Map<String, String>>? drawerEpisodes,
+    required String epTitle,
+  }) =>
+      DslEpisodeParamsHelper.resolveEpisodeIndex(
+        scope: scope,
+        drawerEpisodes: drawerEpisodes,
+        epTitle: epTitle,
+      );
+
   static Map<String, dynamic>? withEpisodeParams(
     Map<String, dynamic>? baseParams,
     List<dynamic>? episodes,
     int epIndex,
-  ) {
-    if (baseParams == null || !hasDslResolveContext(baseParams)) return baseParams;
-    if (episodes == null || epIndex < 0 || epIndex >= episodes.length) return baseParams;
-    final rawEp = episodes[epIndex];
-    if (rawEp is! Map) return baseParams;
-    final epFlag = '${rawEp['flag'] ?? ''}'.trim();
-    final rawUrlFlags = '${rawEp['dslUrlFlags'] ?? ''}'.trim();
-    Map<String, String>? decodedFlags;
-    if (rawUrlFlags.isNotEmpty) {
-      try {
-        final parsed = jsonDecode(rawUrlFlags);
-        if (parsed is Map) {
-          decodedFlags = {
-            for (final e in parsed.entries)
-              if ('${e.key}'.trim().isNotEmpty && '${e.value}'.trim().isNotEmpty)
-                '${e.key}'.trim(): '${e.value}'.trim(),
-          };
-        }
-      } catch (_) {}
-    }
-    if (epFlag.isEmpty && (decodedFlags == null || decodedFlags.isEmpty)) return baseParams;
-    return {
-      ...baseParams,
-      if (epFlag.isNotEmpty) '__dslCurrentFlag': epFlag,
-      if (decodedFlags != null && decodedFlags.isNotEmpty) '__dslUrlFlags': decodedFlags,
-    };
-  }
+  ) =>
+      DslEpisodeParamsHelper.withEpisodeParams(baseParams, episodes, epIndex);
 
-  static String resolveFlagForUrl(String rawUrl, Map<String, dynamic>? pageParams) {
-    final trimmed = rawUrl.trim();
-    final rawFlags = pageParams?['__dslUrlFlags'];
-    if (rawFlags is Map) {
-      final hit = rawFlags[trimmed] ?? rawFlags[rawUrl];
-      if (hit != null && '$hit'.trim().isNotEmpty) return '$hit'.trim();
-    }
-    return '${pageParams?['__dslCurrentFlag'] ?? ''}'.trim();
-  }
+  static String resolveFlagForUrl(String rawUrl, Map<String, dynamic>? pageParams) =>
+      DslEpisodeParamsHelper.resolveFlagForUrl(rawUrl, pageParams);
 
   static Map<String, String> _parseHeaderMap(dynamic raw) {
     dynamic src = raw;
@@ -180,19 +203,29 @@ class DslEpisodePlayResolver {
       cancelToken: token,
       bypassCache: bypassCache,
     );
-    return outcome.data;
+    return DslCredentialBroker.resolve(outcome.data, DslIsolateExecutor.principalFor(pkg));
   }
 
-  /// 解析单个 DSL 候选播放串，返回带完整请求头的候选流列表
+  /// 解析单个 DSL 候选播放串或裸网盘分享链接，返回带完整请求头的候选流列表
   static Future<List<HikerPlaybackEntry>> resolveEntries(
     HikerPlaybackEntry source, {
     required Map<String, dynamic>? pageParams,
     Future<void>? cancelled,
     bool bypassCache = true,
   }) async {
-    if (!hasDslResolveContext(pageParams)) return const [];
+    _lastResolutionError = null;
     final raw = (source.rawUrl ?? source.url).trim();
     if (raw.isEmpty) return const [];
+    if (!hasDslResolveContext(pageParams)) {
+      if (!isBareNetdiskShareUrl(raw)) return const [];
+      return _resolveBareNetdiskShare(
+        raw,
+        source,
+        pageParams: pageParams,
+        cancelled: cancelled,
+        bypassCache: bypassCache,
+      );
+    }
     try {
       final data = await _executePipeline(
         pageParams!,
@@ -200,9 +233,150 @@ class DslEpisodePlayResolver {
         cancelled: cancelled,
         bypassCache: bypassCache,
       );
-      return _normalizeResolvedData(data, source);
+      if (data is Map && '${data['url'] ?? ''}'.trim().isEmpty && '${data['error'] ?? ''}'.trim().isNotEmpty) {
+        _lastResolutionError = '${data['error']}'.trim();
+      }
+      final entries = _normalizeResolvedData(data, source);
+      final expanded = <HikerPlaybackEntry>[];
+      for (final entry in entries) {
+        if (isBareNetdiskShareUrl(entry.url)) {
+          final resolved = await _resolveBareNetdiskShare(
+            entry.url,
+            entry,
+            pageParams: pageParams,
+            cancelled: cancelled,
+            bypassCache: bypassCache,
+          );
+          if (resolved.isNotEmpty) {
+            expanded.addAll(resolved);
+            continue;
+          }
+        }
+        expanded.add(entry);
+      }
+      return expanded;
     } catch (e) {
       debugPrint('[DslEpisodePlayResolver] resolveEntries failed: $e');
+      return const [];
+    }
+  }
+
+  static Future<List<HikerPlaybackEntry>> _resolveBareNetdiskShare(
+    String rawUrl,
+    HikerPlaybackEntry source, {
+    Map<String, dynamic>? pageParams,
+    Future<void>? cancelled,
+    bool bypassCache = true,
+  }) async {
+    final cleanUrl = NetdiskShareResolver.stripPushScheme(
+      HikerActionParser.extractUrlAndHeaders(rawUrl).url,
+    );
+    final override = debugBareNetdiskResolverOverride;
+    if (override != null) {
+      final data = await override(cleanUrl);
+      if ('${data['url'] ?? ''}'.trim().isEmpty && '${data['error'] ?? ''}'.trim().isNotEmpty) {
+        _lastResolutionError = '${data['error']}'.trim();
+      }
+      return _normalizeResolvedData(data, source);
+    }
+
+    final trackItem = pageParams?['__dslTrackItem'] is Map
+        ? Map<String, dynamic>.from(pageParams!['__dslTrackItem'] as Map)
+        : const <String, dynamic>{};
+    final fid = '${trackItem['fid'] ?? ''}'.trim();
+    final shareFidToken = '${trackItem['shareFidToken'] ?? ''}'.trim();
+    final stoken = '${trackItem['stoken'] ?? ''}'.trim();
+    final pdirFid = '${trackItem['pdirFid'] ?? ''}'.trim();
+    final pwd = '${trackItem['pwd'] ?? ''}'.trim();
+
+    final token = CancelToken();
+    cancelled?.whenComplete(() {
+      if (!token.isCancelled) token.cancel('cancelled');
+    });
+
+    final detectedProvider = NetdiskShareResolver.detectProvider(cleanUrl);
+    if (fid.isNotEmpty) {
+      for (final withProtocol in [if (detectedProvider != null) true, false]) {
+        try {
+          final hasNetdiskRole = ContributionRegistry.instance.providers.listByRole('netdisk-provider', onlyEnabled: true).isNotEmpty;
+          if (!hasNetdiskRole) break;
+          final roleData = await DslRoleDispatcher.executeCallRole(
+            {
+              'op': 'callRole',
+              'role': 'netdisk-provider',
+              if (withProtocol && detectedProvider != null) 'protocol': detectedProvider,
+              'pipeline': 'resolveFilePlay',
+              'mode': 'first-success',
+              'params': {
+                'url': cleanUrl,
+                'fid': fid,
+                if (shareFidToken.isNotEmpty) 'shareFidToken': shareFidToken,
+                if (stoken.isNotEmpty) 'stoken': stoken,
+                if (pdirFid.isNotEmpty) 'pdirFid': pdirFid,
+                if (pwd.isNotEmpty) 'pwd': pwd,
+              },
+              'fallback': null,
+            },
+            DslIsolateExecutor(),
+            cancelToken: token,
+            bypassCache: bypassCache,
+          );
+          final out = _normalizeResolvedData(roleData, source);
+          if (out.isNotEmpty) return out;
+          if (roleData is Map && '${roleData['error'] ?? ''}'.trim().isNotEmpty) {
+            _lastResolutionError = '${roleData['error']}'.trim();
+          }
+        } catch (_) {}
+      }
+    } else {
+      for (final withProtocol in [if (detectedProvider != null) true, false]) {
+        try {
+          final hasRoleProvider = ContributionRegistry.instance.providers.listByRole('stream-resolver', onlyEnabled: true).isNotEmpty;
+          if (hasRoleProvider) {
+            final roleData = await DslRoleDispatcher.executeCallRole(
+              {
+                'op': 'callRole',
+                'role': 'stream-resolver',
+                if (withProtocol && detectedProvider != null) 'protocol': detectedProvider,
+                'pipeline': 'resolveSharePlay',
+                'mode': 'first-success',
+                'params': {
+                  'url': cleanUrl,
+                  if (pwd.isNotEmpty) 'pwd': pwd,
+                },
+                'fallback': null,
+              },
+              DslIsolateExecutor(),
+              cancelToken: token,
+              bypassCache: bypassCache,
+            );
+            final out = _normalizeResolvedData(roleData, source);
+            if (out.isNotEmpty) return out;
+            if (roleData is Map && '${roleData['error'] ?? ''}'.trim().isNotEmpty) {
+              _lastResolutionError = '${roleData['error']}'.trim();
+            }
+          }
+        } catch (_) {}
+      }
+    }
+
+    try {
+      final res = await NetdiskShareResolver.resolveSharePlay(
+        cleanUrl,
+        AppHttpClient.instance.dio,
+        passcode: pwd,
+        fid: fid,
+        shareFidToken: shareFidToken,
+        stoken: stoken,
+        pdirFid: pdirFid,
+        cancelToken: token,
+      );
+      if ('${res['url'] ?? ''}'.trim().isEmpty && '${res['error'] ?? ''}'.trim().isNotEmpty) {
+        _lastResolutionError = '${res['error']}'.trim();
+      }
+      return _normalizeResolvedData(res, source);
+    } catch (e) {
+      debugPrint('[DslEpisodePlayResolver] bare netdisk resolve failed: $e');
       return const [];
     }
   }

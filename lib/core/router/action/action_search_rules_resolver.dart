@@ -41,8 +41,20 @@ class ActionSearchRulesResolver {
     return (singleRule: null, customRules: null);
   }
 
+  static bool _shouldInheritParentToolIdentity(HikerRule parent) {
+    final type = (parent.type ?? '').trim().toLowerCase();
+    if (type == 'tool' || type == 'tools' || type == 'utility' || type == 'danmaku' || type == 'dm') {
+      return true;
+    }
+    final meta = '${parent.title} ${parent.group ?? ''}'.toLowerCase();
+    return meta.contains('dm盒子') || meta.contains('弹幕') || meta.contains('danmaku');
+  }
+
   @visibleForTesting
-  static List<HikerRule> parseRulesPayload(dynamic payload) {
+  static List<HikerRule> parseRulesPayload(
+    dynamic payload, {
+    HikerRule? inheritFromParent,
+  }) {
     dynamic decoded = payload;
     if (payload is String) {
       final trimmed = payload.trim();
@@ -55,13 +67,28 @@ class ActionSearchRulesResolver {
       }
     }
     if (decoded is! List) return const [];
+    final inheritToolMeta =
+        inheritFromParent != null && _shouldInheritParentToolIdentity(inheritFromParent);
+    final parentType = (inheritFromParent?.type ?? '').trim();
+    final parentGroup = (inheritFromParent?.group ?? '').trim();
     final out = <HikerRule>[];
     for (final entry in decoded) {
       if (entry is! Map) continue;
       try {
         final normalized = Map<String, dynamic>.from(entry);
-        final rule = HikerRule.fromJson(normalized);
+        var rule = HikerRule.fromJson(normalized);
         if (rule.title.trim().isNotEmpty) {
+          if (inheritToolMeta) {
+            final rawType = (rule.type ?? '').trim();
+            final effectiveType = (rawType.isNotEmpty && rawType != 'all')
+                ? rule.type
+                : (parentType.isNotEmpty ? parentType : 'tool');
+            final rawGroup = (rule.group ?? '').trim();
+            final effectiveGroup = (rawGroup.isNotEmpty && rawGroup != '默认')
+                ? rule.group
+                : (parentGroup.isNotEmpty ? parentGroup : '工具');
+            rule = rule.copyWith(type: effectiveType, group: effectiveGroup);
+          }
           out.add(rule);
         }
       } catch (e) {
@@ -77,12 +104,12 @@ class ActionSearchRulesResolver {
     required HikerRule currentRule,
   }) async {
     if (rawRules is List) {
-      return parseRulesPayload(rawRules);
+      return parseRulesPayload(rawRules, inheritFromParent: currentRule);
     }
     final rawStr = rawRules.toString().trim();
     if (rawStr.isEmpty) return const [];
     if (rawStr.startsWith('[')) {
-      return parseRulesPayload(rawStr);
+      return parseRulesPayload(rawStr, inheritFromParent: currentRule);
     }
 
     final engine = HikerJsEngine(rule: currentRule);
@@ -110,7 +137,7 @@ class ActionSearchRulesResolver {
           return __res == null ? '' : String(__res);
         })()
       ''');
-      return parseRulesPayload(evaluated ?? '');
+      return parseRulesPayload(evaluated ?? '', inheritFromParent: currentRule);
     } catch (e) {
       debugPrint('[ActionSearchRulesResolver] evaluate extra.rules failed: $e');
       return const [];

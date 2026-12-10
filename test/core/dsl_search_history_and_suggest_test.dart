@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:deepcloud_mobile/core/database/app_database.dart';
@@ -124,5 +125,57 @@ void main() {
 
     expect(submitted, ['倒放的一生']);
     expect(await DslSearchHistoryStore.load('zhenyin-music'), ['倒放的一生', '七里香']);
+  });
+
+  testWidgets('DslModernSearchBox disables global InputDecorationTheme border bleed and supports D-pad popover submit', (tester) async {
+    DslSearchHistoryStore.testMemoryStore = {};
+    addTearDown(() => DslSearchHistoryStore.testMemoryStore = null);
+    await DslSearchHistoryStore.record('toolkit-tmdb-scraper', '九门');
+    final submitted = <String>[];
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: ThemeData(
+          inputDecorationTheme: InputDecorationTheme(
+            filled: true,
+            focusedBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(14),
+              borderSide: const BorderSide(color: Colors.red, width: 1.5),
+            ),
+          ),
+        ),
+        home: Scaffold(
+          body: Padding(
+            padding: const EdgeInsets.all(24),
+            child: DslModernSearchBox(
+              initialText: '九门',
+              placeholder: '输入片名...',
+              appId: 'toolkit-tmdb-scraper',
+              showHistory: true,
+              onSubmit: submitted.add,
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final tf = tester.widget<TextField>(find.byType(TextField));
+    expect(tf.decoration?.filled, isFalse);
+    expect(tf.decoration?.border, InputBorder.none);
+    expect(tf.decoration?.enabledBorder, InputBorder.none);
+    expect(tf.decoration?.focusedBorder, InputBorder.none);
+
+    await tester.tap(find.byIcon(Icons.close_rounded));
+    await tester.pumpAndSettle();
+    expect(find.text('历史搜索'), findsOneWidget);
+    expect(find.text('九门'), findsOneWidget);
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+    await tester.pumpAndSettle();
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+
+    expect(submitted, ['九门']);
   });
 }

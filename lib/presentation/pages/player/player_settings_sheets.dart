@@ -89,6 +89,7 @@ class PlayerSettingsSheets {
     ValueChanged<SeriesSkipRule?>? onSkipRuleChanged,
     Player? player,
     ValueChanged<String>? onSyncHint,
+    Future<void> Function(String mode)? onHwdecChanged,
     TvSettingsMemory? tvMemory,
     bool Function()? canApply,
     Future<void> Function(M3u8Track)? onSelectTrackAsync,
@@ -123,7 +124,8 @@ class PlayerSettingsSheets {
           totalDuration: totalDuration,
           onSkipRuleChanged: onSkipRuleChanged,
           player: player,
-          onSyncHint: onSyncHint);
+          onSyncHint: onSyncHint,
+          onHwdecChanged: onHwdecChanged);
     }
     return showModalBottomSheet<void>(
       context: context,
@@ -405,7 +407,10 @@ class PlayerSettingsSheets {
                         const SizedBox(height: 14),
                         if (player != null) ...[
                           PlayerTvSyncSection(
-                              player: player, onAppliedHint: onSyncHint),
+                            player: player,
+                            onAppliedHint: onSyncHint,
+                            onHwdecChanged: onHwdecChanged,
+                          ),
                           const SizedBox(height: 14),
                           const Divider(height: 1),
                           const SizedBox(height: 14),

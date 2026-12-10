@@ -108,7 +108,10 @@ class MultiLineAggregator {
     if (title.isEmpty) return false;
 
     final col = item.colType;
-    if (col == ArticleColType.input || col == ArticleColType.blankBlock) return false;
+    if (col == ArticleColType.input || col == ArticleColType.blankBlock ||
+        LineAggregatorHelpers.isNonMediaActionOrControl(item, title, url)) {
+      return false;
+    }
 
     final stripped = stripDecorations(title);
     if (_controlButtonRegex.hasMatch(stripped) ||

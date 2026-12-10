@@ -5,8 +5,9 @@ import 'package:archive/archive.dart';
 import 'package:crypto/crypto.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart' show rootBundle;
 import 'package:path/path.dart' as p;
-import 'package:path_provider/path_provider.dart';
+import '../config/app_directory_resolver.dart';
 
 /// PC 端纯中立离线 Jar 运行时桥接（探测本机 JVM + 可插拔 dex2jar + 中立 Android Shim，零内置第三方规则）
 class PcJarRuntimeBridge {
@@ -201,7 +202,7 @@ class PcJarRuntimeBridge {
 
     final javac = await _findExecutable(Platform.isWindows ? 'javac.exe' : 'javac', envVar: 'JAVA_HOME');
     if (javac == null) return null;
-    final srcRoot = _locateShimSrcDir();
+    final srcRoot = _locateShimSrcDir() ?? await _materializeBundledShimSrc(cacheRoot);
     if (srcRoot == null) return null;
 
     await outDir.create(recursive: true);
@@ -225,6 +226,26 @@ class PcJarRuntimeBridge {
       cur = cur.parent;
     }
     return null;
+  }
+
+  static Future<String?> _materializeBundledShimSrc(Directory cacheRoot) async {
+    const relPaths = [
+      'android/content/Context.java',
+      'com/deepcloud/tvbox/PcSpiderRunner.java',
+      'com/github/catvod/crawler/Spider.java',
+    ];
+    final stageDir = Directory(p.join(cacheRoot.path, 'shim_src'));
+    try {
+      for (final rel in relPaths) {
+        final content = await rootBundle.loadString('assets/shims/tvbox-jar-shim/$rel');
+        final outFile = File(p.join(stageDir.path, rel));
+        await outFile.parent.create(recursive: true);
+        await outFile.writeAsString(content);
+      }
+      return stageDir.path;
+    } catch (_) {
+      return null;
+    }
   }
 
   static Future<void> _ensureProcess(String javaExe, String shimDir) async {
@@ -251,7 +272,7 @@ class PcJarRuntimeBridge {
 
   static Future<Directory> _cacheRoot() async {
     try {
-      final base = await getApplicationSupportDirectory();
+      final base = await AppDirectoryResolver.resolveSupportDirectory();
       return Directory(p.join(base.path, 'tvbox_pc_jar'))..createSync(recursive: true);
     } catch (_) {
       return Directory(p.join(Directory.systemTemp.path, 'deepcloud_tvbox_pc_jar'))..createSync(recursive: true);

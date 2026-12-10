@@ -23,15 +23,23 @@ bool isPlayerDisposed(Player player) {
   }
 }
 
-/// 统一安全销毁 [player]：先标记销毁状态再异步触发底层释放，避免未捕获异常。
+/// 统一安全销毁 [player]：先标记销毁状态并立即静音停流，再异步释放底层实例，避免返回后声音残留或阻塞。
 void disposePlayerSafely(Player player) {
   if (isPlayerDisposed(player) && _disposedPlayers[player] == true) {
     return;
   }
   markPlayerDisposed(player);
-  unawaited(
-    player.dispose().catchError((Object error) {
+  unawaited(() async {
+    try {
+      await player.setVolume(0).timeout(const Duration(milliseconds: 120));
+    } catch (_) {}
+    try {
+      await player.stop().timeout(const Duration(milliseconds: 400));
+    } catch (_) {}
+    try {
+      await player.dispose();
+    } catch (error) {
       debugPrint('[PlayerLifecycleGuard] 安全销毁播放器异常: $error');
-    }),
-  );
+    }
+  }());
 }

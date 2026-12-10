@@ -53,7 +53,8 @@ Future<void> showTvPlayerSettings(
     Duration totalDuration = Duration.zero,
     ValueChanged<SeriesSkipRule?>? onSkipRuleChanged,
     Player? player,
-    ValueChanged<String>? onSyncHint}) {
+    ValueChanged<String>? onSyncHint,
+    Future<void> Function(String mode)? onHwdecChanged}) {
   var rate = playbackRate, fit = fitMode, track = currentTrack, danmaku = danmakuEnabled;
   var intro = skipRule?.introSeconds ?? 0, outro = skipRule?.outroSeconds ?? 0;
   var autoSkip = skipRule?.autoSkipIntro ?? true;
@@ -185,6 +186,7 @@ Future<void> showTvPlayerSettings(
                 await applyAudioDelayAndHwdec(player!, hwdecMode: next, isTv: true);
                 hwdec = next;
                 await AppSettings.instance.setTvHwdecMode(next);
+                await onHwdecChanged?.call(next);
               })),
     ]),
     TvSettingGroup('更多', [

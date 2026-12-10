@@ -26,6 +26,7 @@ class JsEngineWarmReset {
     required Map<String, String> deltaVars,
     required List<String> removedVarKeys,
   }) {
+    jsRuntime.evaluate('if(globalThis.__hikerJavaEnhanced && typeof HikerCoreShim !== "undefined") { if(globalThis.__nativeNsResolver) globalThis.__nativeNsResolver.invalidate(); HikerCoreShim.attachJavaCapabilityBridge(globalThis); }');
     final varsJson = JsCodeSanitizer.sanitizeJsonForJs(jsonEncode(deltaVars));
     final removedJson = JsCodeSanitizer.sanitizeJsonForJs(jsonEncode(removedVarKeys));
     final urlJson = JsCodeSanitizer.sanitizeJsonForJs(jsonEncode(currentUrl));

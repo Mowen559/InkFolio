@@ -9,11 +9,13 @@ import '../../../core/player/player_config.dart';
 class PlayerTvSyncSection extends StatefulWidget {
   final Player player;
   final ValueChanged<String>? onAppliedHint;
+  final Future<void> Function(String mode)? onHwdecChanged;
 
   const PlayerTvSyncSection({
     super.key,
     required this.player,
     this.onAppliedHint,
+    this.onHwdecChanged,
   });
 
   @override
@@ -43,7 +45,9 @@ class _PlayerTvSyncSectionState extends State<PlayerTvSyncSection> {
     final isTv = DeviceProfile.isTv(context);
     setState(() => _hwdecMode = mode);
     unawaited(AppSettings.instance.setTvHwdecMode(mode));
-    unawaited(applyAudioDelayAndHwdec(widget.player, hwdecMode: mode, isTv: isTv));
+    unawaited(applyAudioDelayAndHwdec(widget.player, hwdecMode: mode, isTv: isTv).then((_) {
+      return widget.onHwdecChanged?.call(mode);
+    }));
     widget.onAppliedHint?.call('解码模式已切换: $label');
   }
 
@@ -74,7 +78,7 @@ class _PlayerTvSyncSectionState extends State<PlayerTvSyncSection> {
           ],
         ),
         const SizedBox(height: 12),
-        const Text('解码模式 (TV 稳态纠偏)', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+        const Text('解码模式 (无画面/音画异常可切换)', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
         const SizedBox(height: 8),
         Wrap(
           spacing: 8,
@@ -84,6 +88,11 @@ class _PlayerTvSyncSectionState extends State<PlayerTvSyncSection> {
               label: const Text('稳态硬解(推荐)', style: TextStyle(fontSize: 12)),
               selected: _hwdecMode == 'auto' || _hwdecMode == 'mediacodec-copy',
               onSelected: (_) => _selectHwdec('auto', '稳态硬解'),
+            ),
+            ChoiceChip(
+              label: const Text('兼容硬解', style: TextStyle(fontSize: 12)),
+              selected: _hwdecMode == 'auto-copy',
+              onSelected: (_) => _selectHwdec('auto-copy', '兼容硬解'),
             ),
             ChoiceChip(
               label: const Text('直通硬解', style: TextStyle(fontSize: 12)),

@@ -92,6 +92,8 @@ class DslFormInput extends StatefulWidget {
   final String placeholder;
   final String initialValue;
   final bool obscureText;
+  final int maxLines;
+  final int minLines;
   final void Function(String field, dynamic value)? onFormChanged;
 
   const DslFormInput({
@@ -101,8 +103,32 @@ class DslFormInput extends StatefulWidget {
     required this.placeholder,
     this.initialValue = '',
     this.obscureText = false,
+    this.maxLines = 1,
+    this.minLines = 1,
     this.onFormChanged,
   });
+
+  factory DslFormInput.fromProps({
+    required String nodeId,
+    required Map<String, dynamic> props,
+    required Map<String, dynamic> form,
+    void Function(String field, dynamic value)? onFormChanged,
+  }) {
+    final field = '${props['field'] ?? nodeId}'.trim();
+    final isMulti = props['multiline'] == true;
+    final maxL = int.tryParse('${props['maxLines'] ?? ''}') ?? (isMulti ? 12 : 1);
+    final minL = int.tryParse('${props['minLines'] ?? ''}') ?? (isMulti ? 8 : 1);
+    return DslFormInput(
+      field: field,
+      label: '${props['label'] ?? ''}'.trim(),
+      placeholder: '${props['placeholder'] ?? ''}'.trim(),
+      initialValue: '${form[field] ?? props['defaultValue'] ?? ''}',
+      obscureText: props['obscureText'] == true || props['type'] == 'password',
+      maxLines: maxL < 1 ? 1 : maxL,
+      minLines: minL < 1 ? 1 : (minL > maxL ? maxL : minL),
+      onFormChanged: onFormChanged,
+    );
+  }
 
   @override
   State<DslFormInput> createState() => _DslFormInputState();
@@ -145,6 +171,9 @@ class _DslFormInputState extends State<DslFormInput> {
         TextField(
           controller: _ctrl,
           obscureText: widget.obscureText,
+          maxLines: widget.obscureText ? 1 : widget.maxLines,
+          minLines: widget.obscureText ? 1 : widget.minLines,
+          keyboardType: widget.maxLines > 1 ? TextInputType.multiline : TextInputType.text,
           onChanged: widget.field.isEmpty ? null : (v) => widget.onFormChanged?.call(widget.field, v),
           decoration: InputDecoration(
             hintText: widget.placeholder.isEmpty ? null : widget.placeholder,

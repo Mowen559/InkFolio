@@ -391,7 +391,8 @@ class _DetailPageState extends State<DetailPage> {
         : (_loader.isLoading ? '正在加载详情与选集...' : '影院舞台就绪 · 点击上方或下方选集开播');
 
     final Widget stageWidget = AnimatedSwitcher(
-      duration: const Duration(milliseconds: 300),
+      duration: const Duration(milliseconds: 220),
+      reverseDuration: Duration.zero,
       transitionBuilder: DockedDetailSplitHost.buildSmoothStageTransition,
       child: hasInlinePlayer
           ? PlayerPage(

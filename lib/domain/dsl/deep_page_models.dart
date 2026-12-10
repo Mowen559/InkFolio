@@ -5,6 +5,7 @@ part 'deep_page_models_templates_part.dart';
 
 class DeepStyleRecipe {
   final String preset;
+  final String? brandAccent;
   final String chrome;
   final String surfaceMode;
   final String heroVariant;
@@ -16,6 +17,7 @@ class DeepStyleRecipe {
 
   const DeepStyleRecipe({
     this.preset = 'cinema',
+    this.brandAccent,
     this.chrome = 'standard',
     this.surfaceMode = 'auto',
     this.heroVariant = 'cinema-bleed',
@@ -31,6 +33,7 @@ class DeepStyleRecipe {
     final preset = json['preset']?.toString() ?? 'cinema';
     return DeepStyleRecipe(
       preset: preset,
+      brandAccent: json['brandAccent']?.toString(),
       chrome: json['chrome']?.toString() ?? (preset == 'editorial' ? 'app-shell' : 'standard'),
       surfaceMode: json['surfaceMode']?.toString() ?? (preset == 'cinema' ? 'dark' : 'auto'),
       heroVariant: json['heroVariant']?.toString() ?? (preset == 'editorial' ? 'split-poster-card' : 'cinema-bleed'),
@@ -44,6 +47,7 @@ class DeepStyleRecipe {
 
   Map<String, dynamic> toJson() => {
         'preset': preset,
+        if (brandAccent != null) 'brandAccent': brandAccent,
         'chrome': chrome,
         'surfaceMode': surfaceMode,
         'heroVariant': heroVariant,
@@ -60,17 +64,24 @@ class DeepNodeDefinition {
   final String type;
   final String? variant;
   final Map<String, dynamic> props;
+  final Map<String, dynamic> style;
   final String? bind;
   final Map<String, dynamic>? pagination;
   final dynamic visibleWhen;
+  final DeepNodeDefinition? thenChild;
+  final DeepNodeDefinition? elseChild;
+  final Map<String, DeepNodeDefinition> cases;
+  final DeepNodeDefinition? defaultCase;
   final DeepNodeDefinition? itemTemplate;
   final DeepNodeDefinition? mobileFallback;
   final List<Map<String, dynamic>> onClick;
   final List<Map<String, dynamic>> onRemove;
   final List<Map<String, dynamic>> onChange;
+  final List<Map<String, dynamic>> onChangeEnd;
   final List<Map<String, dynamic>> onSubmit;
   final List<Map<String, dynamic>> onRefresh;
   final List<Map<String, dynamic>> onLoadMore;
+  final Map<String, List<Map<String, dynamic>>> events;
   final List<DeepNodeDefinition> children;
 
   const DeepNodeDefinition({
@@ -78,17 +89,24 @@ class DeepNodeDefinition {
     required this.type,
     this.variant,
     this.props = const {},
+    this.style = const {},
     this.bind,
     this.pagination,
     this.visibleWhen,
+    this.thenChild,
+    this.elseChild,
+    this.cases = const {},
+    this.defaultCase,
     this.itemTemplate,
     this.mobileFallback,
     this.onClick = const [],
     this.onRemove = const [],
     this.onChange = const [],
+    this.onChangeEnd = const [],
     this.onSubmit = const [],
     this.onRefresh = const [],
     this.onLoadMore = const [],
+    this.events = const {},
     this.children = const [],
   });
 
@@ -97,27 +115,39 @@ class DeepNodeDefinition {
       if (raw is! List) return const [];
       return raw.whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList();
     }
+    DeepNodeDefinition? parseOpt(dynamic raw) => raw is Map ? DeepNodeDefinition.fromJson(Map<String, dynamic>.from(raw)) : null;
+    final parsedCases = <String, DeepNodeDefinition>{};
+    if (json['cases'] is Map) {
+      (json['cases'] as Map).forEach((k, v) { if (v is Map) parsedCases['$k'] = DeepNodeDefinition.fromJson(Map<String, dynamic>.from(v)); });
+    }
+    final parsedEvents = <String, List<Map<String, dynamic>>>{};
+    if (json['events'] is Map) {
+      (json['events'] as Map).forEach((k, v) => parsedEvents['$k'] = parseActs(v));
+    }
 
     return DeepNodeDefinition(
       id: json['id']?.toString() ?? 'node',
       type: json['type']?.toString() ?? 'Box',
       variant: json['variant']?.toString(),
       props: json['props'] is Map ? Map<String, dynamic>.from(json['props']) : const {},
+      style: json['style'] is Map ? Map<String, dynamic>.from(json['style']) : const {},
       bind: json['bind']?.toString(),
       pagination: json['pagination'] is Map ? Map<String, dynamic>.from(json['pagination']) : null,
       visibleWhen: json['visibleWhen'],
-      itemTemplate: json['itemTemplate'] is Map
-          ? DeepNodeDefinition.fromJson(Map<String, dynamic>.from(json['itemTemplate']))
-          : null,
-      mobileFallback: json['mobileFallback'] is Map
-          ? DeepNodeDefinition.fromJson(Map<String, dynamic>.from(json['mobileFallback']))
-          : null,
+      thenChild: parseOpt(json['thenChild']),
+      elseChild: parseOpt(json['elseChild']),
+      cases: parsedCases,
+      defaultCase: parseOpt(json['defaultCase']),
+      itemTemplate: parseOpt(json['itemTemplate']),
+      mobileFallback: parseOpt(json['mobileFallback']),
       onClick: parseActs(json['onClick']),
       onRemove: parseActs(json['onRemove']),
       onChange: parseActs(json['onChange']),
+      onChangeEnd: parseActs(json['onChangeEnd']),
       onSubmit: parseActs(json['onSubmit']),
       onRefresh: parseActs(json['onRefresh']),
       onLoadMore: parseActs(json['onLoadMore']),
+      events: parsedEvents,
       children: (json['children'] is List)
           ? (json['children'] as List)
               .whereType<Map>()
@@ -132,17 +162,24 @@ class DeepNodeDefinition {
         'type': type,
         if (variant != null) 'variant': variant,
         if (props.isNotEmpty) 'props': props,
+        if (style.isNotEmpty) 'style': style,
         if (bind != null) 'bind': bind,
         if (pagination != null) 'pagination': pagination,
         if (visibleWhen != null) 'visibleWhen': visibleWhen,
+        if (thenChild != null) 'thenChild': thenChild!.toJson(),
+        if (elseChild != null) 'elseChild': elseChild!.toJson(),
+        if (cases.isNotEmpty) 'cases': cases.map((k, v) => MapEntry(k, v.toJson())),
+        if (defaultCase != null) 'defaultCase': defaultCase!.toJson(),
         if (itemTemplate != null) 'itemTemplate': itemTemplate!.toJson(),
         if (mobileFallback != null) 'mobileFallback': mobileFallback!.toJson(),
         if (onClick.isNotEmpty) 'onClick': onClick,
         if (onRemove.isNotEmpty) 'onRemove': onRemove,
         if (onChange.isNotEmpty) 'onChange': onChange,
+        if (onChangeEnd.isNotEmpty) 'onChangeEnd': onChangeEnd,
         if (onSubmit.isNotEmpty) 'onSubmit': onSubmit,
         if (onRefresh.isNotEmpty) 'onRefresh': onRefresh,
         if (onLoadMore.isNotEmpty) 'onLoadMore': onLoadMore,
+        if (events.isNotEmpty) 'events': events,
         if (children.isNotEmpty) 'children': children.map((e) => e.toJson()).toList(),
       };
 }
@@ -164,23 +201,38 @@ Map<String, dynamic> _coerceJsonMap(dynamic raw) {
 class CompositeComponentDef {
   final String name;
   final Map<String, dynamic> defaultProps;
+  final Map<String, dynamic> propsSchema;
+  final List<String> events;
   final DeepNodeDefinition root;
 
   const CompositeComponentDef({
     required this.name,
     this.defaultProps = const {},
+    this.propsSchema = const {},
+    this.events = const [],
     required this.root,
   });
+
+  Map<String, dynamic> get effectiveDefaults {
+    final d = propsSchema['defaults'];
+    return d is Map ? {...defaultProps, ...Map<String, dynamic>.from(d)} : defaultProps;
+  }
+
+  bool get usesRuntimeScope => propsSchema.isNotEmpty || events.isNotEmpty;
 
   factory CompositeComponentDef.fromJson(Map<String, dynamic> json) => CompositeComponentDef(
         name: json['name']?.toString() ?? '自定义组件',
         defaultProps: _coerceJsonMap(json['defaultProps']),
+        propsSchema: _coerceJsonMap(json['propsSchema']),
+        events: json['events'] is List ? (json['events'] as List).map((e) => e.toString()).toList() : const [],
         root: DeepNodeDefinition.fromJson(_coerceJsonMap(json['root'])),
       );
 
   Map<String, dynamic> toJson() => {
         'name': name,
         if (defaultProps.isNotEmpty) 'defaultProps': defaultProps,
+        if (propsSchema.isNotEmpty) 'propsSchema': propsSchema,
+        if (events.isNotEmpty) 'events': events,
         'root': root.toJson(),
       };
 }
@@ -280,7 +332,9 @@ class DeepAppPackage {
     required this.pages,
   });
 
-  bool get isV2Contract => dslContract == 'v2';
+  bool get isV2Contract => isStrictContract;
+  bool get isV3Contract => dslContract == 'v3';
+  bool get isStrictContract => dslContract == 'v2' || dslContract == 'v3';
 
   String? pipelineCachePolicy(String pipelineName) => pipelineMeta[pipelineName]?['cachePolicy']?.toString();
 
@@ -371,53 +425,8 @@ class DeepAppPackage {
     }
   }
 
-  DeepNodeDefinition resolveMobileNode(DeepNodeDefinition node, [int depth = 0]) {
-    if (depth > 8) return node;
-    var cur = node;
-    if (cur.type.startsWith('custom:')) {
-      final key = cur.type.substring('custom:'.length);
-      final def = components[key];
-      if (def != null) {
-        final mergedProps = {...def.defaultProps, ...cur.props};
-        cur = _interpolateCustomProps(def.root, mergedProps, '${cur.id}__${def.root.id}', cur.onClick);
-      }
-    }
-    if (desktopSupersetTypes.contains(cur.type)) {
-      if (cur.mobileFallback != null) {
-        cur = cur.mobileFallback!;
-      } else {
-        final fb = _defaultMobileFallbacks[cur.type];
-        if (fb != null) {
-          return DeepNodeDefinition(
-            id: cur.id,
-            type: fb.type,
-            variant: fb.variant,
-            props: cur.props,
-            bind: cur.bind,
-            visibleWhen: cur.visibleWhen,
-            itemTemplate: cur.itemTemplate != null ? resolveMobileNode(cur.itemTemplate!, depth + 1) : null,
-            onClick: cur.onClick,
-            onChange: cur.onChange,
-            onSubmit: cur.onSubmit,
-            children: cur.children.map((c) => resolveMobileNode(c, depth + 1)).toList(),
-          );
-        }
-      }
-    }
-    return DeepNodeDefinition(
-      id: cur.id,
-      type: cur.type,
-      variant: cur.variant,
-      props: cur.props,
-      bind: cur.bind,
-      visibleWhen: cur.visibleWhen,
-      itemTemplate: cur.itemTemplate != null ? resolveMobileNode(cur.itemTemplate!, depth + 1) : null,
-      onClick: cur.onClick,
-      onChange: cur.onChange,
-      onSubmit: cur.onSubmit,
-      children: cur.children.map((c) => resolveMobileNode(c, depth + 1)).toList(),
-    );
-  }
+  DeepNodeDefinition resolveMobileNode(DeepNodeDefinition node, [int depth = 0]) =>
+      _resolveMobileNodeHelper(this, node, depth);
 
   static Map<String, dynamic> decodeShareCommandMap(String rawCommand) {
     final trimmed = rawCommand.trim();

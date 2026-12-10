@@ -5,6 +5,7 @@ import '../../domain/dsl/deep_page_models.dart';
 import '../components/hiker_image.dart';
 import '../components/tv_focusable_card.dart';
 import 'dsl_atomic_and_cards.dart';
+import 'dsl_editorial_theme_scope.dart';
 
 export 'dsl_freeform_lists_and_bars.dart';
 
@@ -43,13 +44,41 @@ class _DslSplitHeroBannerState extends State<DslSplitHeroBanner> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final isWide = MediaQuery.sizeOf(context).width >= 600;
     final items = widget.slides.take(6).toList();
     if (items.isEmpty) {
-      return Container(
-        height: 292,
-        decoration: BoxDecoration(color: theme.cardColor, borderRadius: BorderRadius.circular(18), border: Border.all(color: theme.dividerColor)),
+      final accent = theme.colorScheme.primary;
+      return DslGlassSurface(
+        height: isWide ? 228 : 176,
+        borderRadius: BorderRadius.circular(20),
+        padding: const EdgeInsets.symmetric(horizontal: 24),
         alignment: Alignment.center,
-        child: Text('暂无片单内容 · 请在「资源」配置源地址', style: TextStyle(fontSize: 13, color: theme.hintColor)),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              width: 48,
+              height: 48,
+              decoration: BoxDecoration(
+                color: accent.withOpacity(0.12),
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(color: accent.withOpacity(0.24), width: 0.9),
+              ),
+              child: Icon(Icons.movie_filter_rounded, size: 24, color: accent),
+            ),
+            const SizedBox(height: 12),
+            Text(
+              '暂无片单内容',
+              style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: theme.colorScheme.onSurface),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              '请在「来源 · 资源」配置或切换可用影视源',
+              textAlign: TextAlign.center,
+              style: TextStyle(fontSize: 12.5, color: theme.hintColor),
+            ),
+          ],
+        ),
       );
     }
 
@@ -59,7 +88,6 @@ class _DslSplitHeroBannerState extends State<DslSplitHeroBanner> {
     final badge = '${cur['badge'] ?? cur['subtitle'] ?? ''}'.trim();
     final cover = HikerImageUrl.promoteToUltraHd('${cur['banner'] ?? cur['cover'] ?? cur['pic'] ?? ''}');
     final referer = '${cur['referer'] ?? ''}'.trim();
-    final isWide = MediaQuery.sizeOf(context).width >= 600;
 
     return MouseRegion(
       onEnter: (_) => _paused = true,
@@ -110,8 +138,22 @@ class _DslSplitHeroBannerState extends State<DslSplitHeroBanner> {
                           children: [
                             Text(title, maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: isWide ? 26 : 20, fontWeight: FontWeight.w800, color: Colors.white)),
                             if (badge.isNotEmpty) ...[
-                              const SizedBox(height: 6),
-                              Text(badge, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12.5, color: Colors.white.withOpacity(0.8))),
+                              const SizedBox(height: 8),
+                              DslGlassSurface(
+                                forceGlass: true,
+                                blurSigma: 12,
+                                borderRadius: BorderRadius.circular(999),
+                                tintColor: Colors.white.withOpacity(0.14),
+                                borderColor: Colors.white.withOpacity(0.24),
+                                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                                boxShadow: const [],
+                                child: Text(
+                                  badge,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: Colors.white),
+                                ),
+                              ),
                             ],
                             if (items.length > 1) ...[
                               const SizedBox(height: 14),

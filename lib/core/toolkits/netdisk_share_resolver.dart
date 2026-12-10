@@ -1,6 +1,11 @@
 import 'dart:convert';
 import 'package:dio/dio.dart';
+import '../../domain/dsl/deep_page_models.dart';
+import '../dsl/dsl_capability_policy.dart';
+import '../dsl/dsl_isolate_executor.dart';
+import 'local_credential_vault_service.dart';
 import 'netdisk_account_store.dart';
+import 'netdisk_share_browser_helper.dart';
 
 /// TVBox 线路网盘分享链接（夸克 / UC / 百度）本机凭据直链解析器
 class NetdiskShareResolver {
@@ -9,9 +14,67 @@ class NetdiskShareResolver {
   static const String _browserUa =
       'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/124.0.0.0 Safari/537.36';
 
+  static String stripPushScheme(String rawUrl) {
+    final trimmed = rawUrl.trim();
+    return trimmed.toLowerCase().startsWith('push://')
+        ? trimmed.substring(7).trim()
+        : trimmed;
+  }
+
+  /// 若播放结果本身或其中 `url` 为可识别网盘分享链接（含 `push://`），自动转交直链解析
+  static Future<dynamic> resolveIfShareResult(
+    dynamic result,
+    Dio dio, {
+    CancelToken? cancelToken,
+  }) async {
+    final raw = result is Map ? '${result['url'] ?? ''}' : (result is String ? result : '');
+    final cleaned = stripPushScheme(raw);
+    if (cleaned.isNotEmpty && detectProvider(cleaned) != null) {
+      return resolveSharePlay(cleaned, dio, cancelToken: cancelToken);
+    }
+    return result;
+  }
+
+  /// 统一处理 DeepApp / Hiker / CMS 在 `mediaCatalog(stage: "play")` 阶段的直链与网盘分享链解析
+  static Future<dynamic> resolveCatalogPlay({
+    required String kind,
+    required DeepAppPackage? pkg,
+    required Map<String, dynamic> step,
+    required Dio dio,
+    CancelToken? cancelToken,
+  }) async {
+    var rawPlay = '${step['url'] ?? step['id'] ?? ''}'.trim();
+    if (kind == 'deep-app' && pkg != null && pkg.pipelines.containsKey('resolvePlay')) {
+      final out = await DslIsolateExecutor(
+        dio: dio,
+        capabilityPolicy: DslCapabilityPolicy.currentPolicy,
+      ).execute(
+        pkg,
+        'resolvePlay',
+        {
+          'item': step,
+          'route': step,
+          'url': rawPlay,
+          'flag': '${step['flag'] ?? ''}',
+          'state': const {},
+        },
+        cancelToken: cancelToken,
+      );
+      if (out.data is Map) {
+        return resolveIfShareResult(out.data, dio, cancelToken: cancelToken);
+      }
+      if (out.data is String && out.data.toString().trim().isNotEmpty) {
+        rawPlay = out.data.toString().trim();
+      }
+    }
+    return resolveIfShareResult({'url': rawPlay}, dio, cancelToken: cancelToken);
+  }
+
   static String? detectProvider(String rawUrl) {
-    final lower = rawUrl.trim().toLowerCase();
+    final lower = stripPushScheme(rawUrl).toLowerCase();
     if (lower.isEmpty) return null;
+    final dynamicHit = LocalCredentialVaultService.matchShareProvider(lower);
+    if (dynamicHit != null) return dynamicHit;
     for (final meta in kNetdiskProviderCatalog.values) {
       if (meta.matchesShareUrl(lower)) return meta.provider;
     }
@@ -19,10 +82,11 @@ class NetdiskShareResolver {
   }
 
   static ({String shareId, String passcode}) extractShareParams(String rawUrl, {String passcode = ''}) {
-    final uri = Uri.tryParse(rawUrl.trim());
+    final cleanUrl = stripPushScheme(rawUrl);
+    final uri = Uri.tryParse(cleanUrl);
     final pwdFromQuery = uri?.queryParameters['pwd'] ?? uri?.queryParameters['passcode'] ?? '';
     final effectivePwd = passcode.trim().isNotEmpty ? passcode.trim() : pwdFromQuery.trim();
-    final match = RegExp(r'/(?:s|t)/([A-Za-z0-9_-]+)').firstMatch(rawUrl);
+    final match = RegExp(r'/(?:s|t)/([A-Za-z0-9_-]+)').firstMatch(cleanUrl);
     return (shareId: match?.group(1) ?? '', passcode: effectivePwd);
   }
 
@@ -30,11 +94,19 @@ class NetdiskShareResolver {
     String rawUrl,
     Dio dio, {
     String passcode = '',
+    String fid = '',
+    String shareFidToken = '',
+    String stoken = '',
+    String pdirFid = '',
     CancelToken? cancelToken,
   }) async {
-    final provider = detectProvider(rawUrl);
+    final cleanInput = stripPushScheme(rawUrl);
+    final provider = detectProvider(cleanInput);
+    if (provider != null && DslCapabilityPolicy.hasActiveScope) {
+      await DslCapabilityPolicy.require('credential', 'netdisk:use');
+    }
     if (provider == null) {
-      return {'url': rawUrl.trim()};
+      return {'url': cleanInput};
     }
     final meta = NetdiskAccountStore.metaOf(provider);
     final cookie = await NetdiskAccountStore.getCredential(provider);
@@ -47,12 +119,17 @@ class NetdiskShareResolver {
       };
     }
 
-    final parsed = extractShareParams(rawUrl, passcode: passcode);
+    final parsed = extractShareParams(cleanInput, passcode: passcode);
     if (provider == 'quark' || provider == 'uc') {
       return _resolveQuarkLikeShare(
+        rawUrl: cleanInput,
         provider: provider,
         shareId: parsed.shareId,
         passcode: parsed.passcode,
+        fid: fid,
+        shareFidToken: shareFidToken,
+        stoken: stoken,
+        pdirFid: pdirFid,
         cookie: cookie,
         dio: dio,
         cancelToken: cancelToken,
@@ -68,13 +145,18 @@ class NetdiskShareResolver {
         cancelToken: cancelToken,
       );
     }
-    return _resolveCredentialAttachedShare(rawUrl: rawUrl, credential: cookie, meta: meta);
+    return _resolveCredentialAttachedShare(rawUrl: cleanInput, credential: cookie, meta: meta);
   }
 
   static Future<Map<String, dynamic>> _resolveQuarkLikeShare({
+    required String rawUrl,
     required String provider,
     required String shareId,
     required String passcode,
+    String fid = '',
+    String shareFidToken = '',
+    String stoken = '',
+    String pdirFid = '',
     required String cookie,
     required Dio dio,
     CancelToken? cancelToken,
@@ -83,72 +165,118 @@ class NetdiskShareResolver {
       return {'url': '', 'error': '无法识别网盘分享 ID'};
     }
     final meta = NetdiskAccountStore.metaOf(provider);
-    final apiBase = provider == 'uc' ? 'https://pc-api.uc.cn' : 'https://drive-pc.quark.cn';
-    final pr = provider == 'uc' ? 'UCBrowser' : 'ucpro';
-    final headers = {
-      'Cookie': cookie,
-      'User-Agent': _browserUa,
-      'Referer': meta.referer,
-      'Content-Type': 'application/json',
-    };
-
     try {
-      final tokenResp = await dio.post<dynamic>(
-        '$apiBase/1/clouddrive/share/sharepage/token?pr=$pr&fr=pc',
-        data: {'pwd_id': shareId, 'passcode': passcode},
-        cancelToken: cancelToken,
-        options: Options(headers: headers, validateStatus: (_) => true),
-      );
-      final tokenMap = _decodeMap(tokenResp.data);
-      final stoken = (tokenMap['data'] is Map ? tokenMap['data']['stoken'] : null)?.toString() ?? '';
-      if (stoken.isEmpty) {
-        final msg = tokenMap['message']?.toString() ?? '获取分享令牌失败，请检查登录状态';
-        return {'url': '', 'provider': provider, 'error': msg};
+      var targetFid = fid.trim();
+      var targetShareToken = shareFidToken.trim();
+      var targetStoken = stoken.trim();
+      var targetPdirFid = pdirFid.trim();
+      var targetPasscode = passcode;
+      var pickedName = '';
+
+      if (targetFid.isEmpty) {
+        final rootEntries = await NetdiskShareBrowserHelper.listShareDir(
+          rawUrl,
+          dio,
+          passcode: passcode,
+          cancelToken: cancelToken,
+        );
+        if (rootEntries.length == 1 && rootEntries.first['id'] == 'auth-hint') {
+          return {'url': '', 'provider': provider, 'error': '${rootEntries.first['title']}'};
+        }
+
+        var picked = const <String, dynamic>{};
+        for (final e in rootEntries) {
+          if (e['isDir'] != true && '${e['fid'] ?? ''}'.trim().isNotEmpty) {
+            picked = Map<String, dynamic>.from(e);
+            break;
+          }
+        }
+        if (picked.isEmpty) {
+          final flattened = await NetdiskShareBrowserHelper.flattenEpisodes(
+            rawUrl,
+            dio,
+            passcode: passcode,
+            cancelToken: cancelToken,
+          );
+          final playlists = flattened['playlists'] is List ? flattened['playlists'] as List : const [];
+          if (playlists.isNotEmpty && playlists.first is Map) {
+            final eps = playlists.first['episodes'] is List ? playlists.first['episodes'] as List : const [];
+            if (eps.isNotEmpty && eps.first is Map) {
+              picked = Map<String, dynamic>.from(eps.first as Map);
+            }
+          }
+        }
+
+        targetFid = '${picked['fid'] ?? ''}'.trim();
+        targetShareToken = '${picked['shareFidToken'] ?? ''}'.trim();
+        targetStoken = '${picked['stoken'] ?? ''}'.trim();
+        targetPdirFid = '${picked['pdirFid'] ?? ''}'.trim();
+        final pickedPwd = '${picked['pwd'] ?? ''}'.trim();
+        if (pickedPwd.isNotEmpty) targetPasscode = pickedPwd;
+        pickedName = '${picked['name'] ?? ''}'.trim();
+      }
+      if (targetFid.isEmpty) {
+        return {'url': '', 'provider': provider, 'error': '网盘分享目录中未找到可播放视频文件'};
       }
 
-      final detailResp = await dio.get<dynamic>(
-        '$apiBase/1/clouddrive/share/sharepage/detail',
-        queryParameters: {'pr': pr, 'fr': 'pc', 'pwd_id': shareId, 'stoken': stoken, 'pdir_fid': '0', '_page': 1, '_size': 50},
+      final resolved = await NetdiskShareBrowserHelper.resolveFilePlay(
+        rawUrl,
+        dio,
+        fid: targetFid,
+        shareFidToken: targetShareToken,
+        stoken: targetStoken,
+        pdirFid: targetPdirFid,
+        passcode: targetPasscode,
         cancelToken: cancelToken,
-        options: Options(headers: headers, validateStatus: (_) => true),
       );
-      final detailMap = _decodeMap(detailResp.data);
-      final files = (detailMap['data'] is Map && detailMap['data']['list'] is List)
-          ? (detailMap['data']['list'] as List).whereType<Map>().toList()
-          : const <Map>[];
-      final videoFile = files.firstWhere(
-        (f) => f['dir'] != true,
-        orElse: () => const {},
-      );
-      final fid = '${videoFile['fid'] ?? ''}'.trim();
-      final shareFidToken = '${videoFile['share_fid_token'] ?? ''}'.trim();
-      if (fid.isEmpty) {
-        return {'url': '', 'provider': provider, 'error': '网盘分享目录中未找到可播放文件'};
+      final rawStreamUrl = '${resolved['url'] ?? ''}'.trim();
+      if (rawStreamUrl.isEmpty) {
+        return {
+          'url': '',
+          'provider': provider,
+          'error': '${resolved['error'] ?? '未获取到网盘直链，请重新登录重试'}',
+        };
       }
-
-      final dlResp = await dio.post<dynamic>(
-        '$apiBase/1/clouddrive/file/download?pr=$pr&fr=pc',
-        data: {
-          'fids': [fid],
-          if (shareFidToken.isNotEmpty) 'fids_token': [shareFidToken],
-        },
-        cancelToken: cancelToken,
-        options: Options(headers: headers, validateStatus: (_) => true),
-      );
-      final dlMap = _decodeMap(dlResp.data);
-      final list = dlMap['data'] is List ? dlMap['data'] as List : const [];
-      final rawUrl = (list.isNotEmpty && list.first is Map) ? '${list.first['download_url'] ?? ''}'.trim() : '';
-      if (rawUrl.isEmpty) {
-        return {'url': '', 'provider': provider, 'error': dlMap['message']?.toString() ?? '未获取到网盘直链，请重新登录重试'};
+      final hdrs = resolved['headers'] is Map
+          ? Map<String, String>.from((resolved['headers'] as Map).map((k, v) => MapEntry('$k', '$v')))
+          : <String, String>{'Cookie': cookie, 'Referer': meta.referer};
+      final packedUrl = packHeadersIntoUrl(rawStreamUrl, hdrs);
+      final packedUrls = <Map<String, dynamic>>[];
+      if (resolved['urls'] is List) {
+        for (final entry in (resolved['urls'] as List).whereType<Map>()) {
+          final u = '${entry['url'] ?? ''}'.trim();
+          if (u.isEmpty) continue;
+          final eHdrs = entry['headers'] is Map
+              ? Map<String, String>.from((entry['headers'] as Map).map((k, v) => MapEntry('$k', '$v')))
+              : hdrs;
+          packedUrls.add({
+            'name': '${entry['name'] ?? entry['label'] ?? ''}'.trim(),
+            'url': packHeadersIntoUrl(u, eHdrs),
+            'headers': eHdrs,
+          });
+        }
       }
       return {
-        'url': '$rawUrl@Cookie=$cookie@Referer=${meta.referer}',
+        'url': packedUrl,
+        if (packedUrls.isNotEmpty) 'urls': packedUrls,
+        if (pickedName.isNotEmpty) 'title': pickedName,
         'provider': provider,
-        'headers': {'Cookie': cookie, 'Referer': meta.referer},
+        'headers': hdrs,
       };
     } catch (e) {
       return {'url': '', 'provider': provider, 'error': '${meta.title}直链解析异常: $e'};
     }
+  }
+
+  static String packHeadersIntoUrl(String rawUrl, Map<String, String> headers) {
+    final clean = rawUrl.trim();
+    if (clean.isEmpty || clean.contains('@Referer=') || clean.contains('@Cookie=')) return clean;
+    final parts = <String>[clean];
+    for (final key in const ['Cookie', 'Referer', 'User-Agent', 'Authorization']) {
+      final v = (headers[key] ?? '').trim();
+      if (v.isNotEmpty) parts.add('$key=$v');
+    }
+    return parts.join('@');
   }
 
   static Future<Map<String, dynamic>> _resolveAlipanShare({

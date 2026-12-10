@@ -45,6 +45,11 @@ bool _nativeDirectEnvApplied = false;
 final Expando<bool> _configuredStaticPlayers = Expando<bool>('dc_mpv_static_cfg');
 final Expando<Future<void>> _configuringStaticPlayers = Expando<Future<void>>('dc_mpv_static_cfg_future');
 final Expando<String> _lastAppliedPlayerUa = Expando<String>('dc_mpv_last_ua');
+final Expando<bool> _hwDecodeDisabledPlayers = Expando<bool>('dc_mpv_hwdec_disabled');
+final Expando<bool> _lastPlayerLocalMode = Expando<bool>('dc_mpv_local_mode');
+
+bool isPlayerHardwareDecodeDisabled(Player player) =>
+    _hwDecodeDisabledPlayers[player] == true;
 
 /// 针对 Windows / 桌面端通过 FFI 注入无代理直连环境变量，
 /// 阻止底层 libmpv / FFmpeg (libavformat) 自动捕获系统代理导致国内 CDN 403 Forbidden。
@@ -143,15 +148,28 @@ Map<String, String> buildDeepCloudStreamingProperties({
   bool? isTv,
   String? tvHwdecMode,
   bool? isWindows,
+  int networkTimeoutSeconds = 15,
+  bool isLocalFile = false,
 }) {
+  final tv = isTv ?? PlayerTvSyncHelper.isCurrentDeviceTv();
+  final tvOverrides = PlayerTvSyncHelper.buildStreamingSyncOverrides(isTv: tv, tvHwdecMode: tvHwdecMode);
+  if (isLocalFile) {
+    return <String, String>{
+      'cache': 'auto',
+      'vd-lavc-fast': 'yes',
+      'vd-lavc-threads': '0',
+      'video-align-x': '0',
+      'video-align-y': '0',
+      'keepaspect': 'yes',
+      ...tvOverrides,
+    };
+  }
   // 严禁设置 reconnect_at_eof=1：FFmpeg 读完 M3U8 正常 EOF 会被误判为断流，触发无限重连循环永不解码出帧
   // Windows 下 2023 版 libmpv 内置 mbedtls 在 http_persistent+multiple_requests+reconnect 时易出现并发临界区崩溃，改用单次重连
   final winDesktop = isWindows ?? (!kIsWeb && Platform.isWindows);
   final lavfReconnectOpts = winDesktop
       ? 'reconnect=1,reconnect_streamed=1,reconnect_on_network_error=1,reconnect_delay_max=2'
       : 'http_persistent=1,multiple_requests=1,reconnect=1,reconnect_streamed=1,reconnect_on_network_error=1,reconnect_delay_max=2';
-  final tv = isTv ?? PlayerTvSyncHelper.isCurrentDeviceTv();
-  final tvOverrides = PlayerTvSyncHelper.buildStreamingSyncOverrides(isTv: tv, tvHwdecMode: tvHwdecMode);
   return <String, String>{
     'cache': 'yes',
     'cache-secs': isMobile ? '60' : '120',
@@ -162,7 +180,7 @@ Map<String, String> buildDeepCloudStreamingProperties({
     'hls-bitrate': 'max',
     'vd-lavc-fast': 'yes',
     'vd-lavc-threads': '0',
-    'network-timeout': '15',
+    'network-timeout': '$networkTimeoutSeconds',
     'tls-verify': 'no',
     'demuxer-lavf-o': lavfReconnectOpts,
     'stream-lavf-o': 'reconnect=1,reconnect_streamed=1,reconnect_on_network_error=1,reconnect_delay_max=2',
@@ -177,11 +195,17 @@ Map<String, String> buildDeepCloudStreamingProperties({
 Future<void> configurePlayerStreamingPerformance(
   Player player, {
   bool? isMobile,
+  int networkTimeoutSeconds = 15,
+  bool isLocalFile = false,
   bool Function()? isCancelled,
 }) async {
   if (_isAborted(player, isCancelled)) return;
   final mobile = isMobile ?? (!kIsWeb && (Platform.isAndroid || Platform.isIOS));
-  final props = buildDeepCloudStreamingProperties(isMobile: mobile);
+  final props = buildDeepCloudStreamingProperties(
+    isMobile: mobile,
+    networkTimeoutSeconds: networkTimeoutSeconds,
+    isLocalFile: isLocalFile,
+  );
   final platform = player.platform as dynamic;
   for (final entry in props.entries) {
     if (_isAborted(player, isCancelled)) return;
@@ -229,6 +253,8 @@ Future<void> configurePlayerDirectAndUa(
   Player player, {
   String? userAgent,
   double playbackRate = 1.0,
+  int networkTimeoutSeconds = 15,
+  bool isLocalFile = false,
   bool Function()? isCancelled,
 }) async {
   if (_isAborted(player, isCancelled)) return;
@@ -238,26 +264,31 @@ Future<void> configurePlayerDirectAndUa(
       ? userAgent
       : AppHttpClient.platformDefaultUa;
 
-  if (_lastAppliedPlayerUa[player] != effectiveUa) {
-    try {
-      final platform = player.platform as dynamic;
-      if (_isAborted(player, isCancelled)) return;
+  try {
+    final platform = player.platform as dynamic;
+    await platform.setProperty('network-timeout', '$networkTimeoutSeconds');
+    if (_lastAppliedPlayerUa[player] != effectiveUa && !_isAborted(player, isCancelled)) {
       await platform.setProperty('user-agent', effectiveUa);
       if (_configuredStaticPlayers[player] != true && !_isAborted(player, isCancelled)) {
         await platform.setProperty('http-proxy', '');
       }
       _lastAppliedPlayerUa[player] = effectiveUa;
-    } catch (e) {
-      if (!_isAborted(player, isCancelled)) {
-        debugPrint('[PlayerConfig] 设置 mpv user-agent / http-proxy 失败: $e');
-      }
+    }
+  } catch (e) {
+    if (!_isAborted(player, isCancelled)) {
+      debugPrint('[PlayerConfig] 设置 mpv user-agent / network-timeout 失败: $e');
     }
   }
 
   if (_isAborted(player, isCancelled)) return;
-  if (_configuredStaticPlayers[player] != true) {
+  if (_configuredStaticPlayers[player] != true || _lastPlayerLocalMode[player] != isLocalFile) {
     final inFlight = _configuringStaticPlayers[player] ??= Future.wait([
-      configurePlayerStreamingPerformance(player, isCancelled: isCancelled),
+      configurePlayerStreamingPerformance(
+        player,
+        networkTimeoutSeconds: networkTimeoutSeconds,
+        isLocalFile: isLocalFile,
+        isCancelled: isCancelled,
+      ),
       configurePlayerAvSync(player, rate: playbackRate, isCancelled: isCancelled),
       if (!_isAborted(player, isCancelled))
         PlayerPictureConfigService.applyStoredToPlayer(player),
@@ -265,9 +296,23 @@ Future<void> configurePlayerDirectAndUa(
       _configuringStaticPlayers[player] = null;
       if (!_isAborted(player, isCancelled)) {
         _configuredStaticPlayers[player] = true;
+        _lastPlayerLocalMode[player] = isLocalFile;
       }
     });
     await inFlight;
+    if (!_isAborted(player, isCancelled)) {
+      try {
+        final platform = player.platform as dynamic;
+        await platform.setProperty('network-timeout', '$networkTimeoutSeconds');
+        if (isPlayerHardwareDecodeDisabled(player)) {
+          await platform.setProperty('hwdec', 'no');
+        }
+      } catch (_) {}
+    }
+  } else if (isPlayerHardwareDecodeDisabled(player)) {
+    try {
+      await (player.platform as dynamic).setProperty('hwdec', 'no');
+    } catch (_) {}
   }
 }
 
@@ -288,6 +333,7 @@ Future<void> applyAudioDelayAndHwdec(
         isTv: isTv ?? PlayerTvSyncHelper.isCurrentDeviceTv(),
         preferredMode: hwdecMode,
       );
+      _hwDecodeDisabledPlayers[player] = resolved == 'no';
       await platform.setProperty('hwdec', resolved);
     }
   } catch (e) {
@@ -305,6 +351,7 @@ Future<void> setPlayerHardwareDecodeEnabled(
     final targetHwdec = enabled
         ? PlayerTvSyncHelper.resolveEffectiveHwdec(isTv: PlayerTvSyncHelper.isCurrentDeviceTv())
         : 'no';
+    _hwDecodeDisabledPlayers[player] = targetHwdec == 'no';
     await platform.setProperty('hwdec', targetHwdec);
   } catch (e) {
     debugPrint('[PlayerConfig] 切换 hwdec 失败: $e');

@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../domain/dsl/deep_page_models.dart';
 import '../kernel/contribution_registry.dart';
 import '../toolkits/dsl_app_capability_binding_store.dart';
+import '../toolkits/netdisk_account_store.dart';
 import 'dsl_isolate_executor.dart';
 
 /// 基于微内核 ProviderRegistry 的跨应用角色分发与提供方查询桥接
@@ -51,8 +52,10 @@ class DslRoleDispatcher {
       'stream-resolver': '网盘与直链解析服务',
       'pan-search-source': '网盘资源检索源',
       'netdisk-provider': '网盘浏览与剧集解析服务',
+      'magnet-provider': '磁力解析与选集服务',
       'tracker-provider': '剧集追更服务',
       'metadata-provider': '影视元数据刮削',
+      'icon-provider': '应用图标服务',
       'widget-provider': '通用组件与扩展服务',
       'catalog-provider': '媒体目录与源解析服务',
       'searchable-source': '影视资源检索源',
@@ -164,7 +167,7 @@ class DslRoleDispatcher {
         }
 
         final isEmptyObj = data is Map && data.isEmpty;
-        if (mode == 'primary' || (data != null && data != '' && !isEmptyObj)) {
+        if (mode == 'primary' || (data != null && data != '' && !isEmptyObj && (step['allowEmpty'] == true || data is! List || data.isNotEmpty))) {
           return data;
         }
       } catch (err) {
@@ -179,18 +182,29 @@ class DslRoleDispatcher {
     return null;
   }
 
+  static String _normalizeProtocolToken(String raw) {
+    final clean = raw.trim().toLowerCase();
+    if (clean.isEmpty) return '';
+    for (final meta in kNetdiskProviderCatalog.values) {
+      if (meta.provider == clean || meta.aliases.any((a) => a.trim().toLowerCase() == clean)) {
+        return meta.provider;
+      }
+    }
+    return clean;
+  }
+
   static bool matchesProtocol(DeepAppPackage pkg, String protocol) {
-    final target = protocol.trim().toLowerCase();
+    final target = _normalizeProtocolToken(protocol);
     if (target.isEmpty) return true;
     final declared = <String>{
-      ...pkg.protocols.map((p) => p.trim().toLowerCase()),
+      ...pkg.protocols.map(_normalizeProtocolToken).where((p) => p.isNotEmpty),
     };
     final contribProviders = pkg.contributes['providers'];
     if (contribProviders is List) {
       for (final p in contribProviders.whereType<Map>()) {
         final list = p['protocols'];
         if (list is List) {
-          declared.addAll(list.map((e) => e.toString().trim().toLowerCase()));
+          declared.addAll(list.map((e) => _normalizeProtocolToken(e.toString())).where((p) => p.isNotEmpty));
         }
       }
     }
@@ -225,7 +239,8 @@ class DslRoleDispatcher {
       if (hostAppId.isNotEmpty && DslAppCapabilityBindingStore.isDisabledSync(hostAppId, desc.providerId)) {
         continue;
       }
-      if (protocol.isEmpty && desc.customInvoker != null && (targetPipe.isEmpty || desc.pipeline == targetPipe)) {
+      final allowProjectedPipe = desc.role == 'icon-provider' || targetPipe.isEmpty || desc.pipeline == targetPipe;
+      if (protocol.isEmpty && desc.customInvoker != null && allowProjectedPipe) {
         if (seenProviders.add('${desc.providerId}::custom::${desc.pipeline}')) {
           out.add(_RoleCandidate(customInvoker: desc.customInvoker));
         }

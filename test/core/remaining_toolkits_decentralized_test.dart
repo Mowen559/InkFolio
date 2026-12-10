@@ -5,6 +5,7 @@ import 'package:path/path.dart' as p;
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:deepcloud_mobile/core/database/app_database.dart';
 import 'package:deepcloud_mobile/core/database/database_schema_migrator.dart';
+import 'package:deepcloud_mobile/core/dsl/dsl_capability_policy.dart';
 import 'package:deepcloud_mobile/core/dsl/dsl_isolate_executor.dart';
 import 'package:deepcloud_mobile/core/kernel/contribution_registry.dart';
 import 'package:deepcloud_mobile/core/toolkits/builtin_toolkit_registry.dart';
@@ -12,6 +13,7 @@ import 'package:deepcloud_mobile/core/toolkits/dsl_resource_source_store.dart';
 import 'package:deepcloud_mobile/core/toolkits/local_credential_vault_service.dart';
 import 'package:deepcloud_mobile/core/toolkits/tmdb_toolkit_service.dart';
 import 'package:deepcloud_mobile/domain/dsl/deep_page_models.dart';
+import 'package:deepcloud_mobile/presentation/pages/rules/clipboard_media_action_dialog.dart';
 
 Map<String, dynamic> _readRuleJson(String slug) {
   final candidates = [
@@ -52,7 +54,10 @@ void main() {
       AppDatabase.instance.setDatabaseForTesting(testDb);
       LocalCredentialVaultService.resetForTest();
       ContributionRegistry.instance.resetAllForTest();
-      executor = DslIsolateExecutor(appResolver: DslAppRepository.resolveAppById);
+      executor = DslIsolateExecutor(
+        appResolver: DslAppRepository.resolveAppById,
+        capabilityPolicy: DslCapabilityPolicy(prompt: (_, __, ___) async => true),
+      );
     });
 
     tearDown(() async {
@@ -96,7 +101,7 @@ void main() {
       ];
       for (final slug in slugs) {
         final pkg = await _installRule(slug);
-        expect(pkg.version, 2, reason: '$slug should be v2');
+        expect(pkg.version, greaterThanOrEqualTo(2), reason: '$slug should be >= v2');
       }
       await DslAppRepository.syncContributions();
 
@@ -215,6 +220,18 @@ void main() {
       expect(nodeSupport.data, isA<Map>());
       final jarSupport = await executor.execute(envPkg, 'probeJar', const {});
       expect(jarSupport.data['supported'], isA<bool>());
+    });
+
+    test('ClipboardMediaActionDialog.findMatchingProviderApp 自动补齐首帧同步竞态后检出已装磁力云播', () async {
+      await _installRule('toolkit-magnet-player');
+      // 模拟启动首帧或口令刚导入时内存注册表尚未同步（清空 ContributionRegistry 但 DB 已持久化）
+      ContributionRegistry.instance.resetAllForTest();
+      expect(ContributionRegistry.instance.providers.listByRole('magnet-provider'), isEmpty);
+
+      final found = await ClipboardMediaActionDialog.findMatchingProviderApp('magnet-provider', 'magnet');
+      expect(found, isNotNull);
+      expect(found!.id, 'toolkit-magnet-player');
+      expect(found.name, '磁力云播');
     });
   });
 }

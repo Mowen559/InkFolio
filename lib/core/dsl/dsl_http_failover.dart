@@ -1,3 +1,4 @@
+import 'dsl_capability_policy.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'package:dio/dio.dart';
@@ -118,6 +119,7 @@ class DslHttpFailover {
     CancelToken? cancelToken,
     Future<({int status, String body, String finalUrl})> Function(Map<String, dynamic> req)? customHttpAdapter,
   }) async {
+    await DslCapabilityPolicy.require('network', targetUrl);
     if (customHttpAdapter != null) {
       final simple = await customHttpAdapter({...step, 'url': targetUrl});
       return DslDetailedHttpResult(status: simple.status, body: simple.body, finalUrl: simple.finalUrl);
@@ -128,6 +130,7 @@ class DslHttpFailover {
           data: step['body'],
           cancelToken: cancelToken,
           options: Options(
+            followRedirects: false,
             method: step['method']?.toString() ?? 'GET',
             headers: step['headers'] is Map ? Map<String, dynamic>.from(step['headers']) : null,
             responseType: ResponseType.plain,

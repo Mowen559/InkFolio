@@ -124,7 +124,7 @@ extension _HomeActionsPart on _HomePageState {
     unawaited(RecentRulesStore.instance.recordVisit(rule));
     AgentContextRegistry.instance.updateMetadata('home_root', ruleTitle: rule.title);
     _mutateState(() {
-      _currentRule = rule;
+      rule.nativeJavaCompatibility = null; _currentRule = rule;
       _currentPage = 1;
       _isLoading = true;
       _errorMessage = null;

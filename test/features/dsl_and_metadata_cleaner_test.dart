@@ -195,5 +195,88 @@ void main() {
       await tester.pumpAndSettle();
       expect(confirmed, isTrue);
     });
+
+    test(r'9. $(options).select 无标题且选项含 ?pwd=、@、#、逗号时不会把前几项误判为标题或截断选项', () {
+      final jsRuntime = getJavascriptRuntime();
+      jsRuntime.evaluate(HikerDslBuilder.getJsDslShim());
+
+      const script = r'''
+        (function() {
+          var select = [
+            "38bd108cfaa9",
+            "fb48d51b00a0",
+            "1PqNRMrc-Z...?pwd=wogg",
+            "1RTrrSWfpFaMj0BvJPnlh0Q?pwd=ax8w"
+          ];
+          return $(select).select(function() { return input; }).toString();
+        })()
+      ''';
+      final res = jsRuntime.evaluate(script);
+      expect(res.isError, isFalse);
+      final selectUrl = res.stringResult;
+
+      final action = HikerActionParser.parseScriptAction(selectUrl);
+      expect(action, isNotNull);
+      expect(action!.marker, equals('select'));
+
+      final prompt = ActionDialogHelper.extractInteractionPrompt(
+        action.baseUrl,
+        defaultPrompt: '请选择',
+      );
+      expect(prompt, equals('请选择'));
+
+      final opts = ActionDialogHelper.extractSelectOptions(action.baseUrl);
+      expect(
+        opts,
+        equals([
+          '38bd108cfaa9',
+          'fb48d51b00a0',
+          '1PqNRMrc-Z...?pwd=wogg',
+          '1RTrrSWfpFaMj0BvJPnlh0Q?pwd=ax8w',
+        ]),
+      );
+
+      // 含逗号、@、# 的选项同样完整保留且不丢失
+      final specialRes = jsRuntime.evaluate(r'''
+        $(["线路A, 1080P", "user@mirror#2?pwd=123"]).select(function() { return input; }).toString()
+      ''');
+      expect(specialRes.isError, isFalse);
+      final specialAction = HikerActionParser.parseScriptAction(specialRes.stringResult);
+      expect(specialAction, isNotNull);
+      expect(
+        ActionDialogHelper.extractSelectOptions(specialAction!.baseUrl),
+        equals(['线路A, 1080P', 'user@mirror#2?pwd=123']),
+      );
+
+      // 兼容裸未编码旧格式：无标题 select:// 时不把含 ?pwd= 的项前段误判为标题
+      const legacyUnencoded =
+          'select://38bd108cfaa9,fb48d51b00a0,1PqNRMrc-Z...?pwd=wogg,1RTrrSWfpFaMj0BvJPnlh0Q?pwd=ax8w@lazyRule=.js:input';
+      expect(
+        ActionDialogHelper.extractInteractionPrompt(legacyUnencoded, defaultPrompt: '请选择'),
+        equals('请选择'),
+      );
+      expect(
+        ActionDialogHelper.extractSelectOptions(legacyUnencoded),
+        equals([
+          '38bd108cfaa9',
+          'fb48d51b00a0',
+          '1PqNRMrc-Z...?pwd=wogg',
+          '1RTrrSWfpFaMj0BvJPnlh0Q?pwd=ax8w',
+        ]),
+      );
+
+      // 兼容全编码无标题格式：select://opt1%2Copt2
+      const encodedNoTitle = 'select://%E9%80%89%E9%A1%B91%2C%E9%80%89%E9%A1%B92';
+      expect(
+        ActionDialogHelper.extractInteractionPrompt(encodedNoTitle, defaultPrompt: '请选择'),
+        equals('请选择'),
+      );
+      expect(
+        ActionDialogHelper.extractSelectOptions(encodedNoTitle),
+        equals(['选项1', '选项2']),
+      );
+
+      jsRuntime.dispose();
+    });
   });
 }

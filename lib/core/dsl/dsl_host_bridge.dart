@@ -1,3 +1,4 @@
+import 'dsl_capability_policy.dart';
 import 'dart:convert';
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
@@ -67,6 +68,7 @@ class DslHostBridge {
     required Dio dio,
     CancelToken? cancelToken,
   }) async {
+    await DslCapabilityPolicy.requireStep({...step, 'op': 'hostQuery'});
     final target = step['target']?.toString() ?? '';
     switch (target) {
       case 'appPrefs':

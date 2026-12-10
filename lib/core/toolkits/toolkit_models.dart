@@ -140,9 +140,11 @@ class ToolkitResourceEntry {
   Map<String, dynamic> toSourceCardMap({bool isActive = false}) => {
         'id': id,
         'value': id,
+        'kind': kind,
         'label': title,
         'title': title,
         'group': canonicalGroup,
+        if (group.trim().isNotEmpty) 'subGroup': group.trim(),
         'badge': badgeLabel,
         'statusText': isActive ? '当前使用' : (isJarSpider ? 'Spider/Jar' : '已接入'),
         'active': isActive,

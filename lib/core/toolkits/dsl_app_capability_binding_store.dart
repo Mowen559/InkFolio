@@ -1,7 +1,12 @@
 import 'dart:convert';
+import 'dart:io';
+import 'package:flutter/foundation.dart';
 import '../database/app_database.dart';
 import '../dsl/dsl_isolate_executor.dart';
 import '../kernel/contribution_registry.dart';
+import '../player/magnet/magnet_local_daemon_launcher.dart';
+import '../player/magnet/magnet_manager.dart';
+import '../workbench/code_environment_config.dart';
 
 /// 按宿主小程序隔离的依赖启停绑定持久化与状态快照计算器
 class DslAppCapabilityBindingStore {
@@ -105,6 +110,8 @@ class DslAppCapabilityBindingStore {
       }
     }
 
+    final hasMagnet = await _probeMagnetReady();
+
     return {
       'apps': appsMap,
       'roles': rolesMap,
@@ -115,6 +122,25 @@ class DslAppCapabilityBindingStore {
       'hasTmdb': isAppActive('toolkit-tmdb-scraper') || (rolesMap['metadata-provider'] == true),
       'hasTvbox': isAppActive('toolkit-tvbox-live-hub'),
       'hasEnvDetector': isAppActive('toolkit-env-detector'),
+      'hasMagnet': hasMagnet,
     };
+  }
+
+  static Future<bool> _probeMagnetReady() async {
+    try {
+      if (!kIsWeb && Platform.isAndroid) {
+        final thunderDriver = MagnetStreamingManager.instance.registeredDrivers.where((d) => d.id == 'thunder').firstOrNull;
+        if (thunderDriver != null && thunderDriver.isSupported) return true;
+      }
+      final cfg = await CodeEnvironmentConfig.load();
+      final localBin = await MagnetLocalDaemonLauncher.resolveLocalBinary(config: cfg);
+      if (localBin != null && localBin.isNotEmpty) return true;
+      final hp = MagnetLocalDaemonLauncher.parseHostPort(cfg.effectiveMagnetEndpoint);
+      final sock = await Socket.connect(hp.host, hp.port, timeout: const Duration(milliseconds: 250));
+      sock.destroy();
+      return true;
+    } catch (_) {
+      return false;
+    }
   }
 }

@@ -8,6 +8,7 @@ import '../../core/device/device_profile.dart';
 import 'search/search_app_bar.dart';
 import 'search/search_discovery_loader.dart';
 import 'search/search_engine_controller.dart';
+import 'search/search_featured_hero_gate.dart';
 import 'search/search_history_view.dart';
 import 'search/search_hot_sidebar.dart';
 import 'search/search_results_body.dart';
@@ -249,7 +250,10 @@ class _SearchPageState extends State<SearchPage> {
       _topHitDetail = null;
       return;
     }
-    final initial = SearchTopHitHydrator.tryBuildFeaturedDetail(item: top, rule: parentRule);
+    final initial = _currentScope.type == SearchScopeType.custom &&
+            SearchFeaturedHeroGate.isNonCinemaCustomLabel(_currentScope.customLabel)
+        ? null
+        : SearchTopHitHydrator.tryBuildFeaturedDetail(item: top, rule: parentRule);
     _topHitDetail = initial;
     if (initial != null && initial.needsAsyncHydration) {
       unawaited(
@@ -292,7 +296,7 @@ class _SearchPageState extends State<SearchPage> {
 
     if (!mounted || epoch != _engineController.currentEpoch) return;
     final scopeRules = _engineController.getScopeRules(_currentScope, _availableRules);
-    final targetRules = _engineController.getSearchableRules(scopeRules);
+    final targetRules = _engineController.getSearchableRules(scopeRules, scope: _currentScope);
 
     if (targetRules.isEmpty) {
       if (mounted) {
@@ -417,11 +421,20 @@ class _SearchPageState extends State<SearchPage> {
                 if (_currentScope.type != SearchScopeType.single)
                   SearchRuleFilterBar(
                     currentScope: _currentScope,
-                    scopeRules: _engineController.getScopeRules(_currentScope, _availableRules),
+                    scopeRules: _engineController.getSearchableRules(
+                      _engineController.getScopeRules(_currentScope, _availableRules),
+                      scope: _currentScope,
+                    ),
                     activeViewingRule: _activeViewingRule,
                     ruleResultsMap: _ruleResultsMap,
-                    onSelectAll: () => setState(() { _activeViewingRule = null; _ensureTopHitHydration(_currentDisplayItems()); }),
-                    onSelectRule: (r) => setState(() { _activeViewingRule = r; _ensureTopHitHydration(_currentDisplayItems()); }),
+                    onSelectAll: () => setState(() {
+                      _activeViewingRule = null;
+                      _ensureTopHitHydration(_currentDisplayItems());
+                    }),
+                    onSelectRule: (r) => setState(() {
+                      _activeViewingRule = r;
+                      _ensureTopHitHydration(_currentDisplayItems());
+                    }),
                     onLongPressRule: (r) => _switchScope(SearchScope.single(r)),
                   ),
                 Expanded(
@@ -434,46 +447,28 @@ class _SearchPageState extends State<SearchPage> {
                               primaryPlayFocusNode: _heroPlayFocusNode,
                               isTv: isTv,
                               isExpanded: isExpanded,
-                              hotKeywords: SearchHotSidebar.buildMergedKeywords(
-                                _historyKeywords,
-                                pluginKeywords: _discoveryBundle.hotKeywords,
-                              ),
+                              hotKeywords: SearchHotSidebar.buildMergedKeywords(_historyKeywords, pluginKeywords: _discoveryBundle.hotKeywords),
                               activeKeyword: _searchController.text,
                               onOpenTopDetail: () => _handleItemTap(displayItems.first, displayItems),
                               onPlayEpisode: (ep) {
                                 final detail = _topHitDetail;
-                                if (detail != null) {
-                                  SearchPlaybackLauncher.playEpisode(context: context, detail: detail, episode: ep);
-                                }
+                                if (detail != null) SearchPlaybackLauncher.playEpisode(context: context, detail: detail, episode: ep);
                               },
                               onItemTap: (item) => _handleItemTap(item, displayItems),
-                              onSelectHotKeyword: (kw) {
-                                _searchController.text = kw;
-                                _performSearch(kw);
-                              },
-                            )
-                          : _hasSearched
-                              ? SearchEmptyState(
-                                  currentScope: _currentScope,
-                                  queryText: _searchController.text.trim(),
-                                  onSwitchToGlobal: () => _switchScope(SearchScope.all()),
+                                  onSelectHotKeyword: (kw) {
+                                    _searchController.text = kw;
+                                    _performSearch(kw);
+                                  },
                                 )
+                          : _hasSearched
+                              ? SearchEmptyState(currentScope: _currentScope, queryText: _searchController.text.trim(), onSwitchToGlobal: () => _switchScope(SearchScope.all()))
                               : SearchHistoryView(
                                   historyKeywords: _historyKeywords,
                                   discovery: _discoveryBundle,
                                   isLoadingDiscovery: _isLoadingDiscovery,
-                                  onSelectKeyword: (kw) {
-                                    _searchController.text = kw;
-                                    _performSearch(kw);
-                                  },
-                                  onClearHistory: () async {
-                                    await AppDatabase.instance.clearSearchHistory();
-                                    _loadHistoryAndRules();
-                                  },
-                                  onDeleteHistoryKeyword: (kw) async {
-                                    await AppDatabase.instance.removeSearchHistory(kw);
-                                    _loadHistoryAndRules();
-                                  },
+                                  onSelectKeyword: (kw) { _searchController.text = kw; _performSearch(kw); },
+                                  onClearHistory: () async { await AppDatabase.instance.clearSearchHistory(); _loadHistoryAndRules(); },
+                                  onDeleteHistoryKeyword: (kw) async { await AppDatabase.instance.removeSearchHistory(kw); _loadHistoryAndRules(); },
                                 ),
                 ),
               ],
@@ -483,14 +478,8 @@ class _SearchPageState extends State<SearchPage> {
             SearchSuggestionsOverlay(
               tapGroupId: _searchTapGroupId,
               suggestions: _suggestions,
-              onTapOutside: () {
-                _searchFocusNode.unfocus();
-                _dismissSuggestions();
-              },
-              onSelectSuggestion: (s) {
-                _searchController.text = s;
-                _performSearch(s);
-              },
+              onTapOutside: () { _searchFocusNode.unfocus(); _dismissSuggestions(); },
+              onSelectSuggestion: (s) { _searchController.text = s; _performSearch(s); },
             ),
         ],
       ),

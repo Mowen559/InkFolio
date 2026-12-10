@@ -120,4 +120,46 @@ void main() {
     final multiUnits = RuleCommandSplitter.splitCommandUnits('BASE64://@R1@$b1 Rule://@R2@$b2');
     expect(multiUnits.length, 2);
   });
+
+  test('回归测试：QuarkPRO 占用 Quark.简 历史哈希 ID 时导入原版 Quark.简 不应合并覆盖而应双存', () async {
+    final sharedHashId = HikerRule.generateStableId('Quark.简');
+    final existingPro = HikerRule(
+      id: sharedHashId,
+      title: 'QuarkPRO',
+      author: 'DeepCloud',
+      version: '35',
+      url: 'deepapp://quark-admin',
+      type: 'deep_app',
+      sourceJson: jsonEncode({
+        'kind': 'DeepApp',
+        'schemaVersion': '1.0',
+        'engine': 'deep-dsl-v1',
+        'app': {'id': 'quark-admin', 'name': 'QuarkPRO', 'version': 35, 'entryPage': 'shareBrowser'},
+        'pages': {'shareBrowser': {'root': {'id': 'r', 'type': 'Page'}}},
+      }),
+    );
+    await AppDatabase.instance.insertOrUpdateRulesBatch([existingPro]);
+
+    final hikerPayload = jsonEncode({
+      'title': 'Quark.简',
+      'author': '@LoyDgIk',
+      'version': 30,
+      'url': 'hiker://empty',
+      'col_type': 'movie_1_vertical_pic',
+      'find_rule': 'js: setResult([]);',
+    });
+    final token = 'base64://@Quark.简@${base64Encode(utf8.encode(hikerPayload))}';
+    final res = await RuleImportService.instance.parseAndImport(token);
+
+    expect(res.success, isTrue);
+    expect(res.rules.length, 1);
+    expect(res.rules.first.title, 'Quark.简');
+    expect(res.rules.first.isDeepApp, isFalse);
+
+    final proInDb = await AppDatabase.instance.getRuleByTitle('QuarkPRO');
+    final hikerInDb = await AppDatabase.instance.getRuleByTitle('Quark.简');
+    expect(proInDb?.id, sharedHashId);
+    expect(hikerInDb?.id, '${sharedHashId}_hiker');
+    expect(hikerInDb?.isDeepApp, isFalse);
+  });
 }

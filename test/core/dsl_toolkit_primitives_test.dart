@@ -10,6 +10,7 @@ import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:deepcloud_mobile/core/database/app_database.dart';
 import 'package:deepcloud_mobile/core/database/database_schema_migrator.dart';
 import 'package:deepcloud_mobile/core/dsl/dsl_action_executor.dart';
+import 'package:deepcloud_mobile/core/dsl/dsl_capability_policy.dart';
 import 'package:deepcloud_mobile/core/dsl/dsl_isolate_executor.dart';
 import 'package:deepcloud_mobile/core/kernel/contribution_registry.dart';
 import 'package:deepcloud_mobile/core/network/hybrid_cookie_bridge.dart';
@@ -149,7 +150,10 @@ void main() {
         },
       });
 
-      final pipelineExec = DslIsolateExecutor(dio: dio);
+      final pipelineExec = DslIsolateExecutor(
+        dio: dio,
+        capabilityPolicy: DslCapabilityPolicy(prompt: (_, __, ___) async => true),
+      );
       final actionExec = DslActionExecutor(pipelineExecutor: pipelineExec);
 
       final singleOut = await pipelineExec.execute(pkg, 'pollStatus', const {});
@@ -283,7 +287,9 @@ void main() {
         },
       });
 
-      final exec = DslIsolateExecutor();
+      final exec = DslIsolateExecutor(
+        capabilityPolicy: DslCapabilityPolicy(prompt: (_, __, ___) async => true),
+      );
       final saved = await exec.execute(vaultPkg, 'registerAndSave', const {});
       expect((saved.data['pikpak'] as Map)['loggedIn'], isTrue);
       expect((saved.data['pikpak'] as Map)['statusText'], '已登录 · 主力号');
@@ -385,7 +391,10 @@ void main() {
 
       final pkgs = {'tk-high': pHigh, 'tk-low': pLow, 'caller-app': caller};
       var failHigh = false;
-      final exec = DslIsolateExecutor(appResolver: (id) async => pkgs[id]);
+      final exec = DslIsolateExecutor(
+        appResolver: (id) async => pkgs[id],
+        capabilityPolicy: DslCapabilityPolicy(prompt: (_, __, ___) async => true),
+      );
       Future<({int status, String body, String finalUrl})> adapter(Map<String, dynamic> req) async {
         final url = req['url'].toString();
         if (url.contains('high.example')) {
@@ -516,7 +525,9 @@ void main() {
           'pages': {'home': {'title': 'Rt', 'targets': ['mobile'], 'root': {'id': 'b', 'type': 'Box'}}},
         });
 
-        final exec = DslIsolateExecutor();
+        final exec = DslIsolateExecutor(
+          capabilityPolicy: DslCapabilityPolicy(prompt: (_, __, ___) async => true),
+        );
         final nodeRes = await exec.execute(pkg, 'runNode', const {});
         expect(capturedNodeReq?['path'], '/category');
         expect((capturedNodeReq?['body'] as Map)['id'], '9');
@@ -655,7 +666,10 @@ void main() {
           tvboxPkg.id: tvboxPkg,
           mockResolverPkg.id: mockResolverPkg,
         };
-        final exec = DslIsolateExecutor(appResolver: (id) async => pkgs[id]);
+        final exec = DslIsolateExecutor(
+        appResolver: (id) async => pkgs[id],
+        capabilityPolicy: DslCapabilityPolicy(prompt: (_, __, ___) async => true),
+      );
         Future<({int status, String body, String finalUrl})> adapter(Map<String, dynamic> req) async {
           return (
             status: 200,

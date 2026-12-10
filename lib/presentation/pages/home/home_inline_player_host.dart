@@ -324,7 +324,8 @@ class HomeInlinePlayerHost extends StatelessWidget {
       episodeBadge: episodeCount > 0 ? '共 $episodeCount 集' : null,
       isLoading: isLoading && activeReq == null,
       player: AnimatedSwitcher(
-        duration: const Duration(milliseconds: 300),
+        duration: const Duration(milliseconds: 220),
+        reverseDuration: Duration.zero,
         transitionBuilder: DockedDetailSplitHost.buildSmoothStageTransition,
         child: activeReq != null
             ? PlayerPage(

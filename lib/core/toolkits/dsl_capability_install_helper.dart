@@ -11,11 +11,13 @@ import '../market/market_service.dart';
 import '../market/rule_import_service.dart';
 import 'dsl_app_capability_binding_store.dart';
 import 'local_resource_import_service.dart';
+import 'netdisk_provider_catalog.dart';
 
 /// 小程序声明所需外部插件 / 能力的依赖规格
 class CapabilityRequirement {
   final String appId;
   final String role;
+  final String protocol;
   final String title;
   final String description;
   final List<String> aliases;
@@ -26,6 +28,7 @@ class CapabilityRequirement {
   const CapabilityRequirement({
     this.appId = '',
     required this.role,
+    this.protocol = '',
     required this.title,
     this.description = '',
     this.aliases = const [],
@@ -221,7 +224,7 @@ class DslCapabilityInstallHelper {
         if (found != null) break;
       }
       if (found == null && req.appId.isEmpty && req.role.isNotEmpty) {
-        for (final b in bundles) {
+        for (final b in reg.registeredBundles.where((b) => b.providerId != 'builtin' && b.providerId != cleanHostId)) {
           if (b.providers.any((p) => p.role == req.role)) {
             found = b;
             break;
@@ -345,6 +348,16 @@ class DslCapabilityInstallHelper {
     );
   }
 
+  static String _normProto(String raw) {
+    final clean = raw.trim().toLowerCase();
+    for (final meta in kNetdiskProviderCatalog.values) {
+      if (meta.provider == clean || meta.aliases.any((a) => a.trim().toLowerCase() == clean)) {
+        return meta.provider;
+      }
+    }
+    return clean;
+  }
+
   static MarketRuleItem? findMatchingMarketItem(List<MarketRuleItem> items, CapabilityRequirement req) {
     final ids = [req.appId, ...req.aliases].map((e) => e.trim().toLowerCase()).where((e) => e.isNotEmpty).toList();
     for (final sug in ids) {
@@ -353,9 +366,28 @@ class DslCapabilityInstallHelper {
         if (id == sug || id == 'tool:$sug' || id.endsWith(':$sug')) return item;
       }
     }
+    final targetRole = req.role.trim().toLowerCase();
+    final targetProto = _normProto(req.protocol);
+    if (targetProto.isNotEmpty) {
+      for (final item in items) {
+        final roleOk = targetRole.isEmpty || item.roles.any((r) => r.trim().toLowerCase() == targetRole);
+        final protoOk = item.protocols.any((p) => _normProto(p) == targetProto);
+        if (roleOk && protoOk) return item;
+      }
+    }
+    final kwTerms = req.keywords.map((e) => e.trim().toLowerCase()).where((e) => e.length >= 2).toList();
+    if (targetRole.isNotEmpty && kwTerms.isNotEmpty) {
+      for (final item in items) {
+        final hay = '${item.id} ${item.title} ${item.description} ${item.category} ${item.rawCategory}'.toLowerCase();
+        final roleHit = item.roles.any((r) => r.trim().toLowerCase() == targetRole) || hay.contains(targetRole);
+        final kwHit = kwTerms.any((t) => hay.contains(t));
+        if (roleHit && kwHit) return item;
+      }
+      return null;
+    }
     final terms = <String>[
-      if (req.role.isNotEmpty) req.role.toLowerCase(),
-      ...req.keywords.map((e) => e.toLowerCase()),
+      if (targetRole.isNotEmpty) targetRole,
+      ...kwTerms.where((e) => e.length >= 3),
     ];
     for (final item in items) {
       final hay = '${item.id} ${item.title} ${item.description} ${item.category} ${item.rawCategory}'.toLowerCase();

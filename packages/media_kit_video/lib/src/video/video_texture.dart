@@ -275,6 +275,9 @@ class VideoState extends State<Video> with WidgetsBindingObserver {
         videoViewParametersNotifier.value = newParams;
       });
     }
+    if (oldWidget.controller != widget.controller) {
+      _bindControllerStreams();
+    }
   }
 
   @override
@@ -299,10 +302,14 @@ class VideoState extends State<Video> with WidgetsBindingObserver {
     super.didChangeAppLifecycleState(state);
   }
 
-  @override
-  void initState() {
-    super.initState();
-    WidgetsBinding.instance.addObserver(this);
+  void _bindControllerStreams() {
+    for (final subscription in _subscriptions) {
+      subscription.cancel();
+    }
+    _subscriptions.clear();
+    _width = widget.controller.player.state.width;
+    _height = widget.controller.player.state.height;
+    _visible = (_width ?? 0) > 0 && (_height ?? 0) > 0;
     // --------------------------------------------------
     // Do not show the video frame until width & height are available.
     // Since [ValueNotifier<Rect?>] inside [VideoController] only gets updated by the render loop (i.e. it will not fire when video's width & height are not available etc.), it's important to handle this separately here.
@@ -349,6 +356,13 @@ class VideoState extends State<Video> with WidgetsBindingObserver {
         ),
       );
     }
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _bindControllerStreams();
   }
 
   @override

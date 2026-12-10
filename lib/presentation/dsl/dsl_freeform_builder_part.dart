@@ -27,6 +27,8 @@ extension _DslFreeformBuilderPart on _DeepPageRendererState {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [for (final c in node.children) _buildBoxWidget(context, c, item: item, index: index)],
               );
+        final activeExpr = '${node.props['activeValue'] ?? ''}'.trim();
+        final stateMatch = RegExp(r'^\$\{state\.([a-zA-Z0-9_]+)\}$').firstMatch(activeExpr);
         return DslSidebarShell(
           brandTitle: '${props['brandTitle'] ?? widget.pkg.name}',
           activeValue: '${props['activeValue'] ?? ''}',
@@ -36,7 +38,13 @@ extension _DslFreeformBuilderPart on _DeepPageRendererState {
           loading: widget.loading,
           scrollController: widget.scrollController,
           stageFocusNode: stageFocusNode ?? _heroStageFocus,
-          onSelect: (val, label) => widget.onTriggerActions(node.onChange, event: {'value': val, 'label': label}),
+          onSelect: (val, label) {
+            if (node.onChange.isNotEmpty) {
+              widget.onTriggerActions(node.onChange, event: {'value': val, 'label': label});
+            } else if (stateMatch != null) {
+              widget.onTriggerActions([{'type': 'setState', 'patch': {stateMatch.group(1)!: val}}]);
+            }
+          },
           child: innerStage,
         );
 
@@ -185,16 +193,7 @@ extension _DslFreeformBuilderPart on _DeepPageRendererState {
         );
 
       case 'Input':
-        final field = '${props['field'] ?? node.id}'.trim();
-        final currentVal = '${widget.form[field] ?? props['defaultValue'] ?? ''}';
-        return DslFormInput(
-          field: field,
-          label: '${props['label'] ?? ''}'.trim(),
-          placeholder: '${props['placeholder'] ?? ''}'.trim(),
-          initialValue: currentVal,
-          obscureText: props['obscureText'] == true || props['type'] == 'password',
-          onFormChanged: widget.onFormChanged,
-        );
+        return DslFormInput.fromProps(nodeId: node.id, props: props, form: widget.form, onFormChanged: widget.onFormChanged);
 
       case 'SourceCard':
         return DslSourceCard(node: node, props: props, record: item ?? const <String, dynamic>{}, index: index ?? 0, onTrigger: widget.onTriggerActions);

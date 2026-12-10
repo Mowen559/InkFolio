@@ -7,12 +7,14 @@ import '../engine/catvod/catvod_node_host_client.dart';
 import '../player/player_picture_config_service.dart';
 import 'dsl_resource_source_store.dart';
 import 'dsl_toolkit_catalog_router.dart';
+import 'magnet_toolkit_router.dart';
 import 'netdisk_account_store.dart';
 import 'netdisk_qr_login_service.dart';
 import 'netdisk_share_browser_helper.dart';
 import 'netdisk_share_resolver.dart';
 import 'neutral_worker_runtime_bridge.dart';
 import 'runtime_env_detector_service.dart';
+import 'runtime_env_installer_service.dart';
 import 'series_tracker_service.dart';
 import 'toolkit_models.dart';
 
@@ -37,7 +39,9 @@ class DslExtendedToolkitRouter {
       case 'jarSpider':
         return checkJarRuntimeSupport();
       case 'envDetector':
-        return _queryEnvDetectorToolkit(action);
+        return _queryEnvDetectorToolkit(action, step, dio);
+      case 'magnet':
+        return MagnetToolkitRouter.query(action, step);
       case 'netdiskAccounts':
         return _queryNetdiskAccountsToolkit(action, step, dio, cancelToken: cancelToken);
       default:
@@ -72,7 +76,11 @@ class DslExtendedToolkitRouter {
         return NetdiskShareResolver.resolveSharePlay(
           '${step['url'] ?? ''}',
           dio,
-          passcode: '${step['passcode'] ?? ''}',
+          passcode: '${step['passcode'] ?? step['pwd'] ?? ''}',
+          fid: '${step['fid'] ?? ''}',
+          shareFidToken: '${step['shareFidToken'] ?? ''}',
+          stoken: '${step['stoken'] ?? ''}',
+          pdirFid: '${step['pdirFid'] ?? ''}',
           cancelToken: cancelToken,
         );
       case 'listShareDir':
@@ -100,6 +108,7 @@ class DslExtendedToolkitRouter {
           fid: '${step['fid'] ?? ''}',
           shareFidToken: '${step['shareFidToken'] ?? ''}',
           stoken: '${step['stoken'] ?? ''}',
+          pdirFid: '${step['pdirFid'] ?? ''}',
           passcode: '${step['passcode'] ?? step['pwd'] ?? ''}',
           cancelToken: cancelToken,
         );
@@ -147,7 +156,12 @@ class DslExtendedToolkitRouter {
     }
   }
 
-  static Future<dynamic> _queryEnvDetectorToolkit(String action) async {
+  static Future<dynamic> _queryEnvDetectorToolkit(
+    String action,
+    Map<String, dynamic> step,
+    Dio dio,
+  ) async {
+    final runtimeId = '${step['runtimeId'] ?? step['id'] ?? ''}'.trim();
     switch (action) {
       case 'probePython':
         return (await RuntimeEnvDetectorService.probePython()).toJson();
@@ -157,6 +171,52 @@ class DslExtendedToolkitRouter {
         return (await RuntimeEnvDetectorService.probeJava()).toJson();
       case 'probeJar':
         return checkJarRuntimeSupport();
+      case 'probeMagnet':
+        return (await RuntimeEnvDetectorService.probeMagnet()).toJson();
+      case 'probeRuntime':
+        return (await RuntimeEnvDetectorService.probeRuntime(runtimeId.isEmpty ? 'python' : runtimeId)).toJson();
+      case 'downloadAndInstall':
+        final primaryUrl = '${step['url'] ?? ''}'.trim();
+        final fallbackUrl = '${step['fallbackUrl'] ?? ''}'.trim();
+        return RuntimeEnvInstallerService.downloadAndInstall(
+          runtimeId: runtimeId,
+          url: primaryUrl.isNotEmpty ? primaryUrl : fallbackUrl,
+        );
+      case 'installFromFile':
+        return RuntimeEnvInstallerService.installFromFile(runtimeId: runtimeId);
+      case 'installDeps':
+        final rawPkgs = step['packages'];
+        final pkgs = rawPkgs is List ? rawPkgs.map((e) => '$e').toList() : null;
+        return RuntimeEnvInstallerService.installPythonDeps(
+          packages: pkgs,
+          indexUrl: step['indexUrl']?.toString(),
+        );
+      case 'setConfig':
+        return RuntimeEnvInstallerService.setConfig(
+          runtimeId: runtimeId,
+          path: step['path']?.toString(),
+          endpoint: step['endpoint']?.toString(),
+        );
+      case 'getTrackers':
+        return RuntimeEnvInstallerService.getTrackers();
+      case 'saveTrackers':
+        final rawText = '${step['text'] ?? ''}'.trim();
+        final fbText = '${step['fallbackText'] ?? ''}'.trim();
+        return RuntimeEnvInstallerService.saveTrackers(rawText: rawText.isNotEmpty ? rawText : fbText);
+      case 'seedTrackers':
+        final rawTrk = step['trackers'];
+        final list = rawTrk is List ? rawTrk.map((e) => '$e').toList() : const <String>[];
+        return RuntimeEnvInstallerService.seedTrackers(trackers: list);
+      case 'updateTrackers':
+        final primaryUrl = '${step['url'] ?? ''}'.trim();
+        final fallbackUrl = '${step['fallbackUrl'] ?? ''}'.trim();
+        return RuntimeEnvInstallerService.updateTrackers(
+          url: primaryUrl.isNotEmpty ? primaryUrl : fallbackUrl,
+        );
+      case 'copyText':
+        final primaryText = '${step['text'] ?? ''}'.trim();
+        final fallbackText = '${step['fallbackText'] ?? ''}'.trim();
+        return RuntimeEnvInstallerService.copyText(primaryText.isNotEmpty ? primaryText : fallbackText);
       case 'probeAll':
       default:
         return (await RuntimeEnvDetectorService.probeAll()).toJson();

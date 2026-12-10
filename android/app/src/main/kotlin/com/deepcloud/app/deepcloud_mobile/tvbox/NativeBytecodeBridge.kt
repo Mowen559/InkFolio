@@ -1,5 +1,6 @@
 package com.deepcloud.app.deepcloud_mobile.tvbox
 
+import android.app.Application
 import android.content.Context
 import android.os.Build
 import android.os.Handler
@@ -133,14 +134,19 @@ object NativeBytecodeBridge {
             val libDir = extractNativeLibs(context, depFiles + file, sha256(dexPaths))
             DexClassLoader(dexPaths, optDir.absolutePath, libDir?.absolutePath, context.classLoader)
         }
-        runBootstrapIfNeeded(loader, dexPaths, context, bootstrapClasses, bootstrapMethod)
+        val sandboxCtx = SandboxApplication(context.applicationContext ?: context, loader)
+        synchronized(loader) {
+            runBootstrapIfNeeded(loader, dexPaths, sandboxCtx, bootstrapClasses, bootstrapMethod)
+        }
 
         val instanceKey = "$dexPaths|${classCandidates.joinToString(",")}|$ext"
-        val instance = instances.getOrPut(instanceKey) {
-            val cls = resolveTargetClass(loader, classCandidates)
-            val obj = cls.getDeclaredConstructor().newInstance()
-            tryInitInstance(cls, obj, context, ext)
-            obj
+        val instance = instances[instanceKey] ?: synchronized(loader) {
+            instances.getOrPut(instanceKey) {
+                val cls = resolveTargetClass(loader, classCandidates)
+                val obj = cls.getDeclaredConstructor().newInstance()
+                tryInitInstance(cls, obj, sandboxCtx, ext)
+                obj
+            }
         }
         if (methodName == "init") return true
 
@@ -162,7 +168,10 @@ object NativeBytecodeBridge {
         val cacheDir = File(context.codeCacheDir, "dc_dex_jars").apply { mkdirs() }
         val target = File(cacheDir, "${sha256(location)}.jar")
         if (target.isFile && target.length() > 0L) {
-            if (expectedMd5.isEmpty() || md5File(target) == expectedMd5) return target
+            if (expectedMd5.isEmpty() || md5File(target) == expectedMd5) {
+                target.setReadOnly()
+                return target
+            }
         }
         return null
     }
@@ -184,6 +193,7 @@ object NativeBytecodeBridge {
             val local = File(location)
             require(local.isFile) { "Local artifact not found: $location" }
             if (target.isFile && target.length() == local.length() && target.lastModified() >= local.lastModified()) {
+                target.setReadOnly()
                 return target
             }
             if (target.exists()) target.setWritable(true)
@@ -192,7 +202,10 @@ object NativeBytecodeBridge {
             return target
         }
         if (target.isFile && target.length() > 0L) {
-            if (expectedMd5.isEmpty() || md5File(target) == expectedMd5) return target
+            if (expectedMd5.isEmpty() || md5File(target) == expectedMd5) {
+                target.setReadOnly()
+                return target
+            }
         }
 
         val conn = (URL(location).openConnection() as HttpURLConnection).apply {
@@ -200,12 +213,18 @@ object NativeBytecodeBridge {
             readTimeout = 20000
             setRequestProperty("User-Agent", "okhttp/4.12.0")
         }
+        val status = conn.responseCode
+        require(status in 200..299) { "HTTP $status downloading artifact: $location" }
         val bytes = conn.inputStream.use { it.readBytes() }
-        require(bytes.isNotEmpty() && bytes.size <= 32 * 1024 * 1024) { "Invalid artifact size" }
+        require(bytes.size >= 4 && bytes.size <= 32 * 1024 * 1024) { "Invalid artifact size: ${bytes.size}" }
+        val isZip = bytes[0] == 0x50.toByte() && bytes[1] == 0x4B.toByte()
+        val isDex = bytes[0] == 0x64.toByte() && bytes[1] == 0x65.toByte() && bytes[2] == 0x78.toByte() && bytes[3] == 0x0A.toByte()
+        require(isZip || isDex) { "Invalid DEX/JAR archive header from: $location" }
         if (expectedMd5.isNotEmpty()) {
             val actual = md5Bytes(bytes)
             require(actual == expectedMd5) { "Artifact MD5 mismatch: $actual != $expectedMd5" }
         }
+        if (target.exists()) target.setWritable(true)
         FileOutputStream(target).use { it.write(bytes) }
         target.setReadOnly()
         return target
@@ -253,7 +272,7 @@ object NativeBytecodeBridge {
     ) {
         if (bootstrapClasses.isEmpty()) return
         val key = "$artifactPath|${bootstrapClasses.joinToString(",")}|$bootstrapMethod"
-        if (bootstrappedLoaders.putIfAbsent(key, true) != null) return
+        if (bootstrappedLoaders[key] == true) return
         val appCtx = context.applicationContext ?: context
         for (clsName in bootstrapClasses) {
             val cls = try {
@@ -272,14 +291,17 @@ object NativeBytecodeBridge {
             }
             if (mCtx != null) {
                 mCtx.invoke(null, appCtx)
+                bootstrappedLoaders[key] = true
                 return
             }
             val mEmpty = cls.methods.firstOrNull { it.name == bootstrapMethod && it.parameterTypes.isEmpty() }
             if (mEmpty != null) {
                 mEmpty.invoke(null)
+                bootstrappedLoaders[key] = true
                 return
             }
         }
+        bootstrappedLoaders[key] = true
     }
 
     private fun resolveTargetClass(loader: ClassLoader, candidates: List<String>): Class<*> {
@@ -341,4 +363,17 @@ object NativeBytecodeBridge {
         MessageDigest.getInstance("MD5").digest(bytes).joinToString("") { "%02x".format(it) }
 
     private fun md5File(file: File): String = md5Bytes(file.readBytes())
+
+    private class SandboxApplication(
+        base: Context,
+        private val customLoader: ClassLoader,
+    ) : Application() {
+        init {
+            attachBaseContext(base)
+        }
+
+        override fun getClassLoader(): ClassLoader = customLoader
+
+        override fun getApplicationContext(): Context = this
+    }
 }

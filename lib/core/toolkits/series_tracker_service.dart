@@ -7,6 +7,7 @@ import 'dsl_toolkit_catalog_router.dart';
 /// 单部追更影视条目快照
 class TrackedSeriesEntry {
   final String entryId;
+  final String appId;
   final String sourceId;
   final String sourceType;
   final String apiBase;
@@ -21,6 +22,7 @@ class TrackedSeriesEntry {
 
   const TrackedSeriesEntry({
     required this.entryId,
+    this.appId = '',
     required this.sourceId,
     this.sourceType = '',
     this.apiBase = '',
@@ -50,6 +52,7 @@ class TrackedSeriesEntry {
   }) {
     return TrackedSeriesEntry(
       entryId: entryId,
+      appId: appId,
       sourceId: sourceId,
       sourceType: sourceType ?? this.sourceType,
       apiBase: apiBase ?? this.apiBase,
@@ -66,6 +69,7 @@ class TrackedSeriesEntry {
 
   Map<String, dynamic> toJson() => {
         'entryId': entryId,
+        if (appId.isNotEmpty) 'appId': appId,
         'sourceId': sourceId,
         if (sourceType.isNotEmpty) 'sourceType': sourceType,
         if (apiBase.isNotEmpty) 'apiBase': apiBase,
@@ -85,6 +89,7 @@ class TrackedSeriesEntry {
     final rawId = '${json['entryId'] ?? ''}'.trim();
     return TrackedSeriesEntry(
       entryId: rawId.isNotEmpty ? rawId : buildId(sourceId, itemId),
+      appId: '${json['appId'] ?? ''}'.trim(),
       sourceId: sourceId,
       sourceType: '${json['sourceType'] ?? ''}'.trim(),
       apiBase: '${json['apiBase'] ?? ''}'.trim(),
@@ -108,6 +113,7 @@ class TrackedSeriesEntry {
     return {
       'id': itemId,
       'entryId': entryId,
+      if (appId.isNotEmpty) 'appId': appId,
       'sourceId': sourceId,
       if (sourceType.isNotEmpty) 'sourceType': sourceType,
       'title': title,
@@ -131,16 +137,18 @@ class SeriesTrackerService {
 
   static const String storageKey = 'dsl_series_tracker_v1';
 
-  static Future<List<TrackedSeriesEntry>> loadTracked() async {
+  static Future<List<TrackedSeriesEntry>> loadTracked({String appId = ''}) async {
     try {
       final raw = await AppDatabase.instance.getVar(storageKey);
       if (raw == null || raw.trim().isEmpty) return const [];
       final decoded = jsonDecode(raw);
       if (decoded is! List) return const [];
+      final cleanAppId = appId.trim();
       return decoded
           .whereType<Map>()
           .map((e) => TrackedSeriesEntry.fromJson(Map<String, dynamic>.from(e)))
           .where((e) => e.itemId.isNotEmpty && e.title.isNotEmpty)
+          .where((e) => cleanAppId.isEmpty || e.appId == cleanAppId)
           .toList();
     } catch (_) {
       return const [];
@@ -150,9 +158,10 @@ class SeriesTrackerService {
   static Future<bool> isTracked({
     required String sourceId,
     required String itemId,
+    String appId = '',
   }) async {
     final targetId = TrackedSeriesEntry.buildId(sourceId, itemId);
-    final items = await loadTracked();
+    final items = await loadTracked(appId: appId);
     return items.any((e) => e.entryId == targetId || e.itemId == itemId.trim());
   }
 
@@ -160,6 +169,7 @@ class SeriesTrackerService {
     required String sourceId,
     required String itemId,
     required String title,
+    String appId = '',
     String sourceType = '',
     String apiBase = '',
     String detailUrl = '',
@@ -172,9 +182,12 @@ class SeriesTrackerService {
     if (cleanItemId.isEmpty || cleanTitle.isEmpty) {
       return const {'tracked': false};
     }
+    final cleanAppId = appId.trim();
     final targetId = TrackedSeriesEntry.buildId(sourceId, cleanItemId);
     final current = List<TrackedSeriesEntry>.from(await loadTracked());
-    final existingIdx = current.indexWhere((e) => e.entryId == targetId);
+    final existingIdx = current.indexWhere(
+      (e) => e.entryId == targetId && (cleanAppId.isEmpty || e.appId.isEmpty || e.appId == cleanAppId),
+    );
     if (existingIdx >= 0) {
       current.removeAt(existingIdx);
       await _saveAll(current);
@@ -182,6 +195,7 @@ class SeriesTrackerService {
     }
     final added = TrackedSeriesEntry(
       entryId: targetId,
+      appId: cleanAppId,
       sourceId: sourceId.trim(),
       sourceType: sourceType.trim(),
       apiBase: apiBase.trim(),
@@ -199,14 +213,24 @@ class SeriesTrackerService {
     return {'tracked': true, 'label': '已追更 · 点击取消', 'entryId': targetId, 'entry': added.toCardMap()};
   }
 
-  static Future<void> removeTracked(String entryId) async {
+  static Future<void> removeTracked(String entryId, {String appId = ''}) async {
+    final cleanAppId = appId.trim();
     final current = List<TrackedSeriesEntry>.from(await loadTracked());
-    current.removeWhere((e) => e.entryId == entryId || e.itemId == entryId);
+    current.removeWhere(
+      (e) => (e.entryId == entryId || e.itemId == entryId) && (cleanAppId.isEmpty || e.appId == cleanAppId),
+    );
     await _saveAll(current);
   }
 
-  static Future<void> clearAll() async {
-    await _saveAll(const []);
+  static Future<void> clearAll({String appId = ''}) async {
+    final cleanAppId = appId.trim();
+    if (cleanAppId.isEmpty) {
+      await _saveAll(const []);
+      return;
+    }
+    final current = List<TrackedSeriesEntry>.from(await loadTracked());
+    current.removeWhere((e) => e.appId == cleanAppId);
+    await _saveAll(current);
   }
 
   /// 向关联影视源检查追更剧集数量增量并更新提醒状态

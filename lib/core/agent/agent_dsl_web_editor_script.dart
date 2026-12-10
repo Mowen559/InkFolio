@@ -13,10 +13,13 @@ const DSL_SNIPPETS = [
   { ver: 'v2', label: 'setAppState (v2)', code: '{ "type": "setAppState", "patch": { "refreshedAt": "now" } }' },
   { ver: 'v2', label: 'navigateBack (v2)', code: '{ "type": "navigateBack", "delta": 1, "result": { "lastId": "${route.id}" } }' },
   { ver: 'v2', label: 'parallel (v2)', code: '{ "type": "parallel", "actions": [] }' },
-  { ver: 'v2', label: 'pagination (v2)', code: '"pagination": { "pipeline": "homeList", "assignTo": "state.items", "mode": "page", "paramKey": "page" }' }
+  { ver: 'v2', label: 'pagination (v2)', code: '"pagination": { "pipeline": "homeList", "assignTo": "state.items", "mode": "page", "paramKey": "page" }' },
+  { ver: 'v3', label: 'TopTabs (v3)', code: '{\n  "id": "tabs",\n  "type": "TopTabs",\n  "props": { "activeValue": "${state.tab}", "items": [{ "key": "main", "label": "首页" }] },\n  "children": []\n}' },
+  { ver: 'v3', label: 'Repeat (v3)', code: '{\n  "id": "rep",\n  "type": "Repeat",\n  "bind": "${state.records}",\n  "itemTemplate": { "id": "row", "type": "Text", "props": { "text": "${item.title}" } }\n}' }
 ];
 
 function detectDslVersion(obj) {
+  if (obj && obj.dslContract === 'v3') return 'v3';
   return obj && obj.dslContract === 'v2' ? 'v2' : 'v1';
 }
 
@@ -30,7 +33,7 @@ function onDeepAppLoaded(ruleObj, kind) {
     return;
   }
   const ver = detectDslVersion(ruleObj);
-  if (badge) badge.textContent = ver === 'v2' ? 'v2 (强契约)' : 'v1 (兼容)';
+  if (badge) badge.textContent = ver === 'v3' ? 'v3 (自由编排)' : ver === 'v2' ? 'v2 (强契约)' : 'v1 (兼容)';
   bar.classList.remove('hidden');
   renderDslSnippetBar(ver);
 }

@@ -5,7 +5,6 @@ import 'package:flutter/services.dart';
 import '../engine/catvod/catvod_node_host_client.dart';
 import '../engine/python/hiker_python_runner.dart';
 import 'dsl_resource_source_store.dart';
-import 'local_credential_vault_service.dart';
 import 'netdisk_account_store.dart';
 import 'pc_jar_runtime_bridge.dart';
 
@@ -88,16 +87,16 @@ class NeutralWorkerRuntimeBridge {
     final baseExt = '${step['extend'] ?? step['ext'] ?? ''}'.trim();
     final vaultNs = '${step['vaultNamespace'] ?? ''}'.trim();
 
-    var effectiveExt = await LocalCredentialVaultService.buildMergedExtend(
-      baseExt,
-      namespace: vaultNs,
-    );
-    if (step['includeLegacyExtend'] == true) {
-      effectiveExt = await NetdiskAccountStore.buildTvboxExtend(effectiveExt);
-    }
+    final effectiveAction = action == 'probe' ? 'probe' : (action == 'inspect' ? 'inspect' : 'invoke');
+    final effectiveExt = effectiveAction == 'invoke'
+        ? await NetdiskAccountStore.buildMergedTvboxExtend(
+            baseExt,
+            namespace: vaultNs,
+          )
+        : baseExt;
 
     final payload = <String, dynamic>{
-      'action': action == 'probe' ? 'probe' : (action == 'inspect' ? 'inspect' : 'invoke'),
+      'action': effectiveAction,
       if (pyPath.isNotEmpty) 'pyPath': pyPath,
       'method': method,
       'args': args,
@@ -133,6 +132,7 @@ class NeutralWorkerRuntimeBridge {
           });
         }
         if (action == 'invoke') {
+          final mergedExt = await NetdiskAccountStore.buildMergedTvboxExtend('${step['ext'] ?? ''}');
           return await _jarChannel.invokeMethod<dynamic>('invoke', {
             'jarPath': '${step['jarPath'] ?? step['path'] ?? ''}',
             'depJars': rawDepJars,
@@ -141,7 +141,7 @@ class NeutralWorkerRuntimeBridge {
             'bootstrapClasses': rawBootstrap,
             if (bootstrapMethod.isNotEmpty) 'bootstrapMethod': bootstrapMethod,
             'method': '${step['method'] ?? ''}',
-            'ext': '${step['ext'] ?? ''}',
+            'ext': mergedExt,
             'args': step['args'] is List ? step['args'] : const [],
           });
         }
@@ -161,6 +161,7 @@ class NeutralWorkerRuntimeBridge {
         );
       }
       if (action == 'invoke') {
+        final mergedExt = await NetdiskAccountStore.buildMergedTvboxExtend('${step['ext'] ?? ''}');
         return PcJarRuntimeBridge.invoke(
           dio ?? Dio(),
           jarPathOrUrl: '${step['jarPath'] ?? step['path'] ?? ''}',
@@ -168,7 +169,7 @@ class NeutralWorkerRuntimeBridge {
           className: '${step['className'] ?? ''}',
           classCandidates: rawCandidates,
           method: '${step['method'] ?? ''}',
-          ext: '${step['ext'] ?? ''}',
+          ext: mergedExt,
           args: step['args'] is List ? step['args'] as List : const [],
         );
       }

@@ -204,81 +204,47 @@ class HikerMicroKernelScript {
 
       }
 
-      // ES2022+ 垫片 (防御 QuickJS 引擎未实现 Array.prototype.at / String.prototype.at 导致现代规则报错)
-
-      if (typeof Array.prototype.at !== 'function') {
-
-        Array.prototype.at = function(n) {
-
-          n = Math.trunc(n) || 0;
-
-          if (n < 0) n += this.length;
-
-          if (n < 0 || n >= this.length) return undefined;
-
-          return this[n];
-
-        };
-
+      // ES2022+ 垫片 (必须设为 enumerable: false，防止破坏旧规则的 `for (var k in array)` 索引遍历)
+      function _defNonEnum(proto, key, fn) {
+        if (typeof proto[key] === 'function') return;
+        try {
+          Object.defineProperty(proto, key, {
+            value: fn,
+            writable: true,
+            configurable: true,
+            enumerable: false,
+          });
+        } catch (_) {
+          proto[key] = fn;
+        }
       }
-
-      if (typeof String.prototype.at !== 'function') {
-
-        String.prototype.at = function(n) {
-
-          n = Math.trunc(n) || 0;
-
-          if (n < 0) n += this.length;
-
-          if (n < 0 || n >= this.length) return undefined;
-
-          return this.charAt(n);
-
-        };
-
-      }
-
-      if (typeof Array.prototype.findLast !== 'function') {
-
-        Array.prototype.findLast = function(predicate, thisArg) {
-
-          for (var i = this.length - 1; i >= 0; i--) {
-
-            if (predicate.call(thisArg, this[i], i, this)) return this[i];
-
-          }
-
-          return undefined;
-
-        };
-
-      }
-
-      if (typeof Array.prototype.findLastIndex !== 'function') {
-
-        Array.prototype.findLastIndex = function(predicate, thisArg) {
-
-          for (var i = this.length - 1; i >= 0; i--) {
-
-            if (predicate.call(thisArg, this[i], i, this)) return i;
-
-          }
-
-          return -1;
-
-        };
-
-      }
-
-      if (typeof Object.hasOwn !== 'function') {
-
-        Object.hasOwn = function(obj, prop) {
-
-          return Object.prototype.hasOwnProperty.call(obj, prop);
-
-        };
-
-      }
+      _defNonEnum(Array.prototype, 'at', function(n) {
+        n = Math.trunc(n) || 0;
+        if (n < 0) n += this.length;
+        if (n < 0 || n >= this.length) return undefined;
+        return this[n];
+      });
+      _defNonEnum(String.prototype, 'at', function(n) {
+        n = Math.trunc(n) || 0;
+        if (n < 0) n += this.length;
+        if (n < 0 || n >= this.length) return undefined;
+        return this.charAt(n);
+      });
+      _defNonEnum(Array.prototype, 'findLast', function(predicate, thisArg) {
+        for (var i = this.length - 1; i >= 0; i--) {
+          if (predicate.call(thisArg, this[i], i, this)) return this[i];
+        }
+        return undefined;
+      });
+      _defNonEnum(Array.prototype, 'findLastIndex', function(predicate, thisArg) {
+        for (var i = this.length - 1; i >= 0; i--) {
+          if (predicate.call(thisArg, this[i], i, this)) return i;
+        }
+        return -1;
+      });
+      _defNonEnum(Object, 'hasOwn', function(obj, prop) {
+        return Object.prototype.hasOwnProperty.call(obj, prop);
+      });
 
       global.__pageParams = global.__pageParams || {};
 

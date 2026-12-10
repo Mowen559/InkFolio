@@ -19,7 +19,7 @@ class SyncStorageFilter {
     'sys_last_sync_timestamp',
     'sys_last_push_timestamp',
     'sys_last_pull_timestamp',
-    '__system_active_rule_id__',
+    '__system_active_rule_id__', '__hiker_native_java_compatibility__',
   };
 
   static const List<String> localOnlyPrefixes = [

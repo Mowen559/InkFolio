@@ -37,7 +37,8 @@ class DslExpressionAndExtractors {
     final (candidates, pipes) = parseFallbackAndPipes(rawExpr);
     dynamic val;
     for (final c in candidates) {
-      final v = readPath(context, c);
+      dynamic v;
+      try { v = jsonDecode(c); } catch (_) { v = readPath(context, c); }
       if (v != null && '$v'.isNotEmpty) {
         val = v;
         break;

@@ -197,9 +197,11 @@ class PlayerSourceResolver {
     );
     if (!isCurrentEpisode(request) || isPlayerDisposed(player)) return;
     bool aborted() => !isCurrentEpisode(request) || isPlayerDisposed(player);
+    final isLocalTarget = !openTarget.startsWith('http://') && !openTarget.startsWith('https://');
     await configurePlayerDirectAndUa(
       player,
       userAgent: headers['User-Agent'] ?? headers['user-agent'],
+      isLocalFile: isLocalTarget,
       isCancelled: aborted,
     );
     if (aborted()) return;

@@ -12,6 +12,7 @@ import '../bridge/engine_filesystem_bridge.dart';
 import '../bridge/js_code_sanitizer.dart';
 import '../bridge/shield_webview_fallback.dart';
 import '../builtin_meta_templates.dart';
+import '../hiker_http_executor.dart';
 import '../sandbox/hiker_module_loader.dart';
 import '../sandbox/hiker_sandbox_kernel.dart';
 import '../sandbox/hiker_shim_bridge.dart';
@@ -317,9 +318,11 @@ class JsEngineSandboxInitializer {
       try {
         final fetchFuture = prefetchFetcher != null
             ? prefetchFetcher(fetchUrl, headers)
-            : AppHttpClient.instance.fetchText(
-                fetchUrl,
+            : HikerHttpExecutor.instance.executeFetch(
+                rawUrl: fetchUrl,
                 headers: headers,
+                fallbackUa: rule.ua,
+                ruleTitle: rule.title,
                 timeoutMs: 12000,
               );
         preloadedHtml = await fetchFuture.timeout(

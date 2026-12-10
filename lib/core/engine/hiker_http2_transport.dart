@@ -216,9 +216,10 @@ class HikerHttp2Transport {
       final boundUa = uri.host.isNotEmpty ? HybridCookieBridge.instance.getBoundUaForHost(uri.host) : null;
       final ua = (boundUa != null && boundUa.isNotEmpty)
           ? boundUa
-          : ((fallbackUa != null && fallbackUa.trim().isNotEmpty)
-              ? AppHttpClient.resolveUserAgent(fallbackUa.trim())
-              : AppHttpClient.platformDefaultUa);
+          : AppHttpClient.resolveUserAgent(
+              fallbackUa,
+              preferDesktopFallback: !uri.host.toLowerCase().startsWith('m.'),
+            );
       out.add(Header.ascii('user-agent', ua));
     }
     if (!hasCookie && uri.host.isNotEmpty) {

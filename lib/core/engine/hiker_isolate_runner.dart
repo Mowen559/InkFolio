@@ -1,4 +1,5 @@
 import 'dart:async';
+import '../config/hiker_java_policy.dart';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
@@ -15,10 +16,8 @@ import 'isolate/isolate_assets_and_storage.dart';
 import 'isolate/isolate_host_rpc_handler.dart';
 import 'isolate/isolate_warm_pool.dart';
 import 'isolate/isolate_worker_session.dart';
-
 typedef HikerWebViewFetcher = Future<String> Function(
     String url, Map<String, dynamic> options);
-
 /// A page owns its QuickJS runtime in a worker isolate. Widget callbacks and
 /// platform WebViews stay on the root isolate.
 class HikerIsolateRunner {
@@ -31,7 +30,6 @@ class HikerIsolateRunner {
     this.poolScope = 'default',
     this.ephemeralStorage = false,
   });
-
   factory HikerIsolateRunner.acquire({
     required HikerRule rule,
     Duration timeout = const Duration(seconds: 60),
@@ -47,9 +45,7 @@ class HikerIsolateRunner {
         poolable: true,
         poolScope: poolScope,
       );
-
   static bool _purgedLegacyMirrors = false;
-
   final HikerRule rule;
   final Duration timeout;
   final HikerWebViewFetcher? webViewFetcher;
@@ -57,6 +53,7 @@ class HikerIsolateRunner {
   final bool poolable;
   final String poolScope;
   final bool ephemeralStorage;
+  bool _javaEnhanced = false;
   final _ready = Completer<SendPort>();
   final _cancelled = Completer<void>();
   WarmWorkerSlot? _slot;
@@ -66,29 +63,23 @@ class HikerIsolateRunner {
   bool _recycled = false;
   final _workerStopped = Completer<void>();
   final _hostRequests = <Future<void>>{};
-
   Future<void> get closed async {
     await _workerStopped.future;
     await Future.wait(_hostRequests.toList());
   }
-
   Completer<Object?>? _pending;
   Future<void>? _starting;
   bool _disposed = false;
   Future<void> _writes = Future.value();
-
   /// 异步入队变量存储任务，保证线程安全与时钟有序
   static Future<void> enqueueVarWrite(String key, String? value, [String? ruleTitle]) =>
       IsolateAssetsAndStorage.enqueueVarWrite(key, value, ruleTitle);
-
   /// 等待当前所有排队的持久化变量落库完成，确保后续新 Worker 沙箱预读变量时 100% 完整
   static Future<void> drainStorageWrites() =>
       IsolateAssetsAndStorage.drainStorageWrites();
-
   /// 使指定规则的温热 Worker 池失效并递增代际，防止切源后在途旧 Worker 被复用
   static void invalidateRulePool(String ruleTitle) =>
       HikerIsolateWarmPool.instance.invalidateRule(ruleTitle);
-
   void Function(List<RuleItem>)? onInitialResult;
   void Function(HikerUiAction)? onUiAction;
   void Function()? onRefresh;
@@ -218,11 +209,22 @@ class HikerIsolateRunner {
     } catch (_) {}
   }
 
+  Future<int> _registerHost(String token, String? effectiveFilesDir) async {
+    return IsolateHostRpcHandler.registerSyncSession(
+      token: token, rule: rule, webViewFetcher: webViewFetcher,
+      cancelled: _cancelled.future, isDisposed: () => _disposed,
+      onWebViewRequest: () => webViewRequests++, onWebViewFailure: () => webViewFailures++,
+      trackWrite: (write) => _writes = write, filesDirectory: effectiveFilesDir,
+      ephemeralStorage: ephemeralStorage, javaEnhanced: _javaEnhanced,
+    );
+  }
   Future<void> _start() async {
-    final signature = HikerIsolateWarmPool.computeSignature(rule, ruleFilesDirectory, poolScope: poolScope);
+    _javaEnhanced = await HikerJavaPolicy.capture(rule);
+    final signature = HikerIsolateWarmPool.computeSignature(rule, ruleFilesDirectory, poolScope: '$poolScope:java=$_javaEnhanced');
     if (poolable) {
       final pooled = HikerIsolateWarmPool.instance.acquire(signature);
       if (pooled != null) {
+        if (_javaEnhanced) await _registerHost(pooled.replies.path, ruleFilesDirectory ?? EngineFileSystemBridge.persistentRootDirectory);
         _slot = pooled;
         _isWarmAcquired = true;
         pooled.onMessage = _onMessage;
@@ -243,17 +245,11 @@ class HikerIsolateRunner {
     final messages = ReceivePort();
     _ready.future.ignore();
     final effectiveFilesDir = ruleFilesDirectory ?? EngineFileSystemBridge.persistentRootDirectory;
-    final syncPort = await IsolateHostRpcHandler.registerSyncSession(
-      token: replies.path, rule: rule, webViewFetcher: webViewFetcher,
-      cancelled: _cancelled.future, isDisposed: () => _disposed,
-      onWebViewRequest: () => webViewRequests++, onWebViewFailure: () => webViewFailures++,
-      trackWrite: (write) => _writes = write, filesDirectory: effectiveFilesDir,
-      ephemeralStorage: ephemeralStorage,
-    );
+    final syncPort = await _registerHost(replies.path, effectiveFilesDir);
     try {
       final isolate = await Isolate.spawn(
         runHikerWorkerSession,
-        (messages.sendPort, rule, assets, replies.path, RuleKeyVaultService.instance.snapshot, effectiveFilesDir, syncPort),
+        (messages.sendPort, rule, assets, replies.path, RuleKeyVaultService.instance.snapshot, effectiveFilesDir, syncPort, _javaEnhanced),
         debugName: 'hiker:${rule.title}', onError: messages.sendPort, onExit: messages.sendPort,
       );
       final slot = WarmWorkerSlot(
@@ -409,7 +405,7 @@ class HikerIsolateRunner {
           onWebViewFailure: () => webViewFailures++,
           trackWrite: (write) => _writes = write,
           filesDirectory: ruleFilesDirectory ?? EngineFileSystemBridge.persistentRootDirectory,
-          ephemeralStorage: ephemeralStorage,
+          ephemeralStorage: ephemeralStorage, javaEnhanced: _javaEnhanced,
         );
         _hostRequests.add(request);
         request.whenComplete(() => _hostRequests.remove(request)).ignore();
