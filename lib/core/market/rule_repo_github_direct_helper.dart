@@ -84,7 +84,14 @@ class RuleRepoGithubDirectHelper {
 
   /// 使用个人仓库 Token 直接建分支、写入 `rule.json` / `meta.json` 并发起 Pull Request
   static Future<RuleRepoSubmissionResult> submitDirectPr({
-    required Dio dio,
+    Dio? dio,
+    Future<Response<dynamic>> Function({
+      required String url,
+      String method,
+      dynamic data,
+      Map<String, dynamic>? queryParameters,
+      Options? options,
+    })? requestFn,
     required String repo,
     required String token,
     required String title,
@@ -95,6 +102,25 @@ class RuleRepoGithubDirectHelper {
     required String contributorName,
     required String ruleContent,
   }) async {
+    Future<Response<dynamic>> exec(
+      String url, {
+      String method = 'GET',
+      dynamic data,
+      Map<String, dynamic>? queryParameters,
+      Options? options,
+    }) {
+      if (requestFn != null) {
+        return requestFn(url: url, method: method, data: data, queryParameters: queryParameters, options: options);
+      }
+      final client = dio!;
+      return client.request<dynamic>(
+        url,
+        data: data,
+        queryParameters: queryParameters,
+        options: (options ?? Options()).copyWith(method: method),
+      );
+    }
+
     final headers = <String, dynamic>{
       'Authorization': 'Bearer ${token.trim()}',
       'Accept': 'application/vnd.github.v3+json',
@@ -104,19 +130,20 @@ class RuleRepoGithubDirectHelper {
     final slug = buildDeterministicSlug(category: category, title: title, author: author);
     final branch = 'submit/$slug-${DateTime.now().millisecondsSinceEpoch.toString().substring(9)}';
 
-    final refResp = await dio.get<dynamic>('$baseApi/git/ref/heads/main', options: Options(headers: headers));
+    final refResp = await exec('$baseApi/git/ref/heads/main', options: Options(headers: headers));
     final refMap = refResp.data is String ? jsonDecode(refResp.data as String) : refResp.data;
     final mainSha = '${(refMap as Map)['object']['sha']}';
 
-    await dio.post<dynamic>(
+    await exec(
       '$baseApi/git/refs',
+      method: 'POST',
       data: {'ref': 'refs/heads/$branch', 'sha': mainSha},
       options: Options(headers: headers),
     );
 
     Future<String?> fetchExistingSha(String path) async {
       try {
-        final r = await dio.get<dynamic>(
+        final r = await exec(
           '$baseApi/contents/$path',
           queryParameters: {'ref': branch},
           options: Options(headers: headers),
@@ -131,8 +158,9 @@ class RuleRepoGithubDirectHelper {
     final formattedRule = '${ruleContent.trim()}\n';
     final rulePath = 'rules/$category/$slug/rule.json';
     final ruleSha = await fetchExistingSha(rulePath);
-    await dio.put<dynamic>(
+    await exec(
       '$baseApi/contents/$rulePath',
+      method: 'PUT',
       data: {
         'message': 'feat(rules): 添加 《$title》 规则资产',
         'content': base64Encode(utf8.encode(formattedRule)),
@@ -153,8 +181,9 @@ class RuleRepoGithubDirectHelper {
       'updatedAt': DateTime.now().toIso8601String().split('T').first,
       'contributor': contributorName,
     });
-    await dio.put<dynamic>(
+    await exec(
       '$baseApi/contents/$metaPath',
+      method: 'PUT',
       data: {
         'message': 'feat(rules): 添加 《$title》 元数据',
         'content': base64Encode(utf8.encode('$metaContent\n')),
@@ -164,8 +193,9 @@ class RuleRepoGithubDirectHelper {
       options: Options(headers: headers),
     );
 
-    final prResp = await dio.post<dynamic>(
+    final prResp = await exec(
       '$baseApi/pulls',
+      method: 'POST',
       data: {
         'title': '[社区投递] 《$title》 - $description',
         'head': branch,

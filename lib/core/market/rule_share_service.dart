@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import '../../domain/models/hiker_rule_export_serializer.dart';
 import '../../domain/models/rule.dart';
 import '../auth/cloud_auth_service.dart';
+import '../network/http_client.dart';
 import 'cloud_share_drive_service.dart';
 
 /// 支持的云剪贴板通道
@@ -38,16 +39,36 @@ class RuleShareService {
   factory RuleShareService() => instance;
   RuleShareService._internal();
 
-  final Dio _dio = Dio(
-    BaseOptions(
+  static const Map<String, String> _mobileShareHeaders = {
+    'User-Agent':
+        'Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Mobile Safari/537.36',
+  };
+
+  Future<Response<dynamic>> _postPaste(
+    String url, {
+    required dynamic data,
+    required Options options,
+    Dio? customDio,
+  }) {
+    final mergedHeaders = <String, dynamic>{
+      ..._mobileShareHeaders,
+      ...?options.headers,
+    };
+    final effectiveOpts = options.copyWith(
+      headers: mergedHeaders,
       connectTimeout: const Duration(seconds: 10),
       receiveTimeout: const Duration(seconds: 15),
-      headers: {
-        'User-Agent':
-            'Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Mobile Safari/537.36',
-      },
-    ),
-  );
+    );
+    if (customDio != null) {
+      return customDio.post<dynamic>(url, data: data, options: effectiveOpts);
+    }
+    return AppHttpClient.instance.requestSmart(
+      url,
+      method: 'POST',
+      data: data,
+      options: effectiveOpts,
+    );
+  }
 
   /// 字段清洗与规范化：对齐 PC 端及海阔视界官方移动端规范
   Map<String, dynamic> sanitizeRuleForExport(HikerRule rule) =>
@@ -98,8 +119,8 @@ class RuleShareService {
         : '云6oooole/xxxxxx/$codeId';
   }
 
-  Future<String?> _uploadToCmdIm(String content) async {
-    final resp = await _dio.post(
+  Future<String?> _uploadToCmdIm(String content, {Dio? customDio}) async {
+    final resp = await _postPaste(
       'https://cmd.im/',
       data: 'txt=${Uri.encodeQueryComponent(content)}',
       options: Options(
@@ -107,18 +128,20 @@ class RuleShareService {
         followRedirects: false,
         validateStatus: (status) => status != null && status < 400,
       ),
+      customDio: customDio,
     );
     final location = resp.headers.value('location');
     return parseCmdImLocation(location);
   }
 
-  Future<String?> _uploadToPasteMe(String content) async {
-    final resp = await _dio.post(
+  Future<String?> _uploadToPasteMe(String content, {Dio? customDio}) async {
+    final resp = await _postPaste(
       'https://pasteme.tyrantg.com/api/create',
       data: {'content': content},
       options: Options(
         contentType: Headers.jsonContentType,
       ),
+      customDio: customDio,
     );
     return parsePasteMeResponse(resp.data);
   }
@@ -178,7 +201,11 @@ class RuleShareService {
   }
 
   /// 上传纯文本到云剪贴板（对齐海阔原生 sharePaste(content, paste)）
-  Future<String> uploadTextPaste(String content, {String? preferred}) async {
+  Future<String> uploadTextPaste(
+    String content, {
+    String? preferred,
+    @visibleForTesting Dio? customDio,
+  }) async {
     final text = content.trim();
     if (text.isEmpty) return '';
     final pref = (preferred ?? '').toLowerCase();
@@ -188,8 +215,8 @@ class RuleShareService {
     for (final provider in providers) {
       try {
         final token = provider == CloudPasteProvider.cmdIm
-            ? await _uploadToCmdIm(text)
-            : await _uploadToPasteMe(text);
+            ? await _uploadToCmdIm(text, customDio: customDio)
+            : await _uploadToPasteMe(text, customDio: customDio);
         if (token != null && token.isNotEmpty) return token;
       } catch (e) {
         debugPrint('[RuleShareService] uploadTextPaste(${provider.name}) 失败: $e');

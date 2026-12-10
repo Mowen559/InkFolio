@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/foundation.dart';
@@ -12,8 +13,10 @@ import '../player/local_media_proxy_router.dart';
 import 'hiker_virtual_protocol_resolver.dart';
 import 'resilient_http_connector.dart';
 import 'response_charset_decoder.dart';
+import 'smart_http_executor.dart';
+import 'smart_proxy_policy.dart';
 
-typedef HttpTextFetchResult = ({String body, int? statusCode, String? error});
+export 'smart_proxy_policy.dart' show HttpTextFetchResult, SmartProxyPolicy, SmartProxyTier;
 
 /// 移动端网络请求中枢 (统一管理 Header, CookieJar, Timeout, 证书穿透)
 class AppHttpClient {
@@ -80,6 +83,7 @@ class AppHttpClient {
 
     // 忽略 SSL 证书自签或过期问题，并沿用快照后的真实系统代理（避免 libmpv 清空环境代理后失效）
     LocalMediaProxyRouter.instance.captureOriginalSystemProxy();
+    unawaited(LocalMediaProxyRouter.instance.refreshSystemProxy());
     if (dio.httpClientAdapter is IOHttpClientAdapter) {
       (dio.httpClientAdapter as IOHttpClientAdapter).createHttpClient = () {
         final client = HttpClient();
@@ -184,6 +188,28 @@ class AppHttpClient {
     return (url: pureUrl, method: method, headers: parsedHeaders);
   }
 
+  /// 统一智能代理调度入口：接入三层分级选路、Happy Eyeballs 自适应与写请求防重放守卫
+  Future<Response<dynamic>> requestSmart(
+    String url, {
+    String method = 'GET',
+    dynamic data,
+    Map<String, dynamic>? queryParameters,
+    Options? options,
+    bool forceDirect = false,
+  }) {
+    return SmartHttpExecutor.sendRequest(
+      url: url,
+      directDio: directDio,
+      proxyDio: dio,
+      nativeDio: nativeDio,
+      method: method,
+      data: data,
+      queryParameters: queryParameters,
+      options: options,
+      forceDirect: forceDirect,
+    );
+  }
+
   /// 执行通用 GET/POST 文本抓取（失败时返回空串，内部复用高可用回退通道）
   Future<String> fetchText(
     String url, {
@@ -226,95 +252,24 @@ class AppHttpClient {
     final effectiveHeaders = _buildEffectiveHeaders(headers, parsedHiker.headers);
     final isGithub = _isGithubUrl(requestUrl);
     final urlsToTry = _buildCandidateUrls(requestUrl, effectiveMethod, isGithub);
-    final clients = direct
-        ? [directDio, if (nativeDio != null) nativeDio!]
-        : (isGithub
-            ? [dio, directDio, if (nativeDio != null) nativeDio!]
-            : [directDio, dio, if (nativeDio != null) nativeDio!]);
-
-    int? lastStatusCode;
-    String? lastError;
-
-    for (final targetUrl in urlsToTry) {
-      for (int ci = 0; ci < clients.length; ci++) {
-        final isFirstOfMany = clients.length > 1 && ci == 0;
-        final hopTimeoutMs = (isFirstOfMany && timeoutMs != null && timeoutMs > 6000)
-            ? 6000
-            : timeoutMs;
-        final options = Options(
-          method: effectiveMethod.toUpperCase(),
-          responseType: ResponseType.plain,
-          headers: effectiveHeaders,
-          connectTimeout: hopTimeoutMs != null ? Duration(milliseconds: hopTimeoutMs) : null,
-          sendTimeout: hopTimeoutMs != null ? Duration(milliseconds: hopTimeoutMs) : null,
-          receiveTimeout: hopTimeoutMs != null ? Duration(milliseconds: hopTimeoutMs) : null,
-          validateStatus: (status) => status != null && status > 0,
-        );
-
-        try {
-          final response = await clients[ci].request<String>(
-            targetUrl,
-            data: data,
-            options: options,
-          );
-          final body = response.data ?? '';
-          lastStatusCode = response.statusCode;
-          if (body.trim().isNotEmpty && !_isHtmlErrorPage(targetUrl, body)) {
-            return (body: body, statusCode: response.statusCode, error: null);
-          }
-          lastError = response.statusCode != null
-              ? 'HTTP ${response.statusCode} 空响应'
-              : '服务端返回空响应';
-        } on DioException catch (e) {
-          final respData = e.response?.data?.toString();
-          if (respData != null && respData.trim().isNotEmpty) {
-            return (body: respData, statusCode: e.response?.statusCode, error: null);
-          }
-          lastStatusCode = e.response?.statusCode ?? lastStatusCode;
-          lastError = _formatDioError(e);
-          if (!silent && ci == clients.length - 1 && targetUrl == urlsToTry.last) {
-            debugPrint('[AppHttpClient] fetchText 异常 ($url): $e');
-          }
-          if (e.response != null) break;
-        } catch (e) {
-          lastError = e.toString();
-          if (!silent && ci == clients.length - 1 && targetUrl == urlsToTry.last) {
-            debugPrint('[AppHttpClient] fetchText 异常 ($url): $e');
-          }
-        }
-      }
-
-      if (!direct) {
-        final resilient = await _fetchViaResilientFallback(
-          targetUrl: targetUrl,
-          method: effectiveMethod,
-          headers: effectiveHeaders,
-          data: data,
-          timeoutMs: timeoutMs,
-        );
-        if (resilient.body.trim().isNotEmpty) {
-          return resilient;
-        }
-        lastStatusCode = resilient.statusCode ?? lastStatusCode;
-        lastError ??= resilient.error;
-      }
-
-      if (effectiveMethod.toUpperCase() == 'GET') {
-        final strHeaders = effectiveHeaders.map((k, v) => MapEntry(k, '$v'));
-        final proxyUrl = direct ? null : _extractHttpProxyUrl(Uri.tryParse(targetUrl));
-        final curlBody = await DownloadCurlFallback.runCurlText(
-          targetUrl,
-          headers: strHeaders,
-          noProxy: direct || proxyUrl == null,
-          proxyUrl: proxyUrl,
-        );
-        if (curlBody != null && curlBody.trim().isNotEmpty && !_isHtmlErrorPage(targetUrl, curlBody)) {
-          return (body: curlBody, statusCode: 200, error: null);
-        }
-      }
-    }
-
-    return (body: '', statusCode: lastStatusCode, error: lastError);
+    return SmartHttpExecutor.fetchText(
+      requestUrl: requestUrl,
+      urlsToTry: urlsToTry,
+      method: effectiveMethod,
+      headers: effectiveHeaders,
+      data: data,
+      timeoutMs: timeoutMs,
+      silent: silent,
+      direct: direct,
+      directDio: directDio,
+      proxyDio: dio,
+      nativeDio: nativeDio,
+      isHtmlErrorPage: _isHtmlErrorPage,
+      formatDioError: _formatDioError,
+      resilientFallback: _fetchViaResilientFallback,
+      curlTextFallback: DownloadCurlFallback.runCurlText,
+      extractHttpProxyUrl: _extractHttpProxyUrl,
+    );
   }
 
   static String? _extractHttpProxyUrl(Uri? uri) {

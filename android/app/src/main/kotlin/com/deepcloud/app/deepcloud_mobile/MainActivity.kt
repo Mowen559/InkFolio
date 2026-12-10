@@ -128,6 +128,9 @@ class MainActivity : FlutterActivity() {
                     applyDisplayCutoutSymmetry()
                     result.success(true)
                 }
+                "getSystemProxy" -> {
+                    result.success(resolveAndroidSystemProxy())
+                }
                 else -> result.notImplemented()
             }
         }
@@ -399,6 +402,33 @@ class MainActivity : FlutterActivity() {
             syncPipTaskMonitorService()
             mainHandler.removeCallbacks(dismissCheckRunnable)
             mainHandler.postDelayed(dismissCheckRunnable, 260L)
+        }
+    }
+
+    private fun resolveAndroidSystemProxy(): String? {
+        return try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+                val proxyInfo = cm?.defaultProxy
+                    ?: cm?.activeNetwork?.let { cm.getLinkProperties(it)?.httpProxy }
+                val host = proxyInfo?.host?.trim()
+                val port = proxyInfo?.port ?: -1
+                if (!host.isNullOrEmpty() && port > 0) {
+                    return "PROXY $host:$port"
+                }
+            }
+            val propHost = System.getProperty("https.proxyHost")?.trim()
+                ?.takeIf { it.isNotEmpty() }
+                ?: System.getProperty("http.proxyHost")?.trim()?.takeIf { it.isNotEmpty() }
+            val propPort = System.getProperty("https.proxyPort")?.toIntOrNull()
+                ?: System.getProperty("http.proxyPort")?.toIntOrNull()
+            if (!propHost.isNullOrEmpty() && propPort != null && propPort > 0) {
+                "PROXY $propHost:$propPort"
+            } else {
+                null
+            }
+        } catch (_: Throwable) {
+            null
         }
     }
 }

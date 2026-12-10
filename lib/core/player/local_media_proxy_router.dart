@@ -1,7 +1,8 @@
 import 'dart:async';
 import 'dart:io';
 import 'package:flutter/foundation.dart';
-import '../toolkits/netdisk_account_store.dart';
+import 'package:flutter/services.dart';
+import '../network/smart_proxy_policy.dart';
 
 class _CachedRoute {
   final bool useProxy;
@@ -22,16 +23,31 @@ class LocalMediaProxyRouter {
   final Duration directHeadStart;
   final Duration routeCacheTtl;
 
+  static const MethodChannel _windowChannel = MethodChannel('deepcloud/window');
+
   String? _capturedProxyDirective;
+  String? _lastProxyFingerprint;
   bool _capturedFromEnv = false;
   final Map<String, _CachedRoute> _hostRouteCache = {};
+  final Map<String, Future<bool>> _inFlightProbes = {};
 
   LocalMediaProxyRouter({
     this.directHeadStart = const Duration(milliseconds: 250),
     this.routeCacheTtl = const Duration(minutes: 10),
   });
 
-  /// 在清空进程环境变量（NO_PROXY=*）之前捕获真实系统代理，供本地流媒体代理按需复用
+  void _applyCapturedDirective(String? directive, {required bool fromEnv}) {
+    _capturedFromEnv = fromEnv;
+    final normalized = directive?.trim();
+    final effective = (normalized != null && normalized.isNotEmpty) ? normalized : null;
+    if (effective != _lastProxyFingerprint) {
+      _lastProxyFingerprint = effective;
+      clearCache();
+    }
+    _capturedProxyDirective = effective;
+  }
+
+  /// 在清空进程环境变量（NO_PROXY=*）之前捕获真实系统代理，供本地流媒体与全端网络按需复用
   void captureOriginalSystemProxy([Map<String, String>? env]) {
     final source = env ?? Platform.environment;
     final raw = _firstNonEmpty([
@@ -42,25 +58,60 @@ class LocalMediaProxyRouter {
     ]);
     final parsed = _normalizeProxyDirective(raw);
     if (parsed != null) {
-      _capturedProxyDirective = parsed;
-      _capturedFromEnv = true;
+      _applyCapturedDirective(parsed, fromEnv: true);
       return;
     }
     if (_capturedFromEnv) return;
     if (!kIsWeb && Platform.isWindows) {
-      final regProxy = _readWindowsRegistryProxy();
-      if (regProxy != null) _capturedProxyDirective = regProxy;
+      _applyCapturedDirective(_readWindowsRegistryProxy(), fromEnv: false);
+    }
+  }
+
+  /// 动态刷新系统代理（Android 读取原生 ProxyInfo / 属性，Windows 复查注册表），若代理指纹变化则自动清空旧缓存
+  Future<void> refreshSystemProxy({
+    @visibleForTesting Future<String?> Function()? androidProbeOverride,
+  }) async {
+    if (androidProbeOverride != null) {
+      try {
+        final raw = await androidProbeOverride().timeout(const Duration(milliseconds: 300));
+        _applyCapturedDirective(_normalizeProxyDirective(raw), fromEnv: false);
+      } catch (e) {
+        debugPrint('[LocalMediaProxyRouter] androidProbeOverride failed: $e');
+      }
+      return;
+    }
+    if (_capturedFromEnv) return;
+    if (!kIsWeb && Platform.isWindows) {
+      _applyCapturedDirective(_readWindowsRegistryProxy(), fromEnv: false);
+      return;
+    }
+    if (!kIsWeb && Platform.isAndroid) {
+      try {
+        final raw = await _windowChannel
+            .invokeMethod<String>('getSystemProxy')
+            .timeout(const Duration(milliseconds: 300));
+        _applyCapturedDirective(_normalizeProxyDirective(raw), fromEnv: false);
+      } catch (_) {}
     }
   }
 
   /// 供单测注入模拟代理指令（例如 `PROXY 127.0.0.1:7897` 或 `null`）
   @visibleForTesting
   void setCapturedProxyForTesting(String? directive) {
-    _capturedProxyDirective = directive;
-    _capturedFromEnv = directive != null;
+    _applyCapturedDirective(directive, fromEnv: directive != null);
   }
 
-  void clearCache() => _hostRouteCache.clear();
+  void clearCache() {
+    _hostRouteCache.clear();
+    _inFlightProbes.clear();
+  }
+
+  void invalidateHost(String host) {
+    final key = host.trim().toLowerCase();
+    if (key.isNotEmpty) {
+      _hostRouteCache.remove(key);
+    }
+  }
 
   bool? getCachedUseProxy(String host, {DateTime? now}) {
     final key = host.trim().toLowerCase();
@@ -95,14 +146,11 @@ class LocalMediaProxyRouter {
     return directive.isNotEmpty && directive != 'DIRECT';
   }
 
-  /// 国内主流网盘媒体 CDN 强制优先直连，避免 Happy Eyeballs 被海外系统代理抢跑导致限速卡顿
-  static bool shouldPreferDirectFirst(Uri uri) {
-    final host = uri.host.trim().toLowerCase();
-    if (host.isEmpty) return false;
-    return NetdiskAccountStore.matchProviderByHost(host, includeStreamDomains: true) != null;
-  }
+  /// 国内主流网盘与已知国内 CDN 域名强制优先直连，避免 Happy Eyeballs 被海外系统代理抢跑导致限速卡顿
+  static bool shouldPreferDirectFirst(Uri uri) =>
+      SmartProxyPolicy.classifyUri(uri) == SmartProxyTier.directOnly;
 
-  /// 兼容自定义响应类型（便于单测 mock）的自适应直连/代理选路与 Happy Eyeballs 竞速
+  /// 兼容自定义响应类型（便于单测 mock）的自适应直连/代理选路、分级策略与 Happy Eyeballs 竞速
   Future<({T response, bool usedProxy})> openAdaptive<T>({
     required Uri uri,
     required Future<T> Function({required bool direct}) open,
@@ -115,7 +163,8 @@ class LocalMediaProxyRouter {
       final res = await _openDirectWithRetry(open);
       return (response: res, usedProxy: false);
     }
-    if (shouldPreferDirectFirst(uri)) {
+    final tier = SmartProxyPolicy.classifyUri(uri);
+    if (tier == SmartProxyTier.directOnly) {
       try {
         final directRes = await _openDirectWithRetry(open);
         rememberHostRoute(host, useProxy: false, now: now);
@@ -123,6 +172,31 @@ class LocalMediaProxyRouter {
       } catch (_) {
         final proxyRes = await open(direct: false);
         return (response: proxyRes, usedProxy: true);
+      }
+    }
+    if (tier == SmartProxyTier.proxyPrefer) {
+      try {
+        final proxyRes = await open(direct: false);
+        final code = statusCodeOf(proxyRes);
+        if (code >= 200 && code < 400) {
+          rememberHostRoute(host, useProxy: true, now: now);
+          return (response: proxyRes, usedProxy: true);
+        }
+        if (SmartProxyPolicy.isBlockedStatusOrHtml(code)) {
+          try {
+            final directRes = await _openDirectWithRetry(open);
+            final directCode = statusCodeOf(directRes);
+            if (directCode >= 200 && directCode < 400) {
+              discardResponse(proxyRes);
+              return (response: directRes, usedProxy: false);
+            }
+            discardResponse(directRes);
+          } catch (_) {}
+        }
+        return (response: proxyRes, usedProxy: true);
+      } catch (_) {
+        final directRes = await _openDirectWithRetry(open);
+        return (response: directRes, usedProxy: false);
       }
     }
 
@@ -134,8 +208,8 @@ class LocalMediaProxyRouter {
         if (code >= 200 && code < 400) {
           return (response: primary, usedProxy: cachedUseProxy);
         }
-        // 缓存路由返回 403/5xx 时立即尝试另一路，避免节点状态变化导致死锁
-        if (code == 403 || code >= 500) {
+        // 缓存路由返回 403/429/451/5xx 等拦截时立即尝试另一路，避免节点状态变化导致死锁
+        if (SmartProxyPolicy.isBlockedStatusOrHtml(code)) {
           try {
             final alt = await open(direct: cachedUseProxy);
             final altCode = statusCodeOf(alt);
@@ -159,13 +233,38 @@ class LocalMediaProxyRouter {
       }
     }
 
-    return _raceDirectAndProxy<T>(
-      host: host,
-      open: open,
-      statusCodeOf: statusCodeOf,
-      discardResponse: discardResponse,
-      now: now,
-    );
+    // 同域并发探测合并（Single-flight）：避免多个并发请求重复触发双路竞速
+    final inFlight = _inFlightProbes[host];
+    if (inFlight != null) {
+      final wonWithProxy = await inFlight.catchError((_) => false);
+      final res = wonWithProxy ? await open(direct: false) : await _openDirectWithRetry(open);
+      return (response: res, usedProxy: wonWithProxy);
+    }
+
+    final probeCompleter = Completer<bool>();
+    _inFlightProbes[host] = probeCompleter.future;
+    try {
+      final result = await _raceDirectAndProxy<T>(
+        host: host,
+        open: open,
+        statusCodeOf: statusCodeOf,
+        discardResponse: discardResponse,
+        now: now,
+      );
+      if (!probeCompleter.isCompleted) {
+        probeCompleter.complete(result.usedProxy);
+      }
+      return result;
+    } catch (e) {
+      if (!probeCompleter.isCompleted) {
+        probeCompleter.complete(false);
+      }
+      rethrow;
+    } finally {
+      if (identical(_inFlightProbes[host], probeCompleter.future)) {
+        _inFlightProbes.remove(host);
+      }
+    }
   }
 
   Future<T> _openDirectWithRetry<T>(Future<T> Function({required bool direct}) open) async {
@@ -266,17 +365,7 @@ class LocalMediaProxyRouter {
     return completer.future;
   }
 
-  static bool isLocalOrPrivateHost(String host) {
-    final h = host.trim().toLowerCase();
-    if (h.isEmpty || h == 'localhost' || h == '127.0.0.1' || h == '::1') return true;
-    if (h.startsWith('10.') || h.startsWith('192.168.')) return true;
-    final m = RegExp(r'^172\.(\d+)\.').firstMatch(h);
-    if (m != null) {
-      final second = int.tryParse(m.group(1)!) ?? 0;
-      if (second >= 16 && second <= 31) return true;
-    }
-    return false;
-  }
+  static bool isLocalOrPrivateHost(String host) => SmartProxyPolicy.isLocalOrPrivateHost(host);
 
   static String? _firstNonEmpty(List<String?> values) {
     for (final v in values) {

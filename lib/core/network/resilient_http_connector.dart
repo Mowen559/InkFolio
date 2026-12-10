@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 import 'package:flutter/foundation.dart';
+import '../player/local_media_proxy_router.dart';
 import 'http_redirect_executor.dart';
 import 'resilient_dns_resolver.dart';
 
@@ -297,8 +298,7 @@ class ResilientHttpConnector {
 
   static bool _hasActiveSystemProxy(Uri uri) {
     try {
-      final proxy = HttpClient.findProxyFromEnvironment(uri).trim().toUpperCase();
-      return proxy.isNotEmpty && proxy != 'DIRECT';
+      return LocalMediaProxyRouter.instance.hasUsableSystemProxy(uri);
     } catch (_) {
       return false;
     }

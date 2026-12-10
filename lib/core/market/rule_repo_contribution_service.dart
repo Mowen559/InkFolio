@@ -1,11 +1,10 @@
 import 'dart:convert';
-import 'dart:io';
 import 'dart:math' as math;
 import 'package:dio/dio.dart';
-import 'package:dio/io.dart';
 import 'package:flutter/foundation.dart';
 import '../../domain/models/rule.dart';
 import '../auth/cloud_auth_service.dart';
+import '../network/http_client.dart';
 import 'rule_repo_github_direct_helper.dart';
 import 'rule_share_service.dart';
 
@@ -53,23 +52,8 @@ class RuleRepoContributionService {
     (value: 'crawler', label: '数据采集'),
   ];
 
-  late final Dio _dio = _createDio();
-
-  static Dio _createDio() {
-    final dio = Dio(BaseOptions(
-      connectTimeout: const Duration(seconds: 15),
-      receiveTimeout: const Duration(seconds: 45),
-    ));
-    dio.httpClientAdapter = IOHttpClientAdapter(
-      createHttpClient: () {
-        final client = HttpClient();
-        client.findProxy = HttpClient.findProxyFromEnvironment;
-        client.badCertificateCallback = (cert, host, port) => true;
-        return client;
-      },
-    );
-    return dio;
-  }
+  static const Duration _gatewayConnectTimeout = Duration(seconds: 15);
+  static const Duration _gatewayReceiveTimeout = Duration(seconds: 45);
 
   /// 解析默认提交用户名：已登录返回当前用户名，未登录返回“匿名用户”
   static String resolveDefaultContributor({CloudAuthService? auth}) {
@@ -143,7 +127,6 @@ class RuleRepoContributionService {
       'targetRepo': defaultRepo,
     };
 
-    final dio = customDio ?? _dio;
     String? lastError;
 
     final savedToken = (personalToken ?? '').trim().isNotEmpty
@@ -152,7 +135,11 @@ class RuleRepoContributionService {
     if (savedToken.isNotEmpty) {
       try {
         return await RuleRepoGithubDirectHelper.submitDirectPr(
-          dio: dio,
+          dio: customDio,
+          requestFn: customDio == null
+              ? ({required String url, String method = 'GET', dynamic data, Map<String, dynamic>? queryParameters, Options? options}) =>
+                  AppHttpClient.instance.requestSmart(url, method: method, data: data, queryParameters: queryParameters, options: options)
+              : null,
           repo: defaultRepo,
           token: savedToken,
           title: finalTitle,
@@ -170,11 +157,14 @@ class RuleRepoContributionService {
 
     for (final url in gatewayUrls) {
       try {
-        final resp = await dio.post<dynamic>(
-          url,
-          data: payload,
-          options: Options(contentType: Headers.jsonContentType),
+        final gwOptions = Options(
+          contentType: Headers.jsonContentType,
+          connectTimeout: _gatewayConnectTimeout,
+          receiveTimeout: _gatewayReceiveTimeout,
         );
+        final resp = customDio != null
+            ? await customDio.post<dynamic>(url, data: payload, options: gwOptions)
+            : await AppHttpClient.instance.requestSmart(url, method: 'POST', data: payload, options: gwOptions);
         final data = resp.data is String ? jsonDecode(resp.data as String) : resp.data;
         if (data is Map) {
           final ok = data['success'] == true;

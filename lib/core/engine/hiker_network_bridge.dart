@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 import 'bridge/engine_filesystem_bridge.dart';
+import 'hiker_curl_proxy_helper.dart';
 import 'hiker_github_mirror_router.dart';
 import '../util/hiker_url_resolver.dart';
 import '../network/http_body_coercer.dart';
@@ -396,43 +397,34 @@ class HikerNetworkBridge {
       for (final candidate in candidateUrls) {
         if (isCancelled?.call() ?? false) break;
         final rawArgs = List<String>.from(baseCurlArgs)..add(candidate);
-        final firstArgs = isGithub ? rawArgs : ['--noproxy', '*', ...rawArgs];
-        final secondArgs = isGithub ? ['--noproxy', '*', ...rawArgs] : rawArgs;
+        final plan = HikerCurlProxyHelper.buildAttemptPlan(url: candidate, rawArgs: rawArgs);
         ProcessResult? res;
-        try {
-          res = Process.runSync(
-            executable,
-            firstArgs,
-            runInShell: false,
-            stdoutEncoding: const Utf8Codec(allowMalformed: true),
-          );
-        } catch (procErr, procStack) {
-          debugPrint('[HikerNetworkBridge] Process.runSync 崩溃: $procErr\n$procStack');
-        }
+          try {
+            res = Process.runSync(
+              executable,
+              plan.firstArgs,
+              environment: plan.preferProxyFirst ? plan.cleanEnv : null,
+              runInShell: false,
+              stdoutEncoding: const Utf8Codec(allowMalformed: true),
+            );
+          } catch (procErr, procStack) { debugPrint('[HikerNetworkBridge] Process.runSync 崩溃: $procErr\n$procStack'); }
 
-        final stdoutStr = res?.stdout?.toString() ?? '';
-        final hasHttpHeader = (stdoutStr.contains('\r\n\r\n') || stdoutStr.contains('\n\n')) &&
-            (stdoutStr.contains('HTTP/1.') || stdoutStr.contains('HTTP/2'));
-        var isExitOk = res != null &&
-            (res.exitCode == 0 ||
-                ((res.exitCode == 18 || res.exitCode == 28 || res.exitCode == 1 || res.exitCode == 56) &&
-                    hasHttpHeader));
+          final stdoutStr = res?.stdout?.toString() ?? '';
+          final hasHttpHeader = (stdoutStr.contains('\r\n\r\n') || stdoutStr.contains('\n\n')) &&
+              (stdoutStr.contains('HTTP/1.') || stdoutStr.contains('HTTP/2'));
+          var isExitOk = res != null &&
+              (res.exitCode == 0 ||
+                  ((res.exitCode == 18 || res.exitCode == 28 || res.exitCode == 1 || res.exitCode == 56) &&
+                      hasHttpHeader));
 
-        if (!isExitOk || stdoutStr.trim().isEmpty) {
-          if (res != null) {
-            debugPrint('[HikerNetworkBridge] curl 失败 exitCode: ${res.exitCode}, candidate: $candidate, stderr: ${res.stderr}');
-          }
-          ProcessResult? fallbackRes;
-          if (!(isCancelled?.call() ?? false)) {
-            try {
-              fallbackRes = Process.runSync(
-                executable,
-                secondArgs,
-                runInShell: false,
-                stdoutEncoding: const Utf8Codec(allowMalformed: true),
-              );
-            } catch (_) {}
-          }
+          if (!isExitOk || stdoutStr.trim().isEmpty) {
+            if (res != null) { debugPrint('[HikerNetworkBridge] curl 失败 exitCode: ${res.exitCode}, candidate: $candidate, stderr: ${res.stderr}'); }
+            ProcessResult? fallbackRes;
+            if (!(isCancelled?.call() ?? false)) {
+              try {
+                fallbackRes = Process.runSync(executable, plan.secondArgs, environment: plan.preferProxyFirst ? null : plan.cleanEnv, runInShell: false, stdoutEncoding: const Utf8Codec(allowMalformed: true));
+              } catch (_) {}
+            }
           if (fallbackRes != null && fallbackRes.exitCode == 0 && fallbackRes.stdout.toString().trim().isNotEmpty) {
             res = fallbackRes;
             isExitOk = true;

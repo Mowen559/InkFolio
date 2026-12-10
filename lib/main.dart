@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:ui' show PointerDeviceKind;
 import 'package:flutter/material.dart';
@@ -67,6 +68,7 @@ final GlobalKey<NavigatorState> rootNavigatorKey = GlobalKey<NavigatorState>();
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
   LocalMediaProxyRouter.instance.captureOriginalSystemProxy();
+  unawaited(LocalMediaProxyRouter.instance.refreshSystemProxy());
   // 全局图片缓存调优：防止海量影视海报占用过多原生与堆内存，将上限控制在 300 张与 40MB，大幅减轻 GC 停顿
   PaintingBinding.instance.imageCache.maximumSize = 300;
   PaintingBinding.instance.imageCache.maximumSizeBytes = 40 << 20; // 40MB
