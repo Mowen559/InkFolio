@@ -60,6 +60,15 @@ void main() {
           duration: const Duration(minutes: 24),
           currentEpIndex: 0,
           totalEpisodes: 12,
+        ),
+        isTrue,
+      );
+      expect(
+        EpisodePreloaderService.shouldTriggerPreload(
+          position: const Duration(minutes: 21, seconds: 40),
+          duration: const Duration(minutes: 24),
+          currentEpIndex: 0,
+          totalEpisodes: 12,
           rememberedOutroSeconds: 120,
         ),
         isTrue,
