@@ -6,6 +6,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:deepcloud_mobile/core/database/app_database.dart';
 import 'package:deepcloud_mobile/core/database/database_schema_migrator.dart';
+import 'package:deepcloud_mobile/core/dsl/dsl_capability_policy.dart';
+import 'package:deepcloud_mobile/core/dsl/dsl_contract_guard.dart';
 import 'package:deepcloud_mobile/core/dsl/dsl_isolate_executor.dart';
 import 'package:deepcloud_mobile/core/kernel/contribution_registry.dart';
 import 'package:deepcloud_mobile/core/market/market_service.dart';
@@ -149,7 +151,7 @@ void main() {
     dio.close(force: true);
   });
 
-  test('Upgraded dmghk v11 & toolkit-tvbox-live-hub v10 rules remain valid JSON contracts', () {
+  test('Upgraded dmghk v11 & toolkit-tvbox-live-hub v13 rules remain valid JSON contracts', () {
     final dmghk = jsonDecode(File('../deepcloud-rules/rules/video/dmghk/rule.json').readAsStringSync()) as Map<String, dynamic>;
     expect(dmghk['version'], 11);
     expect('${dmghk['find_rule']}', contains('banner_carousel'));
@@ -157,13 +159,49 @@ void main() {
     expect('${dmghk['detail_find_rule']}', contains('primaryLines'));
 
     final tvbox = jsonDecode(File('../deepcloud-rules/rules/tool/toolkit-tvbox-live-hub/rule.json').readAsStringSync()) as Map<String, dynamic>;
-    expect((tvbox['app'] as Map)['version'], 11);
+    expect((tvbox['app'] as Map)['version'], 13);
+    expect(tvbox['roles'], contains('catalog-provider'));
     expect(DeepAppPackage.isValidJson(tvbox), isTrue);
+
+    final pipelines = tvbox['pipelines'] as Map<String, dynamic>;
+    expect(pipelines.containsKey('pairLanPeer'), isTrue);
+    expect(pipelines.containsKey('unpairLanPeer'), isTrue);
+    expect(pipelines.containsKey('resetLanToken'), isTrue);
+
+    final resolveStage = pipelines['resolveCatalogStage'] as Map<String, dynamic>;
+    expect('${((resolveStage['steps'] as List).first as Map)['fn']}', 'emptyCatalogFallback');
+    final contract = resolveStage['outputContract'];
+    expect(DslContractGuard.output(const {'url': '', 'headers': {}, 'error': 'play failed'}, contract), isEmpty);
+    expect(DslContractGuard.output(const {'error': 'unsupported'}, contract), isEmpty);
+
     final compatNode = DeepNodeDefinition.fromJson({
       'id': 'tv_lan_peers_list',
       'type': 'DataList',
       'itemTap': [{'type': 'toast', 'message': 'paired'}],
     });
     expect(compatNode.onClick, isNotEmpty);
+  });
+
+  test('NeutralLanRpcBridge server & /dsl/invoke are immune to disposed UI Zone CancelToken', () async {
+    final pkg = _buildSampleDeepApp(version: 3, roleName: 'catalog-provider');
+    await DslAppRepository.saveRawPackageJson(pkg);
+    NeutralLanRpcBridge.capabilityPromptHandler = (_, __, ___) async => true;
+    addTearDown(() => NeutralLanRpcBridge.capabilityPromptHandler = null);
+
+    final uiToken = CancelToken();
+    final port = await DslCapabilityPolicy(prompt: (_, __, ___) async => true)
+        .run('test-hot-sync-app', () => NeutralLanRpcBridge.startServer(port: 0), token: uiToken);
+    uiToken.cancel('page disposed');
+
+    final dio = Dio();
+    final res = await dio.post<dynamic>(
+      'http://127.0.0.1:$port/dsl/invoke',
+      data: const {'appId': 'test-hot-sync-app', 'pipeline': 'loadHome', 'params': {}},
+    );
+    expect(res.statusCode, 200);
+    final data = res.data is String ? jsonDecode(res.data as String) : res.data;
+    expect(data['ok'], isTrue);
+    expect((data['data'] as List).first['title'], 'v3');
+    dio.close(force: true);
   });
 }

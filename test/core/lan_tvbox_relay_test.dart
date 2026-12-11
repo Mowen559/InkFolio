@@ -6,6 +6,7 @@ import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:deepcloud_mobile/core/database/app_database.dart';
 import 'package:deepcloud_mobile/core/database/database_schema_migrator.dart';
 import 'package:deepcloud_mobile/core/sync/lan_sync_service.dart';
+import 'package:deepcloud_mobile/core/toolkits/lan_rpc_host_helper.dart';
 import 'package:deepcloud_mobile/core/toolkits/lan_tvbox_relay_helper.dart';
 import 'package:deepcloud_mobile/core/toolkits/neutral_lan_rpc_bridge.dart';
 
@@ -40,18 +41,17 @@ void main() {
     expect(NeutralLanRpcBridge.isServerRunning, isTrue);
 
     final dio = Dio();
-    final forbidden = await dio.get<dynamic>(
-      'http://127.0.0.1:$actualPort/ping',
+    final pingResp = await dio.get<dynamic>('http://127.0.0.1:$actualPort/ping');
+    expect(pingResp.statusCode, 200);
+    expect(pingResp.data['ok'], isTrue);
+
+    final forbidden = await dio.post<dynamic>(
+      'http://127.0.0.1:$actualPort/dsl/invoke',
+      data: const {'appId': 'missing'},
       options: Options(validateStatus: (_) => true),
     );
     expect(forbidden.statusCode, 403);
-
-    final ok = await dio.get<dynamic>(
-      'http://127.0.0.1:$actualPort/ping',
-      options: Options(headers: const {'x-lan-token': '952711'}),
-    );
-    expect(ok.statusCode, 200);
-    expect(ok.data['ok'], isTrue);
+    dio.close(force: true);
   });
 
   test('NeutralLanRpcBridge.invokePeer blocks recursive forwarding inside #dcLanRpcHop zone', () async {
@@ -110,5 +110,27 @@ void main() {
       hasConfiguredPeer: true,
     ) as Map;
     expect('${offlineDetail['description']}', contains('暂不可达'));
+  });
+
+  test('LanRpcHostHelper /dsl/pair/request requires phone confirmation and issues token only when approved', () async {
+    await NeutralLanRpcBridge.saveConfig(endpoint: '', token: '');
+    final port = await NeutralLanRpcBridge.startServer(port: 0, token: 'init99');
+    final dio = Dio();
+    addTearDown(() {
+      LanRpcHostHelper.pairingPromptHandler = null;
+      dio.close(force: true);
+    });
+
+    LanRpcHostHelper.pairingPromptHandler = (_, __) async => false;
+    final rejected = await LanRpcHostHelper.requestPairPeer(dio, endpoint: 'http://127.0.0.1:$port', title: 'TestPhone');
+    expect(rejected['ok'], isFalse);
+    expect((await NeutralLanRpcBridge.loadConfig()).endpoint, isEmpty);
+
+    LanRpcHostHelper.pairingPromptHandler = (_, __) async => true;
+    final approved = await LanRpcHostHelper.requestPairPeer(dio, endpoint: 'http://127.0.0.1:$port', title: 'TestPhone');
+    expect(approved['ok'], isTrue);
+    final cfg = await NeutralLanRpcBridge.loadConfig();
+    expect(cfg.endpoint, 'http://127.0.0.1:$port');
+    expect(cfg.token, isNotEmpty);
   });
 }

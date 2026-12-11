@@ -97,9 +97,11 @@ class PcJarRuntimeBridge {
     final cacheDir = await _cacheRoot();
     final depPaths = <String>[];
     for (final dep in depJars) {
-      final dRaw = await _ensureJarCached(dio, dep, cacheDir);
-      final dJvm = await _ensureJvmJar(dRaw, cacheDir);
-      if (dJvm != null) depPaths.add(dJvm.path);
+      try {
+        final dRaw = await _ensureJarCached(dio, dep, cacheDir);
+        final dJvm = await _ensureJvmJar(dRaw, cacheDir);
+        if (dJvm != null) depPaths.add(dJvm.path);
+      } catch (_) {}
     }
     final rawJar = await _ensureJarCached(dio, jarPathOrUrl, cacheDir);
     final jvmJar = await _ensureJvmJar(rawJar, cacheDir);
@@ -159,19 +161,35 @@ class PcJarRuntimeBridge {
         return file;
       }
     }
-    final resp = await dio.get<List<int>>(
-      location,
-      options: Options(
-        responseType: ResponseType.bytes,
-        headers: const {'User-Agent': 'okhttp/4.12.0'},
-      ),
-    );
-    final bytes = resp.data ?? const <int>[];
+    List<int>? bytes;
+    Object? lastErr;
+    for (final cand in _expandJarUrls(location)) {
+      try {
+        final resp = await dio.get<List<int>>(
+          cand,
+          options: Options(responseType: ResponseType.bytes, headers: const {'User-Agent': 'okhttp/4.12.0'}),
+        );
+        if (resp.data != null && resp.data!.isNotEmpty) {
+          bytes = resp.data;
+          break;
+        }
+      } catch (e) {
+        lastErr = e;
+      }
+    }
+    if (bytes == null) throw lastErr ?? StateError('无法下载 Jar: $location');
     if (expectedMd5.isNotEmpty && md5.convert(bytes).toString() != expectedMd5) {
       throw StateError('Spider jar MD5 校验失败');
     }
     await file.writeAsBytes(bytes, flush: true);
     return file;
+  }
+
+  static List<String> _expandJarUrls(String location) {
+    final m = RegExp(r'^https?://raw\.githubusercontent\.com/([^/]+)/([^/]+)/([^/]+)/(.+)$').firstMatch(location);
+    if (m == null) return [location];
+    final raw = 'https://raw.githubusercontent.com/${m.group(1)}/${m.group(2)}/${m.group(3)}/${m.group(4)}';
+    return ['https://ghproxy.net/$raw', 'https://gh-proxy.com/$raw', raw];
   }
 
   static Future<File?> _ensureJvmJar(File rawJar, Directory cacheRoot) async {

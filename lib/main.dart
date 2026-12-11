@@ -27,6 +27,7 @@ import 'core/auth/cloud_auth_service.dart';
 import 'core/auth/cloud_auth_vault_store.dart';
 import 'core/device/device_profile.dart';
 import 'core/engine/python/python_runtime_loader.dart';
+import 'core/toolkits/lan_rpc_host_helper.dart';
 import 'core/toolkits/neutral_lan_rpc_bridge.dart';
 import 'core/player/audio_service.dart';
 import 'core/player/dlna_dmr_service.dart';
@@ -42,6 +43,7 @@ import 'presentation/pages/home_page.dart';
 import 'presentation/pages/detail_page.dart';
 import 'presentation/pages/player_page.dart';
 import 'presentation/pages/search_page.dart';
+import 'presentation/dsl/dsl_capability_dialog.dart';
 import 'presentation/dsl/dsl_preview_page.dart';
 import 'presentation/pages/rules/editor/deep_app_studio_guide_dialog.dart';
 import 'presentation/pages/rules/hiker_draft_preview_page.dart';
@@ -54,6 +56,7 @@ import 'presentation/pages/market_page.dart';
 import 'presentation/pages/novel_reader_page.dart';
 import 'presentation/pages/comic_reader_page.dart';
 import 'presentation/pages/audio_stage_page.dart';
+import 'presentation/toolkits/lan_pairing_dialog.dart';
 import 'presentation/toolkits/widget_repo_hub_page.dart';
 import 'domain/models/rule.dart';
 import 'domain/models/rule_item.dart';
@@ -195,6 +198,8 @@ void _initServicesAsync() async {
 
   // 3. 初始化全端同步管理器与局域网播放接力监听
   LanSyncService.instance.lanRpcPortProvider = () => NeutralLanRpcBridge.isServerRunning ? NeutralLanRpcBridge.serverPort : null;
+  NeutralLanRpcBridge.capabilityPromptHandler = (app, cap, res) => (rootNavigatorKey.currentContext?.mounted ?? false) ? showDslCapabilityDialog(rootNavigatorKey.currentContext!, app, cap, res) : Future.value(false);
+  LanRpcHostHelper.pairingPromptHandler = (client, ip) => showLanPairingConfirmDialog(rootNavigatorKey.currentContext, clientName: client, clientIp: ip);
   LanSyncService.instance.onHandoffReceived = (payload) {
     final target = payload.videoUrl.isNotEmpty ? payload.videoUrl : payload.sourceUrl;
     if (target.isEmpty) return;
@@ -215,11 +220,8 @@ void _initServicesAsync() async {
   } catch (e, stack) {
     debugPrint('SyncManager.init failed: $e\n$stack');
   }
-  if (Platform.isAndroid) {
-    unawaited(NeutralLanRpcBridge.loadConfig().then((cfg) => NeutralLanRpcBridge.startServer(token: cfg.token)));
-  } else if (!LanSyncService.instance.isRunning) {
-    unawaited(LanSyncService.instance.startServer());
-  }
+  if (Platform.isAndroid) { unawaited(NeutralLanRpcBridge.loadConfig().then((cfg) => NeutralLanRpcBridge.startServer(token: cfg.token))); }
+  else if (!LanSyncService.instance.isRunning) { unawaited(LanSyncService.instance.startServer()); }
 
   // 4. 初始化设备物理形态与响应式断点检测
   try {

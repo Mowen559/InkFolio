@@ -1,9 +1,10 @@
+import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../../core/database/app_database.dart';
 import '../../../core/sync/lan_sync_service.dart';
 import '../../../core/sync/sync_manager.dart';
-import '../../../core/toolkits/lan_tvbox_relay_helper.dart';
+import '../../../core/toolkits/lan_rpc_host_helper.dart';
 import '../../../core/toolkits/neutral_lan_rpc_bridge.dart';
 
 /// 局域网 TVBox / JAR 算力协同节点卡片（手机一键开启算力节点 / 桌面端一键发现配对）
@@ -67,27 +68,32 @@ class _LanTvboxRelayCardState extends State<LanTvboxRelayCard> {
   }
 
   Future<void> _promptPairPeer(LanPeerDevice peer) async {
-    final ctrl = TextEditingController();
-    final token = await showDialog<String>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text('配对 ${peer.deviceName}'),
-        content: TextField(
-          controller: ctrl,
-          decoration: const InputDecoration(labelText: '输入手机端显示的 6 位配对码（若未设可留空）', border: OutlineInputBorder()),
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('取消')),
-          FilledButton(onPressed: () => Navigator.pop(ctx, ctrl.text.trim()), child: const Text('确认配对')),
-        ],
-      ),
-    );
-    ctrl.dispose();
-    if (token == null) return;
-    final ep = await LanTvboxRelayHelper.pairPeer(peer, token: token);
-    if (!mounted) return;
-    setState(() => _pairedEndpoint = ep ?? '');
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('已绑定局域网算力节点: $ep')));
+    final ep = peer.lanRpcEndpoint ?? '';
+    if (ep.isEmpty || _busy) return;
+    setState(() => _busy = true);
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('已向 ${peer.deviceName} 发送配对请求，请在手机端点击确认...')),
+      );
+    }
+    final dio = Dio();
+    try {
+      final res = await LanRpcHostHelper.requestPairPeer(dio, endpoint: ep, title: peer.deviceName);
+      if (!mounted) return;
+      if (res['ok'] == true) {
+        setState(() => _pairedEndpoint = '${res['endpoint'] ?? ep}');
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('手机端已确认配对: $_pairedEndpoint')),
+        );
+      } else {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('${res['error'] ?? '配对未获手机端确认'}')),
+        );
+      }
+    } finally {
+      dio.close(force: true);
+      if (mounted) setState(() => _busy = false);
+    }
   }
 
   Future<void> _unpair() async {

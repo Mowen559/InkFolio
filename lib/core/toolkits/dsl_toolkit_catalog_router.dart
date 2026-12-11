@@ -126,11 +126,14 @@ class DslToolkitCatalogRouter {
       if (relay.handled) {
         return TvBoxParseResolver.finalizeIfPlayStage(stage, relay.data, entry: entry, dio: dio, cancelToken: cancelToken, flag: '${step['flag'] ?? ''}');
       }
+      if (entry.kind == 'tvbox_jar' && LanTvboxRelayHelper.isDesktopNonAndroid && relay.hasPeer) {
+        return LanTvboxRelayHelper.buildDesktopGuidance(stage: stage, itemId: itemId, title: title, hasConfiguredPeer: true, remoteError: relay.error);
+      }
       final out = await _delegateToDslCatalogProvider(
         entry, stage: stage, step: step, itemId: itemId, title: title, dio: dio, cancelToken: cancelToken,
       );
       if (entry.kind == 'tvbox_jar' && LanTvboxRelayHelper.isDesktopNonAndroid && LanTvboxRelayHelper.isEmptyOrUnsupported(out)) {
-        return LanTvboxRelayHelper.buildDesktopGuidance(stage: stage, itemId: itemId, title: title, hasConfiguredPeer: relay.hasPeer);
+        return LanTvboxRelayHelper.buildDesktopGuidance(stage: stage, itemId: itemId, title: title, hasConfiguredPeer: relay.hasPeer, remoteError: relay.error);
       }
       return TvBoxParseResolver.finalizeIfPlayStage(stage, out, entry: entry, dio: dio, cancelToken: cancelToken, flag: '${step['flag'] ?? ''}');
     }

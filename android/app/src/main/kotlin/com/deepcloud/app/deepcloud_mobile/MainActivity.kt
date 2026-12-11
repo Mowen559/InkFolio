@@ -1,5 +1,6 @@
 package com.deepcloud.app.deepcloud_mobile
 
+import android.Manifest
 import android.app.PictureInPictureParams
 import android.app.UiModeManager
 import android.content.Context
@@ -15,6 +16,8 @@ import android.os.Looper
 import android.provider.Settings
 import android.util.Rational
 import android.view.WindowManager
+import androidx.core.app.ActivityCompat
+import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import com.deepcloud.app.deepcloud_mobile.agent.AgentBridge
 import com.deepcloud.app.deepcloud_mobile.node.AndroidNodeBridge
@@ -223,6 +226,37 @@ class MainActivity : FlutterActivity() {
         AndroidApkInstaller.registerWith(flutterEngine.dartExecutor.binaryMessenger, this)
         AndroidJavaBridge.registerWith(flutterEngine.dartExecutor.binaryMessenger, this)
         AndroidNodeBridge.registerWith(flutterEngine.dartExecutor.binaryMessenger, this)
+
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "deepcloud/lan_service").setMethodCallHandler { call, result ->
+            when (call.method) {
+                "startKeepalive" -> {
+                    val port = call.argument<Int>("port") ?: 19898
+                    requestPostNotificationIfNeeded()
+                    LanKeepaliveService.start(this, port)
+                    result.success(LanKeepaliveService.isRunning)
+                }
+                "stopKeepalive" -> {
+                    LanKeepaliveService.stop(this)
+                    result.success(true)
+                }
+                "isKeepaliveRunning" -> result.success(LanKeepaliveService.isRunning)
+                "isForeground" -> result.success(isActivityResumed)
+                "notifyPairingRequest" -> {
+                    val clientName = call.argument<String>("clientName") ?: "局域网设备"
+                    LanKeepaliveService.notifyPairingRequest(this, clientName)
+                    result.success(true)
+                }
+                else -> result.notImplemented()
+            }
+        }
+    }
+
+    private fun requestPostNotificationIfNeeded() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.POST_NOTIFICATIONS), 19897)
+            }
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {

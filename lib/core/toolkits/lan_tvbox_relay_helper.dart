@@ -13,7 +13,7 @@ class LanTvboxRelayHelper {
       !kIsWeb && !Platform.isAndroid && (Platform.isWindows || Platform.isMacOS || Platform.isLinux);
 
   /// 桌面端处理 `tvbox_jar` 前优先检查并转发至已配对的局域网 Android 协同节点
-  static Future<({bool handled, dynamic data, bool hasPeer})> tryRelayOnDesktop(
+  static Future<({bool handled, dynamic data, bool hasPeer, String? error})> tryRelayOnDesktop(
     ToolkitResourceEntry entry, {
     required String stage,
     required Map<String, dynamic> step,
@@ -21,24 +21,25 @@ class LanTvboxRelayHelper {
     CancelToken? cancelToken,
   }) async {
     if (!isDesktopNonAndroid || entry.kind != 'tvbox_jar') {
-      return (handled: false, data: null, hasPeer: false);
+      return (handled: false, data: null, hasPeer: false, error: null);
     }
     final cfg = await NeutralLanRpcBridge.loadConfig();
     if (cfg.endpoint.isEmpty) {
-      return (handled: false, data: null, hasPeer: false);
+      return (handled: false, data: null, hasPeer: false, error: null);
     }
     final remoteOut = await NeutralLanRpcBridge.invokePeer(
       dio,
       payload: {
+        'appId': 'toolkit-tvbox-live-hub',
         'pipeline': 'resolveCatalogStage',
         'params': {'entry': entry.toJson(), 'stage': stage, 'step': step},
       },
       cancelToken: cancelToken,
     );
     if (remoteOut != null) {
-      return (handled: true, data: remoteOut, hasPeer: true);
+      return (handled: true, data: remoteOut, hasPeer: true, error: null);
     }
-    return (handled: false, data: null, hasPeer: true);
+    return (handled: false, data: null, hasPeer: true, error: NeutralLanRpcBridge.lastInvokeError);
   }
 
   /// 判断局部返回值是否为无有效数据的空数组或不支持/异常结果
@@ -58,9 +59,11 @@ class LanTvboxRelayHelper {
     required String itemId,
     required String title,
     required bool hasConfiguredPeer,
+    String? remoteError,
   }) {
+    final errHint = (remoteError ?? '').trim();
     final msg = hasConfiguredPeer
-        ? '局域网 Android 协同节点暂不可达，请确认手机端已开启协同服务'
+        ? (errHint.isNotEmpty ? '局域网协同返回异常: $errHint' : '局域网 Android 协同节点暂不可达，请确认手机端已开启协同服务')
         : '此 Android JAR 源需局域网手机/盒子协同（或改用 JS / Python 源）';
     final sub = hasConfiguredPeer
         ? '请前往「同步 → 局域网互传与协同」重新扫描或检查节点在线状态'
