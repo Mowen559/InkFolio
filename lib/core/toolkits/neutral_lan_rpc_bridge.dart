@@ -48,15 +48,19 @@ class NeutralLanRpcBridge {
     final action = '${step['action'] ?? 'invoke'}'.trim();
     if (action == 'status') {
       final cfg = await loadConfig();
-      final peers = LanSyncService.instance.peers;
+      final peers = LanSyncService.instance.peers
+          .where((p) => p.platform.toLowerCase() == 'android')
+          .toList();
       final readyPeers = peers.where((p) => p.hasLanRpc).length;
+      final isAndroid = !kIsWeb && Platform.isAndroid;
       return {
         'running': isServerRunning,
+        'isAndroid': isAndroid,
         'port': serverPort,
         'endpoint': cfg.endpoint,
         'endpointLabel': cfg.endpoint.isNotEmpty
             ? cfg.endpoint
-            : (readyPeers > 0 ? '未配对（已发现 $readyPeers 台协同设备）' : '未配置（可扫描局域网设备）'),
+            : (readyPeers > 0 ? '已发现 $readyPeers 台 Android 设备，点击配对' : '暂未配对（仅接收局域网 Android 协同）'),
         'peerCount': readyPeers,
         'hasToken': cfg.token.isNotEmpty,
       };
@@ -66,15 +70,19 @@ class NeutralLanRpcBridge {
       try {
         peers = await LanSyncService.instance.discoverPeers(wait: const Duration(milliseconds: 650));
       } catch (_) {}
-      if (peers.isEmpty) {
-        peers = await _probeSubnetRpcPeers(dio);
+      if (peers.where((p) => p.platform.toLowerCase() == 'android').isEmpty) {
+        final tcpPeers = await _probeSubnetRpcPeers(dio);
+        if (tcpPeers.isNotEmpty) peers = tcpPeers;
       }
-      return peers
+      final androidPeers = peers
+          .where((p) => p.platform.toLowerCase() == 'android')
+          .toList();
+      return androidPeers
           .map((p) => {
                 'id': p.deviceId,
-                'title': '${p.deviceName} (${p.platform})',
+                'title': p.deviceName,
                 'subtitle': p.lanRpcEndpoint ?? '${p.ip}:${p.port}',
-                'badge': p.hasLanRpc ? 'Android/TV 可协同' : '未开协同',
+                'badge': p.hasLanRpc ? 'Android 就绪' : '未开协同',
                 'trailing': p.hasLanRpc ? '一键配对' : '需开节点',
                 'endpoint': p.lanRpcEndpoint ?? '',
                 'platform': p.platform,
@@ -83,10 +91,13 @@ class NeutralLanRpcBridge {
           .toList();
     }
     if (action == 'startServer') {
+      if (kIsWeb || !Platform.isAndroid) {
+        return const {'running': false, 'port': 0, 'isAndroid': false};
+      }
       final port = int.tryParse('${step['port'] ?? defaultRpcPort}') ?? defaultRpcPort;
       final token = '${step['token'] ?? ''}'.trim();
       final actualPort = await startServer(port: port, token: token);
-      return {'running': actualPort > 0, 'port': actualPort};
+      return {'running': actualPort > 0, 'port': actualPort, 'isAndroid': true};
     }
     if (action == 'stopServer') {
       await stopServer();
