@@ -82,13 +82,17 @@ jobs:
           if-no-files-found: error
 
       - name: Append IPA to seacloud Release Tag
-        if: ${{ github.event.inputs.publish_release != 'false' && secrets.SEACLOUD_RELEASE_TOKEN != '' }}
+        if: ${{ github.event.inputs.publish_release != 'false' }}
         env:
           GH_TOKEN: ${{ secrets.SEACLOUD_RELEASE_TOKEN }}
           TAG: ${{ steps.meta.outputs.tag }}
           IS_PRE: ${{ steps.meta.outputs.prerelease }}
         shell: bash
         run: |
+          if [ -z "$GH_TOKEN" ]; then
+            echo "未配置 SEACLOUD_RELEASE_TOKEN，跳过发布到 Mowen559/seacloud"
+            exit 0
+          fi
           if gh release view "${TAG}" --repo Mowen559/seacloud >/dev/null 2>&1; then
             echo "Release ${TAG} 已存在，追加/覆盖 iOS IPA..."
             gh release upload "${TAG}" dist-ios/*.ipa --repo Mowen559/seacloud --clobber

@@ -26,6 +26,13 @@ on:
         description: '构建 macOS 桌面端'
         type: boolean
         default: false
+      macos_runner:
+        description: 'macOS 构建机类型（macos-latest 资源紧张时可选 macos-15-intel）'
+        type: choice
+        options:
+          - macos-latest
+          - macos-15-intel
+        default: macos-latest
       build_ios:
         description: '构建 iOS 未签名 IPA'
         type: boolean
@@ -51,6 +58,7 @@ jobs:
       build_android: ${{ steps.meta.outputs.build_android }}
       build_windows: ${{ steps.meta.outputs.build_windows }}
       build_macos: ${{ steps.meta.outputs.build_macos }}
+      macos_runner: ${{ steps.meta.outputs.macos_runner }}
       build_ios: ${{ steps.meta.outputs.build_ios }}
     steps:
       - name: Resolve Tag & Flags
@@ -71,6 +79,7 @@ jobs:
             B_AND="${{ github.event.inputs.build_android }}"
             B_WIN="${{ github.event.inputs.build_windows }}"
             B_MAC="${{ github.event.inputs.build_macos }}"
+            MAC_RUNNER="${{ github.event.inputs.macos_runner }}"
             B_IOS="${{ github.event.inputs.build_ios }}"
           else
             TAG="${GITHUB_REF_NAME}"
@@ -79,8 +88,10 @@ jobs:
             B_AND="true"
             B_WIN="true"
             B_MAC="true"
+            MAC_RUNNER=""
             B_IOS="false"
           fi
+          MAC_RUNNER="${MAC_RUNNER:-${{ vars.MACOS_RUNNER_LABEL || 'macos-latest' }}}"
           IS_PRE="false"
           if [[ "$TAG" == *-* ]]; then
             IS_PRE="true"
@@ -92,8 +103,9 @@ jobs:
           echo "build_android=${B_AND}" >> "$GITHUB_OUTPUT"
           echo "build_windows=${B_WIN}" >> "$GITHUB_OUTPUT"
           echo "build_macos=${B_MAC}" >> "$GITHUB_OUTPUT"
+          echo "macos_runner=${MAC_RUNNER}" >> "$GITHUB_OUTPUT"
           echo "build_ios=${B_IOS}" >> "$GITHUB_OUTPUT"
-          echo "Tag=${TAG}, Prerelease=${IS_PRE}, Publish=${PUB}"
+          echo "Tag=${TAG}, Prerelease=${IS_PRE}, Publish=${PUB}, MacRunner=${MAC_RUNNER}"
 
   # =========================================================================
   # 1. Android 端稳定编译（正式统一签名 + 独立裸 APK，严禁打包为压缩包）
@@ -306,7 +318,61 @@ jobs:
     name: Build macOS Desktop (墨海云笈)
     needs: [prepare]
     if: ${{ needs.prepare.outputs.build_macos == 'true' && vars.DISABLE_MACOS != 'true' }}
-    runs-on: macos-latest
+    runs-on: ${{ needs.prepare.outputs.macos_runner }}
+    timeout-minutes: 45
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Setup Flutter SDK
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.29.3'
+          channel: 'stable'
+          cache: true
+
+      - name: Install Dependencies
+        run: for i in 1 2 3; do flutter pub get && break; sleep 5; done
+
+      - name: Build macOS Application (Release)
+        run: flutter build macos --release --dart-define=DEEPCLOUD_SERVER_URL=${{ vars.DEEPCLOUD_SERVER_URL || 'http://192.144.145.23:8080' }}
+
+      - name: Package macOS App Archive & DMG
+        run: |
+          TAG="${{ needs.prepare.outputs.tag }}"
+          mkdir -p dist-macos
+          APP_PATH=$(find build/macos/Build/Products/Release -maxdepth 1 -name "*.app" | head -n 1)
+          if [ -z "$APP_PATH" ]; then
+            echo "::error::未找到编译生成的 .app 产物"
+            exit 1
+          fi
+          ditto -c -k --sequesterRsrc --keepParent "$APP_PATH" "dist-macos/MoHai-macOS-${TAG}.zip"
+          DMG_STAGE="dist-macos-dmg-stage"
+          rm -rf "$DMG_STAGE" && mkdir -p "$DMG_STAGE"
+          cp -R "$APP_PATH" "$DMG_STAGE/"
+          ln -s /Applications "$DMG_STAGE/Applications"
+          hdiutil create -volname "MoHai ${TAG}" -srcfolder "$DMG_STAGE" -ov -format UDZO "dist-macos/MoHai-macOS-${TAG}.dmg"
+          rm -rf "$DMG_STAGE"
+          ls -lh dist-macos
+
+      - name: Upload macOS Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: MoHaiYunJi-macOS
+          path: dist-macos/*
+          if-no-files-found: error
+
+  build-macos-fallback:
+    name: Build macOS Desktop Fallback Intel (墨海云笈)
+    needs: [prepare, build-macos]
+    if: >-
+      always() &&
+      needs.prepare.result == 'success' &&
+      needs.prepare.outputs.build_macos == 'true' &&
+      vars.DISABLE_MACOS != 'true' &&
+      needs.build-macos.result == 'cancelled' &&
+      needs.prepare.outputs.macos_runner != 'macos-15-intel'
+    runs-on: macos-15-intel
     timeout-minutes: 45
     steps:
       - name: Checkout Code
@@ -362,6 +428,36 @@ jobs:
     steps:
       - name: Checkout Code
         uses: actions/checkout@v4
+
+      - name: Ensure unzip Available for Flutter Action
+        shell: pwsh
+        run: |
+          if (-not (Get-Command unzip -ErrorAction SilentlyContinue)) {
+            Write-Host "unzip not found in PATH, installing via Chocolatey..."
+            choco install unzip -y --no-progress
+          }
+          if (-not (Get-Command unzip -ErrorAction SilentlyContinue)) {
+            $shimDir = Join-Path $env:RUNNER_TEMP "unzip-shim"
+            New-Item -ItemType Directory -Force -Path $shimDir | Out-Null
+            $shimScript = @'
+          #!/usr/bin/env bash
+          set -e
+          dest="."
+          archive=""
+          while [ "$#" -gt 0 ]; do
+            case "$1" in
+              -q|-o) shift ;;
+              -d) dest="$2"; shift 2 ;;
+              *) archive="$1"; shift ;;
+            esac
+          done
+          mkdir -p "$dest"
+          "$(cygpath --sysdir)/tar.exe" -xf "$archive" -C "$dest"
+          '@
+            Set-Content -Path (Join-Path $shimDir "unzip") -Value ($shimScript -replace "`r`n", "`n") -NoNewline -Encoding UTF8
+            Add-Content -Path $env:GITHUB_PATH -Value $shimDir
+            Write-Host "Installed tar.exe unzip shim at $shimDir"
+          }
 
       - name: Setup Flutter SDK
         uses: subosito/flutter-action@v2
@@ -473,7 +569,7 @@ jobs:
   # =========================================================================
   publish:
     name: Publish 墨海云笈 to Mowen559/seacloud
-    needs: [prepare, build-android, build-ios, build-windows, build-macos, build-ohos]
+    needs: [prepare, build-android, build-ios, build-windows, build-macos, build-macos-fallback, build-ohos]
     if: >-
       always() &&
       needs.prepare.result == 'success' &&
@@ -481,6 +577,7 @@ jobs:
       (needs.build-android.result == 'success' ||
        needs.build-windows.result == 'success' ||
        needs.build-macos.result == 'success' ||
+       needs.build-macos-fallback.result == 'success' ||
        needs.build-ios.result == 'success' ||
        needs.build-ohos.result == 'success')
     runs-on: ubuntu-latest
