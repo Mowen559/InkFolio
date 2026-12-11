@@ -140,7 +140,7 @@ class DeepNodeDefinition {
       defaultCase: parseOpt(json['defaultCase']),
       itemTemplate: parseOpt(json['itemTemplate']),
       mobileFallback: parseOpt(json['mobileFallback']),
-      onClick: parseActs(json['onClick']),
+      onClick: parseActs(json['onClick'] ?? json['itemTap'] ?? json['onItemTap']),
       onRemove: parseActs(json['onRemove']),
       onChange: parseActs(json['onChange']),
       onChangeEnd: parseActs(json['onChangeEnd']),

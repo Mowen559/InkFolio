@@ -157,7 +157,13 @@ void main() {
     expect('${dmghk['detail_find_rule']}', contains('primaryLines'));
 
     final tvbox = jsonDecode(File('../deepcloud-rules/rules/tool/toolkit-tvbox-live-hub/rule.json').readAsStringSync()) as Map<String, dynamic>;
-    expect((tvbox['app'] as Map)['version'], 10);
+    expect((tvbox['app'] as Map)['version'], 11);
     expect(DeepAppPackage.isValidJson(tvbox), isTrue);
+    final compatNode = DeepNodeDefinition.fromJson({
+      'id': 'tv_lan_peers_list',
+      'type': 'DataList',
+      'itemTap': [{'type': 'toast', 'message': 'paired'}],
+    });
+    expect(compatNode.onClick, isNotEmpty);
   });
 }
