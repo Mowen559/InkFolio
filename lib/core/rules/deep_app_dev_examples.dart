@@ -248,7 +248,14 @@ class DeepAppDevExamples {
     'htmlExtract': '{ op: "htmlExtract", list?: "css", single?: bool, baseUrl?: "...", fields: { key: "sel@attr|absUrl" } }',
     'jsonExtract': '{ op: "jsonExtract", path?: "data.list", single?: bool, fields: { key: "fieldA|fieldB" } }',
     'parsePlaylists': '{ op: "parsePlaylists", sourceField?: "rawPlaylists" }',
-    'hostQuery': '{ op: "hostQuery", target: "installedRules|favorites|history" }',
+    'filter': '{ op: "filter", where: { field: "status", eq: "active" } }',
+    'sort': '{ op: "sort", by: "score", order: "desc|asc" }',
+    'mapFields': '{ op: "mapFields", fields: { id: "\${item.id}", title: "\${item.name}" } }',
+    'slice': '{ op: "slice", start: 0, end: 20 }',
+    'dedup': '{ op: "dedup", by: "id" }',
+    'merge': '{ op: "merge", sources: ["\${state.a}", "\${state.b}"] }',
+    'hostQuery': '{ op: "hostQuery", target: "installedRules|favorites|history|lanRpc|resourceStore" }',
+    'callRole': '{ op: "callRole", role: "catalog-provider|stream-resolver", pipeline: "...", params?: {} }',
   };
 
   static const List<String> commonPitfalls = [

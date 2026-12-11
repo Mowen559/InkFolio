@@ -86,7 +86,7 @@ class AgentRuleToolCatalog {
     AgentToolDescriptor(
       name: 'get_rule_dev_guide',
       description:
-          '查询客户端支持的 col_type、Hiker API、DeepPage DSL (v1/v2) 组件/算子及完整可运行中立示例手册',
+          '查询客户端支持的 col_type、Hiker API、DeepPage DSL (v1/v2/v3) 组件/算子及完整可运行中立示例手册',
       category: AgentToolCategory.query,
       inputSchema: {
         'type': 'object',
@@ -109,8 +109,8 @@ class AgentRuleToolCatalog {
           },
           'version': {
             'type': 'string',
-            'enum': ['all', 'v1', 'v2'],
-            'description': 'DeepPage DSL 协议版本过滤（v1 经典兼容 / v2 强契约多页 / all）',
+            'enum': ['all', 'v1', 'v2', 'v3'],
+            'description': 'DeepPage DSL 协议版本过滤（v1 经典兼容 / v2 强契约多页 / v3 自由编排与声明式算子 / all）',
           },
         },
       },
@@ -118,20 +118,20 @@ class AgentRuleToolCatalog {
     AgentToolDescriptor(
       name: 'generate_deep_app',
       description:
-          '按 DeepPage DSL 协议版本（v1 / v2）生成合规白盒 DeepApp 规则草稿，或将海阔规则按目标版本转译为 DeepApp',
+          '按 DeepPage DSL 协议版本（v1 / v2 / v3）生成合规白盒 DeepApp 规则草稿，或将海阔规则按目标版本转译为 DeepApp',
       category: AgentToolCategory.query,
       inputSchema: {
         'type': 'object',
         'properties': {
           'version': {
             'type': 'string',
-            'enum': ['v1', 'v2'],
-            'description': '目标 DSL 协议版本，默认 v2'
+            'enum': ['v1', 'v2', 'v3'],
+            'description': '目标 DSL 协议版本（v1 / v2 / v3），默认 v2'
           },
           'mode': {
             'type': 'string',
-            'enum': ['json', 'html', 'bento', 'blank'],
-            'description': '生成骨架模式，默认 json'
+            'enum': ['json', 'html', 'bento', 'blank', 'top-tabs', 'bottom-nav', 'blank-workbench'],
+            'description': '生成骨架模式（含 v3 的 top-tabs / bottom-nav / blank-workbench），默认 json'
           },
           'title': {'type': 'string', 'description': '应用名称'},
           'url': {'type': 'string', 'description': '目标接口或网页地址'},
@@ -308,7 +308,7 @@ class AgentRuleToolCatalog {
           },
           'dslVersion': {
             'type': 'string',
-            'enum': ['v1', 'v2']
+            'enum': ['v1', 'v2', 'v3']
           },
           'platform': {
             'type': 'string',
@@ -373,7 +373,7 @@ class AgentRuleToolCatalog {
       AgentToolDescriptor(
         name: d.name,
         description:
-            d.description.replaceAll('DeepPage DSL v1', 'DeepPage DSL v1/v2'),
+            d.description.replaceAll('DeepPage DSL v1', 'DeepPage DSL v1/v2/v3'),
         category: d.category,
         inputSchema: {
           ...d.inputSchema,

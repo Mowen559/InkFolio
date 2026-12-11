@@ -145,6 +145,38 @@ class HostCapabilityCatalog {
       'snippet':
           '{"op":"hostQuery","target":"androidJarBridge","action":"checkSupport"}'
     },
+    {
+      'id': 'prim_declarative_transforms',
+      'title': 'v3 零 JS 纯声明式数据变换六算子',
+      'category': 'dsl_primitive',
+      'summary': '支持 filter / sort / mapFields / slice / dedup / merge 跨端离线管道变换',
+      'snippet':
+          '[{"op":"filter","where":{"field":"ok","eq":true}},{"op":"sort","by":"score","order":"desc"},{"op":"dedup","by":"id"}]'
+    },
+    {
+      'id': 'prim_web_embed_cmd',
+      'title': 'WebEmbed + webCommand 浏览器运行时指令',
+      'category': 'dsl_primitive',
+      'summary': '在自由页内嵌 WebEmbed 视图并通过 webCommand 下发 navigate/reload/back/forward',
+      'snippet':
+          '{"type":"webCommand","targetId":"browser_view","command":"navigate","url":"https://example.invalid"}'
+    },
+    {
+      'id': 'prim_lan_rpc',
+      'title': 'lanRpc Android 局域网异构算力协同',
+      'category': 'dsl_primitive',
+      'summary': '桌面发现局域网 Android 设备，经手机端确认授信令牌后代理执行 JAR / .so 爬虫',
+      'snippet':
+          '{"op":"hostQuery","target":"lanRpc","action":"discoverPeers","fallback":[]}'
+    },
+    {
+      'id': 'prim_resource_store',
+      'title': 'resourceStore 订阅资源包与外部源持久化',
+      'category': 'dsl_primitive',
+      'summary': '统一写入、关联 packId 并同步 TVBox/CatVod 订阅资源包与备用地址',
+      'snippet':
+          '{"op":"hostQuery","target":"resourceStore","action":"upsertBatch","items":"\${response.data.items}"}'
+    },
   ];
 
   static List<Map<String, dynamic>> listInstalledProviders(
@@ -239,7 +271,7 @@ class HostCapabilityCatalog {
     }
     buf
       ..writeln()
-      ..writeln('## 2. DeepPage DSL v1 原语与动作')
+      ..writeln('## 2. DeepPage DSL (v1/v2/v3) 原语、声明式算子与动作')
       ..writeln();
     for (final p in dslPrimitives) {
       buf

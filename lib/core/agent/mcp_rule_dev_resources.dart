@@ -44,8 +44,8 @@ class McpRuleDevResources {
     },
     {
       'uri': deepAppQuickstartUri,
-      'name': '墨海原生 DeepPage DSL v1 快速上手与示例',
-      'description': '包含 kind="DeepApp" 完整示例、pipelines 算子、组件绑定与动作触发说明',
+      'name': '墨海原生 DeepPage DSL (v1/v2/v3) 快速上手与示例',
+      'description': '包含 kind="DeepApp" 完整示例、v2 强契约、v3 自由布局与纯声明式 6 算子说明',
       'mimeType': 'text/markdown',
     },
     {
@@ -144,7 +144,7 @@ class McpRuleDevResources {
 
   static String _buildDeepAppMarkdown() {
     final buf = StringBuffer()
-      ..writeln('# 墨海原生 DeepPage DSL v1 快速上手与示例')
+      ..writeln('# 墨海原生 DeepPage DSL (v1/v2/v3) 快速上手与示例')
       ..writeln()
       ..writeln(
           '## 1. 完整 HTML 门户应用示例（pages + pipelines + Grid/MediaCard/EpisodeMatrix）')

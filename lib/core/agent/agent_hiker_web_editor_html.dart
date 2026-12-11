@@ -213,7 +213,8 @@ ${_css()}
   <div class="grid2" style="margin-bottom:12px">
     <label>DSL 协议版本
       <select id="genDslVersion">
-        <option value="v2" selected>v2（强契约多页 / pagination / appState）</option>
+        <option value="v3" selected>v3（自由布局 / 声明式六算子 / WebEmbed）</option>
+        <option value="v2">v2（强契约多页 / pagination / appState）</option>
         <option value="v1">v1（经典兼容版）</option>
       </select>
     </label>
@@ -222,6 +223,9 @@ ${_css()}
         <option value="json" selected>JSON 接口提取</option>
         <option value="html">HTML 网页提取</option>
         <option value="bento">Bento 桌面看板</option>
+        <option value="top-tabs">v3 顶部页签 (TopTabs)</option>
+        <option value="bottom-nav">v3 底部导航 (BottomNav)</option>
+        <option value="blank-workbench">v3 自由工作台 (Workbench)</option>
         <option value="blank">空白白盒骨架</option>
       </select>
     </label>

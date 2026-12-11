@@ -1,6 +1,6 @@
 import 'deep_app_rule_validator.dart';
 
-/// 墨海原生 DeepPage DSL (v1 / v2) 纯白盒规则生成器
+/// 墨海原生 DeepPage DSL (v1 / v2 / v3) 纯白盒规则生成器
 ///
 /// 严格遵守零内置第三方站点铁律：所有目标网址由调用方传入或使用中立占位符。
 class DeepAppRuleGenerator {
@@ -13,7 +13,7 @@ class DeepAppRuleGenerator {
     return base.isNotEmpty ? base : 'app-${DateTime.now().millisecondsSinceEpoch}';
   }
 
-  /// 按指定 DSL 协议版本（v1 / v2）生成合规白盒 DeepApp 规则并返回校验摘要
+  /// 按指定 DSL 协议版本（v1 / v2 / v3）生成合规白盒 DeepApp 规则并返回校验摘要
   static Map<String, dynamic> generate({
     String version = 'v2',
     String mode = 'json',
@@ -24,9 +24,18 @@ class DeepAppRuleGenerator {
     String recipe = 'editorial',
     Map<String, dynamic>? hikerRule,
   }) {
-    final normVer = version.trim().toLowerCase() == 'v1' ? 'v1' : 'v2';
+    final rawVer = version.trim().toLowerCase();
+    final normVer = rawVer == 'v1' ? 'v1' : (rawVer == 'v3' ? 'v3' : 'v2');
     var normMode = mode.trim().toLowerCase();
-    if (!const {'json', 'html', 'bento', 'blank'}.contains(normMode)) {
+    if (!const {
+      'json',
+      'html',
+      'bento',
+      'blank',
+      'top-tabs',
+      'bottom-nav',
+      'blank-workbench',
+    }.contains(normMode)) {
       normMode = 'json';
     }
 
@@ -83,9 +92,13 @@ class DeepAppRuleGenerator {
     required String author,
     required String description,
   }) {
-    final isV2 = version == 'v2';
-    final isBlank = mode == 'blank';
+    final isV3 = version == 'v3';
+    final isStrict = isV3 || version == 'v2';
+    final isBlank = mode == 'blank' || mode == 'blank-workbench';
     final isBento = mode == 'bento';
+    final isTopTabs = mode == 'top-tabs';
+    final isBottomNav = mode == 'bottom-nav';
+    final isWorkbench = mode == 'blank-workbench';
     final cleanListPath = listPath.replaceFirst(RegExp(r'^\$\.?'), '');
 
     final extractStep = mode == 'html'
@@ -132,17 +145,90 @@ class DeepAppRuleGenerator {
             'type': 'DataList',
             'variant': 'standard',
             'bind': r'${state.items}',
-            if (isV2 && !isBlank)
+            if (isStrict && !isBlank)
               'pagination': const {'pipeline': 'homeList', 'assignTo': 'state.items', 'mode': 'page', 'paramKey': 'page'},
             'onClick': [
               {
                 'type': 'navigate',
                 'page': 'detail',
-                if (isV2) 'mode': 'push',
+                if (isStrict) 'mode': 'push',
                 'params': const {'id': r'${item.id}', 'title': r'${item.title}', 'subtitle': r'${item.subtitle}'},
               },
             ],
           };
+
+    final homeChildren = isTopTabs
+        ? [
+            {
+              'id': 'top-tabs',
+              'type': 'TopTabs',
+              'props': const {
+                'activeValue': r'${state.activeTab}',
+                'items': [
+                  {'key': 'feed', 'label': '精选内容'},
+                  {'key': 'overview', 'label': '规则说明'},
+                ],
+              },
+              'onChange': const [
+                {'type': 'setState', 'patch': {'activeTab': r'${event.value}'}},
+              ],
+            },
+            listNode,
+          ]
+        : isBottomNav
+            ? [
+                {
+                  'id': 'sec-header',
+                  'type': 'Section',
+                  'variant': 'minimal-clean',
+                  'props': {'title': title, 'subtitle': 'DSL v3 底部导航白盒模板'},
+                },
+                listNode,
+                {
+                  'id': 'bottom-nav',
+                  'type': 'BottomNav',
+                  'props': const {
+                    'activeValue': r'${state.activeTab}',
+                    'items': [
+                      {'key': 'feed', 'label': '主页', 'icon': 'home'},
+                      {'key': 'tools', 'label': '工具', 'icon': 'widgets'},
+                    ],
+                  },
+                  'onChange': const [
+                    {'type': 'setState', 'patch': {'activeTab': r'${event.value}'}},
+                  ],
+                },
+              ]
+            : isWorkbench
+                ? [
+                    {
+                      'id': 'wb-bar',
+                      'type': 'Row',
+                      'children': [
+                        {'id': 'wb-title', 'type': 'Text', 'props': {'text': title, 'size': 'lg'}},
+                        {'id': 'wb-badge', 'type': 'Badge', 'props': const {'text': 'v3 工作台'}},
+                      ],
+                    },
+                    {
+                      'id': 'wb-repeat',
+                      'type': 'Repeat',
+                      'bind': r'${state.items}',
+                      'itemTemplate': {
+                        'id': 'wb-row',
+                        'type': 'ListRow',
+                        'props': const {'title': r'${item.title}', 'subtitle': r'${item.subtitle}', 'badge': 'v3'},
+                      },
+                    },
+                  ]
+                : [
+                    {
+                      'id': 'home-sec',
+                      'type': 'Section',
+                      'variant': 'accent-bar',
+                      'props': {'title': title, 'subtitle': 'DeepPage DSL $version 白盒工程'},
+                    },
+                    listNode,
+                  ];
 
     final homePage = {
       'title': title,
@@ -150,8 +236,9 @@ class DeepAppRuleGenerator {
       'state': {
         'page': 1,
         'keyword': '',
+        'activeTab': 'feed',
         'items': const [],
-        if (isV2) 'error': null,
+        if (isStrict) 'error': null,
       },
       'onLoad': isBlank
           ? const []
@@ -160,29 +247,21 @@ class DeepAppRuleGenerator {
                 'type': 'fetchPipeline',
                 'pipeline': 'homeList',
                 'assignTo': 'state.items',
-                if (isV2) 'errorTo': 'state.error',
+                if (isStrict) 'errorTo': 'state.error',
               },
             ],
       'root': {
         'id': 'root',
         'type': 'Page',
         'props': {'title': title},
-        'children': [
-          {
-            'id': 'home-sec',
-            'type': 'Section',
-            'variant': 'accent-bar',
-            'props': {'title': title, 'subtitle': 'DeepPage DSL $version 白盒工程'},
-          },
-          listNode,
-        ],
+        'children': homeChildren,
       },
     };
 
     final detailPage = {
       'title': '条目详情',
       'targets': const ['desktop', 'mobile'],
-      if (isV2)
+      if (isStrict)
         'paramsSchema': const {
           'required': ['id', 'title'],
           'properties': {'id': 'string', 'title': 'string'},
@@ -192,7 +271,7 @@ class DeepAppRuleGenerator {
         'type': 'Page',
         'children': [
           {'id': 'detail-title', 'type': 'Text', 'props': const {'text': r'${route.title}', 'size': 'lg'}},
-          if (isV2)
+          if (isStrict)
             {
               'id': 'back-btn',
               'type': 'ActionButton',
@@ -210,8 +289,8 @@ class DeepAppRuleGenerator {
       'kind': 'DeepApp',
       'schemaVersion': '1.0',
       'engine': 'deep-dsl-v1',
-      if (isV2) 'dslContract': 'v2',
-      if (isV2) 'appState': const {'refreshedAt': ''},
+      if (isV3) 'dslContract': 'v3' else if (isStrict) 'dslContract': 'v2',
+      if (isStrict) 'appState': const {'refreshedAt': ''},
       'app': {
         'id': _slugifyId(title),
         'name': title,
@@ -230,11 +309,12 @@ class DeepAppRuleGenerator {
                 ],
               }
             : {
-                if (isV2) 'cachePolicy': 'memory',
-                if (isV2) 'cacheTtlMs': 30000,
+                if (isStrict) 'cachePolicy': 'memory',
+                if (isStrict) 'cacheTtlMs': 30000,
                 'steps': [
                   {'op': 'http', 'url': url, 'method': 'GET'},
                   extractStep,
+                  if (isV3) const {'op': 'dedup', 'by': 'id'},
                 ],
               },
       },

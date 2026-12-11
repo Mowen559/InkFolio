@@ -148,7 +148,7 @@ class AgentRuleQueryHandlers {
   Future<AgentResult> getRuleDevGuide(Map<String, dynamic> args) async {
     final topic = (args['topic']?.toString() ?? 'all').trim().toLowerCase();
     final version = (args['version']?.toString() ?? 'all').trim().toLowerCase();
-    if (!['all', 'v1', 'v2'].contains(version)) {
+    if (!['all', 'v1', 'v2', 'v3'].contains(version)) {
       return AgentResult.error('VERSION_UNSUPPORTED', '不支持的 DSL 协议版本');
     }
     if (topic == 'ui_assets') return AgentResult.ok(data: UiAssetGuide.data());
@@ -174,7 +174,7 @@ class AgentRuleQueryHandlers {
   }
 
   Future<AgentResult> generateDeepApp(Map<String, dynamic> args) async {
-    if (args['version'] != null && !['v1', 'v2'].contains(args['version'])) {
+    if (args['version'] != null && !['v1', 'v2', 'v3'].contains(args['version'])) {
       return AgentResult.error('VERSION_UNSUPPORTED', '不支持的 DSL 协议版本');
     }
     final hikerMap = _decodeRuleInput(args['hikerRule']);

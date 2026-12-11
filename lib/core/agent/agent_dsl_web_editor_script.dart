@@ -1,4 +1,4 @@
-/// 网页版规则编辑器 (Web IDE) 墨海 DeepPage DSL (v1/v2) 扩展脚本
+/// 网页版规则编辑器 (Web IDE) 墨海 DeepPage DSL (v1/v2/v3) 扩展脚本
 class AgentDslWebEditorScript {
   AgentDslWebEditorScript._();
 
@@ -15,7 +15,11 @@ const DSL_SNIPPETS = [
   { ver: 'v2', label: 'parallel (v2)', code: '{ "type": "parallel", "actions": [] }' },
   { ver: 'v2', label: 'pagination (v2)', code: '"pagination": { "pipeline": "homeList", "assignTo": "state.items", "mode": "page", "paramKey": "page" }' },
   { ver: 'v3', label: 'TopTabs (v3)', code: '{\n  "id": "tabs",\n  "type": "TopTabs",\n  "props": { "activeValue": "${state.tab}", "items": [{ "key": "main", "label": "首页" }] },\n  "children": []\n}' },
-  { ver: 'v3', label: 'Repeat (v3)', code: '{\n  "id": "rep",\n  "type": "Repeat",\n  "bind": "${state.records}",\n  "itemTemplate": { "id": "row", "type": "Text", "props": { "text": "${item.title}" } }\n}' }
+  { ver: 'v3', label: 'BottomNav (v3)', code: '{\n  "id": "bnav",\n  "type": "BottomNav",\n  "props": { "activeValue": "${state.tab}", "items": [{ "key": "home", "label": "主页", "icon": "home" }] },\n  "children": []\n}' },
+  { ver: 'v3', label: 'Repeat (v3)', code: '{\n  "id": "rep",\n  "type": "Repeat",\n  "bind": "${state.records}",\n  "itemTemplate": { "id": "row", "type": "Text", "props": { "text": "${item.title}" } }\n}' },
+  { ver: 'v3', label: 'If 条件分支 (v3)', code: '{\n  "id": "cond",\n  "type": "If",\n  "props": { "test": "${state.ready}" },\n  "thenChild": { "id": "ok_txt", "type": "Text", "props": { "text": "已就绪" } },\n  "elseChild": { "id": "wait_txt", "type": "Text", "props": { "text": "加载中" } }\n}' },
+  { ver: 'v3', label: 'WebEmbed (v3)', code: '{\n  "id": "web",\n  "type": "WebEmbed",\n  "props": { "url": "https://example.invalid" }\n}' },
+  { ver: 'v3', label: 'mapFields (v3)', code: '{\n  "op": "mapFields",\n  "fields": { "id": "${item.id}", "title": "${item.name}" }\n}' }
 ];
 
 function detectDslVersion(obj) {
@@ -41,7 +45,7 @@ function onDeepAppLoaded(ruleObj, kind) {
 function renderDslSnippetBar(ver) {
   const bar = document.getElementById('dslSnippetBar');
   if (!bar) return;
-  const visible = DSL_SNIPPETS.filter(s => s.ver === 'all' || s.ver === ver);
+  const visible = DSL_SNIPPETS.filter(s => s.ver === 'all' || s.ver === ver || (ver === 'v3' && s.ver === 'v2'));
   bar.innerHTML = visible.map((s) => {
     const idx = DSL_SNIPPETS.indexOf(s);
     return `<button class="chip" onclick="insertDslSnippet(${idx})">${esc(s.label)}</button>`;

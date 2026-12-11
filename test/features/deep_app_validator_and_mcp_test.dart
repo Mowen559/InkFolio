@@ -243,6 +243,41 @@ void main() {
       expect(v2Guide.status, AgentResultStatus.ok);
       expect(v2Guide.data['version'], 'v2');
       expect(v2Guide.data['v2ContractHighlights'], isA<List>());
+
+      final v3Res = await bus.dispatch(const AgentInvocation(
+        tool: 'generate_deep_app',
+        args: {'version': 'v3', 'mode': 'top-tabs', 'title': '自由布局v3源', 'url': 'https://api.example.com/v3'},
+      ));
+      expect(v3Res.status, AgentResultStatus.ok);
+      expect(v3Res.data['dslVersion'], 'v3');
+      expect(v3Res.data['rule']['dslContract'], 'v3');
+      expect(v3Res.data['validation']['valid'], isTrue);
+
+      final v3Bench = await bus.dispatch(const AgentInvocation(
+        tool: 'generate_deep_app',
+        args: {'version': 'v3', 'mode': 'blank-workbench', 'title': '自由工作台'},
+      ));
+      expect(v3Bench.status, AgentResultStatus.ok);
+      expect(v3Bench.data['rule']['dslContract'], 'v3');
+      expect(v3Bench.data['validation']['valid'], isTrue);
+
+      final v3Guide = await bus.dispatch(const AgentInvocation(
+        tool: 'get_rule_dev_guide',
+        args: {'topic': 'deep_app', 'version': 'v3'},
+      ));
+      expect(v3Guide.status, AgentResultStatus.ok);
+      expect(v3Guide.data['version'], 'v3');
+      expect(v3Guide.data['v3ContractHighlights'], isA<List>());
+      expect(v3Guide.data['actionTypes'], containsAll(['callRole', 'webCommand']));
+      expect(v3Guide.data['hostQueryTargets'], containsAll(['lanRpc', 'resourceStore']));
+
+      final caps = await bus.dispatch(const AgentInvocation(
+        tool: 'list_host_capabilities',
+        args: {'category': 'dsl_primitive', 'dslVersion': 'v3'},
+      ));
+      expect(caps.status, AgentResultStatus.ok);
+      final primIds = (caps.data['dslPrimitives'] as List).map((e) => e['id']).toList();
+      expect(primIds, containsAll(['prim_declarative_transforms', 'prim_web_embed_cmd', 'prim_lan_rpc', 'prim_resource_store']));
     });
   });
 }

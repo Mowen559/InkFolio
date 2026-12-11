@@ -23,7 +23,8 @@ void main() {
       final weeks = ChangelogParser.parse(content);
       expect(weeks.length, greaterThanOrEqualTo(3));
       expect(weeks.first.weekLabel, contains('第2周'));
-      expect(weeks.first.days.first.dateLabel, '12-08');
+      expect(weeks.first.days.first.dateLabel, '12-12');
+      expect(weeks.first.days.any((d) => d.dateLabel == '12-08'), isTrue);
       expect(weeks.first.days.first.entries.first.title, isNotEmpty);
       expect(weeks.first.days.first.entries.first.summary, isNotEmpty);
     });

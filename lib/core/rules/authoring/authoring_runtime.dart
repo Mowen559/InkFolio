@@ -30,7 +30,7 @@ class AuthoringRuntime {
         'schemaRevision': 1,
         'platform': 'flutter-${Platform.operatingSystem}',
         'ruleKinds': ['hiker', 'deep_app'],
-        'dslVersions': ['v1', 'v2'],
+        'dslVersions': ['v1', 'v2', 'v3'],
         'executors': {
           'hiker': {
             'id': 'hiker-isolate',

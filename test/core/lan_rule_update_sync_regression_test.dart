@@ -158,8 +158,11 @@ void main() {
     expect('${dmghk['find_rule']}', contains('catSlides'));
     expect('${dmghk['detail_find_rule']}', contains('primaryLines'));
 
-    final tvbox = jsonDecode(File('../deepcloud-rules/rules/tool/toolkit-tvbox-live-hub/rule.json').readAsStringSync()) as Map<String, dynamic>;
-    expect((tvbox['app'] as Map)['version'], 13);
+    final rawTvbox = File('../deepcloud-rules/rules/tool/toolkit-tvbox-live-hub/rule.json').readAsStringSync();
+    final tvbox = jsonDecode(rawTvbox) as Map<String, dynamic>;
+    expect((tvbox['app'] as Map)['version'], 14);
+    expect(rawTvbox.contains('"tv_row_env"'), isFalse);
+    expect(rawTvbox.contains(r'${state.lanPeers.length}'), isTrue);
     expect(tvbox['roles'], contains('catalog-provider'));
     expect(DeepAppPackage.isValidJson(tvbox), isTrue);
 
