@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 import '../database/app_database.dart';
+import '../dsl/dsl_isolate_executor.dart';
 import '../engine/isolate/isolate_warm_pool.dart';
 import '../../domain/models/rule.dart';
 import 'market_index_cache.dart';
@@ -45,6 +46,12 @@ class MarketService {
   String? _cachedSubscriptionUrl;
   int _cachedAtMs = 0;
   static const int _cacheTtlMs = 30000;
+
+  void invalidateCache() {
+    _cachedRemoteRules = null;
+    _cachedSubscriptionUrl = null;
+    _cachedAtMs = 0;
+  }
 
   /// 语义版本 / 数字版本对比（返回 >0 表示 v1 > v2）
   static int compareVersions(String v1, String v2) {
@@ -365,6 +372,11 @@ class MarketService {
 
     await AppDatabase.instance.insertOrUpdateRule(finalRule);
     HikerIsolateWarmPool.instance.invalidateRule(finalRule.title);
+    if (finalRule.isDeepApp) {
+      DslIsolateExecutor().evictPipelineCache(finalRule.id);
+    }
+    await DslAppRepository.syncContributions();
+    invalidateCache();
     await MarketIndexCache.markInstalledHash(item.id, item.contentHash);
     if (setActive) {
       await AppDatabase.instance.setActiveRuleId(finalRule.id);

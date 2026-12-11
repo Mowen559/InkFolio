@@ -79,12 +79,24 @@ class _DeepAppHostPageState extends State<DeepAppHostPage> {
     _appStateNotifier =
         widget.sharedAppState ?? ValueNotifier<Map<String, dynamic>>(Map<String, dynamic>.from(widget.pkg.appState));
     _appStateNotifier.addListener(_onAppStateChanged);
-    final pages = widget.pkg.mobilePages;
-    _pageKey = (widget.initialPage != null && pages.containsKey(widget.initialPage))
-        ? widget.initialPage!
-        : (pages.containsKey(widget.pkg.entryPage) ? widget.pkg.entryPage : pages.keys.first);
+    _pageKey = _resolvePageKey(widget.pkg, widget.initialPage);
     widget.onPreviewStatus?.call('received', null);
     _bootPage();
+  }
+
+  @override
+  void didUpdateWidget(covariant DeepAppHostPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.pkg.id != widget.pkg.id || oldWidget.pkg.version != widget.pkg.version || oldWidget.initialPage != widget.initialPage) {
+      _pipelineExecutor.evictPipelineCache(widget.pkg.id);
+      _pageKey = _resolvePageKey(widget.pkg, widget.initialPage);
+      _bootPage();
+    }
+  }
+
+  static String _resolvePageKey(DeepAppPackage pkg, String? requested) {
+    final pages = pkg.mobilePages;
+    return (requested != null && pages.containsKey(requested)) ? requested : (pages.containsKey(pkg.entryPage) ? pkg.entryPage : pages.keys.first);
   }
 
   void _mutateHost(VoidCallback mutation) => setState(mutation);

@@ -215,6 +215,11 @@ void _initServicesAsync() async {
   } catch (e, stack) {
     debugPrint('SyncManager.init failed: $e\n$stack');
   }
+  if (Platform.isAndroid) {
+    unawaited(NeutralLanRpcBridge.loadConfig().then((cfg) => NeutralLanRpcBridge.startServer(token: cfg.token)));
+  } else if (!LanSyncService.instance.isRunning) {
+    unawaited(LanSyncService.instance.startServer());
+  }
 
   // 4. 初始化设备物理形态与响应式断点检测
   try {

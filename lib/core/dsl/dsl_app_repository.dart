@@ -27,13 +27,16 @@ class DslAppRepository {
     }
   }
 
-  /// 按 appId 解析小程序（优先读取用户已安装应用与 hk_rules 中的 DeepApp，缺失时回落内置纯白盒工具包）
+  /// 按 appId 解析小程序（比对 `sys_deep_dsl_apps_v1` 与 `hk_rules`，始终取最高版本，同版本优先 `hk_rules`）
   static Future<DeepAppPackage?> resolveAppById(String appId) async {
     final cleanId = appId.trim();
     if (cleanId.isEmpty) return null;
-    final installed = await loadInstalledApps();
-    for (final a in installed) {
-      if (a.id == cleanId) return BuiltinToolkitRegistry.preferNewerBuiltinIfOutdated(a);
+    DeepAppPackage? best;
+    for (final a in await loadInstalledApps()) {
+      if (a.id == cleanId) {
+        best = a;
+        break;
+      }
     }
     try {
       final rules = await AppDatabase.instance.getAllRules();
@@ -50,14 +53,16 @@ class DslAppRepository {
             final map = Map<String, dynamic>.from(decoded);
             final pkgAppId = (map['app'] is Map ? map['app']['id']?.toString().trim() : '') ?? '';
             if ((directMatch || pkgAppId == cleanId) && DeepAppPackage.isValidJson(map)) {
-              return BuiltinToolkitRegistry.preferNewerBuiltinIfOutdated(
-                DeepAppPackage.fromJson(map),
-              );
+              final dbPkg = DeepAppPackage.fromJson(map);
+              if (best == null || dbPkg.version >= best.version) {
+                best = dbPkg;
+              }
             }
           }
         } catch (_) {}
       }
     } catch (_) {}
+    if (best != null) return BuiltinToolkitRegistry.preferNewerBuiltinIfOutdated(best);
     return BuiltinToolkitRegistry.findById(cleanId);
   }
 
@@ -83,13 +88,10 @@ class DslAppRepository {
   /// 将已安装的 DeepApp 与内置能力工具包同步至微内核 ProviderRegistry
   static Future<void> syncContributions() async {
     await LocalCredentialVaultService.ensureRulesLoaded();
-    final syncedIds = <String>{};
+    final byId = <String, DeepAppPackage>{};
     try {
-      final installed = await loadInstalledApps();
-      for (final pkg in installed) {
-        final eff = BuiltinToolkitRegistry.preferNewerBuiltinIfOutdated(pkg);
-        ContributionRegistry.instance.registerDeepApp(eff);
-        syncedIds.add(eff.id);
+      for (final pkg in await loadInstalledApps()) {
+        byId[pkg.id] = pkg;
       }
       final rules = await AppDatabase.instance.getAllRules();
       for (final r in rules) {
@@ -97,13 +99,18 @@ class DslAppRepository {
         try {
           final decoded = jsonDecode(r.sourceJson!);
           if (decoded is Map && DeepAppPackage.isValidJson(Map<String, dynamic>.from(decoded))) {
-            final eff = BuiltinToolkitRegistry.preferNewerBuiltinIfOutdated(
-              DeepAppPackage.fromJson(Map<String, dynamic>.from(decoded)),
-            );
-            ContributionRegistry.instance.registerDeepApp(eff);
-            syncedIds.add(eff.id);
+            final dbPkg = DeepAppPackage.fromJson(Map<String, dynamic>.from(decoded));
+            final prev = byId[dbPkg.id];
+            if (prev == null || dbPkg.version >= prev.version) {
+              byId[dbPkg.id] = dbPkg;
+            }
           }
         } catch (_) {}
+      }
+      for (final pkg in byId.values) {
+        ContributionRegistry.instance.registerDeepApp(
+          BuiltinToolkitRegistry.preferNewerBuiltinIfOutdated(pkg),
+        );
       }
       DslHikerProviderInvoker.syncHikerRules(rules);
     } catch (_) {}

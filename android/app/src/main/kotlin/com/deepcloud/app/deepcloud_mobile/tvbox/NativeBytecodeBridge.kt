@@ -126,7 +126,11 @@ object NativeBytecodeBridge {
         require(rawArtifact.isNotEmpty() && classCandidates.isNotEmpty() && methodName.isNotEmpty()) {
             "jarPath, classCandidates/className, method are required"
         }
-        val depFiles = depJars.distinct().map { ensureArtifactFile(context, it) }
+        val depFiles = depJars.distinct().mapNotNull { dep ->
+            runCatching { ensureArtifactFile(context, dep) }
+                .onFailure { Log.w("NativeBytecodeBridge", "optional depJar skipped ($dep): ${formatError(it)}") }
+                .getOrNull()
+        }
         val file = ensureArtifactFile(context, rawArtifact)
         val dexPaths = (depFiles + file).joinToString(File.pathSeparator) { it.absolutePath }
         val loader = classLoaders.getOrPut(dexPaths) {
@@ -208,26 +212,74 @@ object NativeBytecodeBridge {
             }
         }
 
-        val conn = (URL(location).openConnection() as HttpURLConnection).apply {
-            connectTimeout = 12000
-            readTimeout = 20000
-            setRequestProperty("User-Agent", "okhttp/4.12.0")
+        var lastErr: Throwable? = null
+        var bytes: ByteArray? = null
+        for (candUrl in expandDownloadCandidates(location)) {
+            try {
+                val fetched = downloadWithRedirects(candUrl)
+                require(fetched.size >= 4 && fetched.size <= 32 * 1024 * 1024) { "Invalid artifact size: ${fetched.size}" }
+                val isZip = fetched[0] == 0x50.toByte() && fetched[1] == 0x4B.toByte()
+                val isDex = fetched[0] == 0x64.toByte() && fetched[1] == 0x65.toByte() && fetched[2] == 0x78.toByte() && fetched[3] == 0x0A.toByte()
+                require(isZip || isDex) { "Invalid DEX/JAR archive header from: $candUrl" }
+                if (expectedMd5.isNotEmpty()) {
+                    val actual = md5Bytes(fetched)
+                    require(actual == expectedMd5) { "Artifact MD5 mismatch: $actual != $expectedMd5" }
+                }
+                bytes = fetched
+                break
+            } catch (t: Throwable) {
+                lastErr = t
+            }
         }
-        val status = conn.responseCode
-        require(status in 200..299) { "HTTP $status downloading artifact: $location" }
-        val bytes = conn.inputStream.use { it.readBytes() }
-        require(bytes.size >= 4 && bytes.size <= 32 * 1024 * 1024) { "Invalid artifact size: ${bytes.size}" }
-        val isZip = bytes[0] == 0x50.toByte() && bytes[1] == 0x4B.toByte()
-        val isDex = bytes[0] == 0x64.toByte() && bytes[1] == 0x65.toByte() && bytes[2] == 0x78.toByte() && bytes[3] == 0x0A.toByte()
-        require(isZip || isDex) { "Invalid DEX/JAR archive header from: $location" }
-        if (expectedMd5.isNotEmpty()) {
-            val actual = md5Bytes(bytes)
-            require(actual == expectedMd5) { "Artifact MD5 mismatch: $actual != $expectedMd5" }
-        }
+        val resolvedBytes = bytes ?: throw (lastErr ?: IllegalStateException("Failed downloading artifact: $location"))
         if (target.exists()) target.setWritable(true)
-        FileOutputStream(target).use { it.write(bytes) }
+        FileOutputStream(target).use { it.write(resolvedBytes) }
         target.setReadOnly()
         return target
+    }
+
+    private fun expandDownloadCandidates(location: String): List<String> {
+        val out = mutableListOf<String>()
+        val rawGhMatch = Regex("^https?://raw\\.githubusercontent\\.com/([^/]+)/([^/]+)/([^/]+)/(.+)$").find(location)
+        val jsDelivrMatch = Regex("^https?://[^/]+/gh/([^/@]+)/([^/@]+)@([^/]+)/(.+)$").find(location)
+        val m = rawGhMatch ?: jsDelivrMatch
+        if (m != null) {
+            val (owner, repo, ref, path) = m.destructured
+            val rawUrl = "https://raw.githubusercontent.com/$owner/$repo/$ref/$path"
+            out += "https://ghproxy.net/$rawUrl"
+            out += "https://gh-proxy.com/$rawUrl"
+            out += rawUrl
+            out += "https://fastly.jsdelivr.net/gh/$owner/$repo@$ref/$path"
+        }
+        if (!out.contains(location)) out += location
+        return out
+    }
+
+    private fun downloadWithRedirects(initialUrl: String, maxHops: Int = 5): ByteArray {
+        var current = initialUrl
+        for (hop in 0..maxHops) {
+            val conn = (URL(current).openConnection() as HttpURLConnection).apply {
+                connectTimeout = 10000
+                readTimeout = 20000
+                instanceFollowRedirects = false
+                setRequestProperty("User-Agent", "okhttp/4.12.0")
+                setRequestProperty("Accept", "*/*")
+            }
+            try {
+                val status = conn.responseCode
+                if (status in listOf(301, 302, 303, 307, 308)) {
+                    val loc = conn.getHeaderField("Location")?.trim().orEmpty()
+                    if (loc.isEmpty()) break
+                    current = URL(URL(current), loc).toString()
+                    continue
+                }
+                require(status in 200..299) { "HTTP $status downloading artifact: $current" }
+                return conn.inputStream.use { it.readBytes() }
+            } finally {
+                conn.disconnect()
+            }
+        }
+        throw IllegalStateException("Too many redirects downloading artifact: $initialUrl")
     }
 
     private fun extractNativeLibs(context: Context, archives: List<File>, key: String): File? {
@@ -290,13 +342,15 @@ object NativeBytecodeBridge {
                     Context::class.java.isAssignableFrom(it.parameterTypes[0])
             }
             if (mCtx != null) {
-                mCtx.invoke(null, appCtx)
+                runCatching { mCtx.invoke(null, appCtx) }
+                    .onFailure { Log.w("NativeBytecodeBridge", "bootstrap($clsName) skipped: ${formatError(it)}") }
                 bootstrappedLoaders[key] = true
                 return
             }
             val mEmpty = cls.methods.firstOrNull { it.name == bootstrapMethod && it.parameterTypes.isEmpty() }
             if (mEmpty != null) {
-                mEmpty.invoke(null)
+                runCatching { mEmpty.invoke(null) }
+                    .onFailure { Log.w("NativeBytecodeBridge", "bootstrap($clsName) skipped: ${formatError(it)}") }
                 bootstrappedLoaders[key] = true
                 return
             }
@@ -315,8 +369,12 @@ object NativeBytecodeBridge {
     }
 
     private fun tryInitInstance(cls: Class<*>, obj: Any, context: Context, ext: String) {
-        val mCtxExt = findMatchingMethod(cls, "init", 2)
-        if (mCtxExt != null && Context::class.java.isAssignableFrom(mCtxExt.parameterTypes[0])) {
+        val mCtxExt = cls.methods.firstOrNull {
+            it.name == "init" &&
+                it.parameterTypes.size == 2 &&
+                Context::class.java.isAssignableFrom(it.parameterTypes[0])
+        }
+        if (mCtxExt != null) {
             mCtxExt.invoke(obj, context, ext)
             return
         }

@@ -69,5 +69,10 @@ class RuleMergeStrategy {
       prev.searchUrl != next.searchUrl ||
       prev.searchFind != next.searchFind ||
       prev.detailFindRule != next.detailFindRule ||
-      prev.sdetailFindRule != next.sdetailFindRule;
+      prev.sdetailFindRule != next.sdetailFindRule ||
+      prev.preRule != next.preRule ||
+      prev.pages != next.pages ||
+      prev.className != next.className ||
+      prev.classUrl != next.classUrl ||
+      prev.sourceJson != next.sourceJson;
 }

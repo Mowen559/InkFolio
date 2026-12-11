@@ -232,19 +232,25 @@ class NeutralLanRpcBridge {
     final ips = await LanSyncService.instance.getLocalIpAddresses();
     final selfSet = ips.toSet();
     final candidates = <String>[];
+    final prefixes = <String>{};
     for (final ip in ips) {
       final parts = ip.split('.');
       if (parts.length != 4) continue;
       final p0 = int.tryParse(parts[0]) ?? 0;
       final p1 = int.tryParse(parts[1]) ?? 0;
-      final isPrivate = p0 == 10 || p0 == 192 && p1 == 168 || (p0 == 172 && p1 >= 16 && p1 <= 31);
-      if (!isPrivate) continue;
-      final prefix = '${parts[0]}.${parts[1]}.${parts[2]}';
+      final isPrivate = p0 == 10 || (p0 == 192 && p1 == 168) || (p0 == 172 && p1 >= 16 && p1 <= 31);
+      if (isPrivate) prefixes.add('${parts[0]}.${parts[1]}.${parts[2]}');
+    }
+    final ordered = prefixes.toList()
+      ..sort((a, b) {
+        int rank(String p) => p.startsWith('192.168.') ? 0 : (p.startsWith('10.') ? 1 : 2);
+        return rank(a).compareTo(rank(b));
+      });
+    for (final prefix in ordered.take(3)) {
       for (var i = 1; i <= 254; i++) {
         final target = '$prefix.$i';
         if (!selfSet.contains(target)) candidates.add(target);
       }
-      break;
     }
     if (candidates.isEmpty) return const [];
     final found = <LanPeerDevice>[];

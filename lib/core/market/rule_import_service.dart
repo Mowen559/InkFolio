@@ -1,4 +1,6 @@
+import 'dart:convert';
 import 'package:flutter/foundation.dart';
+import '../../domain/dsl/deep_page_models.dart';
 import '../../domain/models/rule.dart';
 import '../database/app_database.dart';
 import '../dsl/dsl_isolate_executor.dart';
@@ -10,6 +12,8 @@ import 'import/rule_import_models.dart';
 import 'import/rule_interface_importer.dart';
 import 'import/rule_media_externalizer.dart';
 import 'import/rule_text_resolver.dart';
+import 'market_index_cache.dart';
+import 'market_service.dart';
 import 'rule_command_splitter.dart';
 import 'hiker_adblock_token_parser.dart';
 import '../browser/hiker_ad_blocker.dart';
@@ -206,15 +210,26 @@ class RuleImportService {
       await AppDatabase.instance.insertOrUpdateRulesBatch(mergedRules);
       for (final r in mergedRules) {
         HikerIsolateWarmPool.instance.invalidateRule(r.title);
+        if (r.isDeepApp && (r.sourceJson?.trim().isNotEmpty ?? false)) {
+          try {
+            final decoded = jsonDecode(r.sourceJson!);
+            if (decoded is Map) {
+              final rawMap = Map<String, dynamic>.from(decoded);
+              if (DeepAppPackage.isValidJson(rawMap)) {
+                await MarketIndexCache.syncDeepAppIfApplicable(rawMap);
+              }
+            }
+          } catch (_) {}
+          DslIsolateExecutor().evictPipelineCache(r.id);
+        }
       }
+      MarketService.instance.invalidateCache();
 
       final allImported = <HikerRule>[...mergedRules, ...importedInterfaces];
       if (activateImported && allImported.isNotEmpty) {
         await AppDatabase.instance.setActiveRuleId(allImported.first.id);
       }
-      if (allImported.any((r) => r.isDeepApp)) {
-        await DslAppRepository.syncContributions();
-      }
+      await DslAppRepository.syncContributions();
 
       changeNotifier.notifyRuleChanged();
 
