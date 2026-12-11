@@ -64,8 +64,11 @@ class NeutralLanRpcBridge {
     if (action == 'discoverPeers') {
       List<LanPeerDevice> peers = LanSyncService.instance.peers;
       try {
-        peers = await LanSyncService.instance.discoverPeers(wait: const Duration(milliseconds: 700));
+        peers = await LanSyncService.instance.discoverPeers(wait: const Duration(milliseconds: 650));
       } catch (_) {}
+      if (peers.isEmpty) {
+        peers = await _probeSubnetRpcPeers(dio);
+      }
       return peers
           .map((p) => {
                 'id': p.deviceId,
@@ -146,6 +149,10 @@ class NeutralLanRpcBridge {
     }
     _server = srv;
     serverRunningNotifier.value = true;
+    LanSyncService.instance.lanRpcPortProvider = () => srv.port;
+    if (!LanSyncService.instance.isRunning) {
+      unawaited(LanSyncService.instance.startServer());
+    }
     srv.listen((HttpRequest req) async {
       try {
         if (_serverToken.isNotEmpty && req.headers.value('x-lan-token') != _serverToken) {
@@ -155,7 +162,12 @@ class NeutralLanRpcBridge {
         }
         if (req.uri.path == '/ping') {
           req.response.headers.contentType = ContentType.json;
-          req.response.write(jsonEncode({'ok': true, 'platform': Platform.operatingSystem}));
+          req.response.write(jsonEncode({
+            'ok': true,
+            'platform': Platform.operatingSystem,
+            'deviceName': LanSyncService.instance.localDeviceName,
+            'port': srv.port,
+          }));
           await req.response.close();
           return;
         }
@@ -202,5 +214,55 @@ class NeutralLanRpcBridge {
     _server = null;
     serverRunningNotifier.value = false;
     if (s != null) await s.close(force: true);
+  }
+
+  /// UDP 广播受阻时，并发探测本机私网 /24 子网的默认 RPC 端口 (19898)
+  static Future<List<LanPeerDevice>> _probeSubnetRpcPeers(Dio dio) async {
+    final ips = await LanSyncService.instance.getLocalIpAddresses();
+    final selfSet = ips.toSet();
+    final candidates = <String>[];
+    for (final ip in ips) {
+      final parts = ip.split('.');
+      if (parts.length != 4) continue;
+      final p0 = int.tryParse(parts[0]) ?? 0;
+      final p1 = int.tryParse(parts[1]) ?? 0;
+      final isPrivate = p0 == 10 || p0 == 192 && p1 == 168 || (p0 == 172 && p1 >= 16 && p1 <= 31);
+      if (!isPrivate) continue;
+      final prefix = '${parts[0]}.${parts[1]}.${parts[2]}';
+      for (var i = 1; i <= 254; i++) {
+        final target = '$prefix.$i';
+        if (!selfSet.contains(target)) candidates.add(target);
+      }
+      break;
+    }
+    if (candidates.isEmpty) return const [];
+    final found = <LanPeerDevice>[];
+    final probeDio = Dio(BaseOptions(
+      connectTimeout: const Duration(milliseconds: 350),
+      receiveTimeout: const Duration(milliseconds: 450),
+    ));
+    await Future.wait(candidates.map((ip) async {
+      try {
+        final resp = await probeDio.get<dynamic>('http://$ip:$defaultRpcPort/ping');
+        final data = resp.data is String ? jsonDecode(resp.data as String) : resp.data;
+        if (data is Map && data['ok'] == true) {
+          final plat = '${data['platform'] ?? 'unknown'}';
+          final name = '${data['deviceName'] ?? ip}';
+          final port = (data['port'] as num?)?.toInt() ?? defaultRpcPort;
+          found.add(LanPeerDevice(
+            deviceId: 'tcp_$ip:$port',
+            deviceName: name,
+            platform: plat,
+            ip: ip,
+            port: port,
+            lastSeenMs: DateTime.now().millisecondsSinceEpoch,
+            lanRpcPort: port,
+            capabilities: const ['tvbox_jar'],
+          ));
+        }
+      } catch (_) {}
+    }));
+    probeDio.close(force: true);
+    return found;
   }
 }
